@@ -87,6 +87,13 @@ pub trait FlowHost: Sync {
         Vec::new()
     }
     /// `path` as answers show it: relative to the workspace root, with `/`.
+    /// File scope: nothing outside the queried file is in scope, so a
+    /// cross-call step never leaves it. Prototype for one-hop cross-call
+    /// data flow.
+    fn single_file(&self) -> bool {
+        false
+    }
+
     fn relative_path(&self, path: &Path) -> String {
         path.to_string_lossy().replace('\\', "/")
     }
@@ -158,6 +165,9 @@ pub fn data_flow(
     range: ByteRange,
     options: FlowOptions,
 ) -> FlowResult {
+    if options.cross_calls_only {
+        return cross_call_steps(host, path, range, options.direction);
+    }
     if options.interprocedural {
         return data_flow_interprocedural(host, path, range, options);
     }
@@ -1863,6 +1873,11 @@ impl CallerIndexSlot {
     pub fn clear(&self) {
         self.0.clear();
     }
+
+    /// Build the table now (prototype measurement: its one-off cost).
+    pub fn warm(&self, host: &dyn FlowHost) {
+        let _ = self.get_or_build(host);
+    }
 }
 
 impl std::fmt::Debug for CallerIndexSlot {
@@ -2458,6 +2473,135 @@ fn data_flow_interprocedural(
             })
             .collect(),
         truncated: walk.truncated || capped,
+    }
+}
+
+/// The steps one hop across a call boundary, and only those (prototype for
+/// `CODEMOD_DATAFLOW_CROSS_CALLS`). Backward: a parameter binding's callers'
+/// arguments at its position (`via: Assign`), a call's callee return values
+/// (`via: Return`). Forward: an argument into each callee's parameter at
+/// that position (`via: Assign`), a returned value out to the function's
+/// call sites (`via: Return`). Every step has depth 1. In file scope
+/// ([`FlowHost::single_file`]) call sites come from the file itself and no
+/// step leaves it.
+fn cross_call_steps(
+    host: &dyn FlowHost,
+    path: &Path,
+    range: ByteRange,
+    direction: FlowDirection,
+) -> FlowResult {
+    let single = host.single_file();
+    let backward = direction == FlowDirection::Backward;
+    let mut walk = Walk {
+        host,
+        backward,
+        files: Vec::new(),
+        file_ids: HashMap::new(),
+        callers: None,
+        truncated: false,
+        step_count: 0,
+    };
+    let Some(file) = walk.open(&host.canonical(path)) else {
+        return FlowResult::default();
+    };
+    let Some(start) = walk.files[file].flow.locate(range) else {
+        return FlowResult::default();
+    };
+    let flow = Arc::clone(&walk.files[file].flow);
+    let node = flow.nodes[start as usize].clone();
+    // Call sites of a function in this file: (file, call node).
+    let sites = |walk: &mut Walk, function: u32| -> Vec<(usize, u32)> {
+        if !single {
+            return walk.call_sites(file, function);
+        }
+        let own = walk.files[file].path.clone();
+        flow.calls
+            .iter()
+            .filter(|call| !call.is_jsx)
+            .filter(|call| {
+                call_targets(host, &own, &flow, call)
+                    .iter()
+                    .any(|(p, f, via)| *p == own && *f == function && *via != CallEdgeKind::Callback)
+            })
+            .filter_map(|call| flow.exact(call.range).map(|n| (file, n)))
+            .collect()
+    };
+    // (file, node, via, index, boundary)
+    let mut next: Vec<(usize, u32, FlowEdgeKind, Option<u32>, bool)> = Vec::new();
+    if backward {
+        if node.kind == FlowNodeKind::Call {
+            for (target_file, function) in walk.targets(file, start) {
+                let target_flow = Arc::clone(&walk.files[target_file].flow);
+                let function_node = target_flow.functions[function as usize].node;
+                for &(value, edge) in &target_flow.in_edges[function_node as usize] {
+                    if edge == FlowEdgeKind::Return {
+                        let boundary = is_boundary(target_flow.nodes[value as usize].kind);
+                        next.push((target_file, value, FlowEdgeKind::Return, None, boundary));
+                    }
+                }
+            }
+        }
+        if node.binding && node.kind == FlowNodeKind::Parameter {
+            if let (Some(function), Some(position)) = (node.function, node.index) {
+                for (site_file, call_node) in sites(&mut walk, function) {
+                    let site_flow = Arc::clone(&walk.files[site_file].flow);
+                    let Some(&call) = site_flow.call_by_node.get(&call_node) else {
+                        continue;
+                    };
+                    let call = &site_flow.calls[call as usize];
+                    if let Some(&argument) = call.args.get(position as usize) {
+                        let boundary = is_boundary(site_flow.nodes[argument as usize].kind);
+                        next.push((site_file, argument, FlowEdgeKind::Assign, Some(position), boundary));
+                    }
+                }
+            }
+        }
+    } else {
+        for &(other, edge) in &flow.out_edges[start as usize] {
+            match edge {
+                FlowEdgeKind::Argument => {
+                    let position = flow.call_by_node.get(&other).and_then(|c| {
+                        flow.calls[*c as usize].args.iter().position(|a| *a == start)
+                    });
+                    let Some(position) = position else { continue };
+                    for (target_file, function) in walk.targets(file, other) {
+                        for parameter in walk.parameters(target_file, function, position as u32) {
+                            next.push((target_file, parameter, FlowEdgeKind::Assign, Some(position as u32), false));
+                        }
+                    }
+                }
+                FlowEdgeKind::Return => {
+                    let Some(&function) = flow.fn_by_node.get(&other) else {
+                        continue;
+                    };
+                    for (site_file, call_node) in sites(&mut walk, function) {
+                        next.push((site_file, call_node, FlowEdgeKind::Return, None, false));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    for (to_file, to, via, index, boundary) in next {
+        if single && to_file != file {
+            continue;
+        }
+        if walk.push(to_file, to, via, index, 1, None, boundary).is_none() {
+            break;
+        }
+    }
+    FlowResult {
+        files: walk
+            .files
+            .into_iter()
+            .filter(|f| !f.steps.is_empty())
+            .map(|f| FileFlowSteps {
+                file_path: f.path,
+                content: f.content.to_string(),
+                steps: f.steps,
+            })
+            .collect(),
+        truncated: walk.truncated,
     }
 }
 

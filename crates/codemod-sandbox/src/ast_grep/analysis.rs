@@ -251,6 +251,38 @@ impl<'js> Lookup<'js> {
                     }
                     push(edge)?;
                 }
+                // Prototype: one hop across calls, within the step's scope.
+                if cross_calls_enabled() {
+                    let options = Object::new(ctx.clone())?;
+                    options.set("crossCallsOnly", true)?;
+                    let found = if kind == Builtin::Sources {
+                        renamed(
+                            ctx,
+                            sg.flows_from(ctx.clone(), Opt(Some(options.into_value()))),
+                            "flowsFrom()",
+                            kind,
+                        )?
+                    } else {
+                        renamed(
+                            ctx,
+                            sg.flows_to(ctx.clone(), Opt(Some(options.into_value()))),
+                            "flowsTo()",
+                            kind,
+                        )?
+                    };
+                    for step in array_items(&found)? {
+                        let step: Object = step.get()?;
+                        let edge = Object::new(ctx.clone())?;
+                        for field in ["node", "kind", "name", "index", "boundary"] {
+                            edge.set(field, step.get::<_, Value>(field)?)?;
+                        }
+                        // argument <-> parameter is `parameter`; return value
+                        // <-> call is `return`, both ways.
+                        let via: String = step.get("via")?;
+                        edge.set("via", if via == "return" { "return" } else { "parameter" })?;
+                        push(edge)?;
+                    }
+                }
             }
             Builtin::Definition => {
                 // Through imports, to the declaration: a lookup's edges land
@@ -309,6 +341,13 @@ impl<'js> Lookup<'js> {
         }
         Ok(&self.entries)
     }
+}
+
+/// Prototype switch: `CODEMOD_DATAFLOW_CROSS_CALLS=1` adds one-hop
+/// cross-call edges to `sources` and `uses`. Off by default.
+fn cross_calls_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("CODEMOD_DATAFLOW_CROSS_CALLS").is_ok_and(|v| v == "1"))
 }
 
 #[rquickjs::methods(rename_all = "camelCase")]

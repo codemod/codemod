@@ -42,7 +42,7 @@ impl LightweightAnalyzer {
 
     /// [`Self::process_file`] for a data-flow or call-graph query: the
     /// value-flow facts come from the same parse, unless they are cached.
-    fn process_file_with_flow(&self, file_path: &Path, content: &str) -> SemanticResult<()> {
+    pub(crate) fn process_file_with_flow(&self, file_path: &Path, content: &str) -> SemanticResult<()> {
         let with_flow = !self
             .flows
             .has(file_path, crate::cache::hash_content(content));
@@ -428,6 +428,10 @@ impl FlowHost for LightweightAnalyzer {
     /// table is rebuilt on each query rather than frozen at the first one.
     fn caller_index(&self) -> Option<&CallerIndexSlot> {
         None
+    }
+
+    fn single_file(&self) -> bool {
+        true
     }
 }
 

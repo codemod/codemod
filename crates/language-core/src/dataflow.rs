@@ -196,6 +196,11 @@ pub struct FlowOptions {
     /// callers, a return to its call sites). More are cut and `truncated` is
     /// set. None: the provider's default (16).
     pub max_callers: Option<u32>,
+    /// Prototype (`CODEMOD_DATAFLOW_CROSS_CALLS`): answer only the steps one
+    /// hop across a call boundary (parameter to its callers' arguments, call
+    /// to the callee's returns, and forward the reverse), within the
+    /// provider's scope. Every other option is ignored. Default: false.
+    pub cross_calls_only: bool,
 }
 
 impl Default for FlowOptions {
@@ -207,6 +212,7 @@ impl Default for FlowOptions {
             stop_at: KindSet::default(),
             interprocedural: false,
             max_callers: None,
+            cross_calls_only: false,
         }
     }
 }

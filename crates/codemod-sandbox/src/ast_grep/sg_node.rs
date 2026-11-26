@@ -1770,8 +1770,12 @@ impl<'js> SgNodeRjs<'js> {
                     "stopAt",
                     "interprocedural",
                     "maxCallers",
+                    "crossCallsOnly",
                 ],
             )? {
+                if let Some(cross) = opts.get::<_, Option<bool>>("crossCallsOnly")? {
+                    flow_options.cross_calls_only = cross;
+                }
                 if let Some(through_calls) = opts.get::<_, Option<bool>>("throughCalls")? {
                     flow_options.through_calls = through_calls;
                 }
