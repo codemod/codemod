@@ -607,7 +607,6 @@ declare module "codemod:ast-grep" {
         params: Record<string, string>;
     };
     export type GetSelector<T extends TypesMap> = ({ params, }: GetSelectorOptions<T>) => RuleConfig<T>;
-    export function jssgTransform<T extends TypesMap = TypesMap>(transformFn: Transform<T>, pathToFile: string, language: string): Promise<string | null>;
 }
 
 // modules/runtime.d.ts

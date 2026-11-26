@@ -884,8 +884,10 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
     })
 }
 
-/// Why a callback's `jssgTransform` calls on other files fail.
-const NOT_SUPPORTED: &str = "jssgTransform() is not supported in forEachFile callbacks yet; change each file from its own callback";
+/// Why `jssgTransform` calls on other files fail outside a 1.x transform
+/// `jssgFile` runs one file at a time per worker. (In TypeScript workflows
+/// it throws anywhere else before it changes anything: js/ast_grep.ts.)
+const NOT_SUPPORTED: &str = "jssgTransform() changed other files, which only a 1.x transform run with jssgFile from codemod/compat may do, one file at a time: remove `concurrency` from the step's selector";
 
 /// Why a callback that left a `jssgTransform` call running fails.
 const UNSETTLED: &str =

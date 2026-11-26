@@ -1056,26 +1056,82 @@ export default async function main() {
     assert!(h.exists("a.txt") && h.exists("b.txt") && !h.exists("c.txt"));
 }
 
+/// `jssgTransform` was removed from 2.0 workflows: importing it in a
+/// workflow file is a build error, and wherever workflow code reaches it
+/// anyway (the namespace, the default export, a helper file that imports
+/// it) it throws, in function steps, `dependencyGraph` and `forEachFile`
+/// callbacks and the body alike, before it changes anything.
 #[test]
-fn a_function_step_commits_what_it_changes_with_jssg_transform() {
+fn jssg_transform_is_removed_from_typescript_workflows() {
     let h = Harness::new();
-    h.write("a.ts", "const a = 1;\n");
-    let report = h.start(
-        r#"
-import { step } from "codemod/workflow";
-import { jssgTransform } from "codemod/ast-grep";
-export default async function main({ target }) {
-  await step("Edit", async () => {
-    await jssgTransform((root) => root.root().text().replace("1", "2"), `${target}/a.ts`, "typescript");
-    await jssgTransform((root) => root.root().text().replace("2", "3"), `${target}/a.ts`, "typescript");
-  });
-}
-"#,
-        Value::Null,
+    for import in [
+        "import { jssgTransform } from \"codemod/ast-grep\";",
+        "import { jssgTransform as edit } from \"codemod:ast-grep\";",
+    ] {
+        let path = h.bundle.path().join("workflow.ts");
+        std::fs::write(
+            &path,
+            format!("import {{ step }} from \"codemod/workflow\";\n{import}\nexport default async function main() {{}}\n"),
+        )
+        .unwrap();
+        let error = codemod_workflow::load_workflow(&path)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("'jssgTransform' was removed in codemod 2.0")
+                && error.contains("codemod/compat"),
+            "{import}: {error}"
+        );
+    }
+
+    h.bundle_file(
+        "helper.ts",
+        "import { jssgTransform } from \"codemod:ast-grep\";\nexport const edit = (path: string) => jssgTransform((root: any) => root.root().text().replace(\"1\", \"2\"), path, \"typescript\");\n",
     );
-    assert!(output(&report).is_ok(), "{:?}", report.ending);
-    assert_eq!(h.read("a.ts"), "const a = 3;\n");
-    assert_eq!(h.engine_summary_diffs(), 1);
+    yarn_target(&h);
+    let edit = "(root) => root.root().text().replace(\"1\", \"2\")";
+    for call in [
+        format!("await sg.jssgTransform({edit}, `${{target}}/a.ts`, \"typescript\")"),
+        format!("await sgDefault.jssgTransform({edit}, `${{target}}/a.ts`, \"typescript\")"),
+        "await edit(`${target}/a.ts`)".to_string(),
+    ] {
+        h.write("a.ts", "const a = 1;\n");
+        let report = h.start(
+            &format!(
+                r#"
+import {{ step, forEachFile }} from "codemod/workflow";
+import {{ dependencyGraph }} from "codemod/deps";
+import * as sg from "codemod/ast-grep";
+import sgDefault from "codemod/ast-grep";
+import {{ edit }} from "./helper.ts";
+async function attempt(run) {{
+  try {{ await run(); return "ran"; }} catch (error) {{ return String(error.message); }}
+}}
+export default async function main({{ target }}) {{
+  const errors = [];
+  errors.push(await step("Function", () => attempt(async () => {{ {call}; }})));
+  errors.push(await step(dependencyGraph({{}}, () => attempt(async () => {{ {call}; }}))));
+  errors.push((await step("Callback", forEachFile("a.ts", () => attempt(async () => {{ {call}; }})))).outputs[0]);
+  errors.push(await attempt(async () => {{ {call}; }}));
+  return errors;
+}}
+"#
+            ),
+            Value::Null,
+        );
+        let errors = output(&report).unwrap();
+        let errors = errors.as_array().unwrap();
+        assert_eq!(errors.len(), 4, "{call}: {errors:?}");
+        for error in errors {
+            let error = error.as_str().unwrap();
+            assert!(
+                error.starts_with("jssgTransform() was removed in codemod 2.0")
+                    && error.contains("codemod/compat"),
+                "{call}: {error}"
+            );
+        }
+        assert_eq!(h.read("a.ts"), "const a = 1;\n", "{call}");
+    }
 }
 
 #[test]
@@ -1909,29 +1965,6 @@ export default async function main() {
 }
 
 #[test]
-fn a_dependency_graph_callback_commits_what_it_changes_with_jssg_transform() {
-    let h = Harness::new();
-    yarn_target(&h);
-    h.write("a.ts", "const version = 0;\n");
-    let report = h.start(
-        r#"
-import { step } from "codemod/workflow";
-import { dependencyGraph } from "codemod/deps";
-import { jssgTransform } from "codemod/ast-grep";
-export default async function main({ target }) {
-  await step(dependencyGraph({}, async (g) => {
-    const dnd = g.node("dnd").version;
-    await jssgTransform((root) => root.root().text().replace("0", JSON.stringify(dnd)), `${target}/a.ts`, "typescript");
-  }));
-}
-"#,
-        Value::Null,
-    );
-    assert!(output(&report).is_ok(), "{:?}", report.ending);
-    assert_eq!(h.read("a.ts"), "const version = \"13.0.0\";\n");
-}
-
-#[test]
 fn a_dependency_graph_reads_only_root_lockfiles_and_lists_ones_it_could_not_read() {
     let h = Harness::new();
     yarn_target(&h);
@@ -2300,37 +2333,6 @@ export default async function main() {
                 .any(|step| step.label == "Two" && step.status != StepStatus::Succeeded);
         assert!(failed, "dry: {dry}: {:?}", report.ending);
     }
-}
-
-/// A function step's `jssgTransform` that only renames a file an earlier
-/// dry-run step made moves it.
-#[test]
-fn a_dry_run_keeps_a_rename_only_jssg_transform_of_a_file_an_earlier_step_made() {
-    let h = Harness::new();
-    h.write("a.ts", "const a = 1;\n");
-    let report = h.dry_run(
-        r#"
-import { step, forEachFile } from "codemod/workflow";
-import { jssgTransform } from "codemod/ast-grep";
-export default async function main({ target }) {
-  await step("One", forEachFile("a.ts", (file) => file.rename("b.ts")));
-  await step("Two", async () => {
-    await jssgTransform((root) => { root.rename("c.ts"); return root.root().text(); }, `${target}/b.ts`, "typescript");
-  });
-}
-"#,
-    );
-    assert!(output(&report).is_ok(), "{:?}", report.ending);
-    let paths: Vec<String> = h
-        .events
-        .take()
-        .into_iter()
-        .filter_map(|event| match event {
-            Event::RunDiff { path, .. } => Some(path),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(paths, ["a.ts", "c.ts"]);
 }
 
 const CONSOLE_TO_LOGGER: &str = r#"{ id: "log", language: "javascript", rule: { pattern: "console.log($A)" }, fix: "logger.info($A)" }"#;
@@ -2751,60 +2753,6 @@ export default async function main() {
     );
 }
 
-/// Only jssg transforms from workflow.yaml (the translation's adapter) may
-/// change other files from a forEachFile callback; a callback of its own
-/// still may not, and what it tried is not written.
-#[test]
-fn a_for_each_file_callback_cannot_change_other_files_with_jssg_transform() {
-    let h = Harness::new();
-    h.write("a.ts", "const a = 1;\n");
-    h.write("other.ts", "const other = 1;\n");
-    let report = h.start(
-        r#"
-import { step, forEachFile } from "codemod/workflow";
-import { jssgTransform } from "codemod/ast-grep";
-export default async function main({ target }) {
-  await step("Edit", forEachFile("a.ts", async (file) => {
-    await jssgTransform((root) => root.root().text().replace("1", "2"), `${target}/other.ts`, "typescript");
-    file.write("const a = 2;\n");
-  }));
-}
-"#,
-        Value::Null,
-    );
-    let error = output(&report).unwrap_err();
-    assert!(
-        error.contains("jssgTransform() is not supported in forEachFile callbacks"),
-        "{error}"
-    );
-    assert_eq!(h.read("a.ts"), "const a = 1;\n");
-    assert_eq!(h.read("other.ts"), "const other = 1;\n");
-}
-
-#[test]
-fn a_function_step_renames_what_it_changes_with_jssg_transform() {
-    let h = Harness::new();
-    h.write("styles.less", "@color: red;\n");
-    let report = h.start(
-        r#"
-import { step } from "codemod/workflow";
-import { jssgTransform } from "codemod/ast-grep";
-export default async function main({ target }) {
-  await step("Rename", async () => {
-    await jssgTransform((root) => {
-      root.rename("styles.css");
-      return root.root().text().replace("@color", "--color");
-    }, `${target}/styles.less`, "css");
-  });
-}
-"#,
-        Value::Null,
-    );
-    assert!(output(&report).is_ok(), "{:?}", report.ending);
-    assert!(!h.exists("styles.less"));
-    assert_eq!(h.read("styles.css"), "--color: red;\n");
-}
-
 /// The YAML translation's adapter can only take the file its callback runs
 /// on: a callback that asks for another, in the target or outside it, is
 /// refused, and nothing is read or written through it.
@@ -2846,9 +2794,9 @@ export default async function main() {
     assert_eq!(h.read("other.ts"), "const other = 1;\n");
 }
 
-/// With several files in flight per worker, `jssgTransform` on other files
-/// is refused, and what it did is not written, even when other files of
-/// the step succeed.
+/// With several files in flight per worker, a 1.x transform's
+/// `jssgTransform` on other files is refused, and what it did is not
+/// written, even when other files of the step succeed.
 #[test]
 fn refused_jssg_transform_changes_are_not_written_with_concurrency() {
     let h = Harness::new();
@@ -2856,17 +2804,25 @@ fn refused_jssg_transform_changes_are_not_written_with_concurrency() {
     h.write("b.ts", "const b = 1;\n");
     h.write("c.ts", "const c = 1;\n");
     h.write("other.txt", "other\n");
+    h.bundle_file(
+        "scripts/t.ts",
+        r#"
+import { jssgTransform } from "codemod:ast-grep";
+export default async function t(root: any, options: any) {
+  if (root.filename().endsWith("a.ts")) {
+    await jssgTransform((other: any) => other.root().text() + "changed\n", `${options.targetDir}/other.txt`, "typescript");
+  }
+  return root.root().text().replace("1", "2");
+}
+"#,
+    );
     let report = h.start(
         r#"
 import { step, forEachFile } from "codemod/workflow";
-import { jssgTransform } from "codemod/ast-grep";
-export default async function main({ target }) {
-  return await step("Edit", forEachFile({ include: "*.ts", concurrency: 2 }, async (file) => {
-    if (file.path === "a.ts") {
-      await jssgTransform((root) => root.root().text() + "changed\n", `${target}/other.txt`, "typescript");
-    }
-    file.write(file.text.replace("1", "2"));
-  }));
+import { jssgFile } from "codemod/compat";
+import * as t from "./scripts/t.ts";
+export default async function main() {
+  return await step("Edit", forEachFile({ include: "*.ts", language: "typescript", concurrency: 2 }, (file) => jssgFile(t, file)));
 }
 "#,
         Value::Null,
@@ -2928,8 +2884,7 @@ export default async function main() {
 const LATER_STEPS_SEE_EARLIER_ONES: &str = r#"
 import { step, forEachFile } from "codemod/workflow";
 import { astGrep } from "codemod/ast-grep";
-import { jssgTransform } from "codemod/ast-grep";
-export default async function main({ target }) {
+export default async function main() {
   await step("One", forEachFile("**/*.ts", (file) => {
     if (file.path === "gone.ts") return file.delete();
     file.write(file.text.replace("1", "2"));
@@ -2940,9 +2895,7 @@ export default async function main({ target }) {
     return file.path;
   }));
   const rules = await step("Three", forEachFile(astGrep({ id: "let", language: "typescript", rule: { pattern: "const $A = 3" }, fix: "let $A = 3;" })));
-  await step("Four", async () => {
-    await jssgTransform((root) => root.root().text().replace("let", "var"), `${target}/a.ts`, "typescript");
-  });
+  await step("Four", forEachFile("a.ts", (file) => file.write(file.text.replace("let", "var"))));
   return { seen: seen.outputs, matches: rules.matches };
 }
 "#;

@@ -37,7 +37,9 @@ pub(crate) const ASSESS_MODULE: &str = "codemod-internal:assess";
 /// The globals of steps' and callbacks' isolates (`js/callback_globals.ts`).
 const CALLBACK_GLOBALS_MODULE: &str = "codemod-internal:callback-globals";
 
-/// What the YAML translation's callbacks run jssg transforms with.
+/// `codemod/compat`: what the YAML translation's callbacks run 1.x jssg
+/// transforms with. Also importable by this name, which workflows
+/// `codemod workflow upgrade` wrote before `codemod/compat` existed use.
 pub(crate) const JSSG_COMPAT_MODULE: &str = "codemod-internal:jssg-compat";
 
 /// Codemod 1.x compatibility (js/v1.ts): `codemod:metrics` in runs of a
@@ -172,8 +174,10 @@ pub(crate) fn isolate_modules() -> Vec<(String, String)> {
 
 /// Steps, callbacks and the files they import may import `codemod/deps`
 /// and `codemod/assess`, and `codemod/workflow` and `codemod/git` for
-/// helpers they share with the body. In TypeScript workflows
-/// `codemod/ast-grep` also has `astGrep`, as in the body. With `v1` (a run of a workflow.yaml,
+/// helpers they share with the body, and `codemod/compat` for 1.x jssg
+/// transforms. In TypeScript workflows `codemod/ast-grep` also has
+/// `astGrep`, as in the body, and its `jssgTransform` only runs inside a
+/// transform `codemod/compat` runs. With `v1` (a run of a workflow.yaml,
 /// a codemod 1.x package), also what 1.x transforms imported that 2.0
 /// removed: `codemod:metrics`, and the state functions of
 /// `codemod:workflow`. TypeScript workflows never get them.
@@ -188,6 +192,7 @@ pub(crate) fn isolate_codemod_modules(v1: bool) -> Vec<(&'static str, String)> {
         ("git", ISOLATE_GIT_MODULE.to_string()),
         ("deps", DEPENDENCIES_MODULE.to_string()),
         ("assess", ASSESS_MODULE.to_string()),
+        ("compat", JSSG_COMPAT_MODULE.to_string()),
     ];
     if v1 {
         modules.push(("metrics", V1_MODULE.to_string()));

@@ -1,17 +1,26 @@
-// `codemod-internal:jssg-compat`: a jssg transform module (the default
-// export `transform(root, options)`, and optionally `getSelector`) run from a
+// `codemod/compat`: a codemod 1.x jssg transform module (the default export
+// `transform(root, options)`, and optionally `getSelector`) run from a
 // `forEachFile` callback, as workflow.yaml's `js-ast-grep` step ran it.
 //
 // The YAML translation uses it: workflow.yaml runs, and what
 // `codemod workflow upgrade` writes for a transform a plain callback cannot
-// call (one that uses `root.rename()` or `jssgTransform`). This is an internal
-// adapter, not a public TypeScript API. Upgraded workflows call other
-// transforms from plain callbacks.
+// call (one that uses `root.rename()` or `jssgTransform`). It is for
+// migrating 1.x packages only; upgraded workflows call other transforms from
+// plain callbacks. Workflows `upgrade` wrote before it existed import it as
+// `codemod-internal:jssg-compat`, which is the same module.
+//
+// It gives a transform nothing a callback does not have: the same file,
+// target and sandbox. workflow.yaml's `fs` and workflow state belong to the
+// run, not to this module: in a TypeScript workflow a transform gets neither,
+// whatever options it is given (tasks/isolate.rs).
 // What it reproduces: the root the transform gets (with the step's semantic
 // analysis), `options.params`, `options.matrixValues`, `options.language`,
 // `options.targetDir` and `options.matches` (from `getSelector`, whose files
 // without a match are skipped), a string, `null` or `{ edit, data }` result,
 // `root.rename(path)`, and `jssgTransform` on other files.
+//
+// In a TypeScript workflow, `jssgTransform` from `codemod/ast-grep` only runs
+// while this module runs a transform (js/ast_grep.ts); anywhere else it throws.
 //
 // `jssgTransform` changes other files from a transform. The engine keeps
 // those changes with the step's other unwritten changes (`__jssgCompatHost`,
@@ -22,6 +31,20 @@
 
 import { parse } from "codemod/ast-grep";
 import { MARK_SYNTAX_RECOVERY } from "codemod-internal:orchestrator";
+
+/** Read by js/ast_grep.ts: how many 1.x transforms this module is running. */
+const LEGACY = Symbol.for("codemod.jssgCompat.running");
+
+/** Run `body` as a 1.x transform: `jssgTransform` works while it runs. */
+async function asLegacy<T>(body: () => T | Promise<T>): Promise<T> {
+  const running = globalThis as Record<symbol, number | undefined>;
+  running[LEGACY] = (running[LEGACY] ?? 0) + 1;
+  try {
+    return await body();
+  } finally {
+    running[LEGACY] = (running[LEGACY] ?? 1) - 1;
+  }
+}
 
 /** A jssg transform module, imported as a namespace. */
 export interface JssgModule {
@@ -138,9 +161,8 @@ async function apply(
     },
   });
   if (root._jssgHasSyntaxErrors()) file[MARK_SYNTAX_RECOVERY]?.();
-  const result: unknown = await (transform as (root: unknown, options: unknown) => unknown)(
-    view,
-    transformOptions,
+  const result: unknown = await asLegacy(() =>
+    (transform as (root: unknown, options: unknown) => unknown)(view, transformOptions),
   );
   let edit: unknown = result;
   let data: unknown;

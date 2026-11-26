@@ -84,8 +84,9 @@ javascript! {
     pub(crate) fn isolate_workflow_module = include_str!("js/isolate_workflow.ts"), "isolate_workflow.ts"
 }
 javascript! {
-    /// `codemod-internal:jssg-compat` in isolates: a jssg transform module
-    /// run from a `forEachFile` callback, for the YAML translation.
+    /// `codemod/compat` (also `codemod-internal:jssg-compat`) in isolates: a
+    /// 1.x jssg transform module run from a `forEachFile` callback, for the
+    /// YAML translation.
     pub(crate) fn jssg_compat_module = include_str!("js/jssg_compat.ts"), "jssg_compat.ts"
 }
 javascript! {

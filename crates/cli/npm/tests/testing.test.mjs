@@ -694,6 +694,107 @@ export default async function main() {}
     );
   });
 
+  test(`${host}: jssgTransform was removed from workflows`, HOSTS[host], async () => {
+    const imported = join(
+      scratch({
+        "workflow.ts": `
+import { step } from "codemod/workflow";
+import { jssgTransform } from "codemod/ast-grep";
+export default async function main() {}
+`,
+      }),
+      "workflow.ts",
+    );
+    await assert.rejects(
+      runWorkflow(imported, { target: { "a.ts": "a\n" } }),
+      /'jssgTransform' was removed in codemod 2\.0/,
+    );
+    // Reached anyway, it throws, and changes nothing.
+    const reached = join(
+      scratch({
+        "workflow.ts": `
+import { step } from "codemod/workflow";
+import * as sg from "codemod/ast-grep";
+export default async function main({ target }: { target: string }) {
+  return await step("Edit", async () => {
+    try {
+      await sg.jssgTransform(async (root: any) => "changed\\n", target + "/a.ts", "typescript");
+      return "ran";
+    } catch (error) {
+      return String((error as Error).message);
+    }
+  });
+}
+`,
+      }),
+      "workflow.ts",
+    );
+    const result = await runWorkflow(reached, { target: { "a.ts": "a\n" } });
+    assert.equal(result.status, "succeeded", result.error);
+    assert.match(result.output, /^jssgTransform\(\) was removed in codemod 2\.0/);
+    assert.deepEqual(result.files, { "a.ts": "a\n" });
+  });
+
+  test(
+    `${host}: codemod/compat runs 1.x transforms, also by its old name`,
+    HOSTS[host],
+    async () => {
+      for (const module of ["codemod/compat", "codemod-internal:jssg-compat"]) {
+        const path = join(
+          scratch({
+            "scripts/rename.ts": `
+export default function transform(root: any, options: any) {
+  root.rename(root.filename().replace(/\\.less$/, ".css"));
+  return root.root().text().replace("@color", "--color") + "/* " + options.params.note + " */\\n";
+}
+`,
+            "scripts/cross.ts": `
+import { jssgTransform } from "codemod:ast-grep";
+export default async function transform(root: any, options: any) {
+  if (!root.filename().endsWith("a.ts")) return null;
+  await jssgTransform(async (other: any) => other.root().text() + "touched\\n", options.targetDir + "/other.txt", "typescript");
+  return null;
+}
+`,
+            "workflow.ts": `
+import { step, forEachFile } from "codemod/workflow";
+import { jssgFile } from ${JSON.stringify(module)};
+import * as rename from "./scripts/rename.ts";
+import * as cross from "./scripts/cross.ts";
+export default async function main() {
+  await step("Rename", forEachFile({ include: "*.less", language: "css" }, (file) => jssgFile(rename, file, { params: { note: "moved" } })));
+  const crossed = await step("Cross", forEachFile({ include: "*.ts", language: "typescript" }, (file) => jssgFile(cross, file)));
+  return crossed.failures.map((failure) => failure.path + ": " + failure.error);
+}
+`,
+          }),
+          "workflow.ts",
+        );
+        const result = await runWorkflow(path, {
+          target: {
+            "styles.less": "@color: red;\n",
+            "a.ts": "a\n",
+            "b.ts": "b\n",
+            "other.txt": "other\n",
+          },
+        });
+        assert.equal(result.status, "succeeded", `${module}: ${result.error}`);
+        assert.equal(result.files["styles.css"], "--color: red;\n/* moved */\n", module);
+        assert.equal(result.files["styles.less"], undefined, module);
+        if (host === "quickjs") {
+          // The CLI runs a 1.x transform's jssgTransform, as workflow.yaml did.
+          assert.deepEqual(result.output, [], module);
+          assert.equal(result.files["other.txt"], "other\ntouched\n", module);
+        } else {
+          // The Node.js host never ran it.
+          assert.equal(result.output.length, 1, module);
+          assert.match(result.output[0], /^a\.ts: .*the Node\.js host does not run it/, module);
+          assert.equal(result.files["other.txt"], "other\n", module);
+        }
+      }
+    },
+  );
+
   test(
     `${host}: ast-grep rules run inline, built from params, and imported from YAML`,
     HOSTS[host],

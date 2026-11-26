@@ -136,8 +136,10 @@ impl RolldownBundler {
 fn externals(entry: &Path, entry_externals: Vec<String>) -> IsExternal {
     let runtime: HashSet<String> = supported_runtime_external_modules()
         .into_iter()
-        // What the YAML translation's callbacks use; the engine has it.
-        .chain(["codemod-internal:jssg-compat".to_string()])
+        // What the YAML translation's callbacks use, by its name and the
+        // one workflows upgraded before `codemod/compat` existed use; the
+        // engine has it.
+        .chain(["codemod/compat", "codemod-internal:jssg-compat"].map(String::from))
         .collect();
     let entry_externals: HashSet<String> = entry_externals.into_iter().collect();
     let entry = std::fs::canonicalize(entry).unwrap_or_else(|_| entry.to_path_buf());

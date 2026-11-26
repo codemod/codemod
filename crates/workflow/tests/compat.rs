@@ -1088,6 +1088,111 @@ fn a_yaml_transform_changes_other_files_with_jssg_transform() {
     assert_eq!(h.engine_summary_diffs(), 4);
 }
 
+/// What `codemod workflow upgrade` writes for a transform that changes
+/// other files with `jssgTransform` runs it through `jssgFile` from
+/// `codemod/compat`, as workflow.yaml did. A workflow upgraded before
+/// `codemod/compat` existed imports it as `codemod-internal:jssg-compat`,
+/// and runs the same.
+#[test]
+fn an_upgraded_workflow_runs_a_cross_file_transform_through_codemod_compat() {
+    let upgraded = {
+        let h = Harness::new();
+        h.bundle_file("scripts/codemod.ts", CROSS_FILE);
+        h.bundle_file(
+            "workflow.yaml",
+            "version: \"1\"\nnodes:\n  - id: apply\n    name: Apply\n    steps:\n      - name: Transform\n        js-ast-grep:\n          js_file: scripts/codemod.ts\n          include: [\"src/**/*.ts\"]\n",
+        );
+        let translated =
+            codemod_workflow::compat::upgrade_file(&h.bundle.path().join("workflow.yaml")).unwrap();
+        assert!(translated.files.is_empty(), "{:?}", translated.files);
+        translated.source
+    };
+    assert!(
+        upgraded.contains("import { jssgFile } from \"codemod/compat\";"),
+        "{upgraded}"
+    );
+    let old = upgraded.replace("\"codemod/compat\"", "\"codemod-internal:jssg-compat\"");
+    for source in [upgraded.as_str(), old.as_str()] {
+        let h = Harness::new();
+        cross_file_target(&h);
+        h.bundle_file("scripts/codemod.ts", CROSS_FILE);
+        let report = h.start(source, json!({ "replacement": "NEW" }));
+        assert!(output(&report).is_ok(), "{source}\n{:?}", report.ending);
+        assert_eq!(
+            h.read("src/b.ts"),
+            "// touch: shared/index.ts\nconst b = 'NEW';\n// touched by a.ts\n",
+            "{source}"
+        );
+        let index = h.read("shared/index.ts");
+        let mut lines: Vec<&str> = index.lines().collect();
+        lines.sort();
+        assert_eq!(
+            lines,
+            ["// touched by a.ts", "// touched by b.ts", "export {};"],
+            "{source}"
+        );
+        assert!(!h.exists("src/styles.less"), "{source}");
+        assert_eq!(h.read("src/styles.css"), "--color: red;\n", "{source}");
+    }
+}
+
+/// `codemod/compat` gives a TypeScript workflow's transforms nothing
+/// workflow.yaml runs have and callbacks do not: `getState` (even with
+/// `v1State`), `codemod:metrics`, and `fs` writes stay out of reach, and
+/// `jssgTransform` stays inside the target.
+#[test]
+fn codemod_compat_does_not_give_transforms_workflow_yaml_s_access() {
+    let cases = [
+        (
+            "import { getState } from \"codemod:workflow\";\nexport default function t() { return getState(\"x\") ?? null; }\n",
+            "Could not find export 'getState'",
+        ),
+        (
+            "import { useMetricAtom } from \"codemod:metrics\";\nexport default function t() { useMetricAtom(\"m\").increment(); return null; }\n",
+            "codemod:metrics",
+        ),
+        (
+            "import { writeFileSync } from \"fs\";\nexport default function t(root: any) { writeFileSync(root.filename(), \"x\"); return null; }\n",
+            "fs is not available in 2.0 workflows",
+        ),
+        (
+            "import { jssgTransform } from \"codemod:ast-grep\";\nexport default async function t() { await jssgTransform((r: any) => \"x\", \"../outside.ts\", \"typescript\"); return null; }\n",
+            "is outside the target directory",
+        ),
+    ];
+    for (transform, expected) in cases {
+        let h = Harness::new();
+        h.write("a.ts", "const a = 1;\n");
+        h.bundle_file("scripts/t.ts", transform);
+        h.bundle_file(
+            "workflow.ts",
+            r#"
+import { forEachFile, step } from "codemod/workflow";
+import { jssgFile } from "codemod/compat";
+import * as t from "./scripts/t.ts";
+
+export default async function main() {
+  await step("T", forEachFile({ include: "a.ts" }, (file) => jssgFile(t, file, { v1State: { x: "leaked" } })));
+}
+"#,
+        );
+        // Refused when the workflow is built, or when the transform runs.
+        let error = match codemod_workflow::load_workflow(&h.bundle.path().join("workflow.ts")) {
+            Err(error) => error.to_string(),
+            Ok(workflow) => output(&h.start_loaded(workflow, Value::Null, false)).unwrap_err(),
+        };
+        assert!(error.contains(expected), "{transform}: {error}");
+        assert_eq!(h.read("a.ts"), "const a = 1;\n", "{transform}");
+        assert!(!h
+            .target
+            .path()
+            .parent()
+            .unwrap()
+            .join("outside.ts")
+            .exists());
+    }
+}
+
 /// A dry run writes nothing, and reports each changed file once, with
 /// every change made to it.
 #[test]

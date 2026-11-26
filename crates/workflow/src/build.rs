@@ -215,6 +215,11 @@ pub fn module_class(specifier: &str) -> Result<ModuleClass, String> {
         if name.starts_with("ast-grep/langs/") || name.starts_with("langs/") {
             return Ok(ModuleClass::Pure);
         }
+        // `jssgFile` and `jssgWouldChange` run 1.x transforms on a
+        // callback's file.
+        if name == "compat" {
+            return Ok(ModuleClass::StepsOnly);
+        }
         if name == "metrics" {
             return Err(format!(
                 "'{specifier}' was removed: a transform reports counts by returning `{{ edit, data }}`, and a callback returns them as its output"
@@ -358,6 +363,11 @@ const MOVED_TO_GIT: &[&str] = &["branch", "commit", "pullRequest"];
 /// Exports that moved from `codemod/workflow` to `codemod/ast-grep`.
 const MOVED_TO_AST_GREP: &[&str] = &["astGrep"];
 
+/// The build error for importing `jssgTransform` in a workflow file. Files
+/// it imports may still: a 1.x transform that calls it runs through
+/// `jssgFile`, and only there does it run (js/ast_grep.ts).
+const JSSG_TRANSFORM_REMOVED: &str = "'jssgTransform' was removed in codemod 2.0: change each file from its own forEachFile callback (file.write(), file.rename()), or create files with codemod/files. A 1.x transform that calls it runs through jssgFile from \"codemod/compat\"";
+
 /// Where an export that moved out of `codemod/workflow` went.
 fn moved_from_workflow(name: &str) -> Option<&'static str> {
     if MOVED_TO_GIT.contains(&name) {
@@ -446,6 +456,10 @@ pub fn build(file: &str, source: &str) -> Result<Built, BuildError> {
                                     return Err(analysis
                                         .error(s.span.start, moved_message(&imported, moved_to)));
                                 }
+                            }
+                            if imported == "jssgTransform" && is_ast_grep_module(&module) {
+                                return Err(analysis
+                                    .error(s.span.start, JSSG_TRANSFORM_REMOVED.to_string()));
                             }
                             let line = format!(
                                 "import {{ {imported} as {} }} from {:?};",

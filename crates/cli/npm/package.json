@@ -27,6 +27,10 @@
     "./ast-grep/langs/*": {
       "types": "./types/langs/*.d.ts"
     },
+    "./compat": {
+      "types": "./types/compat.d.ts",
+      "default": "./runtime/compat.mjs"
+    },
     "./deps": {
       "types": "./types/deps.d.ts",
       "default": "./runtime/deps.mjs"

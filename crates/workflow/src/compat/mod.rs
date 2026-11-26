@@ -1605,7 +1605,7 @@ impl Generator {
             let adapter: Vec<&str> = self.adapter.iter().copied().collect();
             let _ = writeln!(
                 source,
-                "import {{ {} }} from \"codemod-internal:jssg-compat\";",
+                "import {{ {} }} from \"codemod/compat\";",
                 adapter.join(", ")
             );
         }

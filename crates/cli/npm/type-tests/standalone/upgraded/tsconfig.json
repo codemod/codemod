@@ -8,7 +8,7 @@
     "types": [],
     "skipLibCheck": false
   },
-  // What `codemod workflow upgrade` writes, with only `codemod/workflow` and
-  // `codemod/ast-grep` imported, plus fixture types for the private compat helpers.
+  // What `codemod workflow upgrade` writes: `codemod/workflow`,
+  // `codemod/ast-grep`, and `codemod/compat` for the transforms that need it.
   "include": ["./*.ts", "./src/*.ts"]
 }

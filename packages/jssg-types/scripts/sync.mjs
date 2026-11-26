@@ -29,3 +29,15 @@ const rename = (dir) => {
   }
 };
 rename(target);
+
+// This package is for code written against codemod 1.x, standalone jssg
+// transforms included: it keeps declaring 1.x's `jssgTransform`, which the
+// `codemod` package declares only in `codemod/compat`.
+const index = join(target, "index.d.ts");
+const reference = '/// <reference path="modules/ast-grep.d.ts" />\n';
+const indexText = readFileSync(index, "utf8");
+if (!indexText.includes(reference)) throw new Error(`${index} no longer references ast-grep`);
+writeFileSync(
+  index,
+  indexText.replace(reference, `${reference}/// <reference path="compat.d.ts" />\n`),
+);

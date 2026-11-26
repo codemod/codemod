@@ -96,9 +96,14 @@ export function kind(language: string, kindName: string): number {
   return addon().kind(language, kindName);
 }
 
+/**
+ * Codemod 1.x's `jssgTransform`, which 2.0 workflows do not have. Exported
+ * so a 1.x transform that imports it loads; the Node.js host never runs it,
+ * not even in a transform `jssgFile` (`codemod/compat`) runs.
+ */
 export function jssgTransform(): never {
   throw new Error(
-    "jssgTransform() is not supported in forEachFile callbacks yet; change each file from its own callback",
+    "jssgTransform() was removed in codemod 2.0, and the Node.js host does not run it: change each file from its own forEachFile callback (file.write(), file.rename()), or create files with codemod/files. A 1.x transform that calls it runs under the codemod CLI (codemod jssg run, a workflow.yaml js-ast-grep step, or jssgFile from codemod/compat)",
   );
 }
 
