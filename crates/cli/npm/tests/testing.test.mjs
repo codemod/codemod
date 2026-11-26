@@ -799,10 +799,39 @@ export default async function main() {
       assert.equal(counted.matches, 4);
       assert.deepEqual(counted.findings, {
         records: [
-          { path: "a.js", ruleId: "todo", pass: 1, language: "javascript", range: { start: 0, end: 6 }, outcome: "detected" },
-          { path: "b.js", ruleId: "log", pass: 1, language: "javascript", range: { start: 0, end: 27 }, outcome: "fixed" },
-          { path: "b.js", ruleId: "log", pass: 1, language: "javascript", range: { start: 12, end: 26 }, outcome: "skipped", reason: "overlapping-edit" },
-          { path: "b.js", ruleId: "todo", pass: 1, language: "javascript", range: { start: 29, end: 35 }, outcome: "detected" },
+          {
+            path: "a.js",
+            ruleId: "todo",
+            pass: 1,
+            language: "javascript",
+            range: { start: 0, end: 6 },
+            outcome: "detected",
+          },
+          {
+            path: "b.js",
+            ruleId: "log",
+            pass: 1,
+            language: "javascript",
+            range: { start: 0, end: 27 },
+            outcome: "fixed",
+          },
+          {
+            path: "b.js",
+            ruleId: "log",
+            pass: 1,
+            language: "javascript",
+            range: { start: 12, end: 26 },
+            outcome: "skipped",
+            reason: "overlapping-edit",
+          },
+          {
+            path: "b.js",
+            ruleId: "todo",
+            pass: 1,
+            language: "javascript",
+            range: { start: 29, end: 35 },
+            outcome: "detected",
+          },
         ],
         omitted: 0,
       });

@@ -797,7 +797,10 @@ declare module "codemod:workflow" {
     : AstGrepResult;
 
   /** What `forEachFile(selector, astGrep(rules), reducer, initial)` gives. */
-  export type AstGrepReducedResult<Reduced, Findings extends boolean = false> = AstGrepResultOf<Findings> & {
+  export type AstGrepReducedResult<
+    Reduced,
+    Findings extends boolean = false,
+  > = AstGrepResultOf<Findings> & {
     reduced: Reduced;
   };
 

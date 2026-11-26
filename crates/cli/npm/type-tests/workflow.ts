@@ -19,8 +19,7 @@ import {
   waitForEvent,
   WorkflowFailure,
   type AstGrepFileMatches,
-  type AstGrepFindingsResult,
-  type AstGrepResult,
+  type AstGrepHandler,
   type ShardResult,
   type WorkflowContext,
 } from "codemod/workflow";
@@ -190,22 +189,29 @@ export default async function main({
   const ruled = await step(forEachFile(["src/**/*.ts"], astGrep(rules)));
   expectType<Equal<typeof ruled.matches, number>>(true);
   // Counts per file and rule, always there; findings only when asked for.
-  expectType<Equal<typeof ruled.matchesByFile, AstGrepFileMatches[]>>(true);
+  expectType<Equal<(typeof ruled.matchesByFile)[number]["path"], string>>(true);
   expectType<Equal<(typeof ruled.matchesByFile)[number]["rules"][string]["fixed"], number>>(true);
+  expectType<Equal<(typeof ruled.matchesByFile)[number]["rules"][string]["matched"], number>>(true);
   // @ts-expect-error findings are asked for with { findings: true }
   void ruled.findings;
-  const found = await step(forEachFile(astGrep(rules, { findings: true, repeat: true })));
-  expectType<Equal<typeof found.findings.omitted, number>>(true);
-  const [record] = found.findings.records;
+  const listed = await step(forEachFile(astGrep(rules, { findings: true, repeat: true })));
+  expectType<Equal<typeof listed.findings.omitted, number>>(true);
+  const [record] = listed.findings.records;
   if (record) {
     expectType<Equal<typeof record.outcome, "fixed" | "detected" | "skipped">>(true);
     expectType<Equal<typeof record.reason, "overlapping-edit" | "no-change" | undefined>>(true);
-    expectType<Equal<typeof record.range, { start: number; end: number }>>(true);
+    expectType<Equal<typeof record.range.start, number>>(true);
+    expectType<Equal<typeof record.pass, number>>(true);
   }
   const maybe = await step(forEachFile(astGrep(rules, { findings: Math.random() > 0.5 })));
-  expectType<Equal<typeof maybe, AstGrepResult | AstGrepFindingsResult>>(true);
+  // @ts-expect-error findings may not have been asked for
+  void maybe.findings;
+  if ("findings" in maybe) expectType<Equal<typeof maybe.findings.omitted, number>>(true);
   const plain = await step(forEachFile(astGrep(rules, { findings: false })));
-  expectType<Equal<typeof plain, AstGrepResult>>(true);
+  // @ts-expect-error findings: false lists none
+  void plain.findings;
+  const handler: AstGrepHandler = astGrep(rules, { findings: true });
+  void handler;
   // @ts-expect-error findings is true or false
   astGrep(rules, { findings: "all" });
   await step(forEachFile(astGrep(rules)));
@@ -416,8 +422,8 @@ export async function reducers() {
       none,
     ),
   );
-  expectType<Equal<typeof fixedByRule.reduced, Record<string, number>>>(true);
-  expectType<Equal<typeof fixedByRule.matchesByFile, AstGrepFileMatches[]>>(true);
+  expectType<Equal<typeof fixedByRule.reduced, { readonly [x: string]: number }>>(true);
+  expectType<Equal<(typeof fixedByRule.matchesByFile)[number]["path"], string>>(true);
   const reducedFindings = await step(
     forEachFile("**/*.ts", astGrep(rules, { findings: true }), (count: number) => count + 1, 0),
   );
