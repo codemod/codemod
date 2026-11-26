@@ -299,6 +299,44 @@ impl HostedRun {
         Ok(committed)
     }
 
+    /// Commit what the step at `position` staged (an `astGrep` step run with
+    /// `stage`, once the host's reducer is done), with the files its reducer
+    /// created, through the same checks as every commit. Returns the
+    /// `changes`.
+    pub fn commit_staged(
+        &self,
+        position: u64,
+        label: String,
+        created: Vec<(String, String)>,
+    ) -> Result<Value, String> {
+        self.open().map_err(|e| e.to_string())?;
+        let mut planned = self
+            .context
+            .staged
+            .take(position)
+            .ok_or_else(|| format!("step {position} has no staged changes"))?;
+        planned.extend(
+            created
+                .into_iter()
+                .map(|(path, text)| crate::tasks::changes::PlannedChange::create(path, text)),
+        );
+        let task = TaskContext {
+            run: &self.context,
+            position,
+            label,
+            cancel: Arc::clone(&self.context.cancel),
+            since: None,
+            alongside: false,
+        };
+        crate::tasks::changes::commit(&task, &planned, self.context.dry_run)
+    }
+
+    /// Drop what the step at `position` staged: its reducer failed, or the
+    /// step ran out of time, so nothing it planned is written.
+    pub fn discard_staged(&self, position: u64) {
+        self.context.staged.take(position);
+    }
+
     /// Answer an `assess()` call of the step at `position` (the request as
     /// `codemod/assess` sends it). Blocks until the model answers. Returns
     /// `{ ok: true, value }` or `{ ok: false, error }` as JSON.

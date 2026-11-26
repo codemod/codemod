@@ -63,6 +63,37 @@ export default async function main({ params }: { params: { to?: string } }) {
 }
 `;
 
+/**
+ * An edit, then astGrep rules whose reducer creates a file and throws
+ * (caught), then what the files read: the edit, and nothing of the rules'
+ * step, its fixes or the file its reducer made.
+ */
+const FAILING_AST_GREP_REDUCER = `
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
+import { files } from "codemod/files";
+export default async function main() {
+  await step("Edit", forEachFile("b.js", (file) => file.write(file.text.replace("old", "fresh"))));
+  let error = "";
+  try {
+    await step("Rules", forEachFile(
+      "**/*.js",
+      astGrep({ id: "no-var", language: "javascript", rule: { pattern: "var $A = $B" }, fix: "let $A = $B;" }),
+      (count: number, file, path) => {
+        if (path === "a.js") files.create("made.txt", "made\\n");
+        if (path === "b.js") throw new Error("no thanks");
+        return count + file.rules["no-var"].fixed;
+      },
+      0,
+    ));
+  } catch (cause) {
+    error = (cause as Error).message;
+  }
+  const after = await step("After", forEachFile("**/*.js", (file) => file.text));
+  return { error, after: after.outputs };
+}
+`;
+
 function workflow() {
   return join(scratch({ "workflow.ts": WORKFLOW }), "workflow.ts");
 }
@@ -841,6 +872,26 @@ export default async function main() {
     },
   );
 
+  test(
+    `${host}: a failing astGrep reducer leaves the step's files untouched`,
+    HOSTS[host],
+    async () => {
+      const result = await runWorkflow(
+        join(scratch({ "workflow.ts": FAILING_AST_GREP_REDUCER }), "workflow.ts"),
+        {
+          target: { "a.js": "var a = 1;\n", "b.js": "var b = 1;\nold();\n" },
+        },
+      );
+      assert.equal(result.status, "succeeded", result.error);
+      assert.match(result.output.error, /the reducer failed: .*no thanks/);
+      // What the steps after it read: the edit before it, none of its fixes.
+      assert.deepEqual(result.output.after, ["var a = 1;\n", "var b = 1;\nfresh();\n"]);
+      assert.equal(result.files["a.js"], "var a = 1;\n");
+      assert.equal(result.files["b.js"], "var b = 1;\nfresh();\n");
+      assert.equal(result.files["made.txt"], undefined);
+    },
+  );
+
   test(`${host}: astGrep is not a step on its own`, HOSTS[host], async () => {
     const path = join(
       scratch({
@@ -1134,6 +1185,30 @@ export default async function main() {
       .filter((event) => event.event === "run_diff")
       .map((event) => event.path);
     assert.deepEqual(diffs, ["a.ts", "gone.ts", "new.ts", "old.ts"]);
+  },
+);
+
+test(
+  "node: in a dry run, a failing astGrep reducer adds nothing to the overlay",
+  HOSTS.node,
+  async () => {
+    const { runWorkflow: runOnHost } = await import("../runtime/host.mjs");
+    const path = join(scratch({ "workflow.ts": FAILING_AST_GREP_REDUCER }), "workflow.ts");
+    const files = { "a.js": "var a = 1;\n", "b.js": "var b = 1;\nold();\n" };
+    const dry = scratch(files);
+    const result = await runOnHost(path, { target: dry, dryRun: true });
+    assert.equal(result.status, "succeeded", result.error);
+    assert.match(result.output.error, /the reducer failed: .*no thanks/);
+    // Later steps read the earlier step's edit from the overlay, and none of
+    // the failed step's.
+    assert.deepEqual(result.output.after, ["var a = 1;\n", "var b = 1;\nfresh();\n"]);
+    for (const [file, text] of Object.entries(files)) {
+      assert.equal(readFileSync(join(dry, file), "utf8"), text);
+    }
+    const diffs = result.events
+      .filter((event) => event.event === "run_diff")
+      .map((event) => event.path);
+    assert.deepEqual(diffs, ["b.js"]);
   },
 );
 

@@ -183,6 +183,10 @@ pub(crate) struct RunContext {
     pub interruption: Mutex<Option<Interruption>>,
     /// The run's `assess()` calls: usage by step, and the import graph.
     pub assess: crate::assess::RunAssess,
+    /// Changes a step planned but has not committed, by position: an
+    /// `astGrep` step with a reducer on a host that folds in place (the
+    /// Node.js host) commits them only once the reducer is done.
+    pub staged: crate::tasks::changes::Staged,
     /// Checks for uncommitted changes before the run first changes its
     /// target; `None` when nothing is checked (dry runs, tests, resumes,
     /// `--allow-dirty`). Shared with nested codemods.
@@ -395,6 +399,7 @@ impl RunContext {
             stopped: AtomicBool::new(false),
             interruption: Mutex::new(None),
             assess: Default::default(),
+            staged: Default::default(),
             write_gate: self.write_gate.clone(),
             key_prefix,
             trusted: self.trusted,

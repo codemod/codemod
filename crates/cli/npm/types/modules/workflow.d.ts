@@ -510,8 +510,9 @@ declare module "codemod:workflow" {
    * file's counts (its `matchesByFile` entry) into one value with `reducer`,
    * starting from `initial` (JSON). Files are folded in path order; files
    * with no match and no fix, and files that failed, are not. The step's
-   * result has the value as `reduced`, besides the counts. Write the reducer
-   * inline or import it from its file, as for callbacks.
+   * result has the value as `reduced`, besides the counts. A reducer that
+   * throws fails the step, and none of the rules' fixes are written. Write
+   * the reducer inline or import it from its file, as for callbacks.
    *
    * @example
    * ```ts
@@ -782,6 +783,9 @@ declare module "codemod:workflow" {
      * What each rule matched and fixed, per file, in path order (paths
      * relative to the target). Only files and rules with a match or a fix
      * are listed; files in `failures` are not.
+     *
+     * A resumed run replays steps as they were recorded: a step recorded by
+     * an earlier 2.0 alpha has none, so check for it there.
      */
     matchesByFile: AstGrepFileMatches[];
   }

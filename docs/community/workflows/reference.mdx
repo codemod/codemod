@@ -473,6 +473,10 @@ result.findings;
 
 Without `findings`, nothing per match is kept: the step only adds up the counts.
 
+<Note>
+A resumed run replays a finished step's result as it was recorded. An `astGrep` step recorded by an earlier 2.0 alpha has no `matchesByFile` (nor `findings` or `reduced`), even though the types now say it does: check for it before using it, or start a new run to get the counts. Changing the step (its rules, selector or options) runs it again.
+</Note>
+
 #### Reducing per-file counts
 
 Give a [reducer](#reducing-outputs) after `astGrep(rules)` to fold each file's `matchesByFile` entry into one value, as a callback's outputs are folded: `forEachFile(selector, astGrep(rules), reducer, initial)`. The reducer gets each file's `{ path, rules }` and its path, in path order. Files with no match and no fix, and files that failed, are not folded; the counts are folded whatever `findings` leaves out. The result has the value as `reduced`, beside the counts (and `findings` when asked for).
@@ -491,7 +495,7 @@ const { reduced } = await step(forEachFile(
 reduced; // { "app": 12, "ui": 3 }
 ```
 
-The reducer is written inline or imported, and runs as a callback reducer does. With the CLI, a reducer that throws fails the step before the rules' fixes are written; on the Node.js host it runs after the engine wrote them, so the step fails with them written.
+The reducer is written inline or imported, and runs as a callback reducer does. A reducer that throws fails the step, and none of the rules' fixes (nor files the reducer created) are written, with the CLI and on the Node.js host alike.
 
 These are errors: importing `astGrep` from `codemod/workflow` (a build error: `'astGrep' moved to "codemod/ast-grep": import { astGrep } from "codemod/ast-grep"`), a path given to `astGrep` (a build error: `astGrep takes rules, not a file path: add import config from "./rules/config.yml" at the top of the workflow and write astGrep(config), so the build can include the file when publishing`; a path that only shows up at run time fails the step with the same advice), a YAML file imported by name, as a namespace, or from an npm package, `step(astGrep(rules))` (`astGrep(...) is not a step on its own`), and file options given to `astGrep` instead of the selector (`astGrep: 'include' goes in forEachFile's selector`).
 

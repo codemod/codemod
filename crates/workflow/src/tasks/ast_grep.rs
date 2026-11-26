@@ -51,6 +51,13 @@ pub(crate) struct Request {
     /// Node.js host) fold themselves and leave this out.
     #[serde(default)]
     reduce: Option<Reduce>,
+    /// Set by hosts that fold the reducer in place (the Node.js host):
+    /// stage the edits for the step's position instead of committing them,
+    /// and leave `changes` out. The host commits them (`commit_staged`)
+    /// once its reducer is done, or drops them when it fails, so a failing
+    /// reducer writes nothing, as with the CLI.
+    #[serde(default)]
+    stage: bool,
 }
 
 pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
@@ -232,8 +239,13 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
         }
         None => None,
     };
-    let applied = changes::commit(task, &planned, run.dry_run)?;
     let failed = failures.len();
+    let applied = if request.stage {
+        run.staged.put(task.position, planned);
+        Value::Null
+    } else {
+        changes::commit(task, &planned, run.dry_run)?
+    };
     let mut result = json!({
         "changes": applied,
         "matches": matches,

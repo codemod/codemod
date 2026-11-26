@@ -3321,6 +3321,35 @@ fn an_ast_grep_reducer_folds_each_files_counts_in_path_order() {
     assert_eq!(h.read("a.js"), "let a = 1;\nlet b = 2;\n");
 }
 
+/// In a dry run, a reducer that throws adds nothing to the overlay: the
+/// steps after it read the earlier edit and none of the failed step's.
+#[test]
+fn in_a_dry_run_a_failing_ast_grep_reducer_adds_nothing() {
+    let h = Harness::new();
+    h.write("a.js", "var a = 1;\n");
+    h.write("b.js", "var b = 1;\nold();\n");
+    let report = h.dry_run(&format!(
+        r#"
+import {{ step, forEachFile }} from "codemod/workflow";
+import {{ astGrep }} from "codemod/ast-grep";
+export default async function main() {{
+  await step("Edit", forEachFile("b.js", (file) => file.write(file.text.replace("old", "fresh"))));
+  let error = "";
+  try {{
+    await step("Rules", forEachFile("**/*.js", astGrep({NO_VAR}), (n, file, path) => {{ if (path === "b.js") throw new Error("no thanks"); return n + 1; }}, 0));
+  }} catch (cause) {{ error = cause.message; }}
+  const after = await step("After", forEachFile("**/*.js", (file) => file.text));
+  return [error.includes("the reducer failed"), after.outputs];
+}}
+"#
+    ));
+    assert_eq!(
+        output(&report).unwrap(),
+        json!([true, ["var a = 1;\n", "var b = 1;\nfresh();\n"]])
+    );
+    assert_eq!(h.read("b.js"), "var b = 1;\nold();\n");
+}
+
 /// A reducer that throws fails the step before anything is written.
 #[test]
 fn an_ast_grep_reducer_that_throws_writes_nothing() {

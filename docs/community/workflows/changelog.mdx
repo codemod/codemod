@@ -38,7 +38,7 @@ See [Codemod API stability](/community/api-stability) for the compatibility guar
 
 **New**
 
-- **`astGrep` results count per file and rule.** `matchesByFile` lists, in path order, each file a rule matched or fixed: `{ path, rules: { [ruleId]: { matched, fixed } } }`. `matched` is the first pass's matches, `fixed` the fixes applied over every pass that changed the file (planned, in a dry run). `matches`, `changes` and `failures` are unchanged. Results of steps recorded before this replay as they were recorded, without `matchesByFile`. See [Counts per file and rule](/community/workflows/reference#counts-per-file-and-rule).
+- **`astGrep` results count per file and rule.** `matchesByFile` lists, in path order, each file a rule matched or fixed: `{ path, rules: { [ruleId]: { matched, fixed } } }`. `matched` is the first pass's matches, `fixed` the fixes applied over every pass that changed the file (planned, in a dry run). `matches`, `changes` and `failures` are unchanged. Results of steps recorded before this replay as they were recorded, without `matchesByFile`: a resumed run should check for it (or start a new run). See [Counts per file and rule](/community/workflows/reference#counts-per-file-and-rule).
 - **`astGrep(rules, { findings: true })`** lists the matches as `findings.records`: path, rule, pass, language, byte range, and whether each was fixed, detected (no fix) or skipped (`reason: "overlapping-edit"`). At most 1000 records, with the rest counted in `omitted`. See [Findings](/community/workflows/reference#findings).
 </Update>
 
