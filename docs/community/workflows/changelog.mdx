@@ -58,6 +58,34 @@ See [Codemod API stability](/community/api-stability) for the compatibility guar
 
   See [1.x compatibility APIs](/community/workflows/migrate#1x-compatibility-apis) for where each works.
 
+- **`agent` and `codemod/assess` moved to `codemod/ai`, and `assess` is now `ask`.** `agent`, `ask` and the question builders (`yesNo`, `choice`, `number`, `list`) come from one experimental module, `codemod/ai`. The option and result types moved with them: `AskOptions`, `AskContext`, `AskResult` and `AskUsage` (were `AssessOptions`, `AssessContext`, `Assessment` and `AssessedUsage`), and `AgentOptions`, `AgentResult`, `CodingAgent`. There are no aliases: importing `agent` from `codemod/workflow`, anything from `codemod/assess`, or `assess` from `codemod/ai` is a build error that says where it went. What they do is unchanged: steps, results (including `assessed` usage) and resume are the same, and `--format jsonl` events keep their shape; their experimental notices name `codemod/ai.agent` and `codemod/ai.ask`. `codemod workflow upgrade` writes the new import for `ai` steps.
+
+  ```ts
+  // before
+  import { step, forEachFile, agent } from "codemod/workflow";
+  import { assess, yesNo } from "codemod/assess";
+  // after
+  import { step, forEachFile } from "codemod/workflow";
+  import { agent, ask, yesNo } from "codemod/ai";
+  ```
+
+  `--allow-ai` and the key check now apply only when the workflow (or a local file it imports) may call `ask`. A workflow that imports only `agent` or the question builders runs without them. See [Before the run](/community/workflows/reference#before-the-run).
+- **`installSkill` was removed from `workflow.ts`.** Importing it from `codemod/workflow` is a build error. A package's skill is installed by an `install-skill` step in a `workflow.yaml`, which keeps running as before: `codemod init --skill` writes a `workflow.yaml` now, and `codemod workflow upgrade` stops with an error, changing nothing, when a workflow has an `install-skill` step. A `workflow.ts` that called `installSkill`, written by hand or by an earlier `upgrade`, goes back to `workflow.yaml`:
+
+  ```yaml workflow.yaml
+  version: "1"
+  nodes:
+    - id: install-package-skill
+      name: Install Package Skill
+      steps:
+        - name: Install package skill
+          install-skill:
+            package: "@my-org/my-skill"
+            path: ./agents/skill/my-skill/SKILL.md
+  ```
+
+  Point `workflow` in `codemod.yaml` at it, or list it as a second entry under `workflows` next to your `workflow.ts`. See [Package skills](/community/package-structure#package-skills).
+
 **New**
 
 - **`astGrep` results count per file and rule.** `matchesByFile` lists, in path order, each file a rule matched or fixed: `{ path, rules: { [ruleId]: { matched, fixed } } }`. `matched` is the first pass's matches, `fixed` the fixes applied over every pass that changed the file (planned, in a dry run). `matches`, `changes` and `failures` are unchanged. Results of steps recorded before this replay as they were recorded, without `matchesByFile`: a resumed run should check for it (or start a new run). See [Counts per file and rule](/community/workflows/reference#counts-per-file-and-rule).

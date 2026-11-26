@@ -35,7 +35,8 @@ Some codemod 1.x transforms use what 2.0 removed. `upgrade` rewrites what has a 
 `upgrade` stops with an error, and changes nothing, when the workflow has:
 
 - a transform that uses workflow state: `getState`, `setState`, `unsetState`, `acquireLock` or the step-output functions from `codemod:workflow`. Port it to return what it finds as `{ edit, data }`, and read that from the step's result;
-- a node or template with `runtime: docker` or `runtime: podman`.
+- a node or template with `runtime: docker` or `runtime: podman`;
+- an `install-skill` step. workflow.ts has no function to install a package's skill, so keep the workflow as `workflow.yaml`: it runs as before.
 
 Fields that never had an effect, such as a `codemod` step's `args`, `env` and `working_dir`, are dropped with a warning.
 
@@ -126,8 +127,8 @@ npm install --save-dev codemod
 | `ast-grep` | `import rules from "./<config_file>"` and `forEachFile({ include, exclude }, astGrep(rules))`, with `astGrep` imported from `codemod/ast-grep`. A `base_path` is joined to the globs (`base_path: app` with `include: ["src/**"]` gives `include: ["app/src/**"]`); `max_threads` is dropped |
 | `run` | `shell(command, { env })` |
 | `codemod` | `codemod(source, { params })` |
-| `ai` | `agent(prompt, { ... })` |
-| `install-skill` | `installSkill({ ... })` |
+| `ai` | `agent(prompt, { ... })`, with `agent` imported from `codemod/ai` |
+| `install-skill` | No workflow.ts equivalent: keep the workflow as `workflow.yaml`, where the step keeps running. `upgrade` stops with an error |
 | `matrix` (`values` or `from_state`) | One call per value, run at the same time; one at a time when the node uses git (`branch_name`, `pull_request`, step `commit`) |
 | `shard` | `shard({ method, target, files, filter, previous })`, its result passed to the steps that use it. A shard `function` is imported; the shard's `js-ast-grep` transform becomes a `filter` that keeps the files it would change |
 | `if:` | An `if` statement whose condition runs through `__evaluate(...)`, the YAML engine's own evaluator, so it means exactly what it did |
