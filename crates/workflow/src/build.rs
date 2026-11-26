@@ -66,6 +66,22 @@ pub fn is_git_module(specifier: &str) -> bool {
     codemod_module(specifier) == Some("git")
 }
 
+/// Specifier of the ast-grep module: `parse`, and `astGrep`, the rule
+/// handler `forEachFile` runs on each file.
+pub const AST_GREP_MODULE: &str = "codemod/ast-grep";
+
+/// Whether a specifier names the ast-grep module (`codemod/ast-grep`, or
+/// `codemod:ast-grep`).
+pub fn is_ast_grep_module(specifier: &str) -> bool {
+    codemod_module(specifier) == Some("ast-grep")
+}
+
+/// Whether an import is `astGrep`, the rule handler factory of
+/// `codemod/ast-grep`, by its imported name (a renamed import counts).
+pub fn is_ast_grep_handler(source: &str, imported: Option<&str>) -> bool {
+    is_ast_grep_module(source) && imported == Some("astGrep")
+}
+
 /// Specifier of the assessment module: `assess` and the question builders.
 pub const ASSESS_MODULE: &str = "codemod/assess";
 
@@ -339,6 +355,27 @@ const MOVED_TO_DEPS: &[&str] = &["dependencyGraph", "registry", "semver"];
 /// Exports that moved from `codemod/workflow` to `codemod/git`.
 const MOVED_TO_GIT: &[&str] = &["branch", "commit", "pullRequest"];
 
+/// Exports that moved from `codemod/workflow` to `codemod/ast-grep`.
+const MOVED_TO_AST_GREP: &[&str] = &["astGrep"];
+
+/// Where an export that moved out of `codemod/workflow` went.
+fn moved_from_workflow(name: &str) -> Option<&'static str> {
+    if MOVED_TO_GIT.contains(&name) {
+        Some(GIT_MODULE)
+    } else if MOVED_TO_DEPS.contains(&name) {
+        Some(DEPS_MODULE)
+    } else if MOVED_TO_AST_GREP.contains(&name) {
+        Some(AST_GREP_MODULE)
+    } else {
+        None
+    }
+}
+
+/// The build error for importing a name that moved out of `codemod/workflow`.
+fn moved_message(name: &str, moved_to: &str) -> String {
+    format!("'{name}' moved to \"{moved_to}\": import {{ {name} }} from \"{moved_to}\"")
+}
+
 pub fn build(file: &str, source: &str) -> Result<Built, BuildError> {
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, source, SourceType::ts()).parse();
@@ -404,21 +441,11 @@ pub fn build(file: &str, source: &str) -> Result<Built, BuildError> {
                                     ),
                                 ));
                             }
-                            if module == FLOW_MODULE && MOVED_TO_DEPS.contains(&imported.as_str()) {
-                                return Err(analysis.error(
-                                    s.span.start,
-                                    format!(
-                                        "'{imported}' moved to \"{DEPS_MODULE}\": import {{ {imported} }} from \"{DEPS_MODULE}\""
-                                    ),
-                                ));
-                            }
-                            if module == FLOW_MODULE && MOVED_TO_GIT.contains(&imported.as_str()) {
-                                return Err(analysis.error(
-                                    s.span.start,
-                                    format!(
-                                        "'{imported}' moved to \"{GIT_MODULE}\": import {{ {imported} }} from \"{GIT_MODULE}\""
-                                    ),
-                                ));
+                            if module == FLOW_MODULE {
+                                if let Some(moved_to) = moved_from_workflow(&imported) {
+                                    return Err(analysis
+                                        .error(s.span.start, moved_message(&imported, moved_to)));
+                                }
                             }
                             let line = format!(
                                 "import {{ {imported} as {} }} from {:?};",
@@ -486,19 +513,12 @@ pub fn build(file: &str, source: &str) -> Result<Built, BuildError> {
                         continue;
                     }
                     let name = specifier.local.name().to_string();
-                    let moved_to = if MOVED_TO_GIT.contains(&name.as_str()) {
-                        GIT_MODULE
-                    } else if MOVED_TO_DEPS.contains(&name.as_str()) {
-                        DEPS_MODULE
-                    } else {
+                    let Some(moved_to) = moved_from_workflow(&name) else {
                         continue;
                     };
-                    return Err(analysis.error(
-                        specifier.span.start,
-                        format!(
-                            "'{name}' moved to \"{moved_to}\": import {{ {name} }} from \"{moved_to}\""
-                        ),
-                    ));
+                    return Err(
+                        analysis.error(specifier.span.start, moved_message(&name, moved_to))
+                    );
                 }
             }
             Statement::ExportNamedDeclaration(export) => match &export.declaration {
@@ -943,7 +963,7 @@ fn reducer_site(
                 .symbol_id()
                 .and_then(|symbol| analysis.imports.get(&symbol))
                 .is_some_and(|import| {
-                    is_flow_module(&import.source) && import.imported.as_deref() == Some("astGrep")
+                    is_ast_grep_handler(&import.source, import.imported.as_deref())
                 }),
             _ => false,
         };
@@ -1192,6 +1212,7 @@ impl Analysis<'_> {
             if is_flow_module(&import.source)
                 || is_git_module(&import.source)
                 || is_deps_module(&import.source) && imported == "dependencyGraph"
+                || is_ast_grep_handler(&import.source, Some(imported))
             {
                 return Err(self.error(
                     at.start,
@@ -1413,18 +1434,7 @@ fn moved_import(path: &Path, text: &str) -> Option<String> {
     let allocator = Allocator::default();
     let source_type = SourceType::from_path(path).unwrap_or_else(|_| SourceType::mjs());
     let parsed = Parser::new(&allocator, text, source_type).parse();
-    let hint = |name: &str| {
-        let moved_to = if MOVED_TO_GIT.contains(&name) {
-            GIT_MODULE
-        } else if MOVED_TO_DEPS.contains(&name) {
-            DEPS_MODULE
-        } else {
-            return None;
-        };
-        Some(format!(
-            "'{name}' moved to \"{moved_to}\": import {{ {name} }} from \"{moved_to}\""
-        ))
-    };
+    let hint = |name: &str| moved_from_workflow(name).map(|moved_to| moved_message(name, moved_to));
     for statement in &parsed.program.body {
         match statement.as_module_declaration() {
             Some(ModuleDeclaration::ImportDeclaration(import))
@@ -1652,8 +1662,9 @@ pub(crate) fn error_at(file: &str, source: &str, offset: u32, message: String) -
 /// What a workflow module does, read without running it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Inspection {
-    /// `codemod/workflow` functions the module calls, by imported name, in
-    /// source order (`step`, `forEachFile`, `astGrep`, `installSkill`, ...).
+    /// Task functions the module calls (those of `codemod/workflow`, and
+    /// `astGrep` of `codemod/ast-grep`), by imported name, in source order
+    /// (`step`, `forEachFile`, `astGrep`, `installSkill`, ...).
     pub calls: Vec<String>,
     /// `installSkill({ package, path })` calls whose options are literals.
     pub install_skills: Vec<InstalledSkill>,
@@ -1708,12 +1719,17 @@ pub fn inspect(file: &str, source: &str) -> Result<Inspection, BuildError> {
     let mut imported: HashMap<SymbolId, String> = HashMap::new();
     for statement in &program.body {
         if let Statement::ImportDeclaration(import) = statement {
-            if !is_flow_module(&import.source.value) {
+            let source = &import.source.value;
+            if !is_flow_module(source) && !is_ast_grep_module(source) {
                 continue;
             }
             for specifier in import.specifiers.iter().flatten() {
                 if let ImportDeclarationSpecifier::ImportSpecifier(s) = specifier {
-                    imported.insert(s.local.symbol_id(), s.imported.name().to_string());
+                    let name = s.imported.name().to_string();
+                    // Of `codemod/ast-grep`, only `astGrep` describes a task.
+                    if is_flow_module(source) || is_ast_grep_handler(source, Some(&name)) {
+                        imported.insert(s.local.symbol_id(), name);
+                    }
                 }
             }
         }

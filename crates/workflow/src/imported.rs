@@ -25,7 +25,7 @@ use oxc::ast::AstKind;
 use oxc::semantic::{Semantic, SymbolId};
 use oxc::span::{GetSpan, Span};
 
-use crate::build::{error_at, is_flow_module, BuildError};
+use crate::build::{error_at, is_ast_grep_handler, is_ast_grep_module, is_flow_module, BuildError};
 
 /// Local name the Node.js host's rewrite gives `__importedCallback` from
 /// `codemod/workflow`.
@@ -191,7 +191,8 @@ pub(crate) fn analyze<'a>(
         let Statement::ImportDeclaration(import) = statement else {
             continue;
         };
-        if import.import_kind.is_type() || !is_flow_module(&import.source.value) {
+        let source = &import.source.value;
+        if import.import_kind.is_type() || !is_flow_module(source) && !is_ast_grep_module(source) {
             continue;
         }
         for specifier in import.specifiers.iter().flatten() {
@@ -202,6 +203,10 @@ pub(crate) fn analyze<'a>(
                 continue;
             }
             let name = s.imported.name().to_string();
+            // Of `codemod/ast-grep`, only `astGrep` takes what the build reads.
+            if is_ast_grep_module(source) && !is_ast_grep_handler(source, Some(&name)) {
+                continue;
+            }
             if name == "jssg" {
                 return Err(analyzer.error(s.span.start, JSSG_REMOVED.to_string()));
             }
@@ -845,7 +850,8 @@ fn is_reserved(name: &str) -> bool {
             | "private"
             | "protected"
             | "public"
-            // The functions a workflow imports from codemod/workflow.
+            // The functions a workflow imports from codemod/workflow (and
+            // astGrep, from codemod/ast-grep).
             | "step"
             | "shard"
             | "astGrep"
@@ -1086,7 +1092,8 @@ export default async function main() {
     #[test]
     fn yaml_is_imported_as_data_and_astgrep_takes_no_paths() {
         let source = r#"
-import { step, forEachFile, astGrep } from "codemod/workflow";
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
 import rules from "./rules/config.yml";
 export default async function main() {
   await step(forEachFile(astGrep(rules)));
@@ -1104,7 +1111,7 @@ export default async function main() {
         assert_eq!(inspection.files, vec!["./rules/config.yml"]);
         let error = build(
             "workflow.ts",
-            "import { step, forEachFile, astGrep } from \"codemod/workflow\";\nexport default async function main() { await step(forEachFile(astGrep(\"rules/config.yml\"))); }\n",
+            "import { step, forEachFile } from \"codemod/workflow\";\nimport { astGrep as rulesOf } from \"codemod/ast-grep\";\nexport default async function main() { await step(forEachFile(rulesOf(\"rules/config.yml\"))); }\n",
         )
         .unwrap_err()
         .message;

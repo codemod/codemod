@@ -49,6 +49,11 @@ javascript! {
     pub(crate) fn deps_module = include_str!("js/deps.ts"), "deps.ts"
 }
 javascript! {
+    /// `codemod/ast-grep` in the workflow body and TypeScript workflows'
+    /// isolates: the native module, and `astGrep` from the orchestrator.
+    pub(crate) fn ast_grep_module = include_str!("js/ast_grep.ts"), "ast_grep.ts"
+}
+javascript! {
     /// `codemod/git` in the workflow body: `branch`, `commit` and
     /// `pullRequest`.
     pub(crate) fn git_module = include_str!("js/git.ts"), "git.ts"
@@ -120,6 +125,7 @@ mod tests {
             super::orchestrator(),
             super::workflow_module(),
             super::deps_module(),
+            super::ast_grep_module(),
             super::body_globals(),
             super::semver_module(),
             super::dependencies_module(),

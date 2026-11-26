@@ -217,6 +217,8 @@ nodes:
         r#"import * as codemodTransform from "./scripts/codemod.ts";"#,
         "await step(\"Transform\", forEachFile({ language: \"typescript\" }, (file) => jssgFile(codemodTransform, file, { params })));",
         r#"import configRules from "./rules/config.yml";"#,
+        // `astGrep` comes from `codemod/ast-grep`, beside `parse`.
+        r#"import { astGrep } from "codemod/ast-grep";"#,
         r#"await step("Rules", forEachFile(astGrep(configRules)));"#,
         r#"forEachFile({ include: ["src/**"] }, astGrep(configRules))"#,
     ] {

@@ -123,7 +123,7 @@ npm install --save-dev codemod
 | `depends_on` | Functions called in order; independent nodes run at the same time |
 | A step | `await step("<step name>", <task>)` |
 | `js-ast-grep` | `import transform from "./<js_file>"` and `forEachFile({ include, exclude, language, semanticAnalysis }, (file) => { const out = transform(parse(file)); ... })`. A transform that calls `root.rename()` or `jssgTransform` runs through the compatibility adapter, `jssgFile` |
-| `ast-grep` | `import rules from "./<config_file>"` and `forEachFile({ include, exclude }, astGrep(rules))`. A `base_path` is joined to the globs (`base_path: app` with `include: ["src/**"]` gives `include: ["app/src/**"]`); `max_threads` is dropped |
+| `ast-grep` | `import rules from "./<config_file>"` and `forEachFile({ include, exclude }, astGrep(rules))`, with `astGrep` imported from `codemod/ast-grep`. A `base_path` is joined to the globs (`base_path: app` with `include: ["src/**"]` gives `include: ["app/src/**"]`); `max_threads` is dropped |
 | `run` | `shell(command, { env })` |
 | `codemod` | `codemod(source, { params })` |
 | `ai` | `agent(prompt, { ... })` |
@@ -232,6 +232,17 @@ A `workflow.ts` written for an earlier preview may need these changes. Each fail
   - `astGrep("./rules/config.yml")` → `import rules from "./rules/config.yml"` and `astGrep(rules)`, or rules written as objects: `astGrep({ id: "no-var", language: "javascript", rule: { pattern: "var $A = $B" }, fix: "let $A = $B;" })`;
   - `shard({ method: { function: "./scripts/shard.ts" } })` → an imported (or inline) shard function, `method: { function: shardFiles }`;
   - `shard({ jssg: { path, ... } })` → `filter: (file) => ...`, a callback that keeps the files it returns `true` for; `filePattern` → `files`.
+
+- **Import `astGrep` from `codemod/ast-grep`**, next to `parse`, not from `codemod/workflow`:
+
+  ```ts
+  // Before
+  import { step, forEachFile, astGrep } from "codemod/workflow";
+
+  // After
+  import { step, forEachFile } from "codemod/workflow";
+  import { astGrep } from "codemod/ast-grep";
+  ```
 
 - **`astGrep(rules)` runs only inside `forEachFile`.** It is no longer a step on its own, and its only option is `repeat`; the selector says which files:
 

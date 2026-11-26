@@ -41,6 +41,9 @@ pub(crate) const ORCHESTRATOR_MODULE: &str = "codemod-internal:orchestrator";
 pub(crate) const SEMVER_MODULE: &str = "codemod-internal:semver";
 const WORKFLOW_MODULE: &str = "workflow.js";
 const PATH_SHIM_MODULE: &str = "codemod-internal:path";
+/// `codemod/ast-grep` in the body and TypeScript workflows' isolates
+/// (`js/ast_grep.ts`): the native module, and `astGrep`.
+pub(crate) const AST_GREP_MODULE: &str = "codemod-internal:ast-grep";
 
 struct BodyPathResolver;
 
@@ -765,10 +768,12 @@ pub(crate) fn execute(built: &Built, run: Arc<RunContext>) -> Result<Ending, Run
         (
             codemod_sandbox::sandbox::engine::target_files::WorkflowFsResolver(false),
             // The body's codemod modules: `codemod/<name>`, or `codemod:<name>`.
-            CodemodModuleResolver::new(&["ast-grep", "workflow", "deps", "git", "assess"]),
+            CodemodModuleResolver::new(&["ast-grep", "workflow", "deps", "git", "assess"])
+                .providing(vec![("ast-grep", AST_GREP_MODULE.to_string())]),
             BodyPathResolver,
             llrt_resolver,
             BuiltinResolver::default()
+                .with_module(AST_GREP_MODULE)
                 .with_module(ORCHESTRATOR_MODULE)
                 .with_module(SEMVER_MODULE),
             QuickJSResolver::new(Arc::new(packages)),
@@ -777,6 +782,7 @@ pub(crate) fn execute(built: &Built, run: Arc<RunContext>) -> Result<Ending, Run
             llrt_loader.with_module("codemod/ast-grep", AstGrepModule),
             BuiltinLoader::default()
                 .with_module(FLOW_MODULE, crate::js::workflow_module())
+                .with_module(AST_GREP_MODULE, crate::js::ast_grep_module())
                 .with_module(DEPS_MODULE, crate::js::deps_module())
                 .with_module(GIT_MODULE, crate::js::git_module())
                 .with_module(ASSESS_MODULE, crate::js::assess_module())

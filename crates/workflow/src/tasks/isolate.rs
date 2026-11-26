@@ -139,6 +139,10 @@ pub(crate) fn isolate_modules() -> Vec<(String, String)> {
             crate::js::isolate_git_module().to_string(),
         ),
         (
+            crate::run::AST_GREP_MODULE.to_string(),
+            crate::js::ast_grep_module().to_string(),
+        ),
+        (
             JSSG_COMPAT_MODULE.to_string(),
             crate::js::jssg_compat_module().to_string(),
         ),
@@ -168,7 +172,8 @@ pub(crate) fn isolate_modules() -> Vec<(String, String)> {
 
 /// Steps, callbacks and the files they import may import `codemod/deps`
 /// and `codemod/assess`, and `codemod/workflow` and `codemod/git` for
-/// helpers they share with the body. With `v1` (a run of a workflow.yaml,
+/// helpers they share with the body. In TypeScript workflows
+/// `codemod/ast-grep` also has `astGrep`, as in the body. With `v1` (a run of a workflow.yaml,
 /// a codemod 1.x package), also what 1.x transforms imported that 2.0
 /// removed: `codemod:metrics`, and the state functions of
 /// `codemod:workflow`. TypeScript workflows never get them.
@@ -186,6 +191,8 @@ pub(crate) fn isolate_codemod_modules(v1: bool) -> Vec<(&'static str, String)> {
     ];
     if v1 {
         modules.push(("metrics", V1_MODULE.to_string()));
+    } else {
+        modules.push(("ast-grep", crate::run::AST_GREP_MODULE.to_string()));
     }
     modules
 }

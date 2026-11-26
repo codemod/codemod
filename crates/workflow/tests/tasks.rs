@@ -366,7 +366,8 @@ fn ast_grep_steps_apply_rule_fixes() {
     );
     let report = h.start(
         r#"
-import { step, forEachFile, astGrep } from "codemod/workflow";
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
 import rules from "./rules.yaml";
 export default async function main() { return step(forEachFile(astGrep(rules))); }
 "#,
@@ -1002,7 +1003,8 @@ fn ast_grep_does_not_scan_through_a_symlink_outside_the_target() {
     std::os::unix::fs::symlink(outside.path(), h.target.path().join("link")).unwrap();
     let report = h.start(
         r#"
-import { step, forEachFile, astGrep } from "codemod/workflow";
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
 export default async function main() {
   const result = await step(forEachFile("link/**", astGrep({ id: "r", language: "typescript", rule: { pattern: "const a = 1" }, fix: "const a = 2" })));
   return result.changes.written;
@@ -1091,7 +1093,8 @@ fn for_each_file_applies_ast_grep_rules_to_the_files_its_selector_picks() {
     );
     let report = h.start(
         r#"
-import { step, forEachFile, astGrep } from "codemod/workflow";
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
 import rules from "./rules.yaml";
 export default async function main() {
   const some = await step("Some", forEachFile("src/**", astGrep(rules)));
@@ -1127,7 +1130,7 @@ fn for_each_file_refuses_what_a_transform_cannot_take() {
     );
     let failed = |call: &str| {
         let source = format!(
-            "import {{ step, forEachFile, astGrep, shell }} from \"codemod/workflow\";\nimport rules from \"./rules.yaml\";\nexport default async function main() {{ await step({call}); }}\n"
+            "import {{ step, forEachFile, shell }} from \"codemod/workflow\";\nimport {{ astGrep }} from \"codemod/ast-grep\";\nimport rules from \"./rules.yaml\";\nexport default async function main() {{ await step({call}); }}\n"
         );
         output(&h.start(&source, Value::Null)).unwrap_err()
     };
@@ -2104,7 +2107,8 @@ fn ast_grep_takes_a_rule_written_in_the_workflow() {
     let report = h.start(
         &format!(
             r#"
-import {{ step, forEachFile, astGrep }} from "codemod/workflow";
+import {{ step, forEachFile }} from "codemod/workflow";
+import {{ astGrep }} from "codemod/ast-grep";
 export default async function main() {{
   const result = await step(forEachFile(astGrep({NO_VAR})));
   return result.changes.written;
@@ -2126,7 +2130,8 @@ fn ast_grep_takes_rules_built_at_run_time_and_several_at_once() {
     let report = h.start(
         &format!(
             r#"
-import {{ step, forEachFile, astGrep }} from "codemod/workflow";
+import {{ step, forEachFile }} from "codemod/workflow";
+import {{ astGrep }} from "codemod/ast-grep";
 export default async function main({{ params }}) {{
   const rename = {{
     id: "rename",
@@ -2154,7 +2159,8 @@ fn ast_grep_keeps_the_outer_fix_of_nested_matches() {
     h.write("a.js", "console.log(console.log(1));\n");
     let report = h.start(
         r#"
-import { step, forEachFile, astGrep } from "codemod/workflow";
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
 export default async function main() {
   const result = await step(forEachFile(astGrep({ id: "log", language: "javascript", rule: { pattern: "console.log($A)" }, fix: "logger.info($A)" })));
   return result.matches;
@@ -2177,7 +2183,8 @@ fn a_typescript_rule_applies_to_the_js_files_it_selects() {
     }
     let report = h.start(
         r#"
-import { step, forEachFile, astGrep } from "codemod/workflow";
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
 export default async function main() {
   const result = await step(forEachFile(astGrep({ id: "x", language: "typescript", rule: { pattern: "console.log($A)" }, fix: "logger.info($A)" })));
   return result.changes.written;
@@ -2208,7 +2215,8 @@ fn ast_grep_rules_of_several_languages_each_apply_to_their_files() {
         let report = h.start(
             &format!(
                 r#"
-import {{ step, forEachFile, astGrep }} from "codemod/workflow";
+import {{ step, forEachFile }} from "codemod/workflow";
+import {{ astGrep }} from "codemod/ast-grep";
 export default async function main() {{
   const result = await step(forEachFile(astGrep([
     {{ id: "log", language: "typescript", rule: {{ pattern: "console.log($A)" }}, fix: "logger.info($A)" }},
@@ -2241,7 +2249,8 @@ fn ast_grep_rules_of_two_languages_that_undo_each_other_fail_the_file() {
     h.write("a.js", "a();\n");
     let report = h.start(
         r#"
-import { step, forEachFile, astGrep } from "codemod/workflow";
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
 export default async function main() {
   await step(forEachFile(astGrep([
     { id: "ab", language: "typescript", rule: { pattern: "a()" }, fix: "b()" },
@@ -2339,7 +2348,8 @@ console.log(2);
     let report = h.start(
         &format!(
             r#"
-import {{ step, forEachFile, astGrep }} from "codemod/workflow";
+import {{ step, forEachFile }} from "codemod/workflow";
+import {{ astGrep }} from "codemod/ast-grep";
 export default async function main() {{
   const result = await step(forEachFile(astGrep({CONSOLE_TO_LOGGER}, {{ repeat: true }})));
   return [result.matches, result.changes.written];
@@ -2362,7 +2372,8 @@ export default async function main() {{
 fn a_dry_run_repeats_to_the_same_diff_as_a_real_run() {
     let source = format!(
         r#"
-import {{ step, forEachFile, astGrep }} from "codemod/workflow";
+import {{ step, forEachFile }} from "codemod/workflow";
+import {{ astGrep }} from "codemod/ast-grep";
 export default async function main() {{
   const result = await step(forEachFile(astGrep({CONSOLE_TO_LOGGER}, {{ repeat: true }})));
   return result.matches;
@@ -2405,7 +2416,8 @@ fn ast_grep_repeat_stops_at_its_most_passes() {
     let report = h.start(
         &format!(
             r#"
-import {{ step, forEachFile, astGrep }} from "codemod/workflow";
+import {{ step, forEachFile }} from "codemod/workflow";
+import {{ astGrep }} from "codemod/ast-grep";
 export default async function main() {{
   const grow = {{ id: "grow", language: "javascript", rule: {{ pattern: "wrap($A)" }}, fix: "wrap(wrap($A))" }};
   const result = await step(forEachFile(astGrep([grow, {CONSOLE_TO_LOGGER}], {{ repeat: 3 }})));
@@ -2432,7 +2444,7 @@ fn ast_grep_refuses_rules_that_are_not_json_or_are_paths() {
     let h = Harness::new();
     let failed = |rules: &str| {
         let source = format!(
-            "import {{ step, forEachFile, astGrep }} from \"codemod/workflow\";\nconst run = astGrep;\nexport default async function main() {{ await step(forEachFile(run({rules}))); }}\n"
+            "import {{ step, forEachFile }} from \"codemod/workflow\";\nimport {{ astGrep }} from \"codemod/ast-grep\";\nconst run = astGrep;\nexport default async function main() {{ await step(forEachFile(run({rules}))); }}\n"
         );
         output(&h.start(&source, Value::Null)).unwrap_err()
     };
@@ -2476,7 +2488,8 @@ fn a_changed_ast_grep_rule_runs_its_step_again_on_resume() {
     let workflow = |fix: &str| {
         format!(
             r#"
-import {{ step, forEachFile, astGrep }} from "codemod/workflow";
+import {{ step, forEachFile }} from "codemod/workflow";
+import {{ astGrep }} from "codemod/ast-grep";
 export default async function main() {{
   const result = await step("Rules", forEachFile(astGrep({{ id: "r", language: "javascript", rule: {{ pattern: "var $A = $B" }}, fix: "{fix} $A = $B;" }})));
   await step("Check", () => {{ throw new Error("not yet"); }});
@@ -2511,7 +2524,8 @@ fn imported_yaml_is_data_in_the_body_and_in_callbacks() {
     );
     let report = h.start(
         r#"
-import { step, forEachFile, astGrep } from "codemod/workflow";
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
 import rules from "./rules.yaml";
 export default async function main() {
   const ids = await step("Ids", forEachFile("a.js", () => rules.map((rule) => rule.id)));
@@ -2905,7 +2919,8 @@ export default async function main() {
 /// What every step of a dry run returns, and what it reports it would
 /// change in all, as a real run of the same workflow does it.
 const LATER_STEPS_SEE_EARLIER_ONES: &str = r#"
-import { step, forEachFile, astGrep } from "codemod/workflow";
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
 import { jssgTransform } from "codemod/ast-grep";
 export default async function main({ target }) {
   await step("One", forEachFile("**/*.ts", (file) => {

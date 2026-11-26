@@ -275,7 +275,6 @@ declare module "codemod:workflow" {
         metadata?: Readonly<Record<string, JsonValue>>;
     }
     export type AstGrepRules = AstGrepRule | readonly AstGrepRule[];
-    export function astGrep(rules: AstGrepRules, options?: AstGrepOptions): AstGrepHandler;
     export interface AstGrepOptions {
         repeat?: boolean | number;
     }
@@ -548,6 +547,7 @@ declare module "codemod:ast-grep" {
     export function parse<M extends TypesMap = TypesMap>(lang: string, src: string): SgRoot<M>;
     export function parse<M extends TypesMap = TypesMap>(file: ParseSource, options?: ParseOptions): SgRoot<M>;
     export function parse<M extends TypesMap = TypesMap>(text: string, options?: ParseOptions): SgRoot<M>;
+    export function astGrep(rules: import("codemod:workflow").AstGrepRules, options?: import("codemod:workflow").AstGrepOptions): import("codemod:workflow").AstGrepHandler;
     export function parseAsync<M extends TypesMap = TypesMap>(lang: string, src: string): Promise<SgRoot<M>>;
     export function parseAsync<M extends TypesMap = TypesMap>(source: ParseSource | string, options?: ParseOptions): Promise<SgRoot<M>>;
     export type TransformOptions<T extends TypesMap> = {

@@ -576,6 +576,36 @@ declare module "codemod:ast-grep" {
     text: string,
     options?: ParseOptions,
   ): SgRoot<M>;
+  /**
+   * ast-grep rules for `forEachFile`: an object of the shape of an ast-grep
+   * YAML rule (or an array of them), written in the workflow or built at run
+   * time, or a YAML rule file imported as its content
+   * (`import rules from "./rules/config.yml"`; several documents give an
+   * array). It is not a step on its own: `forEachFile(selector,
+   * astGrep(rules))` runs the rules on the selected files, in the engine.
+   * The rules are part of the step: a changed rule runs the step again on
+   * resume. For workflows: transforms run by `codemod jssg` don't have it.
+   *
+   * @example
+   * ```ts
+   * import { forEachFile, step } from "codemod/workflow";
+   * import { astGrep } from "codemod/ast-grep";
+   * import rules from "./rules/config.yml";
+   *
+   * await step(forEachFile(astGrep(rules)));
+   * await step(forEachFile("src/**\/*.js", astGrep({
+   *   id: "no-var",
+   *   language: "javascript",
+   *   rule: { pattern: "var $A = $B" },
+   *   fix: "let $A = $B;",
+   * })));
+   * ```
+   */
+  export function astGrep(
+    rules: import("codemod:workflow").AstGrepRules,
+    options?: import("codemod:workflow").AstGrepOptions,
+  ): import("codemod:workflow").AstGrepHandler;
+
   export function parseAsync<M extends TypesMap = TypesMap>(
     lang: string,
     src: string,

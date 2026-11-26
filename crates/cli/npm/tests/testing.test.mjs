@@ -672,7 +672,8 @@ export default async function main() {}
           "rules/config.yml":
             "id: no-var\nlanguage: javascript\nrule:\n  pattern: var $A = $B\nfix: let $A = $B;\n---\nid: no-console\nlanguage: javascript\nrule:\n  pattern: console.log($$$)\nfix: ''\n",
           "workflow.ts": `
-import { step, forEachFile, astGrep } from "codemod/workflow";
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
 import rules from "./rules/config.yml";
 export default async function main({ params }: { params: { from: string; to: string } }) {
   const imported = await step("Imported", forEachFile("**/*.js", astGrep(rules)));
@@ -698,7 +699,8 @@ export default async function main({ params }: { params: { from: string; to: str
     const path = join(
       scratch({
         "workflow.ts": `
-import { step, forEachFile, astGrep } from "codemod/workflow";
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
 export default async function main() {
   await step(forEachFile(astGrep("./rules.yml")));
 }
@@ -712,11 +714,30 @@ export default async function main() {
     );
   });
 
+  test(`${host}: astGrep from codemod/workflow does not build`, HOSTS[host], async () => {
+    const path = join(
+      scratch({
+        "workflow.ts": `
+import { step, forEachFile, astGrep as rulesOf } from "codemod/workflow";
+export default async function main() {
+  await step(forEachFile(rulesOf({ id: "r", language: "javascript", rule: { pattern: "a" } })));
+}
+`,
+      }),
+      "workflow.ts",
+    );
+    await assert.rejects(
+      runWorkflow(path, { target: { "a.js": "a\n" } }),
+      /'astGrep' moved to "codemod\/ast-grep": import \{ astGrep \} from "codemod\/ast-grep"/,
+    );
+  });
+
   test(`${host}: astGrep repeats until nothing changes`, HOSTS[host], async () => {
     const path = join(
       scratch({
         "workflow.ts": `
-import { step, forEachFile, astGrep } from "codemod/workflow";
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
 export default async function main() {
   const rule = { id: "log", language: "javascript", rule: { pattern: "console.log($A)" }, fix: "logger.info($A)" };
   const result = await step(forEachFile(astGrep(rule, { repeat: true })));
@@ -738,7 +759,8 @@ export default async function main() {
     const path = join(
       scratch({
         "workflow.ts": `
-import { step, astGrep } from "codemod/workflow";
+import { step } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
 export default async function main() {
   await step(astGrep({ id: "r", language: "javascript", rule: { pattern: "a" } }) as any);
 }
@@ -979,7 +1001,8 @@ test(
     const path = join(
       scratch({
         "workflow.ts": `
-import { step, forEachFile, astGrep, shard } from "codemod/workflow";
+import { step, forEachFile, shard } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
 export default async function main() {
   await step("One", forEachFile("**/*.ts", (file) => {
     if (file.path === "gone.ts") return file.delete();

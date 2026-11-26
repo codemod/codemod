@@ -1548,8 +1548,24 @@ impl Generator {
             imports.push("__evaluate as evaluate");
         }
         imports.sort_by_key(|name| name.trim_start_matches("__"));
+        // `astGrep` comes from `codemod/ast-grep`, beside `parse`.
+        let mut ast_grep: Vec<&str> = Vec::new();
+        imports.retain(|name| {
+            let moved = *name == "astGrep";
+            if moved {
+                ast_grep.push(name);
+            }
+            !moved
+        });
         if self.uses_parse {
-            source.push_str("import { parse } from \"codemod/ast-grep\";\n");
+            ast_grep.push("parse");
+        }
+        if !ast_grep.is_empty() {
+            let _ = writeln!(
+                source,
+                "import {{ {} }} from \"codemod/ast-grep\";",
+                ast_grep.join(", ")
+            );
         }
         let _ = writeln!(
             source,

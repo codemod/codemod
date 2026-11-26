@@ -10,6 +10,9 @@ import { isAbsolute, join, relative } from "node:path";
 import { addon } from "./addon.mts";
 import { context } from "./context.mts";
 
+/** `astGrep(rules)`, the rule handler `forEachFile` runs: the shared builder. */
+export { astGrep } from "./orchestrator.mts";
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object";
 }

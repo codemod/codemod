@@ -128,7 +128,7 @@ declare module "codemod:workflow" {
   const astGrepHandler: unique symbol;
 
   /**
-   * ast-grep rules, made by `astGrep(rules)`. Not a step on its own: give it
+   * ast-grep rules, made by `astGrep(rules)` of `codemod/ast-grep`. Not a step on its own: give it
    * to `forEachFile` in place of a callback, to say which files it runs on.
    */
   export interface AstGrepHandler {
@@ -868,31 +868,7 @@ declare module "codemod:workflow" {
   /** One rule or several, as `astGrep` takes them and as an imported YAML file gives them. */
   export type AstGrepRules = AstGrepRule | readonly AstGrepRule[];
 
-  /**
-   * ast-grep rules for `forEachFile`: an object of the shape of an ast-grep
-   * YAML rule (or an array of them), written in the workflow or built at run
-   * time, or a YAML rule file imported as its content
-   * (`import rules from "./rules/config.yml"`; several documents give an
-   * array). It is not a step on its own: `forEachFile(selector,
-   * astGrep(rules))` runs the rules on the selected files, in the engine.
-   * The rules are part of the step: a changed rule runs the step again on
-   * resume.
-   *
-   * @example
-   * ```ts
-   * import rules from "./rules/config.yml";
-   *
-   * await step(forEachFile(astGrep(rules)));
-   * await step(forEachFile("src/**\/*.js", astGrep({
-   *   id: "no-var",
-   *   language: "javascript",
-   *   rule: { pattern: "var $A = $B" },
-   *   fix: "let $A = $B;",
-   * })));
-   * ```
-   */
-  export function astGrep(rules: AstGrepRules, options?: AstGrepOptions): AstGrepHandler;
-
+  /** `astGrep(rules, options)`, imported from `codemod/ast-grep`. */
   export interface AstGrepOptions {
     /**
      * Run the rules again on the text they fixed, until it no longer

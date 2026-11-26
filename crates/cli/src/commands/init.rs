@@ -813,6 +813,7 @@ fn create_workflow(project_path: &Path, config: &ProjectConfig) -> Result<()> {
             let mut before = Vec::new();
             let mut after = Vec::new();
             let mut imports = Vec::new();
+            let mut rules = false;
             if config.project_type == ProjectType::Hybrid {
                 imports.push("shell");
                 before.push(
@@ -824,7 +825,7 @@ fn create_workflow(project_path: &Path, config: &ProjectConfig) -> Result<()> {
                         .to_string(),
                 );
                 if !hybrid_without_rules(&config.language) {
-                    imports.push("astGrep");
+                    rules = true;
                     before.push(
                         r#"await step("Apply ast-grep rules", forEachFile(astGrep(rules)));"#
                             .to_string(),
@@ -841,7 +842,14 @@ fn create_workflow(project_path: &Path, config: &ProjectConfig) -> Result<()> {
                 &before,
                 &after,
             )?;
-            if imports.contains(&"astGrep") {
+            if rules {
+                // `astGrep` comes from codemod/ast-grep, beside `parse`.
+                let workflow = workflow.replacen("import { parse", "import { astGrep, parse", 1);
+                if !workflow.contains("import { astGrep, parse") {
+                    return Err(anyhow!(
+                        "workflow template does not import parse from codemod/ast-grep"
+                    ));
+                }
                 // The rules are imported as data, next to the codemod/workflow import.
                 let line = "} from \"codemod/workflow\";\n";
                 let at = workflow
@@ -2142,7 +2150,11 @@ mod tests {
                         );
                     }
                     assert!(
-                        workflow.contains("import { astGrep, forEachFile, shell, step }") || !rules,
+                        workflow.contains("import { forEachFile, shell, step }") || !rules,
+                        "{workflow}"
+                    );
+                    assert!(
+                        workflow.contains("import { astGrep, parse") || !rules,
                         "{workflow}"
                     );
                 }

@@ -66,6 +66,8 @@ impl CodemodModuleResolver {
 
     /// Resolve each named codemod module (`workflow` for `codemod/workflow`
     /// and `codemod:workflow`) to the module the runtime's loaders provide.
+    /// A provided module that imports its own name gets the runtime's module
+    /// of that name, so it can wrap it: `codemod/ast-grep` in workflows.
     pub fn providing(mut self, provided: Vec<(&'static str, String)>) -> Self {
         self.provided = provided;
         self
@@ -83,7 +85,10 @@ impl Resolver for CodemodModuleResolver {
         let unavailable = |why: String| Err(Error::new_loading_message(name, why));
         // By name, so a runtime may also provide a module that is not one of
         // the codemod modules (`metrics`, for codemod 1.x packages).
-        let provided = self.provided.iter().find(|(named, _)| *named == rest);
+        let provided = self
+            .provided
+            .iter()
+            .find(|(named, target)| *named == rest && target != base);
         if let Some((_, target)) = provided {
             return Ok(target.clone());
         }

@@ -2,12 +2,11 @@
 // `pnpm --filter codemod typecheck`; nothing here runs.
 
 import type TS from "codemod/ast-grep/langs/typescript";
-import { parse } from "codemod/ast-grep";
+import { astGrep, parse } from "codemod/ast-grep";
 import type { Codemod } from "codemod/ast-grep";
 import {
   agent,
   approval,
-  astGrep,
   codemod,
   fail,
   forEachFile,
@@ -23,6 +22,8 @@ import {
   type WorkflowContext,
 } from "codemod/workflow";
 import { branch, commit, pullRequest, type PullRequestOptions } from "codemod/git";
+// @ts-expect-error astGrep moved to codemod/ast-grep
+import { astGrep as oldAstGrep } from "codemod/workflow";
 // @ts-expect-error the git steps moved to codemod/git
 import { branch as oldBranch } from "codemod/workflow";
 // @ts-expect-error the git steps moved to codemod/git
@@ -305,6 +306,7 @@ export default async function main({
   expectType<Equal<typeof pr.url, string | null | undefined>>(true);
   const prOptions: PullRequestOptions = { title: "Migrate", base: "main" };
   await step(pullRequest(prOptions));
+  void oldAstGrep;
   void oldBranch;
   void oldCommit;
   void oldPullRequest;

@@ -324,7 +324,7 @@ export interface StepOptions {
 }
 
 /**
- * The task builders (`forEachFile`, `shell`, `astGrep`, ...). They only describe
+ * The task builders (`forEachFile`, `shell`, `shard`, ...). They only describe
  * work, so they need no run. `options.callbackId(fn)` lets callbacks be given
  * as functions, for hosts that run them in place.
  */
@@ -513,51 +513,6 @@ export function createTasks(options: Pick<Host, "callbackId"> = {}) {
   }
 
   /**
-   * ast-grep rules for `forEachFile`: a rule object of the shape of an
-   * ast-grep YAML rule, or an array of them, written in the workflow, built
-   * at run time, or imported from a YAML file. Not a step on its own:
-   * `forEachFile(selector, astGrep(rules))` says which files they run on.
-   * The rules are part of the step's content, so a changed rule runs the
-   * step again on resume.
-   */
-  function astGrep(rules: unknown, options?: unknown): AstGrepHandler {
-    const list = ruleList(rules);
-    if (options === undefined) return Object.freeze({ [HANDLER]: "astGrep" as const, rules: list });
-    if (!isRecord(options) || Array.isArray(options)) {
-      throw new TypeError("astGrep's options must be an object: astGrep(rules, { repeat: true })");
-    }
-    for (const key of Object.keys(options)) {
-      if (key !== "repeat") {
-        throw new TypeError(
-          ["include", "exclude", "containing", "language", "basePath"].includes(key)
-            ? `astGrep: '${key}' goes in forEachFile's selector: forEachFile({ ${key} }, astGrep(rules))`
-            : `astGrep: unknown option '${key}' (it takes repeat)`,
-        );
-      }
-    }
-    const { repeat } = options;
-    let passes = 1;
-    if (repeat === true) passes = REPEAT_PASSES;
-    else if (
-      typeof repeat === "number" &&
-      Number.isInteger(repeat) &&
-      repeat >= 1 &&
-      repeat <= 1000
-    ) {
-      passes = repeat;
-    } else if (repeat !== false && repeat !== undefined) {
-      throw new TypeError(
-        "astGrep: repeat must be true (up to 10 passes) or the most passes to make, a whole number from 1 to 1000",
-      );
-    }
-    return Object.freeze({
-      [HANDLER]: "astGrep" as const,
-      rules: list,
-      ...(passes > 1 ? { repeat: passes } : {}),
-    });
-  }
-
-  /**
    * Split files into shards: `shard({ method, target, files, filter,
    * previous })`. `method` is built in (`{ type, maxFilesPerShard }`) or a
    * function (`{ function }`), and `filter` a per-file callback; both are
@@ -736,7 +691,6 @@ export function createTasks(options: Pick<Host, "callbackId"> = {}) {
     dependencyGraph,
     shell,
     http,
-    astGrep,
     shard,
     codemod,
     agent,
@@ -765,6 +719,54 @@ function hostTask(kind: string, options: unknown): HostTask {
   return Object.freeze({
     [TASK]: "host" as const,
     content: { ...(content as Record<string, unknown>), kind },
+  });
+}
+
+// ------------------------------------------------------------- ast-grep ---
+
+/**
+ * ast-grep rules for `forEachFile`: a rule object of the shape of an
+ * ast-grep YAML rule, or an array of them, written in the workflow, built
+ * at run time, or imported from a YAML file. Not a step on its own:
+ * `forEachFile(selector, astGrep(rules))` says which files they run on.
+ * The rules are part of the step's content, so a changed rule runs the
+ * step again on resume. Exported by `codemod/ast-grep`, beside `parse`;
+ * not part of `createTasks`, so `codemod/workflow` doesn't export it.
+ */
+export function astGrep(rules: unknown, options?: unknown): AstGrepHandler {
+  const list = ruleList(rules);
+  if (options === undefined) return Object.freeze({ [HANDLER]: "astGrep" as const, rules: list });
+  if (!isRecord(options) || Array.isArray(options)) {
+    throw new TypeError("astGrep's options must be an object: astGrep(rules, { repeat: true })");
+  }
+  for (const key of Object.keys(options)) {
+    if (key !== "repeat") {
+      throw new TypeError(
+        ["include", "exclude", "containing", "language", "basePath"].includes(key)
+          ? `astGrep: '${key}' goes in forEachFile's selector: forEachFile({ ${key} }, astGrep(rules))`
+          : `astGrep: unknown option '${key}' (it takes repeat)`,
+      );
+    }
+  }
+  const { repeat } = options;
+  let passes = 1;
+  if (repeat === true) passes = REPEAT_PASSES;
+  else if (
+    typeof repeat === "number" &&
+    Number.isInteger(repeat) &&
+    repeat >= 1 &&
+    repeat <= 1000
+  ) {
+    passes = repeat;
+  } else if (repeat !== false && repeat !== undefined) {
+    throw new TypeError(
+      "astGrep: repeat must be true (up to 10 passes) or the most passes to make, a whole number from 1 to 1000",
+    );
+  }
+  return Object.freeze({
+    [HANDLER]: "astGrep" as const,
+    rules: list,
+    ...(passes > 1 ? { repeat: passes } : {}),
   });
 }
 

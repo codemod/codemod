@@ -276,7 +276,8 @@ fn ast_grep_rules_take_no_reducer() {
     h.write("a.ts", "var a = 1;\n");
     let report = h.start(
         r#"
-import { step, forEachFile, astGrep } from "codemod/workflow";
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
 const rules = astGrep({ id: "let", language: "typescript", rule: { pattern: "var $A = $B" }, fix: "let $A = $B" });
 export default async function main() {
   await step(forEachFile("*.ts", rules, (acc, n) => acc + n, 0));
@@ -299,7 +300,8 @@ fn ast_grep_with_a_reducer_is_a_build_error() {
     std::fs::write(
         &path,
         r#"
-import { step, forEachFile, astGrep } from "codemod/workflow";
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
 export default async function main() {
   await step(forEachFile("*.ts", astGrep({ id: "x", language: "typescript", rule: { pattern: "a" } }), (acc, n) => acc + n, 0));
 }

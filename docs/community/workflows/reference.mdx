@@ -345,10 +345,11 @@ To test an imported callback, run the workflow on fixtures: see [Testing workflo
 
 ### ast-grep rules
 
-`astGrep(rules)` goes where the callback goes: `forEachFile(selector, astGrep(rules))` applies the rules to each selected file, in the engine (no JavaScript runs per file, so it is the fastest way to apply rules). It is not a step on its own.
+`astGrep(rules)`, imported from `codemod/ast-grep` beside `parse`, goes where the callback goes: `forEachFile(selector, astGrep(rules))` applies the rules to each selected file, in the engine (no JavaScript runs per file, so it is the fastest way to apply rules). It is not a step on its own.
 
 ```ts
-import { step, forEachFile, astGrep } from "codemod/workflow";
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
 import rules from "./rules/config.yml";
 
 // A YAML rule file, imported as its rules.
@@ -377,7 +378,7 @@ await step("console.log → logger.info", forEachFile("src/**", astGrep(consoleT
 
 **Result:** `{ changes, matches, failures }`. `matches` counts the matches of all the rules (with `repeat`, each fix once, plus the matches of rules without a fix); `failures` lists files that could not be read or parsed, or that kept changing. As with callbacks, the step is partial when some files fail, and fails when all do.
 
-These are errors: a path given to `astGrep` (a build error: `astGrep takes rules, not a file path: add import config from "./rules/config.yml" at the top of the workflow and write astGrep(config), so the build can include the file when publishing`; a path that only shows up at run time fails the step with the same advice), a YAML file imported by name, as a namespace, or from an npm package, `step(astGrep(rules))` (`astGrep(...) is not a step on its own`), and file options given to `astGrep` instead of the selector (`astGrep: 'include' goes in forEachFile's selector`).
+These are errors: importing `astGrep` from `codemod/workflow` (a build error: `'astGrep' moved to "codemod/ast-grep": import { astGrep } from "codemod/ast-grep"`), a path given to `astGrep` (a build error: `astGrep takes rules, not a file path: add import config from "./rules/config.yml" at the top of the workflow and write astGrep(config), so the build can include the file when publishing`; a path that only shows up at run time fails the step with the same advice), a YAML file imported by name, as a namespace, or from an npm package, `step(astGrep(rules))` (`astGrep(...) is not a step on its own`), and file options given to `astGrep` instead of the selector (`astGrep: 'include' goes in forEachFile's selector`).
 
 ### jssg transforms
 

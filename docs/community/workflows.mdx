@@ -31,7 +31,7 @@ Steps start when you call `step()`, so `Promise.all` runs steps in parallel. Git
 
 `forEachFile(selector, callback)` runs a callback for every matching file, in parallel. The callback, which may be async, gets a file object it can `write`, `rename` or `delete`, with or without parsing it (`parse(file)` from `codemod/ast-grep`). All changes from a step are applied together after conflict checks.
 
-A callback can also live in its own file, as its default export: `import migrateImports from "./scripts/migrate-imports.ts"`, then `forEachFile(selector, migrateImports)`. The workflow body never loads it, and the step runs again on resume when the file changes. In place of a callback, with `import rules from "./rules/config.yml"`, `forEachFile(selector, astGrep(rules))` applies ast-grep rules (rules can also be written in the workflow as objects).
+A callback can also live in its own file, as its default export: `import migrateImports from "./scripts/migrate-imports.ts"`, then `forEachFile(selector, migrateImports)`. The workflow body never loads it, and the step runs again on resume when the file changes. In place of a callback, with `import rules from "./rules/config.yml"` and `import { astGrep } from "codemod/ast-grep"`, `forEachFile(selector, astGrep(rules))` applies ast-grep rules (rules can also be written in the workflow as objects).
 
 Code inside steps and callbacks runs in its own isolate, with npm packages and files next to the workflow. Callbacks only compute: commands, network requests and agents are steps of their own (`shell`, `http`, `agent`), so the run can show them and replay their results. The rest of the workflow is kept deterministic, so a resumed run takes the same path. See [The workflow body](/community/workflows/reference#the-workflow-body).
 
@@ -40,7 +40,7 @@ Code inside steps and callbacks runs in its own isolate, with npm packages and f
 | Task | Purpose |
 |---|---|
 | `forEachFile` | Edit, rename or delete files with a per-file callback, inline or imported, or `astGrep` rules |
-| `astGrep` | ast-grep rules, written as objects or imported from YAML, for `forEachFile` |
+| `astGrep` | ast-grep rules, written as objects or imported from YAML, for `forEachFile`; imported from `codemod/ast-grep` |
 | `shell` | Run shell commands for setup, cleanup or external tools |
 | `http` | Make an HTTP request |
 | `agent` | Hand a prompt to a coding agent |

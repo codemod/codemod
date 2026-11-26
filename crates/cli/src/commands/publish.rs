@@ -1153,7 +1153,8 @@ export default async function main() {
         let manifest = manifest_with("workflow.ts", "example-rules");
         fs::write(
             temp_dir.path().join("workflow.ts"),
-            r#"import { astGrep, forEachFile, step } from "codemod/workflow";
+            r#"import { forEachFile, step } from "codemod/workflow";
+            import { astGrep } from "codemod/ast-grep";
 import rules from "./rules/config.yml";
 
 export default async function main() {
@@ -1227,7 +1228,8 @@ export default async function main() {
         let manifest = manifest_with("workflow.ts", "example");
         fs::write(
             temp_dir.path().join("workflow.ts"),
-            r#"import { astGrep, forEachFile, step } from "codemod/workflow";
+            r#"import { forEachFile, step } from "codemod/workflow";
+            import { astGrep } from "codemod/ast-grep";
 export default async function main() {
   await step(forEachFile(astGrep("./rules.yml" as any)));
 }
