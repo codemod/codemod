@@ -64,10 +64,25 @@ javascript! {
     pub(crate) fn isolate_git_module = include_str!("js/isolate_git.ts"), "isolate_git.ts"
 }
 javascript! {
-    /// `codemod/assess` in the workflow body and isolates: the question
-    /// builders, and `assess()`, which asks through `__assessHost` where the
-    /// step installed one.
-    pub(crate) fn assess_module = include_str!("js/assess.ts"), "assess.ts"
+    /// `codemod-internal:ask` in the workflow body and isolates: the question
+    /// builders, and `ask()`, which asks through `__assessHost` where the
+    /// step installed one. Both forms of `codemod/ai` re-export it.
+    pub(crate) fn ask_module = include_str!("js/ask.ts"), "ask.ts"
+}
+javascript! {
+    /// `codemod/ai` in the workflow body: `agent` from the orchestrator, and
+    /// `ask` with its question builders.
+    pub(crate) fn ai_module = include_str!("js/ai.ts"), "ai.ts"
+}
+javascript! {
+    /// `codemod/ai` in isolates: `ask` and its question builders, and `agent`
+    /// as an error.
+    pub(crate) fn isolate_ai_module = include_str!("js/isolate_ai.ts"), "isolate_ai.ts"
+}
+javascript! {
+    /// `codemod-internal:yaml-steps` in the body of a workflow.yaml run:
+    /// `installSkill`, for the translation of `install-skill` steps.
+    pub(crate) fn yaml_steps_module = include_str!("js/yaml_steps.ts"), "yaml_steps.ts"
 }
 javascript! {
     /// `codemod-internal:semver`: `semver` for the body and isolates.
@@ -132,7 +147,10 @@ mod tests {
             super::dependencies_module(),
             super::isolate_workflow_module(),
             super::jssg_compat_module(),
-            super::assess_module(),
+            super::ask_module(),
+            super::ai_module(),
+            super::isolate_ai_module(),
+            super::yaml_steps_module(),
             super::callback_globals_module(),
             super::child_process_module(),
             super::v1_module(),

@@ -75,7 +75,7 @@ pub struct InstallSkillExecutionRequest {
     pub selection_prompt_callback: Option<SelectionPromptCallback>,
 }
 
-/// Installs agent skills for `installSkill(...)` steps.
+/// Installs agent skills for workflow.yaml's `install-skill` steps.
 #[async_trait]
 pub trait InstallSkillExecutor: Send + Sync {
     async fn execute(&self, request: InstallSkillExecutionRequest) -> Result<String>;

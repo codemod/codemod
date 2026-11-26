@@ -82,14 +82,30 @@ pub fn is_ast_grep_handler(source: &str, imported: Option<&str>) -> bool {
     is_ast_grep_module(source) && imported == Some("astGrep")
 }
 
-/// Specifier of the assessment module: `assess` and the question builders.
-pub const ASSESS_MODULE: &str = "codemod/assess";
+/// Specifier of the AI module: `agent`, the coding-agent step, and `ask`
+/// with its question builders (`yesNo`, `choice`, `number`, `list`).
+pub const AI_MODULE: &str = "codemod/ai";
 
-/// Whether a specifier names the assessment module (`codemod/assess`, or
-/// `codemod:assess`).
-pub fn is_assess_module(specifier: &str) -> bool {
-    codemod_module(specifier) == Some("assess")
+/// Whether a specifier names the AI module (`codemod/ai`, or `codemod:ai`).
+pub fn is_ai_module(specifier: &str) -> bool {
+    codemod_module(specifier) == Some("ai")
 }
+
+/// Whether a specifier is the module `codemod/ai` replaced (`codemod/assess`,
+/// or `codemod:assess`).
+fn is_assess_module(specifier: &str) -> bool {
+    matches!(specifier, "codemod/assess" | "codemod:assess")
+}
+
+/// The build error for importing `codemod/assess`.
+const ASSESS_MOVED: &str = "'codemod/assess' moved to \"codemod/ai\", where assess is called ask: import { ask, yesNo, choice, number, list } from \"codemod/ai\"";
+
+/// The build error for importing `assess` from `codemod/ai`.
+const ASSESS_RENAMED: &str =
+    "'assess' is called ask in \"codemod/ai\": import { ask } from \"codemod/ai\"";
+
+/// The build error for importing `installSkill` from `codemod/workflow`.
+const INSTALL_SKILL_REMOVED: &str = "'installSkill' was removed from workflow.ts: a package installs its agent skill with an install-skill step in a workflow.yaml (what `codemod init --skill` writes), which keeps working";
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{file}:{line}:{column}: {message}")]
@@ -197,12 +213,19 @@ pub fn module_class(specifier: &str) -> Result<ModuleClass, String> {
     if is_fs(specifier) {
         return Err(FS_REPLACEMENT.into());
     }
+    if specifier == crate::run::YAML_STEPS_MODULE {
+        // Only the workflow.yaml translation imports it, in the body.
+        return Ok(ModuleClass::Pure);
+    }
+    if is_assess_module(specifier) {
+        return Err(ASSESS_MOVED.into());
+    }
     match codemod_module(specifier) {
         Some("workflow") => return Ok(ModuleClass::Workflow),
-        // `codemod/git` only describes steps, as `codemod/workflow` does.
-        // `codemod/assess` builds questions anywhere; `assess()` itself
-        // rejects outside a step, as `registry` does.
-        Some("ast-grep" | "deps" | "git" | "assess") => return Ok(ModuleClass::Pure),
+        // `codemod/git` only describes steps, as `codemod/workflow` does,
+        // and so does `agent` of `codemod/ai`, whose question builders work
+        // anywhere; `ask()` itself rejects outside a step, as `registry` does.
+        Some("ast-grep" | "deps" | "git" | "ai") => return Ok(ModuleClass::Pure),
         Some(_) => return Ok(ModuleClass::StepsOnly),
         None => {}
     }
@@ -363,6 +386,9 @@ const MOVED_TO_GIT: &[&str] = &["branch", "commit", "pullRequest"];
 /// Exports that moved from `codemod/workflow` to `codemod/ast-grep`.
 const MOVED_TO_AST_GREP: &[&str] = &["astGrep"];
 
+/// Exports that moved from `codemod/workflow` to `codemod/ai`.
+const MOVED_TO_AI: &[&str] = &["agent"];
+
 /// The build error for importing `jssgTransform` in a workflow file. Files
 /// it imports may still: a 1.x transform that calls it runs through
 /// `jssgFile`, and only there does it run (js/ast_grep.ts).
@@ -376,6 +402,8 @@ fn moved_from_workflow(name: &str) -> Option<&'static str> {
         Some(DEPS_MODULE)
     } else if MOVED_TO_AST_GREP.contains(&name) {
         Some(AST_GREP_MODULE)
+    } else if MOVED_TO_AI.contains(&name) {
+        Some(AI_MODULE)
     } else {
         None
     }
@@ -384,6 +412,15 @@ fn moved_from_workflow(name: &str) -> Option<&'static str> {
 /// The build error for importing a name that moved out of `codemod/workflow`.
 fn moved_message(name: &str, moved_to: &str) -> String {
     format!("'{name}' moved to \"{moved_to}\": import {{ {name} }} from \"{moved_to}\"")
+}
+
+/// Why `name` cannot be imported from `codemod/workflow` any more, when it
+/// moved or was removed.
+fn workflow_import_hint(name: &str) -> Option<String> {
+    if name == "installSkill" {
+        return Some(INSTALL_SKILL_REMOVED.to_string());
+    }
+    moved_from_workflow(name).map(|moved_to| moved_message(name, moved_to))
 }
 
 pub fn build(file: &str, source: &str) -> Result<Built, BuildError> {
@@ -452,10 +489,14 @@ pub fn build(file: &str, source: &str) -> Result<Built, BuildError> {
                                 ));
                             }
                             if module == FLOW_MODULE {
-                                if let Some(moved_to) = moved_from_workflow(&imported) {
-                                    return Err(analysis
-                                        .error(s.span.start, moved_message(&imported, moved_to)));
+                                if let Some(hint) = workflow_import_hint(&imported) {
+                                    return Err(analysis.error(s.span.start, hint));
                                 }
+                            }
+                            if module == AI_MODULE && imported == "assess" {
+                                return Err(
+                                    analysis.error(s.span.start, ASSESS_RENAMED.to_string())
+                                );
                             }
                             if imported == "jssgTransform" && is_ast_grep_module(&module) {
                                 return Err(analysis
@@ -527,12 +568,10 @@ pub fn build(file: &str, source: &str) -> Result<Built, BuildError> {
                         continue;
                     }
                     let name = specifier.local.name().to_string();
-                    let Some(moved_to) = moved_from_workflow(&name) else {
+                    let Some(hint) = workflow_import_hint(&name) else {
                         continue;
                     };
-                    return Err(
-                        analysis.error(specifier.span.start, moved_message(&name, moved_to))
-                    );
+                    return Err(analysis.error(specifier.span.start, hint));
                 }
             }
             Statement::ExportNamedDeclaration(export) => match &export.declaration {
@@ -1291,10 +1330,14 @@ pub fn check_imports(file: &Path, source: &str, built: &Built) -> Result<(), Bui
 }
 
 /// Whether the workflow at `file`, or a local file it imports (directly or
-/// not), imports `codemod/assess`: the run then needs a decision model, which
-/// the CLI checks for before any step runs. Packages in `node_modules` are
-/// not followed.
-pub fn uses_assess(file: &Path) -> bool {
+/// not), may call `ask` of `codemod/ai` (see [`may_ask`]): the run then
+/// sends files to a decision model, which the CLI checks it may, and has a
+/// key for, before any step runs. Importing only `agent` or the question
+/// builders does not count. Packages in `node_modules` are not followed.
+///
+/// A run this says does not ask has no decision model, so an `ask()` it
+/// missed fails instead of sending anything.
+pub fn uses_ask(file: &Path) -> bool {
     use codemod_sandbox::sandbox::resolvers::{ModuleResolver, OxcResolver};
 
     let Ok(file) = std::path::absolute(file) else {
@@ -1316,10 +1359,10 @@ pub fn uses_assess(file: &Path) -> bool {
         let Ok(text) = std::fs::read_to_string(&path) else {
             continue;
         };
+        if may_ask(&path, &text) {
+            return true;
+        }
         for specifier in module_specifiers(&path, &text) {
-            if is_assess_module(&specifier) {
-                return true;
-            }
             if !(specifier.starts_with("./") || specifier.starts_with("../")) {
                 continue;
             }
@@ -1342,6 +1385,125 @@ pub fn uses_assess(file: &Path) -> bool {
         }
     }
     false
+}
+
+/// Whether a JavaScript or TypeScript file may call `ask` of `codemod/ai`:
+///
+/// - it imports `ask` by name (renamed too), or re-exports it;
+/// - it imports the module as a namespace and uses it other than to read a
+///   named member that is not `ask` (`ai.agent(...)`, `ai.yesNo(...)`):
+///   `ai.ask`, `ai["ask"]`, or passing `ai` on count;
+/// - it imports the module's default, re-exports all of it
+///   (`export * from "codemod/ai"`), or imports it with `import()` or
+///   `require`, which this does not follow, so they count too;
+/// - it imports `codemod/assess`, which `codemod/ai` replaced (the build
+///   rejects it).
+///
+/// Type-only imports do not count.
+pub(crate) fn may_ask(path: &Path, text: &str) -> bool {
+    use oxc::ast::ast::{ExportNamedDeclaration, ModuleDeclaration};
+
+    let named_ai = |specifier: &str| is_ai_module(specifier) || is_assess_module(specifier);
+    // Cheap check first: most files never name the module.
+    if !module_specifiers(path, text).iter().any(|s| named_ai(s)) {
+        return false;
+    }
+    let allocator = Allocator::default();
+    let source_type = SourceType::from_path(path).unwrap_or_else(|_| SourceType::ts());
+    let parsed = Parser::new(&allocator, text, source_type).parse();
+    if !parsed.errors.is_empty() {
+        // It names the module and cannot be read: assume it asks.
+        return true;
+    }
+    let program = &parsed.program;
+    // Built first: it gives the bindings their symbols.
+    let semantic = SemanticBuilder::new().build(program).semantic;
+    let scoping = semantic.scoping();
+    let mut namespaces: Vec<SymbolId> = Vec::new();
+    let re_exports_ask = |export: &ExportNamedDeclaration| {
+        !export.export_kind.is_type()
+            && export.specifiers.iter().any(|specifier| {
+                !specifier.export_kind.is_type() && specifier.local.name() == "ask"
+            })
+    };
+    for statement in &program.body {
+        match statement.as_module_declaration() {
+            Some(ModuleDeclaration::ImportDeclaration(import)) => {
+                let source = import.source.value.as_str();
+                if import.import_kind.is_type() || !named_ai(source) {
+                    continue;
+                }
+                if is_assess_module(source) {
+                    return true;
+                }
+                for specifier in import.specifiers.iter().flatten() {
+                    match specifier {
+                        ImportDeclarationSpecifier::ImportSpecifier(s) => {
+                            if !s.import_kind.is_type() && s.imported.name() == "ask" {
+                                return true;
+                            }
+                        }
+                        ImportDeclarationSpecifier::ImportDefaultSpecifier(_) => return true,
+                        ImportDeclarationSpecifier::ImportNamespaceSpecifier(s) => {
+                            namespaces.push(s.local.symbol_id());
+                        }
+                    }
+                }
+            }
+            Some(ModuleDeclaration::ExportNamedDeclaration(export))
+                if export
+                    .source
+                    .as_ref()
+                    .is_some_and(|source| named_ai(&source.value))
+                    && re_exports_ask(export) =>
+            {
+                return true;
+            }
+            Some(ModuleDeclaration::ExportAllDeclaration(export))
+                if !export.export_kind.is_type() && named_ai(&export.source.value) =>
+            {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    // References to a namespace that only read one of its other members.
+    let mut harmless = HashSet::new();
+    for node in semantic.nodes().iter() {
+        match node.kind() {
+            AstKind::ImportExpression(import) => {
+                if matches!(&import.source, Expression::StringLiteral(s) if named_ai(&s.value)) {
+                    return true;
+                }
+            }
+            AstKind::CallExpression(call) => {
+                let required = matches!(&call.callee, Expression::Identifier(id) if id.name == "require")
+                    && matches!(call.arguments.first(), Some(Argument::StringLiteral(s)) if named_ai(&s.value));
+                if required {
+                    return true;
+                }
+            }
+            AstKind::StaticMemberExpression(member) => {
+                let Expression::Identifier(object) = &member.object else {
+                    continue;
+                };
+                let on_namespace = scoping
+                    .get_reference(object.reference_id())
+                    .symbol_id()
+                    .is_some_and(|symbol| namespaces.contains(&symbol));
+                if on_namespace && member.property.name != "ask" {
+                    harmless.insert(object.reference_id());
+                }
+            }
+            _ => {}
+        }
+    }
+    namespaces.iter().any(|&symbol| {
+        scoping
+            .get_resolved_reference_ids(symbol)
+            .iter()
+            .any(|&id| scoping.get_reference(id).is_value() && !harmless.contains(&id))
+    })
 }
 
 struct ImportWalk<'a, R> {
@@ -1421,24 +1583,43 @@ impl<R: codemod_sandbox::sandbox::resolvers::ModuleResolver> ImportWalk<'_, R> {
 }
 
 /// The migration hint for a helper's import (or re-export) of a name that
-/// moved out of `codemod/workflow`.
+/// moved out of `codemod/workflow` or was removed, of `codemod/assess`, or
+/// of `assess` from `codemod/ai`.
 fn moved_import(path: &Path, text: &str) -> Option<String> {
     use oxc::ast::ast::ModuleDeclaration;
 
     let allocator = Allocator::default();
     let source_type = SourceType::from_path(path).unwrap_or_else(|_| SourceType::mjs());
     let parsed = Parser::new(&allocator, text, source_type).parse();
-    let hint = |name: &str| moved_from_workflow(name).map(|moved_to| moved_message(name, moved_to));
+    let hint = |module: &str, name: &str| {
+        if is_ai_module(module) && name == "assess" {
+            return Some(ASSESS_RENAMED.to_string());
+        }
+        if codemod_module(module) == Some("workflow") {
+            return workflow_import_hint(name);
+        }
+        None
+    };
     for statement in &parsed.program.body {
         match statement.as_module_declaration() {
             Some(ModuleDeclaration::ImportDeclaration(import))
-                if !import.import_kind.is_type()
-                    && codemod_module(&import.source.value) == Some("workflow") =>
+                if is_assess_module(&import.source.value) =>
             {
+                return Some(ASSESS_MOVED.to_string());
+            }
+            Some(ModuleDeclaration::ExportNamedDeclaration(export))
+                if export
+                    .source
+                    .as_ref()
+                    .is_some_and(|source| is_assess_module(&source.value)) =>
+            {
+                return Some(ASSESS_MOVED.to_string());
+            }
+            Some(ModuleDeclaration::ImportDeclaration(import)) if !import.import_kind.is_type() => {
                 for specifier in import.specifiers.iter().flatten() {
                     if let ImportDeclarationSpecifier::ImportSpecifier(s) = specifier {
                         if !s.import_kind.is_type() {
-                            if let Some(hint) = hint(&s.imported.name()) {
+                            if let Some(hint) = hint(&import.source.value, &s.imported.name()) {
                                 return Some(hint);
                             }
                         }
@@ -1446,14 +1627,14 @@ fn moved_import(path: &Path, text: &str) -> Option<String> {
                 }
             }
             Some(ModuleDeclaration::ExportNamedDeclaration(export))
-                if !export.export_kind.is_type()
-                    && export.source.as_ref().is_some_and(|source| {
-                        codemod_module(&source.value) == Some("workflow")
-                    }) =>
+                if !export.export_kind.is_type() =>
             {
+                let Some(source) = &export.source else {
+                    continue;
+                };
                 for specifier in &export.specifiers {
                     if !specifier.export_kind.is_type() {
-                        if let Some(hint) = hint(&specifier.local.name()) {
+                        if let Some(hint) = hint(&source.value, &specifier.local.name()) {
                             return Some(hint);
                         }
                     }
@@ -1656,11 +1837,13 @@ pub(crate) fn error_at(file: &str, source: &str, offset: u32, message: String) -
 /// What a workflow module does, read without running it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Inspection {
-    /// Task functions the module calls (those of `codemod/workflow`, and
-    /// `astGrep` of `codemod/ast-grep`), by imported name, in source order
-    /// (`step`, `forEachFile`, `astGrep`, `installSkill`, ...).
+    /// Task functions the module calls (those of `codemod/workflow`,
+    /// `astGrep` of `codemod/ast-grep` and `agent` of `codemod/ai`, and
+    /// `installSkill` in a translated workflow.yaml), by imported name, in
+    /// source order (`step`, `forEachFile`, `astGrep`, `agent`, ...).
     pub calls: Vec<String>,
-    /// `installSkill({ package, path })` calls whose options are literals.
+    /// `installSkill({ package, path })` calls whose options are literals
+    /// (in the translation of a workflow.yaml's `install-skill` steps).
     pub install_skills: Vec<InstalledSkill>,
     /// Files the workflow imports for the build, relative to it, in source
     /// order: imported callbacks (`forEachFile`'s, `shard`'s) and YAML.
@@ -1714,14 +1897,25 @@ pub fn inspect(file: &str, source: &str) -> Result<Inspection, BuildError> {
     for statement in &program.body {
         if let Statement::ImportDeclaration(import) = statement {
             let source = &import.source.value;
-            if !is_flow_module(source) && !is_ast_grep_module(source) {
+            let yaml_steps = source == crate::run::YAML_STEPS_MODULE;
+            if !is_flow_module(source)
+                && !is_ast_grep_module(source)
+                && !is_ai_module(source)
+                && !yaml_steps
+            {
                 continue;
             }
             for specifier in import.specifiers.iter().flatten() {
                 if let ImportDeclarationSpecifier::ImportSpecifier(s) = specifier {
                     let name = s.imported.name().to_string();
-                    // Of `codemod/ast-grep`, only `astGrep` describes a task.
-                    if is_flow_module(source) || is_ast_grep_handler(source, Some(&name)) {
+                    // Of `codemod/ast-grep`, only `astGrep` describes a task,
+                    // and of `codemod/ai`, only `agent`. `installSkill` comes
+                    // from the translation of a workflow.yaml.
+                    if is_flow_module(source)
+                        || yaml_steps
+                        || is_ast_grep_handler(source, Some(&name))
+                        || (is_ai_module(source) && name == "agent")
+                    {
                         imported.insert(s.local.symbol_id(), name);
                     }
                 }

@@ -36,7 +36,7 @@ mod tasks;
 mod write_gate;
 
 pub use build::{
-    build, inspect, rewrite_for_node, uses_assess, BuildError, Built, Inspection, InstalledSkill,
+    build, inspect, rewrite_for_node, uses_ask, BuildError, Built, Inspection, InstalledSkill,
     StaticStep, FLOW_MODULE,
 };
 pub use butterflow_core::package_workflows::{
@@ -66,7 +66,7 @@ pub struct Services {
     pub capabilities: HashSet<LlrtSupportedModules>,
     /// Resolves `codemod(...)` packages from the registry.
     pub registry: Option<RegistryClient>,
-    /// Runs `installSkill(...)` steps.
+    /// Runs workflow.yaml's `install-skill` steps.
     pub install_skill: Option<Arc<dyn InstallSkillExecutor>>,
     /// Whether `branch`, `commit` and `pullRequest` steps touch git.
     pub managed_git: bool,
@@ -81,8 +81,8 @@ pub struct Services {
     pub nested_observer: Option<Arc<dyn NestedCodemodRunObserver>>,
     /// Diffs and counters collected while the run progresses.
     pub summary: Arc<Summary>,
-    /// Answers `assess()` calls from `codemod/assess`; `None` fails them.
-    /// The CLI sets it up when the workflow imports `codemod/assess`.
+    /// Answers `ask()` calls from `codemod/ai`; `None` fails them. The CLI
+    /// sets it up when the workflow may call `ask` ([`uses_ask`]).
     pub decision: Option<Arc<dyn assess::DecisionModel>>,
 }
 

@@ -220,8 +220,9 @@ pub(crate) fn dispatch(task: &TaskContext<'_>, content: Value) -> TaskResult {
         .to_string();
     let experimental = match kind.as_str() {
         "http" => Some("http()"),
-        "agent" => Some("agent()"),
-        "installSkill" => Some("installSkill()"),
+        "agent" => Some("codemod/ai.agent"),
+        // Only workflow.yaml has it now.
+        "installSkill" => Some("install-skill steps"),
         "sleep" => Some("sleep()"),
         "waitForEvent" => Some("waitForEvent()"),
         "shard" if !task.run.v1_compat() => Some("shard()"),

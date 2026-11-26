@@ -804,11 +804,11 @@ fn create_manifest(project_path: &Path, config: &ProjectConfig) -> Result<()> {
 fn create_workflow(project_path: &Path, config: &ProjectConfig) -> Result<()> {
     let default_skill_path = expected_authored_skill_relative_file(&config.name);
     let workflow = match (config.package_behavior, &config.project_type) {
-        (PackageBehavior::SkillOnly, _) => workflow_typescript(
-            &SKILL_WORKFLOW_TEMPLATE
-                .replace("{name}", &config.name)
-                .replace("{skill_path}", &default_skill_path),
-        )?,
+        // workflow.ts has no function to install a skill: skill packages
+        // keep workflow.yaml's install-skill step.
+        (PackageBehavior::SkillOnly, _) => SKILL_WORKFLOW_TEMPLATE
+            .replace("{name}", &config.name)
+            .replace("{skill_path}", &default_skill_path),
         (_, ProjectType::AstGrepJs | ProjectType::Hybrid) => {
             let mut before = Vec::new();
             let mut after = Vec::new();
@@ -886,7 +886,7 @@ fn create_workflow(project_path: &Path, config: &ProjectConfig) -> Result<()> {
 /// with TypeScript keeps it, and the files it uses, under `src/`.
 fn workflow_file(config: &ProjectConfig) -> &'static str {
     match (config.package_behavior, &config.project_type) {
-        (PackageBehavior::SkillOnly, _) => "workflow.ts",
+        (PackageBehavior::SkillOnly, _) => "workflow.yaml",
         (_, ProjectType::AstGrepJs | ProjectType::Hybrid) => "src/workflow.ts",
         _ => "workflow.ts",
     }
@@ -953,8 +953,9 @@ fn with_steps(
     ))
 }
 
-/// The shell, ast-grep and skill templates are written as workflow.yaml;
-/// new packages get the equivalent workflow.ts.
+/// The shell and ast-grep templates are written as workflow.yaml; new
+/// packages get the equivalent workflow.ts. (The skill template stays
+/// workflow.yaml.)
 fn workflow_typescript(yaml: &str) -> Result<String> {
     let workflow: butterflow_models::Workflow =
         serde_yaml::from_str(yaml).context("invalid workflow template")?;
@@ -1742,21 +1743,30 @@ mod tests {
         assert!(skill_root.join("references/index.md").is_file());
         assert!(skill_root.join("references/usage.md").is_file());
         assert!(project_path.join("README.md").is_file());
-        assert!(project_path.join("workflow.ts").is_file());
+        assert!(project_path.join("workflow.yaml").is_file());
+        assert!(!project_path.join("workflow.ts").exists());
 
         let manifest = fs::read_to_string(project_path.join("codemod.yaml")).unwrap();
         assert!(manifest.contains("capabilities:"));
-        assert!(manifest.contains("workflow: \"workflow.ts\""));
+        assert!(manifest.contains("workflow: \"workflow.yaml\""));
         let parsed_manifest: CodemodManifest = serde_yaml::from_str(&manifest).unwrap();
         let validation = validate_skill_behavior(&project_path, &parsed_manifest).unwrap();
         assert_eq!(validation.linked_reference_count, 1);
-        let workflow = fs::read_to_string(project_path.join("workflow.ts")).unwrap();
-        assert!(workflow.contains("installSkill({"));
+        let workflow = fs::read_to_string(project_path.join("workflow.yaml")).unwrap();
+        assert!(workflow.contains("install-skill:"), "{workflow}");
         assert!(
             workflow.contains("package: \"@codemod/sample-skill\""),
             "{workflow}"
         );
         assert!(workflow.contains("path: \"./agents/skill/sample-skill/SKILL.md\""));
+        // It runs: the translation keeps the step.
+        let translated =
+            codemod_workflow::compat::translate_file(&project_path.join("workflow.yaml")).unwrap();
+        assert!(
+            translated.source.contains("installSkill({"),
+            "{}",
+            translated.source
+        );
 
         let readme = fs::read_to_string(project_path.join("README.md")).unwrap();
         assert!(readme.contains(&format!(
@@ -1784,13 +1794,13 @@ mod tests {
         assert!(codemod_path.join("codemod.yaml").is_file());
         assert!(skill_root.join("SKILL.md").is_file());
         assert!(skill_root.join("references/index.md").is_file());
-        assert!(codemod_path.join("workflow.ts").is_file());
+        assert!(codemod_path.join("workflow.yaml").is_file());
         let manifest = fs::read_to_string(codemod_path.join("codemod.yaml")).unwrap();
         let parsed_manifest: CodemodManifest = serde_yaml::from_str(&manifest).unwrap();
         let validation = validate_skill_behavior(&codemod_path, &parsed_manifest).unwrap();
         assert_eq!(validation.linked_reference_count, 1);
-        let workflow = fs::read_to_string(codemod_path.join("workflow.ts")).unwrap();
-        assert!(workflow.contains("installSkill({"));
+        let workflow = fs::read_to_string(codemod_path.join("workflow.yaml")).unwrap();
+        assert!(workflow.contains("install-skill:"));
         assert!(workflow.contains("path: \"./agents/skill/sample-skill/SKILL.md\""));
 
         let readme = fs::read_to_string(codemod_path.join("README.md")).unwrap();

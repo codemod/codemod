@@ -1,10 +1,12 @@
-//! Before a workflow that imports `codemod/assess` runs: is it allowed to
-//! send files to the decision model, and is there a key? Both are settled
+//! Before a workflow that may call `ask` of `codemod/ai` runs: is it allowed
+//! to send files to the decision model, and is there a key? Both are settled
 //! before any step runs, so a run without them fails at once instead of at
-//! the first `assess()`.
+//! the first `ask()`.
 //!
 //! The build knows statically whether the workflow (or a local file it
-//! imports) imports `codemod/assess` ([`codemod_workflow::uses_assess`]).
+//! imports) may call `ask` ([`codemod_workflow::uses_ask`]). Importing only
+//! `agent` or the question builders of `codemod/ai` does not count: those
+//! send no files.
 //! The provider and model come from the workflow's `codemod.yaml`, the user
 //! config and the environment ([`codemod_workflow::assess::config`]). A model
 //! chosen for this run (`--model`, or the launcher's choice) takes the user
@@ -39,7 +41,7 @@ impl Prompts for TerminalPrompts {
         eprintln!(
             "  {}",
             style(format!(
-                "This workflow uses codemod/assess: it sends the contents of files, and of the files they import, to {} ({}, model {}).",
+                "This workflow uses ask() from codemod/ai: it sends the contents of files, and of the files they import, to {} ({}, model {}).",
                 settings.provider.display_name(),
                 settings.host(),
                 settings.model
@@ -78,8 +80,8 @@ impl Prompts for TerminalPrompts {
     }
 }
 
-/// The decision model for a run of `workflow`: `None` when it does not use
-/// `codemod/assess`. `chosen` is the model picked for this run (`--model`, or
+/// The decision model for a run of `workflow`: `None` when it does not
+/// call `ask` of `codemod/ai`. `chosen` is the model picked for this run (`--model`, or
 /// in the launcher). Fails, before anything runs, when the run may not send
 /// files to the model or has no key for it and nobody can be asked.
 pub(crate) fn decision_model(
@@ -89,7 +91,7 @@ pub(crate) fn decision_model(
     interactive: bool,
     prompts: &dyn Prompts,
 ) -> Result<Option<Arc<dyn DecisionModel>>> {
-    if !codemod_workflow::uses_assess(workflow) {
+    if !codemod_workflow::uses_ask(workflow) {
         return Ok(None);
     }
     let env: Env = std::env::vars().collect();
@@ -119,7 +121,7 @@ fn with_chosen(mut layers: Layers, chosen: Option<&crate::user_settings::Decisio
 /// The decision model for a test run of `workflow` (`codemod/testing`):
 /// nobody is asked, and a call without a key fails with what to set.
 pub(crate) fn test_decision_model(workflow: &Path) -> Option<Arc<dyn DecisionModel>> {
-    if !codemod_workflow::uses_assess(workflow) {
+    if !codemod_workflow::uses_ask(workflow) {
         return None;
     }
     let made = Layers::for_workflow(workflow)
@@ -150,11 +152,11 @@ fn decision_model_with(
     if !allow_ai {
         if !interactive {
             bail!(
-                "This workflow uses codemod/assess, which sends the contents of files to {target}. Run it with --allow-ai to allow that."
+                "This workflow uses ask() from codemod/ai, which sends the contents of files to {target}. Run it with --allow-ai to allow that."
             );
         }
         if !prompts.allow(&settings) {
-            bail!("Stopped: the workflow uses codemod/assess, which was not allowed to send files to {target}.");
+            bail!("Stopped: the workflow uses ask() from codemod/ai, which was not allowed to send files to {target}.");
         }
     }
     if settings.api_key.is_none() {
@@ -162,7 +164,7 @@ fn decision_model_with(
             .map(|path| format!(" or \"decisionModel\" in {}", path.display()))
             .unwrap_or_default();
         let missing = format!(
-            "This workflow uses codemod/assess, which asks {target}, and no API key is set: set {}, or choose another provider with --model, DECISION_PROVIDER{config}.",
+            "This workflow uses ask() from codemod/ai, which asks {target}, and no API key is set: set {}, or choose another provider with --model, DECISION_PROVIDER{config}.",
             settings.key_vars()
         );
         if !interactive {

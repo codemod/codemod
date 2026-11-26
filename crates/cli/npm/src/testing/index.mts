@@ -152,7 +152,7 @@ export interface RunWorkflowOptions {
   /** The workflow file, when `workflow` is the module itself. */
   path?: PathLike;
   /**
-   * The decision model `codemod/assess` asks: `provider` and `model` over
+   * The decision model `ask` of `codemod/ai` asks: `provider` and `model` over
    * what the workflow and the environment choose, and `apiKey` and
    * `baseUrl` (a fake server, in tests) for whichever provider answers.
    */
@@ -160,7 +160,7 @@ export interface RunWorkflowOptions {
 }
 
 /**
- * The decision model a test run's `codemod/assess` asks.
+ * The decision model a test run's `ask` of `codemod/ai` asks.
  * @experimental
  */
 export interface DecisionModelOptions {

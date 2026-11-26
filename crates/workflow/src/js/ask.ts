@@ -1,11 +1,13 @@
-// `codemod/assess`: ask a decision model typed questions about a file.
+// `ask` and the question builders of `codemod/ai` (`codemod-internal:ask`):
+// ask a decision model typed questions about a file. `codemod/ai` adds
+// `agent` (ai.ts in the workflow body, isolate_ai.ts in steps).
 //
-// The question builders are plain data and work anywhere. `assess()` asks
+// The question builders are plain data and work anywhere. `ask()` asks
 // through the host the step installed (`globalThis.__assessHost`, from
 // crates/workflow/src/assess/mod.rs), so it works in `forEachFile`
 // callbacks and function steps, where its answers are recorded with the
-// step; elsewhere it rejects. The Node.js host builds its own `assess` with
-// `makeAssess` (crates/cli/npm/src/runtime/assess.mts).
+// step; elsewhere it rejects. The Node.js host builds its own `ask` with
+// `makeAsk` (crates/cli/npm/src/runtime/ai.mts).
 
 function notice(): void {
   (globalThis as { __codemodExperimentalAssess?: () => void }).__codemodExperimentalAssess?.();
@@ -102,7 +104,7 @@ export function list(
   });
 }
 
-export interface AssessOptions {
+export interface AskOptions {
   questions: Record<string, unknown>;
   context?: {
     imports?: boolean | number;
@@ -120,31 +122,31 @@ export interface AssessOptions {
 export type AskHost = (request: string) => Promise<string>;
 
 const OUTSIDE =
-  "assess() works inside a forEachFile callback or a function step, where its answers are recorded with the step";
+  "ask() works inside a forEachFile callback or a function step, where its answers are recorded with the step";
 
 function milliseconds(timeout: number | string): number {
   if (typeof timeout === "number") return timeout;
   const match = /^\s*(\d+(?:\.\d+)?)\s*(ms|s|m|h)?\s*$/.exec(timeout);
-  if (!match) throw new TypeError(`assess(): timeout '${timeout}' is not a duration such as "30s"`);
+  if (!match) throw new TypeError(`ask(): timeout '${timeout}' is not a duration such as "30s"`);
   const unit = { ms: 1, s: 1000, m: 60_000, h: 3_600_000 }[match[2] ?? "ms"] ?? 1;
   return Math.round(Number(match[1]) * unit);
 }
 
-/** `assess` that asks through the host `host()` gives, or rejects when it gives none. */
-export function makeAssess(host: () => AskHost | undefined) {
-  return async function assess(
+/** `ask` that asks through the host `host()` gives, or rejects when it gives none. */
+export function makeAsk(host: () => AskHost | undefined) {
+  return async function ask(
     file: string | { readonly path: string; readonly text?: string },
-    options: AssessOptions,
+    options: AskOptions,
   ): Promise<unknown> {
     notice();
-    const ask = host();
-    if (!ask) throw new Error(OUTSIDE);
+    const send = host();
+    if (!send) throw new Error(OUTSIDE);
     if (!options || typeof options !== "object") {
-      throw new TypeError("assess(file, { questions }): give the questions");
+      throw new TypeError("ask(file, { questions }): give the questions");
     }
     const path = typeof file === "string" ? file : file?.path;
     if (typeof path !== "string") {
-      throw new TypeError("assess(file, ...): give a forEachFile file, or a path in the target");
+      throw new TypeError("ask(file, ...): give a forEachFile file, or a path in the target");
     }
     const request = {
       path,
@@ -158,7 +160,7 @@ export function makeAssess(host: () => AskHost | undefined) {
         : { allowMoreContext: options.allowMoreContext }),
       ...(options.timeout === undefined ? {} : { timeoutMs: milliseconds(options.timeout) }),
     };
-    const answer = JSON.parse(await ask(JSON.stringify(request))) as
+    const answer = JSON.parse(await send(JSON.stringify(request))) as
       | { ok: true; value: unknown }
       | { ok: false; error: string };
     if (!answer.ok) throw new Error(answer.error);
@@ -170,8 +172,8 @@ interface AssessHost {
   ask: AskHost;
 }
 
-/** In the engine's isolates: the step's host, when it may assess. */
-export const assess = makeAssess(() => {
+/** In the engine's isolates: the step's host, when it may ask. */
+export const ask = makeAsk(() => {
   const host = (globalThis as { __assessHost?: AssessHost }).__assessHost;
   return host ? (request) => host.ask(request) : undefined;
 });

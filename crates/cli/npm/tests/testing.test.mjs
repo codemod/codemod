@@ -278,16 +278,16 @@ async function fakeSystemOne() {
 
 const ASSESS_WORKFLOW = `
 import { step, forEachFile } from "codemod/workflow";
-import { assess, yesNo, choice } from "codemod/assess";
+import { ask, yesNo, choice } from "codemod/ai";
 export default async function main() {
   const classified = await step("Classify", forEachFile("src/a.ts", async (file) => {
-    const { answers, context, model } = await assess(file, {
+    const { answers, context, model } = await ask(file, {
       questions: { handlesErrors: yesNo("Does it handle errors?"), kind: choice(["library", "app"]) },
     });
     return { answers, context, model };
   }));
   const one = await step("One", async () => {
-    const { answers } = await assess("src/b.ts", { questions: { ok: yesNo("Is it fine?") } });
+    const { answers } = await ask("src/b.ts", { questions: { ok: yesNo("Is it fine?") } });
     return answers.ok;
   });
   return { outputs: classified.outputs, assessed: classified.assessed, one };
@@ -300,7 +300,7 @@ for (const host of Object.keys(HOSTS)) {
   const runWorkflow = (workflow, options) => run(workflow, { ...options, host });
 
   test(
-    `${host}: assess asks the decision model about a file and the files it imports`,
+    `${host}: ask asks the decision model about a file and the files it imports`,
     HOSTS[host],
     async () => {
       const server = await fakeSystemOne();
@@ -336,6 +336,49 @@ for (const host of Object.keys(HOSTS)) {
       }
     },
   );
+
+  test(
+    `${host}: agent and the question builders of codemod/ai need no decision model`,
+    HOSTS[host],
+    async () => {
+      const dir = scratch({
+        "workflow.ts": `
+import { step } from "codemod/workflow";
+import { agent, yesNo, choice } from "codemod/ai";
+const QUESTIONS = { ok: yesNo("Is it fine?"), kind: choice(["library", "app"]) };
+export default async function main() {
+  const fixed = await step("Fix", agent("Fix the failing tests", { agent: "codex" }));
+  return { questions: QUESTIONS, fixed };
+}
+`,
+      });
+      const run = await runWorkflow(join(dir, "workflow.ts"), {
+        target: {},
+        given: { Fix: { result: "done" } },
+      });
+      assert.equal(run.status, "succeeded", run.error ?? undefined);
+      assert.deepEqual(run.output, {
+        questions: {
+          ok: { type: "yesNo", instructions: "Is it fine?" },
+          kind: { type: "choice", options: [{ name: "library" }, { name: "app" }] },
+        },
+        fixed: { result: "done" },
+      });
+    },
+  );
+
+  test(`${host}: codemod/assess fails with where it went`, HOSTS[host], async () => {
+    const dir = scratch({
+      "workflow.ts": `
+import { assess } from "codemod/assess";
+export default async function main() {}
+`,
+    });
+    await assert.rejects(
+      runWorkflow(join(dir, "workflow.ts"), { target: {} }),
+      /'codemod\/assess' moved to "codemod\/ai", where assess is called ask/,
+    );
+  });
 
   test(
     `${host}: runWorkflow runs the whole workflow on a copy of the target`,

@@ -139,17 +139,29 @@ fn test_runs_are_not_persisted() {
 #[test]
 fn a_test_run_skips_installing_skills() {
     let h = Harness::new();
-    let report = h.test(
+    // Only workflow.yaml has install-skill steps.
+    let workflow = h.workflow_file(
+        "workflow.yaml",
         r#"
-import { step, installSkill } from "codemod/workflow";
-export default async function main() {
-  return await step("Install package skill", installSkill({ package: "p", path: "./agents/skill/p/SKILL.md" }));
-}
+version: "1"
+nodes:
+  - id: skill
+    name: Skill
+    steps:
+      - name: Install package skill
+        install-skill:
+          package: p
+          path: ./agents/skill/p/SKILL.md
 "#,
-        plan(None, Value::Null),
     );
-    match &report.ending {
-        Ending::Succeeded(output) => assert_eq!(output, &json!({ "skipped": true })),
-        other => panic!("{other:?}"),
-    }
+    let report = h.test_loaded(workflow, plan(None, Value::Null));
+    assert!(
+        matches!(report.ending, Ending::Succeeded(_)),
+        "{:?}",
+        report.ending
+    );
+    assert_eq!(
+        report.steps[0].result.as_ref().unwrap()["skipped"],
+        json!(true)
+    );
 }

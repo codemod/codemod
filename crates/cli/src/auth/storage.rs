@@ -11,7 +11,7 @@ use crate::auth::types::{AuthTokens, UserInfo};
 
 /// `config.json` in the codemod config directory. Other parts of the CLI
 /// keep their own keys in the same file (`agent` and `decisionModel`, read by
-/// `user_settings` and by `codemod/assess`), so keys this struct does not name
+/// `user_settings` and by `ask` of `codemod/ai`), so keys this struct does not name
 /// are kept as they are when it is saved.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]

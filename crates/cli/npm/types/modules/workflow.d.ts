@@ -61,8 +61,8 @@ declare module "codemod:workflow" {
   // its own isolate and is pure: it changes the current file through `file`,
   // reads the target and creates files through `codemod/files`, and analyzes code. The
   // network, commands, other writes, `process.env` changes and timers fail
-  // there with the step to use instead: `http()`, `shell()`, `agent()`,
-  // `sleep()`. The rest of the workflow, the body, runs again on every
+  // there with the step to use instead: `http()`, `shell()`, `agent()` (from
+  // `codemod/ai`), `sleep()`. The rest of the workflow, the body, runs again on every
   // resume: there, `Date`, `Math.random` and `crypto.randomUUID` are
   // replay-safe, and modules that read files, the network, the environment
   // or the clock are build errors, as are `fetch` and timers anywhere in a
@@ -363,19 +363,6 @@ declare module "codemod:workflow" {
     error: string;
   }
 
-  /**
-   * What a step's `assess()` calls (from `codemod/assess`) used.
-   * @experimental
-   */
-  export interface AssessedUsage {
-    /** Calls that were answered. */
-    assessments: number;
-    /** Requests to the decision model, more when it asked for more files. */
-    calls: number;
-    inputTokens: number;
-    outputTokens: number;
-  }
-
   export interface ForEachFileResult<Output> {
     /** What the callback returned, in path order. Files that returned nothing are left out. */
     outputs: Output[];
@@ -386,10 +373,11 @@ declare module "codemod:workflow" {
      */
     failures: FileFailure[];
     /**
-     * Present when the callback called `assess()`: what it used.
+     * Present when the callback called `ask()` (from `codemod/ai`): what it
+     * used, as `AskUsage` of `codemod/ai` describes.
      * @experimental
      */
-    assessed?: AssessedUsage;
+    assessed?: { assessments: number; calls: number; inputTokens: number; outputTokens: number };
   }
 
   /**
@@ -407,10 +395,11 @@ declare module "codemod:workflow" {
      */
     failures: FileFailure[];
     /**
-     * Present when the callback called `assess()`: what it used.
+     * Present when the callback called `ask()` (from `codemod/ai`): what it
+     * used, as `AskUsage` of `codemod/ai` describes.
      * @experimental
      */
-    assessed?: AssessedUsage;
+    assessed?: { assessments: number; calls: number; inputTokens: number; outputTokens: number };
   }
 
   /**
@@ -1083,112 +1072,6 @@ declare module "codemod:workflow" {
     source: string,
     options?: { params?: Readonly<Record<string, unknown>> },
   ): Task<{ output: JsonValue }>;
-
-  /**
-   * Coding agents `agent(...)` can run, by id. Aliases such as `"claude"` work too.
-   * @experimental
-   */
-  export type CodingAgent =
-    | "claude-code"
-    | "codex"
-    | "cursor"
-    | "gemini"
-    | "antigravity"
-    | "opencode"
-    | "copilot"
-    | "amp"
-    | "qwen-code"
-    | "goose"
-    | "droid"
-    | "kimi"
-    | "crush"
-    | "openclaw"
-    | "aider"
-    | "kiro"
-    | "auggie"
-    | "cline";
-
-  /** @experimental */
-  export interface AgentOptions {
-    /**
-     * The coding agent to run, which must be installed. Without one: the run's
-     * agent (`--agent`, `LLM_AGENT`); the agent the workflow itself runs
-     * inside, which gets the prompt back; one the person picks; or the
-     * built-in agent when `LLM_API_KEY` is set.
-     */
-    agent?: CodingAgent | (string & {});
-    /** Extra instructions for the agent. */
-    systemPrompt?: string;
-    /** A model name the agent understands. */
-    model?: string;
-    /**
-     * `"full"` (default): edit files and run commands without asking.
-     * `"read-only"`: the agent may look but not change anything. Agents that
-     * cannot be held to that (see the agent table in the docs) fail the step
-     * instead of running.
-     */
-    autonomy?: "full" | "read-only";
-    /** Stop the agent after this many seconds. */
-    timeoutSeconds?: number;
-    /** Built-in agent only: the most tool-using steps it may take. */
-    maxSteps?: number;
-    /** Built-in agent only. */
-    tools?: readonly string[];
-    /** Built-in agent only. */
-    endpoint?: string;
-    /** Built-in agent only. */
-    apiKey?: string;
-    /** Built-in agent only. */
-    llmProtocol?: string;
-  }
-
-  /** @experimental */
-  export interface AgentUsage {
-    inputTokens?: number;
-    outputTokens?: number;
-    costUsd?: number;
-  }
-
-  /** @experimental */
-  export interface AgentResult {
-    skipped?: true;
-    /** The prompt went back to the coding agent this workflow runs inside (`true`), or nowhere (`false`). */
-    handedOff?: boolean;
-    /** The agent that ran the prompt (`"built-in"` for the built-in agent). */
-    agent?: string;
-    /** The agent's final answer. */
-    result?: string | null;
-    /** The agent's session, to continue it there. */
-    sessionId?: string | null;
-    model?: string | null;
-    /** Tokens and cost, as far as the agent reports them. */
-    usage?: AgentUsage | null;
-    /** Structured output from the built-in agent. */
-    data?: JsonValue;
-  }
-
-  /**
-   * Hands a prompt to a coding agent.
-   * @experimental
-   */
-  export function agent(prompt: string, options?: AgentOptions): Task<AgentResult>;
-
-  /** @experimental */
-  export interface InstallSkillOptions {
-    /** Package to install, for example `@codemod/jest-to-vitest`. */
-    package: string;
-    /** Skill source path inside the package. */
-    path?: string;
-    harness?: "auto" | "claude" | "goose" | "opencode" | "cursor" | "codex" | "antigravity";
-    scope?: "project" | "user";
-    force?: boolean;
-  }
-
-  /**
-   * Installs a package's agent skill into a coding-agent harness.
-   * @experimental
-   */
-  export function installSkill(options: InstallSkillOptions): Task<Skippable<{ output: string }>>;
 
   /**
    * Waits for a person to approve. Interactive runs ask; with `--no-interactive`

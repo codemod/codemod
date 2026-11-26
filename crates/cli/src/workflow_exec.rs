@@ -43,7 +43,7 @@ pub struct RunFlags {
     #[arg(long, hide = true)]
     pub allow_child_process: bool,
 
-    /// Allow codemod/assess to send files to the decision model (System One
+    /// Allow ask() of codemod/ai to send files to the decision model (System One
     /// by default): asked for interactively, required without a terminal (experimental)
     #[arg(long)]
     pub allow_ai: bool,
@@ -237,13 +237,13 @@ pub struct ExecSettings {
     pub no_interactive: bool,
     pub format: OutputFormat,
     pub capabilities: HashSet<LlrtSupportedModules>,
-    /// `--allow-ai`: codemod/assess may send files to the decision model.
+    /// `--allow-ai`: ask() of codemod/ai may send files to the decision model.
     pub allow_ai: bool,
     pub agent: Option<String>,
     /// The decision model `--model` asked for; filled in from the saved
     /// settings when the run starts.
     pub decision_model: Option<DecisionModel>,
-    /// What answers `codemod/assess`: set by the check before the run
+    /// What answers `ask` of `codemod/ai`: set by the check before the run
     /// starts, `None` when the workflow does not use it.
     pub decision: Option<Arc<dyn codemod_workflow::assess::DecisionModel>>,
     pub registry: Option<RegistryClient>,

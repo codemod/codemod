@@ -68,6 +68,7 @@ pub async fn handler(args: &Command) -> Result<()> {
     .collect();
     requested.sort();
     let calls = |names: &[&str]| names.iter().any(|name| inspection.calls(name));
+    let asks = typescript && codemod_workflow::uses_ask(&path);
     let described = json!({
         "workflow": path,
         "language": if typescript { "typescript" } else { "yaml" },
@@ -91,7 +92,11 @@ pub async fn handler(args: &Command) -> Result<()> {
             "codemod": calls(&["codemod"]),
             "install_skill": calls(&["installSkill"]),
             "wait": calls(&["sleep", "waitForEvent"]),
-            "assess": modules.iter().any(|module| matches!(module.as_str(), "codemod/assess" | "codemod:assess")),
+            // Whether it may call `ask` of codemod/ai, which sends files to a
+            // decision model; `assess` is its name before 2.0, kept for
+            // programs that read it.
+            "ask": asks,
+            "assess": asks,
             "files": uses_files,
         },
         "steps": inspection.steps.iter().map(|step| json!({

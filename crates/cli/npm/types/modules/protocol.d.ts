@@ -44,7 +44,7 @@ declare module "codemod/protocol" {
     capabilities: string[];
     managed_git: boolean;
     agent: string | null;
-    /** `provider/model`, for `codemod/assess`. */
+    /** `provider/model`, for `ask` of `codemod/ai`. */
     decision_model: string | null;
     /** `--approve`: every approval is given without asking. */
     approve_all: boolean;

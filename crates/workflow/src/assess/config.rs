@@ -1,4 +1,4 @@
-//! Which decision model answers `assess()`, and with which key.
+//! Which decision model answers `ask()`, and with which key.
 //!
 //! The provider and model come from, first to last:
 //!

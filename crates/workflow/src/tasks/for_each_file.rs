@@ -253,7 +253,7 @@ struct Ran {
 /// workers, as the selector says (language, concurrency, semantic analysis,
 /// capabilities, `containing`). Each worker reads its files. Gives each
 /// file's outcome, in the order of `files`; nothing is committed. With
-/// `assess`, the callback may call `assess()` from `codemod/assess`.
+/// `assess`, the callback may call `ask()` from `codemod/ai`.
 fn run_callback(
     task: &TaskContext<'_>,
     callback: &str,

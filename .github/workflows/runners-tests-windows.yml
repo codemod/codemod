@@ -65,7 +65,7 @@ jobs:
       - name: Run run outcome tests (fail(), output, uncommitted changes)
         run: cargo test --locked -p codemod-workflow --test outcome
 
-      - name: Run codemod/assess tests
+      - name: Run codemod/ai ask tests
         run: |
           cargo test --locked -p codemod-workflow --test assess
           cargo test --locked -p codemod-workflow --lib "assess::"

@@ -290,7 +290,7 @@ impl HostedRun {
         };
         let (changes, failures) = for_each_file::commit_effects(&task, files, created)?;
         let mut committed = json!({ "changes": changes, "failures": failures });
-        // What the step's `assess()` calls used, as the CLI reports it.
+        // What the step's `ask()` calls used, as the CLI reports it.
         if let Some(usage) = self.context.assess.take(position) {
             task.log(usage.describe());
             committed["assessed"] = json!(usage);
@@ -337,8 +337,8 @@ impl HostedRun {
         self.context.staged.take(position);
     }
 
-    /// Answer an `assess()` call of the step at `position` (the request as
-    /// `codemod/assess` sends it). Blocks until the model answers. Returns
+    /// Answer an `ask()` call of the step at `position` (the request as
+    /// `ask` of `codemod/ai` sends it). Blocks until the model answers. Returns
     /// `{ ok: true, value }` or `{ ok: false, error }` as JSON.
     pub fn assess(&self, position: u64, request: &str) -> String {
         if let Err(error) = self.open() {

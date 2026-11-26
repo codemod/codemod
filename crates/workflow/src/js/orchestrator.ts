@@ -651,16 +651,6 @@ export function createTasks(options: Pick<Host, "callbackId"> = {}) {
     return hostTask("codemod", { ...options, source });
   }
 
-  /** Hand a prompt to a coding agent. */
-  function agent(prompt: string, options: object = {}): HostTask {
-    return hostTask("agent", { ...options, prompt });
-  }
-
-  /** Install an agent skill package. */
-  function installSkill(options: object): HostTask {
-    return hostTask("installSkill", options);
-  }
-
   /** Wait for a person to approve before continuing. */
   function approval(message: string): HostTask {
     return hostTask("approval", { message });
@@ -698,8 +688,6 @@ export function createTasks(options: Pick<Host, "callbackId"> = {}) {
     http,
     shard,
     codemod,
-    agent,
-    installSkill,
     approval,
     sleep,
     waitForEvent,
@@ -798,6 +786,32 @@ export const gitTasks = Object.freeze({
   /** Push the branch and open a pull request (managed git only). */
   pullRequest(options: object): HostTask {
     return hostTask("pullRequest", options);
+  },
+});
+
+// ------------------------------------------------------------------- ai ---
+
+/**
+ * `agent`, the coding-agent step of `codemod/ai`. It describes a task like
+ * the rest; `step` runs it. Not part of `createTasks`, so `codemod/workflow`
+ * doesn't export it.
+ */
+export const aiTasks = Object.freeze({
+  /** Hand a prompt to a coding agent. */
+  agent(prompt: string, options: object = {}): HostTask {
+    return hostTask("agent", { ...options, prompt });
+  },
+});
+
+/**
+ * Tasks only the workflow.yaml translation uses: an `install-skill` step
+ * becomes `installSkill(...)`, imported from `codemod-internal:yaml-steps`,
+ * which only runs of a workflow.yaml have. No public module exports them.
+ */
+export const yamlTasks = Object.freeze({
+  /** Install a package's agent skill. */
+  installSkill(options: object): HostTask {
+    return hostTask("installSkill", options);
   },
 });
 

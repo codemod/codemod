@@ -119,6 +119,12 @@ fn refuse_containers(workflow: &Workflow) -> Result<(), String> {
 /// `Translated::files`. What cannot be is an error.
 pub fn upgrade_file(path: &Path) -> Result<Translated, String> {
     let mut workflow = parse_and_validate(path)?;
+    if let Some(step) = install_skill_step(&workflow) {
+        return Err(format!(
+            "{} cannot be upgraded: step '{step}' installs an agent skill (install-skill), which workflow.ts has no function for. Keep this workflow as workflow.yaml: it runs as it is.",
+            path.display()
+        ));
+    }
     let bundle = path.parent().unwrap_or(Path::new(".")).to_path_buf();
     let rewrites = legacy::rewrite(&mut workflow, &bundle).map_err(|problems| {
         format!(
@@ -132,6 +138,18 @@ pub fn upgrade_file(path: &Path) -> Result<Translated, String> {
     translated.notes = rewrites.notes;
     translated.warnings.extend(rewrites.warnings);
     Ok(translated)
+}
+
+/// The name of an `install-skill` step of `workflow` (in a node or a
+/// template), if it has one.
+fn install_skill_step(workflow: &Workflow) -> Option<&str> {
+    workflow
+        .nodes
+        .iter()
+        .flat_map(|node| &node.steps)
+        .chain(workflow.templates.iter().flat_map(|t| &t.steps))
+        .find(|step| matches!(step.action, StepAction::InstallSkill(_)))
+        .map(|step| step.name.as_str())
 }
 
 /// The workflow.ts `codemod workflow upgrade` writes for `workflow`, whose
@@ -1548,6 +1566,13 @@ impl Generator {
             imports.push("__evaluate as evaluate");
         }
         imports.sort_by_key(|name| name.trim_start_matches("__"));
+        // `agent` comes from `codemod/ai`, and `installSkill` from the
+        // module of workflow.yaml's own steps.
+        let (ai, yaml_steps) = (
+            imports.contains(&"agent"),
+            imports.contains(&"installSkill"),
+        );
+        imports.retain(|name| !matches!(*name, "agent" | "installSkill"));
         // `astGrep` comes from `codemod/ast-grep`, beside `parse`.
         let mut ast_grep: Vec<&str> = Vec::new();
         imports.retain(|name| {
@@ -1567,16 +1592,31 @@ impl Generator {
                 ast_grep.join(", ")
             );
         }
-        let _ = writeln!(
-            source,
-            "import {{ {} }} from \"codemod/workflow\";",
-            imports.join(", ")
-        );
+        if !imports.is_empty() {
+            let _ = writeln!(
+                source,
+                "import {{ {} }} from \"codemod/workflow\";",
+                imports.join(", ")
+            );
+        }
         if !git.is_empty() {
             let _ = writeln!(
                 source,
                 "import {{ {} }} from \"codemod/git\";",
                 git.join(", ")
+            );
+        }
+        if ai {
+            source.push_str("import { agent } from \"codemod/ai\";\n");
+        }
+        if yaml_steps {
+            // workflow.ts has no public function for this step; only runs of
+            // a workflow.yaml have this module (`codemod workflow upgrade`
+            // refuses such a workflow).
+            let _ = writeln!(
+                source,
+                "import {{ installSkill }} from {:?};",
+                crate::run::YAML_STEPS_MODULE
             );
         }
         if self.uses_context {

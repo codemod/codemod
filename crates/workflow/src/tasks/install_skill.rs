@@ -1,4 +1,6 @@
-//! `installSkill({ package, path, harness, scope, force })`.
+//! workflow.yaml's `install-skill` step, which the translation makes
+//! `installSkill({ package, path, harness, scope, force })` from
+//! `codemod-internal:yaml-steps`. workflow.ts has no public function for it.
 
 use butterflow_core::config::InstallSkillExecutionRequest;
 use butterflow_core::structured_log::OutputFormat;

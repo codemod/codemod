@@ -1,7 +1,7 @@
-//! `codemod/assess`: typed questions about a file, answered by a decision
+//! `ask()` of `codemod/ai`: typed questions about a file, answered by a decision
 //! model (TypeSafe's System One API by default, or OpenAI's Decisions API).
 //!
-//! A `forEachFile` callback or function step calls `assess(file, { questions,
+//! A `forEachFile` callback or function step calls `ask(file, { questions,
 //! context })`. The isolate (or the Node.js host) sends the request here
 //! ([`ask`]), which:
 //!
@@ -123,11 +123,11 @@ pub trait DecisionModel: Send + Sync {
     ) -> Result<DecisionResponse, String>;
 }
 
-/// What a step's `assess()` calls used.
+/// What a step's `ask()` calls used.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StepUsage {
-    /// `assess()` calls that were answered.
+    /// `ask()` calls that were answered.
     pub assessments: u64,
     /// Requests to the decision model (more than `assessments` when the model
     /// asked for more context).
@@ -256,7 +256,7 @@ impl Drop for Permit<'_> {
 pub(crate) const CANCELED: &str = "the assessment was canceled";
 
 /// Why a run has no decision model.
-const NO_MODEL: &str = "assess() needs a decision model, and this run has none: the CLI sets one up when the workflow, or a file it imports, imports codemod/assess (see `codemod workflow run --help` for --allow-ai)";
+const NO_MODEL: &str = "ask() needs a decision model, and this run has none: the CLI sets one up when the workflow, or a file it imports, imports ask from codemod/ai (see `codemod workflow run --help` for --allow-ai)";
 
 /// Default time one request may take.
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
@@ -268,7 +268,7 @@ const MAX_MORE_CONTEXT: u32 = 5;
 const MORE_CONTEXT: &str = "__codemod_more_context";
 const ENOUGH: &str = "enough";
 
-/// An `assess()` call, as the isolate or the Node.js host sends it.
+/// An `ask()` call, as the isolate or the Node.js host sends it.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct AskRequest {
@@ -293,7 +293,7 @@ struct AskRequest {
 
 pub(crate) fn install_notice(ctx: &rquickjs::Ctx<'_>) -> rquickjs::Result<()> {
     fn notice(ctx: rquickjs::Ctx<'_>) {
-        codemod_sandbox::sandbox::runtime_module::experimental(&ctx, "codemod/assess");
+        codemod_sandbox::sandbox::runtime_module::experimental(&ctx, "codemod/ai.ask");
     }
     ctx.globals().set(
         "__codemodExperimentalAssess",
@@ -301,7 +301,7 @@ pub(crate) fn install_notice(ctx: &rquickjs::Ctx<'_>) -> rquickjs::Result<()> {
     )
 }
 
-/// Answer one `assess()` call for the step at `position`. Returns the
+/// Answer one `ask()` call for the step at `position`. Returns the
 /// assessment as JSON: `{ answers, details, context, provider, model, usage }`.
 pub(crate) fn ask(
     run: &RunContext,
@@ -309,18 +309,17 @@ pub(crate) fn ask(
     cancel: &AtomicBool,
     request: &str,
 ) -> Result<String, String> {
-    run.experimental("codemod/assess");
-    let request: AskRequest =
-        serde_json::from_str(request).map_err(|e| format!("assess(): {e}"))?;
+    run.experimental("codemod/ai.ask");
+    let request: AskRequest = serde_json::from_str(request).map_err(|e| format!("ask(): {e}"))?;
     let asked = questions::Asked::read(&request.questions)?;
     let rounds = request.allow_more_context.unwrap_or(0);
     if rounds > MAX_MORE_CONTEXT {
         return Err(format!(
-            "assess(): allowMoreContext is at most {MAX_MORE_CONTEXT}, not {rounds}"
+            "ask(): allowMoreContext is at most {MAX_MORE_CONTEXT}, not {rounds}"
         ));
     }
     let timeout = match request.timeout_ms {
-        Some(0) => return Err("assess(): timeout must be more than 0".into()),
+        Some(0) => return Err("ask(): timeout must be more than 0".into()),
         Some(ms) => Duration::from_millis(ms),
         None => DEFAULT_TIMEOUT,
     };
@@ -451,7 +450,7 @@ pub(crate) fn install(
     ctx.globals().set("__assessHost", host)
 }
 
-/// What an isolate needs to answer `assess()` for its step.
+/// What an isolate needs to answer `ask()` for its step.
 #[derive(Clone)]
 pub(crate) struct AssessHandle {
     pub run: Arc<RunContext>,

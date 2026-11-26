@@ -70,8 +70,6 @@ export const {
   http,
   shard,
   codemod,
-  agent,
-  installSkill,
   approval,
   step,
   sleep,

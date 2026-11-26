@@ -1,8 +1,19 @@
-// `codemod/assess`: ask a decision model (TypeSafe's System One by default,
-// or OpenAI's Decisions API) typed questions about a file, with the files it
-// imports as context. Inside `forEachFile` callbacks and function steps.
+// `codemod/ai`: AI steps and questions, all experimental.
+//
+// - `agent` hands a prompt to a coding agent, as a step of the workflow body.
+// - `ask` asks a decision model (TypeSafe's System One by default, or
+//   OpenAI's Decisions API) typed questions about a file, with the files it
+//   imports as context, inside `forEachFile` callbacks and function steps.
+//   `yesNo`, `choice`, `number` and `list` build its questions; they are
+//   plain data and work anywhere.
+//
+// A run whose workflow calls `ask` sends files to the model, so it needs
+// `--allow-ai` (or a yes when asked) and a key. Importing only `agent` or the
+// question builders needs neither.
 
-declare module "codemod:assess" {
+declare module "codemod:ai" {
+  import type { JsonValue, Task } from "codemod:workflow";
+
   /** Option names, or names to descriptions (`null` for none). */
   type OptionsOf<O extends string> = readonly O[] | { readonly [K in O]: string | null };
 
@@ -122,7 +133,7 @@ declare module "codemod:assess" {
           : never;
 
   /** @experimental */
-  export interface Assessment<Q extends Questions> {
+  export interface AskResult<Q extends Questions> {
     answers: { -readonly [K in keyof Q]: Answer<Q[K]> };
     details: { -readonly [K in keyof Q]: Detail<Q[K]> };
     /** The file, then every file shown with it, relative to the target. */
@@ -136,7 +147,7 @@ declare module "codemod:assess" {
   }
 
   /** @experimental */
-  export interface AssessContext {
+  export interface AskContext {
     /**
      * The files the file imports, followed through re-exports to the files
      * that define what it imports: `true` (the default) for those, a number
@@ -153,9 +164,9 @@ declare module "codemod:assess" {
   }
 
   /** @experimental */
-  export interface AssessOptions<Q extends Questions> {
+  export interface AskOptions<Q extends Questions> {
     questions: Q;
-    context?: AssessContext;
+    context?: AskContext;
     /** Over the workflow's codemod.yaml, the user config and the environment. */
     provider?: "systemone" | "openai";
     model?: string;
@@ -177,7 +188,7 @@ declare module "codemod:assess" {
    * it rejects.
    *
    * ```ts
-   * const { answers } = await assess(file, {
+   * const { answers } = await ask(file, {
    *   questions: {
    *     handlesErrors: yesNo("Does this file handle the errors its async calls can throw?"),
    *     smell: choice(["swallowed", "logged-only", "none"]),
@@ -188,8 +199,114 @@ declare module "codemod:assess" {
    * ```
    * @experimental
    */
-  export function assess<const Q extends Questions>(
+  export function ask<const Q extends Questions>(
     file: string | { readonly path: string; readonly text?: string },
-    options: AssessOptions<Q>,
-  ): Promise<Assessment<Q>>;
+    options: AskOptions<Q>,
+  ): Promise<AskResult<Q>>;
+
+  /**
+   * What a step's `ask()` calls used: `assessed` on a `forEachFile` or
+   * function step's result.
+   * @experimental
+   */
+  export interface AskUsage {
+    /** Calls that were answered. */
+    assessments: number;
+    /** Requests to the decision model, more when it asked for more files. */
+    calls: number;
+    inputTokens: number;
+    outputTokens: number;
+  }
+
+  // ── Coding agents ──────────────────────────────────────────────────────
+
+  /**
+   * Coding agents `agent(...)` can run, by id. Aliases such as `"claude"` work too.
+   * @experimental
+   */
+  export type CodingAgent =
+    | "claude-code"
+    | "codex"
+    | "cursor"
+    | "gemini"
+    | "antigravity"
+    | "opencode"
+    | "copilot"
+    | "amp"
+    | "qwen-code"
+    | "goose"
+    | "droid"
+    | "kimi"
+    | "crush"
+    | "openclaw"
+    | "aider"
+    | "kiro"
+    | "auggie"
+    | "cline";
+
+  /** @experimental */
+  export interface AgentOptions {
+    /**
+     * The coding agent to run, which must be installed. Without one: the run's
+     * agent (`--agent`, `LLM_AGENT`); the agent the workflow itself runs
+     * inside, which gets the prompt back; one the person picks; or the
+     * built-in agent when `LLM_API_KEY` is set.
+     */
+    agent?: CodingAgent | (string & {});
+    /** Extra instructions for the agent. */
+    systemPrompt?: string;
+    /** A model name the agent understands. */
+    model?: string;
+    /**
+     * `"full"` (default): edit files and run commands without asking.
+     * `"read-only"`: the agent may look but not change anything. Agents that
+     * cannot be held to that (see the agent table in the docs) fail the step
+     * instead of running.
+     */
+    autonomy?: "full" | "read-only";
+    /** Stop the agent after this many seconds. */
+    timeoutSeconds?: number;
+    /** Built-in agent only: the most tool-using steps it may take. */
+    maxSteps?: number;
+    /** Built-in agent only. */
+    tools?: readonly string[];
+    /** Built-in agent only. */
+    endpoint?: string;
+    /** Built-in agent only. */
+    apiKey?: string;
+    /** Built-in agent only. */
+    llmProtocol?: string;
+  }
+
+  /** @experimental */
+  export interface AgentUsage {
+    inputTokens?: number;
+    outputTokens?: number;
+    costUsd?: number;
+  }
+
+  /** @experimental */
+  export interface AgentResult {
+    skipped?: true;
+    /** The prompt went back to the coding agent this workflow runs inside (`true`), or nowhere (`false`). */
+    handedOff?: boolean;
+    /** The agent that ran the prompt (`"built-in"` for the built-in agent). */
+    agent?: string;
+    /** The agent's final answer. */
+    result?: string | null;
+    /** The agent's session, to continue it there. */
+    sessionId?: string | null;
+    model?: string | null;
+    /** Tokens and cost, as far as the agent reports them. */
+    usage?: AgentUsage | null;
+    /** Structured output from the built-in agent. */
+    data?: JsonValue;
+  }
+
+  /**
+   * Hands a prompt to a coding agent. Only in the workflow body, as a step:
+   * `await step("Fix the rest", agent("Fix the failing tests"))`. Elsewhere it throws.
+   * @experimental
+   */
+  export function agent(prompt: string, options?: AgentOptions): Task<AgentResult>;
 }

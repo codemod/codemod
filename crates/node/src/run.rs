@@ -39,7 +39,7 @@ pub struct OpenOptions {
     pub resume: Option<String>,
     pub rerun_steps: Option<Vec<u32>>,
     pub skip_steps: Option<Vec<u32>>,
-    /// The decision model `codemod/assess` asks, over what the workflow's
+    /// The decision model `ask` of `codemod/ai` asks, over what the workflow's
     /// codemod.yaml, the user config and the environment choose.
     pub decision_model: Option<DecisionModelOptions>,
 }
@@ -290,7 +290,7 @@ impl Run {
         serde_json::from_str(&json).map_err(to_napi)
     }
 
-    /// Answer an `assess()` call of the step at `position`. Resolves to
+    /// Answer an `ask()` call of the step at `position`. Resolves to
     /// `{ ok: true, value }` or `{ ok: false, error }` as JSON.
     #[napi]
     pub async fn assess(&self, position: u32, request: String) -> Result<String> {
@@ -492,7 +492,7 @@ fn to_napi(error: impl std::fmt::Display) -> Error {
     Error::from_reason(error.to_string())
 }
 
-/// The decision model for a run that uses `codemod/assess`: chosen as the
+/// The decision model for a run that uses `ask` of `codemod/ai`: chosen as the
 /// CLI chooses it, with `options` over the environment. Nobody is asked: a
 /// call without a key fails, naming what to set.
 fn decision_model(
@@ -502,7 +502,7 @@ fn decision_model(
     use codemod_workflow::assess::config::Layers;
     use codemod_workflow::assess::HttpDecisionModels;
 
-    if options.is_none() && !(workflow.is_file() && codemod_workflow::uses_assess(workflow)) {
+    if options.is_none() && !(workflow.is_file() && codemod_workflow::uses_ask(workflow)) {
         return Ok(None);
     }
     let mut env: std::collections::HashMap<String, String> = std::env::vars().collect();

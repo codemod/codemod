@@ -330,6 +330,25 @@ nodes:
     );
 }
 
+/// The module the translation takes `installSkill` from is not there for
+/// a workflow.ts.
+#[test]
+fn typescript_workflows_cannot_install_skills_through_the_translations_module() {
+    let h = Harness::new();
+    let report = h.start(
+        r#"
+import { step } from "codemod/workflow";
+import { installSkill } from "codemod-internal:yaml-steps";
+export default async function main() {
+  return await step(installSkill({ package: "p" }));
+}
+"#,
+        Value::Null,
+    );
+    let error = output(&report).unwrap_err();
+    assert!(error.contains("codemod-internal:yaml-steps"), "{error}");
+}
+
 /// 1.x gave transforms an `fs` over the target without the capability.
 /// They keep reading and creating target files through the compatibility shim.
 #[test]
