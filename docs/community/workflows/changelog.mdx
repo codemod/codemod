@@ -35,6 +35,28 @@ See [Codemod API stability](/community/api-stability) for the compatibility guar
   ```
 
 - **`astGrep(...)` takes a reducer.** `forEachFile(selector, astGrep(rules), reducer, initial)` was a build and type error; it now folds each file's counts in path order and returns `reduced`. The `AstGrepTakesNoReducer` type is gone, and `AstGrepHandler` takes a type parameter (`AstGrepHandler<true>` with findings).
+- **`jssgTransform` was removed from workflows.** Importing it in a `workflow.ts` is a build error, and calling it from a function step, `dependencyGraph` callback, `forEachFile` callback or the body throws before it changes anything. Before, function steps and `dependencyGraph` callbacks could change files with it. Change each file from its own `forEachFile` callback, or create files with `codemod/files`. It is no longer declared on `codemod/ast-grep` or part of the stable API.
+
+  ```ts
+  // before
+  await step("Edit", async () => {
+    await jssgTransform((root) => root.root().text().replace("1", "2"), `${target}/a.ts`, "typescript");
+  });
+  // after
+  await step("Edit", forEachFile("a.ts", (file) => file.write(file.text.replace("1", "2"))));
+  ```
+
+  1.x jssg transforms keep calling it, from their original `codemod:ast-grep` or `codemod/ast-grep` imports: under `codemod jssg run`, in `workflow.yaml` `js-ast-grep` steps, and in transforms an upgraded workflow runs with `jssgFile`. Its declaration moved to `codemod/compat`; a standalone transform that calls it adds `"codemod/compat"` to `compilerOptions.types`.
+- **Upgraded workflows import `jssgFile` and `jssgWouldChange` from `codemod/compat`.** `codemod workflow upgrade` writes the adapter only for transforms a plain callback cannot call, and now imports it from `codemod/compat`, a migration-only subpath of the `codemod` package, with types. Workflows upgraded by earlier alphas import `codemod-internal:jssg-compat`, which still works the same, without types:
+
+  ```ts
+  // before
+  import { jssgFile } from "codemod-internal:jssg-compat";
+  // after
+  import { jssgFile } from "codemod/compat";
+  ```
+
+  See [1.x compatibility APIs](/community/workflows/migrate#1x-compatibility-apis) for where each works.
 
 **New**
 

@@ -232,7 +232,7 @@ reduced; // { "app": 12, "ui": 3 }
 
 Function steps, `forEachFile` callbacks and reducers, `dependencyGraph` callbacks and the jssg transforms they run change the world only through what the run records. Inside them you get:
 
-- the `file` object: `file.write()`, `file.rename()` and `file.delete()` for the current file, and `jssgTransform` for others;
+- the `file` object: `file.write()`, `file.rename()` and `file.delete()` for the current file;
 - [`codemod/files`](#target-files), for reading and creating files in the target;
 - parsing and analysis (`codemod/ast-grep`, `codemod/assess`, `registry` and `semver` from `codemod/deps`).
 
@@ -714,7 +714,7 @@ A command that exits with an error fails the step, and the error ends with what 
 
 Shell commands, HTTP requests, agents and skill installs are skipped in a dry run (an `http()` step with `dryRun: "perform"` is sent), and callbacks never write but through `file`: a dry run changes nothing.
 
-A dry run keeps what each step would change in memory, and later steps read that instead of the disk: `forEachFile` callbacks, `astGrep` rules, `jssgTransform` in function steps, the files `shard` picks and its `filter`, and nested `codemod()` runs see the text earlier steps left, renamed files at their new paths, and not the files they deleted. Shell commands don't run in a dry run, so they see none of it. When the run ends, the CLI prints a unified diff of everything the run would change (with `--format jsonl`, one `run_diff` event per file, with `path`, `diff`, `additions` and `deletions`). A renamed file shows as its old path removed and its new path added.
+A dry run keeps what each step would change in memory, and later steps read that instead of the disk: `forEachFile` callbacks, `astGrep` rules, the files `shard` picks and its `filter`, and nested `codemod()` runs see the text earlier steps left, renamed files at their new paths, and not the files they deleted. Shell commands don't run in a dry run, so they see none of it. When the run ends, the CLI prints a unified diff of everything the run would change (with `--format jsonl`, one `run_diff` event per file, with `path`, `diff`, `additions` and `deletions`). A renamed file shows as its old path removed and its new path added.
 
 If a `codemod()` step resolves a preview-only registry package during an apply run, the step fails before starting that package. Rerun the workflow with `--dry-run` to preview it. This also applies to packages called by nested workflows.
 

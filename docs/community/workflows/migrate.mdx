@@ -85,7 +85,7 @@ export default async function main() {
 
 Your transform files don't change. The workflow imports each one and calls it from a `forEachFile` callback, as the YAML step did: `parse(file)` gives the root, with the step's semantic analysis, and the text it returns is written with `file.write`. When the transform reads its options, it gets them (`params`, `language`, `targetDir`, and `matrixValues` in a matrix); with a `getSelector`, files without a match are skipped and the matches are `options.matches`; and when it returns `{ edit, data }`, the callback writes `edit` and returns `data`, which the step collects into its `outputs`. A selector several steps share becomes one `const`.
 
-Two things a plain callback cannot do: `root.rename()` (in a callback, that is `file.rename()`) and `jssgTransform` on other files. A transform that uses either (or a file of the package it imports does) runs through `jssgFile` from `codemod-internal:jssg-compat`, a compatibility adapter that runs it as workflow.yaml's `js-ast-grep` step did; `upgrade` says which transform and why. The `codemod` package ships its types.
+Two things a plain callback cannot do: `root.rename()` (in a callback, that is `file.rename()`) and `jssgTransform` on other files. A transform that uses either (or a file of the package it imports does), runs as a dry run, or takes a templated `base_path` runs through `jssgFile` from `codemod/compat`, a compatibility adapter that runs it as workflow.yaml's `js-ast-grep` step did; `upgrade` says which transform and why. `codemod/compat` is part of the `codemod` package you already have, with its types, and is only for migrating 1.x packages: see [1.x compatibility APIs](#1x-compatibility-apis).
 
 Your fixture tests keep working when you do. Make the transform file's default export a callback, and add `--callback` to its test command; the fixture folders stay as they are:
 
@@ -122,7 +122,7 @@ npm install --save-dev codemod
 | A node | An `async` function. A workflow with one plain node runs its steps in `main` |
 | `depends_on` | Functions called in order; independent nodes run at the same time |
 | A step | `await step("<step name>", <task>)` |
-| `js-ast-grep` | `import transform from "./<js_file>"` and `forEachFile({ include, exclude, language, semanticAnalysis }, (file) => { const out = transform(parse(file)); ... })`. A transform that calls `root.rename()` or `jssgTransform` runs through the compatibility adapter, `jssgFile` |
+| `js-ast-grep` | `import transform from "./<js_file>"` and `forEachFile({ include, exclude, language, semanticAnalysis }, (file) => { const out = transform(parse(file)); ... })`. A transform that calls `root.rename()` or `jssgTransform` runs through the compatibility adapter, `jssgFile` from `codemod/compat` |
 | `ast-grep` | `import rules from "./<config_file>"` and `forEachFile({ include, exclude }, astGrep(rules))`, with `astGrep` imported from `codemod/ast-grep`. A `base_path` is joined to the globs (`base_path: app` with `include: ["src/**"]` gives `include: ["app/src/**"]`); `max_threads` is dropped |
 | `run` | `shell(command, { env })` |
 | `codemod` | `codemod(source, { params })` |
@@ -189,6 +189,21 @@ In CI, set `CODEMOD_V1=on` instead of passing the flag. Each such run starts wit
 The first such run downloads the codemod 1.18.7 binary for your platform from npm (about 135–160 MB), checks it against a hash built into this CLI, and keeps it in the codemod cache. Set `CODEMOD_V1_BIN` to use a binary you already have, for example on a machine without network access.
 
 `--target`, `--param`, `--dry-run`, `--allow-dirty`, `--no-interactive`, the `--allow-*` capability flags, `--agent`, `--format jsonl` and `--workflow` are passed on, and the command exits with codemod 1.x's exit code. Options 1.x doesn't have (`--approve`, `--managed-git`, `--allow-ai`, `--model`) are ignored. Runs made this way are kept by codemod 1.x, so `codemod workflow list`, `status` and `resume` don't see them.
+
+## 1.x compatibility APIs
+
+Two APIs exist only so code written for codemod 1.x keeps running. Don't use them in new code.
+
+| API | Where it works | Where it doesn't |
+| --- | --- | --- |
+| `jssgFile` and `jssgWouldChange` from `codemod/compat` | `forEachFile` callbacks (and `shard`'s `filter`, for `jssgWouldChange`) in a `workflow.ts`, on the CLI and on the [Node.js host](/community/workflows/node) | The workflow body, where using it is a build error: it runs on the `file` a callback gets |
+| `jssgTransform` from `codemod/ast-grep` (or `codemod:ast-grep`) | Inside a 1.x jssg transform: under `codemod jssg run`, in a `workflow.yaml` `js-ast-grep` step, or in a transform a workflow calls with `jssgFile`. Under `codemod jssg test` it does nothing and returns `null` | Anywhere else in a `workflow.ts`: importing it in the workflow file is a build error, and calling it from a step, callback or the body throws. The Node.js host never runs it, not even through `jssgFile` |
+
+`codemod workflow upgrade` writes `codemod/compat` only for the transforms that need it, and leaves your transform files as they are. Workflows upgraded by an earlier alpha import the same functions from `codemod-internal:jssg-compat`; that keeps working, but has no types, so change the import to `codemod/compat`.
+
+What `codemod/compat` runs gets nothing a callback doesn't have. In a `workflow.ts`, a transform gets no workflow state (`getState`), no `codemod:metrics`, and no `fs` writes, whatever options you pass: those stay with `workflow.yaml` runs. `jssgTransform` changes other files of the target only, and only in a step that runs one file at a time per worker (no `concurrency`). Approvals and trust work as for any other callback.
+
+Types: importing `codemod/compat` also declares `jssgTransform` on `codemod/ast-grep`, so the transforms an upgraded workflow calls keep type-checking. A standalone jssg transform that calls `jssgTransform` adds `"codemod/compat"` to `compilerOptions.types` (next to `"codemod"`) in its `tsconfig.json`; `@codemod.com/jssg-types` still declares it.
 
 ## What behaves differently
 

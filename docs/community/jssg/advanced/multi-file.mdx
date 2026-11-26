@@ -36,6 +36,10 @@ Sometimes a codemod needs to modify multiple files in a coordinated way. For exa
 
 Use `jssgTransform()` to apply a transform function to another file from within your main transform. The secondary file's changes are collected and applied atomically alongside the primary file's changes.
 
+<Warning>
+`jssgTransform` is a codemod 1.x API. It runs in standalone transforms (`codemod jssg run`), in `workflow.yaml` `js-ast-grep` steps, and in transforms a `workflow.ts` runs with `jssgFile` from `codemod/compat`, but not elsewhere in a `workflow.ts`. To type-check it, add `"codemod/compat"` to `compilerOptions.types`. See [1.x compatibility APIs](/community/workflows/migrate#1x-compatibility-apis).
+</Warning>
+
 ```ts
 import { jssgTransform } from "codemod/ast-grep";
 import type { Codemod, Edit } from "codemod/ast-grep";
