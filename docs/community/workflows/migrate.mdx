@@ -203,6 +203,8 @@ Two APIs exist only so code written for codemod 1.x keeps running. Don't use the
 
 What `codemod/compat` runs gets nothing a callback doesn't have. In a `workflow.ts`, a transform gets no workflow state (`getState`), no `codemod:metrics`, and no `fs` writes, whatever options you pass: those stay with `workflow.yaml` runs. `jssgTransform` changes other files of the target only, and only in a step that runs one file at a time per worker (no `concurrency`). Approvals and trust work as for any other callback.
 
+In a `workflow.ts`, "a transform" means the module you pass to `jssgFile` or `jssgWouldChange` as a namespace import, as `upgrade` writes it (`import * as transform from "./scripts/codemod.ts"`, then `jssgFile(transform, file)`), and the files it imports. They load apart from the workflow's own code: a helper file that both import is two copies that don't share state, and only the transform's copy can call `jssgTransform`. It runs only while `jssgFile` runs the transform; once the transform is done, or in a step with `concurrency`, it throws before it reads the other file.
+
 Types: importing `codemod/compat` also declares `jssgTransform` on `codemod/ast-grep`, so the transforms an upgraded workflow calls keep type-checking. A standalone jssg transform that calls `jssgTransform` adds `"codemod/compat"` to `compilerOptions.types` (next to `"codemod"`) in its `tsconfig.json`; `@codemod.com/jssg-types` still declares it.
 
 ## What behaves differently
