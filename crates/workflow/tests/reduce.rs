@@ -270,31 +270,31 @@ export default async function main() {
     assert!(error.contains("initial"), "{error}");
 }
 
+/// A reducer after rules held in a variable folds each file's counts.
 #[test]
-fn ast_grep_rules_take_no_reducer() {
+fn ast_grep_rules_in_a_variable_fold_with_a_reducer() {
     let h = Harness::new();
-    h.write("a.ts", "var a = 1;\n");
+    h.write("a.ts", "var a = 1;\nvar b = 2;\n");
+    h.write("b.ts", "const c = 1;\n");
     let report = h.start(
         r#"
 import { step, forEachFile } from "codemod/workflow";
 import { astGrep } from "codemod/ast-grep";
 const rules = astGrep({ id: "let", language: "typescript", rule: { pattern: "var $A = $B" }, fix: "let $A = $B" });
 export default async function main() {
-  await step(forEachFile("*.ts", rules, (acc, n) => acc + n, 0));
+  const { reduced } = await step(forEachFile("*.ts", rules, (acc, file) => acc + file.rules.let.fixed, 0));
+  return reduced;
 }
 "#,
         Value::Null,
     );
-    let error = output(&report).unwrap_err();
-    assert!(
-        error.contains("astGrep(...) returns nothing per file"),
-        "{error}"
-    );
-    assert_eq!(h.read("a.ts"), "var a = 1;\n");
+    assert_eq!(output(&report).unwrap(), json!(2));
+    assert_eq!(h.read("a.ts"), "let a = 1\nlet b = 2\n");
 }
 
+/// The build extracts a reducer written after `astGrep(...)`.
 #[test]
-fn ast_grep_with_a_reducer_is_a_build_error() {
+fn ast_grep_with_a_reducer_builds() {
     let h = Harness::new();
     let path = h.bundle.path().join("workflow.ts");
     std::fs::write(
@@ -308,13 +308,7 @@ export default async function main() {
 "#,
     )
     .unwrap();
-    let error = codemod_workflow::load_workflow(&path)
-        .expect_err("a build error")
-        .to_string();
-    assert!(
-        error.contains("astGrep(...) returns nothing per file"),
-        "{error}"
-    );
+    codemod_workflow::load_workflow(&path).expect("it builds");
 }
 
 #[test]

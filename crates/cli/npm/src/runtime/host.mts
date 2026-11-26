@@ -489,6 +489,9 @@ function host(run: NativeRun, flight: Flight, body: BodyClock, runtime: () => Ru
       flight.begin();
       try {
         if (fn) return await within(task.timeoutMs, (limit) => runInPlace(run, task, fn, limit));
+        if (task.reducer && task.task.kind === "astGrep") {
+          return await within(task.timeoutMs, (limit) => astGrepReduced(run, task, limit));
+        }
         return await runNative(run, task);
       } finally {
         flight.end();
@@ -722,6 +725,36 @@ async function forEachFile(
     ...result,
     partial: `${allFailures.length} of ${total} ${total === 1 ? "file" : "files"} failed`,
   };
+}
+
+/**
+ * `forEachFile(selector, astGrep(rules), reducer, initial)` here: the rules
+ * run in the engine, without the reducer, and the reducer, which runs in
+ * place, folds each file's `matchesByFile` entry in path order with the
+ * fold callback reducers use. The engine has committed the edits by then,
+ * so a reducer that throws fails the step with them written (the CLI folds
+ * before it writes).
+ */
+async function astGrepReduced(run: NativeRun, task: InPlaceTask, limit: Limit): Promise<Outcome> {
+  const outer = context.getStore();
+  if (!outer) throw new Error("a step started outside its run");
+  const { reduce: _, ...rules } = task.task;
+  const outcome = await runNative(run, { ...task, task: rules as InPlaceTask["task"] });
+  limit.check();
+  const result = (outcome.result ?? {}) as Record<string, Json>;
+  const entries = (result.matchesByFile ?? []) as { path: string }[];
+  const created: [string, string][] = [];
+  const fold = inOrderFold(task, outer, stepScope(task.position, task.label), 1, created);
+  entries.forEach((entry, index) => {
+    fold.output(index, entry.path, entry as unknown as Json);
+    fold.done(index);
+  });
+  const reduced = await fold.end();
+  limit.check();
+  if (created.length) {
+    await run.commitFiles(task.position, task.label, "[]", JSON.stringify(created));
+  }
+  return { ...outcome, result: { ...result, reduced } };
 }
 
 /** Folds a `forEachFile` step's outputs, in the order of its files. */

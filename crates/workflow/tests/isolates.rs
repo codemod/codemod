@@ -233,7 +233,7 @@ export default async function main() {
 }
 
 #[test]
-fn ast_grep_under_another_name_takes_no_path_and_no_reducer() {
+fn ast_grep_under_another_name_takes_no_path_and_folds_with_a_reducer() {
     let h = Harness::new();
     let error = load_error(
         &h,
@@ -249,22 +249,22 @@ export default async function main() { await step(forEachFile(rulesOf("rules/con
         ),
         "{error}"
     );
-    let error = load_error(
-        &h,
+    // The reducer is extracted whatever astGrep is called: it folds each
+    // file's counts.
+    h.write("a.js", "x;\nx;\n");
+    h.write("b.js", "y;\n");
+    let report = h.start(
         r#"
 import { step, forEachFile } from "codemod/workflow";
 import { astGrep as rulesOf } from "codemod/ast-grep";
 export default async function main() {
-  await step(forEachFile("*.js", rulesOf({ id: "r", language: "javascript", rule: { pattern: "x" } }), (n: number) => n, 0));
+  const { reduced } = await step(forEachFile("*.js", rulesOf({ id: "r", language: "javascript", rule: { pattern: "x" } }), (n: number, file: any) => n + file.rules.r.matched, 0));
+  return reduced;
 }
 "#,
+        Value::Null,
     );
-    assert!(
-        error.contains("workflow.ts:5:")
-            && error
-                .contains("astGrep(...) returns nothing per file, so there is nothing to reduce"),
-        "{error}"
-    );
+    assert_eq!(output(&report).unwrap(), json!(2));
 }
 
 #[test]

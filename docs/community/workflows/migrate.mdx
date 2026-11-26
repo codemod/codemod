@@ -244,7 +244,7 @@ A `workflow.ts` written for an earlier preview may need these changes. Each fail
   import { astGrep } from "codemod/ast-grep";
   ```
 
-- **`astGrep(rules)` runs only inside `forEachFile`.** It is no longer a step on its own, and its only option is `repeat`; the selector says which files:
+- **`astGrep(rules)` runs only inside `forEachFile`.** It is no longer a step on its own, and its options are `repeat` and `findings`; the selector says which files:
 
   ```ts
   // Before

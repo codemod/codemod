@@ -586,6 +586,11 @@ declare module "codemod:ast-grep" {
    * The rules are part of the step: a changed rule runs the step again on
    * resume. For workflows: transforms run by `codemod jssg` don't have it.
    *
+   * The step's result counts matches and fixes per file and rule
+   * (`matchesByFile`); `{ findings: true }` also lists the matches. Give a
+   * reducer after it to fold the per-file counts:
+   * `forEachFile(selector, astGrep(rules), reducer, initial)`.
+   *
    * @example
    * ```ts
    * import { forEachFile, step } from "codemod/workflow";
@@ -603,7 +608,15 @@ declare module "codemod:ast-grep" {
    */
   export function astGrep(
     rules: import("codemod:workflow").AstGrepRules,
-    options?: import("codemod:workflow").AstGrepOptions,
+    options: import("codemod:workflow").AstGrepOptions & { findings: true },
+  ): import("codemod:workflow").AstGrepHandler<true>;
+  export function astGrep(
+    rules: import("codemod:workflow").AstGrepRules,
+    options?: import("codemod:workflow").AstGrepOptions & { findings?: false },
+  ): import("codemod:workflow").AstGrepHandler<false>;
+  export function astGrep(
+    rules: import("codemod:workflow").AstGrepRules,
+    options: import("codemod:workflow").AstGrepOptions,
   ): import("codemod:workflow").AstGrepHandler;
 
   export function parseAsync<M extends TypesMap = TypesMap>(

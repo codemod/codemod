@@ -277,6 +277,8 @@ export interface Reducer {
 export interface HostTask {
   readonly [TASK]: "host";
   readonly content: TaskContent;
+  /** `forEachFile(selector, astGrep(rules), reducer, initial)`: folds each file's counts. */
+  readonly reducer?: Reducer;
   /**
    * Functions the engine runs in isolates, by the field of `content` they
    * go in (`shard`'s `method.function` and `filter`); their captures are
@@ -304,11 +306,9 @@ export interface AstGrepHandler {
   readonly rules: Json[];
   /** Passes over each file at most; more than one repeats until nothing changes. */
   readonly repeat?: number;
+  /** `astGrep(rules, { findings: true })`: the step's result lists findings, capped. */
+  readonly findings?: true;
 }
-
-/** Why `forEachFile(selector, astGrep(rules), reducer, initial)` is refused (the build says it too). */
-const AST_GREP_REDUCER =
-  "forEachFile: astGrep(...) returns nothing per file, so there is nothing to reduce; give a reducer only with a callback, forEachFile(selector, (file) => ..., reducer, initial)";
 
 /** Passes `astGrep(rules, { repeat: true })` makes over a file at most. */
 const REPEAT_PASSES = 10;
@@ -364,7 +364,8 @@ export function createTasks(options: Pick<Host, "callbackId"> = {}) {
    * Run a callback, or `astGrep(...)` rules, on every selected file. With a
    * reducer (`forEachFile(selector, callback, reducer, initial)`), what the
    * callback returns is folded into one value, in path order, as files
-   * finish: the step's result has `reduced` instead of `outputs`.
+   * finish: the step's result has `reduced` instead of `outputs`. With
+   * `astGrep(...)`, the reducer folds each file's `matchesByFile` entry.
    */
   function forEachFile(
     selector: unknown,
@@ -376,8 +377,7 @@ export function createTasks(options: Pick<Host, "callbackId"> = {}) {
       selector = undefined;
     }
     if (isHandler(callback)) {
-      if (reduce.length) throw new TypeError(AST_GREP_REDUCER);
-      return astGrepFiles(selector, callback);
+      return astGrepFiles(selector, callback, reduce.length ? reducerOf(reduce) : undefined);
     }
     const extracted = callbackOf(callback);
     if (!extracted) {
@@ -395,8 +395,11 @@ export function createTasks(options: Pick<Host, "callbackId"> = {}) {
     });
   }
 
-  /** `forEachFile`'s reducer and initial value, checked. */
-  function reducerOf([reducer, initial, ...rest]: unknown[], callback: Extracted): Reducer {
+  /**
+   * `forEachFile`'s reducer and initial value, checked. `callback` is the
+   * step's callback; `astGrep(...)` has none.
+   */
+  function reducerOf([reducer, initial, ...rest]: unknown[], callback?: Extracted): Reducer {
     if (rest.length) {
       throw new TypeError(
         "forEachFile takes a selector, a callback, and optionally a reducer and its initial value",
@@ -411,7 +414,7 @@ export function createTasks(options: Pick<Host, "callbackId"> = {}) {
       );
     }
     // Both run in place, or both in isolates.
-    if (!extracted.fn !== !callback.fn) {
+    if (callback && !extracted.fn !== !callback.fn) {
       throw new TypeError(
         "forEachFile: the reducer was not extracted by the build like the callback; run the workflow through the codemod-workflow build",
       );
@@ -432,7 +435,7 @@ export function createTasks(options: Pick<Host, "callbackId"> = {}) {
    * and `containing`; the rules name their languages, and without `include`
    * the files of those languages are selected.
    */
-  function astGrepFiles(selector: unknown, handler: AstGrepHandler): HostTask {
+  function astGrepFiles(selector: unknown, handler: AstGrepHandler, reducer?: Reducer): HostTask {
     const { include, exclude, language, containing, ...forCallbacks } = normalizeSelector(selector);
     const field = Object.keys(forCallbacks)[0];
     if (field !== undefined) {
@@ -443,13 +446,15 @@ export function createTasks(options: Pick<Host, "callbackId"> = {}) {
         "forEachFile: the rules of astGrep(...) name their languages; select files with globs",
       );
     }
-    return hostTask("astGrep", {
+    const task = hostTask("astGrep", {
       rules: handler.rules,
       repeat: handler.repeat,
+      findings: handler.findings,
       include: include.length ? include : undefined,
       exclude: exclude.length ? exclude : undefined,
       containing,
     });
+    return reducer ? Object.freeze({ ...task, reducer }) : task;
   }
 
   /**
@@ -740,15 +745,18 @@ export function astGrep(rules: unknown, options?: unknown): AstGrepHandler {
     throw new TypeError("astGrep's options must be an object: astGrep(rules, { repeat: true })");
   }
   for (const key of Object.keys(options)) {
-    if (key !== "repeat") {
+    if (key !== "repeat" && key !== "findings") {
       throw new TypeError(
         ["include", "exclude", "containing", "language", "basePath"].includes(key)
           ? `astGrep: '${key}' goes in forEachFile's selector: forEachFile({ ${key} }, astGrep(rules))`
-          : `astGrep: unknown option '${key}' (it takes repeat)`,
+          : `astGrep: unknown option '${key}' (it takes repeat and findings)`,
       );
     }
   }
-  const { repeat } = options;
+  const { repeat, findings } = options;
+  if (findings !== undefined && typeof findings !== "boolean") {
+    throw new TypeError("astGrep: findings must be true or false");
+  }
   let passes = 1;
   if (repeat === true) passes = REPEAT_PASSES;
   else if (
@@ -767,6 +775,7 @@ export function astGrep(rules: unknown, options?: unknown): AstGrepHandler {
     [HANDLER]: "astGrep" as const,
     rules: list,
     ...(passes > 1 ? { repeat: passes } : {}),
+    ...(findings === true ? { findings: true as const } : {}),
   });
 }
 
@@ -1122,6 +1131,18 @@ export function createRuntime(host: Host) {
           callback: callback.id,
           captures: capturesOf(callback) ?? {},
         });
+      }
+      // `forEachFile(selector, astGrep(rules), reducer, initial)`.
+      if (task.reducer) {
+        content = {
+          ...content,
+          reduce: {
+            callback: task.reducer.callback.id,
+            captures: capturesOf(task.reducer.callback) ?? {},
+            initial: task.reducer.initial,
+          },
+        };
+        reducer = task.reducer.callback.fn;
       }
     } else if (isHandler(task)) {
       throw new TypeError(

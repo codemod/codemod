@@ -755,6 +755,63 @@ export default async function main() {
     assert.equal(result.files["a.js"], "logger.info(logger.info(1));\n");
   });
 
+  test(
+    `${host}: astGrep counts per file and rule, lists findings, and folds with a reducer`,
+    HOSTS[host],
+    async () => {
+      const path = join(
+        scratch({
+          "workflow.ts": `
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
+const log = { id: "log", language: "javascript", rule: { pattern: "console.log($A)" }, fix: "logger.info($A)" };
+const todo = { id: "todo", language: "javascript", rule: { pattern: "todo()" } };
+export default async function main() {
+  const counted = await step("Counted", forEachFile("**/*.js", astGrep([log, todo], { findings: true })));
+  const folded = await step("Folded", forEachFile(
+    "**/*.js",
+    astGrep(todo),
+    (paths: string[], file, path) => [...paths, path + ":" + file.rules.todo.matched],
+    [] as string[],
+  ));
+  return { counted, reduced: folded.reduced, plain: Object.keys(folded).sort() };
+}
+`,
+        }),
+        "workflow.ts",
+      );
+      const result = await runWorkflow(path, {
+        target: {
+          "b.js": "console.log(console.log(1));\ntodo();\n",
+          "a.js": "todo();\n",
+          "c.js": "const c = 1;\n",
+        },
+      });
+      assert.equal(result.status, "succeeded", result.error);
+      const { counted, reduced, plain } = result.output;
+      assert.deepEqual(counted.matchesByFile, [
+        { path: "a.js", rules: { todo: { matched: 1, fixed: 0 } } },
+        {
+          path: "b.js",
+          rules: { log: { matched: 2, fixed: 1 }, todo: { matched: 1, fixed: 0 } },
+        },
+      ]);
+      assert.equal(counted.matches, 4);
+      assert.deepEqual(counted.findings, {
+        records: [
+          { path: "a.js", ruleId: "todo", pass: 1, language: "javascript", range: { start: 0, end: 6 }, outcome: "detected" },
+          { path: "b.js", ruleId: "log", pass: 1, language: "javascript", range: { start: 0, end: 27 }, outcome: "fixed" },
+          { path: "b.js", ruleId: "log", pass: 1, language: "javascript", range: { start: 12, end: 26 }, outcome: "skipped", reason: "overlapping-edit" },
+          { path: "b.js", ruleId: "todo", pass: 1, language: "javascript", range: { start: 29, end: 35 }, outcome: "detected" },
+        ],
+        omitted: 0,
+      });
+      assert.deepEqual(reduced, ["a.js:1", "b.js:1"]);
+      assert.deepEqual(plain, ["changes", "failures", "matches", "matchesByFile", "reduced"]);
+      assert.equal(result.files["b.js"], "logger.info(console.log(1));\ntodo();\n");
+    },
+  );
+
   test(`${host}: astGrep is not a step on its own`, HOSTS[host], async () => {
     const path = join(
       scratch({

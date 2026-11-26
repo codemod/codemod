@@ -628,7 +628,7 @@ pub fn build(file: &str, source: &str) -> Result<Built, BuildError> {
                         let reducing = task == "forEachFile" && call.arguments.len() > 2;
                         if reducing {
                             sites.extend(
-                                reducer_site(&analysis, &imported, call)
+                                reducer_site(&imported, call)
                                     .map_err(|(at, message)| analysis.error(at, message))?,
                             );
                         }
@@ -943,34 +943,14 @@ pub fn build(file: &str, source: &str) -> Result<Built, BuildError> {
     })
 }
 
-/// Why `forEachFile(selector, astGrep(rules), reducer, initial)` is a build
-/// error (the orchestrator says the same at run time).
-const AST_GREP_REDUCER: &str = "forEachFile: astGrep(...) returns nothing per file, so there is nothing to reduce; give a reducer only with a callback, forEachFile(selector, (file) => ..., reducer, initial)";
-
-/// The reducer of `forEachFile(selector, callback, reducer, initial)` to
-/// extract: `None` when it is imported from a file (the imported analysis
-/// has it), or where and why it cannot be.
+/// The reducer of `forEachFile(selector, callback, reducer, initial)` (or of
+/// `forEachFile(selector, astGrep(rules), reducer, initial)`, which folds
+/// each file's counts) to extract: `None` when it is imported from a file
+/// (the imported analysis has it), or where and why it cannot be.
 fn reducer_site(
-    analysis: &Analysis<'_>,
     imported: &crate::imported::Imports,
     call: &oxc::ast::ast::CallExpression<'_>,
 ) -> Result<Option<(Span, Isolated)>, (u32, String)> {
-    if let Some(Argument::CallExpression(handler)) = call.arguments.get(1) {
-        let is_ast_grep = match &handler.callee {
-            Expression::Identifier(callee) => analysis
-                .scoping
-                .get_reference(callee.reference_id())
-                .symbol_id()
-                .and_then(|symbol| analysis.imports.get(&symbol))
-                .is_some_and(|import| {
-                    is_ast_grep_handler(&import.source, import.imported.as_deref())
-                }),
-            _ => false,
-        };
-        if is_ast_grep {
-            return Err((handler.span.start, AST_GREP_REDUCER.to_string()));
-        }
-    }
     let Some(reducer) = call.arguments.get(2) else {
         return Ok(None);
     };

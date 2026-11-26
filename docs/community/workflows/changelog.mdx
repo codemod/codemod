@@ -33,6 +33,13 @@ See [Codemod API stability](/community/api-stability) for the compatibility guar
   import { step, forEachFile } from "codemod/workflow";
   import { astGrep } from "codemod/ast-grep";
   ```
+
+- **`astGrep(...)` takes a reducer.** `forEachFile(selector, astGrep(rules), reducer, initial)` was a build and type error; it now folds each file's counts in path order and returns `reduced`. The `AstGrepTakesNoReducer` type is gone, and `AstGrepHandler` takes a type parameter (`AstGrepHandler<true>` with findings).
+
+**New**
+
+- **`astGrep` results count per file and rule.** `matchesByFile` lists, in path order, each file a rule matched or fixed: `{ path, rules: { [ruleId]: { matched, fixed } } }`. `matched` is the first pass's matches, `fixed` the fixes applied over every pass that changed the file (planned, in a dry run). `matches`, `changes` and `failures` are unchanged. Results of steps recorded before this replay as they were recorded, without `matchesByFile`. See [Counts per file and rule](/community/workflows/reference#counts-per-file-and-rule).
+- **`astGrep(rules, { findings: true })`** lists the matches as `findings.records`: path, rule, pass, language, byte range, and whether each was fixed, detected (no fix) or skipped (`reason: "overlapping-edit"`). At most 1000 records, with the rest counted in `omitted`. See [Findings](/community/workflows/reference#findings).
 </Update>
 
 <Update label="2.0.0-alpha.11" description="November 26, 2026">

@@ -226,7 +226,7 @@ reduced; // { "app": 12, "ui": 3 }
 - `initial` must be JSON, and so must the reducer's result. The reducer may be async.
 - Write the reducer inline or [import it](#imported-callbacks) from its own file (type it with `FileReducer<Result, Output>`). With the CLI it runs in an isolate of its own (on the Node.js host, in the same process as the callbacks, so don't share module state between them), with the same rules for outside variables as callbacks; captured variables, the reducer and `initial` are part of the step, so changing them runs it again on resume.
 - A reducer that throws fails the step, and nothing the step's callbacks changed is written.
-- `astGrep(...)` returns nothing per file, so `forEachFile(selector, astGrep(rules), reducer, initial)` is a build and type error.
+- After `astGrep(rules)` in place of a callback, the reducer folds each file's counts: see [Reducing per-file counts](#reducing-per-file-counts).
 
 ### Callbacks are pure
 
@@ -376,7 +376,122 @@ const consoleToLogger = { id: "console-to-logger", language: "typescript", rule:
 await step("console.log → logger.info", forEachFile("src/**", astGrep(consoleToLogger, { repeat: true })));
 ```
 
-**Result:** `{ changes, matches, failures }`. `matches` counts the matches of all the rules (with `repeat`, each fix once, plus the matches of rules without a fix); `failures` lists files that could not be read or parsed, or that kept changing. As with callbacks, the step is partial when some files fail, and fails when all do.
+**Result:** `{ changes, matches, failures, matchesByFile }`, and `findings` when asked for. `matches` counts the matches of all the rules (with `repeat`, each fix once, plus the matches of rules without a fix); `failures` lists files that could not be read or parsed, or that kept changing. As with callbacks, the step is partial when some files fail, and fails when all do.
+
+```ts
+{
+  changes: { written: string[]; renamed: { from: string; to: string }[]; deleted: string[] };
+  matches: number;
+  failures: { path: string; error: string }[];
+  // Per file, in path order; only files and rules with a match or a fix.
+  matchesByFile: { path: string; rules: { [ruleId: string]: { matched: number; fixed: number } } }[];
+  // Only with astGrep(rules, { findings: true }).
+  findings?: {
+    records: {
+      path: string;
+      ruleId: string;
+      pass: number; // from 1
+      language: string;
+      range: { start: number; end: number }; // UTF-8 bytes of the text that pass's scan read
+      outcome: "fixed" | "detected" | "skipped";
+      reason?: "overlapping-edit" | "no-change"; // why a fix was skipped
+    }[]; // at most 1000
+    omitted: number; // records past the 1000
+  };
+}
+```
+
+#### Counts per file and rule
+
+`matchesByFile` says what each rule did to each file. Paths are relative to the target. A file or a rule with no match and no fix has no entry, and neither has a file in `failures` (what it would have fixed is discarded with it), so the list stays as small as what the rules touched.
+
+- `matched`: the rule's matches on the first pass over the file: fixed ones, ones of a rule without a fix, and ones whose fix was skipped because it overlaps another. It is not what is left after the fixes.
+- `fixed`: the fixes applied, over every pass that changed the file. In a dry run, the fixes it would apply.
+
+With an inline rule and one without a fix:
+
+```ts
+const result = await step(forEachFile("src/**/*.ts", astGrep([
+  { id: "no-var", language: "typescript", rule: { pattern: "var $A = $B" }, fix: "let $A = $B;" },
+  { id: "todo", language: "typescript", rule: { pattern: "todo()" } }, // detects, no fix
+])));
+// src/a.ts: "var x = 1;\ntodo();\n", src/b.ts: "todo();\n", src/c.ts: no match
+result.matchesByFile;
+// [
+//   { path: "src/a.ts", rules: { "no-var": { matched: 1, fixed: 1 }, todo: { matched: 1, fixed: 0 } } },
+//   { path: "src/b.ts", rules: { todo: { matched: 1, fixed: 0 } } },
+// ]
+```
+
+A dry run (`--dry-run`) gives the same result, with the fixes it would apply as `fixed`, and writes nothing.
+
+Of nested matches, one pass fixes the outer one; with `repeat`, later passes fix the rest and `fixed` adds them up, so a rule can fix more than it first matched. A rule that only matches what another rule's fix wrote has `matched: 0` and still a `fixed` count:
+
+```ts
+const result = await step(forEachFile(astGrep([
+  { id: "log", language: "javascript", rule: { pattern: "console.log($A)" }, fix: "logger.info($A)" },
+  { id: "ab", language: "javascript", rule: { pattern: "a()" }, fix: "b()" },
+  { id: "bc", language: "javascript", rule: { pattern: "b()" }, fix: "c()" },
+], { repeat: true })));
+// a.js: "console.log(console.log(1));\na();\n" → "logger.info(logger.info(1));\nc();\n"
+result.matchesByFile;
+// [{ path: "a.js", rules: {
+//   ab: { matched: 1, fixed: 1 },
+//   bc: { matched: 0, fixed: 1 },  // only matches what "ab" wrote, on pass 2
+//   log: { matched: 2, fixed: 2 }, // one pass would fix 1: the inner call overlaps the outer
+// } }]
+```
+
+The pass that finds nothing more to change ends the repeat and fixes nothing.
+
+#### Findings
+
+`astGrep(rules, { findings: true })` also lists the matches themselves, as `findings.records`: each with its file, rule, pass, language, byte range, and what became of it:
+
+- `"fixed"`: its fix was applied (planned, in a dry run);
+- `"detected"`: its rule has no fix;
+- `"skipped"`, with a `reason`: `"overlapping-edit"`, the fix starts inside a fix already applied (of nested matches only the outer one is fixed in a pass), or `"no-change"`, the fix left the text as it was.
+
+```ts
+const result = await step(forEachFile(astGrep([
+  { id: "log", language: "javascript", rule: { pattern: "console.log($A)" }, fix: "logger.info($A)" },
+  { id: "todo", language: "javascript", rule: { pattern: "todo()" } },
+], { findings: true })));
+// a.js: "console.log(console.log(1));\ntodo();\n"
+result.findings;
+// { records: [
+//   { path: "a.js", ruleId: "log", pass: 1, language: "javascript", range: { start: 0, end: 27 }, outcome: "fixed" },
+//   { path: "a.js", ruleId: "log", pass: 1, language: "javascript", range: { start: 12, end: 26 }, outcome: "skipped", reason: "overlapping-edit" },
+//   { path: "a.js", ruleId: "todo", pass: 1, language: "javascript", range: { start: 29, end: 35 }, outcome: "detected" },
+// ], omitted: 0 }
+```
+
+- `range` is in UTF-8 bytes of the text that pass read, which after the first pass is not the file as it was. Within a pass, the rules of each language run one after another (a `typescript` and a `javascript` rule on a `.js` file), each on the text the one before left: `range` is into the text that `language`'s rules read.
+- With `repeat`, each pass that changed the file is listed, and then the last, which changed nothing: its records are what is left (a rule without a fix shows up on every pass).
+- There are at most 1000 records: the first ones in order of path, pass, language (as the rules first name them), range and rule id. `omitted` counts the rest. The counts in `matchesByFile` are exact whatever is left out.
+- Records have no source text or metavariables.
+
+Without `findings`, nothing per match is kept: the step only adds up the counts.
+
+#### Reducing per-file counts
+
+Give a [reducer](#reducing-outputs) after `astGrep(rules)` to fold each file's `matchesByFile` entry into one value, as a callback's outputs are folded: `forEachFile(selector, astGrep(rules), reducer, initial)`. The reducer gets each file's `{ path, rules }` and its path, in path order. Files with no match and no fix, and files that failed, are not folded; the counts are folded whatever `findings` leaves out. The result has the value as `reduced`, beside the counts (and `findings` when asked for).
+
+```ts
+const { reduced } = await step(forEachFile(
+  "packages/*/src/**/*.ts",
+  astGrep(rules),
+  (fixed, file, path) => {
+    const name = path.split("/")[1];
+    const count = Object.values(file.rules).reduce((sum, rule) => sum + rule.fixed, 0);
+    return { ...fixed, [name]: (fixed[name] ?? 0) + count };
+  },
+  {} as Record<string, number>,
+));
+reduced; // { "app": 12, "ui": 3 }
+```
+
+The reducer is written inline or imported, and runs as a callback reducer does. With the CLI, a reducer that throws fails the step before the rules' fixes are written; on the Node.js host it runs after the engine wrote them, so the step fails with them written.
 
 These are errors: importing `astGrep` from `codemod/workflow` (a build error: `'astGrep' moved to "codemod/ast-grep": import { astGrep } from "codemod/ast-grep"`), a path given to `astGrep` (a build error: `astGrep takes rules, not a file path: add import config from "./rules/config.yml" at the top of the workflow and write astGrep(config), so the build can include the file when publishing`; a path that only shows up at run time fails the step with the same advice), a YAML file imported by name, as a namespace, or from an npm package, `step(astGrep(rules))` (`astGrep(...) is not a step on its own`), and file options given to `astGrep` instead of the selector (`astGrep: 'include' goes in forEachFile's selector`).
 
