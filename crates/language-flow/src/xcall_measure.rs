@@ -1,10 +1,11 @@
-//! Prototype measurement (not shipped): what one-hop cross-call steps cost
-//! in the `sources` / `uses` lookups, and what they do to a crawl over them.
+//! Measurement (not shipped): what following values across calls with
+//! function summaries costs in the `sources` / `uses` lookups, and what it
+//! does to a crawl over them.
 //! Called by ignored tests in language-javascript and language-python.
 
 use crate::facts::FileFlow;
 use crate::query::{data_flow, FlowHost};
-use language_core::{ByteRange, FlowDirection, FlowEdgeKind, FlowNodeKind, FlowOptions};
+use language_core::{ByteRange, Crossing, FlowDirection, FlowEdgeKind, FlowNodeKind, FlowOptions};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -61,65 +62,60 @@ fn status_kb(field: &str) -> u64 {
         .unwrap_or(0)
 }
 
-fn depth1(host: &dyn FlowHost, path: &Path, range: ByteRange, dir: FlowDirection) -> Vec<(PathBuf, ByteRange, FlowEdgeKind)> {
-    let result = data_flow(host, path, range, FlowOptions { direction: dir, ..Default::default() });
-    result
-        .files
-        .into_iter()
-        .flat_map(|f| {
-            let p = f.file_path;
-            f.steps
-                .into_iter()
-                .filter(|s| s.depth == 1)
-                .map(move |s| (p.clone(), s.range, s.via))
-        })
-        .collect()
-}
+type Step = (PathBuf, ByteRange, FlowEdgeKind, bool, Option<Crossing>);
 
-fn cross(host: &dyn FlowHost, path: &Path, range: ByteRange, dir: FlowDirection) -> Vec<(PathBuf, ByteRange, FlowEdgeKind)> {
+/// How the lookups answer: `off`, no summaries; `on`, summaries with the
+/// steps into callees and out to callers in the same lookups; `summary`,
+/// summaries with only the edges that stay in the function (the steps
+/// across calls would be a separate lookup the crawl leaves out).
+const MODES: [&str; 3] = ["off", "on", "summary"];
+
+/// The `sources` / `uses` lookup as the sandbox answers it: one hop.
+fn lookup(host: &dyn FlowHost, path: &Path, range: ByteRange, dir: FlowDirection, mode: &str) -> Vec<Step> {
     let result = data_flow(
         host,
         path,
         range,
-        FlowOptions { direction: dir, cross_calls_only: true, ..Default::default() },
+        FlowOptions { direction: dir, one_hop: true, across_calls: mode != "off", ..Default::default() },
     );
+    let keep_crossing = mode != "summary";
     result
         .files
         .into_iter()
         .flat_map(|f| {
             let p = f.file_path;
-            f.steps.into_iter().map(move |s| (p.clone(), s.range, s.via))
+            f.steps.into_iter().map(move |s| (p.clone(), s.range, s.via, s.stop, s.crossing))
         })
+        .filter(|s| keep_crossing || s.4.is_none())
         .collect()
 }
 
-/// The lookup as the sandbox answers it: depth-1 steps (+ cross-call ones).
-/// Cross-call `Assign` is relabelled `Argument` here only to tell them apart
-/// in a crawl's stop rule; the sandbox calls it `parameter`.
-fn lookup(host: &dyn FlowHost, path: &Path, range: ByteRange, dir: FlowDirection, on: bool) -> Vec<(PathBuf, ByteRange, FlowEdgeKind, bool)> {
-    let mut out: Vec<_> = depth1(host, path, range, dir).into_iter().map(|(p, r, v)| (p, r, v, false)).collect();
-    if on {
-        out.extend(cross(host, path, range, dir).into_iter().map(|(p, r, v)| (p, r, v, true)));
-    }
-    out
+/// The same answer the old way: a full walk filtered to depth 1.
+fn depth1(host: &dyn FlowHost, path: &Path, range: ByteRange, dir: FlowDirection) -> usize {
+    let result = data_flow(host, path, range, FlowOptions { direction: dir, ..Default::default() });
+    result.files.iter().map(|f| f.steps.iter().filter(|s| s.depth == 1).count()).sum()
 }
 
 type Key = (PathBuf, ByteRange);
 
-/// crawl(lookup, start, { stopAt }): breadth first, each node once.
+/// crawl(lookup, start, { stopAt }) as the sandbox runs it: breadth first;
+/// a node is walked on from at most once before and once after stepping
+/// into a callee; no step out to a function's callers after stepping in;
+/// nothing past an edge marked stop.
 fn crawl(
     host: &dyn FlowHost,
     start: Key,
     dir: FlowDirection,
-    on: bool,
+    mode: &str,
     stop: &HashSet<Key>,
 ) -> (Vec<(Key, FlowEdgeKind, FlowNodeKind)>, Duration, bool) {
     let started = Instant::now();
     let mut seen: HashSet<Key> = HashSet::from([start.clone()]);
+    let mut walked: HashSet<(Key, bool)> = HashSet::from([(start.clone(), false)]);
     let mut reached = Vec::new();
-    let mut queue = VecDeque::from([start]);
+    let mut queue = VecDeque::from([(start, false)]);
     let mut capped = false;
-    while let Some(key) = queue.pop_front() {
+    while let Some((key, inside)) = queue.pop_front() {
         if stop.contains(&key) {
             continue;
         }
@@ -127,17 +123,25 @@ fn crawl(
             capped = true;
             break;
         }
-        for (path, range, via, _) in lookup(host, &key.0, key.1, dir, on) {
-            let target = (path, range);
-            if !seen.insert(target.clone()) {
+        for (path, range, via, stops, crossing) in lookup(host, &key.0, key.1, dir, mode) {
+            if inside && crossing == Some(Crossing::Out) {
                 continue;
             }
-            let kind = host
-                .flow(&target.0)
-                .and_then(|f| f.exact(range).map(|n| f.nodes[n as usize].kind))
-                .unwrap_or(FlowNodeKind::Expression);
-            reached.push((target.clone(), via, kind));
-            queue.push_back(target);
+            let target = (path, range);
+            if seen.insert(target.clone()) {
+                let kind = host
+                    .flow(&target.0)
+                    .and_then(|f| f.exact(range).map(|n| f.nodes[n as usize].kind))
+                    .unwrap_or(FlowNodeKind::Expression);
+                reached.push((target.clone(), via, kind));
+            }
+            if stops {
+                continue;
+            }
+            let inside = inside || crossing == Some(Crossing::Into);
+            if walked.insert((target.clone(), inside)) {
+                queue.push_back((target, inside));
+            }
         }
     }
     (reached, started.elapsed(), capped)
@@ -248,31 +252,35 @@ pub fn measure(host: &dyn FlowHost, files: &[PathBuf], label: &str, load: Durati
             let range = flow.nodes[node as usize].range;
             watch.begin(|| format!("{what} {}", line_of(&flow, host, file, range)));
             let t = Instant::now();
-            let off = depth1(host, file, range, dir);
+            let off = lookup(host, file, range, dir, "off");
             let t_off = t.elapsed();
             let t = Instant::now();
-            let x = cross(host, file, range, dir);
-            let t_x = t.elapsed();
+            let on = lookup(host, file, range, dir, "on");
+            let t_on = t.elapsed();
             let t = Instant::now();
-            let d1 = data_flow(host, file, range, FlowOptions { direction: dir, max_depth: Some(1), ..Default::default() });
-            let t_d1 = t.elapsed();
+            let old = depth1(host, file, range, dir);
+            let t_old = t.elapsed();
             watch.end();
-            let d1_count: usize = d1.files.iter().map(|f| f.steps.len()).sum();
-            if d1_count != off.len() {
+            if old != off.len() {
                 report.mismatched_depth1 += 1;
             }
+            let crossing = on.iter().filter(|s| s.4.is_some()).count();
+            let stops = on.iter().filter(|s| s.3).count();
             report.series.entry((lookup_name, "off")).or_default().push(t_off, off.len());
-            report.series.entry((lookup_name, "on")).or_default().push(t_off + t_x, off.len() + x.len());
-            report.cross.entry(lookup_name).or_default().push(t_x, x.len());
-            report.depth1.entry(lookup_name).or_default().push(t_d1, d1_count);
-            if !x.is_empty() {
+            report.series.entry((lookup_name, "on")).or_default().push(t_on, on.len());
+            report.cross.entry(lookup_name).or_default().push(t_on, crossing);
+            report.depth1.entry(lookup_name).or_default().push(t_old, old);
+            if crossing > 0 {
                 *report.nonempty_cross.entry(what).or_default() += 1;
             }
-            if t_off + t_x > SLOW {
+            if stops > 0 {
+                *report.nonempty_cross.entry(if lookup_name == "sources" { "sources:stop" } else { "uses:stop" }).or_default() += 1;
+            }
+            if t_on > SLOW {
                 report.slow.push(format!(
-                    "{what} {} off {t_off:?} cross {t_x:?} ({} cross edges)",
+                    "{what} {} on {t_on:?} ({} crossing edges)",
                     line_of(&flow, host, file, range),
-                    x.len()
+                    crossing
                 ));
             }
         }
@@ -289,9 +297,9 @@ pub fn measure(host: &dyn FlowHost, files: &[PathBuf], label: &str, load: Durati
     crawl_runs.extend(param_starts.iter().step_by(param_sample).map(|k| ("uses->parameter".to_string(), k.clone(), FlowDirection::Forward)));
     crawl_runs.extend(request_params.iter().take(100).map(|k| ("uses->req/request".to_string(), k.clone(), FlowDirection::Forward)));
     for (name, start, dir) in crawl_runs {
-        for (mode, on) in [("off", false), ("on", true)] {
+        for mode in MODES {
             watch.begin(|| format!("crawl {name} {mode} {}:{:?}", start.0.display(), start.1));
-            let (all, t_all, capped) = crawl(host, start.clone(), dir, on, &HashSet::new());
+            let (all, t_all, capped) = crawl(host, start.clone(), dir, mode, &HashSet::new());
             let stop: HashSet<Key> = all
                 .iter()
                 .filter(|(_, via, kind)| {
@@ -303,7 +311,7 @@ pub fn measure(host: &dyn FlowHost, files: &[PathBuf], label: &str, load: Durati
                 })
                 .map(|(k, _, _)| k.clone())
                 .collect();
-            let (stopped, t_stop, capped2) = crawl(host, start.clone(), dir, on, &stop);
+            let (stopped, t_stop, capped2) = crawl(host, start.clone(), dir, mode, &stop);
             watch.end();
             if capped || t_all > SLOW {
                 report.slow.push(format!("crawl {name} {mode} from {}:{:?}: {} nodes in {t_all:?}{}", host.relative_path(&start.0), start.1, all.len(), if capped { " CAPPED" } else { "" }));
@@ -337,19 +345,19 @@ impl Report {
                 }
             }
             if let Some(s) = self.cross.get(lookup) {
-                let _ = writeln!(out, "  {lookup:7} cross-only time {}  edges {}", dist(&s.times_us, "us"), dist(&s.edges, ""));
+                let _ = writeln!(out, "  {lookup:7} on, crossing edges {}", dist(&s.edges, ""));
             }
             if let Some(s) = self.depth1.get(lookup) {
-                let _ = writeln!(out, "  {lookup:7} off-as-maxDepth1 time {}", dist(&s.times_us, "us"));
+                let _ = writeln!(out, "  {lookup:7} old (full walk to depth 1) time {}", dist(&s.times_us, "us"));
             }
         }
         let _ = writeln!(out, "  lookups with >=1 cross edge: {:?}", self.nonempty_cross);
-        let _ = writeln!(out, "  depth-1 answers that differ between full-walk-filtered and maxDepth 1: {}", self.mismatched_depth1);
+        let _ = writeln!(out, "  off answers that differ in size from the old full-walk-filtered ones: {}", self.mismatched_depth1);
         let mut names: Vec<_> = self.crawls.keys().map(|(n, _)| n.clone()).collect();
         names.sort();
         names.dedup();
         for name in names {
-            for mode in ["off", "on"] {
+            for mode in MODES {
                 if let Some(runs) = self.crawls.get(&(name.clone(), mode)) {
                     let reached: Vec<u32> = runs.iter().map(|r| r.0 as u32).collect();
                     let times: Vec<u64> = runs.iter().map(|r| r.1.as_micros() as u64).collect();

@@ -6,6 +6,7 @@
 pub mod facts;
 pub mod once;
 pub mod query;
+pub mod summary;
 #[doc(hidden)]
 pub mod xcall_measure;
 

@@ -165,8 +165,8 @@ pub fn data_flow(
     range: ByteRange,
     options: FlowOptions,
 ) -> FlowResult {
-    if options.cross_calls_only {
-        return cross_call_steps(host, path, range, options.direction);
+    if options.one_hop {
+        return crate::summary::one_hop(host, path, range, options);
     }
     if options.interprocedural {
         return data_flow_interprocedural(host, path, range, options);
@@ -259,6 +259,8 @@ pub fn data_flow(
                         ),
                     from: reached_by,
                     from_file: None,
+                    stop: false,
+                    crossing: None,
                 });
                 Some(steps.len() as u32 - 1)
             };
@@ -1863,7 +1865,7 @@ fn file_calls(
 /// Holds the [CallerIndex] between queries. Built once: threads that ask
 /// while it is being built wait for that build (see [`BuildOnce`]).
 #[derive(Default)]
-pub struct CallerIndexSlot(BuildOnce<CallerIndex>);
+pub struct CallerIndexSlot(BuildOnce<CallerIndex>, crate::summary::SummaryCache);
 
 impl CallerIndexSlot {
     fn get_or_build(&self, host: &dyn FlowHost) -> Arc<CallerIndex> {
@@ -1872,6 +1874,12 @@ impl CallerIndexSlot {
 
     pub fn clear(&self) {
         self.0.clear();
+        self.1.clear();
+    }
+
+    /// Function summaries kept between queries, cleared with the table.
+    pub(crate) fn summaries(&self) -> &crate::summary::SummaryCache {
+        &self.1
     }
 
     /// Build the table now (prototype measurement: its one-off cost).
@@ -1886,6 +1894,62 @@ impl std::fmt::Debug for CallerIndexSlot {
             .field("built", &self.0.get().is_some())
             .finish()
     }
+}
+
+/// The calls of a function (in file scope, only those in its own file),
+/// as (calling file, call index, how). Callbacks are left out: the function
+/// is passed, not called, there.
+pub(crate) fn call_sites_of(
+    host: &dyn FlowHost,
+    path: &Path,
+    function: u32,
+) -> Vec<(PathBuf, u32, CallEdgeKind)> {
+    if host.single_file() {
+        let Some(flow) = host.flow(path) else {
+            return Vec::new();
+        };
+        let mut sites = Vec::new();
+        for (call_index, call) in flow.calls.iter().enumerate() {
+            if call.is_jsx {
+                continue;
+            }
+            for (target, f, via) in call_targets(host, path, &flow, call) {
+                if target == path && f == function && via != CallEdgeKind::Callback {
+                    sites.push((path.to_path_buf(), call_index as u32, via));
+                    break;
+                }
+            }
+        }
+        return sites;
+    }
+    let index = match host.caller_index() {
+        Some(slot) => slot.get_or_build(host),
+        None => Arc::new(CallerIndex::build(host)),
+    };
+    let Some(key) = index.key_for(host, &(path.to_path_buf(), Some(function))) else {
+        return Vec::new();
+    };
+    let mut sites = Vec::new();
+    for (file_id, call_index, via) in index.calls_to(host, &key) {
+        if via == CallEdgeKind::Callback {
+            continue;
+        }
+        let site = &index.paths[file_id as usize];
+        let Some(flow) = host.flow(site) else {
+            continue;
+        };
+        // The table is a snapshot: skip a call the file no longer has.
+        let expected = index
+            .sites
+            .get(site)
+            .and_then(|sites| sites.calls.get(call_index as usize))
+            .map(|(range, _)| *range);
+        if flow.calls.get(call_index as usize).map(|c| c.range) != expected {
+            continue;
+        }
+        sites.push((site.clone(), call_index, via));
+    }
+    sites
 }
 
 /// The function `key` stands for, as the callers walk reports it.
@@ -2157,6 +2221,8 @@ impl<'h> Walk<'h> {
             from: from.map(|(_, step)| step),
             from_file: from
                 .and_then(|(from_file, _)| (from_file != file).then_some(from_file as u32)),
+            stop: false,
+            crossing: None,
         };
         target.steps.push(step);
         let at = target.steps.len() as u32 - 1;
@@ -2476,136 +2542,7 @@ fn data_flow_interprocedural(
     }
 }
 
-/// The steps one hop across a call boundary, and only those (prototype for
-/// `CODEMOD_DATAFLOW_CROSS_CALLS`). Backward: a parameter binding's callers'
-/// arguments at its position (`via: Assign`), a call's callee return values
-/// (`via: Return`). Forward: an argument into each callee's parameter at
-/// that position (`via: Assign`), a returned value out to the function's
-/// call sites (`via: Return`). Every step has depth 1. In file scope
-/// ([`FlowHost::single_file`]) call sites come from the file itself and no
-/// step leaves it.
-fn cross_call_steps(
-    host: &dyn FlowHost,
-    path: &Path,
-    range: ByteRange,
-    direction: FlowDirection,
-) -> FlowResult {
-    let single = host.single_file();
-    let backward = direction == FlowDirection::Backward;
-    let mut walk = Walk {
-        host,
-        backward,
-        files: Vec::new(),
-        file_ids: HashMap::new(),
-        callers: None,
-        truncated: false,
-        step_count: 0,
-    };
-    let Some(file) = walk.open(&host.canonical(path)) else {
-        return FlowResult::default();
-    };
-    let Some(start) = walk.files[file].flow.locate(range) else {
-        return FlowResult::default();
-    };
-    let flow = Arc::clone(&walk.files[file].flow);
-    let node = flow.nodes[start as usize].clone();
-    // Call sites of a function in this file: (file, call node).
-    let sites = |walk: &mut Walk, function: u32| -> Vec<(usize, u32)> {
-        if !single {
-            return walk.call_sites(file, function);
-        }
-        let own = walk.files[file].path.clone();
-        flow.calls
-            .iter()
-            .filter(|call| !call.is_jsx)
-            .filter(|call| {
-                call_targets(host, &own, &flow, call)
-                    .iter()
-                    .any(|(p, f, via)| *p == own && *f == function && *via != CallEdgeKind::Callback)
-            })
-            .filter_map(|call| flow.exact(call.range).map(|n| (file, n)))
-            .collect()
-    };
-    // (file, node, via, index, boundary)
-    let mut next: Vec<(usize, u32, FlowEdgeKind, Option<u32>, bool)> = Vec::new();
-    if backward {
-        if node.kind == FlowNodeKind::Call {
-            for (target_file, function) in walk.targets(file, start) {
-                let target_flow = Arc::clone(&walk.files[target_file].flow);
-                let function_node = target_flow.functions[function as usize].node;
-                for &(value, edge) in &target_flow.in_edges[function_node as usize] {
-                    if edge == FlowEdgeKind::Return {
-                        let boundary = is_boundary(target_flow.nodes[value as usize].kind);
-                        next.push((target_file, value, FlowEdgeKind::Return, None, boundary));
-                    }
-                }
-            }
-        }
-        if node.binding && node.kind == FlowNodeKind::Parameter {
-            if let (Some(function), Some(position)) = (node.function, node.index) {
-                for (site_file, call_node) in sites(&mut walk, function) {
-                    let site_flow = Arc::clone(&walk.files[site_file].flow);
-                    let Some(&call) = site_flow.call_by_node.get(&call_node) else {
-                        continue;
-                    };
-                    let call = &site_flow.calls[call as usize];
-                    if let Some(&argument) = call.args.get(position as usize) {
-                        let boundary = is_boundary(site_flow.nodes[argument as usize].kind);
-                        next.push((site_file, argument, FlowEdgeKind::Assign, Some(position), boundary));
-                    }
-                }
-            }
-        }
-    } else {
-        for &(other, edge) in &flow.out_edges[start as usize] {
-            match edge {
-                FlowEdgeKind::Argument => {
-                    let position = flow.call_by_node.get(&other).and_then(|c| {
-                        flow.calls[*c as usize].args.iter().position(|a| *a == start)
-                    });
-                    let Some(position) = position else { continue };
-                    for (target_file, function) in walk.targets(file, other) {
-                        for parameter in walk.parameters(target_file, function, position as u32) {
-                            next.push((target_file, parameter, FlowEdgeKind::Assign, Some(position as u32), false));
-                        }
-                    }
-                }
-                FlowEdgeKind::Return => {
-                    let Some(&function) = flow.fn_by_node.get(&other) else {
-                        continue;
-                    };
-                    for (site_file, call_node) in sites(&mut walk, function) {
-                        next.push((site_file, call_node, FlowEdgeKind::Return, None, false));
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    for (to_file, to, via, index, boundary) in next {
-        if single && to_file != file {
-            continue;
-        }
-        if walk.push(to_file, to, via, index, 1, None, boundary).is_none() {
-            break;
-        }
-    }
-    FlowResult {
-        files: walk
-            .files
-            .into_iter()
-            .filter(|f| !f.steps.is_empty())
-            .map(|f| FileFlowSteps {
-                file_path: f.path,
-                content: f.content.to_string(),
-                steps: f.steps,
-            })
-            .collect(),
-        truncated: walk.truncated,
-    }
-}
-
-fn is_boundary(kind: FlowNodeKind) -> bool {
+pub(crate) fn is_boundary(kind: FlowNodeKind) -> bool {
     matches!(
         kind,
         FlowNodeKind::Parameter

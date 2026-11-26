@@ -15,7 +15,7 @@ mod types;
 
 pub use dataflow::{
     CallEdgeKind, CallGraphDirection, CallGraphEntry, CallGraphFile, CallGraphOptions,
-    CallGraphResult, FileFlowSteps, FlowDirection, FlowEdgeKind, FlowNodeKind, FlowOptions,
+    CallGraphResult, Crossing, FileFlowSteps, FlowDirection, FlowEdgeKind, FlowNodeKind, FlowOptions,
     FlowResult, FlowStep, FunctionRef, KindSet, Mutation, MutationConfidence, MutationKind,
     MutationOptions, MutationsResult, UnparsedFile,
 };
