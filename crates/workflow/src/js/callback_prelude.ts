@@ -69,21 +69,10 @@ export async function __runStep(): Promise<string> {
   }
 }
 
-/** Run a dependencyGraph callback with the live graph; never throws. Nodes and edges become text. */
-export async function __runGraph(): Promise<string> {
-  try {
-    let result = __plain(await __cb(globalThis.__dependencyGraph));
-    if (result === undefined) result = null;
-    __checkJson(result, "the step's result");
-    return JSON.stringify({ ok: true, result });
-  } catch (error) {
-    return JSON.stringify({ ok: false, error: __describe(error) });
-  }
-}
-
 /**
- * Class instances with toJSON into plain values: graph nodes and edges,
- * syntax nodes (their keys) and lookups (their edges, nodes as keys).
+ * Class instances with `toJSON` into plain values, as JSON.stringify would
+ * make them: `codemod/deps` packages, declarations, nodes and edges; syntax
+ * nodes (their keys) and lookups (their edges, nodes as keys).
  */
 function __plain(value: unknown): unknown {
   // A Date stays a Date, so the JSON check can say what to do with it.
