@@ -51,8 +51,9 @@ pub(crate) mod serde;
 
 #[cfg(feature = "native")]
 pub use native::{
-    scan_file_with_combined_scan, scan_pass, scan_pass_as, scan_text_with_combined_scan,
-    with_combined_scan, with_combined_scan_of, LanguageScan, ScanPass,
+    scan_file_with_combined_scan, scan_pass, scan_pass_as, scan_rules_as,
+    scan_text_with_combined_scan, with_combined_scan, with_combined_scan_of, LanguageScan,
+    MatchOutcome, RuleMatch, RulePass, ScanPass,
 };
 
 /// The `codemod/ast-grep` runtime module. Public so other hosts can register

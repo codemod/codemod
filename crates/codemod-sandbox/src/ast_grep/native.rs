@@ -10,7 +10,8 @@ use ast_grep_core::AstGrep;
 use crate::sandbox::engine::codemod_lang::CodemodLang;
 type SupportLang = CodemodLang;
 
-use crate::ast_grep::scanner::scan_content;
+use crate::ast_grep::scanner::{scan_content, scan_content_by_rule};
+pub use crate::ast_grep::scanner::{MatchOutcome, RuleMatch};
 use crate::ast_grep::types::{AstGrepError, AstGrepMatch};
 use crate::ast_grep::utils::detect_language_from_extension;
 
@@ -155,12 +156,51 @@ pub fn scan_pass_as(
     content: &str,
     combined_scan: &CombinedScan<SupportLang>,
 ) -> Result<ScanPass, AstGrepError> {
-    let scanned = scan_text_as(language, file_path, content, combined_scan, true)?;
+    let scanned = scan_rules_as(language, file_path, content, combined_scan)?;
     Ok(ScanPass {
         matches: scanned.matches.len(),
-        fixes: scanned.fixes_applied,
-        content: (scanned.file_modified && scanned.new_content != content)
-            .then_some(scanned.new_content),
+        fixes: scanned
+            .matches
+            .iter()
+            .filter(|found| found.outcome == MatchOutcome::Fixed)
+            .count(),
+        content: scanned.content,
+    })
+}
+
+/// One pass of rules over a file's text with their fixes applied, match by
+/// match: each match's rule, byte range in `content`, and whether its fix
+/// was applied, skipped (it overlaps an applied edit), or it has none.
+pub struct RulePass<'r> {
+    /// Every match, of every rule, overlapping ones included, ordered by
+    /// range then rule id.
+    pub matches: Vec<RuleMatch<'r>>,
+    /// The new text, when the applied fixes changed it.
+    pub content: Option<String>,
+}
+
+/// [`scan_pass_as`], match by match. Matches carry no text, so this costs
+/// what counting does.
+pub fn scan_rules_as<'r>(
+    language: SupportLang,
+    file_path: &Path,
+    content: &str,
+    combined_scan: &'r CombinedScan<'_, SupportLang>,
+) -> Result<RulePass<'r>, AstGrepError> {
+    // As `scan_text_as`: a panic is this file's failure, not the step's.
+    quiet_scan_panics();
+    SCANNING.with(|scanning| scanning.set(true));
+    let scanned = panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        let root = AstGrep::doc(StrDoc::new(content, language));
+        scan_content_by_rule(&root, content, &file_path.to_string_lossy(), combined_scan)
+    }));
+    SCANNING.with(|scanning| scanning.set(false));
+    let scanned = scanned.map_err(|_| {
+        AstGrepError::Config(format!("ast-grep could not scan '{}'", file_path.display()))
+    })??;
+    Ok(RulePass {
+        matches: scanned.matches,
+        content: scanned.new_content,
     })
 }
 
@@ -242,6 +282,51 @@ mod tests {
         assert_eq!(
             fix(rules, "console.log(console.log(1));\nconsole.log(2);\n").as_deref(),
             Some("logger.info(console.log(1));\nlogger.info(2);\n")
+        );
+    }
+
+    /// Each match keeps its rule and what became of it, from the edit
+    /// selection itself: the outer fix applied, the inner one skipped as
+    /// overlapping, a rule without a fix detected.
+    #[test]
+    fn a_rule_pass_says_what_became_of_each_match() {
+        use super::{scan_rules_as, with_combined_scan_of, MatchOutcome};
+        let rules = "id: log\nlanguage: typescript\nrule:\n  pattern: console.log($A)\nfix: logger.info($A)\n---\nid: todo\nlanguage: typescript\nrule:\n  pattern: todo()\n";
+        let source = "console.log(console.log(1));\ntodo();\n";
+        let found = with_combined_scan_of(rules, |scan| {
+            let scans = scan.by_language();
+            let pass = scan_rules_as(
+                scans[0].language,
+                std::path::Path::new("a.ts"),
+                source,
+                &scans[0].combined_scan,
+            )?;
+            let matches = pass
+                .matches
+                .iter()
+                .map(|found| {
+                    (
+                        found.rule.to_string(),
+                        found.start,
+                        found.end,
+                        found.outcome,
+                    )
+                })
+                .collect::<Vec<_>>();
+            Ok((matches, pass.content))
+        })
+        .unwrap();
+        assert_eq!(
+            found.0,
+            vec![
+                ("log".to_string(), 0, 27, MatchOutcome::Fixed),
+                ("log".to_string(), 12, 26, MatchOutcome::OverlappingEdit),
+                ("todo".to_string(), 29, 35, MatchOutcome::Detected),
+            ]
+        );
+        assert_eq!(
+            found.1.as_deref(),
+            Some("logger.info(console.log(1));\ntodo();\n")
         );
     }
 
