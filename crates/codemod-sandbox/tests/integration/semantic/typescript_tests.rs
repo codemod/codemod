@@ -367,3 +367,34 @@ jssg_test! {
     target: "bus.ts",
     scope: workspace,
 }
+
+// Prototype (not shipped): run with CODEMOD_DATAFLOW_CROSS_CALLS=1 and a
+// `cross_calls` filter.
+#[tokio::test]
+#[ignore]
+async fn test_cross_calls_workspace() {
+    use super::fixtures::{run_test, ProviderScope, TestConfig};
+    let config = TestConfig::new(
+        "ts_flow_cross_calls.js",
+        "typescript/interprocedural",
+        "app.ts",
+        CodemodLang::Static(SupportLang::TypeScript),
+    )
+    .with_scope(ProviderScope::Workspace);
+    let result = run_test(config).await;
+    assert!(result.is_ok(), "Test failed: {:?}", result.err());
+}
+
+#[tokio::test]
+#[ignore]
+async fn test_cross_calls_file() {
+    use super::fixtures::{run_test, TestConfig};
+    let config = TestConfig::new(
+        "ts_flow_cross_calls.js",
+        "typescript/interprocedural",
+        "app.ts",
+        CodemodLang::Static(SupportLang::TypeScript),
+    );
+    let result = run_test(config).await;
+    assert!(result.is_ok(), "Test failed: {:?}", result.err());
+}

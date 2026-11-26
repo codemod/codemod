@@ -6,6 +6,8 @@
 pub mod facts;
 pub mod once;
 pub mod query;
+#[doc(hidden)]
+pub mod xcall_measure;
 
 pub use facts::*;
 pub use query::{CallerIndex, CallerIndexSlot, FlowHost, QueryKind};
