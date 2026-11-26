@@ -47,9 +47,12 @@ pub struct Report {
     pub nonempty_cross: HashMap<&'static str, usize>,
     pub slow: Vec<String>,
     pub mismatched_depth1: usize,
-    /// (crawl name, off|on) -> (reached, time) per crawl
-    pub crawls: HashMap<(String, &'static str), Vec<(usize, Duration, bool)>>,
+    /// (crawl name, mode) -> (reached, time, capped) per crawl
+    pub crawls: HashMap<(String, &'static str), Vec<CrawlRun>>,
 }
+
+/// Nodes reached, time taken, and whether the crawl hit the cap.
+pub type CrawlRun = (usize, Duration, bool);
 
 fn status_kb(field: &str) -> u64 {
     std::fs::read_to_string("/proc/self/status")
@@ -71,12 +74,23 @@ type Step = (PathBuf, ByteRange, FlowEdgeKind, bool, Option<Crossing>);
 const MODES: [&str; 3] = ["off", "on", "summary"];
 
 /// The `sources` / `uses` lookup as the sandbox answers it: one hop.
-fn lookup(host: &dyn FlowHost, path: &Path, range: ByteRange, dir: FlowDirection, mode: &str) -> Vec<Step> {
+fn lookup(
+    host: &dyn FlowHost,
+    path: &Path,
+    range: ByteRange,
+    dir: FlowDirection,
+    mode: &str,
+) -> Vec<Step> {
     let result = data_flow(
         host,
         path,
         range,
-        FlowOptions { direction: dir, one_hop: true, across_calls: mode != "off", ..Default::default() },
+        FlowOptions {
+            direction: dir,
+            one_hop: true,
+            across_calls: mode != "off",
+            ..Default::default()
+        },
     );
     let keep_crossing = mode != "summary";
     result
@@ -84,7 +98,9 @@ fn lookup(host: &dyn FlowHost, path: &Path, range: ByteRange, dir: FlowDirection
         .into_iter()
         .flat_map(|f| {
             let p = f.file_path;
-            f.steps.into_iter().map(move |s| (p.clone(), s.range, s.via, s.stop, s.crossing))
+            f.steps
+                .into_iter()
+                .map(move |s| (p.clone(), s.range, s.via, s.stop, s.crossing))
         })
         .filter(|s| keep_crossing || s.4.is_none())
         .collect()
@@ -92,8 +108,20 @@ fn lookup(host: &dyn FlowHost, path: &Path, range: ByteRange, dir: FlowDirection
 
 /// The same answer the old way: a full walk filtered to depth 1.
 fn depth1(host: &dyn FlowHost, path: &Path, range: ByteRange, dir: FlowDirection) -> usize {
-    let result = data_flow(host, path, range, FlowOptions { direction: dir, ..Default::default() });
-    result.files.iter().map(|f| f.steps.iter().filter(|s| s.depth == 1).count()).sum()
+    let result = data_flow(
+        host,
+        path,
+        range,
+        FlowOptions {
+            direction: dir,
+            ..Default::default()
+        },
+    );
+    result
+        .files
+        .iter()
+        .map(|f| f.steps.iter().filter(|s| s.depth == 1).count())
+        .sum()
 }
 
 type Key = (PathBuf, ByteRange);
@@ -185,7 +213,12 @@ fn line_of(flow: &FileFlow, host: &dyn FlowHost, path: &Path, range: ByteRange) 
     let _ = flow;
     let line = host
         .content(path)
-        .map(|c| c[..(range.start as usize).min(c.len())].matches('\n').count() + 1)
+        .map(|c| {
+            c[..(range.start as usize).min(c.len())]
+                .matches('\n')
+                .count()
+                + 1
+        })
         .unwrap_or(0);
     format!("{}:{line}", host.relative_path(path))
 }
@@ -193,15 +226,31 @@ fn line_of(flow: &FileFlow, host: &dyn FlowHost, path: &Path, range: ByteRange) 
 /// Every parameter binding, call and call argument (sources), every call
 /// argument and returned value (uses), off and on; then crawls.
 /// `sample`: measure every n-th node of each kind.
-pub fn measure(host: &dyn FlowHost, files: &[PathBuf], label: &str, load: Duration, sample: usize, workspace_index: bool) -> Report {
-    let mut report = Report { label: label.into(), load, files: files.len(), ..Default::default() };
-    report.rss_kb.push(("after load".into(), status_kb("VmRSS:")));
+pub fn measure(
+    host: &dyn FlowHost,
+    files: &[PathBuf],
+    label: &str,
+    load: Duration,
+    sample: usize,
+    workspace_index: bool,
+) -> Report {
+    let mut report = Report {
+        label: label.into(),
+        load,
+        files: files.len(),
+        ..Default::default()
+    };
+    report
+        .rss_kb
+        .push(("after load".into(), status_kb("VmRSS:")));
     if workspace_index {
         if let Some(slot) = host.caller_index() {
             let started = Instant::now();
             slot.warm(host);
             report.index_build = Some(started.elapsed());
-            report.rss_kb.push(("after callers table".into(), status_kb("VmRSS:")));
+            report
+                .rss_kb
+                .push(("after callers table".into(), status_kb("VmRSS:")));
         }
     }
     let watch = Watch::start();
@@ -215,7 +264,9 @@ pub fn measure(host: &dyn FlowHost, files: &[PathBuf], label: &str, load: Durati
     let mut param_starts: Vec<Key> = Vec::new();
     let mut request_params: Vec<Key> = Vec::new();
     for file in files {
-        let Some(flow) = host.flow(file) else { continue };
+        let Some(flow) = host.flow(file) else {
+            continue;
+        };
         let mut queries: Vec<(&'static str, u32)> = Vec::new();
         for (n, node) in flow.nodes.iter().enumerate() {
             if node.binding && node.kind == FlowNodeKind::Parameter {
@@ -247,8 +298,16 @@ pub fn measure(host: &dyn FlowHost, files: &[PathBuf], label: &str, load: Durati
             if !take(what) {
                 continue;
             }
-            let lookup_name: &'static str = if what.starts_with("sources") { "sources" } else { "uses" };
-            let dir = if lookup_name == "sources" { FlowDirection::Backward } else { FlowDirection::Forward };
+            let lookup_name: &'static str = if what.starts_with("sources") {
+                "sources"
+            } else {
+                "uses"
+            };
+            let dir = if lookup_name == "sources" {
+                FlowDirection::Backward
+            } else {
+                FlowDirection::Forward
+            };
             let range = flow.nodes[node as usize].range;
             watch.begin(|| format!("{what} {}", line_of(&flow, host, file, range)));
             let t = Instant::now();
@@ -266,15 +325,38 @@ pub fn measure(host: &dyn FlowHost, files: &[PathBuf], label: &str, load: Durati
             }
             let crossing = on.iter().filter(|s| s.4.is_some()).count();
             let stops = on.iter().filter(|s| s.3).count();
-            report.series.entry((lookup_name, "off")).or_default().push(t_off, off.len());
-            report.series.entry((lookup_name, "on")).or_default().push(t_on, on.len());
-            report.cross.entry(lookup_name).or_default().push(t_on, crossing);
-            report.depth1.entry(lookup_name).or_default().push(t_old, old);
+            report
+                .series
+                .entry((lookup_name, "off"))
+                .or_default()
+                .push(t_off, off.len());
+            report
+                .series
+                .entry((lookup_name, "on"))
+                .or_default()
+                .push(t_on, on.len());
+            report
+                .cross
+                .entry(lookup_name)
+                .or_default()
+                .push(t_on, crossing);
+            report
+                .depth1
+                .entry(lookup_name)
+                .or_default()
+                .push(t_old, old);
             if crossing > 0 {
                 *report.nonempty_cross.entry(what).or_default() += 1;
             }
             if stops > 0 {
-                *report.nonempty_cross.entry(if lookup_name == "sources" { "sources:stop" } else { "uses:stop" }).or_default() += 1;
+                *report
+                    .nonempty_cross
+                    .entry(if lookup_name == "sources" {
+                        "sources:stop"
+                    } else {
+                        "uses:stop"
+                    })
+                    .or_default() += 1;
             }
             if t_on > SLOW {
                 report.slow.push(format!(
@@ -285,7 +367,9 @@ pub fn measure(host: &dyn FlowHost, files: &[PathBuf], label: &str, load: Durati
             }
         }
     }
-    report.rss_kb.push(("after lookups".into(), status_kb("VmRSS:")));
+    report
+        .rss_kb
+        .push(("after lookups".into(), status_kb("VmRSS:")));
 
     // Crawls: sources from call arguments (no stop; stop at calls, as
     // moment-to-date-fns does), uses from parameters (no stop; stop at
@@ -293,9 +377,27 @@ pub fn measure(host: &dyn FlowHost, files: &[PathBuf], label: &str, load: Durati
     let crawl_sample = (arg_starts.len() / 200).max(1);
     let param_sample = (param_starts.len() / 200).max(1);
     let mut crawl_runs: Vec<(String, Key, FlowDirection)> = Vec::new();
-    crawl_runs.extend(arg_starts.iter().step_by(crawl_sample).map(|k| ("sources<-argument".to_string(), k.clone(), FlowDirection::Backward)));
-    crawl_runs.extend(param_starts.iter().step_by(param_sample).map(|k| ("uses->parameter".to_string(), k.clone(), FlowDirection::Forward)));
-    crawl_runs.extend(request_params.iter().take(100).map(|k| ("uses->req/request".to_string(), k.clone(), FlowDirection::Forward)));
+    crawl_runs.extend(arg_starts.iter().step_by(crawl_sample).map(|k| {
+        (
+            "sources<-argument".to_string(),
+            k.clone(),
+            FlowDirection::Backward,
+        )
+    }));
+    crawl_runs.extend(param_starts.iter().step_by(param_sample).map(|k| {
+        (
+            "uses->parameter".to_string(),
+            k.clone(),
+            FlowDirection::Forward,
+        )
+    }));
+    crawl_runs.extend(request_params.iter().take(100).map(|k| {
+        (
+            "uses->req/request".to_string(),
+            k.clone(),
+            FlowDirection::Forward,
+        )
+    }));
     for (name, start, dir) in crawl_runs {
         for mode in MODES {
             watch.begin(|| format!("crawl {name} {mode} {}:{:?}", start.0.display(), start.1));
@@ -314,13 +416,29 @@ pub fn measure(host: &dyn FlowHost, files: &[PathBuf], label: &str, load: Durati
             let (stopped, t_stop, capped2) = crawl(host, start.clone(), dir, mode, &stop);
             watch.end();
             if capped || t_all > SLOW {
-                report.slow.push(format!("crawl {name} {mode} from {}:{:?}: {} nodes in {t_all:?}{}", host.relative_path(&start.0), start.1, all.len(), if capped { " CAPPED" } else { "" }));
+                report.slow.push(format!(
+                    "crawl {name} {mode} from {}:{:?}: {} nodes in {t_all:?}{}",
+                    host.relative_path(&start.0),
+                    start.1,
+                    all.len(),
+                    if capped { " CAPPED" } else { "" }
+                ));
             }
-            report.crawls.entry((name.clone(), mode)).or_default().push((all.len(), t_all, capped));
-            report.crawls.entry((format!("{name} +stopAt"), mode)).or_default().push((stopped.len(), t_stop, capped2));
+            report
+                .crawls
+                .entry((name.clone(), mode))
+                .or_default()
+                .push((all.len(), t_all, capped));
+            report
+                .crawls
+                .entry((format!("{name} +stopAt"), mode))
+                .or_default()
+                .push((stopped.len(), t_stop, capped2));
         }
     }
-    report.rss_kb.push(("peak (VmHWM)".into(), status_kb("VmHWM:")));
+    report
+        .rss_kb
+        .push(("peak (VmHWM)".into(), status_kb("VmHWM:")));
     report
 }
 
@@ -331,28 +449,59 @@ fn dist<T: Copy + Into<u64>>(values: &[T], unit: &str) -> String {
     let mut v: Vec<u64> = values.iter().map(|x| (*x).into()).collect();
     v.sort_unstable();
     let at = |q: f64| v[((v.len() - 1) as f64 * q) as usize];
-    format!("p50 {}{unit} p95 {}{unit} max {}{unit} (n {})", at(0.5), at(0.95), v[v.len() - 1], v.len())
+    format!(
+        "p50 {}{unit} p95 {}{unit} max {}{unit} (n {})",
+        at(0.5),
+        at(0.95),
+        v[v.len() - 1],
+        v.len()
+    )
 }
 
 impl Report {
     pub fn render(&self) -> String {
         let mut out = String::new();
-        let _ = writeln!(out, "== {} ({} files, load {:?}, callers table {:?})", self.label, self.files, self.load, self.index_build);
+        let _ = writeln!(
+            out,
+            "== {} ({} files, load {:?}, callers table {:?})",
+            self.label, self.files, self.load, self.index_build
+        );
         for lookup in ["sources", "uses"] {
             for mode in ["off", "on"] {
                 if let Some(s) = self.series.get(&(lookup, mode)) {
-                    let _ = writeln!(out, "  {lookup:7} {mode:3} time {}  edges {}", dist(&s.times_us, "us"), dist(&s.edges, ""));
+                    let _ = writeln!(
+                        out,
+                        "  {lookup:7} {mode:3} time {}  edges {}",
+                        dist(&s.times_us, "us"),
+                        dist(&s.edges, "")
+                    );
                 }
             }
             if let Some(s) = self.cross.get(lookup) {
-                let _ = writeln!(out, "  {lookup:7} on, crossing edges {}", dist(&s.edges, ""));
+                let _ = writeln!(
+                    out,
+                    "  {lookup:7} on, crossing edges {}",
+                    dist(&s.edges, "")
+                );
             }
             if let Some(s) = self.depth1.get(lookup) {
-                let _ = writeln!(out, "  {lookup:7} old (full walk to depth 1) time {}", dist(&s.times_us, "us"));
+                let _ = writeln!(
+                    out,
+                    "  {lookup:7} old (full walk to depth 1) time {}",
+                    dist(&s.times_us, "us")
+                );
             }
         }
-        let _ = writeln!(out, "  lookups with >=1 cross edge: {:?}", self.nonempty_cross);
-        let _ = writeln!(out, "  off answers that differ in size from the old full-walk-filtered ones: {}", self.mismatched_depth1);
+        let _ = writeln!(
+            out,
+            "  lookups with >=1 cross edge: {:?}",
+            self.nonempty_cross
+        );
+        let _ = writeln!(
+            out,
+            "  off answers that differ in size from the old full-walk-filtered ones: {}",
+            self.mismatched_depth1
+        );
         let mut names: Vec<_> = self.crawls.keys().map(|(n, _)| n.clone()).collect();
         names.sort();
         names.dedup();
@@ -362,12 +511,21 @@ impl Report {
                     let reached: Vec<u32> = runs.iter().map(|r| r.0 as u32).collect();
                     let times: Vec<u64> = runs.iter().map(|r| r.1.as_micros() as u64).collect();
                     let capped = runs.iter().filter(|r| r.2).count();
-                    let _ = writeln!(out, "  crawl {name:28} {mode:3} nodes {}  time {}  capped {capped}", dist(&reached, ""), dist(&times, "us"));
+                    let _ = writeln!(
+                        out,
+                        "  crawl {name:28} {mode:3} nodes {}  time {}  capped {capped}",
+                        dist(&reached, ""),
+                        dist(&times, "us")
+                    );
                 }
             }
         }
         let _ = writeln!(out, "  memory: {:?}", self.rss_kb);
-        let _ = writeln!(out, "  slow (>2s lookups, crawls >2s or capped): {}", self.slow.len());
+        let _ = writeln!(
+            out,
+            "  slow (>2s lookups, crawls >2s or capped): {}",
+            self.slow.len()
+        );
         for s in self.slow.iter().take(25) {
             let _ = writeln!(out, "    {s}");
         }

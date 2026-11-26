@@ -271,7 +271,12 @@ impl<'js> Lookup<'js> {
                 options.set("acrossCalls", self.across_calls)?;
                 let options = Opt(Some(options.into_value()));
                 let found = if kind == Builtin::Sources {
-                    renamed(ctx, sg.flows_from(ctx.clone(), options), "flowsFrom()", kind)?
+                    renamed(
+                        ctx,
+                        sg.flows_from(ctx.clone(), options),
+                        "flowsFrom()",
+                        kind,
+                    )?
                 } else {
                     renamed(ctx, sg.flows_to(ctx.clone(), options), "flowsTo()", kind)?
                 };
@@ -284,11 +289,13 @@ impl<'js> Lookup<'js> {
                     if step.get::<_, Option<bool>>("stop")? == Some(true) {
                         edge.set("stop", true)?;
                     }
-                    crossings.push(match step.get::<_, Option<String>>("crossing")?.as_deref() {
-                        Some("into") => Some(Crossing::Into),
-                        Some("out") => Some(Crossing::Out),
-                        _ => None,
-                    });
+                    crossings.push(
+                        match step.get::<_, Option<String>>("crossing")?.as_deref() {
+                            Some("into") => Some(Crossing::Into),
+                            Some("out") => Some(Crossing::Out),
+                            _ => None,
+                        },
+                    );
                     push(edge)?;
                 }
             }

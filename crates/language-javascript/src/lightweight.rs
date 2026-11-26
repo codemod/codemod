@@ -42,7 +42,11 @@ impl LightweightAnalyzer {
 
     /// [`Self::process_file`] for a data-flow or call-graph query: the
     /// value-flow facts come from the same parse, unless they are cached.
-    pub(crate) fn process_file_with_flow(&self, file_path: &Path, content: &str) -> SemanticResult<()> {
+    pub(crate) fn process_file_with_flow(
+        &self,
+        file_path: &Path,
+        content: &str,
+    ) -> SemanticResult<()> {
         let with_flow = !self
             .flows
             .has(file_path, crate::cache::hash_content(content));

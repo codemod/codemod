@@ -101,14 +101,16 @@ impl FileInfo {
 }
 
 type Key = (PathBuf, u32);
+/// A cached value and the file content it was computed from.
+type Cached<T> = (Arc<str>, Arc<T>);
 
 /// Summaries and file info kept between queries, next to the callers table
 /// (cleared with it, when the workspace changes). Each entry remembers the
 /// content it was computed from and is ignored once the file changes.
 #[derive(Default)]
 pub struct SummaryCache {
-    summaries: RwLock<FxHashMap<Key, (Arc<str>, Arc<Summary>)>>,
-    files: RwLock<FxHashMap<PathBuf, (Arc<str>, Arc<FileInfo>)>>,
+    summaries: RwLock<FxHashMap<Key, Cached<Summary>>>,
+    files: RwLock<FxHashMap<PathBuf, Cached<FileInfo>>>,
 }
 
 impl SummaryCache {
@@ -209,7 +211,12 @@ impl<'h> Summaries<'h> {
 
     /// The workspace functions a call may call (in file scope, only those
     /// in the same file). Not JSX, not callbacks.
-    pub(crate) fn targets(&self, path: &Path, flow: &Arc<FileFlow>, call: &CallFact) -> Vec<Target> {
+    pub(crate) fn targets(
+        &self,
+        path: &Path,
+        flow: &Arc<FileFlow>,
+        call: &CallFact,
+    ) -> Vec<Target> {
         if call.is_jsx {
             return Vec::new();
         }
@@ -813,7 +820,7 @@ pub fn one_hop(
 
     // A parameter with callers in scope, or a call into the workspace, is
     // not where the value stops any more.
-    if summaries.is_some() {
+    if let Some(summaries) = summaries.as_ref() {
         for hop in hops.iter_mut().filter(|h| h.boundary) {
             let hop_flow = &files[hop.file].1;
             let hop_path = files[hop.file].0.clone();
@@ -825,8 +832,6 @@ pub fn one_hop(
                 },
                 FlowNodeKind::Call => match hop_flow.call_by_node.get(&hop.node) {
                     Some(&c) => summaries
-                        .as_ref()
-                        .expect("across calls")
                         .targets(&hop_path, hop_flow, &hop_flow.calls[c as usize])
                         .is_empty(),
                     None => true,

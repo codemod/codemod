@@ -795,14 +795,20 @@ impl<'s> Builder<'s> {
     fn variadic_positions(parameters: &ast::Parameters) -> [(Option<usize>, Variadic); 2] {
         let positional = parameters.posonlyargs.len() + parameters.args.len();
         let vararg = parameters.vararg.as_ref().map(|_| positional);
-        let kwarg = parameters.kwarg.as_ref().map(|_| {
-            positional + usize::from(vararg.is_some()) + parameters.kwonlyargs.len()
-        });
+        let kwarg = parameters
+            .kwarg
+            .as_ref()
+            .map(|_| positional + usize::from(vararg.is_some()) + parameters.kwonlyargs.len());
         [(vararg, Variadic::Positional), (kwarg, Variadic::Keywords)]
     }
 
     /// Marks the binding at `position` as variadic, if it is.
-    fn mark_variadic(&mut self, binding: u32, position: usize, variadic: &[(Option<usize>, Variadic); 2]) {
+    fn mark_variadic(
+        &mut self,
+        binding: u32,
+        position: usize,
+        variadic: &[(Option<usize>, Variadic); 2],
+    ) {
         for (at, kind) in variadic {
             if *at == Some(position) {
                 self.flow.variadic.insert(binding, *kind);
@@ -1473,16 +1479,22 @@ impl<'s> Builder<'s> {
             .chain(call.arguments.keywords.iter().map(|k| &k.value))
             .collect();
         // Keyword and unpacked arguments, by position in `args`.
-        let named = call.arguments.args.iter().any(|a| matches!(a, Expr::Starred(_)))
+        let named = call
+            .arguments
+            .args
+            .iter()
+            .any(|a| matches!(a, Expr::Starred(_)))
             || !call.arguments.keywords.is_empty();
         let arg_names: Box<[Option<Name>]> = if named {
             let positional = call.arguments.args.iter().map(|a| match a {
                 Expr::Starred(_) => Some("*"),
                 _ => None,
             });
-            let keywords = call.arguments.keywords.iter().map(|k| {
-                Some(k.arg.as_ref().map_or("**", |name| name.as_str()))
-            });
+            let keywords = call
+                .arguments
+                .keywords
+                .iter()
+                .map(|k| Some(k.arg.as_ref().map_or("**", |name| name.as_str())));
             positional
                 .chain(keywords)
                 .collect::<Vec<_>>()
