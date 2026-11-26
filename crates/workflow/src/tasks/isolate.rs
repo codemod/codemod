@@ -18,6 +18,7 @@ use std::sync::Arc;
 use butterflow_core::jssg_runner::SemanticMode;
 use codemod_deps::Registry;
 use codemod_llrt_capabilities::types::LlrtSupportedModules;
+use codemod_sandbox::sandbox::engine::JssgTransformGate;
 use codemod_sandbox::sandbox::resolvers::OxcResolver;
 use codemod_sandbox::sandbox::runtime_module::{RuntimeEvent, RuntimeEventKind};
 use codemod_sandbox::SemanticProvider;
@@ -111,6 +112,9 @@ impl StepIsolates {
                 .as_ref()
                 .map(super::overlay::Overlay::pending_files),
             legacy_fs: self.v1,
+            // How the build's callback modules import the 1.x transforms
+            // `jssgFile` runs (build.rs).
+            compat_entry: Some(crate::build::compat_entry().to_string()),
         }
     }
 }
@@ -266,6 +270,30 @@ pub(crate) fn module_name(task: &TaskContext<'_>, id: &str) -> String {
         .into_owned()
 }
 
+/// Why `jssgTransform` refuses where no 1.x transform may change other
+/// files: anywhere but in a transform `jssgFile` runs on a `forEachFile`
+/// callback's file, one file at a time per worker (tasks/for_each_file.rs).
+pub(crate) const JSSG_TRANSFORM_OUTSIDE: &str = "jssgTransform() runs only while jssgFile from codemod/compat runs a 1.x transform on a forEachFile callback's file";
+
+/// Make `jssgTransform` refuse every call with `message`, before it looks
+/// at its arguments. Every isolate starts this way; a `forEachFile` worker
+/// lets it run while `jssgFile` runs a transform (tasks/for_each_file.rs).
+pub(crate) fn refuse_jssg_transform(
+    ctx: &rquickjs::Ctx<'_>,
+    message: &str,
+) -> rquickjs::Result<()> {
+    set_jssg_transform_gate(ctx, JssgTransformGate::refusing(message))
+}
+
+pub(crate) fn set_jssg_transform_gate(
+    ctx: &rquickjs::Ctx<'_>,
+    gate: JssgTransformGate,
+) -> rquickjs::Result<()> {
+    ctx.store_userdata(gate)
+        .map(|_| ())
+        .map_err(|e| rquickjs::Error::new_from_js_message("userdata", "gate", format!("{e:?}")))
+}
+
 /// How long an isolate waits, once its code is done, for work the code left
 /// running (an unawaited promise; timers are cleared) before it is freed;
 /// see [`Worker::shutdown`].
@@ -284,6 +312,7 @@ pub(crate) async fn start(
         .await
         .map_err(|e| format!("could not start the step's runtime: {e}"))?;
     async_with!(worker.context => |ctx| {
+        refuse_jssg_transform(&ctx, JSSG_TRANSFORM_OUTSIDE).map_err(|e| e.to_string())?;
         deps_host::install(&ctx, registry, cancel).map_err(|e| e.to_string())?;
         crate::assess::install_notice(&ctx).map_err(|e| e.to_string())?;
         if let Some(handle) = assess {

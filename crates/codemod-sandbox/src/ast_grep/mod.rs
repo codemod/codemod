@@ -407,6 +407,14 @@ fn jssg_transform_rjs<'js>(
     path_to_file: String,
     language: String,
 ) -> Result<Value<'js>> {
+    // The host decides first, before the path is resolved or read and
+    // before the transform is called.
+    if let Some(gate) = ctx
+        .userdata::<crate::sandbox::engine::execution_engine::JssgTransformGate>()
+        .map(|gate| gate.clone())
+    {
+        (gate.0)().map_err(|message| Exception::throw_message(&ctx, &message))?;
+    }
     let should_noop = ctx
         .userdata::<ExecutionModeFlag>()
         .map(|f| f.test_mode)

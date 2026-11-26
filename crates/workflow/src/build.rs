@@ -315,7 +315,7 @@ struct CallbackParts {
     /// Import lines, by source position: imports run in the order written.
     imports: BTreeSet<(u32, String)>,
     /// Hoisted declarations, keyed by source position.
-    hoisted: BTreeMap<u32, String>,
+    hoisted: BTreeMap<u32, (Span, String)>,
     captures: BTreeSet<String>,
 }
 
@@ -367,6 +367,54 @@ const MOVED_TO_AST_GREP: &[&str] = &["astGrep"];
 /// it imports may still: a 1.x transform that calls it runs through
 /// `jssgFile`, and only there does it run (js/ast_grep.ts).
 const JSSG_TRANSFORM_REMOVED: &str = "'jssgTransform' was removed in codemod 2.0: change each file from its own forEachFile callback (file.write(), file.rename()), or create files with codemod/files. A 1.x transform that calls it runs through jssgFile from \"codemod/compat\"";
+
+/// Whether a specifier names `codemod/compat`, whose `jssgFile` and
+/// `jssgWouldChange` run 1.x transforms: also `codemod:compat`, and
+/// `codemod-internal:jssg-compat`, which workflows `codemod workflow upgrade`
+/// wrote before `codemod/compat` existed import.
+fn is_compat_module(specifier: &str) -> bool {
+    matches!(
+        specifier,
+        "codemod/compat" | "codemod:compat" | "codemod-internal:jssg-compat"
+    )
+}
+
+/// What a callback module's imports of the 1.x transforms `jssgFile` and
+/// `jssgWouldChange` run end with (`./scripts/codemod.ts?codemod-compat=…`):
+/// such a transform, and the files it imports, load apart from the rest of
+/// the code, and there `codemod/ast-grep` has `jssgTransform`
+/// ([`codemod_sandbox::sandbox::engine::quickjs_adapters::CompatGraphResolver`]).
+/// The secret, new in every process, keeps any other code from loading a
+/// module that way: the workers of this process's steps accept it
+/// (tasks/isolate.rs). It is not part of callback ids.
+pub(crate) fn compat_entry() -> &'static str {
+    use codemod_sandbox::sandbox::engine::quickjs_adapters::COMPAT_GRAPH_MARK;
+    static ENTRY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ENTRY.get_or_init(|| format!("{COMPAT_GRAPH_MARK}={}", uuid::Uuid::new_v4().simple()))
+}
+
+/// The name a callback module gives the transform module `jssgFile` and
+/// `jssgWouldChange` get, imported for them, in place of `local`.
+fn compat_binding(local: &str) -> String {
+    format!("__codemodCompat_{local}")
+}
+
+/// `text`, the source at `span`, with the given parts of it replaced.
+fn spliced(source: &str, span: Span, splices: &[(Span, String)]) -> String {
+    let mut text = source[span.start as usize..span.end as usize].to_string();
+    let mut inside: Vec<&(Span, String)> = splices
+        .iter()
+        .filter(|(at, _)| span.start <= at.start && at.end <= span.end)
+        .collect();
+    inside.sort_by_key(|(at, _)| std::cmp::Reverse(at.start));
+    for (at, replacement) in inside {
+        text.replace_range(
+            (at.start - span.start) as usize..(at.end - span.start) as usize,
+            replacement,
+        );
+    }
+    text
+}
 
 /// Where an export that moved out of `codemod/workflow` went.
 fn moved_from_workflow(name: &str) -> Option<&'static str> {
@@ -565,6 +613,9 @@ pub fn build(file: &str, source: &str) -> Result<Built, BuildError> {
     // Functions to extract, in source order: forEachFile callbacks and
     // inline function steps.
     let mut sites: Vec<(Span, Isolated)> = Vec::new();
+    // The transforms `jssgFile` and `jssgWouldChange` are given: where, and
+    // the namespace import named there.
+    let mut compat_arguments: Vec<(Span, SymbolId)> = Vec::new();
     for node in semantic.nodes().iter() {
         match node.kind() {
             AstKind::IdentifierReference(ident) => {
@@ -625,6 +676,36 @@ pub fn build(file: &str, source: &str) -> Result<Built, BuildError> {
                 let Some(symbol) = scoping.get_reference(callee.reference_id()).symbol_id() else {
                     continue;
                 };
+                // `jssgFile(transform, file)`, where `transform` is a file's
+                // namespace import: the transform it gets loads apart.
+                let runs_transform = analysis.imports.get(&symbol).is_some_and(|import| {
+                    is_compat_module(&import.source)
+                        && matches!(
+                            import.imported.as_deref(),
+                            Some("jssgFile" | "jssgWouldChange")
+                        )
+                });
+                if runs_transform {
+                    if let Some(Expression::Identifier(argument)) = call
+                        .arguments
+                        .first()
+                        .and_then(Argument::as_expression)
+                        .map(Expression::get_inner_expression)
+                    {
+                        let namespace = scoping
+                            .get_reference(argument.reference_id())
+                            .symbol_id()
+                            .filter(|namespace| {
+                                analysis.imports.get(namespace).is_some_and(|import| {
+                                    import.line.starts_with("import * as ")
+                                        && module_class(&import.source) == Ok(ModuleClass::Package)
+                                })
+                            });
+                        if let Some(namespace) = namespace {
+                            compat_arguments.push((argument.span, namespace));
+                        }
+                    }
+                }
                 let workflow_function = analysis.imports.get(&symbol).and_then(|import| {
                     let imported = import.imported.as_deref()?;
                     (is_flow_module(&import.source)
@@ -743,25 +824,46 @@ pub fn build(file: &str, source: &str) -> Result<Built, BuildError> {
             .collect::<Vec<_>>()
             .join(", ");
 
-        let mut module = String::new();
-        for (_, line) in &parts.imports {
-            module.push_str(line);
-            module.push('\n');
-        }
-        for text in parts.hoisted.values() {
-            module.push_str(text);
-            module.push('\n');
-        }
-        module.push_str(&format!(
-            "const __make = ({{ {destructure} }}) => ({callback_source});\n"
-        ));
+        let compose = |imports: &BTreeSet<(u32, String)>,
+                       hoisted: &mut dyn Iterator<Item = String>,
+                       callback: &str| {
+            let mut module = String::new();
+            for (_, line) in imports {
+                module.push_str(line);
+                module.push('\n');
+            }
+            for text in hoisted {
+                module.push_str(&text);
+                module.push('\n');
+            }
+            module.push_str(&format!(
+                "const __make = ({{ {destructure} }}) => ({callback});\n"
+            ));
+            module
+        };
+        let module = compose(
+            &parts.imports,
+            &mut parts.hoisted.values().map(|(_, text)| text.clone()),
+            callback_source,
+        );
         // The id covers what the author wrote, without comments: not the
-        // prelude, which changes with the CLI. A recorded step must not look
+        // prelude, which changes with the CLI, nor how the module imports
+        // the transforms `jssgFile` runs. A recorded step must not look
         // changed after an update, or after a comment was edited.
         let id = content_id(
             &strip_types(file, &module, false)
                 .map_err(|message| analysis.error(span.start, message))?,
         );
+        let mut module = match analysis.compat_imports(span, &parts, &compat_arguments) {
+            None => module,
+            Some((imports, splices)) => compose(
+                &imports,
+                &mut parts.hoisted.values().map(|(at, text)| {
+                    text.replacen(analysis.text(*at), &spliced(source, *at, &splices), 1)
+                }),
+                &spliced(source, span, &splices),
+            ),
+        };
         module.push_str(crate::js::CALLBACK_PRELUDE_TS);
         let module = strip_types(file, &module, true)
             .map_err(|message| analysis.error(span.start, message))?;
@@ -1117,6 +1219,65 @@ impl Analysis<'_> {
             .filter(move |r| r.value && span.start <= r.span.start && r.span.end <= span.end)
     }
 
+    /// How the module of the callback at `callback` imports the 1.x
+    /// transforms `jssgFile` and `jssgWouldChange` run in it (`arguments`,
+    /// from the whole file): its imports, with each such namespace imported
+    /// again with [`compat_entry`] (and no longer as written when nothing
+    /// else uses it), and the splices that give the calls those modules.
+    /// `None` when it runs none.
+    #[allow(clippy::type_complexity)]
+    fn compat_imports(
+        &self,
+        callback: Span,
+        parts: &CallbackParts,
+        arguments: &[(Span, SymbolId)],
+    ) -> Option<(BTreeSet<(u32, String)>, Vec<(Span, String)>)> {
+        let emitted: Vec<Span> = std::iter::once(callback)
+            .chain(parts.hoisted.values().map(|(span, _)| *span))
+            .collect();
+        let within = |at: Span| {
+            emitted
+                .iter()
+                .any(|span| span.start <= at.start && at.end <= span.end)
+        };
+        let given: Vec<(Span, SymbolId)> = arguments
+            .iter()
+            .copied()
+            .filter(|(at, _)| within(*at))
+            .collect();
+        if given.is_empty() {
+            return None;
+        }
+        let mut imports = parts.imports.clone();
+        let splices = given
+            .iter()
+            .map(|(at, namespace)| (*at, compat_binding(self.name(*namespace))))
+            .collect();
+        let namespaces: BTreeSet<SymbolId> =
+            given.iter().map(|(_, namespace)| *namespace).collect();
+        for namespace in namespaces {
+            let import = &self.imports[&namespace];
+            imports.insert((
+                import.at,
+                format!(
+                    "import * as {} from {:?};",
+                    compat_binding(self.name(namespace)),
+                    format!("{}{}", import.source, compat_entry())
+                ),
+            ));
+            let used_otherwise = self.references.iter().any(|r| {
+                r.value
+                    && r.symbol == Some(namespace)
+                    && within(r.span)
+                    && !given.iter().any(|(at, _)| *at == r.span)
+            });
+            if !used_otherwise {
+                imports.remove(&(import.at, import.line.clone()));
+            }
+        }
+        Some((imports, splices))
+    }
+
     fn callback_parts(&self, callback: Span, kind: Isolated) -> Result<CallbackParts, BuildError> {
         let root = self.scoping.root_scope_id();
         let mut parts = CallbackParts::default();
@@ -1173,7 +1334,9 @@ impl Analysis<'_> {
                 continue;
             }
             let decl = &self.decls[&symbol];
-            parts.hoisted.insert(decl.span.start, decl.emit.clone());
+            parts
+                .hoisted
+                .insert(decl.span.start, (decl.span, decl.emit.clone()));
             for reference in self.references_in(decl.span) {
                 let Some(inner) = reference.symbol else {
                     continue;

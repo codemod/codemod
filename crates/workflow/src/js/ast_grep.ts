@@ -5,35 +5,30 @@
 // `forEachFile` runs on each selected file.
 //
 // `jssgTransform` is codemod 1.x's, and 2.0 workflows do not have it: it has
-// no declaration in 2.0's `codemod/ast-grep`. It is still exported, so a 1.x
-// transform that imports it loads, but it only runs while `jssgFile` or
-// `jssgWouldChange` (`codemod/compat`, js/jssg_compat.ts) runs such a
-// transform. Anywhere else it throws. workflow.yaml runs and
-// `codemod jssg run` give transforms the native module itself.
+// no declaration in 2.0's `codemod/ast-grep`, and here it always throws. It
+// is still exported, so 1.x code that imports it loads. A 1.x transform
+// `jssgFile` or `jssgWouldChange` (`codemod/compat`, js/jssg_compat.ts) runs
+// is loaded apart from workflow code, with the files it imports, and gets
+// the native module itself (build.rs, `compat_entry`); its `jssgTransform`
+// runs only while the adapter holds the callback's file
+// (tasks/for_each_file.rs). workflow.yaml runs and `codemod jssg run` give
+// transforms the native module too.
 
 import * as native from "codemod/ast-grep";
 
 export * from "codemod/ast-grep";
 export { astGrep } from "codemod-internal:orchestrator";
 
-/** Set by js/jssg_compat.ts while it runs a 1.x transform. */
-const LEGACY = Symbol.for("codemod.jssgCompat.running");
-
-/** Why `jssgTransform` throws outside a 1.x transform. */
+/** Why `jssgTransform` throws in workflow code. */
 const REMOVED =
   "jssgTransform() was removed in codemod 2.0: in a workflow, change each file from its own forEachFile callback (file.write(), file.rename()), or create files with codemod/files. It still runs inside a 1.x transform: under codemod jssg run, in a workflow.yaml js-ast-grep step, or called with jssgFile from codemod/compat";
 
-type NativeTransform = (transform: unknown, path: string, language: string) => Promise<unknown>;
-
 export function jssgTransform(
-  transform: unknown,
-  path: string,
-  language: string,
+  _transform: unknown,
+  _path: string,
+  _language: string,
 ): Promise<unknown> {
-  const running = (globalThis as Record<symbol, number | undefined>)[LEGACY] ?? 0;
-  const run = (native as unknown as { jssgTransform?: NativeTransform }).jssgTransform;
-  if (running <= 0 || run === undefined) throw new Error(REMOVED);
-  return run(transform, path, language);
+  throw new Error(REMOVED);
 }
 
 export default { ...(native.default as object), jssgTransform };

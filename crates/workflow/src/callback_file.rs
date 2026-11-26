@@ -94,6 +94,7 @@ pub async fn run_callback_file(request: CallbackFileRequest) -> Result<CallbackF
         semantic_provider,
         pending_files: None,
         legacy_fs: false,
+        compat_entry: None,
     };
     let worker = isolate::start(options, None, None).await?;
     let sandbox = &worker;

@@ -2833,6 +2833,364 @@ export default async function main() {
     assert_eq!(h.read("a.ts"), "const a = 1;\n");
 }
 
+/// While a 1.x transform `jssgFile` runs waits, other callbacks of the same
+/// worker can still not run `jssgTransform`: workflow code (through
+/// `codemod/ast-grep`, its namespace or default export, from a helper
+/// file) gets the function that throws, and another 1.x transform is
+/// refused because several files are in flight. Both refuse before the
+/// other file is read or its transform called, even for a file that does
+/// not exist.
+#[test]
+fn jssg_transform_is_refused_to_callbacks_beside_a_waiting_1x_transform() {
+    let h = Harness::new();
+    h.write("a.ts", "const a = 1;\n");
+    h.write("b.ts", "const b = 1;\n");
+    h.write("c.ts", "const c = 1;\n");
+    h.write("other.txt", "other\n");
+    h.bundle_file(
+        "scripts/t.ts",
+        r#"
+import { jssgTransform } from "codemod:ast-grep";
+export default async function t(root: any, options: any) {
+  const g = globalThis as any;
+  g.secondary ??= [];
+  const name = root.filename().split("/").pop();
+  if (name === "a.ts") {
+    g.awaiting = true;
+    await new Promise((resolve) => { g.release = resolve; });
+    g.awaiting = false;
+  } else if (name === "c.ts") {
+    g.cAwaiting = g.awaiting === true;
+    g.legacyErrors = [];
+    for (const path of ["other.txt", "missing.txt"]) {
+      try {
+        await jssgTransform(() => { g.secondary.push(`legacy ${path}`); return "changed\n"; }, `${options.targetDir}/${path}`, "typescript");
+        g.legacyErrors.push("ran");
+      } catch (error) {
+        g.legacyErrors.push(String((error as Error).message));
+      }
+    }
+  }
+  return root.root().text().replace("1", "2");
+}
+"#,
+    );
+    h.bundle_file(
+        "scripts/native.ts",
+        r#"
+import { jssgTransform } from "codemod/ast-grep";
+import * as sg from "codemod:ast-grep";
+export async function attempt(target: string) {
+  const g = globalThis as any;
+  g.secondary ??= [];
+  const awaiting = g.awaiting === true;
+  const errors: string[] = [];
+  for (const run of [jssgTransform, sg.jssgTransform, (sg.default as any).jssgTransform]) {
+    for (const path of ["other.txt", "missing.txt"]) {
+      try {
+        await run(() => { g.secondary.push(`native ${path}`); return "changed\n"; }, `${target}/${path}`, "typescript");
+        errors.push("ran");
+      } catch (error) {
+        errors.push(String((error as Error).message));
+      }
+    }
+  }
+  g.release?.();
+  return { awaiting, errors };
+}
+"#,
+    );
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import { jssgFile } from "codemod/compat";
+import * as t from "./scripts/t.ts";
+import { attempt } from "./scripts/native.ts";
+export default async function main({ target }) {
+  return await step("Edit", forEachFile({ include: "*.ts", language: "typescript", concurrency: 3 }, async (file) => {
+    if (file.path === "b.ts") return { path: file.path, ...(await attempt(target)) };
+    await jssgFile(t, file);
+    const g = globalThis as any;
+    if (file.path === "c.ts") return { path: file.path, awaiting: g.cAwaiting, errors: g.legacyErrors };
+    return { path: file.path, secondary: [...g.secondary] };
+  }));
+}
+"#,
+        Value::Null,
+    );
+    let result = output(&report).unwrap();
+    let outputs = result["outputs"].as_array().unwrap();
+    assert_eq!(outputs.len(), 3, "{result}");
+    let by_file = |name: &str| {
+        outputs
+            .iter()
+            .find(|output| output["path"] == name)
+            .cloned()
+            .unwrap_or_else(|| panic!("no output for {name}: {result}"))
+    };
+    let native = by_file("b.ts");
+    assert_eq!(native["awaiting"], json!(true), "{result}");
+    let errors = native["errors"].as_array().unwrap();
+    assert_eq!(errors.len(), 6, "{result}");
+    for error in errors {
+        assert!(
+            error
+                .as_str()
+                .unwrap()
+                .starts_with("jssgTransform() was removed in codemod 2.0"),
+            "{result}"
+        );
+    }
+    let legacy = by_file("c.ts");
+    assert_eq!(legacy["awaiting"], json!(true), "{result}");
+    let errors = legacy["errors"].as_array().unwrap();
+    assert_eq!(errors.len(), 2, "{result}");
+    for error in errors {
+        let error = error.as_str().unwrap();
+        assert!(
+            error.starts_with("jssgTransform() changes other files")
+                && error.contains("remove `concurrency`"),
+            "{result}"
+        );
+    }
+    // No other file's transform was called, natively or not.
+    assert_eq!(by_file("a.ts")["secondary"], json!([]), "{result}");
+    assert_eq!(h.read("other.txt"), "other\n");
+    assert!(!h.exists("missing.txt"));
+    assert_eq!(h.read("a.ts"), "const a = 2;\n");
+    assert_eq!(h.read("b.ts"), "const b = 1;\n");
+    assert_eq!(h.read("c.ts"), "const c = 2;\n");
+}
+
+/// A helper file that calls `jssgTransform`, imported by both workflow code
+/// and a 1.x transform, is two modules: the transform's copy changes the
+/// other file, one file at a time, while the workflow's copy throws, even
+/// called from the same callback while the transform waits.
+#[test]
+fn a_helper_shared_by_workflow_code_and_a_1x_transform_runs_jssg_transform_only_for_the_transform()
+{
+    let h = Harness::new();
+    h.write("a.ts", "const a = 1;\n");
+    h.write("other.ts", "const other = 1;\n");
+    h.bundle_file(
+        "scripts/edit.ts",
+        r#"
+import { jssgTransform } from "codemod/ast-grep";
+export const seen: string[] = [];
+export function editOther(targetDir: string, tag: string) {
+  return jssgTransform((other: any) => { seen.push(tag); return other.root().text() + `// ${tag}\n`; }, `${targetDir}/other.ts`, "typescript");
+}
+"#,
+    );
+    h.bundle_file(
+        "scripts/t.ts",
+        r#"
+import { editOther, seen } from "./edit.ts";
+export default async function t(root: any, options: any) {
+  const g = globalThis as any;
+  await new Promise((resolve) => { g.release = resolve; });
+  await editOther(options.targetDir, "legacy");
+  g.legacySeen = [...seen];
+  return root.root().text().replace("1", "2");
+}
+"#,
+    );
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import { jssgFile } from "codemod/compat";
+import * as t from "./scripts/t.ts";
+import { editOther, seen } from "./scripts/edit.ts";
+export default async function main({ target }) {
+  return await step("Edit", forEachFile({ include: "a.ts", language: "typescript" }, async (file) => {
+    const g = globalThis as any;
+    const legacy = jssgFile(t, file);
+    let native: string;
+    try {
+      await editOther(target, "native");
+      native = "ran";
+    } catch (error) {
+      native = String((error as Error).message);
+    }
+    g.release();
+    await legacy;
+    return { native, nativeSeen: [...seen], legacySeen: g.legacySeen };
+  }));
+}
+"#,
+        Value::Null,
+    );
+    let result = output(&report).unwrap();
+    let out = &result["outputs"][0];
+    assert!(
+        out["native"]
+            .as_str()
+            .unwrap()
+            .starts_with("jssgTransform() was removed in codemod 2.0"),
+        "{result}"
+    );
+    assert_eq!(out["nativeSeen"], json!([]), "{result}");
+    assert_eq!(out["legacySeen"], json!(["legacy"]), "{result}");
+    assert_eq!(h.read("other.ts"), "const other = 1;\n// legacy\n");
+    assert_eq!(h.read("a.ts"), "const a = 2;\n");
+}
+
+/// Once the transform `jssgFile` runs is done, failed or not, its
+/// `jssgTransform` refuses, before it reads anything: a function the
+/// transform left behind cannot change files later in the callback.
+#[test]
+fn jssg_transform_refuses_once_the_1x_transform_is_done() {
+    let h = Harness::new();
+    h.write("a.ts", "const a = 1;\n");
+    h.write("first.txt", "first\n");
+    h.bundle_file(
+        "scripts/t.ts",
+        r#"
+import { jssgTransform } from "codemod:ast-grep";
+export default async function t(root: any, options: any) {
+  const g = globalThis as any;
+  g.secondary = [];
+  g.stash = (path: string) => jssgTransform(() => { g.secondary.push(path); return "stale\n"; }, `${options.targetDir}/${path}`, "typescript");
+  await g.stash("first.txt");
+  throw new Error("boom");
+}
+"#,
+    );
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import { jssgFile } from "codemod/compat";
+import * as t from "./scripts/t.ts";
+export default async function main() {
+  return await step("Edit", forEachFile({ include: "a.ts", language: "typescript" }, async (file) => {
+    const g = globalThis as any;
+    let failed: string;
+    try {
+      await jssgFile(t, file);
+      failed = "no";
+    } catch (error) {
+      failed = String((error as Error).message);
+    }
+    let after: string;
+    try {
+      await g.stash("missing.txt");
+      after = "ran";
+    } catch (error) {
+      after = String((error as Error).message);
+    }
+    return { failed, after, secondary: [...g.secondary] };
+  }));
+}
+"#,
+        Value::Null,
+    );
+    let result = output(&report).unwrap();
+    let out = &result["outputs"][0];
+    assert!(out["failed"].as_str().unwrap().contains("boom"), "{result}");
+    assert_eq!(
+        out["after"],
+        json!("jssgTransform() runs only while jssgFile from codemod/compat runs a 1.x transform on a forEachFile callback's file"),
+        "{result}"
+    );
+    assert_eq!(out["secondary"], json!(["first.txt"]), "{result}");
+    assert!(!h.exists("missing.txt"));
+    assert_eq!(h.read("a.ts"), "const a = 1;\n");
+}
+
+/// Workflow code cannot load a module the way the build loads the
+/// transforms `jssgFile` runs: without the build's secret, an import that
+/// asks for it is refused, statically or not.
+#[test]
+fn workflow_code_cannot_import_a_module_as_a_1x_transform() {
+    let h = Harness::new();
+    h.write("a.ts", "const a = 1;\n");
+    h.bundle_file(
+        "scripts/t.ts",
+        "import { jssgTransform } from \"codemod:ast-grep\";\nexport const run = jssgTransform;\nexport default () => null;\n",
+    );
+    h.bundle_file(
+        "scripts/forged.ts",
+        "import * as t from \"./t.ts?codemod-compat\";\nexport const run = t.run;\n",
+    );
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  return await step("Edit", forEachFile({ include: "a.ts" }, async () => {
+    const errors: string[] = [];
+    for (const load of [
+      () => import("./scripts/t.ts?codemod-compat"),
+      () => import("./scripts/t.ts?codemod-compat=0123456789abcdef0123456789abcdef"),
+      () => import("./scripts/forged.ts"),
+    ]) {
+      try {
+        await load();
+        errors.push("loaded");
+      } catch (error) {
+        errors.push(String((error as Error).message));
+      }
+    }
+    return errors;
+  }));
+}
+"#,
+        Value::Null,
+    );
+    let result = output(&report).unwrap();
+    let errors = result["outputs"][0].as_array().unwrap();
+    assert_eq!(errors.len(), 3, "{result}");
+    for error in errors {
+        assert!(
+            error
+                .as_str()
+                .unwrap()
+                .contains("it is not a module code can import"),
+            "{result}"
+        );
+    }
+}
+
+/// The build gives a callback's `jssgFile` the transform imported for it;
+/// the namespace is no longer imported as written when nothing else uses
+/// it.
+#[test]
+fn the_build_imports_the_transforms_jssg_file_runs_apart() {
+    let compat = r#"
+import { step, forEachFile } from "codemod/workflow";
+import { jssgFile } from "codemod/compat";
+import * as t from "./scripts/t.ts";
+export default async function main() {
+  await step("Edit", forEachFile({ include: "a.ts" }, (file) => jssgFile(t, file)));
+}
+"#;
+    let built = codemod_workflow::build("workflow.ts", compat).unwrap();
+    let (id, module) = built.callbacks.iter().next().unwrap();
+    assert!(
+        module.contains("import * as __codemodCompat_t from \"./scripts/t.ts?codemod-compat="),
+        "{module}"
+    );
+    assert!(!module.contains("from \"./scripts/t.ts\""), "{module}");
+    assert!(
+        module.contains("jssgFile(__codemodCompat_t, file)"),
+        "{module}"
+    );
+    // Built again, in this process: the same module.
+    let again = codemod_workflow::build("workflow.ts", compat).unwrap();
+    assert_eq!(again.callbacks.get(id), Some(module));
+    // Used natively too, the namespace keeps its own import.
+    let both = compat.replace(
+        "(file) => jssgFile(t, file)",
+        "(file) => [jssgFile(t, file), t.default]",
+    );
+    let built = codemod_workflow::build("workflow.ts", &both).unwrap();
+    let module = built.callbacks.values().next().unwrap();
+    assert!(module.contains("from \"./scripts/t.ts\""), "{module}");
+    assert!(
+        module.contains("jssgFile(__codemodCompat_t, file), t.default"),
+        "{module}"
+    );
+}
+
 /// Work a callback leaves running (a promise it does not wait for) does
 /// not crash the run when the step's workers finish. Timers fail in
 /// callbacks, so they leave none.

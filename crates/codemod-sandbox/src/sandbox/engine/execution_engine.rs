@@ -187,6 +187,26 @@ unsafe impl<'js> rquickjs::JsLifetime<'js> for JssgFileChanges {
     type Changed<'to> = JssgFileChanges;
 }
 
+/// Decides whether a `jssgTransform` call may run now, before it looks at
+/// the path it was given: a host that stores one (a workflow's isolates)
+/// owns when 1.x transforms may change other files. `Err` is the message the
+/// call throws. Without one, `jssgTransform` runs as `codemod jssg run` and
+/// workflow.yaml's `js-ast-grep` step always ran it.
+#[derive(Clone)]
+pub struct JssgTransformGate(pub Arc<dyn Fn() -> std::result::Result<(), String> + Send + Sync>);
+
+impl JssgTransformGate {
+    /// A gate that refuses every call with `message`.
+    pub fn refusing(message: impl Into<String>) -> Self {
+        let message = message.into();
+        Self(Arc::new(move || Err(message.clone())))
+    }
+}
+
+unsafe impl<'js> rquickjs::JsLifetime<'js> for JssgTransformGate {
+    type Changed<'to> = JssgTransformGate;
+}
+
 /// The target directory that the codemod is running against.
 /// Stored as QuickJS userdata so `jssgTransform` and `rename()` can
 /// validate that file paths stay within this directory.

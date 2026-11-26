@@ -19,8 +19,13 @@
 // without a match are skipped), a string, `null` or `{ edit, data }` result,
 // `root.rename(path)`, and `jssgTransform` on other files.
 //
-// In a TypeScript workflow, `jssgTransform` from `codemod/ast-grep` only runs
-// while this module runs a transform (js/ast_grep.ts); anywhere else it throws.
+// In a TypeScript workflow, `jssgTransform` from `codemod/ast-grep` throws
+// (js/ast_grep.ts) except in a transform this module is given as a file's
+// namespace import (`import * as t from "./t.ts"`, then `jssgFile(t, file)`):
+// the build has such a transform, and the files it imports, loaded apart
+// from workflow code, with the native module (build.rs, `compat_entry`).
+// The engine lets it run only while `begin` holds the callback's file, one
+// file at a time per worker (tasks/for_each_file.rs).
 //
 // `jssgTransform` changes other files from a transform. The engine keeps
 // those changes with the step's other unwritten changes (`__jssgCompatHost`,
@@ -31,20 +36,6 @@
 
 import { parse } from "codemod/ast-grep";
 import { MARK_SYNTAX_RECOVERY } from "codemod-internal:orchestrator";
-
-/** Read by js/ast_grep.ts: how many 1.x transforms this module is running. */
-const LEGACY = Symbol.for("codemod.jssgCompat.running");
-
-/** Run `body` as a 1.x transform: `jssgTransform` works while it runs. */
-async function asLegacy<T>(body: () => T | Promise<T>): Promise<T> {
-  const running = globalThis as Record<symbol, number | undefined>;
-  running[LEGACY] = (running[LEGACY] ?? 0) + 1;
-  try {
-    return await body();
-  } finally {
-    running[LEGACY] = (running[LEGACY] ?? 1) - 1;
-  }
-}
 
 /** A jssg transform module, imported as a namespace. */
 export interface JssgModule {
@@ -62,6 +53,12 @@ interface CompatHost {
    * has it now. With `discard`, what the transform changes is dropped.
    */
   begin(path: string, discard: boolean): string | null;
+  /** The transform is done: its `jssgTransform` calls refuse from now on. */
+  end(): void;
+}
+
+function end(): void {
+  (globalThis as { __jssgCompatHost?: CompatHost }).__jssgCompatHost?.end();
 }
 
 /** The file a `forEachFile` callback gets. */
@@ -161,8 +158,9 @@ async function apply(
     },
   });
   if (root._jssgHasSyntaxErrors()) file[MARK_SYNTAX_RECOVERY]?.();
-  const result: unknown = await asLegacy(() =>
-    (transform as (root: unknown, options: unknown) => unknown)(view, transformOptions),
+  const result: unknown = await (transform as (root: unknown, options: unknown) => unknown)(
+    view,
+    transformOptions,
   );
   let edit: unknown = result;
   let data: unknown;
@@ -205,6 +203,7 @@ export async function jssgFile(
   try {
     applied = await apply(module, file, options);
   } finally {
+    end();
     // Locks a 1.x transform took and did not release.
     v1.__codemodV1Host?.releaseAll();
   }
@@ -227,7 +226,13 @@ export async function jssgWouldChange(
 ): Promise<true | "matched" | undefined> {
   if (!underBase(file.path, options.basePath)) return undefined;
   // As the YAML engine's shard prescan did: the transform sees a dry run.
-  const applied = await apply(module, begin(file, true), { ...options, dryRun: true });
+  const taken = begin(file, true);
+  let applied: Applied;
+  try {
+    applied = await apply(module, taken, { ...options, dryRun: true });
+  } finally {
+    end();
+  }
   if (applied.text !== undefined || applied.renamed !== undefined) return true;
   if (!applied.skipped && "getSelector" in module) return "matched";
   return undefined;
