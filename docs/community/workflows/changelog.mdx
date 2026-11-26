@@ -11,7 +11,7 @@ Workflow v2 is the 2.0 Codemod CLI: workflows are TypeScript (`workflow.ts`), an
 
 ```bash
 npx codemod@alpha workflow run -w workflow.ts --target .
-npx codemod@2.0.0-alpha.9 workflow run -w workflow.ts --target .
+npx codemod@2.0.0-alpha.11 workflow run -w workflow.ts --target .
 ```
 
 To turn a `workflow.yaml` package into `workflow.ts`, run `npx codemod@alpha workflow upgrade ./my-package --dry-run`. See [Migrate from workflow.yaml](/community/workflows/migrate).
@@ -22,14 +22,65 @@ Dates are the npm publish dates (UTC). Each release is also on [GitHub](https://
 See [Codemod API stability](/community/api-stability) for the compatibility guarantees that apply from 2.0 stable onward.
 
 <Update label="2.0.0-alpha.11" description="November 26, 2026">
-- **`codemod/files` replaces `fs` in 2.0 workflows.** Callbacks and JSSG transforms can read, list, and create target files; new files are recorded and previewed with other edits. YAML packages retain compatibility for supported target-local `fs` calls.
-- **Resume no longer silently repeats interrupted side effects.** Check what a step did, then choose **Rerun** or **Skip**. Unattended resumes exit `3` until you pass `--rerun-step` or `--skip-step`. Step records are appended and synced to disk, and alpha.10 runs can still be read.
+```bash
+npx codemod@2.0.0-alpha.11 --version   # codemod 2.0.0-alpha.11
+```
+
+**Breaking changes**
+
+- **`fs` in callbacks is replaced by `codemod/files`.** A callback that imports `fs` or `node:fs` fails with `fs is not available in 2.0 workflows`. Before, callbacks could read the target through a read-only `fs`. `codemod/files` reads, lists and creates target files; new files are recorded and appear in the diff with the step's other edits. YAML packages keep their supported target-local `fs` calls.
+
+  ```ts
+  // before (alpha.10)
+  import { readFileSync } from "node:fs";
+  const pkg = await step("Read manifest", () => JSON.parse(readFileSync("package.json", "utf8")));
+
+  // after
+  import { files } from "codemod/files";
+  const pkg = await step("Read manifest", () => JSON.parse(files.read("package.json")));
+  await step("Write notes", () => files.create("NOTES.txt", `${pkg.name}\n`));
+  ```
+
+- **Unattended registry packages need `--approve` for side effects.** Before, an unattended run of a registry package ran its `shell()`, `agent()`, `http()` and pull request steps with no flag. Now those steps fail, naming the step and the flag, until you approve them. A workflow file or directory you run yourself (`workflow run -w`, `codemod run ./dir`) stays trusted, so its steps run unattended.
+
+  ```bash
+  # before (alpha.10): the package's shell and http steps ran unattended
+  npx codemod@2.0.0-alpha.10 run @org/migrate --no-interactive
+
+  # after: approve the kinds the package runs (or pass --approve for all)
+  npx codemod@2.0.0-alpha.11 run --approve=shell,http @org/migrate --no-interactive
+  ```
+
+- **A resume asks before repeating an interrupted side effect.** If a shell, agent, git, pull request, HTTP or nested codemod step was running when the process stopped, it shows as `started`, and resume does not run it silently. In a terminal, choose **Rerun** or **Skip**. Unattended, the run exits `3` and names the step and both flags. `--approve` does not make this choice.
+
+  ```bash
+  $ npx codemod@2.0.0-alpha.11 workflow resume --id <ID> --no-interactive
+  step 3 (Open PR) may already have run before the interruption. Check its effects, then resume with --rerun-step 3 or --skip-step 3
+  $ echo $?
+  3
+
+  # the pull request was already opened, so skip the step
+  $ npx codemod@2.0.0-alpha.11 workflow resume --id <ID> --skip-step 3
+  ```
+
+- **JSSG transform load and parse errors count as failures.** A transform that fails to load or parse fails the step. Target files with syntax errors still get transformed with error recovery; Codemod logs their count without failing the step.
+- **Callbacks get an empty `process.env`.** They can still use `process.cwd()`, `process.argv`, `process.platform` and `process.arch`. Pass values as [parameters](/community/workflows/reference#parameters), or give a `shell()` step `{ env }`.
+
+**New**
+
 - **Experimental APIs are labeled.** Look for `@experimental` in declarations, an Experimental marker in the docs or CLI help, and a notice on first use.
-- **JSSG transform load and parse errors count as failures.** Target files with syntax errors still get transformed with error recovery; Codemod logs their count without failing the step.
 - **Telemetry has a one-time interactive notice.** Use `codemod telemetry on|off|status` to manage your saved setting.
 - **Registry commands support JSON output.** Use `--format json` with `login`, `whoami`, or `publish`. In CI, use `login --api-key` instead of browser login.
-- **Unattended registry packages need approval for side effects.** Use `--approve` or name the kinds to allow, for example `--approve=shell,http`. Local workflows stay trusted across resume, but `--approve` does not choose whether to repeat an interrupted step.
-- **Callbacks get an empty `process.env`.** They can still use `process.cwd()` and `process.argv`, and read or stage target files with `codemod/files`. Registry downloads get additional checks, checksum mismatches are logged rather than rejected, credentials are bound to their registry, and new run-store files are private.
+
+**Fixes**
+
+- Step records are appended and synced to disk, and alpha.10 runs can still be read.
+- New run-store files are private.
+- Registry downloads get more checks: the advertised size and sha256 are compared, only regular files and directories are extracted, the registry token is no longer sent to the download URL, and stored credentials are bound to their registry.
+
+**Known gaps**
+
+- Registry checksum mismatches are logged, not rejected. The advertised size and sha256 are compared, but packages from the production registry fail that comparison, so the check is not enforced yet.
 </Update>
 
 <Update label="2.0.0-alpha.10" description="November 26, 2026">
