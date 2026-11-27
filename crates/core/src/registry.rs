@@ -189,6 +189,11 @@ pub struct RegistryClient {
     pub config: RegistryConfig,
     pub auth_provider: Option<Arc<dyn AuthProvider>>,
     client: reqwest::Client,
+    /// Package archives are verified against the registry's digest of the
+    /// stored `.tar.gz`. The CDN serves those bytes with
+    /// `Content-Encoding: gzip`, so a client that decodes transparently would
+    /// hand back the inner tar. Downloads therefore never decode.
+    download_client: reqwest::Client,
     package_locks: Arc<tokio::sync::Mutex<HashMap<PathBuf, Weak<tokio::sync::Mutex<()>>>>>,
     package_info_cache: PackageInfoCache,
 }
@@ -203,6 +208,13 @@ impl RegistryClient {
             config,
             auth_provider,
             client: reqwest::Client::new(),
+            download_client: reqwest::Client::builder()
+                .no_gzip()
+                .no_brotli()
+                .no_deflate()
+                .no_zstd()
+                .build()
+                .expect("registry download client"),
             package_locks: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             package_info_cache: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
         }
@@ -493,7 +505,11 @@ impl RegistryClient {
         registry: &str,
         artifact: &PackageVersion,
     ) -> Result<PathBuf> {
-        let identity = Sha256::digest(format!("{registry}\0{}", artifact.checksum).as_bytes());
+        // "verified" keeps entries written before downloads were checked
+        // (2.0.0-alpha.11 and earlier) from being reused; cache hits are not
+        // re-hashed.
+        let identity =
+            Sha256::digest(format!("{registry}\0{}\0verified", artifact.checksum).as_bytes());
         let version = format!("{version}--{identity:x}");
         let package_dir = if let Some(scope) = &spec.scope {
             self.config
@@ -594,7 +610,7 @@ impl RegistryClient {
                                 )
                                 .await?;
 
-                            artifact.note_mismatch(&actual_package_data);
+                            artifact.verify(&actual_package_data)?;
                             // Check if this is a gzip file or uncompressed tar
                             if actual_package_data.len() >= 2 {
                                 let actual_magic = &actual_package_data[0..2];
@@ -632,7 +648,7 @@ impl RegistryClient {
         }
 
         // If we get here, it's a direct gzip file (public package)
-        artifact.note_mismatch(&package_data);
+        artifact.verify(&package_data)?;
         self.extract_package(&package_data, cache_dir).await?;
         info!("Package cached to: {}", cache_dir.display());
         Ok((cache_dir.to_path_buf(), false))
@@ -646,7 +662,7 @@ impl RegistryClient {
         progress_bar: Option<ProgressBarCallback>,
     ) -> Result<BytesMut> {
         // Get content length for progress tracking
-        let mut head_request = self.client.head(url);
+        let mut head_request = self.download_client.head(url);
         if let Some(token) = auth_token {
             head_request = head_request.header("Authorization", format!("Bearer {token}"));
         }
@@ -675,7 +691,7 @@ impl RegistryClient {
             .unwrap_or(0);
 
         // Download the actual data
-        let mut get_request = self.client.get(url);
+        let mut get_request = self.download_client.get(url);
         if let Some(token) = auth_token {
             get_request = get_request.header("Authorization", format!("Bearer {token}"));
         }
@@ -816,21 +832,8 @@ fn validate_component(value: &str) -> Result<()> {
 }
 
 impl PackageVersion {
-    /// Not an error yet: the production registry's `checksum` and `size`
-    /// do not describe the bytes its download URL serves (every package
-    /// tried failed the check), so refusing a mismatch would refuse every
-    /// package. Once the registry advertises the archive's own digest, make
-    /// this the error [`RegistryError::Integrity`].
-    fn note_mismatch(&self, bytes: &[u8]) {
-        if self.verify(bytes).is_err() {
-            debug!(
-                "package bytes ({} bytes) do not match the registry's advertised size ({}) or checksum",
-                bytes.len(),
-                self.size
-            );
-        }
-    }
-
+    /// `checksum` and `size` describe the archive exactly as published and
+    /// stored, before any transfer decoding.
     fn verify(&self, bytes: &[u8]) -> Result<()> {
         let expected = self
             .checksum
@@ -1415,6 +1418,222 @@ mod tests {
             client.package_info_cache.lock().await.len(),
             PACKAGE_INFO_CACHE_CAPACITY
         );
+    }
+
+    const INFO_PATH: &str = "/api/v1/registry/packages/@codemod/example";
+    const DOWNLOAD_PATH: &str = "/api/v1/registry/packages/@codemod/example/download/1.0.0";
+    const CDN_PATH: &str = "/cdn/example/1.0.0/public.tar.gz?X-Signature=abc";
+
+    struct Route {
+        path: &'static str,
+        headers: Vec<(&'static str, &'static str)>,
+        body: Vec<u8>,
+    }
+
+    /// Serves fixed routes the way the registry and CDN do: archives go out
+    /// as stored, labelled `Content-Encoding: gzip`. `routes` gets the
+    /// server's own URL so an envelope can point back at it. Records request
+    /// heads.
+    async fn spawn_routes(
+        routes: impl FnOnce(&str) -> Vec<Route>,
+    ) -> (String, Arc<Mutex<Vec<String>>>, tokio::task::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let url = format!("http://{}", listener.local_addr().expect("address"));
+        let routes = Arc::new(routes(&url));
+        let heads = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&heads);
+        let handle = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let routes = Arc::clone(&routes);
+                let heads = Arc::clone(&recorded);
+                tokio::spawn(async move {
+                    let Some(head) = read_request_head(&mut stream).await else {
+                        return;
+                    };
+                    heads.lock().expect("heads").push(head.clone());
+                    let mut line = head.lines().next().unwrap_or_default().split_whitespace();
+                    let method = line.next().unwrap_or_default();
+                    let path = line.next().unwrap_or_default();
+                    let response = match routes.iter().find(|route| route.path == path) {
+                        Some(route) => {
+                            let mut head = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n",
+                                route.body.len()
+                            );
+                            for (name, value) in &route.headers {
+                                head.push_str(&format!("{name}: {value}\r\n"));
+                            }
+                            head.push_str("\r\n");
+                            let mut response = head.into_bytes();
+                            if method != "HEAD" {
+                                response.extend_from_slice(&route.body);
+                            }
+                            response
+                        }
+                        None => b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            .to_vec(),
+                    };
+                    let _ = stream.write_all(&response).await;
+                    let _ = stream.shutdown().await;
+                });
+            }
+        });
+        (url, heads, handle)
+    }
+
+    fn info_route(digest_of: &[u8], size: usize) -> Route {
+        Route {
+            path: INFO_PATH,
+            headers: vec![("Content-Type", "application/json")],
+            body: serde_json::json!({
+                "id": "pkg_1",
+                "name": "example",
+                "scope": "@codemod",
+                "is_legacy": false,
+                "latest_version": "1.0.0",
+                "versions": { "1.0.0": {
+                    "version": "1.0.0",
+                    "description": null,
+                    "checksum": format!("{:x}", Sha256::digest(digest_of)),
+                    "size": size,
+                }}
+            })
+            .to_string()
+            .into_bytes(),
+        }
+    }
+
+    fn archive_route(path: &'static str, body: Vec<u8>) -> Route {
+        Route {
+            path,
+            headers: vec![
+                ("Content-Type", "application/gzip"),
+                ("Content-Encoding", "gzip"),
+            ],
+            body,
+        }
+    }
+
+    /// The registry's answer for an archive kept behind a signed CDN URL.
+    fn envelope_route(registry_url: &str) -> Route {
+        Route {
+            path: DOWNLOAD_PATH,
+            headers: vec![("Content-Type", "application/json")],
+            body: serde_json::json!({
+                "download_url": format!("{registry_url}{CDN_PATH}"),
+                "expires_at": "2099-01-01T00:00:00Z",
+            })
+            .to_string()
+            .into_bytes(),
+        }
+    }
+
+    fn package_routes(url: &str, signed_url: bool, served: Vec<u8>) -> Vec<Route> {
+        if signed_url {
+            vec![envelope_route(url), archive_route(CDN_PATH, served)]
+        } else {
+            vec![archive_route(DOWNLOAD_PATH, served)]
+        }
+    }
+
+    struct TestAuth;
+    impl AuthProvider for TestAuth {
+        fn get_auth_for_registry(&self, _: &str) -> Result<Option<RegistryAuth>> {
+            Ok(Some(RegistryAuth {
+                tokens: AuthTokens {
+                    access_token: "registry-token".into(),
+                    refresh_token: None,
+                },
+            }))
+        }
+    }
+
+    async fn resolve_from(registry_url: &str, cache_dir: &Path) -> Result<ResolvedPackage> {
+        RegistryClient::new(
+            RegistryConfig {
+                default_registry: registry_url.to_string(),
+                cache_dir: cache_dir.to_path_buf(),
+            },
+            Some(Arc::new(TestAuth)),
+        )
+        .resolve_package("@codemod/example@1.0.0", Some(registry_url), false, None)
+        .await
+    }
+
+    fn cached_files(cache_dir: &Path) -> Vec<PathBuf> {
+        walkdir::WalkDir::new(cache_dir)
+            .into_iter()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_type().is_file())
+            .map(|entry| entry.into_path())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn archives_served_with_content_encoding_gzip_are_verified_as_stored() {
+        let archive = package_archive();
+        for signed_url in [false, true] {
+            let (url, heads, server) = spawn_routes(|url| {
+                let mut routes = vec![info_route(&archive, archive.len())];
+                routes.extend(package_routes(url, signed_url, archive.clone()));
+                routes
+            })
+            .await;
+            let cache = tempfile::tempdir().unwrap();
+
+            let resolved = resolve_from(&url, cache.path())
+                .await
+                .unwrap_or_else(|error| panic!("signed url {signed_url}: {error:?}"));
+
+            assert!(resolved.package_dir.join("workflow.yaml").is_file());
+            let archive_path = if signed_url { CDN_PATH } else { DOWNLOAD_PATH };
+            let heads = heads.lock().unwrap();
+            let request = heads
+                .iter()
+                .find(|head| head.starts_with(&format!("GET {archive_path} ")))
+                .expect("archive request")
+                .to_ascii_lowercase();
+            assert!(!request.contains("accept-encoding"), "{request}");
+            if signed_url {
+                assert!(!request.contains("authorization"), "{request}");
+            }
+            server.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn archives_that_differ_from_the_advertised_digest_or_size_are_refused_before_caching() {
+        let good = package_archive();
+        let mut same_length = good.clone();
+        *same_length.last_mut().unwrap() ^= 0xff;
+        let cases = [
+            ("different bytes", same_length, good.len()),
+            ("wrong size", good.clone(), good.len() + 1),
+        ];
+        for signed_url in [false, true] {
+            for (case, served, advertised_size) in &cases {
+                let (url, _, server) = spawn_routes(|url| {
+                    let mut routes = vec![info_route(&good, *advertised_size)];
+                    routes.extend(package_routes(url, signed_url, served.clone()));
+                    routes
+                })
+                .await;
+                let cache = tempfile::tempdir().unwrap();
+
+                let result = resolve_from(&url, cache.path()).await;
+
+                assert!(
+                    matches!(result, Err(RegistryError::Integrity)),
+                    "{case}, signed url {signed_url}: {result:?}"
+                );
+                assert_eq!(
+                    cached_files(cache.path()),
+                    Vec::<PathBuf>::new(),
+                    "{case}, signed url {signed_url}"
+                );
+                server.abort();
+            }
+        }
     }
 
     async fn assert_resolve_package_downloads_from_resolved_path(
