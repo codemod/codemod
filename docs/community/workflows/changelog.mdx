@@ -90,6 +90,13 @@ See [Codemod API stability](/community/api-stability) for the compatibility guar
 
 - **`astGrep` results count per file and rule.** `matchesByFile` lists, in path order, each file a rule matched or fixed: `{ path, rules: { [ruleId]: { matched, fixed } } }`. `matched` is the first pass's matches, `fixed` the fixes applied over every pass that changed the file (planned, in a dry run). `matches`, `changes` and `failures` are unchanged. Results of steps recorded before this replay as they were recorded, without `matchesByFile`: a resumed run should check for it (or start a new run). See [Counts per file and rule](/community/workflows/reference#counts-per-file-and-rule).
 - **`astGrep(rules, { findings: true })`** lists the matches as `findings.records`: path, rule, pass, language, byte range, and whether each was fixed, detected (no fix) or skipped (`reason: "overlapping-edit"`). At most 1000 records, with the rest counted in `omitted`. See [Findings](/community/workflows/reference#findings).
+- **Secret parameters.** Mark a parameter `@secret` in `workflow.ts` (`secret: true` in `workflow.yaml`) and the run stores `[redacted:param.<name>]` in its place: in run and step records, events (`--format jsonl`, the journal), approval questions and the report. Values of credential-like environment variables, `http()` credential headers, recorded `set-cookie` and an agent's `apiKey` are left out the same way. The workflow still gets the real values. `workflow resume` needs a secret parameter again (`--param <name>=...`) and refuses, saying which, when it is missing. See [Secret parameters](/community/workflows/reference#secret-parameters).
+
+**Fixes**
+
+- Registry downloads whose size or SHA-256 doesn't match what the registry advertises are refused before anything is extracted or cached. Before, the CDN's gzip encoding was decoded before the check, so the mismatch was only logged. Packages cached by earlier versions are downloaded again once.
+- The local report server (`--report`) needs a per-server token, sent by the page it opens, on every API request, and only accepts a loopback `Host` and the page's own `Origin`. The URL printed in the terminal no longer includes the token unless the browser could not be opened.
+- Run failure telemetry sends an error category and step kind instead of the error text.
 </Update>
 
 <Update label="2.0.0-alpha.11" description="November 26, 2026">
