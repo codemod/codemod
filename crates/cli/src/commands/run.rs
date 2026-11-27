@@ -396,14 +396,16 @@ pub async fn handler(
     }
     .err();
 
+    // Telemetry gets what kind of failure it was, never the error's text:
+    // it quotes command output, responses, paths and parameters.
+    let failure = super::run_telemetry::failure_category(&run_result);
     let outcome = match run_result.and_then(|outcome| outcome.ended().map(|_| outcome)) {
         Ok(outcome) => outcome,
         Err(e) => {
             let error_msg = match llm_usage_output_error.as_ref() {
-                None => format!("Workflow execution failed: {e}"),
-                Some(usage_error) => format!(
-                    "Workflow execution failed: {e}; additionally failed to write LLM usage: \
-                     {usage_error}"
+                None => format!("Workflow execution failed: {failure}"),
+                Some(_) => format!(
+                    "Workflow execution failed: {failure}; additionally failed to write LLM usage"
                 ),
             };
             send_completed_event(
@@ -423,7 +425,7 @@ pub async fn handler(
     let dry_run = outcome.dry_run;
 
     if let Some(usage_error) = llm_usage_output_error {
-        let error_msg = format!("Workflow completed but failed to write LLM usage: {usage_error}");
+        let error_msg = "Workflow completed but failed to write LLM usage".to_string();
         send_completed_event(
             &telemetry,
             &run_telemetry,
@@ -434,7 +436,7 @@ pub async fn handler(
         )
         .await;
         send_failure_event(&telemetry, &canonical_codemod_name, &error_msg).await;
-        return Err(anyhow!(error_msg));
+        return Err(anyhow!("{error_msg}: {usage_error}"));
     }
 
     let files_modified = outcome.files_modified();

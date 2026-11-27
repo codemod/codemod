@@ -113,6 +113,9 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
         Arc::clone(&task.cancel),
     );
     child.trusted = nested_trust(run.trusted, local);
+    // The nested workflow's own secret parameters are kept out too.
+    run.redactor
+        .add_params(&crate::params::secret_params(&workflow_path), &child.params);
     let child = Arc::new(child);
     let observer = run.services.nested_observer.clone();
     if let (Some(observer), Some(nested)) = (&observer, &nested_run) {
@@ -122,21 +125,40 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
     let child_run_id = child.run_id.clone();
     let ending = execute(&workflow.built, child).map_err(|e| TaskError::Failed(e.to_string()))?;
     if let (Some(observer), Some(nested)) = (&observer, nested_run) {
+        // Telemetry gets what kind of failure it was and the kind of step
+        // that failed, never the message: errors quote command output,
+        // responses and paths.
+        let failed_step = || {
+            run.store
+                .load_steps(&child_run_id)
+                .ok()
+                .and_then(|steps| {
+                    steps
+                        .into_iter()
+                        .find(|step| step.status == butterflow_state::run_store::StepStatus::Failed)
+                })
+                .and_then(|step| crate::events::step_kind(&step.key))
+        };
+        let category = |kind: &str| match failed_step() {
+            Some(step) => format!("{kind}: {step} step"),
+            None => kind.to_string(),
+        };
         let outcome = match &ending {
             Ending::Succeeded(_) => NestedCodemodRunOutcome::Succeeded,
-            Ending::Failed(error) | Ending::FailedWithOutput { error, .. } => {
-                NestedCodemodRunOutcome::Failed {
-                    error_message: error.clone(),
-                }
-            }
+            Ending::Failed(_) => NestedCodemodRunOutcome::Failed {
+                error_message: category("failed"),
+            },
+            Ending::FailedWithOutput { exit_code, .. } => NestedCodemodRunOutcome::Failed {
+                error_message: format!("failed by the workflow (exit code {exit_code})"),
+            },
             Ending::Canceled | Ending::Paused => NestedCodemodRunOutcome::Failed {
                 error_message: "canceled".into(),
             },
-            Ending::Rejected(message) => NestedCodemodRunOutcome::Failed {
-                error_message: format!("rejected: {message}"),
+            Ending::Rejected(_) => NestedCodemodRunOutcome::Failed {
+                error_message: "rejected".into(),
             },
-            Ending::AwaitingApproval(message) => NestedCodemodRunOutcome::Failed {
-                error_message: format!("waiting for approval: {message}"),
+            Ending::AwaitingApproval(_) => NestedCodemodRunOutcome::Failed {
+                error_message: "waiting for approval".into(),
             },
             Ending::Stopped(_) => NestedCodemodRunOutcome::Succeeded,
         };

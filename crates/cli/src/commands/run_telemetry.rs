@@ -24,8 +24,47 @@ pub(super) struct CodemodRunStats {
 }
 
 pub(super) enum CodemodRunOutcome {
-    Succeeded { stats: Option<CodemodRunStats> },
-    Failed { error_message: String },
+    Succeeded {
+        stats: Option<CodemodRunStats>,
+    },
+    /// `error_message` is a fixed description of the kind of failure (see
+    /// [`failure_category`]), never an error's text.
+    Failed {
+        error_message: String,
+    },
+}
+
+/// What telemetry says about a run that did not succeed: how it ended and
+/// the kind of step that failed, from a fixed vocabulary. Errors quote
+/// command output, HTTP responses, paths and parameters, so their text is
+/// never sent.
+pub(super) fn failure_category(
+    result: &anyhow::Result<crate::workflow_exec::ExecOutcome>,
+) -> String {
+    use codemod_workflow::Ending;
+    let Ok(outcome) = result else {
+        return "the run could not start".to_string();
+    };
+    match &outcome.report.ending {
+        Ending::Failed(_) => match outcome
+            .report
+            .steps
+            .iter()
+            .find(|step| step.status == butterflow_state::run_store::StepStatus::Failed)
+            .and_then(|step| codemod_workflow::events::step_kind(&step.key))
+        {
+            Some(kind) => format!("failed: {kind} step"),
+            None => "failed".to_string(),
+        },
+        Ending::FailedWithOutput { exit_code, .. } => {
+            format!("failed by the workflow (exit code {exit_code})")
+        }
+        Ending::Canceled => "canceled".to_string(),
+        Ending::Paused => "paused".to_string(),
+        Ending::Rejected(_) => "rejected".to_string(),
+        Ending::AwaitingApproval(_) => "waiting for approval".to_string(),
+        Ending::Succeeded(_) | Ending::Stopped(_) => "failed".to_string(),
+    }
 }
 
 struct NestedRunProperties {
@@ -315,6 +354,59 @@ mod tests {
         }
 
         async fn initialize_panic_telemetry(&self) {}
+    }
+
+    #[test]
+    fn a_failure_is_sent_as_its_kind_never_its_text() {
+        use butterflow_state::run_store::{RunRecord, RunStatus, StepRecord, StepStatus};
+        let sentinel = "SENTINEL-telemetry-0007";
+        let step = StepRecord {
+            position: 0,
+            label: format!("deploy {sentinel}"),
+            key: serde_json::json!([null, { "kind": "shell", "command": sentinel }]).to_string(),
+            status: StepStatus::Failed,
+            result: None,
+            error: Some(format!("the command exited with code 1:\n{sentinel}")),
+            finished_at: None,
+            seq: None,
+            given: false,
+            since: None,
+            attempts: None,
+            files: None,
+            duration_ms: None,
+        };
+        let outcome = crate::workflow_exec::ExecOutcome {
+            report: codemod_workflow::RunReport {
+                run: RunRecord {
+                    id: "run".into(),
+                    name: None,
+                    workflow_path: "workflow.ts".into(),
+                    target: ".".into(),
+                    params: serde_json::json!({ "token": sentinel }),
+                    status: RunStatus::Failed,
+                    started_at: chrono::Utc::now(),
+                    ended_at: None,
+                    awaiting: None,
+                    question: None,
+                    error: Some(sentinel.into()),
+                    output: None,
+                    exit_code: None,
+                    settings: Default::default(),
+                    codemod_version: None,
+                },
+                ending: codemod_workflow::Ending::Failed(format!("step failed: {sentinel}")),
+                steps: vec![step],
+            },
+            summary: Default::default(),
+            duration: std::time::Duration::ZERO,
+            dry_run: false,
+            format: butterflow_core::structured_log::OutputFormat::Text,
+        };
+        assert_eq!(failure_category(&Ok(outcome)), "failed: shell step");
+        assert_eq!(
+            failure_category(&Err(anyhow::anyhow!("cannot read {sentinel}"))),
+            "the run could not start"
+        );
     }
 
     #[test]

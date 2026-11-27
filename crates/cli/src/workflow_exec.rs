@@ -228,6 +228,7 @@ impl RunFlags {
             force: false,
             rerun_steps: Vec::new(),
             skip_steps: Vec::new(),
+            secret_params: serde_json::Map::new(),
         }
     }
 }
@@ -272,6 +273,8 @@ pub struct ExecSettings {
     pub force: bool,
     pub rerun_steps: Vec<u64>,
     pub skip_steps: Vec<u64>,
+    /// `workflow resume --param`: the secret parameters a run does not store.
+    pub secret_params: serde_json::Map<String, Value>,
 }
 
 impl ExecSettings {
@@ -281,6 +284,7 @@ impl ExecSettings {
             force: self.force,
             rerun_steps: self.rerun_steps.clone(),
             skip_steps: self.skip_steps.clone(),
+            params: self.secret_params.clone(),
         }
     }
 

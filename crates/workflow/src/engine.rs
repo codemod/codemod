@@ -71,6 +71,56 @@ pub enum EngineError {
     ConflictingStepChoice(u64),
     #[error("step {0} is not an interrupted side-effect step in this run")]
     InvalidStepChoice(u64),
+    #[error("{}", missing_secrets(run, params, sources))]
+    MissingSecrets {
+        run: String,
+        /// Secret parameters the run was started with, which are not stored.
+        params: Vec<String>,
+        /// Other sources (`env.NAME`) of values its recorded steps need.
+        sources: Vec<String>,
+    },
+    #[error("run '{run}' keeps the parameters it was started with ({}): a resume can only give parameters marked secret again, which a run does not store", names.iter().map(|n| format!("'{n}'")).collect::<Vec<_>>().join(", "))]
+    NotSecretParams { run: String, names: Vec<String> },
+}
+
+/// Why a run that handled secrets cannot be resumed as it is.
+fn missing_secrets(run: &str, params: &[String], sources: &[String]) -> String {
+    let mut needs = Vec::new();
+    if !params.is_empty() {
+        needs.push(format!(
+            "its secret parameters are not stored: pass them again ({})",
+            params
+                .iter()
+                .map(|name| format!("--param {name}=..."))
+                .collect::<Vec<_>>()
+                .join(" ")
+        ));
+    }
+    let vars: Vec<&str> = sources
+        .iter()
+        .filter_map(|source| source.strip_prefix("env."))
+        .collect();
+    if !vars.is_empty() {
+        needs.push(format!(
+            "its recorded steps used the value of {}, which is not set now: set it again",
+            vars.join(", ")
+        ));
+    }
+    let others: Vec<&str> = sources
+        .iter()
+        .filter(|source| !source.starts_with("env."))
+        .map(String::as_str)
+        .collect();
+    if !others.is_empty() {
+        needs.push(format!(
+            "its recorded steps used {}, which it was not given: pass it again with --param",
+            others.join(", ")
+        ));
+    }
+    format!(
+        "run '{run}' cannot be resumed yet: {}. Then: codemod workflow resume --id {run}",
+        needs.join("; ")
+    )
 }
 
 /// Why a run cannot start on a target another run holds.
@@ -197,6 +247,9 @@ pub struct ResumeOptions {
     /// Explicit choices for steps whose outcome was not recorded.
     pub rerun_steps: Vec<u64>,
     pub skip_steps: Vec<u64>,
+    /// Secret parameters given again (`--param`): a run records them as
+    /// `[redacted:param.<name>]`, so resuming one needs them.
+    pub params: serde_json::Map<String, Value>,
 }
 
 /// What a run ended as.
@@ -354,7 +407,8 @@ impl Execution {
         let steps = self.save_ending(&ending)?;
         Ok(RunReport {
             run: self.record,
-            ending,
+            // What the CLI prints of it is output too.
+            ending: self.context.redactor.ending(&ending),
             steps,
         })
     }
@@ -394,7 +448,8 @@ impl Execution {
             let _state = context.store.lock_run_state(&record.id)?;
             context.store.put_run(&record)?;
         }
-        self.record = record;
+        // The report carries the record as stored.
+        self.record = context.redactor.run(&record);
         self.stop.release(&context.halt);
         if let Some(overlay) = &context.overlay {
             for diff in overlay.diffs() {
@@ -544,6 +599,16 @@ impl Engine {
         } else {
             Arc::clone(&self.store)
         };
+        let redactor = Arc::new(crate::redact::Redactor::with_env(std::env::vars()));
+        redactor.add_params(
+            &crate::params::secret_params(&record.workflow_path),
+            &record.params,
+        );
+        let params = record.params.clone();
+        let store: Arc<dyn RunStore> = Arc::new(crate::redact::RedactingStore {
+            inner: store,
+            redactor: Arc::clone(&redactor),
+        });
         // Before the run is saved: a run refused here leaves nothing behind.
         let target_lease = if dry_run || test.is_some() {
             None
@@ -567,7 +632,9 @@ impl Engine {
                 Arc::clone(&store),
             ))
         });
-        let mut execution = self.begin(store, record, lease, callbacks, dry_run, test, false, gate);
+        let mut execution = self.begin(
+            store, record, params, redactor, lease, callbacks, dry_run, test, false, gate,
+        );
         execution._target = target_lease;
         Ok(execution)
     }
@@ -635,6 +702,10 @@ impl Engine {
                 });
             }
         }
+        // Secrets are not stored: what the run needs of them comes from
+        // this resume (`--param`, the environment), checked before anything
+        // changes.
+        let (redactor, params) = self.secrets_for_resume(&record, &options)?;
         record
             .reopen(options.force)
             .map_err(|refused| match refused {
@@ -656,11 +727,14 @@ impl Engine {
         if options.allow_dirty {
             record.settings.check_uncommitted = false;
         }
+        let store: Arc<dyn RunStore> = Arc::new(crate::redact::RedactingStore {
+            inner: Arc::clone(&self.store),
+            redactor: Arc::clone(&redactor),
+        });
         {
-            let _state = self.store.lock_run_state(&record.id)?;
-            self.store.put_run(&record)?;
+            let _state = store.lock_run_state(&record.id)?;
+            store.put_run(&record)?;
         }
-        let store = Arc::clone(&self.store);
         let gate = record.settings.check_uncommitted.then(|| {
             Arc::new(crate::write_gate::WriteGate::new(
                 &record.target,
@@ -668,9 +742,74 @@ impl Engine {
                 Arc::clone(&store),
             ))
         });
-        let mut execution = self.begin(store, record, lease, callbacks, false, None, true, gate);
+        let mut execution = self.begin(
+            store, record, params, redactor, lease, callbacks, false, None, true, gate,
+        );
         execution._target = Some(target_lease);
         Ok(execution)
+    }
+
+    /// The secrets a resumed run knows, and its parameters with the secret
+    /// ones given again. Fails, saying what to give, when the run was
+    /// started with secret parameters this resume does not give, or its
+    /// recorded steps used a value it cannot get now.
+    fn secrets_for_resume(
+        &self,
+        record: &RunRecord,
+        options: &ResumeOptions,
+    ) -> Result<(Arc<crate::redact::Redactor>, Value), EngineError> {
+        use crate::redact::{marker, missing_for_resume, Redactor};
+        let redactor = Arc::new(Redactor::with_env(std::env::vars()));
+        let mut params = record.params.clone();
+        let mut secret = crate::params::secret_params(&record.workflow_path);
+        let mut not_secret = Vec::new();
+        if let Value::Object(map) = &mut params {
+            for (name, value) in map.iter_mut() {
+                let redacted = value.as_str() == Some(marker(&format!("param.{name}")).as_str());
+                if redacted && !secret.contains(name) {
+                    secret.push(name.clone());
+                }
+                match options.params.get(name) {
+                    Some(given) if redacted => *value = given.clone(),
+                    // The same value again (a host passing its options
+                    // again) changes nothing; another one would be ignored.
+                    Some(given) if given != value => not_secret.push(name.clone()),
+                    _ => {}
+                }
+            }
+            for name in options.params.keys() {
+                if !map.contains_key(name) && !not_secret.contains(name) {
+                    not_secret.push(name.clone());
+                }
+            }
+        }
+        if !not_secret.is_empty() {
+            return Err(EngineError::NotSecretParams {
+                run: record.id.clone(),
+                names: not_secret,
+            });
+        }
+        redactor.add_params(&secret, &params);
+        // Nested codemods' steps too: they replay the same way.
+        let mut steps = Vec::new();
+        let mut runs = vec![record.id.clone()];
+        while let Some(run) = runs.pop() {
+            for step in self.store.load_steps(&run)? {
+                if crate::events::step_kind(&step.key).as_deref() == Some("codemod") {
+                    runs.push(format!("{run}~{}", step.position));
+                }
+                steps.push(step);
+            }
+        }
+        let (missing, sources) = missing_for_resume(&redactor, &params, &steps);
+        if !missing.is_empty() || !sources.is_empty() {
+            return Err(EngineError::MissingSecrets {
+                run: record.id.clone(),
+                params: missing,
+                sources,
+            });
+        }
+        Ok((redactor, params))
     }
 
     /// Decide about every in-doubt step before the body can issue new work.
@@ -754,6 +893,8 @@ impl Engine {
         &self,
         store: Arc<dyn RunStore>,
         record: RunRecord,
+        params: Value,
+        redactor: Arc<crate::redact::Redactor>,
         lease: Box<dyn RunLease>,
         callbacks: std::collections::BTreeMap<String, String>,
         dry_run: bool,
@@ -761,12 +902,17 @@ impl Engine {
         resumed: bool,
         write_gate: Option<Arc<crate::write_gate::WriteGate>>,
     ) -> Execution {
-        self.events.emit(Event::RunStarted {
+        // Every event of the run goes out through this.
+        let events: Arc<dyn EventSink> = Arc::new(crate::redact::RedactingSink {
+            inner: Arc::clone(&self.events),
+            redactor: Arc::clone(&redactor),
+        });
+        events.emit(Event::RunStarted {
             run_id: record.id.clone(),
             workflow: record.workflow_path.clone(),
             resumed,
             target: record.target.clone(),
-            params: record.params.clone(),
+            params: params.clone(),
             dry_run,
             settings: (&record.settings).into(),
         });
@@ -780,7 +926,8 @@ impl Engine {
             bundle_dir,
             workflow_path: record.workflow_path.clone(),
             package_dir: crate::run::package_dir(&record.workflow_path),
-            params: record.params.clone(),
+            params,
+            redactor,
             dry_run,
             started_at: record.started_at.timestamp_millis(),
             callbacks,
@@ -794,7 +941,7 @@ impl Engine {
             trusted: record.settings.trusted,
             halt,
             store,
-            events: Arc::clone(&self.events),
+            events,
             experimental: Default::default(),
             interaction: Arc::clone(&self.interaction),
             services: Arc::clone(&self.services),

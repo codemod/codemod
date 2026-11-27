@@ -565,7 +565,7 @@ The run continues with what it was started with: `--managed-git` and `--agent` c
 Each run records the codemod version that ran it (`codemodVersion` in `workflow status --format json`). Function and `forEachFile` steps are matched by a hash of the code the CLI builds from them, which another version may build differently. When you resume a run another version made and some finished steps no longer match, `workflow resume` refuses and names the version and the steps: resume it with that version (`npx codemod@<version> workflow resume --id <ID>`), or pass `--force` to run those steps again.
 
 ```bash
-npx codemod workflow resume --id <ID> [--approve [<QUESTION_ID>]] [--force] [--rerun-step <STEP_ID>] [--skip-step <STEP_ID>]
+npx codemod workflow resume --id <ID> [--approve [<QUESTION_ID>]] [--force] [--rerun-step <STEP_ID>] [--skip-step <STEP_ID>] [--param <KEY=VALUE>]
 ```
 
 If the process stopped before saving the outcome of a shell, agent, git, pull request, HTTP, or nested codemod step, the step shows as `started`. Check what it already did before you resume. In a terminal, choose **Rerun** or **Skip**; in CI or with `--no-interactive`, the CLI exits `3` and prints the step's ID and the two flags. `--approve` and `--force` do not make this decision for you.
@@ -588,6 +588,10 @@ Runs interrupted before alpha.11 have no started markers, so check for side effe
   ```bash
   npx codemod workflow resume --id <ID> --approve approval:3 --no-interactive
   ```
+</ResponseField>
+
+<ResponseField name="--param <KEY=VALUE>" type="string">
+  Give a [secret parameter](/community/workflows/reference#secret-parameters) again: a run doesn't store parameters marked secret, so a resume needs them. Other parameters keep the values the run started with. Repeat for more.
 </ResponseField>
 
 <ResponseField name="--force" type="boolean">

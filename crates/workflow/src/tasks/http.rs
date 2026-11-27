@@ -116,12 +116,24 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
     let mut headers = reqwest::header::HeaderMap::new();
     for (name, value) in &request.headers {
         let value = match value {
-            HeaderValue::Text(text) => text.clone(),
-            HeaderValue::Env { env } => std::env::var(env).map_err(|_| {
-                TaskError::Failed(format!(
-                    "header '{name}' reads the environment variable {env}, which is not set"
-                ))
-            })?,
+            HeaderValue::Text(text) if !is_credential_header(name) => text.clone(),
+            HeaderValue::Env { env } => {
+                let value = std::env::var(env).map_err(|_| {
+                    TaskError::Failed(format!(
+                        "header '{name}' reads the environment variable {env}, which is not set"
+                    ))
+                })?;
+                // Kept out of what the run records, should the server echo it.
+                task.run.redactor.add(&format!("env.{env}"), &value);
+                value
+            }
+            HeaderValue::Text(text) => {
+                // One built from a secret parameter keeps that marker.
+                if task.run.redactor.text(text) == text.as_str() {
+                    task.run.redactor.add("http.header", text);
+                }
+                text.clone()
+            }
         };
         let header_name = reqwest::header::HeaderName::from_bytes(name.as_bytes())
             .map_err(|_| TaskError::Failed(format!("'{name}' is not a valid header name")))?;
@@ -182,6 +194,16 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
     let Some(response) = response? else {
         return Err(TaskError::Canceled);
     };
+    // The workflow gets the cookies the server sets; the run's records and
+    // events do not (a resumed run replays the marker, and says so).
+    if let Some(cookies) = response
+        .result
+        .get("headers")
+        .and_then(|headers| headers.get("set-cookie"))
+        .and_then(Value::as_str)
+    {
+        task.run.redactor.add("http.set-cookie", cookies);
+    }
     let status = response.status;
     task.log(format!("{} {}", status, response.status_text));
     if status >= 400 && !request.allow_error_status {
@@ -202,6 +224,17 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
         )));
     }
     Ok(TaskOutcome::new(response.result))
+}
+
+/// Whether a request header carries a credential: its value is kept out of
+/// what the run records (and out of the step's key, by the orchestrator).
+pub(crate) fn is_credential_header(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    matches!(
+        name.as_str(),
+        "authorization" | "proxy-authorization" | "cookie" | "x-api-key" | "api-key"
+    ) || name.contains("token")
+        || name.contains("secret")
 }
 
 struct Response {

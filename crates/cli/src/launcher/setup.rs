@@ -382,6 +382,7 @@ pub(crate) mod tests {
                     optional: true,
                     description: Some("Only migrate this package.".into()),
                     default: None,
+                    secret: false,
                 },
                 DeclaredParam {
                     name: "agent".into(),
@@ -389,6 +390,7 @@ pub(crate) mod tests {
                     optional: true,
                     description: None,
                     default: None,
+                    secret: false,
                 },
             ],
             dry_run: false,
