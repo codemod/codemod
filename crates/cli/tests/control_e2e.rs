@@ -990,8 +990,8 @@ export default async function main({ params }: WorkflowContext<Params>) {
     assert_eq!(
         inspected["params"],
         json!([
-            { "name": "package", "type": "string", "optional": true, "description": "Only this package.", "default": null },
-            { "name": "level", "type": "number", "optional": false, "description": "How hard to try.", "default": 2 }
+            { "name": "package", "type": "string", "optional": true, "description": "Only this package.", "default": null, "secret": false },
+            { "name": "level", "type": "number", "optional": false, "description": "How hard to try.", "default": 2, "secret": false }
         ]),
         "{inspected}"
     );

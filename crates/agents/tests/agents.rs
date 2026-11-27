@@ -868,7 +868,7 @@ fn every_agent_has_a_case() {
 
 #[test]
 fn the_coding_agent_type_lists_every_agent() {
-    let types = repo_file("crates/cli/npm/types/modules/workflow.d.ts");
+    let types = repo_file("crates/cli/npm/types/modules/ai.d.ts");
     let union = types
         .split_once("export type CodingAgent =")
         .expect("the CodingAgent type")

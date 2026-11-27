@@ -331,7 +331,8 @@ fn an_agent_api_key_is_not_part_of_the_step_key_or_any_record() {
     const KEY: &str = "SENTINEL-agent-key-0006";
     let source = format!(
         r#"
-import {{ step, agent }} from "codemod/workflow";
+import {{ step }} from "codemod/workflow";
+import {{ agent }} from "codemod/ai";
 export default async function main() {{
   try {{
     await step("Ask", agent("Say hello", {{ agent: "no-such-agent", apiKey: "{KEY}" }}));
