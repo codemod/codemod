@@ -124,10 +124,12 @@ fn a_secret_param_reaches_the_workflow_and_stays_out_of_records_events_and_quest
         assert!(!text.contains(TOKEN), "{what} hold the token:\n{text}");
         assert!(text.contains("[redacted:param.token]"), "{what}:\n{text}");
     }
-    // Other parameters are recorded as they were.
-    assert!(records.contains("\"name\":\"api\""), "{records}");
+    // Other parameters are recorded as they were. The store writes run.json
+    // pretty-printed, so check the parsed record rather than its text.
     assert!(events.contains("\"name\":\"api\""), "{events}");
     let stored = store.get_run(&report.run.id).unwrap().unwrap();
+    assert_eq!(stored.params["name"], json!("api"));
+    assert_eq!(report.run.params["name"], json!("api"));
     assert_eq!(stored.params["token"], json!("[redacted:param.token]"));
     assert_eq!(report.run.params["token"], json!("[redacted:param.token]"));
 
