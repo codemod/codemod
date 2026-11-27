@@ -12,8 +12,23 @@ ref='RELEASE_BRANCH'
 
 The Cargo Release workflow publishes the seven platform packages **before** the
 `codemod` wrapper. It publishes all eight packages at the same version and under
-the same tag (`alpha` for an alpha, `next` for 2.0.0, `v1` for tagged 1.18.x
-security fixes). The platform packages are:
+the same tag, which it decides from the version (`.github/scripts/release-route.sh`):
+
+| Version | npm tag |
+|---|---|
+| 2.x or later, stable (`2.0.0`, `2.0.1`, `2.1.0`) | `next` |
+| 2.x or later, prerelease (`2.0.0-rc.1`, `2.1.0-alpha.1`) | `alpha` |
+| 1.18.x patch (`1.18.8`) | `v1` |
+| 1.18.x prerelease | `alpha` |
+
+Cargo Release never publishes under `latest`: every stable release, patches
+included, goes to `next` first and is promoted with `npm dist-tag` after its soak.
+Any other version, or a dispatch whose `dist-tag` is not the route's, fails before
+anything is built or published. A tag push (`codemod-cli@<version>`, which Tag on
+Version Bump creates from a merged bump PR) routes the same way. Check a version's
+route locally with `bash .github/scripts/release-route.sh tag codemod-cli@<version>`.
+
+The platform packages are:
 
 - `@codemod.com/cli-darwin-arm64`
 - `@codemod.com/cli-darwin-x64`
@@ -48,7 +63,9 @@ test "$(npm view codemod dist-tags.alpha)" = "$version" &&
 
 Before starting, record the currently shipped 1.18.x `latest` in the release
 tracking issue as the rollback version. Check that repository health and docs
-validation pass and review the upgrade notes. Do not use `latest` in Cargo Release.
+validation pass and review the upgrade notes. Cargo Release refuses `latest`.
+A later stable 2.x release (`2.0.1`) is published the same way, under `next`,
+and gets its own soak before `latest` moves to it.
 
 ```bash
 npm view codemod dist-tags
@@ -56,8 +73,8 @@ version=2.0.0
 gh workflow run cargo-release.yml --ref "$ref" -f version="$version" -f dist-tag=next
 ```
 
-Use only one publishing path. Pushing `codemod-cli@2.0.0` also runs Cargo Release
-with `next`, plus the existing GitHub Release jobs. Don't push that tag after
+Use only one publishing path. Pushing `codemod-cli@2.0.0` also runs Cargo Release,
+routed to `next`, plus the existing GitHub Release jobs. Don't push that tag after
 publishing the same version by dispatch; npm won't let the workflow publish it again.
 
 ## Soak for at least one week
@@ -97,9 +114,10 @@ printf '1.x / rollback version: %s\n' "$v1"
 ```
 
 From the promotion date, ship 1.18.x security fixes for three months. On the 1.x
-maintenance branch, carry over the Cargo Release change that routes stable
-`codemod-cli@1.18.x` tags to `v1` **before** pushing a security release tag.
-A workflow at an older tag commit may still publish to `latest`.
+maintenance branch, carry over the Cargo Release routing (`release-route.sh` and
+the `release_metadata` job) that sends stable `codemod-cli@1.18.x` tags to `v1`
+**before** pushing a security release tag. A workflow at an older tag commit may
+still publish to `latest`.
 
 ```bash
 # Set this to the new, unpublished patch version on the 1.x maintenance branch.

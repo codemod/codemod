@@ -11,14 +11,14 @@ on:
         required: true
         type: string
       dist-tag:
-        description: "npm tag for the CLI and its platform packages (2.0.0 must use next)"
+        description: "npm tag: next for stable 2.x, alpha for prereleases, v1 for 1.18.x patches. Never latest: promote with npm dist-tag after the soak"
         required: true
         type: choice
         default: alpha
         options:
           - alpha
           - next
-          - latest
+          - v1
 
 permissions:
   id-token: write
@@ -33,6 +33,13 @@ jobs:
       version: ${{ steps.release.outputs.version }}
       npm_tag: ${{ steps.release.outputs.npm_tag }}
     steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: .github/scripts
+      # Routes: stable 2.x to next, prereleases to alpha, 1.18.x patches to
+      # v1; anything else fails here, before a build or publish. Never latest.
+      - name: Check release routing
+        run: bash .github/scripts/release-route.test.sh
       - id: release
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -40,31 +47,12 @@ jobs:
           INPUT_NPM_TAG: ${{ inputs.dist-tag }}
           REF_NAME: ${{ github.ref_name }}
         run: |
-          if [[ "$EVENT_NAME" == workflow_dispatch ]]; then
-            version="$INPUT_VERSION"
-            npm_tag="$INPUT_NPM_TAG"
-            case "$npm_tag" in
-              alpha|next|latest) ;;
-              *) echo "::error::Select alpha, next, or latest"; exit 1 ;;
-            esac
-          else
-            version="${REF_NAME#codemod-cli@}"
-            case "$version" in
-              2.0.0) npm_tag=next ;;
-              1.18.*-*) npm_tag=alpha ;;
-              1.18.*) npm_tag=v1 ;;
-              *) npm_tag=latest ;;
-            esac
-          fi
-          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::Not a release version: $version"
-            exit 1
-          fi
-          if [[ "$version" == 2.0.0 && "$npm_tag" != next ]]; then
-            echo "::error::Publish 2.0.0 under next and promote it only after the soak"
-            exit 1
-          fi
-          printf 'version=%s\nnpm_tag=%s\n' "$version" "$npm_tag" >> "$GITHUB_OUTPUT"
+          case "$EVENT_NAME" in
+            workflow_dispatch) route="$(bash .github/scripts/release-route.sh dispatch "$INPUT_VERSION" "$INPUT_NPM_TAG")" ;;
+            push) route="$(bash .github/scripts/release-route.sh tag "$REF_NAME")" ;;
+            *) echo "::error::Unexpected event: $EVENT_NAME"; exit 1 ;;
+          esac
+          printf '%s\n' "$route" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build Release

@@ -29,14 +29,19 @@ jobs:
 
       - name: Extract version from PR title
         id: extract-version
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
         run: |
-          title="${{ github.event.pull_request.title }}"
-          version=$(echo "$title" | sed -E 's/.*chore\(bump\): Bump codemod crates version to v([0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?).*/\1/')
-          if [[ -z "$version" ]]; then
-            echo "Could not extract version from PR title: $title"
+          prefix='chore(bump): Bump codemod crates version to v'
+          version="${TITLE#"$prefix"}"
+          version="${version%% *}"
+          if [[ "$TITLE" != "$prefix"* || -z "$version" ]]; then
+            echo "::error::Could not extract a version from the PR title: $TITLE"
             exit 1
           fi
-          echo "version=$version" >> $GITHUB_OUTPUT
+          # Refuse, before tagging, a version Cargo Release would not route.
+          bash .github/scripts/release-route.sh tag "codemod-cli@$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Create and push tag
         run: |
