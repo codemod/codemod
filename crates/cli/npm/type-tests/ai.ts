@@ -1,8 +1,17 @@
-// Type tests for `codemod/assess`. Checked with `pnpm --filter codemod typecheck`;
+// Type tests for `codemod/ai`. Checked with `pnpm --filter codemod typecheck`;
 // nothing here runs. The workflow is the example in the reference docs.
 
 import { parse } from "codemod/ast-grep";
-import { assess, choice, list, number, yesNo } from "codemod/assess";
+import {
+  agent,
+  ask,
+  choice,
+  list,
+  number,
+  yesNo,
+  type AskOptions,
+  type AskResult,
+} from "codemod/ai";
 import { forEachFile, step } from "codemod/workflow";
 
 type Equal<A, B> =
@@ -26,7 +35,7 @@ export default async function main() {
   const classified = await step(
     "Classify error handling",
     forEachFile({ language: "typescript", concurrency: 4 }, async (file) => {
-      const { answers, details, context, usage } = await assess(file, {
+      const { answers, details, context, usage } = await ask(file, {
         questions: QUESTIONS,
         context: { imports: true, dependents: 3 },
         allowMoreContext: 1,
@@ -53,7 +62,7 @@ export default async function main() {
   expectType<
     Equal<(typeof classified.outputs)[number]["smell"], "swallowed" | "logged-only" | "none">
   >(true);
-  // What the step's assess() calls used.
+  // What the step's ask() calls used.
   expectType<Equal<NonNullable<typeof classified.assessed>["inputTokens"], number>>(true);
 
   // 2. Rewrite only the files that swallow errors, with ast-grep.
@@ -75,9 +84,9 @@ export default async function main() {
     }),
   );
 
-  // A function step may assess a file by path; the choice may name the provider.
+  // A function step may ask about a file by path; the choice may name the provider.
   const one = await step("One file", async () => {
-    const { answers, model } = await assess("src/index.ts", {
+    const { answers, model } = await ask("src/index.ts", {
       questions: { kind: choice(["library", "app"]) },
       provider: "openai",
       model: "gpt-6-luna",
@@ -87,8 +96,20 @@ export default async function main() {
   });
   expectType<Equal<(typeof one)["kind"], "library" | "app">>(true);
 
+  // agent is a step of the body; its options and result are typed.
+  const handed = await step("Fix the rest", agent("Fix the failing tests", { maxSteps: 5 }));
+  expectType<Equal<typeof handed.handedOff, boolean | undefined>>(true);
+  expectType<Equal<typeof handed.result, string | null | undefined>>(true);
+  // @ts-expect-error autonomy is "full" or "read-only"
+  void agent("x", { autonomy: "some" });
+
+  // The option and result types are exported for helpers.
+  const options: AskOptions<typeof QUESTIONS> = { questions: QUESTIONS };
+  const asked: AskResult<typeof QUESTIONS> = await ask("a.ts", options);
+  expectType<Equal<typeof asked.answers.risk, number>>(true);
+
   // @ts-expect-error only the two providers
-  void assess("a.ts", { questions: QUESTIONS, provider: "gemini" });
+  void ask("a.ts", { questions: QUESTIONS, provider: "gemini" });
   // @ts-expect-error a question is built with yesNo, choice, number or list
-  void assess("a.ts", { questions: { ok: "Is it fine?" } });
+  void ask("a.ts", { questions: { ok: "Is it fine?" } });
 }

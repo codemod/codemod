@@ -74,19 +74,21 @@ Detection-only **mining** packages still use this layout. The JSSG step returns 
 ## Package Behavior
 
 Codemod packages use a workflow-first model and can be:
-- **Workflow-only**: the workflow has executable steps and no `installSkill` steps.
-- **Skill-only**: the workflow has `installSkill` steps and no executable steps, with authored skill files under `agents/skill/<skill-name>/`.
-- **Workflow + skill**: the workflow has both executable and `installSkill` steps, with authored skill files under `agents/skill/<skill-name>/`.
+- **Workflow-only**: the workflow has executable steps and no `install-skill` steps.
+- **Skill-only**: a `workflow.yaml` with `install-skill` steps and no executable steps, with authored skill files under `agents/skill/<skill-name>/`.
+- **Workflow + skill**: executable steps and `install-skill` steps, with authored skill files under `agents/skill/<skill-name>/`. The `install-skill` steps are in a `workflow.yaml`, one of the package's [workflows](#multiple-workflows-per-package) next to its `workflow.ts`.
+
+`install-skill` is a `workflow.yaml` step: `workflow.ts` has no function for it. The 2.0 alphas had `installSkill` in `codemod/workflow`; a `workflow.ts` that imports it no longer builds, and the error says to keep the step in a `workflow.yaml` (see the [changelog](/community/workflows/changelog)).
 
 ### Package skills
 
 <Experimental />
 
-Use `codemod init` to scaffold a workflow package or `codemod init --skill` for a skill package. To ship both, add an `installSkill` step and the skill files to a workflow package yourself. Skill-only scaffolds cannot also set `--project-type`.
+Use `codemod init` to scaffold a workflow package or `codemod init --skill` for a skill package. `--skill` writes a `workflow.yaml` with an `install-skill` step. To ship both, add such a `workflow.yaml` and the skill files to a workflow package yourself, as a second entry under `workflows`. Skill-only scaffolds cannot also set `--project-type`.
 
 `codemod publish` and `codemod workflow validate -w <package-root>` validate the package shape automatically: workflow packages run workflow checks, skill packages run skill structure/frontmatter/reference checks, and combined packages run both.
 
-`install-skill` is a workflow step type. Interactive runs can trigger it like any other awaiting step. Non-interactive runs skip it by default unless `--install-skill` is passed.
+`install-skill` is a `workflow.yaml` step type. Interactive runs can trigger it like any other awaiting step. Non-interactive runs skip it by default unless `--install-skill` is passed.
 
 Skill-capable packages should keep authored skill content under:
 
@@ -124,7 +126,7 @@ registry:
   visibility: "public"
 ```
 
-For skill-only packages, keep `workflow: "workflow.ts"` and call `installSkill` in that workflow; authored skill content lives under `agents/skill/<skill-name>/`.
+For skill-only packages, set `workflow: "workflow.yaml"`, with the `install-skill` step in that workflow; authored skill content lives under `agents/skill/<skill-name>/`.
 
 ### Multiple workflows per package
 

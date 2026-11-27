@@ -47,7 +47,7 @@ impl DecisionModel {
             Some((provider, model)) => (provider.trim(), model.trim()),
             None => (DEFAULT_DECISION_PROVIDER, text),
         };
-        // The names `codemod/assess` accepts for System One.
+        // The names `ask` of `codemod/ai` accepts for System One.
         let provider = match provider.to_ascii_lowercase().as_str() {
             "system-one" | "typesafe" => DEFAULT_DECISION_PROVIDER.to_string(),
             other => other.to_string(),
@@ -203,7 +203,7 @@ pub fn load() -> UserSettings {
 /// Models a provider is known to serve, for when its list endpoint cannot
 /// be reached.
 ///
-/// The providers and their defaults are `codemod/assess`'s.
+/// The providers and their defaults are `ask` of `codemod/ai`'s.
 pub fn known_models(provider: &str) -> Vec<String> {
     match provider {
         DEFAULT_DECISION_PROVIDER => vec!["jev-latest".into(), "jev-preview".into()],
@@ -212,7 +212,7 @@ pub fn known_models(provider: &str) -> Vec<String> {
     }
 }
 
-/// Where System One's API is: `TYPESAFE_BASE_URL` (as `codemod/assess`
+/// Where System One's API is: `TYPESAFE_BASE_URL` (as `ask` of `codemod/ai`
 /// reads it), else TypeSafe's.
 pub fn systemone_base_url() -> String {
     std::env::var("TYPESAFE_BASE_URL")

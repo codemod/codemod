@@ -943,16 +943,16 @@ export default async function main() {
 }
 
 #[test]
-fn a_workflow_that_assesses_fails_before_any_step_without_permission_or_a_key() {
+fn a_workflow_that_asks_fails_before_any_step_without_permission_or_a_key() {
     let fixture = Fixture::new();
     fixture.package_file(
         "workflow.ts",
         r#"
 import { step, forEachFile } from "codemod/workflow";
-import { assess, yesNo } from "codemod/assess";
+import { ask, yesNo } from "codemod/ai";
 export default async function main() {
   await step("Mark", forEachFile("src/a.ts", (file) => { file.write("marked\n"); }));
-  await step("Ask", forEachFile("src/*.ts", (file) => assess(file, { questions: { ok: yesNo("Fine?") } })));
+  await step("Ask", forEachFile("src/*.ts", (file) => ask(file, { questions: { ok: yesNo("Fine?") } })));
 }
 "#,
     );
@@ -986,6 +986,31 @@ export default async function main() {
     let output = run(&[]);
     assert!(!output.status.success());
     assert!(text(&output).contains("--allow-ai"), "{}", text(&output));
+    assert!(
+        text(&output).contains("uses ask() from codemod/ai"),
+        "{}",
+        text(&output)
+    );
+
+    // Through a local helper that takes ask from a namespace import, too.
+    fixture.package_file(
+        "lib/classify.ts",
+        "import * as ai from \"codemod/ai\";\nexport const classify = (file: any) => ai.ask(file, { questions: { ok: ai.yesNo(\"Fine?\") } });\n",
+    );
+    fixture.package_file(
+        "workflow.ts",
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import { classify } from "./lib/classify.ts";
+export default async function main() {
+  await step("Mark", forEachFile("src/a.ts", (file) => { file.write("marked\n"); }));
+  await step("Ask", forEachFile("src/*.ts", (file) => classify(file)));
+}
+"#,
+    );
+    let output = run(&[]);
+    assert!(!output.status.success());
+    assert!(text(&output).contains("--allow-ai"), "{}", text(&output));
 
     let output = run(&["--allow-ai"]);
     assert!(!output.status.success());
@@ -994,8 +1019,27 @@ export default async function main() {
         "{}",
         text(&output)
     );
-    // Neither run got to the first step.
+    // No run got to the first step.
     assert_eq!(fixture.read("src/a.ts"), "var a = 1;\n");
+
+    // agent and the question builders send no files: no permission or key
+    // needed for a workflow that imports only them.
+    fixture.package_file(
+        "workflow.ts",
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import { agent, yesNo, choice } from "codemod/ai";
+const QUESTIONS = { ok: yesNo("Fine?"), kind: choice(["a", "b"]) };
+export default async function main({ params }: { params: { fix?: boolean } }) {
+  await step("Mark", forEachFile("src/a.ts", (file) => { file.write("marked\n"); }));
+  if (params.fix) await step("Fix", agent("Fix the rest"));
+  return QUESTIONS;
+}
+"#,
+    );
+    let output = run(&[]);
+    assert!(output.status.success(), "{}", text(&output));
+    assert_eq!(fixture.read("src/a.ts"), "marked\n");
 }
 
 /// The events of a `--format jsonl` run.

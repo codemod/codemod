@@ -25,7 +25,5 @@ export const shell = bodyOnly("shell");
 export const http = bodyOnly("http");
 export const shard = bodyOnly("shard");
 export const codemod = bodyOnly("codemod");
-export const agent = bodyOnly("agent");
-export const installSkill = bodyOnly("installSkill");
 export const approval = bodyOnly("approval");
 export const fail = bodyOnly("fail");

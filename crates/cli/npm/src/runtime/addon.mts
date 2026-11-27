@@ -144,7 +144,7 @@ export interface NativeRun {
   /** Drop what an `astGrep` step run with `stage` planned. */
   discardStaged(position: number): void;
   targetFiles(): NativeFiles;
-  /** Answer an `assess()` call of the step at `position`: `{ ok, value | error }` as JSON. */
+  /** Answer an `ask()` call of the step at `position`: `{ ok, value | error }` as JSON. */
   assess(position: number, request: string): Promise<string>;
   /** Events since the last call. */
   takeEvents(): EngineEvent[];

@@ -404,7 +404,7 @@ Package runs use the 2.0 engine by default. `codemod run --v1 <package>` (or `CO
 </ResponseField>
 
 <ResponseField name="--allow-dirty" type="boolean">
-  Let the run change a target that has uncommitted changes, or that is not in a git repository. Without it, the run checks just before it first changes the target: before a step writes, renames or deletes a file, and before a `shell`, `agent` or `installSkill` step, or a git step with `--managed-git`. An interactive run asks; an unattended one fails that step and writes nothing. A run that only reads (a check or a report) is never stopped by uncommitted changes. Dry runs are not checked. `workflow resume` checks only a run that stopped before it first wrote (the changes a run made itself don't count); `workflow resume --allow-dirty` skips that.
+  Let the run change a target that has uncommitted changes, or that is not in a git repository. Without it, the run checks just before it first changes the target: before a step writes, renames or deletes a file, and before a `shell` or `agent` step, a `workflow.yaml` `install-skill` step, or a git step with `--managed-git`. An interactive run asks; an unattended one fails that step and writes nothing. A run that only reads (a check or a report) is never stopped by uncommitted changes. Dry runs are not checked. `workflow resume` checks only a run that stopped before it first wrote (the changes a run made itself don't count); `workflow resume --allow-dirty` skips that.
 </ResponseField>
 
 <ResponseField name="--approve" type="boolean">
@@ -421,7 +421,7 @@ Package runs use the 2.0 engine by default. `codemod run --v1 <package>` (or `CO
 <ResponseField name="--allow-ai" type="boolean">
   <Experimental />
 
-  Let `assess()` from [`codemod/assess`](/community/workflows/reference#assessing-files-with-codemod%2Fassess) send files to the decision model (System One unless configured otherwise). Without it, an interactive run asks before any step runs, and an unattended run that imports `codemod/assess` fails at once. The provider's key comes from the environment (`TYPESAFE_API_KEY`, `OPENAI_API_KEY`); an interactive run without one asks for a key to use for that run only. `workflow resume` checks both again.
+  Let `ask()` from [`codemod/ai`](/community/workflows/reference#asking-about-files-with-ask) send files to the decision model (System One unless configured otherwise). Without it, an interactive run asks before any step runs, and an unattended run that imports `codemod/assess` fails at once. The provider's key comes from the environment (`TYPESAFE_API_KEY`, `OPENAI_API_KEY`); an interactive run without one asks for a key to use for that run only. `workflow resume` checks both again.
 </ResponseField>
 
 <ResponseField name="--agent <ID>" type="string">
@@ -433,7 +433,7 @@ Package runs use the 2.0 engine by default. `codemod run --v1 <package>` (or `CO
 <ResponseField name="--model <PROVIDER/MODEL>" type="string">
   <Experimental />
 
-  The decision model `assess()` uses, e.g. `openai/gpt-6-luna`; a bare model name is System One's (`systemone/jev-latest`). It comes before the model saved in the launcher (`"decisionModel"` in the CLI's `config.json`) and the `DECISION_PROVIDER` / `DECISION_MODEL` variables; a `decision_model` in the package's `codemod.yaml`, or a model named in the `assess()` call, still comes first.
+  The decision model `ask()` uses, e.g. `openai/gpt-6-luna`; a bare model name is System One's (`systemone/jev-latest`). It comes before the model saved in the launcher (`"decisionModel"` in the CLI's `config.json`) and the `DECISION_PROVIDER` / `DECISION_MODEL` variables; a `decision_model` in the package's `codemod.yaml`, or a model named in the `assess()` call, still comes first.
 </ResponseField>
 
 **The launcher (opt-in)**
@@ -505,10 +505,10 @@ A run is unattended when you pass `--no-interactive`, when there is no terminal 
 </ResponseField>
 
 <ResponseField name="--install-skill" type="boolean">
-  **Experimental.** In non-interactive runs, execute `installSkill` steps instead of failing them.
+  **Experimental.** In non-interactive runs, execute a `workflow.yaml`'s `install-skill` steps instead of skipping them.
 
   ```bash
-  npx codemod workflow run -w workflow.ts --no-interactive --install-skill
+  npx codemod workflow run -w workflow.yaml --no-interactive --install-skill
   npx codemod <package-name> --no-interactive --install-skill
   ```
 </ResponseField>
@@ -599,7 +599,7 @@ Runs interrupted before alpha.11 have no started markers, so check for side effe
 </ResponseField>
 
 <ResponseField name="--install-skill" type="boolean">
-  **Experimental.** In non-interactive resumes, execute pending `installSkill` steps.
+  **Experimental.** In non-interactive resumes, execute pending `install-skill` steps.
 
   ```bash
   npx codemod workflow resume --id <ID> --approve --no-interactive --install-skill
@@ -768,7 +768,7 @@ Describe a workflow without running it: what a setup form needs.
 npx codemod workflow inspect -w <workflow.ts|workflow.yaml|directory> [--format json]
 ```
 
-`json` prints `workflow`, `language`, `params` (each declared param's `name`, `type` as written, `optional`, `description` from its doc comment, and `default` from an `@default` tag), `modules` (what it imports), `capabilities` (always empty: callbacks get none), `requestedCapabilities` (what its `codemod.yaml` asks for, which is ignored), `uses` (whether it has `http`, `approval`, `agent`, `shell`, `git`, `codemod`, `install_skill`, `wait` and `assess` calls) and `steps`: each `step(...)` call in the source, with its `label` when it is a string and its `kind`. A step in a loop is listed once. If `inspect` can't tell which task the step will run from its source, its `kind` is `"dynamic"`; `inspect` does not evaluate the workflow to find out.
+`json` prints `workflow`, `language`, `params` (each declared param's `name`, `type` as written, `optional`, `description` from its doc comment, and `default` from an `@default` tag), `modules` (what it imports), `capabilities` (always empty: callbacks get none), `requestedCapabilities` (what its `codemod.yaml` asks for, which is ignored), `uses` (whether it has `http`, `approval`, `agent`, `shell`, `git`, `codemod`, `install_skill` (a `workflow.yaml`'s `install-skill` steps), `wait` calls, and `ask`: whether it may call `ask` from `codemod/ai`, the check `--allow-ai` is for; `assess` is the same value, kept for programs that read it) and `steps`: each `step(...)` call in the source, with its `label` when it is a string and its `kind`. A step in a loop is listed once. If `inspect` can't tell which task the step will run from its source, its `kind` is `"dynamic"`; `inspect` does not evaluate the workflow to find out.
 
 **`workflow send`**
 
@@ -1041,7 +1041,7 @@ Both workflows use [trusted publishers](/community/publishing#trusted-publishers
 </ResponseField>
 
 <ResponseField name="--skill" type="boolean">
-  **Experimental.** Scaffold a skill-only package with a workflow-first template (`workflow.ts` contains `installSkill`) and authored files under `agents/skill/<skill-name>/`.
+  **Experimental.** Scaffold a skill-only package with a workflow-first template (`workflow.yaml` with an `install-skill` step) and authored files under `agents/skill/<skill-name>/`.
 
   The generated `SKILL.md` uses the authored package skill markers:
   - `codemod-compatibility: skill-package-v1`

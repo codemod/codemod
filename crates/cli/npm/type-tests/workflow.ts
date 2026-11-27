@@ -5,13 +5,11 @@ import type TS from "codemod/ast-grep/langs/typescript";
 import { astGrep, parse } from "codemod/ast-grep";
 import type { Codemod } from "codemod/ast-grep";
 import {
-  agent,
   approval,
   codemod,
   fail,
   forEachFile,
   http,
-  installSkill,
   shard,
   shell,
   sleep,
@@ -24,6 +22,11 @@ import {
   type WorkflowContext,
 } from "codemod/workflow";
 import { branch, commit, pullRequest, type PullRequestOptions } from "codemod/git";
+import { agent } from "codemod/ai";
+// @ts-expect-error agent moved to codemod/ai
+import { agent as oldAgent } from "codemod/workflow";
+// @ts-expect-error installSkill was removed: skill packages keep workflow.yaml's install-skill step
+import { installSkill } from "codemod/workflow";
 // @ts-expect-error astGrep moved to codemod/ast-grep
 import { astGrep as oldAstGrep } from "codemod/workflow";
 // @ts-expect-error the git steps moved to codemod/git
@@ -327,7 +330,6 @@ export default async function main({
   await step(codemod("@codemod/jest-to-vitest", { params: {} }));
   const handed = await step(agent("Fix the tests", { maxSteps: 5 }));
   expectType<Equal<typeof handed.handedOff, boolean | undefined>>(true);
-  await step(installSkill({ package: "@codemod/jest-to-vitest", harness: "claude" }));
   await step(branch("codemod/migrate"));
   await step(commit("refactor: migrate", { add: ["src"] }));
   const pr = await step(pullRequest({ title: "Migrate", draft: true }));
@@ -335,6 +337,8 @@ export default async function main({
   const prOptions: PullRequestOptions = { title: "Migrate", base: "main" };
   await step(pullRequest(prOptions));
   void oldAstGrep;
+  void oldAgent;
+  void installSkill;
   void oldBranch;
   void oldCommit;
   void oldPullRequest;

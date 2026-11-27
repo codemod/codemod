@@ -67,11 +67,11 @@ fn count(option: &Option<Value>, name: &str, default: u64, max: u64) -> Result<u
         Some(Value::Number(n)) => match n.as_u64() {
             Some(n) if n <= max => Ok(n),
             _ => Err(format!(
-                "assess(): context.{name} must be true, false or a whole number up to {max}"
+                "ask(): context.{name} must be true, false or a whole number up to {max}"
             )),
         },
         Some(_) => Err(format!(
-            "assess(): context.{name} must be true, false or a whole number"
+            "ask(): context.{name} must be true, false or a whole number"
         )),
     }
 }
@@ -197,7 +197,7 @@ fn inside(root: &Path, path: &str) -> Result<PathBuf, String> {
     let file = root.join(relative_path(path)?);
     match dunce::canonicalize(&file) {
         Ok(real) if real.starts_with(root) => Ok(real),
-        Ok(_) => Err(format!("assess(): '{path}' leads out of the target")),
+        Ok(_) => Err(format!("ask(): '{path}' leads out of the target")),
         // Not on disk: a file an earlier step of a dry run created, read
         // from the overlay.
         Err(_) => Ok(file),
@@ -214,7 +214,7 @@ fn relative_path(path: &str) -> Result<PathBuf, String> {
             .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
     {
         return Err(format!(
-            "assess(): '{path}' must be a path relative to the target, inside it"
+            "ask(): '{path}' must be a path relative to the target, inside it"
         ));
     }
     Ok(candidate.to_path_buf())
@@ -241,7 +241,7 @@ pub(super) fn assemble(
     let text = match text {
         Some(text) => text,
         None => read(overlay.as_deref(), &file)
-            .ok_or_else(|| format!("assess(): cannot read '{path}' in the target"))?,
+            .ok_or_else(|| format!("ask(): cannot read '{path}' in the target"))?,
     };
     let mut graph = Graph::new(&root, overlay.as_deref());
     let mut assembled = Assembled {
@@ -352,7 +352,7 @@ pub(super) fn assemble(
         let target = inside(&root, extra)?;
         if !target.is_file() && read(overlay.as_deref(), &target).is_none() {
             return Err(format!(
-                "assess(): context.extra names '{extra}', which is not a file in the target"
+                "ask(): context.extra names '{extra}', which is not a file in the target"
             ));
         }
         add(

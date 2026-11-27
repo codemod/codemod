@@ -31,8 +31,6 @@ export const {
   http,
   shard,
   codemod,
-  agent,
-  installSkill,
   approval,
 } = createTasks({ callbackId });
 

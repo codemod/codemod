@@ -13,7 +13,7 @@
       "codemod-internal:orchestrator": ["./orchestrator.ts"],
       "codemod-internal:semver": ["./semver.ts"],
       "codemod-internal:dependencies": ["./dependencies.ts"],
-      "codemod-internal:assess": ["./assess.ts"],
+      "codemod-internal:ask": ["./ask.ts"],
       "codemod/workflow": ["./workflow.ts"]
     },
     "noEmit": true,

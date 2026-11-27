@@ -119,7 +119,7 @@ pub(crate) fn validate_package_behavior_structure(
 
     if has_skill_layout && !merged.has_install_skill_steps {
         return Err(anyhow!(
-            "Authored skill files exist under `{}`, but no workflow contains any `install-skill` steps.",
+            "Authored skill files exist under `{}`, but no workflow contains any `install-skill` steps (a workflow.yaml step: workflow.ts has none).",
             AGENTS_SKILL_ROOT_RELATIVE_PATH
         ));
     }

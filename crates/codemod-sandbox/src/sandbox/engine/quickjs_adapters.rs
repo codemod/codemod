@@ -101,6 +101,9 @@ impl Resolver for CodemodModuleResolver {
                 "its state functions were removed: a transform reads values from `options.params` and returns what it found as `{ edit, data }`".to_string(),
             ),
             Some(_) => unavailable("it is not available in this part of a workflow".to_string()),
+            None if rest == "assess" => unavailable(
+                "it moved to codemod/ai, where assess is called ask: import { ask, yesNo } from \"codemod/ai\"".to_string(),
+            ),
             None if rest == "metrics" => unavailable(
                 "it was removed: a transform reports counts by returning `{ edit, data }`".to_string(),
             ),

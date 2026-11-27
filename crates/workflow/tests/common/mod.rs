@@ -123,6 +123,17 @@ impl Harness {
         load_workflow(&path).unwrap_or_else(|e| panic!("load failed: {e}"))
     }
 
+    /// Why `source`, as the workflow file, does not build.
+    #[allow(dead_code)]
+    pub fn build_error(&self, source: &str) -> String {
+        let path = self.bundle.path().join("workflow.ts");
+        fs::write(&path, source).unwrap();
+        match load_workflow(&path) {
+            Ok(_) => panic!("the workflow built"),
+            Err(error) => error.to_string(),
+        }
+    }
+
     pub fn start(&self, source: &str, params: Value) -> RunReport {
         self.start_loaded(self.workflow(source), params, false)
     }
@@ -153,10 +164,15 @@ impl Harness {
 
     /// Run as a test, with steps stopped at or stubbed by `plan`.
     pub fn test(&self, source: &str, plan: TestPlan) -> RunReport {
+        self.test_loaded(self.workflow(source), plan)
+    }
+
+    /// Run a loaded workflow (a workflow.yaml, say) as a test.
+    pub fn test_loaded(&self, workflow: LoadedWorkflow, plan: TestPlan) -> RunReport {
         self.engine
             .start(StartRequest {
                 run_id: None,
-                workflow: self.workflow(source),
+                workflow,
                 target: self.target.path().to_path_buf(),
                 params: Value::Null,
                 name: None,

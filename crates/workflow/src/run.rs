@@ -29,7 +29,7 @@ use rquickjs::{CatchResultExt, Context, Ctx, Function, Module, Object, Promise, 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::build::{Built, ASSESS_MODULE, DEPS_MODULE, FLOW_MODULE, GIT_MODULE};
+use crate::build::{Built, AI_MODULE, DEPS_MODULE, FLOW_MODULE, GIT_MODULE};
 use crate::events::{step_kind, Event, EventSink, StepAt};
 use crate::interaction::Interaction;
 use crate::tasks::{self, TaskContext};
@@ -44,6 +44,9 @@ const PATH_SHIM_MODULE: &str = "codemod-internal:path";
 /// `codemod/ast-grep` in the body and TypeScript workflows' isolates
 /// (`js/ast_grep.ts`): the native module, and `astGrep`.
 pub(crate) const AST_GREP_MODULE: &str = "codemod-internal:ast-grep";
+/// `installSkill`, for the translation of workflow.yaml's `install-skill`
+/// steps (`js/yaml_steps.ts`). Only runs of a workflow.yaml have it.
+pub(crate) const YAML_STEPS_MODULE: &str = "codemod-internal:yaml-steps";
 
 struct BodyPathResolver;
 
@@ -181,7 +184,7 @@ pub(crate) struct RunContext {
     /// A step that could not finish, which decides how the run ends whatever
     /// the body does with the error.
     pub interruption: Mutex<Option<Interruption>>,
-    /// The run's `assess()` calls: usage by step, and the import graph.
+    /// The run's `ask()` calls: usage by step, and the import graph.
     pub assess: crate::assess::RunAssess,
     /// Changes a step planned but has not committed, by position: an
     /// `astGrep` step with a reducer on a host that folds in place (the
@@ -769,31 +772,42 @@ pub(crate) fn execute(built: &Built, run: Arc<RunContext>) -> Result<Ending, Run
     let packages = OxcResolver::new(run.bundle_dir.clone(), None)
         .and_then(|resolver| resolver.data_within(&run.package_dir))
         .map_err(|e| RunError::Runtime(format!("cannot resolve imports: {e}")))?;
+    let mut builtins = BuiltinResolver::default()
+        .with_module(AST_GREP_MODULE)
+        .with_module(ORCHESTRATOR_MODULE)
+        .with_module(SEMVER_MODULE)
+        .with_module(crate::tasks::isolate::ASK_MODULE);
+    let mut builtin_sources = BuiltinLoader::default()
+        .with_module(FLOW_MODULE, crate::js::workflow_module())
+        .with_module(AST_GREP_MODULE, crate::js::ast_grep_module())
+        .with_module(DEPS_MODULE, crate::js::deps_module())
+        .with_module(GIT_MODULE, crate::js::git_module())
+        .with_module(AI_MODULE, crate::js::ai_module())
+        .with_module(crate::tasks::isolate::ASK_MODULE, crate::js::ask_module())
+        .with_module(ORCHESTRATOR_MODULE, crate::js::orchestrator())
+        .with_module(SEMVER_MODULE, crate::js::semver_module())
+        .with_module(PATH_SHIM_MODULE, include_str!("js/path.js"));
+    // Steps of workflow.yaml that workflow.ts has no public function for:
+    // only the translation of a workflow.yaml imports them.
+    if run.v1_compat() {
+        builtins = builtins.with_module(YAML_STEPS_MODULE);
+        builtin_sources =
+            builtin_sources.with_module(YAML_STEPS_MODULE, crate::js::yaml_steps_module());
+    }
     runtime.set_loader(
         (
             codemod_sandbox::sandbox::engine::target_files::WorkflowFsResolver(false),
             // The body's codemod modules: `codemod/<name>`, or `codemod:<name>`.
-            CodemodModuleResolver::new(&["ast-grep", "workflow", "deps", "git", "assess"])
+            CodemodModuleResolver::new(&["ast-grep", "workflow", "deps", "git", "ai"])
                 .providing(vec![("ast-grep", AST_GREP_MODULE.to_string())]),
             BodyPathResolver,
             llrt_resolver,
-            BuiltinResolver::default()
-                .with_module(AST_GREP_MODULE)
-                .with_module(ORCHESTRATOR_MODULE)
-                .with_module(SEMVER_MODULE),
+            builtins,
             QuickJSResolver::new(Arc::new(packages)),
         ),
         (
             llrt_loader.with_module("codemod/ast-grep", AstGrepModule),
-            BuiltinLoader::default()
-                .with_module(FLOW_MODULE, crate::js::workflow_module())
-                .with_module(AST_GREP_MODULE, crate::js::ast_grep_module())
-                .with_module(DEPS_MODULE, crate::js::deps_module())
-                .with_module(GIT_MODULE, crate::js::git_module())
-                .with_module(ASSESS_MODULE, crate::js::assess_module())
-                .with_module(ORCHESTRATOR_MODULE, crate::js::orchestrator())
-                .with_module(SEMVER_MODULE, crate::js::semver_module())
-                .with_module(PATH_SHIM_MODULE, include_str!("js/path.js")),
+            builtin_sources,
             QuickJSLoader,
         ),
     );

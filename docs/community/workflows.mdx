@@ -43,9 +43,8 @@ Code inside steps and callbacks runs in its own isolate, with npm packages and f
 | `astGrep` | ast-grep rules, written as objects or imported from YAML, for `forEachFile`; imported from `codemod/ast-grep` |
 | `shell` | Run shell commands for setup, cleanup or external tools |
 | `http` | Make an HTTP request |
-| `agent` | Hand a prompt to a coding agent |
+| `agent` | Hand a prompt to a coding agent; imported from `codemod/ai` |
 | `codemod` | Run a package from the [Codemod Registry](https://go.codemod.com/registry) |
-| `installSkill` | Install a package's skill into a coding-agent harness |
 | `shard` | [Split a migration into groups](/community/workflows/sharding) by directory, codeowner or custom logic |
 | `approval` | Wait for a person before continuing |
 | `branch`, `commit`, `pullRequest` | Git automation for managed runs, from `codemod/git` |

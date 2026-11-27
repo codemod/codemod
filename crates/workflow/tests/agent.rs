@@ -42,7 +42,8 @@ fn agent_steps_run_the_named_coding_agent() {
     let h = Harness::approving();
     let report = h.start(
         r#"
-import { step, agent } from "codemod/workflow";
+import { step } from "codemod/workflow";
+import { agent } from "codemod/ai";
 export default async function main() {
   return step("Migrate", agent("Migrate the tests", { agent: "codex", systemPrompt: "Be careful." }));
 }
@@ -90,7 +91,8 @@ export default async function main() {
     // An agent that is unknown, or not installed, fails the step.
     let report = h.start(
         r#"
-import { step, agent } from "codemod/workflow";
+import { step } from "codemod/workflow";
+import { agent } from "codemod/ai";
 export default async function main() { await step(agent("x", { agent: "nope" })); }
 "#,
         Value::Null,
@@ -110,7 +112,8 @@ export default async function main() { await step(agent("x", { agent: "nope" }))
     script("amp", format!("touch \"{}\"", launched.display()));
     let report = h.start(
         r#"
-import { step, agent } from "codemod/workflow";
+import { step } from "codemod/workflow";
+import { agent } from "codemod/ai";
 export default async function main() { await step(agent("x", { agent: "amp", autonomy: "read-only" })); }
 "#,
         Value::Null,
@@ -133,7 +136,8 @@ exit 3"#
     h.events.take();
     let report = h.start(
         r#"
-import { step, agent } from "codemod/workflow";
+import { step } from "codemod/workflow";
+import { agent } from "codemod/ai";
 export default async function main() { await step(agent("x", { agent: "claude" })); }
 "#,
         Value::Null,
@@ -161,7 +165,8 @@ export default async function main() { await step(agent("x", { agent: "claude" }
     let unattended = Harness::unattended();
     let report = unattended.start(
         r#"
-import { step, agent } from "codemod/workflow";
+import { step } from "codemod/workflow";
+import { agent } from "codemod/ai";
 export default async function main() { await step(agent("Run this", { agent: "claude" })); }
 "#,
         Value::Null,
@@ -181,7 +186,8 @@ export default async function main() { await step(agent("Run this", { agent: "cl
         listener.set_nonblocking(true).unwrap();
         let source = format!(
             r#"
-import {{ step, agent }} from "codemod/workflow";
+import {{ step }} from "codemod/workflow";
+import {{ agent }} from "codemod/ai";
 export default async function main() {{
   await step(agent("Run this", {{ apiKey: "k", endpoint: "http://{}/v1", tools: ["bash"] }}));
 }}

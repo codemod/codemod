@@ -7,7 +7,7 @@ const MODULES: Readonly<Record<string, string>> = {
   "codemod:workflow": "./workflow.mjs",
   "codemod:deps": "./deps.mjs",
   "codemod:git": "./git.mjs",
-  "codemod:assess": "./assess.mjs",
+  "codemod:ai": "./ai.mjs",
   "codemod:files": "./files.mjs",
   "codemod:ast-grep": "./ast-grep.mjs",
   "codemod:runtime": "./runtime.mjs",
@@ -18,6 +18,19 @@ const MODULES: Readonly<Record<string, string>> = {
 };
 
 export const CODEMOD_MODULES: readonly string[] = Object.keys(MODULES);
+
+/**
+ * Throws, saying where it went, for a codemod module 2.0 replaced:
+ * `codemod/assess` is `codemod/ai`, where `assess` is called `ask`.
+ * @internal
+ */
+export function refuseRemovedModule(specifier: string): void {
+  if (specifier === "codemod/assess" || specifier === "codemod:assess") {
+    throw new Error(
+      `'${specifier}' moved to "codemod/ai", where assess is called ask: import { ask, yesNo, choice, number, list } from "codemod/ai"`,
+    );
+  }
+}
 
 /**
  * The URL an older `codemod:*` specifier resolves to, or undefined.

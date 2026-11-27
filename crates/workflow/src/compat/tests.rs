@@ -398,6 +398,11 @@ fn the_documented_features_translate_and_build() {
         !workflow_import.contains("commit"),
         "git steps imported from codemod/workflow: {workflow_import}"
     );
+    assert!(
+        !workflow_import.contains("agent"),
+        "agent imported from codemod/workflow: {workflow_import}"
+    );
+    expect("import { agent } from \"codemod/ai\";");
     expect("state[\"shards\"] = await step(\"Build shards\", shard({ method: { type: \"directory\", maxFilesPerShard: Number(`${asText(params.pr_size, \"params.pr_size\")}`) }, target: \"./src\", files: { language: \"tsx\" }, filter: (file) => jssgWouldChange(codemodTransform, file, { language: \"tsx\", params }), previous: state[\"shards\"] }));");
     // Git steps share one checkout: the matrix with a pull request runs one
     // value at a time; the one without runs its values together.
@@ -800,6 +805,60 @@ nodes:
     }
 }
 
+/// workflow.ts has no public function to install a skill: a run of the
+/// workflow.yaml takes it from the module only such runs have, and
+/// `codemod workflow upgrade` keeps the workflow.yaml.
+#[test]
+fn install_skill_steps_run_from_the_yaml_and_are_not_upgraded() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workflow.yaml");
+    std::fs::write(
+        &path,
+        r#"
+version: "1"
+nodes:
+  - id: skill
+    name: Skill
+    steps:
+      - name: Install package skill
+        install-skill:
+          package: "@codemod/sample"
+          path: ./agents/skill/sample/SKILL.md
+"#,
+    )
+    .unwrap();
+    let source = translate_file(&path).unwrap().source;
+    assert!(
+        has(
+            &source,
+            "import { installSkill } from \"codemod-internal:yaml-steps\";"
+        ),
+        "{source}"
+    );
+    assert!(
+        !source.contains("installSkill } from \"codemod/workflow\"")
+            && !source.contains(", installSkill"),
+        "{source}"
+    );
+    assert!(
+        has(
+            &source,
+            "installSkill({ package: \"@codemod/sample\", path: \"./agents/skill/sample/SKILL.md\" })"
+        ),
+        "{source}"
+    );
+    build("workflow.yaml", &source).unwrap();
+    let inspection = crate::build::inspect("workflow.yaml", &source).unwrap();
+    assert!(inspection.calls("installSkill"), "{inspection:?}");
+    assert_eq!(inspection.install_skills.len(), 1);
+
+    let error = upgrade_file(&path).unwrap_err();
+    assert!(
+        error.contains("step 'Install package skill' installs an agent skill (install-skill), which workflow.ts has no function for"),
+        "{error}"
+    );
+}
+
 // ---- `codemod workflow upgrade`: plain callbacks ----
 
 /// `upgrade_file` on a package of `files`, checking the result builds.
@@ -820,6 +879,33 @@ fn upgraded(yaml: &str, files: &[(&str, &str)]) -> Translated {
         );
     }
     result
+}
+
+#[test]
+fn an_upgraded_ai_step_imports_agent_from_codemod_ai() {
+    let result = upgraded(
+        r#"
+version: "1"
+nodes:
+  - id: fix
+    name: Fix
+    steps:
+      - name: Ask the agent
+        ai:
+          prompt: "Fix the tests"
+"#,
+        &[],
+    );
+    let source = &result.source;
+    assert!(
+        has(source, "import { agent } from \"codemod/ai\";"),
+        "{source}"
+    );
+    assert!(has(source, "agent(\"Fix the tests\")"), "{source}");
+    assert!(
+        !source.contains("agent } from \"codemod/workflow\""),
+        "{source}"
+    );
 }
 
 const RMDIR_TRANSFORM: &str = "import type { SgRoot } from '@codemod.com/jssg-types/main';\nexport default function transform(root: SgRoot): string | null {\n  return null;\n}\n";

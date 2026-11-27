@@ -33,8 +33,11 @@ use crate::events::Event;
 /// `codemod/workflow` in isolates.
 const ISOLATE_WORKFLOW_MODULE: &str = "codemod-internal:isolate-workflow";
 const ISOLATE_GIT_MODULE: &str = "codemod-internal:isolate-git";
-/// `codemod/assess` in isolates and the workflow body.
-pub(crate) const ASSESS_MODULE: &str = "codemod-internal:assess";
+/// `ask` and the question builders, re-exported by `codemod/ai` in
+/// isolates and the workflow body.
+pub(crate) const ASK_MODULE: &str = "codemod-internal:ask";
+/// `codemod/ai` in isolates.
+const ISOLATE_AI_MODULE: &str = "codemod-internal:isolate-ai";
 /// The globals of steps' and callbacks' isolates (`js/callback_globals.ts`).
 const CALLBACK_GLOBALS_MODULE: &str = "codemod-internal:callback-globals";
 
@@ -152,9 +155,10 @@ pub(crate) fn isolate_modules() -> Vec<(String, String)> {
             JSSG_COMPAT_MODULE.to_string(),
             crate::js::jssg_compat_module().to_string(),
         ),
+        (ASK_MODULE.to_string(), crate::js::ask_module().to_string()),
         (
-            ASSESS_MODULE.to_string(),
-            crate::js::assess_module().to_string(),
+            ISOLATE_AI_MODULE.to_string(),
+            crate::js::isolate_ai_module().to_string(),
         ),
         (
             CALLBACK_GLOBALS_MODULE.to_string(),
@@ -177,7 +181,7 @@ pub(crate) fn isolate_modules() -> Vec<(String, String)> {
 }
 
 /// Steps, callbacks and the files they import may import `codemod/deps`
-/// and `codemod/assess`, and `codemod/workflow` and `codemod/git` for
+/// and `codemod/ai` (`ask`; `agent` only from the body), and `codemod/workflow` and `codemod/git` for
 /// helpers they share with the body, and `codemod/compat` for 1.x jssg
 /// transforms. In TypeScript workflows `codemod/ast-grep` also has
 /// `astGrep`, as in the body, and its `jssgTransform` only runs inside a
@@ -195,7 +199,7 @@ pub(crate) fn isolate_codemod_modules(v1: bool) -> Vec<(&'static str, String)> {
         ("workflow", workflow.to_string()),
         ("git", ISOLATE_GIT_MODULE.to_string()),
         ("deps", DEPENDENCIES_MODULE.to_string()),
-        ("assess", ASSESS_MODULE.to_string()),
+        ("ai", ISOLATE_AI_MODULE.to_string()),
         ("compat", JSSG_COMPAT_MODULE.to_string()),
     ];
     if v1 {
@@ -300,8 +304,8 @@ pub(crate) fn set_jssg_transform_gate(
 pub(crate) const SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Start one isolate, with `__dependencyHost` installed for
-/// `codemod-internal:dependencies`, and `__assessHost` for `codemod/assess`
-/// when the step may assess (`forEachFile` callbacks and function steps).
+/// `codemod-internal:dependencies`, and `__assessHost` for `ask()` of
+/// `codemod/ai` when the step may ask (`forEachFile` callbacks and function steps).
 pub(crate) async fn start(
     options: WorkerOptions<OxcResolver>,
     registry: Option<Arc<dyn Registry>>,

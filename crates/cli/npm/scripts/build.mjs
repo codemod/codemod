@@ -30,9 +30,9 @@ writeIfChanged(
       .replace('from "codemod-internal:orchestrator"', 'from "./orchestrator.mts"'),
 );
 writeIfChanged(
-  here("../src/runtime/assess-core.mts"),
-  GENERATED.replace("orchestrator.ts", "assess.ts") +
-    readFileSync(here("../../../workflow/src/js/assess.ts"), "utf8"),
+  here("../src/runtime/ask-core.mts"),
+  GENERATED.replace("orchestrator.ts", "ask.ts") +
+    readFileSync(here("../../../workflow/src/js/ask.ts"), "utf8"),
 );
 writeIfChanged(
   here("../src/runtime/orchestrator-version.mts"),

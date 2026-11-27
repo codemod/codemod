@@ -81,7 +81,7 @@ pub struct HelloSettings {
     pub capabilities: Vec<String>,
     pub managed_git: bool,
     pub agent: Option<String>,
-    /// `provider/model`, for `codemod/assess`.
+    /// `provider/model`, for `ask` of `codemod/ai`.
     pub decision_model: Option<String>,
     /// `--approve`: every approval is given.
     pub approve_all: bool,

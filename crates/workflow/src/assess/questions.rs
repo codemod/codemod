@@ -1,4 +1,4 @@
-//! The questions of an `assess()` call, as `yesNo`, `choice`, `number` and
+//! The questions of an `ask()` call, as `yesNo`, `choice`, `number` and
 //! `list` build them, and the typed answers made of what the model said.
 //!
 //! Decision APIs take yes/no, choice and score questions. `number` is a
@@ -95,27 +95,27 @@ impl Asked {
     pub fn read(questions: &Value) -> Result<Self, String> {
         let Value::Object(map) = questions else {
             return Err(
-                "assess(): questions must be an object of questions by id, such as { handlesErrors: yesNo(\"...\") }"
+                "ask(): questions must be an object of questions by id, such as { handlesErrors: yesNo(\"...\") }"
                     .into(),
             );
         };
         if map.is_empty() {
-            return Err("assess(): questions must have at least one question".into());
+            return Err("ask(): questions must have at least one question".into());
         }
         let mut read = Vec::new();
         for (index, (id, spec)) in map.iter().enumerate() {
-            let at = |message: String| format!("assess(): question '{id}': {message}");
+            let at = |message: String| format!("ask(): question '{id}': {message}");
             if id.trim().is_empty() {
-                return Err("assess(): a question id must not be empty".into());
+                return Err("ask(): a question id must not be empty".into());
             }
             if id.starts_with(RESERVED_PREFIX)
                 || ["__proto__", "constructor", "prototype"].contains(&id.as_str())
             {
-                return Err(format!("assess(): '{id}' cannot be a question id"));
+                return Err(format!("ask(): '{id}' cannot be a question id"));
             }
             let spec: Spec = serde_json::from_value(spec.clone()).map_err(|e| {
                 at(format!(
-                    "{e}; build questions with yesNo, choice, number or list from codemod/assess"
+                    "{e}; build questions with yesNo, choice, number or list from codemod/ai"
                 ))
             })?;
             read.push((id.clone(), question(index, id, spec).map_err(at)?));

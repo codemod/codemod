@@ -59,7 +59,7 @@ pub(crate) fn call(
     call_with(task, callback, captures, args, false)
 }
 
-/// [`call`], where a function step (`assess`) may call `assess()`.
+/// [`call`], where a function step (`assess`) may call `ask()`.
 fn call_with(
     task: &TaskContext<'_>,
     callback: &str,

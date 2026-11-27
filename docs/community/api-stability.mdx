@@ -20,13 +20,13 @@ Look for `@experimental` in TypeScript, an **Experimental** badge or callout in 
 - JSSG: `codemod/ast-grep` parsing, `SgRoot` and `SgNode` (apart from the semantic APIs), and `codemod/runtime` helpers.
 - CLI: `run`, `workflow run/resume/status/list/cancel/validate/upgrade`, `resume --approve/--rerun-step/--skip-step`, `jssg run/test`, `publish`, `search`, `login/logout/whoami`, `telemetry on/off/status`, and `init --no-interactive` for workflow packages.
 - Automation: `--control stdio`, the `codemod/protocol` v1 JSONL protocol, `status` and `list` with `--format json`, and exit codes `0`, `1`, `2`, and `3`, including `fail({ exitCode })`.
-- Compatibility: YAML `shard` behavior and on-the-fly upgrades when running 1.x packages. The TypeScript emitted by the translator is not a stable API.
+- Compatibility: YAML `shard` behavior, `install-skill` steps in `workflow.yaml` (workflow.ts has no equivalent), and on-the-fly upgrades when running 1.x packages. The TypeScript emitted by the translator is not a stable API.
 
 ## Experimental in 2.0
 
-- Workflow APIs: `http()`, `agent`, `installSkill`, `sleep`, `waitForEvent`, and the TypeScript `shard(...)` signature.
+- Workflow APIs: `http()`, `sleep`, `waitForEvent`, and the TypeScript `shard(...)` signature.
 - Semantic APIs: `definition()` and `references()`.
-- Package APIs: `codemod/assess`, `codemod/llm`, `codemod/deps`, `codemod/git`, `codemod/testing`, `codemod/host`, `codemod/vite`, and `codemod/register`.
+- Package APIs: `codemod/ai` (`agent`, and `ask` with its question builders), `codemod/llm`, `codemod/deps`, `codemod/git`, `codemod/testing`, `codemod/host`, `codemod/vite`, and `codemod/register`.
 - CLI: `workflow attach`, `inspect` (including its JSON output), `send`, `ai`, `mcp`, package skills, `--managed-git`, and the launcher.
 
 ## 1.x compatibility

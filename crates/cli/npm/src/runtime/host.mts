@@ -160,7 +160,7 @@ export interface HostRunOptions {
   /** Stops the run. */
   signal?: AbortSignalLike;
   /**
-   * The decision model `codemod/assess` asks, over what the workflow's
+   * The decision model `ask` of `codemod/ai` asks, over what the workflow's
    * codemod.yaml, the user config and the environment choose. `apiKey` and
    * `baseUrl` are for whichever provider answers.
    */
@@ -716,7 +716,7 @@ async function forEachFile(
           failures: allFailures,
         },
   };
-  // What the step's `assess()` calls used, as the CLI reports it.
+  // What the step's `ask()` calls used, as the CLI reports it.
   if (committed.assessed !== undefined) {
     (result.result as Record<string, Json>).assessed = committed.assessed;
   }
