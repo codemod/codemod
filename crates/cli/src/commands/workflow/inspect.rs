@@ -78,6 +78,7 @@ pub async fn handler(args: &Command) -> Result<()> {
             "optional": param.optional,
             "description": param.description,
             "default": param.default,
+            "secret": param.secret,
         })).collect::<Vec<_>>(),
         "modules": modules,
         // Callbacks get no capabilities: kept for programs that read it.
@@ -131,6 +132,9 @@ fn print_text(described: &Value) {
             );
             if !param["default"].is_null() {
                 line.push_str(&format!(" = {}", param["default"]));
+            }
+            if param["secret"] == true {
+                line.push_str("  [secret]");
             }
             if let Some(description) = param["description"].as_str() {
                 line.push_str(&format!("  ({description})"));

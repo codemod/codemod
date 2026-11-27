@@ -149,6 +149,9 @@ pub(crate) struct RunContext {
     /// package's languages and skill are read from here.
     pub package_dir: PathBuf,
     pub params: serde_json::Value,
+    /// The secrets the run knows, kept out of what it records and reports
+    /// (see [`crate::redact`]). Shared with nested codemods.
+    pub redactor: Arc<crate::redact::Redactor>,
     pub dry_run: bool,
     /// When the run started, in milliseconds since the epoch: where the
     /// workflow body's clock starts.
@@ -385,6 +388,7 @@ impl RunContext {
             workflow_path,
             package_dir,
             params,
+            redactor: Arc::clone(&self.redactor),
             dry_run: self.dry_run,
             started_at: self.started_at,
             callbacks,
@@ -761,7 +765,7 @@ impl StepClock {
 type Settlement = (u32, Result<String, String>);
 
 pub(crate) fn execute(built: &Built, run: Arc<RunContext>) -> Result<Ending, RunError> {
-    let recorded = run.store.load_steps(&run.run_id)?;
+    let recorded = replay_history(&run, run.store.load_steps(&run.run_id)?);
 
     let runtime = Runtime::new().map_err(|e| RunError::Runtime(e.to_string()))?;
     let context = Context::full(&runtime).map_err(|e| RunError::Runtime(e.to_string()))?;
@@ -883,6 +887,42 @@ pub(crate) fn execute(built: &Built, run: Arc<RunContext>) -> Result<Ending, Run
         drive(&ctx, &run, promise, &receiver, &in_flight, &interruptible)
     });
     Ok(ending)
+}
+
+/// Recorded steps as the workflow body replays them: secrets the run knows
+/// filled in again, so steps match their records and results are what they
+/// were. A finished step whose result keeps a marker the run cannot fill in
+/// (a value that was never kept, such as an `http()` response's
+/// `set-cookie`) is replayed with the marker, and the run says so.
+pub(crate) fn replay_history(run: &RunContext, recorded: Vec<StepRecord>) -> Vec<StepRecord> {
+    recorded
+        .iter()
+        .map(|step| {
+            let restored = run.redactor.restore_step(step);
+            let finished = matches!(step.status, StepStatus::Succeeded | StepStatus::Partial);
+            if finished {
+                let left = restored
+                    .result
+                    .as_ref()
+                    .map(|result| crate::redact::sources_in(&result.to_string()))
+                    .unwrap_or_default();
+                if !left.is_empty() {
+                    run.events.emit(Event::RunLog {
+                        line: format!(
+                            "step '{}' replays its recorded result, in which {} stands for a value that was not kept",
+                            restored.label,
+                            left.iter()
+                                .map(|source| crate::redact::marker(source))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ),
+                        step: run.key_prefix.clone(),
+                    });
+                }
+            }
+            restored
+        })
+        .collect()
 }
 
 fn install_host<'js>(

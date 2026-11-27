@@ -109,7 +109,10 @@ export interface WorkflowModule {
 export interface HostRunOptions {
   /** The directory the workflow changes. Default: the current directory. */
   target?: string;
-  /** The workflow's parameters. */
+  /**
+   * The workflow's parameters. With `resume`, the secret ones (`@secret`)
+   * again: a run does not store them.
+   */
   params?: Record<string, JsonValue>;
   /** A name for the run, where runs are listed. */
   name?: string;

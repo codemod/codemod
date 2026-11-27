@@ -97,7 +97,11 @@ impl TaskContext<'_> {
             stop: Some(Arc::clone(&self.cancel)),
             trusted: self.run.trusted,
         };
-        let decision = self.run.interaction.ask(&ask, approval);
+        // The person sees, and the journal keeps, markers for known secrets.
+        let decision = self
+            .run
+            .interaction
+            .ask(&ask, &self.run.redactor.approval(approval));
         if decision == Decision::Deferred {
             self.run.halt.wait_for(ask.id);
         }

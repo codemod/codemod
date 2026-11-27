@@ -52,6 +52,11 @@ pub(crate) struct Request {
 
 pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
     let run = task.run;
+    // Not in the step's key (the orchestrator leaves it out), and kept out
+    // of what the agent's output puts in the run's events and records.
+    if let Some(key) = &request.api_key {
+        run.redactor.add("agent.apiKey", key);
+    }
     if run.dry_run {
         task.log("skipped: agents do not run in a dry run");
         return Ok(TaskOutcome::new(json!({ "skipped": true })));

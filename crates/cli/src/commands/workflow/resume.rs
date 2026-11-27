@@ -45,6 +45,11 @@ pub struct Command {
     #[arg(long, value_name = "STEP_ID")]
     skip_step: Vec<u64>,
 
+    /// Give a secret parameter again (key=value): a run does not store parameters marked
+    /// secret, so resuming one that has them needs them. Repeat for more
+    #[arg(long = "param", value_name = "KEY=VALUE", action = clap::ArgAction::Append)]
+    params: Vec<String>,
+
     /// Let branch, commit and pull request steps change the git repository (experimental)
     #[arg(long)]
     managed_git: bool,
@@ -104,6 +109,11 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
         .cloned()
         .collect();
     args.flags.warn_deprecated_capabilities();
+    // Secret parameters are text: kept as given.
+    let secret_params = butterflow_core::utils::parse_params_keeping_text(&args.params, |_| true)
+        .map_err(|e| anyhow::anyhow!("Failed to parse parameters: {e}"))?
+        .into_iter()
+        .collect();
     let outcome = workflow_exec::resume(
         &args.id,
         ExecSettings {
@@ -114,6 +124,7 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
             rerun_steps: args.rerun_step.clone(),
             skip_steps: args.skip_step.clone(),
             allow_dirty: args.allow_dirty,
+            secret_params,
             ..args.flags.settings(
                 std::collections::HashSet::new(),
                 create_registry_client(None)?,

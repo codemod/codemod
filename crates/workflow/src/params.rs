@@ -18,6 +18,11 @@ pub struct DeclaredParam {
     /// Its doc comment's `@default` tag: JSON when it parses as JSON
     /// (`@default 2`, `@default "api"`), else the text.
     pub default: Option<serde_json::Value>,
+    /// Its doc comment has a `@secret` tag: the value is a credential. The
+    /// run uses it, but records, events and logs show
+    /// `[redacted:param.<name>]` in its place, and a resume takes it again
+    /// (`--param`).
+    pub secret: bool,
 }
 
 /// The parameters `source` declares, in declaration order; none when it
@@ -68,7 +73,7 @@ pub fn declared_params(source: &str) -> Vec<DeclaredParam> {
                     })
                     .unwrap_or_default();
                 let start = property.span.start;
-                let (description, default) = program
+                let (description, default, secret) = program
                     .comments
                     .iter()
                     .rfind(|comment| comment.span.end <= start)
@@ -87,6 +92,7 @@ pub fn declared_params(source: &str) -> Vec<DeclaredParam> {
                     optional: property.optional,
                     description,
                     default,
+                    secret,
                 })
             })
             .collect();
@@ -154,9 +160,9 @@ fn extract_context_type(source: &str) -> Option<&str> {
     None
 }
 
-/// A doc comment's text, without the comment markers and tags, and its
-/// `@default` value.
-fn doc(comment: &str) -> (Option<String>, Option<serde_json::Value>) {
+/// A doc comment's text, without the comment markers and tags, its
+/// `@default` value, and whether it has a `@secret` tag.
+fn doc(comment: &str) -> (Option<String>, Option<serde_json::Value>, bool) {
     let body = comment
         .strip_prefix("/**")
         .or_else(|| comment.strip_prefix("/*"))
@@ -165,12 +171,15 @@ fn doc(comment: &str) -> (Option<String>, Option<serde_json::Value>) {
         .unwrap_or(comment);
     let mut text = Vec::new();
     let mut default = None;
+    let mut secret = false;
     for line in body
         .lines()
         .map(|line| line.trim().trim_start_matches('*').trim())
         .filter(|line| !line.is_empty())
     {
-        if let Some(value) = line.strip_prefix("@default") {
+        if line == "@secret" || line.starts_with("@secret ") {
+            secret = true;
+        } else if let Some(value) = line.strip_prefix("@default") {
             let value = value.trim();
             default = Some(
                 serde_json::from_str(value)
@@ -181,7 +190,49 @@ fn doc(comment: &str) -> (Option<String>, Option<serde_json::Value>) {
         }
     }
     let text = text.join(" ");
-    ((!text.is_empty()).then_some(text), default)
+    ((!text.is_empty()).then_some(text), default, secret)
+}
+
+/// The names of the parameters a workflow file marks as secret: `@secret`
+/// in a `workflow.ts` parameter's doc comment, `secret: true` on a
+/// workflow.yaml string parameter. None when the file cannot be read.
+pub fn secret_params(workflow: &std::path::Path) -> Vec<String> {
+    let Ok(source) = std::fs::read_to_string(workflow) else {
+        return Vec::new();
+    };
+    if crate::engine::is_typescript(workflow) {
+        return secret_params_in(&source);
+    }
+    let Ok(parsed) = serde_yaml::from_str::<butterflow_models::Workflow>(&source) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = parsed
+        .params
+        .map(|params| params.schema.properties)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(_, property)| {
+            matches!(
+                property.schema,
+                butterflow_models::schema::SimpleSchemaType::String {
+                    secret: Some(true),
+                    ..
+                }
+            )
+        })
+        .map(|(name, _)| name)
+        .collect();
+    names.sort();
+    names
+}
+
+/// The names of the parameters `source` (a `workflow.ts`) marks `@secret`.
+pub fn secret_params_in(source: &str) -> Vec<String> {
+    declared_params(source)
+        .into_iter()
+        .filter(|param| param.secret)
+        .map(|param| param.name)
+        .collect()
 }
 
 /// The modules `source` imports, as written, in source order without
@@ -239,6 +290,7 @@ export default async function main({ params }: WorkflowContext<Options>) {}
                     optional: true,
                     description: Some("Only migrate this package, e.g. \"api\".".into()),
                     default: None,
+                    secret: false,
                 },
                 DeclaredParam {
                     name: "agent".into(),
@@ -246,6 +298,7 @@ export default async function main({ params }: WorkflowContext<Options>) {}
                     optional: true,
                     description: Some("Hand leftovers to an agent.".into()),
                     default: Some(serde_json::json!(false)),
+                    secret: false,
                 },
                 DeclaredParam {
                     name: "level".into(),
@@ -253,6 +306,7 @@ export default async function main({ params }: WorkflowContext<Options>) {}
                     optional: false,
                     description: Some("A required one.".into()),
                     default: None,
+                    secret: false,
                 },
             ]
         );
@@ -300,6 +354,31 @@ export { x } from "codemod/git";
         }
         let source = "interface Params {\n  version: string;\n  count?: number;\n  mode?: \"a\" | \"b\";\n  flag: boolean | string;\n}\nexport default async function main() {}";
         assert_eq!(string_params(source), ["version", "mode"]);
+    }
+
+    #[test]
+    fn a_secret_tag_marks_a_param_secret() {
+        let source = "interface Params {\n  /**\n   * The registry token.\n   * @secret\n   */\n  token: string;\n  /** Not one. */\n  name?: string;\n}\nexport default async function main() {}";
+        let params = declared_params(source);
+        assert!(params[0].secret);
+        assert_eq!(
+            params[0].description.as_deref(),
+            Some("The registry token.")
+        );
+        assert!(!params[1].secret);
+        assert_eq!(secret_params_in(source), ["token"]);
+    }
+
+    #[test]
+    fn a_yaml_string_param_with_secret_true_is_secret() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workflow.yaml");
+        std::fs::write(
+            &path,
+            "version: \"1\"\nparams:\n  schema:\n    token:\n      type: string\n      secret: true\n    name:\n      type: string\nnodes: []\n",
+        )
+        .unwrap();
+        assert_eq!(secret_params(&path), ["token"]);
     }
 
     #[test]

@@ -1166,7 +1166,7 @@ export function createRuntime(host: Host) {
       throw new TypeError(`${described}: expected a task such as forEachFile(...) or a function`);
     }
 
-    const key = canonical([label ?? null, content]);
+    const key = canonical([label ?? null, keyed(content)]);
     if (closed) return new Promise<Json>(() => {});
     const { position, entry: prior } = claim(label, key, content);
     const name = label ?? defaultLabel(position, content);
@@ -1539,6 +1539,42 @@ function truncate(text: unknown, length = 60): string {
 
 function canonical(value: unknown): string {
   return JSON.stringify(sortKeys(value));
+}
+
+/**
+ * A task as its step's key has it: credentials left out, since the key is
+ * recorded. An agent step's `apiKey`, and the values of an http step's
+ * credential headers given as text (`Authorization`, `Cookie`, ...), do not
+ * say which step it is; changing them does not make it another step.
+ */
+function keyed(content: TaskContent): TaskContent {
+  if (content.kind === "agent" && content.apiKey !== undefined) {
+    return { ...content, apiKey: "[redacted:agent.apiKey]" };
+  }
+  if (content.kind === "http" && isRecord(content.headers)) {
+    const headers: Record<string, unknown> = {};
+    let changed = false;
+    for (const [name, value] of Object.entries(content.headers)) {
+      if (typeof value === "string" && isCredentialHeader(name)) {
+        headers[name] = "[redacted:http.header]";
+        changed = true;
+      } else {
+        headers[name] = value;
+      }
+    }
+    if (changed) return { ...content, headers };
+  }
+  return content;
+}
+
+/** Keep in step with `is_credential_header` in `tasks/http.rs`. */
+function isCredentialHeader(name: string): boolean {
+  const lower = name.toLowerCase();
+  return (
+    ["authorization", "proxy-authorization", "cookie", "x-api-key", "api-key"].includes(lower) ||
+    lower.includes("token") ||
+    lower.includes("secret")
+  );
 }
 
 function sortKeys(value: unknown): unknown {

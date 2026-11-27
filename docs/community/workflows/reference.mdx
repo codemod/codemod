@@ -1005,6 +1005,26 @@ export default async function main({ params }: { params: { team?: string } }) {
 }
 ```
 
+### Secret parameters
+
+Mark a parameter that holds a credential with `@secret` in its doc comment (in workflow.yaml, `secret: true` on a string parameter). The workflow gets the value as usual, but the run doesn't store it: the run's record, step records, events (`--format jsonl`, the journal `workflow attach` reads) and the questions it asks show `[redacted:param.token]` in its place.
+
+```ts
+interface Params {
+  /**
+   * Token for the internal registry.
+   * @secret
+   */
+  token: string;
+}
+```
+
+A resumed run needs the value again: `codemod workflow resume --id <ID> --param token=...`. Without it, the resume stops before anything runs and names the parameters to pass.
+
+The run also leaves out other credentials it knows of: the values of environment variables named like credentials (`GITHUB_TOKEN`, `NPM_TOKEN`, `*_API_KEY`, `*_SECRET`, `*_PASSWORD`, ...) wherever they turn up in output, `http()` header values read with `{ env }` or given for `Authorization`, `Cookie` and similar headers, `set-cookie` in recorded responses, and an `agent()` step's `apiKey`. A resumed run gets environment values back from the environment, so set those variables again before resuming. A response's `set-cookie` and a step's `apiKey` aren't kept at all: a replayed step gets `[redacted:...]` in their place, and the run says so.
+
+Only those values are left out. A credential in a parameter that isn't marked secret, read from a file, or printed in another form (encoded, split up) is stored like any other output. Values shorter than 4 characters (8 for environment variables) aren't searched for in output. Runs recorded before this release keep what they stored, and nothing cleans them up: delete those you no longer need from the run store (`codemod/runs/<run-id>` in your data directory, such as `~/.local/share` on Linux or `~/Library/Application Support` on macOS), and rotate any credential you passed to them.
+
 ## Approvals
 
 `await step(approval("Ship it?"))` asks before continuing.

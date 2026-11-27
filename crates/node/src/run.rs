@@ -149,6 +149,13 @@ impl Run {
                         .into_iter()
                         .map(u64::from)
                         .collect(),
+                    // Secret parameters, which the run does not store.
+                    params: options
+                        .params
+                        .as_ref()
+                        .and_then(Value::as_object)
+                        .cloned()
+                        .unwrap_or_default(),
                     ..Default::default()
                 },
             ),

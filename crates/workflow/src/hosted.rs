@@ -92,7 +92,10 @@ impl Engine {
         // Runs opened here never check for uncommitted changes, and do not
         // continue canceled or rejected runs.
         let execution = self.begin_resumed(record, callbacks, NODE_HOST, options)?;
-        let history = execution.context.store.load_steps(run_id)?;
+        let history = crate::run::replay_history(
+            &execution.context,
+            execution.context.store.load_steps(run_id)?,
+        );
         Ok(HostedRun::new(execution, history))
     }
 }
@@ -119,7 +122,7 @@ impl HostedRun {
         match execution.save_ending(&ending) {
             Ok(steps) => Ok(RunReport {
                 run: execution.record.clone(),
-                ending,
+                ending: self.context.redactor.ending(&ending),
                 steps,
             }),
             Err(error) => {
