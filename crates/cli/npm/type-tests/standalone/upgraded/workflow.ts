@@ -6,7 +6,8 @@ import removeDependenciesTransform from "./src/remove-dependencies.ts";
 import reportTransform, { getSelector as reportSelector } from "./src/report.ts";
 import rmdirTransform from "./src/rmdir.ts";
 import * as moveStylesTransform from "./src/move-styles.ts";
-import { jssgFile, jssgWouldChange } from "codemod-internal:jssg-compat";
+import * as updateImportersTransform from "./src/update-importers.ts";
+import { jssgFile, jssgWouldChange } from "codemod/compat";
 
 type Params = Record<string, string>;
 
@@ -64,6 +65,12 @@ export default async function main({ params, target }: WorkflowContext<Params>) 
     "Move styles",
     forEachFile({ include: ["**/*.less"], language: "css" }, (file) =>
       jssgFile(moveStylesTransform, file, { params }),
+    ),
+  );
+  await step(
+    "Update importers",
+    forEachFile({ include: ["**/*.less"], language: "css" }, (file) =>
+      jssgFile(updateImportersTransform, file, { params }),
     ),
   );
   await step(

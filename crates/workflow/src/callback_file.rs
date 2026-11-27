@@ -94,6 +94,7 @@ pub async fn run_callback_file(request: CallbackFileRequest) -> Result<CallbackF
         semantic_provider,
         pending_files: None,
         legacy_fs: false,
+        compat_entry: None,
     };
     let worker = isolate::start(options, None, None).await?;
     let sandbox = &worker;
@@ -136,7 +137,7 @@ pub async fn run_callback_file(request: CallbackFileRequest) -> Result<CallbackF
         return Err(failure.message);
     }
     if !effects.other_files.is_empty() {
-        return Err("jssgTransform() is not supported in forEachFile callbacks yet; change each file from its own callback".to_string());
+        return Err("a 1.x transform changed other files with jssgTransform, which a callback test does not keep: test the transform itself with codemod jssg test".to_string());
     }
     let mut run = CallbackFileRun {
         output: outcome.has_output.then_some(outcome.output),

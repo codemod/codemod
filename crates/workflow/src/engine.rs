@@ -806,6 +806,7 @@ impl Engine {
             stopped: AtomicBool::new(false),
             interruption: Mutex::new(None),
             assess: Default::default(),
+            staged: Default::default(),
             write_gate,
         });
         if record.settings.managed_git {

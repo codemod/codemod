@@ -1,17 +1,31 @@
-// `codemod-internal:jssg-compat`: a jssg transform module (the default
-// export `transform(root, options)`, and optionally `getSelector`) run from a
+// `codemod/compat`: a codemod 1.x jssg transform module (the default export
+// `transform(root, options)`, and optionally `getSelector`) run from a
 // `forEachFile` callback, as workflow.yaml's `js-ast-grep` step ran it.
 //
 // The YAML translation uses it: workflow.yaml runs, and what
 // `codemod workflow upgrade` writes for a transform a plain callback cannot
-// call (one that uses `root.rename()` or `jssgTransform`). This is an internal
-// adapter, not a public TypeScript API. Upgraded workflows call other
-// transforms from plain callbacks.
+// call (one that uses `root.rename()` or `jssgTransform`). It is for
+// migrating 1.x packages only; upgraded workflows call other transforms from
+// plain callbacks. Workflows `upgrade` wrote before it existed import it as
+// `codemod-internal:jssg-compat`, which is the same module.
+//
+// It gives a transform nothing a callback does not have: the same file,
+// target and sandbox. workflow.yaml's `fs` and workflow state belong to the
+// run, not to this module: in a TypeScript workflow a transform gets neither,
+// whatever options it is given (tasks/isolate.rs).
 // What it reproduces: the root the transform gets (with the step's semantic
 // analysis), `options.params`, `options.matrixValues`, `options.language`,
 // `options.targetDir` and `options.matches` (from `getSelector`, whose files
 // without a match are skipped), a string, `null` or `{ edit, data }` result,
 // `root.rename(path)`, and `jssgTransform` on other files.
+//
+// In a TypeScript workflow, `jssgTransform` from `codemod/ast-grep` throws
+// (js/ast_grep.ts) except in a transform this module is given as a file's
+// namespace import (`import * as t from "./t.ts"`, then `jssgFile(t, file)`):
+// the build has such a transform, and the files it imports, loaded apart
+// from workflow code, with the native module (build.rs, `compat_entry`).
+// The engine lets it run only while `begin` holds the callback's file, one
+// file at a time per worker (tasks/for_each_file.rs).
 //
 // `jssgTransform` changes other files from a transform. The engine keeps
 // those changes with the step's other unwritten changes (`__jssgCompatHost`,
@@ -39,6 +53,12 @@ interface CompatHost {
    * has it now. With `discard`, what the transform changes is dropped.
    */
   begin(path: string, discard: boolean): string | null;
+  /** The transform is done: its `jssgTransform` calls refuse from now on. */
+  end(): void;
+}
+
+function end(): void {
+  (globalThis as { __jssgCompatHost?: CompatHost }).__jssgCompatHost?.end();
 }
 
 /** The file a `forEachFile` callback gets. */
@@ -183,6 +203,7 @@ export async function jssgFile(
   try {
     applied = await apply(module, file, options);
   } finally {
+    end();
     // Locks a 1.x transform took and did not release.
     v1.__codemodV1Host?.releaseAll();
   }
@@ -205,7 +226,13 @@ export async function jssgWouldChange(
 ): Promise<true | "matched" | undefined> {
   if (!underBase(file.path, options.basePath)) return undefined;
   // As the YAML engine's shard prescan did: the transform sees a dry run.
-  const applied = await apply(module, begin(file, true), { ...options, dryRun: true });
+  const taken = begin(file, true);
+  let applied: Applied;
+  try {
+    applied = await apply(module, taken, { ...options, dryRun: true });
+  } finally {
+    end();
+  }
   if (applied.text !== undefined || applied.renamed !== undefined) return true;
   if (!applied.skipped && "getSelector" in module) return "matched";
   return undefined;

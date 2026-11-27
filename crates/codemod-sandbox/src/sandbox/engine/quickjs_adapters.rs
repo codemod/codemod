@@ -66,6 +66,8 @@ impl CodemodModuleResolver {
 
     /// Resolve each named codemod module (`workflow` for `codemod/workflow`
     /// and `codemod:workflow`) to the module the runtime's loaders provide.
+    /// A provided module that imports its own name gets the runtime's module
+    /// of that name, so it can wrap it: `codemod/ast-grep` in workflows.
     pub fn providing(mut self, provided: Vec<(&'static str, String)>) -> Self {
         self.provided = provided;
         self
@@ -83,7 +85,10 @@ impl Resolver for CodemodModuleResolver {
         let unavailable = |why: String| Err(Error::new_loading_message(name, why));
         // By name, so a runtime may also provide a module that is not one of
         // the codemod modules (`metrics`, for codemod 1.x packages).
-        let provided = self.provided.iter().find(|(named, _)| *named == rest);
+        let provided = self
+            .provided
+            .iter()
+            .find(|(named, target)| *named == rest && target != base);
         if let Some((_, target)) = provided {
             return Ok(target.clone());
         }
@@ -137,11 +142,123 @@ macro_rules! with_codemod_modules {
     }};
 }
 
+/// Ends the names of the modules loaded for codemod 1.x transforms, and
+/// starts what the specifiers that load them end with: see
+/// [`CompatGraphResolver`].
+pub const COMPAT_GRAPH_MARK: &str = "?codemod-compat";
+
+/// Codemod 1.x transforms a host runs (`jssgFile` from `codemod/compat` in
+/// workflows) get their own copy of the files they import, apart from the
+/// modules the rest of the code loads, and in it `codemod/ast-grep` (and
+/// `codemod:ast-grep`) is the runtime's own module, with `jssgTransform`.
+///
+/// A file enters this graph only through a specifier that ends with
+/// `entry`: [`COMPAT_GRAPH_MARK`], `=`, and a secret the host writes in the
+/// imports of its own modules, which no other code can read. The files a
+/// module in the graph imports, relatively or from packages, are loaded
+/// again under names that end with the mark; other modules (the runtime's,
+/// in-memory ones) are the same as everywhere. Anything else that names the
+/// mark is refused, so code outside the graph cannot load a module into it,
+/// nor import one of its modules.
+pub struct CompatGraphResolver<R> {
+    inner: R,
+    entry: Option<String>,
+}
+
+impl<R> CompatGraphResolver<R> {
+    pub fn new(inner: R, entry: Option<String>) -> Self {
+        Self { inner, entry }
+    }
+}
+
+impl<R: Resolver> Resolver for CompatGraphResolver<R> {
+    fn resolve(&mut self, ctx: &Ctx<'_>, base: &str, name: &str) -> Result<String> {
+        if !name.contains(COMPAT_GRAPH_MARK) && !base.contains(COMPAT_GRAPH_MARK) {
+            return self.inner.resolve(ctx, base, name);
+        }
+        let refused = || {
+            Err(Error::new_loading_message(
+                name,
+                "it is not a module code can import".to_string(),
+            ))
+        };
+        let entry = !base.contains(COMPAT_GRAPH_MARK);
+        let (base, name) = if entry {
+            // One of the host's modules imports a transform into the graph.
+            let rest = self
+                .entry
+                .as_deref()
+                .and_then(|entry| name.strip_suffix(entry))
+                .filter(|rest| !rest.contains(COMPAT_GRAPH_MARK));
+            match rest {
+                Some(rest) => (base, rest),
+                None => return refused(),
+            }
+        } else {
+            // A module in the graph imports another.
+            let file = base
+                .strip_suffix(COMPAT_GRAPH_MARK)
+                .filter(|file| !file.contains(COMPAT_GRAPH_MARK));
+            match file {
+                Some(file) if !name.contains(COMPAT_GRAPH_MARK) => {
+                    if codemod_module(name) == Some("ast-grep") {
+                        return Ok(codemod_module_specifier("ast-grep"));
+                    }
+                    (file, name)
+                }
+                _ => return refused(),
+            }
+        };
+        let resolved = self.inner.resolve(ctx, base, name)?;
+        let file = std::path::Path::new(&resolved);
+        if file.is_absolute() && file.is_file() {
+            Ok(format!("{resolved}{COMPAT_GRAPH_MARK}"))
+        } else if entry {
+            // What enters the graph is a transform's file.
+            refused()
+        } else {
+            Ok(resolved)
+        }
+    }
+}
+
+/// Loads the modules [`CompatGraphResolver`] names: a file's module, under
+/// its name in the graph. Every other name goes to `inner`.
+pub struct CompatGraphLoader<L> {
+    inner: L,
+}
+
+impl<L> CompatGraphLoader<L> {
+    pub fn new(inner: L) -> Self {
+        Self { inner }
+    }
+}
+
+impl<L: Loader> Loader for CompatGraphLoader<L> {
+    fn load<'js>(&mut self, ctx: &Ctx<'js>, name: &str) -> Result<Module<'js, module::Declared>> {
+        match name.strip_suffix(COMPAT_GRAPH_MARK) {
+            Some(path) => QuickJSLoader::load_file(ctx, path, name),
+            None => self.inner.load(ctx, name),
+        }
+    }
+}
+
 /// QuickJS-compatible loader adapter
 pub struct QuickJSLoader;
 
 impl Loader for QuickJSLoader {
     fn load<'js>(&mut self, ctx: &Ctx<'js>, name: &str) -> Result<Module<'js, module::Declared>> {
+        Self::load_file(ctx, name, name)
+    }
+}
+
+impl QuickJSLoader {
+    /// The module of the file at `name`, declared as `module_name`.
+    fn load_file<'js>(
+        ctx: &Ctx<'js>,
+        name: &str,
+        module_name: &str,
+    ) -> Result<Module<'js, module::Declared>> {
         let path = std::path::Path::new(name);
         if path.exists() && path.is_file() {
             let source = std::fs::read_to_string(path)
@@ -160,7 +277,7 @@ impl Loader for QuickJSLoader {
                 let module = crate::utils::yaml::yaml_module(&source).map_err(|err| {
                     Error::new_loading_message(name, format!("invalid YAML: {err}"))
                 })?;
-                return Module::declare(ctx.clone(), name, module.as_bytes());
+                return Module::declare(ctx.clone(), module_name, module.as_bytes());
             }
             let bytes = if needs_transpilation {
                 transpiler::transpile(source, file_name.to_string()).map_err(|err| {
@@ -169,7 +286,7 @@ impl Loader for QuickJSLoader {
             } else {
                 source.into_bytes()
             };
-            let declared = Module::declare(ctx.clone(), name, bytes.as_slice());
+            let declared = Module::declare(ctx.clone(), module_name, bytes.as_slice());
             match declared {
                 Err(Error::Exception) => {
                     let thrown = ctx.catch();
@@ -243,5 +360,97 @@ mod tests {
             }
         }
         assert!(resolve(&mut CodemodModuleResolver::offering(true), "codemod/llm").is_ok());
+    }
+
+    /// Resolves names relative to the importer's directory, to files that
+    /// exist; anything else is an in-memory module of that name.
+    struct Files;
+
+    impl Resolver for Files {
+        fn resolve(&mut self, _ctx: &Ctx<'_>, base: &str, name: &str) -> Result<String> {
+            if let Some(relative) = name.strip_prefix("./") {
+                let dir = std::path::Path::new(base).parent().unwrap();
+                let path = dir.join(relative);
+                return if path.is_file() {
+                    Ok(path.to_string_lossy().into_owned())
+                } else {
+                    Err(Error::new_resolving(base, name))
+                };
+            }
+            Ok(name.to_string())
+        }
+    }
+
+    #[test]
+    fn only_the_hosts_secret_loads_a_file_into_the_compat_graph() {
+        let dir = tempfile::tempdir().unwrap();
+        for file in ["t.ts", "helper.ts"] {
+            std::fs::write(dir.path().join(file), "").unwrap();
+        }
+        let host = dir
+            .path()
+            .join("__callback.js")
+            .to_string_lossy()
+            .into_owned();
+        let t = dir.path().join("t.ts").to_string_lossy().into_owned();
+        let helper = dir.path().join("helper.ts").to_string_lossy().into_owned();
+        let entry = format!("{COMPAT_GRAPH_MARK}=secret");
+        let mut resolver = CompatGraphResolver::new(Files, Some(entry.clone()));
+        let runtime = rquickjs::Runtime::new().unwrap();
+        let context = rquickjs::Context::full(&runtime).unwrap();
+        context.with(|ctx| {
+            let mut resolve = |base: &str, name: &str| resolver.resolve(&ctx, base, name);
+            let in_graph = format!("{t}{COMPAT_GRAPH_MARK}");
+            // The host's specifier.
+            assert_eq!(resolve(&host, &format!("./t.ts{entry}")).unwrap(), in_graph);
+            // Files the transform imports join it; `codemod/ast-grep` is the
+            // runtime's own; other modules are the same as anywhere.
+            assert_eq!(
+                resolve(&in_graph, "./helper.ts").unwrap(),
+                format!("{helper}{COMPAT_GRAPH_MARK}")
+            );
+            for name in ["codemod/ast-grep", "codemod:ast-grep"] {
+                assert_eq!(resolve(&in_graph, name).unwrap(), "codemod/ast-grep");
+            }
+            assert_eq!(
+                resolve(&in_graph, "codemod/files").unwrap(),
+                "codemod/files"
+            );
+            // Outside the graph, nothing changes.
+            assert_eq!(resolve(&host, "./helper.ts").unwrap(), helper);
+            assert_eq!(
+                resolve(&host, "codemod/ast-grep").unwrap(),
+                "codemod/ast-grep"
+            );
+            // Anything else that names the mark is refused: no secret, a wrong
+            // one, the graph's own names, marks inside the graph, and an
+            // in-memory module as the entry.
+            for (base, name) in [
+                (host.as_str(), "./t.ts?codemod-compat".to_string()),
+                (host.as_str(), "./t.ts?codemod-compat=guess".to_string()),
+                (host.as_str(), in_graph.clone()),
+                (helper.as_str(), format!("./t.ts{entry}?x")),
+                (in_graph.as_str(), format!("./helper.ts{entry}")),
+                (in_graph.as_str(), "./helper.ts?codemod-compat".to_string()),
+                (host.as_str(), format!("codemod-internal:thing{entry}")),
+            ] {
+                match resolve(base, &name) {
+                    Err(Error::Loading { message, .. }) => assert!(
+                        message
+                            .unwrap_or_default()
+                            .contains("not a module code can import"),
+                        "{name}"
+                    ),
+                    other => panic!("{base} imports {name}: {other:?}"),
+                }
+            }
+        });
+        // Without a secret there is no graph.
+        let mut closed = CompatGraphResolver::new(Files, None);
+        context.with(|ctx| {
+            assert!(closed
+                .resolve(&ctx, &host, &format!("./t.ts{entry}"))
+                .is_err());
+        });
     }
 }

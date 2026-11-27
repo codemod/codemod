@@ -19,7 +19,8 @@ export function greet(name) {
 ```
 
 ```ts workflow.ts
-import { approval, astGrep, forEachFile, step } from "codemod/workflow";
+import { approval, forEachFile, step } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
 
 export default async function main() {
   const lets = await step(

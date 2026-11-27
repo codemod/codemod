@@ -180,11 +180,161 @@ export default async function main() { await step(commit("x")); }
 }
 
 #[test]
+fn importing_ast_grep_from_the_workflow_module_points_to_codemod_ast_grep() {
+    let h = Harness::new();
+    for (import, module) in [
+        ("astGrep", "codemod/workflow"),
+        ("astGrep as rulesOf", "codemod/workflow"),
+        ("step, astGrep", "codemod:workflow"),
+    ] {
+        let error = load_error(
+            &h,
+            &format!(
+                "import {{ forEachFile }} from \"codemod/workflow\";\nimport {{ {import} }} from \"{module}\";\nexport default async function main() {{}}\n"
+            ),
+        );
+        assert!(
+            error.contains(
+                r#"workflow.ts:2:"#
+            ) && error.contains(
+                r#"'astGrep' moved to "codemod/ast-grep": import { astGrep } from "codemod/ast-grep""#
+            ),
+            "{import}: {error}"
+        );
+    }
+}
+
+#[test]
+fn ast_grep_from_codemod_ast_grep_builds_under_any_local_name() {
+    let h = Harness::new();
+    h.write("a.js", "var a = 1;\n");
+    h.bundle_file(
+        "rules.yaml",
+        "id: no-var\nlanguage: javascript\nrule:\n  pattern: var $A = $B\nfix: let $A = $B;\n",
+    );
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod:workflow";
+import { astGrep as rulesOf, parse } from "codemod:ast-grep";
+import rules from "./rules.yaml";
+export default async function main() {
+  const applied = await step(forEachFile(rulesOf(rules)));
+  const kinds = await step(forEachFile("*.js", (file) => parse(file).root().child(0)?.kind()));
+  return { written: applied.changes.written, kinds: kinds.outputs };
+}
+"#,
+        Value::Null,
+    );
+    assert_eq!(
+        output(&report).unwrap(),
+        json!({ "written": ["a.js"], "kinds": ["lexical_declaration"] })
+    );
+    assert_eq!(h.read("a.js"), "let a = 1;\n");
+}
+
+#[test]
+fn ast_grep_under_another_name_takes_no_path_and_folds_with_a_reducer() {
+    let h = Harness::new();
+    let error = load_error(
+        &h,
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep as rulesOf } from "codemod/ast-grep";
+export default async function main() { await step(forEachFile(rulesOf("rules/config.yml"))); }
+"#,
+    );
+    assert!(
+        error.contains(
+            "astGrep takes rules, not a file path: add import config from \"./rules/config.yml\""
+        ),
+        "{error}"
+    );
+    // The reducer is extracted whatever astGrep is called: it folds each
+    // file's counts.
+    h.write("a.js", "x;\nx;\n");
+    h.write("b.js", "y;\n");
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep as rulesOf } from "codemod/ast-grep";
+export default async function main() {
+  const { reduced } = await step(forEachFile("*.js", rulesOf({ id: "r", language: "javascript", rule: { pattern: "x" } }), (n: number, file: any) => n + file.rules.r.matched, 0));
+  return reduced;
+}
+"#,
+        Value::Null,
+    );
+    assert_eq!(output(&report).unwrap(), json!(2));
+}
+
+#[test]
+fn ast_grep_cannot_start_inside_a_callback() {
+    let h = Harness::new();
+    let error = load_error(
+        &h,
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
+export default async function main() {
+  await step(forEachFile("*.js", () => { astGrep({ id: "r", language: "javascript", rule: { pattern: "x" } }); }));
+}
+"#,
+    );
+    assert!(error.contains("uses 'astGrep' inside a"), "{error}");
+}
+
+#[test]
+fn a_helper_the_body_and_callbacks_share_may_import_ast_grep() {
+    let h = Harness::new();
+    h.write("a.js", "var a = 1;\n");
+    h.bundle_file(
+        "lib/rules.ts",
+        "import { astGrep, parse } from \"codemod/ast-grep\";\nexport const noVar = { id: \"no-var\", language: \"javascript\", rule: { pattern: \"var $A = $B\" }, fix: \"let $A = $B;\" };\nexport const fixVar = () => astGrep(noVar);\nexport const firstKind = (file: { text: string; path: string }) => parse(file).root().child(0)?.kind();\n",
+    );
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import { fixVar, firstKind } from "./lib/rules.ts";
+export default async function main() {
+  const before = await step(forEachFile("*.js", (file) => firstKind(file)));
+  await step(forEachFile("*.js", fixVar()));
+  return before.outputs;
+}
+"#,
+        Value::Null,
+    );
+    assert_eq!(output(&report).unwrap(), json!(["variable_declaration"]));
+    assert_eq!(h.read("a.js"), "let a = 1;\n");
+}
+
+#[test]
+fn a_helper_importing_ast_grep_from_the_workflow_module_points_to_codemod_ast_grep() {
+    let h = Harness::new();
+    h.bundle_file(
+        "lib/rules.ts",
+        "import { astGrep } from \"codemod/workflow\";\nexport const fix = () => astGrep({ id: \"r\", language: \"javascript\", rule: { pattern: \"x\" } });\n",
+    );
+    let error = load_error(
+        &h,
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import { fix } from "./lib/rules.ts";
+export default async function main() { await step(forEachFile(fix())); }
+"#,
+    );
+    assert!(
+        error.contains(r#"'astGrep' moved to "codemod/ast-grep""#),
+        "{error}"
+    );
+}
+
+#[test]
 fn re_exporting_moved_functions_from_the_workflow_module_points_to_their_module() {
     let h = Harness::new();
     for (export, hint) in [
         ("branch as makeBranch", r#"'branch' moved to "codemod/git""#),
         ("semver", r#"'semver' moved to "codemod/deps""#),
+        ("astGrep", r#"'astGrep' moved to "codemod/ast-grep""#),
     ] {
         let error = load_error(
             &h,

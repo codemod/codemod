@@ -41,6 +41,9 @@ pub(crate) const ORCHESTRATOR_MODULE: &str = "codemod-internal:orchestrator";
 pub(crate) const SEMVER_MODULE: &str = "codemod-internal:semver";
 const WORKFLOW_MODULE: &str = "workflow.js";
 const PATH_SHIM_MODULE: &str = "codemod-internal:path";
+/// `codemod/ast-grep` in the body and TypeScript workflows' isolates
+/// (`js/ast_grep.ts`): the native module, and `astGrep`.
+pub(crate) const AST_GREP_MODULE: &str = "codemod-internal:ast-grep";
 
 struct BodyPathResolver;
 
@@ -180,6 +183,10 @@ pub(crate) struct RunContext {
     pub interruption: Mutex<Option<Interruption>>,
     /// The run's `assess()` calls: usage by step, and the import graph.
     pub assess: crate::assess::RunAssess,
+    /// Changes a step planned but has not committed, by position: an
+    /// `astGrep` step with a reducer on a host that folds in place (the
+    /// Node.js host) commits them only once the reducer is done.
+    pub staged: crate::tasks::changes::Staged,
     /// Checks for uncommitted changes before the run first changes its
     /// target; `None` when nothing is checked (dry runs, tests, resumes,
     /// `--allow-dirty`). Shared with nested codemods.
@@ -392,6 +399,7 @@ impl RunContext {
             stopped: AtomicBool::new(false),
             interruption: Mutex::new(None),
             assess: Default::default(),
+            staged: Default::default(),
             write_gate: self.write_gate.clone(),
             key_prefix,
             trusted: self.trusted,
@@ -765,10 +773,12 @@ pub(crate) fn execute(built: &Built, run: Arc<RunContext>) -> Result<Ending, Run
         (
             codemod_sandbox::sandbox::engine::target_files::WorkflowFsResolver(false),
             // The body's codemod modules: `codemod/<name>`, or `codemod:<name>`.
-            CodemodModuleResolver::new(&["ast-grep", "workflow", "deps", "git", "assess"]),
+            CodemodModuleResolver::new(&["ast-grep", "workflow", "deps", "git", "assess"])
+                .providing(vec![("ast-grep", AST_GREP_MODULE.to_string())]),
             BodyPathResolver,
             llrt_resolver,
             BuiltinResolver::default()
+                .with_module(AST_GREP_MODULE)
                 .with_module(ORCHESTRATOR_MODULE)
                 .with_module(SEMVER_MODULE),
             QuickJSResolver::new(Arc::new(packages)),
@@ -777,6 +787,7 @@ pub(crate) fn execute(built: &Built, run: Arc<RunContext>) -> Result<Ending, Run
             llrt_loader.with_module("codemod/ast-grep", AstGrepModule),
             BuiltinLoader::default()
                 .with_module(FLOW_MODULE, crate::js::workflow_module())
+                .with_module(AST_GREP_MODULE, crate::js::ast_grep_module())
                 .with_module(DEPS_MODULE, crate::js::deps_module())
                 .with_module(GIT_MODULE, crate::js::git_module())
                 .with_module(ASSESS_MODULE, crate::js::assess_module())

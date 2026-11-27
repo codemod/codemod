@@ -49,7 +49,8 @@ fix: Buffer.isBuffer($ARG)
 Create `workflow.ts` at the root. Import the rules, and give them to `forEachFile` with the files to run on. `step` runs it and returns the result:
 
 ```ts workflow.ts
-import { astGrep, forEachFile, step } from "codemod/workflow";
+import { forEachFile, step } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
 import rules from "./rules/util-is.yaml";
 
 export default async function main() {
@@ -86,7 +87,8 @@ Replace `workflow.ts` with this:
 
 ```ts workflow.ts
 import { parse } from "codemod/ast-grep";
-import { astGrep, forEachFile, step } from "codemod/workflow";
+import { forEachFile, step } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
 import rules from "./rules/util-is.yaml";
 
 const FILES = "src/**/*.ts";
@@ -181,7 +183,8 @@ A command that exits with an error fails the step, unless you pass `{ allowFailu
 Replace `workflow.ts` with the complete workflow. It stops early when there's nothing to replace, uses the callback from its file, and asks before formatting:
 
 ```ts workflow.ts
-import { approval, astGrep, forEachFile, shell, step } from "codemod/workflow";
+import { approval, forEachFile, shell, step } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
 import rules from "./rules/util-is.yaml";
 import removeUtilImport from "./scripts/remove-util-import.ts";
 

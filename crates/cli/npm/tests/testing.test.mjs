@@ -63,6 +63,37 @@ export default async function main({ params }: { params: { to?: string } }) {
 }
 `;
 
+/**
+ * An edit, then astGrep rules whose reducer creates a file and throws
+ * (caught), then what the files read: the edit, and nothing of the rules'
+ * step, its fixes or the file its reducer made.
+ */
+const FAILING_AST_GREP_REDUCER = `
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
+import { files } from "codemod/files";
+export default async function main() {
+  await step("Edit", forEachFile("b.js", (file) => file.write(file.text.replace("old", "fresh"))));
+  let error = "";
+  try {
+    await step("Rules", forEachFile(
+      "**/*.js",
+      astGrep({ id: "no-var", language: "javascript", rule: { pattern: "var $A = $B" }, fix: "let $A = $B;" }),
+      (count: number, file, path) => {
+        if (path === "a.js") files.create("made.txt", "made\\n");
+        if (path === "b.js") throw new Error("no thanks");
+        return count + file.rules["no-var"].fixed;
+      },
+      0,
+    ));
+  } catch (cause) {
+    error = (cause as Error).message;
+  }
+  const after = await step("After", forEachFile("**/*.js", (file) => file.text));
+  return { error, after: after.outputs };
+}
+`;
+
 function workflow() {
   return join(scratch({ "workflow.ts": WORKFLOW }), "workflow.ts");
 }
@@ -663,6 +694,107 @@ export default async function main() {}
     );
   });
 
+  test(`${host}: jssgTransform was removed from workflows`, HOSTS[host], async () => {
+    const imported = join(
+      scratch({
+        "workflow.ts": `
+import { step } from "codemod/workflow";
+import { jssgTransform } from "codemod/ast-grep";
+export default async function main() {}
+`,
+      }),
+      "workflow.ts",
+    );
+    await assert.rejects(
+      runWorkflow(imported, { target: { "a.ts": "a\n" } }),
+      /'jssgTransform' was removed in codemod 2\.0/,
+    );
+    // Reached anyway, it throws, and changes nothing.
+    const reached = join(
+      scratch({
+        "workflow.ts": `
+import { step } from "codemod/workflow";
+import * as sg from "codemod/ast-grep";
+export default async function main({ target }: { target: string }) {
+  return await step("Edit", async () => {
+    try {
+      await sg.jssgTransform(async (root: any) => "changed\\n", target + "/a.ts", "typescript");
+      return "ran";
+    } catch (error) {
+      return String((error as Error).message);
+    }
+  });
+}
+`,
+      }),
+      "workflow.ts",
+    );
+    const result = await runWorkflow(reached, { target: { "a.ts": "a\n" } });
+    assert.equal(result.status, "succeeded", result.error);
+    assert.match(result.output, /^jssgTransform\(\) was removed in codemod 2\.0/);
+    assert.deepEqual(result.files, { "a.ts": "a\n" });
+  });
+
+  test(
+    `${host}: codemod/compat runs 1.x transforms, also by its old name`,
+    HOSTS[host],
+    async () => {
+      for (const module of ["codemod/compat", "codemod-internal:jssg-compat"]) {
+        const path = join(
+          scratch({
+            "scripts/rename.ts": `
+export default function transform(root: any, options: any) {
+  root.rename(root.filename().replace(/\\.less$/, ".css"));
+  return root.root().text().replace("@color", "--color") + "/* " + options.params.note + " */\\n";
+}
+`,
+            "scripts/cross.ts": `
+import { jssgTransform } from "codemod:ast-grep";
+export default async function transform(root: any, options: any) {
+  if (!root.filename().endsWith("a.ts")) return null;
+  await jssgTransform(async (other: any) => other.root().text() + "touched\\n", options.targetDir + "/other.txt", "typescript");
+  return null;
+}
+`,
+            "workflow.ts": `
+import { step, forEachFile } from "codemod/workflow";
+import { jssgFile } from ${JSON.stringify(module)};
+import * as rename from "./scripts/rename.ts";
+import * as cross from "./scripts/cross.ts";
+export default async function main() {
+  await step("Rename", forEachFile({ include: "*.less", language: "css" }, (file) => jssgFile(rename, file, { params: { note: "moved" } })));
+  const crossed = await step("Cross", forEachFile({ include: "*.ts", language: "typescript" }, (file) => jssgFile(cross, file)));
+  return crossed.failures.map((failure) => failure.path + ": " + failure.error);
+}
+`,
+          }),
+          "workflow.ts",
+        );
+        const result = await runWorkflow(path, {
+          target: {
+            "styles.less": "@color: red;\n",
+            "a.ts": "a\n",
+            "b.ts": "b\n",
+            "other.txt": "other\n",
+          },
+        });
+        assert.equal(result.status, "succeeded", `${module}: ${result.error}`);
+        assert.equal(result.files["styles.css"], "--color: red;\n/* moved */\n", module);
+        assert.equal(result.files["styles.less"], undefined, module);
+        if (host === "quickjs") {
+          // The CLI runs a 1.x transform's jssgTransform, as workflow.yaml did.
+          assert.deepEqual(result.output, [], module);
+          assert.equal(result.files["other.txt"], "other\ntouched\n", module);
+        } else {
+          // The Node.js host never ran it.
+          assert.equal(result.output.length, 1, module);
+          assert.match(result.output[0], /^a\.ts: .*the Node\.js host does not run it/, module);
+          assert.equal(result.files["other.txt"], "other\n", module);
+        }
+      }
+    },
+  );
+
   test(
     `${host}: ast-grep rules run inline, built from params, and imported from YAML`,
     HOSTS[host],
@@ -672,7 +804,8 @@ export default async function main() {}
           "rules/config.yml":
             "id: no-var\nlanguage: javascript\nrule:\n  pattern: var $A = $B\nfix: let $A = $B;\n---\nid: no-console\nlanguage: javascript\nrule:\n  pattern: console.log($$$)\nfix: ''\n",
           "workflow.ts": `
-import { step, forEachFile, astGrep } from "codemod/workflow";
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
 import rules from "./rules/config.yml";
 export default async function main({ params }: { params: { from: string; to: string } }) {
   const imported = await step("Imported", forEachFile("**/*.js", astGrep(rules)));
@@ -698,7 +831,8 @@ export default async function main({ params }: { params: { from: string; to: str
     const path = join(
       scratch({
         "workflow.ts": `
-import { step, forEachFile, astGrep } from "codemod/workflow";
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
 export default async function main() {
   await step(forEachFile(astGrep("./rules.yml")));
 }
@@ -712,11 +846,30 @@ export default async function main() {
     );
   });
 
+  test(`${host}: astGrep from codemod/workflow does not build`, HOSTS[host], async () => {
+    const path = join(
+      scratch({
+        "workflow.ts": `
+import { step, forEachFile, astGrep as rulesOf } from "codemod/workflow";
+export default async function main() {
+  await step(forEachFile(rulesOf({ id: "r", language: "javascript", rule: { pattern: "a" } })));
+}
+`,
+      }),
+      "workflow.ts",
+    );
+    await assert.rejects(
+      runWorkflow(path, { target: { "a.js": "a\n" } }),
+      /'astGrep' moved to "codemod\/ast-grep": import \{ astGrep \} from "codemod\/ast-grep"/,
+    );
+  });
+
   test(`${host}: astGrep repeats until nothing changes`, HOSTS[host], async () => {
     const path = join(
       scratch({
         "workflow.ts": `
-import { step, forEachFile, astGrep } from "codemod/workflow";
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
 export default async function main() {
   const rule = { id: "log", language: "javascript", rule: { pattern: "console.log($A)" }, fix: "logger.info($A)" };
   const result = await step(forEachFile(astGrep(rule, { repeat: true })));
@@ -734,11 +887,118 @@ export default async function main() {
     assert.equal(result.files["a.js"], "logger.info(logger.info(1));\n");
   });
 
+  test(
+    `${host}: astGrep counts per file and rule, lists findings, and folds with a reducer`,
+    HOSTS[host],
+    async () => {
+      const path = join(
+        scratch({
+          "workflow.ts": `
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
+const log = { id: "log", language: "javascript", rule: { pattern: "console.log($A)" }, fix: "logger.info($A)" };
+const todo = { id: "todo", language: "javascript", rule: { pattern: "todo()" } };
+export default async function main() {
+  const counted = await step("Counted", forEachFile("**/*.js", astGrep([log, todo], { findings: true })));
+  const folded = await step("Folded", forEachFile(
+    "**/*.js",
+    astGrep(todo),
+    (paths: string[], file, path) => [...paths, path + ":" + file.rules.todo.matched],
+    [] as string[],
+  ));
+  return { counted, reduced: folded.reduced, plain: Object.keys(folded).sort() };
+}
+`,
+        }),
+        "workflow.ts",
+      );
+      const result = await runWorkflow(path, {
+        target: {
+          "b.js": "console.log(console.log(1));\ntodo();\n",
+          "a.js": "todo();\n",
+          "c.js": "const c = 1;\n",
+        },
+      });
+      assert.equal(result.status, "succeeded", result.error);
+      const { counted, reduced, plain } = result.output;
+      assert.deepEqual(counted.matchesByFile, [
+        { path: "a.js", rules: { todo: { matched: 1, fixed: 0 } } },
+        {
+          path: "b.js",
+          rules: { log: { matched: 2, fixed: 1 }, todo: { matched: 1, fixed: 0 } },
+        },
+      ]);
+      assert.equal(counted.matches, 4);
+      assert.deepEqual(counted.findings, {
+        records: [
+          {
+            path: "a.js",
+            ruleId: "todo",
+            pass: 1,
+            language: "javascript",
+            range: { start: 0, end: 6 },
+            outcome: "detected",
+          },
+          {
+            path: "b.js",
+            ruleId: "log",
+            pass: 1,
+            language: "javascript",
+            range: { start: 0, end: 27 },
+            outcome: "fixed",
+          },
+          {
+            path: "b.js",
+            ruleId: "log",
+            pass: 1,
+            language: "javascript",
+            range: { start: 12, end: 26 },
+            outcome: "skipped",
+            reason: "overlapping-edit",
+          },
+          {
+            path: "b.js",
+            ruleId: "todo",
+            pass: 1,
+            language: "javascript",
+            range: { start: 29, end: 35 },
+            outcome: "detected",
+          },
+        ],
+        omitted: 0,
+      });
+      assert.deepEqual(reduced, ["a.js:1", "b.js:1"]);
+      assert.deepEqual(plain, ["changes", "failures", "matches", "matchesByFile", "reduced"]);
+      assert.equal(result.files["b.js"], "logger.info(console.log(1));\ntodo();\n");
+    },
+  );
+
+  test(
+    `${host}: a failing astGrep reducer leaves the step's files untouched`,
+    HOSTS[host],
+    async () => {
+      const result = await runWorkflow(
+        join(scratch({ "workflow.ts": FAILING_AST_GREP_REDUCER }), "workflow.ts"),
+        {
+          target: { "a.js": "var a = 1;\n", "b.js": "var b = 1;\nold();\n" },
+        },
+      );
+      assert.equal(result.status, "succeeded", result.error);
+      assert.match(result.output.error, /the reducer failed: .*no thanks/);
+      // What the steps after it read: the edit before it, none of its fixes.
+      assert.deepEqual(result.output.after, ["var a = 1;\n", "var b = 1;\nfresh();\n"]);
+      assert.equal(result.files["a.js"], "var a = 1;\n");
+      assert.equal(result.files["b.js"], "var b = 1;\nfresh();\n");
+      assert.equal(result.files["made.txt"], undefined);
+    },
+  );
+
   test(`${host}: astGrep is not a step on its own`, HOSTS[host], async () => {
     const path = join(
       scratch({
         "workflow.ts": `
-import { step, astGrep } from "codemod/workflow";
+import { step } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
 export default async function main() {
   await step(astGrep({ id: "r", language: "javascript", rule: { pattern: "a" } }) as any);
 }
@@ -979,7 +1239,8 @@ test(
     const path = join(
       scratch({
         "workflow.ts": `
-import { step, forEachFile, astGrep, shard } from "codemod/workflow";
+import { step, forEachFile, shard } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
 export default async function main() {
   await step("One", forEachFile("**/*.ts", (file) => {
     if (file.path === "gone.ts") return file.delete();
@@ -1025,6 +1286,30 @@ export default async function main() {
       .filter((event) => event.event === "run_diff")
       .map((event) => event.path);
     assert.deepEqual(diffs, ["a.ts", "gone.ts", "new.ts", "old.ts"]);
+  },
+);
+
+test(
+  "node: in a dry run, a failing astGrep reducer adds nothing to the overlay",
+  HOSTS.node,
+  async () => {
+    const { runWorkflow: runOnHost } = await import("../runtime/host.mjs");
+    const path = join(scratch({ "workflow.ts": FAILING_AST_GREP_REDUCER }), "workflow.ts");
+    const files = { "a.js": "var a = 1;\n", "b.js": "var b = 1;\nold();\n" };
+    const dry = scratch(files);
+    const result = await runOnHost(path, { target: dry, dryRun: true });
+    assert.equal(result.status, "succeeded", result.error);
+    assert.match(result.output.error, /the reducer failed: .*no thanks/);
+    // Later steps read the earlier step's edit from the overlay, and none of
+    // the failed step's.
+    assert.deepEqual(result.output.after, ["var a = 1;\n", "var b = 1;\nfresh();\n"]);
+    for (const [file, text] of Object.entries(files)) {
+      assert.equal(readFileSync(join(dry, file), "utf8"), text);
+    }
+    const diffs = result.events
+      .filter((event) => event.event === "run_diff")
+      .map((event) => event.path);
+    assert.deepEqual(diffs, ["b.js"]);
   },
 );
 

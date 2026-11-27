@@ -168,7 +168,7 @@ nodes:
 import { forEachFile, step } from "codemod/workflow";
 import type { WorkflowContext } from "codemod/workflow";
 import * as workflowTransform from "./src/workflow.ts";
-import { jssgFile } from "codemod-internal:jssg-compat";
+import { jssgFile } from "codemod/compat";
 
 type Params = Record<string, unknown>;
 
@@ -217,6 +217,8 @@ nodes:
         r#"import * as codemodTransform from "./scripts/codemod.ts";"#,
         "await step(\"Transform\", forEachFile({ language: \"typescript\" }, (file) => jssgFile(codemodTransform, file, { params })));",
         r#"import configRules from "./rules/config.yml";"#,
+        // `astGrep` comes from `codemod/ast-grep`, beside `parse`.
+        r#"import { astGrep } from "codemod/ast-grep";"#,
         r#"await step("Rules", forEachFile(astGrep(configRules)));"#,
         r#"forEachFile({ include: ["src/**"] }, astGrep(configRules))"#,
     ] {
@@ -404,7 +406,7 @@ fn the_documented_features_translate_and_build() {
     expect("await step(approval(\"Run 'Apply transforms'?\"));");
     expect("const branchName = `codemod-apply-${index}`;");
     expect("import * as codemodTransform from \"./scripts/codemod.ts\";");
-    expect("import { jssgFile, jssgWouldChange } from \"codemod-internal:jssg-compat\";");
+    expect("import { jssgFile, jssgWouldChange } from \"codemod/compat\";");
     // The adapter parses with the selector's language.
     expect("forEachFile({ include: matrix?._meta_files, language: \"tsx\" }, (file) => jssgFile(codemodTransform, file, { params, matrix: matrix ?? undefined }))");
     expect("if (evaluate(\"condition\", \"${{ params.mode == \\\"fast\\\" }}\", { params, matrix, state })) {");
@@ -1073,7 +1075,7 @@ nodes:
     ] {
         assert!(has(source, needle), "missing {needle} in:\n{source}");
     }
-    assert!(!source.contains("jssg-compat"), "{source}");
+    assert!(!source.contains("codemod/compat"), "{source}");
 }
 
 #[test]
@@ -1106,7 +1108,7 @@ nodes:
     assert!(
         result
             .source
-            .contains("import { jssgFile } from \"codemod-internal:jssg-compat\";"),
+            .contains("import { jssgFile } from \"codemod/compat\";"),
         "{}",
         result.source
     );

@@ -22,6 +22,10 @@
       "types": "./src/index.d.ts",
       "default": "./src/index.d.ts"
     },
+    "./compat": {
+      "types": "./src/compat.d.ts",
+      "default": "./src/compat.d.ts"
+    },
     "./langs/*": {
       "types": "./src/langs/*.d.ts",
       "default": "./src/langs/*.d.ts"

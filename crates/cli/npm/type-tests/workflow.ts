@@ -2,12 +2,11 @@
 // `pnpm --filter codemod typecheck`; nothing here runs.
 
 import type TS from "codemod/ast-grep/langs/typescript";
-import { parse } from "codemod/ast-grep";
+import { astGrep, parse } from "codemod/ast-grep";
 import type { Codemod } from "codemod/ast-grep";
 import {
   agent,
   approval,
-  astGrep,
   codemod,
   fail,
   forEachFile,
@@ -19,10 +18,14 @@ import {
   step,
   waitForEvent,
   WorkflowFailure,
+  type AstGrepFileMatches,
+  type AstGrepHandler,
   type ShardResult,
   type WorkflowContext,
 } from "codemod/workflow";
 import { branch, commit, pullRequest, type PullRequestOptions } from "codemod/git";
+// @ts-expect-error astGrep moved to codemod/ast-grep
+import { astGrep as oldAstGrep } from "codemod/workflow";
 // @ts-expect-error the git steps moved to codemod/git
 import { branch as oldBranch } from "codemod/workflow";
 // @ts-expect-error the git steps moved to codemod/git
@@ -185,6 +188,32 @@ export default async function main({
   forEachFile({ language: "tsx" }, "./scripts/migrate.ts");
   const ruled = await step(forEachFile(["src/**/*.ts"], astGrep(rules)));
   expectType<Equal<typeof ruled.matches, number>>(true);
+  // Counts per file and rule, always there; findings only when asked for.
+  expectType<Equal<(typeof ruled.matchesByFile)[number]["path"], string>>(true);
+  expectType<Equal<(typeof ruled.matchesByFile)[number]["rules"][string]["fixed"], number>>(true);
+  expectType<Equal<(typeof ruled.matchesByFile)[number]["rules"][string]["matched"], number>>(true);
+  // @ts-expect-error findings are asked for with { findings: true }
+  void ruled.findings;
+  const listed = await step(forEachFile(astGrep(rules, { findings: true, repeat: true })));
+  expectType<Equal<typeof listed.findings.omitted, number>>(true);
+  const [record] = listed.findings.records;
+  if (record) {
+    expectType<Equal<typeof record.outcome, "fixed" | "detected" | "skipped">>(true);
+    expectType<Equal<typeof record.reason, "overlapping-edit" | "no-change" | undefined>>(true);
+    expectType<Equal<typeof record.range.start, number>>(true);
+    expectType<Equal<typeof record.pass, number>>(true);
+  }
+  const maybe = await step(forEachFile(astGrep(rules, { findings: Math.random() > 0.5 })));
+  // @ts-expect-error findings may not have been asked for
+  void maybe.findings;
+  if ("findings" in maybe) expectType<Equal<typeof maybe.findings.omitted, number>>(true);
+  const plain = await step(forEachFile(astGrep(rules, { findings: false })));
+  // @ts-expect-error findings: false lists none
+  void plain.findings;
+  const handler: AstGrepHandler = astGrep(rules, { findings: true });
+  void handler;
+  // @ts-expect-error findings is true or false
+  astGrep(rules, { findings: "all" });
   await step(forEachFile(astGrep(rules)));
   await step(
     forEachFile(
@@ -305,6 +334,7 @@ export default async function main({
   expectType<Equal<typeof pr.url, string | null | undefined>>(true);
   const prOptions: PullRequestOptions = { title: "Migrate", base: "main" };
   await step(pullRequest(prOptions));
+  void oldAstGrep;
   void oldBranch;
   void oldCommit;
   void oldPullRequest;
@@ -375,8 +405,34 @@ export async function reducers() {
   forEachFile("**/*.ts", paths, (all, path) => all.add(path), new Set<string>());
   // @ts-expect-error the reducer returns what the initial value is
   forEachFile("**/*.ts", paths, (count: number) => String(count), 0);
-  // @ts-expect-error astGrep(...) returns nothing per file: there is nothing to reduce
-  forEachFile("**/*.ts", astGrep(rules), (count: number) => count + 1, 0);
+  // A reducer after astGrep(...) folds each file's counts, in path order.
+  const fixedByRule = await step(
+    forEachFile(
+      "**/*.ts",
+      astGrep(rules),
+      (totals, file, path) => {
+        expectType<Equal<typeof file, AstGrepFileMatches>>(true);
+        expectType<Equal<typeof path, string>>(true);
+        const next = { ...totals };
+        for (const [id, counts] of Object.entries(file.rules)) {
+          next[id] = (next[id] ?? 0) + counts.fixed;
+        }
+        return next;
+      },
+      none,
+    ),
+  );
+  expectType<Equal<typeof fixedByRule.reduced, { readonly [x: string]: number }>>(true);
+  expectType<Equal<(typeof fixedByRule.matchesByFile)[number]["path"], string>>(true);
+  const reducedFindings = await step(
+    forEachFile("**/*.ts", astGrep(rules, { findings: true }), (count: number) => count + 1, 0),
+  );
+  expectType<Equal<typeof reducedFindings.reduced, number>>(true);
+  expectType<Equal<typeof reducedFindings.findings.omitted, number>>(true);
+  // @ts-expect-error the reducer returns what the initial value is
+  forEachFile("**/*.ts", astGrep(rules), (count: number) => String(count), 0);
+  // @ts-expect-error a reducer needs an initial value
+  forEachFile("**/*.ts", astGrep(rules), (count: number) => count + 1);
 }
 
 export async function failing() {

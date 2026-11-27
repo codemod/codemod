@@ -366,7 +366,8 @@ fn ast_grep_steps_apply_rule_fixes() {
     );
     let report = h.start(
         r#"
-import { step, forEachFile, astGrep } from "codemod/workflow";
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
 import rules from "./rules.yaml";
 export default async function main() { return step(forEachFile(astGrep(rules))); }
 "#,
@@ -1002,7 +1003,8 @@ fn ast_grep_does_not_scan_through_a_symlink_outside_the_target() {
     std::os::unix::fs::symlink(outside.path(), h.target.path().join("link")).unwrap();
     let report = h.start(
         r#"
-import { step, forEachFile, astGrep } from "codemod/workflow";
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
 export default async function main() {
   const result = await step(forEachFile("link/**", astGrep({ id: "r", language: "typescript", rule: { pattern: "const a = 1" }, fix: "const a = 2" })));
   return result.changes.written;
@@ -1054,26 +1056,82 @@ export default async function main() {
     assert!(h.exists("a.txt") && h.exists("b.txt") && !h.exists("c.txt"));
 }
 
+/// `jssgTransform` was removed from 2.0 workflows: importing it in a
+/// workflow file is a build error, and wherever workflow code reaches it
+/// anyway (the namespace, the default export, a helper file that imports
+/// it) it throws, in function steps, `dependencyGraph` and `forEachFile`
+/// callbacks and the body alike, before it changes anything.
 #[test]
-fn a_function_step_commits_what_it_changes_with_jssg_transform() {
+fn jssg_transform_is_removed_from_typescript_workflows() {
     let h = Harness::new();
-    h.write("a.ts", "const a = 1;\n");
-    let report = h.start(
-        r#"
-import { step } from "codemod/workflow";
-import { jssgTransform } from "codemod/ast-grep";
-export default async function main({ target }) {
-  await step("Edit", async () => {
-    await jssgTransform((root) => root.root().text().replace("1", "2"), `${target}/a.ts`, "typescript");
-    await jssgTransform((root) => root.root().text().replace("2", "3"), `${target}/a.ts`, "typescript");
-  });
-}
-"#,
-        Value::Null,
+    for import in [
+        "import { jssgTransform } from \"codemod/ast-grep\";",
+        "import { jssgTransform as edit } from \"codemod:ast-grep\";",
+    ] {
+        let path = h.bundle.path().join("workflow.ts");
+        std::fs::write(
+            &path,
+            format!("import {{ step }} from \"codemod/workflow\";\n{import}\nexport default async function main() {{}}\n"),
+        )
+        .unwrap();
+        let error = codemod_workflow::load_workflow(&path)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("'jssgTransform' was removed in codemod 2.0")
+                && error.contains("codemod/compat"),
+            "{import}: {error}"
+        );
+    }
+
+    h.bundle_file(
+        "helper.ts",
+        "import { jssgTransform } from \"codemod:ast-grep\";\nexport const edit = (path: string) => jssgTransform((root: any) => root.root().text().replace(\"1\", \"2\"), path, \"typescript\");\n",
     );
-    assert!(output(&report).is_ok(), "{:?}", report.ending);
-    assert_eq!(h.read("a.ts"), "const a = 3;\n");
-    assert_eq!(h.engine_summary_diffs(), 1);
+    yarn_target(&h);
+    let edit = "(root) => root.root().text().replace(\"1\", \"2\")";
+    for call in [
+        format!("await sg.jssgTransform({edit}, `${{target}}/a.ts`, \"typescript\")"),
+        format!("await sgDefault.jssgTransform({edit}, `${{target}}/a.ts`, \"typescript\")"),
+        "await edit(`${target}/a.ts`)".to_string(),
+    ] {
+        h.write("a.ts", "const a = 1;\n");
+        let report = h.start(
+            &format!(
+                r#"
+import {{ step, forEachFile }} from "codemod/workflow";
+import {{ dependencyGraph }} from "codemod/deps";
+import * as sg from "codemod/ast-grep";
+import sgDefault from "codemod/ast-grep";
+import {{ edit }} from "./helper.ts";
+async function attempt(run) {{
+  try {{ await run(); return "ran"; }} catch (error) {{ return String(error.message); }}
+}}
+export default async function main({{ target }}) {{
+  const errors = [];
+  errors.push(await step("Function", () => attempt(async () => {{ {call}; }})));
+  errors.push(await step(dependencyGraph({{}}, () => attempt(async () => {{ {call}; }}))));
+  errors.push((await step("Callback", forEachFile("a.ts", () => attempt(async () => {{ {call}; }})))).outputs[0]);
+  errors.push(await attempt(async () => {{ {call}; }}));
+  return errors;
+}}
+"#
+            ),
+            Value::Null,
+        );
+        let errors = output(&report).unwrap();
+        let errors = errors.as_array().unwrap();
+        assert_eq!(errors.len(), 4, "{call}: {errors:?}");
+        for error in errors {
+            let error = error.as_str().unwrap();
+            assert!(
+                error.starts_with("jssgTransform() was removed in codemod 2.0")
+                    && error.contains("codemod/compat"),
+                "{call}: {error}"
+            );
+        }
+        assert_eq!(h.read("a.ts"), "const a = 1;\n", "{call}");
+    }
 }
 
 #[test]
@@ -1091,7 +1149,8 @@ fn for_each_file_applies_ast_grep_rules_to_the_files_its_selector_picks() {
     );
     let report = h.start(
         r#"
-import { step, forEachFile, astGrep } from "codemod/workflow";
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
 import rules from "./rules.yaml";
 export default async function main() {
   const some = await step("Some", forEachFile("src/**", astGrep(rules)));
@@ -1109,6 +1168,9 @@ export default async function main() {
                 "changes": { "written": ["src/a.js"], "renamed": [], "deleted": [] },
                 "matches": 1,
                 "failures": [],
+                "matchesByFile": [
+                    { "path": "src/a.js", "rules": { "no-var": { "matched": 1, "fixed": 1 } } },
+                ],
             },
             ["lib/c.js"],
             ["lib/b.js", "lib/d.js"],
@@ -1127,7 +1189,7 @@ fn for_each_file_refuses_what_a_transform_cannot_take() {
     );
     let failed = |call: &str| {
         let source = format!(
-            "import {{ step, forEachFile, astGrep, shell }} from \"codemod/workflow\";\nimport rules from \"./rules.yaml\";\nexport default async function main() {{ await step({call}); }}\n"
+            "import {{ step, forEachFile, shell }} from \"codemod/workflow\";\nimport {{ astGrep }} from \"codemod/ast-grep\";\nimport rules from \"./rules.yaml\";\nexport default async function main() {{ await step({call}); }}\n"
         );
         output(&h.start(&source, Value::Null)).unwrap_err()
     };
@@ -1142,7 +1204,11 @@ fn for_each_file_refuses_what_a_transform_cannot_take() {
         ),
         (
             r#"forEachFile(astGrep(rules, { again: true }))"#,
-            "astGrep: unknown option 'again' (it takes repeat)",
+            "astGrep: unknown option 'again' (it takes repeat and findings)",
+        ),
+        (
+            r#"forEachFile(astGrep(rules, { findings: "all" }))"#,
+            "astGrep: findings must be true or false",
         ),
         (
             r#"astGrep(rules)"#,
@@ -1899,29 +1965,6 @@ export default async function main() {
 }
 
 #[test]
-fn a_dependency_graph_callback_commits_what_it_changes_with_jssg_transform() {
-    let h = Harness::new();
-    yarn_target(&h);
-    h.write("a.ts", "const version = 0;\n");
-    let report = h.start(
-        r#"
-import { step } from "codemod/workflow";
-import { dependencyGraph } from "codemod/deps";
-import { jssgTransform } from "codemod/ast-grep";
-export default async function main({ target }) {
-  await step(dependencyGraph({}, async (g) => {
-    const dnd = g.node("dnd").version;
-    await jssgTransform((root) => root.root().text().replace("0", JSON.stringify(dnd)), `${target}/a.ts`, "typescript");
-  }));
-}
-"#,
-        Value::Null,
-    );
-    assert!(output(&report).is_ok(), "{:?}", report.ending);
-    assert_eq!(h.read("a.ts"), "const version = \"13.0.0\";\n");
-}
-
-#[test]
 fn a_dependency_graph_reads_only_root_lockfiles_and_lists_ones_it_could_not_read() {
     let h = Harness::new();
     yarn_target(&h);
@@ -2104,7 +2147,8 @@ fn ast_grep_takes_a_rule_written_in_the_workflow() {
     let report = h.start(
         &format!(
             r#"
-import {{ step, forEachFile, astGrep }} from "codemod/workflow";
+import {{ step, forEachFile }} from "codemod/workflow";
+import {{ astGrep }} from "codemod/ast-grep";
 export default async function main() {{
   const result = await step(forEachFile(astGrep({NO_VAR})));
   return result.changes.written;
@@ -2126,7 +2170,8 @@ fn ast_grep_takes_rules_built_at_run_time_and_several_at_once() {
     let report = h.start(
         &format!(
             r#"
-import {{ step, forEachFile, astGrep }} from "codemod/workflow";
+import {{ step, forEachFile }} from "codemod/workflow";
+import {{ astGrep }} from "codemod/ast-grep";
 export default async function main({{ params }}) {{
   const rename = {{
     id: "rename",
@@ -2154,7 +2199,8 @@ fn ast_grep_keeps_the_outer_fix_of_nested_matches() {
     h.write("a.js", "console.log(console.log(1));\n");
     let report = h.start(
         r#"
-import { step, forEachFile, astGrep } from "codemod/workflow";
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
 export default async function main() {
   const result = await step(forEachFile(astGrep({ id: "log", language: "javascript", rule: { pattern: "console.log($A)" }, fix: "logger.info($A)" })));
   return result.matches;
@@ -2177,7 +2223,8 @@ fn a_typescript_rule_applies_to_the_js_files_it_selects() {
     }
     let report = h.start(
         r#"
-import { step, forEachFile, astGrep } from "codemod/workflow";
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
 export default async function main() {
   const result = await step(forEachFile(astGrep({ id: "x", language: "typescript", rule: { pattern: "console.log($A)" }, fix: "logger.info($A)" })));
   return result.changes.written;
@@ -2208,7 +2255,8 @@ fn ast_grep_rules_of_several_languages_each_apply_to_their_files() {
         let report = h.start(
             &format!(
                 r#"
-import {{ step, forEachFile, astGrep }} from "codemod/workflow";
+import {{ step, forEachFile }} from "codemod/workflow";
+import {{ astGrep }} from "codemod/ast-grep";
 export default async function main() {{
   const result = await step(forEachFile(astGrep([
     {{ id: "log", language: "typescript", rule: {{ pattern: "console.log($A)" }}, fix: "logger.info($A)" }},
@@ -2241,7 +2289,8 @@ fn ast_grep_rules_of_two_languages_that_undo_each_other_fail_the_file() {
     h.write("a.js", "a();\n");
     let report = h.start(
         r#"
-import { step, forEachFile, astGrep } from "codemod/workflow";
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
 export default async function main() {
   await step(forEachFile(astGrep([
     { id: "ab", language: "typescript", rule: { pattern: "a()" }, fix: "b()" },
@@ -2286,37 +2335,6 @@ export default async function main() {
     }
 }
 
-/// A function step's `jssgTransform` that only renames a file an earlier
-/// dry-run step made moves it.
-#[test]
-fn a_dry_run_keeps_a_rename_only_jssg_transform_of_a_file_an_earlier_step_made() {
-    let h = Harness::new();
-    h.write("a.ts", "const a = 1;\n");
-    let report = h.dry_run(
-        r#"
-import { step, forEachFile } from "codemod/workflow";
-import { jssgTransform } from "codemod/ast-grep";
-export default async function main({ target }) {
-  await step("One", forEachFile("a.ts", (file) => file.rename("b.ts")));
-  await step("Two", async () => {
-    await jssgTransform((root) => { root.rename("c.ts"); return root.root().text(); }, `${target}/b.ts`, "typescript");
-  });
-}
-"#,
-    );
-    assert!(output(&report).is_ok(), "{:?}", report.ending);
-    let paths: Vec<String> = h
-        .events
-        .take()
-        .into_iter()
-        .filter_map(|event| match event {
-            Event::RunDiff { path, .. } => Some(path),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(paths, ["a.ts", "c.ts"]);
-}
-
 const CONSOLE_TO_LOGGER: &str = r#"{ id: "log", language: "javascript", rule: { pattern: "console.log($A)" }, fix: "logger.info($A)" }"#;
 
 /// With `repeat`, the rules run again on the text they fixed until it no
@@ -2339,7 +2357,8 @@ console.log(2);
     let report = h.start(
         &format!(
             r#"
-import {{ step, forEachFile, astGrep }} from "codemod/workflow";
+import {{ step, forEachFile }} from "codemod/workflow";
+import {{ astGrep }} from "codemod/ast-grep";
 export default async function main() {{
   const result = await step(forEachFile(astGrep({CONSOLE_TO_LOGGER}, {{ repeat: true }})));
   return [result.matches, result.changes.written];
@@ -2362,7 +2381,8 @@ export default async function main() {{
 fn a_dry_run_repeats_to_the_same_diff_as_a_real_run() {
     let source = format!(
         r#"
-import {{ step, forEachFile, astGrep }} from "codemod/workflow";
+import {{ step, forEachFile }} from "codemod/workflow";
+import {{ astGrep }} from "codemod/ast-grep";
 export default async function main() {{
   const result = await step(forEachFile(astGrep({CONSOLE_TO_LOGGER}, {{ repeat: true }})));
   return result.matches;
@@ -2405,7 +2425,8 @@ fn ast_grep_repeat_stops_at_its_most_passes() {
     let report = h.start(
         &format!(
             r#"
-import {{ step, forEachFile, astGrep }} from "codemod/workflow";
+import {{ step, forEachFile }} from "codemod/workflow";
+import {{ astGrep }} from "codemod/ast-grep";
 export default async function main() {{
   const grow = {{ id: "grow", language: "javascript", rule: {{ pattern: "wrap($A)" }}, fix: "wrap(wrap($A))" }};
   const result = await step(forEachFile(astGrep([grow, {CONSOLE_TO_LOGGER}], {{ repeat: 3 }})));
@@ -2432,7 +2453,7 @@ fn ast_grep_refuses_rules_that_are_not_json_or_are_paths() {
     let h = Harness::new();
     let failed = |rules: &str| {
         let source = format!(
-            "import {{ step, forEachFile, astGrep }} from \"codemod/workflow\";\nconst run = astGrep;\nexport default async function main() {{ await step(forEachFile(run({rules}))); }}\n"
+            "import {{ step, forEachFile }} from \"codemod/workflow\";\nimport {{ astGrep }} from \"codemod/ast-grep\";\nconst run = astGrep;\nexport default async function main() {{ await step(forEachFile(run({rules}))); }}\n"
         );
         output(&h.start(&source, Value::Null)).unwrap_err()
     };
@@ -2476,7 +2497,8 @@ fn a_changed_ast_grep_rule_runs_its_step_again_on_resume() {
     let workflow = |fix: &str| {
         format!(
             r#"
-import {{ step, forEachFile, astGrep }} from "codemod/workflow";
+import {{ step, forEachFile }} from "codemod/workflow";
+import {{ astGrep }} from "codemod/ast-grep";
 export default async function main() {{
   const result = await step("Rules", forEachFile(astGrep({{ id: "r", language: "javascript", rule: {{ pattern: "var $A = $B" }}, fix: "{fix} $A = $B;" }})));
   await step("Check", () => {{ throw new Error("not yet"); }});
@@ -2511,7 +2533,8 @@ fn imported_yaml_is_data_in_the_body_and_in_callbacks() {
     );
     let report = h.start(
         r#"
-import { step, forEachFile, astGrep } from "codemod/workflow";
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
 import rules from "./rules.yaml";
 export default async function main() {
   const ids = await step("Ids", forEachFile("a.js", () => rules.map((rule) => rule.id)));
@@ -2730,60 +2753,6 @@ export default async function main() {
     );
 }
 
-/// Only jssg transforms from workflow.yaml (the translation's adapter) may
-/// change other files from a forEachFile callback; a callback of its own
-/// still may not, and what it tried is not written.
-#[test]
-fn a_for_each_file_callback_cannot_change_other_files_with_jssg_transform() {
-    let h = Harness::new();
-    h.write("a.ts", "const a = 1;\n");
-    h.write("other.ts", "const other = 1;\n");
-    let report = h.start(
-        r#"
-import { step, forEachFile } from "codemod/workflow";
-import { jssgTransform } from "codemod/ast-grep";
-export default async function main({ target }) {
-  await step("Edit", forEachFile("a.ts", async (file) => {
-    await jssgTransform((root) => root.root().text().replace("1", "2"), `${target}/other.ts`, "typescript");
-    file.write("const a = 2;\n");
-  }));
-}
-"#,
-        Value::Null,
-    );
-    let error = output(&report).unwrap_err();
-    assert!(
-        error.contains("jssgTransform() is not supported in forEachFile callbacks"),
-        "{error}"
-    );
-    assert_eq!(h.read("a.ts"), "const a = 1;\n");
-    assert_eq!(h.read("other.ts"), "const other = 1;\n");
-}
-
-#[test]
-fn a_function_step_renames_what_it_changes_with_jssg_transform() {
-    let h = Harness::new();
-    h.write("styles.less", "@color: red;\n");
-    let report = h.start(
-        r#"
-import { step } from "codemod/workflow";
-import { jssgTransform } from "codemod/ast-grep";
-export default async function main({ target }) {
-  await step("Rename", async () => {
-    await jssgTransform((root) => {
-      root.rename("styles.css");
-      return root.root().text().replace("@color", "--color");
-    }, `${target}/styles.less`, "css");
-  });
-}
-"#,
-        Value::Null,
-    );
-    assert!(output(&report).is_ok(), "{:?}", report.ending);
-    assert!(!h.exists("styles.less"));
-    assert_eq!(h.read("styles.css"), "--color: red;\n");
-}
-
 /// The YAML translation's adapter can only take the file its callback runs
 /// on: a callback that asks for another, in the target or outside it, is
 /// refused, and nothing is read or written through it.
@@ -2825,9 +2794,9 @@ export default async function main() {
     assert_eq!(h.read("other.ts"), "const other = 1;\n");
 }
 
-/// With several files in flight per worker, `jssgTransform` on other files
-/// is refused, and what it did is not written, even when other files of
-/// the step succeed.
+/// With several files in flight per worker, a 1.x transform's
+/// `jssgTransform` on other files is refused, and what it did is not
+/// written, even when other files of the step succeed.
 #[test]
 fn refused_jssg_transform_changes_are_not_written_with_concurrency() {
     let h = Harness::new();
@@ -2835,17 +2804,25 @@ fn refused_jssg_transform_changes_are_not_written_with_concurrency() {
     h.write("b.ts", "const b = 1;\n");
     h.write("c.ts", "const c = 1;\n");
     h.write("other.txt", "other\n");
+    h.bundle_file(
+        "scripts/t.ts",
+        r#"
+import { jssgTransform } from "codemod:ast-grep";
+export default async function t(root: any, options: any) {
+  if (root.filename().endsWith("a.ts")) {
+    await jssgTransform((other: any) => other.root().text() + "changed\n", `${options.targetDir}/other.txt`, "typescript");
+  }
+  return root.root().text().replace("1", "2");
+}
+"#,
+    );
     let report = h.start(
         r#"
 import { step, forEachFile } from "codemod/workflow";
-import { jssgTransform } from "codemod/ast-grep";
-export default async function main({ target }) {
-  return await step("Edit", forEachFile({ include: "*.ts", concurrency: 2 }, async (file) => {
-    if (file.path === "a.ts") {
-      await jssgTransform((root) => root.root().text() + "changed\n", `${target}/other.txt`, "typescript");
-    }
-    file.write(file.text.replace("1", "2"));
-  }));
+import { jssgFile } from "codemod/compat";
+import * as t from "./scripts/t.ts";
+export default async function main() {
+  return await step("Edit", forEachFile({ include: "*.ts", language: "typescript", concurrency: 2 }, (file) => jssgFile(t, file)));
 }
 "#,
         Value::Null,
@@ -2854,6 +2831,364 @@ export default async function main({ target }) {
     assert_eq!(h.read("other.txt"), "other\n");
     assert_eq!(h.read("c.ts"), "const c = 2;\n");
     assert_eq!(h.read("a.ts"), "const a = 1;\n");
+}
+
+/// While a 1.x transform `jssgFile` runs waits, other callbacks of the same
+/// worker can still not run `jssgTransform`: workflow code (through
+/// `codemod/ast-grep`, its namespace or default export, from a helper
+/// file) gets the function that throws, and another 1.x transform is
+/// refused because several files are in flight. Both refuse before the
+/// other file is read or its transform called, even for a file that does
+/// not exist.
+#[test]
+fn jssg_transform_is_refused_to_callbacks_beside_a_waiting_1x_transform() {
+    let h = Harness::new();
+    h.write("a.ts", "const a = 1;\n");
+    h.write("b.ts", "const b = 1;\n");
+    h.write("c.ts", "const c = 1;\n");
+    h.write("other.txt", "other\n");
+    h.bundle_file(
+        "scripts/t.ts",
+        r#"
+import { jssgTransform } from "codemod:ast-grep";
+export default async function t(root: any, options: any) {
+  const g = globalThis as any;
+  g.secondary ??= [];
+  const name = root.filename().split("/").pop();
+  if (name === "a.ts") {
+    g.awaiting = true;
+    await new Promise((resolve) => { g.release = resolve; });
+    g.awaiting = false;
+  } else if (name === "c.ts") {
+    g.cAwaiting = g.awaiting === true;
+    g.legacyErrors = [];
+    for (const path of ["other.txt", "missing.txt"]) {
+      try {
+        await jssgTransform(() => { g.secondary.push(`legacy ${path}`); return "changed\n"; }, `${options.targetDir}/${path}`, "typescript");
+        g.legacyErrors.push("ran");
+      } catch (error) {
+        g.legacyErrors.push(String((error as Error).message));
+      }
+    }
+  }
+  return root.root().text().replace("1", "2");
+}
+"#,
+    );
+    h.bundle_file(
+        "scripts/native.ts",
+        r#"
+import { jssgTransform } from "codemod/ast-grep";
+import * as sg from "codemod:ast-grep";
+export async function attempt(target: string) {
+  const g = globalThis as any;
+  g.secondary ??= [];
+  const awaiting = g.awaiting === true;
+  const errors: string[] = [];
+  for (const run of [jssgTransform, sg.jssgTransform, (sg.default as any).jssgTransform]) {
+    for (const path of ["other.txt", "missing.txt"]) {
+      try {
+        await run(() => { g.secondary.push(`native ${path}`); return "changed\n"; }, `${target}/${path}`, "typescript");
+        errors.push("ran");
+      } catch (error) {
+        errors.push(String((error as Error).message));
+      }
+    }
+  }
+  g.release?.();
+  return { awaiting, errors };
+}
+"#,
+    );
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import { jssgFile } from "codemod/compat";
+import * as t from "./scripts/t.ts";
+import { attempt } from "./scripts/native.ts";
+export default async function main({ target }) {
+  return await step("Edit", forEachFile({ include: "*.ts", language: "typescript", concurrency: 3 }, async (file) => {
+    if (file.path === "b.ts") return { path: file.path, ...(await attempt(target)) };
+    await jssgFile(t, file);
+    const g = globalThis as any;
+    if (file.path === "c.ts") return { path: file.path, awaiting: g.cAwaiting, errors: g.legacyErrors };
+    return { path: file.path, secondary: [...g.secondary] };
+  }));
+}
+"#,
+        Value::Null,
+    );
+    let result = output(&report).unwrap();
+    let outputs = result["outputs"].as_array().unwrap();
+    assert_eq!(outputs.len(), 3, "{result}");
+    let by_file = |name: &str| {
+        outputs
+            .iter()
+            .find(|output| output["path"] == name)
+            .cloned()
+            .unwrap_or_else(|| panic!("no output for {name}: {result}"))
+    };
+    let native = by_file("b.ts");
+    assert_eq!(native["awaiting"], json!(true), "{result}");
+    let errors = native["errors"].as_array().unwrap();
+    assert_eq!(errors.len(), 6, "{result}");
+    for error in errors {
+        assert!(
+            error
+                .as_str()
+                .unwrap()
+                .starts_with("jssgTransform() was removed in codemod 2.0"),
+            "{result}"
+        );
+    }
+    let legacy = by_file("c.ts");
+    assert_eq!(legacy["awaiting"], json!(true), "{result}");
+    let errors = legacy["errors"].as_array().unwrap();
+    assert_eq!(errors.len(), 2, "{result}");
+    for error in errors {
+        let error = error.as_str().unwrap();
+        assert!(
+            error.starts_with("jssgTransform() changes other files")
+                && error.contains("remove `concurrency`"),
+            "{result}"
+        );
+    }
+    // No other file's transform was called, natively or not.
+    assert_eq!(by_file("a.ts")["secondary"], json!([]), "{result}");
+    assert_eq!(h.read("other.txt"), "other\n");
+    assert!(!h.exists("missing.txt"));
+    assert_eq!(h.read("a.ts"), "const a = 2;\n");
+    assert_eq!(h.read("b.ts"), "const b = 1;\n");
+    assert_eq!(h.read("c.ts"), "const c = 2;\n");
+}
+
+/// A helper file that calls `jssgTransform`, imported by both workflow code
+/// and a 1.x transform, is two modules: the transform's copy changes the
+/// other file, one file at a time, while the workflow's copy throws, even
+/// called from the same callback while the transform waits.
+#[test]
+fn a_helper_shared_by_workflow_code_and_a_1x_transform_runs_jssg_transform_only_for_the_transform()
+{
+    let h = Harness::new();
+    h.write("a.ts", "const a = 1;\n");
+    h.write("other.ts", "const other = 1;\n");
+    h.bundle_file(
+        "scripts/edit.ts",
+        r#"
+import { jssgTransform } from "codemod/ast-grep";
+export const seen: string[] = [];
+export function editOther(targetDir: string, tag: string) {
+  return jssgTransform((other: any) => { seen.push(tag); return other.root().text() + `// ${tag}\n`; }, `${targetDir}/other.ts`, "typescript");
+}
+"#,
+    );
+    h.bundle_file(
+        "scripts/t.ts",
+        r#"
+import { editOther, seen } from "./edit.ts";
+export default async function t(root: any, options: any) {
+  const g = globalThis as any;
+  await new Promise((resolve) => { g.release = resolve; });
+  await editOther(options.targetDir, "legacy");
+  g.legacySeen = [...seen];
+  return root.root().text().replace("1", "2");
+}
+"#,
+    );
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import { jssgFile } from "codemod/compat";
+import * as t from "./scripts/t.ts";
+import { editOther, seen } from "./scripts/edit.ts";
+export default async function main({ target }) {
+  return await step("Edit", forEachFile({ include: "a.ts", language: "typescript" }, async (file) => {
+    const g = globalThis as any;
+    const legacy = jssgFile(t, file);
+    let native: string;
+    try {
+      await editOther(target, "native");
+      native = "ran";
+    } catch (error) {
+      native = String((error as Error).message);
+    }
+    g.release();
+    await legacy;
+    return { native, nativeSeen: [...seen], legacySeen: g.legacySeen };
+  }));
+}
+"#,
+        Value::Null,
+    );
+    let result = output(&report).unwrap();
+    let out = &result["outputs"][0];
+    assert!(
+        out["native"]
+            .as_str()
+            .unwrap()
+            .starts_with("jssgTransform() was removed in codemod 2.0"),
+        "{result}"
+    );
+    assert_eq!(out["nativeSeen"], json!([]), "{result}");
+    assert_eq!(out["legacySeen"], json!(["legacy"]), "{result}");
+    assert_eq!(h.read("other.ts"), "const other = 1;\n// legacy\n");
+    assert_eq!(h.read("a.ts"), "const a = 2;\n");
+}
+
+/// Once the transform `jssgFile` runs is done, failed or not, its
+/// `jssgTransform` refuses, before it reads anything: a function the
+/// transform left behind cannot change files later in the callback.
+#[test]
+fn jssg_transform_refuses_once_the_1x_transform_is_done() {
+    let h = Harness::new();
+    h.write("a.ts", "const a = 1;\n");
+    h.write("first.txt", "first\n");
+    h.bundle_file(
+        "scripts/t.ts",
+        r#"
+import { jssgTransform } from "codemod:ast-grep";
+export default async function t(root: any, options: any) {
+  const g = globalThis as any;
+  g.secondary = [];
+  g.stash = (path: string) => jssgTransform(() => { g.secondary.push(path); return "stale\n"; }, `${options.targetDir}/${path}`, "typescript");
+  await g.stash("first.txt");
+  throw new Error("boom");
+}
+"#,
+    );
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import { jssgFile } from "codemod/compat";
+import * as t from "./scripts/t.ts";
+export default async function main() {
+  return await step("Edit", forEachFile({ include: "a.ts", language: "typescript" }, async (file) => {
+    const g = globalThis as any;
+    let failed: string;
+    try {
+      await jssgFile(t, file);
+      failed = "no";
+    } catch (error) {
+      failed = String((error as Error).message);
+    }
+    let after: string;
+    try {
+      await g.stash("missing.txt");
+      after = "ran";
+    } catch (error) {
+      after = String((error as Error).message);
+    }
+    return { failed, after, secondary: [...g.secondary] };
+  }));
+}
+"#,
+        Value::Null,
+    );
+    let result = output(&report).unwrap();
+    let out = &result["outputs"][0];
+    assert!(out["failed"].as_str().unwrap().contains("boom"), "{result}");
+    assert_eq!(
+        out["after"],
+        json!("jssgTransform() runs only while jssgFile from codemod/compat runs a 1.x transform on a forEachFile callback's file"),
+        "{result}"
+    );
+    assert_eq!(out["secondary"], json!(["first.txt"]), "{result}");
+    assert!(!h.exists("missing.txt"));
+    assert_eq!(h.read("a.ts"), "const a = 1;\n");
+}
+
+/// Workflow code cannot load a module the way the build loads the
+/// transforms `jssgFile` runs: without the build's secret, an import that
+/// asks for it is refused, statically or not.
+#[test]
+fn workflow_code_cannot_import_a_module_as_a_1x_transform() {
+    let h = Harness::new();
+    h.write("a.ts", "const a = 1;\n");
+    h.bundle_file(
+        "scripts/t.ts",
+        "import { jssgTransform } from \"codemod:ast-grep\";\nexport const run = jssgTransform;\nexport default () => null;\n",
+    );
+    h.bundle_file(
+        "scripts/forged.ts",
+        "import * as t from \"./t.ts?codemod-compat\";\nexport const run = t.run;\n",
+    );
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  return await step("Edit", forEachFile({ include: "a.ts" }, async () => {
+    const errors: string[] = [];
+    for (const load of [
+      () => import("./scripts/t.ts?codemod-compat"),
+      () => import("./scripts/t.ts?codemod-compat=0123456789abcdef0123456789abcdef"),
+      () => import("./scripts/forged.ts"),
+    ]) {
+      try {
+        await load();
+        errors.push("loaded");
+      } catch (error) {
+        errors.push(String((error as Error).message));
+      }
+    }
+    return errors;
+  }));
+}
+"#,
+        Value::Null,
+    );
+    let result = output(&report).unwrap();
+    let errors = result["outputs"][0].as_array().unwrap();
+    assert_eq!(errors.len(), 3, "{result}");
+    for error in errors {
+        assert!(
+            error
+                .as_str()
+                .unwrap()
+                .contains("it is not a module code can import"),
+            "{result}"
+        );
+    }
+}
+
+/// The build gives a callback's `jssgFile` the transform imported for it;
+/// the namespace is no longer imported as written when nothing else uses
+/// it.
+#[test]
+fn the_build_imports_the_transforms_jssg_file_runs_apart() {
+    let compat = r#"
+import { step, forEachFile } from "codemod/workflow";
+import { jssgFile } from "codemod/compat";
+import * as t from "./scripts/t.ts";
+export default async function main() {
+  await step("Edit", forEachFile({ include: "a.ts" }, (file) => jssgFile(t, file)));
+}
+"#;
+    let built = codemod_workflow::build("workflow.ts", compat).unwrap();
+    let (id, module) = built.callbacks.iter().next().unwrap();
+    assert!(
+        module.contains("import * as __codemodCompat_t from \"./scripts/t.ts?codemod-compat="),
+        "{module}"
+    );
+    assert!(!module.contains("from \"./scripts/t.ts\""), "{module}");
+    assert!(
+        module.contains("jssgFile(__codemodCompat_t, file)"),
+        "{module}"
+    );
+    // Built again, in this process: the same module.
+    let again = codemod_workflow::build("workflow.ts", compat).unwrap();
+    assert_eq!(again.callbacks.get(id), Some(module));
+    // Used natively too, the namespace keeps its own import.
+    let both = compat.replace(
+        "(file) => jssgFile(t, file)",
+        "(file) => [jssgFile(t, file), t.default]",
+    );
+    let built = codemod_workflow::build("workflow.ts", &both).unwrap();
+    let module = built.callbacks.values().next().unwrap();
+    assert!(module.contains("from \"./scripts/t.ts\""), "{module}");
+    assert!(
+        module.contains("jssgFile(__codemodCompat_t, file), t.default"),
+        "{module}"
+    );
 }
 
 /// Work a callback leaves running (a promise it does not wait for) does
@@ -2905,9 +3240,9 @@ export default async function main() {
 /// What every step of a dry run returns, and what it reports it would
 /// change in all, as a real run of the same workflow does it.
 const LATER_STEPS_SEE_EARLIER_ONES: &str = r#"
-import { step, forEachFile, astGrep } from "codemod/workflow";
-import { jssgTransform } from "codemod/ast-grep";
-export default async function main({ target }) {
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
+export default async function main() {
   await step("One", forEachFile("**/*.ts", (file) => {
     if (file.path === "gone.ts") return file.delete();
     file.write(file.text.replace("1", "2"));
@@ -2918,9 +3253,7 @@ export default async function main({ target }) {
     return file.path;
   }));
   const rules = await step("Three", forEachFile(astGrep({ id: "let", language: "typescript", rule: { pattern: "const $A = 3" }, fix: "let $A = 3;" })));
-  await step("Four", async () => {
-    await jssgTransform((root) => root.root().text().replace("let", "var"), `${target}/a.ts`, "typescript");
-  });
+  await step("Four", forEachFile("a.ts", (file) => file.write(file.text.replace("let", "var"))));
   return { seen: seen.outputs, matches: rules.matches };
 }
 "#;
@@ -3055,4 +3388,297 @@ export default async function main() { await step(forEachFile("a.txt", (file) =>
         .take()
         .iter()
         .any(|event| matches!(event, Event::RunDiff { .. })));
+}
+
+// ------------------------------------------- astGrep counts and findings ---
+
+const TODO: &str = r#"{ id: "todo", language: "javascript", rule: { pattern: "todo()" } }"#;
+
+/// Run `call` (a `forEachFile(...)` with astGrep) and return the step's result.
+fn ast_grep_result(h: &Harness, call: &str, dry: bool) -> Value {
+    let source = format!(
+        r#"
+import {{ step, forEachFile }} from "codemod/workflow";
+import {{ astGrep }} from "codemod/ast-grep";
+export default async function main() {{ return step({call}); }}
+"#
+    );
+    let report = if dry {
+        h.dry_run(&source)
+    } else {
+        h.start(&source, Value::Null)
+    };
+    output(&report).unwrap()
+}
+
+/// By default the result has the totals and the per-file counts, and
+/// nothing more: no findings, and no entry for a file or a rule with no
+/// match and no fix.
+#[test]
+fn ast_grep_counts_only_files_and_rules_that_matched() {
+    let h = Harness::new();
+    h.write("a.js", "todo();\nvar x = 1;\n");
+    h.write("b.js", "const y = 2;\n");
+    h.write("c.js", "todo();\n");
+    let result = ast_grep_result(
+        &h,
+        &format!("forEachFile(astGrep([{NO_VAR}, {TODO}]))"),
+        false,
+    );
+    let mut keys = result
+        .as_object()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect::<Vec<_>>();
+    keys.sort();
+    assert_eq!(keys, ["changes", "failures", "matches", "matchesByFile"]);
+    assert_eq!(result["matches"], json!(3));
+    assert_eq!(
+        result["matchesByFile"],
+        json!([
+            { "path": "a.js", "rules": {
+                "no-var": { "matched": 1, "fixed": 1 },
+                "todo": { "matched": 1, "fixed": 0 },
+            } },
+            { "path": "c.js", "rules": { "todo": { "matched": 1, "fixed": 0 } } },
+        ])
+    );
+    assert_eq!(h.read("a.js"), "todo();\nlet x = 1;\n");
+}
+
+/// Of nested matches one pass fixes the outer: both matched, one fixed,
+/// and the findings say the inner one was skipped as overlapping.
+#[test]
+fn ast_grep_counts_applied_and_overlapping_fixes_apart() {
+    let h = Harness::new();
+    h.write("a.js", "console.log(console.log(1));\ntodo();\n");
+    let result = ast_grep_result(
+        &h,
+        &format!("forEachFile(astGrep([{CONSOLE_TO_LOGGER}, {TODO}], {{ findings: true }}))"),
+        false,
+    );
+    assert_eq!(
+        result["matchesByFile"],
+        json!([{ "path": "a.js", "rules": {
+            "log": { "matched": 2, "fixed": 1 },
+            "todo": { "matched": 1, "fixed": 0 },
+        } }])
+    );
+    assert_eq!(
+        result["findings"],
+        json!({
+            "records": [
+                { "path": "a.js", "ruleId": "log", "pass": 1, "language": "javascript", "range": { "start": 0, "end": 27 }, "outcome": "fixed" },
+                { "path": "a.js", "ruleId": "log", "pass": 1, "language": "javascript", "range": { "start": 12, "end": 26 }, "outcome": "skipped", "reason": "overlapping-edit" },
+                { "path": "a.js", "ruleId": "todo", "pass": 1, "language": "javascript", "range": { "start": 29, "end": 35 }, "outcome": "detected" },
+            ],
+            "omitted": 0,
+        })
+    );
+    assert_eq!(h.read("a.js"), "logger.info(console.log(1));\ntodo();\n");
+}
+
+/// With `repeat`, fixes add up over the passes that changed the file, and
+/// `matched` stays the first pass's: a rule that only matches what another
+/// fixed has matched 0. The last pass, which changed nothing, fixes
+/// nothing; the findings list what it found (what is left).
+#[test]
+fn ast_grep_repeat_counts_fixes_over_the_applied_passes() {
+    let h = Harness::new();
+    h.write("a.js", "console.log(console.log(1));\na();\ntodo();\n");
+    let result = ast_grep_result(
+        &h,
+        &format!(
+            r#"forEachFile(astGrep([{CONSOLE_TO_LOGGER}, {TODO},
+              {{ id: "ab", language: "javascript", rule: {{ pattern: "a()" }}, fix: "b()" }},
+              {{ id: "bc", language: "javascript", rule: {{ pattern: "b()" }}, fix: "c()" }}],
+              {{ repeat: true, findings: true }}))"#
+        ),
+        false,
+    );
+    assert_eq!(
+        h.read("a.js"),
+        "logger.info(logger.info(1));\nc();\ntodo();\n"
+    );
+    assert_eq!(
+        result["matchesByFile"],
+        json!([{ "path": "a.js", "rules": {
+            "ab": { "matched": 1, "fixed": 1 },
+            "bc": { "matched": 0, "fixed": 1 },
+            "log": { "matched": 2, "fixed": 2 },
+            "todo": { "matched": 1, "fixed": 0 },
+        } }])
+    );
+    // As before: the fixes of the passes that changed the text, and what
+    // the last pass found.
+    assert_eq!(result["matches"], json!(5));
+    let records = result["findings"]["records"].as_array().unwrap();
+    let passes = records
+        .iter()
+        .map(|record| {
+            format!(
+                "{} {} {}",
+                record["pass"], record["ruleId"], record["outcome"]
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        passes,
+        [
+            r#"1 "log" "fixed""#,
+            r#"1 "log" "skipped""#,
+            r#"1 "ab" "fixed""#,
+            r#"1 "todo" "detected""#,
+            r#"2 "log" "fixed""#,
+            r#"2 "bc" "fixed""#,
+            r#"2 "todo" "detected""#,
+            r#"3 "todo" "detected""#,
+        ]
+    );
+}
+
+/// A dry run counts the fixes it plans, and writes nothing.
+#[test]
+fn a_dry_run_counts_the_fixes_ast_grep_plans() {
+    let h = Harness::new();
+    h.write("a.js", "var x = 1;\nvar y = 2;\n");
+    let result = ast_grep_result(&h, &format!("forEachFile(astGrep({NO_VAR}))"), true);
+    assert_eq!(
+        result["matchesByFile"],
+        json!([{ "path": "a.js", "rules": { "no-var": { "matched": 2, "fixed": 2 } } }])
+    );
+    assert_eq!(h.read("a.js"), "var x = 1;\nvar y = 2;\n");
+}
+
+/// Files come in path order whatever order the threads finish them in, and
+/// a file that failed has no entry: what it fixed was discarded.
+#[test]
+fn ast_grep_counts_come_in_path_order_without_failed_files() {
+    let h = Harness::new();
+    for name in ["z", "m", "b", "q", "a", "k", "d", "x", "c", "f"] {
+        h.write(&format!("src/{name}.js"), "g(1);\n");
+    }
+    h.write("src/fails.js", "f(1);\n");
+    let result = ast_grep_result(
+        &h,
+        r#"forEachFile(astGrep([
+          { id: "g", language: "javascript", rule: { pattern: "g($A)" }, fix: "h($A)" },
+          { id: "grow", language: "javascript", rule: { pattern: "f($A)" }, fix: "f(f($A))" },
+        ], { repeat: 2 }))"#,
+        false,
+    );
+    let paths = result["matchesByFile"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["path"].as_str().unwrap().to_string())
+        .collect::<Vec<_>>();
+    let mut sorted = paths.clone();
+    sorted.sort();
+    assert_eq!(paths, sorted);
+    assert_eq!(paths.len(), 10);
+    assert!(!paths.contains(&"src/fails.js".to_string()));
+    assert_eq!(result["failures"][0]["path"], json!("src/fails.js"));
+    assert_eq!(h.read("src/fails.js"), "f(1);\n");
+}
+
+/// Findings are capped: the first records in path order, and how many
+/// more there were. The counts stay exact.
+#[test]
+fn ast_grep_findings_are_capped_with_the_rest_counted() {
+    let h = Harness::new();
+    h.write("a.js", &"todo();\n".repeat(700));
+    h.write("b.js", &"todo();\n".repeat(700));
+    let result = ast_grep_result(
+        &h,
+        &format!("forEachFile(astGrep({TODO}, {{ findings: true }}))"),
+        false,
+    );
+    let records = result["findings"]["records"].as_array().unwrap();
+    assert_eq!(records.len(), 1000);
+    assert_eq!(result["findings"]["omitted"], json!(400));
+    assert_eq!(records[0]["path"], json!("a.js"));
+    assert_eq!(records[699]["path"], json!("a.js"));
+    assert_eq!(records[700]["path"], json!("b.js"));
+    assert_eq!(records[700]["range"], json!({ "start": 0, "end": 6 }));
+    assert_eq!(records[999]["range"]["start"], json!(299 * 8));
+    assert_eq!(
+        result["matchesByFile"][1]["rules"]["todo"]["matched"],
+        json!(700)
+    );
+}
+
+/// A reducer folds each file's counts in path order: files with no match
+/// are not folded, and the result keeps the counts.
+#[test]
+fn an_ast_grep_reducer_folds_each_files_counts_in_path_order() {
+    let h = Harness::new();
+    h.write("c.js", "var c = 1;\n");
+    h.write("b.js", "const b = 1;\n");
+    h.write("a.js", "var a = 1;\nvar b = 2;\n");
+    let result = ast_grep_result(
+        &h,
+        &format!(
+            "forEachFile(\"**/*.js\", astGrep({NO_VAR}), (seen, file, path) => [...seen, [path, file.path, file.rules[\"no-var\"].fixed]], [])"
+        ),
+        false,
+    );
+    assert_eq!(
+        result["reduced"],
+        json!([["a.js", "a.js", 2], ["c.js", "c.js", 1]])
+    );
+    assert_eq!(result["matchesByFile"].as_array().unwrap().len(), 2);
+    assert_eq!(h.read("a.js"), "let a = 1;\nlet b = 2;\n");
+}
+
+/// In a dry run, a reducer that throws adds nothing to the overlay: the
+/// steps after it read the earlier edit and none of the failed step's.
+#[test]
+fn in_a_dry_run_a_failing_ast_grep_reducer_adds_nothing() {
+    let h = Harness::new();
+    h.write("a.js", "var a = 1;\n");
+    h.write("b.js", "var b = 1;\nold();\n");
+    let report = h.dry_run(&format!(
+        r#"
+import {{ step, forEachFile }} from "codemod/workflow";
+import {{ astGrep }} from "codemod/ast-grep";
+export default async function main() {{
+  await step("Edit", forEachFile("b.js", (file) => file.write(file.text.replace("old", "fresh"))));
+  let error = "";
+  try {{
+    await step("Rules", forEachFile("**/*.js", astGrep({NO_VAR}), (n, file, path) => {{ if (path === "b.js") throw new Error("no thanks"); return n + 1; }}, 0));
+  }} catch (cause) {{ error = cause.message; }}
+  const after = await step("After", forEachFile("**/*.js", (file) => file.text));
+  return [error.includes("the reducer failed"), after.outputs];
+}}
+"#
+    ));
+    assert_eq!(
+        output(&report).unwrap(),
+        json!([true, ["var a = 1;\n", "var b = 1;\nfresh();\n"]])
+    );
+    assert_eq!(h.read("b.js"), "var b = 1;\nold();\n");
+}
+
+/// A reducer that throws fails the step before anything is written.
+#[test]
+fn an_ast_grep_reducer_that_throws_writes_nothing() {
+    let h = Harness::new();
+    h.write("a.js", "var a = 1;\n");
+    let report = h.start(
+        &format!(
+            r#"
+import {{ step, forEachFile }} from "codemod/workflow";
+import {{ astGrep }} from "codemod/ast-grep";
+export default async function main() {{
+  await step(forEachFile("**/*.js", astGrep({NO_VAR}), () => {{ throw new Error("no"); }}, 0));
+}}
+"#
+        ),
+        Value::Null,
+    );
+    let error = output(&report).unwrap_err();
+    assert!(error.contains("the reducer failed"), "{error}");
+    assert_eq!(h.read("a.js"), "var a = 1;\n");
 }

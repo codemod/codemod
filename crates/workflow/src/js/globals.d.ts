@@ -70,8 +70,11 @@ declare var __graphHost: GraphHost;
 declare var __dependencyGraph: unknown;
 /* eslint-enable no-var */
 
-/** What `jssg_compat.ts` uses of `codemod/ast-grep` (crates/cli/npm/types/modules/ast-grep.d.ts). */
+/** What `jssg_compat.ts` and `ast_grep.ts` use of `codemod/ast-grep` (crates/cli/npm/types/modules/ast-grep.d.ts). */
 declare module "codemod/ast-grep" {
   // eslint-disable-next-line typescript-eslint/no-explicit-any -- an ast-grep root
   export function parse(file: unknown, options?: { language?: string }): any;
+  /** The same functions, as one object (`import sg from "codemod/ast-grep"`). */
+  const sg: unknown;
+  export default sg;
 }

@@ -23,7 +23,6 @@ export const waitForEvent = bodyOnly("waitForEvent");
 export const forEachFile = bodyOnly("forEachFile");
 export const shell = bodyOnly("shell");
 export const http = bodyOnly("http");
-export const astGrep = bodyOnly("astGrep");
 export const shard = bodyOnly("shard");
 export const codemod = bodyOnly("codemod");
 export const agent = bodyOnly("agent");

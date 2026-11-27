@@ -729,7 +729,49 @@ mod tests {
             source.contains("import transform from \"./src/workflow.ts\";"),
             "{source}"
         );
-        assert!(!source.contains("jssg-compat"), "{source}");
+        assert!(!source.contains("codemod/compat"), "{source}");
+        assert!(codemod_workflow::load_workflow(&dir.path().join("workflow.ts")).is_ok());
+    }
+
+    /// A transform that calls `jssgTransform` runs through `jssgFile`, which
+    /// the upgraded workflow imports from `codemod/compat`.
+    #[test]
+    fn upgrading_a_cross_file_transform_imports_the_adapter_from_codemod_compat() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("codemod.yaml"),
+            "schema_version: \"1.0\"\nname: demo\nversion: 0.1.0\ndescription: d\nauthor: a\nworkflow: workflow.yaml\n",
+        )
+        .unwrap();
+        std::fs::create_dir(dir.path().join("src")).unwrap();
+        std::fs::write(
+            dir.path().join("src/codemod.ts"),
+            "import { jssgTransform } from \"codemod:ast-grep\";\nexport default async function transform(root) {\n  await jssgTransform((other) => other.root().text(), \"b.ts\", \"typescript\");\n  return null;\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("workflow.yaml"),
+            "version: \"1\"\nnodes:\n  - id: a\n    name: A\n    steps:\n      - name: Rewrite\n        js-ast-grep:\n          js_file: src/codemod.ts\n          language: typescript\n",
+        )
+        .unwrap();
+        handler(&Command {
+            path: Some(dir.path().to_path_buf()),
+            keep_yaml: false,
+            dry_run: false,
+        })
+        .unwrap();
+        let source = std::fs::read_to_string(dir.path().join("workflow.ts")).unwrap();
+        assert!(
+            source.contains("import * as codemodTransform from \"./src/codemod.ts\";")
+                && source.contains("import { jssgFile } from \"codemod/compat\";")
+                && source.contains("jssgFile(codemodTransform, file"),
+            "{source}"
+        );
+        assert!(!source.contains("codemod-internal"), "{source}");
+        // The transform is the package's own file, unchanged.
+        assert!(std::fs::read_to_string(dir.path().join("src/codemod.ts"))
+            .unwrap()
+            .contains("import { jssgTransform } from \"codemod:ast-grep\";"));
         assert!(codemod_workflow::load_workflow(&dir.path().join("workflow.ts")).is_ok());
     }
 

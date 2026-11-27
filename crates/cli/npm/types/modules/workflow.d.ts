@@ -128,11 +128,12 @@ declare module "codemod:workflow" {
   const astGrepHandler: unique symbol;
 
   /**
-   * ast-grep rules, made by `astGrep(rules)`. Not a step on its own: give it
-   * to `forEachFile` in place of a callback, to say which files it runs on.
+   * ast-grep rules, made by `astGrep(rules)` of `codemod/ast-grep`. Not a step on its own: give it
+   * to `forEachFile` in place of a callback, to say which files it runs on. `Findings` is whether
+   * it was made with `{ findings: true }`, so the step's result lists findings.
    */
-  export interface AstGrepHandler {
-    readonly [astGrepHandler]: true;
+  export interface AstGrepHandler<Findings extends boolean = boolean> {
+    readonly [astGrepHandler]: Findings;
   }
 
   /** What the workflow's default export receives. */
@@ -484,7 +485,9 @@ declare module "codemod:workflow" {
 
   /**
    * Applies ast-grep rules on every selected file, in the engine: no
-   * JavaScript runs per file.
+   * JavaScript runs per file. The result counts matches and fixes per file
+   * and rule (`matchesByFile`); with `astGrep(rules, { findings: true })` it
+   * also lists the matches (`findings`, capped).
    *
    * @example
    * ```ts
@@ -492,25 +495,45 @@ declare module "codemod:workflow" {
    *
    * const result = await step("Apply rules", forEachFile("src/**\/*.ts", astGrep(rules)));
    * result.matches; // number
+   * result.matchesByFile; // [{ path: "src/a.ts", rules: { "no-var": { matched: 2, fixed: 2 } } }]
    * ```
    */
-  export function forEachFile(rules: AstGrepHandler): Task<AstGrepResult>;
-  export function forEachFile(
+  export function forEachFile<Findings extends boolean>(
+    rules: AstGrepHandler<Findings>,
+  ): Task<AstGrepResultOf<Findings>>;
+  export function forEachFile<Findings extends boolean>(
     selector: AstGrepSelector,
-    rules: AstGrepHandler,
-  ): Task<AstGrepResult>;
-  /** `astGrep(...)` returns nothing per file, so there is nothing to reduce. */
-  export function forEachFile(
+    rules: AstGrepHandler<Findings>,
+  ): Task<AstGrepResultOf<Findings>>;
+  /**
+   * Applies ast-grep rules on every selected file, as above, and folds each
+   * file's counts (its `matchesByFile` entry) into one value with `reducer`,
+   * starting from `initial` (JSON). Files are folded in path order; files
+   * with no match and no fix, and files that failed, are not. The step's
+   * result has the value as `reduced`, besides the counts. A reducer that
+   * throws fails the step, and none of the rules' fixes are written. Write
+   * the reducer inline or import it from its file, as for callbacks.
+   *
+   * @example
+   * ```ts
+   * const { reduced } = await step(forEachFile(
+   *   "packages/*\/src/**\/*.ts",
+   *   astGrep(rules),
+   *   (fixed, file, path) => {
+   *     const name = path.split("/")[1];
+   *     const count = Object.values(file.rules).reduce((sum, rule) => sum + rule.fixed, 0);
+   *     return { ...fixed, [name]: (fixed[name] ?? 0) + count };
+   *   },
+   *   {} as Record<string, number>,
+   * ));
+   * ```
+   */
+  export function forEachFile<Findings extends boolean, Reduced>(
     selector: AstGrepSelector,
-    rules: AstGrepHandler,
-    reducer: AstGrepTakesNoReducer,
-    initial?: unknown,
-  ): never;
-
-  /** What a reducer given with `astGrep(...)` is told it should be: it takes none. */
-  export interface AstGrepTakesNoReducer {
-    "astGrep(...) returns nothing per file, so there is nothing to reduce: give a reducer only with a callback": never;
-  }
+    rules: AstGrepHandler<Findings>,
+    reducer: (result: Reduced, output: AstGrepFileMatches, path: string) => ReducerReturn<Reduced>,
+    initial: Reduced,
+  ): Task<AstGrepReducedResult<Reduced, Findings>>;
 
   /**
    * Runs `callback` once for every selected file, in parallel, in isolates.
@@ -748,10 +771,107 @@ declare module "codemod:workflow" {
   /** What `forEachFile(selector, astGrep(rules))` gives. */
   export interface AstGrepResult {
     changes: FileChanges;
-    /** Matches of all the rules, across the selected files. */
+    /**
+     * Matches of all the rules, across the selected files. With `repeat`,
+     * the fixes of the passes that changed a file and the matches left after
+     * the last.
+     */
     matches: number;
     /** Files that could not be read or scanned. */
     failures: FileFailure[];
+    /**
+     * What each rule matched and fixed, per file, in path order (paths
+     * relative to the target). Only files and rules with a match or a fix
+     * are listed; files in `failures` are not.
+     *
+     * A resumed run replays steps as they were recorded: a step recorded by
+     * an earlier 2.0 alpha has none, so check for it there.
+     */
+    matchesByFile: AstGrepFileMatches[];
+  }
+
+  /** What `forEachFile(selector, astGrep(rules, { findings: true }))` gives. */
+  export interface AstGrepFindingsResult extends AstGrepResult {
+    findings: AstGrepFindings;
+  }
+
+  /** The result of `astGrep` rules, with `findings` when they were asked for. */
+  export type AstGrepResultOf<Findings extends boolean> = Findings extends true
+    ? AstGrepFindingsResult
+    : AstGrepResult;
+
+  /** What `forEachFile(selector, astGrep(rules), reducer, initial)` gives. */
+  export type AstGrepReducedResult<
+    Reduced,
+    Findings extends boolean = false,
+  > = AstGrepResultOf<Findings> & {
+    reduced: Reduced;
+  };
+
+  /** One file's counts, by rule: an entry of `matchesByFile`, and what an `astGrep` reducer folds. */
+  export interface AstGrepFileMatches {
+    /** Relative to the target, with `/` separators. */
+    path: string;
+    /** By rule id; only rules with a match or a fix. */
+    rules: Record<string, AstGrepRuleCounts>;
+  }
+
+  /** What one rule did to one file. */
+  export interface AstGrepRuleCounts {
+    /**
+     * Matches on the first pass, whether fixed, without a fix, or skipped
+     * (overlapping another fix). Not what is left after the fixes.
+     */
+    matched: number;
+    /**
+     * Fixes applied, over every pass that changed the file (with `repeat`,
+     * a rule may fix more than it first matched, or only on a later pass).
+     * In a dry run, the fixes it would apply.
+     */
+    fixed: number;
+  }
+
+  /** `astGrep(rules, { findings: true })`: the first matches, and how many more there were. */
+  export interface AstGrepFindings {
+    /**
+     * At most 1000, in order of path, pass, language (as the rules first
+     * name them), byte range, then rule id.
+     */
+    records: AstGrepFinding[];
+    /** Records left out past the limit. */
+    omitted: number;
+  }
+
+  /** One match of one pass over one file. */
+  export interface AstGrepFinding {
+    /** Relative to the target, with `/` separators. */
+    path: string;
+    ruleId: string;
+    /**
+     * Which pass, from 1. With `repeat`, each pass that changed the file is
+     * listed, and the last, which changed nothing (what is left).
+     */
+    pass: number;
+    /**
+     * The language of the rule's scan. Within a pass the rules of each
+     * language run one after another, each on the text the one before left.
+     */
+    language: string;
+    /** UTF-8 byte offsets into the text that pass's scan of `language` read. */
+    range: { start: number; end: number };
+    /**
+     * `"fixed"`: its fix was applied (planned, in a dry run). `"detected"`:
+     * its rule has no fix. `"skipped"`: it has a fix that was not applied;
+     * `reason` says why.
+     */
+    outcome: "fixed" | "detected" | "skipped";
+    /**
+     * Why a fix was skipped: `"overlapping-edit"`, it starts inside another
+     * applied fix (of nested matches only the outer is fixed; `repeat` fixes
+     * the inner on a later pass); `"no-change"`, the fix left the text as it
+     * was.
+     */
+    reason?: "overlapping-edit" | "no-change";
   }
 
   /**
@@ -868,31 +988,7 @@ declare module "codemod:workflow" {
   /** One rule or several, as `astGrep` takes them and as an imported YAML file gives them. */
   export type AstGrepRules = AstGrepRule | readonly AstGrepRule[];
 
-  /**
-   * ast-grep rules for `forEachFile`: an object of the shape of an ast-grep
-   * YAML rule (or an array of them), written in the workflow or built at run
-   * time, or a YAML rule file imported as its content
-   * (`import rules from "./rules/config.yml"`; several documents give an
-   * array). It is not a step on its own: `forEachFile(selector,
-   * astGrep(rules))` runs the rules on the selected files, in the engine.
-   * The rules are part of the step: a changed rule runs the step again on
-   * resume.
-   *
-   * @example
-   * ```ts
-   * import rules from "./rules/config.yml";
-   *
-   * await step(forEachFile(astGrep(rules)));
-   * await step(forEachFile("src/**\/*.js", astGrep({
-   *   id: "no-var",
-   *   language: "javascript",
-   *   rule: { pattern: "var $A = $B" },
-   *   fix: "let $A = $B;",
-   * })));
-   * ```
-   */
-  export function astGrep(rules: AstGrepRules, options?: AstGrepOptions): AstGrepHandler;
-
+  /** `astGrep(rules, options)`, imported from `codemod/ast-grep`. */
   export interface AstGrepOptions {
     /**
      * Run the rules again on the text they fixed, until it no longer
@@ -904,6 +1000,13 @@ declare module "codemod:workflow" {
      * (a fix may match its own output).
      */
     repeat?: boolean | number;
+    /**
+     * List the matches in the step's result as `findings`: each with its
+     * file, rule, pass, byte range and whether it was fixed, detected (no
+     * fix) or skipped. Capped at 1000 records (the count past it is
+     * `omitted`). Without it the result only has the counts.
+     */
+    findings?: boolean;
   }
 
   /** @experimental */

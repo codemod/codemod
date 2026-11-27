@@ -24,7 +24,9 @@ use super::execution_engine::{
     JssgExecutionContext, JssgFileChanges, TargetDirectory,
 };
 use super::pending_files::PendingFiles;
-use super::quickjs_adapters::{QuickJSLoader, QuickJSResolver};
+use super::quickjs_adapters::{
+    CompatGraphLoader, CompatGraphResolver, QuickJSLoader, QuickJSResolver,
+};
 use super::target_files::{CompatFsHost, TargetFiles, WorkflowFsResolver};
 use crate::ast_grep::{DefaultParseLanguage, ParseSemanticProvider};
 use crate::llm::{LlmRequestHandler, LlmRuntimeContext};
@@ -100,6 +102,13 @@ pub struct WorkerOptions<R> {
     pub pending_files: Option<PendingFiles>,
     /// A 1.x package's imports of `fs` use the target file API.
     pub legacy_fs: bool,
+    /// How the host's own modules import codemod 1.x transforms into their
+    /// own module graph, where `codemod/ast-grep` has `jssgTransform`: what
+    /// such a specifier ends with, [`COMPAT_GRAPH_MARK`] and a secret only
+    /// the host knows (see [`CompatGraphResolver`]). `None`: no graph.
+    ///
+    /// [`COMPAT_GRAPH_MARK`]: super::quickjs_adapters::COMPAT_GRAPH_MARK
+    pub compat_entry: Option<String>,
 }
 
 /// A JSSG runtime kept alive across calls. Run code in it with
@@ -196,14 +205,17 @@ impl Worker {
 
         runtime
             .set_loader(
-                (
-                    WorkflowFsResolver(options.legacy_fs),
-                    codemod_resolver,
-                    resolver,
-                    memory_resolver,
-                    QuickJSResolver::new(options.resolver),
+                CompatGraphResolver::new(
+                    (
+                        WorkflowFsResolver(options.legacy_fs),
+                        codemod_resolver,
+                        resolver,
+                        memory_resolver,
+                        QuickJSResolver::new(options.resolver),
+                    ),
+                    options.compat_entry.clone(),
                 ),
-                (loader, memory_loader, QuickJSLoader),
+                CompatGraphLoader::new((loader, memory_loader, QuickJSLoader)),
             )
             .await;
 
@@ -393,6 +405,7 @@ mod tests {
             semantic_provider: None,
             pending_files: None,
             legacy_fs: false,
+            compat_entry: None,
         };
         // Only this test harness installs LLRT timers to exercise shutdown.
         Worker::new_inner(options, true).await.unwrap()

@@ -21,7 +21,7 @@ use butterflow_core::jssg_runner::{JssgFileChange, SemanticMode};
 use butterflow_state::run_store::FileCount;
 use codemod_deps::Registry;
 use codemod_sandbox::sandbox::engine::{
-    ExecutionResult, FileChange, ModifiedResult, PendingFiles, TakenFile,
+    ExecutionResult, FileChange, JssgTransformGate, ModifiedResult, PendingFiles, TakenFile,
 };
 use codemod_sandbox::sandbox::resolvers::OxcResolver;
 use codemod_sandbox::WorkerOptions;
@@ -699,10 +699,13 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
             // One file at a time per worker: a jssg transform the YAML
             // translation runs may change other files with `jssgTransform`.
             let slot: CompatSlot = Arc::default();
-            if concurrency == 1 {
+            let installed = if concurrency == 1 {
                 install_compat_host(&ctx, other_files.pending.clone(), Arc::clone(&slot))
-                    .map_err(|e| format!("could not start the step's runtime: {e}"))?;
-            }
+            } else {
+                // Several files in flight: no transform may take others.
+                isolate::refuse_jssg_transform(&ctx, CONCURRENT)
+            };
+            installed.map_err(|e| format!("could not start the step's runtime: {e}"))?;
 
             let mut results = Vec::new();
             loop {
@@ -764,6 +767,7 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                     let compat = {
                         let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
                         slot.current = None;
+                        slot.running = false;
                         slot.taken.take()
                     };
                     // It gave way to another file's transform that was waiting
@@ -884,8 +888,14 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
     })
 }
 
-/// Why a callback's `jssgTransform` calls on other files fail.
-const NOT_SUPPORTED: &str = "jssgTransform() is not supported in forEachFile callbacks yet; change each file from its own callback";
+/// Why `jssgTransform` calls on other files fail outside a 1.x transform
+/// `jssgFile` runs one file at a time per worker. (In TypeScript workflows
+/// it throws anywhere else before it changes anything: js/ast_grep.ts.)
+const NOT_SUPPORTED: &str = "jssgTransform() changed other files, which only a 1.x transform run with jssgFile from codemod/compat may do, one file at a time: remove `concurrency` from the step's selector";
+
+/// Why `jssgTransform` refuses, before it reads anything, in a step with
+/// several files in flight per worker.
+const CONCURRENT: &str = "jssgTransform() changes other files, which a 1.x transform run with jssgFile from codemod/compat may do only one file at a time: remove `concurrency` from the step's selector";
 
 /// Why a callback that left a `jssgTransform` call running fails.
 const UNSETTLED: &str =
@@ -963,6 +973,9 @@ struct CompatFile {
 struct CompatState {
     current: Option<(String, PathBuf)>,
     taken: Option<CompatFile>,
+    /// The adapter's transform is running: from `begin` until `end`, or
+    /// until the callback is done.
+    running: bool,
 }
 
 type CompatSlot = Arc<Mutex<CompatState>>;
@@ -971,11 +984,29 @@ type CompatSlot = Arc<Mutex<CompatState>>;
 /// the callback's own file from the step's unwritten files and gives its
 /// text. Any other path is refused: the file is one the step selected, so
 /// what is read and written through it stays the step's own file.
+///
+/// `end()` says the transform is done. `jssgTransform` runs only while the
+/// adapter's transform runs on the callback's file (from `begin` until
+/// `end`, or the end of the callback): at any other time it refuses before
+/// it reads anything. Only code loaded for a transform `jssgFile` runs
+/// reaches it (the build's compat imports, js/ast_grep.ts).
 fn install_compat_host<'js>(
     ctx: &Ctx<'js>,
     pending: PendingFiles,
     slot: CompatSlot,
 ) -> rquickjs::Result<()> {
+    let held = Arc::clone(&slot);
+    let ended = Arc::clone(&slot);
+    isolate::set_jssg_transform_gate(
+        ctx,
+        JssgTransformGate(Arc::new(move || {
+            let state = held.lock().unwrap_or_else(|e| e.into_inner());
+            match (&state.current, &state.taken, state.running) {
+                (Some(_), Some(_), true) => Ok(()),
+                _ => Err(isolate::JSSG_TRANSFORM_OUTSIDE.to_string()),
+            }
+        })),
+    )?;
     let host = Object::new(ctx.clone())?;
     host.set(
         "begin",
@@ -1002,9 +1033,16 @@ fn install_compat_host<'js>(
                     .take(&file)
                     .map_err(|e| Exception::throw_message(&ctx, &e.to_string()))?;
                 state.taken = Some(CompatFile { taken, discard });
+                state.running = true;
                 Ok(text)
             },
         )?,
+    )?;
+    host.set(
+        "end",
+        Function::new(ctx.clone(), move || {
+            ended.lock().unwrap_or_else(|e| e.into_inner()).running = false;
+        })?,
     )?;
     ctx.globals().set("__jssgCompatHost", host)
 }

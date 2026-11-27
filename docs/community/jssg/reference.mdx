@@ -582,6 +582,10 @@ export default codemod;
 
 ## Multi-File Transforms with `jssgTransform`
 
+<Warning>
+`jssgTransform` is a codemod 1.x API, kept so 1.x transforms keep running. It runs in a standalone transform (`codemod jssg run`; under `codemod jssg test` it does nothing), in a `workflow.yaml` `js-ast-grep` step, and in a transform a `workflow.ts` runs with `jssgFile` from `codemod/compat`. It doesn't run anywhere else in a `workflow.ts`, or on the Node.js host: there, change each file from its own `forEachFile` callback. Its type is declared by `codemod/compat`: add `"codemod/compat"` to `compilerOptions.types` next to `"codemod"`. See [1.x compatibility APIs](/community/workflows/migrate#1x-compatibility-apis).
+</Warning>
+
 <ParamField path="jssgTransform(transformFn, pathToFile, language)" type="Promise<string | null>">
 Apply a transform function to a secondary file. Reads the file, parses it with the given language, calls the transform, and collects the result. Returns the transformed content string, or null if unchanged.
 </ParamField>

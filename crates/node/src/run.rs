@@ -330,6 +330,28 @@ impl Run {
         .map_err(Error::from_reason)
     }
 
+    /// Commit what an `astGrep` step run with `stage` planned, with the
+    /// files its reducer created. Resolves to its `changes`.
+    #[napi]
+    pub async fn commit_staged(
+        &self,
+        position: u32,
+        label: String,
+        created: String,
+    ) -> Result<Value> {
+        let inner = Arc::clone(&self.inner);
+        let created = serde_json::from_str(&created).map_err(to_napi)?;
+        off_thread(move || inner.run.commit_staged(position.into(), label, created))
+            .await?
+            .map_err(Error::from_reason)
+    }
+
+    /// Drop what an `astGrep` step run with `stage` planned.
+    #[napi]
+    pub fn discard_staged(&self, position: u32) {
+        self.inner.run.discard_staged(position.into());
+    }
+
     #[napi]
     pub fn target_files(&self) -> NativeFiles {
         NativeFiles(self.inner.run.target_files())

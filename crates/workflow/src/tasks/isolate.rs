@@ -18,6 +18,7 @@ use std::sync::Arc;
 use butterflow_core::jssg_runner::SemanticMode;
 use codemod_deps::Registry;
 use codemod_llrt_capabilities::types::LlrtSupportedModules;
+use codemod_sandbox::sandbox::engine::JssgTransformGate;
 use codemod_sandbox::sandbox::resolvers::OxcResolver;
 use codemod_sandbox::sandbox::runtime_module::{RuntimeEvent, RuntimeEventKind};
 use codemod_sandbox::SemanticProvider;
@@ -37,7 +38,9 @@ pub(crate) const ASSESS_MODULE: &str = "codemod-internal:assess";
 /// The globals of steps' and callbacks' isolates (`js/callback_globals.ts`).
 const CALLBACK_GLOBALS_MODULE: &str = "codemod-internal:callback-globals";
 
-/// What the YAML translation's callbacks run jssg transforms with.
+/// `codemod/compat`: what the YAML translation's callbacks run 1.x jssg
+/// transforms with. Also importable by this name, which workflows
+/// `codemod workflow upgrade` wrote before `codemod/compat` existed use.
 pub(crate) const JSSG_COMPAT_MODULE: &str = "codemod-internal:jssg-compat";
 
 /// Codemod 1.x compatibility (js/v1.ts): `codemod:metrics` in runs of a
@@ -109,6 +112,9 @@ impl StepIsolates {
                 .as_ref()
                 .map(super::overlay::Overlay::pending_files),
             legacy_fs: self.v1,
+            // How the build's callback modules import the 1.x transforms
+            // `jssgFile` runs (build.rs).
+            compat_entry: Some(crate::build::compat_entry().to_string()),
         }
     }
 }
@@ -137,6 +143,10 @@ pub(crate) fn isolate_modules() -> Vec<(String, String)> {
         (
             ISOLATE_GIT_MODULE.to_string(),
             crate::js::isolate_git_module().to_string(),
+        ),
+        (
+            crate::run::AST_GREP_MODULE.to_string(),
+            crate::js::ast_grep_module().to_string(),
         ),
         (
             JSSG_COMPAT_MODULE.to_string(),
@@ -168,7 +178,10 @@ pub(crate) fn isolate_modules() -> Vec<(String, String)> {
 
 /// Steps, callbacks and the files they import may import `codemod/deps`
 /// and `codemod/assess`, and `codemod/workflow` and `codemod/git` for
-/// helpers they share with the body. With `v1` (a run of a workflow.yaml,
+/// helpers they share with the body, and `codemod/compat` for 1.x jssg
+/// transforms. In TypeScript workflows `codemod/ast-grep` also has
+/// `astGrep`, as in the body, and its `jssgTransform` only runs inside a
+/// transform `codemod/compat` runs. With `v1` (a run of a workflow.yaml,
 /// a codemod 1.x package), also what 1.x transforms imported that 2.0
 /// removed: `codemod:metrics`, and the state functions of
 /// `codemod:workflow`. TypeScript workflows never get them.
@@ -183,9 +196,12 @@ pub(crate) fn isolate_codemod_modules(v1: bool) -> Vec<(&'static str, String)> {
         ("git", ISOLATE_GIT_MODULE.to_string()),
         ("deps", DEPENDENCIES_MODULE.to_string()),
         ("assess", ASSESS_MODULE.to_string()),
+        ("compat", JSSG_COMPAT_MODULE.to_string()),
     ];
     if v1 {
         modules.push(("metrics", V1_MODULE.to_string()));
+    } else {
+        modules.push(("ast-grep", crate::run::AST_GREP_MODULE.to_string()));
     }
     modules
 }
@@ -254,6 +270,30 @@ pub(crate) fn module_name(task: &TaskContext<'_>, id: &str) -> String {
         .into_owned()
 }
 
+/// Why `jssgTransform` refuses where no 1.x transform may change other
+/// files: anywhere but in a transform `jssgFile` runs on a `forEachFile`
+/// callback's file, one file at a time per worker (tasks/for_each_file.rs).
+pub(crate) const JSSG_TRANSFORM_OUTSIDE: &str = "jssgTransform() runs only while jssgFile from codemod/compat runs a 1.x transform on a forEachFile callback's file";
+
+/// Make `jssgTransform` refuse every call with `message`, before it looks
+/// at its arguments. Every isolate starts this way; a `forEachFile` worker
+/// lets it run while `jssgFile` runs a transform (tasks/for_each_file.rs).
+pub(crate) fn refuse_jssg_transform(
+    ctx: &rquickjs::Ctx<'_>,
+    message: &str,
+) -> rquickjs::Result<()> {
+    set_jssg_transform_gate(ctx, JssgTransformGate::refusing(message))
+}
+
+pub(crate) fn set_jssg_transform_gate(
+    ctx: &rquickjs::Ctx<'_>,
+    gate: JssgTransformGate,
+) -> rquickjs::Result<()> {
+    ctx.store_userdata(gate)
+        .map(|_| ())
+        .map_err(|e| rquickjs::Error::new_from_js_message("userdata", "gate", format!("{e:?}")))
+}
+
 /// How long an isolate waits, once its code is done, for work the code left
 /// running (an unawaited promise; timers are cleared) before it is freed;
 /// see [`Worker::shutdown`].
@@ -272,6 +312,7 @@ pub(crate) async fn start(
         .await
         .map_err(|e| format!("could not start the step's runtime: {e}"))?;
     async_with!(worker.context => |ctx| {
+        refuse_jssg_transform(&ctx, JSSG_TRANSFORM_OUTSIDE).map_err(|e| e.to_string())?;
         deps_host::install(&ctx, registry, cancel).map_err(|e| e.to_string())?;
         crate::assess::install_notice(&ctx).map_err(|e| e.to_string())?;
         if let Some(handle) = assess {

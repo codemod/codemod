@@ -51,8 +51,9 @@ pub(crate) mod serde;
 
 #[cfg(feature = "native")]
 pub use native::{
-    scan_file_with_combined_scan, scan_pass, scan_pass_as, scan_text_with_combined_scan,
-    with_combined_scan, with_combined_scan_of, LanguageScan, ScanPass,
+    scan_file_with_combined_scan, scan_pass, scan_pass_as, scan_rules_as,
+    scan_text_with_combined_scan, with_combined_scan, with_combined_scan_of, LanguageScan,
+    MatchOutcome, RuleMatch, RulePass, ScanPass,
 };
 
 /// The `codemod/ast-grep` runtime module. Public so other hosts can register
@@ -406,6 +407,14 @@ fn jssg_transform_rjs<'js>(
     path_to_file: String,
     language: String,
 ) -> Result<Value<'js>> {
+    // The host decides first, before the path is resolved or read and
+    // before the transform is called.
+    if let Some(gate) = ctx
+        .userdata::<crate::sandbox::engine::execution_engine::JssgTransformGate>()
+        .map(|gate| gate.clone())
+    {
+        (gate.0)().map_err(|message| Exception::throw_message(&ctx, &message))?;
+    }
     let should_noop = ctx
         .userdata::<ExecutionModeFlag>()
         .map(|f| f.test_mode)

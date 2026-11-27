@@ -44,9 +44,12 @@ renders events and answers prompts.
 - Step results captured by reference: captures are copied into each step's
   history entry.
 - `codemod/llm` inside JSSG transforms, callbacks and function steps.
-- Creating or changing other files from a `forEachFile` callback (`jssgTransform`, `fs` writes).
-  Jssg transforms from `workflow.yaml` files may still change other files with
-  `jssgTransform`, through the translation's adapter, as before.
+- Changing other existing files from a `forEachFile` callback. `jssgTransform` was
+  removed from 2.0 workflows: it throws in callbacks, function steps and
+  `dependencyGraph` callbacks, and importing it in a workflow file is a build error.
+  1.x jssg transforms (in `workflow.yaml` runs, or called with `jssgFile` from
+  `codemod/compat`) may still change other files with it, one file at a time per
+  worker, as before.
 - `dependencyGraph` and
   `registry` on the Node.js host.
 - One rate limit for registry requests across the whole run: each batch of

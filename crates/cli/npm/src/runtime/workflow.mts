@@ -29,7 +29,6 @@ export const {
   forEachFile,
   shell,
   http,
-  astGrep,
   shard,
   codemod,
   agent,

@@ -226,13 +226,13 @@ reduced; // { "app": 12, "ui": 3 }
 - `initial` must be JSON, and so must the reducer's result. The reducer may be async.
 - Write the reducer inline or [import it](#imported-callbacks) from its own file (type it with `FileReducer<Result, Output>`). With the CLI it runs in an isolate of its own (on the Node.js host, in the same process as the callbacks, so don't share module state between them), with the same rules for outside variables as callbacks; captured variables, the reducer and `initial` are part of the step, so changing them runs it again on resume.
 - A reducer that throws fails the step, and nothing the step's callbacks changed is written.
-- `astGrep(...)` returns nothing per file, so `forEachFile(selector, astGrep(rules), reducer, initial)` is a build and type error.
+- After `astGrep(rules)` in place of a callback, the reducer folds each file's counts: see [Reducing per-file counts](#reducing-per-file-counts).
 
 ### Callbacks are pure
 
 Function steps, `forEachFile` callbacks and reducers, `dependencyGraph` callbacks and the jssg transforms they run change the world only through what the run records. Inside them you get:
 
-- the `file` object: `file.write()`, `file.rename()` and `file.delete()` for the current file, and `jssgTransform` for others;
+- the `file` object: `file.write()`, `file.rename()` and `file.delete()` for the current file;
 - [`codemod/files`](#target-files), for reading and creating files in the target;
 - parsing and analysis (`codemod/ast-grep`, `codemod/assess`, `registry` and `semver` from `codemod/deps`).
 
@@ -345,10 +345,11 @@ To test an imported callback, run the workflow on fixtures: see [Testing workflo
 
 ### ast-grep rules
 
-`astGrep(rules)` goes where the callback goes: `forEachFile(selector, astGrep(rules))` applies the rules to each selected file, in the engine (no JavaScript runs per file, so it is the fastest way to apply rules). It is not a step on its own.
+`astGrep(rules)`, imported from `codemod/ast-grep` beside `parse`, goes where the callback goes: `forEachFile(selector, astGrep(rules))` applies the rules to each selected file, in the engine (no JavaScript runs per file, so it is the fastest way to apply rules). It is not a step on its own.
 
 ```ts
-import { step, forEachFile, astGrep } from "codemod/workflow";
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
 import rules from "./rules/config.yml";
 
 // A YAML rule file, imported as its rules.
@@ -375,9 +376,128 @@ const consoleToLogger = { id: "console-to-logger", language: "typescript", rule:
 await step("console.log → logger.info", forEachFile("src/**", astGrep(consoleToLogger, { repeat: true })));
 ```
 
-**Result:** `{ changes, matches, failures }`. `matches` counts the matches of all the rules (with `repeat`, each fix once, plus the matches of rules without a fix); `failures` lists files that could not be read or parsed, or that kept changing. As with callbacks, the step is partial when some files fail, and fails when all do.
+**Result:** `{ changes, matches, failures, matchesByFile }`, and `findings` when asked for. `matches` counts the matches of all the rules (with `repeat`, each fix once, plus the matches of rules without a fix); `failures` lists files that could not be read or parsed, or that kept changing. As with callbacks, the step is partial when some files fail, and fails when all do.
 
-These are errors: a path given to `astGrep` (a build error: `astGrep takes rules, not a file path: add import config from "./rules/config.yml" at the top of the workflow and write astGrep(config), so the build can include the file when publishing`; a path that only shows up at run time fails the step with the same advice), a YAML file imported by name, as a namespace, or from an npm package, `step(astGrep(rules))` (`astGrep(...) is not a step on its own`), and file options given to `astGrep` instead of the selector (`astGrep: 'include' goes in forEachFile's selector`).
+```ts
+{
+  changes: { written: string[]; renamed: { from: string; to: string }[]; deleted: string[] };
+  matches: number;
+  failures: { path: string; error: string }[];
+  // Per file, in path order; only files and rules with a match or a fix.
+  matchesByFile: { path: string; rules: { [ruleId: string]: { matched: number; fixed: number } } }[];
+  // Only with astGrep(rules, { findings: true }).
+  findings?: {
+    records: {
+      path: string;
+      ruleId: string;
+      pass: number; // from 1
+      language: string;
+      range: { start: number; end: number }; // UTF-8 bytes of the text that pass's scan read
+      outcome: "fixed" | "detected" | "skipped";
+      reason?: "overlapping-edit" | "no-change"; // why a fix was skipped
+    }[]; // at most 1000
+    omitted: number; // records past the 1000
+  };
+}
+```
+
+#### Counts per file and rule
+
+`matchesByFile` says what each rule did to each file. Paths are relative to the target. A file or a rule with no match and no fix has no entry, and neither has a file in `failures` (what it would have fixed is discarded with it), so the list stays as small as what the rules touched.
+
+- `matched`: the rule's matches on the first pass over the file: fixed ones, ones of a rule without a fix, and ones whose fix was skipped because it overlaps another. It is not what is left after the fixes.
+- `fixed`: the fixes applied, over every pass that changed the file. In a dry run, the fixes it would apply.
+
+With an inline rule and one without a fix:
+
+```ts
+const result = await step(forEachFile("src/**/*.ts", astGrep([
+  { id: "no-var", language: "typescript", rule: { pattern: "var $A = $B" }, fix: "let $A = $B;" },
+  { id: "todo", language: "typescript", rule: { pattern: "todo()" } }, // detects, no fix
+])));
+// src/a.ts: "var x = 1;\ntodo();\n", src/b.ts: "todo();\n", src/c.ts: no match
+result.matchesByFile;
+// [
+//   { path: "src/a.ts", rules: { "no-var": { matched: 1, fixed: 1 }, todo: { matched: 1, fixed: 0 } } },
+//   { path: "src/b.ts", rules: { todo: { matched: 1, fixed: 0 } } },
+// ]
+```
+
+A dry run (`--dry-run`) gives the same result, with the fixes it would apply as `fixed`, and writes nothing.
+
+Of nested matches, one pass fixes the outer one; with `repeat`, later passes fix the rest and `fixed` adds them up, so a rule can fix more than it first matched. A rule that only matches what another rule's fix wrote has `matched: 0` and still a `fixed` count:
+
+```ts
+const result = await step(forEachFile(astGrep([
+  { id: "log", language: "javascript", rule: { pattern: "console.log($A)" }, fix: "logger.info($A)" },
+  { id: "ab", language: "javascript", rule: { pattern: "a()" }, fix: "b()" },
+  { id: "bc", language: "javascript", rule: { pattern: "b()" }, fix: "c()" },
+], { repeat: true })));
+// a.js: "console.log(console.log(1));\na();\n" → "logger.info(logger.info(1));\nc();\n"
+result.matchesByFile;
+// [{ path: "a.js", rules: {
+//   ab: { matched: 1, fixed: 1 },
+//   bc: { matched: 0, fixed: 1 },  // only matches what "ab" wrote, on pass 2
+//   log: { matched: 2, fixed: 2 }, // one pass would fix 1: the inner call overlaps the outer
+// } }]
+```
+
+The pass that finds nothing more to change ends the repeat and fixes nothing.
+
+#### Findings
+
+`astGrep(rules, { findings: true })` also lists the matches themselves, as `findings.records`: each with its file, rule, pass, language, byte range, and what became of it:
+
+- `"fixed"`: its fix was applied (planned, in a dry run);
+- `"detected"`: its rule has no fix;
+- `"skipped"`, with a `reason`: `"overlapping-edit"`, the fix starts inside a fix already applied (of nested matches only the outer one is fixed in a pass), or `"no-change"`, the fix left the text as it was.
+
+```ts
+const result = await step(forEachFile(astGrep([
+  { id: "log", language: "javascript", rule: { pattern: "console.log($A)" }, fix: "logger.info($A)" },
+  { id: "todo", language: "javascript", rule: { pattern: "todo()" } },
+], { findings: true })));
+// a.js: "console.log(console.log(1));\ntodo();\n"
+result.findings;
+// { records: [
+//   { path: "a.js", ruleId: "log", pass: 1, language: "javascript", range: { start: 0, end: 27 }, outcome: "fixed" },
+//   { path: "a.js", ruleId: "log", pass: 1, language: "javascript", range: { start: 12, end: 26 }, outcome: "skipped", reason: "overlapping-edit" },
+//   { path: "a.js", ruleId: "todo", pass: 1, language: "javascript", range: { start: 29, end: 35 }, outcome: "detected" },
+// ], omitted: 0 }
+```
+
+- `range` is in UTF-8 bytes of the text that pass read, which after the first pass is not the file as it was. Within a pass, the rules of each language run one after another (a `typescript` and a `javascript` rule on a `.js` file), each on the text the one before left: `range` is into the text that `language`'s rules read.
+- With `repeat`, each pass that changed the file is listed, and then the last, which changed nothing: its records are what is left (a rule without a fix shows up on every pass).
+- There are at most 1000 records: the first ones in order of path, pass, language (as the rules first name them), range and rule id. `omitted` counts the rest. The counts in `matchesByFile` are exact whatever is left out.
+- Records have no source text or metavariables.
+
+Without `findings`, nothing per match is kept: the step only adds up the counts.
+
+<Note>
+A resumed run replays a finished step's result as it was recorded. An `astGrep` step recorded by an earlier 2.0 alpha has no `matchesByFile` (nor `findings` or `reduced`), even though the types now say it does: check for it before using it, or start a new run to get the counts. Changing the step (its rules, selector or options) runs it again.
+</Note>
+
+#### Reducing per-file counts
+
+Give a [reducer](#reducing-outputs) after `astGrep(rules)` to fold each file's `matchesByFile` entry into one value, as a callback's outputs are folded: `forEachFile(selector, astGrep(rules), reducer, initial)`. The reducer gets each file's `{ path, rules }` and its path, in path order. Files with no match and no fix, and files that failed, are not folded; the counts are folded whatever `findings` leaves out. The result has the value as `reduced`, beside the counts (and `findings` when asked for).
+
+```ts
+const { reduced } = await step(forEachFile(
+  "packages/*/src/**/*.ts",
+  astGrep(rules),
+  (fixed, file, path) => {
+    const name = path.split("/")[1];
+    const count = Object.values(file.rules).reduce((sum, rule) => sum + rule.fixed, 0);
+    return { ...fixed, [name]: (fixed[name] ?? 0) + count };
+  },
+  {} as Record<string, number>,
+));
+reduced; // { "app": 12, "ui": 3 }
+```
+
+The reducer is written inline or imported, and runs as a callback reducer does. A reducer that throws fails the step, and none of the rules' fixes (nor files the reducer created) are written, with the CLI and on the Node.js host alike.
+
+These are errors: importing `astGrep` from `codemod/workflow` (a build error: `'astGrep' moved to "codemod/ast-grep": import { astGrep } from "codemod/ast-grep"`), a path given to `astGrep` (a build error: `astGrep takes rules, not a file path: add import config from "./rules/config.yml" at the top of the workflow and write astGrep(config), so the build can include the file when publishing`; a path that only shows up at run time fails the step with the same advice), a YAML file imported by name, as a namespace, or from an npm package, `step(astGrep(rules))` (`astGrep(...) is not a step on its own`), and file options given to `astGrep` instead of the selector (`astGrep: 'include' goes in forEachFile's selector`).
 
 ### jssg transforms
 
@@ -594,7 +714,7 @@ A command that exits with an error fails the step, and the error ends with what 
 
 Shell commands, HTTP requests, agents and skill installs are skipped in a dry run (an `http()` step with `dryRun: "perform"` is sent), and callbacks never write but through `file`: a dry run changes nothing.
 
-A dry run keeps what each step would change in memory, and later steps read that instead of the disk: `forEachFile` callbacks, `astGrep` rules, `jssgTransform` in function steps, the files `shard` picks and its `filter`, and nested `codemod()` runs see the text earlier steps left, renamed files at their new paths, and not the files they deleted. Shell commands don't run in a dry run, so they see none of it. When the run ends, the CLI prints a unified diff of everything the run would change (with `--format jsonl`, one `run_diff` event per file, with `path`, `diff`, `additions` and `deletions`). A renamed file shows as its old path removed and its new path added.
+A dry run keeps what each step would change in memory, and later steps read that instead of the disk: `forEachFile` callbacks, `astGrep` rules, the files `shard` picks and its `filter`, and nested `codemod()` runs see the text earlier steps left, renamed files at their new paths, and not the files they deleted. Shell commands don't run in a dry run, so they see none of it. When the run ends, the CLI prints a unified diff of everything the run would change (with `--format jsonl`, one `run_diff` event per file, with `path`, `diff`, `additions` and `deletions`). A renamed file shows as its old path removed and its new path added.
 
 If a `codemod()` step resolves a preview-only registry package during an apply run, the step fails before starting that package. Rerun the workflow with `--dry-run` to preview it. This also applies to packages called by nested workflows.
 

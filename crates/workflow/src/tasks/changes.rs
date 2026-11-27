@@ -25,6 +25,28 @@ pub(crate) enum Change {
     Delete,
 }
 
+/// Changes steps planned and have not committed yet, by step position (see
+/// `RunContext::staged`).
+#[derive(Debug, Default)]
+pub(crate) struct Staged(std::sync::Mutex<HashMap<u64, Vec<PlannedChange>>>);
+
+impl Staged {
+    /// Keep `planned` for the step at `position`, in place of what it had.
+    pub fn put(&self, position: u64, planned: Vec<PlannedChange>) {
+        self.lock().insert(position, planned);
+    }
+
+    /// What the step at `position` staged, taken: `None` when it staged
+    /// nothing, or it was taken or discarded.
+    pub fn take(&self, position: u64) -> Option<Vec<PlannedChange>> {
+        self.lock().remove(&position)
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<u64, Vec<PlannedChange>>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct PlannedChange {
     /// Relative to the target, with `/` separators.

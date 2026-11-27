@@ -564,7 +564,7 @@ mod tests {
             translated.source
         );
         assert!(
-            !translated.source.contains("jssg-compat"),
+            !translated.source.contains("codemod/compat"),
             "{}",
             translated.source
         );

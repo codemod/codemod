@@ -136,6 +136,13 @@ export interface NativeRun {
     files: string,
     created: string,
   ): Promise<{ changes: Json; failures: { path: string; error: string }[]; assessed?: Json }>;
+  /**
+   * Commit what an `astGrep` step run with `stage` planned, with the files
+   * its reducer created (`[path, text][]` as JSON). Resolves to its `changes`.
+   */
+  commitStaged(position: number, label: string, created: string): Promise<Json>;
+  /** Drop what an `astGrep` step run with `stage` planned. */
+  discardStaged(position: number): void;
   targetFiles(): NativeFiles;
   /** Answer an `assess()` call of the step at `position`: `{ ok, value | error }` as JSON. */
   assess(position: number, request: string): Promise<string>;

@@ -114,6 +114,7 @@ On the Node.js host:
 - **Events are sent with the CLI.** `waitForEvent` works here for runs kept with `store: "local"`; send to them with `codemod workflow send`.
 - **The workflow body may wait on a promise no step will settle**, which the CLI stops.
 - **A run is resumed where it started.** Runs started here are resumed with `runWorkflow(..., { resume })`, and runs the CLI started with `codemod workflow resume`: the two record steps differently.
+- **`jssgTransform` does not run here**, not even in a 1.x transform an upgraded workflow runs with `jssgFile` from `codemod/compat`: that transform fails. Other transforms `jssgFile` runs work as in the CLI. Run the workflow with the CLI for it.
 - **YAML workflows** do not run here. Run them with the CLI, or convert them with `codemod workflow upgrade`.
 
 Requires Node.js 20.6 or later, or Bun. Node.js runs TypeScript workflow files directly from version 23.6.

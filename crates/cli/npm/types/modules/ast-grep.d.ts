@@ -576,6 +576,49 @@ declare module "codemod:ast-grep" {
     text: string,
     options?: ParseOptions,
   ): SgRoot<M>;
+  /**
+   * ast-grep rules for `forEachFile`: an object of the shape of an ast-grep
+   * YAML rule (or an array of them), written in the workflow or built at run
+   * time, or a YAML rule file imported as its content
+   * (`import rules from "./rules/config.yml"`; several documents give an
+   * array). It is not a step on its own: `forEachFile(selector,
+   * astGrep(rules))` runs the rules on the selected files, in the engine.
+   * The rules are part of the step: a changed rule runs the step again on
+   * resume. For workflows: transforms run by `codemod jssg` don't have it.
+   *
+   * The step's result counts matches and fixes per file and rule
+   * (`matchesByFile`); `{ findings: true }` also lists the matches. Give a
+   * reducer after it to fold the per-file counts:
+   * `forEachFile(selector, astGrep(rules), reducer, initial)`.
+   *
+   * @example
+   * ```ts
+   * import { forEachFile, step } from "codemod/workflow";
+   * import { astGrep } from "codemod/ast-grep";
+   * import rules from "./rules/config.yml";
+   *
+   * await step(forEachFile(astGrep(rules)));
+   * await step(forEachFile("src/**\/*.js", astGrep({
+   *   id: "no-var",
+   *   language: "javascript",
+   *   rule: { pattern: "var $A = $B" },
+   *   fix: "let $A = $B;",
+   * })));
+   * ```
+   */
+  export function astGrep(
+    rules: import("codemod:workflow").AstGrepRules,
+    options: import("codemod:workflow").AstGrepOptions & { findings: true },
+  ): import("codemod:workflow").AstGrepHandler<true>;
+  export function astGrep(
+    rules: import("codemod:workflow").AstGrepRules,
+    options?: import("codemod:workflow").AstGrepOptions & { findings?: false },
+  ): import("codemod:workflow").AstGrepHandler<false>;
+  export function astGrep(
+    rules: import("codemod:workflow").AstGrepRules,
+    options: import("codemod:workflow").AstGrepOptions,
+  ): import("codemod:workflow").AstGrepHandler;
+
   export function parseAsync<M extends TypesMap = TypesMap>(
     lang: string,
     src: string,
@@ -634,33 +677,6 @@ declare module "codemod:ast-grep" {
     params,
   }: GetSelectorOptions<T>) => RuleConfig<T>;
 
-  /**
-   * Execute a transform function on a file, collecting the result.
-   *
-   * Reads the file at `pathToFile`, parses it with the given `language`,
-   * calls the `transformFn` with the parsed root, and returns the
-   * transformed content string if the file was modified, or `null` if
-   * the file was unchanged.
-   *
-   * @param transformFn - The transform function to apply
-   * @param pathToFile - Path to the file to transform
-   * @param language - The language to parse the file as (e.g., "typescript", "javascript")
-   * @returns A promise that resolves with the transformed content, or null if unchanged
-   *
-   * @example
-   * ```ts
-   * import { jssgTransform } from "codemod/ast-grep";
-   *
-   * // Apply a transform to a specific file and get the result
-   * const result = await jssgTransform(myTransform, "./src/config.ts", "typescript");
-   * if (result !== null) {
-   *   console.log("Transformed content:", result);
-   * }
-   * ```
-   */
-  export function jssgTransform<T extends TypesMap = TypesMap>(
-    transformFn: Transform<T>,
-    pathToFile: string,
-    language: string,
-  ): Promise<string | null>;
+  // `jssgTransform` (codemod 1.x) is declared by `codemod/compat` only
+  // (types/compat.d.ts): 2.0 workflows do not have it.
 }
