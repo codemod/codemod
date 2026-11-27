@@ -95,7 +95,7 @@ impl Engine {
         let history = crate::run::replay_history(
             &execution.context,
             execution.context.store.load_steps(run_id)?,
-        );
+        )?;
         Ok(HostedRun::new(execution, history))
     }
 }

@@ -164,6 +164,7 @@ mod tests {
                 exit_code: None,
                 settings: RunSettings::default(),
                 codemod_version: None,
+                redactions: None,
             })
             .unwrap();
     }

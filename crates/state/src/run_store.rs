@@ -136,6 +136,11 @@ pub struct RunRecord {
     /// generated. `None` for runs from before versions were recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codemod_version: Option<String>,
+    /// Set when `params` is in the stored form of [`Redactions`]: secret
+    /// parameters replaced by name, known secrets in the others replaced.
+    /// `None`: `params` are as the run was given them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redactions: Option<Redactions>,
 }
 
 /// A run in the store this version cannot read: a newer (or much older)
@@ -349,7 +354,34 @@ pub struct StepRecord {
     /// How long the step's last run took, in milliseconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<u64>,
+    /// Set when the record's label, key, result and error are in the stored
+    /// form of [`Redactions`]: which known secrets the engine replaced in
+    /// them. `None`: the text is as the step gave it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redactions: Option<Redactions>,
 }
+
+/// The stored form of a record that went through secret redaction, written
+/// by the engine that replaced the values.
+///
+/// In the record's text, `[redacted:<source>]` stands for a value the
+/// engine replaced, and `[redacted!` for the literal text `[redacted`
+/// (so text that looked like a marker before is kept apart from markers).
+/// A marker is only one of these when its source is listed in `sources`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Redactions {
+    /// The version of the stored form: [`REDACTIONS_FORMAT`].
+    pub format: u32,
+    /// The sources (`param.token`, `env.GITHUB_TOKEN`) of the values replaced.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<String>,
+    /// Run records: the parameters replaced whole, by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub params: Vec<String>,
+}
+
+/// The version of [`Redactions`]' stored form this codemod writes and reads.
+pub const REDACTIONS_FORMAT: u32 = 1;
 
 /// How many of a step's files failed, of how many it ran on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1366,6 +1398,7 @@ mod tests {
             exit_code: None,
             settings: RunSettings::default(),
             codemod_version: None,
+            redactions: None,
         }
     }
 
@@ -1384,6 +1417,7 @@ mod tests {
             attempts: None,
             files: None,
             duration_ms: None,
+            redactions: None,
         }
     }
 

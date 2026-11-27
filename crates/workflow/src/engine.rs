@@ -81,6 +81,12 @@ pub enum EngineError {
     },
     #[error("run '{run}' keeps the parameters it was started with ({}): a resume can only give parameters marked secret again, which a run does not store", names.iter().map(|n| format!("'{n}'")).collect::<Vec<_>>().join(", "))]
     NotSecretParams { run: String, names: Vec<String> },
+    /// A record of the run cannot be read back with certainty: nothing is
+    /// guessed, filled in or run again.
+    #[error(
+        "run '{run}' cannot be resumed safely: {detail}. Nothing was changed; start a new run"
+    )]
+    UnverifiableRecord { run: String, detail: String },
 }
 
 /// Why a run that handled secrets cannot be resumed as it is.
@@ -591,6 +597,7 @@ impl Engine {
             exit_code: None,
             settings: self.settings(host),
             codemod_version: Some(CODEMOD_VERSION.to_string()),
+            redactions: None,
         };
         record.settings.check_uncommitted = check_uncommitted;
         // Dry runs and tests leave no run behind.
@@ -706,6 +713,10 @@ impl Engine {
         // this resume (`--param`, the environment), checked before anything
         // changes.
         let (redactor, params) = self.secrets_for_resume(&record, &options)?;
+        // In memory the run has its parameters as given; the store writes
+        // them in stored form again (see `Redactions`).
+        record.params = params.clone();
+        record.redactions = None;
         record
             .reopen(options.force)
             .map_err(|refused| match refused {
@@ -759,18 +770,56 @@ impl Engine {
         options: &ResumeOptions,
     ) -> Result<(Arc<crate::redact::Redactor>, Value), EngineError> {
         use crate::redact::{marker, missing_for_resume, Redactor};
+        let unverifiable = |detail: String| EngineError::UnverifiableRecord {
+            run: record.id.clone(),
+            detail,
+        };
         let redactor = Arc::new(Redactor::with_env(std::env::vars()));
-        let mut params = record.params.clone();
+        // Only what the engine recorded replacing counts: a parameter whose
+        // stored value merely looks like a marker is not taken for one.
+        let replaced: Vec<String> = record
+            .redactions
+            .as_ref()
+            .map(|r| r.params.clone())
+            .unwrap_or_default();
         let mut secret = crate::params::secret_params(&record.workflow_path);
+        for name in &replaced {
+            if !secret.contains(name) {
+                secret.push(name.clone());
+            }
+        }
+        let given: serde_json::Map<String, Value> = replaced
+            .iter()
+            .filter_map(|name| Some((name.clone(), options.params.get(name)?.clone())))
+            .collect();
+        redactor.add_params(&secret, &Value::Object(given.clone()));
+        // Nested codemods' steps too: they replay the same way.
+        let mut steps = Vec::new();
+        let mut runs = vec![record.id.clone()];
+        while let Some(run) = runs.pop() {
+            for step in self.store.load_steps(&run)? {
+                if crate::events::step_kind(&step.key).as_deref() == Some("codemod") {
+                    runs.push(format!("{run}~{}", step.position));
+                }
+                steps.push(step);
+            }
+        }
+        let (missing, sources) = missing_for_resume(&redactor, record, &given, &steps);
+        if !missing.is_empty() || !sources.is_empty() {
+            return Err(EngineError::MissingSecrets {
+                run: record.id.clone(),
+                params: missing,
+                sources,
+            });
+        }
+        let mut params = redactor
+            .restore_params(record)
+            .map_err(|e| unverifiable(format!("its parameters cannot be read back: {e}")))?;
         let mut not_secret = Vec::new();
         if let Value::Object(map) = &mut params {
             for (name, value) in map.iter_mut() {
-                let redacted = value.as_str() == Some(marker(&format!("param.{name}")).as_str());
-                if redacted && !secret.contains(name) {
-                    secret.push(name.clone());
-                }
                 match options.params.get(name) {
-                    Some(given) if redacted => *value = given.clone(),
+                    Some(given) if replaced.contains(name) => *value = given.clone(),
                     // The same value again (a host passing its options
                     // again) changes nothing; another one would be ignored.
                     Some(given) if given != value => not_secret.push(name.clone()),
@@ -789,25 +838,25 @@ impl Engine {
                 names: not_secret,
             });
         }
-        redactor.add_params(&secret, &params);
-        // Nested codemods' steps too: they replay the same way.
-        let mut steps = Vec::new();
-        let mut runs = vec![record.id.clone()];
-        while let Some(run) = runs.pop() {
-            for step in self.store.load_steps(&run)? {
-                if crate::events::step_kind(&step.key).as_deref() == Some("codemod") {
-                    runs.push(format!("{run}~{}", step.position));
-                }
-                steps.push(step);
+        // Every recorded step must read back as what it was, and a step the
+        // body replays must be able to match its record: refuse rather than
+        // guess, or let a finished step run again.
+        for step in &steps {
+            redactor.restore_step(step).map_err(|e| {
+                unverifiable(format!(
+                    "step {} ('{}') cannot be replayed: {e}",
+                    step.position, step.label
+                ))
+            })?;
+            let unkept = redactor.unkept_in_key(step);
+            if step.status != StepStatus::Failed && !unkept.is_empty() {
+                return Err(unverifiable(format!(
+                    "step {} ('{}') was recorded with {} in place of a value that is not kept, so it cannot be matched to its record again without running it",
+                    step.position,
+                    step.label,
+                    unkept.iter().map(|s| marker(s)).collect::<Vec<_>>().join(", ")
+                )));
             }
-        }
-        let (missing, sources) = missing_for_resume(&redactor, &params, &steps);
-        if !missing.is_empty() || !sources.is_empty() {
-            return Err(EngineError::MissingSecrets {
-                run: record.id.clone(),
-                params: missing,
-                sources,
-            });
         }
         Ok((redactor, params))
     }

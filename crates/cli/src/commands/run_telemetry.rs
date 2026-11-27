@@ -374,6 +374,7 @@ mod tests {
             attempts: None,
             files: None,
             duration_ms: None,
+            redactions: None,
         };
         let outcome = crate::workflow_exec::ExecOutcome {
             report: codemod_workflow::RunReport {
@@ -393,6 +394,7 @@ mod tests {
                     exit_code: None,
                     settings: Default::default(),
                     codemod_version: None,
+                    redactions: None,
                 },
                 ending: codemod_workflow::Ending::Failed(format!("step failed: {sentinel}")),
                 steps: vec![step],

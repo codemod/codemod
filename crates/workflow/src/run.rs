@@ -698,6 +698,8 @@ impl Ending {
 pub enum RunError {
     #[error("could not start the JavaScript runtime: {0}")]
     Runtime(String),
+    #[error("the run's recorded steps cannot be replayed safely: {0}")]
+    History(String),
     #[error(transparent)]
     Store(#[from] butterflow_state::run_store::StoreError),
 }
@@ -765,7 +767,7 @@ impl StepClock {
 type Settlement = (u32, Result<String, String>);
 
 pub(crate) fn execute(built: &Built, run: Arc<RunContext>) -> Result<Ending, RunError> {
-    let recorded = replay_history(&run, run.store.load_steps(&run.run_id)?);
+    let recorded = replay_history(&run, run.store.load_steps(&run.run_id)?)?;
 
     let runtime = Runtime::new().map_err(|e| RunError::Runtime(e.to_string()))?;
     let context = Context::full(&runtime).map_err(|e| RunError::Runtime(e.to_string()))?;
@@ -894,18 +896,37 @@ pub(crate) fn execute(built: &Built, run: Arc<RunContext>) -> Result<Ending, Run
 /// were. A finished step whose result keeps a marker the run cannot fill in
 /// (a value that was never kept, such as an `http()` response's
 /// `set-cookie`) is replayed with the marker, and the run says so.
-pub(crate) fn replay_history(run: &RunContext, recorded: Vec<StepRecord>) -> Vec<StepRecord> {
+/// A record that cannot be read back with certainty fails the run before
+/// the body starts (a resume checks them all first; see `Engine::resume`).
+pub(crate) fn replay_history(
+    run: &RunContext,
+    recorded: Vec<StepRecord>,
+) -> Result<Vec<StepRecord>, RunError> {
     recorded
         .iter()
         .map(|step| {
-            let restored = run.redactor.restore_step(step);
+            let restored = run.redactor.restore_step(step).map_err(|e| {
+                RunError::History(format!(
+                    "step {} ('{}') cannot be replayed: {e}",
+                    step.position, step.label
+                ))
+            })?;
             let finished = matches!(step.status, StepStatus::Succeeded | StepStatus::Partial);
             if finished {
-                let left = restored
+                // Markers the engine recorded replacing, read in the stored
+                // form (where literal text that looks like one is escaped).
+                let mut left = step
                     .result
                     .as_ref()
                     .map(|result| crate::redact::sources_in(&result.to_string()))
                     .unwrap_or_default();
+                left.retain(|source| {
+                    !crate::redact::is_restorable(source)
+                        && step
+                            .redactions
+                            .as_ref()
+                            .is_some_and(|r| r.sources.contains(source))
+                });
                 if !left.is_empty() {
                     run.events.emit(Event::RunLog {
                         line: format!(
@@ -920,7 +941,7 @@ pub(crate) fn replay_history(run: &RunContext, recorded: Vec<StepRecord>) -> Vec
                     });
                 }
             }
-            restored
+            Ok(restored)
         })
         .collect()
 }

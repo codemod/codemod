@@ -32,7 +32,8 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, RwLock};
 
 use butterflow_state::run_store::{
-    RunLease, RunRecord, RunStore, StepRecord, StoreResult, TargetHolder, UnreadableRun,
+    Redactions, RunLease, RunRecord, RunStore, StepRecord, StoreResult, TargetHolder,
+    UnreadableRun, REDACTIONS_FORMAT,
 };
 use serde_json::Value;
 
@@ -46,13 +47,26 @@ pub const MIN_SECRET_LEN: usize = 4;
 pub const MIN_ENV_SECRET_LEN: usize = 8;
 
 const MARKER_OPEN: &str = "[redacted:";
+/// What starts a marker, or the escaped literal text (see [`Redactions`]).
+const OPEN_WORD: &str = "[redacted";
+/// The literal text `[redacted` in the stored form.
+const LITERAL_OPEN: &str = "[redacted!";
 
 /// What replaces a secret from `source` (`param.token`, `env.NPM_TOKEN`).
 pub fn marker(source: &str) -> String {
     format!("{MARKER_OPEN}{source}]")
 }
 
-/// The sources of the markers in `text`.
+/// Whether `source` can be a marker's source.
+fn is_source(source: &str) -> bool {
+    !source.is_empty()
+        && source
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// The sources of the marker-shaped text in `text`, read as plain text
+/// (what a run shows; not the stored form).
 pub fn sources_in(text: &str) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
     let mut rest = text;
@@ -60,16 +74,47 @@ pub fn sources_in(text: &str) -> BTreeSet<String> {
         rest = &rest[start + MARKER_OPEN.len()..];
         let Some(end) = rest.find(']') else { break };
         let source = &rest[..end];
-        if !source.is_empty()
-            && source
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
-        {
+        if is_source(source) {
             found.insert(source.to_string());
         }
         rest = &rest[end..];
     }
     found
+}
+
+/// The sources of the markers in stored-form text (escaped literals are
+/// not markers), or why it is not in that form.
+fn stored_markers(text: &str) -> Result<BTreeSet<String>, String> {
+    let mut found = BTreeSet::new();
+    let mut rest = text;
+    while let Some(start) = rest.find(OPEN_WORD) {
+        let after = &rest[start + OPEN_WORD.len()..];
+        if let Some(next) = after.strip_prefix('!') {
+            rest = next;
+            continue;
+        }
+        let body = after
+            .strip_prefix(':')
+            .ok_or_else(|| format!("'{OPEN_WORD}' is neither a marker nor escaped"))?;
+        let end = body.find(']').ok_or("a marker is not closed")?;
+        if !is_source(&body[..end]) {
+            return Err(format!(
+                "a marker names no valid source ('{}')",
+                &body[..end]
+            ));
+        }
+        found.insert(body[..end].to_string());
+        rest = &body[end + 1..];
+    }
+    Ok(found)
+}
+
+/// Why a record without [`Redactions`] that holds marker-shaped `what`
+/// is not replayed.
+fn unproven(what: &str) -> String {
+    format!(
+        "it was recorded without the provenance this version keeps for replaced values, and holds {what}, which could be a value a codemod replaced or text the run produced"
+    )
 }
 
 /// Whether a marker's value comes back on resume: a parameter (given
@@ -266,69 +311,322 @@ impl Redactor {
         }
     }
 
-    /// `text` with markers of known sources replaced by their values again;
-    /// markers of unknown sources stay.
-    pub fn restore_text<'t>(&self, text: &'t str) -> Cow<'t, str> {
-        self.restore(text, |secret| &secret.value)
-    }
-
-    fn restore<'t>(&self, text: &'t str, form: impl Fn(&Secret) -> &String) -> Cow<'t, str> {
-        if !text.contains(MARKER_OPEN) {
-            return Cow::Borrowed(text);
-        }
+    /// `text` in the stored form of [`Redactions`]: each known secret
+    /// replaced by its marker (its source added to `used`), and the literal
+    /// text `[redacted` written `[redacted!`, so nothing the run gave can be
+    /// read back as a marker. `json`: secrets are matched as they are
+    /// written inside a JSON string (a step's key).
+    fn encode(&self, text: &str, json: bool, used: &mut BTreeSet<String>) -> String {
         let inner = self.read();
-        let mut out = text.to_string();
-        // Only values a resumed run gets again from where they came from;
-        // the others were never kept (see `is_restorable`).
-        for source in sources_in(text).into_iter().filter(|s| is_restorable(s)) {
-            if let Some(secret) = inner.secrets.iter().find(|s| s.source == source) {
-                out = out.replace(&marker(&source), form(secret));
+        let needles: Vec<(&str, &str)> = inner
+            .secrets
+            .iter()
+            .filter(|secret| secret.searched)
+            .map(|secret| {
+                let form = if json { &secret.escaped } else { &secret.value };
+                (form.as_str(), secret.source.as_str())
+            })
+            .filter(|(form, _)| !form.is_empty())
+            .collect();
+        if !text.contains(OPEN_WORD) && !needles.iter().any(|(form, _)| text.contains(form)) {
+            return text.to_string();
+        }
+        let mut out = String::with_capacity(text.len());
+        let mut at = 0;
+        while at < text.len() {
+            let rest = &text[at..];
+            // Longest value first (`secrets` is kept in that order).
+            if let Some((form, source)) = needles.iter().find(|(form, _)| rest.starts_with(form)) {
+                out.push_str(&marker(source));
+                used.insert((*source).to_string());
+                at += form.len();
+            } else if rest.starts_with(OPEN_WORD) {
+                out.push_str(LITERAL_OPEN);
+                at += OPEN_WORD.len();
+            } else {
+                let ch = rest.chars().next().unwrap_or_default();
+                out.push(ch);
+                at += ch.len_utf8().max(1);
             }
         }
-        Cow::Owned(out)
+        out
     }
 
-    /// A recorded step as the workflow body replays it: secrets it knows
-    /// filled in again (see the module documentation).
-    pub fn restore_step(&self, step: &StepRecord) -> StepRecord {
+    /// Stored-form `text` read back: `[redacted!` is the literal
+    /// `[redacted`; a marker is filled in with its value when its source is
+    /// one the record lists (`allowed`) and one a resumed run gets again
+    /// (see [`is_restorable`]); a marker of a value that was never kept
+    /// (`agent.apiKey`, `http.header`, `http.set-cookie`) stays a marker.
+    /// Anything else (a marker the record does not list, a restorable one
+    /// this run does not know, malformed text) is refused: it is not read
+    /// as something it might not be.
+    fn decode(
+        &self,
+        text: &str,
+        json: bool,
+        allowed: &BTreeSet<String>,
+        found: &mut BTreeSet<String>,
+    ) -> Result<String, String> {
+        if !text.contains(OPEN_WORD) {
+            return Ok(text.to_string());
+        }
+        let inner = self.read();
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(start) = rest.find(OPEN_WORD) {
+            out.push_str(&rest[..start]);
+            let after = &rest[start + OPEN_WORD.len()..];
+            if let Some(next) = after.strip_prefix('!') {
+                out.push_str(OPEN_WORD);
+                rest = next;
+                continue;
+            }
+            let Some(body) = after.strip_prefix(':') else {
+                return Err(format!("'{OPEN_WORD}' is neither a marker nor escaped"));
+            };
+            let Some(end) = body.find(']') else {
+                return Err("a marker is not closed".to_string());
+            };
+            let source = &body[..end];
+            if !is_source(source) {
+                return Err(format!("a marker names no valid source ('{source}')"));
+            }
+            if !allowed.contains(source) {
+                return Err(format!(
+                    "a marker for '{source}' is not among the values the record says were replaced"
+                ));
+            }
+            found.insert(source.to_string());
+            if is_restorable(source) {
+                let Some(secret) = inner.secrets.iter().find(|s| s.source == source) else {
+                    return Err(format!("the value of '{source}' is not known to this run"));
+                };
+                out.push_str(if json { &secret.escaped } else { &secret.value });
+            } else {
+                out.push_str(&marker(source));
+            }
+            rest = &body[end + 1..];
+        }
+        out.push_str(rest);
+        Ok(out)
+    }
+
+    fn encode_value(&self, value: &Value, used: &mut BTreeSet<String>) -> Value {
+        match value {
+            Value::String(text) => Value::String(self.encode(text, false, used)),
+            Value::Array(items) => Value::Array(
+                items
+                    .iter()
+                    .map(|item| self.encode_value(item, used))
+                    .collect(),
+            ),
+            Value::Object(map) => Value::Object(
+                map.iter()
+                    .map(|(key, item)| {
+                        (self.encode(key, false, used), self.encode_value(item, used))
+                    })
+                    .collect(),
+            ),
+            other => other.clone(),
+        }
+    }
+
+    fn decode_value(
+        &self,
+        value: &Value,
+        allowed: &BTreeSet<String>,
+        found: &mut BTreeSet<String>,
+    ) -> Result<Value, String> {
+        Ok(match value {
+            Value::String(text) => Value::String(self.decode(text, false, allowed, found)?),
+            Value::Array(items) => Value::Array(
+                items
+                    .iter()
+                    .map(|item| self.decode_value(item, allowed, found))
+                    .collect::<Result<_, _>>()?,
+            ),
+            Value::Object(map) => Value::Object(
+                map.iter()
+                    .map(|(key, item)| {
+                        Ok((
+                            self.decode(key, false, allowed, found)?,
+                            self.decode_value(item, allowed, found)?,
+                        ))
+                    })
+                    .collect::<Result<_, String>>()?,
+            ),
+            other => other.clone(),
+        })
+    }
+
+    /// A recorded step as the workflow body replays it: the values the
+    /// engine replaced in it, and that this run knows, filled in again;
+    /// literal text as it was (see [`Redactions`]). A record this version
+    /// did not write in that form is only taken as it is when nothing in it
+    /// looks like a marker: otherwise what it holds cannot be told apart
+    /// and the record is refused.
+    pub fn restore_step(&self, step: &StepRecord) -> Result<StepRecord, String> {
         let mut step = step.clone();
-        step.label = self.restore_text(&step.label).into_owned();
-        step.key = self
-            .restore(&step.key, |secret| &secret.escaped)
-            .into_owned();
+        let Some(redactions) = step.redactions.take() else {
+            let text = [step.label.as_str(), step.key.as_str()]
+                .into_iter()
+                .chain(step.error.as_deref())
+                .map(str::to_string)
+                .chain(step.result.as_ref().map(Value::to_string));
+            for text in text {
+                if let Some(source) = sources_in(&text).into_iter().next() {
+                    return Err(unproven(&format!("'{}'", marker(&source))));
+                }
+            }
+            return Ok(step);
+        };
+        if redactions.format != REDACTIONS_FORMAT {
+            return Err(format!(
+                "it was recorded in stored form {} by another version of codemod (this one reads {REDACTIONS_FORMAT})",
+                redactions.format
+            ));
+        }
+        let allowed: BTreeSet<String> = redactions.sources.iter().cloned().collect();
+        let mut found = BTreeSet::new();
+        step.label = self.decode(&step.label, false, &allowed, &mut found)?;
+        step.key = self.decode(&step.key, true, &allowed, &mut found)?;
         step.result = step
             .result
             .as_ref()
-            .map(|value| self.map_strings(value, &|text| self.restore_text(text).into_owned()));
-        step.error = step.error.map(|e| self.restore_text(&e).into_owned());
-        step
+            .map(|value| self.decode_value(value, &allowed, &mut found))
+            .transpose()?;
+        step.error = step
+            .error
+            .as_deref()
+            .map(|e| self.decode(e, false, &allowed, &mut found))
+            .transpose()?;
+        Ok(step)
     }
 
-    /// A step as it is recorded.
+    /// The sources of values replaced in a stored step's key that a resumed
+    /// run cannot fill in again: such a step can never match its record.
+    pub fn unkept_in_key(&self, step: &StepRecord) -> BTreeSet<String> {
+        let Some(redactions) = &step.redactions else {
+            return BTreeSet::new();
+        };
+        // Malformed text is reported by `restore_step`.
+        let mut found = stored_markers(&step.key).unwrap_or_default();
+        found.retain(|source| redactions.sources.contains(source) && !is_restorable(source));
+        found
+    }
+
+    /// A step as it is recorded: in the stored form of [`Redactions`] when
+    /// there is anything to replace or keep apart. A step already in that
+    /// form (read from the store) is kept as it is.
     pub fn step(&self, step: &StepRecord) -> StepRecord {
         let mut step = step.clone();
-        if self.is_empty() {
+        if step.redactions.is_some() {
             return step;
         }
-        step.label = self.text(&step.label).into_owned();
-        step.key = self.json_text(&step.key).into_owned();
-        step.result = step.result.as_ref().map(|value| self.value(value));
-        step.error = step.error.map(|e| self.text(&e).into_owned());
+        let mentions = |text: &str| text.contains(OPEN_WORD);
+        if self.is_empty()
+            && !mentions(&step.label)
+            && !mentions(&step.key)
+            && !step.error.as_deref().is_some_and(mentions)
+            && !step
+                .result
+                .as_ref()
+                .is_some_and(|r| mentions(&r.to_string()))
+        {
+            return step;
+        }
+        let mut used = BTreeSet::new();
+        step.label = self.encode(&step.label, false, &mut used);
+        step.key = self.encode(&step.key, true, &mut used);
+        step.result = step
+            .result
+            .as_ref()
+            .map(|value| self.encode_value(value, &mut used));
+        step.error = step.error.map(|e| self.encode(&e, false, &mut used));
+        step.redactions = Some(Redactions {
+            format: REDACTIONS_FORMAT,
+            sources: used.into_iter().collect(),
+            params: Vec::new(),
+        });
         step
     }
 
-    /// A run as it is recorded: its secret parameters replaced by name.
+    /// A run as it is recorded: its parameters in the stored form of
+    /// [`Redactions`] (secret ones replaced by name), and known secrets
+    /// replaced in what it shows (name, error, output), which is never read
+    /// back. A run whose parameters are already in that form (read from the
+    /// store) keeps them.
     pub fn run(&self, run: &RunRecord) -> RunRecord {
         let mut run = run.clone();
+        if run.redactions.is_none()
+            && (!self.is_empty() || run.params.to_string().contains(OPEN_WORD))
+        {
+            let secret = self.secret_params();
+            let mut used = BTreeSet::new();
+            let mut replaced = Vec::new();
+            if let Value::Object(map) = &run.params {
+                let mut stored = serde_json::Map::new();
+                for (name, value) in map {
+                    let name_stored = self.encode(name, false, &mut used);
+                    if secret.contains(name) && !value.is_null() {
+                        replaced.push(name.clone());
+                        stored.insert(name_stored, Value::String(marker(&format!("param.{name}"))));
+                    } else {
+                        stored.insert(name_stored, self.encode_value(value, &mut used));
+                    }
+                }
+                run.params = Value::Object(stored);
+            } else {
+                run.params = self.encode_value(&run.params, &mut used);
+            }
+            run.redactions = Some(Redactions {
+                format: REDACTIONS_FORMAT,
+                sources: used.into_iter().collect(),
+                params: replaced,
+            });
+        }
         if self.is_empty() {
             return run;
         }
-        run.params = self.params(&run.params);
         run.name = run.name.map(|n| self.text(&n).into_owned());
         run.error = run.error.map(|e| self.text(&e).into_owned());
         run.awaiting = run.awaiting.map(|a| self.text(&a).into_owned());
         run.output = run.output.as_ref().map(|o| self.value(o));
         run
+    }
+
+    /// A stored run's parameters read back, apart from the secret ones
+    /// replaced by name (left as their markers; the resume gives them):
+    /// literal text as it was, values the run knows filled in again. See
+    /// [`Self::restore_step`] for a record not in the stored form.
+    pub fn restore_params(&self, run: &RunRecord) -> Result<Value, String> {
+        let Some(redactions) = &run.redactions else {
+            if let Some(source) = sources_in(&run.params.to_string()).into_iter().next() {
+                return Err(unproven(&format!("'{}'", marker(&source))));
+            }
+            return Ok(run.params.clone());
+        };
+        if redactions.format != REDACTIONS_FORMAT {
+            return Err(format!(
+                "it was recorded in stored form {} by another version of codemod (this one reads {REDACTIONS_FORMAT})",
+                redactions.format
+            ));
+        }
+        let allowed: BTreeSet<String> = redactions.sources.iter().cloned().collect();
+        let mut found = BTreeSet::new();
+        let Value::Object(map) = &run.params else {
+            return self.decode_value(&run.params, &allowed, &mut found);
+        };
+        let mut params = serde_json::Map::new();
+        for (name, value) in map {
+            let name = self.decode(name, false, &allowed, &mut found)?;
+            if redactions.params.contains(&name) {
+                params.insert(name, value.clone());
+            } else {
+                params.insert(name, self.decode_value(value, &allowed, &mut found)?);
+            }
+        }
+        Ok(Value::Object(params))
     }
 
     /// A run's parameters as an event reports them.
@@ -680,33 +978,34 @@ impl RunStore for RedactingStore {
     }
 }
 
-/// What a resumed run needs given again before it can go on: secret
-/// parameters it was started with, and the sources of markers in its
-/// recorded steps it does not know now.
+/// What a resumed run needs given again before it can go on: the secret
+/// parameters the engine recorded replacing in `run` that `given` lacks,
+/// and the sources of values it recorded replacing in the run's parameters
+/// and steps that a resume gets again (see [`is_restorable`]) and this one
+/// does not know. Only recorded provenance counts, never text that looks
+/// like a marker.
 pub(crate) fn missing_for_resume(
     redactor: &Redactor,
-    params: &Value,
+    run: &RunRecord,
+    given: &serde_json::Map<String, Value>,
     steps: &[StepRecord],
 ) -> (Vec<String>, Vec<String>) {
-    let mut missing_params = Vec::new();
-    if let Value::Object(map) = params {
-        for (name, value) in map {
-            if value.as_str() == Some(marker(&format!("param.{name}")).as_str()) {
-                missing_params.push(name.clone());
-            }
-        }
-    }
-    let mut sources = BTreeSet::new();
-    for step in steps {
-        sources.extend(sources_in(&step.key));
-        sources.extend(sources_in(&step.label));
-        if let Some(result) = &step.result {
-            sources.extend(sources_in(&result.to_string()));
-        }
-    }
+    let missing_params: Vec<String> = run
+        .redactions
+        .iter()
+        .flat_map(|r| r.params.iter())
+        .filter(|name| !given.contains_key(name.as_str()))
+        .cloned()
+        .collect();
+    let sources: BTreeSet<String> = run
+        .redactions
+        .iter()
+        .chain(steps.iter().filter_map(|step| step.redactions.as_ref()))
+        .flat_map(|r| r.sources.iter().cloned())
+        .collect();
     let missing_env = sources
         .into_iter()
-        .filter(|source| source.starts_with("env.") || source.starts_with("param."))
+        .filter(|source| is_restorable(source))
         .filter(|source| redactor.value_of(source).is_none())
         .filter(|source| {
             // A parameter asked for above is named once.
@@ -724,34 +1023,13 @@ mod tests {
 
     const SENTINEL: &str = "SENTINEL-not-a-real-token-1234";
 
-    #[test]
-    fn known_values_become_markers_and_come_back() {
-        let redactor = Redactor::new();
-        redactor.add("param.token", SENTINEL);
-        let text = format!("curl -H 'Authorization: Bearer {SENTINEL}' https://example.test");
-        let redacted = redactor.text(&text);
-        assert!(!redacted.contains(SENTINEL));
-        assert!(redacted.contains("[redacted:param.token]"));
-        assert_eq!(redactor.restore_text(&redacted), text);
-    }
-
-    #[test]
-    fn values_with_json_escapes_are_found_in_keys() {
-        let redactor = Redactor::new();
-        let secret = "quote\"and\\slash-SENTINEL";
-        redactor.add("param.token", secret);
-        let key =
-            serde_json::to_string(&serde_json::json!([null, {"command": format!("x {secret}")}]))
-                .unwrap();
-        let redacted = redactor.json_text(&key);
-        assert!(!redacted.contains("SENTINEL"), "{redacted}");
-        serde_json::from_str::<Value>(&redacted).expect("still JSON");
-        let step = StepRecord {
+    fn step_with(label: &str, key: &str, result: Option<Value>) -> StepRecord {
+        StepRecord {
             position: 0,
-            label: "l".into(),
-            key: redacted.into_owned(),
+            label: label.into(),
+            key: key.into(),
             status: butterflow_state::run_store::StepStatus::Succeeded,
-            result: None,
+            result,
             error: None,
             finished_at: None,
             seq: None,
@@ -760,8 +1038,206 @@ mod tests {
             attempts: None,
             files: None,
             duration_ms: None,
+            redactions: None,
+        }
+    }
+
+    fn key_of(text: &str) -> String {
+        serde_json::to_string(&serde_json::json!([null, { "command": text }])).unwrap()
+    }
+
+    #[test]
+    fn known_values_become_markers_and_come_back() {
+        let redactor = Redactor::new();
+        redactor.add("param.token", SENTINEL);
+        let text = format!("curl -H 'Authorization: Bearer {SENTINEL}' https://example.test");
+        let redacted = redactor.text(&text);
+        assert!(!redacted.contains(SENTINEL));
+        assert!(redacted.contains("[redacted:param.token]"));
+        let stored = redactor.step(&step_with(&text, &key_of(&text), None));
+        assert!(!serde_json::to_string(&stored).unwrap().contains(SENTINEL));
+        assert_eq!(
+            stored.redactions.as_ref().unwrap().sources,
+            ["param.token".to_string()]
+        );
+        let back = redactor.restore_step(&stored).unwrap();
+        assert_eq!(back.label, text);
+        assert_eq!(back.key, key_of(&text));
+        assert!(back.redactions.is_none());
+    }
+
+    #[test]
+    fn values_with_json_escapes_are_found_in_keys() {
+        let redactor = Redactor::new();
+        let secret = "quote\"and\\slash-SENTINEL";
+        redactor.add("param.token", secret);
+        let key = key_of(&format!("x {secret}"));
+        let stored = redactor.step(&step_with("l", &key, None));
+        assert!(!stored.key.contains("SENTINEL"), "{}", stored.key);
+        serde_json::from_str::<Value>(&stored.key).expect("still JSON");
+        assert_eq!(redactor.restore_step(&stored).unwrap().key, key);
+    }
+
+    #[test]
+    fn literal_marker_text_round_trips_as_literal_text() {
+        // A run's own text that looks like markers, known sources included.
+        let redactor = Redactor::new();
+        redactor.add("env.SYNTHETIC_TOKEN", SENTINEL);
+        redactor.add("param.token", "SENTINEL-param-value-9999");
+        let literal =
+            "see [redacted:env.SYNTHETIC_TOKEN] and [redacted:param.token], [redacted!x, [redacted";
+        let result = serde_json::json!({ "out": literal, literal: [literal] });
+        let step = step_with(literal, &key_of(literal), Some(result.clone()));
+        let stored = redactor.step(&step);
+        let redactions = stored.redactions.clone().unwrap();
+        assert!(redactions.sources.is_empty(), "nothing was replaced");
+        assert!(!stored.label.contains("[redacted:"), "{}", stored.label);
+        let back = redactor.restore_step(&stored).unwrap();
+        assert_eq!(back.label, literal);
+        assert_eq!(back.key, key_of(literal));
+        assert_eq!(back.result, Some(result));
+        assert!(!serde_json::to_string(&back).unwrap().contains(SENTINEL));
+        // Stored once more (as the store would after reading), it is kept as it is.
+        assert_eq!(redactor.step(&stored), stored);
+    }
+
+    #[test]
+    fn a_replaced_value_next_to_literal_marker_text_comes_back_alone() {
+        let redactor = Redactor::new();
+        redactor.add("env.SYNTHETIC_TOKEN", SENTINEL);
+        let text = format!("{SENTINEL} [redacted:env.SYNTHETIC_TOKEN]");
+        let stored = redactor.step(&step_with(&text, &key_of(&text), None));
+        assert_eq!(
+            stored.redactions.as_ref().unwrap().sources,
+            ["env.SYNTHETIC_TOKEN".to_string()]
+        );
+        let back = redactor.restore_step(&stored).unwrap();
+        assert_eq!(back.label, text);
+        assert_eq!(back.key, key_of(&text));
+    }
+
+    #[test]
+    fn a_resume_without_the_value_refuses_instead_of_guessing() {
+        let first = Redactor::new();
+        first.add("env.SYNTHETIC_TOKEN", SENTINEL);
+        let stored = first.step(&step_with(SENTINEL, &key_of(SENTINEL), None));
+        let resumed = Redactor::new();
+        let error = resumed.restore_step(&stored).unwrap_err();
+        assert!(error.contains("env.SYNTHETIC_TOKEN"), "{error}");
+        assert!(!error.contains(SENTINEL));
+    }
+
+    #[test]
+    fn only_markers_the_record_lists_are_read_and_others_are_refused() {
+        let redactor = Redactor::new();
+        redactor.add("env.SYNTHETIC_TOKEN", SENTINEL);
+        let mut stored = redactor.step(&step_with("plain", &key_of("plain"), None));
+        // Marker text the engine did not record replacing.
+        stored.label = "[redacted:env.SYNTHETIC_TOKEN]".into();
+        let error = redactor.restore_step(&stored).unwrap_err();
+        assert!(error.contains("not among"), "{error}");
+        for malformed in [
+            "[redacted",
+            "[redacted:env.X",
+            "[redacted:bad source]",
+            "[redactedz",
+        ] {
+            stored.label = malformed.into();
+            assert!(redactor.restore_step(&stored).is_err(), "{malformed}");
+        }
+        stored.label = "plain".into();
+        stored.redactions.as_mut().unwrap().format = REDACTIONS_FORMAT + 1;
+        assert!(redactor
+            .restore_step(&stored)
+            .unwrap_err()
+            .contains("another version"));
+    }
+
+    #[test]
+    fn a_record_without_provenance_is_literal_or_refused() {
+        let redactor = Redactor::new();
+        redactor.add("env.SYNTHETIC_TOKEN", SENTINEL);
+        let plain = step_with("plain", &key_of("plain"), Some(serde_json::json!("ok")));
+        assert_eq!(redactor.restore_step(&plain).unwrap(), plain);
+        let looks = step_with("[redacted:env.SYNTHETIC_TOKEN]", &key_of("x"), None);
+        let error = redactor.restore_step(&looks).unwrap_err();
+        assert!(error.contains("without the provenance"), "{error}");
+        assert!(!error.contains(SENTINEL));
+    }
+
+    #[test]
+    fn a_value_that_is_not_kept_stays_a_marker_and_is_flagged_in_a_key() {
+        let redactor = Redactor::new();
+        redactor.add("agent.apiKey", SENTINEL);
+        let text = format!("use {SENTINEL}");
+        let stored = redactor.step(&step_with("l", &key_of(&text), Some(Value::String(text))));
+        let resumed = Redactor::new();
+        let back = resumed.restore_step(&stored).unwrap();
+        assert_eq!(
+            back.result,
+            Some(Value::String("use [redacted:agent.apiKey]".into()))
+        );
+        assert_eq!(
+            resumed
+                .unkept_in_key(&stored)
+                .into_iter()
+                .collect::<Vec<_>>(),
+            ["agent.apiKey"]
+        );
+        // The orchestrator's own placeholder text in a key is literal.
+        let placeholder = key_of("[redacted:agent.apiKey]");
+        let stored = redactor.step(&step_with("l", &placeholder, None));
+        assert!(resumed.unkept_in_key(&stored).is_empty());
+        assert_eq!(resumed.restore_step(&stored).unwrap().key, placeholder);
+    }
+
+    #[test]
+    fn parameters_keep_secret_ones_by_name_and_literal_text_apart() {
+        let redactor = Redactor::new();
+        let params = serde_json::json!({
+            "token": SENTINEL,
+            "note": "[redacted:param.token]",
+            "uses": format!("x {SENTINEL}"),
+        });
+        redactor.add_params(&["token".to_string()], &params);
+        let run = RunRecord {
+            id: "r".into(),
+            name: None,
+            workflow_path: "w.ts".into(),
+            target: ".".into(),
+            params: params.clone(),
+            status: butterflow_state::run_store::RunStatus::Running,
+            started_at: chrono::Utc::now(),
+            ended_at: None,
+            awaiting: None,
+            question: None,
+            error: None,
+            output: None,
+            exit_code: None,
+            settings: Default::default(),
+            codemod_version: None,
+            redactions: None,
         };
-        assert_eq!(redactor.restore_step(&step).key, key);
+        let stored = redactor.run(&run);
+        assert!(!stored.params.to_string().contains(SENTINEL));
+        let redactions = stored.redactions.clone().unwrap();
+        assert_eq!(redactions.params, ["token".to_string()]);
+        assert_eq!(redactions.sources, ["param.token".to_string()]);
+        // Read back: the literal note is literal, the secret one stays for the resume to give.
+        let resumed = Redactor::new();
+        resumed.add("param.token", SENTINEL);
+        let back = resumed.restore_params(&stored).unwrap();
+        assert_eq!(back["note"], "[redacted:param.token]");
+        assert_eq!(back["uses"], format!("x {SENTINEL}"));
+        assert_eq!(back["token"], "[redacted:param.token]");
+        // Stored again as read, it is kept.
+        assert_eq!(redactor.run(&stored).params, stored.params);
+        // Without provenance, marker-shaped parameters are refused.
+        let legacy = RunRecord {
+            params: serde_json::json!({ "token": "[redacted:param.token]" }),
+            ..run
+        };
+        assert!(resumed.restore_params(&legacy).is_err());
     }
 
     #[test]
@@ -812,10 +1288,8 @@ mod tests {
         let redactor = Redactor::new();
         assert!(redactor.is_empty());
         assert!(matches!(redactor.text("hello"), Cow::Borrowed(_)));
-        assert_eq!(
-            redactor.restore_text("[redacted:env.X]"),
-            "[redacted:env.X]"
-        );
+        let plain = step_with("hello", &key_of("hello"), None);
+        assert_eq!(redactor.step(&plain), plain, "no stored form needed");
     }
 
     #[test]

@@ -197,6 +197,7 @@ mod tests {
             attempts,
             files,
             duration_ms: None,
+            redactions: None,
         }
     }
 
@@ -219,6 +220,7 @@ mod tests {
             exit_code: None,
             settings: RunSettings::default(),
             codemod_version: None,
+            redactions: None,
         };
         store.put_run(&run).unwrap();
         let steps = [

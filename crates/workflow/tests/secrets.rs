@@ -256,6 +256,124 @@ export default async function main() {{
     assert!(!reported(&events).contains(VALUE));
 }
 
+/// A run's own text that looks like a marker, even one naming a source the
+/// resumed run knows, is text: it is replayed as it was, never filled in,
+/// and the finished step still matches its record.
+#[test]
+fn marker_shaped_text_a_run_produced_is_replayed_as_text() {
+    const VAR: &str = "CODEMOD_TEST_REDACT_LITERAL_TOKEN";
+    const VALUE: &str = "SENTINEL-env-literal-0007";
+    std::env::set_var(VAR, VALUE);
+    let literal = format!("[redacted:env.{VAR}] [redacted!x [redacted");
+    let source = format!(
+        r#"
+import {{ step, shell, approval }} from "codemod/workflow";
+export default async function main() {{
+  const printed = await step("Print", shell(`printf x >> count.txt; printf %s '{literal}'`));
+  await step(approval("go on"));
+  return {{ printed: printed.stdout }};
+}}
+"#
+    );
+    let store_dir = tempfile::tempdir().unwrap();
+    let store: Arc<dyn RunStore> = Arc::new(LocalStore::new(store_dir.path()));
+    let h = Harness::with(Arc::clone(&store), Arc::new(FixtureInteraction));
+    let report = h.start(&source, Value::Null);
+    assert!(!recorded(store_dir.path()).contains(VALUE));
+    let steps = store.load_steps(&report.run.id).unwrap();
+    let print = steps.iter().find(|s| s.label == "Print").unwrap();
+    let redactions = print.redactions.as_ref().expect("stored form");
+    assert!(redactions.sources.is_empty(), "{redactions:?}");
+
+    let events = Arc::new(CollectEvents::default());
+    let resumed = Engine::new(
+        Arc::clone(&store),
+        events.clone(),
+        Arc::new(NonInteractive { approve_all: true }),
+        Services::default(),
+    )
+    .resume(&report.run.id)
+    .unwrap();
+    std::env::remove_var(VAR);
+    assert_eq!(
+        h.read("count.txt"),
+        "x",
+        "the finished step did not run again"
+    );
+    assert_eq!(output(&resumed).unwrap(), json!({ "printed": literal }));
+    assert!(!reported(&events).contains(VALUE));
+}
+
+/// A nested codemod's finished step is replayed from its record on resume:
+/// a value the engine replaced comes back from where it came from, literal
+/// text stays text, and nothing runs again.
+#[test]
+fn a_nested_codemods_replaced_value_and_literal_text_replay_as_recorded() {
+    const VAR: &str = "CODEMOD_TEST_REDACT_NESTED_TOKEN";
+    const VALUE: &str = "SENTINEL-env-nested-0008";
+    std::env::set_var(VAR, VALUE);
+    let store_dir = tempfile::tempdir().unwrap();
+    let store: Arc<dyn RunStore> = Arc::new(LocalStore::new(store_dir.path()));
+    let h = Harness::with(Arc::clone(&store), Arc::new(FixtureInteraction));
+    h.bundle_file(
+        "child/workflow.ts",
+        &format!(
+            r#"
+import {{ step, shell }} from "codemod/workflow";
+export default async function main() {{
+  const printed = await step("Print", shell(`printf x >> count.txt; printf %s "${VAR}"`));
+  return {{ len: printed.stdout.length, literal: "LIT [redacted:env.{VAR}] LIT" }};
+}}
+"#
+        ),
+    );
+    let report = h.start(
+        r#"
+import { step, codemod, approval } from "codemod/workflow";
+export default async function main() {
+  const nested = await step("Nested", codemod("./child"));
+  await step(approval("go on"));
+  return { nested: JSON.stringify(nested) };
+}
+"#,
+        Value::Null,
+    );
+    assert!(
+        matches!(report.ending, codemod_workflow::Ending::AwaitingApproval(_)),
+        "{:?}",
+        report.ending
+    );
+    assert_eq!(h.read("count.txt"), "x");
+    assert!(!recorded(store_dir.path()).contains(VALUE));
+
+    let resume = || {
+        Engine::new(
+            Arc::clone(&store),
+            Arc::new(CollectEvents::default()),
+            Arc::new(NonInteractive { approve_all: true }),
+            Services::default(),
+        )
+        .resume(&report.run.id)
+    };
+    // Without the variable, nested steps could not replay as they were.
+    std::env::remove_var(VAR);
+    let error = resume().unwrap_err();
+    assert!(error.to_string().contains(VAR), "{error}");
+    std::env::set_var(VAR, VALUE);
+    let resumed = resume().unwrap();
+    std::env::remove_var(VAR);
+    assert_eq!(h.read("count.txt"), "x", "nothing ran again");
+    let text = output(&resumed).unwrap()["nested"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(text.contains(&format!("\"len\":{}", VALUE.len())), "{text}");
+    assert!(
+        text.contains(&format!("\"literal\":\"LIT [redacted:env.{VAR}] LIT\"")),
+        "{text}"
+    );
+}
+
 /// Answers every request with the headers it got, and sets a cookie.
 fn echo_server() -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -347,8 +465,9 @@ export default async function main() {{
     let report = h.start(&source, Value::Null);
     let steps = store.load_steps(&report.run.id).unwrap();
     assert!(!steps.is_empty());
+    // The orchestrator's placeholder, stored as the literal text it is.
     assert!(
-        steps[0].key.contains("[redacted:agent.apiKey]"),
+        steps[0].key.contains("[redacted!:agent.apiKey]"),
         "{}",
         steps[0].key
     );
