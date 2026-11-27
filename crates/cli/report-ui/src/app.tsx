@@ -4,6 +4,7 @@ import type { ExecutionReport } from "@codemod.com/report-ui";
 import { FeedbackButton } from "./components/feedback-button";
 import { RegistryButton } from "./components/registry-button";
 import { ShareButton } from "./components/share-button";
+import { apiGet, MISSING_TOKEN_MESSAGE } from "./api";
 
 type LocalExecutionReport = ExecutionReport & {
   registryLinkUrl?: string;
@@ -22,7 +23,8 @@ export function App() {
           return;
         }
 
-        const resp = await fetch("/api/report");
+        const resp = await apiGet("/api/report");
+        if (resp.status === 401) throw new Error(MISSING_TOKEN_MESSAGE);
         if (!resp.ok) throw new Error(`Failed to load report: ${resp.status}`);
         const data = (await resp.json()) as LocalExecutionReport;
         setReport(data);

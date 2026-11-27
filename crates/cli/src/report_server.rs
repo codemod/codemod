@@ -1,7 +1,6 @@
 use anyhow::Result;
 use butterflow_core::report::{ExecutionReport, ShareLevel};
 use codemod_agents::{Adapter, AgentEvent, Autonomy, ReadOnly, Run, Stream, Task};
-use hyper::body::to_bytes;
 use hyper::header::{CONTENT_TYPE, HOST, ORIGIN};
 use hyper::service::{make_service_fn, service_fn};
 use hyper::{Body, HeaderMap, Method, Request, Response, Server, StatusCode};
@@ -134,26 +133,353 @@ fn get_report_html() -> String {
 <body style="background:#0a0a0a;color:#e5e5e5;font-family:monospace;padding:2rem">
 <h1>Report UI not built</h1>
 <p>Run <code>cd crates/cli/report-ui && pnpm install && pnpm build</code> to build the report UI.</p>
-<p>In the meantime, the raw report JSON is available at <a href="/api/report" style="color:#4ade80">/api/report</a>.</p>
 </body>
 </html>"#
         .to_string()
 }
 
-/// Find an available port in the given range
-fn find_available_port(start: u16, end: u16) -> Option<u16> {
-    (start..end).find(|&port| TcpListener::bind(("127.0.0.1", port)).is_ok())
+/// The ports the report server tries, in order. The port is not a secret:
+/// requests are authorized by [`ReportServerAuth`].
+const REPORT_SERVER_PORTS: std::ops::Range<u16> = 9100..9200;
+/// The request header that carries the report's access token.
+const REPORT_TOKEN_HEADER: &str = "x-codemod-report-token";
+/// The largest request body the report UI sends.
+const MAX_REQUEST_BODY_BYTES: usize = 64 * 1024;
+
+/// Who may use one report server: requests addressed to this loopback port
+/// that carry this server's token. The token is made fresh for each server
+/// from the OS random source and reaches the browser only in the fragment of
+/// the URL the CLI opens, which browsers never send in requests or referrers.
+struct ReportServerAuth {
+    port: u16,
+    token: String,
+}
+
+impl ReportServerAuth {
+    fn new(port: u16) -> Self {
+        Self {
+            port,
+            token: new_report_token(),
+        }
+    }
+
+    /// The URL the CLI opens: the token is in the fragment, for the UI.
+    fn launch_url(&self) -> String {
+        format!("http://127.0.0.1:{}/#token={}", self.port, self.token)
+    }
+
+    /// The URL shown in the terminal, without the token.
+    fn display_url(&self) -> String {
+        format!("http://127.0.0.1:{}", self.port)
+    }
+
+    fn token_matches(&self, candidate: &[u8]) -> bool {
+        let expected = self.token.as_bytes();
+        // Compare in time that does not depend on where the bytes differ.
+        candidate.len() == expected.len()
+            && candidate
+                .iter()
+                .zip(expected)
+                .fold(0u8, |diff, (a, b)| diff | (a ^ b))
+                == 0
+    }
+}
+
+fn new_report_token() -> String {
+    use base64::Engine;
+    use rand::RngCore;
+
+    let mut bytes = [0u8; 32];
+    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+}
+
+/// Bind the first free loopback port in the range. The listener is kept, so
+/// no other process can take the port between the check and the bind.
+fn bind_loopback(ports: std::ops::Range<u16>) -> Option<TcpListener> {
+    ports
+        .into_iter()
+        .find_map(|port| TcpListener::bind(("127.0.0.1", port)).ok())
+}
+
+/// What the report server serves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Route {
+    Index,
+    Report,
+    AuthStatus,
+    Share,
+    FeedbackStatus,
+    Feedback,
+    FeedbackAgentStream,
+    FeedbackAgent,
+    Login,
+    Shutdown,
+}
+
+impl Route {
+    fn find(method: &Method, path: &str) -> Option<Self> {
+        Some(match (method, path) {
+            (&Method::GET, "/") => Self::Index,
+            (&Method::GET, "/api/report") => Self::Report,
+            (&Method::GET, "/api/auth-status") => Self::AuthStatus,
+            (&Method::POST, "/api/share") => Self::Share,
+            (&Method::GET, "/api/feedback/status") => Self::FeedbackStatus,
+            (&Method::POST, "/api/feedback") => Self::Feedback,
+            (&Method::POST, "/api/feedback/agent/stream") => Self::FeedbackAgentStream,
+            (&Method::POST, "/api/feedback/agent") => Self::FeedbackAgent,
+            (&Method::POST, "/api/login") => Self::Login,
+            (&Method::POST, "/api/shutdown") => Self::Shutdown,
+            _ => return None,
+        })
+    }
+
+    /// The page itself holds no report data: it is the same for every run.
+    /// Everything else needs the token.
+    fn needs_token(self) -> bool {
+        self != Self::Index
+    }
+
+    /// Routes that act: upload, submit feedback, start an agent, log in,
+    /// shut down. They take JSON from the report UI's own origin only.
+    fn changes_state(self) -> bool {
+        matches!(
+            self,
+            Self::Share
+                | Self::Feedback
+                | Self::FeedbackAgentStream
+                | Self::FeedbackAgent
+                | Self::Login
+                | Self::Shutdown
+        )
+    }
+}
+
+/// The one value of a header, or an error when it is missing, repeated or
+/// not visible ASCII.
+fn single_header(
+    headers: &HeaderMap,
+    name: impl hyper::header::AsHeaderName + Clone,
+) -> std::result::Result<Option<&str>, ()> {
+    let mut values = headers.get_all(name.clone()).iter();
+    let Some(value) = values.next() else {
+        return Ok(None);
+    };
+    if values.next().is_some() {
+        return Err(());
+    }
+    value.to_str().map(Some).map_err(|_| ())
+}
+
+/// The request's Host when it names this server's loopback port exactly
+/// (`127.0.0.1:<port>` or `localhost:<port>`), lowercased.
+fn expected_host(req: &Request<Body>, port: u16) -> Option<String> {
+    let host = single_header(req.headers(), HOST)
+        .ok()??
+        .to_ascii_lowercase();
+    let allowed = [format!("127.0.0.1:{port}"), format!("localhost:{port}")];
+    if !allowed.contains(&host) {
+        return None;
+    }
+    // A request in absolute form must name the same server.
+    if let Some(authority) = req.uri().authority() {
+        if !authority.as_str().eq_ignore_ascii_case(&host) {
+            return None;
+        }
+    }
+    Some(host)
+}
+
+fn is_json_content_type(headers: &HeaderMap) -> bool {
+    let Ok(Some(content_type)) = single_header(headers, CONTENT_TYPE) else {
+        return false;
+    };
+    let media_type = content_type.split(';').next().map(str::trim).unwrap_or("");
+    media_type.eq_ignore_ascii_case("application/json")
+}
+
+/// Why a request was refused before reaching its route.
+#[derive(Debug, PartialEq, Eq)]
+struct Rejection {
+    status: StatusCode,
+    message: &'static str,
+}
+
+fn rejection(status: StatusCode, message: &'static str) -> Rejection {
+    Rejection { status, message }
+}
+
+impl Rejection {
+    fn into_response(self) -> Response<Body> {
+        json_error(self.status, self.message)
+    }
+}
+
+/// Decide whether a request may reach its route, before its body is read.
+///
+/// In order: the Host must be this server's loopback address and port; the
+/// route must exist; an Origin, when sent, must be this server; API routes
+/// need the token and are refused when the browser says the request came
+/// from another site; routes that act also need an Origin and a JSON body.
+fn authorize(
+    req: &Request<Body>,
+    auth: &ReportServerAuth,
+) -> std::result::Result<Route, Rejection> {
+    let Some(host) = expected_host(req, auth.port) else {
+        return Err(rejection(
+            StatusCode::MISDIRECTED_REQUEST,
+            "This report server only answers requests to its own loopback address.",
+        ));
+    };
+    let Some(route) = Route::find(req.method(), req.uri().path()) else {
+        return Err(rejection(StatusCode::NOT_FOUND, "Not Found"));
+    };
+    let headers = req.headers();
+
+    let origin = match single_header(headers, ORIGIN) {
+        Ok(origin) => origin,
+        Err(()) => return Err(rejection(StatusCode::FORBIDDEN, "Invalid Origin header.")),
+    };
+    if let Some(origin) = origin {
+        if !origin.eq_ignore_ascii_case(&format!("http://{host}")) {
+            return Err(rejection(
+                StatusCode::FORBIDDEN,
+                "Requests must come from the report UI.",
+            ));
+        }
+    }
+
+    if route.needs_token() {
+        match single_header(headers, "sec-fetch-site") {
+            Ok(None) | Ok(Some("same-origin")) => {}
+            _ => {
+                return Err(rejection(
+                    StatusCode::FORBIDDEN,
+                    "Requests must come from the report UI.",
+                ))
+            }
+        }
+        let token = headers
+            .get_all(REPORT_TOKEN_HEADER)
+            .iter()
+            .collect::<Vec<_>>();
+        let valid = matches!(token.as_slice(), [token] if auth.token_matches(token.as_bytes()));
+        if !valid {
+            return Err(rejection(
+                StatusCode::UNAUTHORIZED,
+                "Missing or invalid report token. Open the report from the link the codemod CLI opened.",
+            ));
+        }
+    }
+
+    if route.changes_state() {
+        if origin.is_none() {
+            return Err(rejection(
+                StatusCode::FORBIDDEN,
+                "Requests must come from the report UI.",
+            ));
+        }
+        if !is_json_content_type(headers) {
+            return Err(rejection(
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "Requests must use application/json.",
+            ));
+        }
+    }
+
+    Ok(route)
+}
+
+/// Headers on every response: nothing is cached, no referrer is sent, the
+/// page cannot be framed, and content types are taken as given.
+fn harden(mut response: Response<Body>, route: Option<Route>) -> Response<Body> {
+    let headers = response.headers_mut();
+    let set = |headers: &mut HeaderMap, name: &'static str, value: &'static str| {
+        headers.insert(name, hyper::header::HeaderValue::from_static(value));
+    };
+    set(headers, "cache-control", "no-store");
+    set(headers, "referrer-policy", "no-referrer");
+    set(headers, "x-content-type-options", "nosniff");
+    set(headers, "x-frame-options", "DENY");
+    set(headers, "cross-origin-resource-policy", "same-origin");
+    set(
+        headers,
+        "content-security-policy",
+        if route == Some(Route::Index) {
+            // The page is one file with inline script and style; it talks
+            // only to this server.
+            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; \
+             img-src 'self' data:; font-src 'self' data:; connect-src 'self'; \
+             base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+        } else {
+            "default-src 'none'; frame-ancestors 'none'"
+        },
+    );
+    response
+}
+
+fn json_response(status: StatusCode, body: String) -> Response<Body> {
+    Response::builder()
+        .status(status)
+        .header("Content-Type", "application/json")
+        .body(Body::from(body))
+        .unwrap()
+}
+
+fn json_error(status: StatusCode, error: impl std::fmt::Display) -> Response<Body> {
+    json_response(
+        status,
+        serde_json::json!({ "error": error.to_string() }).to_string(),
+    )
+}
+
+/// Read a request body, refusing one larger than the report UI sends.
+async fn read_body(body: Body) -> Result<hyper::body::Bytes> {
+    use hyper::body::HttpBody;
+
+    let mut body = body;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = body.data().await {
+        let chunk = chunk?;
+        if bytes.len() + chunk.len() > MAX_REQUEST_BODY_BYTES {
+            anyhow::bail!("Request body is too large.");
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes.into())
+}
+
+/// Everything one report server needs to answer requests.
+struct ReportServerContext {
+    report: Arc<ExecutionReport>,
+    state: Arc<ReportServerState>,
+    auth: ReportServerAuth,
 }
 
 /// Handle incoming HTTP requests
 async fn handle_request(
     req: Request<Body>,
-    report: Arc<ExecutionReport>,
-    state: Arc<ReportServerState>,
+    context: Arc<ReportServerContext>,
 ) -> std::result::Result<Response<Body>, Infallible> {
-    state.touch();
-    let response = match (req.method(), req.uri().path()) {
-        (&Method::GET, "/") => {
+    let route = match authorize(&req, &context.auth) {
+        Ok(route) => route,
+        Err(rejection) => return Ok(harden(rejection.into_response(), None)),
+    };
+    context.state.touch();
+    let response = dispatch(route, req, &context).await;
+    Ok(harden(response, Some(route)))
+}
+
+/// Answer a request [`authorize`] let through.
+async fn dispatch(
+    route: Route,
+    req: Request<Body>,
+    context: &ReportServerContext,
+) -> Response<Body> {
+    let report = &context.report;
+    let state = &context.state;
+    match route {
+        Route::Index => {
             #[cfg(not(debug_assertions))]
             let html = REPORT_HTML.to_string();
             #[cfg(debug_assertions)]
@@ -166,129 +492,64 @@ async fn handle_request(
                 .unwrap()
         }
 
-        (&Method::GET, "/api/report") => {
-            let json = serde_json::to_string(&*report).unwrap_or_default();
-            Response::builder()
-                .status(StatusCode::OK)
-                .header("Content-Type", "application/json")
-                .body(Body::from(json))
-                .unwrap()
+        Route::Report => json_response(
+            StatusCode::OK,
+            serde_json::to_string(&**report).unwrap_or_default(),
+        ),
+
+        Route::AuthStatus => match handle_auth_status() {
+            Ok(body) => json_response(StatusCode::OK, body),
+            Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, e),
+        },
+
+        Route::Share => {
+            let share_req = match parse_share_request(req).await {
+                Ok(share_req) => share_req,
+                Err(e) => return json_error(StatusCode::BAD_REQUEST, e),
+            };
+            match handle_share(share_req, report).await {
+                Ok(body) => json_response(StatusCode::OK, body),
+                Err(e) => {
+                    let status = if e.downcast_ref::<AuthError>().is_some() {
+                        StatusCode::UNAUTHORIZED
+                    } else {
+                        StatusCode::INTERNAL_SERVER_ERROR
+                    };
+                    json_error(status, e)
+                }
+            }
         }
 
-        (&Method::GET, "/api/auth-status") => match handle_auth_status() {
-            Ok(body) => Response::builder()
-                .status(StatusCode::OK)
-                .header("Content-Type", "application/json")
-                .body(Body::from(body))
-                .unwrap(),
-            Err(e) => Response::builder()
-                .status(StatusCode::INTERNAL_SERVER_ERROR)
-                .header("Content-Type", "application/json")
-                .body(Body::from(
-                    serde_json::json!({ "error": e.to_string() }).to_string(),
-                ))
-                .unwrap(),
+        Route::FeedbackStatus => match handle_feedback_status() {
+            Ok(body) => json_response(StatusCode::OK, body),
+            Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, e),
         },
 
-        (&Method::POST, "/api/share") => match handle_share(req, &report).await {
-            Ok(body) => Response::builder()
-                .status(StatusCode::OK)
-                .header("Content-Type", "application/json")
-                .body(Body::from(body))
-                .unwrap(),
-            Err(e) => {
-                let is_auth_error = e.downcast_ref::<AuthError>().is_some();
-                let status = if is_auth_error {
-                    StatusCode::UNAUTHORIZED
-                } else {
-                    StatusCode::INTERNAL_SERVER_ERROR
-                };
-                Response::builder()
-                    .status(status)
-                    .header("Content-Type", "application/json")
-                    .body(Body::from(
-                        serde_json::json!({ "error": e.to_string() }).to_string(),
-                    ))
-                    .unwrap()
-            }
+        Route::Feedback => match handle_feedback_submit(req).await {
+            Ok(body) => json_response(StatusCode::OK, body),
+            Err(e) => json_error(StatusCode::BAD_REQUEST, e),
         },
 
-        (&Method::GET, "/api/feedback/status") => match handle_feedback_status() {
-            Ok(body) => Response::builder()
-                .status(StatusCode::OK)
-                .header("Content-Type", "application/json")
-                .body(Body::from(body))
-                .unwrap(),
-            Err(e) => Response::builder()
-                .status(StatusCode::INTERNAL_SERVER_ERROR)
-                .header("Content-Type", "application/json")
-                .body(Body::from(
-                    serde_json::json!({ "error": e.to_string() }).to_string(),
-                ))
-                .unwrap(),
-        },
-
-        (&Method::POST, "/api/feedback") => match handle_feedback_submit(req).await {
-            Ok(body) => Response::builder()
-                .status(StatusCode::OK)
-                .header("Content-Type", "application/json")
-                .body(Body::from(body))
-                .unwrap(),
-            Err(e) => Response::builder()
-                .status(StatusCode::BAD_REQUEST)
-                .header("Content-Type", "application/json")
-                .body(Body::from(
-                    serde_json::json!({ "error": e.to_string() }).to_string(),
-                ))
-                .unwrap(),
-        },
-
-        (&Method::POST, "/api/feedback/agent/stream") => {
+        Route::FeedbackAgentStream => {
             match handle_feedback_agent_stream(req, report.clone(), state.clone()).await {
                 Ok(response) => response,
-                Err(e) => Response::builder()
-                    .status(StatusCode::BAD_REQUEST)
-                    .header("Content-Type", "application/json")
-                    .body(Body::from(
-                        serde_json::json!({ "error": e.to_string() }).to_string(),
-                    ))
-                    .unwrap(),
+                Err(e) => json_error(StatusCode::BAD_REQUEST, e),
             }
         }
 
-        (&Method::POST, "/api/feedback/agent") => {
-            match handle_feedback_agent_submit(req, &report, state.clone()).await {
-                Ok(body) => Response::builder()
-                    .status(StatusCode::OK)
-                    .header("Content-Type", "application/json")
-                    .body(Body::from(body))
-                    .unwrap(),
-                Err(e) => Response::builder()
-                    .status(StatusCode::BAD_REQUEST)
-                    .header("Content-Type", "application/json")
-                    .body(Body::from(
-                        serde_json::json!({ "error": e.to_string() }).to_string(),
-                    ))
-                    .unwrap(),
+        Route::FeedbackAgent => {
+            match handle_feedback_agent_submit(req, report, state.clone()).await {
+                Ok(body) => json_response(StatusCode::OK, body),
+                Err(e) => json_error(StatusCode::BAD_REQUEST, e),
             }
         }
 
-        (&Method::POST, "/api/login") => match handle_login().await {
-            Ok(body) => Response::builder()
-                .status(StatusCode::OK)
-                .header("Content-Type", "application/json")
-                .body(Body::from(body))
-                .unwrap(),
-            Err(e) => Response::builder()
-                .status(StatusCode::INTERNAL_SERVER_ERROR)
-                .header("Content-Type", "application/json")
-                .body(Body::from(
-                    serde_json::json!({ "error": e.to_string() }).to_string(),
-                ))
-                .unwrap(),
+        Route::Login => match handle_login().await {
+            Ok(body) => json_response(StatusCode::OK, body),
+            Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, e),
         },
 
-        (&Method::POST, "/api/shutdown") => {
+        Route::Shutdown => {
             let state = state.clone();
             tokio::spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
@@ -296,19 +557,9 @@ async fn handle_request(
                 state.stop_feedback_jobs().await;
                 std::process::exit(0);
             });
-            Response::builder()
-                .status(StatusCode::OK)
-                .body(Body::from("{}"))
-                .unwrap()
+            json_response(StatusCode::OK, "{}".to_string())
         }
-
-        _ => Response::builder()
-            .status(StatusCode::NOT_FOUND)
-            .body(Body::from("Not Found"))
-            .unwrap(),
-    };
-
-    Ok(response)
+    }
 }
 
 /// Body sent by the SPA when sharing
@@ -369,20 +620,15 @@ fn handle_auth_status() -> Result<String> {
     .to_string())
 }
 
-/// Handle the share/upload proxy request
-async fn handle_share(req: Request<Body>, report: &ExecutionReport) -> Result<String> {
-    // Parse share level from request body
-    let body_bytes = to_bytes(req.into_body()).await?;
-    let share_req: ShareRequest = if body_bytes.is_empty() {
-        ShareRequest {
-            level: default_share_level(),
-        }
-    } else {
-        serde_json::from_slice(&body_bytes).unwrap_or(ShareRequest {
-            level: default_share_level(),
-        })
-    };
+/// The share request's body: a JSON object, `{}` for the default level.
+async fn parse_share_request(req: Request<Body>) -> Result<ShareRequest> {
+    let body_bytes = read_body(req.into_body()).await?;
+    serde_json::from_slice(&body_bytes)
+        .map_err(|error| anyhow::anyhow!("Invalid share request JSON: {error}"))
+}
 
+/// Handle the share/upload proxy request
+async fn handle_share(share_req: ShareRequest, report: &ExecutionReport) -> Result<String> {
     let stripped = report.strip_for_sharing(&share_req.level);
 
     let storage = TokenStorage::new()?;
@@ -461,9 +707,7 @@ fn handle_feedback_status() -> Result<String> {
 
 /// Handle manual feedback submission from the report UI
 async fn handle_feedback_submit(req: Request<Body>) -> Result<String> {
-    validate_feedback_request_headers(req.headers())?;
-
-    let body_bytes = to_bytes(req.into_body()).await?;
+    let body_bytes = read_body(req.into_body()).await?;
     if body_bytes.is_empty() {
         anyhow::bail!("Feedback requests must include a JSON body.");
     }
@@ -573,43 +817,13 @@ async fn handle_feedback_agent_stream(
 }
 
 async fn parse_feedback_agent_request(req: Request<Body>) -> Result<FeedbackAgentRequest> {
-    validate_feedback_request_headers(req.headers())?;
-
-    let body_bytes = to_bytes(req.into_body()).await?;
+    let body_bytes = read_body(req.into_body()).await?;
     if body_bytes.is_empty() {
         anyhow::bail!("Feedback agent requests must include a JSON body.");
     }
 
     serde_json::from_slice(&body_bytes)
         .map_err(|error| anyhow::anyhow!("Invalid feedback agent request JSON: {error}"))
-}
-
-fn validate_feedback_request_headers(headers: &HeaderMap) -> Result<()> {
-    let content_type = headers
-        .get(CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or("");
-    let media_type = content_type.split(';').next().map(str::trim).unwrap_or("");
-    if !media_type.eq_ignore_ascii_case("application/json") {
-        anyhow::bail!("Feedback requests must use application/json.");
-    }
-
-    let Some(origin) = headers.get(ORIGIN) else {
-        return Ok(());
-    };
-    let origin = origin
-        .to_str()
-        .map_err(|_| anyhow::anyhow!("Invalid Origin header."))?;
-    let host = headers
-        .get(HOST)
-        .and_then(|value| value.to_str().ok())
-        .ok_or_else(|| anyhow::anyhow!("Missing Host header."))?;
-
-    if origin != format!("http://{host}") {
-        anyhow::bail!("Feedback requests must come from the report UI origin.");
-    }
-
-    Ok(())
 }
 
 async fn submit_report_feedback(category: String, message: String) -> Result<String> {
@@ -981,39 +1195,43 @@ async fn handle_login() -> Result<String> {
     .to_string())
 }
 
+/// Serve requests on `listener` until `shutdown` resolves.
+fn run_server(
+    listener: TcpListener,
+    context: Arc<ReportServerContext>,
+    shutdown: impl std::future::Future<Output = ()>,
+) -> Result<impl std::future::Future<Output = hyper::Result<()>>> {
+    listener.set_nonblocking(true)?;
+    let make_svc = make_service_fn(move |_conn| {
+        let context = context.clone();
+        async move { Ok::<_, Infallible>(service_fn(move |req| handle_request(req, context.clone()))) }
+    });
+    Ok(Server::from_tcp(listener)?
+        .serve(make_svc)
+        .with_graceful_shutdown(shutdown))
+}
+
 /// Serve the execution report on a local HTTP server and open the browser
 pub async fn serve_report(report: ExecutionReport) -> Result<()> {
-    let port = find_available_port(9100, 9200)
-        .ok_or_else(|| anyhow::anyhow!("No available port found in range 9100-9200"))?;
+    let listener = bind_loopback(REPORT_SERVER_PORTS).ok_or_else(|| {
+        anyhow::anyhow!(
+            "No available port found in range {}-{}",
+            REPORT_SERVER_PORTS.start,
+            REPORT_SERVER_PORTS.end
+        )
+    })?;
+    let port = listener.local_addr()?.port();
 
-    let report = Arc::new(report);
     let server_state = Arc::new(ReportServerState::new());
-    let addr = ([127, 0, 0, 1], port).into();
-
-    let service_state = server_state.clone();
-    let make_svc = make_service_fn(move |_conn| {
-        let report = report.clone();
-        let server_state = service_state.clone();
-        async move {
-            Ok::<_, Infallible>(service_fn(move |req| {
-                let report = report.clone();
-                let server_state = server_state.clone();
-                handle_request(req, report, server_state)
-            }))
-        }
+    let context = Arc::new(ReportServerContext {
+        report: Arc::new(report),
+        state: server_state.clone(),
+        auth: ReportServerAuth::new(port),
     });
-
-    let server = Server::bind(&addr).serve(make_svc);
-
-    let url = format!("http://127.0.0.1:{port}");
-    println!("\n📊 Report available at: {url}");
-
-    if let Err(e) = open::that(&url) {
-        eprintln!("Failed to open browser: {e}. Open {url} manually.");
-    }
+    let launch_url = context.auth.launch_url();
 
     let idle_state = server_state.clone();
-    let graceful = server.with_graceful_shutdown(async move {
+    let graceful = run_server(listener, context.clone(), async move {
         loop {
             tokio::time::sleep(REPORT_SERVER_IDLE_CHECK_INTERVAL).await;
             if idle_state.has_active_feedback_jobs() {
@@ -1024,7 +1242,15 @@ pub async fn serve_report(report: ExecutionReport) -> Result<()> {
                 break;
             }
         }
-    });
+    })?;
+
+    // The token stays out of the terminal unless the browser could not be
+    // opened, when the full link is the only way in.
+    println!("\n📊 Report available at: {}", context.auth.display_url());
+
+    if let Err(e) = open::that(&launch_url) {
+        eprintln!("Failed to open browser: {e}. Open {launch_url} manually.");
+    }
 
     tokio::select! {
         result = graceful => {
@@ -1260,33 +1486,454 @@ mod tests {
         assert!(!message.contains("/Users/me/private/project"));
     }
 
-    #[test]
-    fn feedback_request_headers_require_json_content_type() {
-        let headers = HeaderMap::new();
+    const PORT: u16 = 4321;
+    const API_ROUTES: [(&str, &str, Route); 9] = [
+        ("GET", "/api/report", Route::Report),
+        ("GET", "/api/auth-status", Route::AuthStatus),
+        ("POST", "/api/share", Route::Share),
+        ("GET", "/api/feedback/status", Route::FeedbackStatus),
+        ("POST", "/api/feedback", Route::Feedback),
+        (
+            "POST",
+            "/api/feedback/agent/stream",
+            Route::FeedbackAgentStream,
+        ),
+        ("POST", "/api/feedback/agent", Route::FeedbackAgent),
+        ("POST", "/api/login", Route::Login),
+        ("POST", "/api/shutdown", Route::Shutdown),
+    ];
 
-        assert!(validate_feedback_request_headers(&headers).is_err());
+    /// A request as the report UI sends it: right Host, the token, and for
+    /// a POST its Origin and a JSON content type.
+    fn ui_request(
+        auth: &ReportServerAuth,
+        method: &str,
+        path: &str,
+    ) -> hyper::http::request::Builder {
+        let builder = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(HOST, format!("127.0.0.1:{}", auth.port))
+            .header(REPORT_TOKEN_HEADER, auth.token.as_str());
+        if method == "POST" {
+            builder
+                .header(ORIGIN, format!("http://127.0.0.1:{}", auth.port))
+                .header(CONTENT_TYPE, "application/json")
+        } else {
+            builder
+        }
+    }
+
+    fn status_of(
+        result: std::result::Result<Route, Rejection>,
+    ) -> std::result::Result<Route, StatusCode> {
+        result.map_err(|rejection| rejection.status)
+    }
+
+    fn without(builder: hyper::http::request::Builder, name: &str) -> Request<Body> {
+        let mut req = builder.body(Body::empty()).unwrap();
+        req.headers_mut().remove(name);
+        req
+    }
+
+    fn with(
+        builder: hyper::http::request::Builder,
+        name: &'static str,
+        value: &str,
+    ) -> Request<Body> {
+        let mut req = builder.body(Body::empty()).unwrap();
+        req.headers_mut().insert(name, value.parse().unwrap());
+        req
     }
 
     #[test]
-    fn feedback_request_headers_reject_cross_origin_requests() {
-        let mut headers = HeaderMap::new();
-        headers.insert(CONTENT_TYPE, "application/json".parse().unwrap());
-        headers.insert(HOST, "127.0.0.1:4321".parse().unwrap());
-        headers.insert(ORIGIN, "https://example.com".parse().unwrap());
+    fn requests_from_the_report_ui_reach_their_route() {
+        let auth = ReportServerAuth::new(PORT);
+        let index = Request::get("/")
+            .header(HOST, format!("127.0.0.1:{PORT}"))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(status_of(authorize(&index, &auth)), Ok(Route::Index));
+        for (method, path, route) in API_ROUTES {
+            let req = ui_request(&auth, method, path).body(Body::empty()).unwrap();
+            assert_eq!(
+                status_of(authorize(&req, &auth)),
+                Ok(route),
+                "{method} {path}"
+            );
 
-        assert!(validate_feedback_request_headers(&headers).is_err());
+            // The same page opened as localhost, with a matching Origin.
+            let mut req = ui_request(&auth, method, path).body(Body::empty()).unwrap();
+            req.headers_mut()
+                .insert(HOST, format!("localhost:{PORT}").parse().unwrap());
+            if method == "POST" {
+                req.headers_mut()
+                    .insert(ORIGIN, format!("http://localhost:{PORT}").parse().unwrap());
+            }
+            req.headers_mut()
+                .insert("sec-fetch-site", "same-origin".parse().unwrap());
+            assert_eq!(
+                status_of(authorize(&req, &auth)),
+                Ok(route),
+                "localhost {method} {path}"
+            );
+        }
     }
 
     #[test]
-    fn feedback_request_headers_allow_report_ui_origin() {
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            CONTENT_TYPE,
-            "application/json; charset=utf-8".parse().unwrap(),
+    fn every_route_needs_this_servers_loopback_host() {
+        let auth = ReportServerAuth::new(PORT);
+        let wrong_hosts = [
+            "127.0.0.1:4322",
+            "127.0.0.1",
+            "localhost",
+            "report.example:4321",
+            "127.0.0.1.example:4321",
+            "[::1]:4321",
+            "0.0.0.0:4321",
+            "127.0.0.2:4321",
+            "",
+        ];
+        let routes = [("GET", "/", Route::Index)].into_iter().chain(API_ROUTES);
+        for (method, path, _) in routes {
+            for host in wrong_hosts {
+                let req = with(ui_request(&auth, method, path), "host", host);
+                assert_eq!(
+                    status_of(authorize(&req, &auth)),
+                    Err(StatusCode::MISDIRECTED_REQUEST),
+                    "{method} {path} Host {host:?}"
+                );
+            }
+            let req = without(ui_request(&auth, method, path), "host");
+            assert_eq!(
+                status_of(authorize(&req, &auth)),
+                Err(StatusCode::MISDIRECTED_REQUEST)
+            );
+
+            let mut req = ui_request(&auth, method, path).body(Body::empty()).unwrap();
+            req.headers_mut()
+                .append(HOST, "report.example:4321".parse().unwrap());
+            assert_eq!(
+                status_of(authorize(&req, &auth)),
+                Err(StatusCode::MISDIRECTED_REQUEST)
+            );
+
+            let req = ui_request(&auth, method, &format!("http://report.example:4321{path}"))
+                .body(Body::empty())
+                .unwrap();
+            assert_eq!(
+                status_of(authorize(&req, &auth)),
+                Err(StatusCode::MISDIRECTED_REQUEST)
+            );
+        }
+    }
+
+    #[test]
+    fn every_api_route_needs_the_token() {
+        let auth = ReportServerAuth::new(PORT);
+        let other = ReportServerAuth::new(PORT);
+        for (method, path, _) in API_ROUTES {
+            let missing = without(ui_request(&auth, method, path), REPORT_TOKEN_HEADER);
+            let shorter = with(
+                ui_request(&auth, method, path),
+                REPORT_TOKEN_HEADER,
+                &auth.token[1..],
+            );
+            let another_servers = with(
+                ui_request(&auth, method, path),
+                REPORT_TOKEN_HEADER,
+                &other.token,
+            );
+            let mut repeated = ui_request(&auth, method, path).body(Body::empty()).unwrap();
+            repeated
+                .headers_mut()
+                .append(REPORT_TOKEN_HEADER, other.token.parse().unwrap());
+            for req in [missing, shorter, another_servers, repeated] {
+                assert_eq!(
+                    status_of(authorize(&req, &auth)),
+                    Err(StatusCode::UNAUTHORIZED),
+                    "{method} {path}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn api_routes_refuse_other_origins_and_cross_site_requests() {
+        let auth = ReportServerAuth::new(PORT);
+        for (method, path, _) in API_ROUTES {
+            for origin in [
+                "https://example.com",
+                "http://localhost:4321",
+                "https://127.0.0.1:4321",
+                "http://127.0.0.1:4322",
+                "http://127.0.0.1",
+                "null",
+            ] {
+                let req = with(ui_request(&auth, method, path), "origin", origin);
+                assert_eq!(
+                    status_of(authorize(&req, &auth)),
+                    Err(StatusCode::FORBIDDEN),
+                    "{method} {path} Origin {origin}"
+                );
+            }
+            for site in ["cross-site", "same-site", "none"] {
+                let req = with(ui_request(&auth, method, path), "sec-fetch-site", site);
+                assert_eq!(
+                    status_of(authorize(&req, &auth)),
+                    Err(StatusCode::FORBIDDEN),
+                    "{method} {path} Sec-Fetch-Site {site}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn routes_that_act_need_the_ui_origin_and_json() {
+        let auth = ReportServerAuth::new(PORT);
+        for (method, path, route) in API_ROUTES {
+            if !route.changes_state() {
+                assert_eq!(method, "GET");
+                continue;
+            }
+            let req = without(ui_request(&auth, method, path), "origin");
+            assert_eq!(
+                status_of(authorize(&req, &auth)),
+                Err(StatusCode::FORBIDDEN),
+                "{path}"
+            );
+
+            let req = without(ui_request(&auth, method, path), "content-type");
+            assert_eq!(
+                status_of(authorize(&req, &auth)),
+                Err(StatusCode::UNSUPPORTED_MEDIA_TYPE),
+                "{path}"
+            );
+            for content_type in [
+                "text/plain",
+                "application/x-www-form-urlencoded",
+                "multipart/form-data; boundary=x",
+                "application/jsonp",
+            ] {
+                let req = with(
+                    ui_request(&auth, method, path),
+                    "content-type",
+                    content_type,
+                );
+                assert_eq!(
+                    status_of(authorize(&req, &auth)),
+                    Err(StatusCode::UNSUPPORTED_MEDIA_TYPE),
+                    "{path} {content_type}"
+                );
+            }
+            let req = with(
+                ui_request(&auth, method, path),
+                "content-type",
+                "application/json; charset=utf-8",
+            );
+            assert_eq!(status_of(authorize(&req, &auth)), Ok(route));
+        }
+    }
+
+    #[test]
+    fn unknown_routes_and_methods_are_not_found() {
+        let auth = ReportServerAuth::new(PORT);
+        for (method, path) in [
+            ("GET", "/api/share"),
+            ("POST", "/api/report"),
+            ("GET", "/api/shutdown"),
+            ("GET", "/index.html"),
+            ("DELETE", "/api/report"),
+            ("GET", "/api/report/"),
+        ] {
+            let req = ui_request(&auth, method, path).body(Body::empty()).unwrap();
+            assert_eq!(
+                status_of(authorize(&req, &auth)),
+                Err(StatusCode::NOT_FOUND),
+                "{method} {path}"
+            );
+        }
+    }
+
+    #[test]
+    fn each_server_gets_its_own_random_token_in_the_url_fragment() {
+        let first = ReportServerAuth::new(PORT);
+        let second = ReportServerAuth::new(PORT);
+        assert_ne!(first.token, second.token);
+        assert_eq!(first.token.len(), 43);
+        assert!(first
+            .token
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+        assert_eq!(
+            first.launch_url(),
+            format!("http://127.0.0.1:{PORT}/#token={}", first.token)
         );
-        headers.insert(HOST, "127.0.0.1:4321".parse().unwrap());
-        headers.insert(ORIGIN, "http://127.0.0.1:4321".parse().unwrap());
+        assert!(!first.display_url().contains(&first.token));
+        assert!(first.token_matches(first.token.as_bytes()));
+        assert!(!first.token_matches(second.token.as_bytes()));
+        assert!(!first.token_matches(b""));
+    }
 
-        validate_feedback_request_headers(&headers).expect("valid feedback request headers");
+    #[tokio::test]
+    async fn share_requests_need_a_json_body() {
+        let parse = |body: &'static str| {
+            parse_share_request(Request::post("/api/share").body(Body::from(body)).unwrap())
+        };
+        assert!(matches!(
+            parse("{}").await.unwrap().level,
+            ShareLevel::WithFiles
+        ));
+        assert!(matches!(
+            parse(r#"{"level":"metricsOnly"}"#).await.unwrap().level,
+            ShareLevel::MetricsOnly
+        ));
+        assert!(parse("").await.is_err());
+        assert!(parse("level=metricsOnly").await.is_err());
+        assert!(parse(r#"{"level":"everything"}"#).await.is_err());
+
+        let large = Body::from(vec![b' '; MAX_REQUEST_BODY_BYTES + 1]);
+        assert!(read_body(large).await.is_err());
+    }
+
+    /// The real server on a loopback port the OS picks, with a fixture
+    /// report. Only requests that are refused, or that read the report, are
+    /// sent: nothing here reads credentials or causes effects.
+    #[tokio::test]
+    async fn the_server_serves_the_report_only_to_the_report_ui() {
+        let listener = bind_loopback(0..1).expect("loopback listener");
+        let address = listener.local_addr().unwrap();
+        assert!(address.ip().is_loopback());
+        let port = address.port();
+        let context = Arc::new(ReportServerContext {
+            report: Arc::new(sample_report()),
+            state: Arc::new(ReportServerState::new()),
+            auth: ReportServerAuth::new(port),
+        });
+        let token = context.auth.token.clone();
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let server = tokio::spawn(
+            run_server(listener, context, async {
+                let _ = stopped.await;
+            })
+            .unwrap(),
+        );
+
+        let client = hyper::Client::new();
+        let send = |method: &str, path: &str, headers: &[(&'static str, String)]| {
+            let mut builder = Request::builder()
+                .method(method)
+                .uri(format!("http://127.0.0.1:{port}{path}"));
+            for (name, value) in headers {
+                builder = builder.header(*name, value.as_str());
+            }
+            client.request(builder.body(Body::from("{}")).unwrap())
+        };
+        let body_of = |response: Response<Body>| async move {
+            String::from_utf8(
+                hyper::body::to_bytes(response.into_body())
+                    .await
+                    .unwrap()
+                    .to_vec(),
+            )
+            .unwrap()
+        };
+        let host = ("host", format!("127.0.0.1:{port}"));
+        let origin = ("origin", format!("http://127.0.0.1:{port}"));
+        let json = ("content-type", "application/json".to_string());
+        let with_token = (REPORT_TOKEN_HEADER, token.clone());
+
+        // The page: no token needed, nothing cached, no referrer, no framing.
+        let page = send("GET", "/", std::slice::from_ref(&host)).await.unwrap();
+        assert_eq!(page.status(), StatusCode::OK);
+        let headers = page.headers().clone();
+        assert_eq!(headers["cache-control"], "no-store");
+        assert_eq!(headers["referrer-policy"], "no-referrer");
+        assert_eq!(headers["x-frame-options"], "DENY");
+        assert!(headers["content-security-policy"]
+            .to_str()
+            .unwrap()
+            .contains("connect-src 'self'"));
+        assert!(headers.get("access-control-allow-origin").is_none());
+        assert!(!body_of(page).await.contains(&token));
+
+        // The report: with the token only.
+        let refused = send("GET", "/api/report", std::slice::from_ref(&host))
+            .await
+            .unwrap();
+        assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+        assert!(!body_of(refused).await.contains("private-codemod"));
+        let report = send("GET", "/api/report", &[host.clone(), with_token.clone()])
+            .await
+            .unwrap();
+        assert_eq!(report.status(), StatusCode::OK);
+        assert_eq!(report.headers()["cache-control"], "no-store");
+        assert!(report
+            .headers()
+            .get("access-control-allow-origin")
+            .is_none());
+        let report = body_of(report).await;
+        assert!(report.contains("@org/private-codemod"));
+        assert!(!report.contains(&token));
+
+        // Another Host is refused before anything else, even with the token.
+        let rebound = send(
+            "GET",
+            "/api/report",
+            &[
+                ("host", format!("report.example:{port}")),
+                with_token.clone(),
+            ],
+        )
+        .await
+        .unwrap();
+        assert_eq!(rebound.status(), StatusCode::MISDIRECTED_REQUEST);
+
+        // Routes that act are refused without the token, the Origin or JSON.
+        for path in [
+            "/api/share",
+            "/api/feedback",
+            "/api/feedback/agent/stream",
+            "/api/feedback/agent",
+            "/api/login",
+            "/api/shutdown",
+        ] {
+            let cases = [
+                (
+                    vec![host.clone(), origin.clone(), json.clone()],
+                    StatusCode::UNAUTHORIZED,
+                ),
+                (
+                    vec![host.clone(), with_token.clone(), json.clone()],
+                    StatusCode::FORBIDDEN,
+                ),
+                (
+                    vec![
+                        host.clone(),
+                        with_token.clone(),
+                        json.clone(),
+                        ("origin", "https://example.com".to_string()),
+                    ],
+                    StatusCode::FORBIDDEN,
+                ),
+                (
+                    vec![
+                        host.clone(),
+                        with_token.clone(),
+                        origin.clone(),
+                        ("content-type", "text/plain".to_string()),
+                    ],
+                    StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                ),
+            ];
+            for (headers, status) in cases {
+                let response = send("POST", path, &headers).await.unwrap();
+                assert_eq!(response.status(), status, "{path}");
+                assert_eq!(response.headers()["cache-control"], "no-store");
+            }
+        }
+
+        let _ = stop.send(());
+        server.await.unwrap().unwrap();
     }
 }
