@@ -17,6 +17,7 @@ import {
 } from "@codemod.com/report-ui";
 import type { ExecutionReport } from "@codemod.com/report-ui";
 import { Check, Copy, Lock, LogIn, Upload } from "lucide-react";
+import { apiGet, apiPost } from "../api";
 
 type ShareLevel = "metricsOnly" | "withFiles";
 
@@ -51,7 +52,7 @@ export function ShareButton({ report: _report }: ShareButtonProps) {
   async function fetchAuthStatus() {
     setAuthState("checking");
     try {
-      const resp = await fetch("/api/auth-status");
+      const resp = await apiGet("/api/auth-status");
       if (!resp.ok) throw new Error("Failed to check authentication status");
       const data = await resp.json();
       setAuthState(data.authenticated ? "authenticated" : "unauthenticated");
@@ -91,11 +92,7 @@ export function ShareButton({ report: _report }: ShareButtonProps) {
     setState("publishing");
     setErrorMsg("");
     try {
-      const resp = await fetch("/api/share", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ level }),
-      });
+      const resp = await apiPost("/api/share", { level });
       if (!resp.ok) {
         const data = await resp.json().catch(() => ({}));
         if (resp.status === 401) setAuthState("unauthenticated");
@@ -117,7 +114,7 @@ export function ShareButton({ report: _report }: ShareButtonProps) {
     setIsLoggingIn(true);
     setErrorMsg("");
     try {
-      const resp = await fetch("/api/login", { method: "POST" });
+      const resp = await apiPost("/api/login");
       if (!resp.ok) {
         const data = await resp.json().catch(() => ({}));
         throw new Error(data.error || "Login failed");

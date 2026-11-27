@@ -17,6 +17,7 @@ import {
 } from "@codemod.com/report-ui";
 import { CircleCheck, EyeOff, Loader2, MessageSquare, Pencil, Send } from "lucide-react";
 import { AgentIcon } from "./agent-icons";
+import { apiGet, apiPost } from "../api";
 
 interface AgentOption {
   canonical: string;
@@ -134,7 +135,7 @@ export function FeedbackButton() {
   async function fetchStatus() {
     setState("loading");
     try {
-      const resp = await fetch("/api/feedback/status");
+      const resp = await apiGet("/api/feedback/status");
       if (!resp.ok) throw new Error("Failed to load feedback status");
       const data = await resp.json();
       setStatus(data);
@@ -164,11 +165,7 @@ export function FeedbackButton() {
     setAgentLog([]);
     setLiveDraft("");
     try {
-      const resp = await fetch("/api/feedback", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message }),
-      });
+      const resp = await apiPost("/api/feedback", { message });
       if (!resp.ok) {
         const data = await resp.json().catch(() => ({}));
         throw new Error(data.error || `Feedback failed: ${resp.status}`);
@@ -188,10 +185,8 @@ export function FeedbackButton() {
     setLiveDraft("");
     setAgentLog([`Starting ${autoAgentLabel}...`]);
     try {
-      const resp = await fetch("/api/feedback/agent/stream", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ agent: preferredAgent || undefined }),
+      const resp = await apiPost("/api/feedback/agent/stream", {
+        agent: preferredAgent || undefined,
       });
       if (!resp.ok) {
         const data = await resp.json().catch(() => ({}));
