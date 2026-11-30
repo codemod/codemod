@@ -42,11 +42,11 @@
                 "group": "Workflows",
                 "root": "community/workflows",
                 "pages": [
-                  "community/workflows/getting-started",
                   {
                     "group": "Tutorials",
                     "pages": [
                       "community/workflows/tutorials/first-workflow",
+                      "community/workflows/getting-started",
                       "community/workflows/tutorials/approvals-and-ci",
                       "community/workflows/tutorials/upgrade-a-1x-package",
                       "community/workflows/tutorials/semantic-rename",
