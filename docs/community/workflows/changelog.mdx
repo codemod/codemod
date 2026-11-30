@@ -1,27 +1,33 @@
 ---
-title: "Workflow v2 changelog"
+title: "Codemod CLI 2.0 changelog"
 sidebarTitle: "Changelog"
-description: "What changed in each Codemod CLI 2.0 alpha: breaking changes with before and after code, new features, fixes, and known gaps."
+description: "What changed in Codemod CLI 2.0, release by release: breaking changes with before and after code, new features, and fixes."
 ---
 
-Workflow v2 is the 2.0 Codemod CLI: workflows are TypeScript (`workflow.ts`), and `workflow.yaml` still runs by being translated into the same TypeScript. It is in alpha, so the API can change between alphas. Each entry below lists what you need to change in a `workflow.ts`.
+Codemod CLI 2.0 runs workflows written in TypeScript (`workflow.ts`), and `workflow.yaml` still runs by being translated into the same TypeScript. Each entry lists what you need to change in a `workflow.ts`.
+
+2.0.0 is the first stable release. From 2.0.0 on, [Codemod API stability](/community/api-stability) says what can change between 2.x releases. The entries below it are the 2.0 prereleases, kept for anyone updating a workflow written against one.
 
 <Note>
-`npx codemod` and `codemod@latest` are still the 1.x CLI. To try v2, use the `alpha` tag or pin an alpha:
+Codemod 2.0 is published on npm under the `next` tag, and `latest` is still 1.x. Run it with `npx codemod@next`, or pin a version:
 
 ```bash
-npx codemod@alpha workflow run -w workflow.ts --target .
-npx codemod@2.0.0-alpha.11 workflow run -w workflow.ts --target .
+npx codemod@next workflow run -w workflow.ts --target .
+npx codemod@2.0.0 workflow run -w workflow.ts --target .
 ```
 
-To turn a `workflow.yaml` package into `workflow.ts`, run `npx codemod@alpha workflow upgrade ./my-package --dry-run`. See [Migrate from workflow.yaml](/community/workflows/migrate).
+To turn a `workflow.yaml` package into `workflow.ts`, run `npx codemod@next workflow upgrade ./my-package --dry-run`. See [Migrate from workflow.yaml](/community/workflows/migrate).
 </Note>
 
-Dates are the npm publish dates (UTC). Each release is also on [GitHub](https://github.com/codemod/codemod/releases), tagged `cli-2.0.0-alpha.N`.
+Dates are the npm publish dates (UTC). Each release is also on [GitHub](https://github.com/codemod/codemod/releases).
 
-See [Codemod API stability](/community/api-stability) for the compatibility guarantees that apply from 2.0 stable onward.
+<Update label="2.0.0" description="Stable release">
+```bash
+npx codemod@2.0.0 --version   # codemod 2.0.0
+```
 
-<Update label="Next" description="Unreleased, for 2.0">
+The first stable 2.0 release. These are the changes since 2.0.0-alpha.11.
+
 **Breaking changes**
 
 - **`astGrep` moved to `codemod/ast-grep`**, next to `parse`. Importing it from `codemod/workflow` (also under another name, or re-exported) is a build error that names the new module. What it does is unchanged: `forEachFile(selector, astGrep(rules))` takes the same rules and options, and runs and resumes as before. `codemod workflow upgrade` writes the new import, and `workflow.yaml` packages run as before.
@@ -101,6 +107,11 @@ See [Codemod API stability](/community/api-stability) for the compatibility guar
 - `ask()` from `codemod/ai` is checked where each call actually sends files. Before, the run asked (or required `--allow-ai` and a key) before step 1, naming the default provider, while a call naming another provider or model sent files there without asking. Now the first call that runs asks, naming the provider, host and model it resolves to, and each other destination is asked about again; an unattended run fails at that call, before anything is sent, naming the destination and `--allow-ai` or the key. A workflow whose `ask()` a parameter turns off needs neither. See [Before files are sent](/community/workflows/reference#before-files-are-sent).
 - Semantic analysis reads only the target. A `semanticAnalysis.root` that resolves outside it (`..`, or a link out of it) fails the step. `definition()` and `references()` never read or return a file outside the target, including one reached through a symbolic link inside it.
 - On Windows, a tagged `shell\`…\`` template with `${}` substitutions fails before it runs. Its values are quoted for a POSIX shell, and Windows commands run in cmd, which reads that quoting differently. A plain string, `shell(command)`, still runs as written. See [Shell commands](/community/workflows/reference#shell-commands).
+- A nested `codemod(...)` step's parameters are never recorded in plain text: its record keeps a keyed hash of them. The child's `@secret` parameters belong to its step, so resuming the parent doesn't ask for them, and the child gets them back when it runs again.
+- `codemod workflow upgrade` plans every file it writes before it writes any, and refuses conflicts, naming the files: two workflows that would become one file (`build.yaml` and `build.yml` both become `build.ts`), or a support file such as `__codemod_v1/metrics.ts` that is already in the package. A directory of packages is checked as a whole first.
+- A step whose changes move or create two files at paths that differ only by letter case, or one next to a file spelled with another case, is refused on every OS before anything is written. On macOS and Windows those paths are one file, so the second overwrote the first.
+- A bare `npx codemod@next`, with no command, runs 2.0 instead of re-running as `codemod@latest`, which is 1.x.
+- On Windows, a run that finds its target busy names the run holding it, and a killed run's lock is taken over instead of blocking every later run.
 </Update>
 
 <Update label="2.0.0-alpha.11" description="November 26, 2026">
