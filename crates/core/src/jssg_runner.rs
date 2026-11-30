@@ -22,6 +22,8 @@ use codemod_sandbox::sandbox::runtime_module::{
 use codemod_sandbox::utils::project_discovery::find_tsconfig;
 use language_core::SemanticProvider;
 use semantic_factory::LazySemanticProvider;
+
+use crate::confined_semantic::ConfinedProvider;
 use serde_json::Value;
 
 use crate::execution::{CodemodExecutionConfig, ProgressCallback};
@@ -110,26 +112,31 @@ fn block_on<F: std::future::Future>(future: F) -> F::Output {
     RUNTIME.with(|runtime| tokio::task::LocalSet::new().block_on(runtime, future))
 }
 
-/// The semantic analysis `mode` asks for. In workspace mode it is told
-/// about `files` up front, as `run_jssg` does with the files it runs on;
-/// others are read when a lookup reaches them.
+/// The semantic analysis `mode` asks for, kept to `target`
+/// ([`ConfinedProvider`]). In workspace mode it is told about `files` up
+/// front, as `run_jssg` does with the files it runs on; others are read
+/// when a lookup reaches them.
 pub fn semantic_provider(
     mode: &SemanticMode,
     files: &[PathBuf],
+    target: &Path,
 ) -> Option<Arc<dyn SemanticProvider>> {
-    match mode {
-        SemanticMode::None => None,
-        SemanticMode::File => Some(Arc::new(LazySemanticProvider::file_scope())),
+    let inner: Arc<dyn SemanticProvider> = match mode {
+        SemanticMode::None => return None,
+        SemanticMode::File => Arc::new(LazySemanticProvider::file_scope()),
         SemanticMode::Workspace(root) => {
-            let provider = Arc::new(LazySemanticProvider::workspace_scope(root.clone()));
-            for file in files {
-                if let Ok(content) = std::fs::read_to_string(file) {
-                    let _ = provider.notify_file_processed(file, &content);
-                }
+            Arc::new(LazySemanticProvider::workspace_scope(root.clone()))
+        }
+    };
+    let provider = Arc::new(ConfinedProvider::new(inner, target));
+    if matches!(mode, SemanticMode::Workspace(_)) {
+        for file in files.iter().filter(|file| provider.contains(file)) {
+            if let Ok(content) = std::fs::read_to_string(file) {
+                let _ = provider.notify_file_processed(file, &content);
             }
-            Some(provider)
         }
     }
+    Some(provider)
 }
 
 pub fn run_jssg(request: JssgRunRequest) -> Result<JssgRunOutcome, String> {
@@ -187,19 +194,11 @@ pub fn run_jssg(request: JssgRunRequest) -> Result<JssgRunOutcome, String> {
         capabilities: request.capabilities.clone(),
     };
 
-    let semantic: Option<Arc<dyn SemanticProvider>> = match &request.semantic {
-        SemanticMode::None => None,
-        SemanticMode::File => Some(Arc::new(LazySemanticProvider::file_scope())),
-        SemanticMode::Workspace(root) => {
-            let provider = Arc::new(LazySemanticProvider::workspace_scope(root.clone()));
-            for file in config.collect_files() {
-                if let Ok(content) = std::fs::read_to_string(&file) {
-                    let _ = provider.notify_file_processed(&file, &content);
-                }
-            }
-            Some(provider)
-        }
+    let files = match &request.semantic {
+        SemanticMode::Workspace(_) => config.collect_files(),
+        _ => Vec::new(),
     };
+    let semantic = semantic_provider(&request.semantic, &files, &target);
 
     // Every file's text goes through here, so a file changed more than once
     // (by its own transform, and by other files' `jssgTransform` calls) ends

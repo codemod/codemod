@@ -1,4 +1,5 @@
 pub mod config;
+pub mod confined_semantic;
 pub mod diff;
 pub mod execution;
 pub mod execution_stats;

@@ -2700,6 +2700,73 @@ export default async function main() {{
     }
 }
 
+/// Semantic analysis reads only the target: a workspace root outside it
+/// fails the step, and a file reached through a link inside the target
+/// that points out of it is never read or handed to a callback.
+#[cfg(unix)]
+#[test]
+fn semantic_analysis_reads_only_the_target() {
+    let h = Harness::new();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(
+        outside.path().join("lib.ts"),
+        "export function helper() { return \"SENTINEL-outside-source\"; }\n",
+    )
+    .unwrap();
+    h.write(
+        "src/b.ts",
+        "import { helper } from \"./link\";\nhelper();\n",
+    );
+    std::os::unix::fs::symlink(
+        outside.path().join("lib.ts"),
+        h.target.path().join("src/link.ts"),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(outside.path(), h.target.path().join("linked")).unwrap();
+
+    for root in ["..", "linked"] {
+        let report = h.start(
+            &format!(
+                r#"
+import {{ step, forEachFile }} from "codemod/workflow";
+export default async function main() {{
+  await step(forEachFile({{ include: "src/b.ts", language: "typescript", semanticAnalysis: {{ mode: "workspace", root: "{root}" }} }}, () => null));
+}}
+"#
+            ),
+            Value::Null,
+        );
+        let error = output(&report).unwrap_err();
+        assert!(
+            error.contains("not a directory inside the target"),
+            "{root}: {error}"
+        );
+    }
+
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+export default async function main() {
+  const found = await step(forEachFile({ include: "src/b.ts", language: "typescript", semanticAnalysis: "workspace" }, (file) => {
+    const call = parse(file).root().find({ rule: { pattern: "helper()" } });
+    const definition = call.field("function").definition();
+    return definition ? { file: definition.root.filename(), text: definition.root.root().text() } : null;
+  }));
+  return found.outputs[0];
+}
+"#,
+        Value::Null,
+    );
+    let found = output(&report).unwrap();
+    let text = found.to_string();
+    assert!(!text.contains("SENTINEL-outside-source"), "{text}");
+    assert!(
+        !text.contains(&outside.path().canonicalize().unwrap().display().to_string()),
+        "{text}"
+    );
+}
+
 /// A callback imported from a file: its default export, with the inline
 /// callback's signature.
 const MIGRATE: &str = r#"

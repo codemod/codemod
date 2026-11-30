@@ -12,6 +12,7 @@
 //! the run (`--allow-*`, codemod.yaml) no longer reach them.
 
 use std::collections::HashSet;
+use std::path::Path;
 use std::str::FromStr;
 use std::sync::Arc;
 
@@ -233,27 +234,44 @@ pub(crate) fn ignore_capabilities(
 
 /// The semantic analysis a `semanticAnalysis` option asks for: `"file"`
 /// (the default), `"workspace"` (the whole target, or `{ mode, root }`), or
-/// `"none"`.
+/// `"none"`. A workspace's `root` must be a directory inside the target,
+/// links resolved; what the analysis reads is kept to the target too
+/// (`butterflow_core::confined_semantic`).
 pub(crate) fn semantic_mode(
     task: &TaskContext<'_>,
     option: Option<&Value>,
 ) -> Result<SemanticMode, String> {
-    let target = &task.run.target;
+    workspace_mode(&task.run.target, option)
+}
+
+fn workspace_mode(target: &Path, option: Option<&Value>) -> Result<SemanticMode, String> {
+    let workspace = |root: Option<&str>| -> Result<SemanticMode, String> {
+        let canonical_target = std::fs::canonicalize(target)
+            .map_err(|e| format!("cannot resolve the target '{}': {e}", target.display()))?;
+        let Some(root) = root else {
+            return Ok(SemanticMode::Workspace(canonical_target));
+        };
+        let resolved = std::fs::canonicalize(target.join(root)).map_err(|e| {
+            format!("semanticAnalysis.root '{root}' is not a directory in the target: {e}")
+        })?;
+        if !resolved.starts_with(&canonical_target) || !resolved.is_dir() {
+            return Err(format!(
+                "semanticAnalysis.root '{root}' resolves to '{}', which is not a directory inside the target '{}'; semantic analysis reads only the target",
+                resolved.display(),
+                canonical_target.display()
+            ));
+        }
+        Ok(SemanticMode::Workspace(resolved))
+    };
     Ok(match option {
         None => SemanticMode::File,
         Some(Value::String(mode)) if mode == "none" => SemanticMode::None,
         Some(Value::String(mode)) if mode == "file" => SemanticMode::File,
-        Some(Value::String(mode)) if mode == "workspace" => SemanticMode::Workspace(target.clone()),
+        Some(Value::String(mode)) if mode == "workspace" => workspace(None)?,
         Some(Value::Object(detail)) => match detail.get("mode").and_then(Value::as_str) {
             Some("none") => SemanticMode::None,
             Some("file") => SemanticMode::File,
-            Some("workspace") => SemanticMode::Workspace(
-                detail
-                    .get("root")
-                    .and_then(Value::as_str)
-                    .map(|root| target.join(root))
-                    .unwrap_or_else(|| target.clone()),
-            ),
+            Some("workspace") => workspace(detail.get("root").and_then(Value::as_str))?,
             _ => return Err("semanticAnalysis.mode must be 'none', 'file' or 'workspace'".into()),
         },
         Some(other) => {
@@ -337,4 +355,51 @@ pub(crate) async fn start(
     })
     .await?;
     Ok(worker)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    /// A workspace root must be a directory inside the target, links
+    /// resolved.
+    #[test]
+    fn a_workspace_root_outside_the_target_is_refused() {
+        let target = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::create_dir(target.path().join("packages")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), target.path().join("linked")).unwrap();
+        let mode = |root: &str| {
+            workspace_mode(
+                target.path(),
+                Some(&json!({ "mode": "workspace", "root": root })),
+            )
+        };
+        for root in [
+            "..",
+            "linked",
+            "packages/../..",
+            outside.path().to_str().unwrap(),
+        ] {
+            let error = mode(root).unwrap_err();
+            assert!(
+                error.contains("not a directory inside the target"),
+                "{root}: {error}"
+            );
+        }
+        assert!(mode("missing")
+            .unwrap_err()
+            .contains("not a directory in the target"));
+        let canonical = target.path().canonicalize().unwrap();
+        assert!(matches!(
+            mode("packages").unwrap(),
+            SemanticMode::Workspace(root) if root == canonical.join("packages")
+        ));
+        assert!(matches!(
+            workspace_mode(target.path(), Some(&json!("workspace"))).unwrap(),
+            SemanticMode::Workspace(root) if root == canonical
+        ));
+    }
 }

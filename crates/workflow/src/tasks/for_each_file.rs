@@ -295,7 +295,8 @@ fn run_callback(
             .collect(),
         _ => Vec::new(),
     };
-    isolates.semantic_provider = butterflow_core::jssg_runner::semantic_provider(&mode, &paths);
+    isolates.semantic_provider =
+        butterflow_core::jssg_runner::semantic_provider(&mode, &paths, &task.run.target);
     let name = module_name(task, callback);
     let v1_host = isolates.v1.then(V1Host::new);
     let next = AtomicUsize::new(0);
