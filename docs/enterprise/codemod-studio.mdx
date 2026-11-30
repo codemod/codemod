@@ -43,6 +43,10 @@ A new Studio project starts with a small workflow-backed workspace:
 
 You can add, rename, move, and delete project files from the Workspace panel. Keep `workflow.yaml` up to date when you change the files referenced by a workflow step.
 
+<Note>
+  Studio projects use the [`workflow.yaml` format](/community/workflows/yaml). The 2.0 CLI runs them as they are, by translating `workflow.yaml` to `workflow.ts` before it runs. To move a `workflow.yaml` package to `workflow.ts`, run `npx codemod@next workflow upgrade` in it: see [Upgrade a 1.x package](/community/workflows/tutorials/upgrade-a-1x-package).
+</Note>
+
 ## Build and validate locally
 
 Use the local workspace to make the codemod correct before you run it on a repository.
@@ -135,10 +139,10 @@ Shared Studio links include the project state. Signed-in users can share with pu
 
 When the codemod is ready to leave Studio, use one of the action bar options:
 
-- **Run CLI** packages the current Studio project and gives you an `npx codemod@next ...` command to run from your terminal.
+- **Run CLI** packages the current Studio project and gives you a command to run from your terminal, `npx codemod@latest <package>@<version>`. `@latest` is the 1.x CLI: to run the package with 2.0, change it to `npx codemod@next <package>@<version>`.
 - **Create PR** packages the current Studio project and opens a pull request creation flow for selected repositories.
 
-For repeatable local, CI, or registry workflows, continue with the CLI and package docs.
+For repeatable local, CI, or registry workflows, continue with the CLI and package docs. New packages from `npx codemod@next init` use `workflow.ts`.
 
 <CardGroup cols={2}>
   <Card title="CLI" icon="terminal" href="/community/cli">
@@ -147,8 +151,8 @@ For repeatable local, CI, or registry workflows, continue with the CLI and packa
   <Card title="Package Structure" icon="folder-tree" href="/community/package-structure">
     Learn how workflow packages are organized.
   </Card>
-  <Card title="Workflow Reference" icon="book" href="/community/workflows/reference">
-    Read the complete `workflow.yaml` reference.
+  <Card title="workflow.yaml reference" icon="book" href="/community/workflows/yaml">
+    Every step type a Studio project's `workflow.yaml` can use.
   </Card>
   <Card title="JSSG" icon="code" href="/community/jssg">
     Write JavaScript and TypeScript codemods with JS ast-grep.
