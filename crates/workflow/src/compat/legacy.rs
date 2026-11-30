@@ -36,6 +36,9 @@ const STATE_API: &[&str] = &[
 pub(crate) struct Rewrites {
     /// Files to write: added ones, and transforms with rewritten imports.
     pub files: Vec<(PathBuf, String)>,
+    /// The paths in `files` that are added (under [`SUPPORT_DIR`]), not
+    /// transforms rewritten in place.
+    pub added: Vec<PathBuf>,
     /// How the generated workflow calls the wrappers, by `js_file`.
     pub analyses: HashMap<String, Analysis>,
     /// What changed, for the person upgrading.
@@ -121,6 +124,7 @@ pub(crate) fn rewrite(workflow: &mut Workflow, bundle: &Path) -> Result<Rewrites
         let wrapper = format!("{SUPPORT_DIR}/{stem}.ts");
         let analysis = transform_module::analyze(&entry);
         let get_selector = matches!(&analysis, Analysis::Plain(module) if module.get_selector);
+        out.added.push(bundle.join(&wrapper));
         out.files.push((
             bundle.join(&wrapper),
             wrapper_source(&relative, get_selector),
@@ -173,6 +177,7 @@ pub(crate) fn rewrite(workflow: &mut Workflow, bundle: &Path) -> Result<Rewrites
         }
     }
     if !metric_files.is_empty() {
+        out.added.push(bundle.join(SUPPORT_DIR).join("metrics.ts"));
         out.files.push((
             bundle.join(SUPPORT_DIR).join("metrics.ts"),
             METRICS_MODULE.to_string(),

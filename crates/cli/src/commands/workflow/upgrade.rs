@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Context, Result};
 use clap::Args;
-use codemod_workflow::compat::upgrade_file;
+use codemod_workflow::compat::{upgrade_file, Translated};
 use console::style;
 
 use crate::utils::manifest::CodemodManifest;
@@ -43,7 +43,8 @@ pub fn handler(args: &Command) -> Result<()> {
     };
     let (package_dir, conversions) = plan(&path)?;
     if !conversions.is_empty() {
-        upgrade_package(&package_dir, &conversions, args)?;
+        let prepared = vec![prepare(package_dir.clone(), conversions)?];
+        finish(&prepared, args, None)?;
         if !args.dry_run {
             println!(
                 "\nCheck the result with: codemod workflow validate -w {}",
@@ -60,15 +61,18 @@ pub fn handler(args: &Command) -> Result<()> {
     } else {
         Vec::new()
     };
-    let mut upgraded = 0;
+    // Translate and check every package before any is written.
+    let mut prepared = Vec::new();
     for package in &packages {
         let (package_dir, conversions) = plan(package)?;
         if conversions.is_empty() {
             continue;
         }
-        println!("{}", style(relative(&path, &package_dir)).bold());
-        upgrade_package(&package_dir, &conversions, args)?;
-        upgraded += 1;
+        prepared.push(prepare(package_dir, conversions)?);
+    }
+    let upgraded = prepared.len();
+    if upgraded > 0 {
+        finish(&prepared, args, Some(&path))?;
     }
     if upgraded == 0 {
         println!(
@@ -214,26 +218,145 @@ fn require_package_path(root: &Path, path: &Path) -> Result<()> {
     anyhow::bail!("upgrade path leaves the package: {}", path.display())
 }
 
-/// Convert one package's workflow files and point its codemod.yaml at them.
-fn upgrade_package(package_dir: &Path, conversions: &[Conversion], args: &Command) -> Result<()> {
-    // Translate everything first: a workflow that cannot be converted must
-    // not leave the package half upgraded.
+/// A package's workflow files, translated but not written yet.
+struct Prepared {
+    package_dir: PathBuf,
+    conversions: Vec<Conversion>,
+    translated: Vec<Translated>,
+}
+
+/// Translate one package's workflow files: a workflow that cannot be
+/// converted must not leave the package half upgraded.
+fn prepare(package_dir: PathBuf, conversions: Vec<Conversion>) -> Result<Prepared> {
     let root = package_dir.canonicalize()?;
     require_package_path(&root, &package_dir.join("codemod.yaml"))?;
-    for conversion in conversions {
+    for conversion in &conversions {
         require_package_path(&root, &conversion.yaml)?;
         require_package_path(&root, &conversion.typescript)?;
     }
     let mut translated = Vec::new();
-    for conversion in conversions {
+    for conversion in &conversions {
         let translation = upgrade_file(&conversion.yaml).map_err(|e| anyhow!(e))?;
         for (path, _) in &translation.files {
             require_package_path(&root, path)?;
         }
         translated.push(translation);
     }
+    Ok(Prepared {
+        package_dir,
+        conversions,
+        translated,
+    })
+}
+
+/// Lexically normalized (no `.` parts), so one file has one key.
+fn output_key(path: &Path) -> PathBuf {
+    path.components()
+        .filter(|part| !matches!(part, std::path::Component::CurDir))
+        .collect()
+}
+
+/// Everything the upgrade will write, checked before anything is written or
+/// removed: no two inputs may produce one file (`build.yaml` and
+/// `build.yml` both becoming `build.ts`, or two different texts for one
+/// support file), and no new file may replace one that is already there.
+/// The only files overwritten are transforms rewritten in place; a support
+/// file already there with the same text is left as it is.
+fn check_outputs(prepared: &[Prepared]) -> Result<()> {
+    /// What a planned file is, for the error.
+    struct Planned<'a> {
+        text: &'a str,
+        from: &'a Path,
+        /// Must not exist yet (a new workflow.ts or support file).
+        new: bool,
+        workflow: bool,
+    }
+    let mut outputs: std::collections::BTreeMap<PathBuf, Planned> = Default::default();
+    for package in prepared {
+        for (conversion, translation) in package.conversions.iter().zip(&package.translated) {
+            let added: std::collections::BTreeSet<PathBuf> =
+                translation.added.iter().map(|p| output_key(p)).collect();
+            let files = std::iter::once((&conversion.typescript, &translation.source, true)).chain(
+                translation
+                    .files
+                    .iter()
+                    .map(|(path, text)| (path, text, false)),
+            );
+            for (path, text, workflow) in files {
+                let key = output_key(path);
+                let new = workflow || added.contains(&key);
+                match outputs.get(&key) {
+                    Some(other) if workflow || other.workflow || other.text != text.as_str() => {
+                        return Err(anyhow!(
+                            "{} and {} would both write {}; nothing was changed. Rename one of them (or upgrade them one at a time) first",
+                            other.from.display(),
+                            conversion.yaml.display(),
+                            path.display()
+                        ));
+                    }
+                    Some(_) => {}
+                    None => {
+                        outputs.insert(
+                            key,
+                            Planned {
+                                text,
+                                from: &conversion.yaml,
+                                new,
+                                workflow,
+                            },
+                        );
+                    }
+                }
+            }
+        }
+    }
+    for (path, planned) in &outputs {
+        if !planned.new || std::fs::symlink_metadata(path).is_err() {
+            continue;
+        }
+        let same = !planned.workflow
+            && std::fs::read(path).is_ok_and(|on_disk| on_disk == planned.text.as_bytes());
+        if !same {
+            return Err(anyhow!(
+                "{} already exists (upgrading {} would replace it); nothing was changed. Remove it or move it before upgrading",
+                path.display(),
+                planned.from.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Print a dry run, or check every package's outputs and then write them.
+/// With `base`, each package is headed by its path relative to it.
+fn finish(prepared: &[Prepared], args: &Command, base: Option<&Path>) -> Result<()> {
+    if !args.dry_run {
+        check_outputs(prepared)?;
+    }
+    for package in prepared {
+        if let Some(base) = base {
+            println!("{}", style(relative(base, &package.package_dir)).bold());
+        }
+        upgrade_package(
+            &package.package_dir,
+            &package.conversions,
+            &package.translated,
+            args,
+        )?;
+    }
+    Ok(())
+}
+
+/// Write one package's translated workflow files and point its codemod.yaml
+/// at them (after [`check_outputs`]).
+fn upgrade_package(
+    package_dir: &Path,
+    conversions: &[Conversion],
+    translated: &[Translated],
+    args: &Command,
+) -> Result<()> {
     if args.dry_run {
-        for (conversion, translation) in conversions.iter().zip(&translated) {
+        for (conversion, translation) in conversions.iter().zip(translated) {
             println!(
                 "{}\n{}",
                 style(format!("// {}", conversion.typescript.display())).dim(),
@@ -251,17 +374,10 @@ fn upgrade_package(package_dir: &Path, conversions: &[Conversion], args: &Comman
         }
         return Ok(());
     }
-    if let Some(taken) = conversions.iter().find(|c| c.typescript.exists()) {
-        return Err(anyhow!(
-            "{} already exists; remove it or move it before upgrading",
-            taken.typescript.display()
-        ));
-    }
-
     let manifest_path = package_dir.join("codemod.yaml");
     let manifest = read_manifest(package_dir)?;
     let mut updated_manifest = manifest.clone();
-    for (conversion, translation) in conversions.iter().zip(&translated) {
+    for (conversion, translation) in conversions.iter().zip(translated) {
         // What the transforms used that 2.0 removed, rewritten.
         for (path, text) in &translation.files {
             if let Some(parent) = path.parent() {
@@ -282,7 +398,7 @@ fn upgrade_package(package_dir: &Path, conversions: &[Conversion], args: &Comman
     if let Some(text) = updated_manifest.filter(|_| manifest_changed) {
         std::fs::write(&manifest_path, text).context("cannot update codemod.yaml")?;
     }
-    for (conversion, translation) in conversions.iter().zip(&translated) {
+    for (conversion, translation) in conversions.iter().zip(translated) {
         if !args.keep_yaml {
             std::fs::remove_file(&conversion.yaml)
                 .with_context(|| format!("cannot remove {}", conversion.yaml.display()))?;
@@ -841,6 +957,92 @@ mod tests {
             yaml
         );
         assert!(!dir.path().join("workflow.ts").exists());
+    }
+
+    /// `build.yaml` and `build.yml` would both become `build.ts`: refused,
+    /// with nothing written or removed.
+    #[test]
+    fn two_workflows_upgraded_to_one_file_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = "schema_version: \"1.0\"\nname: demo\nversion: 0.1.0\ndescription: d\nauthor: a\nworkflows:\n  - name: a\n    default: true\n    path: flows/build.yaml\n  - name: b\n    path: flows/build.yml\n";
+        std::fs::write(dir.path().join("codemod.yaml"), manifest).unwrap();
+        std::fs::create_dir(dir.path().join("flows")).unwrap();
+        let yaml = |name: &str| {
+            format!("version: \"1\"\nnodes:\n  - id: a\n    name: A\n    steps:\n      - name: {name}\n        run: echo {name}\n")
+        };
+        std::fs::write(dir.path().join("flows/build.yaml"), yaml("One")).unwrap();
+        std::fs::write(dir.path().join("flows/build.yml"), yaml("Two")).unwrap();
+        let error = handler(&Command {
+            path: Some(dir.path().to_path_buf()),
+            keep_yaml: false,
+            dry_run: false,
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains("build.yaml")
+                && error.contains("build.yml")
+                && error.contains("would both write")
+                && error.contains("build.ts"),
+            "{error}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("flows/build.yaml")).unwrap(),
+            yaml("One")
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("flows/build.yml")).unwrap(),
+            yaml("Two")
+        );
+        assert!(!dir.path().join("flows/build.ts").exists());
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("codemod.yaml")).unwrap(),
+            manifest
+        );
+    }
+
+    /// A support file the upgrade adds must not replace one already there.
+    #[test]
+    fn an_existing_support_file_is_not_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = "schema_version: \"1.0\"\nname: demo\nversion: 0.1.0\ndescription: d\nauthor: a\nworkflow: workflow.yaml\n";
+        std::fs::write(dir.path().join("codemod.yaml"), manifest).unwrap();
+        std::fs::create_dir(dir.path().join("scripts")).unwrap();
+        let transform = "import { useMetricAtom } from 'codemod:metrics';\nconst hits = useMetricAtom('hits');\nexport default function transform(root) {\n  hits.increment();\n  return null;\n}\n";
+        std::fs::write(dir.path().join("scripts/codemod.ts"), transform).unwrap();
+        let yaml = "version: \"1\"\nnodes:\n  - id: a\n    name: A\n    steps:\n      - name: Rewrite\n        js-ast-grep:\n          js_file: scripts/codemod.ts\n          language: typescript\n";
+        std::fs::write(dir.path().join("workflow.yaml"), yaml).unwrap();
+        std::fs::create_dir(dir.path().join("__codemod_v1")).unwrap();
+        std::fs::write(dir.path().join("__codemod_v1/metrics.ts"), "// mine\n").unwrap();
+        let error = handler(&Command {
+            path: Some(dir.path().to_path_buf()),
+            keep_yaml: false,
+            dry_run: false,
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains("metrics.ts already exists") && error.contains("workflow.yaml"),
+            "{error}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("__codemod_v1/metrics.ts")).unwrap(),
+            "// mine\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("scripts/codemod.ts")).unwrap(),
+            transform
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("workflow.yaml")).unwrap(),
+            yaml
+        );
+        assert!(!dir.path().join("workflow.ts").exists());
+        assert!(!dir.path().join("__codemod_v1/scripts__codemod.ts").exists());
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("codemod.yaml")).unwrap(),
+            manifest
+        );
     }
 
     #[test]

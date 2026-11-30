@@ -61,6 +61,10 @@ pub struct Translated {
     /// For `codemod workflow upgrade`: files to write besides the workflow
     /// (what [`legacy::rewrite`] adds or changes), and what they change.
     pub files: Vec<(PathBuf, String)>,
+    /// The paths in `files` the upgrade adds to the package (support files
+    /// under [`legacy::SUPPORT_DIR`]); the others rewrite the package's own
+    /// transforms in place.
+    pub added: Vec<PathBuf>,
     pub notes: Vec<String>,
 }
 
@@ -135,6 +139,7 @@ pub fn upgrade_file(path: &Path) -> Result<Translated, String> {
     })?;
     let mut translated = upgrade_workflow(&workflow, &bundle, rewrites.analyses);
     translated.files = rewrites.files;
+    translated.added = rewrites.added;
     translated.notes = rewrites.notes;
     translated.warnings.extend(rewrites.warnings);
     Ok(translated)
@@ -1707,6 +1712,7 @@ impl Generator {
             source,
             warnings: self.warnings,
             files: Vec::new(),
+            added: Vec::new(),
             notes: Vec::new(),
         }
     }
