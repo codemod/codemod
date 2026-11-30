@@ -75,7 +75,7 @@ See [Returning data](/community/jssg/metrics) for the `{ edit, data }` result.
 
 1. Time a no-op (`return null`) on a few thousand mostly inert files, using the **same entry path** you will ship (workflow vs direct script).
 2. Time the real package on that same target:
-   - Prefer `codemod workflow run -w workflow.yaml --target <dir>` for packages that rely on `getSelector`, workflow `include`/`exclude`, or `options.matches`. Direct `codemod jssg run` does not load the workflow selector or those globs.
+   - Prefer `codemod workflow run -w <package-dir> --target <dir>` for packages that rely on `getSelector`, workflow `include`/`exclude`, or `options.matches`. Direct `codemod jssg run` does not load the workflow selector or those globs.
    - For a standalone script with no workflow filters, `codemod jssg run --language <lang>` is enough (`--language`, not `-l`; `-l` is only valid for `jssg test`).
 3. Optionally time a deliberate per-file full-repo walk so you know what quadratic looks like.
 

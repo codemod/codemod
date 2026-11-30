@@ -185,6 +185,8 @@ if (def && def.root.filename() !== root.filename()) {
   the modified content from `transform()` instead.
 </Warning>
 
+`root.write()` is for jssg transforms (`codemod jssg run`, or a `workflow.yaml` step). In a `workflow.ts` `forEachFile` callback it throws: each file changes itself with `file.write(text)`.
+
 ## Using Semantic Analysis
 
 ### Via Workflow Configuration (Recommended)
@@ -537,17 +539,19 @@ export default function transform(root) {
 
 ```
 
-```yaml workflow.yaml
-version: "1"
-nodes:
-  - id: analyze-user-class
-    name: Analyze user class
-    steps:
-      - name: Analyze user class
-        js-ast-grep:
-          js_file: scripts/analyze-user-class.ts
-          language: python
-          semantic_analysis: workspace
+```ts workflow.ts
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import analyzeUserClass from "./scripts/analyze-user-class.ts";
+
+export default async function main() {
+  await step(
+    "Analyze user class",
+    forEachFile({ language: "python", semanticAnalysis: "workspace" }, (file) => {
+      analyzeUserClass(parse(file));
+    }),
+  );
+}
 ```
 
 </CodeGroup>
@@ -555,7 +559,7 @@ nodes:
 **Run the workflow:**
 
 ```bash
-npx codemod@next workflow run -w /path/to/codemod/workflow.yaml -t ./
+npx codemod@next workflow run -w /path/to/codemod/workflow.ts -t ./
 ```
 
 **Output:**
@@ -652,17 +656,19 @@ return null;
 
 ```
 
-```yaml workflow.yaml
-version: "1"
-nodes:
-  - id: trace-imports
-    name: Trace imports
-    steps:
-      - name: Trace imports
-        js-ast-grep:
-          js_file: scripts/trace-external-imports.ts
-          language: typescript
-          semantic_analysis: workspace
+```ts workflow.ts
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import traceImports from "./scripts/trace-external-imports.ts";
+
+export default async function main() {
+  await step(
+    "Trace imports",
+    forEachFile({ language: "typescript", semanticAnalysis: "workspace" }, (file) => {
+      traceImports(parse(file));
+    }),
+  );
+}
 ```
 
 </CodeGroup>
@@ -670,7 +676,7 @@ nodes:
 **Run the workflow:**
 
 ```bash
-npx codemod@next workflow run -w /path/to/codemod/workflow.yaml -t ./src
+npx codemod@next workflow run -w /path/to/codemod/workflow.ts -t ./src
 ```
 
 **Output:**
@@ -693,7 +699,7 @@ useQuery: External import
 
 ### Cross-File Editing with Definition Lookup
 
-Rename a constant and update all files that import it.
+Rename a constant and update all files that import it, from the one file that declares it. This example uses `root.write()`, which works in a jssg transform run by `codemod jssg run` or a `workflow.yaml` step. In a `workflow.ts`, each file edits itself instead: see [Rename a function across a barrel](/community/workflows/tutorials/semantic-rename).
 
 **Source codebase:**
 
@@ -724,7 +730,7 @@ export const config = {
 
 </CodeGroup>
 
-**Codemod and workflow:**
+**Codemod:**
 
 <CodeGroup>
 ```typescript scripts/rename-constant.ts
@@ -767,25 +773,12 @@ export default function transform(root) {
 
 ```
 
-```yaml workflow.yaml
-version: "1"
-nodes:
-  - id: rename-constant
-    name: Rename constant
-    steps:
-      - name: Rename constant
-        js-ast-grep:
-          js_file: scripts/rename-constant.ts
-          language: typescript
-          semantic_analysis: workspace
-```
-
 </CodeGroup>
 
-**Run the workflow:**
+**Run it** with workspace-wide semantic analysis:
 
 ```bash
-npx codemod@next workflow run -w /path/to/codemod/workflow.yaml -t ./src
+npx codemod@next jssg run scripts/rename-constant.ts ./src --language typescript --semantic-workspace ./src
 ```
 
 **Result:**
@@ -835,17 +828,13 @@ export const config = {
 <Accordion title="Use file scope for single-file transformations">
 File scope analysis is faster and doesn't require workspace configuration. Use it when your codemod only needs to understand symbols within a single file.
 
-```yaml workflow.yaml
-version: "1"
-nodes:
-  - id: transform
-    name: Transform
-    steps:
-      - name: Transform
-        js-ast-grep:
-          js_file: scripts/codemod.ts
-          language: typescript
-          semantic_analysis: file # Fast, single-file analysis
+```ts
+forEachFile(
+  { include: "src/**/*.ts", language: "typescript", semanticAnalysis: "file" }, // fast, single-file analysis
+  (file) => {
+    // ...
+  },
+);
 ```
 
 </Accordion>
@@ -915,23 +904,19 @@ console.log("Node kind:", node.kind());
 **Solution:**
 Ensure you're using workspace scope mode in your workflow:
 
-```yaml workflow.yaml
-version: "1"
-nodes:
-  - id: transform
-    name: Transform
-    steps:
-      - name: Transform
-        js-ast-grep:
-          js_file: scripts/codemod.ts
-          language: typescript
-          semantic_analysis: workspace
+```ts
+forEachFile(
+  { include: "src/**/*.ts", language: "typescript", semanticAnalysis: "workspace" },
+  (file) => {
+    // ...
+  },
+);
 ```
 
 Then run:
 
 ```bash
-npx codemod@next workflow run -w /path/to/codemod/workflow.yaml -t /path/to/target
+npx codemod@next workflow run -w /path/to/codemod/workflow.ts -t /path/to/target
 ```
 
 </Accordion>
