@@ -95,12 +95,18 @@ pub fn handler(args: &Command) -> Result<()> {
 /// root, so a monorepo of recipes gets it once, not once per recipe.
 fn types_hint(dir: &Path) {
     if let Some(manifest) = missing_codemod(dir) {
-        println!(
-            "{} Add codemod to {}, so its scripts run that CLI and editors get the workflow types: npm install --save-dev codemod",
-            style("i").cyan(),
-            shown(&manifest).display()
-        );
+        println!("{} {}", style("i").cyan(), types_hint_text(&manifest));
     }
+}
+
+/// Names the running version, not bare `codemod`: npm's `latest` tag can
+/// still be an older major, whose CLI can't run the generated workflow.
+fn types_hint_text(manifest: &Path) -> String {
+    format!(
+        "Add codemod to {}, so its scripts run that CLI and editors get the workflow types: npm install --save-dev {}",
+        shown(manifest).display(),
+        crate::utils::cli_command::codemod_package()
+    )
 }
 
 /// The package.json to add `codemod` to: the workspace root's, else the
@@ -813,6 +819,15 @@ mod tests {
             missing_codemod(&root.join("recipes/a")),
             Some(root.join("recipes/a/package.json"))
         );
+    }
+
+    #[test]
+    fn the_install_hint_installs_the_running_version() {
+        let hint = types_hint_text(Path::new("package.json"));
+        assert!(hint.ends_with(&format!(
+            "npm install --save-dev {}",
+            crate::utils::cli_command::codemod_package()
+        )));
     }
 
     #[test]
