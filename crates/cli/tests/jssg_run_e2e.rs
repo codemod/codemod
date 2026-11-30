@@ -211,15 +211,28 @@ export default function transform(root) {
     assert_eq!(fixture.read("generated/index.txt"), "export {};\n");
 }
 
+/// `CROSS_FILE`, but a file that says `// unwritable` is swapped for a
+/// directory while it is transformed, so writing its change back fails.
+/// Read-only permission bits would not do: root (as on the CI runners)
+/// writes through them.
+fn unwritable_codemod() -> String {
+    let swap = r#"if (text.includes("// unwritable")) {
+    fs.rmSync(root.filename());
+    fs.mkdirSync(root.filename());
+  }
+  if (text.includes("// throw"))"#;
+    format!(
+        "import fs from \"fs\";\n{}",
+        CROSS_FILE.replacen(r#"if (text.includes("// throw"))"#, swap, 1)
+    )
+}
+
 /// A file that can't be written fails the run, and says so once.
-#[cfg(unix)]
 #[test]
 fn jssg_run_reports_a_write_error_once() {
-    use std::os::unix::fs::PermissionsExt;
-    let fixture = Fixture::new(&[("src/ro.ts", "const ro = 'OLD';\n")]);
-    let ro = fixture.target.path().join("src/ro.ts");
-    fs::set_permissions(&ro, fs::Permissions::from_mode(0o444)).unwrap();
-    let output = fixture.run(&[]);
+    let fixture = Fixture::new(&[("src/ro.ts", "// unwritable\nconst ro = 'OLD';\n")]);
+    write(fixture.package.path(), "codemod.ts", &unwritable_codemod());
+    let output = fixture.run(&["--allow-fs"]);
     assert!(!output.status.success(), "{}", text(&output));
     assert_eq!(
         text(&output)
@@ -229,7 +242,7 @@ fn jssg_run_reports_a_write_error_once() {
         "{}",
         text(&output)
     );
-    assert_eq!(fixture.read("src/ro.ts"), "const ro = 'OLD';\n");
+    assert!(fixture.target.path().join("src/ro.ts").is_dir());
 }
 
 /// Without a terminal nothing is asked: a capability given with its flag is
@@ -268,17 +281,14 @@ export default function transform(root: any) {
 }
 
 /// A JavaScript error does not hide another file's error.
-#[cfg(unix)]
 #[test]
 fn jssg_run_reports_every_files_error() {
-    use std::os::unix::fs::PermissionsExt;
     let fixture = Fixture::new(&[
         ("src/bad.ts", "// throw\nconst bad = 'OLD';\n"),
-        ("src/ro.ts", "const ro = 'OLD';\n"),
+        ("src/ro.ts", "// unwritable\nconst ro = 'OLD';\n"),
     ]);
-    let ro = fixture.target.path().join("src/ro.ts");
-    fs::set_permissions(&ro, fs::Permissions::from_mode(0o444)).unwrap();
-    let output = fixture.run(&[]);
+    write(fixture.package.path(), "codemod.ts", &unwritable_codemod());
+    let output = fixture.run(&["--allow-fs"]);
     assert_eq!(output.status.code(), Some(1), "{}", text(&output));
     let text = text(&output);
     assert!(text.contains("bad.ts fails on purpose"), "{text}");
