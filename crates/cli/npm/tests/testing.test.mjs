@@ -1444,6 +1444,21 @@ test("the built orchestrator has no types left in it", () => {
   assert.doesNotMatch(built, /^(export )?(interface|type) /m);
 });
 
+// The engine refuses a template's POSIX quoting where commands run in cmd
+// (Windows): the orchestrator tells it which commands have substitutions.
+test("a shell template with substitutions is marked as interpolated; a string is not", async () => {
+  const { createRuntime } = await import("../runtime/orchestrator.mjs");
+  const runtime = createRuntime({ history: () => [], testPlan: () => null });
+  const dir = "my dir";
+  assert.deepEqual(runtime.shell`ls ${dir}`.content, {
+    kind: "shell",
+    command: "ls 'my dir'",
+    interpolated: true,
+  });
+  assert.deepEqual(runtime.shell`ls`.content, { kind: "shell", command: "ls" });
+  assert.deepEqual(runtime.shell("ls 'my dir'").content, { kind: "shell", command: "ls 'my dir'" });
+});
+
 test(
   "node: a workflow importing the dependency APIs loads, and using one says to run it with the CLI",
   HOSTS.node,

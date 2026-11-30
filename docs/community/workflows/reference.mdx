@@ -725,6 +725,10 @@ await step("Build", shell({ cwd: "packages/app" })`npm run build`);
 await step("Format", shell("npx prettier --write src"));
 ```
 
+<Warning>
+Template quoting is POSIX-only in 2.0. Commands run in `sh` on macOS and Linux, and in cmd on Windows, which reads that quoting differently. On Windows, a template with `${}` values fails before it runs. Build the command yourself and pass it as a string, `shell(command)`, which runs as written on every OS. A template without values runs everywhere.
+</Warning>
+
 `import.meta.dirname` is the directory of the workflow file, `import.meta.filename` the file itself, and `import.meta.url` its `file:` URL, as in Node.js. They hold the same values inside steps and `forEachFile` callbacks, and after the package is published and installed.
 
 `shell` commands get `CODEMOD_PATH`, the workflow's directory (prefer `import.meta.dirname` in `workflow.ts`). Give a command values with `env` or in the command itself.

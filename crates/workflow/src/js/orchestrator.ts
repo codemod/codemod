@@ -519,6 +519,8 @@ export function createTasks(options: Pick<Host, "callbackId"> = {}) {
     values.forEach((value, index) => {
       command += shellQuote(value, index) + (strings.raw[index + 1] ?? "");
     });
+    // The quoting is POSIX: the engine refuses to run it in cmd (Windows).
+    if (values.length > 0) return hostTask("shell", { ...options, command, interpolated: true });
     return hostTask("shell", { ...options, command });
   }
 
@@ -1559,6 +1561,10 @@ function canonical(value: unknown): string {
 function keyed(content: TaskContent, host: Pick<Host, "fingerprint">): TaskContent {
   if (content.kind === "codemod" && content.params !== undefined) {
     return { ...content, params: host.fingerprint(canonical(content.params)) };
+  }
+  if (content.kind === "shell" && content.interpolated !== undefined) {
+    const { interpolated: _, ...rest } = content;
+    return rest as TaskContent;
   }
   if (content.kind === "agent" && content.apiKey !== undefined) {
     return { ...content, apiKey: "[redacted:agent.apiKey]" };

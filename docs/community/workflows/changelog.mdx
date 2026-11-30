@@ -98,6 +98,7 @@ See [Codemod API stability](/community/api-stability) for the compatibility guar
 - Registry downloads whose size or SHA-256 doesn't match what the registry advertises are refused before anything is extracted or cached. Before, the CDN's gzip encoding was decoded before the check, so the mismatch was only logged. Packages cached by earlier versions are downloaded again once.
 - The local report server (`--report`) needs a per-server token, sent by the page it opens, on every API request, and only accepts a loopback `Host` and the page's own `Origin`. The URL printed in the terminal no longer includes the token unless the browser could not be opened.
 - Run failure telemetry sends an error category and step kind instead of the error text.
+- On Windows, a tagged `shell\`…\`` template with `${}` substitutions fails before it runs. Its values are quoted for a POSIX shell, and Windows commands run in cmd, which reads that quoting differently. A plain string, `shell(command)`, still runs as written. See [Shell commands](/community/workflows/reference#shell-commands).
 </Update>
 
 <Update label="2.0.0-alpha.11" description="November 26, 2026">

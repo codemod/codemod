@@ -26,6 +26,20 @@ pub(crate) struct Request {
     /// Return a failing command's result instead of failing the step.
     #[serde(default)]
     allow_failure: bool,
+    /// A tagged `shell\`…\`` with substitutions, which are quoted for a POSIX
+    /// shell (not part of the step's key).
+    #[serde(default)]
+    interpolated: bool,
+}
+
+/// Why a command cannot run where it would: substitutions in a tagged
+/// `shell\`…\`` are quoted for a POSIX shell, and on Windows commands run
+/// in cmd, which reads that quoting differently. `windows`: whether commands
+/// run in cmd here.
+fn refused(request: &Request, windows: bool) -> Option<String> {
+    (request.interpolated && windows).then(|| {
+        "shell`…${value}`: substitutions in a shell template are quoted for a POSIX shell, and in codemod 2.0 commands on Windows run in cmd, so this command is refused rather than run with the wrong quoting. Build the command yourself and pass it as a string, shell(command), which runs on Windows as written".to_string()
+    })
 }
 
 pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
@@ -33,6 +47,9 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
     if run.dry_run {
         task.log("skipped: shell commands do not run in a dry run");
         return Ok(TaskOutcome::new(json!({ "skipped": true })));
+    }
+    if let Some(reason) = refused(&request, cfg!(windows)) {
+        return Err(TaskError::Failed(reason));
     }
     match task.approve(&Approval::ShellCommand {
         command: request.command.clone(),
@@ -115,4 +132,35 @@ fn last_lines(text: &str, count: usize) -> String {
         ":\n{}",
         lines[lines.len().saturating_sub(count)..].join("\n")
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(content: serde_json::Value) -> Request {
+        serde_json::from_value(content).unwrap()
+    }
+
+    /// The request as the orchestrator sends it for a tagged template with a
+    /// substitution, and for a plain string; `windows` stands for where
+    /// commands run in cmd.
+    #[test]
+    fn substitutions_are_refused_where_commands_run_in_cmd() {
+        let tagged = request(json!({ "command": "ls 'my dir'", "interpolated": true }));
+        let plain = request(json!({ "command": "ls \"my dir\"" }));
+        let reason = refused(&tagged, true).unwrap();
+        assert!(
+            reason.contains("POSIX")
+                && reason.contains("Windows")
+                && reason.contains("shell(command)"),
+            "{reason}"
+        );
+        assert!(
+            refused(&plain, true).is_none(),
+            "a plain string runs on Windows"
+        );
+        assert!(refused(&tagged, false).is_none(), "POSIX shells run it");
+        assert!(refused(&plain, false).is_none());
+    }
 }
