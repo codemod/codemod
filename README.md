@@ -28,31 +28,33 @@ This repo houses the **Codemod CLI** and its underlying **workflow engine** – 
 ## Key Features
 
 - [**Codemod CLI**](https://docs.codemod.com/community/cli) – Run, test, and publish codemods from your terminal or CI.
-- [**Workflows**](https://docs.codemod.com/community/workflows) – Orchestrate multi-step migrations with YAML configuration, matrix strategies, and manual approval gates.
+- [**Workflows**](https://docs.codemod.com/community/workflows) – Orchestrate multi-step migrations in TypeScript, with resumable steps and manual approval gates.
 - [**JSSG**](https://docs.codemod.com/community/jssg) – JavaScript ast-grep: write powerful AST transformations in TypeScript with pattern matching and semantic analysis.
-- [**Codemod Registry**](https://go.codemod.com/registry) – Share or discover community codemods via `npx codemod publish` or `npx codemod search`.
+- [**Codemod Registry**](https://go.codemod.com/registry) – Share or discover community codemods via `npx codemod@next publish` or `npx codemod@next search`.
 - [**Codemod MCP**](https://docs.codemod.com/community/model-context-protocol) – AI tools for code analysis, AST manipulation, and codemod creation in AI-powered IDEs.
 
 ## Getting Started
 
+Codemod 2.0 is published on npm under the `next` tag, and `latest` is still 1.x, so these commands run `codemod@next`.
+
 ```bash
 # 1) Open the interactive launcher
-npx codemod
+npx codemod@next
 
 # 2) Scaffold a new codemod project
-npx codemod init my-codemod
+npx codemod@next init my-codemod
 
-# 3) Test it locally
-npx codemod workflow run -w my-codemod/workflow.yaml
+# 3) Run it locally
+npx codemod@next workflow run -w my-codemod -t ./path/to/project
 
 # 4) Publish it when you're ready
-npx codemod publish my-codemod
+npx codemod@next publish my-codemod
 
 # 5) Run it from the Registry
-npx codemod @codemod/my-codemod
+npx codemod@next @codemod/my-codemod
 ```
 
-In an interactive terminal, bare `npx codemod` opens a launcher for creating a package or running one from the registry. In non-interactive contexts, it prints next steps and exits with status `1`.
+In an interactive terminal, bare `npx codemod@next` opens a launcher for creating a package or running one from the registry. In non-interactive contexts, it prints next steps and exits with status `1`.
 
 See the full [CLI reference](https://docs.codemod.com/community/cli) for every command and option.
 
