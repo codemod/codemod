@@ -7,6 +7,10 @@ import Experimental from "/snippets/experimental.mdx";
 
 This guide walks you through setting up Codemod in your agent, building a JSSG codemod, and testing and publishing it to the registry. It assumes you are familiar with codemods. If not, check out this [intro to codemods](https://codemod.com/blog/what-are-codemods#what-is-a-codemod).
 
+<Note>
+Codemod 2.0 is published on npm under the `next` tag, and `latest` is still 1.x. That is why the commands in these docs run `npx codemod@next`: a plain `npx codemod` runs 1.x.
+</Note>
+
 ## 1. Set up Codemod in your coding agent
 
 <Experimental />
@@ -14,7 +18,7 @@ This guide walks you through setting up Codemod in your agent, building a JSSG c
 Start by installing Codemod Master Skill and Codemod MCP for your preferred coding agent:
 
 ```bash
-npx codemod ai
+npx codemod@next ai
 ```
 
 This is the main setup path for Codemod's AI-native CLI. It installs Codemod Master Skill and Codemod MCP so your agent can use Codemod CLI with built-in best practices for building, running, testing, and publishing codemods.
@@ -24,7 +28,7 @@ This is the main setup path for Codemod's AI-native CLI. It installs Codemod Mas
 Create a dedicated folder or repo for your codemod work, then scaffold a starter package:
 
 ```bash
-npx codemod init
+npx codemod@next init
 ```
 
 The starter package gives your agent a concrete structure to refine or replace while keeping the workflow, tests, and publishing flow in place.
@@ -263,7 +267,7 @@ From your scaffolded codemod package directory, validate the workflow and run th
 Validate the workflow schema:
 
 ```bash
-npx codemod workflow validate -w src/workflow.ts
+npx codemod@next workflow validate -w src/workflow.ts
 ```
 
 Run the tests, which run the workflow against your input/expected fixtures:
@@ -281,14 +285,14 @@ For test structure, CI integration, and debugging strategies, see [Testing workf
 From the same package directory, run your codemod on a target codebase:
 
 ```bash
-npx codemod workflow run -w . -t /path/to/your/project
+npx codemod@next workflow run -w . -t /path/to/your/project
 ```
 
 <Tip>
   **AI-powered steps**: If your workflow includes an AI step gated by a parameter, enable it at runtime:
 
   ```bash
-  LLM_API_KEY=your-key npx codemod workflow run -w . -t /path/to/project --param run_ai_step=true
+  LLM_API_KEY=your-key npx codemod@next workflow run -w . -t /path/to/project --param run_ai_step=true
   ```
 
   Set `LLM_API_KEY` as an environment variable for your chosen provider. With an API key, the built-in AI step runs normally. Without one, Codemod prints `[AI INSTRUCTIONS]`, which parent agents such as Codex- or Claude-style tooling can pick up. See [AI step](/community/workflows/ai-harness-rig) for provider configuration.
@@ -303,11 +307,11 @@ When you're happy with the result, publish from the package directory:
 Share your codemod with your team or the community:
 
 ```bash
-npx codemod login
-npx codemod publish
+npx codemod@next login
+npx codemod@next publish
 ```
 
-Your codemod is now in the [Codemod Registry](https://go.codemod.com/registry) and runnable by anyone via `npx codemod @your-scope/codemod-name`.
+Your codemod is now in the [Codemod Registry](https://go.codemod.com/registry) and runnable by anyone via `npx codemod@next @your-scope/codemod-name`.
 
 For CI/CD automation, trusted publishers, and API keys, see the [Publishing guide](/community/publishing).
 

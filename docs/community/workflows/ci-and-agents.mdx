@@ -14,13 +14,13 @@ This page is about the second. Pass `--no-interactive`, or run where there is no
 ## Run in CI
 
 ```bash
-npx codemod@alpha workflow run -w ./workflow.ts --target . --no-interactive
+npx codemod@next workflow run -w ./workflow.ts --target . --no-interactive
 ```
 
 Or a registry package:
 
 ```bash
-npx codemod@alpha @org/my-package --target . --no-interactive
+npx codemod@next @org/my-package --target . --no-interactive
 ```
 
 What changes without a person:
@@ -58,14 +58,14 @@ Set `DISABLE_ANALYTICS=1`, or `DO_NOT_TRACK=1`, in the job's environment.
 Plain text is meant for logs. For a program, use `--format jsonl`: one JSON object per line on stdout.
 
 ```bash
-npx codemod@alpha workflow run -w workflow.ts --target . --no-interactive --format jsonl
+npx codemod@next workflow run -w workflow.ts --target . --no-interactive --format jsonl
 ```
 
 The last line is `run_finished`, with `status`, `output` (what the workflow returned), `error` and `question`. After the run, read it again any time:
 
 ```bash
-npx codemod@alpha workflow status --id <id> --format json
-npx codemod@alpha workflow list --format json
+npx codemod@next workflow status --id <id> --format json
+npx codemod@next workflow list --format json
 ```
 
 `workflow status` has the run's `status`, `output`, `exitCode`, `question` and each step's result. See [Build a report that fails CI](/community/workflows/tutorials/reports).
@@ -75,8 +75,8 @@ npx codemod@alpha workflow list --format json
 A run stopped at an approval is saved. Approve it from the next CI job, a person's terminal, or a script:
 
 ```bash
-npx codemod@alpha workflow status --id <id> --format json   # "question": "approval:1"
-npx codemod@alpha workflow resume --id <id> --approve approval:1 --no-interactive
+npx codemod@next workflow status --id <id> --format json   # "question": "approval:1"
+npx codemod@next workflow resume --id <id> --approve approval:1 --no-interactive
 ```
 
 `--approve approval:1` gives that approval only; the run stops at the next one. `--approve` alone gives every approval left. Finished steps are not run again.

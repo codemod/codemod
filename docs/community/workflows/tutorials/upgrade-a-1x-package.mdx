@@ -65,7 +65,7 @@ export var name = "app";
 ## 2. Run it on 2.0 as it is
 
 ```bash
-npx codemod@alpha workflow run -w ./my-codemod --target ./app --no-interactive
+npx codemod@next workflow run -w ./my-codemod --target ./app --no-interactive
 ```
 
 ```
@@ -83,7 +83,7 @@ Tip: to move this codemod to workflow.ts, run `codemod workflow upgrade my-codem
 +export const name = "app";
 ```
 
-The CLI translated `workflow.yaml` to TypeScript in memory and ran that. The package didn't change. Registry packages run the same way: `npx codemod@alpha @org/my-1x-package`. The compatibility path supports legacy metrics and workflow state without rewriting the source.
+The CLI translated `workflow.yaml` to TypeScript in memory and ran that. The package didn't change. Registry packages run the same way: `npx codemod@next @org/my-1x-package`. The compatibility path supports legacy metrics and workflow state without rewriting the source.
 
 Undo the change: `(cd app && git checkout -- .)`.
 
@@ -93,7 +93,7 @@ In the package directory:
 
 ```bash
 cd my-codemod
-npx codemod@alpha workflow upgrade --dry-run
+npx codemod@next workflow upgrade --dry-run
 ```
 
 It prints the `workflow.ts` it would write, and changes nothing:
@@ -135,7 +135,7 @@ The node became a `step`, the `js-ast-grep` step became `forEachFile` with the s
 ## 4. Convert
 
 ```bash
-npx codemod@alpha workflow upgrade
+npx codemod@next workflow upgrade
 ```
 
 ```
@@ -143,7 +143,7 @@ npx codemod@alpha workflow upgrade
 ✓ updated codemod.yaml
 
 Check the result with: codemod workflow validate -w /…/my-codemod
-i Add codemod to package.json, so its scripts run that CLI and editors get the workflow types: npm install --save-dev codemod
+i Add codemod to package.json, so its scripts run that CLI and editors get the workflow types: npm install --save-dev codemod@next
 ```
 
 `git status` shows what it did: `workflow.ts` added, `workflow.yaml` removed (keep it with `--keep-yaml`), and `codemod.yaml` now says `path: workflow.ts`.
@@ -151,7 +151,7 @@ i Add codemod to package.json, so its scripts run that CLI and editors get the w
 ## 5. Check it
 
 ```bash
-npx codemod@alpha workflow validate -w .
+npx codemod@next workflow validate -w .
 ```
 
 ```
@@ -165,7 +165,7 @@ Run it on the project again. The diff is the same as in step 2:
 
 ```bash
 cd ..
-npx codemod@alpha workflow run -w ./my-codemod --target ./app --no-interactive
+npx codemod@next workflow run -w ./my-codemod --target ./app --no-interactive
 (cd app && git diff --stat)
 ```
 
@@ -178,7 +178,7 @@ The transform's fixture test runs as before:
 
 ```bash
 cd my-codemod
-npx codemod@alpha jssg test -l typescript ./scripts/codemod.ts
+npx codemod@next jssg test -l typescript ./scripts/codemod.ts
 ```
 
 ```
@@ -188,7 +188,7 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 Commit the conversion. From here you can edit `workflow.ts` like any workflow: add steps, return a report, or [test the whole workflow](/community/workflows/testing).
 
 <Note>
-1.x's `codemod init` writes `npx codemod@latest jssg test` in `package.json`. `@latest` is the 1.x CLI until 2.0 is stable: change it to `npx codemod jssg test`, and add `codemod` as a dev dependency, so the tests run with the CLI the package uses.
+1.x's `codemod init` writes `npx codemod@latest jssg test` in `package.json`. `@latest` is the 1.x CLI until 2.0 is stable: change it to `npx codemod@next jssg test`, and add `codemod` as a dev dependency, so the tests run with the CLI the package uses.
 </Note>
 
 ## What `upgrade` can't convert for you

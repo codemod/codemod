@@ -7,7 +7,7 @@ description: "What changes when you move from the 1.x CLI to 2.0: commands and f
 Codemod 2.0 runs workflows written in TypeScript (`workflow.ts`). Packages written for 1.x, with a `workflow.yaml`, keep running: you don't have to change them. This page lists what changes for the people who **run** codemods and for the people who **write** them.
 
 <Note>
-Until 2.0 is stable, `npx codemod` is still 1.x. Use `npx codemod@alpha` (or pin a version, such as `npx codemod@2.0.0-alpha.9`) to get 2.0.
+Until 2.0 is stable, `npx codemod@next` is still 1.x. Use `npx codemod@next` (or pin a version, such as `npx codemod@2.0.0-alpha.9`) to get 2.0.
 </Note>
 
 ## If you run codemods
@@ -17,8 +17,8 @@ Until 2.0 is stable, `npx codemod` is still 1.x. Use `npx codemod@alpha` (or pin
 Run a 1.x registry or local package with `workflow.yaml` without converting it:
 
 ```bash
-npx codemod@alpha @org/my-1x-package --target .
-npx codemod@alpha workflow run -w ./my-1x-package --target .
+npx codemod@next @org/my-1x-package --target .
+npx codemod@next workflow run -w ./my-1x-package --target .
 ```
 
 The CLI translates the workflow in memory and runs it with 1.x compatibility for transform metrics, workflow state and target-local `fs` reads and file creation. It does not rewrite the package. Use `workflow upgrade` only when you want to convert the source to `workflow.ts`.
@@ -77,8 +77,8 @@ The CLI sends anonymous usage data, as 1.x did. Turn it off with `--disable-anal
 Your `workflow.yaml` package keeps working and you can keep publishing it. When you want TypeScript workflows, tests that run the whole workflow, and step results you can pass around, convert it:
 
 ```bash
-npx codemod@alpha workflow upgrade --dry-run
-npx codemod@alpha workflow upgrade
+npx codemod@next workflow upgrade --dry-run
+npx codemod@next workflow upgrade
 ```
 
 [Upgrade a 1.x package](/community/workflows/tutorials/upgrade-a-1x-package) walks through it, and [Migrate from workflow.yaml](/community/workflows/migrate) shows how each YAML feature maps to TypeScript.
@@ -137,4 +137,4 @@ Workflow runs still accept `--allow-fetch`, `--allow-fs` and `--allow-child-proc
 - Import modules as `codemod/workflow`, `codemod/ast-grep` and so on. The `codemod:` spelling still works.
 - In TypeScript workflows, `getState`, `setState` and `$STATE_OUTPUTS` are replaced by passing step results to later steps. See [Values between steps](/community/workflows/reference#values-between-steps).
 - A parameter you declare as `string` arrives as a string, even when it looks like a number (`--param version=19` gives `"19"`). Earlier alphas parsed it as JSON.
-- Add `codemod` as a dev dependency (`npm install --save-dev codemod@alpha`) so your editor knows the workflow types.
+- Add `codemod` as a dev dependency (`npm install --save-dev codemod@next`) so your editor knows the workflow types.

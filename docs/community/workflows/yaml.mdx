@@ -10,7 +10,7 @@ import Experimental from "/snippets/experimental.mdx";
 `workflow.yaml` is the legacy workflow format. It still runs: the CLI translates it into the equivalent [`workflow.ts`](/community/workflows/reference) before running it. New workflows should use TypeScript. Convert an existing package with:
 
 ```bash
-npx codemod workflow upgrade
+npx codemod@next workflow upgrade
 ```
 
 In a repository with many packages, run it once at the root to upgrade them all. See [Migrate from workflow.yaml](/community/workflows/migrate).
@@ -708,10 +708,10 @@ nodes:
 Resume a run waiting for approval:
 ```bash
 # Give every approval the run asks for
-npx codemod workflow resume -i <run-id> --approve
+npx codemod@next workflow resume -i <run-id> --approve
 
 # Give one approval, by the question id `workflow status` shows (e.g. approval:3)
-npx codemod workflow resume -i <run-id> --approve <question-id>
+npx codemod@next workflow resume -i <run-id> --approve <question-id>
 ```
 
 The 1.x `resume` flags `--tasks_ids` and `--dry-run` are gone: `--approve <question-id>` replaces `--tasks_ids`, and a dry run is not saved, so it can't be resumed. See [Upgrade from 1.x](/community/workflows/upgrade-from-1x#commands-and-flags-that-changed).

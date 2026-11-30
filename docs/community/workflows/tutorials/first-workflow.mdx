@@ -67,7 +67,7 @@ export default async function main() {
 ## 3. Preview with a dry run
 
 ```bash
-npx codemod@alpha workflow run -w ./workflow.ts --dry-run
+npx codemod@next workflow run -w ./workflow.ts --dry-run
 ```
 
 A dry run does everything except write. It ends with the diff it would apply:
@@ -107,7 +107,7 @@ Output: {"replaced":3}
 ## 4. Apply it
 
 ```bash
-npx codemod@alpha workflow run -w ./workflow.ts
+npx codemod@next workflow run -w ./workflow.ts
 git diff --stat
 ```
 
@@ -126,7 +126,7 @@ Output: {"replaced":3}
  2 files changed, 3 insertions(+), 3 deletions(-)
 ```
 
-Each run is saved under its id. `npx codemod@alpha workflow list` shows it, and `workflow status --id <id>` shows its steps.
+Each run is saved under its id. `npx codemod@next workflow list` shows it, and `workflow status --id <id>` shows its steps.
 
 Commit and run it again: it finds nothing left to change and prints `Replaced 0 declarations in 0 files`.
 

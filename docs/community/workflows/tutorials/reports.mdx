@@ -71,7 +71,7 @@ export default async function main({ params }: WorkflowContext<Params>) {
 
 ```bash
 git init && git add . && git commit -m "Start"
-npx codemod@alpha workflow run -w workflow.ts --no-interactive
+npx codemod@next workflow run -w workflow.ts --no-interactive
 echo "exit=$?"
 ```
 
@@ -87,7 +87,7 @@ exit=2
 Allow five and it passes:
 
 ```bash
-npx codemod@alpha workflow run -w workflow.ts --no-interactive --param max=5
+npx codemod@next workflow run -w workflow.ts --no-interactive --param max=5
 ```
 
 ```
@@ -105,8 +105,8 @@ Output: {"total":3,"max":5,"perPackage":{"api":2,"web":1}}
 Every run is saved. Read the failed one back, for a CI summary or a dashboard:
 
 ```bash
-npx codemod@alpha workflow list --format json | jq -r '.[0].id'
-npx codemod@alpha workflow status --id <id> --format json
+npx codemod@next workflow list --format json | jq -r '.[0].id'
+npx codemod@next workflow status --id <id> --format json
 ```
 
 ```json

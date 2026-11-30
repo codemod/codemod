@@ -33,7 +33,7 @@ Codemod MCP (Model Context Protocol) provides AI assistants with tools for code 
 Run the bootstrap command from anywhere:
 
 ```bash
-npx codemod ai
+npx codemod@next ai
 ```
 
 This is the main setup path for the AI-native CLI experience. It installs Codemod Master Skill and Codemod MCP for your coding agent so it can use Codemod CLI with built-in best practices for building, running, testing, and publishing codemods.
@@ -49,13 +49,13 @@ This is the main setup path for the AI-native CLI experience. It installs Codemo
     "mcpServers": {
       "codemod": {
         "command": "npx",
-        "args": ["codemod@alpha", "mcp"]
+        "args": ["codemod@next", "mcp"]
       }
     }
   }
   ```
 
-  `codemod@alpha` is the v2 CLI these docs describe; `codemod@latest` is still 1.x. `npx codemod ai` writes this entry for you, pinned to the version that ran it.
+  `npx codemod@next ai` writes this entry for you, pinned to the version that ran it.
 
   For Cursor IDE:
   - Open Cursor Settings
@@ -139,7 +139,7 @@ Codemod AI and MCP can submit short anonymous platform feedback when the user ha
 After the user consents, submit categorized feedback with:
 
 ```bash
-npx codemod ai feedback --category <category> --message <message>
+npx codemod@next ai feedback --category <category> --message <message>
 ```
 
 Use short, thematic feedback only. Recommended categories are:
@@ -161,7 +161,7 @@ Do not include source code, secrets, auth tokens, private repository paths, user
   <Accordion title="Server won't start">
     If the MCP server fails to start:
     - Ensure you have Node.js 16.0.0 or higher installed
-    - Try running `npx codemod@alpha mcp` manually to test
+    - Try running `npx codemod@next mcp` manually to test
   </Accordion>
   <Accordion title="Tools not available">
     If MCP tools aren't showing up:

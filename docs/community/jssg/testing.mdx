@@ -65,7 +65,7 @@ The test directory must be the **parent** folder that contains your test case su
 ### Basic syntax
 
 ```bash
-npx codemod jssg test -l <language> <codemod-file> [test-directory]
+npx codemod@next jssg test -l <language> <codemod-file> [test-directory]
 ```
 
 <ParamField path="-l, --language" type="string" required>Language parser to use (e.g., "tsx", "javascript", "typescript").</ParamField>
@@ -75,29 +75,29 @@ npx codemod jssg test -l <language> <codemod-file> [test-directory]
 Common parser-backed config formats are supported directly:
 
 ```bash
-npx codemod jssg test -l json ./scripts/codemod.ts
-npx codemod jssg test -l yaml ./scripts/codemod.ts
-npx codemod jssg test -l xml ./scripts/codemod.ts
-npx codemod jssg test -l toml ./scripts/codemod.ts
+npx codemod@next jssg test -l json ./scripts/codemod.ts
+npx codemod@next jssg test -l yaml ./scripts/codemod.ts
+npx codemod@next jssg test -l xml ./scripts/codemod.ts
+npx codemod@next jssg test -l toml ./scripts/codemod.ts
 ```
 
 ### Common options
 
 ```bash
 # Update expected outputs when changes are intentional
-npx codemod jssg test -l tsx ./scripts/codemod.ts -u
+npx codemod@next jssg test -l tsx ./scripts/codemod.ts -u
 
 # Run only tests matching a pattern (matches reported test names)
-npx codemod jssg test -l tsx ./scripts/codemod.ts --filter "edge-cases"
+npx codemod@next jssg test -l tsx ./scripts/codemod.ts --filter "edge-cases"
 
 # Show detailed output for debugging
-npx codemod jssg test -l tsx ./scripts/codemod.ts -v
+npx codemod@next jssg test -l tsx ./scripts/codemod.ts -v
 
 # Run tests one at a time (helpful for debugging)
-npx codemod jssg test -l tsx ./scripts/codemod.ts --sequential
+npx codemod@next jssg test -l tsx ./scripts/codemod.ts --sequential
 
 # Use loose comparison (ignores formatting and property ordering)
-npx codemod jssg test -l tsx ./scripts/codemod.ts --strictness loose
+npx codemod@next jssg test -l tsx ./scripts/codemod.ts --strictness loose
 ```
 
 <Info>
@@ -123,7 +123,7 @@ export default migrate;
 ```
 
 ```bash
-npx codemod jssg test --callback -l typescript ./scripts/migrate.ts
+npx codemod@next jssg test --callback -l typescript ./scripts/migrate.ts
 ```
 
 The callback runs on each input as a `forEachFile` step with that `language` runs it: `file.path` is the file's path from the case (`input.ts`, or `src/a.ts` in an `input/` directory), `parse(file)` has file-level semantic analysis (`--semantic-workspace` gives it the whole case), and `file.write()` and `file.rename()` make the output compared with `expected`. What the callback returns is snapshotted in `data.json`, in the shape a transform's `data` is. A callback file takes no `params`: a test config that sets them is an error.
@@ -197,13 +197,13 @@ function Component() {
     **Solution:** Ensure the `-l` flag matches your source files:
     ```bash
     # For TypeScript files
-    npx codemod jssg test -l typescript ./scripts/codemod.ts
+    npx codemod@next jssg test -l typescript ./scripts/codemod.ts
     
     # For TSX files  
-    npx codemod jssg test -l tsx ./scripts/codemod.ts
+    npx codemod@next jssg test -l tsx ./scripts/codemod.ts
     
     # For JavaScript files
-    npx codemod jssg test -l javascript ./scripts/codemod.ts
+    npx codemod@next jssg test -l javascript ./scripts/codemod.ts
     ```
   </Accordion>
   
@@ -222,10 +222,10 @@ function Component() {
   </Accordion>
 
   <Accordion title="No test cases found when pointing to a subdirectory">
-    **Problem:** Running `npx codemod jssg test ... ./tests/my-case` gives "No test cases found".<br/><br/>
+    **Problem:** Running `npx codemod@next jssg test ... ./tests/my-case` gives "No test cases found".<br/><br/>
     **Solution:** The test directory argument must be the parent `tests/` folder, not a specific test case subdirectory. Use `--filter` to run a specific case:
     ```bash
-    npx codemod jssg test -l tsx ./scripts/codemod.ts ./tests --filter "my-case"
+    npx codemod@next jssg test -l tsx ./scripts/codemod.ts ./tests --filter "my-case"
     ```
   </Accordion>
   
@@ -234,7 +234,7 @@ function Component() {
     **Solution:** This is normal if your transform returns `null` for unchanged files. If you expect changes:
     ```bash
     # Run with verbose output to debug
-    npx codemod jssg test -l tsx ./scripts/codemod.ts -v
+    npx codemod@next jssg test -l tsx ./scripts/codemod.ts -v
     ```
   </Accordion>
   
@@ -243,7 +243,7 @@ function Component() {
     **Solution:** Update expected output if changes are intentional:
     ```bash
     # Update snapshots
-    npx codemod jssg test -l tsx ./scripts/codemod.ts -u
+    npx codemod@next jssg test -l tsx ./scripts/codemod.ts -u
     ```
     For directory fixtures, this can also create new files in `expected/` or remove stale ones.
   </Accordion>
@@ -257,7 +257,7 @@ function Component() {
     
     # Test with a simple file first
     echo 'console.log("test");' > test-input.js
-    npx codemod jssg run -l javascript ./scripts/codemod.ts test-input.js
+    npx codemod@next jssg run -l javascript ./scripts/codemod.ts test-input.js
     ```
   </Accordion>
 </AccordionGroup>
@@ -271,9 +271,9 @@ Add to your `package.json`:
 ```json package.json
 {
   "scripts": {
-    "test": "npx codemod jssg test -l tsx ./scripts/codemod.ts",
-    "test:update": "npx codemod jssg test -l tsx ./scripts/codemod.ts -u",
-    "test:verbose": "npx codemod jssg test -l tsx ./scripts/codemod.ts -v"
+    "test": "codemod jssg test -l tsx ./scripts/codemod.ts",
+    "test:update": "codemod jssg test -l tsx ./scripts/codemod.ts -u",
+    "test:verbose": "codemod jssg test -l tsx ./scripts/codemod.ts -v"
   }
 }
 ```
@@ -300,7 +300,7 @@ jobs:
 Use the `--strictness` flag to control how expected and actual outputs are compared. This helps tests pass when outputs are semantically equivalent but differ in formatting.
 
 ```bash
-npx codemod jssg test -l tsx ./scripts/codemod.ts --strictness <LEVEL>
+npx codemod@next jssg test -l tsx ./scripts/codemod.ts --strictness <LEVEL>
 ```
 
 ### Strictness levels

@@ -43,7 +43,7 @@ export default async function main({ params }: { params: { replacement: string }
 Run it with:
 
 ```bash
-npx codemod workflow run -w . --param replacement=dayjs
+npx codemod@next workflow run -w . --param replacement=dayjs
 ```
 
 ## How a workflow runs
@@ -908,7 +908,7 @@ export default async function main() {
 Run it with `--allow-ai` (or say yes when asked) and a key in the environment:
 
 ```bash
-TYPESAFE_API_KEY=... npx codemod workflow run -w . --allow-ai
+TYPESAFE_API_KEY=... npx codemod@next workflow run -w . --allow-ai
 ```
 
 ### Questions
@@ -1110,7 +1110,7 @@ Waits for that long. The wait counts from when it began: if the run is interrupt
 Waits until the run is sent an event of that name, and resolves to the event's data (`null` when it has none). Send one from any terminal:
 
 ```bash
-npx codemod workflow send ci-finished --id <run-id> --data '{"passed": true}'
+npx codemod@next workflow send ci-finished --id <run-id> --data '{"passed": true}'
 ```
 
 - **The run keeps running while it waits.** If its process stops, `codemod workflow resume` goes on waiting.
@@ -1125,11 +1125,11 @@ npx codemod workflow send ci-finished --id <run-id> --data '{"passed": true}'
 Every run is saved, with each step's result, so you can inspect and resume it:
 
 ```bash
-npx codemod workflow list
-npx codemod workflow status --id <run-id>
-npx codemod workflow resume --id <run-id>
-npx codemod workflow cancel --id <run-id>
-npx codemod workflow send <event> --id <run-id>
+npx codemod@next workflow list
+npx codemod@next workflow status --id <run-id>
+npx codemod@next workflow resume --id <run-id>
+npx codemod@next workflow cancel --id <run-id>
+npx codemod@next workflow send <event> --id <run-id>
 ```
 
 Runs are stored under your data directory (`~/Library/Application Support/codemod/runs` on macOS). Set `CODEMOD_RUN_STORE_DIR` to store them elsewhere, or `CODEMOD_RUN_STORE=memory` to keep nothing. A dry run is never saved.
@@ -1146,10 +1146,10 @@ When a run ends early, the steps still running finish first and are recorded, so
 
 ## Installing codemod in a package
 
-A codemod package can depend on `codemod` like any other tool it runs: package scripts and `npx codemod` then use that CLI, pinned to the version in `package.json`, and editors get its types for `codemod/workflow`, `codemod/ast-grep` and the other `codemod:*` modules, which always match that CLI. Packages created with `codemod init` are already set up. For an existing package:
+A codemod package can depend on `codemod` like any other tool it runs: package scripts and `npx codemod@next` then use that CLI, pinned to the version in `package.json`, and editors get its types for `codemod/workflow`, `codemod/ast-grep` and the other `codemod:*` modules, which always match that CLI. Packages created with `codemod init` are already set up. For an existing package:
 
 ```bash
-npm install codemod
+npm install codemod@next
 npm install --save-dev typescript @types/node
 ```
 
@@ -1163,7 +1163,7 @@ npm install --save-dev typescript @types/node
 }
 ```
 
-`npm install codemod` adds it under `dependencies`.
+`npm install codemod@next` adds it under `dependencies`.
 
 ```json tsconfig.json
 {
@@ -1192,7 +1192,7 @@ The callback rules that depend on scope, such as assigning to an outside variabl
 ## Validation
 
 ```bash
-npx codemod workflow validate -w src/workflow.ts
+npx codemod@next workflow validate -w src/workflow.ts
 ```
 
 Validation builds the workflow, which reports the callback rules above with their source positions.

@@ -110,7 +110,7 @@ Commit the project, then preview:
 
 ```bash
 git init && git add . && git commit -m "Before the rename"
-npx codemod@alpha workflow run -w workflow.ts --dry-run
+npx codemod@next workflow run -w workflow.ts --dry-run
 ```
 
 ```
@@ -168,7 +168,7 @@ Every use of the shared function leads to `dates.ts:3`, through the barrel and t
 ## 4. Apply it
 
 ```bash
-npx codemod@alpha workflow run -w workflow.ts --no-interactive
+npx codemod@next workflow run -w workflow.ts --no-interactive
 git diff --stat
 ```
 

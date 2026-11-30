@@ -33,7 +33,7 @@ Built-in codemod modules:
 - `codemod/workflow` — shared state and workflow integration
 - `codemod/runtime` — progress, warning, cancellation, and explicit failure hooks
 
-These are also exports of the `codemod` npm package, so editors and Node.js resolve them like any other import. Code written for older CLI versions imports them as `codemod:ast-grep`, `codemod:workflow`, and so on; that spelling still works and names the same modules. Code that imports `codemod/*` needs a CLI version that knows the new spelling, which `npx codemod` always fetches.
+These are also exports of the `codemod` npm package, so editors and Node.js resolve them like any other import. Code written for older CLI versions imports them as `codemod:ast-grep`, `codemod:workflow`, and so on; that spelling still works and names the same modules. Code that imports `codemod/*` needs a CLI version that knows the new spelling, which `npx codemod@next` always fetches.
 
 `codemod/llm` is also supported when you publish a codemod package, so published JSSG codemods can keep importing it without bundling errors.
 
@@ -908,12 +908,12 @@ function helper(node: SgNode<TSX>): Edit | null {
     <b>Issue:</b> Tests fail unexpectedly.<br/><br/>
     <b>Debug with verbose output:</b>
     <CodeBlock language="bash">
-{`npx codemod jssg test -l tsx ./scripts/codemod.ts -v`}
+{`npx codemod@next jssg test -l tsx ./scripts/codemod.ts -v`}
     </CodeBlock>
     <br/>
     <b>Update snapshots if changes are intended:</b>
     <CodeBlock language="bash">
-{`npx codemod jssg test -l tsx ./scripts/codemod.ts -u`}
+{`npx codemod@next jssg test -l tsx ./scripts/codemod.ts -u`}
     </CodeBlock>
   </Accordion>
 

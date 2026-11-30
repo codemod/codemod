@@ -24,16 +24,16 @@ The simplest way to authenticate for local development. Opens a browser for OAut
 
 ```bash
 # Login to the registry
-npx codemod login
+npx codemod@next login
 
 # Verify authentication
-npx codemod whoami
+npx codemod@next whoami
 ```
 
 After logging in, you can publish packages:
 
 ```bash
-npx codemod publish
+npx codemod@next publish
 ```
 
 ### When to Use
@@ -197,7 +197,7 @@ jobs:
           path: codemods/${{ steps.extract.outputs.codemod_name }}
 ```
 
-You can also run `npx codemod init` to generate this workflow automatically. It creates the single-codemod or monorepo format based on your project structure.
+You can also run `npx codemod@next init` to generate this workflow automatically. It creates the single-codemod or monorepo format based on your project structure.
 
 ### Individual Packages (Manual Configuration)
 
@@ -300,8 +300,8 @@ jobs:
           node-version: '20'
 
       - name: Install codemod CLI
-        # v2 is on the `alpha` tag; `latest` is still 1.x
-        run: npm install -g codemod@alpha
+        # 2.x is on the `next` tag; `latest` is still 1.x
+        run: npm install -g codemod@next
 
       - name: Get OIDC token
         id: oidc
@@ -361,14 +361,14 @@ API keys allow non-interactive authentication, perfect for CI/CD pipelines and a
 **Option 1: Login with API key**
 
 ```bash
-npx codemod login --api-key $CODEMOD_API_KEY
-npx codemod publish
+npx codemod@next login --api-key $CODEMOD_API_KEY
+npx codemod@next publish
 ```
 
 **Option 2: Environment variable**
 
 ```bash
-CODEMOD_AUTH_TOKEN=$CODEMOD_API_KEY npx codemod publish
+CODEMOD_AUTH_TOKEN=$CODEMOD_API_KEY npx codemod@next publish
 ```
 
 ### GitHub Actions Example
@@ -386,10 +386,10 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Login to Codemod Registry
-        run: npx codemod login --api-key ${{ secrets.CODEMOD_API_KEY }}
+        run: npx codemod@next login --api-key ${{ secrets.CODEMOD_API_KEY }}
 
       - name: Publish codemod
-        run: npx codemod publish
+        run: npx codemod@next publish
 ```
 
 <Warning>

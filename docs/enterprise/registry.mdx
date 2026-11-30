@@ -10,7 +10,7 @@ The **Codemod Registry** is a centralized repository for discovering, consuming,
 - **Version management** – Semantic versioning with support for version pinning
 - **Scoped packages** – Organize packages by organization or user scope (e.g., `@nodejs/create-require-from-path`)
 - **Access control** – Configure codemod access types: `public` or `private`
-- **Direct execution** – Run packages directly from the registry using `npx codemod <package-name>`
+- **Direct execution** – Run packages directly from the registry using `npx codemod@next <package-name>`
 
 ## Package Access Types
 
@@ -63,7 +63,7 @@ Use the `codemod search` command to find packages:
 
 ```bash
 # Search for packages
-npx codemod search [query]
+npx codemod@next search [query]
 ```
 
 Learn more about search options in the [CLI Reference](/community/cli#codemod-search).
@@ -74,7 +74,7 @@ Run packages directly from the registry without downloading them first:
 
 ```bash
 # Run a package (scoped or unscoped)
-npx codemod @nodejs/create-require-from-path
+npx codemod@next @nodejs/create-require-from-path
 ```
 
 <Info>
@@ -87,10 +87,10 @@ For reproducible runs in production, always specify an exact version:
 
 ```bash
 # Pin to specific version
-npx codemod @nodejs/create-require-from-path@1.1.0
+npx codemod@next @nodejs/create-require-from-path@1.1.0
 
 # Uses latest version (may change)
-npx codemod @nodejs/create-require-from-path
+npx codemod@next @nodejs/create-require-from-path
 ```
 
 Version pinning ensures your codemods behave consistently across different environments and over time.
@@ -101,13 +101,13 @@ Publish your codemods to the registry to share them with others or use them acro
 
 ```bash
 # 1. Create a codemod package
-npx codemod init
+npx codemod@next init
 
 # 2. Login to the registry
-npx codemod login
+npx codemod@next login
 
 # 3. Publish your codemod
-npx codemod publish
+npx codemod@next publish
 ```
 
 <Card title="Publishing Guide" icon="upload" href="/community/publishing">
@@ -196,7 +196,7 @@ For individual developers or one-off codemods, unscoped package names are usuall
 
 - Test your codemod thoroughly before publishing
 - Use [jssg testing](/community/jssg/testing) for automated test cases
-- Validate your workflow with `npx codemod workflow validate`
+- Validate your workflow with `npx codemod@next workflow validate`
 - Test with real codebases before publishing
 
 ## Next steps
