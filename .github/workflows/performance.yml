@@ -36,7 +36,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y cmake pkg-config build-essential libssl-dev time
       - name: Build the candidate CLI
-        run: cargo build --release --locked -p codemod --target x86_64-unknown-linux-gnu
+        run: |
+          # Release builds embed the report UI (include_str!); the benchmark
+          # never serves it, so a stub is enough for timing.
+          mkdir -p crates/cli/report-ui/dist
+          echo '<html></html>' > crates/cli/report-ui/dist/index.html
+          cargo build --release --locked -p codemod --target x86_64-unknown-linux-gnu
       - name: Install the published baseline CLI
         run: npm install --prefix "$RUNNER_TEMP/perf-reference" --no-audit --no-fund "codemod@$BASELINE_VERSION"
       - name: Compare median wall time and peak RSS
