@@ -196,6 +196,7 @@ pub(crate) fn commit(
         Some(overlay) => overlay.exists(path),
         None => target.join(path).exists(),
     };
+    check_case_conflicts(&planned, &|dir| files_in(target, overlay, dir))?;
     check_conflicts(target, &planned, &exists)?;
     if let Some(overlay) = overlay {
         let destinations: Vec<&str> = planned
@@ -332,6 +333,81 @@ fn normalized(planned: &[PlannedChange]) -> Result<Vec<PlannedChange>, String> {
         });
     }
     Ok(result)
+}
+
+/// The files in `dir` (relative, `""` for the target) as they are now:
+/// on disk, else in the dry-run overlay. Relative paths, `/`-separated.
+fn files_in(target: &Path, overlay: Option<&super::overlay::Overlay>, dir: &str) -> Vec<String> {
+    let join = |name: &str| {
+        if dir.is_empty() {
+            name.to_string()
+        } else {
+            format!("{dir}/{name}")
+        }
+    };
+    let mut files: Vec<String> = fs::read_dir(under(target, dir))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| !kind.is_dir()))
+        .filter_map(|entry| entry.file_name().to_str().map(join))
+        .collect();
+    if let Some(overlay) = overlay {
+        files.extend(overlay.files_in(dir));
+        files.retain(|path| overlay.exists(path));
+    }
+    files.sort();
+    files.dedup();
+    files
+}
+
+/// Paths that name one file on a case-insensitive file system (macOS and
+/// Windows defaults) but two on Linux are refused on every OS, so a run
+/// does the same everywhere: two files moved or created at paths that differ
+/// only by letter case, or one moved or created at a path that differs only
+/// by case from a file that stays. `files_in`: the files in a directory now
+/// (see [`files_in`]).
+fn check_case_conflicts(
+    planned: &[PlannedChange],
+    files_in: &dyn Fn(&str) -> Vec<String>,
+) -> Result<(), String> {
+    let vacated: HashSet<&str> = planned
+        .iter()
+        .filter(|p| matches!(p.change, Change::Delete | Change::Move { .. }))
+        .map(|p| p.path.as_str())
+        .collect();
+    let destinations: Vec<&str> = planned
+        .iter()
+        .filter_map(|plan| match &plan.change {
+            Change::Move { to, .. } => Some(to.as_str()),
+            Change::Create(_) => Some(plan.path.as_str()),
+            _ => None,
+        })
+        .collect();
+    let mut folded: HashMap<String, &str> = HashMap::new();
+    for to in &destinations {
+        if let Some(other) = folded.insert(to.to_lowercase(), to) {
+            if other != *to {
+                return Err(format!(
+                    "conflicting changes: '{other}' and '{to}' differ only by letter case, \
+                     which is one file on macOS and Windows; nothing was written"
+                ));
+            }
+        }
+    }
+    for to in &destinations {
+        let dir = to.rsplit_once('/').map_or("", |(dir, _)| dir);
+        let lower = to.to_lowercase();
+        if let Some(existing) = files_in(dir).into_iter().find(|path| {
+            path.to_lowercase() == lower && path != to && !vacated.contains(path.as_str())
+        }) {
+            return Err(format!(
+                "conflicting changes: '{to}' differs only by letter case from '{existing}', \
+                 which already exists (one file on macOS and Windows); nothing was written"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Two files moved to one path, or a file moved onto one that stays.

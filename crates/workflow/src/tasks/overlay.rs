@@ -137,6 +137,17 @@ impl Overlay {
         }
     }
 
+    /// Files earlier steps left directly in `dir` (relative, `""` for the
+    /// target), as recorded here: relative paths, with `/`.
+    pub fn files_in(&self, dir: &str) -> Vec<String> {
+        self.files()
+            .iter()
+            .filter(|(_, text)| text.is_some())
+            .filter(|(path, _)| path.rsplit_once('/').map_or("", |(parent, _)| parent) == dir)
+            .map(|(path, _)| path.clone())
+            .collect()
+    }
+
     /// Files earlier steps created (renamed files' new paths) that `include`
     /// and `exclude` select, as the walk would have: relative paths, with
     /// `/`. Without `include`, every file not excluded.

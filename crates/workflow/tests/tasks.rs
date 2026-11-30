@@ -1056,6 +1056,79 @@ export default async function main() {
     assert!(h.exists("a.txt") && h.exists("b.txt") && !h.exists("c.txt"));
 }
 
+/// Paths that differ only by letter case are one file on macOS and Windows
+/// and two on Linux: a step that would put two files there, or a file next
+/// to one that stays, is refused on every OS and changes nothing. A rename
+/// that only changes a file's own case still works.
+#[test]
+fn renames_that_differ_only_by_case_are_refused() {
+    let h = Harness::new();
+    let names = |h: &Harness| {
+        let mut names: Vec<String> = std::fs::read_dir(h.target.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| !name.starts_with('.'))
+            .collect();
+        names.sort();
+        names
+    };
+    h.write("a.ts", "a");
+    h.write("b.ts", "b");
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  await step("Collide", forEachFile("*.ts", (file) => {
+    file.rename(file.path === "a.ts" ? "Result.ts" : "result.ts");
+  }));
+}
+"#,
+        Value::Null,
+    );
+    let error = output(&report).unwrap_err();
+    assert!(
+        error.contains("'Result.ts' and 'result.ts' differ only by letter case"),
+        "{error}"
+    );
+    assert_eq!(names(&h), ["a.ts", "b.ts"]);
+    assert_eq!(h.read("a.ts"), "a");
+    assert_eq!(h.read("b.ts"), "b");
+
+    // Onto a file that stays, spelled with another case.
+    h.write("keep.ts", "keep");
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  await step("Collide", forEachFile("a.ts", (file) => { file.rename("Keep.ts"); }));
+}
+"#,
+        Value::Null,
+    );
+    let error = output(&report).unwrap_err();
+    assert!(
+        error.contains("'Keep.ts' differs only by letter case from 'keep.ts'"),
+        "{error}"
+    );
+    assert_eq!(names(&h), ["a.ts", "b.ts", "keep.ts"]);
+    assert_eq!(h.read("keep.ts"), "keep");
+    assert_eq!(h.read("a.ts"), "a");
+
+    // A rename that only changes a file's own case.
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  await step("Own case", forEachFile("b.ts", (file) => { file.rename("B.ts"); }));
+}
+"#,
+        Value::Null,
+    );
+    output(&report).unwrap();
+    assert_eq!(names(&h), ["B.ts", "a.ts", "keep.ts"]);
+    assert_eq!(h.read("B.ts"), "b");
+}
+
 /// `jssgTransform` was removed from 2.0 workflows: importing it in a
 /// workflow file is a build error, and wherever workflow code reaches it
 /// anyway (the namespace, the default export, a helper file that imports
