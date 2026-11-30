@@ -1447,6 +1447,16 @@ impl RunStore for LocalStore {
 mod tests {
     use super::*;
 
+    /// A spawned process holds copies of this process's files from fork to
+    /// exec, file locks included: a lock a test just released can look held
+    /// for that moment. Tests that release a lock and take it again hold
+    /// this, and so does spawning.
+    static SPAWN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn no_spawns() -> std::sync::MutexGuard<'static, ()> {
+        SPAWN.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn record(id: &str, minutes: i64) -> RunRecord {
         RunRecord {
             id: id.to_string(),
@@ -1625,6 +1635,7 @@ mod tests {
 
         // Bytes left by a writer that stops halfway through a record, or
         // before publishing a new run.json, must not replace saved data.
+        let spawning = no_spawns();
         let mut writer = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--ignored",
@@ -1635,6 +1646,7 @@ mod tests {
             .stdout(std::process::Stdio::null())
             .spawn()
             .unwrap();
+        drop(spawning);
         let deadline = Instant::now() + Duration::from_secs(10);
         while !run_dir.join("writer-ready").exists() && Instant::now() < deadline {
             assert!(writer.try_wait().unwrap().is_none(), "writer exited early");
@@ -1764,6 +1776,7 @@ mod tests {
 
     #[test]
     fn local_store_locks_targets_and_takes_over_a_killed_runs_lock() {
+        let _spawns = no_spawns();
         let dir = tempfile::TempDir::new().unwrap();
         let store = LocalStore::new(dir.path());
         targets_are_locked_one_run_at_a_time(&store);
@@ -1819,6 +1832,7 @@ mod tests {
 
     #[test]
     fn local_store_meets_the_contract() {
+        let _spawns = no_spawns();
         let dir = tempfile::TempDir::new().unwrap();
         let store = LocalStore::new(dir.path());
         contract(&store);
