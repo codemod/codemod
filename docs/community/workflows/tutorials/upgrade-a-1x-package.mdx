@@ -143,8 +143,10 @@ npx codemod@next workflow upgrade
 ✓ updated codemod.yaml
 
 Check the result with: codemod workflow validate -w /…/my-codemod
-i Add codemod to package.json, so its scripts run that CLI and editors get the workflow types: npm install --save-dev codemod@next
+i Add codemod to package.json, so its scripts run that CLI and editors get the workflow types: npm install --save-dev codemod
 ```
+
+Add it as `npm install --save-dev codemod@next`, so the package gets 2.0 and not the `latest` tag, which is 1.x.
 
 `git status` shows what it did: `workflow.ts` added, `workflow.yaml` removed (keep it with `--keep-yaml`), and `codemod.yaml` now says `path: workflow.ts`.
 
