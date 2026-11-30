@@ -340,6 +340,97 @@ fn upgrade_converts_the_package_and_the_result_runs_the_same() {
     assert_eq!(fixture.read("src/a.ts"), "let a = 1;\n");
 }
 
+/// `workflow upgrade --engine` (prototype) on a copy of the fixture package.
+fn upgrade_through_the_engine(fixture: &Fixture, extra: &[&str]) -> Output {
+    let package = fixture.package.path().to_str().unwrap();
+    let mut args = vec![
+        "workflow",
+        "upgrade",
+        package,
+        "--engine",
+        "--no-interactive",
+    ];
+    args.extend_from_slice(extra);
+    // The embedded workflow is written under the data directory.
+    let mut command = Command::new(env!("CARGO_BIN_EXE_codemod"));
+    command
+        .args(&args)
+        .env("CODEMOD_RUN_STORE_DIR", fixture.store.path())
+        .env("XDG_DATA_HOME", fixture.store.path())
+        .env("DISABLE_ANALYTICS", "true")
+        .env_remove("CODEMOD_V1");
+    command.output().expect("failed to run codemod")
+}
+
+fn files_in(dir: &Path) -> Vec<(String, String)> {
+    let mut files: Vec<_> = walkdir::WalkDir::new(dir)
+        .into_iter()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_file())
+        .map(|entry| {
+            let path = entry
+                .path()
+                .strip_prefix(dir)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            (path, fs::read_to_string(entry.path()).unwrap_or_default())
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+#[test]
+fn upgrading_through_the_engine_writes_what_the_rust_upgrade_writes() {
+    let (rust, engine) = (Fixture::new(), Fixture::new());
+    for fixture in [&rust, &engine] {
+        fixture.package_file(
+            "codemod.yaml",
+            &format!("{YAML_PACKAGE_MANIFEST}workflow: workflow.yaml\n"),
+        );
+        fixture.package_file("workflow.yaml", YAML);
+    }
+    let output = rust.codemod(&["workflow", "upgrade", rust.package.path().to_str().unwrap()]);
+    assert!(output.status.success(), "{}", text(&output));
+    let output = upgrade_through_the_engine(&engine, &["--approve"]);
+    assert!(output.status.success(), "{}", text(&output));
+    assert_eq!(
+        files_in(engine.package.path()),
+        files_in(rust.package.path())
+    );
+}
+
+#[test]
+fn an_engine_dry_run_shows_the_diff_and_writes_nothing() {
+    let fixture = Fixture::new();
+    fixture.package_file("workflow.yaml", YAML);
+    let before = files_in(fixture.package.path());
+    let output = upgrade_through_the_engine(&fixture, &["--dry-run"]);
+    assert!(output.status.success(), "{}", text(&output));
+    assert!(
+        text(&output).contains("+++ [after]  workflow.ts"),
+        "{}",
+        text(&output)
+    );
+    assert_eq!(files_in(fixture.package.path()), before);
+}
+
+#[test]
+fn an_engine_upgrade_names_what_blocks_it_and_writes_nothing() {
+    let fixture = Fixture::new();
+    fixture.package_file("workflow.yaml", "version: \"1\"\nnodes: [");
+    let before = files_in(fixture.package.path());
+    let output = upgrade_through_the_engine(&fixture, &["--approve"]);
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+    assert!(
+        text(&output).contains("cannot be upgraded"),
+        "{}",
+        text(&output)
+    );
+    assert_eq!(files_in(fixture.package.path()), before);
+}
+
 #[test]
 fn a_dry_run_changes_nothing() {
     let fixture = Fixture::new();

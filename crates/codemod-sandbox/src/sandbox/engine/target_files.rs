@@ -131,6 +131,15 @@ impl TargetFiles {
         Ok(self.kind(&self.resolve(path)?, true)? != "missing")
     }
 
+    pub fn is_file(&self, path: &str) -> std::result::Result<bool, String> {
+        Ok(self.kind(&self.resolve(path)?, false)? == "file")
+    }
+
+    /// The target, links resolved.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     pub fn create(&self, path: &str, text: String) -> std::result::Result<(), String> {
         let full = self.resolve(path)?;
         if self.kind(&full, true)? != "missing" {

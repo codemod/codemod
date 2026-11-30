@@ -23,6 +23,8 @@ use oxc::parser::Parser;
 use oxc::semantic::SemanticBuilder;
 use oxc::span::SourceType;
 
+use super::reader::Reader;
+
 /// How to call a transform module's default export.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TransformModule {
@@ -47,11 +49,11 @@ pub(crate) enum Analysis {
 }
 
 /// Read the module at `path`, a jssg transform.
-pub(crate) fn analyze(path: &Path) -> Analysis {
-    let Ok(source) = std::fs::read_to_string(path) else {
+pub(crate) fn analyze(reader: &dyn Reader, path: &Path) -> Analysis {
+    let Some(source) = reader.read(path) else {
         return Analysis::Adapter(format!("{} could not be read", path.display()));
     };
-    if let Some(reason) = adapter_only(path) {
+    if let Some(reason) = adapter_only(reader, path) {
         return Analysis::Adapter(reason);
     }
     let allocator = Allocator::default();
@@ -73,14 +75,14 @@ pub(crate) fn analyze(path: &Path) -> Analysis {
 }
 
 /// Why the module, or a file of the package it imports, needs the adapter.
-fn adapter_only(path: &Path) -> Option<String> {
+fn adapter_only(reader: &dyn Reader, path: &Path) -> Option<String> {
     let mut seen = BTreeSet::new();
     let mut queue = vec![path.to_path_buf()];
     while let Some(file) = queue.pop() {
         if seen.len() > 200 || !seen.insert(file.clone()) {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(&file) else {
+        let Some(text) = reader.read(&file) else {
             continue;
         };
         let name = file
@@ -97,7 +99,7 @@ fn adapter_only(path: &Path) -> Option<String> {
         queue.extend(
             relative_imports(&text)
                 .iter()
-                .filter_map(|specifier| resolve(dir, specifier)),
+                .filter_map(|specifier| resolve(reader, dir, specifier)),
         );
     }
     None
@@ -166,9 +168,9 @@ pub(crate) fn relative_imports(text: &str) -> Vec<String> {
     found
 }
 
-pub(crate) fn resolve(dir: &Path, specifier: &str) -> Option<PathBuf> {
+pub(crate) fn resolve(reader: &dyn Reader, dir: &Path, specifier: &str) -> Option<PathBuf> {
     let base = dir.join(specifier);
-    if base.is_file() {
+    if reader.is_file(&base) {
         return Some(base);
     }
     // `./x.js` written for `./x.ts`, or no extension at all.
@@ -185,7 +187,7 @@ pub(crate) fn resolve(dir: &Path, specifier: &str) -> Option<PathBuf> {
                 .iter()
                 .map(|ext| base.join(format!("index.{ext}"))),
         )
-        .find(|candidate| candidate.is_file())
+        .find(|candidate| reader.is_file(candidate))
 }
 
 /// The default export, when it is a function, or a variable holding one.
@@ -396,12 +398,13 @@ fn has_result_keys(program: &Program) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::compat::reader::Disk;
 
     fn analyzed(name: &str, text: &str) -> Analysis {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(name);
         std::fs::write(&path, text).unwrap();
-        analyze(&path)
+        analyze(&Disk, &path)
     }
 
     #[test]
@@ -463,7 +466,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            analyze(&dir.path().join("t.ts")),
+            analyze(&Disk, &dir.path().join("t.ts")),
             Analysis::Adapter("helper.ts calls root.rename()".into())
         );
         assert!(matches!(

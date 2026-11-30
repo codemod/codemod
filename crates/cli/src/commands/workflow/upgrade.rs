@@ -8,12 +8,16 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Context, Result};
 use clap::Args;
+use codemod_workflow::compat::plan::point_manifest_at;
 use codemod_workflow::compat::{upgrade_file, Translated};
 use console::style;
 
 use crate::utils::manifest::CodemodManifest;
+use butterflow_core::structured_log::OutputFormat;
 
-#[derive(Args, Debug)]
+mod engine;
+
+#[derive(Args, Debug, Default)]
 pub struct Command {
     /// Package directory or workflow file to upgrade (default: current directory)
     #[arg(value_name = "PATH")]
@@ -26,6 +30,23 @@ pub struct Command {
     /// Print the generated TypeScript instead of writing files
     #[arg(long)]
     dry_run: bool,
+
+    /// Prototype: upgrade through the workflow engine (an embedded
+    /// workflow.ts), so the changes get a dry-run diff, approval and one commit
+    #[arg(long, hide = true)]
+    engine: bool,
+
+    /// With --engine: give the approval before writing
+    #[arg(long, hide = true, requires = "engine")]
+    approve: bool,
+
+    /// With --engine: never prompt
+    #[arg(long, hide = true, requires = "engine")]
+    no_interactive: bool,
+
+    /// With --engine: "text" (default) or "jsonl"
+    #[arg(long, hide = true, requires = "engine", default_value_t = OutputFormat::Text)]
+    format: OutputFormat,
 }
 
 /// One workflow file to convert.
@@ -36,7 +57,16 @@ struct Conversion {
     manifest_path: Option<String>,
 }
 
-pub fn handler(args: &Command) -> Result<()> {
+pub async fn handler(args: &Command, telemetry: crate::TelemetrySenderMutex) -> Result<()> {
+    if args.engine {
+        engine::handler(args, telemetry).await
+    } else {
+        upgrade(args)
+    }
+}
+
+/// The Rust upgrade, still the default.
+fn upgrade(args: &Command) -> Result<()> {
     let path = match &args.path {
         Some(path) => path.clone(),
         None => std::env::current_dir()?,
@@ -518,66 +548,6 @@ fn read_manifest(package_dir: &Path) -> Result<Option<String>> {
     Ok(Some(std::fs::read_to_string(path)?))
 }
 
-/// Point codemod.yaml at the new file, keeping the rest of the file as is.
-/// A manifest without a workflow entry gets `workflow: <new>`.
-fn point_manifest_at(text: &str, old: &str, new: &str) -> String {
-    let plain = |path: &str| path.trim().trim_start_matches("./").to_string();
-    let old_name = plain(old);
-    let new_path = match Path::new(&old_name).parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => format!("{}/{new}", parent.display()),
-        _ => new.to_string(),
-    };
-    let mut replaced = false;
-    let lines: Vec<String> = text
-        .lines()
-        .map(|line| {
-            // `workflow: <path>` or, in a `workflows:` list, `path: <path>`.
-            let key = line.trim_start().trim_start_matches("- ");
-            let Some(value) = key
-                .strip_prefix("workflow:")
-                .or_else(|| key.strip_prefix("path:"))
-            else {
-                return line.to_string();
-            };
-            // The value up to a comment, without quotes: only this exact
-            // path is the entry, not one that merely contains it.
-            let written = value.split(" #").next().unwrap_or(value).trim();
-            let unquoted = written.trim_matches(|c| c == '"' || c == '\'');
-            if written.is_empty() || plain(unquoted) != old_name {
-                return line.to_string();
-            }
-            replaced = true;
-            let quote = written
-                .chars()
-                .next()
-                .filter(|c| *c == '"' || *c == '\'')
-                .map(String::from)
-                .unwrap_or_default();
-            let at = line.len() - value.len();
-            format!(
-                "{}{}",
-                &line[..at],
-                value.replacen(written, &format!("{quote}{new_path}{quote}"), 1)
-            )
-        })
-        .collect();
-    let mut result = lines.join("\n");
-    if text.ends_with('\n') {
-        result.push('\n');
-    }
-    if !replaced
-        && !text
-            .lines()
-            .any(|l| l.starts_with("workflow:") || l.starts_with("workflows:"))
-    {
-        if !result.ends_with('\n') {
-            result.push('\n');
-        }
-        result.push_str(&format!("workflow: {new}\n"));
-    }
-    result
-}
-
 fn file_name(path: &Path) -> String {
     path.file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -596,28 +566,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn manifest_paths_are_rewritten_in_place() {
-        let text =
-            "name: demo\nworkflows:\n  - name: main\n    default: true\n    path: workflow.yaml\n";
-        assert_eq!(
-            point_manifest_at(text, "workflow.yaml", "workflow.ts"),
-            "name: demo\nworkflows:\n  - name: main\n    default: true\n    path: workflow.ts\n"
-        );
-        assert_eq!(
-            point_manifest_at("workflow: \"flows/a.yaml\"\n", "flows/a.yaml", "a.ts"),
-            "workflow: \"flows/a.ts\"\n"
-        );
-    }
-
-    #[test]
-    fn a_manifest_without_a_workflow_entry_gains_one() {
-        assert_eq!(
-            point_manifest_at("name: demo\n", "workflow.yaml", "workflow.ts"),
-            "name: demo\nworkflow: workflow.ts\n"
-        );
-    }
-
-    #[test]
     fn upgrading_a_package_writes_workflow_ts_and_updates_the_manifest() {
         let dir = tempfile::TempDir::new().unwrap();
         std::fs::write(
@@ -630,10 +578,11 @@ mod tests {
             "version: \"1\"\nnodes:\n  - id: a\n    name: A\n    steps:\n      - name: Hello\n        run: echo hi\n",
         )
         .unwrap();
-        handler(&Command {
+        upgrade(&Command {
             path: Some(dir.path().to_path_buf()),
             keep_yaml: false,
             dry_run: false,
+            ..Command::default()
         })
         .unwrap();
         let source = std::fs::read_to_string(dir.path().join("workflow.ts")).unwrap();
@@ -663,10 +612,11 @@ mod tests {
             "version: \"1\"\nnodes:\n  - id: a\n    name: A\n    steps:\n      - name: Hello\n        run: echo hi\n",
         )
         .unwrap();
-        handler(&Command {
+        upgrade(&Command {
             path: Some(yaml.clone()),
             keep_yaml: false,
             dry_run: false,
+            ..Command::default()
         })
         .unwrap();
         assert!(!yaml.exists());
@@ -692,10 +642,11 @@ mod tests {
         )
         .unwrap();
         std::os::unix::fs::symlink("flows/main.yaml", dir.path().join("alias.yaml")).unwrap();
-        handler(&Command {
+        upgrade(&Command {
             path: Some(dir.path().join("alias.yaml")),
             keep_yaml: false,
             dry_run: false,
+            ..Command::default()
         })
         .unwrap();
         assert!(dir.path().join("flows/main.yaml").is_file());
@@ -723,10 +674,11 @@ mod tests {
             )
             .unwrap();
         }
-        handler(&Command {
+        upgrade(&Command {
             path: Some(dir.path().to_path_buf()),
             keep_yaml: false,
             dry_run: false,
+            ..Command::default()
         })
         .unwrap();
         for name in ["recipes/a", "recipes/b"] {
@@ -740,16 +692,6 @@ mod tests {
             );
         }
         assert!(dir.path().join("node_modules/dep/workflow.yaml").exists());
-    }
-
-    #[test]
-    fn the_manifest_entry_is_matched_exactly() {
-        let manifest = "workflows:\n  - name: main\n    path: \"./workflow.yaml\" # the default\n  - name: other\n    path: my-workflow.yaml\n";
-        let updated = point_manifest_at(manifest, "./workflow.yaml", "workflow.ts");
-        assert_eq!(
-            updated,
-            "workflows:\n  - name: main\n    path: \"workflow.ts\" # the default\n  - name: other\n    path: my-workflow.yaml\n"
-        );
     }
 
     #[test]
@@ -769,8 +711,9 @@ mod tests {
             path: Some(dir.path().join("workflow.yaml")),
             keep_yaml: false,
             dry_run: false,
+            ..Command::default()
         };
-        handler(&args).unwrap();
+        upgrade(&args).unwrap();
         assert!(dir.path().join("workflow.ts").is_file());
         assert!(!dir.path().join("workflow.yaml").exists());
         let manifest = std::fs::read_to_string(dir.path().join("codemod.yaml")).unwrap();
@@ -834,10 +777,11 @@ mod tests {
             "version: \"1\"\nnodes:\n  - id: a\n    name: A\n    steps:\n      - name: Rewrite\n        js-ast-grep:\n          js_file: src/workflow.ts\n          language: typescript\n",
         )
         .unwrap();
-        handler(&Command {
+        upgrade(&Command {
             path: Some(dir.path().to_path_buf()),
             keep_yaml: false,
             dry_run: false,
+            ..Command::default()
         })
         .unwrap();
         let source = std::fs::read_to_string(dir.path().join("workflow.ts")).unwrap();
@@ -870,10 +814,11 @@ mod tests {
             "version: \"1\"\nnodes:\n  - id: a\n    name: A\n    steps:\n      - name: Rewrite\n        js-ast-grep:\n          js_file: src/codemod.ts\n          language: typescript\n",
         )
         .unwrap();
-        handler(&Command {
+        upgrade(&Command {
             path: Some(dir.path().to_path_buf()),
             keep_yaml: false,
             dry_run: false,
+            ..Command::default()
         })
         .unwrap();
         let source = std::fs::read_to_string(dir.path().join("workflow.ts")).unwrap();
@@ -910,10 +855,11 @@ mod tests {
             "version: \"1\"\nnodes:\n  - id: a\n    name: A\n    steps:\n      - name: Rewrite\n        js-ast-grep:\n          js_file: scripts/codemod.ts\n          language: typescript\n",
         )
         .unwrap();
-        handler(&Command {
+        upgrade(&Command {
             path: Some(dir.path().to_path_buf()),
             keep_yaml: false,
             dry_run: false,
+            ..Command::default()
         })
         .unwrap();
         let transform = std::fs::read_to_string(dir.path().join("scripts/codemod.ts")).unwrap();
@@ -944,10 +890,11 @@ mod tests {
             "import { setState } from \"codemod:workflow\";\nexport default function t(root) { setState('a', 1); return null; }\n",
         )
         .unwrap();
-        let error = handler(&Command {
+        let error = upgrade(&Command {
             path: Some(dir.path().to_path_buf()),
             keep_yaml: false,
             dry_run: false,
+            ..Command::default()
         })
         .unwrap_err()
         .to_string();
@@ -972,10 +919,11 @@ mod tests {
         };
         std::fs::write(dir.path().join("flows/build.yaml"), yaml("One")).unwrap();
         std::fs::write(dir.path().join("flows/build.yml"), yaml("Two")).unwrap();
-        let error = handler(&Command {
+        let error = upgrade(&Command {
             path: Some(dir.path().to_path_buf()),
             keep_yaml: false,
             dry_run: false,
+            ..Command::default()
         })
         .unwrap_err()
         .to_string();
@@ -1014,10 +962,11 @@ mod tests {
         std::fs::write(dir.path().join("workflow.yaml"), yaml).unwrap();
         std::fs::create_dir(dir.path().join("__codemod_v1")).unwrap();
         std::fs::write(dir.path().join("__codemod_v1/metrics.ts"), "// mine\n").unwrap();
-        let error = handler(&Command {
+        let error = upgrade(&Command {
             path: Some(dir.path().to_path_buf()),
             keep_yaml: false,
             dry_run: false,
+            ..Command::default()
         })
         .unwrap_err()
         .to_string();
@@ -1060,8 +1009,9 @@ mod tests {
             path: Some(dir.path().to_path_buf()),
             keep_yaml: false,
             dry_run: false,
+            ..Command::default()
         };
-        assert!(handler(&args).is_err());
+        assert!(upgrade(&args).is_err());
         assert!(dir.path().join("good.yaml").is_file());
         assert!(!dir.path().join("good.ts").exists());
         assert_eq!(
