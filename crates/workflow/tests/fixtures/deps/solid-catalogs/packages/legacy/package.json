@@ -1,0 +1,7 @@
+{
+  "name": "@demo/legacy",
+  "version": "0.1.0",
+  "dependencies": {
+    "solid-js": "^1.6.0"
+  }
+}

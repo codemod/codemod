@@ -17,6 +17,10 @@ export function dependencyGraph(..._args: unknown[]): never {
   return unavailable("dependencyGraph()", "codemod/deps.dependencyGraph");
 }
 
+export function dependencies(..._args: unknown[]): never {
+  return unavailable("dependencies()", "codemod/deps.dependencies");
+}
+
 function registryLookup(ecosystem: string): Promise<never> {
   experimental("codemod/deps.registry");
   return Promise.reject(new Error(`registry.${ecosystem}() ${QUICKJS_ONLY}`));
@@ -32,7 +36,14 @@ export const semver = Object.freeze({
   satisfies: (): never => unavailable("semver.satisfies()"),
   compare: (): never => unavailable("semver.compare()"),
   gt: (): never => unavailable("semver.gt()"),
+  gte: (): never => unavailable("semver.gte()"),
   lt: (): never => unavailable("semver.lt()"),
+  lte: (): never => unavailable("semver.lte()"),
   isBreaking: (): never => unavailable("semver.isBreaking()"),
   isPrerelease: (): never => unavailable("semver.isPrerelease()"),
+  minVersion: (): never => unavailable("semver.minVersion()"),
+  major: (): never => unavailable("semver.major()"),
+  coerce: (): never => unavailable("semver.coerce()"),
+  maxSatisfying: (): never => unavailable("semver.maxSatisfying()"),
+  validRange: (): never => unavailable("semver.validRange()"),
 });

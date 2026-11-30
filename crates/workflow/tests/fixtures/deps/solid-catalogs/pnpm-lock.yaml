@@ -1,0 +1,84 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+catalogs:
+  default:
+    '@solidjs/router':
+      specifier: ^0.15.0
+      version: 0.15.3
+    solid-js:
+      specifier: ^1.9.0
+      version: 1.9.5
+
+importers:
+
+  .: {}
+
+  apps/web:
+    dependencies:
+      '@demo/ui':
+        specifier: workspace:^
+        version: link:../../packages/ui
+      '@solidjs/router':
+        specifier: 'catalog:'
+        version: 0.15.3
+      solid-js:
+        specifier: 'catalog:'
+        version: 1.9.5
+    devDependencies:
+      vite-plugin-solid:
+        specifier: ^2.11.0
+        version: 2.11.6
+
+  packages/ui:
+    dependencies:
+      solid-js:
+        specifier: 'catalog:'
+        version: 1.9.5
+
+packages:
+
+  '@solidjs/router@0.15.3':
+    resolution: {integrity: sha512-a}
+
+  seroval@1.2.1:
+    resolution: {integrity: sha512-b}
+
+  solid-js@1.8.22:
+    resolution: {integrity: sha512-c}
+
+  solid-js@1.9.5:
+    resolution: {integrity: sha512-d}
+
+  solid-refresh@0.6.3:
+    resolution: {integrity: sha512-e}
+
+  vite-plugin-solid@2.11.6:
+    resolution: {integrity: sha512-f}
+
+snapshots:
+
+  '@solidjs/router@0.15.3':
+    dependencies:
+      solid-js: 1.9.5
+
+  seroval@1.2.1: {}
+
+  solid-js@1.8.22:
+    dependencies:
+      seroval: 1.2.1
+
+  solid-js@1.9.5:
+    dependencies:
+      seroval: 1.2.1
+
+  solid-refresh@0.6.3:
+    dependencies:
+      solid-js: 1.8.22
+
+  vite-plugin-solid@2.11.6:
+    dependencies:
+      solid-refresh: 0.6.3

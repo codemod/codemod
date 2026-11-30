@@ -34,10 +34,24 @@ interface RawHost {
   stop(): void;
 }
 
+/** Answers marked "answer" are JSON `{ ok: true, value }` or `{ ok: false, error }`. */
 interface DependencyHost {
   /** One batch of lookups: `{ ok: true, found: { name: releases } }` or `{ ok: false, error }`. */
   releases(ecosystem: string, names: string): Promise<string>;
   semver(op: string, ecosystem: string, a: string, b: string): string;
+  /** The manifests, read through the step's files; no lockfile is read (answer). */
+  project(): string;
+  /** Apply manifest changes (JSON) through the step's files; the edits (answer). */
+  edit(changes: string): string;
+  /** Read the lockfile graph for `only` (JSON globs): `{ id, lockfiles, skipped }` (answer). */
+  graph(only: string): string;
+  node(graph: number, id: number): string;
+  /** `"all"`, `"workspaces"` or `"named"`, with the name. */
+  nodes(graph: number, which: string, name: string): string;
+  /** `"out"` or `"in"` with a node id, or `"named"` with a package name; kinds comma-separated (answer). */
+  edges(graph: number, direction: string, key: string, kinds: string): string;
+  /** (answer) */
+  chains(graph: number, from: string, to: string, kinds: string): string;
 }
 
 interface GraphHost {

@@ -1,0 +1,12 @@
+{
+  "name": "@demo/web",
+  "version": "1.0.0",
+  "dependencies": {
+    "@demo/ui": "workspace:^",
+    "@solidjs/router": "catalog:",
+    "solid-js": "catalog:"
+  },
+  "devDependencies": {
+    "vite-plugin-solid": "^2.11.0"
+  }
+}

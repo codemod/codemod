@@ -312,12 +312,15 @@ pub(crate) async fn start(
     assess: Option<crate::assess::AssessHandle>,
 ) -> Result<Worker, String> {
     let cancel = Arc::clone(&options.cancel);
+    let target = options.target_directory.clone();
     let worker = Worker::new(options)
         .await
         .map_err(|e| format!("could not start the step's runtime: {e}"))?;
+    // `dependencies()` reads and edits manifests through the worker's files.
+    let pending = worker.pending_files().cloned();
     async_with!(worker.context => |ctx| {
         refuse_jssg_transform(&ctx, JSSG_TRANSFORM_OUTSIDE).map_err(|e| e.to_string())?;
-        deps_host::install(&ctx, registry, cancel).map_err(|e| e.to_string())?;
+        deps_host::install(&ctx, registry, cancel, target, pending).map_err(|e| e.to_string())?;
         crate::assess::install_notice(&ctx).map_err(|e| e.to_string())?;
         if let Some(handle) = assess {
             crate::assess::install(&ctx, handle.run, handle.position, handle.cancel)

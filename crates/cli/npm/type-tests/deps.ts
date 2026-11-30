@@ -1,8 +1,16 @@
 // Type tests for `codemod/deps`. Checked with `pnpm --filter codemod typecheck`;
 // nothing here runs.
 
-import { dependencyGraph } from "codemod/deps";
-import type { DependencyEdge, PackageNode } from "codemod/deps";
+import { dependencies, dependencyGraph, semver } from "codemod/deps";
+import type {
+  Declaration,
+  DependencyEdge,
+  Edit,
+  EditResult,
+  Package,
+  PackageNode,
+  SkippedEdit,
+} from "codemod/deps";
 import { step } from "codemod/workflow";
 
 type Equal<A, B> =
@@ -53,4 +61,43 @@ export default async function main() {
         .map((edge) => edge.from);
     }),
   );
+
+  // dependencies(): manifest reads, no lockfile.
+  const solid = await step(() =>
+    dependencies()
+      .declarations("solid-js", { kinds: ["prod", "dev"] })
+      .map((d) => ({
+        dir: d.package.dir,
+        range: d.resolved,
+        major: semver.major(d.resolved ?? ""),
+      })),
+  );
+  expectType<Equal<(typeof solid)[number]["dir"], string>>(true);
+  expectType<Equal<(typeof solid)[number]["range"], string | null>>(true);
+  expectType<Equal<(typeof solid)[number]["major"], number | null>>(true);
+
+  await step(() => {
+    const deps = dependencies({ lockfiles: "pnpm-lock.yaml" });
+    const web = deps.package("apps/web");
+    expectType<Equal<typeof web, Package | undefined>>(true);
+    const declared = web?.declaration("solid-js");
+    expectType<Equal<typeof declared, Declaration | undefined>>(true);
+    // Lock queries return graph nodes.
+    const installed = declared?.installed();
+    expectType<Equal<typeof installed, PackageNode | null | undefined>>(true);
+    const chains = deps.chains({ to: "solid-js", from: web ?? "apps/web" });
+    expectType<Equal<(typeof chains)[number][0], PackageNode>>(true);
+    // @ts-expect-error kinds are dependency kinds
+    deps.declarations("solid-js", { kinds: "runtime" });
+    const bumped = deps.bump("solid-js", (current) =>
+      current.protocol === "catalog" ? "^1.9.5" : undefined,
+    );
+    expectType<Equal<typeof bumped, EditResult>>(true);
+    const first: Edit | undefined = bumped[0];
+    const skipped: readonly SkippedEdit[] = bumped.skipped;
+    deps.add("@solidjs/meta", "^0.29.0", { to: "apps/web", kind: "prod" });
+    deps.rename("solid-app-router", "@solidjs/router", { range: "^0.15.0" });
+    deps.remove("solid-testing-library", { kinds: "dev", in: ["apps/web", "packages/ui"] });
+    return { first, skipped, needsInstall: deps.needsInstall() };
+  });
 }

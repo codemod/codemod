@@ -1,0 +1,8 @@
+packages:
+  - apps/*
+  - packages/*
+  - "!packages/legacy"
+
+catalog:
+  solid-js: ^1.9.0
+  "@solidjs/router": ^0.15.0

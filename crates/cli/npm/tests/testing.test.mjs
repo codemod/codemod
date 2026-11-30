@@ -1442,6 +1442,26 @@ export default async function main() {
   },
 );
 
+test("node: dependencies() in a step says to run it with the CLI", HOSTS.node, async () => {
+  const path = join(
+    scratch({
+      "workflow.ts": `
+import { step } from "codemod/workflow";
+import { dependencies } from "codemod/deps";
+export default async function main() {
+  await step("Declared", () => dependencies().declarations("solid-js").length);
+}
+`,
+    }),
+    "workflow.ts",
+  );
+
+  const result = await run(path, { target: {} });
+
+  assert.equal(result.status, "failed");
+  assert.match(result.error ?? "", /dependencies\(\) is not available on the Node\.js host/);
+});
+
 const CALLBACK = `
 import { parse } from "codemod/ast-grep";
 export default function migrate(file: any) {

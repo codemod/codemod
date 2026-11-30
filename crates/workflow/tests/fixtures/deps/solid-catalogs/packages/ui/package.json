@@ -1,0 +1,10 @@
+{
+  "name": "@demo/ui",
+  "version": "0.3.0",
+  "dependencies": {
+    "solid-js": "catalog:"
+  },
+  "peerDependencies": {
+    "solid-js": "^1.8.0"
+  }
+}
