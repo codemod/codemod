@@ -20,6 +20,7 @@
 //! user config and the environment ([`config`]); tests give a fake.
 
 pub mod config;
+mod consent;
 mod context;
 mod http;
 mod questions;
@@ -35,6 +36,7 @@ use serde_json::{json, Value};
 use crate::run::RunContext;
 
 pub use config::{ModelPreference, Provider, Settings};
+pub use consent::{describe as describe_destination, ConsentPrompts, Consenting};
 pub use http::HttpDecisionModels;
 
 /// A question as decision APIs take it.

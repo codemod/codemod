@@ -988,16 +988,18 @@ Keys and endpoints come from the environment only:
 | `DECISION_AUTH_HEADER` | `authorization` (default, sends `Bearer <key>`) or a header that carries the raw key, such as `api-key` |
 | `DECISION_CONCURRENCY` | Requests in flight at once (default 4) |
 
-### Before the run
+### Before files are sent
 
-The build sees whether the workflow, or a local file it imports, may call `ask`: it imports `ask` (renamed or not) or re-exports it, or imports `codemod/ai` in a way the build cannot follow (as a namespace it uses for more than its other functions, `export *`, `import()`, `require`). Importing only `agent` or the question builders does not count: they send no files. When it may, the CLI settles two things before any step runs:
+The build sees whether the workflow, or a local file it imports, may call `ask`: it imports `ask` (renamed or not) or re-exports it, or imports `codemod/ai` in a way the build cannot follow (as a namespace it uses for more than its other functions, `export *`, `import()`, `require`). Importing only `agent` or the question builders does not count: they send no files. A run the build found does not call `ask` gets no decision model, so an `ask()` it missed fails instead of sending files.
 
-- **Sending files.** `ask()` sends the file's contents and its context to the provider. `--allow-ai` allows it; an interactive run asks; a run without a terminal (or with `--no-interactive`) fails at once, naming `--allow-ai`.
-- **The key.** Without one, an interactive run asks for a key to use for that run only (it is not saved); a run without a terminal fails at once, naming the variable to set, for example `TYPESAFE_API_KEY`.
+Nothing is checked before the run. Each `ask()` call that runs is checked where it would send files: the provider, host and model it resolves to (its own `provider` and `model`, then `codemod.yaml`, `--model`, the saved model and the environment). Two things are settled before anything is sent:
 
-A run the build found does not call `ask` gets no decision model, so an `ask()` it missed fails instead of sending files.
+- **Sending files.** `ask()` sends the file's contents and its context to that destination. `--allow-ai` allows every destination. Otherwise an interactive run asks once for each destination, naming it; a call that resolves to another provider or model is asked about again. A run without a terminal (with `--no-interactive`, in CI, or over `--control`), or in the launcher's screen, fails at that call, naming the destination and `--allow-ai`.
+- **The key.** Without one, an interactive run asks for a key for that provider, to use for that run only (it is not saved). A run without a terminal fails at that call, naming the variable to set, for example `TYPESAFE_API_KEY`.
 
-`codemod workflow resume` checks both again. In tests (`codemod/testing`), nobody is asked: pass `decisionModel: { apiKey, baseUrl, provider, model }` to `runWorkflow`, for example a local fake server, or set the environment; a call without a key fails with what to set.
+Steps before the first `ask()` call run either way, and a workflow whose `ask()` never runs (a parameter turns it off) needs neither.
+
+`codemod workflow resume` asks again. In tests (`codemod/testing`), nobody is asked: pass `decisionModel: { apiKey, baseUrl, provider, model }` to `runWorkflow`, for example a local fake server, or set the environment; a call without a key fails with what to set.
 
 ## Values between steps
 

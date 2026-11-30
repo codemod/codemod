@@ -211,6 +211,7 @@ impl RunFlags {
             agent: self.agent.clone(),
             decision_model: self.model.clone(),
             decision: None,
+            consent: None,
             registry: Some(registry),
             // Unattended runs install skills only when asked to.
             install_skill: (!self.no_interactive || self.install_skill).then(|| {
@@ -244,9 +245,12 @@ pub struct ExecSettings {
     /// The decision model `--model` asked for; filled in from the saved
     /// settings when the run starts.
     pub decision_model: Option<DecisionModel>,
-    /// What answers `ask` of `codemod/ai`: set by the check before the run
-    /// starts, `None` when the workflow does not use it.
+    /// What answers `ask` of `codemod/ai`: set up before the run starts,
+    /// `None` when the workflow does not use it.
     pub decision: Option<Arc<dyn codemod_workflow::assess::DecisionModel>>,
+    /// `decision` when it checks each call's destination: the terminal's
+    /// prompts are given to it once the run's output is set up.
+    pub consent: Option<Arc<codemod_workflow::assess::Consenting>>,
     pub registry: Option<RegistryClient>,
     pub install_skill: Option<Arc<dyn InstallSkillExecutor>>,
     /// Treat every approval as given.
@@ -278,6 +282,14 @@ pub struct ExecSettings {
 }
 
 impl ExecSettings {
+    /// Answer `ask` of `codemod/ai` with `consent`.
+    fn set_decision(&mut self, consent: Option<Arc<codemod_workflow::assess::Consenting>>) {
+        self.decision = consent
+            .clone()
+            .map(|consent| consent as Arc<dyn codemod_workflow::assess::DecisionModel>);
+        self.consent = consent;
+    }
+
     pub fn resume_options(&self) -> codemod_workflow::ResumeOptions {
         codemod_workflow::ResumeOptions {
             allow_dirty: self.allow_dirty,
@@ -568,14 +580,14 @@ pub async fn start(mut request: ExecRequest) -> Result<ExecOutcome> {
     let chosen = request.settings.decision_model.clone();
     request.settings = request.settings.with_saved(None);
     let workflow = load_workflow(&request.workflow).map_err(|e| anyhow!("{e}"))?;
-    // Before the launcher's screen opens: it may ask in the terminal.
-    request.settings.decision = crate::assess_preflight::decision_model(
-        &workflow.path,
-        chosen.as_ref(),
-        request.settings.allow_ai,
-        crate::utils::interactive::is_interactive(request.settings.no_interactive),
-        &crate::assess_preflight::TerminalPrompts,
-    )?;
+    // Nothing is asked here: each ask() call that runs is checked.
+    request
+        .settings
+        .set_decision(crate::assess_preflight::decision_model(
+            &workflow.path,
+            chosen.as_ref(),
+            request.settings.allow_ai,
+        )?);
     if request.settings.launcher {
         return crate::launcher::run_start(request).await;
     }
@@ -663,14 +675,12 @@ pub async fn resume(run_id: &str, mut settings: ExecSettings) -> Result<ExecOutc
     settings.managed_git |= record.settings.managed_git;
     let chosen = settings.decision_model.clone();
     let mut settings = settings.with_saved(record.settings.agent.clone());
-    // Asked again: a key given for the start is not kept.
-    settings.decision = crate::assess_preflight::decision_model(
+    // Asked again when a call runs: a key given for the start is not kept.
+    settings.set_decision(crate::assess_preflight::decision_model(
         &record.workflow_path,
         chosen.as_ref(),
         settings.allow_ai,
-        crate::utils::interactive::is_interactive(settings.no_interactive),
-        &crate::assess_preflight::TerminalPrompts,
-    )?;
+    )?);
     if settings.launcher {
         let title = record.name.clone().unwrap_or_else(|| {
             record
@@ -735,15 +745,27 @@ fn engine(
             settings.approvals(),
         ))
     });
+    let interactive = crate::utils::interactive::is_interactive(settings.no_interactive);
+    // Steps running at the same time, and ask() calls, take turns to prompt.
+    let prompt_lock = Arc::new(Mutex::new(()));
     let interaction: Arc<dyn Interaction> = match &control {
         Some(control) => control.clone(),
         None => Arc::new(TerminalInteraction {
-            interactive: crate::utils::interactive::is_interactive(settings.no_interactive),
+            interactive,
             approvals: settings.approvals(),
             renderer: Arc::clone(&renderer),
-            prompt_lock: Mutex::new(()),
+            prompt_lock: Arc::clone(&prompt_lock),
         }),
     };
+    // Whether an ask() call may send files where it would is asked in the
+    // terminal; over a control channel, or with nobody there, it needs
+    // --allow-ai.
+    if let (Some(consent), None, true) = (&settings.consent, &control, interactive) {
+        consent.set_prompts(Arc::new(crate::assess_preflight::TerminalPrompts {
+            renderer: Arc::clone(&renderer),
+            lock: prompt_lock,
+        }));
+    }
     let (engine, summary) = engine_with(settings, events, interaction);
     if let Some(control) = control {
         control.listen(engine.stop_handle());
@@ -1001,7 +1023,7 @@ impl Renderer {
         }
     }
 
-    fn suspend<T>(&self, f: impl FnOnce() -> T) -> T {
+    pub(crate) fn suspend<T>(&self, f: impl FnOnce() -> T) -> T {
         self.multi.suspend(f)
     }
 
@@ -1214,7 +1236,7 @@ struct TerminalInteraction {
     approvals: crate::control::Approvals,
     renderer: Arc<Renderer>,
     /// Steps running at the same time must not prompt at the same time.
-    prompt_lock: Mutex<()>,
+    prompt_lock: Arc<Mutex<()>>,
 }
 
 impl Interaction for TerminalInteraction {

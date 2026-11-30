@@ -85,6 +85,30 @@ impl HttpDecisionModels {
     }
 }
 
+impl HttpDecisionModels {
+    /// Send `request` to `settings` (as [`Self::settings`] resolved them),
+    /// whatever the request names.
+    pub fn send(
+        &self,
+        settings: &Settings,
+        request: &DecisionRequest,
+        cancel: &AtomicBool,
+    ) -> Result<DecisionResponse, String> {
+        let Some(key) = settings.api_key.clone() else {
+            return Err(format!(
+                "no API key for {} ({}): set {}",
+                settings.provider.display_name(),
+                settings.host(),
+                settings.key_vars()
+            ));
+        };
+        let body = encode(settings, request)?;
+        let _permit = self.limiter.acquire(cancel)?;
+        let answer = post(settings, &key, &body, request.timeout, self.retry, cancel)?;
+        decode(settings, request, &answer)
+    }
+}
+
 impl DecisionModel for HttpDecisionModels {
     fn decide(
         &self,
@@ -95,18 +119,7 @@ impl DecisionModel for HttpDecisionModels {
             provider: request.provider.clone(),
             model: request.model.clone(),
         })?;
-        let Some(key) = settings.api_key.clone() else {
-            return Err(format!(
-                "no API key for {} ({}): set {}",
-                settings.provider.display_name(),
-                settings.host(),
-                settings.key_vars()
-            ));
-        };
-        let body = encode(&settings, request)?;
-        let _permit = self.limiter.acquire(cancel)?;
-        let answer = post(&settings, &key, &body, request.timeout, self.retry, cancel)?;
-        decode(&settings, request, &answer)
+        self.send(&settings, request, cancel)
     }
 }
 
@@ -490,7 +503,7 @@ fn backoff(retry: RetryPolicy, attempt: u32) -> Duration {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
     use std::sync::{Arc, Mutex};
@@ -499,12 +512,12 @@ mod tests {
 
     /// A server that answers each request with the next of `responses`
     /// (status, extra headers, body), and keeps what it was sent.
-    struct Fake {
-        url: String,
-        seen: Arc<Mutex<Vec<(String, String)>>>,
+    pub(crate) struct Fake {
+        pub(crate) url: String,
+        pub(crate) seen: Arc<Mutex<Vec<(String, String)>>>,
     }
 
-    fn fake(responses: Vec<(u16, &'static str, String)>) -> Fake {
+    pub(crate) fn fake(responses: Vec<(u16, &'static str, String)>) -> Fake {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let seen = Arc::new(Mutex::new(Vec::new()));

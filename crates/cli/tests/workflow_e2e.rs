@@ -942,8 +942,11 @@ export default async function main() {
     assert_eq!(fixture.read("src/a.ts"), "let a = 1;\n");
 }
 
+/// Permission and a key are needed by the first `ask()` call that runs,
+/// before it sends anything, not before the run: earlier steps run, and a
+/// workflow whose `ask()` a parameter turns off needs neither.
 #[test]
-fn a_workflow_that_asks_fails_before_any_step_without_permission_or_a_key() {
+fn an_ask_call_fails_without_permission_or_a_key_and_a_gated_off_one_needs_neither() {
     let fixture = Fixture::new();
     fixture.package_file(
         "workflow.ts",
@@ -987,10 +990,13 @@ export default async function main() {
     assert!(!output.status.success());
     assert!(text(&output).contains("--allow-ai"), "{}", text(&output));
     assert!(
-        text(&output).contains("uses ask() from codemod/ai"),
+        text(&output).contains("ask() from codemod/ai sends the contents of files to System One (api.typesafe.ai, model jev-latest)"),
         "{}",
         text(&output)
     );
+    // The step before the first ask() call ran.
+    assert_eq!(fixture.read("src/a.ts"), "marked\n");
+    fixture.target_file("src/a.ts", "var a = 1;\n");
 
     // Through a local helper that takes ask from a namespace import, too.
     fixture.package_file(
@@ -1019,8 +1025,26 @@ export default async function main() {
         "{}",
         text(&output)
     );
-    // No run got to the first step.
-    assert_eq!(fixture.read("src/a.ts"), "var a = 1;\n");
+
+    // An ask() a parameter turns off needs neither the flag nor a key.
+    fixture.target_file("src/a.ts", "var a = 1;\n");
+    fixture.package_file(
+        "workflow.ts",
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import { ask, yesNo } from "codemod/ai";
+export default async function main({ params }: { params: { ai?: boolean } }) {
+  await step("Mark", forEachFile("src/a.ts", (file) => { file.write("marked\n"); }));
+  if (params.ai) {
+    await step("Ask", forEachFile("src/*.ts", (file) => ask(file, { questions: { ok: yesNo("Fine?") } })));
+  }
+}
+"#,
+    );
+    let output = run(&[]);
+    assert!(output.status.success(), "{}", text(&output));
+    assert_eq!(fixture.read("src/a.ts"), "marked\n");
+    fixture.target_file("src/a.ts", "var a = 1;\n");
 
     // agent and the question builders send no files: no permission or key
     // needed for a workflow that imports only them.

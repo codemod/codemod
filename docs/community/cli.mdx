@@ -421,7 +421,7 @@ Package runs use the 2.0 engine by default. `codemod run --v1 <package>` (or `CO
 <ResponseField name="--allow-ai" type="boolean">
   <Experimental />
 
-  Let `ask()` from [`codemod/ai`](/community/workflows/reference#asking-about-files-with-ask) send files to the decision model (System One unless configured otherwise). Without it, an interactive run asks before any step runs, and an unattended run that imports `codemod/assess` fails at once. The provider's key comes from the environment (`TYPESAFE_API_KEY`, `OPENAI_API_KEY`); an interactive run without one asks for a key to use for that run only. `workflow resume` checks both again.
+  Let `ask()` from [`codemod/ai`](/community/workflows/reference#asking-about-files-with-ask) send files to the decision model, wherever each call is sent (System One unless configured otherwise). Without it, the first `ask()` call that runs asks you, naming the provider, host and model it would send files to, and asks again for each other destination a call resolves to. An unattended run, or one in the launcher's screen, fails at that call instead, before anything is sent, naming the destination and this flag. A workflow whose `ask()` never runs (a parameter turns it off) needs neither the flag nor a key. The provider's key comes from the environment (`TYPESAFE_API_KEY`, `OPENAI_API_KEY`); an interactive run without one asks for a key to use for that run only. `workflow resume` asks again.
 </ResponseField>
 
 <ResponseField name="--agent <ID>" type="string">
@@ -433,7 +433,7 @@ Package runs use the 2.0 engine by default. `codemod run --v1 <package>` (or `CO
 <ResponseField name="--model <PROVIDER/MODEL>" type="string">
   <Experimental />
 
-  The decision model `ask()` uses, e.g. `openai/gpt-6-luna`; a bare model name is System One's (`systemone/jev-latest`). It comes before the model saved in the launcher (`"decisionModel"` in the CLI's `config.json`) and the `DECISION_PROVIDER` / `DECISION_MODEL` variables; a `decision_model` in the package's `codemod.yaml`, or a model named in the `assess()` call, still comes first.
+  The decision model `ask()` uses, e.g. `openai/gpt-6-luna`; a bare model name is System One's (`systemone/jev-latest`). It comes before the model saved in the launcher (`"decisionModel"` in the CLI's `config.json`) and the `DECISION_PROVIDER` / `DECISION_MODEL` variables; a `decision_model` in the package's `codemod.yaml`, or a model named in the `ask()` call, still comes first.
 </ResponseField>
 
 **The launcher (opt-in)**
