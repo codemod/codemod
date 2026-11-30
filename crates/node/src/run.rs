@@ -275,6 +275,15 @@ impl Run {
         self.inner.run.stop();
     }
 
+    /// A fingerprint of `text`, keyed by the run store's local key.
+    #[napi]
+    pub fn fingerprint(&self, text: String) -> Result<String> {
+        self.inner
+            .run
+            .fingerprint(&text)
+            .map_err(Error::from_reason)
+    }
+
     /// Evaluate a workflow.yaml `${{ }}` expression.
     #[napi]
     pub fn evaluate(&self, kind: String, expression: String, scope: String) -> Result<Value> {

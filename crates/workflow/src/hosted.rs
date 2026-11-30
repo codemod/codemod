@@ -230,6 +230,11 @@ impl HostedRun {
         self.context.stopped.store(true, Ordering::SeqCst);
     }
 
+    /// A keyed fingerprint of `text` (see [`crate::redact::fingerprint`]).
+    pub fn fingerprint(&self, text: &str) -> Result<String, String> {
+        self.context.fingerprint(text)
+    }
+
     /// Evaluate a workflow.yaml `${{ }}` expression; returns JSON.
     pub fn evaluate(&self, kind: &str, expression: &str, scope: &str) -> Result<String, String> {
         crate::expr::evaluate(&self.context, kind, expression, scope)

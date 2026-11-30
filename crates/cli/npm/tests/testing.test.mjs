@@ -1395,6 +1395,34 @@ export default async function main() {
       "generated/source.txt": "source.txt",
     });
   });
+
+  // The step key holds a keyed fingerprint of a nested codemod's
+  // parameters, which each host asks the engine for.
+  test(`${host}: a nested codemod gets the parameters it is given`, HOSTS[host], async () => {
+    const path = join(
+      scratch({
+        "workflow.ts": `
+import { codemod, step } from "codemod/workflow";
+export default async function main() {
+  const nested = await step("Nested", codemod("./child", { params: { word: "hi" } }));
+  return nested.output;
+}
+`,
+        "child/codemod.yaml":
+          'schema_version: "1.0"\nname: child\nversion: 0.1.0\ndescription: d\nauthor: a\nworkflow: workflow.ts\n',
+        "child/workflow.ts": `
+import { step } from "codemod/workflow";
+export default async function main({ params }: { params: { word: string } }) {
+  return step("Echo", () => params.word);
+}
+`,
+      }),
+      "workflow.ts",
+    );
+    const result = await run(path, { target: {}, host });
+    assert.equal(result.status, "succeeded", result.error);
+    assert.equal(result.output, "hi");
+  });
 }
 
 test(

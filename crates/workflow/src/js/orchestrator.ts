@@ -136,6 +136,11 @@ export interface Host {
   start(request: StartRequest): Promise<Outcome>;
   /** Evaluate a workflow.yaml `${{ }}` expression. */
   evaluate(kind: string, expression: string, scope: unknown): unknown;
+  /**
+   * A fingerprint of `text` keyed by a key the run's records never hold:
+   * what a step key keeps in place of a nested codemod's parameters.
+   */
+  fingerprint(text: string): string;
   /** The real time, for step records. */
   now(): number;
   /** Move the body's clock forward. */
@@ -1166,7 +1171,7 @@ export function createRuntime(host: Host) {
       throw new TypeError(`${described}: expected a task such as forEachFile(...) or a function`);
     }
 
-    const key = canonical([label ?? null, keyed(content)]);
+    const key = canonical([label ?? null, keyed(content, host)]);
     if (closed) return new Promise<Json>(() => {});
     const { position, entry: prior } = claim(label, key, content);
     const name = label ?? defaultLabel(position, content);
@@ -1545,9 +1550,16 @@ function canonical(value: unknown): string {
  * A task as its step's key has it: credentials left out, since the key is
  * recorded. An agent step's `apiKey`, and the values of an http step's
  * credential headers given as text (`Authorization`, `Cookie`, ...), do not
- * say which step it is; changing them does not make it another step.
+ * say which step it is; changing them does not make it another step. A
+ * nested codemod's parameters may hold the codemod's own secrets, which are
+ * not known as secrets until it is loaded, after the key is recorded: the
+ * key holds a keyed fingerprint of them, so other parameters still make
+ * another step.
  */
-function keyed(content: TaskContent): TaskContent {
+function keyed(content: TaskContent, host: Pick<Host, "fingerprint">): TaskContent {
+  if (content.kind === "codemod" && content.params !== undefined) {
+    return { ...content, params: host.fingerprint(canonical(content.params)) };
+  }
   if (content.kind === "agent" && content.apiKey !== undefined) {
     return { ...content, apiKey: "[redacted:agent.apiKey]" };
   }

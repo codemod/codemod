@@ -122,7 +122,16 @@ fn unproven(what: &str) -> String {
 /// `http.header`, `http.set-cookie`) are left as they are, also in step
 /// keys, which leave those values out in the first place.
 pub fn is_restorable(source: &str) -> bool {
-    source.starts_with("param.") || source.starts_with("env.")
+    source.starts_with("param.") || source.starts_with("env.") || is_nested(source)
+}
+
+/// Whether a marker's source is a nested codemod's own secret parameter
+/// (`nested.<step>.param.<name>`, see [`Redactor::add_nested_params`]). Its
+/// value comes back when the nested codemod runs again with its parameters,
+/// not from what the resume is given: a resume does not ask for it, and a
+/// record replayed without the codemod running again keeps the marker.
+pub fn is_nested(source: &str) -> bool {
+    source.starts_with("nested.")
 }
 
 /// Whether an environment variable's name says it holds a credential:
@@ -241,6 +250,23 @@ impl Redactor {
                 Some(Value::String(value)) => self.add(&format!("param.{name}"), value),
                 Some(Value::Null) | None => {}
                 Some(other) => self.add(&format!("param.{name}"), &other.to_string()),
+            }
+        }
+    }
+
+    /// Know a nested codemod's secret parameters `names` of `params`, for
+    /// the codemod run by step `scope` (its position path, such as `3` or
+    /// `3-1`). They are its own: their markers name the step
+    /// (`nested.<scope>.param.<name>`), and they are not the run's secret
+    /// parameters, so the run's own parameters of those names stay as they
+    /// are and a resume does not ask for them.
+    pub fn add_nested_params(&self, scope: &str, names: &[String], params: &Value) {
+        for name in names {
+            let source = format!("nested.{scope}.param.{name}");
+            match params.get(name) {
+                Some(Value::String(value)) => self.add(&source, value),
+                Some(Value::Null) | None => {}
+                Some(other) => self.add(&source, &other.to_string()),
             }
         }
     }
@@ -397,8 +423,9 @@ impl Redactor {
                 ));
             }
             found.insert(source.to_string());
-            if is_restorable(source) {
-                let Some(secret) = inner.secrets.iter().find(|s| s.source == source) else {
+            let known = inner.secrets.iter().find(|s| s.source == source);
+            if is_restorable(source) && (known.is_some() || !is_nested(source)) {
+                let Some(secret) = known else {
                     return Err(format!("the value of '{source}' is not known to this run"));
                 };
                 out.push_str(if json { &secret.escaped } else { &secret.value });
@@ -625,6 +652,16 @@ impl Redactor {
             } else {
                 params.insert(name, self.decode_value(value, &allowed, &mut found)?);
             }
+        }
+        // A parameter is never read back as a marker: a value the run gave
+        // a nested codemod's secret parameter is not known until it runs.
+        if let Some(source) = found
+            .iter()
+            .find(|source| is_nested(source) && self.value_of(source).is_none())
+        {
+            return Err(format!(
+                "a parameter holds a value a nested codemod keeps secret ('{source}'); mark that parameter @secret so a resume can be given it"
+            ));
         }
         Ok(Value::Object(params))
     }
@@ -976,6 +1013,35 @@ impl RunStore for RedactingStore {
     fn read_journal(&self, run_id: &str, cursor: u64) -> StoreResult<(Vec<String>, u64)> {
         self.inner.read_journal(run_id, cursor)
     }
+    fn local_key(&self) -> StoreResult<Vec<u8>> {
+        self.inner.local_key()
+    }
+}
+
+/// `hmac-sha256:<hex>` of `text` under `key`: what a step key holds in
+/// place of values it must not (a nested codemod's parameters). It tells
+/// whether two values are the same, and without the key it cannot be
+/// checked against a guess.
+pub fn fingerprint(key: &[u8], text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    const BLOCK: usize = 64;
+    let mut block = [0u8; BLOCK];
+    if key.len() > BLOCK {
+        block[..32].copy_from_slice(&Sha256::digest(key));
+    } else {
+        block[..key.len()].copy_from_slice(key);
+    }
+    let pad = |byte: u8| block.iter().map(|b| b ^ byte).collect::<Vec<u8>>();
+    let inner = Sha256::new()
+        .chain_update(pad(0x36))
+        .chain_update(text.as_bytes())
+        .finalize();
+    let outer = Sha256::new()
+        .chain_update(pad(0x5c))
+        .chain_update(inner)
+        .finalize();
+    let hex: String = outer.iter().map(|b| format!("{b:02x}")).collect();
+    format!("hmac-sha256:{hex}")
 }
 
 /// What a resumed run needs given again before it can go on: the secret
@@ -1005,7 +1071,7 @@ pub(crate) fn missing_for_resume(
         .collect();
     let missing_env = sources
         .into_iter()
-        .filter(|source| is_restorable(source))
+        .filter(|source| is_restorable(source) && !is_nested(source))
         .filter(|source| redactor.value_of(source).is_none())
         .filter(|source| {
             // A parameter asked for above is named once.
@@ -1044,6 +1110,22 @@ mod tests {
 
     fn key_of(text: &str) -> String {
         serde_json::to_string(&serde_json::json!([null, { "command": text }])).unwrap()
+    }
+
+    #[test]
+    fn fingerprints_are_hmac_sha256() {
+        // RFC 4231, test cases 2 and 6 (a key longer than a block).
+        assert_eq!(
+            fingerprint(b"Jefe", "what do ya want for nothing?"),
+            "hmac-sha256:5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
+        assert_eq!(
+            fingerprint(
+                &[0xaa; 131],
+                "Test Using Larger Than Block-Size Key - Hash Key First"
+            ),
+            "hmac-sha256:60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
+        );
     }
 
     #[test]

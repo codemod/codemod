@@ -415,6 +415,17 @@ impl RunContext {
         }
     }
 
+    /// A fingerprint of `text` keyed by the run store's local key (see
+    /// [`crate::redact::fingerprint`]): what a step key holds in place of a
+    /// nested codemod's parameters.
+    pub fn fingerprint(&self, text: &str) -> Result<String, String> {
+        let key = self
+            .store
+            .local_key()
+            .map_err(|e| format!("cannot read the run store's key: {e}"))?;
+        Ok(crate::redact::fingerprint(&key, text))
+    }
+
     /// Which step an event at `position` is about.
     pub fn at(&self, position: u64) -> StepAt {
         match &self.key_prefix {
@@ -984,6 +995,16 @@ fn install_host<'js>(
             emitter
                 .host_event(&event)
                 .map_err(|e| rquickjs::Error::new_from_js_message("event", "step event", e))
+        })?,
+    )?;
+
+    let fingerprinter = Arc::clone(run);
+    object.set(
+        "fingerprint",
+        Function::new(ctx.clone(), move |text: String| {
+            fingerprinter
+                .fingerprint(&text)
+                .map_err(|e| rquickjs::Error::new_from_js_message("fingerprint", "string", e))
         })?,
     )?;
 

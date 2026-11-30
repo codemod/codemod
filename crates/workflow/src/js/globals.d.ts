@@ -16,6 +16,8 @@ interface RawHost {
   start(request: string): number;
   /** Evaluate a workflow.yaml `${{ }}` expression; returns JSON. */
   evaluate(kind: string, expression: string, scope: string): string;
+  /** A fingerprint of `text`, keyed by the run store's local key. */
+  fingerprint(text: string): string;
   /** `semver.*` (`semver.ts`): compare versions and ranges; returns JSON. */
   semver(op: string, ecosystem: string, a: string, b: string): string;
   /** The real time, in milliseconds since the epoch. */

@@ -486,6 +486,7 @@ function host(run: NativeRun, flight: Flight, body: BodyClock, runtime: () => Ru
       real.setImmediate(replay);
     },
     evaluate: (kind, expression, scope) => run.evaluate(kind, expression, JSON.stringify(scope)),
+    fingerprint: (text) => run.fingerprint(text),
     callbackId,
     async start(request) {
       const { fn, ...task } = request;

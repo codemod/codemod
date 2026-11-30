@@ -374,6 +374,102 @@ export default async function main() {
     );
 }
 
+/// A nested codemod's own `@secret` parameter, given a value the parent
+/// does not know as secret (here derived from its own secret), is never
+/// written down: not in the first record of the step that runs it (its key
+/// holds a fingerprint of the parameters), nor in the nested steps. A
+/// resume asks only for the parent's secret, and the nested codemod's
+/// finished step replays with its value.
+#[test]
+fn a_nested_codemods_secret_param_is_never_recorded_and_resumes_with_the_parents() {
+    const SEED: &str = "SENTINEL-param-seed-0009";
+    let derived: String = SEED.chars().rev().collect();
+    let store_dir = tempfile::tempdir().unwrap();
+    let store: Arc<dyn RunStore> = Arc::new(LocalStore::new(store_dir.path()));
+    let h = Harness::with(Arc::clone(&store), Arc::new(FixtureInteraction));
+    h.bundle_file(
+        "child/workflow.ts",
+        r#"
+import { step, shell, approval } from "codemod/workflow";
+import type { WorkflowContext } from "codemod/workflow";
+interface Params {
+  /** @secret */
+  token: string;
+}
+export default async function main({ params }: WorkflowContext<Params>) {
+  const printed = await step("Print", shell(`printf x >> count.txt; printf %s ${params.token}`));
+  await step(approval("go on"));
+  return { same: printed.stdout === params.token };
+}
+"#,
+    );
+    let report = h.start(
+        r#"
+import { step, codemod } from "codemod/workflow";
+import type { WorkflowContext } from "codemod/workflow";
+interface Params {
+  /** @secret */
+  seed: string;
+}
+export default async function main({ params }: WorkflowContext<Params>) {
+  const token = params.seed.split("").reverse().join("");
+  const nested = await step("Nested", codemod("./child", { params: { token } }));
+  return { same: nested.output.same };
+}
+"#,
+        json!({ "seed": SEED }),
+    );
+    assert!(
+        matches!(report.ending, codemod_workflow::Ending::AwaitingApproval(_)),
+        "{:?}",
+        report.ending
+    );
+    assert_eq!(h.read("count.txt"), "x");
+    // The raw run history, every line of every file.
+    let records = recorded(store_dir.path());
+    assert!(!records.contains(SEED), "{records}");
+    assert!(!records.contains(&derived), "{records}");
+    let steps =
+        std::fs::read_to_string(store_dir.path().join(&report.run.id).join("steps.jsonl")).unwrap();
+    let first = steps.lines().next().unwrap();
+    assert!(
+        first.contains("\"started\"") && first.contains("hmac-sha256:"),
+        "{first}"
+    );
+    assert!(!reported(&h.events).contains(&derived));
+
+    let resume = |params: Value| {
+        Engine::new(
+            Arc::clone(&store),
+            Arc::new(CollectEvents::default()),
+            Arc::new(NonInteractive { approve_all: true }),
+            Services::default(),
+        )
+        .resume_with(
+            &report.run.id,
+            ResumeOptions {
+                params: params.as_object().cloned().unwrap_or_default(),
+                ..Default::default()
+            },
+        )
+    };
+    // Only the parent's secret is asked for, not the nested codemod's.
+    let error = resume(json!({})).unwrap_err();
+    assert!(
+        error.to_string().contains("--param seed=") && !error.to_string().contains("token"),
+        "{error}"
+    );
+    let resumed = resume(json!({ "seed": SEED })).unwrap();
+    assert_eq!(
+        h.read("count.txt"),
+        "x",
+        "the nested step did not run again"
+    );
+    assert_eq!(output(&resumed).unwrap(), json!({ "same": true }));
+    let records = recorded(store_dir.path());
+    assert!(!records.contains(SEED) && !records.contains(&derived));
+}
+
 /// Answers every request with the headers it got, and sets a cookie.
 fn echo_server() -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

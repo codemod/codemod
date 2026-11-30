@@ -466,6 +466,23 @@ pub trait RunStore: Send + Sync {
     /// The journal's complete lines from `cursor` on (`0`: the start), and
     /// the cursor to read on from. Nothing when the run has no journal.
     fn read_journal(&self, run_id: &str, cursor: u64) -> StoreResult<(Vec<String>, u64)>;
+
+    /// A random key kept by the store and never in a run's records, for
+    /// fingerprints of values a step key must not hold (a nested codemod's
+    /// parameters): the same for every run in the store. By default, one
+    /// key for this process, so a resume in another process sees other
+    /// fingerprints (the step runs again) rather than none.
+    fn local_key(&self) -> StoreResult<Vec<u8>> {
+        static KEY: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+        Ok(KEY.get_or_init(random_key).clone())
+    }
+}
+
+/// 32 random bytes.
+pub fn random_key() -> Vec<u8> {
+    let mut key = uuid::Uuid::new_v4().as_bytes().to_vec();
+    key.extend_from_slice(uuid::Uuid::new_v4().as_bytes());
+    key
 }
 
 /// Whether `name` can name an event: letters, digits, `.`, `_` and `-`, up
@@ -1440,6 +1457,57 @@ impl RunStore for LocalStore {
             }
         }
         Ok(None)
+    }
+
+    /// `<root>/.local-key`, private to the user, created on first use. Runs
+    /// are directories with a `run.json`, so it is never listed as one.
+    fn local_key(&self) -> StoreResult<Vec<u8>> {
+        use std::io::Write as _;
+        let path = self.root.join(".local-key");
+        let io = |path: &Path, source| StoreError::Io {
+            path: path.to_path_buf(),
+            source,
+        };
+        let read = |path: &Path| -> StoreResult<Option<Vec<u8>>> {
+            match fs::read(path) {
+                Ok(key) if key.len() >= 32 => Ok(Some(key)),
+                Ok(_) => Err(io(
+                    path,
+                    std::io::Error::new(std::io::ErrorKind::InvalidData, "the key is too short"),
+                )),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(source) => Err(io(path, source)),
+            }
+        };
+        if let Some(key) = read(&path)? {
+            return Ok(key);
+        }
+        Self::create_dir_durable(&self.root).map_err(|e| io(&self.root, e))?;
+        // Written whole under another name, then linked into place, which
+        // fails if another process got there first: its key is the one.
+        let key = random_key();
+        let staged = self
+            .root
+            .join(format!(".local-key.{}", uuid::Uuid::new_v4().simple()));
+        let mut file = Self::private_file_options()
+            .write(true)
+            .create_new(true)
+            .open(&staged)
+            .map_err(|e| io(&staged, e))?;
+        let written = file.write_all(&key).and_then(|()| file.sync_all());
+        drop(file);
+        let linked = written.and_then(|()| fs::hard_link(&staged, &path));
+        let _ = fs::remove_file(&staged);
+        match linked {
+            Ok(()) => {
+                let _ = Self::sync_parent(&path);
+                Ok(key)
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                read(&path)?.ok_or_else(|| io(&path, error))
+            }
+            Err(error) => Err(io(&path, error)),
+        }
     }
 }
 

@@ -123,6 +123,8 @@ export interface NativeRun {
   stop(): void;
   /** Evaluate a workflow.yaml `${{ }}` expression; `scope` is JSON. */
   evaluate(kind: string, expression: string, scope: string): unknown;
+  /** A fingerprint of `text`, keyed by the run store's local key. */
+  fingerprint(text: string): string;
   /** Run a host task (a `StartRequest` as JSON). Rejects with `{ name, message }` as JSON in the message. */
   runTask(request: string): Promise<Outcome>;
   /** The files a `forEachFile` selector (as JSON) picks. */

@@ -113,9 +113,19 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
         Arc::clone(&task.cancel),
     );
     child.trusted = nested_trust(run.trusted, local);
-    // The nested workflow's own secret parameters are kept out too.
-    run.redactor
-        .add_params(&crate::params::secret_params(&workflow_path), &child.params);
+    // The nested workflow's own secret parameters are kept out too, from
+    // before anything of the child is recorded (the parent's step key holds
+    // only a fingerprint of the parameters). They are the child's: scoped
+    // to this step, not the run's secret parameters.
+    let scope = child.run_id.split_once('~').map_or_else(
+        || task.position.to_string(),
+        |(_, path)| path.replace('~', "-"),
+    );
+    run.redactor.add_nested_params(
+        &scope,
+        &crate::params::secret_params(&workflow_path),
+        &child.params,
+    );
     let child = Arc::new(child);
     let observer = run.services.nested_observer.clone();
     if let (Some(observer), Some(nested)) = (&observer, &nested_run) {

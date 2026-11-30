@@ -31,6 +31,7 @@ const runtime = createRuntime({
   advanceClock: (ms) => raw.advanceClock(ms),
   testPlan: () => JSON.parse(raw.testPlan()),
   stop: () => raw.stop(),
+  fingerprint: (text) => raw.fingerprint(text),
   evaluate: (kind, expression, scope) =>
     JSON.parse(raw.evaluate(kind, expression, JSON.stringify(scope))),
   // Callbacks are extracted by the build here, so no request carries a function.
