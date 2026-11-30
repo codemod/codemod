@@ -12,7 +12,7 @@ Semantic analysis enables your codemods to understand symbol relationships in co
 
 ## When to enable it
 
-Pattern matching alone is not enough when **symbol origin** matters. Use the `jssg` task's `semanticAnalysis` option in `workflow.ts` (`"file"` by default; `"workspace"` when you need cross-file resolution). In legacy YAML, set `semantic_analysis` on the `js-ast-grep` step. Check symbol origin before you ship if any of these are true:
+Pattern matching alone is not enough when **symbol origin** matters. In `workflow.ts`, set `semanticAnalysis` in the `forEachFile` selector (`"file"` by default; `"workspace"` when you need cross-file resolution) and call `parse(file)` in the callback. In legacy YAML, set `semantic_analysis` on the `js-ast-grep` step. Check symbol origin before you ship if any of these are true:
 
 | Risk | Example | What to do |
 | --- | --- | --- |
@@ -189,57 +189,74 @@ if (def && def.root.filename() !== root.filename()) {
 
 ### Via Workflow Configuration (Recommended)
 
-The recommended way to use semantic analysis is through workflow files. Create a `workflow.yaml` that references your codemod script:
+The recommended way to use semantic analysis is a `workflow.ts`: set `semanticAnalysis` in the `forEachFile` selector, and call `parse(file)` in the callback to get a root whose nodes have `definition()` and `references()`. A legacy `workflow.yaml` sets `semantic_analysis` on its `js-ast-grep` step.
 
 <CodeGroup>
-```yaml workflow.yaml (File Scope)
-version: "1"
-nodes:
-  transform:
-    js-ast-grep:
-      js_file: scripts/codemod.ts
-      semantic_analysis: file
+```ts workflow.ts
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import transform from "./scripts/codemod.ts";
+
+export default async function main() {
+  await step(
+    "Transform",
+    forEachFile(
+      { include: "src/**/*.ts", language: "typescript", semanticAnalysis: "workspace" },
+      (file) => {
+        const edited = transform(parse(file));
+        if (edited != null) file.write(edited);
+      },
+    ),
+  );
+}
 ```
 
-```yaml workflow.yaml (Workspace Scope)
-version: "1"
-nodes:
-  transform:
-    js-ast-grep:
-      js_file: scripts/codemod.ts
-      semantic_analysis: workspace
+```ts workflow.ts (Custom Root)
+forEachFile(
+  {
+    include: "packages/app/**/*.ts",
+    language: "typescript",
+    semanticAnalysis: { mode: "workspace", root: "packages/app" },
+  },
+  (file) => {
+    // ...
+  },
+);
 ```
 
-```yaml workflow.yaml (Custom Root)
+```yaml workflow.yaml (legacy)
 version: "1"
 nodes:
-  transform:
-    js-ast-grep:
-      js_file: scripts/codemod.ts
-      semantic_analysis:
-        mode: workspace
-        root: ./path/to/workspace
+  - id: transform
+    name: Transform
+    steps:
+      - name: Run the codemod
+        js-ast-grep:
+          js_file: scripts/codemod.ts
+          language: typescript
+          semantic_analysis: workspace
 ```
 
 </CodeGroup>
 
-<ParamField path="semantic_analysis" type="string | object">
-Configure semantic analysis mode. Can be:
+<ParamField path="semanticAnalysis" type="string | object">
+Configure semantic analysis mode (`semantic_analysis` in legacy YAML). Can be:
 - `"file"` — Single-file analysis (default)
 - `"workspace"` — Workspace-wide analysis using the target path
-- `{ mode: "workspace", root: "./path" }` — Workspace-wide with custom root
+- `{ mode: "workspace", root: "./path" }` — Workspace-wide with a custom root, which must be a directory inside the target
+- `"none"` — No analysis
 
-In `workflow.ts`, the `jssg` task's `semanticAnalysis` option takes the same values, and `"none"` turns analysis off.
+Semantic analysis reads only files inside the target.
 </ParamField>
 
 **Run the workflow:**
 
 ```bash
-npx codemod workflow run -w /path/to/codemod/workflow.yaml -t /path/to/target
+npx codemod workflow run -w /path/to/codemod/workflow.ts -t /path/to/target
 ```
 
 <ParamField path="-w, --workflow" type="PATH">
-  Path to the workflow YAML file.
+  Path to the workflow file (`workflow.ts`, or a legacy `workflow.yaml`).
 </ParamField>
 
 <ParamField path="-t, --target" type="PATH">
@@ -346,65 +363,46 @@ export function Dashboard({ events }) {
 
 </CodeGroup>
 
-**Codemod and workflow:**
+**Workflow:**
 
-<CodeGroup>
-```typescript scripts/rename-format-date.ts
-export default function transform(root) {
-  const rootNode = root.root();
-  const currentFile = root.filename();
+Each file renames its own uses of `formatDate`: the identifiers whose definition is the function in `src/utils/date.ts`, directly or through an import. A callback changes only its own file, so the declaration, the imports and the calls are each renamed by the callback for their file, and a different `formatDate` is left alone.
 
-  // Find the function declaration we want to rename
-  const funcDeclName = rootNode.find({
-    rule: {
-      pattern: "formatDate",
-      inside: {
-        pattern: "export function formatDate($$$PARAMS) { $$$BODY }",
-        stopBy: {
-          kind: "export_statement",
-        },
-      },
-    },
-  });
+```ts workflow.ts
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import type { SgNode } from "codemod/ast-grep";
 
-  if (!funcDeclName) return null;
-
-  // Find all references across the workspace
-  const refs = funcDeclName.references();
-  const currentFileEdits = [];
-
-  for (const fileRef of refs) {
-    const edits = fileRef.nodes.map((node) => node.replace("formatDateTime"));
-
-    if (fileRef.root.filename() === currentFile) {
-      currentFileEdits.push(...edits);
-    } else {
-      // Write changes to other files
-      const newContent = fileRef.root.root().commitEdits(edits);
-      fileRef.root.write(newContent);
-    }
-  }
-
-  return rootNode.commitEdits(currentFileEdits);
+/** Whether `node` names the `formatDate` declared in src/utils/date.ts. */
+function isDateUtil(node: SgNode): boolean {
+  const found = node.definition();
+  if (!found) return false;
+  if (found.root.filename().endsWith("utils/date.ts")) return true;
+  // A use of an imported name is defined by its import, which leads on.
+  return found.node.definition()?.root.filename().endsWith("utils/date.ts") ?? false;
 }
 
+export default async function main() {
+  await step(
+    "Rename formatDate",
+    forEachFile(
+      { include: "**/*.{ts,tsx}", language: "tsx", semanticAnalysis: "workspace" },
+      (file) => {
+        const root = parse(file).root();
+        const edits = root
+          .findAll({ rule: { kind: "identifier", regex: "^formatDate$" } })
+          .filter(isDateUtil)
+          .map((node) => node.replace("formatDateTime"));
+        if (edits.length > 0) file.write(root.commitEdits(edits));
+      },
+    ),
+  );
+}
 ```
-
-```yaml workflow.yaml
-version: "1"
-nodes:
-  rename-format-date:
-    js-ast-grep:
-      js_file: scripts/rename-format-date.ts
-      semantic_analysis: workspace
-```
-
-</CodeGroup>
 
 **Run the workflow:**
 
 ```bash
-npx codemod workflow run -w /path/to/codemod/workflow.yaml -t ./src
+npx codemod workflow run -w /path/to/codemod/workflow.ts -t ./src
 ```
 
 **Result:**
@@ -542,10 +540,14 @@ export default function transform(root) {
 ```yaml workflow.yaml
 version: "1"
 nodes:
-  analyze-user-class:
-    js-ast-grep:
-      js_file: scripts/analyze-user-class.ts
-      semantic_analysis: workspace
+  - id: analyze-user-class
+    name: Analyze user class
+    steps:
+      - name: Analyze user class
+        js-ast-grep:
+          js_file: scripts/analyze-user-class.ts
+          language: python
+          semantic_analysis: workspace
 ```
 
 </CodeGroup>
@@ -653,10 +655,14 @@ return null;
 ```yaml workflow.yaml
 version: "1"
 nodes:
-  trace-imports:
-    js-ast-grep:
-      js_file: scripts/trace-external-imports.ts
-      semantic_analysis: workspace
+  - id: trace-imports
+    name: Trace imports
+    steps:
+      - name: Trace imports
+        js-ast-grep:
+          js_file: scripts/trace-external-imports.ts
+          language: typescript
+          semantic_analysis: workspace
 ```
 
 </CodeGroup>
@@ -764,10 +770,14 @@ export default function transform(root) {
 ```yaml workflow.yaml
 version: "1"
 nodes:
-  rename-constant:
-    js-ast-grep:
-      js_file: scripts/rename-constant.ts
-      semantic_analysis: workspace
+  - id: rename-constant
+    name: Rename constant
+    steps:
+      - name: Rename constant
+        js-ast-grep:
+          js_file: scripts/rename-constant.ts
+          language: typescript
+          semantic_analysis: workspace
 ```
 
 </CodeGroup>
@@ -828,10 +838,14 @@ File scope analysis is faster and doesn't require workspace configuration. Use i
 ```yaml workflow.yaml
 version: "1"
 nodes:
-  transform:
-    js-ast-grep:
-      js_file: scripts/codemod.ts
-      semantic_analysis: file # Fast, single-file analysis
+  - id: transform
+    name: Transform
+    steps:
+      - name: Transform
+        js-ast-grep:
+          js_file: scripts/codemod.ts
+          language: typescript
+          semantic_analysis: file # Fast, single-file analysis
 ```
 
 </Accordion>
@@ -904,10 +918,14 @@ Ensure you're using workspace scope mode in your workflow:
 ```yaml workflow.yaml
 version: "1"
 nodes:
-  transform:
-    js-ast-grep:
-      js_file: scripts/codemod.ts
-      semantic_analysis: workspace
+  - id: transform
+    name: Transform
+    steps:
+      - name: Transform
+        js-ast-grep:
+          js_file: scripts/codemod.ts
+          language: typescript
+          semantic_analysis: workspace
 ```
 
 Then run:
