@@ -141,11 +141,16 @@ function ownVersion() {
 
 /**
  * Whether a bare `codemod` re-runs as `codemod@latest`, the newest release.
- * A prerelease (`2.0.0-alpha.7`) runs itself: `latest` is another release
- * line, which would not run its packages.
+ * A prerelease (`2.0.0-alpha.7`) and any 2.x or newer release run themselves:
+ * `latest` may be another release line (1.x while 2.0 is on `next`), which
+ * would not run their packages.
  */
 function shouldBootstrapLatestNoCommand(argv, env = process.env, version = ownVersion()) {
-  return argv.length === 0 && !env[CODEMOD_BOOTSTRAPPED_ENV] && !version.includes("-");
+  if (argv.length !== 0 || env[CODEMOD_BOOTSTRAPPED_ENV] || version.includes("-")) {
+    return false;
+  }
+  const major = Number.parseInt(version.split(".")[0], 10);
+  return !(Number.isFinite(major) && major >= 2);
 }
 
 function spawnLatestCli({ env = process.env, platform = process.platform, spawnImpl = spawn }) {
@@ -175,8 +180,9 @@ function run({
   platform = process.platform,
   spawnImpl = spawn,
   resolveBinaryPathImpl = resolveBinaryPath,
+  version = ownVersion(),
 } = {}) {
-  if (shouldBootstrapLatestNoCommand(argv, env)) {
+  if (shouldBootstrapLatestNoCommand(argv, env, version)) {
     return spawnLatestCli({ env, platform, spawnImpl });
   }
 

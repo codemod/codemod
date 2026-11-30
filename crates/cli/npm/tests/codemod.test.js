@@ -38,6 +38,37 @@ test("a prerelease never bootstraps codemod@latest, another release line", () =>
   assert.equal(shouldBootstrapLatestNoCommand([], {}, "1.18.7"), true);
 });
 
+test("a stable 2.x release never bootstraps codemod@latest", () => {
+  // While 2.0 is on `next`, `latest` is 1.x: a bare 2.0.0 must run itself.
+  assert.equal(shouldBootstrapLatestNoCommand([], {}, "2.0.0"), false);
+  assert.equal(shouldBootstrapLatestNoCommand([], {}, "2.3.1"), false);
+  assert.equal(shouldBootstrapLatestNoCommand([], {}, "10.0.0"), false);
+});
+
+test("run with no arguments on 2.0.0 runs its own installed binary", () => {
+  const calls = [];
+  const fakeChild = new EventEmitter();
+
+  run({
+    argv: [],
+    env: { PATH: process.env.PATH || "" },
+    platform: "linux",
+    version: "2.0.0",
+    spawnImpl(command, args, options) {
+      calls.push({ command, args, options });
+      return fakeChild;
+    },
+    resolveBinaryPathImpl() {
+      return { binaryPath: "/tmp/codemod" };
+    },
+  });
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].command, "/tmp/codemod");
+  assert.deepEqual(calls[0].args, []);
+  assert.deepEqual(calls[0].options, { stdio: "inherit" });
+});
+
 test("latest bootstrap args target codemod@latest with prefer-online", () => {
   assert.deepEqual(latestBootstrapArgs(), [
     "exec",
@@ -63,6 +94,7 @@ test("run bootstraps bare no-command invocation through npm exec", () => {
     argv: [],
     env: { PATH: process.env.PATH || "" },
     platform: "linux",
+    version: "1.18.7",
     spawnImpl(command, args, options) {
       calls.push({ command, args, options });
       return fakeChild;

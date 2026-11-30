@@ -49,6 +49,16 @@ if [[ "${version%$'\r'}" != "codemod $RELEASE_VERSION" ]]; then
 fi
 printf '%s\n' "$version"
 
+# A bare `codemod` must run this release, not re-run as `codemod@latest`
+# (another release line while 2.x is on `next`). Without a terminal it prints
+# next steps pinned to the running version and exits non-zero.
+bare=$(npx --yes "codemod@$RELEASE_VERSION" </dev/null 2>&1 || true)
+if [[ "$bare" != *"No command provided."* || "$bare" != *"codemod@$RELEASE_VERSION "* ]]; then
+  echo "::error::Bare codemod@$RELEASE_VERSION did not run its own binary:"
+  printf '%s\n' "$bare"
+  exit 1
+fi
+
 # Keep the workflow outside the target, and commit the input so the target
 # is clean when the workflow writes. No registry workflow or shell step.
 cat > ../workflow.ts <<'TS'
