@@ -7,7 +7,7 @@ description: "What changes when you move from the 1.x CLI to 2.0: commands and f
 Codemod 2.0 runs workflows written in TypeScript (`workflow.ts`). Packages written for 1.x, with a `workflow.yaml`, keep running: you don't have to change them. This page lists what changes for the people who **run** codemods and for the people who **write** them.
 
 <Note>
-Until 2.0 is stable, `npx codemod@next` is still 1.x. Use `npx codemod@next` (or pin a version, such as `npx codemod@2.0.0-alpha.9`) to get 2.0.
+Codemod 2.0 is published on npm under the `next` tag, and `latest` is still 1.x. Run 2.0 with `npx codemod@next`, or pin a version such as `npx codemod@2.0.0`.
 </Note>
 
 ## If you run codemods
@@ -25,7 +25,7 @@ The CLI translates the workflow in memory and runs it with 1.x compatibility for
 
 A few 1.x features run differently. The full list is in [What behaves differently](/community/workflows/migrate#what-behaves-differently). The ones you are most likely to notice:
 
-- **Steps with `runtime: docker` or `runtime: podman` are refused.** The CLI refuses the workflow before running any steps and names the node or template. Use [`codemod run --v1 <package>`](/community/workflows/migrate#running-a-package-with-codemod-1x) if the workflow needs the 1.x runner. Earlier 2.0 alphas ran those steps directly on your machine without a warning.
+- **Steps with `runtime: docker` or `runtime: podman` are refused.** The CLI refuses the workflow before running any steps and names the node or template. Use [`codemod run --v1 <package>`](/community/workflows/migrate#running-a-package-with-codemod-1x) if the workflow needs the 1.x runner.
 - **Semantic analysis is on by default** in `js-ast-grep` steps, so `definition()` and `references()` now return results in workflows.
 - **`$STATE_OUTPUTS` in shell steps needs a POSIX shell.** On Windows, a workflow that uses it fails before any step runs.
 
@@ -56,7 +56,7 @@ New in 2.0: `workflow status --format json`, `workflow list --format json`, `wor
 | `0` | The run finished. |
 | `1` | The run failed, or was paused, canceled or rejected. |
 | `2` | The run finished but some files failed, or the workflow called `fail()`. |
-| `3` | The run stopped at an approval and is waiting (`--no-interactive`). On alpha.9 this exits `0`. |
+| `3` | The run stopped at an approval and is waiting (`--no-interactive`). |
 
 See [Exit codes](/community/workflows/exit-codes) for the details.
 
@@ -136,5 +136,5 @@ Workflow runs still accept `--allow-fetch`, `--allow-fs` and `--allow-child-proc
 
 - Import modules as `codemod/workflow`, `codemod/ast-grep` and so on. The `codemod:` spelling still works.
 - In TypeScript workflows, `getState`, `setState` and `$STATE_OUTPUTS` are replaced by passing step results to later steps. See [Values between steps](/community/workflows/reference#values-between-steps).
-- A parameter you declare as `string` arrives as a string, even when it looks like a number (`--param version=19` gives `"19"`). Earlier alphas parsed it as JSON.
+- A parameter you declare as `string` arrives as a string, even when it looks like a number (`--param version=19` gives `"19"`). 1.x parsed it as JSON.
 - Add `codemod` as a dev dependency (`npm install --save-dev codemod@next`) so your editor knows the workflow types.

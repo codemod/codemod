@@ -15,7 +15,7 @@ description: "What each exit code of codemod workflow run, workflow resume and c
 | other | `failed` | The workflow called `fail(message, { exitCode })` with that code (1 to 125). | Depends on the workflow. |
 
 <Note>
-Up to 2.0.0-alpha.9, a run waiting at an approval exits `0`. From alpha.10 it exits `3`, so a CI job no longer passes with half a migration done. To get past approvals in CI, pass `--approve` on `workflow run`.
+A run waiting at an approval exits `3`, not `0`, so a CI job doesn't pass with half a migration done. To get past approvals in CI, pass `--approve` on `workflow run`.
 </Note>
 
 A workflow can also deliberately return `3` with `fail()`. Read the error and check `workflow status` to distinguish it from an approval or interrupted step that needs input.

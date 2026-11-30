@@ -78,7 +78,7 @@ Codemod packages use a workflow-first model and can be:
 - **Skill-only**: a `workflow.yaml` with `install-skill` steps and no executable steps, with authored skill files under `agents/skill/<skill-name>/`.
 - **Workflow + skill**: executable steps and `install-skill` steps, with authored skill files under `agents/skill/<skill-name>/`. The `install-skill` steps are in a `workflow.yaml`, one of the package's [workflows](#multiple-workflows-per-package) next to its `workflow.ts`.
 
-`install-skill` is a `workflow.yaml` step: `workflow.ts` has no function for it. The 2.0 alphas had `installSkill` in `codemod/workflow`; a `workflow.ts` that imports it no longer builds, and the error says to keep the step in a `workflow.yaml` (see the [changelog](/community/workflows/changelog)).
+`install-skill` is a `workflow.yaml` step: `workflow.ts` has no function for it. A `workflow.ts` that imports `installSkill` from `codemod/workflow` doesn't build, and the error says to keep the step in a `workflow.yaml`.
 
 ### Package skills
 

@@ -25,7 +25,7 @@ import type { Command, Event, Hello, Line } from "codemod/protocol";
 The first line is `hello`. It names the run before anything happens, so a client can attach, cancel or resume it later:
 
 ```json
-{"event":"hello","protocol":1,"cli":"2.0.0-alpha.9","run_id":"8c7000b1-…","mode":"run","dry_run":false,
+{"event":"hello","protocol":1,"cli":"2.0.0","run_id":"8c7000b1-…","mode":"run","dry_run":false,
  "workflow":"/work/codemod/workflow.ts","target":"/work/app",
  "settings":{"capabilities":["fs"],"managed_git":false,"agent":null,"decision_model":"systemone/jev-latest","approve_all":false,"approved":[]},
  "commands":["answer","approve","reject","stop"]}

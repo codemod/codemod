@@ -43,7 +43,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npx codemod@2.0.0-alpha.9 workflow run -w ./codemods/migrate --target . --no-interactive --approve
+      - run: npx codemod@2.0.0 workflow run -w ./codemods/migrate --target . --no-interactive --approve
       - run: git diff --stat
 ```
 

@@ -585,7 +585,6 @@ If the process stopped before saving the outcome of a shell, agent, git, pull re
 - `--skip-step <STEP_ID>` does not run the step again or undo what it did. The step returns `null`, so the workflow must be able to continue without its result.
 
 Use the step's numeric position from `workflow status`. Repeat the flags to make a choice for each interrupted step.
-Runs interrupted before alpha.11 have no started markers, so check for side effects before resuming one.
 
 <ResponseField name="-i, --id <ID>" type="string" required>
   Run ID, from `workflow list` or the end of a failed run's output.
@@ -724,7 +723,7 @@ npx codemod@next workflow status -i <ID> --format json
 </ResponseField>
 
 <ResponseField name="--format <text|json>" type="string">
-  `json` prints the run as one JSON object: `id`, `name`, `workflow`, `target`, `params`, `status`, `startedAt`, `endedAt`, `durationMs`, `awaiting` and `question` (what the approval it waits for asks, and its id), `error`, `output` (what the workflow returned or gave `fail()`), `exitCode` (from `fail()`, else `null`), `codemodVersion` (the version that last ran it; `null` for runs from 2.0.0-alpha.9 or before), `failedFiles`, and `steps`, each with `position`, `label`, `kind`, `status`, `error`, `result`, `finishedAt`, `durationMs`, `attempts` (how many times it ran, `1` unless it was retried) and `files` (`{ failed, total }` for a step that works on files: `forEachFile`, `astGrep`, a nested `codemod`; `null` for other steps).
+  `json` prints the run as one JSON object: `id`, `name`, `workflow`, `target`, `params`, `status`, `startedAt`, `endedAt`, `durationMs`, `awaiting` and `question` (what the approval it waits for asks, and its id), `error`, `output` (what the workflow returned or gave `fail()`), `exitCode` (from `fail()`, else `null`), `codemodVersion` (the version that last ran it, or `null` if the run didn't record one), `failedFiles`, and `steps`, each with `position`, `label`, `kind`, `status`, `error`, `result`, `finishedAt`, `durationMs`, `attempts` (how many times it ran, `1` unless it was retried) and `files` (`{ failed, total }` for a step that works on files: `forEachFile`, `astGrep`, a nested `codemod`; `null` for other steps).
 </ResponseField>
 
 **`workflow list`**

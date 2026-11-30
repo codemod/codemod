@@ -774,7 +774,7 @@ declare module "codemod:workflow" {
      * are listed; files in `failures` are not.
      *
      * A resumed run replays steps as they were recorded: a step recorded by
-     * an earlier 2.0 alpha has none, so check for it there.
+     * a 2.0 prerelease has none, so check for it there.
      */
     matchesByFile: AstGrepFileMatches[];
   }

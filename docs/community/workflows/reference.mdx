@@ -475,7 +475,7 @@ result.findings;
 Without `findings`, nothing per match is kept: the step only adds up the counts.
 
 <Note>
-A resumed run replays a finished step's result as it was recorded. An `astGrep` step recorded by an earlier 2.0 alpha has no `matchesByFile` (nor `findings` or `reduced`), even though the types now say it does: check for it before using it, or start a new run to get the counts. Changing the step (its rules, selector or options) runs it again.
+A resumed run replays a finished step's result as it was recorded. An `astGrep` step recorded by a 2.0 prerelease has no `matchesByFile` (nor `findings` or `reduced`), even though the types now say it does: check for it before using it, or start a new run to get the counts. Changing the step (its rules, selector or options) runs it again.
 </Note>
 
 #### Reducing per-file counts
@@ -1032,7 +1032,7 @@ A step's result is saved with the step, so it comes back when the step is replay
 
 The default export receives `{ params, target, dryRun }`. Pass parameters with `--param key=value`.
 
-Declare them in a `Params` interface, with `WorkflowContext<Params>`, and each value arrives as its declared type: a `string` parameter stays a string (`--param version=19` gives `"19"`), while other parameters use JSON parsing when possible (`--param max=5` gives `5`). `codemod workflow inspect` lists the declared parameters. Up to alpha.9, every value that parsed as JSON arrived parsed, whatever its declared type.
+Declare them in a `Params` interface, with `WorkflowContext<Params>`, and each value arrives as its declared type: a `string` parameter stays a string (`--param version=19` gives `"19"`), while other parameters use JSON parsing when possible (`--param max=5` gives `5`). `codemod workflow inspect` lists the declared parameters.
 
 ```ts
 export default async function main({ params }: { params: { team?: string } }) {
