@@ -508,7 +508,36 @@ fn process_alive(pid: u32) -> bool {
         let result = unsafe { libc::kill(pid, 0) };
         result == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        type Handle = *mut std::ffi::c_void;
+        const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+        const STILL_ACTIVE: u32 = 259;
+        const ERROR_ACCESS_DENIED: i32 = 5;
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
+            fn GetExitCodeProcess(process: Handle, code: *mut u32) -> i32;
+            fn CloseHandle(handle: Handle) -> i32;
+        }
+        // SAFETY: OpenProcess only reads its arguments; a null handle is
+        // checked before use.
+        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if handle.is_null() {
+            // Access denied means it exists (a protected process); anything
+            // else (an invalid parameter) means there is no such process.
+            return std::io::Error::last_os_error().raw_os_error() == Some(ERROR_ACCESS_DENIED);
+        }
+        let mut code = 0u32;
+        // SAFETY: `handle` is a valid process handle, closed right after.
+        let read = unsafe { GetExitCodeProcess(handle, &mut code) };
+        // SAFETY: as above; it is not used again.
+        unsafe { CloseHandle(handle) };
+        // An exited process keeps its id while handles to it are open, so
+        // its exit code tells, not whether it can be opened.
+        read == 0 || code == STILL_ACTIVE
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = pid;
         true
@@ -998,10 +1027,32 @@ impl Drop for PidLease {
     }
 }
 
+/// A target's lock file, locked, and the file beside it that names the
+/// holder. The holder file goes first, while the lock is still held, so the
+/// next run never has its own removed.
+struct TargetLease {
+    holder_path: PathBuf,
+    _file: fs::File,
+}
+
+impl RunLease for TargetLease {}
+
+impl Drop for TargetLease {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.holder_path);
+    }
+}
+
 impl LocalStore {
     /// `<root>/.targets/<hash>.lock`: one per target, outside the runs.
     fn target_lock_path(&self, target: &Path) -> PathBuf {
         self.root.join(".targets").join(target_lock_name(target))
+    }
+
+    /// `<root>/.targets/<hash>.json`: the run holding the target, readable
+    /// while its lock file is locked (Windows does not allow reading that).
+    fn target_holder_path(lock_path: &Path) -> PathBuf {
+        lock_path.with_extension("json")
     }
 
     /// Take a target where file locks are not supported: by the process id
@@ -1208,16 +1259,31 @@ impl RunStore for LocalStore {
                 )
                 .map_err(io)?;
                 file.flush().map_err(io)?;
-                Ok(Ok(Box::new(LocalLease { _file: file })))
+                // Windows locks are mandatory: no one else can read the
+                // locked file, so the holder is also named beside it.
+                let holder_path = Self::target_holder_path(&path);
+                Self::write_json(&holder_path, &holder)?;
+                Ok(Ok(Box::new(TargetLease {
+                    holder_path,
+                    _file: file,
+                })))
             }
             Err(fs::TryLockError::WouldBlock) => {
-                let mut text = String::new();
-                let _ = file.read_to_string(&mut text);
-                let held = serde_json::from_str(&text).unwrap_or(TargetHolder {
-                    run_id: "unknown".to_string(),
-                    pid: None,
-                    target: target.to_path_buf(),
-                });
+                let held = Self::read_json::<TargetHolder>(&Self::target_holder_path(&path))
+                    .ok()
+                    .flatten()
+                    .or_else(|| {
+                        // Where locks are advisory (and from a version
+                        // that wrote only the lock file).
+                        let mut text = String::new();
+                        file.read_to_string(&mut text).ok()?;
+                        serde_json::from_str(&text).ok()
+                    })
+                    .unwrap_or(TargetHolder {
+                        run_id: "unknown".to_string(),
+                        pid: None,
+                        target: target.to_path_buf(),
+                    });
                 Ok(Err(held))
             }
             // No file locks here (some network file systems): by process id.
@@ -1712,7 +1778,12 @@ mod tests {
         .unwrap();
         let lease = store.lock_target(target, "c").unwrap();
         assert!(lease.is_ok());
-        assert!(fs::read_to_string(&path).unwrap().contains("\"c\""));
+        // Another process sees the new holder (the locked file itself is
+        // unreadable to others on Windows).
+        let held = store.lock_target(target, "d").unwrap().err().unwrap();
+        assert_eq!(held.run_id, "c");
+        drop(lease);
+        assert!(!LocalStore::target_holder_path(&path).exists());
     }
 
     #[test]
