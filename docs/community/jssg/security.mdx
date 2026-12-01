@@ -306,15 +306,24 @@ codemod workflow run --allow-fs --allow-fetch --allow-child-process -w path/to/w
 
 ### CI and headless runs
 
-In non-interactive runs, manifest-requested unsafe capabilities are removed unless you explicitly grant them with CLI flags. Grant only the capabilities the reviewed transform needs:
+When you run a registry package (`codemod run`) or a workflow (`codemod workflow run`) with `--no-interactive`, unsafe capabilities requested by `codemod.yaml` are removed unless you explicitly grant them with CLI flags. Grant only the capabilities the reviewed transform needs:
 
 ```bash
-npx codemod jssg run ./scripts/codemod.ts --target ./src --language tsx \
+npx codemod workflow run -w ./workflow.yaml --target ./src \
   --no-interactive --allow-fetch
 ```
 
 <Warning>
-  **Dry-run is not a side-effect sandbox.** Transform writes through the curated filesystem are virtualized, and unrestricted `fs` is not enabled during dry-run. Explicitly granted network requests and child processes can still run and cause external or real-disk side effects. Review those operations before combining `--dry-run` with unsafe capabilities.
+  Direct `codemod jssg run` does not apply this filtering. It grants every capability listed in the `codemod.yaml` found in the script's directory or its parents, without prompting, and CLI flags only add capabilities; they cannot revoke ones the manifest requests. Review the manifest's `capabilities` before running a codemod directly.
+</Warning>
+
+<Warning>
+  **Dry-run is not a side-effect sandbox.** In `workflow run --dry-run`, writes that per-file `js-ast-grep` transforms make through the curated filesystem are virtualized, and unrestricted `fs` is not enabled. Explicitly granted network requests and child processes can still run and cause external or real-disk side effects. Two paths have no filesystem virtualization at all:
+
+  - Custom shard functions still execute during dry-run, with real-disk filesystem access (unrestricted when `fs` is granted).
+  - Direct `codemod jssg run --dry-run` withholds the edits a transform returns, but direct filesystem writes such as `writeFileSync` still reach disk.
+
+  Review those operations before relying on `--dry-run`.
 </Warning>
 
 ## Best practices
