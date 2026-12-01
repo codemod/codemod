@@ -980,6 +980,11 @@ declare module "codemod:ast-grep" {
    * `boundary` (sources only): the value comes from outside the analyzed
    * code (a parameter, an import, a global, `this`, a call result), so the
    * trail ends here. "Unknown", not "safe".
+   * `stop` (uses only): an argument the called function neither returns nor
+   * keeps, so the call's result doesn't carry the value; `crawl` keeps the
+   * edge and goes no further.
+   * `crossing` (`calls` and `returns` only): `"into"` a called function, or
+   * `"out"` of a function to its callers.
    */
   export interface FlowMeta {
     kind: FlowNodeKind;
@@ -987,12 +992,27 @@ declare module "codemod:ast-grep" {
     name: string | null;
     index: number | null;
     boundary: boolean;
+    stop?: true;
+    crossing?: "into" | "out";
   }
 
-  /** `dataflow(lang)`: where a value comes from one hop back, and where it goes one hop on. */
+  /**
+   * `dataflow(lang)`: where a value comes from one hop back, and where it goes
+   * one hop on. `sources` and `uses` stay in the function; `calls` (with
+   * `uses`) and `returns` (with `sources`) are the hops across calls:
+   *
+   * ```ts
+   * const { uses, calls } = dataflow("typescript");
+   * // Into the functions the value is passed to, and back only to the call
+   * // it went in by.
+   * const reached = await crawl([uses, calls], node);
+   * ```
+   */
   export function dataflow(language: AnalysisLanguage): {
     sources: Lookup<SgNode, SgNode, FlowMeta>;
     uses: Lookup<SgNode, SgNode, FlowMeta>;
+    calls: Lookup<SgNode, SgNode, FlowMeta>;
+    returns: Lookup<SgNode, SgNode, FlowMeta>;
   };
 
   /**

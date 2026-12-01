@@ -1772,6 +1772,7 @@ impl<'js> SgNodeRjs<'js> {
                     "maxCallers",
                     "oneHop",
                     "acrossCalls",
+                    "callSteps",
                 ],
             )? {
                 if let Some(one_hop) = opts.get::<_, Option<bool>>("oneHop")? {
@@ -1779,6 +1780,9 @@ impl<'js> SgNodeRjs<'js> {
                 }
                 if let Some(across) = opts.get::<_, Option<bool>>("acrossCalls")? {
                     flow_options.across_calls = across;
+                }
+                if let Some(call_steps) = opts.get::<_, Option<bool>>("callSteps")? {
+                    flow_options.call_steps = call_steps;
                 }
                 if let Some(through_calls) = opts.get::<_, Option<bool>>("throughCalls")? {
                     flow_options.through_calls = through_calls;

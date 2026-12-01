@@ -75,6 +75,12 @@ enum Builtin {
     Callees,
     Sources,
     Uses,
+    /// `uses`' steps across calls: an argument into the callee's
+    /// parameter, a returned value out to the call sites.
+    Calls,
+    /// `sources`' steps across calls: a call's result into the callee's
+    /// returned values, a parameter out to the callers' arguments.
+    Returns,
     Definition,
     References,
     Imports,
@@ -89,6 +95,8 @@ impl Builtin {
             Self::Callees => "callees",
             Self::Sources => "sources",
             Self::Uses => "uses",
+            Self::Calls => "calls",
+            Self::Returns => "returns",
             Self::Definition => "definition",
             Self::References => "references",
             Self::Imports => "imports",
@@ -98,7 +106,7 @@ impl Builtin {
     }
 }
 
-/// Whether a `sources` / `uses` edge crosses a call: into a callee (an
+/// Which way a `calls` / `returns` edge crosses a call: into a callee (an
 /// argument to its parameter, a call to its returned values), or out of a
 /// function to its callers (a returned value to the call sites, a parameter
 /// to the callers' arguments).
@@ -107,10 +115,6 @@ enum Crossing {
     Into,
     Out,
 }
-
-/// Whether `dataflow(lang)` follows values across calls when no
-/// `interprocedural` option is given.
-const ACROSS_CALLS_BY_DEFAULT: bool = false;
 
 /// Edges stored for one node: the node and its edge objects.
 #[derive(Trace, Clone)]
@@ -126,10 +130,6 @@ struct Stored<'js> {
 pub struct Lookup<'js> {
     #[qjs(skip_trace)]
     builtin: Option<(Builtin, Family)>,
-    /// `sources` and `uses`: follow values across calls (with function
-    /// summaries), as `dataflow(lang, { interprocedural })` asked.
-    #[qjs(skip_trace)]
-    across_calls: bool,
     /// What the entries hold: edges, a crawl's result, or entry points'
     /// reasons. Only edges can be crawled.
     #[qjs(skip_trace)]
@@ -159,7 +159,6 @@ impl<'js> Lookup<'js> {
     fn builtin(kind: Builtin, family: Family) -> Self {
         Self {
             builtin: Some((kind, family)),
-            across_calls: false,
             shape: Shape::Edges,
             entries: Vec::new(),
             index: HashMap::new(),
@@ -169,7 +168,6 @@ impl<'js> Lookup<'js> {
     fn stored(entries: Vec<Stored<'js>>, index: HashMap<String, usize>, shape: Shape) -> Self {
         Self {
             builtin: None,
-            across_calls: false,
             shape,
             entries,
             index,
@@ -264,13 +262,18 @@ impl<'js> Lookup<'js> {
                     push(edge)?;
                 }
             }
-            Builtin::Sources | Builtin::Uses => {
-                // One hop, answered directly; across calls when on.
+            Builtin::Sources | Builtin::Uses | Builtin::Calls | Builtin::Returns => {
+                // One hop, answered directly. `sources` and `uses` stay in
+                // the function, cut where a callee's summary says the value
+                // doesn't come back; `calls` and `returns` are the steps
+                // across calls alone.
+                let call_steps = matches!(kind, Builtin::Calls | Builtin::Returns);
                 let options = Object::new(ctx.clone())?;
                 options.set("oneHop", true)?;
-                options.set("acrossCalls", self.across_calls)?;
+                options.set("acrossCalls", !call_steps)?;
+                options.set("callSteps", call_steps)?;
                 let options = Opt(Some(options.into_value()));
-                let found = if kind == Builtin::Sources {
+                let found = if matches!(kind, Builtin::Sources | Builtin::Returns) {
                     renamed(
                         ctx,
                         sg.flows_from(ctx.clone(), options),
@@ -289,13 +292,15 @@ impl<'js> Lookup<'js> {
                     if step.get::<_, Option<bool>>("stop")? == Some(true) {
                         edge.set("stop", true)?;
                     }
-                    crossings.push(
-                        match step.get::<_, Option<String>>("crossing")?.as_deref() {
-                            Some("into") => Some(Crossing::Into),
-                            Some("out") => Some(Crossing::Out),
-                            _ => None,
-                        },
-                    );
+                    let crossing = step.get::<_, Option<String>>("crossing")?;
+                    if let Some(crossing) = crossing.as_deref() {
+                        edge.set("crossing", crossing)?;
+                    }
+                    crossings.push(match crossing.as_deref() {
+                        Some("into") => Some(Crossing::Into),
+                        Some("out") => Some(Crossing::Out),
+                        _ => None,
+                    });
                     push(edge)?;
                 }
             }
@@ -714,49 +719,22 @@ pub(crate) fn call_graph_rjs<'js>(ctx: Ctx<'js>, lang: String) -> Result<Object<
     )
 }
 
-/// `dataflow(lang, { interprocedural })`: `{ sources, uses }`. With
-/// `interprocedural`, values are followed across calls, using each called
-/// function's summary of what it returns and stores.
-pub(crate) fn dataflow_rjs<'js>(
-    ctx: Ctx<'js>,
-    lang: String,
-    options: Opt<Value<'js>>,
-) -> Result<Object<'js>> {
+/// `dataflow(lang)`: `{ sources, uses, calls, returns }`. `sources` and
+/// `uses` stay in the function and use each called function's summary;
+/// `calls` (with `uses`) and `returns` (with `sources`) are the steps
+/// across calls, for `crawl([uses, calls], start)`.
+pub(crate) fn dataflow_rjs<'js>(ctx: Ctx<'js>, lang: String) -> Result<Object<'js>> {
     let family = family_of(&ctx, "dataflow", &lang)?;
-    let mut across_calls = ACROSS_CALLS_BY_DEFAULT;
-    match options.0 {
-        None => {}
-        Some(value) if value.is_undefined() || value.is_null() => {}
-        Some(value) => {
-            let Some(object) = value.into_object() else {
-                return Err(Exception::throw_type(
-                    &ctx,
-                    "dataflow(lang, options): options must be an object",
-                ));
-            };
-            for key in object.keys::<String>() {
-                let key = key?;
-                if key != "interprocedural" {
-                    return Err(Exception::throw_type(
-                        &ctx,
-                        &format!(
-                            "dataflow(lang, options): unknown option `{key}`; expected `interprocedural`"
-                        ),
-                    ));
-                }
-            }
-            if let Some(on) = object.get::<_, Option<bool>>("interprocedural")? {
-                across_calls = on;
-            }
-        }
-    }
-    let object = Object::new(ctx.clone())?;
-    for (name, kind) in [("sources", Builtin::Sources), ("uses", Builtin::Uses)] {
-        let mut lookup = Lookup::builtin(kind, family);
-        lookup.across_calls = across_calls;
-        object.set(name, Class::instance(ctx.clone(), lookup)?)?;
-    }
-    Ok(object)
+    pair(
+        &ctx,
+        family,
+        &[
+            ("sources", Builtin::Sources),
+            ("uses", Builtin::Uses),
+            ("calls", Builtin::Calls),
+            ("returns", Builtin::Returns),
+        ],
+    )
 }
 
 /// `symbols(lang)`: the `definition`, `references`, `imports` and

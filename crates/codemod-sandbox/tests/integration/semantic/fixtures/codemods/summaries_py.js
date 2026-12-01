@@ -33,7 +33,7 @@ function expect(condition, what, seen) {
 
 export default async function transform(root) {
   const { test, done } = cases();
-  const { sources, uses } = dataflow("python", { interprocedural: true });
+  const { sources, uses, calls, returns } = dataflow("python");
   const find = (pattern) => {
     const node = root.root().find({ rule: { pattern } });
     if (!node) throw new Error(`${pattern} not found`);
@@ -54,22 +54,22 @@ export default async function transform(root) {
     const edges = argumentEdge(pattern);
     expect(edges.length === 1 && edges[0].includes(":stop:"), `${pattern} stops`, edges);
   };
-  const reached = async (lookup, start) =>
-    describe([...(await crawl(lookup, start)).values()].filter((e) => e));
-  const workspace = describe(sources.get(find('identity("b-literal")'))).some((e) =>
+  const reached = async (lookups, start) =>
+    describe([...(await crawl(lookups, start)).values()].filter((e) => e));
+  const workspace = describe(returns.get(find('identity("b-literal")'))).some((e) =>
     e.startsWith("lib.py:"),
   );
 
   if (workspace) {
-    const fromA = await reached(uses, find("request.args"));
+    const fromA = await reached([uses, calls], find("request.args"));
     test("a value passed by one caller does not return to another caller", () => {
       expect(fromA.some((e) => e.endsWith(":a")), "reaches a in from_a", fromA);
       expect(!fromA.some((e) => e.endsWith(":b")), "never reaches b in from_b", fromA);
     });
-    test("crawling uses steps into the callee", () => {
+    test("crawling uses with calls steps into the callee", () => {
       expect(fromA.some((e) => e.startsWith("lib.py:parameter:parameter:value")), "reaches identity's value", fromA);
     });
-    const intoLog = await reached(sources, named("log(b)", "b"));
+    const intoLog = await reached([sources, returns], named("log(b)", "b"));
     test("a value's sources do not come from another caller", () => {
       expect(intoLog.some((e) => e.endsWith(':"b-literal"')), "reaches the literal", intoLog);
       expect(!intoLog.some((e) => e.endsWith(":request.args")), "never reaches request.args", intoLog);
@@ -85,35 +85,37 @@ export default async function transform(root) {
     test("a method's self is skipped when arguments land", () => carries("repo.get(user)"));
     test("a static method has no self", () => carries("Repo.same(user)"));
     test("a value stored outside the callee does not come back", () => stops("save(user)"));
-    test("a call's sources are the arguments that come back and the callee's returned value", () => {
+    test("a call's sources are the arguments that come back", () => {
       const from = describe(sources.get(find("first(1, user)")));
       expect(from.some((e) => e.endsWith(":1")), "has 1", from);
       expect(!from.some((e) => e.endsWith(":user")), "not user", from);
+    });
+    test("a call's returns are the callee's returned values", () => {
+      const from = describe(returns.get(find("first(1, user)")));
       expect(from.some((e) => e.startsWith("lib.py:") && e.endsWith(":return:a")), "has first's returned a", from);
     });
-    test("a parameter's sources are every caller's argument", () => {
-      const value = uses.get(find("request.args")).find((e) => e.via === "parameter").node;
-      const from = describe(sources.get(value));
+    test("a parameter's returns are every caller's argument", () => {
+      const value = calls.get(find("request.args")).find((e) => e.via === "parameter").node;
+      const from = describe(returns.get(value));
       expect(from.some((e) => e.endsWith(":request.args")), "has request.args", from);
       expect(from.some((e) => e.endsWith(':"b-literal"')), "has the literal", from);
     });
   } else {
     test("in file scope no step leaves the file", () => {
       const all = [
-        ...describe(uses.get(find("request.args"))),
-        ...describe(sources.get(find('identity("b-literal")'))),
+        ...describe(calls.get(find("request.args"))),
+        ...describe(returns.get(find('identity("b-literal")'))),
       ];
       expect(!all.some((e) => e.startsWith("lib.py:")), "stays in app.py", all);
     });
     test("in file scope a call into another file carries every argument", () => carries("audit(user)"));
   }
   test("in either scope a call to a function in the file steps into it", () => {
-    const into = describe(uses.get(named("local(user)", "user")));
+    const into = describe(calls.get(named("local(user)", "user")));
     expect(into.includes("app.py:parameter:parameter:text"), "steps into local's text", into);
   });
-  test("without interprocedural nothing crosses a call", () => {
-    const off = dataflow("python", { interprocedural: false });
-    const edges = describe(off.uses.get(named("local(user)", "user")));
+  test("uses alone stays in the function", () => {
+    const edges = describe(uses.get(named("local(user)", "user")));
     expect(!edges.some((e) => e.includes(":parameter:parameter:")), "no parameter step", edges);
   });
   done();

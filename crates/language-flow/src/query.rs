@@ -1666,7 +1666,11 @@ impl CallerIndex {
             typed: RwLock::new(TypedCalls::default()),
             unparsed: Vec::new(),
         };
+        // Calls made inside installed packages are left out: no codemod asks
+        // who in a dependency calls its function, and a dependency's
+        // bundled files (react-dom's minified build) take long to resolve.
         let mut files = host.workspace_files();
+        files.retain(|file| !installed(file));
         files.sort();
         // Each file's calls are resolved on their own, in parallel; the
         // table is then put together in file order. Only the compact sites
@@ -1860,6 +1864,16 @@ fn file_calls(
         }
     }
     (calls, unresolved)
+}
+
+/// A file of an installed package (`node_modules`, `site-packages`).
+pub(crate) fn installed(path: &Path) -> bool {
+    path.components().any(|part| {
+        matches!(
+            part.as_os_str().to_str(),
+            Some("node_modules" | "site-packages" | "dist-packages")
+        )
+    })
 }
 
 /// Holds the [CallerIndex] between queries. Built once: threads that ask

@@ -203,10 +203,15 @@ pub struct FlowOptions {
     /// walking further. `max_depth`, `stop_at` and `interprocedural` are
     /// ignored. Default: false.
     pub one_hop: bool,
-    /// With `one_hop`: follow values across calls to workspace functions in
-    /// the provider's scope, using each callee's summary (see
-    /// [`crate::FlowStep::crossing`]). Default: false.
+    /// With `one_hop`: an argument of a workspace function carries on to
+    /// the call's result only when the callee's summary says it comes back
+    /// out (otherwise forward it is a `stop` step, backward it is left out).
+    /// The answer stays in the function. Default: false.
     pub across_calls: bool,
+    /// With `one_hop`: answer only the steps across calls, into callees and
+    /// out to callers, each with its [`crate::FlowStep::crossing`]. A walk
+    /// adds these to the function's own steps. Default: false.
+    pub call_steps: bool,
 }
 
 /// Which way a step crosses a call.
@@ -232,6 +237,7 @@ impl Default for FlowOptions {
             max_callers: None,
             one_hop: false,
             across_calls: false,
+            call_steps: false,
         }
     }
 }
@@ -268,7 +274,7 @@ pub struct FlowStep {
     /// carry it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stop: bool,
-    /// One-hop answers with `across_calls` only: the step goes into a callee
+    /// One-hop answers with `call_steps` only: the step goes into a callee
     /// or out to a caller. A walk that has gone into a callee should not
     /// go out of it again: the value comes back through the call it went in
     /// by, which the call's own step already covers.

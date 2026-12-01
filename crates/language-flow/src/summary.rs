@@ -210,7 +210,9 @@ impl<'h> Summaries<'h> {
     }
 
     /// The workspace functions a call may call (in file scope, only those
-    /// in the same file). Not JSX, not callbacks.
+    /// in the same file). Not JSX, not callbacks, and not installed
+    /// packages: a call into one carries everything, as an unknown call
+    /// does, so summarizing never wanders through a dependency's code.
     pub(crate) fn targets(
         &self,
         path: &Path,
@@ -223,7 +225,9 @@ impl<'h> Summaries<'h> {
         call_targets(self.host, path, flow, call)
             .into_iter()
             .filter(|(target, _, via)| {
-                *via != CallEdgeKind::Callback && (!self.single || target == path)
+                *via != CallEdgeKind::Callback
+                    && (!self.single || target == path)
+                    && !crate::query::installed(target)
             })
             .filter_map(|(target, function, via)| {
                 let flow = self.host.flow(&target)?;
@@ -552,7 +556,9 @@ struct Hop {
 }
 
 /// The steps one edge away from the node at `range`, each with depth 1:
-/// the file's own edges, and with `across_calls` the steps across calls.
+/// the file's own edges (with `across_calls`, cut where a callee's summary
+/// says the value doesn't come back), or with `call_steps` only the steps
+/// into callees and out to callers.
 pub fn one_hop(
     host: &dyn FlowHost,
     path: &Path,
@@ -578,7 +584,8 @@ pub fn one_hop(
         files.len() - 1
     };
     let mut hops: Vec<Hop> = Vec::new();
-    let mut summaries = options.across_calls.then(|| Summaries::new(host));
+    let call_steps = options.call_steps;
+    let mut summaries = (options.across_calls || call_steps).then(|| Summaries::new(host));
     let node = flow.nodes[start as usize].clone();
 
     // The call at the queried node, with its targets (backward only).
@@ -587,7 +594,9 @@ pub fn one_hop(
         .get(&start)
         .map(|&c| &flow.calls[c as usize]);
     let mut backward_targets: Vec<(Target, Option<Landing>)> = Vec::new();
-    if let (true, Some(call), Some(summaries)) = (backward, call_here, summaries.as_mut()) {
+    if let (true, true, Some(call), Some(summaries)) =
+        (call_steps, backward, call_here, summaries.as_mut())
+    {
         for target in summaries.targets(&path, &flow, call) {
             let landing = summaries.landing(call, &target);
             backward_targets.push((target, landing));
@@ -643,7 +652,7 @@ pub fn one_hop(
         } else {
             positions.iter().map(|p| Some(*p as u32)).collect()
         };
-        for index in indexes {
+        for index in indexes.into_iter().filter(|_| !call_steps) {
             // Stored or returned: the value leaves this walk here.
             let mut stop = !backward && matches!(edge, FlowEdgeKind::Return | FlowEdgeKind::Store);
             // Across calls, a call's result carries only what its callees'
@@ -678,7 +687,7 @@ pub fn one_hop(
         let Some(summaries) = summaries.as_mut() else {
             continue;
         };
-        if backward {
+        if backward || !call_steps {
             continue;
         }
         match (edge, call) {
@@ -744,7 +753,7 @@ pub fn one_hop(
 
     // Backward across calls: a call's result to its callees' returned
     // values; a parameter to its callers' arguments.
-    if let (true, Some(summaries)) = (backward, summaries.as_mut()) {
+    if let (true, true, Some(summaries)) = (call_steps, backward, summaries.as_mut()) {
         let constructor = call_here.is_some_and(|c| c.is_new)
             || backward_targets
                 .iter()
@@ -819,8 +828,8 @@ pub fn one_hop(
     }
 
     // A parameter with callers in scope, or a call into the workspace, is
-    // not where the value stops any more.
-    if let Some(summaries) = summaries.as_ref() {
+    // not where the value stops any more (for a walk that takes call steps).
+    if let (true, Some(summaries)) = (call_steps, summaries.as_ref()) {
         for hop in hops.iter_mut().filter(|h| h.boundary) {
             let hop_flow = &files[hop.file].1;
             let hop_path = files[hop.file].0.clone();

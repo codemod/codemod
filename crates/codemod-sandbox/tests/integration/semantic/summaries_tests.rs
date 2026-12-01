@@ -1,5 +1,6 @@
-//! Values followed across calls with per-function summaries
-//! (`dataflow(lang, { interprocedural: true })`): one small fixture per
+//! Values followed across calls with per-function summaries (`sources` and
+//! `uses` cut where a callee doesn't return a value; `calls` and `returns`
+//! step across calls without leaking between callers): one small fixture per
 //! language, run in file and workspace scope. The cases are named in the
 //! codemods.
 
