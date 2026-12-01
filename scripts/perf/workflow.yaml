@@ -1,0 +1,17 @@
+version: "1"
+nodes:
+  - id: migrate-assertions
+    name: Migrate assertions
+    steps:
+      - name: Rename assertions
+        js-ast-grep:
+          js_file: rename.ts
+          language: javascript
+          include: ["**/*.js"]
+          max_threads: 4
+      - name: Normalize renamed assertions
+        js-ast-grep:
+          js_file: finish.ts
+          language: javascript
+          include: ["**/*.js"]
+          max_threads: 4

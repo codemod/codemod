@@ -3,7 +3,9 @@ title: "Security & Capabilities"
 description: "Understand JSSG's deny-by-default security model, the sandboxed fs, and how to grant unrestricted access to network, disk, or process APIs"
 ---
 
-JSSG gates network requests and process spawning behind explicit capabilities. Its default curated `fs` module supports reads and writes within the target directory. The filesystem rules below describe that module, not a guarantee of complete isolation for arbitrary untrusted code. Review codemods before running them.
+JSSG gates network requests and process spawning behind explicit capabilities. Its default curated `fs` module reads within the target directory; writing through `fs` needs the `fs` capability. The filesystem rules below describe that module, not a guarantee of complete isolation for arbitrary untrusted code. Review codemods before running them.
+
+In a 2.0 workflow, callbacks and JSSG transforms use [`codemod/files`](/community/workflows/reference#target-files) instead of `fs`. The `fs` behavior and capability flags below apply to standalone JSSG commands.
 
 ## Why defense in depth?
 
@@ -15,13 +17,13 @@ Codemods run arbitrary code transformations on your codebase. Capabilities help 
 
 ## File system — sandboxed by default
 
-Unlike `fetch` and `child_process`, the `fs` module is **always available** but is constrained to the workflow's **target directory** (the folder you're running the codemod against). Reads and writes inside that directory succeed transparently; paths that normalize outside it are rejected with a Node-style `EACCES` error.
+Unlike `fetch` and `child_process`, the `fs` module is **always available** but is constrained to the workflow's **target directory** (the folder you're running the codemod against), and it only reads. Reads inside that directory succeed transparently; paths that normalize outside it are rejected with a Node-style `EACCES` error. Writes (`writeFileSync`, `mkdirSync`, `unlinkSync` and their promise forms) fail with `EROFS` and a message naming `--allow-fs`, as `child_process` needs `--allow-child-process`. A transform changes its own file by returning the new text, and other files with `jssgTransform`.
 
 <CardGroup cols={2}>
   <Card title="Inside target_dir" icon="folder-open">
-    **Allowed by default**
+    **Reads allowed by default**
 
-    `readFileSync`, `writeFileSync`, `readdirSync` (including `{ withFileTypes: true }` Dirents), `mkdirSync`, `statSync`, `existsSync`, `accessSync`, `unlinkSync`, and their `fs/promises` equivalents all work.
+    `readFileSync`, `readdirSync` (including `{ withFileTypes: true }` Dirents), `statSync`, `existsSync`, `accessSync`, and their `fs/promises` equivalents work. `writeFileSync`, `mkdirSync` and `unlinkSync` need `--allow-fs`.
   </Card>
   <Card title="Outside target_dir" icon="shield-halved">
     **Rejected with `EACCES`**
@@ -31,8 +33,8 @@ Unlike `fetch` and `child_process`, the `fs` module is **always available** but 
 </CardGroup>
 
 ```ts scripts/codemod.ts
-import type { Codemod } from "codemod:ast-grep";
-import type TSX from "codemod:ast-grep/langs/tsx";
+import type { Codemod } from "codemod/ast-grep";
+import type TSX from "codemod/ast-grep/langs/tsx";
 import { readFileSync } from "fs";
 
 const codemod: Codemod<TSX> = async (root) => {
@@ -62,13 +64,14 @@ The curated fs surfaces standard Node `err.code` strings so existing `catch` log
 | Code     | Meaning                                                     |
 | -------- | ----------------------------------------------------------- |
 | `EACCES` | Path is outside `target_dir`.                               |
+| `EROFS`  | A write without the `fs` capability (`--allow-fs`).         |
 | `ENOENT` | Path is inside `target_dir` but the file doesn't exist.     |
 | `EIO`    | Backing storage failure (disk error, remote fetch failed).  |
 | `EINVAL` | Path couldn't be resolved.                                  |
 
 ### Want unrestricted disk access?
 
-If a codemod *legitimately* needs to read or write outside the target directory (caches, home-directory config, scratch paths in `/tmp`), opt in explicitly — see [Unsafe capabilities](#unsafe-capabilities-require-explicit-permission) below. That swaps the curated fs for the unrestricted LLRT `fs` module and the path guard is no longer applied.
+If a codemod *legitimately* needs to write files, or to read outside the target directory (caches, home-directory config, scratch paths in `/tmp`), opt in explicitly — see [Unsafe capabilities](#unsafe-capabilities-require-explicit-permission) below. That swaps the curated fs for the unrestricted LLRT `fs` module and the path guard is no longer applied.
 
 ## Unsafe capabilities require explicit permission
 
@@ -78,7 +81,7 @@ These still require opt-in via `capabilities`:
   <Card title="fs (unrestricted)" icon="folder">
     **Full real-disk access**
 
-    Upgrades from the sandboxed curated fs to LLRT's real-disk `fs` module. No `target_dir` prefix check. Use only when the codemod genuinely needs paths outside the target.
+    Upgrades from the sandboxed, read-only curated fs to LLRT's real-disk `fs` module. No `target_dir` prefix check. Use only when the codemod genuinely needs to write files with `fs`, or paths outside the target. In a dry run, its writes go to memory.
   </Card>
   <Card title="fetch" icon="globe">
     **Network requests**
@@ -103,7 +106,7 @@ These modules are **always available** and require no special permissions:
     - `console` - Logging and debugging
     - `crypto` - Cryptographic operations
     - `events` - Event emitter patterns
-    - `fs` (sandboxed to `target_dir`)
+    - `fs` (read-only, sandboxed to `target_dir`)
     - `os` - Operating system information (read-only)
     - `path` - File path utilities
     - `perf_hooks` - Performance measurement
@@ -121,7 +124,7 @@ These modules are **always available** and require no special permissions:
 </AccordionGroup>
 
 <Info>
-  Default modules don't perform network requests or spawn processes. `fs` is in this list because its default form is sandboxed to `target_dir`; adding `fs` to `capabilities` upgrades it to the unrestricted variant that can read and write anywhere on disk.
+  Default modules don't perform network requests or spawn processes. `fs` is in this list because its default form only reads, within `target_dir`; adding `fs` to `capabilities` upgrades it to the unrestricted variant that can read and write anywhere on disk.
 </Info>
 
 ## Enabling capabilities
@@ -147,7 +150,7 @@ Use these exact strings in the `capabilities` array:
 
 | Capability      | What it changes                                                             | Use Case                                                  |
 | --------------- | --------------------------------------------------------------------------- | --------------------------------------------------------- |
-| `fs`            | Swaps the default sandboxed `fs` for LLRT's unrestricted real-disk `fs`.    | Reading files outside `target_dir` (home config, caches). |
+| `fs`            | Swaps the default read-only sandboxed `fs` for LLRT's unrestricted real-disk `fs`. | Writing files with `fs`; reading outside `target_dir` (home config, caches). |
 | `fetch`         | Exposes the `fetch` global.                                                 | Making HTTP requests to APIs.                             |
 | `child_process` | Exposes the `child_process` module.                                         | Running Git, npm, or other CLI tools.                     |
 
@@ -158,15 +161,15 @@ Use these exact strings in the `capabilities` array:
 No `capabilities` entry needed — this just works:
 
 ```ts scripts/codemod.ts
-import type { Codemod } from "codemod:ast-grep";
-import type TSX from "codemod:ast-grep/langs/tsx";
+import type { Codemod } from "codemod/ast-grep";
+import type TSX from "codemod/ast-grep/langs/tsx";
 import { readFileSync, writeFileSync } from "fs";
 
 const codemod: Codemod<TSX> = async (root) => {
   // Read an adjacent config file inside the target directory
   const config = JSON.parse(readFileSync("./config.json", "utf-8"));
 
-  // Write a generated artifact next to the source
+  // ❌ Throws EROFS without --allow-fs: the default fs only reads
   writeFileSync("./generated.ts", "export const X = 1;\n", "utf-8");
   return null;
 };
@@ -185,8 +188,8 @@ export default codemod;
   </Step>
   <Step title="Use fs anywhere on disk">
     ```ts scripts/codemod.ts
-    import type { Codemod } from "codemod:ast-grep";
-    import type TSX from "codemod:ast-grep/langs/tsx";
+    import type { Codemod } from "codemod/ast-grep";
+    import type TSX from "codemod/ast-grep/langs/tsx";
     import { readFileSync } from "fs";
 
     const codemod: Codemod<TSX> = async (root) => {
@@ -218,8 +221,8 @@ export default codemod;
   </Step>
   <Step title="Use fetch in your transform">
     ```ts scripts/codemod.ts
-    import type { Codemod } from "codemod:ast-grep";
-    import type TSX from "codemod:ast-grep/langs/tsx";
+    import type { Codemod } from "codemod/ast-grep";
+    import type TSX from "codemod/ast-grep/langs/tsx";
 
     const codemod: Codemod<TSX> = async (root) => {
       // Fetch latest API definitions
@@ -250,8 +253,8 @@ export default codemod;
   </Step>
   <Step title="Spawn processes in your transform">
     ```ts scripts/codemod.ts
-    import type { Codemod } from "codemod:ast-grep";
-    import type TSX from "codemod:ast-grep/langs/tsx";
+    import type { Codemod } from "codemod/ast-grep";
+    import type TSX from "codemod/ast-grep/langs/tsx";
     import { spawn } from "child_process";
 
     const codemod: Codemod<TSX> = async (root) => {
@@ -288,49 +291,29 @@ You can also enable capabilities via CLI flags when running a codemod:
 
 ```bash
 # Upgrade fs to unrestricted (otherwise the default sandboxed fs is used)
-npx codemod jssg run path/to/codemod.ts --language tsx --allow-fs
+npx codemod@next jssg run path/to/codemod.ts --language tsx --allow-fs
 
 # Enable network + unrestricted fs
-npx codemod jssg run path/to/codemod.ts --language tsx --allow-fetch --allow-fs
+npx codemod@next jssg run path/to/codemod.ts --language tsx --allow-fetch --allow-fs
 
 # Enable all capabilities (use with caution!)
-npx codemod jssg run path/to/codemod.ts --language tsx --allow-fs --allow-fetch --allow-child-process
+npx codemod@next jssg run path/to/codemod.ts --language tsx --allow-fs --allow-fetch --allow-child-process
 
-# Or with a workflow
-codemod workflow run --allow-fs --allow-fetch --allow-child-process -w path/to/workflow.yaml --target path/to/repo
 ```
 
 <Info>
-  CLI flags take precedence over `codemod.yaml`. This is useful for testing or one-off runs where you trust the codemod source. `--allow-fs` swaps the sandboxed fs for the unrestricted variant — if your codemod only needs files inside the target directory, you don't need to pass it.
+  CLI flags take precedence over `codemod.yaml`. This is useful for testing or one-off runs where you trust the codemod source. `--allow-fs` swaps the read-only sandboxed fs for the unrestricted variant — if your codemod only reads files inside the target directory, you don't need to pass it.
 </Info>
 
-### CI and headless runs
-
-When you run a registry package (`codemod run`) or a workflow (`codemod workflow run`) with `--no-interactive`, unsafe capabilities requested by `codemod.yaml` are removed unless you explicitly grant them with CLI flags. Grant only the capabilities the reviewed transform needs:
-
-```bash
-npx codemod workflow run -w ./workflow.yaml --target ./src \
-  --no-interactive --allow-fetch
-```
-
-<Warning>
-  Direct `codemod jssg run` does not apply this filtering. It grants every capability listed in the `codemod.yaml` found in the script's directory or its parents, without prompting, and CLI flags only add capabilities; they cannot revoke ones the manifest requests. Review the manifest's `capabilities` before running a codemod directly.
-</Warning>
-
-<Warning>
-  **Dry-run is not a side-effect sandbox.** In `workflow run --dry-run`, writes that per-file `js-ast-grep` transforms make through the curated filesystem are virtualized, and unrestricted `fs` is not enabled. Explicitly granted network requests and child processes can still run and cause external or real-disk side effects. Two paths have no filesystem virtualization at all:
-
-  - Custom shard functions still execute during dry-run, with real-disk filesystem access (unrestricted when `fs` is granted).
-  - Direct `codemod jssg run --dry-run` withholds the edits a transform returns, but direct filesystem writes such as `writeFileSync` still reach disk.
-
-  Review those operations before relying on `--dry-run`.
-</Warning>
+<Note>
+In a workflow (`codemod workflow run`, `codemod <package>`), transforms and `forEachFile` callbacks cannot make network requests, start processes or write through `fs`. For workflow runs, the `--allow-*` flags are deprecated and ignored. Use a `shell`, `http` or `agent` step instead; see [Upgrade from 1.x](/community/workflows/upgrade-from-1x#callbacks-dont-reach-the-outside-world).
+</Note>
 
 ## Best practices
 
 <AccordionGroup>
   <Accordion title="Prefer the default sandboxed fs">
-    If your codemod only reads/writes files inside the repo, don't add `fs` to `capabilities`. The default sandboxed `fs` already works and keeps the scope of your codemod tight for reviewers.
+    If your codemod only reads files inside the repo, don't add `fs` to `capabilities`. The default sandboxed `fs` already works and keeps the scope of your codemod tight for reviewers. Change files by returning the new text, or with `jssgTransform`, rather than with `fs` writes.
   </Accordion>
   <Accordion title="Minimize required capabilities">
     Only request capabilities your codemod truly needs. For example, if you only read config from the repo, you don't need any capabilities at all.

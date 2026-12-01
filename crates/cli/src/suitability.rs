@@ -172,7 +172,7 @@ pub async fn search_registry(request: RegistrySearchRequest) -> Result<RegistryS
     query_params.push(("page", page.to_string()));
     query_params.push(("limit", limit.to_string()));
 
-    let client = reqwest::Client::new();
+    let client = butterflow_core::registry::registry_http_client().build()?;
     let mut reqwest_request = client.get(&endpoint).query(&query_params);
 
     if let Ok(Some(auth)) = storage.get_auth_for_registry(&registry_url) {

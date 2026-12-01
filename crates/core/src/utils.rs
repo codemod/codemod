@@ -9,7 +9,7 @@ use serde_yaml;
 use butterflow_models::{Error, Node, Result, Workflow};
 
 use crate::{
-    engine::CodemodDependency, nested_codemod_service::NestedCodemodService,
+    nested_codemod_service::{CodemodDependency, NestedCodemodService},
     registry::RegistryClient,
 };
 
@@ -90,13 +90,17 @@ pub(crate) fn resolve_optional_workflow_path_within_root(
 /// Parse a workflow definition from a file
 pub fn parse_workflow_file<P: AsRef<Path>>(path: P) -> Result<Workflow> {
     let content = fs::read_to_string(path.as_ref())?;
+    parse_workflow_text(path, &content)
+}
 
+/// [`parse_workflow_file`] for text already read; `path` names it in errors.
+pub fn parse_workflow_text<P: AsRef<Path>>(path: P, content: &str) -> Result<Workflow> {
     // Try to parse as YAML first
-    match serde_yaml::from_str::<Workflow>(&content) {
+    match serde_yaml::from_str::<Workflow>(content) {
         Ok(workflow) => Ok(workflow),
         Err(yaml_err) => {
             // If YAML parsing fails, try JSON
-            match serde_json::from_str::<Workflow>(&content) {
+            match serde_json::from_str::<Workflow>(content) {
                 Ok(workflow) => Ok(workflow),
                 Err(json_err) => {
                     let yaml_location = yaml_err.location();
@@ -128,8 +132,31 @@ pub async fn find_dry_run_only_codemod_dependency(
         .await
 }
 
+/// Resolve every nested `codemod` step (transitively) and reject dependency
+/// cycles, before a run starts.
+pub async fn validate_codemod_dependencies(
+    workflow: &Workflow,
+    bundle_path: Option<&Path>,
+    registry_client: &RegistryClient,
+) -> Result<()> {
+    NestedCodemodService::new(registry_client)
+        .validate_workflow_dependencies(workflow, bundle_path, &[] as &[CodemodDependency])
+        .await
+}
+
 /// Validate a workflow definition
 pub fn validate_workflow(workflow: &Workflow, package_path: &Path) -> Result<()> {
+    validate_workflow_with(workflow, package_path, &|path| path.exists())
+}
+
+/// [`validate_workflow`], checking that referenced files exist with `exists`
+/// (`codemod workflow upgrade` reads a package through the run's view of the
+/// target, not the disk).
+pub fn validate_workflow_with(
+    workflow: &Workflow,
+    package_path: &Path,
+    exists: &dyn Fn(&Path) -> bool,
+) -> Result<()> {
     // Check that all node IDs are unique
     let mut node_ids = HashSet::new();
     for node in &workflow.nodes {
@@ -197,7 +224,7 @@ pub fn validate_workflow(workflow: &Workflow, package_path: &Path) -> Result<()>
                 }
 
                 let js_file_path = package_path.join(js_step.js_file.trim());
-                if !js_file_path.exists() {
+                if !exists(&js_file_path) {
                     return Err(Error::WorkflowValidation(format!(
                         "JS file referenced in workflow not found: {}",
                         js_file_path.display()
@@ -212,7 +239,7 @@ pub fn validate_workflow(workflow: &Workflow, package_path: &Path) -> Result<()>
                 }
 
                 let ast_file_path = package_path.join(ast_step.config_file.trim());
-                if !ast_file_path.exists() {
+                if !exists(&ast_file_path) {
                     return Err(Error::WorkflowValidation(format!(
                         "AST file referenced in workflow not found: {}",
                         ast_file_path.display()
@@ -245,7 +272,7 @@ pub fn validate_workflow(workflow: &Workflow, package_path: &Path) -> Result<()>
                     }
 
                     let js_file_path = package_path.join(js_ast_grep.js_file.trim());
-                    if !js_file_path.exists() {
+                    if !exists(&js_file_path) {
                         return Err(Error::WorkflowValidation(format!(
                             "JS file referenced in shard js-ast-grep not found: {}",
                             js_file_path.display()
@@ -264,7 +291,7 @@ pub fn validate_workflow(workflow: &Workflow, package_path: &Path) -> Result<()>
                     ShardMethod::Function(func) => {
                         validate_workflow_relative_path(&func.function, "shard.method.function")?;
                         let func_path = package_path.join(func.function.trim());
-                        if !func_path.exists() {
+                        if !exists(&func_path) {
                             return Err(Error::WorkflowValidation(format!(
                                 "Shard function referenced in workflow not found: {}",
                                 func_path.display()
@@ -407,8 +434,19 @@ fn dfs_cycle_detect<'a>(
     None
 }
 
-/// Parse parameters from command line arguments
+/// Parse parameters from command line arguments: each value is read as JSON
+/// when it parses as JSON, else kept as text.
 pub fn parse_params(params: &[String]) -> Result<HashMap<String, serde_json::Value>> {
+    parse_params_keeping_text(params, |_| false)
+}
+
+/// Like [`parse_params`], but the values of keys `is_text` accepts (the
+/// parameters a workflow declares as `string`) are always kept as text, so
+/// `version=4` gives `"4"`, not `4`.
+pub fn parse_params_keeping_text(
+    params: &[String],
+    is_text: impl Fn(&str) -> bool,
+) -> Result<HashMap<String, serde_json::Value>> {
     let mut result = HashMap::new();
 
     for param in params {
@@ -419,8 +457,12 @@ pub fn parse_params(params: &[String]) -> Result<HashMap<String, serde_json::Val
             )));
         }
 
-        let value = serde_json::from_str(parts[1])
-            .unwrap_or_else(|_| serde_json::Value::String(parts[1].to_string()));
+        let value = if is_text(parts[0]) {
+            serde_json::Value::String(parts[1].to_string())
+        } else {
+            serde_json::from_str(parts[1])
+                .unwrap_or_else(|_| serde_json::Value::String(parts[1].to_string()))
+        };
 
         result.insert(parts[0].to_string(), value);
     }

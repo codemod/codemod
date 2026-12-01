@@ -36,14 +36,36 @@
             "pages": [
               "community/oss-quickstart",
               "community/cli",
+              "community/api-stability",
               "community/package-structure",
               {
                 "group": "Workflows",
                 "root": "community/workflows",
                 "pages": [
+                  {
+                    "group": "Tutorials",
+                    "pages": [
+                      "community/workflows/tutorials/first-workflow",
+                      "community/workflows/getting-started",
+                      "community/workflows/tutorials/approvals-and-ci",
+                      "community/workflows/tutorials/upgrade-a-1x-package",
+                      "community/workflows/tutorials/semantic-rename",
+                      "community/workflows/tutorials/reports"
+                    ]
+                  },
                   "community/workflows/reference",
+                  "community/workflows/testing",
+                  "community/workflows/ci-and-agents",
+                  "community/workflows/exit-codes",
+                  "community/workflows/node",
+                  "community/workflows/control",
+                  "community/workflows/upgrade-from-1x",
+                  "community/workflows/migrate",
                   "community/workflows/ai-harness-rig",
-                  "community/workflows/sharding"
+                  "community/workflows/sharding",
+                  "community/workflows/dependencies",
+                  "community/workflows/yaml",
+                  "community/workflows/changelog"
                 ]
               },
               {

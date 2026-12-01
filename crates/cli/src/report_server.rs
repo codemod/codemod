@@ -1,38 +1,38 @@
 use anyhow::Result;
-use butterflow_core::ai_handoff::{discover_installed_agents, AgentOption};
 use butterflow_core::report::{ExecutionReport, ShareLevel};
-use hyper::body::to_bytes;
+use codemod_agents::{Adapter, AgentEvent, Autonomy, ReadOnly, Run, Stream, Task};
 use hyper::header::{CONTENT_TYPE, HOST, ORIGIN};
 use hyper::service::{make_service_fn, service_fn};
 use hyper::{Body, HeaderMap, Method, Request, Response, Server, StatusCode};
 use std::convert::Infallible;
 use std::net::TcpListener;
-use std::process::Stdio;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
-use tokio::time::{sleep, timeout};
 
 use crate::auth::{OidcClient, TokenStorage};
 use crate::feedback;
 
 const FEEDBACK_CATEGORY: &str = "codemod-performance";
 const FEEDBACK_AGENT_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long shutting down waits for a drafting agent to be stopped: longer
+/// than the agent's process group gets to end.
+const FEEDBACK_AGENT_STOP_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_FEEDBACK_MESSAGE_LEN: usize = 4000;
 const REPORT_SERVER_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 const REPORT_SERVER_IDLE_CHECK_INTERVAL: Duration = Duration::from_secs(5);
 
 struct ReportServerState {
     last_activity: Mutex<Instant>,
-    active_feedback_jobs: AtomicUsize,
+    /// The cancel flag of each feedback job in progress.
+    feedback_jobs: Mutex<Vec<Arc<AtomicBool>>>,
 }
 
 impl ReportServerState {
     fn new() -> Self {
         Self {
             last_activity: Mutex::new(Instant::now()),
-            active_feedback_jobs: AtomicUsize::new(0),
+            feedback_jobs: Mutex::new(Vec::new()),
         }
     }
 
@@ -49,28 +49,52 @@ impl ReportServerState {
             .unwrap_or_default()
     }
 
-    fn has_active_feedback_jobs(&self) -> bool {
-        self.active_feedback_jobs.load(Ordering::Relaxed) > 0
+    fn feedback_jobs(&self) -> std::sync::MutexGuard<'_, Vec<Arc<AtomicBool>>> {
+        self.feedback_jobs
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn feedback_job_guard(self: &Arc<Self>) -> FeedbackJobGuard {
-        self.active_feedback_jobs.fetch_add(1, Ordering::Relaxed);
+    fn has_active_feedback_jobs(&self) -> bool {
+        !self.feedback_jobs().is_empty()
+    }
+
+    fn start_feedback_job(self: &Arc<Self>) -> FeedbackJob {
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.feedback_jobs().push(Arc::clone(&cancel));
         self.touch();
-        FeedbackJobGuard {
+        FeedbackJob {
             state: Arc::clone(self),
+            cancel,
+        }
+    }
+
+    /// Stop the agents drafting feedback, and wait until they are gone or
+    /// [`FEEDBACK_AGENT_STOP_TIMEOUT`] has passed. For shutting down: an
+    /// agent left running would outlive the server.
+    async fn stop_feedback_jobs(&self) {
+        for cancel in self.feedback_jobs().iter() {
+            cancel.store(true, Ordering::SeqCst);
+        }
+        let deadline = Instant::now() + FEEDBACK_AGENT_STOP_TIMEOUT;
+        while self.has_active_feedback_jobs() && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
     }
 }
 
-struct FeedbackJobGuard {
+/// A feedback job in progress, from its request to the end of its agent's
+/// run. Setting `cancel` stops the agent.
+struct FeedbackJob {
     state: Arc<ReportServerState>,
+    cancel: Arc<AtomicBool>,
 }
 
-impl Drop for FeedbackJobGuard {
+impl Drop for FeedbackJob {
     fn drop(&mut self) {
         self.state
-            .active_feedback_jobs
-            .fetch_sub(1, Ordering::Relaxed);
+            .feedback_jobs()
+            .retain(|cancel| !Arc::ptr_eq(cancel, &self.cancel));
         self.state.touch();
     }
 }
@@ -109,26 +133,353 @@ fn get_report_html() -> String {
 <body style="background:#0a0a0a;color:#e5e5e5;font-family:monospace;padding:2rem">
 <h1>Report UI not built</h1>
 <p>Run <code>cd crates/cli/report-ui && pnpm install && pnpm build</code> to build the report UI.</p>
-<p>In the meantime, the raw report JSON is available at <a href="/api/report" style="color:#4ade80">/api/report</a>.</p>
 </body>
 </html>"#
         .to_string()
 }
 
-/// Find an available port in the given range
-fn find_available_port(start: u16, end: u16) -> Option<u16> {
-    (start..end).find(|&port| TcpListener::bind(("127.0.0.1", port)).is_ok())
+/// The ports the report server tries, in order. The port is not a secret:
+/// requests are authorized by [`ReportServerAuth`].
+const REPORT_SERVER_PORTS: std::ops::Range<u16> = 9100..9200;
+/// The request header that carries the report's access token.
+const REPORT_TOKEN_HEADER: &str = "x-codemod-report-token";
+/// The largest request body the report UI sends.
+const MAX_REQUEST_BODY_BYTES: usize = 64 * 1024;
+
+/// Who may use one report server: requests addressed to this loopback port
+/// that carry this server's token. The token is made fresh for each server
+/// from the OS random source and reaches the browser only in the fragment of
+/// the URL the CLI opens, which browsers never send in requests or referrers.
+struct ReportServerAuth {
+    port: u16,
+    token: String,
+}
+
+impl ReportServerAuth {
+    fn new(port: u16) -> Self {
+        Self {
+            port,
+            token: new_report_token(),
+        }
+    }
+
+    /// The URL the CLI opens: the token is in the fragment, for the UI.
+    fn launch_url(&self) -> String {
+        format!("http://127.0.0.1:{}/#token={}", self.port, self.token)
+    }
+
+    /// The URL shown in the terminal, without the token.
+    fn display_url(&self) -> String {
+        format!("http://127.0.0.1:{}", self.port)
+    }
+
+    fn token_matches(&self, candidate: &[u8]) -> bool {
+        let expected = self.token.as_bytes();
+        // Compare in time that does not depend on where the bytes differ.
+        candidate.len() == expected.len()
+            && candidate
+                .iter()
+                .zip(expected)
+                .fold(0u8, |diff, (a, b)| diff | (a ^ b))
+                == 0
+    }
+}
+
+fn new_report_token() -> String {
+    use base64::Engine;
+    use rand::RngCore;
+
+    let mut bytes = [0u8; 32];
+    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+}
+
+/// Bind the first free loopback port in the range. The listener is kept, so
+/// no other process can take the port between the check and the bind.
+fn bind_loopback(ports: std::ops::Range<u16>) -> Option<TcpListener> {
+    ports
+        .into_iter()
+        .find_map(|port| TcpListener::bind(("127.0.0.1", port)).ok())
+}
+
+/// What the report server serves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Route {
+    Index,
+    Report,
+    AuthStatus,
+    Share,
+    FeedbackStatus,
+    Feedback,
+    FeedbackAgentStream,
+    FeedbackAgent,
+    Login,
+    Shutdown,
+}
+
+impl Route {
+    fn find(method: &Method, path: &str) -> Option<Self> {
+        Some(match (method, path) {
+            (&Method::GET, "/") => Self::Index,
+            (&Method::GET, "/api/report") => Self::Report,
+            (&Method::GET, "/api/auth-status") => Self::AuthStatus,
+            (&Method::POST, "/api/share") => Self::Share,
+            (&Method::GET, "/api/feedback/status") => Self::FeedbackStatus,
+            (&Method::POST, "/api/feedback") => Self::Feedback,
+            (&Method::POST, "/api/feedback/agent/stream") => Self::FeedbackAgentStream,
+            (&Method::POST, "/api/feedback/agent") => Self::FeedbackAgent,
+            (&Method::POST, "/api/login") => Self::Login,
+            (&Method::POST, "/api/shutdown") => Self::Shutdown,
+            _ => return None,
+        })
+    }
+
+    /// The page itself holds no report data: it is the same for every run.
+    /// Everything else needs the token.
+    fn needs_token(self) -> bool {
+        self != Self::Index
+    }
+
+    /// Routes that act: upload, submit feedback, start an agent, log in,
+    /// shut down. They take JSON from the report UI's own origin only.
+    fn changes_state(self) -> bool {
+        matches!(
+            self,
+            Self::Share
+                | Self::Feedback
+                | Self::FeedbackAgentStream
+                | Self::FeedbackAgent
+                | Self::Login
+                | Self::Shutdown
+        )
+    }
+}
+
+/// The one value of a header, or an error when it is missing, repeated or
+/// not visible ASCII.
+fn single_header(
+    headers: &HeaderMap,
+    name: impl hyper::header::AsHeaderName + Clone,
+) -> std::result::Result<Option<&str>, ()> {
+    let mut values = headers.get_all(name.clone()).iter();
+    let Some(value) = values.next() else {
+        return Ok(None);
+    };
+    if values.next().is_some() {
+        return Err(());
+    }
+    value.to_str().map(Some).map_err(|_| ())
+}
+
+/// The request's Host when it names this server's loopback port exactly
+/// (`127.0.0.1:<port>` or `localhost:<port>`), lowercased.
+fn expected_host(req: &Request<Body>, port: u16) -> Option<String> {
+    let host = single_header(req.headers(), HOST)
+        .ok()??
+        .to_ascii_lowercase();
+    let allowed = [format!("127.0.0.1:{port}"), format!("localhost:{port}")];
+    if !allowed.contains(&host) {
+        return None;
+    }
+    // A request in absolute form must name the same server.
+    if let Some(authority) = req.uri().authority() {
+        if !authority.as_str().eq_ignore_ascii_case(&host) {
+            return None;
+        }
+    }
+    Some(host)
+}
+
+fn is_json_content_type(headers: &HeaderMap) -> bool {
+    let Ok(Some(content_type)) = single_header(headers, CONTENT_TYPE) else {
+        return false;
+    };
+    let media_type = content_type.split(';').next().map(str::trim).unwrap_or("");
+    media_type.eq_ignore_ascii_case("application/json")
+}
+
+/// Why a request was refused before reaching its route.
+#[derive(Debug, PartialEq, Eq)]
+struct Rejection {
+    status: StatusCode,
+    message: &'static str,
+}
+
+fn rejection(status: StatusCode, message: &'static str) -> Rejection {
+    Rejection { status, message }
+}
+
+impl Rejection {
+    fn into_response(self) -> Response<Body> {
+        json_error(self.status, self.message)
+    }
+}
+
+/// Decide whether a request may reach its route, before its body is read.
+///
+/// In order: the Host must be this server's loopback address and port; the
+/// route must exist; an Origin, when sent, must be this server; API routes
+/// need the token and are refused when the browser says the request came
+/// from another site; routes that act also need an Origin and a JSON body.
+fn authorize(
+    req: &Request<Body>,
+    auth: &ReportServerAuth,
+) -> std::result::Result<Route, Rejection> {
+    let Some(host) = expected_host(req, auth.port) else {
+        return Err(rejection(
+            StatusCode::MISDIRECTED_REQUEST,
+            "This report server only answers requests to its own loopback address.",
+        ));
+    };
+    let Some(route) = Route::find(req.method(), req.uri().path()) else {
+        return Err(rejection(StatusCode::NOT_FOUND, "Not Found"));
+    };
+    let headers = req.headers();
+
+    let origin = match single_header(headers, ORIGIN) {
+        Ok(origin) => origin,
+        Err(()) => return Err(rejection(StatusCode::FORBIDDEN, "Invalid Origin header.")),
+    };
+    if let Some(origin) = origin {
+        if !origin.eq_ignore_ascii_case(&format!("http://{host}")) {
+            return Err(rejection(
+                StatusCode::FORBIDDEN,
+                "Requests must come from the report UI.",
+            ));
+        }
+    }
+
+    if route.needs_token() {
+        match single_header(headers, "sec-fetch-site") {
+            Ok(None) | Ok(Some("same-origin")) => {}
+            _ => {
+                return Err(rejection(
+                    StatusCode::FORBIDDEN,
+                    "Requests must come from the report UI.",
+                ))
+            }
+        }
+        let token = headers
+            .get_all(REPORT_TOKEN_HEADER)
+            .iter()
+            .collect::<Vec<_>>();
+        let valid = matches!(token.as_slice(), [token] if auth.token_matches(token.as_bytes()));
+        if !valid {
+            return Err(rejection(
+                StatusCode::UNAUTHORIZED,
+                "Missing or invalid report token. Open the report from the link the codemod CLI opened.",
+            ));
+        }
+    }
+
+    if route.changes_state() {
+        if origin.is_none() {
+            return Err(rejection(
+                StatusCode::FORBIDDEN,
+                "Requests must come from the report UI.",
+            ));
+        }
+        if !is_json_content_type(headers) {
+            return Err(rejection(
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "Requests must use application/json.",
+            ));
+        }
+    }
+
+    Ok(route)
+}
+
+/// Headers on every response: nothing is cached, no referrer is sent, the
+/// page cannot be framed, and content types are taken as given.
+fn harden(mut response: Response<Body>, route: Option<Route>) -> Response<Body> {
+    let headers = response.headers_mut();
+    let set = |headers: &mut HeaderMap, name: &'static str, value: &'static str| {
+        headers.insert(name, hyper::header::HeaderValue::from_static(value));
+    };
+    set(headers, "cache-control", "no-store");
+    set(headers, "referrer-policy", "no-referrer");
+    set(headers, "x-content-type-options", "nosniff");
+    set(headers, "x-frame-options", "DENY");
+    set(headers, "cross-origin-resource-policy", "same-origin");
+    set(
+        headers,
+        "content-security-policy",
+        if route == Some(Route::Index) {
+            // The page is one file with inline script and style; it talks
+            // only to this server.
+            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; \
+             img-src 'self' data:; font-src 'self' data:; connect-src 'self'; \
+             base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+        } else {
+            "default-src 'none'; frame-ancestors 'none'"
+        },
+    );
+    response
+}
+
+fn json_response(status: StatusCode, body: String) -> Response<Body> {
+    Response::builder()
+        .status(status)
+        .header("Content-Type", "application/json")
+        .body(Body::from(body))
+        .unwrap()
+}
+
+fn json_error(status: StatusCode, error: impl std::fmt::Display) -> Response<Body> {
+    json_response(
+        status,
+        serde_json::json!({ "error": error.to_string() }).to_string(),
+    )
+}
+
+/// Read a request body, refusing one larger than the report UI sends.
+async fn read_body(body: Body) -> Result<hyper::body::Bytes> {
+    use hyper::body::HttpBody;
+
+    let mut body = body;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = body.data().await {
+        let chunk = chunk?;
+        if bytes.len() + chunk.len() > MAX_REQUEST_BODY_BYTES {
+            anyhow::bail!("Request body is too large.");
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes.into())
+}
+
+/// Everything one report server needs to answer requests.
+struct ReportServerContext {
+    report: Arc<ExecutionReport>,
+    state: Arc<ReportServerState>,
+    auth: ReportServerAuth,
 }
 
 /// Handle incoming HTTP requests
 async fn handle_request(
     req: Request<Body>,
-    report: Arc<ExecutionReport>,
-    state: Arc<ReportServerState>,
+    context: Arc<ReportServerContext>,
 ) -> std::result::Result<Response<Body>, Infallible> {
-    state.touch();
-    let response = match (req.method(), req.uri().path()) {
-        (&Method::GET, "/") => {
+    let route = match authorize(&req, &context.auth) {
+        Ok(route) => route,
+        Err(rejection) => return Ok(harden(rejection.into_response(), None)),
+    };
+    context.state.touch();
+    let response = dispatch(route, req, &context).await;
+    Ok(harden(response, Some(route)))
+}
+
+/// Answer a request [`authorize`] let through.
+async fn dispatch(
+    route: Route,
+    req: Request<Body>,
+    context: &ReportServerContext,
+) -> Response<Body> {
+    let report = &context.report;
+    let state = &context.state;
+    match route {
+        Route::Index => {
             #[cfg(not(debug_assertions))]
             let html = REPORT_HTML.to_string();
             #[cfg(debug_assertions)]
@@ -141,146 +492,74 @@ async fn handle_request(
                 .unwrap()
         }
 
-        (&Method::GET, "/api/report") => {
-            let json = serde_json::to_string(&*report).unwrap_or_default();
-            Response::builder()
-                .status(StatusCode::OK)
-                .header("Content-Type", "application/json")
-                .body(Body::from(json))
-                .unwrap()
+        Route::Report => json_response(
+            StatusCode::OK,
+            serde_json::to_string(&**report).unwrap_or_default(),
+        ),
+
+        Route::AuthStatus => match handle_auth_status() {
+            Ok(body) => json_response(StatusCode::OK, body),
+            Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, e),
+        },
+
+        Route::Share => {
+            let share_req = match parse_share_request(req).await {
+                Ok(share_req) => share_req,
+                Err(e) => return json_error(StatusCode::BAD_REQUEST, e),
+            };
+            match handle_share(share_req, report).await {
+                Ok(body) => json_response(StatusCode::OK, body),
+                Err(e) => {
+                    let status = if e.downcast_ref::<AuthError>().is_some() {
+                        StatusCode::UNAUTHORIZED
+                    } else {
+                        StatusCode::INTERNAL_SERVER_ERROR
+                    };
+                    json_error(status, e)
+                }
+            }
         }
 
-        (&Method::GET, "/api/auth-status") => match handle_auth_status() {
-            Ok(body) => Response::builder()
-                .status(StatusCode::OK)
-                .header("Content-Type", "application/json")
-                .body(Body::from(body))
-                .unwrap(),
-            Err(e) => Response::builder()
-                .status(StatusCode::INTERNAL_SERVER_ERROR)
-                .header("Content-Type", "application/json")
-                .body(Body::from(
-                    serde_json::json!({ "error": e.to_string() }).to_string(),
-                ))
-                .unwrap(),
+        Route::FeedbackStatus => match handle_feedback_status() {
+            Ok(body) => json_response(StatusCode::OK, body),
+            Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, e),
         },
 
-        (&Method::POST, "/api/share") => match handle_share(req, &report).await {
-            Ok(body) => Response::builder()
-                .status(StatusCode::OK)
-                .header("Content-Type", "application/json")
-                .body(Body::from(body))
-                .unwrap(),
-            Err(e) => {
-                let is_auth_error = e.downcast_ref::<AuthError>().is_some();
-                let status = if is_auth_error {
-                    StatusCode::UNAUTHORIZED
-                } else {
-                    StatusCode::INTERNAL_SERVER_ERROR
-                };
-                Response::builder()
-                    .status(status)
-                    .header("Content-Type", "application/json")
-                    .body(Body::from(
-                        serde_json::json!({ "error": e.to_string() }).to_string(),
-                    ))
-                    .unwrap()
-            }
+        Route::Feedback => match handle_feedback_submit(req).await {
+            Ok(body) => json_response(StatusCode::OK, body),
+            Err(e) => json_error(StatusCode::BAD_REQUEST, e),
         },
 
-        (&Method::GET, "/api/feedback/status") => match handle_feedback_status() {
-            Ok(body) => Response::builder()
-                .status(StatusCode::OK)
-                .header("Content-Type", "application/json")
-                .body(Body::from(body))
-                .unwrap(),
-            Err(e) => Response::builder()
-                .status(StatusCode::INTERNAL_SERVER_ERROR)
-                .header("Content-Type", "application/json")
-                .body(Body::from(
-                    serde_json::json!({ "error": e.to_string() }).to_string(),
-                ))
-                .unwrap(),
-        },
-
-        (&Method::POST, "/api/feedback") => match handle_feedback_submit(req).await {
-            Ok(body) => Response::builder()
-                .status(StatusCode::OK)
-                .header("Content-Type", "application/json")
-                .body(Body::from(body))
-                .unwrap(),
-            Err(e) => Response::builder()
-                .status(StatusCode::BAD_REQUEST)
-                .header("Content-Type", "application/json")
-                .body(Body::from(
-                    serde_json::json!({ "error": e.to_string() }).to_string(),
-                ))
-                .unwrap(),
-        },
-
-        (&Method::POST, "/api/feedback/agent/stream") => {
+        Route::FeedbackAgentStream => {
             match handle_feedback_agent_stream(req, report.clone(), state.clone()).await {
                 Ok(response) => response,
-                Err(e) => Response::builder()
-                    .status(StatusCode::BAD_REQUEST)
-                    .header("Content-Type", "application/json")
-                    .body(Body::from(
-                        serde_json::json!({ "error": e.to_string() }).to_string(),
-                    ))
-                    .unwrap(),
+                Err(e) => json_error(StatusCode::BAD_REQUEST, e),
             }
         }
 
-        (&Method::POST, "/api/feedback/agent") => {
-            match handle_feedback_agent_submit(req, &report, state.clone()).await {
-                Ok(body) => Response::builder()
-                    .status(StatusCode::OK)
-                    .header("Content-Type", "application/json")
-                    .body(Body::from(body))
-                    .unwrap(),
-                Err(e) => Response::builder()
-                    .status(StatusCode::BAD_REQUEST)
-                    .header("Content-Type", "application/json")
-                    .body(Body::from(
-                        serde_json::json!({ "error": e.to_string() }).to_string(),
-                    ))
-                    .unwrap(),
+        Route::FeedbackAgent => {
+            match handle_feedback_agent_submit(req, report, state.clone()).await {
+                Ok(body) => json_response(StatusCode::OK, body),
+                Err(e) => json_error(StatusCode::BAD_REQUEST, e),
             }
         }
 
-        (&Method::POST, "/api/login") => match handle_login().await {
-            Ok(body) => Response::builder()
-                .status(StatusCode::OK)
-                .header("Content-Type", "application/json")
-                .body(Body::from(body))
-                .unwrap(),
-            Err(e) => Response::builder()
-                .status(StatusCode::INTERNAL_SERVER_ERROR)
-                .header("Content-Type", "application/json")
-                .body(Body::from(
-                    serde_json::json!({ "error": e.to_string() }).to_string(),
-                ))
-                .unwrap(),
+        Route::Login => match handle_login().await {
+            Ok(body) => json_response(StatusCode::OK, body),
+            Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, e),
         },
 
-        (&Method::POST, "/api/shutdown") => {
-            tokio::spawn(async {
+        Route::Shutdown => {
+            let state = state.clone();
+            tokio::spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                // Exiting does not stop a drafting agent: it would be orphaned.
+                state.stop_feedback_jobs().await;
                 std::process::exit(0);
             });
-            Response::builder()
-                .status(StatusCode::OK)
-                .body(Body::from("{}"))
-                .unwrap()
+            json_response(StatusCode::OK, "{}".to_string())
         }
-
-        _ => Response::builder()
-            .status(StatusCode::NOT_FOUND)
-            .body(Body::from("Not Found"))
-            .unwrap(),
-    };
-
-    Ok(response)
+    }
 }
 
 /// Body sent by the SPA when sharing
@@ -341,20 +620,15 @@ fn handle_auth_status() -> Result<String> {
     .to_string())
 }
 
-/// Handle the share/upload proxy request
-async fn handle_share(req: Request<Body>, report: &ExecutionReport) -> Result<String> {
-    // Parse share level from request body
-    let body_bytes = to_bytes(req.into_body()).await?;
-    let share_req: ShareRequest = if body_bytes.is_empty() {
-        ShareRequest {
-            level: default_share_level(),
-        }
-    } else {
-        serde_json::from_slice(&body_bytes).unwrap_or(ShareRequest {
-            level: default_share_level(),
-        })
-    };
+/// The share request's body: a JSON object, `{}` for the default level.
+async fn parse_share_request(req: Request<Body>) -> Result<ShareRequest> {
+    let body_bytes = read_body(req.into_body()).await?;
+    serde_json::from_slice(&body_bytes)
+        .map_err(|error| anyhow::anyhow!("Invalid share request JSON: {error}"))
+}
 
+/// Handle the share/upload proxy request
+async fn handle_share(share_req: ShareRequest, report: &ExecutionReport) -> Result<String> {
     let stripped = report.strip_for_sharing(&share_req.level);
 
     let storage = TokenStorage::new()?;
@@ -369,7 +643,7 @@ async fn handle_share(req: Request<Body>, report: &ExecutionReport) -> Result<St
             ))
         })?;
 
-    let client = reqwest::Client::new();
+    let client = butterflow_core::registry::registry_http_client().build()?;
     let resp = client
         .post(format!("{registry_url}/api/v1/reports"))
         .bearer_auth(&auth.tokens.access_token)
@@ -402,21 +676,21 @@ async fn handle_share(req: Request<Body>, report: &ExecutionReport) -> Result<St
 fn handle_feedback_status() -> Result<String> {
     let storage = TokenStorage::new()?;
     let config = storage.load_config()?;
-    let discovered_agents = discover_installed_agents();
-    let selected_agent = select_feedback_agent(&discovered_agents, None).map(|agent| {
+    let agents = feedback_agents();
+    let selected_agent = select_feedback_agent(&agents, None).ok().map(|(agent, _)| {
         serde_json::json!({
-            "canonical": agent.canonical,
-            "label": agent.label,
-            "available": agent.is_available(),
+            "canonical": agent.id(),
+            "label": agent.label(),
+            "available": true,
         })
     });
-    let agents = discovered_agents
-        .into_iter()
-        .map(|agent| {
+    let agents = agents
+        .iter()
+        .map(|(agent, installed)| {
             serde_json::json!({
-                "canonical": agent.canonical,
-                "label": agent.label,
-                "available": agent.is_available(),
+                "canonical": agent.id(),
+                "label": agent.label(),
+                "available": installed.is_some() && can_draft_feedback(*agent),
             })
         })
         .collect::<Vec<_>>();
@@ -433,9 +707,7 @@ fn handle_feedback_status() -> Result<String> {
 
 /// Handle manual feedback submission from the report UI
 async fn handle_feedback_submit(req: Request<Body>) -> Result<String> {
-    validate_feedback_request_headers(req.headers())?;
-
-    let body_bytes = to_bytes(req.into_body()).await?;
+    let body_bytes = read_body(req.into_body()).await?;
     if body_bytes.is_empty() {
         anyhow::bail!("Feedback requests must include a JSON body.");
     }
@@ -451,22 +723,17 @@ async fn handle_feedback_agent_submit(
     report: &ExecutionReport,
     state: Arc<ReportServerState>,
 ) -> Result<String> {
-    let _feedback_job = state.feedback_job_guard();
+    let job = state.start_feedback_job();
     let agent_req = parse_feedback_agent_request(req).await?;
 
-    let agents = discover_installed_agents();
-    let agent = select_feedback_agent(&agents, agent_req.agent.as_deref())
-        .ok_or_else(|| anyhow::anyhow!("No supported coding agent was found on PATH."))?;
-    let canonical = agent.canonical.to_string();
-    let label = agent.label.to_string();
-    let executable = agent
-        .executable_path
-        .clone()
-        .ok_or_else(|| anyhow::anyhow!("Selected agent is not available on PATH."))?;
+    let (agent, executable) =
+        select_feedback_agent(&feedback_agents(), agent_req.agent.as_deref())?;
+    let canonical = agent.id().to_string();
+    let label = agent.label().to_string();
     let prompt = build_feedback_prompt(report);
     let target_path = std::path::PathBuf::from(&report.target_path);
 
-    let draft = run_feedback_agent(&canonical, &executable, &prompt, &target_path).await?;
+    let draft = run_feedback_agent(agent, executable, &prompt, &target_path, job).await?;
     let message = parse_agent_feedback_message(&draft, Some(&target_path))?;
     let body = submit_report_feedback(FEEDBACK_CATEGORY.to_string(), message.clone()).await?;
     let message = format!(
@@ -491,22 +758,16 @@ async fn handle_feedback_agent_stream(
 ) -> Result<Response<Body>> {
     let agent_req = parse_feedback_agent_request(req).await?;
 
-    let agents = discover_installed_agents();
-    let agent = select_feedback_agent(&agents, agent_req.agent.as_deref())
-        .ok_or_else(|| anyhow::anyhow!("No supported coding agent was found on PATH."))?;
-    let canonical = agent.canonical.to_string();
-    let label = agent.label.to_string();
-    let executable = agent
-        .executable_path
-        .clone()
-        .ok_or_else(|| anyhow::anyhow!("Selected agent is not available on PATH."))?;
+    let (agent, executable) =
+        select_feedback_agent(&feedback_agents(), agent_req.agent.as_deref())?;
+    let canonical = agent.id().to_string();
+    let label = agent.label().to_string();
     let prompt = build_feedback_prompt(&report);
     let target_path = std::path::PathBuf::from(&report.target_path);
 
     let (mut sender, body) = Body::channel();
-    let feedback_job = state.feedback_job_guard();
+    let job = state.start_feedback_job();
     tokio::spawn(async move {
-        let _feedback_job = feedback_job;
         let agent_value = serde_json::json!({
             "canonical": canonical,
             "label": label,
@@ -521,7 +782,7 @@ async fn handle_feedback_agent_stream(
         .await;
 
         let draft =
-            run_feedback_agent_stream(&canonical, &executable, &prompt, &target_path, &mut sender)
+            run_feedback_agent_stream(agent, executable, &prompt, &target_path, job, &mut sender)
                 .await;
 
         match draft {
@@ -556,43 +817,13 @@ async fn handle_feedback_agent_stream(
 }
 
 async fn parse_feedback_agent_request(req: Request<Body>) -> Result<FeedbackAgentRequest> {
-    validate_feedback_request_headers(req.headers())?;
-
-    let body_bytes = to_bytes(req.into_body()).await?;
+    let body_bytes = read_body(req.into_body()).await?;
     if body_bytes.is_empty() {
         anyhow::bail!("Feedback agent requests must include a JSON body.");
     }
 
     serde_json::from_slice(&body_bytes)
         .map_err(|error| anyhow::anyhow!("Invalid feedback agent request JSON: {error}"))
-}
-
-fn validate_feedback_request_headers(headers: &HeaderMap) -> Result<()> {
-    let content_type = headers
-        .get(CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or("");
-    let media_type = content_type.split(';').next().map(str::trim).unwrap_or("");
-    if !media_type.eq_ignore_ascii_case("application/json") {
-        anyhow::bail!("Feedback requests must use application/json.");
-    }
-
-    let Some(origin) = headers.get(ORIGIN) else {
-        return Ok(());
-    };
-    let origin = origin
-        .to_str()
-        .map_err(|_| anyhow::anyhow!("Invalid Origin header."))?;
-    let host = headers
-        .get(HOST)
-        .and_then(|value| value.to_str().ok())
-        .ok_or_else(|| anyhow::anyhow!("Missing Host header."))?;
-
-    if origin != format!("http://{host}") {
-        anyhow::bail!("Feedback requests must come from the report UI origin.");
-    }
-
-    Ok(())
 }
 
 async fn submit_report_feedback(category: String, message: String) -> Result<String> {
@@ -637,30 +868,51 @@ fn sanitize_feedback_message(message: &str) -> Result<String> {
     Ok(message)
 }
 
-fn select_feedback_agent<'a>(
-    agents: &'a [AgentOption],
+type FeedbackAgent = &'static dyn Adapter;
+
+/// Every supported agent, with its executable when it is installed.
+fn feedback_agents() -> Vec<(FeedbackAgent, Option<std::path::PathBuf>)> {
+    codemod_agents::agents()
+        .map(|agent| (agent, agent.installed()))
+        .collect()
+}
+
+/// Feedback is drafted read-only, in the directory the codemod ran on: only
+/// an agent that can be kept read-only may do it.
+fn can_draft_feedback(agent: FeedbackAgent) -> bool {
+    agent.read_only() != ReadOnly::Unsupported
+}
+
+/// The agent that drafts feedback: the requested one, or the first that is
+/// installed and can be kept read-only.
+fn select_feedback_agent(
+    agents: &[(FeedbackAgent, Option<std::path::PathBuf>)],
     requested: Option<&str>,
-) -> Option<&'a AgentOption> {
-    if let Some(requested) = requested.map(str::trim).filter(|value| !value.is_empty()) {
+) -> Result<(FeedbackAgent, std::path::PathBuf)> {
+    let Some(requested) = requested.map(str::trim).filter(|value| !value.is_empty()) else {
         return agents
             .iter()
-            .find(|agent| agent.canonical == requested && agent.is_available());
+            .filter(|(agent, _)| can_draft_feedback(*agent))
+            .find_map(|(agent, path)| path.clone().map(|path| (*agent, path)))
+            .ok_or_else(|| anyhow::anyhow!("No supported coding agent was found on PATH."));
+    };
+    let agent = codemod_agents::find(requested)
+        .ok_or_else(|| anyhow::anyhow!("'{requested}' is not a supported coding agent."))?;
+    if !can_draft_feedback(agent) {
+        anyhow::bail!(
+            "{} cannot be kept read-only, so it cannot draft feedback. Choose another agent.",
+            agent.label()
+        );
     }
-
-    const PREFERRED: &[&str] = &["claude-code", "codex", "opencode", "goose"];
-    PREFERRED.iter().find_map(|canonical| {
-        agents
-            .iter()
-            .find(|agent| agent.canonical == *canonical && agent.is_available())
-    })
+    agents
+        .iter()
+        .find(|(candidate, _)| candidate.id() == agent.id())
+        .and_then(|(_, path)| path.clone())
+        .map(|path| (agent, path))
+        .ok_or_else(|| anyhow::anyhow!("{} was not found on PATH.", agent.label()))
 }
 
 fn build_feedback_prompt(report: &ExecutionReport) -> String {
-    let total_metric_entries = report
-        .metrics
-        .values()
-        .map(std::vec::Vec::len)
-        .sum::<usize>();
     let largest_files = report
         .diffs
         .iter()
@@ -676,7 +928,6 @@ fn build_feedback_prompt(report: &ExecutionReport) -> String {
             })
         })
         .collect::<Vec<_>>();
-    let metric_names = report.metrics.keys().take(20).collect::<Vec<_>>();
     let summary = serde_json::json!({
         "codemodName": &report.codemod_name,
         "codemodVersion": &report.codemod_version,
@@ -684,8 +935,6 @@ fn build_feedback_prompt(report: &ExecutionReport) -> String {
         "dryRun": report.dry_run,
         "targetPath": &report.target_path,
         "stats": &report.stats,
-        "metricNames": metric_names,
-        "metricEntryCount": total_metric_entries,
         "changedFileCount": report.diffs.len(),
         "changedFileShapeSample": largest_files,
         "stepCount": report.diff_groups.len(),
@@ -707,251 +956,108 @@ Execution context:
     )
 }
 
+/// Ask an agent, read-only, for the feedback draft; returns its answer.
+/// The job lasts as long as the agent runs.
 async fn run_feedback_agent(
-    canonical: &str,
-    executable: &std::path::Path,
+    agent: FeedbackAgent,
+    executable: std::path::PathBuf,
     prompt: &str,
     working_dir: &std::path::Path,
+    job: FeedbackJob,
 ) -> Result<String> {
-    let mut cmd = tokio::process::Command::new(executable);
-    cmd.current_dir(resolve_feedback_agent_working_dir(working_dir));
-    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-    cmd.kill_on_drop(true);
-
-    match canonical {
-        "claude-code" => {
-            cmd.arg("-p")
-                .arg("--output-format")
-                .arg("stream-json")
-                .arg("--verbose")
-                .stdin(Stdio::piped());
-        }
-        "codex" => {
-            cmd.env("RUST_LOG", "error");
-            cmd.arg("e").arg("--json").arg("-").stdin(Stdio::piped());
-        }
-        "opencode" => {
-            cmd.arg("run")
-                .arg("--format")
-                .arg("json")
-                .stdin(Stdio::piped());
-        }
-        "goose" => {
-            cmd.env("GOOSE_MODE", "auto")
-                .arg("run")
-                .arg("--text")
-                .arg(prompt)
-                .stdin(Stdio::null());
-        }
-        other => anyhow::bail!("Agent '{other}' is not supported for report feedback."),
-    }
-
-    let mut child = cmd.spawn()?;
-    if matches!(canonical, "claude-code" | "codex" | "opencode") {
-        let mut stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| anyhow::anyhow!("Agent stdin pipe was not available."))?;
-        stdin.write_all(prompt.as_bytes()).await?;
-        stdin.write_all(b"\n").await?;
-        stdin.shutdown().await?;
-    }
-
-    let output = timeout(FEEDBACK_AGENT_TIMEOUT, child.wait_with_output())
-        .await
-        .map_err(|_| anyhow::anyhow!("Agent feedback drafting timed out."))??;
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let combined = format!("{stdout}\n{stderr}");
-
-    if !output.status.success() {
-        anyhow::bail!("Agent feedback drafting failed: {}", combined.trim());
-    }
-
-    Ok(combined)
+    let prompt = prompt.to_string();
+    let cwd = resolve_feedback_agent_working_dir(working_dir);
+    tokio::task::spawn_blocking(move || {
+        draft_with_agent(agent, executable, &prompt, &cwd, &job.cancel, |_| {})
+    })
+    .await?
 }
 
+/// Like [`run_feedback_agent`], streaming what the agent does to the report
+/// UI. The agent is stopped when the UI is no longer listening.
 async fn run_feedback_agent_stream(
-    canonical: &str,
-    executable: &std::path::Path,
+    agent: FeedbackAgent,
+    executable: std::path::PathBuf,
     prompt: &str,
     working_dir: &std::path::Path,
+    job: FeedbackJob,
     sender: &mut hyper::body::Sender,
 ) -> Result<String> {
-    let mut cmd = tokio::process::Command::new(executable);
-    cmd.current_dir(resolve_feedback_agent_working_dir(working_dir));
-    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-    cmd.kill_on_drop(true);
-
-    match canonical {
-        "claude-code" => {
-            cmd.arg("-p")
-                .arg("--output-format")
-                .arg("stream-json")
-                .arg("--verbose")
-                .stdin(Stdio::piped());
-        }
-        "codex" => {
-            cmd.env("RUST_LOG", "error");
-            cmd.arg("e").arg("--json").arg("-").stdin(Stdio::piped());
-        }
-        "opencode" => {
-            cmd.arg("run")
-                .arg("--format")
-                .arg("json")
-                .stdin(Stdio::piped());
-        }
-        "goose" => {
-            cmd.env("GOOSE_MODE", "auto")
-                .arg("run")
-                .arg("--text")
-                .arg(prompt)
-                .stdin(Stdio::null());
-        }
-        other => anyhow::bail!("Agent '{other}' is not supported for report feedback."),
-    }
-
-    let mut child = cmd.spawn()?;
-    if matches!(canonical, "claude-code" | "codex" | "opencode") {
-        let mut stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| anyhow::anyhow!("Agent stdin pipe was not available."))?;
-        stdin.write_all(prompt.as_bytes()).await?;
-        stdin.write_all(b"\n").await?;
-        stdin.shutdown().await?;
-    }
-
-    let (line_tx, mut line_rx) = tokio::sync::mpsc::channel::<(String, String)>(64);
-    let stdout_reader = child
-        .stdout
-        .take()
-        .map(|stdout| spawn_agent_stream_reader(stdout, "stdout", line_tx.clone()));
-    let stderr_reader = child
-        .stderr
-        .take()
-        .map(|stderr| spawn_agent_stream_reader(stderr, "stderr", line_tx.clone()));
-    drop(line_tx);
-
-    let mut wait_status = None;
-    let mut lines_closed = false;
-    let mut combined = String::new();
-    let timeout_timer = sleep(FEEDBACK_AGENT_TIMEOUT);
-    tokio::pin!(timeout_timer);
-
-    while wait_status.is_none() || !lines_closed {
-        enum AgentStreamStep {
-            Line(Option<(String, String)>),
-            Exit(std::io::Result<std::process::ExitStatus>),
-            Timeout,
-        }
-
-        let step = if wait_status.is_none() {
-            let wait = child.wait();
-            tokio::pin!(wait);
-            tokio::select! {
-                line = line_rx.recv(), if !lines_closed => AgentStreamStep::Line(line),
-                status = &mut wait => AgentStreamStep::Exit(status),
-                _ = &mut timeout_timer => AgentStreamStep::Timeout,
-            }
-        } else {
-            tokio::select! {
-                line = line_rx.recv(), if !lines_closed => AgentStreamStep::Line(line),
-                _ = &mut timeout_timer => AgentStreamStep::Timeout,
-            }
-        };
-
-        match step {
-            AgentStreamStep::Line(line) => match line {
-                Some((stream, line)) => {
-                    combined.push_str(&line);
-                    combined.push('\n');
-                    for event in feedback_stream_events_for_agent_line(canonical, &stream, &line) {
-                        send_stream_event(sender, event).await?;
-                    }
-                }
-                None => {
-                    lines_closed = true;
-                }
-            },
-            AgentStreamStep::Exit(status) => {
-                wait_status = Some(status?);
-            }
-            AgentStreamStep::Timeout => {
-                let _ = send_stream_event(
-                    sender,
-                    serde_json::json!({
-                        "type": "status",
-                        "message": "Agent feedback drafting timed out; stopping the local agent.",
-                    }),
-                )
-                .await;
-                let _ = child.kill().await;
-                if let Some(reader) = &stdout_reader {
-                    reader.abort();
-                }
-                if let Some(reader) = &stderr_reader {
-                    reader.abort();
-                }
-                anyhow::bail!("Agent feedback drafting timed out.");
-            }
-        }
-
-        while wait_status.is_some() && !lines_closed {
-            match line_rx.try_recv() {
-                Ok((stream, line)) => {
-                    combined.push_str(&line);
-                    combined.push('\n');
-                    for event in feedback_stream_events_for_agent_line(canonical, &stream, &line) {
-                        send_stream_event(sender, event).await?;
-                    }
-                }
-                Err(tokio::sync::mpsc::error::TryRecvError::Empty) => {
-                    break;
-                }
-                Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => {
-                    lines_closed = true;
-                    break;
-                }
+    let prompt = prompt.to_string();
+    let cwd = resolve_feedback_agent_working_dir(working_dir);
+    let cancel = Arc::clone(&job.cancel);
+    let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let draft = tokio::task::spawn_blocking(move || {
+        draft_with_agent(agent, executable, &prompt, &cwd, &job.cancel, |event| {
+            let _ = events.send(event);
+        })
+    });
+    while let Some(event) = received.recv().await {
+        if let Some(event) = feedback_stream_event(agent, &event) {
+            if send_stream_event(sender, event).await.is_err() {
+                cancel.store(true, Ordering::SeqCst);
             }
         }
     }
-
-    if let Some(reader) = stdout_reader {
-        let _ = reader.await;
-    }
-    if let Some(reader) = stderr_reader {
-        let _ = reader.await;
-    }
-
-    let status = wait_status.ok_or_else(|| anyhow::anyhow!("Agent exited without a status."))?;
-    if !status.success() {
-        anyhow::bail!("Agent feedback drafting failed: {}", combined.trim());
-    }
-
-    Ok(combined)
+    draft.await?
 }
 
-fn spawn_agent_stream_reader<R>(
-    reader: R,
-    stream: &'static str,
-    tx: tokio::sync::mpsc::Sender<(String, String)>,
-) -> tokio::task::JoinHandle<()>
-where
-    R: AsyncRead + Unpin + Send + 'static,
-{
-    tokio::spawn(async move {
-        let mut lines = BufReader::new(reader).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
-            if line.trim().is_empty() {
-                continue;
-            }
-            if tx.send((stream.to_string(), line)).await.is_err() {
-                break;
-            }
+fn draft_with_agent(
+    agent: FeedbackAgent,
+    executable: std::path::PathBuf,
+    prompt: &str,
+    cwd: &std::path::Path,
+    cancel: &Arc<AtomicBool>,
+    mut on_event: impl FnMut(AgentEvent),
+) -> Result<String> {
+    let outcome = Run {
+        adapter: agent,
+        executable,
+        task: Task {
+            prompt,
+            system_prompt: None,
+            model: None,
+            cwd,
+            autonomy: Autonomy::ReadOnly,
+        },
+        cancel: Some(Arc::clone(cancel)),
+        timeout: Some(FEEDBACK_AGENT_TIMEOUT),
+    }
+    .run(&mut on_event)
+    .map_err(|error| anyhow::anyhow!("Agent feedback drafting failed: {error}"))?;
+    outcome
+        .result
+        .filter(|result| !result.trim().is_empty())
+        .ok_or_else(|| anyhow::anyhow!("{} did not answer.", agent.label()))
+}
+
+/// What the report UI shows for one thing the agent did.
+fn feedback_stream_event(agent: FeedbackAgent, event: &AgentEvent) -> Option<serde_json::Value> {
+    let status = |message: String| serde_json::json!({ "type": "status", "message": message });
+    match event {
+        AgentEvent::Started { model, .. } => Some(status(match model {
+            Some(model) => format!("{} started ({model}).", agent.label()),
+            None => format!("{} started.", agent.label()),
+        })),
+        AgentEvent::ToolCall { name, .. } => Some(status(format!("Using {name}."))),
+        AgentEvent::Text { text, .. } if !text.trim().is_empty() => Some(serde_json::json!({
+            "type": "output",
+            "stream": "stdout",
+            "text": text.trim(),
+        })),
+        AgentEvent::Warning { message } | AgentEvent::Error { message } => {
+            Some(status(message.clone()))
         }
-    })
+        AgentEvent::Output { stream, line } => Some(status(format!(
+            "[{}] {}",
+            match stream {
+                Stream::Stdout => "stdout",
+                Stream::Stderr => "stderr",
+            },
+            truncate_feedback_stream_line(line, 240)
+        ))),
+        _ => None,
+    }
 }
 
 async fn send_stream_event(
@@ -974,118 +1080,6 @@ async fn send_stream_error(sender: &mut hyper::body::Sender, error: anyhow::Erro
         }),
     )
     .await
-}
-
-fn feedback_stream_events_for_agent_line(
-    canonical: &str,
-    stream: &str,
-    line: &str,
-) -> Vec<serde_json::Value> {
-    let mut events = Vec::new();
-
-    if let Some(message) = describe_agent_activity_line(canonical, line) {
-        events.push(serde_json::json!({
-            "type": "status",
-            "message": message,
-        }));
-    }
-
-    let text = extract_agent_text(line);
-    let text = text.trim();
-    if !text.is_empty() && text != line.trim() {
-        events.push(serde_json::json!({
-            "type": "output",
-            "stream": stream,
-            "text": text,
-        }));
-    } else if serde_json::from_str::<serde_json::Value>(line).is_err() {
-        events.push(serde_json::json!({
-            "type": "status",
-            "message": format!("[{stream}] {}", truncate_feedback_stream_line(line, 240)),
-        }));
-    }
-
-    events
-}
-
-fn describe_agent_activity_line(canonical: &str, line: &str) -> Option<String> {
-    let value = serde_json::from_str::<serde_json::Value>(line).ok()?;
-    match canonical {
-        "claude-code" => describe_claude_activity(&value),
-        "codex" => describe_codex_activity(&value),
-        "opencode" => describe_opencode_activity(&value),
-        _ => None,
-    }
-}
-
-fn describe_claude_activity(value: &serde_json::Value) -> Option<String> {
-    match value.get("type").and_then(serde_json::Value::as_str) {
-        Some("system")
-            if value.get("subtype").and_then(serde_json::Value::as_str) == Some("init") =>
-        {
-            let model = value
-                .get("model")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("model");
-            Some(format!("Claude Code started ({model})."))
-        }
-        Some("stream_event") => {
-            let event = value.get("event")?;
-            if event.get("type").and_then(serde_json::Value::as_str) == Some("content_block_start")
-            {
-                let block = event.get("content_block")?;
-                if block.get("type").and_then(serde_json::Value::as_str) == Some("tool_use") {
-                    let name = block
-                        .get("name")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or("tool");
-                    return Some(format!("Using {name}."));
-                }
-            }
-            None
-        }
-        _ => None,
-    }
-}
-
-fn describe_codex_activity(value: &serde_json::Value) -> Option<String> {
-    match value.get("type").and_then(serde_json::Value::as_str) {
-        Some("turn.started") => Some("Codex started drafting feedback.".to_string()),
-        Some("turn.completed") => Some("Codex finished drafting feedback.".to_string()),
-        Some("item.started") => {
-            let item = value.get("item")?;
-            match item.get("type").and_then(serde_json::Value::as_str) {
-                Some("command_execution") => {
-                    let command = item
-                        .get("command")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or("command");
-                    Some(format!(
-                        "Running read-only command: {}",
-                        truncate_feedback_stream_line(command, 180)
-                    ))
-                }
-                _ => None,
-            }
-        }
-        _ => None,
-    }
-}
-
-fn describe_opencode_activity(value: &serde_json::Value) -> Option<String> {
-    match value.get("type").and_then(serde_json::Value::as_str) {
-        Some("agent") => value
-            .pointer("/part/name")
-            .or_else(|| value.pointer("/properties/name"))
-            .and_then(serde_json::Value::as_str)
-            .map(|name| format!("OpenCode agent: {name}.")),
-        Some("tool") | Some("tool_use") => value
-            .pointer("/part/tool")
-            .or_else(|| value.pointer("/properties/tool"))
-            .and_then(serde_json::Value::as_str)
-            .map(|tool| format!("Using {tool}.")),
-        _ => None,
-    }
 }
 
 fn truncate_feedback_stream_line(line: &str, max_chars: usize) -> String {
@@ -1115,26 +1109,22 @@ fn resolve_feedback_agent_working_dir(working_dir: &std::path::Path) -> std::pat
     working_dir.to_path_buf()
 }
 
+/// The feedback message in an agent's answer: the `message` of the JSON
+/// object it was asked for, alone or with text around it, or else the
+/// answer as it is.
 fn parse_agent_feedback_message(
-    output: &str,
+    answer: &str,
     target_path: Option<&std::path::Path>,
 ) -> Result<String> {
-    let text = extract_agent_text(output);
-    if let Ok(value) = serde_json::from_str::<serde_json::Value>(text.trim()) {
-        if let Some(message) = value.get("message").and_then(serde_json::Value::as_str) {
-            return sanitize_agent_feedback_message(message, target_path);
-        }
-    }
-
-    if let Some(json_text) = extract_json_object(text.trim()) {
-        if let Ok(value) = serde_json::from_str::<serde_json::Value>(json_text) {
-            if let Some(message) = value.get("message").and_then(serde_json::Value::as_str) {
-                return sanitize_agent_feedback_message(message, target_path);
-            }
-        }
-    }
-
-    sanitize_agent_feedback_message(&text, target_path)
+    let answer = answer.trim();
+    let message = [Some(answer), extract_json_object(answer)]
+        .into_iter()
+        .flatten()
+        .find_map(|json| {
+            let value: serde_json::Value = serde_json::from_str(json).ok()?;
+            Some(value.get("message")?.as_str()?.to_string())
+        });
+    sanitize_agent_feedback_message(message.as_deref().unwrap_or(answer), target_path)
 }
 
 fn sanitize_agent_feedback_message(
@@ -1177,79 +1167,6 @@ fn redact_feedback_paths(message: &str, target_path: Option<&std::path::Path>) -
     message.replace(&target, "[target path]")
 }
 
-fn extract_agent_text(output: &str) -> String {
-    let mut collected = String::new();
-    for line in output
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-    {
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
-            collected.push_str(line);
-            collected.push('\n');
-            continue;
-        };
-        collect_agent_text_from_value(&value, &mut collected);
-    }
-
-    if collected.trim().is_empty() {
-        output.to_string()
-    } else {
-        collected
-    }
-}
-
-fn collect_agent_text_from_value(value: &serde_json::Value, collected: &mut String) {
-    if let Some(text) = value
-        .pointer("/event/delta/text")
-        .and_then(serde_json::Value::as_str)
-    {
-        collected.push_str(text);
-    }
-    if let Some(text) = value
-        .pointer("/event/delta/partial_json")
-        .and_then(serde_json::Value::as_str)
-    {
-        collected.push_str(text);
-    }
-    if let Some(text) = value.get("text").and_then(serde_json::Value::as_str) {
-        collected.push_str(text);
-        collected.push('\n');
-    }
-    if let Some(text) = value.get("message").and_then(serde_json::Value::as_str) {
-        collected.push_str(text);
-        collected.push('\n');
-    }
-    if let Some(text) = value
-        .pointer("/item/text")
-        .and_then(serde_json::Value::as_str)
-    {
-        collected.push_str(text);
-        collected.push('\n');
-    }
-    if let Some(text) = value
-        .pointer("/part/text")
-        .and_then(serde_json::Value::as_str)
-    {
-        collected.push_str(text);
-        collected.push('\n');
-    }
-
-    if let Some(content) = value.get("content").and_then(serde_json::Value::as_array) {
-        for item in content {
-            collect_agent_text_from_value(item, collected);
-        }
-    }
-    if let Some(content) = value
-        .pointer("/message/content")
-        .and_then(serde_json::Value::as_array)
-    {
-        for item in content {
-            collect_agent_text_from_value(item, collected);
-        }
-    }
-}
-
 fn extract_json_object(text: &str) -> Option<&str> {
     let start = text.find('{')?;
     let end = text.rfind('}')?;
@@ -1278,39 +1195,43 @@ async fn handle_login() -> Result<String> {
     .to_string())
 }
 
+/// Serve requests on `listener` until `shutdown` resolves.
+fn run_server(
+    listener: TcpListener,
+    context: Arc<ReportServerContext>,
+    shutdown: impl std::future::Future<Output = ()>,
+) -> Result<impl std::future::Future<Output = hyper::Result<()>>> {
+    listener.set_nonblocking(true)?;
+    let make_svc = make_service_fn(move |_conn| {
+        let context = context.clone();
+        async move { Ok::<_, Infallible>(service_fn(move |req| handle_request(req, context.clone()))) }
+    });
+    Ok(Server::from_tcp(listener)?
+        .serve(make_svc)
+        .with_graceful_shutdown(shutdown))
+}
+
 /// Serve the execution report on a local HTTP server and open the browser
 pub async fn serve_report(report: ExecutionReport) -> Result<()> {
-    let port = find_available_port(9100, 9200)
-        .ok_or_else(|| anyhow::anyhow!("No available port found in range 9100-9200"))?;
+    let listener = bind_loopback(REPORT_SERVER_PORTS).ok_or_else(|| {
+        anyhow::anyhow!(
+            "No available port found in range {}-{}",
+            REPORT_SERVER_PORTS.start,
+            REPORT_SERVER_PORTS.end
+        )
+    })?;
+    let port = listener.local_addr()?.port();
 
-    let report = Arc::new(report);
     let server_state = Arc::new(ReportServerState::new());
-    let addr = ([127, 0, 0, 1], port).into();
-
-    let service_state = server_state.clone();
-    let make_svc = make_service_fn(move |_conn| {
-        let report = report.clone();
-        let server_state = service_state.clone();
-        async move {
-            Ok::<_, Infallible>(service_fn(move |req| {
-                let report = report.clone();
-                let server_state = server_state.clone();
-                handle_request(req, report, server_state)
-            }))
-        }
+    let context = Arc::new(ReportServerContext {
+        report: Arc::new(report),
+        state: server_state.clone(),
+        auth: ReportServerAuth::new(port),
     });
-
-    let server = Server::bind(&addr).serve(make_svc);
-
-    let url = format!("http://127.0.0.1:{port}");
-    println!("\n📊 Report available at: {url}");
-
-    if let Err(e) = open::that(&url) {
-        eprintln!("Failed to open browser: {e}. Open {url} manually.");
-    }
+    let launch_url = context.auth.launch_url();
 
     let idle_state = server_state.clone();
-    let graceful = server.with_graceful_shutdown(async move {
+    let graceful = run_server(listener, context.clone(), async move {
         loop {
             tokio::time::sleep(REPORT_SERVER_IDLE_CHECK_INTERVAL).await;
             if idle_state.has_active_feedback_jobs() {
@@ -1321,7 +1242,15 @@ pub async fn serve_report(report: ExecutionReport) -> Result<()> {
                 break;
             }
         }
-    });
+    })?;
+
+    // The token stays out of the terminal unless the browser could not be
+    // opened, when the full link is the only way in.
+    println!("\n📊 Report available at: {}", context.auth.display_url());
+
+    if let Err(e) = open::that(&launch_url) {
+        eprintln!("Failed to open browser: {e}. Open {launch_url} manually.");
+    }
 
     tokio::select! {
         result = graceful => {
@@ -1333,6 +1262,9 @@ pub async fn serve_report(report: ExecutionReport) -> Result<()> {
             println!("\nReport server shutting down.");
         }
     }
+    // An agent drafting feedback runs on a blocking thread, which the
+    // server's end does not stop.
+    server_state.stop_feedback_jobs().await;
 
     Ok(())
 }
@@ -1346,20 +1278,11 @@ mod tests {
     use std::collections::HashMap;
     use std::path::PathBuf;
 
-    fn unavailable_agent(canonical: &'static str, label: &'static str) -> AgentOption {
-        AgentOption {
-            canonical,
-            label,
-            executable_path: None,
-        }
-    }
-
-    fn available_agent(canonical: &'static str, label: &'static str) -> AgentOption {
-        AgentOption {
-            canonical,
-            label,
-            executable_path: Some(PathBuf::from("/bin/agent")),
-        }
+    fn agent(id: &str, installed: bool) -> (FeedbackAgent, Option<PathBuf>) {
+        (
+            codemod_agents::find(id).unwrap(),
+            installed.then(|| PathBuf::from("/bin/agent")),
+        )
     }
 
     fn sample_report() -> ExecutionReport {
@@ -1412,35 +1335,117 @@ mod tests {
     }
 
     #[test]
-    fn selects_first_supported_available_agent_by_preference() {
+    fn selects_the_first_installed_agent() {
         let agents = vec![
-            unavailable_agent("claude-code", "Claude Code"),
-            available_agent("codex", "Codex"),
-            available_agent("goose", "Goose"),
+            agent("claude-code", false),
+            agent("codex", true),
+            agent("goose", true),
         ];
 
-        let selected = select_feedback_agent(&agents, None).expect("selected agent");
+        let (selected, _) = select_feedback_agent(&agents, None).expect("selected agent");
 
-        assert_eq!(selected.canonical, "codex");
+        assert_eq!(selected.id(), "codex");
+    }
+
+    fn selection_error(
+        agents: &[(FeedbackAgent, Option<PathBuf>)],
+        requested: Option<&str>,
+    ) -> String {
+        match select_feedback_agent(agents, requested) {
+            Ok((agent, _)) => panic!("selected {}", agent.id()),
+            Err(error) => error.to_string(),
+        }
     }
 
     #[test]
-    fn requested_agent_must_be_available() {
-        let agents = vec![
-            unavailable_agent("codex", "Codex"),
-            available_agent("goose", "Goose"),
-        ];
+    fn requested_agent_must_be_installed() {
+        let agents = vec![agent("codex", false), agent("goose", true)];
 
-        assert!(select_feedback_agent(&agents, Some("codex")).is_none());
+        let error = selection_error(&agents, Some("codex"));
+        assert_eq!(error, "Codex was not found on PATH.");
+        let (selected, _) = select_feedback_agent(&agents, Some("Goose")).unwrap();
+        assert_eq!(selected.id(), "goose");
+        let error = selection_error(&agents, Some("nope"));
+        assert!(error.contains("not a supported coding agent"), "{error}");
     }
 
     #[test]
-    fn agent_message_can_be_extracted_from_codex_json_events() {
-        let output = r#"{"type":"item.completed","item":{"type":"agent_message","text":"{\"message\":\"Changed one file and surfaced missing coverage.\"}"}}"#;
+    fn agents_that_cannot_be_kept_read_only_do_not_draft_feedback() {
+        let agents = vec![
+            agent("kimi", true),
+            agent("amp", true),
+            agent("goose", true),
+        ];
 
-        let message = parse_agent_feedback_message(output, None).expect("parsed message");
+        let (selected, _) = select_feedback_agent(&agents, None).expect("selected agent");
+        assert_eq!(selected.id(), "goose");
 
-        assert_eq!(message, "Changed one file and surfaced missing coverage.");
+        let error = selection_error(&agents, Some("kimi"));
+        assert!(
+            error.contains("Kimi Code cannot be kept read-only"),
+            "{error}"
+        );
+        let error = selection_error(&[agent("kimi", true)], None);
+        assert_eq!(error, "No supported coding agent was found on PATH.");
+    }
+
+    #[test]
+    fn the_feedback_message_is_read_from_the_agents_answer() {
+        let expected = "Changed one file and surfaced missing coverage.";
+        for answer in [
+            r#"{"message":"Changed one file and surfaced missing coverage."}"#,
+            "Here is the feedback:\n{\"message\":\"Changed one file and surfaced missing coverage.\"}\n",
+            "Changed one file and surfaced missing coverage.",
+        ] {
+            let message = parse_agent_feedback_message(answer, None).expect("parsed message");
+            assert_eq!(message, expected, "{answer}");
+        }
+    }
+
+    #[tokio::test]
+    async fn shutting_down_stops_feedback_jobs_and_waits_for_them() {
+        let state = Arc::new(ReportServerState::new());
+        let job = state.start_feedback_job();
+        let cancel = Arc::clone(&job.cancel);
+        assert!(state.has_active_feedback_jobs());
+
+        // The job ends, as an agent run does, once it sees the flag.
+        let running = tokio::task::spawn_blocking(move || {
+            while !job.cancel.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+        state.stop_feedback_jobs().await;
+
+        assert!(cancel.load(Ordering::SeqCst));
+        assert!(!state.has_active_feedback_jobs());
+        running.await.unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_canceled_feedback_job_stops_its_agent() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let executable = dir.path().join("codex");
+        std::fs::write(&executable, "#!/bin/sh\nsleep 30\n").unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let cancel = Arc::new(AtomicBool::new(true));
+
+        let started = Instant::now();
+        let error = draft_with_agent(
+            codemod_agents::find("codex").unwrap(),
+            executable,
+            "prompt",
+            dir.path(),
+            &cancel,
+            |_| {},
+        )
+        .unwrap_err();
+
+        assert!(error.to_string().contains("Codex was stopped"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(20));
     }
 
     #[test]
@@ -1481,33 +1486,454 @@ mod tests {
         assert!(!message.contains("/Users/me/private/project"));
     }
 
-    #[test]
-    fn feedback_request_headers_require_json_content_type() {
-        let headers = HeaderMap::new();
+    const PORT: u16 = 4321;
+    const API_ROUTES: [(&str, &str, Route); 9] = [
+        ("GET", "/api/report", Route::Report),
+        ("GET", "/api/auth-status", Route::AuthStatus),
+        ("POST", "/api/share", Route::Share),
+        ("GET", "/api/feedback/status", Route::FeedbackStatus),
+        ("POST", "/api/feedback", Route::Feedback),
+        (
+            "POST",
+            "/api/feedback/agent/stream",
+            Route::FeedbackAgentStream,
+        ),
+        ("POST", "/api/feedback/agent", Route::FeedbackAgent),
+        ("POST", "/api/login", Route::Login),
+        ("POST", "/api/shutdown", Route::Shutdown),
+    ];
 
-        assert!(validate_feedback_request_headers(&headers).is_err());
+    /// A request as the report UI sends it: right Host, the token, and for
+    /// a POST its Origin and a JSON content type.
+    fn ui_request(
+        auth: &ReportServerAuth,
+        method: &str,
+        path: &str,
+    ) -> hyper::http::request::Builder {
+        let builder = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(HOST, format!("127.0.0.1:{}", auth.port))
+            .header(REPORT_TOKEN_HEADER, auth.token.as_str());
+        if method == "POST" {
+            builder
+                .header(ORIGIN, format!("http://127.0.0.1:{}", auth.port))
+                .header(CONTENT_TYPE, "application/json")
+        } else {
+            builder
+        }
+    }
+
+    fn status_of(
+        result: std::result::Result<Route, Rejection>,
+    ) -> std::result::Result<Route, StatusCode> {
+        result.map_err(|rejection| rejection.status)
+    }
+
+    fn without(builder: hyper::http::request::Builder, name: &str) -> Request<Body> {
+        let mut req = builder.body(Body::empty()).unwrap();
+        req.headers_mut().remove(name);
+        req
+    }
+
+    fn with(
+        builder: hyper::http::request::Builder,
+        name: &'static str,
+        value: &str,
+    ) -> Request<Body> {
+        let mut req = builder.body(Body::empty()).unwrap();
+        req.headers_mut().insert(name, value.parse().unwrap());
+        req
     }
 
     #[test]
-    fn feedback_request_headers_reject_cross_origin_requests() {
-        let mut headers = HeaderMap::new();
-        headers.insert(CONTENT_TYPE, "application/json".parse().unwrap());
-        headers.insert(HOST, "127.0.0.1:4321".parse().unwrap());
-        headers.insert(ORIGIN, "https://example.com".parse().unwrap());
+    fn requests_from_the_report_ui_reach_their_route() {
+        let auth = ReportServerAuth::new(PORT);
+        let index = Request::get("/")
+            .header(HOST, format!("127.0.0.1:{PORT}"))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(status_of(authorize(&index, &auth)), Ok(Route::Index));
+        for (method, path, route) in API_ROUTES {
+            let req = ui_request(&auth, method, path).body(Body::empty()).unwrap();
+            assert_eq!(
+                status_of(authorize(&req, &auth)),
+                Ok(route),
+                "{method} {path}"
+            );
 
-        assert!(validate_feedback_request_headers(&headers).is_err());
+            // The same page opened as localhost, with a matching Origin.
+            let mut req = ui_request(&auth, method, path).body(Body::empty()).unwrap();
+            req.headers_mut()
+                .insert(HOST, format!("localhost:{PORT}").parse().unwrap());
+            if method == "POST" {
+                req.headers_mut()
+                    .insert(ORIGIN, format!("http://localhost:{PORT}").parse().unwrap());
+            }
+            req.headers_mut()
+                .insert("sec-fetch-site", "same-origin".parse().unwrap());
+            assert_eq!(
+                status_of(authorize(&req, &auth)),
+                Ok(route),
+                "localhost {method} {path}"
+            );
+        }
     }
 
     #[test]
-    fn feedback_request_headers_allow_report_ui_origin() {
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            CONTENT_TYPE,
-            "application/json; charset=utf-8".parse().unwrap(),
+    fn every_route_needs_this_servers_loopback_host() {
+        let auth = ReportServerAuth::new(PORT);
+        let wrong_hosts = [
+            "127.0.0.1:4322",
+            "127.0.0.1",
+            "localhost",
+            "report.example:4321",
+            "127.0.0.1.example:4321",
+            "[::1]:4321",
+            "0.0.0.0:4321",
+            "127.0.0.2:4321",
+            "",
+        ];
+        let routes = [("GET", "/", Route::Index)].into_iter().chain(API_ROUTES);
+        for (method, path, _) in routes {
+            for host in wrong_hosts {
+                let req = with(ui_request(&auth, method, path), "host", host);
+                assert_eq!(
+                    status_of(authorize(&req, &auth)),
+                    Err(StatusCode::MISDIRECTED_REQUEST),
+                    "{method} {path} Host {host:?}"
+                );
+            }
+            let req = without(ui_request(&auth, method, path), "host");
+            assert_eq!(
+                status_of(authorize(&req, &auth)),
+                Err(StatusCode::MISDIRECTED_REQUEST)
+            );
+
+            let mut req = ui_request(&auth, method, path).body(Body::empty()).unwrap();
+            req.headers_mut()
+                .append(HOST, "report.example:4321".parse().unwrap());
+            assert_eq!(
+                status_of(authorize(&req, &auth)),
+                Err(StatusCode::MISDIRECTED_REQUEST)
+            );
+
+            let req = ui_request(&auth, method, &format!("http://report.example:4321{path}"))
+                .body(Body::empty())
+                .unwrap();
+            assert_eq!(
+                status_of(authorize(&req, &auth)),
+                Err(StatusCode::MISDIRECTED_REQUEST)
+            );
+        }
+    }
+
+    #[test]
+    fn every_api_route_needs_the_token() {
+        let auth = ReportServerAuth::new(PORT);
+        let other = ReportServerAuth::new(PORT);
+        for (method, path, _) in API_ROUTES {
+            let missing = without(ui_request(&auth, method, path), REPORT_TOKEN_HEADER);
+            let shorter = with(
+                ui_request(&auth, method, path),
+                REPORT_TOKEN_HEADER,
+                &auth.token[1..],
+            );
+            let another_servers = with(
+                ui_request(&auth, method, path),
+                REPORT_TOKEN_HEADER,
+                &other.token,
+            );
+            let mut repeated = ui_request(&auth, method, path).body(Body::empty()).unwrap();
+            repeated
+                .headers_mut()
+                .append(REPORT_TOKEN_HEADER, other.token.parse().unwrap());
+            for req in [missing, shorter, another_servers, repeated] {
+                assert_eq!(
+                    status_of(authorize(&req, &auth)),
+                    Err(StatusCode::UNAUTHORIZED),
+                    "{method} {path}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn api_routes_refuse_other_origins_and_cross_site_requests() {
+        let auth = ReportServerAuth::new(PORT);
+        for (method, path, _) in API_ROUTES {
+            for origin in [
+                "https://example.com",
+                "http://localhost:4321",
+                "https://127.0.0.1:4321",
+                "http://127.0.0.1:4322",
+                "http://127.0.0.1",
+                "null",
+            ] {
+                let req = with(ui_request(&auth, method, path), "origin", origin);
+                assert_eq!(
+                    status_of(authorize(&req, &auth)),
+                    Err(StatusCode::FORBIDDEN),
+                    "{method} {path} Origin {origin}"
+                );
+            }
+            for site in ["cross-site", "same-site", "none"] {
+                let req = with(ui_request(&auth, method, path), "sec-fetch-site", site);
+                assert_eq!(
+                    status_of(authorize(&req, &auth)),
+                    Err(StatusCode::FORBIDDEN),
+                    "{method} {path} Sec-Fetch-Site {site}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn routes_that_act_need_the_ui_origin_and_json() {
+        let auth = ReportServerAuth::new(PORT);
+        for (method, path, route) in API_ROUTES {
+            if !route.changes_state() {
+                assert_eq!(method, "GET");
+                continue;
+            }
+            let req = without(ui_request(&auth, method, path), "origin");
+            assert_eq!(
+                status_of(authorize(&req, &auth)),
+                Err(StatusCode::FORBIDDEN),
+                "{path}"
+            );
+
+            let req = without(ui_request(&auth, method, path), "content-type");
+            assert_eq!(
+                status_of(authorize(&req, &auth)),
+                Err(StatusCode::UNSUPPORTED_MEDIA_TYPE),
+                "{path}"
+            );
+            for content_type in [
+                "text/plain",
+                "application/x-www-form-urlencoded",
+                "multipart/form-data; boundary=x",
+                "application/jsonp",
+            ] {
+                let req = with(
+                    ui_request(&auth, method, path),
+                    "content-type",
+                    content_type,
+                );
+                assert_eq!(
+                    status_of(authorize(&req, &auth)),
+                    Err(StatusCode::UNSUPPORTED_MEDIA_TYPE),
+                    "{path} {content_type}"
+                );
+            }
+            let req = with(
+                ui_request(&auth, method, path),
+                "content-type",
+                "application/json; charset=utf-8",
+            );
+            assert_eq!(status_of(authorize(&req, &auth)), Ok(route));
+        }
+    }
+
+    #[test]
+    fn unknown_routes_and_methods_are_not_found() {
+        let auth = ReportServerAuth::new(PORT);
+        for (method, path) in [
+            ("GET", "/api/share"),
+            ("POST", "/api/report"),
+            ("GET", "/api/shutdown"),
+            ("GET", "/index.html"),
+            ("DELETE", "/api/report"),
+            ("GET", "/api/report/"),
+        ] {
+            let req = ui_request(&auth, method, path).body(Body::empty()).unwrap();
+            assert_eq!(
+                status_of(authorize(&req, &auth)),
+                Err(StatusCode::NOT_FOUND),
+                "{method} {path}"
+            );
+        }
+    }
+
+    #[test]
+    fn each_server_gets_its_own_random_token_in_the_url_fragment() {
+        let first = ReportServerAuth::new(PORT);
+        let second = ReportServerAuth::new(PORT);
+        assert_ne!(first.token, second.token);
+        assert_eq!(first.token.len(), 43);
+        assert!(first
+            .token
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+        assert_eq!(
+            first.launch_url(),
+            format!("http://127.0.0.1:{PORT}/#token={}", first.token)
         );
-        headers.insert(HOST, "127.0.0.1:4321".parse().unwrap());
-        headers.insert(ORIGIN, "http://127.0.0.1:4321".parse().unwrap());
+        assert!(!first.display_url().contains(&first.token));
+        assert!(first.token_matches(first.token.as_bytes()));
+        assert!(!first.token_matches(second.token.as_bytes()));
+        assert!(!first.token_matches(b""));
+    }
 
-        validate_feedback_request_headers(&headers).expect("valid feedback request headers");
+    #[tokio::test]
+    async fn share_requests_need_a_json_body() {
+        let parse = |body: &'static str| {
+            parse_share_request(Request::post("/api/share").body(Body::from(body)).unwrap())
+        };
+        assert!(matches!(
+            parse("{}").await.unwrap().level,
+            ShareLevel::WithFiles
+        ));
+        assert!(matches!(
+            parse(r#"{"level":"metricsOnly"}"#).await.unwrap().level,
+            ShareLevel::MetricsOnly
+        ));
+        assert!(parse("").await.is_err());
+        assert!(parse("level=metricsOnly").await.is_err());
+        assert!(parse(r#"{"level":"everything"}"#).await.is_err());
+
+        let large = Body::from(vec![b' '; MAX_REQUEST_BODY_BYTES + 1]);
+        assert!(read_body(large).await.is_err());
+    }
+
+    /// The real server on a loopback port the OS picks, with a fixture
+    /// report. Only requests that are refused, or that read the report, are
+    /// sent: nothing here reads credentials or causes effects.
+    #[tokio::test]
+    async fn the_server_serves_the_report_only_to_the_report_ui() {
+        let listener = bind_loopback(0..1).expect("loopback listener");
+        let address = listener.local_addr().unwrap();
+        assert!(address.ip().is_loopback());
+        let port = address.port();
+        let context = Arc::new(ReportServerContext {
+            report: Arc::new(sample_report()),
+            state: Arc::new(ReportServerState::new()),
+            auth: ReportServerAuth::new(port),
+        });
+        let token = context.auth.token.clone();
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let server = tokio::spawn(
+            run_server(listener, context, async {
+                let _ = stopped.await;
+            })
+            .unwrap(),
+        );
+
+        let client = hyper::Client::new();
+        let send = |method: &str, path: &str, headers: &[(&'static str, String)]| {
+            let mut builder = Request::builder()
+                .method(method)
+                .uri(format!("http://127.0.0.1:{port}{path}"));
+            for (name, value) in headers {
+                builder = builder.header(*name, value.as_str());
+            }
+            client.request(builder.body(Body::from("{}")).unwrap())
+        };
+        let body_of = |response: Response<Body>| async move {
+            String::from_utf8(
+                hyper::body::to_bytes(response.into_body())
+                    .await
+                    .unwrap()
+                    .to_vec(),
+            )
+            .unwrap()
+        };
+        let host = ("host", format!("127.0.0.1:{port}"));
+        let origin = ("origin", format!("http://127.0.0.1:{port}"));
+        let json = ("content-type", "application/json".to_string());
+        let with_token = (REPORT_TOKEN_HEADER, token.clone());
+
+        // The page: no token needed, nothing cached, no referrer, no framing.
+        let page = send("GET", "/", std::slice::from_ref(&host)).await.unwrap();
+        assert_eq!(page.status(), StatusCode::OK);
+        let headers = page.headers().clone();
+        assert_eq!(headers["cache-control"], "no-store");
+        assert_eq!(headers["referrer-policy"], "no-referrer");
+        assert_eq!(headers["x-frame-options"], "DENY");
+        assert!(headers["content-security-policy"]
+            .to_str()
+            .unwrap()
+            .contains("connect-src 'self'"));
+        assert!(headers.get("access-control-allow-origin").is_none());
+        assert!(!body_of(page).await.contains(&token));
+
+        // The report: with the token only.
+        let refused = send("GET", "/api/report", std::slice::from_ref(&host))
+            .await
+            .unwrap();
+        assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+        assert!(!body_of(refused).await.contains("private-codemod"));
+        let report = send("GET", "/api/report", &[host.clone(), with_token.clone()])
+            .await
+            .unwrap();
+        assert_eq!(report.status(), StatusCode::OK);
+        assert_eq!(report.headers()["cache-control"], "no-store");
+        assert!(report
+            .headers()
+            .get("access-control-allow-origin")
+            .is_none());
+        let report = body_of(report).await;
+        assert!(report.contains("@org/private-codemod"));
+        assert!(!report.contains(&token));
+
+        // Another Host is refused before anything else, even with the token.
+        let rebound = send(
+            "GET",
+            "/api/report",
+            &[
+                ("host", format!("report.example:{port}")),
+                with_token.clone(),
+            ],
+        )
+        .await
+        .unwrap();
+        assert_eq!(rebound.status(), StatusCode::MISDIRECTED_REQUEST);
+
+        // Routes that act are refused without the token, the Origin or JSON.
+        for path in [
+            "/api/share",
+            "/api/feedback",
+            "/api/feedback/agent/stream",
+            "/api/feedback/agent",
+            "/api/login",
+            "/api/shutdown",
+        ] {
+            let cases = [
+                (
+                    vec![host.clone(), origin.clone(), json.clone()],
+                    StatusCode::UNAUTHORIZED,
+                ),
+                (
+                    vec![host.clone(), with_token.clone(), json.clone()],
+                    StatusCode::FORBIDDEN,
+                ),
+                (
+                    vec![
+                        host.clone(),
+                        with_token.clone(),
+                        json.clone(),
+                        ("origin", "https://example.com".to_string()),
+                    ],
+                    StatusCode::FORBIDDEN,
+                ),
+                (
+                    vec![
+                        host.clone(),
+                        with_token.clone(),
+                        origin.clone(),
+                        ("content-type", "text/plain".to_string()),
+                    ],
+                    StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                ),
+            ];
+            for (headers, status) in cases {
+                let response = send("POST", path, &headers).await.unwrap();
+                assert_eq!(response.status(), status, "{path}");
+                assert_eq!(response.headers()["cache-control"], "no-store");
+            }
+        }
+
+        let _ = stop.send(());
+        server.await.unwrap().unwrap();
     }
 }

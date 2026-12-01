@@ -1,0 +1,7 @@
+{
+  "name": "counter-example",
+  "private": true,
+  "dependencies": {
+    "solid-js": "^1.7.0"
+  }
+}

@@ -11,7 +11,7 @@ The **Codemod Registry** is a centralized repository for discovering, consuming,
 - **Version management** – Semantic versioning with support for version pinning
 - **Scoped packages** – Organize packages by organization or user scope (e.g., `@nodejs/create-require-from-path`)
 - **Access control** – Configure codemod access types: `public` or `private`
-- **Direct execution** – Run packages directly from the registry using `npx codemod <package-name>`
+- **Direct execution** – Run packages directly from the registry using `npx codemod@next <package-name>`
 
 ## Package Access Types
 
@@ -58,13 +58,15 @@ Registry-only verification does not connect repositories for Campaigns or other 
 
 Visit the [Codemod Registry](https://go.codemod.com/registry) web interface to browse packages.
 
+On a package page, the **Needs codemod ≥ 2.0** badge means that the displayed version requires Codemod 2.0 or newer. Open the **Source** tab to review the package files, including its workflow, before you run it.
+
 **Search from CLI:**
 
 Use the `codemod search` command to find packages:
 
 ```bash
 # Search for packages
-npx codemod search [query]
+npx codemod@next search [query]
 ```
 
 Learn more about search options in the [CLI Reference](/community/cli#codemod-search).
@@ -75,7 +77,7 @@ Run packages directly from the registry without downloading them first:
 
 ```bash
 # Run a package (scoped or unscoped)
-npx codemod @nodejs/create-require-from-path
+npx codemod@next @nodejs/create-require-from-path
 ```
 
 <Info>
@@ -88,15 +90,15 @@ For reproducible runs in production, always specify an exact version:
 
 ```bash
 # Pin to specific version
-npx codemod @nodejs/create-require-from-path@1.1.0
+npx codemod@next @nodejs/create-require-from-path@1.1.0
 
 # Uses latest version (may change)
-npx codemod @nodejs/create-require-from-path
+npx codemod@next @nodejs/create-require-from-path
 ```
 
 Version pinning ensures your codemods behave consistently across different environments and over time.
 
-Named distribution tags such as `latest` and `preview` point to versions and can move. Use a tag when you want that release channel; use an exact version when you need a reproducible run. Publishers can publish to a named tag with `npx codemod publish --tag preview`.
+Named distribution tags such as `latest` and `preview` point to versions and can move. Use a tag when you want that release channel; use an exact version when you need a reproducible run. Publishers can publish to a named tag with `npx codemod@next publish --tag preview`.
 
 Some Pro packages support a dry-run-only preview in compatible clients. A preview is not permission for full execution. Check the package's available actions and contact the Codemod team about access; client support and account permissions can differ.
 
@@ -110,13 +112,13 @@ Publish your codemods to the registry to share them with others or use them acro
 
 ```bash
 # 1. Create a codemod package
-npx codemod init
+npx codemod@next init
 
 # 2. Login to the registry
-npx codemod login
+npx codemod@next login
 
 # 3. Publish your codemod
-npx codemod publish
+npx codemod@next publish
 ```
 
 <Card title="Publishing Guide" icon="upload" href="/community/publishing">
@@ -162,7 +164,19 @@ Learn more about [configuring packages](/community/package-structure#package-met
 
 ## Using Packages in Workflows
 
-You can reference registry packages in your workflow definitions:
+A workflow runs a registry package as one of its steps with `codemod(source, { params })`. Pin a version with `@<version>` so the workflow keeps running the package you tested:
+
+```ts workflow.ts
+import { step, codemod } from "codemod/workflow";
+
+export default async function main() {
+  await step("Run registry codemod", codemod("@nodejs/create-require-from-path@1.1.0"));
+}
+```
+
+The step's result is `{ output }`, what the package's workflow returned. With nobody to ask (`--no-interactive`, CI), the nested package's `shell`, `http`, `agent` and pull request steps need `--approve`, as when you run the package on its own (see [Approvals](/community/workflows/reference#approvals)).
+
+In a `workflow.yaml`, the same step is a `codemod` step:
 
 ```yaml workflow.yaml
 version: "1"
@@ -175,7 +189,7 @@ nodes:
           source: "@nodejs/create-require-from-path@1.1.0"
 ```
 
-Learn more about [using Codemod packages in workflows](/community/workflows/reference#codemod-registry-step).
+See [Tasks](/community/workflows/reference#tasks) for everything a step can run.
 
 ## Best Practices
 
@@ -216,7 +230,7 @@ For individual developers or one-off codemods, unscoped package names are usuall
 
 - Test your codemod thoroughly before publishing
 - Use [jssg testing](/community/jssg/testing) for automated test cases
-- Validate your workflow with `npx codemod workflow validate`
+- Validate your workflow with `npx codemod@next workflow validate`
 - Test with real codebases before publishing
 
 ## Next steps

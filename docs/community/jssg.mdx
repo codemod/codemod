@@ -7,12 +7,12 @@ On this page, you will learn what JSSG is and how it works, see a sample codemod
 
 ## What is JSSG?
 
-**JavaScript ast-grep (JSSG)** is Codemod’s engine for running **ast-grep** codemods: your transform executes in a **sandboxed JavaScript** runtime (QuickJS, with LLRT for Node-compatible builtins) and loads **`codemod:ast-grep`** for Tree-sitter parsing, pattern matching, and edits—so you author TypeScript against a small AST API instead of wiring Babel or Recast yourself.
+**JavaScript ast-grep (JSSG)** is Codemod’s engine for running **ast-grep** codemods: your transform executes in a **sandboxed JavaScript** runtime (QuickJS, with LLRT for Node-compatible builtins) and loads **`codemod/ast-grep`** for Tree-sitter parsing, pattern matching, and edits—so you author TypeScript against a small AST API instead of wiring Babel or Recast yourself.
 
 ### How it works
 
 - A JSSG codemod is a module that `export default`s a function receiving an `SgRoot<L>` (the parsed file) and returning a `string` (modified code) or `null`/`undefined` (no change). Any other return type is a runtime error.
-- The `codemod:ast-grep` built‑in provides parsing and pattern matching. At runtime it exports `parse` and `parseAsync`; `SgRoot` and `SgNode` are TypeScript types from `@codemod.com/jssg-types` that describe the AST API you interact with in the transform.
+- The `codemod/ast-grep` built‑in provides parsing and pattern matching. At runtime it exports `parse` and `parseAsync`; `SgRoot` and `SgNode` are TypeScript types, shipped in the `codemod` package (`codemod/main`, or `@codemod.com/jssg-types/main` in older projects), that describe the AST API you interact with in the transform.
 - You express search conditions as ast-grep rule objects (plain JS), traverse nodes, create edits with `node.replace(...)`, and finalize with `rootNode.commitEdits(edits)`.
 
 <Info>
@@ -33,8 +33,8 @@ You can author rules as plain JavaScript objects. See the [ast‑grep rule confi
 This sample simplifies JSX `disabled={true}` to `disabled`. Both forms pass the boolean value `true`; the transform leaves other attributes and values unchanged and does not move code across scopes.
 
 ```ts scripts/codemod.ts expandable
-import type { Codemod, Edit } from "codemod:ast-grep";
-import type TSX from "codemod:ast-grep/langs/tsx";
+import type { Codemod, Edit } from "codemod/ast-grep";
+import type TSX from "codemod/ast-grep/langs/tsx";
 
 const codemod: Codemod<TSX> = async (root) => {
   const rootNode = root.root();
@@ -81,17 +81,17 @@ export default codemod;
 
 *How codemods run: safety, observability, and power during execution.*
 
-- **Scoped filesystem and explicit capabilities** — The default curated `fs` supports reads and writes within the target directory. Unrestricted `fs`, network requests, and child processes require explicit [capability grants](/community/jssg/security). Review codemods before running them; these controls are not a guarantee of complete isolation for untrusted code.
-- **Metrics for mining, not only edits** — Use [`codemod:metrics`](/community/jssg/metrics) to count and aggregate findings (usage, readiness, rollouts) with the same harness you use for rewrites.
+- **Deny-by-default security** — The default `fs` only reads, within the target directory. Writing through `fs`, network requests and child processes need [capabilities](/community/jssg/security), unlike typical Node transform runners where full `fs` and `require` are the default. Review codemods before running them: these controls are not a guarantee of complete isolation for untrusted code.
+- **Data for mining, not only edits** — [Return data](/community/jssg/metrics) with the edit to count and aggregate findings (usage, readiness, rollouts) with the same harness you use for rewrites.
 - **Import and edit utilities** — [`@jssg/utils`](/community/jssg/utils) and similar helpers cover tedious import and AST chores without custom Babel plugins.
-- **Multi-file and file-path changes** — Use [`jssgTransform`](/community/jssg/reference#multi-file-transforms-with-jssgtransform) to drive coordinated edits across files, and [`root.rename()`](/community/jssg/reference#file-renaming) for moves and extension changes—not only in-place source edits.
+- **Multi-file and file-path changes** — Use [`root.rename()`](/community/jssg/reference#file-renaming) for moves and extension changes—not only in-place source edits. 1.x transforms can also edit other files with [`jssgTransform`](/community/jssg/reference#multi-file-transforms-with-jssgtransform), a compatibility API.
 
 ### Platform & Distribution
 
 *Everything beyond writing a transform: shipping, orchestration, and operating migrations at scale—not “just a toolkit.”*
 
-- **Registry** — Publish a package to the [Codemod Registry](/community/publishing) so anyone can run it with `npx codemod @scope/name`—no cloning or local setup for consumers.
-- **Workflow engine** — Real migrations are rarely a single pass. Compose JSSG steps in YAML with deterministic stages, optional AI-assisted steps where patterns are not enough, and shared state between steps; the engine handles orchestration, [sharding across PRs](/community/workflows/sharding), and progress. See the [Workflow reference](/community/workflows/reference).
+- **Registry** — Publish a package to the [Codemod Registry](/community/publishing) so anyone can run it with `npx codemod@next @scope/name`—no cloning or local setup for consumers.
+- **Workflow engine** — Real migrations are rarely a single pass. Write the migration as a `workflow.ts`: deterministic JSSG steps, AI-assisted steps where patterns are not enough, and steps that hand their results to the next as values; the engine handles orchestration, [sharding across PRs](/community/workflows/sharding), and progress. See the [Workflow reference](/community/workflows/reference).
 - **Beyond the CLI** — For large organizations, the [Codemod Platform](/enterprise/quickstart) builds on the same analysis: [Insights](/enterprise/insights) for adoption and impact, [Campaigns](/enterprise/campaigns) to split work across teams and repos, and enterprise workflows so you are not landing one enormous PR across every owner at once.
 - **Active development** — jscodeshift’s meaningful releases have been sparse for years while the ecosystem moved on. JSSG and the Codemod toolchain ship ongoing improvements: features, fixes, and runtime updates.
 
@@ -127,7 +127,7 @@ export default codemod;
     Validate your codemod with before/after fixtures and the test runner.
   </Card>
   <Card
-    title="Metrics"
+    title="Returning data"
     href="/community/jssg/metrics"
     icon="chart-simple"
   >

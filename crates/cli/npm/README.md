@@ -29,39 +29,41 @@ Whether you're an individual developer tackling tech debt, an OSS maintainer shi
 
 ## Installation
 
+Codemod 2.0 is published under the `next` tag, and `latest` is still 1.x, so install or run `codemod@next`:
+
 ```bash
-npm install -g codemod
+npm install -g codemod@next
 ```
 
 Or use via `npx` without installation:
 
 ```bash
-npx codemod
+npx codemod@next
 ```
 
-In an interactive terminal, bare `npx codemod` opens a launcher and refreshes to the latest published CLI before showing the prompt. In non-interactive contexts, it prints next steps and exits with status `1`.
+In an interactive terminal, bare `npx codemod@next` opens a launcher that asks whether to create a package or run one from the registry. In non-interactive contexts, it prints next steps and exits with status `1`.
 
 ## Quick Start
 
 ```bash
 # 1. Start with the launcher or scaffold directly
-npx codemod
+npx codemod@next
 
 # 2. Create a codemod package
-npx codemod init my-codemod
+npx codemod@next init my-codemod
 cd my-codemod
 
 # You can create codemod packages with the help of AI using Codemod MCP or Studio
 
 # 3. Run it locally
-npx codemod workflow run -w ./example-codemod -t /abs/path/to/repo
+npx codemod@next workflow run -w . -t /abs/path/to/repo
 
 # 4. Publish to registry
-npx codemod login
-npx codemod publish
+npx codemod@next login
+npx codemod@next publish
 
 # 5. Run from registry
-npx codemod @your-org/example-codemod
+npx codemod@next @your-org/my-codemod
 ```
 
 ## What are Codemod Packages?
@@ -81,7 +83,7 @@ Packages are **fully portable**: run them locally during development, in CI/CD p
 - **⚡ Powerful Engines** – Leverage ast-grep (YAML + jssg) for fast, accurate AST-based transformations
 - **🤖 AI-Powered Creation** – Use [Codemod MCP](https://go.codemod.com/mcp-docs) in your IDE or [Codemod Studio](https://go.codemod.com/studio-docs) to build codemods with AI assistance
 - **🧪 Built-in Testing** – Validate codemods with snapshot testing before running on production code
-- **🔧 Flexible Runtime** – Run directly on your machine or in Docker/Podman containers
+- **🔧 Runs Anywhere** – Run on your machine, in CI, or from your own Node.js scripts
 
 ## Core Concepts
 
@@ -90,11 +92,11 @@ Packages are **fully portable**: run them locally during development, in CI/CD p
 A **codemod package** is a directory containing:
 
 - `codemod.yaml` – Package metadata (name, version, description, target languages)
-- `workflow.yaml` – Workflow steps and orchestration logic
-- `scripts/` – JavaScript/TypeScript codemods (jssg)
-- `rules/` – YAML ast-grep rule files
+- `src/workflow.ts` – The workflow: its steps, written in TypeScript
+- `src/scripts/` – Transforms and shell scripts the workflow runs
+- `tests/` – Fixtures and the workflow test
 
-Packages can be as simple as a single transformation or as complex as multi-step migration workflows combining JavaScript codemods, YAML rules, shell scripts, and AI-assisted steps.
+Packages can be as simple as a single transformation or as complex as multi-step migration workflows combining TypeScript transforms, shell commands, approvals, and AI-assisted steps. Packages with a 1.x `workflow.yaml` still run, and `npx codemod@next workflow upgrade` converts them to `workflow.ts`.
 
 [Learn more about codemod packages →](https://docs.codemod.com/community/package-structure)
 
@@ -104,8 +106,9 @@ Packages can be as simple as a single transformation or as complex as multi-step
 
 ```typescript
 // Example: Replace console.log with logger.info
-import type { Codemod } from "codemod:ast-grep";
-import type TSX from "codemod:ast-grep/langs/tsx";
+// Run it with `npx codemod@next jssg run`, or from a workflow's forEachFile step
+import type { Codemod } from "codemod/ast-grep";
+import type TSX from "codemod/ast-grep/langs/tsx";
 
 const codemod: Codemod<TSX> = (root) => {
   const rootNode = root.root();
@@ -137,28 +140,18 @@ jssg combines the power of AST transformations with the flexibility of JavaScrip
 
 ### Workflow Orchestration
 
-Workflows define how your codemod package runs. They can orchestrate multiple steps, handle dependencies, manage state, and even include manual approval gates:
+A workflow is a TypeScript function. Each `step` is recorded, so a run can stop for an approval and resume where it left off:
 
-```yaml
-version: "1"
-nodes:
-  - id: transform
-    name: Update API Calls
-    type: automatic
-    steps:
-      - name: "Run jssg codemod"
-        js-ast-grep:
-          js_file: "scripts/update-api.ts"
-          language: "typescript"
-          include:
-            - "**/*.ts"
-            - "**/*.tsx"
-      
-      - name: "Format code"
-        run: npx prettier --write "**/*.{ts,tsx}"
-      
-      - name: "Run tests"
-        run: npm test
+```ts
+import { step, forEachFile, shell, approval } from "codemod/workflow";
+import updateApi from "./scripts/update-api.ts";
+
+export default async function main() {
+  await step("Update API calls", forEachFile({ language: "typescript", include: ["**/*.ts", "**/*.tsx"] }, updateApi));
+  await step(approval("Format and test?"));
+  await step("Format code", shell("npx prettier --write ."));
+  await step("Run tests", shell("npm test"));
+}
 ```
 
 [Learn more about workflows →](https://docs.codemod.com/community/workflows/reference)
@@ -169,42 +162,97 @@ nodes:
 
 | Command | Description |
 |---------|-------------|
-| `npx codemod init [path]` | Create a new codemod package with interactive setup |
-| `npx codemod publish [path]` | Publish package to the Codemod Registry |
-| `npx codemod login` | Authenticate with the registry (browser or API key) |
-| `npx codemod logout` | Logout from registry |
-| `npx codemod whoami` | Show current authentication status |
-| `npx codemod search [query]` | Search for packages in the registry |
-| `npx codemod unpublish <package>` | Remove a package from the registry |
+| `npx codemod@next init [path]` | Create a new codemod package with interactive setup |
+| `npx codemod@next publish [path]` | Publish package to the Codemod Registry |
+| `npx codemod@next login` | Authenticate with the registry (browser or API key) |
+| `npx codemod@next logout` | Logout from registry |
+| `npx codemod@next whoami` | Show current authentication status |
+| `npx codemod@next search [query]` | Search for packages in the registry |
+| `npx codemod@next unpublish <package>` | Remove a package from the registry |
 
 ### Workflow Commands
 
 | Command | Description |
 |---------|-------------|
-| `npx codemod workflow run -w <path>` | Run a codemod workflow on your codebase |
-| `npx codemod workflow validate -w <path>` | Validate workflow syntax and structure |
-| `npx codemod workflow resume -i <id>` | Resume a paused workflow |
-| `npx codemod workflow status -i <id>` | Show workflow execution status |
-| `npx codemod workflow list` | List recent workflow runs |
-| `npx codemod workflow cancel -i <id>` | Cancel a running workflow |
+| `npx codemod@next workflow run -w <path>` | Run a codemod workflow on your codebase |
+| `npx codemod@next workflow validate -w <path>` | Validate workflow syntax and structure |
+| `npx codemod@next workflow upgrade [path]` | Convert a 1.x `workflow.yaml` to `workflow.ts` |
+| `npx codemod@next workflow resume -i <id>` | Resume a paused workflow |
+| `npx codemod@next workflow status -i <id>` | Show workflow execution status |
+| `npx codemod@next workflow list` | List recent workflow runs |
+| `npx codemod@next workflow cancel -i <id>` | Cancel a running workflow |
 
 ### jssg Commands
 
 | Command | Description |
 |---------|-------------|
-| `npx codemod jssg run <file> <target> --language <lang>` | Run a jssg codemod directly |
-| `npx codemod jssg test <file> --language <lang>` | Test jssg codemod with single-file or directory-snapshot fixtures |
+| `npx codemod@next jssg run <file> <target> --language <lang>` | Run a jssg codemod directly |
+| `npx codemod@next jssg test <file> --language <lang>` | Test jssg codemod with single-file or directory-snapshot fixtures |
 
 ### Cache Management
 
 | Command | Description |
 |---------|-------------|
-| `npx codemod cache info` | Show cache statistics |
-| `npx codemod cache list` | List all cached packages |
-| `npx codemod cache clear [package]` | Clear cache for package or all |
-| `npx codemod cache prune` | Remove old or unused cache entries |
+| `npx codemod@next cache info` | Show cache statistics |
+| `npx codemod@next cache list` | List all cached packages |
+| `npx codemod@next cache clear [package]` | Clear cache for package or all |
+| `npx codemod@next cache prune` | Remove old or unused cache entries |
 
 **For detailed options and examples, see the [full CLI reference →](https://docs.codemod.com/community/cli)**
+
+## TypeScript types
+
+A codemod package can depend on `codemod` directly: its scripts and `npx codemod` then run that
+CLI, pinned to your `package.json`, and editors get the matching types for writing codemods and
+workflows, the `codemod:*` modules (`codemod/workflow`, `codemod/git`, `codemod/ai`, `codemod/ast-grep`, `codemod/runtime`, ...)
+and the per-language node types:
+
+```bash
+npm install --save-dev codemod@next
+```
+
+```json
+{ "compilerOptions": { "types": ["codemod"] } }
+```
+
+Type-only imports: `codemod/main` (`SgRoot`, `SgNode`, ...) and `codemod/langs/<language>`.
+`@codemod.com/jssg-types` mirrors the same declarations for existing projects.
+
+## Testing workflows
+
+`codemod/testing` runs workflows from your test runner (`node:test`, Vitest, Bun) on a copy of a
+fixture or on inline files, and compares the files they leave. TypeScript workflows run in the test
+process, so breakpoints, coverage and module mocks work in their code:
+
+```ts
+import { test } from "node:test";
+import { assertTree, fixtures, runWorkflow } from "codemod/testing";
+
+for (const fixture of fixtures("tests")) {
+  test(fixture.name, async () => {
+    const run = await runWorkflow("workflow.ts", { target: fixture.input, params: fixture.params });
+    assertTree(run, fixture.expected);
+  });
+}
+```
+
+`until` stops after one step and `given` replaces a step's result, to test steps on their own. See
+[Testing workflows](https://docs.codemod.com/community/workflows/testing).
+
+## Running workflows from Node.js
+
+`codemod/host` runs a TypeScript workflow inside your Node.js or Bun process, for scripts and tools
+built on codemods:
+
+```ts
+import { runWorkflow } from "codemod/host";
+
+const report = await runWorkflow("./my-codemod", { target: "./src" });
+```
+
+Capabilities are not enforced on this host: run packages you did not write with the CLI, which runs
+them sandboxed. See
+[Run workflows from Node.js](https://docs.codemod.com/community/workflows/node).
 
 ## Ecosystem & Platform
 

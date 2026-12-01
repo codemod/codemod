@@ -3,7 +3,6 @@ use crate::{TelemetrySenderMutex, CLI_VERSION};
 use butterflow_core::nested_codemod_run::{
     NestedCodemodRun, NestedCodemodRunEvent, NestedCodemodRunObserver, NestedCodemodRunOutcome,
 };
-use butterflow_models::WorkflowRun;
 use codemod_telemetry::send_event::BaseEvent;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -25,8 +24,66 @@ pub(super) struct CodemodRunStats {
 }
 
 pub(super) enum CodemodRunOutcome {
-    Succeeded { stats: Option<CodemodRunStats> },
-    Failed { error_message: String },
+    Succeeded {
+        stats: Option<CodemodRunStats>,
+    },
+    /// `error_message` is a fixed description of the kind of failure (see
+    /// [`failure_category`]), never an error's text.
+    Failed {
+        error_message: String,
+    },
+}
+
+/// What telemetry says about a run that did not succeed: how it ended and
+/// the kind of step that failed, from a fixed vocabulary. Errors quote
+/// command output, HTTP responses, paths and parameters, so their text is
+/// never sent.
+pub(super) fn failure_category(
+    result: &anyhow::Result<crate::workflow_exec::ExecOutcome>,
+) -> String {
+    use codemod_workflow::Ending;
+    let Ok(outcome) = result else {
+        return "the run could not start".to_string();
+    };
+    match &outcome.report.ending {
+        Ending::Failed(_) => match outcome
+            .report
+            .steps
+            .iter()
+            .find(|step| step.status == butterflow_state::run_store::StepStatus::Failed)
+            .and_then(|step| codemod_workflow::events::step_kind(&step.key))
+        {
+            Some(kind) => format!("failed: {kind} step"),
+            None => "failed".to_string(),
+        },
+        Ending::FailedWithOutput { exit_code, .. } => {
+            format!("failed by the workflow (exit code {exit_code})")
+        }
+        Ending::Canceled => "canceled".to_string(),
+        Ending::Paused => "paused".to_string(),
+        Ending::Rejected(_) => "rejected".to_string(),
+        Ending::AwaitingApproval(_) => "waiting for approval".to_string(),
+        Ending::Succeeded(_) | Ending::Stopped(_) => "failed".to_string(),
+    }
+}
+
+/// What telemetry calls a package: its registry name, or `local package`
+/// for one run from a directory, whose path may name the person's
+/// directories (and Scarf puts properties in a URL's query string).
+pub(super) fn telemetry_package_name(name: &str) -> String {
+    let path = std::path::Path::new(name);
+    let local = butterflow_core::registry::is_local_source(name)
+        || matches!(name, "." | "..")
+        || name.starts_with('~')
+        || name.contains('\\')
+        || path.is_absolute()
+        // `C:...` on Windows.
+        || name.as_bytes().get(1) == Some(&b':');
+    if local {
+        "local package".to_string()
+    } else {
+        name.to_string()
+    }
 }
 
 struct NestedRunProperties {
@@ -87,7 +144,10 @@ impl CodemodRunTelemetry {
 
     fn common_properties(&self) -> HashMap<String, String> {
         let mut properties = HashMap::from([
-            ("codemodName".to_string(), self.codemod_name.clone()),
+            (
+                "codemodName".to_string(),
+                telemetry_package_name(&self.codemod_name),
+            ),
             ("packageVersion".to_string(), self.package_version.clone()),
             ("executionId".to_string(), self.execution_id.clone()),
             ("cliVersion".to_string(), CLI_VERSION.to_string()),
@@ -108,7 +168,7 @@ impl CodemodRunTelemetry {
             );
             properties.insert(
                 "rootCodemodName".to_string(),
-                nested.root_codemod_name.clone(),
+                telemetry_package_name(&nested.root_codemod_name),
             );
             properties.insert(
                 "dependencyDepth".to_string(),
@@ -116,16 +176,23 @@ impl CodemodRunTelemetry {
             );
             properties.insert(
                 "dependencyPath".to_string(),
-                nested.dependency_path.join(" > "),
+                nested
+                    .dependency_path
+                    .iter()
+                    .map(|name| telemetry_package_name(name))
+                    .collect::<Vec<_>>()
+                    .join(" > "),
             );
             let parent_codemod_name = nested
                 .dependency_path
                 .iter()
                 .rev()
                 .nth(1)
-                .cloned()
-                .unwrap_or_else(|| nested.root_codemod_name.clone());
-            properties.insert("parentCodemodName".to_string(), parent_codemod_name);
+                .unwrap_or(&nested.root_codemod_name);
+            properties.insert(
+                "parentCodemodName".to_string(),
+                telemetry_package_name(parent_codemod_name),
+            );
         }
         properties
     }
@@ -244,25 +311,6 @@ pub(crate) fn nested_codemod_run_observer(
     })
 }
 
-pub(crate) fn persisted_workflow_root_name(workflow_run: &WorkflowRun) -> String {
-    workflow_run
-        .name
-        .as_deref()
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .map(str::to_owned)
-        .or_else(|| {
-            workflow_run
-                .bundle_path
-                .as_deref()
-                .and_then(|path| path.file_name())
-                .and_then(|name| name.to_str())
-                .filter(|name| !name.is_empty())
-                .map(str::to_owned)
-        })
-        .unwrap_or_else(|| format!("workflow:{}", workflow_run.id))
-}
-
 struct NestedCodemodTelemetryObserver {
     telemetry: TelemetrySenderMutex,
     root_execution_id: String,
@@ -317,12 +365,8 @@ impl NestedCodemodRunObserver for NestedCodemodTelemetryObserver {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use butterflow_models::{workflow::Workflow, WorkflowStatus};
-    use chrono::Utc;
     use codemod_telemetry::send_event::{PartialTelemetrySenderOptions, TelemetrySender};
-    use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
-    use uuid::Uuid;
 
     struct RecordingTelemetrySender {
         events: Arc<Mutex<Vec<String>>>,
@@ -339,6 +383,96 @@ mod tests {
         }
 
         async fn initialize_panic_telemetry(&self) {}
+    }
+
+    #[test]
+    fn a_failure_is_sent_as_its_kind_never_its_text() {
+        use butterflow_state::run_store::{RunRecord, RunStatus, StepRecord, StepStatus};
+        let sentinel = "SENTINEL-telemetry-0007";
+        let step = StepRecord {
+            position: 0,
+            label: format!("deploy {sentinel}"),
+            key: serde_json::json!([null, { "kind": "shell", "command": sentinel }]).to_string(),
+            status: StepStatus::Failed,
+            result: None,
+            error: Some(format!("the command exited with code 1:\n{sentinel}")),
+            finished_at: None,
+            seq: None,
+            given: false,
+            since: None,
+            attempts: None,
+            files: None,
+            duration_ms: None,
+            redactions: None,
+        };
+        let outcome = crate::workflow_exec::ExecOutcome {
+            report: codemod_workflow::RunReport {
+                run: RunRecord {
+                    id: "run".into(),
+                    name: None,
+                    workflow_path: "workflow.ts".into(),
+                    target: ".".into(),
+                    params: serde_json::json!({ "token": sentinel }),
+                    status: RunStatus::Failed,
+                    started_at: chrono::Utc::now(),
+                    ended_at: None,
+                    awaiting: None,
+                    question: None,
+                    error: Some(sentinel.into()),
+                    output: None,
+                    exit_code: None,
+                    settings: Default::default(),
+                    codemod_version: None,
+                    redactions: None,
+                },
+                ending: codemod_workflow::Ending::Failed(format!("step failed: {sentinel}")),
+                steps: vec![step],
+            },
+            summary: Default::default(),
+            duration: std::time::Duration::ZERO,
+            dry_run: false,
+            format: butterflow_core::structured_log::OutputFormat::Text,
+        };
+        assert_eq!(failure_category(&Ok(outcome)), "failed: shell step");
+        assert_eq!(
+            failure_category(&Err(anyhow::anyhow!("cannot read {sentinel}"))),
+            "the run could not start"
+        );
+    }
+
+    /// Runs of a local directory never send its path: Scarf puts event
+    /// properties in a URL's query string.
+    #[test]
+    fn a_local_package_is_named_without_its_path() {
+        for local in [
+            "./my-codemod",
+            "../codemods/x",
+            "/Users/someone/private/codemod",
+            "~/codemod",
+            ".",
+            "C:\\Users\\someone\\codemod",
+        ] {
+            assert_eq!(telemetry_package_name(local), "local package", "{local}");
+        }
+        for registry in ["@codemod/react/19/migration-recipe", "my-codemod@1.2.3"] {
+            assert_eq!(telemetry_package_name(registry), registry);
+        }
+        let telemetry = CodemodRunTelemetry::new(
+            "/Users/someone/private/codemod".to_string(),
+            "1.0.0".to_string(),
+            "execution".to_string(),
+            None,
+            false,
+        );
+        let started = telemetry.started_event();
+        assert_eq!(
+            started.properties.get("codemodName").map(String::as_str),
+            Some("local package")
+        );
+        assert!(started
+            .properties
+            .values()
+            .all(|value| !value.contains("someone")));
     }
 
     #[test]
@@ -494,54 +628,6 @@ mod tests {
                 "@codemod/child-b".to_string(),
             ],
         }
-    }
-
-    fn persisted_workflow_run(
-        id: Uuid,
-        name: Option<&str>,
-        bundle_path: Option<&str>,
-    ) -> WorkflowRun {
-        WorkflowRun {
-            id,
-            workflow: Workflow {
-                version: "1".to_string(),
-                state: None,
-                params: None,
-                templates: vec![],
-                nodes: vec![],
-            },
-            status: WorkflowStatus::Running,
-            params: Default::default(),
-            tasks: vec![],
-            started_at: Utc::now(),
-            ended_at: None,
-            bundle_path: bundle_path.map(PathBuf::from),
-            capabilities: None,
-            name: name.map(str::to_owned),
-            target_path: None,
-        }
-    }
-
-    #[test]
-    fn persisted_workflow_name_uses_name_then_bundle_basename_then_id() {
-        let run_id = Uuid::new_v4();
-
-        let named = persisted_workflow_run(
-            run_id,
-            Some("  persisted migration  "),
-            Some("/private/source/bundle-name"),
-        );
-        assert_eq!(persisted_workflow_root_name(&named), "persisted migration");
-
-        let bundled =
-            persisted_workflow_run(run_id, Some("   "), Some("/private/source/bundle-name"));
-        assert_eq!(persisted_workflow_root_name(&bundled), "bundle-name");
-
-        let anonymous = persisted_workflow_run(run_id, None, None);
-        assert_eq!(
-            persisted_workflow_root_name(&anonymous),
-            format!("workflow:{run_id}")
-        );
     }
 
     #[test]

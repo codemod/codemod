@@ -1,0 +1,60 @@
+name: Performance
+
+on:
+  pull_request:
+    branches: ["main", "engine/code-first"]
+    paths:
+      - ".github/workflows/performance.yml"
+      - "scripts/perf/**"
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".cargo/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    name: 5k-file performance regression guard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      DO_NOT_TRACK: "1"
+      # Stored baseline: published v2 binary, remeasured on the same runner.
+      BASELINE_VERSION: "2.0.0-alpha.11"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: Swatinem/rust-cache@v2
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake pkg-config build-essential libssl-dev time
+      - name: Build the candidate CLI
+        run: |
+          # Release builds embed the report UI (include_str!); the benchmark
+          # never serves it, so a stub is enough for timing.
+          mkdir -p crates/cli/report-ui/dist
+          echo '<html></html>' > crates/cli/report-ui/dist/index.html
+          cargo build --release --locked -p codemod --target x86_64-unknown-linux-gnu
+      - name: Install the published baseline CLI
+        run: npm install --prefix "$RUNNER_TEMP/perf-reference" --no-audit --no-fund "codemod@$BASELINE_VERSION"
+      - name: Compare median wall time and peak RSS
+        run: |
+          python3 scripts/perf/benchmark.py \
+            --reference "$RUNNER_TEMP/perf-reference/node_modules/@codemod.com/cli-linux-x64-gnu/codemod" \
+            --candidate target/x86_64-unknown-linux-gnu/release/codemod \
+            --reference-workflow ts \
+            --workspace "$RUNNER_TEMP/codemod-perf" \
+            --files 5000 --max-ratio 1.2 \
+            --output "$RUNNER_TEMP/perf.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: performance-results
+          path: ${{ runner.temp }}/perf.json

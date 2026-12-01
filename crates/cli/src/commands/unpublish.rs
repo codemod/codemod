@@ -28,6 +28,10 @@ pub struct Command {
     /// Show what would be unpublished without actually doing it
     #[arg(long)]
     dry_run: bool,
+
+    /// Unpublish without asking for confirmation (needed when there is no terminal to ask on)
+    #[arg(long, short = 'y')]
+    yes: bool,
 }
 
 #[derive(Deserialize, Serialize, Debug)]
@@ -57,6 +61,12 @@ pub async fn handler(args: &Command) -> Result<()> {
         warn!("Both --version and --force specified. Will unpublish only the specified version.");
     }
 
+    // Before anything else: unattended, nothing can confirm it but --yes.
+    let ask = must_ask(
+        args.yes || args.dry_run,
+        crate::utils::interactive::is_interactive(false),
+    )?;
+
     // Get registry configuration
     let storage = TokenStorage::new()?;
     let config = storage.load_config()?;
@@ -71,8 +81,9 @@ pub async fn handler(args: &Command) -> Result<()> {
         .get_auth_for_registry(&registry_url)?
         .ok_or_else(|| {
             anyhow!(
-                "Not authenticated with registry: {}. Run 'npx codemod@latest login' first.",
-                registry_url
+                "Not authenticated with registry: {}. Run '{}' first.",
+                registry_url,
+                crate::utils::cli_command::npx_codemod("login")
             )
         })?;
 
@@ -96,7 +107,7 @@ pub async fn handler(args: &Command) -> Result<()> {
     }
 
     // Confirm unpublish operation
-    if !confirm_unpublish(&args.package, args.version.as_deref(), args.force)? {
+    if ask && !confirm_unpublish(&args.package, args.version.as_deref(), args.force)? {
         println!("Unpublish operation cancelled.");
         return Ok(());
     }
@@ -138,6 +149,18 @@ pub async fn handler(args: &Command) -> Result<()> {
     Ok(())
 }
 
+/// Whether to ask before unpublishing: not when `confirmed` (--yes, or a
+/// dry run), and refused when there is no terminal to ask on.
+fn must_ask(confirmed: bool, interactive: bool) -> Result<bool> {
+    match (confirmed, interactive) {
+        (true, _) => Ok(false),
+        (false, true) => Ok(true),
+        (false, false) => Err(anyhow!(
+            "Unpublishing can't be undone and there is no terminal to confirm it on: pass --yes to confirm."
+        )),
+    }
+}
+
 fn confirm_unpublish(package: &str, version: Option<&str>, force: bool) -> Result<bool> {
     let action_description = if let Some(version) = version {
         format!("unpublish version {version} of package {package}")
@@ -175,7 +198,7 @@ async fn unpublish_package(
     let mut request = client
         .delete(&url)
         .header("Authorization", format!("Bearer {access_token}"))
-        .header("User-Agent", "codemod-cli/1.0");
+        .header("User-Agent", butterflow_core::registry::REGISTRY_USER_AGENT);
 
     // Add query parameters
     let mut query_params = Vec::new();
@@ -225,8 +248,9 @@ async fn unpublish_package(
             }
             reqwest::StatusCode::UNAUTHORIZED => {
                 Err(anyhow!(
-                    "Authentication failed. Please run 'npx codemod@latest login' again.\n\
-                     Your session may have expired."
+                    "Authentication failed. Please run '{}' again.\n\
+                     Your session may have expired.",
+                    crate::utils::cli_command::npx_codemod("login")
                 ))
             }
             _ => {
@@ -254,6 +278,14 @@ fn format_package_name(package: &UnpublishedPackage) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unattended_unpublish_needs_yes() {
+        assert!(must_ask(false, false).is_err());
+        assert!(must_ask(false, true).unwrap());
+        assert!(!must_ask(true, false).unwrap());
+        assert!(!must_ask(true, true).unwrap());
+    }
 
     #[test]
     fn test_format_package_name() {

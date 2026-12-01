@@ -4,13 +4,13 @@ use reqwest;
 use reqwest::header::CONTENT_LENGTH;
 use serde::Deserialize;
 use serde_json;
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use tempfile::TempDir;
 use thiserror::Error;
-use walkdir::WalkDir;
 
 use crate::utils::get_cache_dir;
 
@@ -35,6 +35,15 @@ pub enum RegistryError {
 
     #[error("Failed to fetch package info ({status}): {message}")]
     FetchPackageInfoFailed { status: u16, message: String },
+
+    #[error("Invalid package cache component")]
+    InvalidComponent,
+
+    #[error("Registry package does not match the advertised size or SHA-256 checksum")]
+    Integrity,
+
+    #[error("Registry archive may contain only regular files and directories within the package")]
+    InvalidArchiveEntry,
 
     #[error("Invalid scoped package name: {name}")]
     InvalidScopedPackageName { name: String },
@@ -62,6 +71,9 @@ pub enum RegistryError {
 
     #[error("Invalid package: missing {file} in {path}")]
     MissingPackageFile { file: String, path: String },
+
+    #[error("Invalid package workflow: {0}")]
+    InvalidPackageWorkflow(String),
 
     #[error("HTTP request failed")]
     HttpError(#[from] reqwest::Error),
@@ -172,11 +184,28 @@ pub struct ResolvedPackage {
     pub registry_metadata: Option<RegistryPackageMetadata>,
 }
 
+/// Sent on every registry request. The registry routes clients by it: a
+/// request without it, or from `codemod-cli/1.x`, only gets versions that 1.x
+/// can run.
+pub const REGISTRY_USER_AGENT: &str = concat!("codemod-cli/", env!("CARGO_PKG_VERSION"));
+
+/// A client builder for requests to the registry and its auth host (search,
+/// login, OIDC, reports, ...): it sends [`REGISTRY_USER_AGENT`], so the
+/// registry knows which CLI is asking. Use it for every such request.
+pub fn registry_http_client() -> reqwest::ClientBuilder {
+    reqwest::Client::builder().user_agent(REGISTRY_USER_AGENT)
+}
+
 #[derive(Clone)]
 pub struct RegistryClient {
     pub config: RegistryConfig,
     pub auth_provider: Option<Arc<dyn AuthProvider>>,
     client: reqwest::Client,
+    /// Package archives are verified against the registry's digest of the
+    /// stored `.tar.gz`. The CDN serves those bytes with
+    /// `Content-Encoding: gzip`, so a client that decodes transparently would
+    /// hand back the inner tar. Downloads therefore never decode.
+    download_client: reqwest::Client,
     package_locks: Arc<tokio::sync::Mutex<HashMap<PathBuf, Weak<tokio::sync::Mutex<()>>>>>,
     package_info_cache: PackageInfoCache,
 }
@@ -190,7 +219,14 @@ impl RegistryClient {
         Self {
             config,
             auth_provider,
-            client: reqwest::Client::new(),
+            client: registry_http_client().build().expect("registry client"),
+            download_client: registry_http_client()
+                .no_gzip()
+                .no_brotli()
+                .no_deflate()
+                .no_zstd()
+                .build()
+                .expect("registry download client"),
             package_locks: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             package_info_cache: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
         }
@@ -219,8 +255,7 @@ impl RegistryClient {
         force_download: bool,
         progress_bar: Option<ProgressBarCallback>,
     ) -> Result<ResolvedPackage> {
-        // Check if it's a local path
-        if source.starts_with("./") || source.starts_with("../") || source.starts_with("/") {
+        if is_local_source(source) {
             return self.resolve_local_package(source);
         }
 
@@ -255,7 +290,11 @@ impl RegistryClient {
         let version = determine_version(&package_spec, &package_info)?;
 
         // Get or create cache directory
-        let package_cache_dir = self.get_package_cache_dir(&package_spec, &version)?;
+        let artifact = &package_info.versions[&version];
+        resolved_package_spec.validate()?;
+        validate_component(&version)?;
+        let package_cache_dir =
+            self.get_package_cache_dir(&package_spec, &version, registry, artifact)?;
         // Parallel bundle resolution can discover the same transitive package
         // through multiple branches. Serialize writes to that package's cache
         // directory so concurrent downloads cannot remove or partially copy
@@ -266,7 +305,7 @@ impl RegistryClient {
         // Check if package is cached and valid.
         let is_pro_package = package_info.access.as_deref() == Some("pro");
         let should_download = force_download
-            || !is_package_cached(&package_cache_dir)?
+            || !is_package_cached(&package_cache_dir)
             || is_pro_package
             || package_cache_dir.join(".dry_run_only").exists();
 
@@ -277,6 +316,7 @@ impl RegistryClient {
                     registry,
                     &resolved_package_spec,
                     &version,
+                    artifact,
                     &package_cache_dir,
                     progress_bar,
                 )
@@ -315,7 +355,7 @@ impl RegistryClient {
     }
 
     /// Resolves a package from a local directory.
-    pub(crate) fn resolve_local_package_at(&self, path: &Path) -> Result<ResolvedPackage> {
+    pub fn resolve_local_package_at(&self, path: &Path) -> Result<ResolvedPackage> {
         let path = path.to_path_buf();
 
         if !path.exists() {
@@ -470,22 +510,42 @@ impl RegistryClient {
         Ok(package_info)
     }
 
-    fn get_package_cache_dir(&self, spec: &PackageSpec, version: &str) -> Result<PathBuf> {
+    fn get_package_cache_dir(
+        &self,
+        spec: &PackageSpec,
+        version: &str,
+        registry: &str,
+        artifact: &PackageVersion,
+    ) -> Result<PathBuf> {
+        // "verified" keeps entries written before downloads were checked
+        // (2.0.0-alpha.11 and earlier) from being reused; cache hits are not
+        // re-hashed.
+        let identity =
+            Sha256::digest(format!("{registry}\0{}\0verified", artifact.checksum).as_bytes());
+        let version = format!("{version}--{identity:x}");
         let package_dir = if let Some(scope) = &spec.scope {
             self.config
                 .cache_dir
                 .join(scope)
-                .join(&spec.name)
+                .join(spec.name.replace('/', "%2F"))
                 .join(version)
         } else {
             self.config
                 .cache_dir
                 .join("global")
-                .join(&spec.name)
+                .join(spec.name.replace('/', "%2F"))
                 .join(version)
         };
 
-        fs::create_dir_all(&package_dir)?;
+        for ancestor in package_dir
+            .ancestors()
+            .take_while(|p| *p != self.config.cache_dir)
+        {
+            if ancestor.is_symlink() {
+                return Err(RegistryError::InvalidComponent);
+            }
+        }
+        fs::create_dir_all(package_dir.parent().expect("cache entry has a parent"))?;
         Ok(package_dir)
     }
 
@@ -494,6 +554,7 @@ impl RegistryClient {
         registry_url: &str,
         spec: &PackageSpec,
         version: &str,
+        artifact: &PackageVersion,
         cache_dir: &Path,
         progress_bar: Option<ProgressBarCallback>,
     ) -> Result<(PathBuf, bool)> {
@@ -547,10 +608,7 @@ impl RegistryClient {
                                 "Server returned dry_run_only: {}",
                                 download_response.dry_run_only
                             );
-                            debug!(
-                                "Server returned download URL: {}",
-                                download_response.download_url
-                            );
+                            // CDN URLs may carry signed query parameters; never log them.
 
                             let dry_run_only = download_response.dry_run_only;
 
@@ -558,12 +616,13 @@ impl RegistryClient {
                             let actual_package_data = self
                                 .download_from_url(
                                     &download_response.download_url,
-                                    auth_token.as_deref(),
+                                    None,
                                     None,
                                     progress_bar,
                                 )
                                 .await?;
 
+                            artifact.verify(&actual_package_data)?;
                             // Check if this is a gzip file or uncompressed tar
                             if actual_package_data.len() >= 2 {
                                 let actual_magic = &actual_package_data[0..2];
@@ -601,6 +660,7 @@ impl RegistryClient {
         }
 
         // If we get here, it's a direct gzip file (public package)
+        artifact.verify(&package_data)?;
         self.extract_package(&package_data, cache_dir).await?;
         info!("Package cached to: {}", cache_dir.display());
         Ok((cache_dir.to_path_buf(), false))
@@ -614,7 +674,7 @@ impl RegistryClient {
         progress_bar: Option<ProgressBarCallback>,
     ) -> Result<BytesMut> {
         // Get content length for progress tracking
-        let mut head_request = self.client.head(url);
+        let mut head_request = self.download_client.head(url);
         if let Some(token) = auth_token {
             head_request = head_request.header("Authorization", format!("Bearer {token}"));
         }
@@ -643,7 +703,7 @@ impl RegistryClient {
             .unwrap_or(0);
 
         // Download the actual data
-        let mut get_request = self.client.get(url);
+        let mut get_request = self.download_client.get(url);
         if let Some(token) = auth_token {
             get_request = get_request.header("Authorization", format!("Bearer {token}"));
         }
@@ -695,38 +755,11 @@ impl RegistryClient {
     }
 
     async fn extract_package(&self, package_data: &[u8], cache_dir: &Path) -> Result<()> {
-        let temp_dir = TempDir::new()?;
-        let temp_path = temp_dir.path();
-
-        let tar_gz = flate2::read::GzDecoder::new(package_data);
-        let mut archive = tar::Archive::new(tar_gz);
-        info!("Extracting to: {}", temp_path.display());
-        archive.unpack(temp_path)?;
-
-        if cache_dir.exists() {
-            fs::remove_dir_all(cache_dir)?;
-        }
-        fs::create_dir_all(cache_dir.parent().unwrap())?;
-
-        copy_dir_recursively(temp_path, cache_dir)?;
-        Ok(())
+        install_archive(flate2::read::GzDecoder::new(package_data), cache_dir)
     }
 
     async fn extract_uncompressed_tar(&self, package_data: &[u8], cache_dir: &Path) -> Result<()> {
-        let temp_dir = TempDir::new()?;
-        let temp_path = temp_dir.path();
-
-        let mut archive = tar::Archive::new(package_data);
-        info!("Extracting uncompressed tar to: {}", temp_path.display());
-        archive.unpack(temp_path)?;
-
-        if cache_dir.exists() {
-            fs::remove_dir_all(cache_dir)?;
-        }
-        fs::create_dir_all(cache_dir.parent().unwrap())?;
-
-        copy_dir_recursively(temp_path, cache_dir)?;
-        Ok(())
+        install_archive(package_data, cache_dir)
     }
 }
 
@@ -734,6 +767,12 @@ impl Default for RegistryClient {
     fn default() -> Self {
         Self::new(RegistryConfig::default(), None)
     }
+}
+
+/// Whether `source` names a package directory on this machine (`./x`,
+/// `../x`, `/x`) rather than a registry package.
+pub fn is_local_source(source: &str) -> bool {
+    source.starts_with("./") || source.starts_with("../") || source.starts_with('/')
 }
 
 pub fn parse_package_spec(package: &str) -> Result<PackageSpec> {
@@ -763,11 +802,62 @@ pub fn parse_package_spec(package: &str) -> Result<PackageSpec> {
         (rest.to_string(), None)
     };
 
-    Ok(PackageSpec {
+    let spec = PackageSpec {
         scope,
         name,
         version,
-    })
+    };
+    spec.validate()?;
+    Ok(spec)
+}
+
+impl PackageSpec {
+    fn validate(&self) -> Result<()> {
+        for part in self.name.split('/') {
+            validate_component(part)?;
+        }
+        if let Some(scope) = &self.scope {
+            validate_component(
+                scope
+                    .strip_prefix('@')
+                    .ok_or(RegistryError::InvalidComponent)?,
+            )?;
+        }
+        if let Some(version) = &self.version {
+            validate_component(version)?;
+        }
+        Ok(())
+    }
+}
+
+fn validate_component(value: &str) -> Result<()> {
+    if value.is_empty()
+        || value.starts_with('.')
+        || value.ends_with('.')
+        || !value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-._+".contains(&b))
+    {
+        return Err(RegistryError::InvalidComponent);
+    }
+    Ok(())
+}
+
+impl PackageVersion {
+    /// `checksum` and `size` describe the archive exactly as published and
+    /// stored, before any transfer decoding.
+    fn verify(&self, bytes: &[u8]) -> Result<()> {
+        let expected = self
+            .checksum
+            .strip_prefix("sha256:")
+            .unwrap_or(&self.checksum);
+        if bytes.len() != self.size as usize
+            || !format!("{:x}", Sha256::digest(bytes)).eq_ignore_ascii_case(expected)
+        {
+            return Err(RegistryError::Integrity);
+        }
+        Ok(())
+    }
 }
 
 fn normalize_scope(scope: &str) -> String {
@@ -854,57 +944,41 @@ fn determine_version(spec: &PackageSpec, package_info: &PackageInfo) -> Result<S
         })
 }
 
-fn is_package_cached(package_dir: &Path) -> Result<bool> {
-    if !package_dir.exists() {
-        return Ok(false);
-    }
-
-    // Check for required files
-    let codemod_yaml = package_dir.join("codemod.yaml");
-    let workflow_yaml = package_dir.join("workflow.yaml");
-
-    Ok(codemod_yaml.exists() && workflow_yaml.exists())
+fn is_package_cached(package_dir: &Path) -> bool {
+    validate_package_structure(package_dir).is_ok()
 }
 
 fn validate_package_structure(package_dir: &Path) -> Result<()> {
     let codemod_yaml = package_dir.join("codemod.yaml");
-    let workflow_yaml = package_dir.join("workflow.yaml");
 
-    if !codemod_yaml.exists() {
+    if !codemod_yaml.is_file() {
         return Err(RegistryError::MissingPackageFile {
             file: "codemod.yaml".to_string(),
             path: package_dir.display().to_string(),
         });
     }
 
-    if !workflow_yaml.exists() {
-        return Err(RegistryError::MissingPackageFile {
-            file: "workflow.yaml".to_string(),
-            path: package_dir.display().to_string(),
-        });
-    }
+    crate::package_workflows::locate_workflow(package_dir, None)
+        .map_err(RegistryError::InvalidPackageWorkflow)?;
 
     debug!("Package structure validated");
     Ok(())
 }
 
-fn copy_dir_recursively(src: &Path, dst: &Path) -> Result<()> {
-    info!(
-        "Copying directory recursively from: {} to: {}",
-        src.display(),
-        dst.display()
-    );
-    for entry in WalkDir::new(src) {
-        let entry = entry?;
-        let path = entry.path();
-        let relative_path = path.strip_prefix(src).unwrap();
-        let dst_path = dst.join(relative_path);
-        if entry.file_type().is_dir() {
-            fs::create_dir_all(&dst_path)?;
-        } else {
-            fs::copy(path, &dst_path)?;
+fn install_archive(reader: impl std::io::Read, dst: &Path) -> Result<()> {
+    let staging = TempDir::new_in(dst.parent().expect("cache entry has a parent"))?;
+    for entry in tar::Archive::new(reader).entries()? {
+        let mut entry = entry?;
+        let kind = entry.header().entry_type();
+        if !(kind.is_dir() || kind.is_file()) || !entry.unpack_in(staging.path())? {
+            return Err(RegistryError::InvalidArchiveEntry);
         }
     }
+    validate_package_structure(staging.path())?;
+    if dst.exists() {
+        fs::remove_dir_all(dst)?;
+    }
+    fs::rename(staging.path(), dst)?;
     Ok(())
 }
 
@@ -918,6 +992,123 @@ mod tests {
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
     };
+
+    #[test]
+    fn registry_validation_and_cache_recognize_typescript_workflows() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("workflows")).unwrap();
+        fs::write(
+            root.join("codemod.yaml"),
+            "name: demo\nworkflow: workflows/main.ts\n",
+        )
+        .unwrap();
+        assert!(!is_package_cached(root));
+        fs::write(root.join("workflows/main.ts"), "export default () => 1;").unwrap();
+        assert!(is_package_cached(root));
+        validate_package_structure(root).unwrap();
+        fs::write(root.join("codemod.yaml"), "name: demo\n").unwrap();
+        fs::write(root.join("workflow.ts"), "export default () => 1;").unwrap();
+        assert!(is_package_cached(root));
+        validate_package_structure(root).unwrap();
+    }
+
+    #[test]
+    fn registry_integrity_requires_matching_size_and_digest() {
+        let bytes = b"fixture";
+        let mut metadata = PackageVersion {
+            version: "1".into(),
+            description: None,
+            size: 7,
+            checksum: format!("sha256:{:x}", Sha256::digest(bytes)),
+        };
+        metadata.verify(bytes).unwrap();
+        assert!(metadata.verify(b"Fixture").is_err());
+        metadata.size = 0;
+        assert!(metadata.verify(bytes).is_err());
+    }
+
+    #[test]
+    fn registry_names_are_single_components() {
+        for value in ["", ".", "..", "/tmp", "one/two", "C:", "a\\b"] {
+            assert!(validate_component(value).is_err());
+        }
+        assert!(parse_package_spec("@org/my-package@2.0.0-alpha.10").is_ok());
+        assert!(parse_package_spec("@org/group/recipe@1.0.0").is_ok());
+        assert!(parse_package_spec("@org/group/../recipe").is_err());
+    }
+
+    fn write_package(files: &[(&str, &str)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().expect("package dir");
+        for (name, contents) in files {
+            let path = dir.path().join(name);
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).expect("create parent");
+            }
+            fs::write(path, contents).expect("write package file");
+        }
+        dir
+    }
+
+    #[test]
+    fn package_with_declared_workflows_list_is_valid_and_cached() {
+        let package = write_package(&[
+            (
+                "codemod.yaml",
+                "name: demo\nworkflows:\n  - name: main\n    path: workflow.ts\n",
+            ),
+            ("workflow.ts", "export default {};\n"),
+        ]);
+        validate_package_structure(package.path()).expect("code-first package is valid");
+        assert!(is_package_cached(package.path()));
+    }
+
+    #[test]
+    fn yaml_package_is_still_valid_and_cached() {
+        let package = write_package(&[
+            ("codemod.yaml", "name: demo\n"),
+            ("workflow.yaml", "version: '1'\n"),
+        ]);
+        validate_package_structure(package.path()).expect("YAML package is valid");
+        assert!(is_package_cached(package.path()));
+    }
+
+    #[test]
+    fn package_without_any_workflow_is_rejected() {
+        let package = write_package(&[("codemod.yaml", "name: demo\n")]);
+        let error = validate_package_structure(package.path()).unwrap_err();
+        assert!(
+            matches!(error, RegistryError::InvalidPackageWorkflow(_)),
+            "unexpected error: {error}"
+        );
+        assert!(!is_package_cached(package.path()));
+    }
+
+    #[test]
+    fn package_whose_declared_workflow_is_missing_is_rejected() {
+        let package = write_package(&[
+            (
+                "codemod.yaml",
+                "name: demo\nworkflows:\n  - name: main\n    path: workflow.ts\n",
+            ),
+            // A stray workflow.yaml does not stand in for the declared workflow.
+            ("workflow.yaml", "version: '1'\n"),
+        ]);
+        let error = validate_package_structure(package.path()).unwrap_err();
+        assert!(error.to_string().contains("workflow.ts"), "{error}");
+        assert!(!is_package_cached(package.path()));
+    }
+
+    #[test]
+    fn package_without_codemod_yaml_is_rejected() {
+        let package = write_package(&[("workflow.ts", "export default {};\n")]);
+        let error = validate_package_structure(package.path()).unwrap_err();
+        assert!(matches!(
+            error,
+            RegistryError::MissingPackageFile { ref file, .. } if file == "codemod.yaml"
+        ));
+        assert!(!is_package_cached(package.path()));
+    }
 
     #[tokio::test]
     async fn package_locks_are_shared_while_live_and_pruned_after_use() {
@@ -1241,6 +1432,254 @@ mod tests {
         );
     }
 
+    const INFO_PATH: &str = "/api/v1/registry/packages/@codemod/example";
+    const DOWNLOAD_PATH: &str = "/api/v1/registry/packages/@codemod/example/download/1.0.0";
+    const CDN_PATH: &str = "/cdn/example/1.0.0/public.tar.gz?X-Signature=abc";
+
+    struct Route {
+        path: &'static str,
+        headers: Vec<(&'static str, &'static str)>,
+        body: Vec<u8>,
+    }
+
+    /// Serves fixed routes the way the registry and CDN do: archives go out
+    /// as stored, labelled `Content-Encoding: gzip`. `routes` gets the
+    /// server's own URL so an envelope can point back at it. Records request
+    /// heads.
+    async fn spawn_routes(
+        routes: impl FnOnce(&str) -> Vec<Route>,
+    ) -> (String, Arc<Mutex<Vec<String>>>, tokio::task::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let url = format!("http://{}", listener.local_addr().expect("address"));
+        let routes = Arc::new(routes(&url));
+        let heads = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&heads);
+        let handle = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let routes = Arc::clone(&routes);
+                let heads = Arc::clone(&recorded);
+                tokio::spawn(async move {
+                    let Some(head) = read_request_head(&mut stream).await else {
+                        return;
+                    };
+                    heads.lock().expect("heads").push(head.clone());
+                    let mut line = head.lines().next().unwrap_or_default().split_whitespace();
+                    let method = line.next().unwrap_or_default();
+                    let path = line.next().unwrap_or_default();
+                    let response = match routes.iter().find(|route| route.path == path) {
+                        Some(route) => {
+                            let mut head = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n",
+                                route.body.len()
+                            );
+                            for (name, value) in &route.headers {
+                                head.push_str(&format!("{name}: {value}\r\n"));
+                            }
+                            head.push_str("\r\n");
+                            let mut response = head.into_bytes();
+                            if method != "HEAD" {
+                                response.extend_from_slice(&route.body);
+                            }
+                            response
+                        }
+                        None => b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            .to_vec(),
+                    };
+                    let _ = stream.write_all(&response).await;
+                    let _ = stream.shutdown().await;
+                });
+            }
+        });
+        (url, heads, handle)
+    }
+
+    fn info_route(digest_of: &[u8], size: usize) -> Route {
+        Route {
+            path: INFO_PATH,
+            headers: vec![("Content-Type", "application/json")],
+            body: serde_json::json!({
+                "id": "pkg_1",
+                "name": "example",
+                "scope": "@codemod",
+                "is_legacy": false,
+                "latest_version": "1.0.0",
+                "versions": { "1.0.0": {
+                    "version": "1.0.0",
+                    "description": null,
+                    "checksum": format!("{:x}", Sha256::digest(digest_of)),
+                    "size": size,
+                }}
+            })
+            .to_string()
+            .into_bytes(),
+        }
+    }
+
+    fn archive_route(path: &'static str, body: Vec<u8>) -> Route {
+        Route {
+            path,
+            headers: vec![
+                ("Content-Type", "application/gzip"),
+                ("Content-Encoding", "gzip"),
+            ],
+            body,
+        }
+    }
+
+    /// The registry's answer for an archive kept behind a signed CDN URL.
+    fn envelope_route(registry_url: &str) -> Route {
+        Route {
+            path: DOWNLOAD_PATH,
+            headers: vec![("Content-Type", "application/json")],
+            body: serde_json::json!({
+                "download_url": format!("{registry_url}{CDN_PATH}"),
+                "expires_at": "2099-01-01T00:00:00Z",
+            })
+            .to_string()
+            .into_bytes(),
+        }
+    }
+
+    fn package_routes(url: &str, signed_url: bool, served: Vec<u8>) -> Vec<Route> {
+        if signed_url {
+            vec![envelope_route(url), archive_route(CDN_PATH, served)]
+        } else {
+            vec![archive_route(DOWNLOAD_PATH, served)]
+        }
+    }
+
+    struct TestAuth;
+    impl AuthProvider for TestAuth {
+        fn get_auth_for_registry(&self, _: &str) -> Result<Option<RegistryAuth>> {
+            Ok(Some(RegistryAuth {
+                tokens: AuthTokens {
+                    access_token: "registry-token".into(),
+                    refresh_token: None,
+                },
+            }))
+        }
+    }
+
+    async fn resolve_from(registry_url: &str, cache_dir: &Path) -> Result<ResolvedPackage> {
+        RegistryClient::new(
+            RegistryConfig {
+                default_registry: registry_url.to_string(),
+                cache_dir: cache_dir.to_path_buf(),
+            },
+            Some(Arc::new(TestAuth)),
+        )
+        .resolve_package("@codemod/example@1.0.0", Some(registry_url), false, None)
+        .await
+    }
+
+    fn cached_files(cache_dir: &Path) -> Vec<PathBuf> {
+        walkdir::WalkDir::new(cache_dir)
+            .into_iter()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_type().is_file())
+            .map(|entry| entry.into_path())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn archives_served_with_content_encoding_gzip_are_verified_as_stored() {
+        let archive = package_archive();
+        for signed_url in [false, true] {
+            let (url, heads, server) = spawn_routes(|url| {
+                let mut routes = vec![info_route(&archive, archive.len())];
+                routes.extend(package_routes(url, signed_url, archive.clone()));
+                routes
+            })
+            .await;
+            let cache = tempfile::tempdir().unwrap();
+
+            let resolved = resolve_from(&url, cache.path())
+                .await
+                .unwrap_or_else(|error| panic!("signed url {signed_url}: {error:?}"));
+
+            assert!(resolved.package_dir.join("workflow.yaml").is_file());
+            let archive_path = if signed_url { CDN_PATH } else { DOWNLOAD_PATH };
+            let heads = heads.lock().unwrap();
+            let request = heads
+                .iter()
+                .find(|head| head.starts_with(&format!("GET {archive_path} ")))
+                .expect("archive request")
+                .to_ascii_lowercase();
+            assert!(!request.contains("accept-encoding"), "{request}");
+            if signed_url {
+                assert!(!request.contains("authorization"), "{request}");
+            }
+            server.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn every_registry_request_names_the_cli_version() {
+        let archive = package_archive();
+        let (url, heads, server) = spawn_routes(|url| {
+            let mut routes = vec![info_route(&archive, archive.len())];
+            routes.extend(package_routes(url, true, archive.clone()));
+            routes
+        })
+        .await;
+        let cache = tempfile::tempdir().unwrap();
+
+        resolve_from(&url, cache.path()).await.expect("resolution");
+        // The CLI's other registry requests (search, login, reports) use
+        // the same builder.
+        let _ = registry_http_client()
+            .build()
+            .unwrap()
+            .get(format!("{url}/api/v1/registry/search"))
+            .send()
+            .await;
+
+        let expected = format!("user-agent: codemod-cli/{}", env!("CARGO_PKG_VERSION"));
+        let heads = heads.lock().unwrap();
+        assert!(heads
+            .iter()
+            .any(|head| head.starts_with("GET /api/v1/registry/search ")));
+        for head in heads.iter() {
+            assert!(head.to_ascii_lowercase().contains(&expected), "{head}");
+        }
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn archives_that_differ_from_the_advertised_digest_or_size_are_refused_before_caching() {
+        let good = package_archive();
+        let mut same_length = good.clone();
+        *same_length.last_mut().unwrap() ^= 0xff;
+        let cases = [
+            ("different bytes", same_length, good.len()),
+            ("wrong size", good.clone(), good.len() + 1),
+        ];
+        for signed_url in [false, true] {
+            for (case, served, advertised_size) in &cases {
+                let (url, _, server) = spawn_routes(|url| {
+                    let mut routes = vec![info_route(&good, *advertised_size)];
+                    routes.extend(package_routes(url, signed_url, served.clone()));
+                    routes
+                })
+                .await;
+                let cache = tempfile::tempdir().unwrap();
+
+                let result = resolve_from(&url, cache.path()).await;
+
+                assert!(
+                    matches!(result, Err(RegistryError::Integrity)),
+                    "{case}, signed url {signed_url}: {result:?}"
+                );
+                assert_eq!(
+                    cached_files(cache.path()),
+                    Vec::<PathBuf>::new(),
+                    "{case}, signed url {signed_url}"
+                );
+                server.abort();
+            }
+        }
+    }
+
     async fn assert_resolve_package_downloads_from_resolved_path(
         source: &str,
         info_path: &str,
@@ -1393,8 +1832,8 @@ mod tests {
                 "1.0.0": {
                     "version": "1.0.0",
                     "description": null,
-                    "checksum": "sha256:test",
-                    "size": 1
+                    "checksum": format!("sha256:{:x}", Sha256::digest(package_archive())),
+                    "size": package_archive().len()
                 }
             }
         })

@@ -1,0 +1,14 @@
+{
+  "extends": "@codemod.com/tsconfig/base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "incremental": false,
+    "allowImportingTsExtensions": true,
+    "lib": ["ESNext"],
+    "types": [],
+    "skipLibCheck": false
+  },
+  // What `codemod workflow upgrade` writes: `codemod/workflow`,
+  // `codemod/ast-grep`, and `codemod/compat` for the transforms that need it.
+  "include": ["./*.ts", "./src/*.ts"]
+}
