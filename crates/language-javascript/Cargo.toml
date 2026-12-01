@@ -7,9 +7,6 @@ description = "JavaScript/TypeScript semantic analysis provider using oxc"
 [dependencies]
 language-core = { workspace = true }
 thiserror = { workspace = true }
-serde = { workspace = true, features = ["derive"] }
-serde_json = { workspace = true }
-log = { workspace = true }
 
 # OXC dependencies for semantic analysis
 oxc = { version = "0.99.0", features = ["semantic"] }

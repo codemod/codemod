@@ -31,7 +31,8 @@
     "format": "oxfmt --check",
     "format:rust": "cargo fmt --check",
     "format:rust:fix": "cargo fmt",
-    "prepare": "husky"
+    "prepare": "husky",
+    "knip": "knip"
   },
   "lint-staged": {
     "**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx,vue,astro,svelte}": "oxlint"
@@ -39,6 +40,7 @@
   "devDependencies": {
     "@changesets/cli": "^2.29.8",
     "husky": "^9.1.7",
+    "knip": "^6.49.0",
     "oxfmt": "^0.18.0",
     "oxlint": "^1.33.0",
     "oxlint-tsgolint": "^0.9.1"

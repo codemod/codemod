@@ -42,11 +42,9 @@ regex = { workspace = true }
 miette = { workspace = true }
 walkdir = { workspace = true }
 tempfile = { workspace = true }
-num_cpus = "1.16"
 thiserror = { workspace = true }
 dirs = { workspace = true }
 tar = { workspace = true }
-urlencoding = "2.1"
 humantime = "2.1"
 inquire = "0.9"
 console = "0.15"
@@ -61,14 +59,8 @@ sha2 = "0.10"
 ed25519-dalek = { version = "2.1", default-features = false, features = ["std"] }
 rand = "0.8"
 hyper = { version = "0.14", features = ["full"] }
-hyper-rustls = "0.24"
-rustls = "0.21"
-tokio-rustls = "0.24"
-percent-encoding = "2.3"
 open = "5.0"
 
-# Testing framework dependencies
-libtest-mimic = "0.8"
 similar = "2.0"
 ast-grep-language.workspace = true
 tabled = "0.20.0"
@@ -83,9 +75,6 @@ arboard = "3.4"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
-
-[dev-dependencies]
-portable-pty = "0.9"
 
 [features]
 default = []

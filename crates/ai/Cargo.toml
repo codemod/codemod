@@ -30,7 +30,6 @@ walkdir = "2.0"
 ignore = { workspace = true }
 jsonpath-rust = "0.7"
 tracing = "0.1"
-log = { workspace = true }
 thiserror = { workspace = true }
 # We need this vendored openssl for cross-compilation
 # openssl = { version = "0.10", features = ["vendored"] }
