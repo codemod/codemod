@@ -434,19 +434,19 @@ onFile("cart.js", () => {
   });
 
   test("a lookup rejects a node of another language", async () => {
-    const rust = parse("rust", "fn a() { b(); }")
+    const go = parse("go", "package a\nfunc a() { b() }")
       .root()
       .find({ rule: { kind: "identifier" } });
     await throws(
-      () => callGraph("javascript").callers.get(rust),
-      "callers.get(node): this lookup is for JavaScript/TypeScript, and the node is Rust",
+      () => callGraph("javascript").callers.get(go),
+      "callers.get(node): this lookup is for JavaScript/TypeScript, and the node is Go",
     );
   });
 
   test("an unsupported language has no lookups", async () => {
     await throws(
-      () => callGraph("rust"),
-      'callGraph("rust"): semantic analysis covers "typescript", "tsx", "javascript" and "python"',
+      () => callGraph("go"),
+      'callGraph("go"): semantic analysis covers "typescript", "tsx", "javascript", "python" and "rust"',
     );
   });
 });
