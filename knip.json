@@ -1,16 +1,13 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "treatConfigHintsAsErrors": false,
-  "ignoreWorkspaces": [
-    "crates/cli/npm/platforms/*",
-    "crates/cli/report-ui"
-  ],
+  "ignoreWorkspaces": ["crates/cli/npm/platforms/*", "crates/cli/report-ui"],
   "ignore": ["crates/cli/src/templates/**"],
-  "ignoreBinaries": ["cargo", "wasm-pack", "codemod", "vite", "tsc", "tsx", "eslint", "vitest"],
-  "ignoreDependencies": ["codemod", "lib", "other"],
+  "ignoreBinaries": ["cargo", "wasm-pack", "vite", "tsc", "tsx", "eslint", "vitest"],
+  "ignoreDependencies": ["codemod"],
   "workspaces": {
     "packages/jssg-utils": {
-      "entry": ["src/**/exports/*.ts", "tests/**/*.ts"],
+      "entry": ["src/**/exports/*.ts", "tests/*.test.ts", "tests/bindings/transform.ts"],
       "project": ["src/**/*.ts"]
     },
     "packages/jssg-types": {
@@ -22,6 +19,7 @@
         "js/index.ts",
         "js/node-exports.ts",
         "js/web-exports.ts",
+        "js/capabilities.ts",
         "scripts/**/*.ts",
         "tests/**/*.ts"
       ],
@@ -33,9 +31,8 @@
       "project": ["*.ts"]
     },
     "crates/cli/npm": {
-      "entry": ["codemod", "tests/**/*.js"],
-      "project": ["codemod", "tests/**/*.js"],
-      "ignoreDependencies": ["detect-libc"]
+      "entry": ["codemod.js", "tests/**/*.js"],
+      "project": ["*.js", "tests/**/*.js"]
     }
   }
 }

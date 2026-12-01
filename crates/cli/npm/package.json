@@ -13,11 +13,11 @@
   "repository": "https://github.com/codemod/codemod",
   "license": "Apache-2.0",
   "bin": {
-    "codemod": "codemod"
+    "codemod": "codemod.js"
   },
   "files": [
     "README.md",
-    "codemod"
+    "codemod.js"
   ],
   "scripts": {
     "test": "node --test tests/*.test.js"

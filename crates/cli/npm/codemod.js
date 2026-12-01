@@ -7,12 +7,7 @@ const path = require("path");
 const binaryName = process.platform === "win32" ? "codemod.exe" : "codemod";
 const CODEMOD_BOOTSTRAPPED_ENV = "CODEMOD_BOOTSTRAPPED";
 
-function detectPackageName({
-  platform = process.platform,
-  arch = process.arch,
-  libcFamily,
-} = {}) {
-
+function detectPackageName({ platform = process.platform, arch = process.arch, libcFamily } = {}) {
   switch (platform) {
     case "darwin":
       if (arch === "arm64") {
@@ -56,9 +51,7 @@ function failToLocateBinary(pkgName, originalError) {
   if (pkgName) {
     messages.push(`Expected package: ${pkgName}`);
   } else {
-    messages.push(
-      "This platform does not have a published prebuilt codemod binary.",
-    );
+    messages.push("This platform does not have a published prebuilt codemod binary.");
   }
 
   if (originalError) {
@@ -98,28 +91,12 @@ function resolveBinaryPath() {
     }
   }
 
-  const releaseCandidate = path.join(
-    __dirname,
-    "..",
-    "..",
-    "..",
-    "target",
-    "release",
-    binaryName,
-  );
+  const releaseCandidate = path.join(__dirname, "..", "..", "..", "target", "release", binaryName);
   if (fs.existsSync(releaseCandidate)) {
     return { binaryPath: releaseCandidate, pkgName: null };
   }
 
-  const debugCandidate = path.join(
-    __dirname,
-    "..",
-    "..",
-    "..",
-    "target",
-    "debug",
-    binaryName,
-  );
+  const debugCandidate = path.join(__dirname, "..", "..", "..", "target", "debug", binaryName);
 
   if (fs.existsSync(debugCandidate)) {
     return { binaryPath: debugCandidate, pkgName: null };
@@ -133,15 +110,7 @@ function npmExecutable(platform = process.platform) {
 }
 
 function latestBootstrapArgs() {
-  return [
-    "exec",
-    "--yes",
-    "--prefer-online",
-    "--package",
-    "codemod@latest",
-    "--",
-    "codemod",
-  ];
+  return ["exec", "--yes", "--prefer-online", "--package", "codemod@latest", "--", "codemod"];
 }
 
 function shouldBootstrapLatestNoCommand(argv, env = process.env) {
@@ -185,11 +154,7 @@ function run({
 
 function attachChildLifecycle(
   child,
-  {
-    signalSource = process,
-    processObject = process,
-    logger = console.error,
-  } = {},
+  { signalSource = process, processObject = process, logger = console.error } = {},
 ) {
   child.on("error", (error) => {
     logger("Failed to execute codemod binary.");

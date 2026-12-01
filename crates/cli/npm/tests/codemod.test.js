@@ -9,7 +9,7 @@ const {
   npmExecutable,
   shouldBootstrapLatestNoCommand,
   run,
-} = require("../codemod");
+} = require("../codemod.js");
 
 test("detectPackageName selects the Linux package for the current libc", () => {
   assert.equal(
