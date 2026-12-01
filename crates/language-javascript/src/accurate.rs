@@ -3452,6 +3452,55 @@ console.log(x);
         assert!(result.truncated, "the caps should have cut this answer");
     }
 
+    /// A summary of g says what g passes through h. Once h changes, the
+    /// argument step into g follows the new h, though g's file is unchanged.
+    #[test]
+    fn summaries_follow_an_edited_callee() {
+        let dir = TempDir::new().unwrap();
+        let write = |name: &str, content: &str| {
+            let path = dir.path().join(name);
+            fs::write(&path, content).unwrap();
+            path
+        };
+        write(
+            "g.ts",
+            "import { h } from './h';\nexport function g(x) { return h(x); }\n",
+        );
+        let h = write("h.ts", "export function h(x) { return x; }\n");
+        let main_content = "import { g } from './g';\nconst a = g(input);\n";
+        let main = write("main.ts", main_content);
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        let g_carries_input = || {
+            let result = analyzer
+                .data_flow(
+                    &main,
+                    main_content,
+                    range_of(main_content, "input"),
+                    FlowOptions {
+                        direction: language_core::FlowDirection::Forward,
+                        one_hop: true,
+                        across_calls: true,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let argument = result
+                .files
+                .iter()
+                .flat_map(|f| &f.steps)
+                .find(|s| s.via == language_core::FlowEdgeKind::Argument)
+                .expect("an argument step");
+            !argument.stop
+        };
+        assert!(g_carries_input());
+
+        let new_h = "export function h(x) { return 1; }\n";
+        fs::write(&h, new_h).unwrap();
+        analyzer.process_file(&h, new_h).unwrap();
+
+        assert!(!g_carries_input());
+    }
+
     /// The stale-flags demo deleted a live email template: its only uses
     /// were through default imports, and references() did not see them.
     #[test]
