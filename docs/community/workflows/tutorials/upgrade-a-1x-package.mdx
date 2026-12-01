@@ -96,38 +96,54 @@ cd my-codemod
 npx codemod@next workflow upgrade --dry-run
 ```
 
-It prints the `workflow.ts` it would write, and changes nothing:
+It shows every change it would make as a diff, and writes nothing:
 
-```ts workflow.ts
-// Generated from workflow.yaml by `codemod workflow upgrade`.
-import { parse } from "codemod/ast-grep";
-import { forEachFile, step } from "codemod/workflow";
-import type { WorkflowContext } from "codemod/workflow";
-import transform from "./scripts/codemod.ts";
-
-type Params = Record<string, string>;
-
-export default async function main({ params, target }: WorkflowContext<Params>) {
-  // Apply AST Transformations
-  await step(
-    "Scan matching typescript files and apply fixes",
-    forEachFile(
-      {
-        include: ["**/*.{ts,tsx,mts,cts}"],
-        exclude: ["**/node_modules/**", "**/dist/**", "**/build/**"],
-        language: "typescript",
-      },
-      async (file) => {
-        const out = await transform(parse(file), {
-          params,
-          language: "typescript",
-          targetDir: target,
-        });
-        if (typeof out === "string") file.write(out);
-      },
-    ),
-  );
-}
+```diff
+--- [before] codemod.yaml
++++ [after]  codemod.yaml
+@@ -6,4 +6,4 @@
+ workflows:
+   - name: main
+     default: true
+-    path: workflow.yaml
++    path: workflow.ts
+--- [before] workflow.ts
++++ [after]  workflow.ts
+@@ -0,0 +1,29 @@
++// Generated from workflow.yaml by `codemod workflow upgrade`.
++import { parse } from "codemod/ast-grep";
++import { forEachFile, step } from "codemod/workflow";
++import type { WorkflowContext } from "codemod/workflow";
++import transform from "./scripts/codemod.ts";
++
++type Params = Record<string, string>;
++
++export default async function main({ params, target }: WorkflowContext<Params>) {
++  // Apply AST Transformations
++  await step(
++    "Scan matching typescript files and apply fixes",
++    forEachFile(
++      {
++        include: ["**/*.{ts,tsx,mts,cts}"],
++        exclude: ["**/node_modules/**", "**/dist/**", "**/build/**"],
++        language: "typescript",
++      },
++      async (file) => {
++        const out = await transform(parse(file), {
++          params,
++          language: "typescript",
++          targetDir: target,
++        });
++        if (typeof out === "string") file.write(out);
++      },
++    ),
++  );
++}
+--- [before] workflow.yaml
++++ [after]  workflow.yaml
+@@ -1,18 +0,0 @@
+-version: "1"
+-…
 ```
 
 The node became a `step`, the `js-ast-grep` step became `forEachFile` with the same files, and the transform is imported and called for each file. Your transform doesn't change.
@@ -139,14 +155,19 @@ npx codemod@next workflow upgrade
 ```
 
 ```
+▸ Plan
+✓ Plan (0.0s)
+▸ Upgrade
+✓ Upgrade (0.0s)
+Done
 ✓ workflow.yaml -> workflow.ts
 ✓ updated codemod.yaml
 
 Check the result with: codemod workflow validate -w /…/my-codemod
-i Add codemod to package.json, so its scripts run that CLI and editors get the workflow types: npm install --save-dev codemod
+i Add codemod to package.json, so its scripts run that CLI and editors get the workflow types: npm install --save-dev codemod@2.0.0
 ```
 
-Add it as `npm install --save-dev codemod@next`, so the package gets 2.0 and not the `latest` tag, which is 1.x.
+The upgrade checks every package before it writes anything: if one can't be converted, nothing is written. The hint names the CLI version you ran, so the package gets 2.0 and not the `latest` tag, which is 1.x.
 
 `git status` shows what it did: `workflow.ts` added, `workflow.yaml` removed (keep it with `--keep-yaml`), and `codemod.yaml` now says `path: workflow.ts`.
 
@@ -200,5 +221,13 @@ Commit the conversion. From here you can edit `workflow.ts` like any workflow: a
 - Transforms that use `codemod:metrics`: return the counts instead. See [Upgrade from 1.x](/community/workflows/upgrade-from-1x#metrics-are-now-return-values).
 - Transforms that call `getState` or `setState`: pass values between steps instead.
 - `runtime: docker` or `runtime: podman`: 2.0 refuses the workflow before running any steps. Keep running it with 1.x, or explicitly invoke the container from a `shell` step when you port it.
+
+`upgrade` also refuses, and writes nothing, when:
+
+- A workflow file is a symbolic link. Upgrade the file it points to, and point `codemod.yaml` at that file.
+- Two workflows would become the same `.ts` file, or names that differ only in letter case (`Build.yaml` and `build.yaml`), which would overwrite each other on macOS and Windows.
+- A support file it would add, such as `__codemod_v1/metrics.ts`, already exists with other contents.
+
+It lists every package it can't upgrade, not only the first, and exits with code `2`.
 
 See [Migrate from workflow.yaml](/community/workflows/migrate) for how every YAML feature maps to TypeScript.

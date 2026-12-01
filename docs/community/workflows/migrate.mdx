@@ -30,13 +30,16 @@ Some codemod 1.x transforms use what 2.0 removed. `upgrade` rewrites what has a 
 - **`codemod:metrics`.** The transform's import points at `__codemod_v1/metrics.ts`, a small module `upgrade` adds to the package, and the workflow calls the transform through a wrapper that returns each file's counts as its data (`{ edit, data: { metrics } }`). The counts are in the step's `outputs`. Port the transform to return `{ edit, data }` itself when you can, then delete `__codemod_v1/`.
 - **Transforms that import `fs` or `child_process`.** `upgrade` names the file and warns, leaving the import in place. Callbacks can read the target with `fs` but cannot write through it or start processes. Use the file API to edit the current file, and move other writes and commands to a `shell()` step.
 
-`upgrade --dry-run` prints the files it would add or change after the workflow.
+`upgrade --dry-run` shows every file it would add, change or remove as a diff, and writes nothing.
 
 `upgrade` stops with an error, and changes nothing, when the workflow has:
 
 - a transform that uses workflow state: `getState`, `setState`, `unsetState`, `acquireLock` or the step-output functions from `codemod:workflow`. Port it to return what it finds as `{ edit, data }`, and read that from the step's result;
 - a node or template with `runtime: docker` or `runtime: podman`;
-- an `install-skill` step. workflow.ts has no function to install a package's skill, so keep the workflow as `workflow.yaml`: it runs as before.
+- an `install-skill` step. workflow.ts has no function to install a package's skill, so keep the workflow as `workflow.yaml`: it runs as before;
+- a workflow file that is a symbolic link, or two workflows whose `.ts` files would differ only in letter case.
+
+It exits with code `2` and lists the problems of every package it checked.
 
 Fields that never had an effect, such as a `codemod` step's `args`, `env` and `working_dir`, are dropped with a warning.
 
