@@ -81,19 +81,6 @@ function moduleSource(node: Node): string | null {
   return fragments.map((fragment) => fragment.text()).join("");
 }
 
-function readNamedSpecifier(specifier: Node): ImportBinding | null {
-  const nameNode = specifier.field("name");
-  if (!nameNode) return null;
-  const source = moduleSource(specifier);
-  if (source === null) return null;
-  const alias = specifier.field("alias");
-  return {
-    importedName: nameNode.text(),
-    localName: alias ? alias.text() : nameNode.text(),
-    source,
-  };
-}
-
 function bindingInStatement(statement: Node, localName: string): ImportBinding | null {
   const source = moduleSource(statement);
   if (source === null) return null;
@@ -122,29 +109,6 @@ function bindingInStatement(statement: Node, localName: string): ImportBinding |
   }
 
   return null;
-}
-
-function bindingFromDefinedNode(defined: Node, localNameHint: string): ImportBinding | null {
-  const specifier = asSpecifier(defined);
-  if (specifier) return readNamedSpecifier(specifier);
-
-  if (defined.kind() === "identifier") {
-    const parent = defined.parent();
-    const source = moduleSource(defined);
-    if (source !== null && parent?.kind() === "namespace_import") {
-      return { importedName: "*", localName: defined.text(), source };
-    }
-    if (source !== null && parent?.kind() === "import_clause") {
-      return { importedName: "default", localName: defined.text(), source };
-    }
-  }
-
-  const statement =
-    defined.kind() === "import_statement"
-      ? defined
-      : defined.ancestors().find((ancestor) => ancestor.kind() === "import_statement");
-  if (!statement) return null;
-  return bindingInStatement(statement, localNameHint);
 }
 
 /** The name an import statement binds as `localName`: the alias, default or namespace identifier. */
