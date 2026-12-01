@@ -338,6 +338,8 @@ pub(crate) async fn start(
     let pending = worker.pending_files().cloned();
     async_with!(worker.context => |ctx| {
         refuse_jssg_transform(&ctx, JSSG_TRANSFORM_OUTSIDE).map_err(|e| e.to_string())?;
+        crate::compat::host::install(&ctx, target.clone(), pending.clone())
+            .map_err(|e| e.to_string())?;
         deps_host::install(&ctx, registry, cancel, target, pending).map_err(|e| e.to_string())?;
         crate::assess::install_notice(&ctx).map_err(|e| e.to_string())?;
         if let Some(handle) = assess {

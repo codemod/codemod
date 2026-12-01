@@ -32,8 +32,11 @@
 
 pub mod expr;
 mod files;
+pub(crate) mod host;
 mod legacy;
+pub mod plan;
 mod print;
+pub mod reader;
 mod transform_module;
 mod v1;
 
@@ -122,7 +125,16 @@ fn refuse_containers(workflow: &Workflow) -> Result<(), String> {
 /// (see [`legacy::rewrite`]): the files to write come back in
 /// `Translated::files`. What cannot be is an error.
 pub fn upgrade_file(path: &Path) -> Result<Translated, String> {
-    let mut workflow = parse_and_validate(path)?;
+    upgrade_file_with(path, std::rc::Rc::new(reader::Disk))
+}
+
+/// [`upgrade_file`], reading the package through `reader` (every read the
+/// translator makes goes through it).
+pub fn upgrade_file_with(
+    path: &Path,
+    reader: std::rc::Rc<dyn reader::Reader>,
+) -> Result<Translated, String> {
+    let mut workflow = parse_and_validate_with(path, reader.as_ref())?;
     if let Some(step) = install_skill_step(&workflow) {
         return Err(format!(
             "{} cannot be upgraded: step '{step}' installs an agent skill (install-skill), which workflow.ts has no function for. Keep this workflow as workflow.yaml: it runs as it is.",
@@ -130,14 +142,15 @@ pub fn upgrade_file(path: &Path) -> Result<Translated, String> {
         ));
     }
     let bundle = path.parent().unwrap_or(Path::new(".")).to_path_buf();
-    let rewrites = legacy::rewrite(&mut workflow, &bundle).map_err(|problems| {
-        format!(
-            "{} cannot be upgraded:\n  - {}",
-            path.display(),
-            problems.join("\n  - ")
-        )
-    })?;
-    let mut translated = upgrade_workflow(&workflow, &bundle, rewrites.analyses);
+    let rewrites =
+        legacy::rewrite(&mut workflow, &bundle, reader.as_ref()).map_err(|problems| {
+            format!(
+                "{} cannot be upgraded:\n  - {}",
+                path.display(),
+                problems.join("\n  - ")
+            )
+        })?;
+    let mut translated = upgrade_workflow(&workflow, &bundle, rewrites.analyses, reader);
     translated.files = rewrites.files;
     translated.added = rewrites.added;
     translated.notes = rewrites.notes;
@@ -164,10 +177,12 @@ fn upgrade_workflow(
     workflow: &Workflow,
     bundle: &Path,
     analyses: HashMap<String, Analysis>,
+    reader: std::rc::Rc<dyn reader::Reader>,
 ) -> Translated {
     let mut generator = Generator {
         upgrade: Some(bundle.to_path_buf()),
         analyses,
+        reader: Some(reader),
         ..Generator::default()
     };
     generator.workflow(workflow);
@@ -175,10 +190,17 @@ fn upgrade_workflow(
 }
 
 fn parse_and_validate(path: &Path) -> Result<Workflow, String> {
-    let workflow = butterflow_core::utils::parse_workflow_file(path)
+    parse_and_validate_with(path, &reader::Disk)
+}
+
+fn parse_and_validate_with(path: &Path, reader: &dyn reader::Reader) -> Result<Workflow, String> {
+    let text = reader
+        .read(path)
+        .ok_or_else(|| format!("{}: cannot read the file", path.display()))?;
+    let workflow = butterflow_core::utils::parse_workflow_text(path, &text)
         .map_err(|e| format!("{}: {e}", path.display()))?;
     let bundle = path.parent().unwrap_or(Path::new("."));
-    butterflow_core::utils::validate_workflow(&workflow, bundle)
+    butterflow_core::utils::validate_workflow_with(&workflow, bundle, &|file| reader.exists(file))
         .map_err(|e| format!("{}: {e}", path.display()))?;
     refuse_containers(&workflow).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(workflow)
@@ -223,6 +245,8 @@ struct Generator {
     /// For `codemod workflow upgrade`: the workflow's directory, where the
     /// jssg transforms are read to call them from plain callbacks.
     upgrade: Option<PathBuf>,
+    /// Where an upgrade reads the package's transforms from.
+    reader: Option<std::rc::Rc<dyn reader::Reader>>,
     /// What each jssg transform needs, by `js_file`.
     analyses: HashMap<String, Analysis>,
     /// Transforms called from plain callbacks: (local name, specifier, and
@@ -513,10 +537,14 @@ impl Generator {
             return Err(None);
         };
         let path = bundle.join(&js.js_file);
+        let reader = self.reader.clone();
         let analysis = self
             .analyses
             .entry(js.js_file.clone())
-            .or_insert_with(|| transform_module::analyze(&path))
+            .or_insert_with(|| match &reader {
+                Some(reader) => transform_module::analyze(reader.as_ref(), &path),
+                None => transform_module::analyze(&reader::Disk, &path),
+            })
             .clone();
         let module = match analysis {
             Analysis::Plain(module) => module,

@@ -1,0 +1,201 @@
+//! `codemod workflow upgrade`: run the embedded upgrade workflow
+//! (workflow.ts next to this file) on the package, so every change goes
+//! through the engine: a dry-run diff, one commit, exit code 2 when a
+//! package is blocked. The translator is the same as `--legacy`'s: the
+//! workflow calls it through `planUpgrade()` of `codemod/compat`.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use anyhow::{anyhow, Context, Result};
+use butterflow_core::structured_log::OutputFormat;
+use codemod_workflow::Ending;
+use console::style;
+use serde_json::{json, Value};
+
+use super::Command;
+use crate::engine::create_registry_client;
+use crate::workflow_exec::{self, ExecRequest, ExecSettings, RunFlags};
+
+/// The upgrade workflow, pinned to this CLI: the translator it calls is in
+/// the binary.
+const WORKFLOW: &str = include_str!("workflow.ts");
+
+pub(super) async fn handler(args: &Command, telemetry: crate::TelemetrySenderMutex) -> Result<()> {
+    let path = match &args.path {
+        Some(path) => path.clone(),
+        None => std::env::current_dir()?,
+    };
+    // The directory's links resolved, not the file's: a linked workflow is
+    // the planner's to refuse, not to swap for the file it points to.
+    let missing = || anyhow!("{} does not exist", path.display());
+    let path = match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) if path.symlink_metadata().is_ok() => {
+            let parent = if parent.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                parent
+            };
+            parent.canonicalize().map_err(|_| missing())?.join(name)
+        }
+        _ => path.canonicalize().map_err(|_| missing())?,
+    };
+    let (target, file) = target_of(&path);
+    let mut params = HashMap::new();
+    params.insert("keepYaml".to_string(), json!(args.keep_yaml));
+    if let Some(file) = file {
+        params.insert("file".to_string(), json!(file));
+    }
+
+    // Running the command is the go-ahead; --dry-run is the preview.
+    let flags = RunFlags {
+        no_interactive: true,
+        format: args.format,
+        ..RunFlags::default()
+    };
+    let registry = create_registry_client(None)?;
+    let outcome = workflow_exec::start(ExecRequest {
+        workflow: workflow_file()?,
+        target: target.clone(),
+        params,
+        name: Some("workflow upgrade".to_string()),
+        dry_run: args.dry_run,
+        settings: ExecSettings {
+            approve_all: true,
+            // The CLI's own workflow.
+            trusted: true,
+            // The Rust upgrade never checked for uncommitted changes.
+            allow_dirty: true,
+            ..flags.settings(Default::default(), registry, &telemetry)
+        },
+    })
+    .await?;
+    if args.format == OutputFormat::Text {
+        print_outcome(&outcome.report.ending, &target, args.dry_run);
+    }
+    outcome.result()
+}
+
+/// The target to run on, and for a workflow file its path in it: the file's
+/// package (the nearest directory up with a codemod.yaml), else its directory.
+fn target_of(path: &Path) -> (PathBuf, Option<String>) {
+    if path.is_dir() {
+        return (path.to_path_buf(), None);
+    }
+    let parent = path.parent().unwrap_or(Path::new("/"));
+    let package = parent
+        .ancestors()
+        .find(|dir| dir.join("codemod.yaml").is_file())
+        .unwrap_or(parent);
+    let relative = path
+        .strip_prefix(package)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/");
+    (package.to_path_buf(), Some(relative))
+}
+
+/// The embedded workflow on disk, where a paused run can be resumed from.
+fn workflow_file() -> Result<PathBuf> {
+    let dir = dirs::data_dir()
+        .ok_or_else(|| anyhow!("Could not find the data directory"))?
+        .join("codemod")
+        .join("cache")
+        .join("upgrade")
+        .join(crate::CLI_VERSION);
+    let file = dir.join("workflow.ts");
+    if std::fs::read_to_string(&file).ok().as_deref() != Some(WORKFLOW) {
+        std::fs::create_dir_all(&dir).with_context(|| format!("cannot write {}", dir.display()))?;
+        std::fs::write(&file, WORKFLOW)
+            .with_context(|| format!("cannot write {}", file.display()))?;
+    }
+    Ok(file)
+}
+
+/// What was upgraded, or why nothing was, from the workflow's output.
+fn print_outcome(ending: &Ending, target: &Path, dry_run: bool) {
+    match ending {
+        Ending::Succeeded(output) => {
+            let upgraded = output["upgraded"].as_array().cloned().unwrap_or_default();
+            if upgraded.is_empty() {
+                println!(
+                    "Nothing to upgrade: no workflow.yaml found in {}",
+                    target.display()
+                );
+                return;
+            }
+            for package in &upgraded {
+                print_package(package, upgraded.len() > 1);
+            }
+            if dry_run {
+                return;
+            }
+            let validate = if upgraded.len() == 1 {
+                match upgraded[0]["package"].as_str() {
+                    Some(name) if name != "." => target.join(name).display().to_string(),
+                    _ => target.display().to_string(),
+                }
+            } else {
+                "<package>".to_string()
+            };
+            println!("\nCheck the result with: codemod workflow validate -w {validate}");
+            super::types_hint(target);
+        }
+        Ending::FailedWithOutput { output, .. } => {
+            for blocked in output["blocked"].as_array().into_iter().flatten() {
+                eprintln!(
+                    "{} {} cannot be upgraded:",
+                    style("✗").red(),
+                    blocked["package"].as_str().unwrap_or(".")
+                );
+                for problem in strings(&blocked["problems"]) {
+                    eprintln!("  - {problem}");
+                }
+            }
+            for collision in output["collisions"].as_array().into_iter().flatten() {
+                eprintln!(
+                    "{} {} would be written by {}",
+                    style("✗").red(),
+                    collision["path"].as_str().unwrap_or_default(),
+                    strings(&collision["packages"]).join(" and ")
+                );
+            }
+        }
+        _ => {}
+    }
+}
+
+fn print_package(package: &Value, named: bool) {
+    if named {
+        println!(
+            "{}",
+            style(package["package"].as_str().unwrap_or(".")).bold()
+        );
+    }
+    for converted in package["converted"].as_array().into_iter().flatten() {
+        println!(
+            "{} {} -> {}",
+            style("✓").green(),
+            converted["from"].as_str().unwrap_or_default(),
+            converted["to"].as_str().unwrap_or_default()
+        );
+    }
+    for note in strings(&package["notes"]) {
+        println!("  {} {note}", style("↻").cyan());
+    }
+    for warning in strings(&package["warnings"]) {
+        println!("  {} {warning}", style("!").yellow());
+    }
+    if package["manifest"].as_bool() == Some(true) {
+        println!("{} updated codemod.yaml", style("✓").green());
+    }
+}
+
+fn strings(value: &Value) -> Vec<String> {
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::to_string))
+        .collect()
+}

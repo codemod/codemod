@@ -292,3 +292,37 @@ function renamedPath(path: string, to: string, target: string): string {
   }
   return parts.join("/");
 }
+
+/** What upgrading one codemod 1.x package changes (`planUpgrade`). Paths are relative to the target. */
+export interface UpgradePlan {
+  package: string;
+  create: { path: string; text: string }[];
+  rewrite: { path: string; text: string }[];
+  remove: string[];
+  converted: { from: string; to: string }[];
+  warnings: string[];
+  notes: string[];
+  /** Why the package cannot be upgraded; with any, the plan has no files. */
+  problems: string[];
+}
+
+/**
+ * `__codemodUpgradeHost`, in every step and callback isolate
+ * (crates/workflow/src/compat/host.rs).
+ */
+interface UpgradeHost {
+  plan(path: string): string;
+}
+
+/**
+ * What `codemod workflow upgrade` would change in the 1.x package at `path`
+ * (a package directory or one of its workflow files, relative to the
+ * target). It reads the target as the step sees it and writes nothing.
+ * Internal for now: the upgrade workflow the CLI embeds calls it.
+ * @experimental
+ */
+export function planUpgrade(path: string): UpgradePlan {
+  const host = (globalThis as { __codemodUpgradeHost?: UpgradeHost }).__codemodUpgradeHost;
+  if (!host) throw new Error("planUpgrade() runs only in a step or a forEachFile callback");
+  return JSON.parse(host.plan(path)) as UpgradePlan;
+}

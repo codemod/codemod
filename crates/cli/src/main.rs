@@ -621,7 +621,7 @@ async fn dispatch_command(cli: &Cli, telemetry_sender: TelemetrySenderMutex) -> 
                 commands::workflow::inspect::handler(args).await?;
             }
             WorkflowCommands::Upgrade(args) => {
-                commands::workflow::upgrade::handler(args)?;
+                commands::workflow::upgrade::handler(args, telemetry_sender.clone()).await?;
             }
             WorkflowCommands::Harness(args) => {
                 commands::workflow::harness::handler(args).await?;

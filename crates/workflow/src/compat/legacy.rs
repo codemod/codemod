@@ -15,6 +15,7 @@ use std::path::{Component, Path, PathBuf};
 use butterflow_models::step::{StepAction, UseJSAstGrep};
 use butterflow_models::Workflow;
 
+use super::reader::Reader;
 use super::transform_module::{self, Analysis, TransformModule};
 
 /// Where the upgrade puts the files it adds to a package.
@@ -50,7 +51,11 @@ pub(crate) struct Rewrites {
 /// Rewrite what 2.0 removed in the transforms `workflow` runs. `bundle` is
 /// the workflow's directory; `js_file`s are changed in `workflow` to point
 /// at wrappers. Returns the problems that cannot be rewritten.
-pub(crate) fn rewrite(workflow: &mut Workflow, bundle: &Path) -> Result<Rewrites, Vec<String>> {
+pub(crate) fn rewrite(
+    workflow: &mut Workflow,
+    bundle: &Path,
+    reader: &dyn Reader,
+) -> Result<Rewrites, Vec<String>> {
     let bundle = normalize(bundle);
     let mut out = Rewrites::default();
     let mut problems = Vec::new();
@@ -64,7 +69,7 @@ pub(crate) fn rewrite(workflow: &mut Workflow, bundle: &Path) -> Result<Rewrites
         let entry = normalize(&bundle.join(&js.js_file));
         let mut uses_metrics = false;
         js.capabilities = None;
-        let files = match closure(&entry, &bundle) {
+        let files = match closure(reader, &entry, &bundle) {
             Ok(files) => files,
             Err(reason) => {
                 problems.push(reason);
@@ -72,7 +77,7 @@ pub(crate) fn rewrite(workflow: &mut Workflow, bundle: &Path) -> Result<Rewrites
             }
         };
         for file in files {
-            let Ok(text) = std::fs::read_to_string(&file) else {
+            let Some(text) = reader.read(&file) else {
                 continue;
             };
             let shown = shown(&bundle, &file);
@@ -122,7 +127,7 @@ pub(crate) fn rewrite(workflow: &mut Workflow, bundle: &Path) -> Result<Rewrites
             .unwrap_or(&relative)
             .replace('/', "__");
         let wrapper = format!("{SUPPORT_DIR}/{stem}.ts");
-        let analysis = transform_module::analyze(&entry);
+        let analysis = transform_module::analyze(reader, &entry);
         let get_selector = matches!(&analysis, Analysis::Plain(module) if module.get_selector);
         out.added.push(bundle.join(&wrapper));
         out.files.push((
@@ -148,7 +153,7 @@ pub(crate) fn rewrite(workflow: &mut Workflow, bundle: &Path) -> Result<Rewrites
         if imports.contains("fs") {
             let path = bundle.join(file);
             let rewritten = relative_to(&bundle, &path).and_then(|_| {
-                let text = std::fs::read_to_string(&path).ok()?;
+                let text = reader.read(&path)?;
                 let text = super::files::rewrite(&path, &text)?;
                 (!import_specifiers(&path, &text)
                     .iter()
@@ -190,10 +195,7 @@ pub(crate) fn rewrite(workflow: &mut Workflow, bundle: &Path) -> Result<Rewrites
                 ));
                 continue;
             };
-            let Some(text) = files_rewritten
-                .remove(file)
-                .or_else(|| std::fs::read_to_string(file).ok())
-            else {
+            let Some(text) = files_rewritten.remove(file).or_else(|| reader.read(file)) else {
                 continue;
             };
             let depth = relative.matches('/').count();
@@ -250,8 +252,7 @@ fn jssg_steps_mut(workflow: &mut Workflow) -> Vec<&mut UseJSAstGrep> {
 }
 
 /// The module and the package files it imports, relatively.
-fn closure(entry: &Path, bundle: &Path) -> Result<Vec<PathBuf>, String> {
-    let root = bundle.canonicalize().map_err(|e| e.to_string())?;
+fn closure(reader: &dyn Reader, entry: &Path, bundle: &Path) -> Result<Vec<PathBuf>, String> {
     let mut seen = BTreeSet::new();
     let mut order = Vec::new();
     let mut queue = vec![entry.to_path_buf()];
@@ -259,25 +260,20 @@ fn closure(entry: &Path, bundle: &Path) -> Result<Vec<PathBuf>, String> {
         if seen.len() > 500 || !seen.insert(file.clone()) {
             continue;
         }
-        if file.exists()
-            && !file
-                .canonicalize()
-                .map_err(|e| e.to_string())?
-                .starts_with(&root)
-        {
+        if !reader.contains(bundle, &file)? {
             return Err(format!(
                 "transform source leaves the workflow directory: {}",
                 file.display()
             ));
         }
-        let Ok(text) = std::fs::read_to_string(&file) else {
+        let Some(text) = reader.read(&file) else {
             continue;
         };
         let dir = file.parent().unwrap_or(Path::new(".")).to_path_buf();
         queue.extend(
             transform_module::relative_imports(&text)
                 .iter()
-                .filter_map(|specifier| transform_module::resolve(&dir, specifier))
+                .filter_map(|specifier| transform_module::resolve(reader, &dir, specifier))
                 .map(|path| normalize(&path)),
         );
         order.push(file);
