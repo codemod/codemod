@@ -378,6 +378,22 @@ pub struct Redactions {
     /// Run records: the parameters replaced whole, by name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub params: Vec<String>,
+    /// Step records: the replaced values that more than one source gave.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shared: Vec<SharedValue>,
+}
+
+/// A replaced value that several sources gave when it was recorded (two
+/// secret parameters with the same value). Its marker names one of them; a
+/// resume fills it in from whichever still gives that value, so the step
+/// still matches when the others have changed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharedValue {
+    /// The marker's source first, then the others that gave the value.
+    pub sources: Vec<String>,
+    /// The value's keyed fingerprint (`hmac-sha256:<hex>`, under the
+    /// store's [`RunStore::local_key`]).
+    pub fingerprint: String,
 }
 
 /// The version of [`Redactions`]' stored form this codemod writes and reads.

@@ -34,11 +34,11 @@
 //! at a time, and cut. Shorter lines of it are not searched for.
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, RwLock};
 
 use butterflow_state::run_store::{
-    Redactions, RunLease, RunRecord, RunStore, StepRecord, StoreResult, TargetHolder,
+    Redactions, RunLease, RunRecord, RunStore, SharedValue, StepRecord, StoreResult, TargetHolder,
     UnreadableRun, REDACTIONS_FORMAT,
 };
 use serde_json::Value;
@@ -231,6 +231,9 @@ struct Inner {
     /// Parameters the workflow marks secret: replaced in the run's
     /// recorded parameters by name, whatever their value.
     params: BTreeSet<String>,
+    /// The run store's local key, for fingerprints of values several
+    /// sources give (see [`SharedValue`]).
+    key: Option<Vec<u8>>,
 }
 
 impl Inner {
@@ -286,6 +289,13 @@ impl Redactor {
             }
         }
         redactor
+    }
+
+    /// Fingerprint values under `key` (the run store's local key), so a
+    /// resume can tell which of several sources that gave the same value
+    /// still gives it.
+    pub fn set_key(&self, key: Vec<u8>) {
+        self.write().key = Some(key);
     }
 
     fn read(&self) -> std::sync::RwLockReadGuard<'_, Inner> {
@@ -493,12 +503,14 @@ impl Redactor {
     /// (`agent.apiKey`, `http.header`, `http.set-cookie`) stays a marker.
     /// Anything else (a marker the record does not list, a restorable one
     /// this run does not know, malformed text) is refused: it is not read
-    /// as something it might not be.
+    /// as something it might not be. `aliases` maps a marker's source to
+    /// the one to fill it in from (see [`Self::aliases`]).
     fn decode(
         &self,
         text: &str,
         json: bool,
         allowed: &BTreeSet<String>,
+        aliases: &BTreeMap<String, String>,
         found: &mut BTreeSet<String>,
     ) -> Result<String, String> {
         if !text.contains(OPEN_WORD) {
@@ -531,7 +543,7 @@ impl Redactor {
                 ));
             }
             found.insert(source.to_string());
-            let known = inner.known(source);
+            let known = inner.known(aliases.get(source).map_or(source, String::as_str));
             if is_restorable(source) && (known.is_some() || !is_nested(source)) {
                 let Some(secret) = known else {
                     return Err(format!("the value of '{source}' is not known to this run"));
@@ -570,22 +582,25 @@ impl Redactor {
         &self,
         value: &Value,
         allowed: &BTreeSet<String>,
+        aliases: &BTreeMap<String, String>,
         found: &mut BTreeSet<String>,
     ) -> Result<Value, String> {
         Ok(match value {
-            Value::String(text) => Value::String(self.decode(text, false, allowed, found)?),
+            Value::String(text) => {
+                Value::String(self.decode(text, false, allowed, aliases, found)?)
+            }
             Value::Array(items) => Value::Array(
                 items
                     .iter()
-                    .map(|item| self.decode_value(item, allowed, found))
+                    .map(|item| self.decode_value(item, allowed, aliases, found))
                     .collect::<Result<_, _>>()?,
             ),
             Value::Object(map) => Value::Object(
                 map.iter()
                     .map(|(key, item)| {
                         Ok((
-                            self.decode(key, false, allowed, found)?,
-                            self.decode_value(item, allowed, found)?,
+                            self.decode(key, false, allowed, aliases, found)?,
+                            self.decode_value(item, allowed, aliases, found)?,
                         ))
                     })
                     .collect::<Result<_, String>>()?,
@@ -622,20 +637,67 @@ impl Redactor {
             ));
         }
         let allowed: BTreeSet<String> = redactions.sources.iter().cloned().collect();
+        let aliases = self.aliases(&redactions.shared);
         let mut found = BTreeSet::new();
-        step.label = self.decode(&step.label, false, &allowed, &mut found)?;
-        step.key = self.decode(&step.key, true, &allowed, &mut found)?;
+        step.label = self.decode(&step.label, false, &allowed, &aliases, &mut found)?;
+        step.key = self.decode(&step.key, true, &allowed, &aliases, &mut found)?;
         step.result = step
             .result
             .as_ref()
-            .map(|value| self.decode_value(value, &allowed, &mut found))
+            .map(|value| self.decode_value(value, &allowed, &aliases, &mut found))
             .transpose()?;
         step.error = step
             .error
             .as_deref()
-            .map(|e| self.decode(e, false, &allowed, &mut found))
+            .map(|e| self.decode(e, false, &allowed, &aliases, &mut found))
             .transpose()?;
         Ok(step)
+    }
+
+    /// The values behind `sources` that other sources a resume gets again
+    /// also gave, each with its fingerprint. None without a key.
+    fn shared(&self, sources: &BTreeSet<String>) -> Vec<SharedValue> {
+        let inner = self.read();
+        let Some(key) = &inner.key else {
+            return Vec::new();
+        };
+        sources
+            .iter()
+            .filter(|source| is_restorable(source))
+            .filter_map(|source| {
+                let secret = inner.secrets.iter().find(|s| &s.source == source)?;
+                let others = secret.also.iter().filter(|s| is_restorable(s));
+                let sources: Vec<String> = std::iter::once(source).chain(others).cloned().collect();
+                (sources.len() > 1).then(|| SharedValue {
+                    sources,
+                    fingerprint: fingerprint(key, &secret.value),
+                })
+            })
+            .collect()
+    }
+
+    /// For each shared value whose marker's source gives another value now,
+    /// the source that still gives the recorded one, if any.
+    fn aliases(&self, shared: &[SharedValue]) -> BTreeMap<String, String> {
+        let inner = self.read();
+        let Some(key) = &inner.key else {
+            return BTreeMap::new();
+        };
+        shared
+            .iter()
+            .filter_map(|shared| {
+                let gives = |source: &String| {
+                    inner
+                        .known(source)
+                        .is_some_and(|s| fingerprint(key, &s.value) == shared.fingerprint)
+                };
+                let (marked, others) = shared.sources.split_first()?;
+                if gives(marked) {
+                    return None;
+                }
+                Some((marked.clone(), others.iter().find(|s| gives(s))?.clone()))
+            })
+            .collect()
     }
 
     /// The sources of values replaced in a stored step's key that a resumed
@@ -680,6 +742,7 @@ impl Redactor {
         step.error = step.error.map(|e| self.encode(&e, false, &mut used));
         step.redactions = Some(Redactions {
             format: REDACTIONS_FORMAT,
+            shared: self.shared(&used),
             sources: used.into_iter().collect(),
             params: Vec::new(),
         });
@@ -718,6 +781,7 @@ impl Redactor {
                 format: REDACTIONS_FORMAT,
                 sources: used.into_iter().collect(),
                 params: replaced,
+                shared: Vec::new(),
             });
         }
         if self.is_empty() {
@@ -748,17 +812,18 @@ impl Redactor {
             ));
         }
         let allowed: BTreeSet<String> = redactions.sources.iter().cloned().collect();
+        let none = BTreeMap::new();
         let mut found = BTreeSet::new();
         let Value::Object(map) = &run.params else {
-            return self.decode_value(&run.params, &allowed, &mut found);
+            return self.decode_value(&run.params, &allowed, &none, &mut found);
         };
         let mut params = serde_json::Map::new();
         for (name, value) in map {
-            let name = self.decode(name, false, &allowed, &mut found)?;
+            let name = self.decode(name, false, &allowed, &none, &mut found)?;
             if redactions.params.contains(&name) {
                 params.insert(name, value.clone());
             } else {
-                params.insert(name, self.decode_value(value, &allowed, &mut found)?);
+                params.insert(name, self.decode_value(value, &allowed, &none, &mut found)?);
             }
         }
         // A parameter is never read back as a marker: a value the run gave
@@ -1276,6 +1341,26 @@ mod tests {
 
     fn key_of(text: &str) -> String {
         serde_json::to_string(&serde_json::json!([null, { "command": text }])).unwrap()
+    }
+
+    #[test]
+    fn a_step_stays_matched_when_another_secret_that_shared_its_value_changes() {
+        let first = Redactor::new();
+        first.set_key(b"local key".to_vec());
+        first.add_params(
+            &["a".into(), "b".into()],
+            &serde_json::json!({ "a": "tok-SAME-1234", "b": "tok-SAME-1234" }),
+        );
+        let uses_b = key_of("deploy --token tok-SAME-1234");
+        let stored = first.step(&step_with("deploy", &uses_b, None));
+
+        let resumed = Redactor::new();
+        resumed.set_key(b"local key".to_vec());
+        resumed.add_params(
+            &["a".into(), "b".into()],
+            &serde_json::json!({ "a": "tok-CHANGED-5678", "b": "tok-SAME-1234" }),
+        );
+        assert_eq!(resumed.restore_step(&stored).unwrap().key, uses_b);
     }
 
     #[test]

@@ -619,6 +619,7 @@ impl Engine {
         let redactor = Arc::new(crate::redact::Redactor::with_env(
             crate::redact::environment(),
         ));
+        redactor.set_key(store.local_key()?);
         // A parameter marked secret that cannot be told is refused, rather
         // than stored as given.
         let secret = crate::params::checked_secret_params(&record.workflow_path)
@@ -810,6 +811,7 @@ impl Engine {
             detail,
         };
         let redactor = Arc::new(Redactor::with_env(crate::redact::environment()));
+        redactor.set_key(self.store.local_key()?);
         // Only what the engine recorded replacing counts: a parameter whose
         // stored value merely looks like a marker is not taken for one.
         let replaced: Vec<String> = record

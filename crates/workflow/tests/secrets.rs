@@ -806,3 +806,53 @@ export default async function main({ params }: WorkflowContext<Params>) {}
     assert!(error.to_string().contains("@secret"), "{error}");
     assert!(h.store.list_runs(10).unwrap().is_empty(), "nothing stored");
 }
+
+const TWO_SECRETS_WORKFLOW: &str = r#"
+import { step, shell, approval } from "codemod/workflow";
+import type { WorkflowContext } from "codemod/workflow";
+
+interface Params {
+  /** @secret */
+  a: string;
+  /** @secret */
+  b: string;
+}
+
+export default async function main({ params }: WorkflowContext<Params>) {
+  await step("Use b", shell(`printf x >> count.txt; printf %s ${params.b}`));
+  await step(approval("go on"));
+  return {};
+}
+"#;
+
+/// `a` and `b` start with one value, so the step that used `b` is recorded
+/// with `a`'s marker.
+#[test]
+fn a_finished_step_is_not_run_again_when_a_secret_that_shared_its_value_changes() {
+    const SAME: &str = "SENTINEL-shared-0001";
+    let store_dir = tempfile::tempdir().unwrap();
+    let store: Arc<dyn RunStore> = Arc::new(LocalStore::new(store_dir.path()));
+    let h = Harness::with(Arc::clone(&store), Arc::new(FixtureInteraction));
+    let report = h.start(TWO_SECRETS_WORKFLOW, json!({ "a": SAME, "b": SAME }));
+    assert_eq!(h.read("count.txt"), "x");
+
+    Engine::new(
+        Arc::clone(&store),
+        Arc::new(CollectEvents::default()),
+        Arc::new(NonInteractive { approve_all: true }),
+        Services::default(),
+    )
+    .resume_with(
+        &report.run.id,
+        ResumeOptions {
+            params: json!({ "a": "SENTINEL-changed-0002", "b": SAME })
+                .as_object()
+                .cloned()
+                .unwrap(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    assert_eq!(h.read("count.txt"), "x", "the finished step ran again");
+}

@@ -263,6 +263,7 @@ mod tests {
                 format: REDACTIONS_FORMAT,
                 sources: vec!["param.token".into()],
                 params: Vec::new(),
+                shared: Vec::new(),
             })
         };
         let run = RunRecord {
