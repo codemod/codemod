@@ -1,4 +1,4 @@
-import { audit, first, identity, later, rest, save, wrap } from "./lib";
+import { audit, first, identity, later, pushed, rest, save, wrap, yielded } from "./lib";
 
 function local(text: string) {
   return text.trim();
@@ -23,4 +23,6 @@ export function passes(user) {
   const read = later(user);
   const spread = rest(1, user);
   const trimmed = local(user);
+  const generated = yielded(user);
+  const collected = pushed(user);
 }

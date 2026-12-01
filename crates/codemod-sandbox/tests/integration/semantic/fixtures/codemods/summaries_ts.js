@@ -57,6 +57,8 @@ const cases = [
   ["a value stored outside the callee does not come back", "save(user)", "stop"],
   ["a closure that returns the parameter carries it", "later(user)", "carries"],
   ["a rest parameter takes the extra arguments", "rest(1, user)", "carries"],
+  ["a generator's yielded values come out through its result", "yielded(user)", "carries"],
+  ["a value added to a local list by a method comes back with it", "pushed(user)", "carries"],
 ];
 for (const [name, call, expected] of cases) {
   test(name, (root) => {

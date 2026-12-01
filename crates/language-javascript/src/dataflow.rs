@@ -1666,10 +1666,15 @@ impl<'s, 'a> Builder<'s, 'a> {
             AstKind::BinaryExpression(_)
             | AstKind::UnaryExpression(_)
             | AstKind::TemplateLiteral(_)
-            | AstKind::AwaitExpression(_)
-            | AstKind::YieldExpression(_) => {
+            | AstKind::AwaitExpression(_) => {
                 let whole = self.node(parent.kind().span());
                 self.edge(index, whole, FlowEdgeKind::Derive);
+            }
+            AstKind::YieldExpression(_) => {
+                let whole = self.node(parent.kind().span());
+                self.edge(index, whole, FlowEdgeKind::Derive);
+                // A generator's yielded values come out through its result.
+                self.link_return(parent.id(), index);
             }
             AstKind::ArrayExpression(array) => {
                 let whole = self.node(array.span);
