@@ -45,7 +45,7 @@ Every JSSG codemod exports a transform function:
 import type { Codemod } from "codemod/ast-grep";
 import type TSX from "codemod/ast-grep/langs/tsx";
 
-const codemod: Codemod<TSX> = (root, options) => {
+const codemod: Codemod<TSX> = async (root, options) => {
   // Your transformation logic
   return null;
 };
@@ -185,7 +185,7 @@ JSSG uses ast-grep patterns to find code structures. Patterns are more powerful 
 ### Rule Configuration
 
 <Info>
-Rules are authored as plain JavaScript objects with the same semantics as ast-grep’s YAML rule config. See: [ast‑grep YAML Rule Config](https://ast-grep.github.io/reference/yaml.html) and [Rule Config Guide](https://ast-grep.github.io/guide/rule-config.html).
+Rules are authored as plain JavaScript objects with the same semantics as ast-grep’s YAML rule config. The fragments below show objects to pass to `find` or `findAll`, not standalone scripts. See: [ast‑grep YAML Rule Config](https://ast-grep.github.io/reference/yaml.html) and [Rule Config Guide](https://ast-grep.github.io/guide/rule-config.html).
 </Info>
 
 ```ts
@@ -207,12 +207,10 @@ Rules are authored as plain JavaScript objects with the same semantics as ast-gr
 }}
 
 // With regex constraint
-{ rule: {
-  pattern: "$HOOK($$$ARGS)",
-  where: {
-    HOOK: { regex: "^use[A-Z]" }
-  }
-}}
+{
+  rule: { pattern: "$HOOK($$$ARGS)" },
+  constraints: { HOOK: { regex: "^use[A-Z]" } }
+}
 ```
 
 ### Relational Patterns
@@ -256,7 +254,7 @@ const myRule: RuleConfig<TSX> = {
 
 ### Constraint System
 
-Use `constraints` to define reusable rule patterns and reference them with `matches`:
+Use `constraints` to restrict captured metavariables. Use `utils` for named rules referenced with `matches`:
 
 ```ts
 const stringLikeRule: RuleConfig<TSX> = {
@@ -271,7 +269,8 @@ const stringLikeRule: RuleConfig<TSX> = {
   utils: {
     "string-like": {
       any: [
-        { matches: "STR" },
+        { kind: "string" },
+        { kind: "template_string" },
         { pattern: "$STR + $NUM" }
       ]
     }
@@ -332,13 +331,13 @@ When a selector is provided, the engine pre‑computes matches; if none are foun
 
 ## Basic Example
 
-Here's a complete example that replaces `console.*` calls with `logger.*`:
+Here's a complete transform that replaces `console.log`, `console.warn`, and `console.error` calls with `logger.*`. It assumes your project already provides a compatible `logger` binding in the transformed scope; it does not add an import or resolve shadowed `console` bindings.
 
 ```ts
-import type { Codemod } from "codemod/ast-grep";
+import type { Codemod, SgNode } from "codemod/ast-grep";
 import type TSX from "codemod/ast-grep/langs/tsx";
 
-const codemod: Codemod<TSX> = (root) => {
+const codemod: Codemod<TSX> = async (root) => {
   const rootNode = root.root();
   
   // Find all console.* calls
@@ -368,7 +367,9 @@ const codemod: Codemod<TSX> = (root) => {
   });
   
   return rootNode.commitEdits(edits);
-}
+};
+
+export default codemod;
 ```
 
 **Before:**
@@ -496,10 +497,10 @@ Match only the pre-change shape to avoid re-editing:
 
 **5. Optimize Performance**
 
-For large codebases:
+For large codebases (illustrative fragment; use the Basic Example's imports and logger prerequisites):
 
 ```ts
-const codemod: Codemod<TSX> = (root) => {
+const codemod: Codemod<TSX> = async (root) => {
   const rootNode = root.root();
   
   // Early return for non-applicable files
@@ -522,6 +523,8 @@ const codemod: Codemod<TSX> = (root) => {
     })
     .forEach((node) => {
       // Process all patterns in one pass
+      const method = node.field("function")?.field("property")?.text() || "log";
+      const args = node.getMultipleMatches("ARGS").map(arg => arg.text()).join(", ");
       edits.push(node.replace(`logger.${method}(${args})`));
     });
   
@@ -559,7 +562,7 @@ import type CSS from "codemod/ast-grep/langs/css";
 
 const codemod: Codemod<CSS> = async (root) => {
   root.rename(root.filename().replace('.less', '.css'));
-  return transformedContent; // or null for rename-only
+  return null; // Rename only; content stays unchanged.
 };
 
 export default codemod;
@@ -598,14 +601,14 @@ Use `jssgTransform()` when a change in one file requires a corresponding change 
 
 ```ts
 import { jssgTransform } from "codemod/ast-grep";
-import type { Codemod } from "codemod/ast-grep";
+import type { Codemod, Edit } from "codemod/ast-grep";
 import type TSX from "codemod/ast-grep/langs/tsx";
 import type CSS from "codemod/ast-grep/langs/css";
 
 // Secondary transform: convert .less → .css
 const lessToCSS: Codemod<CSS> = async (root) => {
   root.rename(root.filename().replace('.less', '.css'));
-  return transformedCSS;
+  return null; // Rename only; this does not convert Less syntax to CSS.
 };
 
 // Primary transform: update imports and trigger the conversion
@@ -704,12 +707,10 @@ Create reusable, complex matchers:
 // utils/matchers.ts
 export function createReactHookMatcher() {
   return {
-    rule: {
-      pattern: "$HOOK($$$ARGS)",
-      where: {
-        HOOK: {
-          regex: "^use[A-Z]", // Matches useEffect, useState, etc.
-        },
+    rule: { pattern: "$HOOK($$$ARGS)" },
+    constraints: {
+      HOOK: {
+        regex: "^use[A-Z]", // Matches useEffect, useState, etc.
       },
     },
   };
@@ -721,13 +722,13 @@ const hooks = rootNode.findAll(createReactHookMatcher());
 
 ### Real-world Example: Next.js Route Props
 
-Here's a complete example that adds type annotations to Next.js page components:
+This illustrative transform shows field access and conditional edits. It assumes your project provides `PageProps` / `LayoutProps`; it is not a complete Next.js migration recipe.
 
 ```ts
 import type { Codemod } from "codemod/ast-grep";
 import type TSX from "codemod/ast-grep/langs/tsx";
 
-const codemod: Codemod<TSX> = (root) => {
+const codemod: Codemod<TSX> = async (root) => {
   const rootNode = root.root();
 
   // Find the default export
@@ -738,7 +739,7 @@ const codemod: Codemod<TSX> = (root) => {
   if (!defaultExport) return null;
 
   const component = defaultExport.getMatch("COMPONENT");
-  if (!component.is("arrow_function") && !component.is("function_declaration")) {
+  if (!component || (!component.is("arrow_function") && !component.is("function_declaration"))) {
     return null; // Not a function component
   }
 
@@ -778,10 +779,10 @@ This example demonstrates:
 
 ### Performance Optimization
 
-For large codebases, optimize your traversal:
+For large codebases, optimize your traversal (illustrative fragment; use the Basic Example's imports and logger prerequisites):
 
 ```ts
-const codemod: Codemod<TSX> = (root) => {
+const codemod: Codemod<TSX> = async (root) => {
   const rootNode = root.root();
   
   // Early return for non-applicable files
@@ -828,7 +829,7 @@ export default codemod;
 import type { Codemod } from "codemod/ast-grep";
 import type TSX from "codemod/ast-grep/langs/tsx";
 
-const codemod: Codemod<TSX> = (root) => {
+const codemod: Codemod<TSX> = async (root) => {
   const node = root.root().find({ rule: { pattern: "longCall($A, $B, $C, $D)" } });
   if (!node) return null;
   const r = node.range();
@@ -861,9 +862,10 @@ export default codemod;
   <Accordion title="Transformation Not Applied">
     <b>Issue:</b> Your codemod runs but doesn't make changes.<br/><br/>
     <b>Debug steps:</b>
+    Adapt this illustrative logging fragment inside your transform; `edits` stands for your replacement edits.
     <CodeBlock language="ts">
     {`
-    const codemod: Codemod<TSX> = (root) => {
+    const codemod: Codemod<TSX> = async (root) => {
     const rootNode = root.root();
     
     // Add debug logging
@@ -941,7 +943,7 @@ function helper(node: SgNode<TSX>): Edit | null {
 </AccordionGroup>
 
 <Info>
-Language kinds and editor IntelliSense are available via [codemod/ast-grep/langs/*](https://github.com/codemod/codemod/tree/main/crates/cli/npm/types/langs). E.g., `import { TSX } from "codemod/ast-grep/langs/tsx"`.
+Language kinds and editor IntelliSense are available via [codemod/ast-grep/langs/*](https://github.com/codemod/codemod/tree/main/crates/cli/npm/types/langs). E.g., `import type TSX from "codemod/ast-grep/langs/tsx"`.
 </Info>
 
 ## LLM Generation

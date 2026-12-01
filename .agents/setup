@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$repo_root"
+started=$SECONDS
+step() { printf '\n[orb setup +%ss] %s\n' "$((SECONDS - started))" "$*"; }
+
+# Keep downloads out of tracked files; installed tools and package caches enter the snapshot.
+mkdir -p .amp/in/orb-backup
+downloads="$(mktemp -d "$repo_root/.amp/in/orb-backup/orb-setup.XXXXXX")"
+trap 'rm -rf -- "$downloads"' EXIT
+tools="$HOME/.local/share/codemod-orb"
+export PATH="$tools/node/bin:$tools/tools/bin:$HOME/.cargo/bin:$PATH"
+
+step 'Checking native build prerequisites'
+missing=()
+for package in build-essential cmake libssl-dev pkg-config curl ca-certificates xz-utils clang libclang-dev; do
+  if [[ "$(dpkg-query -W -f='${Status}' "$package" 2>/dev/null || true)" != 'install ok installed' ]]; then
+    missing+=("$package")
+  fi
+done
+if ((${#missing[@]})); then
+  sudo apt-get update -qq
+  sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${missing[@]}"
+fi
+
+step 'Installing the Node major from .nvmrc'
+node_major="$(tr -d 'v[:space:]' < .nvmrc)"
+if ! command -v node >/dev/null || [[ "$(node -p 'process.versions.node.split(".")[0]')" != "$node_major" ]]; then
+  case "$(uname -m)" in
+    x86_64) arch=x64 ;;
+    aarch64) arch=arm64 ;;
+    *) echo 'Unsupported Node architecture' >&2; exit 1 ;;
+  esac
+  node_url="https://nodejs.org/dist/latest-v${node_major}.x"
+  curl -fsSL --retry 3 "$node_url/SHASUMS256.txt" -o "$downloads/SHASUMS256.txt"
+  archive="$(awk -v suffix="-linux-$arch.tar.xz" '$2 ~ suffix "$" {print $2}' "$downloads/SHASUMS256.txt")"
+  curl -fsSL --retry 3 "$node_url/$archive" -o "$downloads/$archive"
+  (cd "$downloads"; grep -F "  $archive" SHASUMS256.txt | sha256sum -c -)
+  mkdir -p "$tools/node"
+  tar -xJf "$downloads/$archive" --strip-components=1 -C "$tools/node"
+fi
+
+step 'Installing pinned pnpm and documentation/WASM clients'
+pnpm_version="$(node -p 'require("./package.json").packageManager.split("@")[1]')"
+# These optional development clients have no repository version pins; keep setup reproducible.
+for spec in "pnpm@$pnpm_version" mint@4.3.114 wasm-pack@0.15.1; do
+  name="${spec%@*}"
+  version="${spec##*@}"
+  installed="$(node -p "try { require('$tools/tools/lib/node_modules/$name/package.json').version } catch { '' }")"
+  if [[ "$installed" != "$version" ]]; then
+    npm install --global --prefix "$tools/tools" --no-audit --no-fund "$spec"
+  fi
+done
+
+step 'Installing pinned Rust, lint components, and WASM targets'
+if ! command -v rustup >/dev/null; then
+  curl -fsSL --retry 3 https://sh.rustup.rs -o "$downloads/rustup-init.sh"
+  bash "$downloads/rustup-init.sh" -y --profile minimal --default-toolchain none --no-modify-path
+fi
+rust_version="$(sed -n 's/^channel = "\([^"]*\)"/\1/p' rust-toolchain.toml)"
+rustup toolchain install "$rust_version" --profile minimal --component rustfmt --component clippy --no-self-update
+rustup target add --toolchain "$rust_version" wasm32-unknown-unknown wasm32-wasip1
+
+step 'Persisting tool paths for non-interactive login shells'
+profile_line='export PATH="$HOME/.local/share/codemod-orb/node/bin:$HOME/.local/share/codemod-orb/tools/bin:$HOME/.cargo/bin:$PATH"'
+if ! grep -Fqx "$profile_line" "$HOME/.bash_profile" 2>/dev/null; then
+  printf '\n# Codemod orb development tools\n%s\n' "$profile_line" >> "$HOME/.bash_profile"
+fi
+
+step 'Installing locked JavaScript workspace dependencies'
+pnpm install --frozen-lockfile
+
+step 'Fetching locked Rust dependencies (without compiling the workspace)'
+host="$(rustc -vV | sed -n 's/^host: //p')"
+cargo fetch --locked --target "$host" --target wasm32-unknown-unknown --target wasm32-wasip1
+
+step 'Ready: native Rust, JavaScript, docs, and WASM prerequisites are cached'

@@ -1,6 +1,7 @@
 ---
 title: "Jira Integration"
 icon: "jira"
+description: "Link Campaign tasks to Jira project issues and configure inbound status updates."
 ---
 
 import { ManagingIntegration } from "/snippets/managing-integration.mdx";
@@ -11,7 +12,7 @@ Connect Codemod to your Jira workspace to sync issues with your projects and aut
 ## Why Integrate Jira?
 
 Integrating Codemod with Jira allows you to:
-- Link code transformation projects to Jira epics for tracking
+- Link Campaigns to Jira projects and create mapped issues for their tasks
 - Automatically sync task progress between Codemod and Jira
 - Trigger codemods based on Jira issue updates
 
@@ -122,14 +123,14 @@ Click **"Connect Jira"** to complete the initial setup.
 
 ## Webhook Configuration (Recommended)
 
-Webhooks allow Codemod to receive real-time updates when Jira issues change. This is optional but recommended for the best experience.
+Webhooks are optional for connecting Jira and creating issues from Codemod. They are **required** for inbound issue-status updates and Jira-triggered automations. Status synchronization applies to issues already mapped to Codemod tasks, not every issue in the workspace.
 
 ### Step 1: Access Webhook Settings
 
 After connecting Jira, you'll see webhook configuration options in your organization settings:
 
 1. Find your connected Jira integration in the settings
-2. Click the **webhook icon** to configure webhooks
+2. Open **Manage** → **Configure webhook**
 
 <img
   src="/images/integrations/jira-step-pm-table-dark.png"
@@ -180,6 +181,8 @@ After connecting Jira, you'll see webhook configuration options in your organiza
 
 Back in Codemod, enter your webhook secret and save the configuration.
 
+Verify the saved URL, secret, and selected events first. To test delivery later, use a disposable mapped issue and disable automations that could make external changes. Change its status, inspect the delivery in Jira, and confirm the corresponding task update in Codemod. A successful webhook delivery alone does not establish that an unmapped issue will sync.
+
 ## Managing Your Jira Integration
 
 ### Updating Credentials
@@ -187,7 +190,7 @@ Back in Codemod, enter your webhook secret and save the configuration.
 To update your Jira API token or email:
 
 1. Go to **Organization Settings** → **Project Management Integrations**
-2. Find your Jira integration and click the **credentials icon** (🔑)
+2. Find your Jira integration and open **Manage** → **Update credentials**
 3. Enter your updated email and API token
 4. Click **"Update Credentials"**
 
@@ -196,13 +199,17 @@ To update your Jira API token or email:
 To modify webhook configuration:
 
 1. Go to **Organization Settings** → **Project Management Integrations**  
-2. Find your Jira integration and click the **webhook icon**
+2. Find your Jira integration and open **Manage** → **Configure webhook**
 3. Update your webhook secret
 4. Click **"Save Webhook Configuration"**
 
 ## Linking Projects to Jira Epics
 
-Once Jira is integrated, you can link individual Codemod projects (campaigns) to Jira epics for tracking.
+The linking flow connects a Codemod Campaign to a **Jira Project** and **Jira Issue Type**. Some controls still refer to an “Epic,” but this flow does not choose an existing parent epic or establish an epic-parent relationship.
+
+<Warning>
+  Linking creates corresponding Jira issues for Campaign tasks using your selected project and issue type. Confirm the destination and permissions before linking a Campaign with many tasks.
+</Warning>
 
 ### From a Project Page
 
@@ -235,10 +242,10 @@ Once Jira is integrated, you can link individual Codemod projects (campaigns) to
   If you have multiple PM integrations, select your Jira workspace from the provider dropdown.
 </Step>
 
-<Step title="Search and select epic">
-  1. Search for your Jira project or epic by typing in the search field
-  2. Select the appropriate Jira project from the dropdown
-  3. The format will show: `PROJECT-KEY - Project Name`
+<Step title="Select the Jira project and issue type">
+  1. Choose the destination **Jira Project** from the dropdown (`PROJECT-KEY - Project Name`).
+  2. Select the required **Jira Issue Type** from the types available for that project.
+  3. Review the selection; the form does not select an existing epic.
 
   <img
     src="/images/integrations/jira-campaign-modal-dark.png"
@@ -258,7 +265,7 @@ Once Jira is integrated, you can link individual Codemod projects (campaigns) to
 </Step>
 
 <Step title="Confirm linking">
-  Click **"Link Project"** to establish the connection between your Codemod campaign and the Jira epic.
+  Click **Link Project** to connect the Campaign to the selected Jira project and create mapped task issues.
 </Step>
 </Steps>
 
@@ -268,13 +275,15 @@ Once linked, you'll see the connection status in your project:
 
 - **Linked projects** display the Jira project key and name
 - **Status sync** shows progress updates from Jira
-- **Quick access** provides direct links to the associated Jira epic
+- **Quick access** provides links to the associated Jira project and mapped issues
+
+Check that a mapped issue was created with the expected type. For inbound status changes, configure the webhook above. Outbound updates require an available Jira transition to the mapped destination name; for example, Codemod **In Review** maps to Jira **In Review**, not **In Progress**. Unknown inbound status names fall back to Todo. See the [status mapping table](/enterprise/campaigns#project-management-integration).
 
 ## Benefits of Project Linking
 
 <CardGroup cols={2}>
 <Card title="Progress Tracking" icon="chart-line">
-  Automatically sync task progress between Codemod campaigns and Jira epics for unified reporting.
+  Track Campaign task progress through mapped Jira project issues.
 </Card>
 
 <Card title="Team Visibility" icon="users">
@@ -304,7 +313,7 @@ Your Jira API token needs the following permissions:
 - Comments (for progress notifications)
 
 <Info>
-These permissions are typically included with standard Jira user accounts. Admin permissions are not required.
+The credential's Jira user must be allowed to create issues of the selected type and perform the required transitions. Configuring Jira webhooks may require a Jira administrator; coordinate that step separately from connecting the API token.
 </Info>
 
 ## Troubleshooting
@@ -335,7 +344,7 @@ These permissions are typically included with standard Jira user accounts. Admin
 - Check that webhooks are properly configured and enabled
 - Verify network connectivity between Jira and Codemod
 - Ensure your API token has write access to update issues
-- Try unlinking and relinking the project
+- Confirm the issue has an existing Codemod task mapping and that Jira offers a transition to the mapped destination name
 </Accordion>
 </AccordionGroup>
 
@@ -345,7 +354,7 @@ These permissions are typically included with standard Jira user accounts. Admin
 Keep your Jira API token secure and never share it publicly or commit it to version control.
 </Warning>
 
-- **Token Security**: All API tokens are encrypted at rest and in transit using industry-standard encryption
+- **Token Security**: Keep API tokens in protected configuration and out of logs and support messages
 - **Webhook Validation**: Use webhook secrets to validate incoming requests from Jira
 - **Minimal Access**: Only grant the minimum required permissions for your integration needs
 - **Regular Rotation**: Consider rotating API tokens regularly for enhanced security
@@ -354,7 +363,6 @@ Keep your Jira API token secure and never share it publicly or commit it to vers
 <ManagingIntegration 
   provider="Jira" 
   settingsPath="Organization Settings → Project Management Integrations"
-  actionText='"Disconnect" or the configure buttons'
 />
 
 To revoke access from Jira's side:
@@ -364,4 +372,4 @@ To revoke access from Jira's side:
 
 ---
 
-<NeedHelpFooter provider="Jira" troubleshootingText="additional troubleshooting steps" />
+<NeedHelpFooter provider="Jira" troubleshootingHref="/enterprise/integrations/jira#troubleshooting" />

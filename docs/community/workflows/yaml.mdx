@@ -883,10 +883,14 @@ Operators supported in `if` conditions: `==`, `!=`, `>`, `<`, `>=`, `<=`, `&&`, 
 | `Pending` | Queued; waiting for runner |
 | `Running` | Currently executing |
 | `Completed` | Succeeded; diff applied |
-| `Failed` | Script exited non-zero; diff discarded |
+| `Failed` | Execution failed; local changes may remain |
 | `AwaitingTrigger` | Waiting for manual approval |
 | `Blocked` | Dependencies not finished |
 | `WontDo` | Matrix item removed; task skipped |
+
+<Warning>
+Local workflow failures do not roll back earlier writes or shell-command changes. Start from a clean commit or another recoverable baseline, then review `git diff` and `git status` after a failure before retrying.
+</Warning>
 
 ---
 
@@ -915,15 +919,33 @@ Error: Cyclic dependency detected: a → b → a
 
 ## Templates
 
-Templates define reusable step blocks (planned feature):
+Templates define reusable step blocks. Invoke one with `use.template` and pass values through `use.inputs`; these values merge into `params`, overriding same-named workflow parameters for the template's steps. Conditions on template steps use those merged parameters.
 
-```yaml
+```yaml workflow.yaml
+version: "1"
 templates:
-  - id: format
+  - id: report
+    name: Report a message
+    inputs:
+      - name: message
+        type: string
+        required: true
     steps:
-      - name: Format
-        run: npx prettier --write .
+      - name: Print message
+        if: params.message != ""
+        run: printf '%s\n' '${{ params.message }}'
+nodes:
+  - id: report-result
+    name: Report result
+    steps:
+      - name: Use report template
+        use:
+          template: report
+          inputs:
+            message: "Ready for review"
 ```
+
+Supply the values needed by the template explicitly in `use.inputs`; the example prints `Ready for review`. This shell example uses a fixed, trusted message: do not interpolate untrusted values into shell commands. A condition on the invoking step can also skip the entire template.
 
 ---
 

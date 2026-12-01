@@ -303,8 +303,10 @@ npx codemod@next jssg test ./scripts/codemod.ts --language tsx
 # Workspace scope
 npx codemod@next jssg test ./scripts/codemod.ts \
   --language tsx \
-  --semantic-workspace /path/to/project
+  --semantic-workspace
 ```
+
+For directory snapshot tests, the workspace root is the fixture's temporary directory. Unlike `jssg run`, test's `--semantic-workspace` is a boolean flag and does not accept a path. Pass the fixture parent directory as the optional second positional argument.
 
 </Tab>
 </Tabs>
@@ -629,7 +631,7 @@ export default function transform(root) {
   const identifiers = ["axios", "z", "useQuery"];
 
   for (const name of identifiers) {
-    const node = rootNode.find({ rule: { pattern: name } });
+    const nodes = rootNode.findAll({ rule: { pattern: name } });
     for (const node of nodes) {
       const def = node.definition();
 

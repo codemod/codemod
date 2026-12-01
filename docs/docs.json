@@ -124,6 +124,7 @@
               },
               "enterprise/campaigns",
               "enterprise/automations",
+              "enterprise/network-access",
               "enterprise/codemod-studio",
               "enterprise/registry",
               {

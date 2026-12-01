@@ -51,30 +51,23 @@ Codemod supports a mostly automated React 19 upgrade experience. This page provi
 ## Migration Steps
 <Steps>
     <Step title="Installation">
-    Install the latest version of React and React DOM:
+    Install stable React 19 and React DOM 19:
     ```bash
-    npm install --save-exact react@rc react-dom@rc
+    npm install --save-exact react@19 react-dom@19
     ```
 
     or, if you’re using Yarn:
     ```bash
-    yarn add --exact react@rc react-dom@rc
+    yarn add --exact react@19 react-dom@19
     ```
     </Step>
     <Step title="Update types (Optional - TypeScript only)">
-        If you're using TypeScript, you also need to update the types. Once React 19 is released as stable, you can install the types as usual from `@types/react` and `@types/react-dom`.  Until the stable release, the types are available in different packages which need to be enforced in your `package.json`:
+        If you're using TypeScript, install the stable React 19 types. Remove any temporary `npm:types-react@rc` or `npm:types-react-dom@rc` aliases and corresponding overrides from your `package.json` first.
 
-        ```json package.json
-        {
-        "dependencies": {
-            "@types/react": "npm:types-react@rc",
-            "@types/react-dom": "npm:types-react-dom@rc"
-        },
-        "overrides": {
-            "@types/react": "npm:types-react@rc",
-            "@types/react-dom": "npm:types-react-dom@rc"
-        }
-        }
+        ```bash
+        npm install --save-dev --save-exact @types/react@19 @types/react-dom@19
+        # or
+        yarn add --dev --exact @types/react@19 @types/react-dom@19
         ```
     </Step>
     <Step title="Run codemods">

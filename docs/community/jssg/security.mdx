@@ -3,15 +3,15 @@ title: "Security & Capabilities"
 description: "Understand JSSG's deny-by-default security model, the sandboxed fs, and how to grant unrestricted access to network, disk, or process APIs"
 ---
 
-JSSG follows a **deny-by-default security model** for the most sensitive operations (network requests and spawning processes) and a **sandboxed-by-default** model for file system access. By default, codemods can work only with files under the target directory; anything else that could touch the outside world is either scoped down or gated behind an explicit capability.
+JSSG gates network requests and process spawning behind explicit capabilities. Its default curated `fs` module reads within the target directory; writing through `fs` needs the `fs` capability. The filesystem rules below describe that module, not a guarantee of complete isolation for arbitrary untrusted code. Review codemods before running them.
 
 In a 2.0 workflow, callbacks and JSSG transforms use [`codemod/files`](/community/workflows/reference#target-files) instead of `fs`. The `fs` behavior and capability flags below apply to standalone JSSG commands.
 
 ## Why defense in depth?
 
-Codemods run arbitrary code transformations on your codebase. By restricting or scoping capabilities, JSSG ensures:
+Codemods run arbitrary code transformations on your codebase. Capabilities help you review and limit access:
 
-- **Safe execution**: Untrusted codemods can't exfiltrate secrets, read files outside the project, reach the network, or run shell commands without explicit permission.
+- **Explicit grants**: Network requests, process spawning, and unrestricted `fs` require approval.
 - **Audit trail**: The `capabilities` field in `codemod.yaml` provides a clear record of what *extra* permissions a codemod requires.
 - **Principle of least privilege**: The default surface is the minimum a typical transformation needs — just the files under your target directory.
 
@@ -34,9 +34,10 @@ Unlike `fetch` and `child_process`, the `fs` module is **always available** but 
 
 ```ts scripts/codemod.ts
 import type { Codemod } from "codemod/ast-grep";
+import type TSX from "codemod/ast-grep/langs/tsx";
 import { readFileSync } from "fs";
 
-const codemod: Codemod = (root) => {
+const codemod: Codemod<TSX> = async (root) => {
   // ✅ Works — adjacent file inside target_dir
   const pkg = JSON.parse(readFileSync("./package.json", "utf-8"));
 
@@ -46,6 +47,7 @@ const codemod: Codemod = (root) => {
   } catch (e) {
     // e.code === "EACCES"
   }
+  return null;
 };
 
 export default codemod;
@@ -71,7 +73,7 @@ The curated fs surfaces standard Node `err.code` strings so existing `catch` log
 
 If a codemod *legitimately* needs to write files, or to read outside the target directory (caches, home-directory config, scratch paths in `/tmp`), opt in explicitly — see [Unsafe capabilities](#unsafe-capabilities-require-explicit-permission) below. That swaps the curated fs for the unrestricted LLRT `fs` module and the path guard is no longer applied.
 
-## Unsafe capabilities — require explicit permission
+## Unsafe capabilities require explicit permission
 
 These still require opt-in via `capabilities`:
 
@@ -160,14 +162,16 @@ No `capabilities` entry needed — this just works:
 
 ```ts scripts/codemod.ts
 import type { Codemod } from "codemod/ast-grep";
+import type TSX from "codemod/ast-grep/langs/tsx";
 import { readFileSync, writeFileSync } from "fs";
 
-const codemod: Codemod = (root) => {
+const codemod: Codemod<TSX> = async (root) => {
   // Read an adjacent config file inside the target directory
   const config = JSON.parse(readFileSync("./config.json", "utf-8"));
 
   // ❌ Throws EROFS without --allow-fs: the default fs only reads
   writeFileSync("./generated.ts", "export const X = 1;\n", "utf-8");
+  return null;
 };
 
 export default codemod;
@@ -185,14 +189,16 @@ export default codemod;
   <Step title="Use fs anywhere on disk">
     ```ts scripts/codemod.ts
     import type { Codemod } from "codemod/ast-grep";
+    import type TSX from "codemod/ast-grep/langs/tsx";
     import { readFileSync } from "fs";
 
-    const codemod: Codemod = (root) => {
+    const codemod: Codemod<TSX> = async (root) => {
       // With `capabilities: [fs]` the target_dir guard is gone — this works.
       const globalConfig = JSON.parse(
         readFileSync("/Users/me/.config/my-tool/config.json", "utf-8")
       );
       // ... use globalConfig in transformation
+      return null;
     };
 
     export default codemod;
@@ -216,13 +222,15 @@ export default codemod;
   <Step title="Use fetch in your transform">
     ```ts scripts/codemod.ts
     import type { Codemod } from "codemod/ast-grep";
+    import type TSX from "codemod/ast-grep/langs/tsx";
 
-    const codemod: Codemod = async (root) => {
+    const codemod: Codemod<TSX> = async (root) => {
       // Fetch latest API definitions
       const response = await fetch("https://api.example.com/schema.json");
       const schema = await response.json();
 
       // ... use schema in transformation
+      return null;
     };
 
     export default codemod;
@@ -246,22 +254,33 @@ export default codemod;
   <Step title="Spawn processes in your transform">
     ```ts scripts/codemod.ts
     import type { Codemod } from "codemod/ast-grep";
-    import { execSync } from "child_process";
+    import type TSX from "codemod/ast-grep/langs/tsx";
+    import { spawn } from "child_process";
 
-    const codemod: Codemod = (root) => {
-      // Get current git branch
-      const branch = execSync("git rev-parse --abbrev-ref HEAD", {
-        encoding: "utf-8"
-      }).trim();
-
-      // ... use branch info in transformation
+    const codemod: Codemod<TSX> = async (root) => {
+      // Query the current branch without invoking a shell.
+      const child = spawn("git", ["rev-parse", "--abbrev-ref", "HEAD"]);
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk) => { stdout += chunk.toString(); });
+      child.stderr.on("data", (chunk) => { stderr += chunk.toString(); });
+      await new Promise<void>((resolve, reject) => {
+        child.on("error", reject);
+        child.on("close", (code) => {
+          if (code === 0) resolve();
+          else reject(new Error(`git exited with ${code}: ${stderr}`));
+        });
+      });
+      const branch = stdout.trim();
+      // ... use branch in your transformation
+      return null;
     };
 
     export default codemod;
     ```
 
     <Warning>
-      Always validate and sanitize any user input before passing it to `execSync` or `spawn` to prevent command injection vulnerabilities.
+      Use an argument array without a shell, validate input, and reject values that could be interpreted as command options. LLRT provides only part of Node's API; the public JSSG types expose `spawn`, not `execSync`. This example runs once per processed file; put repo-wide commands in a workflow shell step instead.
     </Warning>
   </Step>
 </Steps>
@@ -272,13 +291,13 @@ You can also enable capabilities via CLI flags when running a codemod:
 
 ```bash
 # Upgrade fs to unrestricted (otherwise the default sandboxed fs is used)
-codemod jssg run --allow-fs path/to/codemod
+npx codemod@next jssg run path/to/codemod.ts --language tsx --allow-fs
 
 # Enable network + unrestricted fs
-codemod jssg run --allow-fetch --allow-fs path/to/codemod
+npx codemod@next jssg run path/to/codemod.ts --language tsx --allow-fetch --allow-fs
 
 # Enable all capabilities (use with caution!)
-codemod jssg run --allow-fs --allow-fetch --allow-child-process path/to/codemod
+npx codemod@next jssg run path/to/codemod.ts --language tsx --allow-fs --allow-fetch --allow-child-process
 
 ```
 
@@ -310,19 +329,26 @@ In a workflow (`codemod workflow run`, `codemod <package>`), transforms and `for
     ```
   </Accordion>
   <Accordion title="Validate inputs when using child_process">
-    Never pass unsanitized user input to shell commands:
+    Pass validated arguments without enabling a shell. This illustrative helper accepts a branch supplied by your workflow and waits for Git to exit:
 
     ```ts
-    // ❌ BAD: Command injection vulnerability
-    const userInput = options.branch;
-    execSync(`git checkout ${userInput}`);
+    import { spawn } from "child_process";
 
-    // ✅ GOOD: Validate input first
-    const userInput = options.branch;
-    if (!/^[a-zA-Z0-9_-]+$/.test(userInput)) {
-      throw new Error("Invalid branch name");
+    async function checkoutBranch(branch: string): Promise<void> {
+      if (!/^[a-zA-Z0-9_][a-zA-Z0-9_-]*$/.test(branch)) {
+        throw new Error("Invalid branch name");
+      }
+      const child = spawn("git", ["checkout", branch]);
+      child.stdout.on("data", () => {});
+      child.stderr.on("data", () => {});
+      await new Promise<void>((resolve, reject) => {
+        child.on("error", reject);
+        child.on("close", (code) => {
+          if (code === 0) resolve();
+          else reject(new Error(`git exited with ${code}`));
+        });
+      });
     }
-    execSync(`git checkout ${userInput}`);
     ```
   </Accordion>
   <Accordion title="Consider publishing capability-free versions">
@@ -333,7 +359,7 @@ In a workflow (`codemod workflow run`, `codemod <package>`), transforms and `for
 ## Security considerations
 
 <Warning>
-  **Untrusted codemods**: Never run codemods from untrusted sources with `fs` (unrestricted), `fetch`, or `child_process` enabled without reviewing the code first. The default sandboxed fs is designed so that even a malicious codemod can't exfiltrate data outside the target directory.
+  **Untrusted codemods**: Review the code before running it, especially before granting `fs` (unrestricted), `fetch`, or `child_process`. Target-scoped `fs` is not a substitute for isolating untrusted execution from sensitive files and credentials.
 </Warning>
 
 ## Next steps

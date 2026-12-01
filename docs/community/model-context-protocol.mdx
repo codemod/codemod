@@ -95,7 +95,15 @@ For codemod authoring, start by reading `codemod-creation-workflow-instructions`
 
 Follow the Performant codemods section inside `jssg-gotchas`: avoid per-file full-repo walks and time a no-op against the real package on the same entry path. To count edits, [return `{ edit, data }`](/community/jssg/metrics) with an entry per real edit and a field such as `kind` so the workflow can group by variant. Snapshot `data.json` for standalone JSSG fixtures that produce data. For read-only mining, return `{ edit: null, data }`.
 
-When registry discovery does not find an exact package, agents should scaffold with direct `codemod init`. In non-interactive flows, agents should pass only values supplied by the user or task and rely on the CLI defaults/auth-derived author handling for optional metadata.
+If registry discovery does not find an appropriate package, scaffold one with `npx codemod@next init`. For a non-interactive workflow package, supply the project type and metadata explicitly; the CLI does not infer the author from your login:
+
+```bash
+npx codemod@next init my-codemod --no-interactive --project-type ast-grep-js \
+  --description "Describe your migration" --author "Your Name" \
+  --license MIT --language typescript --package-manager npm
+```
+
+Replace the example metadata with your package's values. See the [CLI reference](/community/cli#codemod-init) for project types and options.
 
 Registry package names must satisfy `^(@[A-Za-z0-9\-_.]+/)?[A-Za-z0-9\-_]+$`: optional `@scope/`, then **no dots** in the name (hyphenate versions like `lib-1-2-to-1-3`).
 

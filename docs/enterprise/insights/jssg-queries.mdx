@@ -1,6 +1,7 @@
 ---
 title: "JSSG (JS ast-grep) queries"
 sidebarTitle: "JSSG (JS ast-grep) queries"
+description: "Use inline analysis or package metrics for custom code counts and migration breakdowns."
 ---
 
 JSSG codemod queries use [JSSG](/community/jssg) for static analysis and custom metrics. Use them when you need programmatic logic, package-backed metrics, semantic analysis, or dimensions beyond a simple syntax match.
@@ -18,13 +19,37 @@ The JSSG source can come from:
 | **Select** | `File count` or `Metric` |
 | **Metric** | A named metric emitted by the JSSG source, with suggestions when Insights can extract them |
 | **Repository** | One or more repositories, or a repository template variable |
-| **Group by** | `repository`, `codeowner`, or metric cardinality keys |
+| **Group by** | `repository`, `codeowner`, `directory` (depth 1–5), or metric cardinality keys. Bundle sources also support child-codemod grouping. Single-number widgets ignore grouping |
 | **Dimension filters** | Filter metric results by cardinality key-value pairs with equals, not-equals, or regex operators |
 | **File path filter** | Include or exclude files using glob patterns |
 | **Snapshot base** | A specific date or commit hash to analyze at a point in time, available for single number and table widgets |
 | **Query alias** | A label for the query result, available for timeseries and table widgets |
 
 When a JSSG metric includes cardinality keys, table widgets can use those keys to break down results by the dimension that matters to the migration, such as component name, API name, package, or risk category.
+
+## Example: count a custom metric
+
+For a TypeScript inline source, emit a metric for each matching call:
+
+```typescript
+import type { Codemod } from "codemod:ast-grep";
+import type TS from "codemod:ast-grep/langs/typescript";
+import { useMetricAtom } from "codemod:metrics";
+
+const consoleCalls = useMetricAtom("console.calls");
+
+const codemod: Codemod<TS> = async (root) => {
+  const calls = root.root().findAll({ rule: { pattern: "console.log($$$ARGS)" } });
+  consoleCalls.increment({}, calls.length);
+  return null;
+};
+
+export default codemod;
+```
+
+Select **Metric → console.calls** and your repositories, then preview a table grouped by repository. A file with two calls emits 2; a file without a call emits 0. This source analyzes code without changing it. Use a plain [ast-grep query](/enterprise/insights/ast-grep-queries) when a syntax count is all you need; JSSG becomes useful when the metric needs additional logic.
+
+Each query analyzes its declared language. Package-backed queries execute the selected workflow step, not an entire multi-step workflow; do not depend on files produced by a different step. Queries combined in one widget must use the same group-by dimensions. See [metrics in Insights](/community/jssg/metrics#insights) for package compatibility limits.
 
 ## Related
 

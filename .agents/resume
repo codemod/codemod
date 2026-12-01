@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# No services or user authentication are required by the default development workflow.
+# Never install on resume: an incomplete snapshot should fail visibly instead.
+export PATH="$HOME/.local/share/codemod-orb/node/bin:$HOME/.local/share/codemod-orb/tools/bin:$HOME/.cargo/bin:$PATH"
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+
+node_major="$(tr -d 'v[:space:]' < .nvmrc)"
+[[ "$(node -p 'process.versions.node.split(".")[0]')" == "$node_major" ]]
+[[ "$(pnpm --version)" == "$(node -p 'require("./package.json").packageManager.split("@")[1]')" ]]
+rust_version="$(sed -n 's/^channel = "\([^"]*\)"/\1/p' rust-toolchain.toml)"
+rustup run "$rust_version" rustc --version
+printf 'Codemod orb tools ready (Node %s, pnpm %s)\n' "$(node --version)" "$(pnpm --version)"

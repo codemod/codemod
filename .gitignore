@@ -53,6 +53,9 @@ yarn-debug.log*
 .eslintcache/
 .cache
 .trunk
+# Orb scratch files, downloads, and generated portal registrations
+.amp/in/
+.amp/portals/*
 
 # Framework specific
 .pnp

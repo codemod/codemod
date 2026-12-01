@@ -1,21 +1,37 @@
 ---
 title: "ast-grep YAML queries"
 sidebarTitle: "ast-grep YAML queries"
+description: "Count exact syntax matches or matching files with ast-grep rules over indexed repositories."
 ---
 
 ast-grep YAML queries use [ast-grep YAML rules](https://ast-grep.github.io/reference/yaml.html) to match code patterns. Use them for syntax-level counts that do not need custom JSSG logic.
 
-You can generate ast-grep rules with the help of AI [using Codemod Studio](/enterprise/codemod-studio#use-codemod-ai).
+Use [Codemod Studio](/enterprise/codemod-studio) to author and test a rule against representative code before using it in Insights.
 
 | Configuration | Description |
 |---|---|
 | **Rule** | An ast-grep YAML rule, or a rule template variable |
 | **Select** | `Match count` or `File count` |
 | **Repository** | One or more repositories, or a repository template variable |
-| **Group by** | `repository` and/or `codeowner` |
+| **Group by** | `repository`, `codeowner`, and/or `directory` (depth 1–5). Single-number widgets ignore grouping |
 | **File path filter** | Include or exclude files using glob patterns |
 | **Snapshot base** | A specific date or commit hash to analyze at a point in time, available for single number and table widgets |
 | **Query alias** | A label for the query result, available for timeseries and table widgets |
+
+## Example: track console calls
+
+Choose **ast-grep YAML** as the query source and enter:
+
+```yaml
+id: console-log
+language: TypeScript
+rule:
+  pattern: console.log($$$ARGS)
+```
+
+Select your repositories and **Match count**, then group a table by repository to see where calls remain. In a file containing two matching calls, Match count contributes 2 and File count contributes 1. Add a directory breakdown when you need to compare subtrees; depth 1 groups at the first directory level.
+
+Preview against the intended language and paths. A syntactic match is not proof that a call runs in production, and incomplete repository coverage is not a complete inventory. Queries combined in one widget must use the same group-by dimensions.
 
 ## Related
 

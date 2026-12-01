@@ -257,7 +257,7 @@ function Component() {
     
     # Test with a simple file first
     echo 'console.log("test");' > test-input.js
-    npx codemod@next jssg run -l javascript ./scripts/codemod.ts test-input.js
+    npx codemod@next jssg run ./scripts/codemod.ts --target test-input.js --language javascript
     ```
   </Accordion>
 </AccordionGroup>

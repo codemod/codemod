@@ -1,6 +1,7 @@
 ---
 title: "GitLab Integration"
 icon: "gitlab"
+description: "Connect GitLab repositories and configure authenticated event delivery."
 ---
 
 import AddOrganizationStep from "/snippets/add-organization-step.mdx";
@@ -122,10 +123,6 @@ Integrating Codemod with GitLab allows you to apply codemods directly to your re
       style={{ width:"58%" }}
     />
 
-    <Info>
-    All tokens are encrypted both in our database and during transfer to ensure maximum security.
-    </Info>
-
     Click **"Create Organization"** to complete the setup.
   </Step>
 </Steps>
@@ -146,9 +143,20 @@ Once connected, you can:
 To update or rotate your GitLab access token:
 
 1. Create a new token in GitLab following the same steps above
-2. Go to Codemod **Settings** → **Integrations**
-3. Click **Configure** next to the GitLab integration
+2. Open your Codemod **Organization Settings** and find the GitLab integration
+3. Open **Manage** → **Update API token**
 4. Enter the new token and save
+
+### Configure webhook events
+
+Repository access and webhook delivery are separate setup steps. The token lets Codemod access repositories; receiving merge request and CI events also requires a GitLab webhook.
+
+1. In **Organization Settings**, find GitLab and open **Manage** → **Update webhook secret**.
+2. Set a strong webhook secret and copy the **Webhook URL** shown in the dialog.
+3. In GitLab, configure a webhook for the repositories you want to receive events from. Paste the URL and set its **Secret token** to the same value. GitLab sends this value in `X-Gitlab-Token`; Codemod rejects deliveries without a matching secret.
+4. Enable the event types listed by Codemod: **Merge Request Events**, **Project Events**, **Pipeline Events**, and **Job Events**. Save both configurations.
+
+First verify the saved URL, secret, and event selections without triggering work. When you are ready to test delivery, use a disposable project and disable automations that could write to repositories or other services. Inspect GitLab's delivery result and the corresponding Codemod event or execution log before relying on event-driven behavior.
 
 ### Repository access
 
@@ -168,7 +176,7 @@ The integration will have access to all repositories within the GitLab group whe
 Keep your GitLab access token secure and never share it publicly or commit it to version control.
 </Warning>
 
-- **Token Security**: All tokens are encrypted at rest and in transit using industry-standard encryption
+- **Token Security**: Keep tokens in protected configuration and out of logs and support messages
 - **Minimal Permissions**: Only grant the required scopes listed above
 - **Regular Rotation**: Consider rotating tokens regularly for enhanced security
 - **Review Access**: Regularly review which repositories have access in your GitLab group settings
@@ -194,6 +202,12 @@ We recommend enabling merge request approvals and branch protection on your main
 - Verify the group access token has sufficient permissions in the group settings
 </Accordion>
 
+<Accordion title="Merge request or CI events are missing">
+- Repository access alone does not configure webhooks. Check the webhook URL and required event types above.
+- Confirm the GitLab Secret token matches the saved Codemod webhook secret.
+- Check delivery results in GitLab before debugging automation filters.
+</Accordion>
+
 <Accordion title="Merge requests not being created">
 - Ensure the target branch exists and is not protected without proper permissions
 - Check that the token has `write_repository` scope
@@ -210,4 +224,4 @@ To revoke access from GitLab's side:
 
 ---
 
-<NeedHelpFooter provider="GitLab" troubleshootingText="additional troubleshooting steps" />
+<NeedHelpFooter provider="GitLab" troubleshootingHref="/enterprise/integrations/gitlab#troubleshooting" />

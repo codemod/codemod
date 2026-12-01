@@ -79,7 +79,7 @@ const codemod: Codemod<TSX> = async (root) => {
     const cssRoot = await parseAsync("css", cssText);
 
     // Find vendor-prefixed properties that have modern equivalents
-    const vendorPrefixedDeclarations = cssRoot.findAll({
+    const vendorPrefixedDeclarations = cssRoot.root().findAll({
       rule: {
         kind: "declaration",
         has: {
@@ -199,7 +199,7 @@ const myRule: RuleConfig<TSX> = {
 
 ### Constraint System
 
-Define reusable named fragments in `constraints` and reuse them across rules to centralize pattern logic.
+Use `constraints` to restrict captured metavariables. Define reusable named rules in `utils` and refer to them with `matches`.
 
 ```ts
 import type { RuleConfig } from "codemod/ast-grep";
@@ -217,7 +217,8 @@ const stringLikeRule: RuleConfig<TSX> = {
   utils: {
     "string-like": {
       any: [
-        { matches: "STR" },
+        { kind: "string" },
+        { kind: "template_string" },
         { pattern: "$STR + $NUM" }
       ]
     }
@@ -249,4 +250,3 @@ Use `stopBy` to bound relational searches (e.g., to immediate neighbors or the e
   }
 }
 ```
-

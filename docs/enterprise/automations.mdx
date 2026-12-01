@@ -23,6 +23,10 @@ For example, an automation can react when a campaign-generated pull request has 
 ## Create an automation
 
 <Steps>
+  <Step title="Open your organization's Automations">
+    Select the organization in the team switcher, open **Automations**, and create a rule with a descriptive name. Rules belong to an organization; you cannot create them in personal context. Connect the required [integrations](#before-you-start) before configuring external events or actions.
+  </Step>
+
   <Step title="Choose a trigger">
     Start from the event that should wake up the rule. Automations can react to task status changes, workflow completions or failures, pull request state changes, completed CI checks, Jira or Linear status changes, schedules, and incoming webhooks.
   </Step>
@@ -42,7 +46,7 @@ For example, an automation can react when a campaign-generated pull request has 
   </Step>
 
   <Step title="Save and monitor">
-    Save the automation after the graph is configured. Incoming webhook endpoints are generated after the rule is saved. Use execution logs to review runs, inspect trigger payloads and action results, and diagnose failed steps.
+    Save the configured rule and enable it when you are ready for it to act. For incoming webhooks, explicitly generate the endpoint and configure authentication as described below. Use execution logs to inspect trigger payloads, action results, and failed steps.
   </Step>
 </Steps>
 
@@ -60,13 +64,40 @@ Automations currently support these shipped trigger categories:
 Use actions to start the next unit of work:
 
 - **Run Workflow** starts the linked workflow for the task associated with the incoming event.
-- **Update Issue Status** moves the mapped Jira or Linear issue to a selected status.
+- **Update Issue Status** changes a Codemod task's status, then queues synchronization to its mapped Jira or Linear issue. Supply an existing task ID or an issue key with a Codemod task mapping; this action does not transition arbitrary external issues.
 - **Coding Agent** checks out one or more repositories, follows a prompt, and can commit changes or open a pull request when configured.
 - **Scan Codebase** runs an ast-grep, JSSG, or Smart query against selected repositories.
 - **Create Campaign** creates a follow-up campaign project with a templated title and optional description.
 - **Webhook** sends an HTTP request with the automation context or a custom body.
 
 Use **If / Switch** to branch on event data and **Delay** to wait before later steps run.
+
+The status selector includes To Do, In Progress, In Review, Queued, Done, Failed, Closed, and Won't Do. Queued and Failed have no external status mapping. [Jira status mappings](/enterprise/campaigns#project-management-integration) require matching available transitions. Linear maps To Do, In Progress, In Review, Done, Closed, and Won't Do to Backlog, In Progress, In Review, Done, Canceled, and Duplicate, respectively. An unmapped issue cannot be used to resolve a task.
+
+## Receive an authenticated webhook
+
+Use an **Incoming Webhook** trigger when another service should start a saved rule.
+
+1. Save the rule, then open its webhook trigger configuration and choose **Generate Webhook URL**.
+2. Copy the **Webhook URL** and **Bearer Token** into your sender's protected configuration. Enable the rule when its actions are ready.
+3. Send a JSON `POST` with `Authorization: Bearer` authentication. Replace both placeholders in this example; sending it starts the rule and can execute its actions.
+
+```bash
+AUTOMATION_WEBHOOK_URL='https://app.codemod.com/api/webhooks/automation/REPLACE_WITH_SLUG'
+AUTOMATION_WEBHOOK_TOKEN='REPLACE_WITH_BEARER_TOKEN'
+
+curl --fail-with-body --include \
+  --request POST "$AUTOMATION_WEBHOOK_URL" \
+  --header "Authorization: Bearer $AUTOMATION_WEBHOOK_TOKEN" \
+  --header 'Content-Type: application/json' \
+  --data '{"repository":"example-org/example-repo","reason":"scheduled-maintenance"}'
+```
+
+The example's `repository` and `reason` fields become `body.repository` and `body.reason` in the trigger payload. Select those fields in the editor when mapping later inputs; posting a field does not automatically select a repository or start a Campaign unless your rule maps it to an action.
+
+A successful request returns HTTP `202` with `{"ok":true}`. Inspect execution logs to confirm which steps ran and their outcomes; acceptance alone is not proof that every external action succeeded. Missing or invalid authentication returns `401`; a disabled rule returns `403`; an unknown endpoint returns `404`.
+
+Use **Regenerate token** to rotate the credential, then update every sender. Requests with the previous token stop authenticating. Do not paste tokens or sensitive payloads into logs or support messages.
 
 ## Scan code before acting
 
@@ -82,6 +113,8 @@ Smart measures file counts only, so a Smart `scan.totalCount` is always a file c
 ## Before you start
 
 Make sure your organization has the integrations needed for the repositories, issues, or events you want to automate:
+
+When an automation launches a hosted workflow that calls an external API or private registry, also check [workflow network access](/enterprise/network-access). Repository integration and service credentials do not themselves allow an outbound hostname.
 
 <CardGroup cols={3}>
   <Card title="GitHub integration" icon="github" href="/enterprise/integrations/github">
