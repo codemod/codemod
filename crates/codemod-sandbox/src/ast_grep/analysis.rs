@@ -338,7 +338,32 @@ impl<'js> Lookup<'js> {
                 }
             }
             Builtin::References => {
-                let found = renamed(ctx, sg.references(ctx.clone()), "references()", kind)?;
+                let mut found = renamed(ctx, sg.references(ctx.clone()), "references()", kind)?;
+                if array_items(&found)?.is_empty() {
+                    // A use (`add` in `add(1, 2)`) has no references of its
+                    // own: answer for the declaration it names.
+                    let options = Object::new(ctx.clone())?;
+                    options.set("follow", true)?;
+                    let definition = renamed(
+                        ctx,
+                        sg.definition(ctx.clone(), Opt(Some(options))),
+                        "definition()",
+                        kind,
+                    )?;
+                    let declared = match definition.as_object() {
+                        Some(definition) => Some(definition.get::<_, Value>("node")?),
+                        None => None,
+                    };
+                    if let Some(declared) = declared.filter(|n| n.is_object()) {
+                        let declared = as_node(ctx, &declared, kind.name())?;
+                        found = renamed(
+                            ctx,
+                            declared.borrow().references(ctx.clone()),
+                            "references()",
+                            kind,
+                        )?;
+                    }
+                }
                 for file in array_items(&found)? {
                     let file: Object = file.get()?;
                     let nodes: Value = file.get("nodes")?;

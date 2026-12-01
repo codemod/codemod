@@ -1258,7 +1258,11 @@ declare module "codemod:ast-grep" {
       SgNode,
       { nameNode: SgNode | null; kind: DefinitionKind; exportName: string | null }
     >;
-    /** Every use of the name, one edge per reference, across files in workspace scope. */
+    /**
+     * Every use of the name, one edge per reference, across files in
+     * workspace scope. At a use (`add` in `add(1, 2)`), the uses of the
+     * declaration it names.
+     */
     references: Lookup<SgNode, SgNode>;
     /**
      * The file `specifier` resolves to from `file`, or null. Follows
