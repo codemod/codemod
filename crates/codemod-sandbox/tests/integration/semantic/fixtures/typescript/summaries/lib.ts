@@ -31,3 +31,13 @@ export function later(value: unknown) {
 export function rest(...values: unknown[]) {
   return values;
 }
+
+export function* yielded(value: unknown) {
+  yield value;
+}
+
+export function pushed(value: unknown) {
+  const out: unknown[] = [];
+  out.push(value);
+  return out;
+}

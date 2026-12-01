@@ -544,6 +544,17 @@ impl<'h> Summaries<'h> {
                         if carried {
                             push(other, &mut stack);
                         }
+                        // `out.push(value)`, `out.append(value)` on a method
+                        // we can't see into: out may now hold the value.
+                        if edge == FlowEdgeKind::Argument
+                            && self.targets(path, flow, call).is_empty()
+                        {
+                            if let Some(root) = method_call_root(flow, call.range)
+                                .filter(|&root| inside(flow.nodes[root as usize].function))
+                            {
+                                push(root, &mut stack);
+                            }
+                        }
                     }
                     _ => {
                         let node = &flow.nodes[other as usize];
@@ -573,6 +584,21 @@ fn store_root(flow: &FileFlow, member: u32) -> Option<u32> {
         })
         .min_by_key(|m| m.range.len())
         .map(|m| m.binding)
+}
+
+/// The variable a method call `x.m(...)` (at `call`) may change: x, or the
+/// variable x is read from (`a.b.m()`: a).
+fn method_call_root(flow: &FileFlow, call: ByteRange) -> Option<u32> {
+    flow.mutations
+        .iter()
+        .find(|m| m.kind == MutationKind::MethodCall && m.range == call)
+        .map(|m| m.binding)
+        .filter(|&root| {
+            matches!(
+                flow.nodes[root as usize].kind,
+                FlowNodeKind::Variable | FlowNodeKind::Parameter
+            )
+        })
 }
 
 /// A step a one-hop answer reports.
