@@ -1466,6 +1466,18 @@ fn run_post_init_commands(project_path: &Path, config: &ProjectConfig) -> Result
     Ok(())
 }
 
+/// The workflow file the next steps tell the user to validate and run.
+fn next_steps_workflow_path(project_path: &Path, config: &ProjectConfig) -> PathBuf {
+    let package_path = if config.workspace {
+        project_path
+            .join("codemods")
+            .join(get_codemod_dir_name(&config.name))
+    } else {
+        project_path.to_path_buf()
+    };
+    package_path.join(workflow_file(config))
+}
+
 fn print_next_steps(project_path: &Path, config: &ProjectConfig) -> Result<()> {
     let codemod_dir_name = get_codemod_dir_name(&config.name);
     let package_manager = selected_package_manager(config);
@@ -1540,16 +1552,9 @@ fn print_next_steps(project_path: &Path, config: &ProjectConfig) -> Result<()> {
             style("Use your harness to execute the installed skill instructions.").dim()
         );
     } else {
-        // Determine the path to the workflow.ts
-        let workflow_path = if config.workspace {
-            format!(
-                "{}/codemods/{}/workflow.ts",
-                project_path.display(),
-                codemod_dir_name
-            )
-        } else {
-            format!("{}/workflow.ts", project_path.display())
-        };
+        let workflow_path = next_steps_workflow_path(project_path, config)
+            .display()
+            .to_string();
 
         println!();
         println!("  {}", style("Validate your workflow").bold().cyan());
@@ -2001,6 +2006,41 @@ mod tests {
         create_workspace_project(&workspace_path, &config).unwrap();
 
         assert!(!workspace_path.join("README.md").exists());
+    }
+
+    #[test]
+    fn next_steps_point_at_the_workflow_file_init_wrote() {
+        for workspace in [false, true] {
+            let temp_dir = tempdir().unwrap();
+            let project_path = temp_dir.path().join("hint-project");
+            let config = ProjectConfig {
+                name: "hint-project".to_string(),
+                description: "Workflow package".to_string(),
+                author: "Codemod Team <team@codemod.com>".to_string(),
+                license: "MIT".to_string(),
+                project_type: ProjectType::AstGrepJs,
+                package_behavior: PackageBehavior::WorkflowOnly,
+                language: "typescript".to_string(),
+                private: false,
+                package_manager: Some("pnpm".to_string()),
+                git_repository_url: None,
+                github_action: false,
+                workspace,
+            };
+
+            if workspace {
+                create_workspace_project(&project_path, &config).unwrap();
+            } else {
+                create_project(&project_path, &config).unwrap();
+            }
+
+            let hinted = next_steps_workflow_path(&project_path, &config);
+            assert!(
+                hinted.is_file(),
+                "workspace={workspace}: {}",
+                hinted.display()
+            );
+        }
     }
 
     #[test]
