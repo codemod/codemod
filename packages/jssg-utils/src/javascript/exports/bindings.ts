@@ -183,7 +183,10 @@ function importedLocal(statement: Node, localName: string): Node | null {
 export function importBindingOf<T extends Language>(node: SgNode<T>): ImportBinding | null {
   const current = asNode(node);
   const name = current.text();
-  for (const statement of current.getRoot().root().findAll({ rule: { kind: "import_statement" } })) {
+  for (const statement of current
+    .getRoot()
+    .root()
+    .findAll({ rule: { kind: "import_statement" } })) {
     const local = importedLocal(statement, name);
     if (!local) continue;
     const binding = bindingInStatement(statement, name);

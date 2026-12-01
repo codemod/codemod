@@ -1774,7 +1774,8 @@ function messageOf(error: unknown): string {
 function plainCapture(value: unknown, path: string): unknown {
   if (!value || typeof value !== "object" || value instanceof Date) return value;
   const prototype: unknown = Object.getPrototypeOf(value);
-  if (Array.isArray(value)) return value.map((item, index) => plainCapture(item, `${path}[${index}]`));
+  if (Array.isArray(value))
+    return value.map((item, index) => plainCapture(item, `${path}[${index}]`));
   if (prototype === Object.prototype || prototype === null) {
     const plain: Record<string, unknown> = {};
     for (const [key, item] of Object.entries(value)) {

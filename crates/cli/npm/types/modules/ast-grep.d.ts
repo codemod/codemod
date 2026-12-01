@@ -1176,8 +1176,10 @@ declare module "codemod:ast-grep" {
    *
    * @experimental
    */
-  export interface Lookup<From = SgNode, To = SgNode, Meta = {}>
-    extends ReadonlyMap<From, ReadonlyArray<Edge<To, Meta>>> {
+  export interface Lookup<From = SgNode, To = SgNode, Meta = {}> extends ReadonlyMap<
+    From,
+    ReadonlyArray<Edge<To, Meta>>
+  > {
     get(node: From | NodeKey): ReadonlyArray<Edge<To, Meta>> | undefined;
     has(node: From | NodeKey): boolean;
     toJSON(): LookupJSON;
@@ -1407,7 +1409,10 @@ declare module "codemod:ast-grep" {
    * @experimental
    */
   export function lookup<Meta extends object = {}>(
-    edges: Iterable<readonly [SgNode | NodeKey, SgNode | NodeKey] | readonly [SgNode | NodeKey, SgNode | NodeKey, Meta]>,
+    edges: Iterable<
+      | readonly [SgNode | NodeKey, SgNode | NodeKey]
+      | readonly [SgNode | NodeKey, SgNode | NodeKey, Meta]
+    >,
   ): Lookup<SgNode, SgNode, Meta>;
   /**
    * A lookup an earlier step returned, made a lookup again: its keys name
