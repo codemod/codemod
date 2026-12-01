@@ -364,6 +364,8 @@ declare module "codemod:workflow" {
    * { files: "app/**&#47;route.ts", exports: ["GET", "POST"], kind: "http" }
    * { decorators: ["*.route", "shared_task"], kind: "handler" }
    * ```
+   *
+   * @experimental
    */
   export interface EntryPointRule {
     /**

@@ -58,6 +58,8 @@ declare module "codemod:ast-grep" {
      *   seen.add(caller.node.key());
      * }
      * ```
+     *
+     * @experimental
      */
     key(): string;
 
@@ -65,12 +67,16 @@ declare module "codemod:ast-grep" {
      * The node in JSON: its key. A node a step returns is its key in the
      * step's result; analyses in later steps take the key where they take a
      * node, and `root.nodeByKey(key)` makes it a node again.
+     *
+     * @experimental
      */
     toJSON(): string;
 
     /**
      * Whether `other` is the same syntax node (same file, range and kind),
      * even when it comes from another query or root. Same as comparing `key()`.
+     *
+     * @experimental
      */
     equals(other: SgNode<M>): boolean;
 
@@ -84,6 +90,8 @@ declare module "codemod:ast-grep" {
      * const uses = symbols("typescript").references.get(name) ?? [];
      * const own = uses.filter((edge) => fn.contains(edge.node));
      * ```
+     *
+     * @experimental
      */
     contains(other: SgNode<M>): boolean;
 
@@ -235,6 +243,8 @@ declare module "codemod:ast-grep" {
      * const call = parse(file).nodeByKey(plan.key);
      * if (call) file.write(parse(file).root().commitEdits([call.replace("fixed()")]));
      * ```
+     *
+     * @experimental
      */
     nodeByKey(key: string): SgNode<M> | null;
 
@@ -543,6 +553,7 @@ declare module "codemod:ast-grep" {
    */
   export type DefinitionKind = "local" | "import" | "external";
 
+  /** @experimental */
   export interface SpecifierOptions {
     /**
      * The specifier being replaced: its style (relative or alias), alias
@@ -554,7 +565,7 @@ declare module "codemod:ast-grep" {
     prefer?: "relative" | "alias";
   }
 
-  /** What `root.resolveExport()` finds: the declaration an export lands on. */
+  /** What `root.resolveExport()` finds: the declaration an export lands on. @experimental */
   export interface DefinitionResult<M extends TypesMap = TypesMap> {
     /**
      * The SgNode at the definition location. Depending on the declaration
@@ -596,6 +607,8 @@ declare module "codemod:ast-grep" {
    * - 'global': a name with no binding in the module (boundary)
    * - 'this': `this` (boundary)
    * - 'jsx-attribute': a JSX attribute
+   *
+   * @experimental
    */
   export type FlowNodeKind =
     | "variable"
@@ -627,6 +640,8 @@ declare module "codemod:ast-grep" {
    * - 'store': written to a property (`o.p = x`); forward answers stop here
    * - 'jsx-attribute' / 'jsx-child': the value is passed to a JSX element
    * - 'return': the value is returned from the function; forward answers stop here
+   *
+   * @experimental
    */
   export type FlowEdgeKind =
     | "assign"
@@ -656,11 +671,14 @@ declare module "codemod:ast-grep" {
    * - 'type': `x.m()` resolved by the type of `x` (TypeScript checker), when
    *   the values alone did not resolve it. For an interface member: the
    *   class members that implement it. Experimental.
+   *
+   * @experimental
    */
   export type CallEdgeKind = "direct" | "method" | "constructor" | "callback" | "jsx" | "type";
 
   // ---- Mutations ----------------------------------------------------------
 
+  /** @experimental */
   export interface MutationOptions<M extends TypesMap = TypesMap> {
     /**
      * Only mutations that can run after this node (same file). Uses text
@@ -677,6 +695,8 @@ declare module "codemod:ast-grep" {
    * - 'delete': `delete x.p`
    * - 'method-call': `x.m(...)`
    * - 'escape': `f(x)`, the callee may change it
+   *
+   * @experimental
    */
   export type MutationKind =
     | "reassign"
@@ -691,10 +711,12 @@ declare module "codemod:ast-grep" {
    * - 'definite': a write in the syntax
    * - 'likely': a method known to mutate its receiver (`push`, `set`, ...)
    * - 'maybe': a call the analysis has no summary for
+   *
+   * @experimental
    */
   export type MutationConfidence = "definite" | "likely" | "maybe";
 
-  /** One place that changes a variable or its value, found by `mutations()`. */
+  /** One place that changes a variable or its value, found by `mutations()`. @experimental */
   export interface Mutation<M extends TypesMap = TypesMap> {
     /** The write, update, `delete`, or call (`alias.sort(byPrice)`). */
     node: SgNode<M>;
@@ -1106,32 +1128,36 @@ declare module "codemod:ast-grep" {
 
   // ---- Analyses as values ---------------------------------------------------
 
-  /** A language an analysis covers. */
+  /** A language an analysis covers. @experimental */
   export type AnalysisLanguage = "typescript" | "tsx" | "javascript" | "jsx" | "python" | "rust";
 
-  /** One edge of a lookup: the node it reaches, and what the lookup knows about the hop. */
+  /** One edge of a lookup: the node it reaches, and what the lookup knows about the hop. @experimental */
   export type Edge<To = SgNode, Meta = {}> = { node: To } & Meta;
 
   /**
    * A node's key, `node.key()`. Across steps, a node is its key: anywhere an
    * analysis takes a node, its key works too.
+   *
+   * @experimental
    */
   export type NodeKey = string;
 
-  /** A lookup row in JSON: `[from, to, meta]` for edges, `[node, edge | null]` for a crawl. */
+  /** A lookup row in JSON: `[from, to, meta]` for edges, `[node, edge | null]` for a crawl. @experimental */
   export type LookupRow = ReadonlyArray<NodeKey | { readonly [field: string]: unknown } | null>;
 
   /**
    * A lookup as a step's result, nodes as keys: `lookup` holds
    * `[from, to, meta]` edges and `nodeFields` names the meta fields that
    * held nodes. `lookup(json)` in a later step makes it a lookup again.
+   *
+   * @experimental
    */
   export interface LookupJSON {
     readonly lookup: ReadonlyArray<LookupRow>;
     readonly nodeFields: ReadonlyArray<string>;
   }
 
-  /** A crawl's result as a step's result: `[node, edge | null]` rows. */
+  /** A crawl's result as a step's result: `[node, edge | null]` rows. @experimental */
   export interface ReachedJSON {
     readonly reached: ReadonlyArray<LookupRow>;
     readonly nodeFields: ReadonlyArray<string>;
@@ -1147,6 +1173,8 @@ declare module "codemod:ast-grep" {
    * by node and can't be listed: `size`, `keys()` and iteration throw.
    * Lookups from `lookup()` and `join()` list their edges, as a Map does,
    * and can be a step's result (`toJSON()`).
+   *
+   * @experimental
    */
   export interface Lookup<From = SgNode, To = SgNode, Meta = {}>
     extends ReadonlyMap<From, ReadonlyArray<Edge<To, Meta>>> {
@@ -1156,12 +1184,12 @@ declare module "codemod:ast-grep" {
     readonly [Symbol.toStringTag]: "Lookup";
   }
 
-  /** Where a call is: the call expression. */
+  /** Where a call is: the call expression. @experimental */
   export interface SiteMeta {
     site: SgNode;
   }
 
-  /** `callGraph(lang)`: who calls a function, and whom it calls (resolved calls only). */
+  /** `callGraph(lang)`: who calls a function, and whom it calls (resolved calls only). @experimental */
   export function callGraph(language: AnalysisLanguage): {
     callers: Lookup<SgNode, SgNode, SiteMeta & { via: CallEdgeKind }>;
     callees: Lookup<SgNode, SgNode, SiteMeta & { via: CallEdgeKind }>;
@@ -1180,6 +1208,8 @@ declare module "codemod:ast-grep" {
    * edge and goes no further.
    * `crossing` (`calls` and `returns` only): `"into"` a called function, or
    * `"out"` of a function to its callers.
+   *
+   * @experimental
    */
   export interface FlowMeta {
     kind: FlowNodeKind;
@@ -1202,6 +1232,8 @@ declare module "codemod:ast-grep" {
    * // it went in by.
    * const reached = await crawl([uses, calls], node);
    * ```
+   *
+   * @experimental
    */
   export function dataflow(language: AnalysisLanguage): {
     sources: Lookup<SgNode, SgNode, FlowMeta>;
@@ -1217,10 +1249,12 @@ declare module "codemod:ast-grep" {
    * - 'require': `require("m")`
    * - 'dynamic': `import("m")`; Python `importlib.import_module("m")`, `__import__("m")`
    * - 'mock': `jest.mock("m")`, `vi.mock("m")`, ...; Python `mock.patch("m.x")`, `monkeypatch.setattr("m.x", …)`
+   *
+   * @experimental
    */
   export type ModuleRefKind = "import" | "export" | "require" | "dynamic" | "mock";
 
-  /** Where a module is named (`site`: the statement or call), how, and with what specifier. */
+  /** Where a module is named (`site`: the statement or call), how, and with what specifier. @experimental */
   export interface ModuleMeta extends SiteMeta {
     kind: ModuleRefKind;
     specifier: string;
@@ -1236,6 +1270,8 @@ declare module "codemod:ast-grep" {
    * file imports (installed packages left out), and the files that import
    * it, statically, dynamically or in test mocks. Crawl `importers` for
    * every file that depends on a module, directly or not. Workspace scope.
+   *
+   * @experimental
    */
   export function symbols(language: AnalysisLanguage): {
     /**
@@ -1300,6 +1336,8 @@ declare module "codemod:ast-grep" {
    * A file for `symbols(lang).resolveModule` and `.specifierFor`: an
    * absolute path or one relative to the target, a workflow file
    * (`{ path }`), an SgRoot, or a node in one.
+   *
+   * @experimental
    */
   export type ModuleFile = string | { readonly path: string } | SgRoot | SgNode;
 
@@ -1308,12 +1346,14 @@ declare module "codemod:ast-grep" {
    * TypeScript 7 checker for JavaScript and TypeScript, from ty (Ruff's
    * checker) for Python. Importing `types` turns them on for the step, and
    * `callGraph(lang)` then also resolves method calls by the receiver's type.
+   *
+   * @experimental
    */
   export function types(language: AnalysisLanguage): {
     typeOf: ReadonlyMap<SgNode, string>;
   };
 
-  /** Why a function is an entry point. */
+  /** Why a function is an entry point. @experimental */
   export interface EntryPoint {
     /** `"export"` for the package's public API, else the declaring rule's `kind`. */
     kind: string;
@@ -1321,7 +1361,7 @@ declare module "codemod:ast-grep" {
     label: string;
   }
 
-  /** `entryPoints(lang)` as a step's result: `[function, reasons]` rows. */
+  /** `entryPoints(lang)` as a step's result: `[function, reasons]` rows. @experimental */
   export interface EntryPointsJSON {
     readonly entryPoints: ReadonlyArray<readonly [NodeKey, ReadonlyArray<EntryPoint>]>;
   }
@@ -1329,6 +1369,8 @@ declare module "codemod:ast-grep" {
   /**
    * Every function in the workspace something outside its code calls, mapped
    * to why. Pass it as `crawl()`'s start to walk from all of them.
+   *
+   * @experimental
    */
   export interface EntryPoints extends ReadonlyMap<SgNode, ReadonlyArray<EntryPoint>> {
     get(fn: SgNode | NodeKey): ReadonlyArray<EntryPoint> | undefined;
@@ -1347,6 +1389,8 @@ declare module "codemod:ast-grep" {
    * outside.get(button); // [{ kind: "export", label: "@acme/ui#Button" }]
    * const live = await crawl(callGraph("typescript").callees, outside);
    * ```
+   *
+   * @experimental
    */
   export function entryPoints(language: AnalysisLanguage): EntryPoints;
 
@@ -1359,6 +1403,8 @@ declare module "codemod:ast-grep" {
    * ```ts
    * const renders = lookup(pages.map((page) => [page, page.find("<$C $$$/>")!, { via: "jsx" }]));
    * ```
+   *
+   * @experimental
    */
   export function lookup<Meta extends object = {}>(
     edges: Iterable<readonly [SgNode | NodeKey, SgNode | NodeKey] | readonly [SgNode | NodeKey, SgNode | NodeKey, Meta]>,
@@ -1372,14 +1418,16 @@ declare module "codemod:ast-grep" {
    * const routes = await step(() => join({ ... }));
    * await step(async () => crawl([lookup(routes), callees], start));
    * ```
+   *
+   * @experimental
    */
   export function lookup<Meta extends object = any>(json: LookupJSON): Lookup<SgNode, SgNode, Meta>;
-  /** A crawl's result an earlier step returned, made one again. */
+  /** A crawl's result an earlier step returned, made one again. @experimental */
   export function lookup<Meta extends object = any>(json: ReachedJSON): ReachedMap<Meta>;
-  /** `entryPoints(lang)` an earlier step returned, as entry points again. */
+  /** `entryPoints(lang)` an earlier step returned, as entry points again. @experimental */
   export function lookup(json: EntryPointsJSON): EntryPoints;
 
-  /** One side of a `join`. */
+  /** One side of a `join`. @experimental */
   export interface JoinSide<M extends TypesMap = TypesMap> {
     /** A pattern, or a rule as `findAll()` takes. */
     find: string | { rule: Rule<M> };
@@ -1413,6 +1461,8 @@ declare module "codemod:ast-grep" {
    *   meta: { via: "trpc" },
    * });
    * ```
+   *
+   * @experimental
    */
   export function join<Meta extends object = {}>(spec: {
     from: JoinSide;
@@ -1424,10 +1474,10 @@ declare module "codemod:ast-grep" {
     language?: AnalysisLanguage;
   }): Lookup<SgNode, SgNode, SiteMeta & { name: string } & Meta>;
 
-  /** How `crawl` reached a node: the edge, and the node it left from. */
+  /** How `crawl` reached a node: the edge, and the node it left from. @experimental */
   export type Reached<Meta = {}> = Edge<SgNode, Meta> & { from: SgNode };
 
-  /** What `crawl` reached: each node, and the edge that reached it (null for a start). */
+  /** What `crawl` reached: each node, and the edge that reached it (null for a start). @experimental */
   export interface ReachedMap<Meta = {}> extends ReadonlyMap<SgNode, Reached<Meta> | null> {
     get(node: SgNode | NodeKey): Reached<Meta> | null | undefined;
     has(node: SgNode | NodeKey): boolean;
@@ -1442,6 +1492,8 @@ declare module "codemod:ast-grep" {
    * and a lookup an earlier step returned with `lookup(result)`. Start and
    * `stopAt` take nodes or their keys; a lookup, a crawl's result or
    * `entryPoints(lang)` as the start means its nodes.
+   *
+   * @experimental
    */
   export function crawl<Meta = {}>(
     lookups: Lookup<SgNode, SgNode, Meta> | ReadonlyArray<Lookup<SgNode, SgNode, any>>,
