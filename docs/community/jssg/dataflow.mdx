@@ -17,6 +17,7 @@ read-only map from a node to the edges that leave it.
 | --- | --- |
 | What is this value computed from? | `dataflow(lang).sources`, one hop; [`crawl()`](#follow-edges-crawl) follows it |
 | Where does this value go? | `dataflow(lang).uses`, one hop; [`crawl()`](#follow-edges-crawl) follows it |
+| Where does it go, or come from, across calls? | [`dataflow(lang).calls` and `returns`](#across-calls-calls-and-returns), crawled with `uses` or `sources` |
 | What does this function call? | `callGraph(lang).callees` |
 | Who calls this function? | `callGraph(lang).callers` |
 | Is it called from outside the workspace? | `entryPoints(lang)` |
@@ -116,9 +117,12 @@ Each edge has:
 | `index` | The parameter's position; for `via: "argument"`, the argument's position |
 | `boundary` | The value comes from outside the analyzed code here: a parameter, an import, a global, `this`, or a call result |
 
-A call's result counts as derived from its arguments and receiver, so a crawl goes on into them.
-The hops stay inside one function: a parameter is where they stop (`boundary: true`); to go on at
-the callers' arguments, crawl `callGraph(lang).callers` from the function as well.
+A call's result counts as derived from the arguments the called function returns, and from its
+receiver, so a crawl goes on into them. For a function in the workspace, an argument it neither
+returns nor keeps is left out (`f(1, user)` where `f` returns its first parameter comes from `1`
+only); a call to anything else counts every argument. The hops stay inside one function: a
+parameter is where they stop (`boundary: true`). To go on across calls, crawl
+[`returns`](#across-calls-calls-and-returns) as well.
 
 In a crawl's result, each edge also has `from`, the node it was reached from, so the path back is
 a walk over `from`:
@@ -157,6 +161,35 @@ value. To stop there, crawl once, then crawl again with the nodes the first craw
 `return` or `store` edges as `stopAt`.
 
 Does the value reach a node? Crawl and ask the result: `(await crawl(uses, body)).has(target)`.
+
+An argument edge has `stop: true` when the called function is in the workspace and neither returns
+nor keeps that argument (`audit(user)` where `audit` only logs it). The call's result doesn't carry
+the value, so a crawl keeps the edge and goes no further from it.
+
+## Across calls: `calls` and `returns`
+
+`sources` and `uses` stay inside one function. `dataflow(lang).calls` and `dataflow(lang).returns`
+are the hops across calls, for a crawl to add:
+
+| Lookup | From | To | `crossing` |
+| --- | --- | --- | --- |
+| `calls` (with `uses`) | An argument | The called function's parameter | `"into"` |
+| `calls` (with `uses`) | A returned value | The calls of the function | `"out"` |
+| `returns` (with `sources`) | A call | The values the called function returns | `"into"` |
+| `returns` (with `sources`) | A parameter | The arguments at every call of the function | `"out"` |
+
+```ts
+import { crawl, dataflow } from "codemod/ast-grep";
+
+const { uses, calls } = dataflow("typescript");
+// Where req.body goes, into the functions it is passed to.
+const reached = await crawl([uses, calls], body);
+```
+
+Crawled together, a value that goes into a function comes back out only to the call it went in by:
+with `const a = identity(req.body)` and `const b = identity("literal")` in two places, a crawl from
+`req.body` reaches `a`, not `b`. Each function is read once, as a summary of which parameters it
+returns or keeps, so crossing a call stays cheap.
 
 ## Who calls this: `callGraph(lang).callers`
 

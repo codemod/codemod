@@ -79,6 +79,12 @@ enum Builtin {
     Callees,
     Sources,
     Uses,
+    /// `uses`' steps across calls: an argument into the callee's
+    /// parameter, a returned value out to the call sites.
+    Calls,
+    /// `sources`' steps across calls: a call's result into the callee's
+    /// returned values, a parameter out to the callers' arguments.
+    Returns,
     Definition,
     References,
     Imports,
@@ -93,6 +99,8 @@ impl Builtin {
             Self::Callees => "callees",
             Self::Sources => "sources",
             Self::Uses => "uses",
+            Self::Calls => "calls",
+            Self::Returns => "returns",
             Self::Definition => "definition",
             Self::References => "references",
             Self::Imports => "imports",
@@ -105,11 +113,21 @@ impl Builtin {
     fn analysis(self) -> &'static str {
         match self {
             Self::Callers | Self::Callees => "callGraph",
-            Self::Sources | Self::Uses => "dataflow",
+            Self::Sources | Self::Uses | Self::Calls | Self::Returns => "dataflow",
             Self::Definition | Self::References | Self::Imports | Self::Importers => "symbols",
             Self::TypeOf => "types",
         }
     }
+}
+
+/// Which way a `calls` / `returns` edge crosses a call: into a callee (an
+/// argument to its parameter, a call to its returned values), or out of a
+/// function to its callers (a returned value to the call sites, a parameter
+/// to the callers' arguments).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Crossing {
+    Into,
+    Out,
 }
 
 /// Edges stored for one node: the node and its edge objects.
@@ -195,12 +213,27 @@ impl<'js> Lookup<'js> {
     /// The edges leaving `node`: an array (or the type, for `typeOf`), or
     /// undefined when there are none.
     fn edges(&self, ctx: &Ctx<'js>, node: &Value<'js>) -> Result<Value<'js>> {
+        Ok(self.edges_crossing(ctx, node)?.0)
+    }
+
+    /// [`Self::edges`], and for each edge whether it steps into a callee or
+    /// out to a function's callers (`sources` and `uses` across calls), for
+    /// `crawl` to match calls with. Empty when no edge crosses a call.
+    fn edges_crossing(
+        &self,
+        ctx: &Ctx<'js>,
+        node: &Value<'js>,
+    ) -> Result<(Value<'js>, Vec<Option<Crossing>>)> {
+        let mut crossings = Vec::new();
         let Some((kind, family)) = self.builtin else {
             let key = key_of(ctx, node, self.what())?;
-            return Ok(match self.index.get(&key) {
-                Some(&i) => self.entries[i].value.clone(),
-                None => Value::new_undefined(ctx.clone()),
-            });
+            return Ok((
+                match self.index.get(&key) {
+                    Some(&i) => self.entries[i].value.clone(),
+                    None => Value::new_undefined(ctx.clone()),
+                },
+                crossings,
+            ));
         };
         let class = as_node(ctx, node, kind.name())?;
         let sg = class.borrow();
@@ -243,26 +276,45 @@ impl<'js> Lookup<'js> {
                     push(edge)?;
                 }
             }
-            Builtin::Sources | Builtin::Uses => {
-                let found = if kind == Builtin::Sources {
+            Builtin::Sources | Builtin::Uses | Builtin::Calls | Builtin::Returns => {
+                // One hop, answered directly. `sources` and `uses` stay in
+                // the function, cut where a callee's summary says the value
+                // doesn't come back; `calls` and `returns` are the steps
+                // across calls alone.
+                let call_steps = matches!(kind, Builtin::Calls | Builtin::Returns);
+                let options = Object::new(ctx.clone())?;
+                options.set("oneHop", true)?;
+                options.set("acrossCalls", !call_steps)?;
+                options.set("callSteps", call_steps)?;
+                let options = Opt(Some(options.into_value()));
+                let found = if matches!(kind, Builtin::Sources | Builtin::Returns) {
                     renamed(
                         ctx,
-                        sg.flows_from(ctx.clone(), Opt(None)),
+                        sg.flows_from(ctx.clone(), options),
                         "flowsFrom()",
                         kind,
                     )?
                 } else {
-                    renamed(ctx, sg.flows_to(ctx.clone(), Opt(None)), "flowsTo()", kind)?
+                    renamed(ctx, sg.flows_to(ctx.clone(), options), "flowsTo()", kind)?
                 };
                 for step in array_items(&found)? {
                     let step: Object = step.get()?;
-                    if step.get::<_, Option<u32>>("depth")? != Some(1) {
-                        continue;
-                    }
                     let edge = Object::new(ctx.clone())?;
                     for field in ["node", "kind", "via", "name", "index", "boundary"] {
                         edge.set(field, step.get::<_, Value>(field)?)?;
                     }
+                    if step.get::<_, Option<bool>>("stop")? == Some(true) {
+                        edge.set("stop", true)?;
+                    }
+                    let crossing = step.get::<_, Option<String>>("crossing")?;
+                    if let Some(crossing) = crossing.as_deref() {
+                        edge.set("crossing", crossing)?;
+                    }
+                    crossings.push(match crossing.as_deref() {
+                        Some("into") => Some(Crossing::Into),
+                        Some("out") => Some(Crossing::Out),
+                        _ => None,
+                    });
                     push(edge)?;
                 }
             }
@@ -304,17 +356,20 @@ impl<'js> Lookup<'js> {
             }
             Builtin::TypeOf => {
                 let found = renamed(ctx, sg.type_info(ctx.clone()), "typeInfo()", kind)?;
-                return Ok(if found.is_null() {
-                    Value::new_undefined(ctx.clone())
-                } else {
-                    found
-                });
+                return Ok((
+                    if found.is_null() {
+                        Value::new_undefined(ctx.clone())
+                    } else {
+                        found
+                    },
+                    crossings,
+                ));
             }
         }
         if edges.is_empty() {
-            return Ok(Value::new_undefined(ctx.clone()));
+            return Ok((Value::new_undefined(ctx.clone()), crossings));
         }
-        edges.into_js(ctx)
+        Ok((edges.into_js(ctx)?, crossings))
     }
 
     fn list(&self, ctx: &Ctx<'js>, method: &str) -> Result<&[Stored<'js>]> {
@@ -680,13 +735,21 @@ pub(crate) fn call_graph_rjs<'js>(ctx: Ctx<'js>, lang: String) -> Result<Object<
     )
 }
 
-/// `dataflow(lang)`: `{ sources, uses }`.
+/// `dataflow(lang)`: `{ sources, uses, calls, returns }`. `sources` and
+/// `uses` stay in the function and use each called function's summary;
+/// `calls` (with `uses`) and `returns` (with `sources`) are the steps
+/// across calls, for `crawl([uses, calls], start)`.
 pub(crate) fn dataflow_rjs<'js>(ctx: Ctx<'js>, lang: String) -> Result<Object<'js>> {
     let family = family_of(&ctx, "dataflow", &lang)?;
     pair(
         &ctx,
         family,
-        &[("sources", Builtin::Sources), ("uses", Builtin::Uses)],
+        &[
+            ("sources", Builtin::Sources),
+            ("uses", Builtin::Uses),
+            ("calls", Builtin::Calls),
+            ("returns", Builtin::Returns),
+        ],
     )
 }
 
@@ -1260,7 +1323,12 @@ fn crawl<'js>(
 
     let mut entries: Vec<Stored<'js>> = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
-    let mut queue: VecDeque<(String, Value<'js>)> = VecDeque::new();
+    // A node is walked on from at most twice: before and after the crawl
+    // stepped into a callee. Once inside a callee, the crawl does not step
+    // out to the callee's other callers: the value comes back to the call
+    // it went in by, through that call's own `argument` edge.
+    let mut walked: HashSet<(String, bool)> = HashSet::new();
+    let mut queue: VecDeque<(String, Value<'js>, bool)> = VecDeque::new();
     let mut nodes = Nodes::default();
     for node in starts {
         let key = key_of(ctx, &node, "crawl(lookups, start)")?;
@@ -1275,33 +1343,45 @@ fn crawl<'js>(
             node: node.clone(),
             value: Value::new_null(ctx.clone()),
         });
-        queue.push_back((key, node));
+        walked.insert((key.clone(), false));
+        queue.push_back((key, node, false));
     }
-    while let Some((key, node)) = queue.pop_front() {
+    while let Some((key, node, inside)) = queue.pop_front() {
         if stop.contains(&key) {
             continue;
         }
         for lookup in &walk {
-            let edges = lookup.edges(ctx, &node)?;
-            for edge in array_items(&edges)? {
+            let (edges, crossings) = lookup.edges_crossing(ctx, &node)?;
+            for (at, edge) in array_items(&edges)?.into_iter().enumerate() {
+                let crossing = crossings.get(at).copied().flatten();
+                if inside && crossing == Some(Crossing::Out) {
+                    continue;
+                }
                 let edge: Object = edge.get()?;
                 let target: Value = edge.get("node")?;
                 let target_key = key_of(ctx, &target, "crawl()")?;
-                if index.contains_key(&target_key) {
+                if !index.contains_key(&target_key) {
+                    let reached = Object::new(ctx.clone())?;
+                    for prop in edge.props::<String, Value>() {
+                        let (name, value) = prop?;
+                        reached.set(name, value)?;
+                    }
+                    reached.set("from", node.clone())?;
+                    index.insert(target_key.clone(), entries.len());
+                    entries.push(Stored {
+                        node: target.clone(),
+                        value: reached.into_value(),
+                    });
+                }
+                // `stop: true`: the value ends here (stored, returned, or
+                // passed to a call whose result doesn't carry it).
+                if edge.get::<_, Option<bool>>("stop")? == Some(true) {
                     continue;
                 }
-                let reached = Object::new(ctx.clone())?;
-                for prop in edge.props::<String, Value>() {
-                    let (name, value) = prop?;
-                    reached.set(name, value)?;
+                let inside = inside || crossing == Some(Crossing::Into);
+                if walked.insert((target_key.clone(), inside)) {
+                    queue.push_back((target_key, target, inside));
                 }
-                reached.set("from", node.clone())?;
-                index.insert(target_key.clone(), entries.len());
-                entries.push(Stored {
-                    node: target.clone(),
-                    value: reached.into_value(),
-                });
-                queue.push_back((target_key, target));
             }
         }
     }
