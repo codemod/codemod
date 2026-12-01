@@ -105,14 +105,14 @@ declare module "codemod:workflow" {
                   T extends { toJSON(): unknown }
                   ? T
                   : T extends ReadonlyMap<unknown, unknown>
-                ? NotJson<"a Map: use a plain object">
-                : T extends Date
-                  ? NotJson<"a Date: use date.toISOString()">
-                  : T extends RegExp
-                    ? NotJson<"a RegExp: use its source string">
-                    : T extends object
-                      ? { [K in keyof T]: JsonCompatible<T[K]> }
-                      : NotJson<"not JSON">;
+                    ? NotJson<"a Map: use a plain object">
+                    : T extends Date
+                      ? NotJson<"a Date: use date.toISOString()">
+                      : T extends RegExp
+                        ? NotJson<"a RegExp: use its source string">
+                        : T extends object
+                          ? { [K in keyof T]: JsonCompatible<T[K]> }
+                          : NotJson<"not JSON">;
 
   /** Step results are JSON (a value with `toJSON()` is what it returns), deeply frozen. */
   export type Frozen<T> = T extends (...args: never[]) => unknown
@@ -122,11 +122,11 @@ declare module "codemod:workflow" {
       : // What the step recorded: a node's key, a lookup's JSON.
         T extends { toJSON(): infer J }
         ? Frozen<J>
-    : T extends readonly (infer U)[]
-      ? readonly Frozen<U>[]
-      : T extends object
-        ? { readonly [K in keyof T]: Frozen<T[K]> }
-        : T;
+        : T extends readonly (infer U)[]
+          ? readonly Frozen<U>[]
+          : T extends object
+            ? { readonly [K in keyof T]: Frozen<T[K]> }
+            : T;
 
   const taskResult: unique symbol;
 

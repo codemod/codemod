@@ -21,12 +21,19 @@ export default async function transform(root) {
       if (part.kind() === "string_content") text += part.text();
       if (part.kind() === "interpolation") {
         text += "%s";
-        params.push(part.children().find((c) => c.isNamed()).text());
+        params.push(
+          part
+            .children()
+            .find((c) => c.isNamed())
+            .text(),
+        );
       }
     }
     if (params.length === 0) continue;
     text = text.replaceAll("'%s'", "%s");
-    edits.push(call.field("arguments").replace(`(${JSON.stringify(text)}, [${params.join(", ")}])`));
+    edits.push(
+      call.field("arguments").replace(`(${JSON.stringify(text)}, [${params.join(", ")}])`),
+    );
   }
   return edits.length ? root.root().commitEdits(edits) : null;
 }
