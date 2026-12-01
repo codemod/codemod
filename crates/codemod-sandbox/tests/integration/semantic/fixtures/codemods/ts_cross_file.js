@@ -27,3 +27,10 @@ test("references of an export are its import and its calls in other files", (roo
     ["main.ts:add", "main.ts:add", "main.ts:add"],
   );
 });
+
+test("references at a call site are the references of what it calls", (root) => {
+  equal(
+    symbols("typescript").references.get(addCall(root)).map((e) => where(e.node)),
+    ["main.ts:add", "main.ts:add", "main.ts:add"],
+  );
+});
