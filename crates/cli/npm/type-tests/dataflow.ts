@@ -41,6 +41,11 @@ for (const caller of callers.get(node) ?? []) {
   void edit;
 }
 
+// Rust is an analysis language like the others.
+export const rustCallers = callGraph("rust").callers;
+// @ts-expect-error go has no analyses
+callGraph("go");
+
 // The node methods the lookups replace are gone.
 // @ts-expect-error use callGraph(lang).callees
 node.callees();
