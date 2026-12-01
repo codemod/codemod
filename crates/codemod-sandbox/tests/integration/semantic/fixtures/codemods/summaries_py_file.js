@@ -24,12 +24,20 @@ test("no step leaves the file", (root) => {
     ...describe(calls.get(find(root, "request.args"))),
     ...describe(returns.get(find(root, 'identity("b-literal")'))),
   ];
-  excludes(all.map((e) => e.split(":")[0]), "lib.py");
+  excludes(
+    all.map((e) => e.split(":")[0]),
+    "lib.py",
+  );
 });
 
 test("a call into another file carries every argument", (root) => {
-  const edges = describe(uses.get(user(root, "audit(user)"))).filter((e) => e.includes(":argument"));
-  excludes(edges.map((e) => e.includes(":stop:")), true);
+  const edges = describe(uses.get(user(root, "audit(user)"))).filter((e) =>
+    e.includes(":argument"),
+  );
+  excludes(
+    edges.map((e) => e.includes(":stop:")),
+    true,
+  );
 });
 
 test("a call to a function in the same file steps into it", (root) => {
@@ -38,5 +46,8 @@ test("a call to a function in the same file steps into it", (root) => {
 
 test("uses alone stays in the function", (root) => {
   const edges = describe(uses.get(user(root, "local(user)")));
-  excludes(edges.map((e) => e.includes(":parameter:parameter:")), true);
+  excludes(
+    edges.map((e) => e.includes(":parameter:parameter:")),
+    true,
+  );
 });

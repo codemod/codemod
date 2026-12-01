@@ -39,7 +39,10 @@ test("a value passed by one caller does not return to another caller", async (ro
 });
 
 test("crawling uses with calls steps into the callee", async (root) => {
-  includes(await reached([uses, calls], find(root, "request.args")), "lib.py:parameter:parameter:value");
+  includes(
+    await reached([uses, calls], find(root, "request.args")),
+    "lib.py:parameter:parameter:value",
+  );
 });
 
 test("a value's sources do not come from another caller", async (root) => {
@@ -93,10 +96,16 @@ test("a parameter's returns are every caller's argument", (root) => {
 });
 
 test("a call to a function in the same file steps into it", (root) => {
-  includes(describe(calls.get(named(root, "local(user)", "user"))), "app.py:parameter:parameter:text");
+  includes(
+    describe(calls.get(named(root, "local(user)", "user"))),
+    "app.py:parameter:parameter:text",
+  );
 });
 
 test("uses alone stays in the function", (root) => {
   const edges = describe(uses.get(named(root, "local(user)", "user")));
-  excludes(edges.map((e) => e.includes(":parameter:parameter:")), true);
+  excludes(
+    edges.map((e) => e.includes(":parameter:parameter:")),
+    true,
+  );
 });
