@@ -133,6 +133,12 @@ The first stable 2.0 release. These are the changes since 2.0.0-alpha.11.
 - `codemod workflow upgrade` changes files whose paths contain glob characters (`[`, `{`, `*`, ...), and changes nothing when a planned file can't be selected. Upgraded callbacks always handle `{ edit, data }` results, including ones built in a helper file. A symlinked transform is reported as a link. `workflow run` no longer suggests upgrading after a failed run, and the `--v1` hint also shows for 1.x `fs` refusals.
 - `codemod run --v1` (and `CODEMOD_V1=on`) refuses to run a registry package unattended without `--approve`, and checks the cached 1.18.7 binary's hash before each run, downloading it again when it doesn't match.
 - Search, login, OIDC, report-upload and managed-update requests send the `codemod-cli/<version>` User-Agent.
+- The run summary counts unmodified files again for `forEachFile` steps, `workflow.yaml` `js-ast-grep` steps included: 2.0 printed `Unmodified 0` (and a dry run `Unchanged 0 files`) after every run.
+- A selected file that isn't UTF-8 text is named in the step's log (`left out 1 file that is not UTF-8 text: ...`). Before, it was left out without a word.
+- `codemod run --format jsonl` writes its "Resolving package" and "Running codemod" lines to stderr, so every line on stdout is an event.
+- The note that codemod.yaml asks for `fs` is no longer shown for `workflow.yaml` packages or workflows `upgrade` wrote, whose transforms keep 1.x's target-local `fs`.
+- On Windows, a 1.x transform that overwrites or deletes a file with `fs` and reads it again in the same step sees its own change.
+- `workflow resume` waits up to two seconds for a run's locks when it finds the run busy just after another process let go of it.
 - The telemetry notice isn't shown when telemetry is off. Failure telemetry sends a category instead of error text, and runs of local packages and `jssg test` send "local package" or "local file" instead of a path.
 </Update>
 

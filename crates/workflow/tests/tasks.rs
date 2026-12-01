@@ -3988,3 +3988,58 @@ export default async function main() {
     assert!(result.contains("text.txt"), "{result}");
     assert!(!result.contains("binary.bin"), "{result}");
 }
+
+/// The run summary counts the files a `forEachFile` callback ran on and left
+/// as they were (1.x printed them as "Unmodified").
+#[test]
+fn files_a_callback_leaves_alone_count_as_unmodified() {
+    use std::sync::atomic::Ordering;
+    let h = Harness::new();
+    h.write("a.ts", "old\n");
+    h.write("b.ts", "keep\n");
+    h.write("c.ts", "keep\n");
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  await step(forEachFile("**/*.ts", (file) => {
+    if (file.text.includes("old")) file.write("new\n");
+    if (file.path === "c.ts") file.write(file.text);
+  }));
+}
+"#,
+        Value::Null,
+    );
+    output(&report).unwrap();
+    assert_eq!(h.summary.stats.files_modified.load(Ordering::Relaxed), 1);
+    assert_eq!(h.summary.stats.files_unmodified.load(Ordering::Relaxed), 2);
+}
+
+/// A selected file that is not UTF-8 is left out, and the step's log says
+/// which (1.x reported each as an error).
+#[test]
+fn files_that_are_not_utf8_are_named_in_the_step_log() {
+    let h = Harness::new();
+    h.write("a.ts", "ok\n");
+    std::fs::write(h.target.path().join("latin1.ts"), b"caf\xe9\n").unwrap();
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  const result = await step(forEachFile("**/*.ts", (file) => file.path));
+  return result.outputs;
+}
+"#,
+        Value::Null,
+    );
+    assert_eq!(output(&report).unwrap(), json!(["a.ts"]));
+    let events = h.events.take();
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            Event::StepLog { line, .. }
+                if line == "left out 1 file that is not UTF-8 text: latin1.ts"
+        )),
+        "{events:?}"
+    );
+}

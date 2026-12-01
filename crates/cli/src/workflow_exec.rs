@@ -172,6 +172,7 @@ impl RunFlags {
     ) -> HashSet<LlrtSupportedModules> {
         use crate::utils::resolve_capabilities::{resolve_capabilities, ResolveCapabilitiesArgs};
         self.warn_deprecated_capabilities();
+        let keeps_v1_fs = keeps_v1_fs(manifest.as_ref(), workflow_dir.as_deref());
         let mut requested: Vec<&str> = resolve_capabilities(
             ResolveCapabilitiesArgs {
                 allow_fs: false,
@@ -184,6 +185,9 @@ impl RunFlags {
         .into_iter()
         .filter(|module| codemod_llrt_capabilities::module_builder::UNSAFE_MODULES.contains(module))
         .map(LlrtSupportedModules::as_str)
+        // workflow.yaml transforms, and those of an upgraded workflow, keep
+        // 1.x's target-local fs: not worth a note.
+        .filter(|module| !(keeps_v1_fs && *module == "fs"))
         .collect();
         requested.sort();
         if !requested.is_empty() && self.format == OutputFormat::Text {
@@ -1378,5 +1382,83 @@ mod color_diff_tests {
     fn trailing_spaces_on_the_last_line_are_kept() {
         let shown = color_diff("-a\n+a \n");
         assert_eq!(console::strip_ansi_codes(&shown), "-a\n+a ");
+    }
+}
+
+/// Whether every workflow the package declares is a workflow.yaml, or a
+/// workflow.ts `codemod workflow upgrade` wrote: their transforms get 1.x's
+/// target-local `fs`.
+fn keeps_v1_fs(
+    manifest: Option<&crate::utils::manifest::CodemodManifest>,
+    workflow_dir: Option<&std::path::Path>,
+) -> bool {
+    let read;
+    let manifest = match manifest {
+        Some(manifest) => manifest,
+        None => {
+            let Some(found) = workflow_dir
+                .and_then(|dir| std::fs::read_to_string(dir.join("codemod.yaml")).ok())
+                .and_then(|text| {
+                    serde_yaml::from_str::<crate::utils::manifest::CodemodManifest>(&text).ok()
+                })
+            else {
+                return false;
+            };
+            read = found;
+            &read
+        }
+    };
+    let Ok(workflows) = manifest.resolved_workflows() else {
+        return false;
+    };
+    let dir = workflow_dir.unwrap_or_else(|| std::path::Path::new("."));
+    !workflows.is_empty()
+        && workflows.iter().all(|entry| {
+            let path = dir.join(&entry.path);
+            matches!(
+                path.extension().and_then(|e| e.to_str()),
+                Some("yaml" | "yml")
+            ) || codemod_workflow::compat::is_upgraded(&path)
+        })
+}
+
+#[cfg(test)]
+mod keeps_v1_fs_tests {
+    use super::keeps_v1_fs;
+
+    fn package(workflow: &str, file: &str, text: &str) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("codemod.yaml"),
+            format!("schema_version: \"1.0\"\nname: p\nversion: 1.0.0\ndescription: d\nauthor: a\nworkflow: {workflow}\n"),
+        )
+        .unwrap();
+        std::fs::write(dir.path().join(file), text).unwrap();
+        dir
+    }
+
+    #[test]
+    fn yaml_and_upgraded_workflows_keep_1x_fs_and_hand_written_ones_do_not() {
+        let yaml = package(
+            "workflow.yaml",
+            "workflow.yaml",
+            "version: \"1\"\nnodes: []\n",
+        );
+        assert!(keeps_v1_fs(None, Some(yaml.path())));
+        let upgraded = package(
+            "workflow.ts",
+            "workflow.ts",
+            &format!(
+                "{}\nexport default async function main() {{}}\n",
+                codemod_workflow::compat::GENERATED_HEADER
+            ),
+        );
+        assert!(keeps_v1_fs(None, Some(upgraded.path())));
+        let written = package(
+            "workflow.ts",
+            "workflow.ts",
+            "export default async function main() {}\n",
+        );
+        assert!(!keeps_v1_fs(None, Some(written.path())));
     }
 }

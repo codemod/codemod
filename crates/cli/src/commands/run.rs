@@ -197,18 +197,27 @@ pub async fn handler(
     let download_progress_bar = Some(download_progress_bar());
     let registry_client = create_registry_client(args.registry.clone())?;
     let registry_url = registry_client.config.default_registry.clone();
+    // Progress lines go to stderr with `--format jsonl`, so stdout stays JSON.
+    let jsonl = args.flags.format == OutputFormat::Jsonl;
+    let progress = |line: String| {
+        if jsonl {
+            eprintln!("{line}");
+        } else {
+            println!("{line}");
+        }
+    };
     if butterflow_core::registry::is_local_source(&args.package) {
-        println!(
+        progress(format!(
             "{} 📁 Using local package: {}",
             style("[1/2]").bold().dim(),
             args.package
-        );
+        ));
     } else {
-        println!(
+        progress(format!(
             "{} 🔍 Resolving package from registry: {} ...",
             style("[1/2]").bold().dim(),
             registry_url
-        );
+        ));
     }
     let resolved_package = match registry_client
         .resolve_package(
@@ -222,15 +231,15 @@ pub async fn handler(
         Ok(package) => package,
         Err(RegistryError::LegacyPackage { package }) => {
             info!("Package {package} is legacy, running npx codemod@legacy");
-            println!(
+            progress(format!(
                 "{}",
                 style(format!("⚠️ Package {package} is legacy")).yellow()
-            );
-            println!(
+            ));
+            progress(format!(
                 "{} 🏁 Running codemod: {}",
                 style("[2/2]").bold().dim(),
                 args.package,
-            );
+            ));
             return run_legacy_codemod(args, disable_analytics).await;
         }
         Err(e) => {
@@ -248,11 +257,11 @@ pub async fn handler(
     let canonical_codemod_name =
         telemetry_codemod_name(resolved_package.registry_metadata.as_ref(), &args.package);
 
-    println!(
+    progress(format!(
         "{} 🏁 Running codemod: {}",
         style("[2/2]").bold().dim(),
         args.package,
-    );
+    ));
 
     let target_path = args
         .target_path

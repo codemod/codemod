@@ -1625,3 +1625,37 @@ fn an_upgraded_workflow_s_transforms_import_child_process_but_cannot_run_command
     );
     assert_eq!(h.read("a.ts"), "const a = 1;\n");
 }
+
+/// A YAML `js-ast-grep` step's run summary counts the files its transform
+/// left as they were, as 1.x printed them ("Unmodified").
+#[test]
+fn a_yaml_transform_s_untouched_files_count_as_unmodified() {
+    use std::sync::atomic::Ordering;
+    let h = Harness::new();
+    h.write("src/a.ts", "foo();\n");
+    h.write("src/b.ts", "bar();\n");
+    h.write("src/c.ts", "baz();\n");
+    h.bundle_file(
+        "scripts/codemod.ts",
+        "export default function t(root) {\n  const n = root.root().find({ rule: { pattern: \"foo()\" } });\n  return n ? root.root().commitEdits([n.replace(\"qux()\")]) : null;\n}\n",
+    );
+    let workflow = h.workflow_file(
+        "workflow.yaml",
+        r#"
+version: "1"
+nodes:
+  - id: transform
+    name: Transform
+    steps:
+      - name: Apply
+        js-ast-grep:
+          js_file: scripts/codemod.ts
+          include: ["src/**/*.ts"]
+"#,
+    );
+    let report = h.start_loaded(workflow, Value::Null, false);
+    assert!(output(&report).is_ok(), "{:?}", report.ending);
+    assert_eq!(h.read("src/a.ts"), "qux();\n");
+    assert_eq!(h.summary.stats.files_modified.load(Ordering::Relaxed), 1);
+    assert_eq!(h.summary.stats.files_unmodified.load(Ordering::Relaxed), 2);
+}

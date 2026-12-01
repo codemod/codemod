@@ -669,20 +669,21 @@ impl Engine {
     ) -> Result<Execution, EngineError> {
         // Match the start lock order and read the current record under
         // the run lease: cancel could have changed the original.
-        let target_lease =
-            lock_target(self.store.as_ref(), &record.target, &record.id).map_err(|error| {
-                match &error {
+        let (target_lease, state, lease) = while_busy(|| {
+            let target_lease = lock_target(self.store.as_ref(), &record.target, &record.id)
+                .map_err(|error| match &error {
                     EngineError::TargetBusy(holder) if holder.run_id == record.id => {
                         EngineError::Busy(record.id.clone())
                     }
                     _ => error,
-                }
-            })?;
-        let state = self.store.lock_run_state(&record.id)?;
-        let lease = self
-            .store
-            .acquire(&record.id)?
-            .ok_or_else(|| EngineError::Busy(record.id.clone()))?;
+                })?;
+            let state = self.store.lock_run_state(&record.id)?;
+            let lease = self
+                .store
+                .acquire(&record.id)?
+                .ok_or_else(|| EngineError::Busy(record.id.clone()))?;
+            Ok((target_lease, state, lease))
+        })?;
         record = self
             .store
             .get_run(&record.id)?
@@ -1145,6 +1146,22 @@ pub fn send_event(
         }
     }
     Ok(store.send_event(run_id, name, data)?)
+}
+
+/// Run `take` until it does not find the run busy, for up to two seconds.
+/// A run's locks are file locks: a process that just let go of them, or a
+/// child process it was starting at that moment (which holds a copy of every
+/// open file until it starts its program), can keep them a little longer.
+fn while_busy<T>(mut take: impl FnMut() -> Result<T, EngineError>) -> Result<T, EngineError> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        match take() {
+            Err(EngineError::Busy(_)) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            other => return other,
+        }
+    }
 }
 
 /// Hold the repository `target` is in (or `target` itself, outside one)

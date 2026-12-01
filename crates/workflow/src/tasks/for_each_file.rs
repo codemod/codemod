@@ -122,6 +122,9 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
 
     let mut total = 0;
     let mut recovered = 0;
+    // Files the callback ran on, for the run summary's unmodified count.
+    let mut ran: Vec<String> = Vec::new();
+    let mut not_text: Vec<String> = Vec::new();
     let mut outputs = Vec::new();
     let mut failures: Vec<(String, String)> = Vec::new();
     let mut planned = Vec::new();
@@ -130,9 +133,13 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
         if matches!(outcome, Ok(Done::Skipped)) {
             continue;
         }
+        if matches!(outcome, Ok(Done::NotText)) {
+            not_text.push(path);
+            continue;
+        }
         total += 1;
         match outcome {
-            Ok(Done::Skipped) => {}
+            Ok(Done::Skipped | Done::NotText) => {}
             Err(error) => failures.push((path, error)),
             Ok(Done::Ran { outcome, original }) => {
                 recovered += usize::from(outcome.recovered_syntax);
@@ -141,6 +148,7 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
                 }
                 // A file the callback left alone is not part of the commit, so
                 // steps over other files may change it meanwhile.
+                ran.push(path.clone());
                 let Some(original) = original else {
                     continue;
                 };
@@ -170,6 +178,22 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
             "{recovered} files had syntax errors; transformed with error recovery"
         ));
     }
+    if !not_text.is_empty() {
+        const NAMED: usize = 5;
+        let more = not_text.len().saturating_sub(NAMED);
+        task.log(format!(
+            "left out {} {} that {} not UTF-8 text: {}{}",
+            not_text.len(),
+            if not_text.len() == 1 { "file" } else { "files" },
+            if not_text.len() == 1 { "is" } else { "are" },
+            not_text[..not_text.len().min(NAMED)].join(", "),
+            if more > 0 {
+                format!(" and {more} more")
+            } else {
+                String::new()
+            }
+        ));
+    }
     task.log_failures(&failures);
     if let Some((path, error)) = failures.first().filter(|_| failures.len() == total) {
         return Err(hard_file_failure(
@@ -179,6 +203,30 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
     }
     planned.extend(changes::plan(task, &other_changes)?);
     let changes = changes::commit(task, &planned, run.dry_run)?;
+    // A file can change through the callback or, for 1.x transforms, through
+    // the step's other changes: unmodified are those the commit left alone.
+    let changed: std::collections::HashSet<&str> = ["written", "deleted"]
+        .iter()
+        .filter_map(|kind| changes[*kind].as_array())
+        .flatten()
+        .filter_map(Value::as_str)
+        .chain(
+            changes["renamed"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|rename| rename["from"].as_str()),
+        )
+        .collect();
+    let failed_paths: std::collections::HashSet<&str> =
+        failures.iter().map(|(path, _)| path.as_str()).collect();
+    run.services.summary.add_unmodified(
+        ran.iter()
+            .filter(|path| {
+                !changed.contains(path.as_str()) && !failed_paths.contains(path.as_str())
+            })
+            .count(),
+    );
     let failed = failures.len();
     let failures: Vec<Value> = failures
         .into_iter()
@@ -223,9 +271,10 @@ fn hard_file_failure(message: String, total: usize) -> TaskError {
 
 /// What became of one selected file.
 enum Done {
-    /// Not UTF-8, or without the selector's `containing` text: not one of
-    /// the step's files.
+    /// Without the selector's `containing` text: not one of the step's files.
     Skipped,
+    /// Not UTF-8 text (or unreadable): left out, and named in the step's log.
+    NotText,
     /// The callback ran. `original` is the text it was given, kept only when
     /// it asked for changes. With a reducer, its output went to the fold.
     Ran {
@@ -422,7 +471,7 @@ pub(crate) fn callback_outputs(
         .filter_map(|(Selected { path, .. }, outcome)| {
             let output =
                 match outcome.unwrap_or_else(|| Err("the file was not processed".to_string())) {
-                    Ok(Done::Skipped) => return None,
+                    Ok(Done::Skipped | Done::NotText) => return None,
                     Ok(Done::Ran { outcome, .. }) => match outcome.error {
                         Some(error) if !outcome.ok => Err(error),
                         _ => Ok(outcome.output),
@@ -599,6 +648,15 @@ pub(crate) fn include_globs(
     Ok(globs)
 }
 
+/// A selected file's text: the dry run's view of it when there is one, else
+/// what is on disk. `None` when it is not UTF-8 or cannot be read.
+fn read_text(selected: &Selected, overlay: Option<&Overlay>) -> Option<String> {
+    match overlay {
+        Some(overlay) => overlay.read(&selected.path, &selected.file).ok(),
+        None => fs::read_to_string(&selected.file).ok(),
+    }
+}
+
 /// The text of a selected file, or `None` when it is not one of the step's
 /// files: unreadable, not UTF-8, or without the `containing` text. In a dry
 /// run, the text earlier steps would have left.
@@ -607,10 +665,7 @@ fn read_selected_file(
     containing: Option<&str>,
     overlay: Option<&Overlay>,
 ) -> Option<String> {
-    let text = match overlay {
-        Some(overlay) => overlay.read(&selected.path, &selected.file).ok()?,
-        None => fs::read_to_string(&selected.file).ok()?,
-    };
+    let text = read_text(selected, overlay)?;
     match containing {
         Some(needle) if !text.contains(needle) => None,
         _ => Some(text),
@@ -769,19 +824,21 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                 let mut indices = Vec::with_capacity(range.len());
                 let mut texts = Vec::with_capacity(range.len());
                 for index in range {
-                    match read_selected_file(&files[index], containing, overlay) {
-                        Some(text) => {
+                    let read = read_text(&files[index], overlay);
+                    let done = match read {
+                        None => Done::NotText,
+                        Some(text) if containing.is_none_or(|needle| text.contains(needle)) => {
                             indices.push(index);
                             texts.push(text);
+                            continue;
                         }
-                        None => {
-                            if let Some(in_order) = in_order {
-                                in_order.put(index, None);
-                            }
-                            results.push((index, Ok(Done::Skipped)));
-                            progress();
-                        }
+                        Some(_) => Done::Skipped,
+                    };
+                    if let Some(in_order) = in_order {
+                        in_order.put(index, None);
                     }
+                    results.push((index, Ok(done)));
+                    progress();
                 }
                 if indices.is_empty() {
                     continue;

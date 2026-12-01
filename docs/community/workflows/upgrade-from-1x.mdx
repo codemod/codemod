@@ -28,6 +28,9 @@ A few 1.x features run differently. The full list is in [What behaves differentl
 - **Steps with `runtime: docker` or `runtime: podman` are refused.** The CLI refuses the workflow before running any steps and names the node or template. Use [`codemod run --v1 <package>`](/community/workflows/migrate#running-a-package-with-codemod-1x) if the workflow needs the 1.x runner.
 - **Semantic analysis is on by default** in `js-ast-grep` steps, so `definition()` and `references()` now return results in workflows.
 - **`$STATE_OUTPUTS` in shell steps needs a POSIX shell.** On Windows, a workflow that uses it fails before any step runs.
+- **Registry packages need `--approve` to run shell steps unattended.** In CI or with `--no-interactive`, a registry package's `run:` step (and its agent, HTTP and pull request steps) stops the run until you pass `--approve` or the kind it needs, such as `--approve=shell`. The message names it. Local packages are trusted as before.
+- **Shell steps run in the target directory**, not the directory you ran the CLI from.
+- **`definition()` follows re-exports** to the file that declares a symbol, so a transform that rewrites imports from it can write different imports than on 1.x.
 
 ### Commands and flags that changed
 

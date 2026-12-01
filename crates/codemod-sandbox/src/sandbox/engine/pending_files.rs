@@ -175,6 +175,17 @@ impl State {
     }
 }
 
+/// The path a file is kept under: canonical while it is on disk, so every
+/// spelling of it (on Windows, `C:\x` and its verbatim form `\\?\C:\x`) finds
+/// the same pending text. A file that isn't on disk yet is kept under the
+/// path given.
+fn key(path: &Path) -> std::borrow::Cow<'_, Path> {
+    match path.canonicalize() {
+        Ok(canonical) => std::borrow::Cow::Owned(canonical),
+        Err(_) => std::borrow::Cow::Borrowed(path),
+    }
+}
+
 impl PendingFiles {
     /// Files whose text before the step comes from `base` when it has the
     /// file (a dry run's earlier steps changed it, in memory), else from
@@ -201,7 +212,7 @@ impl PendingFiles {
 
     /// Text visible to this thread, without holding a transform lock.
     pub fn read(&self, path: &Path) -> std::io::Result<String> {
-        if let Some(file) = self.lock().files.get(path) {
+        if let Some(file) = self.lock().files.get(&*key(path)) {
             let (text, deleted) =
                 if file.holder.is_none() || file.holder == Some(std::thread::current().id()) {
                     (Some(&file.text), file.deleted)
@@ -218,7 +229,7 @@ impl PendingFiles {
 
     /// Whether the run has a pending file at this path, overriding disk metadata.
     pub fn presence(&self, path: &Path) -> Option<bool> {
-        if let Some(file) = self.lock().files.get(path) {
+        if let Some(file) = self.lock().files.get(&*key(path)) {
             let visible = file.holder.is_none() || file.holder == Some(std::thread::current().id());
             return Some(if visible {
                 !file.deleted
@@ -311,7 +322,7 @@ impl PendingFiles {
     /// the returned guard is dropped (or the thread's transaction ends).
     /// Waits while another transform has it.
     pub fn take(&self, path: &Path) -> std::io::Result<(String, TakenFile)> {
-        let key = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let key = key(path).into_owned();
         let me = std::thread::current().id();
         let mut state = self.lock();
         if let Some(file) = state.files.get_mut(&key) {

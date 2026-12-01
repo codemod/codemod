@@ -14,6 +14,7 @@ The 2.0 alphas are tagged `cli-2.0.0-alpha.N` and published to npm under the `al
 - *(ast-grep)* `astGrep` counts per rule by default (`matchesByRule`); per-file counts need `byFile: true`. Duplicate rule ids are refused, and `severity: off` rules don't run.
 - *(deps)* `dependencies()` edits keep one declaration on rename, follow catalog anchors, skip non-registry ranges, update overrides, and `needsInstall()` sees catalog bumps. Lockfile parsing handles pnpm 5.x keys, marker-split Python requirements and Poetry ranges.
 - *(cli)* `workflow upgrade` handles paths with glob characters and changes nothing when a plan can't be applied; 1.x `fs` overwrites and deletes as 1.x did; `--v1` checks the cached binary and needs `--approve` for unattended registry packages. Terminal approvals offer Approve / Reject / Decide later.
+- *(cli)* The run summary counts unmodified files for `forEachFile` and YAML `js-ast-grep` steps again; files that aren't UTF-8 are named in the step log; `run --format jsonl` keeps stdout to events.
 - *(cli)* Every registry and auth request sends the CLI User-Agent; telemetry sends no error text or local paths, and no notice when opted out.
 
 ## [cli-2.0.0-alpha.11] - 2026-11-26

@@ -159,6 +159,16 @@ export default async function main() { fail("intentional CI result"); }
         let local_package = root.join("package");
         let partial = cli(&["run", local_package.to_str().unwrap(), "--target", "target"], 2);
         assert!(String::from_utf8_lossy(&partial.stderr).contains("intentional CI result"));
+        // With --format jsonl, every line on stdout is an event.
+        let jsonl = cli(
+            &["run", local_package.to_str().unwrap(), "--target", "target", "--format", "jsonl"],
+            2,
+        );
+        let stdout = String::from_utf8_lossy(&jsonl.stdout);
+        assert!(!stdout.trim().is_empty());
+        for line in stdout.lines().filter(|line| !line.trim().is_empty()) {
+            assert!(serde_json::from_str::<Value>(line).is_ok(), "not JSON: {line}");
+        }
 
         write(root, "package/workflow.ts", r#"
 import { step, approval, forEachFile } from "codemod/workflow";
