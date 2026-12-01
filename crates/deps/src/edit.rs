@@ -5,6 +5,14 @@
 //! order, quotes and the trailing newline stay as they are. Pure functions
 //! over text, so the CLI and Grepkon can share them.
 
+/// A byte order mark, which some editors write at the start of a file.
+pub const BOM: &str = "\u{feff}";
+
+/// `text` without a leading byte order mark.
+pub fn without_bom(text: &str) -> &str {
+    text.strip_prefix(BOM).unwrap_or(text)
+}
+
 /// A member of a JSON object, by byte offsets into the text.
 #[derive(Debug, Clone)]
 struct Member {
@@ -144,7 +152,9 @@ fn find_object(text: &str, path: &[&str]) -> Result<Option<Object>, String> {
     let scanner = Scanner {
         text: text.as_bytes(),
     };
-    let mut object = scanner.object(scanner.skip_space(0))?;
+    // A byte order mark before the document is kept, not parsed.
+    let start = if text.starts_with(BOM) { BOM.len() } else { 0 };
+    let mut object = scanner.object(scanner.skip_space(start))?;
     for key in path {
         let Some(member) = object.members.iter().find(|m| m.key == *key) else {
             return Ok(None);
@@ -358,7 +368,9 @@ pub fn json_remove(
 
 /// Rename `from` to `to` in the object at `path`, setting its value to
 /// `value` when given. A sorted object stays sorted; otherwise the key keeps
-/// its place. Returns the new text and the old value.
+/// its place. When `to` is already a key there, `from` is removed and `to`
+/// keeps its place and value, or gets `value` when given: a key is never
+/// written twice. Returns the new text and the old value.
 pub fn json_rename(
     text: &str,
     path: &[&str],
@@ -375,6 +387,14 @@ pub fn json_rename(
     let member = &object.members[index];
     let old: Option<String> =
         serde_json::from_str(&text[member.value_start..member.value_end]).ok();
+    if from != to && object.members.iter().any(|m| m.key == to) {
+        let removed = remove_member(text, &object, index);
+        let edited = match value {
+            Some(value) => json_set(&removed, path, to, value, &[])?.0,
+            None => removed,
+        };
+        return Ok((edited, old));
+    }
     let new_value = match value {
         Some(value) => quote(value),
         None => text[member.value_start..member.value_end].to_string(),
@@ -430,9 +450,25 @@ pub fn json_entries(text: &str, path: &[&str]) -> Result<Vec<(String, String)>, 
         .collect())
 }
 
+/// The members of the object at `path`, in order, with their values.
+pub fn json_members(text: &str, path: &[&str]) -> Result<Vec<(String, serde_json::Value)>, String> {
+    let Some(object) = find_object(text, path)? else {
+        return Ok(Vec::new());
+    };
+    Ok(object
+        .members
+        .iter()
+        .filter_map(|m| {
+            let value = serde_json::from_str(&text[m.value_start..m.value_end]).ok()?;
+            Some((m.key.clone(), value))
+        })
+        .collect())
+}
+
 // ------------------------------------------------------------------ YAML ---
 
 /// A YAML mapping found by lines: the key line, and its entries' lines.
+#[derive(Clone, Copy)]
 struct Block {
     /// Index of the line after the key line; entries start here.
     start: usize,
@@ -581,6 +617,15 @@ fn yaml_key(key: &str) -> String {
     }
 }
 
+/// The block at `path`, keys from the top level.
+fn path_block(lines: &[&str], path: &[&str]) -> Option<Block> {
+    let mut block: Option<Block> = None;
+    for key in path {
+        block = Some(find_block(lines, block.as_ref(), key)?);
+    }
+    block
+}
+
 /// The path of a YAML catalog: `catalog` for the default one, or
 /// `catalogs` then its name.
 fn catalog_block(lines: &[&str], catalog: &str) -> Option<Block> {
@@ -589,29 +634,130 @@ fn catalog_block(lines: &[&str], catalog: &str) -> Option<Block> {
             return Some(block);
         }
     }
-    let catalogs = find_block(lines, None, "catalogs")?;
-    find_block(lines, Some(&catalogs), catalog)
+    path_block(lines, &["catalogs", catalog])
 }
 
-/// The entries of a catalog in a YAML file: `catalog` (default) or
-/// `catalogs.<name>`, with every named catalog when `catalog` is None.
+/// A value's anchor (`&name value`) and the value after it.
+fn split_anchor(value: &str) -> (Option<&str>, &str) {
+    let value = value.trim();
+    match value.strip_prefix('&') {
+        Some(rest) => {
+            let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+            (Some(&rest[..end]), rest[end..].trim_start())
+        }
+        None => (None, value),
+    }
+}
+
+/// The anchor an alias value (`*name`) refers to.
+fn alias(value: &str) -> Option<&str> {
+    let rest = value.trim().strip_prefix('*')?;
+    let name = rest.split(char::is_whitespace).next()?;
+    (!name.is_empty()).then_some(name)
+}
+
+/// A scalar as written, and the comment after it (with its leading space).
+fn split_comment(body: &str) -> (&str, &str) {
+    match body.chars().next() {
+        Some(q @ ('\'' | '"')) => match body[1..].find(q) {
+            Some(end) => body.split_at(end + 2),
+            None => (body, ""),
+        },
+        _ => match body.find(" #") {
+            Some(at) => body.split_at(at),
+            None => (body, ""),
+        },
+    }
+}
+
+/// The scalar anchors a YAML text defines, `key: &name value` or
+/// `- &name value`, by name.
+fn yaml_anchors(lines: &[&str]) -> std::collections::HashMap<String, String> {
+    let mut anchors = std::collections::HashMap::new();
+    for line in lines {
+        if is_blank_or_comment(line) {
+            continue;
+        }
+        let value = match entry(line) {
+            Some((_, _, value)) => value,
+            None => match line.trim().strip_prefix("- ") {
+                Some(item) => item.trim().to_string(),
+                None => continue,
+            },
+        };
+        if let (Some(anchor), body) = split_anchor(&value) {
+            if !body.is_empty() {
+                anchors.insert(anchor.to_string(), scalar(body));
+            }
+        }
+    }
+    anchors
+}
+
+/// What an entry's value means: an alias gives its anchor's value, an
+/// anchored value the value itself; None for an alias to no anchor.
+fn resolve_value(
+    value: &str,
+    anchors: &std::collections::HashMap<String, String>,
+) -> Option<String> {
+    if let Some(name) = alias(value) {
+        return anchors.get(name).cloned();
+    }
+    let (_, body) = split_anchor(value);
+    Some(scalar(body))
+}
+
+/// The entries of a block mapping, aliases resolved.
+fn block_entries(
+    lines: &[&str],
+    block: &Block,
+    anchors: &std::collections::HashMap<String, String>,
+) -> Vec<(String, String)> {
+    (block.start..block.end)
+        .filter_map(|i| {
+            let line = lines[i];
+            if is_blank_or_comment(line) || Some(line_indent(line)) != block.entry_indent {
+                return None;
+            }
+            let (_, key, value) = entry(line)?;
+            Some((key, resolve_value(&value, anchors)?))
+        })
+        .collect()
+}
+
+/// A YAML value as a range, for the mappings only a YAML parser reads.
+fn yaml_value_text(value: &serde_yaml::Value) -> Option<String> {
+    match value {
+        serde_yaml::Value::String(text) => Some(text.clone()),
+        serde_yaml::Value::Number(number) => Some(number.to_string()),
+        serde_yaml::Value::Bool(flag) => Some(flag.to_string()),
+        _ => None,
+    }
+}
+
+fn yaml_mapping_entries(value: &serde_yaml::Value) -> Option<Vec<(String, String)>> {
+    Some(
+        value
+            .as_mapping()?
+            .iter()
+            .filter_map(|(key, value)| Some((key.as_str()?.to_string(), yaml_value_text(value)?)))
+            .collect(),
+    )
+}
+
+/// The entries of a catalog in a YAML file: `catalog` (default) and every
+/// `catalogs.<name>`. Anchored values and aliases resolve; a catalog
+/// written inline (`catalog: { react: ^18.2.0 }`) is read, though it is not
+/// edited.
 pub fn yaml_catalogs(text: &str) -> Vec<(String, Vec<(String, String)>)> {
     let lines: Vec<&str> = text.lines().collect();
-    let read = |block: &Block| -> Vec<(String, String)> {
-        (block.start..block.end)
-            .filter_map(|i| {
-                let line = lines[i];
-                if is_blank_or_comment(line) || Some(line_indent(line)) != block.entry_indent {
-                    return None;
-                }
-                let (_, key, value) = entry(line)?;
-                Some((key, scalar(&value)))
-            })
-            .collect()
-    };
+    let anchors = yaml_anchors(&lines);
     let mut found = Vec::new();
     if let Some(block) = find_block(&lines, None, "catalog") {
-        found.push(("default".to_string(), read(&block)));
+        found.push((
+            "default".to_string(),
+            block_entries(&lines, &block, &anchors),
+        ));
     }
     if let Some(catalogs) = find_block(&lines, None, "catalogs") {
         if let Some(indent) = catalogs.entry_indent {
@@ -622,13 +768,44 @@ pub fn yaml_catalogs(text: &str) -> Vec<(String, Vec<(String, String)>)> {
                 }
                 if let Some(name) = block_key(line) {
                     if let Some(block) = find_block(&lines, Some(&catalogs), &name) {
-                        found.push((name, read(&block)));
+                        found.push((name, block_entries(&lines, &block, &anchors)));
                     }
                 }
             }
         }
     }
+    // Catalogs written inline: a YAML parser reads them.
+    if let Ok(mut document) = serde_yaml::from_str::<serde_yaml::Value>(text) {
+        let _ = document.apply_merge();
+        let mut inline = Vec::new();
+        if let Some(entries) = document.get("catalog").and_then(yaml_mapping_entries) {
+            inline.push(("default".to_string(), entries));
+        }
+        if let Some(named) = document.get("catalogs").and_then(|v| v.as_mapping()) {
+            for (name, catalog) in named {
+                if let (Some(name), Some(entries)) = (name.as_str(), yaml_mapping_entries(catalog))
+                {
+                    inline.push((name.to_string(), entries));
+                }
+            }
+        }
+        for (name, entries) in inline {
+            if !found.iter().any(|(known, _)| *known == name) {
+                found.push((name, entries));
+            }
+        }
+    }
     found
+}
+
+/// The entries of the block mapping at `path` (keys from the top level),
+/// aliases resolved; empty when there is none.
+pub fn yaml_entries(text: &str, path: &[&str]) -> Vec<(String, String)> {
+    let lines: Vec<&str> = text.lines().collect();
+    match path_block(&lines, path) {
+        Some(block) => block_entries(&lines, &block, &yaml_anchors(&lines)),
+        None => Vec::new(),
+    }
 }
 
 /// The `packages` globs of a pnpm-workspace.yaml.
@@ -654,8 +831,146 @@ fn join_lines(text: &str, lines: &[String]) -> String {
     joined
 }
 
+/// The line of `name` among a block's entries: its index, indent and value.
+fn find_entry(lines: &[&str], block: &Block, name: &str) -> Option<(usize, usize, String)> {
+    (block.start..block.end).find_map(|i| {
+        if Some(line_indent(lines[i])) != block.entry_indent {
+            return None;
+        }
+        let (indent, key, value) = entry(lines[i])?;
+        (key == name).then_some((i, indent, value))
+    })
+}
+
+/// Set `name` in a block mapping to `range` (added when missing). An
+/// anchored value keeps its anchor, so its aliases follow it; an alias whose
+/// anchor already has `range` is left, and otherwise becomes `range`.
+fn map_set(text: &str, block: &Block, name: &str, range: &str) -> (String, Option<String>) {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut out: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+    if let Some((i, _, value)) = find_entry(&lines, block, name) {
+        let line = lines[i];
+        let value_start = line.trim_end().len() - value.len();
+        let anchors = yaml_anchors(&lines);
+        let old = resolve_value(&value, &anchors);
+        let (prefix, scalar_text, comment) = match alias(&value) {
+            Some(anchor) => {
+                if old.as_deref() == Some(range) {
+                    return (text.to_string(), old);
+                }
+                let after = value.trim_start()[1 + anchor.len()..].to_string();
+                (String::new(), None, after)
+            }
+            None => {
+                let (_, body) = split_anchor(&value);
+                let prefix = value[..value.len() - body.len()].to_string();
+                let (scalar_text, comment) = split_comment(body);
+                (prefix, Some(scalar_text.to_string()), comment.to_string())
+            }
+        };
+        out[i] = format!(
+            "{}{prefix}{}{comment}",
+            &line[..value_start],
+            yaml_scalar(range, scalar_text.as_deref())
+        );
+        return (join_lines(text, &out), old);
+    }
+    let indent = " ".repeat(block.entry_indent.unwrap_or(block.indent + 2));
+    out.insert(
+        block.end,
+        format!("{indent}{}: {}", yaml_key(name), yaml_scalar(range, None)),
+    );
+    (join_lines(text, &out), None)
+}
+
+/// Remove `name` from a block mapping. When its value is anchored and
+/// aliases use the anchor, the first of them takes the anchor and the value.
+fn map_remove(text: &str, block: &Block, name: &str) -> (String, Option<String>) {
+    let lines: Vec<&str> = text.lines().collect();
+    let Some((i, _, value)) = find_entry(&lines, block, name) else {
+        return (text.to_string(), None);
+    };
+    let anchors = yaml_anchors(&lines);
+    let old = resolve_value(&value, &anchors);
+    let mut out: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+    if let (Some(anchor), body) = split_anchor(&value) {
+        let (scalar_text, _) = split_comment(body);
+        let heir = (i + 1..lines.len()).find_map(|j| {
+            let (_, _, value) = entry(lines[j])?;
+            (alias(&value) == Some(anchor)).then_some((j, value))
+        });
+        if let Some((j, value)) = heir {
+            let line = lines[j];
+            let value_start = line.trim_end().len() - value.len();
+            let after = &value.trim_start()[1 + anchor.len()..];
+            out[j] = format!("{}&{anchor} {scalar_text}{after}", &line[..value_start]);
+        }
+    }
+    out.remove(i);
+    (join_lines(text, &out), old)
+}
+
+/// The byte span of an entry line's key, quotes included.
+fn key_span(line: &str) -> Option<(usize, usize)> {
+    let indent = line_indent(line);
+    let content = &line[indent..];
+    let end = match content.chars().next()? {
+        q @ ('\'' | '"') => content[1..].find(q)? + 2,
+        _ => content.find(':')?,
+    };
+    Some((indent, indent + content[..end].trim_end().len()))
+}
+
+/// Rename `from` to `to` in a block mapping, setting its value to `value`
+/// when given. When `to` is there too, `from` is removed and `to` keeps its
+/// value, or gets `value`.
+fn map_rename(
+    text: &str,
+    block: &Block,
+    from: &str,
+    to: &str,
+    value: Option<&str>,
+) -> (String, Option<String>) {
+    let lines: Vec<&str> = text.lines().collect();
+    let Some((i, _, _)) = find_entry(&lines, block, from) else {
+        return (text.to_string(), None);
+    };
+    if from != to && find_entry(&lines, block, to).is_some() {
+        let (removed, old) = map_remove(text, block, from);
+        let edited = match value {
+            Some(value) => {
+                // The block lost a line.
+                let block = Block {
+                    end: block.end - 1,
+                    ..*block
+                };
+                map_set(&removed, &block, to, value).0
+            }
+            None => removed,
+        };
+        return (edited, old);
+    }
+    let Some((start, end)) = key_span(lines[i]) else {
+        return (text.to_string(), None);
+    };
+    let mut out: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+    out[i] = format!("{}{}{}", &lines[i][..start], yaml_key(to), &lines[i][end..]);
+    let renamed = join_lines(text, &out);
+    match value {
+        Some(value) => map_set(&renamed, block, to, value),
+        None => {
+            let lines: Vec<&str> = renamed.lines().collect();
+            let old = find_entry(&lines, block, to)
+                .and_then(|(_, _, value)| resolve_value(&value, &yaml_anchors(&lines)));
+            (renamed, old)
+        }
+    }
+}
+
 /// Set `name` in a YAML catalog to `range` (added when missing). Returns the
-/// new text and the old range.
+/// new text and the old range. An anchored entry keeps its anchor, so the
+/// entries that alias it follow; an alias whose anchor has another range
+/// becomes the range itself.
 pub fn yaml_catalog_set(
     text: &str,
     catalog: &str,
@@ -666,39 +981,7 @@ pub fn yaml_catalog_set(
     let block = catalog_block(&lines, catalog).ok_or_else(|| {
         format!("no catalog '{catalog}' (or it is written inline, which is not edited)")
     })?;
-    let mut out: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
-    for i in block.start..block.end {
-        let line = lines[i];
-        if Some(line_indent(line)) != block.entry_indent {
-            continue;
-        }
-        if let Some((indent, key, value)) = entry(line) {
-            if key == name {
-                let colon_at = line[indent..]
-                    .find(&value[..])
-                    .map(|v| indent + v)
-                    .unwrap_or(line.len());
-                let comment = match value.chars().next() {
-                    Some(q @ ('\'' | '"')) => {
-                        value[1..].find(q).map_or("", |end| &value[end + 2..])
-                    }
-                    _ => value.find(" #").map_or("", |at| &value[at..]),
-                };
-                out[i] = format!(
-                    "{}{}{comment}",
-                    &line[..colon_at],
-                    yaml_scalar(range, Some(&value))
-                );
-                return Ok((join_lines(text, &out), Some(scalar(&value))));
-            }
-        }
-    }
-    let indent = " ".repeat(block.entry_indent.unwrap_or(block.indent + 2));
-    out.insert(
-        block.end,
-        format!("{indent}{}: {}", yaml_key(name), yaml_scalar(range, None)),
-    );
-    Ok((join_lines(text, &out), None))
+    Ok(map_set(text, &block, name, range))
 }
 
 /// Remove `name` from a YAML catalog. Returns the new text and the old range.
@@ -711,23 +994,50 @@ pub fn yaml_catalog_remove(
     let Some(block) = catalog_block(&lines, catalog) else {
         return Ok((text.to_string(), None));
     };
-    for i in block.start..block.end {
-        if Some(line_indent(lines[i])) != block.entry_indent {
-            continue;
-        }
-        if let Some((_, key, value)) = entry(lines[i]) {
-            if key == name {
-                let out: Vec<String> = lines
-                    .iter()
-                    .enumerate()
-                    .filter(|(j, _)| *j != i)
-                    .map(|(_, l)| l.to_string())
-                    .collect();
-                return Ok((join_lines(text, &out), Some(scalar(&value))));
-            }
-        }
+    Ok(map_remove(text, &block, name))
+}
+
+/// Set `key` in the block mapping at `path` to `value`. Returns the new
+/// text and the old value; an error when there is no such block mapping.
+pub fn yaml_set(
+    text: &str,
+    path: &[&str],
+    key: &str,
+    value: &str,
+) -> Result<(String, Option<String>), String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let block = path_block(&lines, path).ok_or_else(|| {
+        format!(
+            "no '{}' (or it is written inline, which is not edited)",
+            path.join(".")
+        )
+    })?;
+    Ok(map_set(text, &block, key, value))
+}
+
+/// Remove `key` from the block mapping at `path`.
+pub fn yaml_remove(text: &str, path: &[&str], key: &str) -> (String, Option<String>) {
+    let lines: Vec<&str> = text.lines().collect();
+    match path_block(&lines, path) {
+        Some(block) => map_remove(text, &block, key),
+        None => (text.to_string(), None),
     }
-    Ok((text.to_string(), None))
+}
+
+/// Rename `from` to `to` in the block mapping at `path`, setting its value
+/// to `value` when given; as [`json_rename`] when `to` is there too.
+pub fn yaml_rename(
+    text: &str,
+    path: &[&str],
+    from: &str,
+    to: &str,
+    value: Option<&str>,
+) -> (String, Option<String>) {
+    let lines: Vec<&str> = text.lines().collect();
+    match path_block(&lines, path) {
+        Some(block) => map_rename(text, &block, from, to, value),
+        None => (text.to_string(), None),
+    }
 }
 
 #[cfg(test)]
@@ -914,5 +1224,143 @@ mod tests {
         let (text, old) = yaml_catalog_remove(WORKSPACE, "default", "react").unwrap();
         assert_eq!(old.as_deref(), Some("^18.2.0"));
         assert!(text.contains("catalog:\n  '@types/node'"), "{text}");
+    }
+
+    #[test]
+    fn renaming_onto_a_declared_name_never_writes_it_twice() {
+        let text = "{\n  \"dependencies\": {\n    \"react-router\": \"^6.20.0\",\n    \"react-router-dom\": \"^6.20.0\"\n  }\n}\n";
+        let (edited, old) = json_rename(
+            text,
+            &["dependencies"],
+            "react-router-dom",
+            "react-router",
+            Some("^7.0.0"),
+        )
+        .unwrap();
+        assert_eq!(old.as_deref(), Some("^6.20.0"));
+        assert_eq!(
+            edited,
+            "{\n  \"dependencies\": {\n    \"react-router\": \"^7.0.0\"\n  }\n}\n"
+        );
+        // Without a range, the declaration already there keeps its own.
+        let text = text.replace(
+            "\"react-router\": \"^6.20.0\"",
+            "\"react-router\": \"^7.1.0\"",
+        );
+        let (edited, _) = json_rename(
+            &text,
+            &["dependencies"],
+            "react-router-dom",
+            "react-router",
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            edited,
+            "{\n  \"dependencies\": {\n    \"react-router\": \"^7.1.0\"\n  }\n}\n"
+        );
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_read_past_and_kept() {
+        let text = format!("{BOM}{PACKAGE}");
+        let (edited, old) = json_set(&text, &["dependencies"], "react", "^19.0.0", &[]).unwrap();
+        assert_eq!(old.as_deref(), Some("^18.2.0"));
+        assert_eq!(
+            edited,
+            format!("{BOM}{}", PACKAGE.replace("^18.2.0", "^19.0.0"))
+        );
+        assert_eq!(json_entries(&text, &["devDependencies"]).unwrap().len(), 1);
+    }
+
+    const ANCHORED: &str = "catalog:\n  react: &react ^18.2.0 # shared\n  react-dom: *react\n  '@types/react': \"^18.2.0\"\n";
+
+    #[test]
+    fn yaml_anchors_and_aliases_resolve() {
+        assert_eq!(
+            yaml_catalogs(ANCHORED),
+            [(
+                "default".to_string(),
+                vec![
+                    ("react".to_string(), "^18.2.0".to_string()),
+                    ("react-dom".to_string(), "^18.2.0".to_string()),
+                    ("@types/react".to_string(), "^18.2.0".to_string()),
+                ]
+            )]
+        );
+    }
+
+    #[test]
+    fn setting_an_anchored_entry_keeps_the_anchor_so_aliases_follow() {
+        let (text, old) = yaml_catalog_set(ANCHORED, "default", "react", "^19.0.0").unwrap();
+        assert_eq!(old.as_deref(), Some("^18.2.0"));
+        assert_eq!(
+            text,
+            ANCHORED.replace("&react ^18.2.0 # shared", "&react ^19.0.0 # shared")
+        );
+        assert_eq!(yaml_catalogs(&text)[0].1[1].1, "^19.0.0");
+        // The alias already has the range: nothing to change.
+        let (again, old) = yaml_catalog_set(&text, "default", "react-dom", "^19.0.0").unwrap();
+        assert_eq!(
+            (again.as_str(), old.as_deref()),
+            (text.as_str(), Some("^19.0.0"))
+        );
+        // Another range for the alias alone: it becomes that range.
+        let (text, old) = yaml_catalog_set(ANCHORED, "default", "react-dom", "^18.3.0").unwrap();
+        assert_eq!(old.as_deref(), Some("^18.2.0"));
+        assert!(
+            text.contains("  react: &react ^18.2.0 # shared\n  react-dom: ^18.3.0\n"),
+            "{text}"
+        );
+        // Removing the anchored entry hands the anchor to its first alias.
+        let (text, old) = yaml_catalog_remove(ANCHORED, "default", "react").unwrap();
+        assert_eq!(old.as_deref(), Some("^18.2.0"));
+        assert_eq!(
+            text,
+            "catalog:\n  react-dom: &react ^18.2.0\n  '@types/react': \"^18.2.0\"\n"
+        );
+    }
+
+    #[test]
+    fn an_inline_yaml_catalog_is_read() {
+        let text = "packages:\n  - packages/*\ncatalog: { react: ^18.2.0 }\ncatalogs:\n  legacy: { moment: \"2.29.4\" }\n";
+        assert_eq!(
+            yaml_catalogs(text),
+            [
+                (
+                    "default".to_string(),
+                    vec![("react".to_string(), "^18.2.0".to_string())]
+                ),
+                (
+                    "legacy".to_string(),
+                    vec![("moment".to_string(), "2.29.4".to_string())]
+                ),
+            ]
+        );
+        assert!(yaml_catalog_set(text, "default", "react", "^19.0.0").is_err());
+    }
+
+    #[test]
+    fn yaml_mappings_are_set_removed_and_renamed_in_place() {
+        let text = "overrides:\n  react: ^18.2.0\n  \"foo@1>react\": 18.2.0 # pinned\nonlyBuiltDependencies:\n  - esbuild\n";
+        assert_eq!(
+            yaml_entries(text, &["overrides"]),
+            [
+                ("react".to_string(), "^18.2.0".to_string()),
+                ("foo@1>react".to_string(), "18.2.0".to_string())
+            ]
+        );
+        let (edited, old) = yaml_set(text, &["overrides"], "react", "^19.0.0").unwrap();
+        assert_eq!(old.as_deref(), Some("^18.2.0"));
+        assert_eq!(edited, text.replace("react: ^18.2.0", "react: ^19.0.0"));
+        let (edited, _) = yaml_remove(text, &["overrides"], "react");
+        assert_eq!(edited, text.replace("  react: ^18.2.0\n", ""));
+        let (edited, _) = yaml_rename(text, &["overrides"], "react", "preact", Some("^10.0.0"));
+        assert_eq!(edited, text.replace("react: ^18.2.0", "preact: ^10.0.0"));
+        let (edited, _) = yaml_rename(text, &["overrides"], "react", "foo@1>react", None);
+        assert_eq!(
+            edited,
+            "overrides:\n  \"foo@1>react\": 18.2.0 # pinned\nonlyBuiltDependencies:\n  - esbuild\n"
+        );
     }
 }

@@ -33,21 +33,30 @@ pub fn is_prerelease(ecosystem: Ecosystem, version: &str) -> bool {
     }
 }
 
+/// The order of two versions. Versions the ecosystem cannot read sort after
+/// those it can, by text, so the order is total and sorting never panics.
 pub fn compare(ecosystem: Ecosystem, a: &str, b: &str) -> Ordering {
-    let ordered = match ecosystem {
-        Ecosystem::Npm => node_semver::Version::parse(a)
-            .ok()
-            .zip(node_semver::Version::parse(b).ok())
-            .map(|(a, b)| a.cmp(&b)),
-        Ecosystem::Cargo => semver::Version::parse(a)
-            .ok()
-            .zip(semver::Version::parse(b).ok())
-            .map(|(a, b)| a.cmp(&b)),
-        Ecosystem::Pypi => pypi::version(a)
-            .zip(pypi::version(b))
-            .map(|(a, b)| a.cmp(&b)),
-    };
-    ordered.unwrap_or_else(|| a.cmp(b))
+    fn total<V: Ord>(a: Option<V>, b: Option<V>, texts: (&str, &str)) -> Ordering {
+        match (a, b) {
+            (Some(a), Some(b)) => a.cmp(&b),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => texts.0.cmp(texts.1),
+        }
+    }
+    match ecosystem {
+        Ecosystem::Npm => total(
+            node_semver::Version::parse(a).ok(),
+            node_semver::Version::parse(b).ok(),
+            (a, b),
+        ),
+        Ecosystem::Cargo => total(
+            semver::Version::parse(a).ok(),
+            semver::Version::parse(b).ok(),
+            (a, b),
+        ),
+        Ecosystem::Pypi => total(pypi::version(a), pypi::version(b), (a, b)),
+    }
 }
 
 /// Whether going from `from` to `to` is a breaking change under caret rules:
@@ -132,24 +141,17 @@ pub fn min_version(ecosystem: Ecosystem, range: &str) -> Option<String> {
             }
             Some(lowest.to_string())
         }
-        Ecosystem::Pypi => {
-            let candidates: Vec<String> = range
-                .split([',', '|'])
-                .filter_map(|clause| {
-                    let clause = clause.trim();
-                    let version = clause
-                        .strip_prefix(">=")
-                        .or_else(|| clause.strip_prefix("=="))
-                        .or_else(|| clause.strip_prefix("~="))
-                        .or_else(|| clause.strip_prefix('^'))
-                        .or_else(|| clause.strip_prefix('~'))?;
-                    pypi::version(version.trim()).map(|_| version.trim().to_string())
-                })
-                .collect();
-            candidates
-                .into_iter()
-                .min_by(|a, b| compare(Ecosystem::Pypi, a, b))
-        }
+        // The lowest of the alternatives' lower bounds; an alternative's
+        // is the highest of its clauses' (`>=1.0,>=1.4` starts at 1.4).
+        Ecosystem::Pypi => pypi::alternatives(range)
+            .iter()
+            .filter_map(|clauses| {
+                clauses
+                    .iter()
+                    .filter_map(|clause| pypi::lower_bound(clause))
+                    .max_by(|a, b| compare(Ecosystem::Pypi, a, b))
+            })
+            .min_by(|a, b| compare(Ecosystem::Pypi, a, b)),
     }
 }
 
@@ -222,14 +224,14 @@ mod pypi {
     }
 
     /// A PEP 440 specifier set, or a Poetry constraint: alternatives joined
-    /// by `||`, each a comma-separated list of clauses that must all hold.
+    /// by `||` or `|`, each a list of clauses split by commas or spaces
+    /// (`>=1.2 <2.0`, `>= 1.2, < 2.0`) that must all hold.
     pub(super) fn satisfies(range: &str, version: &str) -> Option<bool> {
         let version = self::version(version)?;
         let mut any = false;
-        for alternative in range.split("||") {
+        for clauses in alternatives(range) {
             let mut all = true;
-            for clause in alternative.split(',') {
-                let clause: String = clause.split_whitespace().collect();
+            for clause in clauses {
                 for specifier in specifiers(&clause)? {
                     all &= VersionSpecifier::from_str(&specifier)
                         .ok()?
@@ -239,6 +241,53 @@ mod pypi {
             any |= all;
         }
         Some(any)
+    }
+
+    /// A range's alternatives, each as its clauses without spaces: an
+    /// operator written apart from its version (`>= 1.2`) joins it. A range
+    /// with no clauses at all is one alternative that accepts anything.
+    pub(super) fn alternatives(range: &str) -> Vec<Vec<String>> {
+        let operator = |token: &str| token.chars().all(|c| "<>=!~^".contains(c));
+        let mut out: Vec<Vec<String>> = range
+            .split('|')
+            .filter(|alternative| !alternative.trim().is_empty())
+            .map(|alternative| {
+                let mut clauses = Vec::new();
+                for part in alternative.split(',') {
+                    let mut pending = String::new();
+                    for token in part.split_whitespace() {
+                        pending.push_str(token);
+                        if !operator(token) {
+                            clauses.push(std::mem::take(&mut pending));
+                        }
+                    }
+                    if !pending.is_empty() {
+                        clauses.push(pending);
+                    }
+                }
+                clauses
+            })
+            .collect();
+        if out.is_empty() {
+            out.push(Vec::new());
+        }
+        out
+    }
+
+    /// The lowest version one clause accepts, as written: the operand of
+    /// `>=`, `==`, `===`, `~=`, `^`, `~` or a bare version (`1.2.*` from
+    /// 1.2); none for upper bounds, exclusions and `>`.
+    pub(super) fn lower_bound(clause: &str) -> Option<String> {
+        let operand = ["===", ">=", "==", "~=", "^", "~"]
+            .iter()
+            .find_map(|op| clause.strip_prefix(op))
+            .or_else(|| {
+                clause
+                    .starts_with(|c: char| c.is_ascii_digit())
+                    .then_some(clause)
+            })?;
+        let operand = operand.strip_suffix(".*").unwrap_or(operand);
+        version(operand).map(|_| operand.to_string())
     }
 
     /// One clause as PEP 440 specifiers: Poetry's `^1.2` is `>=1.2,<2`,

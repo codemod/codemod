@@ -62,11 +62,14 @@ await step("Update dependencies", () => {
 
 Each edit returns what it changed, `{ file, package, name, kind, from, to }`, and what it left alone as `skipped`.
 
-- A `catalog:` declaration is bumped in its catalog (`pnpm-workspace.yaml`, bun's `package.json`, or Yarn's `.yarnrc.yml`), once for every package that uses it.
+- A `catalog:` declaration is bumped in its catalog (`pnpm-workspace.yaml`, bun's `package.json`, or Yarn's `.yarnrc.yml`), once for every package that uses it. An entry with a YAML anchor (`react: &react ^18.2.0`) keeps it, so entries that alias it (`react-dom: *react`) follow, and are listed in the edits too.
 - Peer dependencies are left alone unless `kinds` names `"peer"`: a library's `"solid-js": "^1.8.0"` peer range stays when you bump Solid. They're listed in `skipped` with `reason: "peer"`.
 - A `workspace:` declaration points at one of your packages and is left alone (`reason: "workspace"`).
+- A range that doesn't come from the registry, such as `file:`, `link:`, a git URL, `github:owner/repo` or a tarball URL, is left alone too (`reason: "protocol"`). An `npm:` alias keeps its target: bumping `"sw": "npm:string-width@^4.2.0"` to `^5.0.0` gives `npm:string-width@^5.0.0`.
+- The root's overrides follow: when `overrides` (npm, bun), `resolutions` (Yarn, bun), `pnpm.overrides` or `pnpm-workspace.yaml`'s `overrides` pin the package by name (`"react"`, or Yarn's `"**/react"`), `bump` sets them to the new range, `remove` removes them and `rename` renames them, so an old override doesn't keep forcing the old version. A `"$react"` reference follows the declaration by itself. Overrides that only pin the package in some places (`"foo>react"`, `"react@<18"`, `"foo/react"`, npm's nested `{ "foo": { "react": ... } }`) or that point at a path are left, and listed in `skipped` with `reason: "override"`.
+- `rename` to a name the package already declares removes the old declaration: the existing one keeps its range, or gets `range` when you pass it.
 - `bump` takes a function to decide per declaration: `deps.bump("lodash", (d) => semver.major(d.resolved ?? "") === 3 ? "^4.17.21" : undefined)`.
-- `{ kinds, in }` limit an edit to sections and packages: `deps.bump("solid-js", "^1.9.0", { kinds: ["prod", "dev"], in: "apps/web" })`.
+- `{ kinds, in }` limit an edit to sections and packages: `deps.bump("solid-js", "^1.9.0", { kinds: ["prod", "dev"], in: "apps/web" })`. With `in`, nothing outside those packages changes: a catalog entry other packages share is left (`reason: "catalog"`), and so are the root's overrides (`reason: "override"`). To give one package its own range, `add` it there: `deps.package("apps/web").add("solid-js", "^1.9.0")` replaces its `catalog:` with the range.
 
 The edits are the step's file changes, like a `forEachFile` callback's: with `--dry-run` they show in the diff and later steps see them, and nothing is written.
 
@@ -90,6 +93,8 @@ await step("Who pulls in solid-js", () => {
 
 `deps.chains({ to: deps.node("solid-js", "1.8.22") })` finds who reaches an older copy through other packages, such as `@demo/web@1.0.0 > vite-plugin-solid@2.11.6 > solid-refresh@0.6.3 > solid-js@1.8.22`. A root lockfile that can't be read is left out of the graph and listed in `deps.skipped`.
 
-A step that edits and then asks the lockfile sees the lockfile as it was: the edit changes what is declared, not what is installed. `deps.needsInstall()` tells whether the lockfile is behind the manifests.
+A step that edits and then asks the lockfile sees the lockfile as it was: the edit changes what is declared, not what is installed. `deps.needsInstall()` tells whether the lockfile is behind the manifests, catalog entries included: it compares them with the catalogs `pnpm-lock.yaml` or `bun.lock` recorded, or else with the installed version.
+
+A `package.json` that can't be read (it isn't JSON) isn't one of `deps.packages()`; `deps.unreadable` lists each with why. A byte order mark at the start of a file is fine, and edits keep it.
 
 `dependencies()` runs with the codemod CLI. The Node.js host that `codemod/testing` uses by default doesn't have it yet: test a workflow that uses it with `{ host: "quickjs" }`.

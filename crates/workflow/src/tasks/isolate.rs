@@ -14,6 +14,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use butterflow_core::jssg_runner::SemanticMode;
@@ -325,6 +326,35 @@ pub(crate) fn set_jssg_transform_gate(
 /// running (an unawaited promise; timers are cleared) before it is freed;
 /// see [`Worker::shutdown`].
 pub(crate) const SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// What a step's isolate fails with when the step's flag stops it: the run
+/// was canceled, or the step ran out of time. The task's caller tells the
+/// two apart (`run_host_task`).
+pub(crate) const STEP_STOPPED: &str = "the step was canceled";
+
+/// Resolves once `cancel` is set.
+pub(crate) async fn canceled(cancel: &AtomicBool) {
+    while !cancel.load(Ordering::SeqCst) {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
+/// `future` (an isolate's promise), unless the step's `cancel` flag is set
+/// first, which fails it with [`STEP_STOPPED`]. The interrupt handler stops
+/// JavaScript only while it runs, so code awaiting a promise nothing
+/// settles would otherwise hold the step, and the run, past its timeout and
+/// any cancel. A worker stopped this way is not used again: its code is
+/// still waiting.
+pub(crate) async fn unless_stopped<'js, T>(
+    ctx: &rquickjs::Ctx<'js>,
+    cancel: &AtomicBool,
+    future: impl std::future::Future<Output = rquickjs::Result<T>>,
+) -> rquickjs::Result<T> {
+    tokio::select! {
+        settled = future => settled,
+        () = canceled(cancel) => Err(rquickjs::Exception::throw_message(ctx, STEP_STOPPED)),
+    }
+}
 
 /// Start one isolate, with `__dependencyHost` installed for
 /// `codemod-internal:dependencies`, and `__assessHost` for `ask()` of

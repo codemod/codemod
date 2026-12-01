@@ -97,29 +97,49 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
         },
     )?;
 
+    let (mut stdout, mut stderr) = (output.stdout.as_str(), output.stderr.as_str());
     if output.cut {
         task.log(format!(
             "the command printed more than {} MiB; the result keeps the end of it",
             KEPT_OUTPUT / (1024 * 1024)
         ));
+        // Whole lines are kept, except a line longer than the limit, which
+        // keeps its end: a secret it was cut inside is not kept in part.
+        stdout = without_cut_secret(task, stdout);
+        stderr = without_cut_secret(task, stderr);
     }
     if output.exit_code != 0 && !request.allow_failure {
-        let printed = if output.stderr.trim().is_empty() {
-            &output.stdout
+        let printed = if stderr.trim().is_empty() {
+            stdout
         } else {
-            &output.stderr
+            stderr
         };
+        // Secrets replaced before the end is taken, which could start
+        // inside one.
         return Err(TaskError::Failed(format!(
             "the command exited with code {}{}",
             output.exit_code,
-            last_lines(printed, 20)
+            last_lines(&run.redactor.text(printed), 20)
         )));
     }
     Ok(TaskOutcome::new(json!({
-        "stdout": output.stdout,
-        "stderr": output.stderr,
+        "stdout": stdout,
+        "stderr": stderr,
         "exitCode": output.exit_code,
     })))
+}
+
+/// Kept output `text` without the end of a secret it starts with, when its
+/// first line is the end of a line cut at the limit.
+fn without_cut_secret<'t>(task: &TaskContext<'_>, text: &'t str) -> &'t str {
+    let first_line = text.find('\n').map_or(text.len(), |end| end + 1);
+    // A cut line keeps the limit's worth of bytes, less up to 3 to end on a
+    // character boundary.
+    if first_line + 4 > KEPT_OUTPUT {
+        task.run.redactor.without_cut_secret(text)
+    } else {
+        text
+    }
 }
 
 /// The last `count` lines of `text`, on lines of their own after a colon.

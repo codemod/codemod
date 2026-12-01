@@ -4,6 +4,8 @@ import {
   directory,
   defer,
   mkdir as validateDirectory,
+  write,
+  remove,
 } from "codemod-internal:fs-compat-host";
 import { Buffer } from "buffer";
 
@@ -38,11 +40,34 @@ export function readFileSync(path, options) {
   if (/^utf-?8$/i.test(format)) return text;
   return Buffer.from(text).toString(format);
 }
+// As 1.x's fs: a write replaces the file's text (or creates it), and
+// unlink deletes it, inside the target. The step commits them.
+const fsError = (error) => {
+  const message = String(error?.message ?? error);
+  const code = /^(E[A-Z]+):/.exec(message)?.[1];
+  return code ? Object.assign(new Error(message), { code }) : error;
+};
 export function writeFileSync(path, data, options) {
-  if (options?.flag && options.flag !== "w" && options.flag !== "wx") {
-    throw new Error("Workflow fs writes can only create new files");
+  const flag = typeof options === "object" ? options?.flag : undefined;
+  if (flag && flag !== "w" && flag !== "wx") {
+    throw new Error(
+      `Workflow fs writes replace or create a file; the '${flag}' flag is not supported`,
+    );
   }
-  files.create(path, typeof data === "string" ? data : Buffer.from(data).toString("utf8"));
+  const text = typeof data === "string" ? data : Buffer.from(data).toString("utf8");
+  if (flag === "wx") return files.create(path, text);
+  try {
+    write(path, text);
+  } catch (error) {
+    throw fsError(error);
+  }
+}
+export function unlinkSync(path) {
+  try {
+    remove(path);
+  } catch (error) {
+    throw fsError(error);
+  }
 }
 export function readdirSync(path, options) {
   return JSON.parse(directory(path)).map(([name, type]) =>
@@ -50,16 +75,7 @@ export function readdirSync(path, options) {
   );
 }
 
-function unsupported(name) {
-  return () => {
-    throw new Error(
-      `fs.${name} is not available in workflow callbacks (function steps, forEachFile callbacks and reducers): use files.create() for new files or a shell() step for other changes`,
-    );
-  };
-}
-
 export const mkdirSync = validateDirectory;
-export const unlinkSync = unsupported("unlinkSync");
 
 const asyncCall =
   (fn) =>
@@ -74,7 +90,7 @@ export const promises = Object.freeze({
   writeFile: async (...args) => writeFileSync(...args),
   readdir: asyncCall(readdirSync),
   mkdir: asyncCall(mkdirSync),
-  unlink: asyncCall(unsupported("unlink")),
+  unlink: asyncCall(unlinkSync),
   constants,
 });
 const callbackForm =

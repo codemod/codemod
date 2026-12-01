@@ -235,6 +235,11 @@ interface PackageRecord {
   member: boolean;
 }
 
+/** What `needsInstall()` reads of an installed node. */
+interface PackageNodeLike {
+  version: string;
+}
+
 interface ProjectRecord {
   packageManager: Record<string, unknown> | null;
   packages: PackageRecord[];
@@ -360,6 +365,21 @@ function createDependencies(only: string[]) {
     read();
     return result(frozen, [...skipped, ...done.skipped]);
   };
+
+  /** The package dirs an edit with `in` is limited to; undefined without `in`. */
+  const scopeOf = (options?: Scope): string[] | undefined =>
+    options?.in === undefined ? undefined : scoped(options).map((pkg) => pkg.dir);
+
+  /**
+   * The root's overrides of `name` follow an edit of it; with `in`, they are
+   * reported in `skipped` instead (they apply to every package).
+   */
+  const overrides = (
+    action: "set" | "remove" | "rename",
+    dependency: string,
+    options: Scope | undefined,
+    extra: { to?: string; range?: string },
+  ) => ({ op: "overrides", name: dependency, action, scoped: options?.in !== undefined, ...extra });
 
   /**
    * The declarations an edit of `name` changes: peers only when `kinds`
@@ -572,14 +592,28 @@ function createDependencies(only: string[]) {
     bump: (dependency: string, range: unknown, options?: Scope) => {
       if (typeof range !== "function") rangeText(range);
       const { kept, skipped } = editable(dependency, options);
-      const changes = kept.flatMap((d) => {
+      const scope = scopeOf(options);
+      const changes: Record<string, unknown>[] = kept.flatMap((d) => {
         const next =
           typeof range === "function" ? (range as (d: Declaration) => unknown)(d) : range;
         if (next === undefined) return [];
         return [
-          { op: "set", dir: d.package.dir, kind: d.kind, name: d.name, range: rangeText(next) },
+          {
+            op: "set",
+            dir: d.package.dir,
+            kind: d.kind,
+            name: d.name,
+            range: rangeText(next),
+            scope,
+          },
         ];
       });
+      // The overrides get the range when there is one; a function that gave
+      // several (or none) leaves them reported.
+      const ranges = [...new Set(changes.map((change) => change.range as string))];
+      const single =
+        typeof range === "string" ? range : ranges.length === 1 ? ranges[0] : undefined;
+      changes.push(overrides("set", dependency, options, { range: single }));
       return apply(changes, skipped);
     },
 
@@ -597,7 +631,10 @@ function createDependencies(only: string[]) {
     remove: (dependency: string, options?: Scope) => {
       const { kept, skipped } = editable(dependency, options);
       return apply(
-        kept.map((d) => ({ op: "remove", dir: d.package.dir, kind: d.kind, name: d.name })),
+        [
+          ...kept.map((d) => ({ op: "remove", dir: d.package.dir, kind: d.kind, name: d.name })),
+          overrides("remove", dependency, options, {}),
+        ],
         skipped,
       );
     },
@@ -608,7 +645,10 @@ function createDependencies(only: string[]) {
       const range = options?.range === undefined ? undefined : rangeText(options.range);
       const { kept, skipped } = editable(from, options);
       return apply(
-        kept.map((d) => ({ op: "rename", dir: d.package.dir, kind: d.kind, from, to, range })),
+        [
+          ...kept.map((d) => ({ op: "rename", dir: d.package.dir, kind: d.kind, from, to, range })),
+          overrides("rename", from, options, { to, range }),
+        ],
         skipped,
       );
     },
@@ -618,9 +658,24 @@ function createDependencies(only: string[]) {
       return Object.freeze([...edits]);
     },
 
+    /** package.json files that could not be read, with why: they are not in `packages`. */
+    get unreadable() {
+      return Object.freeze(
+        project.unreadable.map(([file, error]) => Object.freeze({ file, error })),
+      );
+    },
+
     /** Whether the lockfile is behind the manifests. Loads the graph. */
     needsInstall: (): boolean => {
       const g = graph();
+      // A catalog ref is "catalog:" in the lockfile too: compare its entry with
+      // what the lockfile recorded for the catalog, or else with what it installs.
+      const catalogBehind = (d: Declaration, installed: PackageNodeLike | null): boolean => {
+        if (d.catalog === null || d.resolved === null) return false;
+        if (g.lockedCatalogs) return g.lockedCatalogs[d.catalog.name]?.[d.name] !== d.resolved;
+        if (installed === null || !d.readable) return false;
+        return semver.satisfies(installed.version, d.resolved) === false;
+      };
       for (const pkg of packages) {
         const declared = pkg.declarations().filter((d) => d.kind !== "peer");
         const node = g.workspaceNode(pkg.dir);
@@ -634,6 +689,7 @@ function createDependencies(only: string[]) {
           if (!edge) return true;
           if (edge.range !== null && edge.range !== d.range) return true;
           if (edge.to === null && d.kind !== "optional") return true;
+          if (d.protocol === "catalog" && catalogBehind(d, edge.to)) return true;
         }
         for (const edge of edges) {
           if (!declared.some((d) => d.name === edge.name && d.kind === edge.kind)) return true;
@@ -670,6 +726,7 @@ function loadGraph(only: string[]) {
     id: number;
     lockfiles: string[];
     skipped: { lockfile: string; error: string }[];
+    catalogs: Record<string, Record<string, string>> | null;
   }>(host.graph(JSON.stringify(only)));
   const gid = loaded.id;
   const ids = new WeakMap<object, number>();
@@ -801,6 +858,8 @@ function loadGraph(only: string[]) {
   const graph = {
     lockfiles: Object.freeze(loaded.lockfiles),
     skipped: Object.freeze(loaded.skipped.map((s) => Object.freeze(s))),
+    /** The catalog specifiers the root lockfile records; null when it records none. */
+    lockedCatalogs: freeze(loaded.catalogs),
 
     workspaces: (): PackageNode[] => nodesOf(host.nodes(gid, "workspaces", "")),
 

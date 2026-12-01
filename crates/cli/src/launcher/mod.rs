@@ -152,9 +152,11 @@ pub async fn setup(plan: Plan<'_>) -> Result<Option<SetupChoices>> {
         known_models: known_models.clone(),
     });
 
-    let provider = decision_model.provider.clone();
+    // The person's choice (`--model`, or saved): only its provider's key is
+    // sent, to its API.
+    let chosen = decision_model.clone();
     let mut fetch = Some(tokio::spawn(async move {
-        user_settings::fetch_models(&provider).await
+        user_settings::fetch_models(&chosen).await
     }));
     state.fetching_models = true;
 
@@ -234,6 +236,9 @@ enum Message {
     Event(Event),
     Approval(Approval, Sender<Decision>),
     Agent(Vec<AgentChoice>, Sender<Option<String>>),
+    /// The approval asked last is no longer waited for: its step was
+    /// stopped from elsewhere (`workflow cancel` in another terminal).
+    Withdrawn,
 }
 
 struct ChannelEvents(UnboundedSender<Message>);
@@ -261,23 +266,11 @@ impl Interaction for ScreenInteraction {
         if self.approvals.gives(&ask.id, approval) {
             return Decision::Approved;
         }
-        self.approve(approval)
+        self.ask_on_screen(approval, Some(ask))
     }
 
     fn approve(&self, approval: &Approval) -> Decision {
-        if self.approvals.all && approval.given_by_approve_all() {
-            return NonInteractive { approve_all: true }.approve(approval);
-        }
-        let _guard = self.asking.lock().unwrap_or_else(|e| e.into_inner());
-        let (reply, answer) = std::sync::mpsc::channel();
-        if self
-            .messages
-            .send(Message::Approval(approval.clone(), reply))
-            .is_err()
-        {
-            return view::unanswered(approval);
-        }
-        answer.recv().unwrap_or_else(|_| view::unanswered(approval))
+        self.ask_on_screen(approval, None)
     }
 
     fn choose_agent(&self, choices: &[AgentChoice]) -> Option<String> {
@@ -290,6 +283,80 @@ impl Interaction for ScreenInteraction {
             .send(Message::Agent(choices.to_vec(), reply))
             .ok()?;
         answer.recv().ok().flatten()
+    }
+}
+
+impl ScreenInteraction {
+    /// Ask `approval` on the screen. With `ask`, stop waiting once its step
+    /// is stopped (`workflow cancel` in another terminal, or the step's
+    /// timeout), as an unanswered question, and take it off the screen.
+    fn ask_on_screen(&self, approval: &Approval, ask: Option<&Ask>) -> Decision {
+        if self.approvals.all && approval.given_by_approve_all() {
+            return NonInteractive { approve_all: true }.approve(approval);
+        }
+        let _guard = self.asking.lock().unwrap_or_else(|e| e.into_inner());
+        let (reply, answer) = std::sync::mpsc::channel();
+        if self
+            .messages
+            .send(Message::Approval(approval.clone(), reply))
+            .is_err()
+        {
+            return view::unanswered(approval);
+        }
+        loop {
+            match answer.recv_timeout(std::time::Duration::from_millis(200)) {
+                Ok(decision) => return decision,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                    if !ask.is_some_and(Ask::stopped) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    let _ = self.messages.send(Message::Withdrawn);
+                    return view::unanswered(approval);
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    return view::unanswered(approval)
+                }
+            }
+        }
+    }
+}
+
+/// Asks on the run screen whether `ask()` of `codemod/ai` may send files
+/// where it would: once per destination, as the terminal does. Only `y`
+/// allows it; `--approve` never does (that takes `--allow-ai`). A key cannot
+/// be typed on the screen: a provider without one in the environment fails
+/// the call, naming the variable.
+struct ScreenConsent(Arc<ScreenInteraction>);
+
+impl ScreenConsent {
+    /// The question as the screen shows it.
+    fn approval(settings: &codemod_workflow::assess::Settings) -> Approval {
+        Approval::Manual {
+            message: format!(
+                "{} Allow it for this run? (--allow-ai allows it without asking)",
+                crate::assess_preflight::consent_question(settings)
+            ),
+        }
+    }
+}
+
+impl codemod_workflow::assess::ConsentPrompts for ScreenConsent {
+    fn allow(&self, settings: &codemod_workflow::assess::Settings) -> bool {
+        let approval = Self::approval(settings);
+        let _guard = self.0.asking.lock().unwrap_or_else(|e| e.into_inner());
+        let (reply, answer) = std::sync::mpsc::channel();
+        if self
+            .0
+            .messages
+            .send(Message::Approval(approval, reply))
+            .is_err()
+        {
+            return false;
+        }
+        answer.recv() == Ok(Decision::Approved)
+    }
+
+    fn key(&self, _: &codemod_workflow::assess::Settings) -> Option<String> {
+        None
     }
 }
 
@@ -374,6 +441,10 @@ async fn run_on_screen(
         (!dry_run).then(|| run_id.clone()),
         Arc::new(ChannelEvents(sender)),
     ));
+    // Whether ask() may send files where it would is asked on this screen.
+    if let Some(consent) = &settings.consent {
+        consent.set_prompts(Arc::new(ScreenConsent(Arc::clone(&interaction))));
+    }
     let (engine, summary) = crate::workflow_exec::engine_with(settings, events, interaction);
     let stop = engine.stop_handle();
     let options = settings.resume_options();
@@ -542,6 +613,7 @@ fn receive(view: &mut RunView, summary: &Summary, message: Message) {
                 view.ask_agent(choices, reply);
             }
         }
+        Message::Withdrawn => view.withdraw_approval(),
     }
 }
 
@@ -620,5 +692,105 @@ mod opt_in_tests {
         for value in [None, Some(""), Some("0"), Some("false"), Some("off")] {
             assert!(!opted_in(value), "{value:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod consent_tests {
+    use super::*;
+    use codemod_workflow::assess::ConsentPrompts;
+
+    fn settings() -> codemod_workflow::assess::Settings {
+        let layers = codemod_workflow::assess::config::Layers::default();
+        let env = [("TYPESAFE_API_KEY".to_string(), "secret".to_string())]
+            .into_iter()
+            .collect();
+        codemod_workflow::assess::config::resolve(
+            &codemod_workflow::assess::ModelPreference::default(),
+            &layers,
+            &env,
+        )
+        .unwrap()
+    }
+
+    /// The launcher asks on its screen, naming the destination and the key,
+    /// and only a yes allows it; `--approve` does not answer it.
+    #[test]
+    fn the_run_screen_asks_whether_ask_may_send_files() {
+        let (sender, mut messages) = unbounded_channel();
+        let interaction = Arc::new(ScreenInteraction {
+            messages: sender,
+            approvals: crate::control::Approvals {
+                all: true,
+                ids: Vec::new(),
+            },
+            asking: Mutex::new(()),
+        });
+        let consent = ScreenConsent(interaction);
+        for (answer, allowed) in [
+            (Decision::Approved, true),
+            (Decision::Denied, false),
+            (Decision::Deferred, false),
+        ] {
+            let screen = std::thread::spawn(move || match messages.blocking_recv() {
+                Some(Message::Approval(Approval::Manual { message }, reply)) => {
+                    reply.send(answer).unwrap();
+                    (message, messages)
+                }
+                _ => panic!("no question reached the screen"),
+            });
+            assert_eq!(consent.allow(&settings()), allowed, "{answer:?}");
+            let (message, back) = screen.join().unwrap();
+            messages = back;
+            assert!(
+                message.contains("System One (api.typesafe.ai, model jev-latest)")
+                    && message.contains("TYPESAFE_API_KEY")
+                    && !message.contains("secret"),
+                "{message}"
+            );
+        }
+        assert_eq!(consent.key(&settings()), None);
+    }
+}
+
+#[cfg(test)]
+mod withdraw_tests {
+    use super::*;
+
+    /// An approval on the screen stops waiting when its step is stopped from
+    /// elsewhere (`workflow cancel` in another terminal), unanswered, and
+    /// the screen is told to take it off.
+    #[test]
+    fn an_approval_stops_waiting_when_its_step_is_stopped() {
+        let (sender, mut messages) = unbounded_channel();
+        let interaction = ScreenInteraction {
+            messages: sender,
+            approvals: crate::control::Approvals::default(),
+            asking: Mutex::new(()),
+        };
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = Arc::clone(&stop);
+        let screen = std::thread::spawn(move || {
+            // Shown, never answered.
+            let shown = messages.blocking_recv();
+            assert!(matches!(shown, Some(Message::Approval(..))));
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            let next = messages.blocking_recv();
+            (shown, next)
+        });
+        let decision = interaction.ask(
+            &Ask {
+                id: "approval:1".into(),
+                step: Some("1".into()),
+                stop: Some(stop),
+                trusted: false,
+            },
+            &Approval::Manual {
+                message: "Ship it?".into(),
+            },
+        );
+        assert_eq!(decision, Decision::Deferred);
+        let (_shown, next) = screen.join().unwrap();
+        assert!(matches!(next, Some(Message::Withdrawn)));
     }
 }

@@ -97,7 +97,7 @@ impl Fold {
                     let declared = Module::declare(ctx.clone(), name.as_str(), module.as_str())?;
                     crate::run::set_import_meta(&declared, &workflow_path)?;
                     let (evaluated, promise) = declared.eval()?;
-                    promise.into_future::<()>().await?;
+                    isolate::unless_stopped(&ctx, cancel, promise.into_future::<()>()).await?;
                     let init: Function = evaluated.get("__init")?;
                     init.call::<_, ()>((captures.as_str(), None::<&str>))?;
                     let start: Function = evaluated.get("__reduceStart")?;
@@ -105,12 +105,7 @@ impl Fold {
                     let one: Function = evaluated.get("__reduceOne")?;
                     while let Ok((path, output)) = entries.recv() {
                         let promise: Promise = one.call((output.as_str(), path.as_str()))?;
-                        tokio::select! {
-                            settled = promise.into_future::<()>() => settled?,
-                            () = canceled(cancel) => {
-                                return Err(rquickjs::Exception::throw_message(&ctx, "the step was canceled"));
-                            }
-                        }
+                        isolate::unless_stopped(&ctx, cancel, promise.into_future::<()>()).await?;
                     }
                     let end: Function = evaluated.get("__reduceEnd")?;
                     end.call::<_, String>(())
@@ -129,13 +124,6 @@ impl Fold {
         })?;
         let value = serde_json::from_str(&json).map_err(|e| e.to_string())?;
         Ok((value, created))
-    }
-}
-
-/// Resolves once `cancel` is set.
-async fn canceled(cancel: &AtomicBool) {
-    while !cancel.load(Ordering::SeqCst) {
-        tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
 

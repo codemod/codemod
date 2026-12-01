@@ -77,10 +77,16 @@ fn compatibility_refusal(message: &str) -> bool {
         "process.env cannot be changed in workflow callbacks",
         "was removed, and codemod 1.x compatibility does not provide it",
         "This translated YAML workflow requires POSIX shell state",
+        // The 1.x fs shim: a write it can't make as 1.x did.
+        "Workflow fs writes replace or create a file",
     ]
     .iter()
     .any(|part| message.contains(part))
         || message.contains("codemod/llm") && message.contains("it needs the fetch capability")
+        // `writeFileSync(path, text, { flag: "wx" })` on a file that is there.
+        || message.contains("files.create('") && message.contains("already exists")
+        // An fs function the 1.x fs shim does not have (`renameSync`, ...).
+        || message.contains("Could not find export") && message.contains("codemod-internal:fs-")
 }
 
 /// Append the opt-in fallback to known compatibility refusals, not arbitrary
@@ -359,15 +365,67 @@ pub fn cache_path() -> Result<PathBuf> {
         .join(binary_name()))
 }
 
-/// The codemod 1.x binary to run: `CODEMOD_V1_BIN`, else the cached one,
-/// else one downloaded now from npm and checked against the pinned hash.
+/// Why codemod 1.x may not run a package now, or `None`. codemod 1.x runs
+/// a package's shell steps without asking; this version runs a registry
+/// package's steps unattended only with `--approve`, so delegating one with
+/// nobody to ask needs it too. A local package is the person's own.
+pub fn unattended_refusal(local: bool, interactive: bool, approved: bool) -> Option<String> {
+    (!local && !interactive && !approved).then(|| {
+        format!(
+            "codemod {V1_VERSION} would run this registry package's steps without asking, and nobody can be asked here: pass --approve to let it, as this version would need"
+        )
+    })
+}
+
+/// Where the sha512 of the cached binary is recorded, when the download it
+/// came from matched the pinned hash.
+fn recorded_hash_path(binary: &Path) -> PathBuf {
+    binary.with_file_name(format!("{}.sha512", binary_name()))
+}
+
+fn sha512_of(bytes: &[u8]) -> String {
+    format!(
+        "sha512-{}",
+        base64::engine::general_purpose::STANDARD.encode(Sha512::digest(bytes))
+    )
+}
+
+fn file_sha512(path: &Path) -> Result<String> {
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha512::new();
+    std::io::copy(&mut file, &mut hasher)?;
+    Ok(format!(
+        "sha512-{}",
+        base64::engine::general_purpose::STANDARD.encode(hasher.finalize())
+    ))
+}
+
+/// Whether the cached binary is still the one downloaded: its sha512 is
+/// the one recorded then. Checked before every run.
+fn cached_is_intact(binary: &Path) -> bool {
+    let Ok(recorded) = std::fs::read_to_string(recorded_hash_path(binary)) else {
+        return false;
+    };
+    binary.is_file() && file_sha512(binary).is_ok_and(|actual| actual == recorded.trim())
+}
+
+/// The codemod 1.x binary to run: `CODEMOD_V1_BIN` (not checked: the
+/// person's own), else the cached one if it still has the hash recorded
+/// when it was downloaded, else one downloaded now from npm and checked
+/// against the pinned hash.
 pub async fn resolve_binary() -> Result<(PathBuf, bool)> {
     if let Some(bin) = std::env::var_os("CODEMOD_V1_BIN") {
         return Ok((PathBuf::from(bin), false));
     }
     let path = cache_path()?;
-    if path.is_file() {
+    if cached_is_intact(&path) {
         return Ok((path, false));
+    }
+    if path.exists() {
+        log::warn!(
+            "The cached codemod {V1_VERSION} at {} does not have the hash recorded when it was downloaded; downloading it again",
+            path.display()
+        );
     }
     let platform = platform().ok_or_else(|| {
         anyhow!(
@@ -396,13 +454,18 @@ pub async fn resolve_binary() -> Result<(PathBuf, bool)> {
     let dir = path.parent().expect("cache path has a parent");
     std::fs::create_dir_all(dir)?;
     let tmp = dir.join(format!(".{}.{}", binary_name(), std::process::id()));
-    std::fs::write(&tmp, binary)?;
+    std::fs::write(&tmp, &binary)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
     }
+    let hash = recorded_hash_path(&path);
+    let hash_tmp = dir.join(format!(".{}.sha512.{}", binary_name(), std::process::id()));
+    std::fs::write(&hash_tmp, sha512_of(&binary))?;
     std::fs::rename(&tmp, &path)?;
+    // Recorded last: a binary without its hash is downloaded again.
+    std::fs::rename(&hash_tmp, &hash)?;
     Ok((path, true))
 }
 
@@ -411,8 +474,8 @@ pub fn check_integrity(bytes: &[u8], integrity: &str) -> Result<()> {
     let expected = integrity
         .strip_prefix("sha512-")
         .ok_or_else(|| anyhow!("unsupported integrity {integrity}"))?;
-    let actual = base64::engine::general_purpose::STANDARD.encode(Sha512::digest(bytes));
-    if actual != expected {
+    let actual = sha512_of(bytes);
+    if actual.strip_prefix("sha512-") != Some(expected) {
         bail!("The codemod {V1_VERSION} download doesn't match its pinned hash; not running it");
     }
     Ok(())
@@ -672,6 +735,45 @@ mod tests {
         );
         check_integrity(b"hi", &good).unwrap();
         assert!(check_integrity(b"ho", &good).is_err());
+    }
+
+    #[test]
+    fn a_cached_binary_runs_only_with_the_hash_recorded_at_download() {
+        let dir = tempfile::tempdir().unwrap();
+        let binary = dir.path().join(binary_name());
+        assert!(!cached_is_intact(&binary));
+        std::fs::write(&binary, b"codemod 1.x").unwrap();
+        // No record: never checked against the pinned hash.
+        assert!(!cached_is_intact(&binary));
+        std::fs::write(recorded_hash_path(&binary), sha512_of(b"codemod 1.x")).unwrap();
+        assert!(cached_is_intact(&binary));
+        std::fs::write(&binary, b"something else").unwrap();
+        assert!(!cached_is_intact(&binary));
+    }
+
+    #[test]
+    fn unattended_delegation_of_a_registry_package_needs_approve() {
+        let refusal = unattended_refusal(false, false, false).unwrap();
+        assert!(refusal.contains("--approve"), "{refusal}");
+        assert!(unattended_refusal(false, false, true).is_none());
+        assert!(unattended_refusal(false, true, false).is_none());
+        assert!(unattended_refusal(true, false, false).is_none());
+    }
+
+    #[test]
+    fn fs_shim_refusals_point_to_v1() {
+        for message in [
+            "Workflow fs writes replace or create a file; the 'a' flag is not supported",
+            "Error: files.create('config.json'): already exists",
+            "SyntaxError: Could not find export 'renameSync' in module 'codemod-internal:fs-compat'",
+            "child_process.execSync is not available in workflow callbacks (function steps, forEachFile callbacks and reducers)",
+        ] {
+            assert!(compatibility_refusal(message), "{message}");
+        }
+        assert!(!compatibility_refusal(
+            "Could not find export 'x' in module './a.ts'"
+        ));
+        assert!(!compatibility_refusal("TypeError: cannot read property"));
     }
 
     #[test]

@@ -212,7 +212,9 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
             .get("body")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        let excerpt: String = text.chars().take(500).collect();
+        // Secrets replaced before the start is taken, which could end
+        // inside one.
+        let excerpt: String = task.run.redactor.text(text).chars().take(500).collect();
         return Err(TaskError::Failed(format!(
             "{method} {url} answered {status} {}{}",
             response.status_text,

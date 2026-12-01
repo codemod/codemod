@@ -673,7 +673,7 @@ async fn fetch_remote_update_manifest(
     let parsed_endpoint = url::Url::parse(&endpoint)
         .map_err(|error| format!("invalid manifest endpoint: {error}"))?;
 
-    let client = reqwest::Client::builder()
+    let client = butterflow_core::registry::registry_http_client()
         .timeout(Duration::from_secs(
             MANAGED_UPDATE_MANIFEST_REQUEST_TIMEOUT_SECS,
         ))

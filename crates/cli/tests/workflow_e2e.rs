@@ -471,6 +471,109 @@ fn an_upgrade_notes_a_transform_it_could_not_check_and_upgrades() {
     assert!(fixture.package.path().join("workflow.ts").is_file());
 }
 
+const METRICS_TRANSFORM: &str = r#"
+import { useMetricAtom } from "codemod:metrics";
+const hits = useMetricAtom("hits");
+export default function transform(root: any) {
+  hits.increment();
+  const text = root.root().text();
+  return text.includes("var ") ? text.replaceAll("var ", "let ") : null;
+}
+"#;
+
+/// Planned paths with glob characters (`[`, `{`, ...) are changed as
+/// planned, not passed over as globs that match nothing.
+#[test]
+fn an_upgrade_changes_files_whose_paths_have_glob_characters() {
+    let fixture = Fixture::new();
+    fixture.package_file(
+        "codemod.yaml",
+        &format!("{YAML_PACKAGE_MANIFEST}workflow: workflow.yaml\n"),
+    );
+    fixture.package_file("scripts/codemod[v1].ts", METRICS_TRANSFORM);
+    fixture.package_file(
+        "workflow.yaml",
+        &YAML.replace("scripts/codemod.ts", "scripts/codemod[v1].ts"),
+    );
+    let output = upgrade(&fixture, &[]);
+    assert!(output.status.success(), "{}", text(&output));
+    let transform =
+        fs::read_to_string(fixture.package.path().join("scripts/codemod[v1].ts")).unwrap();
+    assert!(
+        transform.contains("__codemod_v1/metrics.ts") && !transform.contains("codemod:metrics"),
+        "{transform}"
+    );
+    assert!(!fixture.package.path().join("workflow.yaml").exists());
+    let output = fixture.run(&[]);
+    assert!(output.status.success(), "{}", text(&output));
+    assert_eq!(fixture.read("src/a.ts"), "let a = 1;\n");
+
+    // A package directory with glob characters, upgraded from its parent.
+    let root = TempDir::new().unwrap();
+    let package = root.path().join("pkg[ab]");
+    write(
+        &package,
+        "codemod.yaml",
+        &format!("{YAML_PACKAGE_MANIFEST}workflow: workflow.yaml\n"),
+    );
+    write(&package, "workflow.yaml", YAML);
+    write(
+        &package,
+        "scripts/codemod.ts",
+        "export default () => null;\n",
+    );
+    let output = fixture.codemod(&["workflow", "upgrade", root.path().to_str().unwrap()]);
+    assert!(output.status.success(), "{}", text(&output));
+    assert!(package.join("workflow.ts").is_file());
+    assert!(!package.join("workflow.yaml").exists());
+    assert!(fs::read_to_string(package.join("codemod.yaml"))
+        .unwrap()
+        .contains("workflow: workflow.ts"));
+}
+
+/// A planned file the upgrade's steps would pass over (a .gitignore'd
+/// transform) stops the upgrade before anything changes.
+#[test]
+fn an_upgrade_that_cannot_reach_a_planned_file_changes_nothing() {
+    let fixture = Fixture::new();
+    fixture.package_file(
+        "codemod.yaml",
+        &format!("{YAML_PACKAGE_MANIFEST}workflow: workflow.yaml\n"),
+    );
+    fixture.package_file(".gitignore", "generated/\n");
+    fixture.package_file("generated/codemod.ts", METRICS_TRANSFORM);
+    fixture.package_file(
+        "workflow.yaml",
+        &YAML.replace("scripts/codemod.ts", "generated/codemod.ts"),
+    );
+    let before = files_in(fixture.package.path());
+    let output = upgrade(&fixture, &[]);
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+    assert!(
+        text(&output).contains("generated/codemod.ts cannot be changed"),
+        "{}",
+        text(&output)
+    );
+    assert_eq!(files_in(fixture.package.path()), before);
+}
+
+/// `child_process` calls would only fail when they run, with workflow.yaml
+/// (and `codemod run --v1`) gone: the package is left as it is.
+#[test]
+fn an_upgrade_leaves_a_package_whose_transform_starts_processes_on_yaml() {
+    let fixture = Fixture::new();
+    transform_importing(&fixture, "import { execSync } from \"node:child_process\";");
+    let before = files_in(fixture.package.path());
+    let output = upgrade(&fixture, &[]);
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+    assert!(
+        text(&output).contains("scripts/codemod.ts imports child_process"),
+        "{}",
+        text(&output)
+    );
+    assert_eq!(files_in(fixture.package.path()), before);
+}
+
 /// 1.x transforms read files with `fs`. Upgraded, they load and still can.
 #[test]
 fn an_upgraded_transform_reads_target_files_with_fs() {
@@ -621,6 +724,45 @@ nodes:
     assert!(!fixture.package.path().join("workflow.ts").exists());
 }
 
+/// As on 1.x, a YAML package's transforms overwrite and delete target files
+/// with `fs`; the changes are the step's.
+#[test]
+fn a_legacy_transform_s_fs_overwrites_and_deletes_target_files() {
+    let fixture = Fixture::new();
+    fixture.package_file("codemod.yaml", YAML_PACKAGE_MANIFEST);
+    fixture.package_file("workflow.yaml", YAML);
+    fixture.package_file(
+        "scripts/codemod.ts",
+        r#"
+import fs from "node:fs";
+export default function transform(root) {
+  if (!root.root().text().startsWith("var")) return null;
+  const config = JSON.parse(fs.readFileSync("config.json", "utf8"));
+  config.migrated = true;
+  fs.writeFileSync("config.json", JSON.stringify(config));
+  fs.unlinkSync("extra");
+  return null;
+}
+"#,
+    );
+    fixture.target_file("config.json", "{\"a\":1}");
+    fixture.target_file("extra", "x");
+    let package = fixture.package.path().to_str().unwrap();
+    let target = fixture.target.path().to_str().unwrap();
+    let output = fixture.codemod(&[
+        "run",
+        package,
+        "--target",
+        target,
+        "--no-interactive",
+        "--allow-dirty",
+    ]);
+    let message = text(&output);
+    assert!(output.status.success(), "{message}");
+    assert_eq!(fixture.read("config.json"), "{\"a\":1,\"migrated\":true}");
+    assert!(!fixture.target.path().join("extra").exists(), "{message}");
+}
+
 #[test]
 fn an_unsupported_legacy_fs_operation_points_to_v1_without_running_it() {
     let fixture = Fixture::new();
@@ -629,9 +771,9 @@ fn an_unsupported_legacy_fs_operation_points_to_v1_without_running_it() {
     fixture.package_file(
         "scripts/codemod.ts",
         r#"
-import { unlinkSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 export default function transform(root) {
-  if (root.root().text().startsWith("var")) unlinkSync("extra");
+  if (root.root().text().startsWith("var")) writeFileSync("log.txt", "x", { flag: "a" });
   return null;
 }
 "#,
@@ -649,11 +791,21 @@ export default function transform(root) {
     let message = text(&output);
     assert_eq!(output.status.code(), Some(2), "{message}");
     assert!(
-        message.contains("fs.unlinkSync is not available in workflow callbacks"),
+        message.contains("the 'a' flag is not supported"),
         "{message}"
     );
     assert_eq!(message.matches("codemod run --v1").count(), 1, "{message}");
-    assert!(!fixture.target.path().join("extra").exists());
+    assert!(!fixture.target.path().join("log.txt").exists());
+    // `workflow run` suggests upgrading only after a run that worked.
+    let output = fixture.run(&[]);
+    let message = text(&output);
+    assert_eq!(output.status.code(), Some(2), "{message}");
+    assert!(!message.contains("workflow upgrade"), "{message}");
+    fixture.package_file("scripts/codemod.ts", "export default () => null;\n");
+    let output = fixture.run(&[]);
+    let message = text(&output);
+    assert!(output.status.success(), "{message}");
+    assert!(message.contains("codemod workflow upgrade"), "{message}");
 }
 
 #[test]

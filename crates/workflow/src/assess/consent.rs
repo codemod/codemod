@@ -92,7 +92,17 @@ impl Consenting {
     /// The settings a call naming `call` is sent with, once sending files
     /// there is allowed and there is a key; else why not.
     pub fn authorize(&self, call: &ModelPreference) -> Result<Settings, String> {
-        let mut settings = self.models.settings(call)?;
+        self.authorize_for(call, None)
+    }
+
+    /// As [`Self::authorize`], for a call from a nested codemod whose own
+    /// `codemod.yaml` chose `workflow`.
+    pub fn authorize_for(
+        &self,
+        call: &ModelPreference,
+        workflow: Option<&ModelPreference>,
+    ) -> Result<Settings, String> {
+        let mut settings = self.models.settings_for(call, workflow)?;
         let destination = Destination {
             provider: settings.provider,
             host: settings.host(),
@@ -159,10 +169,13 @@ impl DecisionModel for Consenting {
         request: &DecisionRequest,
         cancel: &AtomicBool,
     ) -> Result<DecisionResponse, String> {
-        let settings = self.authorize(&ModelPreference {
-            provider: request.provider.clone(),
-            model: request.model.clone(),
-        })?;
+        let settings = self.authorize_for(
+            &ModelPreference {
+                provider: request.provider.clone(),
+                model: request.model.clone(),
+            },
+            request.workflow.as_ref(),
+        )?;
         // Sent to exactly what was allowed, not resolved again.
         self.models.send(&settings, request, cancel)
     }
@@ -252,6 +265,7 @@ mod tests {
         DecisionRequest {
             provider: provider.map(str::to_string),
             model: None,
+            workflow: None,
             state: "File: a.ts\nSECRET-FILE-TEXT".into(),
             questions: vec![(
                 "ok".to_string(),

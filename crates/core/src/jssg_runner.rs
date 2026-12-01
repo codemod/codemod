@@ -88,6 +88,9 @@ pub struct JssgFileChange {
     pub original: Option<String>,
     pub content: String,
     pub rename_to: Option<PathBuf>,
+    /// The file is deleted (`content` is unused): a 1.x transform's
+    /// `fs.unlinkSync` in a workflow.
+    pub deleted: bool,
 }
 
 #[derive(Debug, Default)]
@@ -344,6 +347,7 @@ pub fn run_jssg(request: JssgRunRequest) -> Result<JssgRunOutcome, String> {
             path,
             original: Some(original),
             content,
+            deleted: false,
         });
     }
     // Files that were only renamed.
@@ -356,6 +360,7 @@ pub fn run_jssg(request: JssgRunRequest) -> Result<JssgRunOutcome, String> {
             original: Some(text.clone()),
             content: text,
             rename_to: Some(to),
+            deleted: false,
         });
     }
     outcome.changes.extend(
@@ -367,6 +372,7 @@ pub fn run_jssg(request: JssgRunRequest) -> Result<JssgRunOutcome, String> {
                 original: None,
                 content,
                 rename_to: None,
+                deleted: false,
             }),
     );
     outcome.changes.sort_by(|a, b| a.path.cmp(&b.path));

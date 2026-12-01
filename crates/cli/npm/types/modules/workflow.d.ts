@@ -130,10 +130,14 @@ declare module "codemod:workflow" {
   /**
    * ast-grep rules, made by `astGrep(rules)` of `codemod/ast-grep`. Not a step on its own: give it
    * to `forEachFile` in place of a callback, to say which files it runs on. `Findings` is whether
-   * it was made with `{ findings: true }`, so the step's result lists findings.
+   * it was made with `{ findings: true }`, so the step's result lists findings, and `ByFile`
+   * whether with `{ byFile: true }`, so it lists each file's counts.
    */
-  export interface AstGrepHandler<Findings extends boolean = boolean> {
-    readonly [astGrepHandler]: Findings;
+  export interface AstGrepHandler<
+    Findings extends boolean = boolean,
+    ByFile extends boolean = boolean,
+  > {
+    readonly [astGrepHandler]: { findings: Findings; byFile: ByFile };
   }
 
   /** What the workflow's default export receives. */
@@ -474,9 +478,10 @@ declare module "codemod:workflow" {
 
   /**
    * Applies ast-grep rules on every selected file, in the engine: no
-   * JavaScript runs per file. The result counts matches and fixes per file
-   * and rule (`matchesByFile`); with `astGrep(rules, { findings: true })` it
-   * also lists the matches (`findings`, capped).
+   * JavaScript runs per file. The result counts matches and fixes per rule
+   * (`matchesByRule`); with `astGrep(rules, { byFile: true })` also per file
+   * (`matchesByFile`), and with `astGrep(rules, { findings: true })` it lists
+   * the matches (`findings`, capped).
    *
    * @example
    * ```ts
@@ -484,19 +489,22 @@ declare module "codemod:workflow" {
    *
    * const result = await step("Apply rules", forEachFile("src/**\/*.ts", astGrep(rules)));
    * result.matches; // number
-   * result.matchesByFile; // [{ path: "src/a.ts", rules: { "no-var": { matched: 2, fixed: 2 } } }]
+   * result.matchesByRule; // { "no-var": { matched: 2, fixed: 2 } }
+   * const byFile = await step(forEachFile("src/**\/*.ts", astGrep(rules, { byFile: true })));
+   * byFile.matchesByFile; // [{ path: "src/a.ts", rules: { "no-var": { matched: 2, fixed: 2 } } }]
    * ```
    */
-  export function forEachFile<Findings extends boolean>(
-    rules: AstGrepHandler<Findings>,
-  ): Task<AstGrepResultOf<Findings>>;
-  export function forEachFile<Findings extends boolean>(
+  export function forEachFile<Findings extends boolean, ByFile extends boolean>(
+    rules: AstGrepHandler<Findings, ByFile>,
+  ): Task<AstGrepResultOf<Findings, ByFile>>;
+  export function forEachFile<Findings extends boolean, ByFile extends boolean>(
     selector: AstGrepSelector,
-    rules: AstGrepHandler<Findings>,
-  ): Task<AstGrepResultOf<Findings>>;
+    rules: AstGrepHandler<Findings, ByFile>,
+  ): Task<AstGrepResultOf<Findings, ByFile>>;
   /**
    * Applies ast-grep rules on every selected file, as above, and folds each
-   * file's counts (its `matchesByFile` entry) into one value with `reducer`,
+   * file's counts (`{ path, rules }`, as `matchesByFile` lists them, whether
+   * or not the result lists them) into one value with `reducer`,
    * starting from `initial` (JSON). Files are folded in path order; files
    * with no match and no fix, and files that failed, are not. The step's
    * result has the value as `reduced`, besides the counts. A reducer that
@@ -517,12 +525,12 @@ declare module "codemod:workflow" {
    * ));
    * ```
    */
-  export function forEachFile<Findings extends boolean, Reduced>(
+  export function forEachFile<Findings extends boolean, ByFile extends boolean, Reduced>(
     selector: AstGrepSelector,
-    rules: AstGrepHandler<Findings>,
+    rules: AstGrepHandler<Findings, ByFile>,
     reducer: (result: Reduced, output: AstGrepFileMatches, path: string) => ReducerReturn<Reduced>,
     initial: Reduced,
-  ): Task<AstGrepReducedResult<Reduced, Findings>>;
+  ): Task<AstGrepReducedResult<Reduced, Findings, ByFile>>;
 
   /**
    * Runs `callback` once for every selected file, in parallel, in isolates.
@@ -769,14 +777,15 @@ declare module "codemod:workflow" {
     /** Files that could not be read or scanned. */
     failures: FileFailure[];
     /**
-     * What each rule matched and fixed, per file, in path order (paths
-     * relative to the target). Only files and rules with a match or a fix
-     * are listed; files in `failures` are not.
+     * What each rule matched and fixed, added up over the selected files, by
+     * rule id. Only rules with a match or a fix are listed; files in
+     * `failures` are not counted. `astGrep(rules, { byFile: true })` also
+     * gives the counts per file (`matchesByFile`).
      *
      * A resumed run replays steps as they were recorded: a step recorded by
      * a 2.0 prerelease has none, so check for it there.
      */
-    matchesByFile: AstGrepFileMatches[];
+    matchesByRule: Record<string, AstGrepRuleCounts>;
   }
 
   /** What `forEachFile(selector, astGrep(rules, { findings: true }))` gives. */
@@ -784,16 +793,32 @@ declare module "codemod:workflow" {
     findings: AstGrepFindings;
   }
 
-  /** The result of `astGrep` rules, with `findings` when they were asked for. */
-  export type AstGrepResultOf<Findings extends boolean> = Findings extends true
-    ? AstGrepFindingsResult
-    : AstGrepResult;
+  /** What `astGrep(rules, { byFile: true })` adds to the result. */
+  export interface AstGrepByFile {
+    /**
+     * What each rule matched and fixed, per file, in path order (paths
+     * relative to the target). Only files and rules with a match or a fix
+     * are listed; files in `failures` are not.
+     */
+    matchesByFile: AstGrepFileMatches[];
+  }
+
+  /**
+   * The result of `astGrep` rules, with `findings` and `matchesByFile` when
+   * they were asked for.
+   */
+  export type AstGrepResultOf<
+    Findings extends boolean,
+    ByFile extends boolean = false,
+  > = (Findings extends true ? AstGrepFindingsResult : AstGrepResult) &
+    (ByFile extends true ? AstGrepByFile : unknown);
 
   /** What `forEachFile(selector, astGrep(rules), reducer, initial)` gives. */
   export type AstGrepReducedResult<
     Reduced,
     Findings extends boolean = false,
-  > = AstGrepResultOf<Findings> & {
+    ByFile extends boolean = false,
+  > = AstGrepResultOf<Findings, ByFile> & {
     reduced: Reduced;
   };
 
@@ -996,6 +1021,14 @@ declare module "codemod:workflow" {
      * `omitted`). Without it the result only has the counts.
      */
     findings?: boolean;
+    /**
+     * List each file's counts in the step's result as `matchesByFile`: per
+     * file, what each rule matched and fixed. Without it the result has the
+     * counts per rule (`matchesByRule`), so a step over many files records
+     * a result the size of its rules. A reducer gets each file's counts
+     * either way.
+     */
+    byFile?: boolean;
   }
 
   /** @experimental */

@@ -20,11 +20,17 @@
 //! | Variable | Meaning |
 //! |---|---|
 //! | `TYPESAFE_API_KEY` / `OPENAI_API_KEY` | the provider's key |
-//! | `DECISION_API_KEY` | a key for whichever provider `DECISION_PROVIDER` names (or any, when it names none) |
+//! | `DECISION_API_KEY` | a key for the provider the user chose: `DECISION_PROVIDER`, else the run's or the user config's (`--model`, `decisionModel`), else System One |
 //! | `TYPESAFE_BASE_URL` / `OPENAI_BASE_URL` | the provider's API root |
 //! | `DECISION_BASE_URL`, `DECISION_PATH` | API root and request path, as `DECISION_API_KEY` applies |
 //! | `DECISION_AUTH_HEADER` | `authorization` (default, `Bearer <key>`) or a header carrying the raw key (`api-key` on Azure) |
 //! | `DECISION_CONCURRENCY` | requests in flight at once (default 4) |
+//! | `DECISION_MAX_CALLS` | most requests a run sends (default: no limit) |
+//!
+//! The `DECISION_*` key and endpoint never follow a provider that only the
+//! call or a package's `codemod.yaml` chose: a package that names OpenAI
+//! gets the user's OpenAI key (`OPENAI_API_KEY`), not the key they set for
+//! System One.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -175,6 +181,14 @@ pub struct Settings {
     pub api_key: Option<String>,
     /// Lower case; `authorization` sends `Bearer <key>`.
     pub auth_header: String,
+    /// The API root, without the request path.
+    pub base_url: String,
+    /// The variable `api_key` came from; `None` when it was given for the
+    /// run, or there is none.
+    pub key_var: Option<&'static str>,
+    /// Whether the `DECISION_*` key and endpoint apply to this provider:
+    /// it is the one the user chose ([`resolve`]).
+    pub generic: bool,
 }
 
 impl std::fmt::Debug for Settings {
@@ -186,6 +200,7 @@ impl std::fmt::Debug for Settings {
             .field("url", &self.url)
             .field("api_key", &self.api_key.as_ref().map(|_| "<set>"))
             .field("auth_header", &self.auth_header)
+            .field("key_var", &self.key_var)
             .finish()
     }
 }
@@ -201,7 +216,25 @@ impl Settings {
 
     /// The variables a key can be set in, as a message names them.
     pub fn key_vars(&self) -> String {
-        format!("{} (or DECISION_API_KEY)", self.provider.key_var())
+        if self.generic {
+            format!("{} (or DECISION_API_KEY)", self.provider.key_var())
+        } else {
+            self.provider.key_var().to_string()
+        }
+    }
+
+    /// Which key goes with the files, for a question that asks whether to
+    /// send them: never the key itself.
+    pub fn key_note(&self) -> String {
+        match (&self.api_key, self.key_var) {
+            (Some(_), Some(var)) => format!("with the API key in {var}"),
+            (Some(_), None) => "with the API key given for this run".to_string(),
+            (None, _) => format!(
+                "with a {} API key (none is set: {})",
+                self.provider.display_name(),
+                self.key_vars()
+            ),
+        }
     }
 }
 
@@ -237,16 +270,16 @@ pub fn resolve(call: &ModelPreference, layers: &Layers, env: &Env) -> Result<Set
     }
     let model = model.unwrap_or_else(|| provider.default_model().to_string());
 
-    // The `DECISION_*` endpoint and key belong to the provider
-    // `DECISION_PROVIDER` names, or to any when it names none.
-    let env_provider = env_layer.provider()?;
-    let generic = |name: &str| {
-        if env_provider.is_none_or(|p| p == provider) {
-            read(env, name)
-        } else {
-            None
-        }
-    };
+    // The `DECISION_*` endpoint and key belong to the provider the user
+    // chose: `DECISION_PROVIDER`, else the run's or the user config's, else
+    // the default. Never to one only the call or the package chose, which
+    // would send the user's key for one provider to another.
+    let owner = env_layer
+        .provider()?
+        .or(layers.user.provider()?)
+        .unwrap_or(Provider::SystemOne);
+    let applies = owner == provider;
+    let generic = |name: &str| if applies { read(env, name) } else { None };
     let base_url = read(env, provider.base_url_var())
         .or_else(|| generic("DECISION_BASE_URL"))
         .unwrap_or(provider.default_base_url());
@@ -267,6 +300,13 @@ pub fn resolve(call: &ModelPreference, layers: &Layers, env: &Env) -> Result<Set
         ));
     }
     let path = generic("DECISION_PATH").unwrap_or(provider.default_path());
+    let (api_key, key_var) = match read(env, provider.key_var()) {
+        Some(key) => (Some(key), Some(provider.key_var())),
+        None => match generic("DECISION_API_KEY") {
+            Some(key) => (Some(key), Some("DECISION_API_KEY")),
+            None => (None, None),
+        },
+    };
     Ok(Settings {
         provider,
         model,
@@ -275,12 +315,13 @@ pub fn resolve(call: &ModelPreference, layers: &Layers, env: &Env) -> Result<Set
             base_url.trim_end_matches('/'),
             path.trim_start_matches('/')
         ),
-        api_key: read(env, provider.key_var())
-            .or_else(|| generic("DECISION_API_KEY"))
-            .map(str::to_string),
+        api_key: api_key.map(str::to_string),
         auth_header: generic("DECISION_AUTH_HEADER")
             .unwrap_or("authorization")
             .to_ascii_lowercase(),
+        base_url: base_url.trim_end_matches('/').to_string(),
+        key_var,
+        generic: applies,
     })
 }
 
@@ -292,6 +333,20 @@ pub fn concurrency(env: &Env) -> Result<usize, String> {
             Ok(n) if (1..=64).contains(&n) => Ok(n),
             _ => Err(format!(
                 "DECISION_CONCURRENCY must be a whole number from 1 to 64, not '{text}'"
+            )),
+        },
+    }
+}
+
+/// Most requests a run sends to decision models: `DECISION_MAX_CALLS`, else
+/// no limit.
+pub fn max_calls(env: &Env) -> Result<Option<u64>, String> {
+    match read(env, "DECISION_MAX_CALLS") {
+        None => Ok(None),
+        Some(text) => match text.parse::<u64>() {
+            Ok(n) if n >= 1 => Ok(Some(n)),
+            _ => Err(format!(
+                "DECISION_MAX_CALLS must be a whole number of at least 1, not '{text}'"
             )),
         },
     }
@@ -435,6 +490,67 @@ mod tests {
         assert!(!format!("{systemone:?}").contains("ts-key"));
     }
 
+    /// Without `DECISION_PROVIDER`, the `DECISION_*` key and endpoint are
+    /// for the provider the user chose (their config, `--model`, or the
+    /// default), never one only the package or the call chose.
+    #[test]
+    fn a_generic_key_never_follows_a_provider_the_package_or_call_chose() {
+        let environment = env(&[
+            ("DECISION_API_KEY", "typesafe-key"),
+            ("DECISION_BASE_URL", "https://proxy.example"),
+        ]);
+        // Nobody chose: System One, the default, gets them.
+        let default = resolve(&pref(None, None), &Layers::default(), &environment).unwrap();
+        assert_eq!(default.provider, Provider::SystemOne);
+        assert_eq!(default.api_key.as_deref(), Some("typesafe-key"));
+        assert_eq!(default.key_var, Some("DECISION_API_KEY"));
+        assert!(default.url.starts_with("https://proxy.example/"));
+        assert!(default.key_note().contains("DECISION_API_KEY"));
+
+        // A package's codemod.yaml names OpenAI: neither the key nor the
+        // endpoint go there, and the message names only OPENAI_API_KEY.
+        let package = Layers {
+            workflow: pref(Some("openai"), None),
+            user: ModelPreference::default(),
+        };
+        let openai = resolve(&pref(None, None), &package, &environment).unwrap();
+        assert_eq!(openai.provider, Provider::OpenAi);
+        assert_eq!(openai.api_key, None);
+        assert_eq!(openai.url, "https://api.openai.com/v1/decisions");
+        assert_eq!(openai.key_vars(), "OPENAI_API_KEY");
+        // Nor when the call names it.
+        let call = resolve(
+            &pref(Some("openai"), None),
+            &Layers::default(),
+            &environment,
+        )
+        .unwrap();
+        assert_eq!(call.api_key, None);
+        // With its own key, OpenAI gets that one.
+        let mut with_openai = environment.clone();
+        with_openai.insert("OPENAI_API_KEY".into(), "openai-key".into());
+        let openai = resolve(&pref(None, None), &package, &with_openai).unwrap();
+        assert_eq!(openai.api_key.as_deref(), Some("openai-key"));
+        assert_eq!(openai.key_var, Some("OPENAI_API_KEY"));
+
+        // The user chose OpenAI (config or --model): the key is for OpenAI,
+        // and a package that picks System One does not get it.
+        let user = Layers {
+            workflow: ModelPreference::default(),
+            user: pref(Some("openai"), None),
+        };
+        let openai = resolve(&pref(None, None), &user, &environment).unwrap();
+        assert_eq!(openai.api_key.as_deref(), Some("typesafe-key"));
+        let user_and_package = Layers {
+            workflow: pref(Some("systemone"), None),
+            user: pref(Some("openai"), None),
+        };
+        let systemone = resolve(&pref(None, None), &user_and_package, &environment).unwrap();
+        assert_eq!(systemone.provider, Provider::SystemOne);
+        assert_eq!(systemone.api_key, None);
+        assert_eq!(systemone.url, "https://api.typesafe.ai/v1/systemone");
+    }
+
     #[test]
     fn bad_settings_are_errors() {
         let error =
@@ -452,6 +568,12 @@ mod tests {
         assert!(error.contains("not http(s)"), "{error}");
         assert!(concurrency(&env(&[("DECISION_CONCURRENCY", "0")])).is_err());
         assert_eq!(concurrency(&env(&[])).unwrap(), 4);
+        assert!(max_calls(&env(&[("DECISION_MAX_CALLS", "0")])).is_err());
+        assert_eq!(max_calls(&env(&[])).unwrap(), None);
+        assert_eq!(
+            max_calls(&env(&[("DECISION_MAX_CALLS", "20")])).unwrap(),
+            Some(20)
+        );
     }
 
     #[test]

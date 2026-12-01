@@ -68,7 +68,7 @@ Questions come one at a time. When one is answered, or closed because the run st
 
 - `approve` and `reject` answer an approval. `answer` takes `"approve"`, `"reject"` or `"later"` (only for manual approvals and interrupted steps) for approvals, and an available agent's id, or `null` for the built-in agent, for agent questions. `questionId` is accepted for `question_id`.
 - `stop` stops the run: `"pause"` (the default) leaves it `paused`, to resume; `"cancel"` ends it as `canceled`.
-- A command that cannot be followed (not JSON, no such open question, a wrong answer) gets a `control_error` event with the `message` and the `line`; the run goes on.
+- A command that cannot be followed (not JSON, not UTF-8, no such open question, a wrong answer) gets a `control_error` event with the `message` and the `line`; the run goes on, and so does reading commands.
 - Closing stdin pauses the run, as `stop` does, and closes the open question. Keep stdin open for as long as the run should go on.
 
 An interrupted-step question comes before `run_started`. Answer `"approve"` to rerun that step, `"reject"` to skip it without rejecting the run, or `"later"` to leave the run as it was and exit `3`. `--approve` does not answer these questions; use `--rerun-step` or `--skip-step` to decide up front.

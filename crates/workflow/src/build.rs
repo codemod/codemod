@@ -261,37 +261,98 @@ pub fn module_class(specifier: &str) -> Result<ModuleClass, String> {
     if PURE_BUILTINS.contains(&bare) {
         return Ok(ModuleClass::Pure);
     }
-    if specifier.starts_with("node:") || is_effectful_builtin(bare) {
+    if CALLBACK_BUILTINS.contains(&bare) {
         return Ok(ModuleClass::StepsOnly);
+    }
+    if specifier.starts_with("node:") || NODE_BUILTINS.contains(&bare) {
+        return Err(unavailable_module(specifier));
     }
     Ok(ModuleClass::Package)
 }
 
-fn is_effectful_builtin(name: &str) -> bool {
-    matches!(
-        name,
-        "child_process"
-            | "os"
-            | "process"
-            | "crypto"
-            | "timers"
-            | "timers/promises"
-            | "perf_hooks"
-            | "tty"
-            | "net"
-            | "http"
-            | "https"
-            | "http2"
-            | "dns"
-            | "dgram"
-            | "tls"
-            | "worker_threads"
-            | "cluster"
-            | "readline"
-            | "module"
-            | "v8"
-            | "vm"
-    )
+/// Built-in modules steps and callbacks may import besides
+/// [`PURE_BUILTINS`]: what their isolates have (`child_process` there only
+/// says to use `shell()`). `MODULES_IN_CALLBACKS` in the Node.js host's
+/// `runtime/guards.mts` lists the same.
+const CALLBACK_BUILTINS: &[&str] = &[
+    "crypto",
+    "os",
+    "perf_hooks",
+    "tty",
+    "module",
+    "child_process",
+    "console",
+];
+
+/// Node.js's other built-in modules: no workflow code has them, in the CLI
+/// or in the Node.js host. Any other `node:` module is refused too.
+const NODE_BUILTINS: &[&str] = &[
+    "async_hooks",
+    "cluster",
+    "constants",
+    "dgram",
+    "diagnostics_channel",
+    "dns",
+    "dns/promises",
+    "domain",
+    "http",
+    "http2",
+    "https",
+    "inspector",
+    "inspector/promises",
+    "net",
+    "path/posix",
+    "path/win32",
+    "assert/strict",
+    "process",
+    "punycode",
+    "querystring",
+    "readline",
+    "readline/promises",
+    "repl",
+    "stream",
+    "stream/consumers",
+    "stream/promises",
+    "sys",
+    "timers",
+    "timers/promises",
+    "tls",
+    "trace_events",
+    "util/types",
+    "v8",
+    "vm",
+    "wasi",
+    "worker_threads",
+];
+
+/// Why workflow code cannot import the built-in module `specifier`, and
+/// what to use instead: the words of `unavailableModule` in the Node.js
+/// host's `runtime/guards.mts`, which refuses the same modules.
+pub fn unavailable_module(specifier: &str) -> String {
+    let bare = specifier.strip_prefix("node:").unwrap_or(specifier);
+    let instead = match bare {
+        "net" | "http" | "https" | "http2" | "dns" | "dns/promises" | "dgram" | "tls" => {
+            "declare the request as a step, await step(\"label\", http(url, options)), so it is recorded and not sent again on resume".to_string()
+        }
+        "timers" | "timers/promises" => "wait between steps with await sleep(\"10s\")".to_string(),
+        "worker_threads" | "cluster" => {
+            "run commands with await step(\"label\", shell(command))".to_string()
+        }
+        _ => {
+            let names = |list: &[&str]| {
+                list.iter()
+                    .map(|name| format!("node:{name}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            format!(
+                "the built-in modules it may import are {}, and in steps and callbacks also {}",
+                names(PURE_BUILTINS),
+                names(CALLBACK_BUILTINS)
+            )
+        }
+    };
+    format!("'{specifier}' is not available to workflow code: {instead}")
 }
 
 #[derive(Debug, Clone)]

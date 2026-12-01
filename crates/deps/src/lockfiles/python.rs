@@ -57,26 +57,28 @@ pub fn uv(text: &str) -> Result<Graph, String> {
                 sections.push((Some(group), kind));
             }
         }
-        let mut ranges = HashMap::new();
+        // A requirement split by environment markers is listed once per
+        // marker, so a name can have several ranges.
+        let mut ranges = HashMap::<(String, Kind), Vec<String>>::new();
         for requirement in array(metadata.and_then(|m| m.get("requires-dist"))) {
             let kind = match requirement.get("marker").and_then(Value::as_str) {
                 Some(marker) if marker.contains("extra ==") => Kind::Optional,
                 _ => Kind::Prod,
             };
-            ranges.insert(
-                (normalize(str_of(requirement.get("name"))), kind),
-                specifier(&requirement),
-            );
+            ranges
+                .entry((normalize(str_of(requirement.get("name"))), kind))
+                .or_default()
+                .push(specifier(&requirement));
         }
         for group in table(metadata.and_then(|m| m.get("requires-dev")))
             .into_iter()
             .map(|(_, v)| v)
         {
             for requirement in array(Some(&group)) {
-                ranges.insert(
-                    (normalize(str_of(requirement.get("name"))), Kind::Dev),
-                    specifier(&requirement),
-                );
+                ranges
+                    .entry((normalize(str_of(requirement.get("name"))), Kind::Dev))
+                    .or_default()
+                    .push(specifier(&requirement));
             }
         }
 
@@ -88,8 +90,12 @@ pub fn uv(text: &str) -> Result<Graph, String> {
                 let to = resolve(&graph, &by_name, &name, version);
                 // A third-party package's requirements are not in uv.lock.
                 let range = is_workspace
-                    .then(|| ranges.get(&(name.clone(), kind)).cloned())
-                    .flatten();
+                    .then(|| ranges.get(&(name.clone(), kind)))
+                    .flatten()
+                    .map(|ranges| {
+                        let version = to.map(|to| graph.nodes[to].version.as_str());
+                        matching_ranges(ranges, version)
+                    });
                 graph.edge(from, to, &name, range, kind);
             }
         }
@@ -144,9 +150,22 @@ pub fn poetry(text: &str, read: ReadFile) -> Result<Graph, String> {
             field("version").unwrap_or(UNVERSIONED),
             ".",
         );
+        // A requirement split by environment markers is listed once per
+        // marker: those that resolve to one locked version are one edge
+        // with every range.
+        let mut edges: Vec<(String, Kind, Option<usize>, Vec<String>)> = Vec::new();
         for (name, range, kind) in pyproject_dependencies(&manifest) {
             let to = resolve_range(&graph, &by_name, &name, &range);
-            graph.edge(root, to, &name, Some(range), kind);
+            match edges
+                .iter_mut()
+                .find(|(n, k, t, _)| *n == name && *k == kind && *t == to)
+            {
+                Some((_, _, _, ranges)) => ranges.push(range),
+                None => edges.push((name, kind, to, vec![range])),
+            }
+        }
+        for (name, kind, to, ranges) in edges {
+            graph.edge(root, to, &name, Some(alternatives(&ranges)), kind);
         }
     }
     Ok(graph)
@@ -346,6 +365,31 @@ fn resolve_range(
         .find(|&&id| satisfies(Ecosystem::Pypi, range, &graph.nodes[id].version) == Some(true))
         .or(candidates.first())
         .copied()
+}
+
+/// Of a name's ranges, those `version` meets joined by `||`; all of them
+/// when it meets none or is unknown.
+fn matching_ranges(ranges: &[String], version: Option<&str>) -> String {
+    let met: Vec<String> = ranges
+        .iter()
+        .filter(|range| version.is_some_and(|v| satisfies(Ecosystem::Pypi, range, v) == Some(true)))
+        .cloned()
+        .collect();
+    alternatives(if met.is_empty() { ranges } else { &met })
+}
+
+/// Ranges as one, joined by `||` without repeats; `*` when any is.
+fn alternatives(ranges: &[String]) -> String {
+    if ranges.iter().any(|range| range == ANY) {
+        return ANY.to_string();
+    }
+    let mut unique: Vec<&str> = Vec::new();
+    for range in ranges {
+        if !unique.contains(&range.as_str()) {
+            unique.push(range);
+        }
+    }
+    unique.join(" || ")
 }
 
 fn specifier(requirement: &Value) -> String {

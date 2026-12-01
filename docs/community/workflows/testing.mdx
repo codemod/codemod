@@ -247,7 +247,7 @@ YAML workflows always run with the CLI.
 
 | Field | What it holds |
 | --- | --- |
-| `status` | `"succeeded"`, `"failed"`, `"canceled"`, `"awaiting-approval"`, or `"stopped"` |
+| `status` | `"succeeded"`, `"failed"`, `"canceled"`, `"paused"`, `"rejected"`, `"awaiting-approval"`, or `"stopped"` |
 | `ok` | Whether the run succeeded, or stopped at its `until` step |
 | `output`, `error` | What the workflow returned (or gave `fail()`), and why it failed |
 | `exitCode` | The exit code the workflow gave `fail()` (2 by default); `null` when it did not call it |

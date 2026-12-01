@@ -119,6 +119,13 @@ the `release_metadata` job) that sends stable `codemod-cli@1.18.x` tags to `v1`
 **before** pushing a security release tag. A workflow at an older tag commit may
 still publish to `latest`.
 
+Also carry over the npm launcher change from `crates/cli/npm/codemod` (commit
+`3549b04ed`): on 1.x, `shouldBootstrapLatestNoCommand` re-runs a bare `codemod`
+(no arguments) as `codemod@latest`, so once 2.0 is on `latest` a bare
+`npx codemod@v1` or `npx codemod@1.18.x` starts 2.0. Patched 1.18.x releases
+should run their own binary instead (skip the bootstrap for every 1.18.x
+release, or bootstrap `codemod@v1`), with a launcher test.
+
 ```bash
 # Set this to the new, unpublished patch version on the 1.x maintenance branch.
 patch='1.18.PATCH'

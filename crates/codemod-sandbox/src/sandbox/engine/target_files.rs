@@ -158,6 +158,52 @@ impl TargetFiles {
             .map_err(|e| format!("files.create('{path}'): {e}"))
     }
 
+    /// 1.x `fs.writeFileSync`: a new file, or new text for one there.
+    /// The change is the step's, committed with its other changes.
+    pub fn write(&self, path: &str, text: String) -> std::result::Result<(), String> {
+        let full = self.resolve(path)?;
+        match self.kind(&full, true)? {
+            "missing" => self.create(path, text),
+            "file" => {
+                let (_, taken) = self
+                    .pending
+                    .take(&full)
+                    .map_err(|e| format!("EIO: writeFile('{path}'): {e}"))?;
+                if taken.set(text) {
+                    Ok(())
+                } else {
+                    Err(format!("EIO: writeFile('{path}'): the step is over"))
+                }
+            }
+            _ => Err(format!(
+                "EISDIR: illegal operation on a directory, open '{path}'"
+            )),
+        }
+    }
+
+    /// 1.x `fs.unlinkSync`: delete a file, when the step commits.
+    pub fn remove(&self, path: &str) -> std::result::Result<(), String> {
+        let full = self.resolve(path)?;
+        match self.kind(&full, false)? {
+            "file" => {}
+            "missing" => {
+                return Err(format!(
+                    "ENOENT: no such file or directory, unlink '{path}'"
+                ))
+            }
+            _ => return Err(format!("EPERM: operation not permitted, unlink '{path}'")),
+        }
+        let (_, taken) = self
+            .pending
+            .take(&full)
+            .map_err(|e| format!("EIO: unlink('{path}'): {e}"))?;
+        if taken.delete() {
+            Ok(())
+        } else {
+            Err(format!("EIO: unlink('{path}'): the step is over"))
+        }
+    }
+
     pub fn list(&self, pattern: &str) -> std::result::Result<Vec<String>, String> {
         let pattern = pattern.replace('\\', "/");
         if pattern.starts_with('/')
@@ -317,6 +363,14 @@ fn directory(ctx: Ctx<'_>, path: String) -> Result<String> {
     })
 }
 
+fn write(ctx: Ctx<'_>, path: String, text: String) -> Result<()> {
+    with_files(&ctx, |files| files.write(&path, text))
+}
+
+fn remove(ctx: Ctx<'_>, path: String) -> Result<()> {
+    with_files(&ctx, |files| files.remove(&path))
+}
+
 fn mkdir(ctx: Ctx<'_>, path: String) -> Result<()> {
     // Legacy mkdir only validates the target boundary. If a later write is
     // recorded, its parent directories are created when the step commits.
@@ -356,6 +410,8 @@ impl ModuleDef for CompatFsHost {
             .declare("kind")?
             .declare("directory")?
             .declare("mkdir")?
+            .declare("write")?
+            .declare("remove")?
             .declare("defer")?;
         Ok(())
     }
@@ -365,6 +421,8 @@ impl ModuleDef for CompatFsHost {
             .export("kind", Func::from(kind))?
             .export("directory", Func::from(directory))?
             .export("mkdir", Func::from(mkdir))?
+            .export("write", Func::from(write))?
+            .export("remove", Func::from(remove))?
             .export("defer", Func::from(Async(defer)))?;
         Ok(())
     }
@@ -389,6 +447,42 @@ mod tests {
         transaction.finish(false);
         assert!(!files.exists("dir").unwrap());
         assert!(files.created().is_empty());
+    }
+
+    /// The 1.x fs shim's writes: new text for a file there, and deletes,
+    /// both kept for the commit and gone with a failed transaction.
+    #[test]
+    fn writes_overwrite_and_removes_delete_in_their_transaction() {
+        let target = tempfile::tempdir().unwrap();
+        std::fs::write(target.path().join("a.txt"), "old").unwrap();
+        let pending = PendingFiles::default();
+        let files = TargetFiles::new(target.path().to_path_buf(), pending.clone());
+        let transaction = pending.begin();
+        files.write("a.txt", "new".to_string()).unwrap();
+        assert_eq!(files.read("a.txt").unwrap(), "new");
+        files.write("b.txt", "b".to_string()).unwrap();
+        files.write("b.txt", "bb".to_string()).unwrap();
+        assert_eq!(files.read("b.txt").unwrap(), "bb");
+        files.remove("a.txt").unwrap();
+        assert!(!files.exists("a.txt").unwrap());
+        assert!(files.remove("a.txt").unwrap_err().starts_with("ENOENT"));
+        assert!(files.list("*.txt").unwrap() == ["b.txt"]);
+        files.write("a.txt", "again".to_string()).unwrap();
+        assert_eq!(files.read("a.txt").unwrap(), "again");
+        files.remove("a.txt").unwrap();
+        assert_eq!(pending.deleted().len(), 1);
+        assert!(files
+            .write(".", String::new())
+            .unwrap_err()
+            .starts_with("EISDIR"));
+        transaction.finish(false);
+        assert_eq!(files.read("a.txt").unwrap(), "old");
+        assert!(!files.exists("b.txt").unwrap());
+        assert!(pending.deleted().is_empty());
+        assert_eq!(
+            std::fs::read_to_string(target.path().join("a.txt")).unwrap(),
+            "old"
+        );
     }
 
     #[cfg(unix)]

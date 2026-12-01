@@ -157,17 +157,19 @@ impl Command {
     }
 }
 
-async fn send_failure_event(
-    telemetry: &TelemetrySenderMutex,
-    codemod_name: &str,
-    error_message: &str,
-) {
+/// `failure` is a fixed description of the kind of failure, never an
+/// error's text (it quotes paths, responses and parameters); a local
+/// package is sent without its path.
+async fn send_failure_event(telemetry: &TelemetrySenderMutex, codemod_name: &str, failure: &str) {
     send_telemetry_event(
         telemetry,
         BaseEvent {
             kind: "failedToExecuteCommand".to_string(),
             properties: HashMap::from([
-                ("codemodName".to_string(), codemod_name.to_string()),
+                (
+                    "codemodName".to_string(),
+                    super::run_telemetry::telemetry_package_name(codemod_name),
+                ),
                 ("cliVersion".to_string(), CLI_VERSION.to_string()),
                 (
                     "commandName".to_string(),
@@ -175,7 +177,7 @@ async fn send_failure_event(
                 ),
                 ("os".to_string(), std::env::consts::OS.to_string()),
                 ("arch".to_string(), std::env::consts::ARCH.to_string()),
-                ("errorMessage".to_string(), error_message.to_string()),
+                ("errorMessage".to_string(), failure.to_string()),
             ]),
         },
     )
@@ -233,7 +235,7 @@ pub async fn handler(
         }
         Err(e) => {
             let error_msg = format!("Registry error: {}", e);
-            send_failure_event(&telemetry, &args.package, &error_msg).await;
+            send_failure_event(&telemetry, &args.package, "registry error").await;
             return Err(anyhow::anyhow!("{}", error_msg));
         }
     };
@@ -275,15 +277,13 @@ pub async fn handler(
     ) {
         Ok(selected) => selected,
         Err(error) => {
-            let error_msg = error.to_string();
-            send_failure_event(&telemetry, &canonical_codemod_name, &error_msg).await;
+            send_failure_event(&telemetry, &canonical_codemod_name, "no workflow selected").await;
             return Err(error);
         }
     };
     if !workflow_path.exists() {
         let error = missing_workflow_error(&args.package, &workflow_path);
-        let error_msg = error.to_string();
-        send_failure_event(&telemetry, &canonical_codemod_name, &error_msg).await;
+        send_failure_event(&telemetry, &canonical_codemod_name, "missing workflow file").await;
         return Err(error);
     }
 
@@ -299,7 +299,12 @@ pub async fn handler(
         }
         Ok(v1_delegate::Engine::V2) => {}
         Err(error) => {
-            send_failure_event(&telemetry, &canonical_codemod_name, &error.to_string()).await;
+            send_failure_event(
+                &telemetry,
+                &canonical_codemod_name,
+                "could not tell the package's engine",
+            )
+            .await;
             return Err(error);
         }
     }
@@ -517,6 +522,16 @@ async fn run_on_v1(
         spec.version = Some(resolved.version.clone());
         butterflow_core::registry::format_package_spec(&spec)
     };
+    let interactive = crate::utils::interactive::is_interactive(args.flags.no_interactive);
+    // codemod 1.x asks nothing before a step runs: the trust decision this
+    // version makes for a registry package is made here.
+    if let Some(refusal) = v1_delegate::unattended_refusal(
+        butterflow_core::registry::is_local_source(&args.package),
+        interactive,
+        args.start.approve_all(),
+    ) {
+        return Err(anyhow!("{refusal}"));
+    }
     // One line, on stderr so `--format jsonl` stays clean.
     eprintln!("{}", style(v1_delegate::DEPRECATION_NOTE).yellow());
     let (binary, downloaded) = v1_delegate::resolve_binary().await?;
@@ -544,7 +559,7 @@ async fn run_on_v1(
         allow_fs: args.flags.allow_fs,
         allow_fetch: args.flags.allow_fetch,
         allow_child_process: args.flags.allow_child_process,
-        no_interactive: !crate::utils::interactive::is_interactive(args.flags.no_interactive),
+        no_interactive: !interactive,
         agent: args.flags.agent.clone(),
         install_skill: args.flags.install_skill,
         jsonl: args.flags.format == OutputFormat::Jsonl,

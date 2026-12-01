@@ -10,6 +10,7 @@ import * as updateImportersTransform from "./src/update-importers.ts";
 import { jssgFile, jssgWouldChange } from "codemod/compat";
 
 type Params = Record<string, string>;
+type JssgResult = string | { edit?: unknown; data?: unknown } | null | void;
 
 const typescriptFiles = {
   include: ["**/*.js", "**/*.ts"],
@@ -21,8 +22,10 @@ export default async function main({ params, target }: WorkflowContext<Params>) 
   await step(
     "Rewrite rmdir",
     forEachFile(typescriptFiles, (file) => {
-      const out = rmdirTransform(parse(file));
-      if (typeof out === "string") file.write(out);
+      const result = rmdirTransform(parse(file)) as JssgResult;
+      if (typeof result === "string") return file.write(result);
+      if (typeof result?.edit === "string") file.write(result.edit);
+      return result?.data;
     }),
   );
   await step(
@@ -34,12 +37,14 @@ export default async function main({ params, target }: WorkflowContext<Params>) 
         capabilities: ["child_process", "fs"],
       },
       async (file) => {
-        const out = await removeDependenciesTransform(parse(file), {
+        const result = (await removeDependenciesTransform(parse(file), {
           params,
           language: "json",
           targetDir: target,
-        });
-        if (typeof out === "string") file.write(out);
+        })) as JssgResult;
+        if (typeof result === "string") return file.write(result);
+        if (typeof result?.edit === "string") file.write(result.edit);
+        return result?.data;
       },
     ),
   );

@@ -67,6 +67,25 @@ pub(super) fn failure_category(
     }
 }
 
+/// What telemetry calls a package: its registry name, or `local package`
+/// for one run from a directory, whose path may name the person's
+/// directories (and Scarf puts properties in a URL's query string).
+pub(super) fn telemetry_package_name(name: &str) -> String {
+    let path = std::path::Path::new(name);
+    let local = butterflow_core::registry::is_local_source(name)
+        || matches!(name, "." | "..")
+        || name.starts_with('~')
+        || name.contains('\\')
+        || path.is_absolute()
+        // `C:...` on Windows.
+        || name.as_bytes().get(1) == Some(&b':');
+    if local {
+        "local package".to_string()
+    } else {
+        name.to_string()
+    }
+}
+
 struct NestedRunProperties {
     root_execution_id: String,
     root_codemod_name: String,
@@ -125,7 +144,10 @@ impl CodemodRunTelemetry {
 
     fn common_properties(&self) -> HashMap<String, String> {
         let mut properties = HashMap::from([
-            ("codemodName".to_string(), self.codemod_name.clone()),
+            (
+                "codemodName".to_string(),
+                telemetry_package_name(&self.codemod_name),
+            ),
             ("packageVersion".to_string(), self.package_version.clone()),
             ("executionId".to_string(), self.execution_id.clone()),
             ("cliVersion".to_string(), CLI_VERSION.to_string()),
@@ -146,7 +168,7 @@ impl CodemodRunTelemetry {
             );
             properties.insert(
                 "rootCodemodName".to_string(),
-                nested.root_codemod_name.clone(),
+                telemetry_package_name(&nested.root_codemod_name),
             );
             properties.insert(
                 "dependencyDepth".to_string(),
@@ -154,16 +176,23 @@ impl CodemodRunTelemetry {
             );
             properties.insert(
                 "dependencyPath".to_string(),
-                nested.dependency_path.join(" > "),
+                nested
+                    .dependency_path
+                    .iter()
+                    .map(|name| telemetry_package_name(name))
+                    .collect::<Vec<_>>()
+                    .join(" > "),
             );
             let parent_codemod_name = nested
                 .dependency_path
                 .iter()
                 .rev()
                 .nth(1)
-                .cloned()
-                .unwrap_or_else(|| nested.root_codemod_name.clone());
-            properties.insert("parentCodemodName".to_string(), parent_codemod_name);
+                .unwrap_or(&nested.root_codemod_name);
+            properties.insert(
+                "parentCodemodName".to_string(),
+                telemetry_package_name(parent_codemod_name),
+            );
         }
         properties
     }
@@ -409,6 +438,41 @@ mod tests {
             failure_category(&Err(anyhow::anyhow!("cannot read {sentinel}"))),
             "the run could not start"
         );
+    }
+
+    /// Runs of a local directory never send its path: Scarf puts event
+    /// properties in a URL's query string.
+    #[test]
+    fn a_local_package_is_named_without_its_path() {
+        for local in [
+            "./my-codemod",
+            "../codemods/x",
+            "/Users/someone/private/codemod",
+            "~/codemod",
+            ".",
+            "C:\\Users\\someone\\codemod",
+        ] {
+            assert_eq!(telemetry_package_name(local), "local package", "{local}");
+        }
+        for registry in ["@codemod/react/19/migration-recipe", "my-codemod@1.2.3"] {
+            assert_eq!(telemetry_package_name(registry), registry);
+        }
+        let telemetry = CodemodRunTelemetry::new(
+            "/Users/someone/private/codemod".to_string(),
+            "1.0.0".to_string(),
+            "execution".to_string(),
+            None,
+            false,
+        );
+        let started = telemetry.started_event();
+        assert_eq!(
+            started.properties.get("codemodName").map(String::as_str),
+            Some("local package")
+        );
+        assert!(started
+            .properties
+            .values()
+            .all(|value| !value.contains("someone")));
     }
 
     #[test]

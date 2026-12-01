@@ -550,6 +550,8 @@ packages:
 
 #[path = "specs/javascript.rs"]
 mod javascript;
+#[path = "specs/lockfile_inputs.rs"]
+mod lockfile_inputs;
 #[path = "specs/python.rs"]
 mod python;
 #[path = "specs/workspaces.rs"]

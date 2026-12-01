@@ -212,14 +212,38 @@ pub fn known_models(provider: &str) -> Vec<String> {
     }
 }
 
-/// Where System One's API is: `TYPESAFE_BASE_URL` (as `ask` of `codemod/ai`
-/// reads it), else TypeSafe's.
-pub fn systemone_base_url() -> String {
-    std::env::var("TYPESAFE_BASE_URL")
-        .ok()
-        .map(|url| url.trim().trim_end_matches('/').to_string())
-        .filter(|url| !url.is_empty())
-        .unwrap_or_else(|| "https://api.typesafe.ai".to_string())
+/// The request that lists the models of `chosen`'s provider: the URL and the
+/// header carrying the key, if there is one. Resolved as `ask` of
+/// `codemod/ai` resolves a call when the person chose `chosen` (`--model`,
+/// or saved), so the key sent is that provider's, to that provider's API
+/// root: `DECISION_API_KEY` only when the `DECISION_*` settings are for it.
+/// `None` for a provider without a list (only System One has one).
+pub fn model_listing(
+    chosen: &DecisionModel,
+    env: &codemod_workflow::assess::config::Env,
+) -> Option<(String, Option<(String, String)>)> {
+    use codemod_workflow::assess::config::{resolve, Layers};
+    use codemod_workflow::assess::{ModelPreference, Provider};
+
+    let layers = Layers {
+        workflow: ModelPreference::default(),
+        user: ModelPreference {
+            provider: Some(chosen.provider.clone()),
+            model: Some(chosen.model.clone()),
+        },
+    };
+    let settings = resolve(&ModelPreference::default(), &layers, env).ok()?;
+    if settings.provider != Provider::SystemOne {
+        return None;
+    }
+    let header = settings.api_key.as_ref().map(|key| {
+        if settings.auth_header == "authorization" {
+            ("authorization".to_string(), format!("Bearer {key}"))
+        } else {
+            (settings.auth_header.clone(), key.clone())
+        }
+    });
+    Some((format!("{}/v1/models", settings.base_url), header))
 }
 
 /// The model names in a `GET /v1/models` answer: OpenAI's shape
@@ -244,21 +268,21 @@ pub fn parse_model_list(body: &Value) -> Vec<String> {
     names
 }
 
-/// The models a provider lists, asking its API; `None` when it cannot say.
-pub async fn fetch_models(provider: &str) -> Option<Vec<String>> {
-    if provider != DEFAULT_DECISION_PROVIDER {
-        return None;
-    }
+/// The models `chosen`'s provider lists, asking its API ([`model_listing`]);
+/// `None` when it cannot say.
+pub async fn fetch_models(chosen: &DecisionModel) -> Option<Vec<String>> {
+    // Variables that are not UTF-8 are not read (`std::env::vars` panics).
+    let env = std::env::vars_os()
+        .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
+        .collect();
+    let (url, header) = model_listing(chosen, &env)?;
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(3))
         .build()
         .ok()?;
-    let mut request = client.get(format!("{}/v1/models", systemone_base_url()));
-    if let Some(key) = ["TYPESAFE_API_KEY", "DECISION_API_KEY"]
-        .iter()
-        .find_map(|name| std::env::var(name).ok().filter(|key| !key.is_empty()))
-    {
-        request = request.bearer_auth(key);
+    let mut request = client.get(url);
+    if let Some((name, value)) = header {
+        request = request.header(name, value);
     }
     let body: Value = request
         .send()
@@ -433,6 +457,57 @@ mod tests {
         );
         assert!(DecisionModel::parse("systemone/").is_err());
         assert!(DecisionModel::parse("").is_err());
+    }
+
+    /// Listing System One's models sends System One's key to System One's
+    /// API, and `DECISION_API_KEY` only when the `DECISION_*` settings are
+    /// for it: never another provider's key.
+    #[test]
+    fn listing_models_sends_only_the_chosen_providers_key() {
+        let env = |pairs: &[(&str, &str)]| -> codemod_workflow::assess::config::Env {
+            pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect()
+        };
+        let systemone = DecisionModel::default();
+        let (url, header) = model_listing(&systemone, &env(&[])).unwrap();
+        assert_eq!(url, "https://api.typesafe.ai/v1/models");
+        assert_eq!(header, None);
+
+        // An Azure OpenAI key, named as such, stays with OpenAI.
+        let azure = env(&[
+            ("DECISION_PROVIDER", "openai"),
+            ("DECISION_API_KEY", "azure-key"),
+            ("DECISION_BASE_URL", "https://example.openai.azure.com"),
+            ("DECISION_AUTH_HEADER", "api-key"),
+        ]);
+        let (url, header) = model_listing(&systemone, &azure).unwrap();
+        assert_eq!(url, "https://api.typesafe.ai/v1/models");
+        assert_eq!(header, None);
+        let mut with_typesafe = azure.clone();
+        with_typesafe.insert("TYPESAFE_API_KEY".into(), "ts-key".into());
+        let (_, header) = model_listing(&systemone, &with_typesafe).unwrap();
+        assert_eq!(
+            header,
+            Some(("authorization".to_string(), "Bearer ts-key".to_string()))
+        );
+
+        // DECISION_* for System One, through a proxy.
+        let proxy = env(&[
+            ("DECISION_API_KEY", "proxy-key"),
+            ("DECISION_BASE_URL", "https://proxy.example/"),
+        ]);
+        let (url, header) = model_listing(&systemone, &proxy).unwrap();
+        assert_eq!(url, "https://proxy.example/v1/models");
+        assert_eq!(
+            header,
+            Some(("authorization".to_string(), "Bearer proxy-key".to_string()))
+        );
+
+        // OpenAI has no list to fetch: nothing is sent.
+        let openai = DecisionModel::parse("openai/gpt-6-luna").unwrap();
+        assert_eq!(model_listing(&openai, &proxy), None);
     }
 
     #[test]

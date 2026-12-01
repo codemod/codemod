@@ -7,6 +7,14 @@ The 2.0 alphas are tagged `cli-2.0.0-alpha.N` and published to npm under the `al
 ## [Unreleased]
 
 - *(workflow)* On Windows, a tagged `shell\`…\`` template with substitutions is refused before it runs: its quoting is POSIX-only in 2.0. A plain-string `shell(command)` still runs.
+- *(workflow)* Node.js built-in modules workflow code can't use (`node:http`, `node:net`, `node:worker_threads`, ...) are a build error, and fail the same way under `codemod/testing` on Node.js.
+- *(workflow)* `DECISION_*` settings without `DECISION_PROVIDER` apply only to the provider you chose, never to one a package or `ask()` call picks. `DECISION_MAX_CALLS` caps decision-model requests; nested codemods can call `ask()`.
+- *(workflow)* A step awaiting a promise that never settles stops at its timeout, cancel, Ctrl-C or SIGTERM. A non-UTF-8 environment variable no longer crashes runs.
+- *(security)* Multi-line secrets stay out of step logs and the journal; resume reads recorded environment values from any variable; `@secret` is found on inline and imported parameter types, and an unrecognised tag stops the run.
+- *(ast-grep)* `astGrep` counts per rule by default (`matchesByRule`); per-file counts need `byFile: true`. Duplicate rule ids are refused, and `severity: off` rules don't run.
+- *(deps)* `dependencies()` edits keep one declaration on rename, follow catalog anchors, skip non-registry ranges, update overrides, and `needsInstall()` sees catalog bumps. Lockfile parsing handles pnpm 5.x keys, marker-split Python requirements and Poetry ranges.
+- *(cli)* `workflow upgrade` handles paths with glob characters and changes nothing when a plan can't be applied; 1.x `fs` overwrites and deletes as 1.x did; `--v1` checks the cached binary and needs `--approve` for unattended registry packages. Terminal approvals offer Approve / Reject / Decide later.
+- *(cli)* Every registry and auth request sends the CLI User-Agent; telemetry sends no error text or local paths, and no notice when opted out.
 
 ## [cli-2.0.0-alpha.11] - 2026-11-26
 

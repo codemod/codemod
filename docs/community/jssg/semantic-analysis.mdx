@@ -248,7 +248,7 @@ Configure semantic analysis mode (`semantic_analysis` in legacy YAML). Can be:
 - `{ mode: "workspace", root: "./path" }` — Workspace-wide with a custom root, which must be a directory inside the target
 - `"none"` — No analysis
 
-Semantic analysis reads only files inside the target.
+`definition()` and `references()` return only files inside the target, also when a symbolic link inside it points out of it. They aren't a read boundary: to follow imports, the JavaScript and TypeScript provider can still read a file an import resolves to outside the target (through `tsconfig.json` `paths` or a link), and leaves it out of what it returns.
 </ParamField>
 
 **Run the workflow:**

@@ -85,7 +85,7 @@ await step("Install", shell("pnpm install"), { retries: 2, timeout: "10m" });
 |---|---|---|
 | `retries` | `0` | Run the step again when it fails, up to this many more times. The workflow sees only the last failure. |
 | `retryDelay` | `"1s"` | How long to wait before each retry. |
-| `timeout` | none | Stop the step and fail it when one attempt takes longer. A shell command is terminated, and file changes not yet written are dropped. |
+| `timeout` | none | Stop the step and fail it when one attempt takes longer. A shell command is terminated, and file changes not yet written are dropped. Code that awaits a promise nothing settles is stopped too, as it is when the run is canceled. |
 
 Durations are milliseconds or a number with a unit: `"500ms"`, `"30s"`, `"10m"`, `"1h"`, `"2d"`.
 
@@ -221,7 +221,7 @@ reduced; // { "app": 12, "ui": 3 }
 ```
 
 - Use it when there are many files: without a reducer, every output is kept until the step ends and is held in the workflow's memory as `outputs`. With one, each output is folded as its file finishes, so only the result is kept.
-- Outputs are folded in path order, whatever order files finish in, so the result is the same on every run and a reducer may depend on the order. Outputs of files that finish early wait for those before them, and workers stay at most about a thousand files ahead of the reducer (a few `concurrency`-sized batches per worker, when that is more), so what waits stays small.
+- Outputs are folded in path order, whatever order files finish in, so the result is the same on every run, dry or not, and a reducer may depend on the order. Path order compares a directory at a time: `a/x.ts` comes before `a-b/x.ts`. Outputs of files that finish early wait for those before them, and workers stay at most about a thousand files ahead of the reducer (a few `concurrency`-sized batches per worker, when that is more), so what waits stays small.
 - Files that return nothing, and files whose callback throws, are not folded; the latter are in `failures`, as without a reducer.
 - `initial` must be JSON, and so must the reducer's result. The reducer may be async.
 - Write the reducer inline or [import it](#imported-callbacks) from its own file (type it with `FileReducer<Result, Output>`). With the CLI it runs in an isolate of its own (on the Node.js host, in the same process as the callbacks, so don't share module state between them), with the same rules for outside variables as callbacks; captured variables, the reducer and `initial` are part of the step, so changing them runs it again on resume.
@@ -248,8 +248,10 @@ Everything else that reaches outside fails with the step to use instead:
 | reading `process.env` | every variable is `undefined`: callbacks get none of the machine's environment, but keep `process.cwd()` and `process.argv` | pass values as [parameters](#parameters); a step takes variables with `shell(command, { env })` or an `http()` header `{ env: "NAME" }` |
 | importing a data file (`.yaml`) from outside the workflow's package | `cannot be imported` | keep the file in the package; JavaScript and TypeScript import from anywhere |
 | `setTimeout`, `setInterval`, `setImmediate` | `setTimeout is not available …` | [`sleep()`](#sleepduration) between steps |
+| importing `node:http`, `node:https`, `node:net`, `node:dns`, `node:tls`, `node:dgram` | `'node:https' is not available to workflow code …` | [`http()`](#http-requests) |
+| importing `node:timers`, `node:worker_threads`, `node:process`, `node:stream`, or another Node.js built-in module | `'node:stream' is not available to workflow code …` | the global `process`; [`sleep()`](#sleepduration) and [`shell()`](#shell-commands) steps |
 
-`fetch` and timers written in a workflow file are build errors, in the body and in callbacks, so the workflow fails before a run starts. `--allow-fs`, `--allow-fetch`, `--allow-child-process` and `capabilities` in `codemod.yaml` no longer give callbacks anything: the flags print a deprecation warning, and `codemod.yaml` capabilities are noted when the run starts. `codemod jssg run` and `codemod jssg test` on their own (outside a workflow) still take `--allow-*`.
+`fetch` and timers written in a workflow file are build errors, in the body and in callbacks, so the workflow fails before a run starts, and so is importing a built-in module no workflow code has. Callbacks may import `node:path`, `node:url`, `node:util`, `node:buffer`, `node:string_decoder`, `node:assert`, `node:events`, `node:zlib` and `node:stream/web` (which the body may import too), and `node:crypto`, `node:os`, `node:perf_hooks`, `node:tty`, `node:module`, `node:console` and `node:child_process` (whose functions fail as above); importing any other built-in module fails, also with `import()`, in the CLI and with `codemod/testing` on Node.js alike. `--allow-fs`, `--allow-fetch`, `--allow-child-process` and `capabilities` in `codemod.yaml` no longer give callbacks anything: the flags print a deprecation warning, and `codemod.yaml` capabilities are noted when the run starts. `codemod jssg run` and `codemod jssg test` on their own (outside a workflow) still take `--allow-*`.
 
 ### Target files
 
@@ -366,7 +368,7 @@ await step("Rename", forEachFile(astGrep({
 })));
 ```
 
-**Rules** are data: an object of the shape of an ast-grep YAML rule (`id`, `language`, `rule`, `fix`, `constraints`, `utils`, `transform`, ...), an array of them, or an imported YAML rule file. Import a YAML file with `import rules from "./rules/config.yml"` (no import attribute needed): the import gives the file's rule as an object, or an array when the file has several documents (`---`), and publishing includes the file. Rules can also be written in the workflow, or built from params and earlier results; they must be JSON (a function, a `RegExp` or a cycle in a rule is an error naming it; a field left `undefined` is left out). The rules are part of the step, so a changed rule runs the step again on resume. A YAML import is data anywhere: in the body, in callbacks, and in Node.js through `codemod/host`. The `AstGrepRule` type describes a rule, and `.yaml` imports are typed as rules.
+**Rules** are data: an object of the shape of an ast-grep YAML rule (`id`, `language`, `rule`, `fix`, `constraints`, `utils`, `transform`, ...), an array of them, or an imported YAML rule file. Import a YAML file with `import rules from "./rules/config.yml"` (no import attribute needed): the import gives the file's rule as an object, or an array when the file has several documents (`---`), and publishing includes the file. Rules can also be written in the workflow, or built from params and earlier results; they must be JSON (a function, a `RegExp` or a cycle in a rule is an error naming it; a field left `undefined` is left out). The rules are part of the step, so a changed rule runs the step again on resume. Each rule needs an `id` of its own: the step counts matches by rule id, so two rules with one id fail the step. A rule with `severity: off` is turned off, as `ast-grep scan` has it: it neither matches nor fixes. A YAML import is data anywhere: in the body, in callbacks, and in Node.js through `codemod/host`. The `AstGrepRule` type describes a rule, and `.yaml` imports are typed as rules.
 
 **The selector** is a glob, a list of globs, or an object with `include`, `exclude` and `containing`. Without `include`, the files of the rules' languages are selected; selected files of other languages are skipped, as no rule is for them. Each rule runs on the files with its language's extensions, parsed as that language: a `"typescript"` rule also runs on `.js`, `.mjs` and `.cjs` files, as TypeScript, and a `"tsx"` rule on `.jsx` files too. The callback options (`language`, `semanticAnalysis`, `capabilities`, `concurrency`) do not apply: each rule names its language, and rules have no semantic analysis.
 
@@ -377,15 +379,18 @@ const consoleToLogger = { id: "console-to-logger", language: "typescript", rule:
 await step("console.log → logger.info", forEachFile("src/**", astGrep(consoleToLogger, { repeat: true })));
 ```
 
-**Result:** `{ changes, matches, failures, matchesByFile }`, and `findings` when asked for. `matches` counts the matches of all the rules (with `repeat`, each fix once, plus the matches of rules without a fix); `failures` lists files that could not be read or parsed, or that kept changing. As with callbacks, the step is partial when some files fail, and fails when all do.
+**Result:** `{ changes, matches, failures, matchesByRule }`, plus `matchesByFile` and `findings` when asked for. `matches` counts the matches of all the rules (with `repeat`, each fix once, plus the matches of rules without a fix); `failures` lists files that could not be read or parsed, or that kept changing. As with callbacks, the step is partial when some files fail, and fails when all do.
 
 ```ts
 {
   changes: { written: string[]; renamed: { from: string; to: string }[]; deleted: string[] };
   matches: number;
   failures: { path: string; error: string }[];
-  // Per file, in path order; only files and rules with a match or a fix.
-  matchesByFile: { path: string; rules: { [ruleId: string]: { matched: number; fixed: number } } }[];
+  // Added up over the files, by rule; only rules with a match or a fix.
+  matchesByRule: { [ruleId: string]: { matched: number; fixed: number } };
+  // Only with astGrep(rules, { byFile: true }). Per file, in path order;
+  // only files and rules with a match or a fix.
+  matchesByFile?: { path: string; rules: { [ruleId: string]: { matched: number; fixed: number } } }[];
   // Only with astGrep(rules, { findings: true }).
   findings?: {
     records: {
@@ -404,7 +409,7 @@ await step("console.log → logger.info", forEachFile("src/**", astGrep(consoleT
 
 #### Counts per file and rule
 
-`matchesByFile` says what each rule did to each file. Paths are relative to the target. A file or a rule with no match and no fix has no entry, and neither has a file in `failures` (what it would have fixed is discarded with it), so the list stays as small as what the rules touched.
+`matchesByRule` says what each rule did, added up over the selected files. `astGrep(rules, { byFile: true })` also says it per file, as `matchesByFile`; without it, the step records a result the size of its rules, however many files it runs on. Paths are relative to the target. A file or a rule with no match and no fix has no entry, and a file in `failures` is not counted (what it would have fixed is discarded with it), so the lists stay as small as what the rules touched.
 
 - `matched`: the rule's matches on the first pass over the file: fixed ones, ones of a rule without a fix, and ones whose fix was skipped because it overlaps another. It is not what is left after the fixes.
 - `fixed`: the fixes applied, over every pass that changed the file. In a dry run, the fixes it would apply.
@@ -415,8 +420,10 @@ With an inline rule and one without a fix:
 const result = await step(forEachFile("src/**/*.ts", astGrep([
   { id: "no-var", language: "typescript", rule: { pattern: "var $A = $B" }, fix: "let $A = $B;" },
   { id: "todo", language: "typescript", rule: { pattern: "todo()" } }, // detects, no fix
-])));
+], { byFile: true })));
 // src/a.ts: "var x = 1;\ntodo();\n", src/b.ts: "todo();\n", src/c.ts: no match
+result.matchesByRule;
+// { "no-var": { matched: 1, fixed: 1 }, todo: { matched: 2, fixed: 0 } }
 result.matchesByFile;
 // [
 //   { path: "src/a.ts", rules: { "no-var": { matched: 1, fixed: 1 }, todo: { matched: 1, fixed: 0 } } },
@@ -433,7 +440,7 @@ const result = await step(forEachFile(astGrep([
   { id: "log", language: "javascript", rule: { pattern: "console.log($A)" }, fix: "logger.info($A)" },
   { id: "ab", language: "javascript", rule: { pattern: "a()" }, fix: "b()" },
   { id: "bc", language: "javascript", rule: { pattern: "b()" }, fix: "c()" },
-], { repeat: true })));
+], { repeat: true, byFile: true })));
 // a.js: "console.log(console.log(1));\na();\n" → "logger.info(logger.info(1));\nc();\n"
 result.matchesByFile;
 // [{ path: "a.js", rules: {
@@ -469,18 +476,18 @@ result.findings;
 
 - `range` is in UTF-8 bytes of the text that pass read, which after the first pass is not the file as it was. Within a pass, the rules of each language run one after another (a `typescript` and a `javascript` rule on a `.js` file), each on the text the one before left: `range` is into the text that `language`'s rules read.
 - With `repeat`, each pass that changed the file is listed, and then the last, which changed nothing: its records are what is left (a rule without a fix shows up on every pass).
-- There are at most 1000 records: the first ones in order of path, pass, language (as the rules first name them), range and rule id. `omitted` counts the rest. The counts in `matchesByFile` are exact whatever is left out.
+- There are at most 1000 records: the first ones in order of path, pass, language (as the rules first name them), range and rule id. `omitted` counts the rest. The counts in `matchesByRule` and `matchesByFile` are exact whatever is left out.
 - Records have no source text or metavariables.
 
 Without `findings`, nothing per match is kept: the step only adds up the counts.
 
 <Note>
-A resumed run replays a finished step's result as it was recorded. An `astGrep` step recorded by a 2.0 prerelease has no `matchesByFile` (nor `findings` or `reduced`), even though the types now say it does: check for it before using it, or start a new run to get the counts. Changing the step (its rules, selector or options) runs it again.
+A resumed run replays a finished step's result as it was recorded. An `astGrep` step recorded by a 2.0 prerelease has no `matchesByRule` (nor `matchesByFile`, `findings` or `reduced`), even though the types now say it does: check for it before using it, or start a new run to get the counts. Changing the step (its rules, selector or options) runs it again.
 </Note>
 
 #### Reducing per-file counts
 
-Give a [reducer](#reducing-outputs) after `astGrep(rules)` to fold each file's `matchesByFile` entry into one value, as a callback's outputs are folded: `forEachFile(selector, astGrep(rules), reducer, initial)`. The reducer gets each file's `{ path, rules }` and its path, in path order. Files with no match and no fix, and files that failed, are not folded; the counts are folded whatever `findings` leaves out. The result has the value as `reduced`, beside the counts (and `findings` when asked for).
+Give a [reducer](#reducing-outputs) after `astGrep(rules)` to fold each file's counts into one value, as a callback's outputs are folded: `forEachFile(selector, astGrep(rules), reducer, initial)`. The reducer gets each file's `{ path, rules }` (a `matchesByFile` entry, whether or not `byFile` lists them in the result) and its path, in path order. Files with no match and no fix, and files that failed, are not folded; the counts are folded whatever `findings` leaves out. The result has the value as `reduced`, beside the counts (and `findings` when asked for).
 
 ```ts
 const { reduced } = await step(forEachFile(
@@ -617,19 +624,20 @@ Steps without git can still run in parallel, before or after. Separate checkouts
 | `catalogs()` | `{ name, file, entries }` from `pnpm-workspace.yaml`, bun's `package.json`, and `.yarnrc.yml` |
 | `bump(name, range \| (d) => range, { kinds, in })`, `add(name, range, { to, kind })`, `remove(name, { kinds, in })`, `rename(from, to, { range, kinds, in })` | The edits, `{ file, package, name, kind, from, to }`, with what was left alone as `skipped` |
 | `edits` | Every edit made through this object |
+| `unreadable` | `{ file, error }` for each `package.json` that could not be read, which is not in `packages` |
 | `lockfiles`, `skipped` | Lockfiles read, and those that could not be (reads the lockfiles) |
 | `installed(name)`, `nodes(name?)`, `node(name, version?)`, `workspaces()`, `dependents(name, options)`, `chains({ from, to, kinds })` | As on the `dependencyGraph` graph; `from` and `to` also take a package or a name (reads the lockfiles) |
 | `needsInstall()` | Whether the lockfile is behind the manifests (reads the lockfiles) |
 
 A package has `name`, `version`, `dir`, `manifest`, `member` (the root or a declared workspace), and `declarations`, `declaration(name)`, `uses`, `add`, `bump`, `remove` and `rename`. A declaration has `package`, `name`, `range` as written, `kind`, `protocol` (`registry`, `catalog`, `workspace`, `alias` or `other`), `resolved` (a catalog ref's entry, a workspace ref's local version, an alias's range), `catalog`, `local`, `readable`, `accepts(version)`, `minVersion()` and `installed()`, which reads the lockfiles.
 
-Edits follow a `catalog:` ref into its catalog and edit the entry once, leave `workspace:` refs alone, keep an `npm:` alias's target, and change peer dependencies only when `kinds` names `"peer"`. They change only the text that changes, through the step's files: they are the step's file changes, shown and not written in a dry run, and later steps see them. They don't touch the lockfile, and `codemod/deps` doesn't run the package manager.
+Edits follow a `catalog:` ref into its catalog and edit the entry once (a YAML anchor stays, so its aliases follow), leave `workspace:` refs and ranges that don't come from the registry (`file:`, `link:`, git, URLs) alone, keep an `npm:` alias's target, and change peer dependencies only when `kinds` names `"peer"`. `bump`, `remove` and `rename` also set, remove or rename the root's overrides that pin the package by name (`overrides`, `resolutions`, `pnpm.overrides`, `pnpm-workspace.yaml`'s `overrides`); overrides they can't safely edit (selectors such as `foo>react` or `react@<18`, nested ones, `$name` references a remove would leave dangling) are listed in `skipped` with `reason: "override"`. With `in`, an edit changes nothing outside those packages: a catalog entry other packages share (`reason: "catalog"`) and the root's overrides are left and listed in `skipped`. `rename` to a name the package already declares removes the old declaration, and the existing one keeps its range unless `range` is given. They change only the text that changes, through the step's files: they are the step's file changes, shown and not written in a dry run, and later steps see them. They don't touch the lockfile, and `codemod/deps` doesn't run the package manager.
 
 Only npm-family manifests are read. Python manifests (`pyproject.toml`, `requirements*.txt`) and an `install()` step are not part of `dependencies()` yet.
 
 #### `dependencyGraph`
 
-`dependencyGraph` reads the target's `yarn.lock` (Yarn 1 and Yarn 2+), `pnpm-lock.yaml` (lockfile 6.0 and later), `package-lock.json` and `npm-shrinkwrap.json` (v1, v2 and v3), `bun.lock`, `Cargo.lock`, `uv.lock`, `poetry.lock` and `Pipfile.lock`, with each workspace's `package.json`, `Cargo.toml`, `pyproject.toml` or `Pipfile` for declared ranges and dependency kinds. A Yarn 1 project's workspaces are the directories its root `package.json`'s `workspaces` globs match. Bun's binary `bun.lockb` and Go lockfiles are not read.
+`dependencyGraph` reads the target's `yarn.lock` (Yarn 1 and Yarn 2+), `pnpm-lock.yaml` (lockfile 5.x and later), `package-lock.json` and `npm-shrinkwrap.json` (v1, v2 and v3), `bun.lock`, `Cargo.lock`, `uv.lock`, `poetry.lock` and `Pipfile.lock`, with each workspace's `package.json`, `Cargo.toml`, `pyproject.toml` or `Pipfile` for declared ranges and dependency kinds. A Yarn 1 project's workspaces are the directories its root `package.json`'s `workspaces` globs match. Bun's binary `bun.lockb` and Go lockfiles are not read.
 
 Python packages have the ecosystem `pypi`, and their names are normalized as PyPI does, so `Typing_Extensions` is `typing-extensions`. `Pipfile.lock` keeps no dependencies between packages, so only the packages the `Pipfile` names are reached from the project.
 
@@ -703,7 +711,7 @@ const ready = await step("Releases accepting React 19", async () => {
 });
 ```
 
-`semver` has `satisfies(version, range)` (`null` for ranges it cannot read, such as `workspace:`), `compare`, `gt`, `gte`, `lt`, `lte`, `isBreaking(from, to)`, `isPrerelease`, `minVersion(range)` (`"^18.2.0"` gives `"18.2.0"`), `major(versionOrRange)`, `coerce(text)` (`"v1.2"` gives `"1.2.0"`), `maxSatisfying(versions, range)` and `validRange(range)`. Pass `{ ecosystem: "cargo" }` for Cargo's rules, or `{ ecosystem: "pypi" }` for PEP 440, which also reads Poetry's `^1.2`, `~1.2` and `||`.
+`semver` has `satisfies(version, range)` (`null` for ranges it cannot read, such as `workspace:`), `compare`, `gt`, `gte`, `lt`, `lte`, `isBreaking(from, to)`, `isPrerelease`, `minVersion(range)` (`"^18.2.0"` gives `"18.2.0"`), `major(versionOrRange)`, `coerce(text)` (`"v1.2"` gives `"1.2.0"`), `maxSatisfying(versions, range)` and `validRange(range)`. Pass `{ ecosystem: "cargo" }` for Cargo's rules, or `{ ecosystem: "pypi" }` for PEP 440, which also reads Poetry's `^1.2`, `~1.2`, `1.2.*`, clauses split by spaces (`>=1.2 <2.0`) and `||` or `|`. `compare` sorts versions it cannot read after the ones it can.
 
 ### Shell commands
 
@@ -812,7 +820,7 @@ Its result holds the agent's final answer (`result`), its `sessionId`, `model` a
 | `systemPrompt` | Extra instructions. Agents with an option for them get them there; the others get them in front of the prompt |
 | `model` | A model name the agent understands |
 | `autonomy` | `"full"` (default): the agent edits files and runs commands without asking. `"read-only"`: the agent reads and answers only. The step fails before it starts when the agent cannot be kept read-only; see the table below |
-| `timeoutSeconds` | Stop the agent after this long |
+| `timeoutSeconds` | Stop the agent after this long. The built-in agent stops too, and so do the shell commands it started |
 
 When the agent fails, is stopped or runs out of time, the step fails; the step's output then says which session the agent had started and what it had used, when the agent reported them.
 On Windows, stopping an agent also stops the processes it started.
@@ -949,7 +957,8 @@ The answers are typed from the questions: `answers.smell` above is `"swallowed" 
 | `timeout` | `"60s"` | How long one request may take, in milliseconds or as a duration |
 
 - Imports are read from JavaScript and TypeScript files, resolved as TypeScript does (relative paths, `tsconfig.json` `paths`, package `exports`). Files outside the target and in `node_modules` are not shown. Other languages get the file and its `extra` files.
-- **Recorded with the step.** The answers are part of the step's result, so a resumed run replays a finished step instead of asking again. A step that failed asks again when it runs again.
+- **Recorded with the step.** The answers are part of the step's result, so a resumed run replays a finished step instead of asking again. A step that failed, or one the run stopped in (a crash in the middle of a `forEachFile`), asks again for every file when it runs again, and is billed again.
+- **A limit.** `DECISION_MAX_CALLS=<n>` caps the requests a run sends, across the codemods it runs; past it, each `ask()` fails before anything is sent. Retries of one request are not counted. There is no limit by default, and none on cost: each request is billed as the provider bills it.
 - **Dry runs ask too**: asking changes no files. A dry run of a workflow that calls `ask` costs the same requests as a real one.
 - **Rate limits.** At most 4 requests are in flight at once across the run (`DECISION_CONCURRENCY` changes it). Requests that hit a rate limit (429), time out or fail with a server error are retried up to 3 times, waiting as the server's `Retry-After` says, or 0.5 s doubling to 8 s.
 - **Usage.** A `forEachFile` step whose callback asked has `assessed: { assessments, calls, inputTokens, outputTokens }` in its result, and both kinds of steps log it.
@@ -977,29 +986,34 @@ The provider and model come from, first to last:
 
 A level that names a provider only lends its model to that provider: a call that switches to OpenAI does not take a System One model from your config.
 
+A nested codemod (`codemod("./child")`, or a registry package a step runs) can call `ask` even when the workflow that runs it does not. Its calls take its own package's `decision_model` in place of the outer workflow's, and are checked like any other call.
+
 Keys and endpoints come from the environment only:
 
 | Variable | |
 |---|---|
 | `TYPESAFE_API_KEY`, `OPENAI_API_KEY` | The provider's key |
-| `DECISION_API_KEY` | A key for the provider `DECISION_PROVIDER` names (or any, when it names none) |
+| `DECISION_API_KEY` | A key for the provider you chose: the one `DECISION_PROVIDER` names, else your `--model` or saved model's, else System One |
 | `TYPESAFE_BASE_URL`, `OPENAI_BASE_URL` | The provider's API root |
 | `DECISION_BASE_URL`, `DECISION_PATH` | API root and request path, as `DECISION_API_KEY` applies; for Azure AI Foundry or a proxy |
 | `DECISION_AUTH_HEADER` | `authorization` (default, sends `Bearer <key>`) or a header that carries the raw key, such as `api-key` |
 | `DECISION_CONCURRENCY` | Requests in flight at once (default 4) |
+| `DECISION_MAX_CALLS` | Most requests a run sends (default: no limit) |
+
+The `DECISION_*` variables never follow a provider that only the call or a package's `codemod.yaml` picked. If you set `DECISION_API_KEY` for System One and a package asks OpenAI, that call needs `OPENAI_API_KEY`: your System One key is not sent to OpenAI.
 
 ### Before files are sent
 
-The build sees whether the workflow, or a local file it imports, may call `ask`: it imports `ask` (renamed or not) or re-exports it, or imports `codemod/ai` in a way the build cannot follow (as a namespace it uses for more than its other functions, `export *`, `import()`, `require`). Importing only `agent` or the question builders does not count: they send no files. A run the build found does not call `ask` gets no decision model, so an `ask()` it missed fails instead of sending files.
+The build sees whether the workflow, or a local file it imports, may call `ask`: it imports `ask` (renamed or not) or re-exports it, or imports `codemod/ai` in a way the build cannot follow (as a namespace it uses for more than its other functions, `export *`, `import()`, `require`). Importing only `agent` or the question builders does not count: they send no files. For such a workflow, decision model settings that cannot be read (a bad `decision_model` in `codemod.yaml`, `decisionModel` in your config, or `DECISION_CONCURRENCY`) stop the run before it starts. Any other run still gets a decision model, for the codemods it runs; if its settings cannot be read, an `ask()` call fails, saying so.
 
 Nothing is checked before the run. Each `ask()` call that runs is checked where it would send files: the provider, host and model it resolves to (its own `provider` and `model`, then `codemod.yaml`, `--model`, the saved model and the environment). Two things are settled before anything is sent:
 
-- **Sending files.** `ask()` sends the file's contents and its context to that destination. `--allow-ai` allows every destination. Otherwise an interactive run asks once for each destination, naming it; a call that resolves to another provider or model is asked about again. A run without a terminal (with `--no-interactive`, in CI, or over `--control`), or in the launcher's screen, fails at that call, naming the destination and `--allow-ai`.
-- **The key.** Without one, an interactive run asks for a key for that provider, to use for that run only (it is not saved). A run without a terminal fails at that call, naming the variable to set, for example `TYPESAFE_API_KEY`.
+- **Sending files.** `ask()` sends the file's contents and its context to that destination. `--allow-ai` allows every destination. Otherwise an interactive run asks once for each destination, naming it and the variable its key comes from (for example `TYPESAFE_API_KEY`); a call that resolves to another provider or model is asked about again. The launcher asks on its run screen (`y` allows it; `--approve` does not). A run without a terminal (with `--no-interactive`, in CI, or over `--control`) fails at that call, naming the destination and `--allow-ai`.
+- **The key.** Without one, an interactive run asks for a key for that provider, to use for that run only (it is not saved). A run without a terminal, or in the launcher, fails at that call, naming the variable to set, for example `TYPESAFE_API_KEY`.
 
 Steps before the first `ask()` call run either way, and a workflow whose `ask()` never runs (a parameter turns it off) needs neither.
 
-`codemod workflow resume` asks again. In tests (`codemod/testing`), nobody is asked: pass `decisionModel: { apiKey, baseUrl, provider, model }` to `runWorkflow`, for example a local fake server, or set the environment; a call without a key fails with what to set.
+`codemod workflow resume` asks again. In tests (`codemod/testing`), nobody is asked: pass `decisionModel: { apiKey, baseUrl, provider, model }` to `runWorkflow`, for example a local fake server, or set the environment; a call without a key fails with what to set. When a Node.js program runs a workflow (`codemod/host`), `decisionModel`'s `apiKey` and `baseUrl` are for the provider it names, else the one the run's calls resolve to; a call that picks another provider needs that provider's own key.
 
 ## Values between steps
 
@@ -1054,19 +1068,21 @@ interface Params {
 }
 ```
 
+codemod reads the tag on the parameters of the type the default export's context names: `WorkflowContext<Params>`, `{ params: Params }`, or the members written inline (`{ params: { /** @secret */ token: string } }`, `WorkflowContext<{ ... }>`). A named type can be an interface or a type alias of an object type, declared in the workflow file or imported from a relative path (`import type { Params } from "./params.ts"`). A `@secret` tag codemod can't tie to one of those parameters (on a type imported from a package, inherited with `extends`, or in JSDoc in a `.js` workflow) stops the run before it starts, saying where the tag is, rather than storing the value as given. `codemod workflow inspect` shows which parameters are secret.
+
 A resumed run needs the value again: `codemod workflow resume --id <ID> --param token=...`. Without it, the resume stops before anything runs and names the parameters to pass.
 
-The run also leaves out other credentials it knows of: the values of environment variables named like credentials (`GITHUB_TOKEN`, `NPM_TOKEN`, `*_API_KEY`, `*_SECRET`, `*_PASSWORD`, ...) wherever they turn up in output, `http()` header values read with `{ env }` or given for `Authorization`, `Cookie` and similar headers, `set-cookie` in recorded responses, and an `agent()` step's `apiKey`. A resumed run gets environment values back from the environment, so set those variables again before resuming. A response's `set-cookie` and a step's `apiKey` aren't kept at all: a replayed step gets `[redacted:...]` in their place, and the run says so.
+The run also leaves out other credentials it knows of: the values of environment variables named like credentials (`GITHUB_TOKEN`, `NPM_TOKEN`, `*_API_KEY`, `*_SECRET`, `*_PASSWORD`, ...) wherever they turn up in output, `http()` header values read with `{ env }` or given for `Authorization`, `Cookie` and similar headers, `set-cookie` in recorded responses, and an `agent()` step's `apiKey`. A resumed run gets environment values back from the same variables, whatever their names (a header read with `{ env: "GH_PAT" }` included), so set those variables again before resuming. A response's `set-cookie` and a step's `apiKey` aren't kept at all: a replayed step gets `[redacted:...]` in their place, and the run says so.
 
 A resume fills in only the values the run recorded replacing. Text your workflow produced that merely looks like a marker is replayed as that text. A resume refuses, changing nothing, when it can't be sure what a record holds: a run recorded by an earlier version whose records contain `[redacted:...]` text, or a finished step that was recorded with a value that isn't kept (such as an `apiKey` reused in a later command) and so can't be matched without running it again. Start a new run in those cases.
 
-Only those values are left out. A credential in a parameter that isn't marked secret, read from a file, or printed in another form (encoded, split up) is stored like any other output. Values shorter than 4 characters (8 for environment variables) aren't searched for in output. Runs recorded before this release keep what they stored, and nothing cleans them up: delete those you no longer need from the run store (`codemod/runs/<run-id>` in your data directory, such as `~/.local/share` on Linux or `~/Library/Application Support` on macOS), and rotate any credential you passed to them.
+Only those values are left out. A credential in a parameter that isn't marked secret, read from a file, or printed in another form (encoded, split up) is stored like any other output. Values shorter than 4 characters aren't searched for in output, nor shorter than 8 for environment variables known by their names and for values that aren't kept (`http()` header text, `set-cookie`, `apiKey`): a short one such as `test` would match ordinary text like `npm test` and keep that step from resuming. A value on several lines, such as a private key, is also searched for a line at a time, since output is reported line by line: each line of 8 characters or more is replaced by a marker for that part of it (`[redacted:param.key#2]`), and shorter lines aren't searched for. Runs recorded before this release keep what they stored, and nothing cleans them up: delete those you no longer need from the run store (`codemod/runs/<run-id>` in your data directory, such as `~/.local/share` on Linux or `~/Library/Application Support` on macOS), and rotate any credential you passed to them.
 
 ## Approvals
 
 `await step(approval("Ship it?"))` asks before continuing.
 
-- In the launcher, `y` approves, `n` rejects, and `l` stops the run there to resume later. In a plain interactive terminal, answering **No** stops the run there to resume later.
+- In the launcher, `y` approves, `n` rejects, and `l` stops the run there to resume later. A plain interactive terminal offers the same: **Approve**, **Reject**, or **Decide later**, which is the default. A question still open when the run is canceled from elsewhere (`workflow cancel` in another terminal) closes, unanswered.
 - With `--no-interactive`, the run stops at the approval, waiting, and exits with code 3 (see [exit codes](/community/cli#exit-codes)), so a CI job does not pass with the run half done. Continue it with `codemod workflow resume --id <run-id> --approve <question-id>` to give that approval only (the run stops at the next one), or `--approve` alone to give it and every later one. Pass `--approve` to `workflow run` to approve everything up front.
 - A dry run is not saved, so it cannot wait: one that reaches an approval stops, exits with code 1 and says to pass `--approve`.
 - With [`--control stdio`](/community/workflows/control), the run asks the program driving it and waits for the answer, dry runs included.

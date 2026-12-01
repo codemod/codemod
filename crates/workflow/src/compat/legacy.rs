@@ -5,8 +5,9 @@
 //!   `codemod:metrics` imports point at a small module it adds to the
 //!   package ([`SUPPORT_DIR`]), and the transform is called through a
 //!   wrapper that returns the counts as the file's data;
-//! - `fs` imports are rewritten where possible; remaining `fs` and
-//!   `child_process` imports are reported;
+//! - `fs` reads are rewritten where possible; remaining `fs` imports are
+//!   reported (they keep 1.x behaviour), and `child_process` imports stop
+//!   the upgrade: their calls would fail when they run;
 //! - workflow state in a transform is an upgrade error.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -171,13 +172,15 @@ pub(crate) fn rewrite(
                     .collect::<Vec<_>>()
                     .join(", ");
                 out.warnings.push(format!(
-                    "{file} imports fs in transform {transforms}. The import was left unchanged: migrate target access to codemod/files or use a declared shell() step."
+                    "{file} imports fs in transform {transforms}. It keeps its 1.x behaviour (reads and writes inside the target) while workflow.ts has the comment `upgrade` writes; moving to codemod/files is optional."
                 ));
             }
         }
         if imports.contains("child_process") {
-            out.warnings.push(format!(
-                "{file} imports child_process: 2.0 callbacks cannot start processes. The import was left unchanged; move commands to a declared shell() step."
+            // Its calls would fail only when they run, and the package would
+            // have lost its workflow.yaml (and `codemod run --v1`) by then.
+            problems.push(format!(
+                "{file} imports child_process: an upgraded workflow's transforms cannot start processes, so its calls would fail when they run. Move the commands to a shell() step, then upgrade; until then the package keeps workflow.yaml."
             ));
         }
     }
@@ -606,15 +609,17 @@ mod tests {
     }
 
     #[test]
-    fn simple_fs_reads_are_converted_but_other_imports_get_warnings() {
-        let source = "import { read } from \"./helper.ts\";\nimport { execSync } from \"node:child_process\";\nexport default function transform(root) { return null; }\n";
+    fn simple_fs_reads_are_converted_but_other_fs_imports_get_warnings() {
+        let source = "import { read } from \"./helper.ts\";\nimport { create } from \"./writer.ts\";\nexport default function transform(root) { return null; }\n";
         let dir = package(&[
             ("workflow.yaml", &jssg_workflow("scripts/codemod.ts")),
             (
                 "scripts/helper.ts",
-                "import fs from \"fs\";\nexport const read = (p) => JSON.parse(fs.readFileSync(p, \"utf8\"));\nexport const create = (p) => fs.writeFileSync(p, \"x\");\nimport './needs-review.ts';\n",
+                "import fs from \"fs\";\nexport const read = (p) => JSON.parse(fs.readFileSync(p, \"utf8\"));\nimport './needs-review.ts';\n",
             ),
             ("scripts/needs-review.ts", "import { statSync } from 'fs';\nexport const isFile = (path) => statSync(path).isFile();\n"),
+            // 1.x writes overwrote: they stay on the fs shim, which does too.
+            ("scripts/writer.ts", "import fs from \"fs\";\nexport const create = (p) => fs.writeFileSync(p, \"x\");\n"),
             (
                 "scripts/codemod.ts",
                 source,
@@ -630,15 +635,38 @@ mod tests {
         assert!(translated.files[0].0.ends_with("scripts/helper.ts"));
         assert!(translated.files[0].1.contains("from \"codemod/files\""));
         assert!(translated.files[0].1.contains(".read(p)"));
-        assert!(translated.files[0].1.contains(".create(p, \"x\")"));
-        assert!(translated
-            .warnings
-            .iter()
-            .any(|w| w
-                .contains("scripts/needs-review.ts imports fs in transform scripts/codemod.ts")));
-        assert!(translated.warnings.iter().any(|w| w.contains(
-            "scripts/codemod.ts imports child_process: 2.0 callbacks cannot start processes"
-        )));
+        for file in ["needs-review.ts", "writer.ts"] {
+            let warning = translated
+                .warnings
+                .iter()
+                .find(|w| {
+                    w.contains(&format!(
+                        "scripts/{file} imports fs in transform scripts/codemod.ts"
+                    ))
+                })
+                .unwrap_or_else(|| panic!("{:?}", translated.warnings));
+            assert!(warning.contains("keeps its 1.x behaviour"), "{warning}");
+            assert!(!warning.contains("left unchanged"), "{warning}");
+        }
+    }
+
+    /// `child_process` calls would only fail when they run, after the YAML
+    /// (and `codemod run --v1`) are gone: the package is not upgraded.
+    #[test]
+    fn child_process_imports_stop_the_upgrade() {
+        let dir = package(&[
+            ("workflow.yaml", &jssg_workflow("scripts/codemod.ts")),
+            (
+                "scripts/codemod.ts",
+                "import { execSync } from \"node:child_process\";\nexport default function transform(root) { return String(execSync(\"echo hi\")); }\n",
+            ),
+        ]);
+        let message = upgrade_file(&dir.path().join("workflow.yaml")).unwrap_err();
+        assert!(
+            message.contains("scripts/codemod.ts imports child_process")
+                && message.contains("keeps workflow.yaml"),
+            "{message}"
+        );
     }
 
     #[test]

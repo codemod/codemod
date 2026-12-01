@@ -18,7 +18,13 @@
 import module from "node:module";
 
 import { CODEMOD_MODULES, refuseRemovedModule, resolveCodemodModule } from "./runtime/modules.mts";
-import { isYamlUrl, loadWorkflow, loadYaml, refuseWorkflowFs } from "./runtime/transforms.mts";
+import {
+  isYamlUrl,
+  loadWorkflow,
+  loadYaml,
+  refuseUnavailableModule,
+  refuseWorkflowFs,
+} from "./runtime/transforms.mts";
 
 /** @experimental */
 export { resolveCodemodModule };
@@ -68,6 +74,7 @@ function register(): void {
     module.registerHooks({
       resolve(specifier, context, nextResolve) {
         refuseWorkflowFs(specifier, context.parentURL);
+        refuseUnavailableModule(specifier, context.parentURL);
         refuseRemovedModule(specifier);
         const url = resolveCodemodModule(specifier);
         return url ? { url, shortCircuit: true } : nextResolve(specifier, context);

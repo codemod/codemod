@@ -154,7 +154,7 @@ pub(in crate::commands::ai) async fn maybe_apply_auto_safe_updates(
     } = lock_acquire;
     execution.warnings.extend(lock_warnings);
 
-    let client = match reqwest::Client::builder()
+    let client = match butterflow_core::registry::registry_http_client()
         .timeout(Duration::from_secs(
             MANAGED_UPDATE_MANIFEST_REQUEST_TIMEOUT_SECS,
         ))

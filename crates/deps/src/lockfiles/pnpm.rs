@@ -1,6 +1,9 @@
-//! `pnpm-lock.yaml`, v6 to v9. Importers are the workspaces; v9 keeps
+//! `pnpm-lock.yaml`, v5 to v9. Importers are the workspaces; v9 keeps
 //! resolved edges in `snapshots` (keys carry a `(peer)` suffix) and declared
-//! ranges and peers in `packages`; v6 keeps both in `packages`.
+//! ranges and peers in `packages`; v5 and v6 keep both in `packages`. Peer
+//! and patch suffixes (`(react@18.2.0)`, `(patch_hash=...)`, nested
+//! `(a@1(b@2))`, or v5's `_react@18.2.0`) are dropped, so every copy of a
+//! package is one `name@version` node.
 
 use std::collections::{HashMap, HashSet};
 
@@ -69,7 +72,7 @@ pub fn parse(text: &str, read: ReadFile) -> Result<Graph, String> {
         .chain(packages.keys())
         .filter_map(yaml_string)
     {
-        if let Some((name, version)) = split_name_version(&key) {
+        if let Some((name, version)) = package_key(&key) {
             graph.node(Ecosystem::Npm, name, version);
         }
     }
@@ -78,7 +81,12 @@ pub fn parse(text: &str, read: ReadFile) -> Result<Graph, String> {
         if let Some(link) = version.strip_prefix("link:") {
             return workspaces.get(&join(from_dir, link)).copied();
         }
-        let version = version.split('(').next().unwrap_or(version);
+        // A v5 alias is the package's key: "/realname/1.0.0_peer@1.0.0".
+        if version.starts_with('/') {
+            let (real, version) = package_key(version)?;
+            return graph.find(Ecosystem::Npm, real, version);
+        }
+        let version = strip_peers(version);
         // An alias resolves to "realname@version".
         match split_name_version(version) {
             Some((real, version)) if version.chars().next().is_some_and(|c| c.is_ascii_digit()) => {
@@ -143,7 +151,7 @@ pub fn parse(text: &str, read: ReadFile) -> Result<Graph, String> {
     };
     for (key, entry) in resolved_edges {
         let key = yaml_string(key).unwrap_or_default();
-        let Some((name, version)) = split_name_version(&key) else {
+        let Some((name, version)) = package_key(&key) else {
             continue;
         };
         let Some(from) = graph.find(Ecosystem::Npm, name, version) else {
@@ -152,7 +160,9 @@ pub fn parse(text: &str, read: ReadFile) -> Result<Graph, String> {
         let package = if snapshots.is_empty() {
             Some(entry)
         } else {
-            packages.get(Value::String(format!("{name}@{version}")))
+            packages
+                .get(Value::String(format!("{name}@{version}")))
+                .or_else(|| packages.get(Value::String(key.clone())))
         };
         let declared: HashMap<String, String> = if snapshots.is_empty() {
             HashMap::new()
@@ -194,8 +204,7 @@ pub fn parse(text: &str, read: ReadFile) -> Result<Graph, String> {
     }
     for (key, entry) in &packages {
         let key = yaml_string(key).unwrap_or_default();
-        let Some(from) =
-            split_name_version(&key).and_then(|(n, v)| graph.find(Ecosystem::Npm, n, v))
+        let Some(from) = package_key(&key).and_then(|(n, v)| graph.find(Ecosystem::Npm, n, v))
         else {
             continue;
         };
@@ -206,6 +215,41 @@ pub fn parse(text: &str, read: ReadFile) -> Result<Graph, String> {
         }
     }
     Ok(graph)
+}
+
+/// A `packages` or `snapshots` key as name and version, without peer or
+/// patch suffixes: `name@1.0.0(peer@1.0.0)` (v9), `/name@1.0.0(peer@1.0.0)`
+/// (v6) or `/name/1.0.0_peer@1.0.0` (v5); scoped names keep their scope.
+fn package_key(key: &str) -> Option<(&str, &str)> {
+    let path = key.strip_prefix('/').unwrap_or(key);
+    // In a v6+ key the name holds at most the scope's `/`; v5 puts one
+    // between the name and the version.
+    let name_end = if path.starts_with('@') {
+        path.find('/')
+            .and_then(|scope| path[scope + 1..].find(['/', '@']).map(|at| scope + 1 + at))
+    } else {
+        path.find(['/', '@'])
+    }?;
+    let (name, rest) = path.split_at(name_end);
+    if rest.starts_with('@') {
+        return split_name_version(key).map(|(name, version)| (name, strip_peers(version)));
+    }
+    // A v5 registry version starts with a digit; a key such as
+    // `github.com/user/repo/sha` names no registry package.
+    let version = strip_peers(&rest[1..]);
+    (!name.is_empty() && version.starts_with(|c: char| c.is_ascii_digit()))
+        .then_some((name, version))
+}
+
+/// A resolved version without its peer or patch suffix: `(...)` from v6
+/// on, and v5's `_...` after a semver version (which never holds `_`).
+fn strip_peers(version: &str) -> &str {
+    let version = version.split('(').next().unwrap_or(version);
+    if version.starts_with(|c: char| c.is_ascii_digit()) {
+        version.split('_').next().unwrap_or(version)
+    } else {
+        version
+    }
 }
 
 fn manifest(dir: &str) -> String {

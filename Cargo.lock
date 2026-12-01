@@ -1175,6 +1175,7 @@ version = "1.18.7"
 dependencies = [
  "ignore",
  "jsonpath-rust",
+ "libc",
  "log",
  "rig-core",
  "rmcp 0.13.0",

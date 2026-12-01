@@ -63,20 +63,35 @@ export default async function upgrade({ params }: { params: Params }) {
 
   // One step, so one commit: each file rewritten or removed in its own
   // callback, and each package's new files created from the callback of
-  // its first YAML workflow, which is always visited.
+  // its first YAML workflow.
   const rewrite = Object.fromEntries(
     upgrading.flatMap((p) => p.rewrite.map((r) => [r.path, r.text])),
   );
   const remove = params.keepYaml ? [] : upgrading.flatMap((p) => p.remove);
   const createAt = Object.fromEntries(upgrading.map((p) => [p.remove[0], p.create]));
-  await step(
+  const paths = [...new Set([...Object.keys(rewrite), ...upgrading.flatMap((p) => p.remove)])];
+  const selector = paths.map(exactly);
+  // forEachFile passes over what it does not select (a .gitignore'd file,
+  // a link): every planned file must be visited, or nothing is changed.
+  const visited = await step(
+    "Check",
+    forEachFile(selector, (file) => file.path),
+  );
+  const unselected = notVisited(paths, visited.outputs);
+  if (unselected.length > 0) fail("Nothing was upgraded", { output: { unselected } });
+  const upgraded = await step(
     "Upgrade",
-    forEachFile([...Object.keys(rewrite), ...upgrading.flatMap((p) => p.remove)], (file) => {
+    forEachFile(selector, (file) => {
       for (const created of createAt[file.path] ?? []) files.create(created.path, created.text);
       if (remove.includes(file.path)) file.delete();
       else if (file.path in rewrite) file.write(rewrite[file.path]);
+      return file.path;
     }),
   );
+  const skipped = notVisited(paths, upgraded.outputs);
+  if (skipped.length > 0) {
+    fail("The upgrade did not change every planned file", { output: { unselected: skipped } });
+  }
   return {
     upgraded: upgrading.map(({ package: name, converted, warnings, notes, rewrite: changed }) => ({
       package: name,
@@ -86,6 +101,20 @@ export default async function upgrade({ params }: { params: Params }) {
       notes,
     })),
   };
+}
+
+/**
+ * A glob that selects exactly `path`: anchored at the target, with glob
+ * characters (`[`, `{`, `*`, ...) escaped, as `.gitignore` lines are.
+ */
+function exactly(path: string): string {
+  return "/" + path.replace(/[\\*?[\]{}]/g, "\\$&").replace(/ $/, "\\ ");
+}
+
+/** The planned paths a step's callbacks were not called for. */
+function notVisited(planned: readonly string[], outputs: readonly unknown[]): string[] {
+  const seen = new Set(outputs);
+  return planned.filter((path) => !seen.has(path));
 }
 
 /** The package's plan; a path the planner refuses is the package's problem. */

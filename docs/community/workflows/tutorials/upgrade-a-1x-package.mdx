@@ -109,7 +109,7 @@ It shows every change it would make as a diff, and writes nothing:
 +    path: workflow.ts
 --- [before] workflow.ts
 +++ [after]  workflow.ts
-@@ -0,0 +1,29 @@
+@@ -0,0 +1,32 @@
 +// Generated from workflow.yaml by `codemod workflow upgrade`.
 +import { parse } from "codemod/ast-grep";
 +import { forEachFile, step } from "codemod/workflow";
@@ -117,6 +117,7 @@ It shows every change it would make as a diff, and writes nothing:
 +import transform from "./scripts/codemod.ts";
 +
 +type Params = Record<string, string>;
++type JssgResult = string | { edit?: unknown, data?: unknown } | null | void;
 +
 +export default async function main({ params, target }: WorkflowContext<Params>) {
 +  // Apply AST Transformations
@@ -129,12 +130,14 @@ It shows every change it would make as a diff, and writes nothing:
 +        language: "typescript",
 +      },
 +      async (file) => {
-+        const out = await transform(parse(file), {
++        const result = await transform(parse(file), {
 +          params,
 +          language: "typescript",
 +          targetDir: target,
-+        });
-+        if (typeof out === "string") file.write(out);
++        }) as JssgResult;
++        if (typeof result === "string") return file.write(result);
++        if (typeof result?.edit === "string") file.write(result.edit);
++        return result?.data;
 +      },
 +    ),
 +  );
@@ -157,6 +160,8 @@ npx codemod@next workflow upgrade
 ```
 ▸ Plan
 ✓ Plan (0.0s)
+▸ Check
+✓ Check (0.0s)
 ▸ Upgrade
 ✓ Upgrade (0.0s)
 Done
@@ -216,13 +221,13 @@ Commit the conversion. From here you can edit `workflow.ts` like any workflow: a
 
 ## Transforms that read files
 
-1.x transforms often read the target with `fs`, directly or through a helper library. An upgraded workflow's transforms keep what they had on 1.x: `fs` reads inside the target, and creating new files. Importing `child_process` still loads, but starting a process throws. That allowance comes from the first line of the generated file:
+1.x transforms often read the target with `fs`, directly or through a helper library. An upgraded workflow's transforms keep what they had on 1.x, inside the target: `fs` reads files, writes them (replacing a file that is there) and deletes them with `unlinkSync`. The writes and deletes are part of the step's diff. That allowance comes from a line of the generated file:
 
 ```ts
 // Generated from workflow.yaml by `codemod workflow upgrade`.
 ```
 
-Keep that line while the transforms still use `fs`. A `workflow.ts` without it, such as one you write yourself, refuses `fs`: move the transforms to `codemod/files` and then delete the line.
+Keep that line among the comments the file starts with while the transforms still use `fs`; a license comment above it is fine. A `workflow.ts` without it, such as one you write yourself, refuses `fs`. Moving the transforms to `codemod/files` is optional; once they no longer import `fs`, you can delete the line.
 
 ## What `upgrade` can't convert for you
 
@@ -231,10 +236,13 @@ Keep that line while the transforms still use `fs`. A `workflow.ts` without it, 
 - Transforms that use `codemod:metrics`: return the counts instead. See [Upgrade from 1.x](/community/workflows/upgrade-from-1x#metrics-are-now-return-values).
 - Transforms that call `getState` or `setState`: pass values between steps instead.
 - `runtime: docker` or `runtime: podman`: 2.0 refuses the workflow before running any steps. Keep running it with 1.x, or explicitly invoke the container from a `shell` step when you port it.
+- Transforms that import `child_process`: an upgraded workflow's transforms can't start processes. `upgrade` refuses the package (see below); move the commands to a `shell` step first.
 
 `upgrade` also refuses, and writes nothing, when:
 
-- A workflow file is a symbolic link. Upgrade the file it points to, and point `codemod.yaml` at that file.
+- A workflow file is a symbolic link. Upgrade the file it points to, and point `codemod.yaml` at that file. A transform that is a symbolic link is refused too: put the file itself in its place.
+- A transform, or a file of the package it imports, imports `child_process`. Its calls would fail only when they run, after `workflow.yaml` is gone, so the package stays on `workflow.yaml`.
+- A file it would change is one its steps don't select, such as a transform a `.gitignore` ignores.
 - Two workflows would become the same `.ts` file, or names that differ only in letter case (`Build.yaml` and `build.yaml`), which would overwrite each other on macOS and Windows.
 - A support file it would add, such as `__codemod_v1/metrics.ts`, already exists with other contents.
 - A transform would not load in 2.0. Before writing, `upgrade` loads every transform the new `workflow.ts` imports, as the workflow's steps will. When one fails, it names the transform and the import that stopped it, for example `scripts/codemod.ts does not load in 2.0: it imports 'node:net', which 2.0 workflows don't provide`, and the package stays on `workflow.yaml`. A transform that imports a package that isn't installed can't be checked: `upgrade` says so and converts the package anyway. Install the package's dependencies first to have it checked.

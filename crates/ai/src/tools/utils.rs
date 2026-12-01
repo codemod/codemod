@@ -31,7 +31,13 @@ pub async fn run_command(
     let timeout_duration = Duration::from_secs(timeout_secs.unwrap_or(120));
 
     let result = timeout(timeout_duration, async {
-        let output = Command::new("sh").arg("-c").arg(cmd).output().await?;
+        // Killed when the agent stops (or this times out) before it ends.
+        let output = Command::new("sh")
+            .arg("-c")
+            .arg(cmd)
+            .kill_on_drop(true)
+            .output()
+            .await?;
 
         let exit_code = output.status.code().unwrap_or(-1);
         let stdout = String::from_utf8_lossy(&output.stdout).to_string();

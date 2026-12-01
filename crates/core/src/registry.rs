@@ -189,6 +189,13 @@ pub struct ResolvedPackage {
 /// can run.
 pub const REGISTRY_USER_AGENT: &str = concat!("codemod-cli/", env!("CARGO_PKG_VERSION"));
 
+/// A client builder for requests to the registry and its auth host (search,
+/// login, OIDC, reports, ...): it sends [`REGISTRY_USER_AGENT`], so the
+/// registry knows which CLI is asking. Use it for every such request.
+pub fn registry_http_client() -> reqwest::ClientBuilder {
+    reqwest::Client::builder().user_agent(REGISTRY_USER_AGENT)
+}
+
 #[derive(Clone)]
 pub struct RegistryClient {
     pub config: RegistryConfig,
@@ -212,12 +219,8 @@ impl RegistryClient {
         Self {
             config,
             auth_provider,
-            client: reqwest::Client::builder()
-                .user_agent(REGISTRY_USER_AGENT)
-                .build()
-                .expect("registry client"),
-            download_client: reqwest::Client::builder()
-                .user_agent(REGISTRY_USER_AGENT)
+            client: registry_http_client().build().expect("registry client"),
+            download_client: registry_http_client()
                 .no_gzip()
                 .no_brotli()
                 .no_deflate()
@@ -1622,10 +1625,20 @@ mod tests {
         let cache = tempfile::tempdir().unwrap();
 
         resolve_from(&url, cache.path()).await.expect("resolution");
+        // The CLI's other registry requests (search, login, reports) use
+        // the same builder.
+        let _ = registry_http_client()
+            .build()
+            .unwrap()
+            .get(format!("{url}/api/v1/registry/search"))
+            .send()
+            .await;
 
         let expected = format!("user-agent: codemod-cli/{}", env!("CARGO_PKG_VERSION"));
         let heads = heads.lock().unwrap();
-        assert!(!heads.is_empty());
+        assert!(heads
+            .iter()
+            .any(|head| head.starts_with("GET /api/v1/registry/search ")));
         for head in heads.iter() {
             assert!(head.to_ascii_lowercase().contains(&expected), "{head}");
         }

@@ -947,6 +947,8 @@ import { parse } from "codemod/ast-grep";
 import { forEachFile, step } from "codemod/workflow";
 import transform from "./src/workflow.ts";
 
+type JssgResult = string | { edit?: unknown, data?: unknown } | null | void;
+
 export default async function main() {
   // Apply AST Transformations
   await step(
@@ -967,8 +969,10 @@ export default async function main() {
         language: "typescript",
       },
       (file) => {
-        const out = transform(parse(file));
-        if (typeof out === "string") file.write(out);
+        const result = transform(parse(file)) as JssgResult;
+        if (typeof result === "string") return file.write(result);
+        if (typeof result?.edit === "string") file.write(result.edit);
+        return result?.data;
       },
     ),
   );
@@ -1030,6 +1034,7 @@ import workflowTransform from "./src/workflow.ts";
 import removeDependenciesTransform from "./src/remove-dependencies.ts";
 
 type Params = Record<string, string>;
+type JssgResult = string | { edit?: unknown, data?: unknown } | null | void;
 
 export default async function main({ params, target }: WorkflowContext<Params>) {
   await Promise.all([
@@ -1058,8 +1063,10 @@ async function applyTransformsNode() {
         language: "typescript",
       },
       (file) => {
-        const out = workflowTransform(parse(file));
-        if (typeof out === "string") file.write(out);
+        const result = workflowTransform(parse(file)) as JssgResult;
+        if (typeof result === "string") return file.write(result);
+        if (typeof result?.edit === "string") file.write(result.edit);
+        return result?.data;
       },
     ),
   );
@@ -1076,12 +1083,14 @@ async function removeDependenciesNode(params: Params, target: string) {
         language: "typescript",
       },
       async (file) => {
-        const out = await removeDependenciesTransform(parse(file), {
+        const result = await removeDependenciesTransform(parse(file), {
           params,
           language: "typescript",
           targetDir: target,
-        });
-        if (typeof out === "string") file.write(out);
+        }) as JssgResult;
+        if (typeof result === "string") return file.write(result);
+        if (typeof result?.edit === "string") file.write(result.edit);
+        return result?.data;
       },
     ),
   );
@@ -1113,7 +1122,7 @@ fn a_selector_several_steps_share_is_one_const() {
         "{source}"
     );
     assert!(
-        source.contains("  await step(\n    \"enroll\",\n    forEachFile(files, (file) => {\n      const out = enrollTransform(parse(file));\n"),
+        source.contains("  await step(\n    \"enroll\",\n    forEachFile(files, (file) => {\n      const result = enrollTransform(parse(file)) as JssgResult;\n"),
         "{source}"
     );
     assert_eq!(
@@ -1296,4 +1305,28 @@ nodes:
         source.contains("import codemodTransform2, { getSelector as codemodSelector2 } from \"./b/codemod.ts\";"),
         "{source}"
     );
+}
+
+/// The header marks an upgraded workflow wherever it is among the comments
+/// the file starts with, as below a license comment; not after code.
+#[test]
+fn the_generated_header_is_found_among_the_leading_comments() {
+    let header = GENERATED_HEADER;
+    for source in [
+        format!("{header}\nimport x from \"y\";\n"),
+        format!("// SPDX-License-Identifier: MIT\n\n{header}\nimport x from \"y\";\n"),
+        format!("/**\n * Copyright\n */\n{header}\n"),
+        format!("/* one line */\n{header}\n"),
+        format!("\u{feff}#!/usr/bin/env node\n{header}\n"),
+    ] {
+        assert!(has_generated_header(&source), "{source}");
+    }
+    for source in [
+        format!("import x from \"y\";\n{header}\n"),
+        format!("/* a */ const a = 1;\n{header}\n"),
+        "// Generated from workflow.yaml by hand.\n".to_string(),
+        format!("const header = `\n{header}\n`;\n"),
+    ] {
+        assert!(!has_generated_header(&source), "{source}");
+    }
 }

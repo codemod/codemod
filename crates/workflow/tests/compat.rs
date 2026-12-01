@@ -1088,6 +1088,35 @@ fn a_yaml_transform_changes_other_files_with_jssg_transform() {
     assert_eq!(h.engine_summary_diffs(), 4);
 }
 
+/// A `{ edit, data }` result built in a helper the upgrade cannot see is
+/// still a result: the edit is written and the data is the file's output.
+#[test]
+fn an_upgraded_transform_s_result_built_in_a_helper_keeps_its_edit() {
+    let h = Harness::new();
+    h.write("src/a.ts", "const OLD = 1;\n");
+    h.bundle_file(
+        "scripts/helper.ts",
+        "export function make(edit: string) { return { edit, data: { n: 1 } }; }\n",
+    );
+    h.bundle_file(
+        "scripts/codemod.ts",
+        "import { make } from \"./helper.ts\";\nexport default function transform(root: any) {\n  const text = root.root().text();\n  if (!text.includes(\"OLD\")) return null;\n  return make(text.replace(\"OLD\", \"NEW\"));\n}\n",
+    );
+    h.bundle_file(
+        "workflow.yaml",
+        "version: \"1\"\nnodes:\n  - id: apply\n    name: Apply\n    steps:\n      - name: T\n        js-ast-grep:\n          js_file: scripts/codemod.ts\n          include: [\"src/**/*.ts\"]\n",
+    );
+    let source = codemod_workflow::compat::upgrade_file(&h.bundle.path().join("workflow.yaml"))
+        .unwrap()
+        .source;
+    assert!(!source.contains("codemod/compat"), "{source}");
+    let report = h.start(&source, Value::Null);
+    assert!(output(&report).is_ok(), "{source}\n{:?}", report.ending);
+    assert_eq!(h.read("src/a.ts"), "const NEW = 1;\n", "{source}");
+    let result = report.steps[0].result.as_ref().unwrap();
+    assert_eq!(result["outputs"], json!([{ "n": 1 }]), "{result}");
+}
+
 /// What `codemod workflow upgrade` writes for a transform that changes
 /// other files with `jssgTransform` runs it through `jssgFile` from
 /// `codemod/compat`, as workflow.yaml did. A workflow upgraded before
@@ -1523,14 +1552,51 @@ fn a_hand_written_workflow_s_transforms_cannot_import_fs() {
     assert_eq!(h.read("a.ts"), "const a = 1;\n");
 }
 
+/// A license comment above the header keeps the workflow upgraded.
 #[test]
-fn an_upgraded_workflow_s_fs_cannot_overwrite_a_file() {
+fn an_upgraded_workflow_with_a_license_comment_above_the_header_keeps_fs() {
+    let (h, result) = run_transform(
+        &format!("// Copyright Example. SPDX-License-Identifier: MIT\n\n{UPGRADED}"),
+        "import { readFileSync } from \"node:fs\";\nexport default function t() { return readFileSync(\"name.txt\", \"utf8\"); }\n",
+    );
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(h.read("a.ts"), "const fromFile = 1;\n");
+}
+
+/// As on 1.x, `writeFileSync` overwrites a file inside the target, and
+/// `unlinkSync` deletes one; the changes are the step's, in its diff.
+#[test]
+fn an_upgraded_workflow_s_fs_overwrites_and_deletes_files_as_1x_did() {
     let (h, result) = run_transform(
         UPGRADED,
-        "import { writeFileSync } from \"node:fs\";\nexport default function t() { writeFileSync(\"name.txt\", \"x\"); return null; }\n",
+        "import fs from \"node:fs\";\nexport default function t() {\n  const cfg = fs.readFileSync(\"name.txt\", \"utf8\");\n  fs.writeFileSync(\"name.txt\", cfg.replace(\"1\", \"2\"));\n  fs.writeFileSync(\"gone.txt\", \"x\");\n  fs.unlinkSync(\"gone.txt\");\n  fs.writeFileSync(\"new.txt\", \"one\");\n  fs.writeFileSync(\"new.txt\", \"two\");\n  return fs.readFileSync(\"name.txt\", \"utf8\") + fs.existsSync(\"gone.txt\");\n}\n",
+    );
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(h.read("name.txt"), "const fromFile = 2;\n");
+    assert_eq!(h.read("a.ts"), "const fromFile = 2;\nfalse");
+    assert_eq!(h.read("new.txt"), "two");
+    assert!(!h.exists("gone.txt"));
+}
+
+#[test]
+fn an_upgraded_workflow_s_fs_deletes_a_file_of_the_target() {
+    let (h, result) = run_transform(
+        UPGRADED,
+        "import { unlinkSync, existsSync } from \"node:fs\";\nexport default function t() { unlinkSync(\"name.txt\"); return String(existsSync(\"name.txt\")); }\n",
+    );
+    assert!(result.is_ok(), "{result:?}");
+    assert!(!h.exists("name.txt"));
+    assert_eq!(h.read("a.ts"), "false");
+}
+
+#[test]
+fn an_upgraded_workflow_s_fs_cannot_delete_a_missing_file() {
+    let (h, result) = run_transform(
+        UPGRADED,
+        "import { unlinkSync } from \"node:fs\";\nexport default function t() { unlinkSync(\"missing.txt\"); return null; }\n",
     );
     let error = result.unwrap_err();
-    assert!(error.contains("already exists"), "{error}");
+    assert!(error.contains("ENOENT"), "{error}");
     assert_eq!(h.read("name.txt"), "const fromFile = 1;\n");
 }
 

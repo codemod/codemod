@@ -238,7 +238,8 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
         )
         .await;
 
-    if format == OutputFormat::Text && is_yaml {
+    // Not after a run that failed: upgrading would not fix it.
+    if format == OutputFormat::Text && is_yaml && outcome.result().is_ok() {
         upgrade_hint(&workflow_dir);
     }
     outcome.result()

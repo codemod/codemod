@@ -426,6 +426,21 @@ impl RunView {
         }
     }
 
+    /// Take the approval on the screen off it, unanswered: nobody waits for
+    /// it any more. Another question, or the question whether to stop,
+    /// stays.
+    pub fn withdraw_approval(&mut self) {
+        match self.modal.take() {
+            Some(Modal::Approval { .. }) => {}
+            Some(Modal::ConfirmStop {
+                pending: Some(pending),
+            }) if matches!(*pending, Modal::Approval { .. }) => {
+                self.modal = Some(Modal::ConfirmStop { pending: None });
+            }
+            other => self.modal = other,
+        }
+    }
+
     /// Ask whether to stop, keeping `pending` to come back to.
     fn confirm_stop(&mut self, pending: Option<Modal>) {
         self.modal = Some(Modal::ConfirmStop {
@@ -620,6 +635,34 @@ mod tests {
                 host: None,
             },
         });
+    }
+
+    /// A withdrawn approval leaves the screen; asked whether to stop over
+    /// it, the question whether to stop stays.
+    #[test]
+    fn a_withdrawn_approval_leaves_the_screen() {
+        let manual = || Approval::Manual {
+            message: "Ship it?".into(),
+        };
+        let mut view = RunView::new("demo", false);
+        let (reply, _answer) = channel();
+        view.ask_approval(manual(), reply);
+        view.withdraw_approval();
+        assert!(view.modal.is_none());
+
+        let (reply, _answer) = channel();
+        view.ask_approval(manual(), reply);
+        view.key(key(KeyCode::Char('q')));
+        view.withdraw_approval();
+        assert!(matches!(
+            view.modal,
+            Some(Modal::ConfirmStop { pending: None })
+        ));
+
+        let (reply, _answer) = channel();
+        view.ask_agent(Vec::new(), reply);
+        view.withdraw_approval();
+        assert!(matches!(view.modal, Some(Modal::Agent { .. })));
     }
 
     #[test]

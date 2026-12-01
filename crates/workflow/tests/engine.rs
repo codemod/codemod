@@ -354,7 +354,12 @@ fn steps_are_persisted_as_they_finish() {
     let report = h.start(&broken_check(), Value::Null);
 
     let saved = store.load_steps(&report.run.id).unwrap();
-    assert_eq!(saved, report.steps);
+    // The report shows them as they read (see `redact::shown_step`).
+    let shown: Vec<_> = saved
+        .iter()
+        .map(codemod_workflow::redact::shown_step)
+        .collect();
+    assert_eq!(shown, report.steps);
     assert_eq!(saved[0].status, StepStatus::Succeeded);
     assert_eq!(saved[1].status, StepStatus::Failed);
     let run = store.get_run(&report.run.id).unwrap().unwrap();

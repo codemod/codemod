@@ -480,7 +480,7 @@ pub(crate) fn select_paths(
                 path,
             });
         }
-        paths.sort_by(|a, b| a.path.cmp(&b.path));
+        paths.sort_by(|a, b| path_order(&a.path, &b.path));
     }
     Ok((selector, paths))
 }
@@ -573,6 +573,13 @@ pub(crate) fn select(
         .collect()
 }
 
+/// The order files are processed and folded in, on both hosts and in dry
+/// runs: by path, a component at a time, as the walk sorts them
+/// ([`execution::select_files`]), so `a/x` comes before `a-b/x`.
+pub(crate) fn path_order(a: &str, b: &str) -> std::cmp::Ordering {
+    Path::new(a).cmp(Path::new(b))
+}
+
 /// The globs a selector picks files by: its own, or its language's files.
 pub(crate) fn include_globs(
     selector: &Selector,
@@ -607,6 +614,41 @@ fn read_selected_file(
     match containing {
         Some(needle) if !text.contains(needle) => None,
         _ => Some(text),
+    }
+}
+
+/// The paths of the selected files that look like text, without reading
+/// them through: a file whose first bytes have no NUL and are UTF-8 (in a
+/// dry run, any file earlier steps wrote). A file that is not UTF-8 further
+/// in is kept, and left out later, when it is read.
+pub(crate) fn text_paths(selected: Vec<Selected>, overlay: Option<&Overlay>) -> Vec<String> {
+    let text = parallel_map(&selected, |selected| {
+        match overlay.and_then(|overlay| overlay.get(&selected.path)) {
+            Some(written) => written.is_some(),
+            None => starts_as_text(&selected.file),
+        }
+    });
+    selected
+        .into_iter()
+        .zip(text)
+        .filter_map(|(selected, text)| text.then_some(selected.path))
+        .collect()
+}
+
+/// Whether `file`'s first bytes have no NUL and are UTF-8, allowing for a
+/// character the prefix cuts off.
+fn starts_as_text(file: &Path) -> bool {
+    use std::io::Read;
+    const PREFIX: u64 = 8 * 1024;
+    let mut start = Vec::new();
+    let read = fs::File::open(file).and_then(|opened| opened.take(PREFIX).read_to_end(&mut start));
+    if read.is_err() || start.contains(&0) {
+        return false;
+    }
+    match std::str::from_utf8(&start) {
+        Ok(_) => true,
+        // Cut off at the end of the prefix, not invalid.
+        Err(error) => error.error_len().is_none() && start.len() as u64 == PREFIX,
     }
 }
 
@@ -687,7 +729,7 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                 let declared = Module::declare(ctx.clone(), name, module)?;
                 crate::run::set_import_meta(&declared, workflow_path)?;
                 let (evaluated, promise) = declared.eval()?;
-                promise.into_future::<()>().await?;
+                isolate::unless_stopped(&ctx, cancel, promise.into_future::<()>()).await?;
                 let init: Function = evaluated.get("__init")?;
                 init.call::<_, ()>((captures, language))?;
                 evaluated.get::<_, Function>("__runBatch")
@@ -757,7 +799,10 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                         let paths: Vec<&str> = indices.iter().map(|&index| files[index].path.as_str()).collect();
                         let batch: Vec<&str> = texts.iter().map(String::as_str).collect();
                         let promise: Promise = run_batch.call((paths, batch))?;
-                        promise.into_future::<String>().await
+                        // A callback awaiting a promise nothing settles
+                        // stops at the step's timeout or a cancel; the
+                        // worker then takes no more files.
+                        isolate::unless_stopped(&ctx, cancel, promise.into_future::<String>()).await
                     };
                     let outcomes: Result<Vec<FileOutcome>, String> = settled
                         .await
@@ -928,6 +973,18 @@ impl OtherFiles {
                 path,
                 original: Some(original),
                 content,
+                deleted: false,
+            });
+        }
+        // Files a 1.x transform deleted with `fs.unlinkSync`.
+        for (path, original) in self.pending.deleted() {
+            renames.remove(&path);
+            changes.push(JssgFileChange {
+                path,
+                original: Some(original),
+                content: String::new(),
+                rename_to: None,
+                deleted: true,
             });
         }
         // Files only renamed.
@@ -942,6 +999,7 @@ impl OtherFiles {
                     original: Some(text.clone()),
                     content: text,
                     rename_to: Some(to),
+                    deleted: false,
                 });
             }
         }
@@ -954,6 +1012,7 @@ impl OtherFiles {
                     path,
                     original: None,
                     content,
+                    deleted: false,
                 }),
         );
         changes

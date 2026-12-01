@@ -157,7 +157,7 @@ impl TokenStorage {
     }
 
     pub fn enable_anonymous_feedback(&self) -> Result<Config> {
-        let env: HashMap<String, String> = std::env::vars().collect();
+        let env: HashMap<String, String> = codemod_workflow::redact::environment().collect();
         let mut config = self.load_config_with_env(Some(&env))?;
         let consented_at = config
             .anonymous_feedback

@@ -289,19 +289,27 @@ declare module "codemod:deps" {
    * @experimental
    */
   export interface SkippedEdit {
-    /** Its package.json. */
+    /** Its package.json, or for an override the file that keeps it (package.json or pnpm-workspace.yaml). */
     readonly file: string;
-    /** Its package's dir. */
+    /** Its package's dir; "." for an override. */
     readonly package: string;
+    /** The dependency, or for an override its key ("react@<18", "foo>react", "bar/react"). */
     readonly name: string;
-    readonly kind: DependencyKind;
+    readonly kind: DependencyKind | "override";
     readonly range: string;
     /**
      * "peer": a peer dependency, which edits change only when `kinds` names
-     * "peer"; "workspace": a `workspace:` ref, which points at one of the
+     * "peer". "workspace": a `workspace:` ref, which points at one of the
      * repository's own packages and is not bumped, renamed, or overwritten by `add`.
+     * "protocol": a range that does not come from the registry (`file:`,
+     * `link:`, git, a URL, `jsr:`), which is not bumped or overwritten by `add`.
+     * "catalog": with `in`, a catalog entry that packages outside `in` share,
+     * which is left so they keep their range. "override": a root override of
+     * the package that is not edited: a nested or selector key, a `$name`
+     * reference the edit leaves dangling, a non-registry value, or any
+     * override when the edit has `in`.
      */
-    readonly reason: "peer" | "workspace";
+    readonly reason: "peer" | "workspace" | "protocol" | "catalog" | "override";
   }
 
   /**
@@ -319,11 +327,12 @@ declare module "codemod:deps" {
   export interface Edit {
     /** The file: a package.json, pnpm-workspace.yaml or .yarnrc.yml. */
     readonly file: string;
-    /** The package's dir; null for a catalog entry. */
+    /** The package's dir; null for a catalog entry or an override. */
     readonly package: string | null;
+    /** The dependency, or for an override its key. */
     readonly name: string;
-    /** The section, or "catalog" for a catalog entry. */
-    readonly kind: DependencyKind | "catalog";
+    /** The section, "catalog" for a catalog entry, or "override" for a root override. */
+    readonly kind: DependencyKind | "catalog" | "override";
     /** The range before; null when added. */
     readonly from: string | null;
     /** The range after; null when removed. */
@@ -382,10 +391,14 @@ declare module "codemod:deps" {
     /**
      * Set the range of `name` everywhere it is declared (or `in`, of
      * `kinds`). Peer dependencies change only when `kinds` names "peer". A
-     * catalog ref edits its catalog entry once; a workspace ref is left
-     * alone; an npm: alias keeps its target. Peers and workspace refs it
-     * leaves are in the result's `skipped`. The edits are the step's file
-     * changes: shown in a dry run, written when the step ends.
+     * catalog ref edits its catalog entry once (with `in`, only when no
+     * package outside `in` uses the entry); a workspace ref, and a range
+     * not from the registry (`file:`, `link:`, git, a URL), are left alone;
+     * an npm: alias keeps its target. The root's overrides that pin `name`
+     * (`overrides`, `resolutions`, `pnpm.overrides`, pnpm-workspace.yaml's
+     * `overrides`) get the range too; with `in` they are only reported.
+     * What it leaves is in the result's `skipped`. The edits are the step's
+     * file changes: shown in a dry run, written when the step ends.
      */
     bump(name: string, range: RangeOrUpdate, options?: EditScope): EditResult;
     /** Declare `name` in a package (default: the root) and section (default: prod); already there, its range is set. */
@@ -394,16 +407,24 @@ declare module "codemod:deps" {
       range: string,
       options?: { to?: PackageRef; kind?: DependencyKind },
     ): EditResult;
-    /** Remove `name` from every section that declares it (or those in `kinds`, `in`); peers only when `kinds` names "peer". */
+    /**
+     * Remove `name` from every section that declares it (or those in `kinds`,
+     * `in`); peers only when `kinds` names "peer". Without `in`, the root's
+     * overrides of `name` go too.
+     */
     remove(name: string, options?: EditScope): EditResult;
     /**
      * Rename `from` to `to` where declared, keeping the section, and the
      * range unless `range` is given; peers only when `kinds` names "peer",
-     * and never a workspace ref.
+     * and never a workspace ref. Where `to` is already declared, the `from`
+     * declaration is removed and `to` keeps its range (or gets `range`).
+     * Without `in`, the root's overrides of `from` are renamed too.
      */
     rename(from: string, to: string, options?: EditScope & { range?: string }): EditResult;
     /** Every edit made through this object, in order. */
     readonly edits: readonly Edit[];
+    /** package.json files that could not be read (not JSON, not UTF-8), with why: they are not in `packages`. */
+    readonly unreadable: readonly { readonly file: string; readonly error: string }[];
     /**
      * Whether the lockfile is behind the manifests (reads the lockfiles).
      * yarn.lock keeps no workspace ranges, so on Yarn a changed range shows

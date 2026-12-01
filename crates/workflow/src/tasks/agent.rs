@@ -20,13 +20,15 @@
 //! `shell()` step.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use codemod_agents::{parent_agent, Adapter, Autonomy, ReadOnly, Run, RunError, Task};
 use codemod_ai::execute::{execute_ai_step, ExecuteAiStepConfig};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::{block_on, not_approved, TaskContext, TaskError, TaskOutcome, TaskResult};
+use super::{not_approved, TaskContext, TaskError, TaskOutcome, TaskResult};
 use crate::events::Event;
 use crate::interaction::{AgentChoice, Approval, Decision};
 
@@ -277,26 +279,84 @@ fn built_in(task: &TaskContext<'_>, request: &Request) -> TaskResult {
         Autonomy::Full,
         Some(&endpoint),
     )?;
-    let result = block_on(execute_ai_step(ExecuteAiStepConfig {
-        endpoint,
-        api_key,
-        model: request
-            .model
-            .clone()
-            .or_else(|| std::env::var("LLM_MODEL").ok())
-            .unwrap_or_else(|| "gpt-4o".into()),
-        system_prompt: request.system_prompt.clone(),
-        max_steps: request.max_steps,
-        tools: request.tools.clone(),
-        prompt: request.prompt.clone(),
-        working_dir: working_dir(&task.run.target),
-        llm_protocol: protocol,
-    }))
+    let timeout = request.timeout_seconds.map(Duration::from_secs);
+    let result = until_stopped(
+        execute_ai_step(ExecuteAiStepConfig {
+            endpoint,
+            api_key,
+            model: request
+                .model
+                .clone()
+                .or_else(|| std::env::var("LLM_MODEL").ok())
+                .unwrap_or_else(|| "gpt-4o".into()),
+            system_prompt: request.system_prompt.clone(),
+            max_steps: request.max_steps,
+            tools: request.tools.clone(),
+            prompt: request.prompt.clone(),
+            working_dir: working_dir(&task.run.target),
+            llm_protocol: protocol,
+        }),
+        &task.cancel,
+        timeout,
+    )
+    .map_err(|stopped| match stopped {
+        Stopped::Canceled => TaskError::Canceled,
+        Stopped::TimedOut(after) => TaskError::Failed(format!(
+            "the built-in agent did not finish within {}s",
+            after.as_secs()
+        )),
+    })?
     .map_err(|e| TaskError::Failed(format!("the built-in agent failed: {e}")))?;
     Ok(TaskOutcome::new(json!({
         "agent": "built-in",
         "data": result.data.unwrap_or(Value::Null),
     })))
+}
+
+/// Why [`until_stopped`] stopped a future before it finished.
+#[derive(Debug, PartialEq, Eq)]
+enum Stopped {
+    Canceled,
+    TimedOut(Duration),
+}
+
+/// How long the tasks a stopped future left behind get to finish.
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
+
+/// Run `future` on a runtime of its own until it finishes, `cancel` is set,
+/// or `timeout` passes. Stopped, the future is dropped and the runtime shut
+/// down with every task it spawned: the built-in agent's tools go with them,
+/// and its shell is killed with the commands it started.
+fn until_stopped<F: std::future::Future>(
+    future: F,
+    cancel: &AtomicBool,
+    timeout: Option<Duration>,
+) -> Result<F::Output, Stopped> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let result = runtime.block_on(async {
+        let canceled = async {
+            while !cancel.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        let timed_out = async {
+            match timeout {
+                Some(after) => tokio::time::sleep(after).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            output = future => Ok(output),
+            () = canceled => Err(Stopped::Canceled),
+            () = timed_out => Err(Stopped::TimedOut(timeout.unwrap_or_default())),
+        }
+    });
+    // Without waiting on blocking work a tool may have left running.
+    runtime.shutdown_timeout(SHUTDOWN_GRACE);
+    result
 }
 
 fn default_endpoint(protocol: &str) -> &'static str {
@@ -320,6 +380,56 @@ fn instructions(task: &TaskContext<'_>, request: &Request) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The built-in agent stops when the step is canceled or its
+    /// `timeoutSeconds` pass, and what it started is stopped with it.
+    #[test]
+    fn the_built_in_agent_stops_on_cancel_and_timeout() {
+        let cancel = AtomicBool::new(false);
+        assert_eq!(until_stopped(async { 7 }, &cancel, None), Ok(7));
+
+        let started = std::time::Instant::now();
+        let stopped = until_stopped(
+            std::future::pending::<()>(),
+            &cancel,
+            Some(Duration::from_millis(100)),
+        );
+        assert_eq!(stopped, Err(Stopped::TimedOut(Duration::from_millis(100))));
+        assert!(started.elapsed() < Duration::from_secs(5));
+
+        let cancel = std::sync::Arc::new(AtomicBool::new(false));
+        let setter = std::sync::Arc::clone(&cancel);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            setter.store(true, Ordering::SeqCst);
+        });
+        // A task the future spawned, holding a process that is killed when
+        // dropped, as the agent's shell is: shutting down drops it.
+        let (dropped_sender, dropped) = std::sync::mpsc::channel::<()>();
+        struct Guard(std::sync::mpsc::Sender<()>);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                let _ = self.0.send(());
+            }
+        }
+        let stopped = until_stopped(
+            async move {
+                let guard = Guard(dropped_sender);
+                tokio::spawn(async move {
+                    let _guard = guard;
+                    std::future::pending::<()>().await;
+                });
+                std::future::pending::<()>().await;
+            },
+            &cancel,
+            None,
+        );
+        assert_eq!(stopped, Err(Stopped::Canceled));
+        assert!(
+            dropped.recv_timeout(Duration::from_secs(5)).is_ok(),
+            "the spawned task was dropped"
+        );
+    }
 
     #[test]
     fn a_read_only_step_runs_only_agents_that_can_be_kept_read_only() {

@@ -1,10 +1,13 @@
 //! The decision model for a workflow that may call `ask` of `codemod/ai`, and
 //! how the person running it is asked whether files may be sent to it.
 //!
-//! The build knows statically whether the workflow (or a local file it
-//! imports) may call `ask` ([`codemod_workflow::uses_ask`]). Importing only
-//! `agent` or the question builders of `codemod/ai` does not count: those
-//! send no files. Nothing is asked or required before the run: each `ask()`
+//! Every run gets one: a nested codemod (`codemod("./child")`, or a registry
+//! package) shares its parent's, and may call `ask` though the parent does
+//! not. Settings that cannot be read fail the run only when the build sees
+//! that the workflow (or a local file it imports) may call `ask`
+//! ([`codemod_workflow::uses_ask`]); otherwise the run has no decision model
+//! and an `ask()` call fails, saying so. Nothing is asked or required before
+//! the run: each `ask()`
 //! call that runs is checked where it would send files, the provider, host
 //! and model it resolves to, before anything is sent
 //! ([`codemod_workflow::assess::Consenting`]). `--allow-ai` allows every
@@ -12,9 +15,10 @@
 //! with nobody to ask the call fails, naming the destination and the flag.
 //! The provider and model come from the call, the workflow's `codemod.yaml`,
 //! the user config and the environment
-//! ([`codemod_workflow::assess::config`]). A model chosen for this run
-//! (`--model`, or the launcher's choice) takes the user config's place:
-//! flag, then saved, then environment, then the default.
+//! ([`codemod_workflow::assess::config`]); a nested codemod's calls take its
+//! own package's `codemod.yaml` in place of the parent's. A model chosen for
+//! this run (`--model`, or the launcher's choice) takes the user config's
+//! place: flag, then saved, then environment, then the default.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -45,14 +49,7 @@ impl ConsentPrompts for TerminalPrompts {
                 style("⚠").yellow().bold(),
                 style("AI assessment").yellow().bold(),
             );
-            eprintln!(
-                "  {}",
-                style(format!(
-                    "ask() from codemod/ai is about to send the contents of files, and of the files they import, to {}.",
-                    codemod_workflow::assess::describe_destination(settings)
-                ))
-                .dim()
-            );
+            eprintln!("  {}", style(consent_question(settings)).dim());
             eprintln!(
                 "  {}",
                 style("This applies to this destination for the current run only; --allow-ai allows it without asking.")
@@ -89,22 +86,36 @@ impl ConsentPrompts for TerminalPrompts {
     }
 }
 
-/// The decision model for a run of `workflow`: `None` when it does not
-/// call `ask` of `codemod/ai`. `chosen` is the model picked for this run
-/// (`--model`, or in the launcher). Fails only when the configuration
-/// cannot be read; whether files may be sent, and the key, are settled by
-/// each `ask()` call that runs.
+/// What the person is asked before `ask()` sends files to `settings`:
+/// where they go, and with which key.
+pub(crate) fn consent_question(settings: &Settings) -> String {
+    format!(
+        "ask() from codemod/ai is about to send the contents of files, and of the files they import, to {}, {}.",
+        codemod_workflow::assess::describe_destination(settings),
+        settings.key_note()
+    )
+}
+
+/// The decision model for a run of `workflow`. `chosen` is the model picked
+/// for this run (`--model`, or in the launcher). Every run gets one, for the
+/// codemods it runs may ask though it does not; it fails only when the
+/// configuration cannot be read and the workflow itself may call `ask`
+/// (otherwise the run gets `None`). Whether files may be sent, and the key,
+/// are settled by each `ask()` call that runs.
 pub(crate) fn decision_model(
     workflow: &Path,
     chosen: Option<&crate::user_settings::DecisionModel>,
     allow_ai: bool,
 ) -> Result<Option<Arc<Consenting>>> {
-    if !codemod_workflow::uses_ask(workflow) {
-        return Ok(None);
+    let env: Env = codemod_workflow::redact::environment().collect();
+    let made = Layers::for_workflow(workflow)
+        .map_err(anyhow::Error::msg)
+        .and_then(|layers| decision_model_with(with_chosen(layers, chosen), allow_ai, env));
+    match made {
+        Ok(consent) => Ok(Some(consent)),
+        Err(error) if codemod_workflow::uses_ask(workflow) => Err(error),
+        Err(_) => Ok(None),
     }
-    let env: Env = std::env::vars().collect();
-    let layers = Layers::for_workflow(workflow).map_err(anyhow::Error::msg)?;
-    decision_model_with(with_chosen(layers, chosen), allow_ai, env).map(Some)
 }
 
 /// `layers` with the model chosen for this run in the user config's place:
@@ -123,11 +134,9 @@ fn with_chosen(mut layers: Layers, chosen: Option<&crate::user_settings::Decisio
 /// The decision model for a test run of `workflow` (`codemod/testing`):
 /// nobody is asked, and a call without a key fails with what to set.
 pub(crate) fn test_decision_model(workflow: &Path) -> Option<Arc<dyn DecisionModel>> {
-    if !codemod_workflow::uses_ask(workflow) {
-        return None;
-    }
-    let made = Layers::for_workflow(workflow)
-        .and_then(|layers| HttpDecisionModels::new(layers, std::env::vars().collect()));
+    let made = Layers::for_workflow(workflow).and_then(|layers| {
+        HttpDecisionModels::new(layers, codemod_workflow::redact::environment().collect())
+    });
     Some(match made {
         Ok(models) => Arc::new(models),
         Err(error) => Arc::new(codemod_workflow::assess::Unavailable(error)),
@@ -168,12 +177,46 @@ mod tests {
             .unwrap()
     }
 
+    /// A workflow that does not call `ask` still gets a model: a codemod it
+    /// runs may. Its settings failing to read do not fail it.
     #[test]
-    fn a_workflow_without_assess_needs_nothing() {
+    fn a_workflow_without_assess_gets_a_model_for_the_codemods_it_runs() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("workflow.ts");
-        std::fs::write(&path, "export default async function main() {}\n").unwrap();
+        std::fs::write(
+            &path,
+            "import { step, codemod } from \"codemod/workflow\";\nexport default async function main() { await step(codemod(\"./child\")); }\n",
+        )
+        .unwrap();
+        assert!(decision_model(&path, None, false).unwrap().is_some());
+        std::fs::write(
+            dir.path().join("codemod.yaml"),
+            "name: x\ndecision_model: 3\n",
+        )
+        .unwrap();
         assert!(decision_model(&path, None, false).unwrap().is_none());
+    }
+
+    /// The question names the key that goes with the files, never the key.
+    #[test]
+    fn the_consent_question_names_the_key_that_is_sent() {
+        let dir = tempfile::tempdir().unwrap();
+        let question = |env: Env| {
+            let models = HttpDecisionModels::new(workflow(dir.path(), None), env).unwrap();
+            consent_question(&models.settings(&ModelPreference::default()).unwrap())
+        };
+        let asked = question(env(&[("TYPESAFE_API_KEY", "secret-1")]));
+        assert!(
+            asked.contains(
+                "System One (api.typesafe.ai, model jev-latest), with the API key in TYPESAFE_API_KEY"
+            ),
+            "{asked}"
+        );
+        assert!(!asked.contains("secret-1"), "{asked}");
+        let asked = question(env(&[("DECISION_API_KEY", "secret-2")]));
+        assert!(asked.contains("in DECISION_API_KEY"), "{asked}");
+        let asked = question(env(&[]));
+        assert!(asked.contains("none is set"), "{asked}");
     }
 
     /// A workflow whose `ask()` a parameter turns off starts without the

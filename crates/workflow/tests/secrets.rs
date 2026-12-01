@@ -618,3 +618,191 @@ export default async function main({ params }: WorkflowContext<Params>) {
     assert!(!recorded(store_dir.path()).contains(TOKEN));
     assert!(!reported(&h.events).contains(TOKEN));
 }
+
+/// A secret on several lines printed a line at a time: no line of it long
+/// enough to search for reaches the step's log events (and so the journal
+/// and `--format jsonl`), nor the records.
+#[test]
+fn a_secret_on_several_lines_stays_out_of_step_logs() {
+    const KEY: &str = "-----BEGIN SENTINEL KEY-----\nU0VOVElORUwtbXVsdGktb25lLTAwMTA=\nU0VOVElORUwtbXVsdGktdHdvLTAwMTA=\n-----END SENTINEL KEY-----";
+    let store_dir = tempfile::tempdir().unwrap();
+    let store: Arc<dyn RunStore> = Arc::new(LocalStore::new(store_dir.path()));
+    let h = Harness::with(Arc::clone(&store), Arc::new(FixtureInteraction));
+    let report = h.start(
+        r#"
+import { step, shell } from "codemod/workflow";
+import type { WorkflowContext } from "codemod/workflow";
+interface Params {
+  /** @secret */
+  key: string;
+}
+export default async function main({ params }: WorkflowContext<Params>) {
+  const printed = await step("print", shell("printf '%s\n' \"$K\"", { env: { K: params.key } }));
+  return { same: printed.stdout === params.key + "\n" };
+}
+"#,
+        json!({ "key": KEY }),
+    );
+    assert_eq!(output(&report).unwrap(), json!({ "same": true }));
+    let events = reported(&h.events);
+    assert!(events.contains("step_log"), "{events}");
+    let records = recorded(store_dir.path());
+    for line in KEY.lines() {
+        assert!(!events.contains(line), "{line} in:\n{events}");
+        assert!(!records.contains(line), "{line} in:\n{records}");
+    }
+    assert!(events.contains("[redacted:param.key#2]"), "{events}");
+}
+
+/// An `http()` header read from a variable whose name says nothing, or
+/// from a credential-named one holding a short value: a resume reads the
+/// recorded variables again, and the finished step replays.
+#[test]
+fn a_header_from_any_variable_comes_back_on_resume() {
+    const PLAIN: &str = "CODEMOD_TEST_REDACT_PLAIN_HDR";
+    const PLAIN_VALUE: &str = "SENTINEL-plain-header-0011";
+    const SHORT: &str = "CODEMOD_TEST_REDACT_SHORT_TOKEN";
+    const SHORT_VALUE: &str = "ab12x";
+    std::env::set_var(PLAIN, PLAIN_VALUE);
+    std::env::set_var(SHORT, SHORT_VALUE);
+    let url = echo_server();
+    let source = format!(
+        r#"
+import {{ step, http, approval }} from "codemod/workflow";
+export default async function main() {{
+  const response = await step("Send", http("{url}/x", {{
+    headers: {{ "x-plain": {{ env: "{PLAIN}" }}, "x-short": {{ env: "{SHORT}" }} }},
+  }}));
+  await step(approval("go on"));
+  return {{
+    plain: response.json.headers.includes("{PLAIN_VALUE}"),
+    short: response.json.headers.includes("{SHORT_VALUE}"),
+  }};
+}}
+"#
+    );
+    let store_dir = tempfile::tempdir().unwrap();
+    let store: Arc<dyn RunStore> = Arc::new(LocalStore::new(store_dir.path()));
+    let h = Harness::with(Arc::clone(&store), Arc::new(FixtureInteraction));
+    let report = h.start(&source, Value::Null);
+    assert!(
+        matches!(report.ending, codemod_workflow::Ending::AwaitingApproval(_)),
+        "{:?}",
+        report.ending
+    );
+    let records = recorded(store_dir.path());
+    assert!(!records.contains(PLAIN_VALUE) && !records.contains(SHORT_VALUE));
+    let resume = || {
+        Engine::new(
+            Arc::clone(&store),
+            Arc::new(CollectEvents::default()),
+            Arc::new(NonInteractive { approve_all: true }),
+            Services::default(),
+        )
+        .resume(&report.run.id)
+    };
+    // Unset, the resume names them.
+    std::env::remove_var(PLAIN);
+    let error = resume().unwrap_err();
+    assert!(error.to_string().contains(PLAIN), "{error}");
+    std::env::set_var(PLAIN, PLAIN_VALUE);
+    let resumed = resume().unwrap();
+    std::env::remove_var(PLAIN);
+    std::env::remove_var(SHORT);
+    assert_eq!(
+        output(&resumed).unwrap(),
+        json!({ "plain": true, "short": true }),
+        "replayed with the values back"
+    );
+}
+
+/// Text a run produced that looks like a marker is reported as it was, not
+/// in the stored form (`[redacted!`).
+#[test]
+fn marker_shaped_text_is_reported_as_the_run_produced_it() {
+    let h = Harness::new();
+    let report = h.start(
+        r#"
+import { step, shell } from "codemod/workflow";
+export default async function main() {
+  const r = await step("print [redacted:x]", shell("printf '%s' '[redacted:param.zz] [redacted'"));
+  return { out: r.stdout };
+}
+"#,
+        Value::Null,
+    );
+    assert_eq!(report.steps[0].label, "print [redacted:x]");
+    assert_eq!(
+        report.steps[0].result.as_ref().unwrap()["stdout"],
+        json!("[redacted:param.zz] [redacted")
+    );
+    let json = report.to_json();
+    assert_eq!(json["steps"][0]["label"], json!("print [redacted:x]"));
+    let events = reported(&h.events);
+    assert!(!events.contains("[redacted!"), "{events}");
+    assert!(events.contains("print [redacted:x]"), "{events}");
+}
+
+/// A short header value that is not kept (`x-api-key: "test"`) is not
+/// searched for elsewhere: a later `npm test` keeps its key, and the run
+/// resumes.
+#[test]
+fn a_short_value_that_is_not_kept_does_not_block_a_resume() {
+    let url = echo_server();
+    let source = format!(
+        r#"
+import {{ step, http, shell, approval }} from "codemod/workflow";
+export default async function main() {{
+  await step("Send", http("{url}/x", {{ headers: {{ "x-api-key": "test" }} }}));
+  const ran = await step("Test", shell("printf x >> count.txt; echo npm test"));
+  await step(approval("go on"));
+  return ran.stdout.trim();
+}}
+"#
+    );
+    let store_dir = tempfile::tempdir().unwrap();
+    let store: Arc<dyn RunStore> = Arc::new(LocalStore::new(store_dir.path()));
+    let h = Harness::with(Arc::clone(&store), Arc::new(FixtureInteraction));
+    let report = h.start(&source, Value::Null);
+    let resumed = Engine::new(
+        Arc::clone(&store),
+        Arc::new(CollectEvents::default()),
+        Arc::new(NonInteractive { approve_all: true }),
+        Services::default(),
+    )
+    .resume(&report.run.id)
+    .unwrap();
+    assert_eq!(output(&resumed).unwrap(), json!("npm test"));
+    assert_eq!(h.read("count.txt"), "x", "not run again");
+}
+
+/// A workflow that tags a parameter `@secret` where codemod cannot tell
+/// which one does not start, rather than storing the value.
+#[test]
+fn a_secret_tag_that_cannot_be_told_stops_the_run_before_it_starts() {
+    let h = Harness::new();
+    let workflow = h.workflow(
+        r#"
+import type { WorkflowContext } from "codemod/workflow";
+import type { Base } from "@acme/params";
+interface Params extends Base {}
+/** @secret */
+export default async function main({ params }: WorkflowContext<Params>) {}
+"#,
+    );
+    let Err(error) = h.engine.start(codemod_workflow::StartRequest {
+        run_id: None,
+        workflow,
+        target: h.target.path().to_path_buf(),
+        params: json!({ "token": TOKEN }),
+        name: None,
+        dry_run: false,
+        test: None,
+        check_uncommitted: false,
+    }) else {
+        panic!("the run started");
+    };
+    assert!(matches!(error, EngineError::UndetectedSecret(_)), "{error}");
+    assert!(error.to_string().contains("@secret"), "{error}");
+    assert!(h.store.list_runs(10).unwrap().is_empty(), "nothing stored");
+}

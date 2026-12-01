@@ -1241,9 +1241,7 @@ export default async function main() {
                 "changes": { "written": ["src/a.js"], "renamed": [], "deleted": [] },
                 "matches": 1,
                 "failures": [],
-                "matchesByFile": [
-                    { "path": "src/a.js", "rules": { "no-var": { "matched": 1, "fixed": 1 } } },
-                ],
+                "matchesByRule": { "no-var": { "matched": 1, "fixed": 1 } },
             },
             ["lib/c.js"],
             ["lib/b.js", "lib/d.js"],
@@ -1277,11 +1275,15 @@ fn for_each_file_refuses_what_a_transform_cannot_take() {
         ),
         (
             r#"forEachFile(astGrep(rules, { again: true }))"#,
-            "astGrep: unknown option 'again' (it takes repeat and findings)",
+            "astGrep: unknown option 'again' (it takes repeat, findings and byFile)",
         ),
         (
             r#"forEachFile(astGrep(rules, { findings: "all" }))"#,
             "astGrep: findings must be true or false",
+        ),
+        (
+            r#"forEachFile(astGrep(rules, { byFile: 1 }))"#,
+            "astGrep: byFile must be true or false",
         ),
         (
             r#"astGrep(rules)"#,
@@ -2545,6 +2547,10 @@ fn ast_grep_refuses_rules_that_are_not_json_or_are_paths() {
         ),
         (r#"[]"#, "astGrep needs at least one rule"),
         (
+            r#"[{ id: "a", language: "javascript", rule: { pattern: "x" } }, { id: "a", language: "javascript", rule: { pattern: "y" } }]"#,
+            "astGrep: more than one rule has the id 'a'",
+        ),
+        (
             r#"(() => { const r = { id: "a", language: "javascript", rule: { any: [] } }; r.rule.any.push(r.rule); return r; })()"#,
             "astGrep: the rule.rule.any[0].any[0] is a circular reference",
         ),
@@ -3551,9 +3557,53 @@ export default async function main() {{ return step({call}); }}
     output(&report).unwrap()
 }
 
-/// By default the result has the totals and the per-file counts, and
-/// nothing more: no findings, and no entry for a file or a rule with no
-/// match and no fix.
+/// The keys of a step's result, sorted.
+fn result_keys(result: &Value) -> Vec<String> {
+    let mut keys = result
+        .as_object()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect::<Vec<_>>();
+    keys.sort();
+    keys
+}
+
+/// By default the result has the totals, overall and by rule, and nothing
+/// more: no counts per file, no findings, and no entry for a rule with no
+/// match and no fix. A step over many files records a result the size of
+/// its rules.
+#[test]
+fn ast_grep_counts_only_rules_that_matched_by_default() {
+    let h = Harness::new();
+    h.write("a.js", "todo();\nvar x = 1;\n");
+    h.write("b.js", "const y = 2;\n");
+    h.write("c.js", "todo();\n");
+    h.write("d.js", "var z = 3;\nvar w = 4;\n");
+    let result = ast_grep_result(
+        &h,
+        &format!(
+            r#"forEachFile(astGrep([{NO_VAR}, {TODO}, {{ id: "unused", language: "javascript", rule: {{ pattern: "nothing()" }} }}]))"#
+        ),
+        false,
+    );
+    assert_eq!(
+        result_keys(&result),
+        ["changes", "failures", "matches", "matchesByRule"]
+    );
+    assert_eq!(result["matches"], json!(5));
+    assert_eq!(
+        result["matchesByRule"],
+        json!({
+            "no-var": { "matched": 3, "fixed": 3 },
+            "todo": { "matched": 2, "fixed": 0 },
+        })
+    );
+    assert_eq!(h.read("a.js"), "todo();\nlet x = 1;\n");
+}
+
+/// `byFile: true` adds each file's counts, only for files and rules with a
+/// match or a fix.
 #[test]
 fn ast_grep_counts_only_files_and_rules_that_matched() {
     let h = Harness::new();
@@ -3562,18 +3612,27 @@ fn ast_grep_counts_only_files_and_rules_that_matched() {
     h.write("c.js", "todo();\n");
     let result = ast_grep_result(
         &h,
-        &format!("forEachFile(astGrep([{NO_VAR}, {TODO}]))"),
+        &format!("forEachFile(astGrep([{NO_VAR}, {TODO}], {{ byFile: true }}))"),
         false,
     );
-    let mut keys = result
-        .as_object()
-        .unwrap()
-        .keys()
-        .cloned()
-        .collect::<Vec<_>>();
-    keys.sort();
-    assert_eq!(keys, ["changes", "failures", "matches", "matchesByFile"]);
+    assert_eq!(
+        result_keys(&result),
+        [
+            "changes",
+            "failures",
+            "matches",
+            "matchesByFile",
+            "matchesByRule"
+        ]
+    );
     assert_eq!(result["matches"], json!(3));
+    assert_eq!(
+        result["matchesByRule"],
+        json!({
+            "no-var": { "matched": 1, "fixed": 1 },
+            "todo": { "matched": 2, "fixed": 0 },
+        })
+    );
     assert_eq!(
         result["matchesByFile"],
         json!([
@@ -3595,7 +3654,9 @@ fn ast_grep_counts_applied_and_overlapping_fixes_apart() {
     h.write("a.js", "console.log(console.log(1));\ntodo();\n");
     let result = ast_grep_result(
         &h,
-        &format!("forEachFile(astGrep([{CONSOLE_TO_LOGGER}, {TODO}], {{ findings: true }}))"),
+        &format!(
+            "forEachFile(astGrep([{CONSOLE_TO_LOGGER}, {TODO}], {{ findings: true, byFile: true }}))"
+        ),
         false,
     );
     assert_eq!(
@@ -3633,7 +3694,7 @@ fn ast_grep_repeat_counts_fixes_over_the_applied_passes() {
             r#"forEachFile(astGrep([{CONSOLE_TO_LOGGER}, {TODO},
               {{ id: "ab", language: "javascript", rule: {{ pattern: "a()" }}, fix: "b()" }},
               {{ id: "bc", language: "javascript", rule: {{ pattern: "b()" }}, fix: "c()" }}],
-              {{ repeat: true, findings: true }}))"#
+              {{ repeat: true, findings: true, byFile: true }}))"#
         ),
         false,
     );
@@ -3683,10 +3744,18 @@ fn ast_grep_repeat_counts_fixes_over_the_applied_passes() {
 fn a_dry_run_counts_the_fixes_ast_grep_plans() {
     let h = Harness::new();
     h.write("a.js", "var x = 1;\nvar y = 2;\n");
-    let result = ast_grep_result(&h, &format!("forEachFile(astGrep({NO_VAR}))"), true);
+    let result = ast_grep_result(
+        &h,
+        &format!("forEachFile(astGrep({NO_VAR}, {{ byFile: true }}))"),
+        true,
+    );
     assert_eq!(
         result["matchesByFile"],
         json!([{ "path": "a.js", "rules": { "no-var": { "matched": 2, "fixed": 2 } } }])
+    );
+    assert_eq!(
+        result["matchesByRule"],
+        json!({ "no-var": { "matched": 2, "fixed": 2 } })
     );
     assert_eq!(h.read("a.js"), "var x = 1;\nvar y = 2;\n");
 }
@@ -3705,7 +3774,7 @@ fn ast_grep_counts_come_in_path_order_without_failed_files() {
         r#"forEachFile(astGrep([
           { id: "g", language: "javascript", rule: { pattern: "g($A)" }, fix: "h($A)" },
           { id: "grow", language: "javascript", rule: { pattern: "f($A)" }, fix: "f(f($A))" },
-        ], { repeat: 2 }))"#,
+        ], { repeat: 2, byFile: true }))"#,
         false,
     );
     let paths = result["matchesByFile"]
@@ -3721,6 +3790,11 @@ fn ast_grep_counts_come_in_path_order_without_failed_files() {
     assert!(!paths.contains(&"src/fails.js".to_string()));
     assert_eq!(result["failures"][0]["path"], json!("src/fails.js"));
     assert_eq!(h.read("src/fails.js"), "f(1);\n");
+    // The totals leave the failed file out too.
+    assert_eq!(
+        result["matchesByRule"],
+        json!({ "g": { "matched": 10, "fixed": 10 } })
+    );
 }
 
 /// Findings are capped: the first records in path order, and how many
@@ -3732,7 +3806,7 @@ fn ast_grep_findings_are_capped_with_the_rest_counted() {
     h.write("b.js", &"todo();\n".repeat(700));
     let result = ast_grep_result(
         &h,
-        &format!("forEachFile(astGrep({TODO}, {{ findings: true }}))"),
+        &format!("forEachFile(astGrep({TODO}, {{ findings: true, byFile: true }}))"),
         false,
     );
     let records = result["findings"]["records"].as_array().unwrap();
@@ -3747,10 +3821,12 @@ fn ast_grep_findings_are_capped_with_the_rest_counted() {
         result["matchesByFile"][1]["rules"]["todo"]["matched"],
         json!(700)
     );
+    assert_eq!(result["matchesByRule"]["todo"]["matched"], json!(1400));
 }
 
 /// A reducer folds each file's counts in path order: files with no match
-/// are not folded, and the result keeps the counts.
+/// are not folded, and the result keeps the totals; the per-file counts
+/// only with `byFile: true`.
 #[test]
 fn an_ast_grep_reducer_folds_each_files_counts_in_path_order() {
     let h = Harness::new();
@@ -3768,8 +3844,49 @@ fn an_ast_grep_reducer_folds_each_files_counts_in_path_order() {
         result["reduced"],
         json!([["a.js", "a.js", 2], ["c.js", "c.js", 1]])
     );
-    assert_eq!(result["matchesByFile"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        result_keys(&result),
+        ["changes", "failures", "matches", "matchesByRule", "reduced"]
+    );
+    assert_eq!(
+        result["matchesByRule"],
+        json!({ "no-var": { "matched": 3, "fixed": 3 } })
+    );
     assert_eq!(h.read("a.js"), "let a = 1;\nlet b = 2;\n");
+    let listed = ast_grep_result(
+        &h,
+        &format!(
+            "forEachFile(\"**/*.js\", astGrep({TODO}, {{ byFile: true }}), (n, file) => n + file.rules.todo.matched, 0)"
+        ),
+        false,
+    );
+    assert_eq!(listed["reduced"], json!(0));
+    assert_eq!(listed["matchesByFile"], json!([]));
+}
+
+/// Rules with `severity: off` are turned off, as `ast-grep scan` has them:
+/// they neither match nor fix.
+#[test]
+fn ast_grep_rules_with_severity_off_do_not_run() {
+    let h = Harness::new();
+    h.write("a.js", "var x = 1;\ntodo();\n");
+    let result = ast_grep_result(
+        &h,
+        &format!(
+            r#"forEachFile(astGrep([{TODO}, {{ id: "off", severity: "off", language: "javascript", rule: {{ pattern: "var $A = $B" }}, fix: "let $A = $B;" }}], {{ byFile: true }}))"#
+        ),
+        false,
+    );
+    assert_eq!(h.read("a.js"), "var x = 1;\ntodo();\n");
+    assert_eq!(result["matches"], json!(1));
+    assert_eq!(
+        result["matchesByRule"],
+        json!({ "todo": { "matched": 1, "fixed": 0 } })
+    );
+    assert_eq!(
+        result["matchesByFile"],
+        json!([{ "path": "a.js", "rules": { "todo": { "matched": 1, "fixed": 0 } } }])
+    );
 }
 
 /// In a dry run, a reducer that throws adds nothing to the overlay: the
@@ -3821,4 +3938,53 @@ export default async function main() {{
     let error = output(&report).unwrap_err();
     assert!(error.contains("the reducer failed"), "{error}");
     assert_eq!(h.read("a.js"), "var a = 1;\n");
+}
+
+/// Files are processed, collected and folded in one order, by path a
+/// component at a time, in a dry run as in a real run: `a/x.txt` before
+/// `a-b/x.txt`, though `-` sorts before `/` as text.
+#[test]
+fn files_are_in_the_same_order_in_a_dry_run() {
+    let h = Harness::new();
+    h.write("a/x.txt", "1");
+    h.write("a-b/x.txt", "2");
+    let source = r#"
+import { step, forEachFile, shard } from "codemod/workflow";
+export default async function main() {
+  const collected = await step("Collect", forEachFile("**/*.txt", (file) => file.path));
+  const folded = await step("Fold", forEachFile("**/*.txt", (file) => file.path, (acc, path) => [...acc, path], []));
+  const shards = await step("Shard", shard({ method: { type: "directory", maxFilesPerShard: 10 }, files: "**/*.txt" }));
+  return { outputs: collected.outputs, reduced: folded.reduced, shards };
+}
+"#;
+    let real = output(&h.start(source, Value::Null)).unwrap();
+    let dry = output(&h.dry_run(source)).unwrap();
+    assert_eq!(real["outputs"], json!(["a/x.txt", "a-b/x.txt"]), "{real}");
+    assert_eq!(real["reduced"], json!(["a/x.txt", "a-b/x.txt"]), "{real}");
+    assert_eq!(dry, real);
+}
+
+/// A built-in shard over every file reads only the start of each file to
+/// tell text from binary: a text file that is not UTF-8 further in is kept.
+#[test]
+fn built_in_shards_without_files_read_only_the_start_of_each_file() {
+    let h = Harness::new();
+    let mut late = "x".repeat(20_000).into_bytes();
+    late.push(0xff);
+    std::fs::write(h.target.path().join("late.txt"), late).unwrap();
+    std::fs::write(h.target.path().join("binary.bin"), [b'x', 0, b'y']).unwrap();
+    h.write("text.txt", "x\n");
+    let report = h.start(
+        r#"
+import { step, shard } from "codemod/workflow";
+export default async function main() {
+  return step(shard({ method: { type: "directory", maxFilesPerShard: 10 } }));
+}
+"#,
+        Value::Null,
+    );
+    let result = output(&report).unwrap().to_string();
+    assert!(result.contains("late.txt"), "{result}");
+    assert!(result.contains("text.txt"), "{result}");
+    assert!(!result.contains("binary.bin"), "{result}");
 }

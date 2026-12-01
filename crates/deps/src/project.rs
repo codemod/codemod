@@ -149,7 +149,7 @@ impl Project {
         let root_text = read("package.json");
         let root_json: Option<serde_json::Value> = root_text
             .as_deref()
-            .and_then(|text| serde_json::from_str(text).ok());
+            .and_then(|text| serde_json::from_str(edit::without_bom(text)).ok());
         let pnpm_workspace = read("pnpm-workspace.yaml");
 
         let mut globs: Option<Vec<String>> = pnpm_workspace
@@ -212,9 +212,12 @@ impl Project {
                 format!("{dir}/package.json")
             };
             let Some(text) = read(&manifest) else {
+                project
+                    .unreadable
+                    .push((manifest, "cannot be read as UTF-8 text".into()));
                 continue;
             };
-            match serde_json::from_str::<serde_json::Value>(&text) {
+            match serde_json::from_str::<serde_json::Value>(edit::without_bom(&text)) {
                 Ok(json) => project.packages.push(Manifest {
                     name: json.get("name").and_then(|v| v.as_str()).map(String::from),
                     version: json
@@ -370,6 +373,96 @@ impl Project {
             readable: registry,
         }
     }
+}
+
+/// The catalog specifiers a root lockfile records, as (catalog, name,
+/// specifier): pnpm-lock.yaml's `catalogs`, bun.lock's `catalog` and
+/// `catalogs`. None when the lockfile records no catalogs or is not one of
+/// those.
+pub fn locked_catalogs(lockfile: &str, text: &str) -> Option<Vec<(String, String, String)>> {
+    let mut found = Vec::new();
+    match lockfile {
+        "pnpm-lock.yaml" => {
+            let document: serde_yaml::Value = serde_yaml::from_str(text).ok()?;
+            for (catalog, entries) in document.get("catalogs")?.as_mapping()? {
+                let Some(catalog) = catalog.as_str() else {
+                    continue;
+                };
+                for (name, entry) in entries.as_mapping().into_iter().flatten() {
+                    let specifier = entry.get("specifier").and_then(|v| match v {
+                        serde_yaml::Value::String(s) => Some(s.clone()),
+                        serde_yaml::Value::Number(n) => Some(n.to_string()),
+                        _ => None,
+                    });
+                    if let (Some(name), Some(specifier)) = (name.as_str(), specifier) {
+                        found.push((catalog.to_string(), name.to_string(), specifier));
+                    }
+                }
+            }
+        }
+        "bun.lock" => {
+            let document: serde_json::Value =
+                serde_json::from_str(&without_trailing_commas(text)).ok()?;
+            let mut catalogs: Vec<(&str, &serde_json::Value)> = Vec::new();
+            if let Some(default) = document.get("catalog") {
+                catalogs.push(("default", default));
+            }
+            for (name, catalog) in document
+                .get("catalogs")
+                .and_then(|v| v.as_object())
+                .into_iter()
+                .flatten()
+            {
+                catalogs.push((name, catalog));
+            }
+            if catalogs.is_empty() {
+                return None;
+            }
+            for (catalog, entries) in catalogs {
+                for (name, specifier) in entries.as_object().into_iter().flatten() {
+                    if let Some(specifier) = specifier.as_str() {
+                        found.push((catalog.to_string(), name.clone(), specifier.to_string()));
+                    }
+                }
+            }
+        }
+        _ => return None,
+    }
+    Some(found)
+}
+
+/// JSON with trailing commas (bun.lock) made plain JSON.
+fn without_trailing_commas(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut in_string = false;
+    let mut escaped = false;
+    let chars: Vec<char> = text.chars().collect();
+    for (i, &c) in chars.iter().enumerate() {
+        if in_string {
+            out.push(c);
+            match c {
+                _ if escaped => escaped = false,
+                '\\' => escaped = true,
+                '"' => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match c {
+            '"' => {
+                in_string = true;
+                out.push(c);
+            }
+            ',' => {
+                let next = chars[i + 1..].iter().find(|c| !c.is_whitespace());
+                if !matches!(next, Some('}' | ']')) {
+                    out.push(c);
+                }
+            }
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 /// A package.json's declarations, in section order.
@@ -665,5 +758,46 @@ mod tests {
             Some("^3.0.0")
         );
         assert_eq!(p.package_manager.unwrap().name, PackageManagerName::Bun);
+    }
+
+    #[test]
+    fn a_manifest_with_a_byte_order_mark_is_read_and_one_that_cannot_be_is_listed() {
+        let p = project(
+            &[
+                ("package.json", "\u{feff}{ \"name\": \"root\", \"workspaces\": [\"packages/*\"], \"dependencies\": { \"react\": \"^18.2.0\" } }"),
+                ("packages/bad/package.json", "{ \"name\": "),
+            ],
+            &[],
+        );
+        assert_eq!(p.packages[0].declarations[0].name, "react");
+        assert_eq!(
+            p.unreadable
+                .iter()
+                .map(|(file, _)| file.as_str())
+                .collect::<Vec<_>>(),
+            ["packages/bad/package.json"]
+        );
+    }
+
+    #[test]
+    fn the_catalogs_a_lockfile_recorded_are_read() {
+        let pnpm = "lockfileVersion: '9.0'\ncatalogs:\n  default:\n    react:\n      specifier: ^18.2.0\n      version: 18.2.0\nimporters: {}\n";
+        assert_eq!(
+            locked_catalogs("pnpm-lock.yaml", pnpm),
+            Some(vec![("default".into(), "react".into(), "^18.2.0".into())])
+        );
+        assert_eq!(
+            locked_catalogs("pnpm-lock.yaml", "lockfileVersion: '9.0'\n"),
+            None
+        );
+        let bun = "{\n  \"lockfileVersion\": 1,\n  \"catalog\": {\n    \"react\": \"^18.2.0\",\n  },\n  \"catalogs\": { \"t\": { \"vitest\": \"^3.0.0\", }, },\n}\n";
+        assert_eq!(
+            locked_catalogs("bun.lock", bun),
+            Some(vec![
+                ("default".into(), "react".into(), "^18.2.0".into()),
+                ("t".into(), "vitest".into(), "^3.0.0".into()),
+            ])
+        );
+        assert_eq!(locked_catalogs("yarn.lock", ""), None);
     }
 }

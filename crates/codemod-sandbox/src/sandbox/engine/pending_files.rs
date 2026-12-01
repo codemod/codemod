@@ -39,6 +39,10 @@ struct Pending {
     before: Option<String>,
     /// The take that has the file now; 0 when none has.
     token: u64,
+    /// The step deleted the file (1.x `fs.unlinkSync`): `text` is unused.
+    deleted: bool,
+    /// Whether it was deleted when the holder's transaction took it.
+    before_deleted: bool,
 }
 
 #[derive(Debug, Default)]
@@ -145,12 +149,14 @@ impl State {
                         return;
                     };
                     file.text = before;
+                    file.deleted = file.before_deleted;
                 }
                 file.holder = None;
                 file.busy = false;
                 file.token = 0;
                 file.before = None;
-                file.original.as_ref() == Some(&file.text)
+                file.before_deleted = false;
+                !file.deleted && file.original.as_ref() == Some(&file.text)
             }
             _ => false,
         };
@@ -196,12 +202,15 @@ impl PendingFiles {
     /// Text visible to this thread, without holding a transform lock.
     pub fn read(&self, path: &Path) -> std::io::Result<String> {
         if let Some(file) = self.lock().files.get(path) {
-            return if file.holder.is_none() || file.holder == Some(std::thread::current().id()) {
-                Ok(file.text.clone())
-            } else {
-                file.before
-                    .clone()
-                    .ok_or_else(|| std::io::ErrorKind::NotFound.into())
+            let (text, deleted) =
+                if file.holder.is_none() || file.holder == Some(std::thread::current().id()) {
+                    (Some(&file.text), file.deleted)
+                } else {
+                    (file.before.as_ref(), file.before_deleted)
+                };
+            return match text {
+                Some(text) if !deleted => Ok(text.clone()),
+                _ => Err(std::io::ErrorKind::NotFound.into()),
             };
         }
         self.read_base(path)
@@ -211,7 +220,11 @@ impl PendingFiles {
     pub fn presence(&self, path: &Path) -> Option<bool> {
         if let Some(file) = self.lock().files.get(path) {
             let visible = file.holder.is_none() || file.holder == Some(std::thread::current().id());
-            return Some(visible || file.before.is_some());
+            return Some(if visible {
+                !file.deleted
+            } else {
+                file.before.is_some() && !file.before_deleted
+            });
         }
         self.base.as_ref()?.0(path).map(|text| text.is_ok())
     }
@@ -228,7 +241,9 @@ impl PendingFiles {
                 .files
                 .iter()
                 .filter(|(_, file)| {
-                    file.original.is_none() && (file.holder.is_none() || file.holder == Some(me))
+                    file.original.is_none()
+                        && !file.deleted
+                        && (file.holder.is_none() || file.holder == Some(me))
                 })
                 .map(|(path, _)| path.clone()),
         );
@@ -236,14 +251,31 @@ impl PendingFiles {
     }
 
     /// Stage a new file in the calling thread's transaction, if it has one.
-    /// The caller validates the path and checks directory conflicts.
+    /// The caller validates the path and checks directory conflicts. A file
+    /// the step deleted may be created again.
     pub fn create(&self, path: PathBuf, text: String) -> std::io::Result<()> {
         let me = std::thread::current().id();
         let mut state = self.lock();
-        if state.files.contains_key(&path) {
-            return Err(std::io::ErrorKind::AlreadyExists.into());
+        let open = state.open.contains(&me);
+        if let Some(file) = state.files.get_mut(&path) {
+            let visible = file.holder.is_none() || file.holder == Some(me);
+            if !visible || !file.deleted {
+                return Err(std::io::ErrorKind::AlreadyExists.into());
+            }
+            let newly_held = open && file.holder.is_none();
+            if newly_held {
+                file.holder = Some(me);
+                file.before = Some(std::mem::take(&mut file.text));
+                file.before_deleted = true;
+            }
+            file.text = text;
+            file.deleted = false;
+            if newly_held {
+                state.held.entry(me).or_default().push(path);
+            }
+            return Ok(());
         }
-        let holder = state.open.contains(&me).then_some(me);
+        let holder = open.then_some(me);
         if holder.is_some() {
             state.held.entry(me).or_default().push(path.clone());
         }
@@ -256,6 +288,8 @@ impl PendingFiles {
                 busy: false,
                 before: None,
                 token: 0,
+                deleted: false,
+                before_deleted: false,
             },
         );
         Ok(())
@@ -282,6 +316,9 @@ impl PendingFiles {
         let mut state = self.lock();
         if let Some(file) = state.files.get_mut(&key) {
             if file.holder == Some(me) {
+                if file.deleted {
+                    return Err(std::io::ErrorKind::NotFound.into());
+                }
                 if file.busy {
                     return Err(std::io::Error::other(format!(
                         "'{}' is being transformed already; return its new text from that transform instead",
@@ -331,6 +368,9 @@ impl PendingFiles {
                 .0;
             state.waiting.remove(&me);
         }
+        if state.files.get(&key).is_some_and(|file| file.deleted) {
+            return Err(std::io::ErrorKind::NotFound.into());
+        }
         let token = state.next_token();
         let text = match state.files.get_mut(&key) {
             Some(file) => {
@@ -338,6 +378,7 @@ impl PendingFiles {
                 file.busy = true;
                 file.token = token;
                 file.before = Some(file.text.clone());
+                file.before_deleted = false;
                 file.text.clone()
             }
             None => {
@@ -351,6 +392,8 @@ impl PendingFiles {
                         busy: true,
                         before: Some(text.clone()),
                         token,
+                        deleted: false,
+                        before_deleted: false,
                     },
                 );
                 text
@@ -400,6 +443,7 @@ impl PendingFiles {
             .iter()
             .filter(|(_, file)| {
                 file.holder.is_none()
+                    && !file.deleted
                     && file
                         .original
                         .as_ref()
@@ -433,12 +477,26 @@ impl PendingFiles {
             .iter()
             .filter_map(|(path, file)| {
                 let original = file.original.as_ref()?;
-                (*original != file.text)
+                (!file.deleted && *original != file.text)
                     .then(|| (path.clone(), original.clone(), file.text.clone()))
             })
             .collect();
         changed.sort();
         changed
+    }
+
+    /// Files the step deleted that were there before it: `(path, text at the
+    /// start of the step)`, by path.
+    pub fn deleted(&self) -> Vec<(PathBuf, String)> {
+        let mut deleted: Vec<_> = self
+            .lock()
+            .files
+            .iter()
+            .filter(|(_, file)| file.deleted)
+            .filter_map(|(path, file)| Some((path.clone(), file.original.clone()?)))
+            .collect();
+        deleted.sort();
+        deleted
     }
 
     /// Files created by the step, in path order.
@@ -447,7 +505,7 @@ impl PendingFiles {
             .lock()
             .files
             .iter()
-            .filter(|(_, file)| file.original.is_none())
+            .filter(|(_, file)| file.original.is_none() && !file.deleted)
             .map(|(path, file)| (path.clone(), file.text.clone()))
             .collect();
         created.sort();
@@ -476,6 +534,19 @@ impl TakenFile {
         match self.files.lock().files.get_mut(&self.path) {
             Some(file) if file.token == self.token => {
                 file.text = text;
+                file.deleted = false;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Delete the file, for the commit (a file the step created is just
+    /// gone). Gives false, and changes nothing, when the take has ended.
+    pub fn delete(&self) -> bool {
+        match self.files.lock().files.get_mut(&self.path) {
+            Some(file) if file.token == self.token => {
+                file.deleted = true;
                 true
             }
             _ => false,
@@ -623,6 +694,50 @@ mod tests {
         let (_, _taken) = files.take(&path).unwrap();
         let error = files.take(&path).unwrap_err().to_string();
         assert!(error.contains("being transformed already"), "{error}");
+    }
+
+    /// A deleted file is gone for the step (and only listed as deleted), can
+    /// be created again, and comes back when the transaction is dropped.
+    #[test]
+    fn a_deleted_file_is_gone_until_created_again_or_the_transaction_is_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().canonicalize().unwrap().join("a.ts");
+        std::fs::write(&path, "x").unwrap();
+        let files = PendingFiles::default();
+        let transaction = files.begin();
+        let (_, taken) = files.take(&path).unwrap();
+        assert!(taken.delete());
+        drop(taken);
+        assert_eq!(files.presence(&path), Some(false));
+        assert!(files.read(&path).is_err());
+        assert!(files.take(&path).is_err());
+        assert!(files.changed().is_empty());
+        assert_eq!(files.deleted(), [(path.clone(), "x".to_string())]);
+        transaction.finish(false);
+        assert!(files.deleted().is_empty());
+        assert_eq!(files.read(&path).unwrap(), "x");
+
+        let (_, taken) = files.take(&path).unwrap();
+        assert!(taken.delete());
+        drop(taken);
+        let transaction = files.begin();
+        files.create(path.clone(), "y".into()).unwrap();
+        assert_eq!(files.read(&path).unwrap(), "y");
+        assert!(files.deleted().is_empty());
+        assert_eq!(files.changed()[0].2, "y");
+        transaction.finish(false);
+        // Deleted again, as the dropped transaction found it.
+        assert_eq!(files.deleted(), [(path.clone(), "x".to_string())]);
+
+        // A file the step created and then deleted is no change at all.
+        let new = dir.path().canonicalize().unwrap().join("new.ts");
+        files.create(new.clone(), "n".into()).unwrap();
+        let (_, taken) = files.take(&new).unwrap();
+        assert!(taken.delete());
+        drop(taken);
+        assert!(files.created().is_empty());
+        assert!(files.new_paths().is_empty());
+        assert_eq!(files.deleted(), [(path, "x".to_string())]);
     }
 
     #[test]

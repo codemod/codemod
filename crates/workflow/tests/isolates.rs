@@ -855,3 +855,150 @@ export default async function main() {
         assert!(error.contains(message), "{source}\n{error}");
     }
 }
+
+// ------------------------------------------- promises nothing settles ----
+
+/// The interrupt handler stops only JavaScript that runs: code awaiting a
+/// promise nothing settles is stopped by the step's timeout, wherever it
+/// waits, and the run goes on.
+#[test]
+fn code_awaiting_a_promise_nothing_settles_times_out() {
+    let h = Harness::new();
+    h.write("a.txt", "a");
+    let started = std::time::Instant::now();
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+const never = () => new Promise(() => {});
+async function attempt(label: string, run: () => Promise<unknown>) {
+  try {
+    await run();
+    return `${label}: settled`;
+  } catch (error) {
+    return (error as Error).message;
+  }
+}
+export default async function main() {
+  return [
+    await attempt("function", () => step("Function", async () => { await never(); }, { timeout: 300 })),
+    await attempt("callback", () => step("Callback", forEachFile("*.txt", async () => { await never(); }), { timeout: 300 })),
+    await attempt("reducer", () => step("Reducer", forEachFile("*.txt", (file) => file.path, async () => { await never(); }, null), { timeout: 300 })),
+  ];
+}
+"#,
+        Value::Null,
+    );
+    assert_eq!(
+        output(&report).unwrap(),
+        json!([
+            "step 'Function' failed: timed out after 300ms",
+            "step 'Callback' failed: timed out after 300ms",
+            "step 'Reducer' failed: timed out after 300ms",
+        ])
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(30));
+    for step in &report.steps {
+        assert_eq!(step.status, StepStatus::Failed, "{}", step.label);
+    }
+}
+
+/// Stopping the run (Ctrl-C) stops a step awaiting a promise nothing
+/// settles, which has no timeout; the run is paused.
+#[test]
+fn stopping_the_run_stops_code_awaiting_a_promise_nothing_settles() {
+    let h = Harness::new();
+    let stop = h.engine.stop_handle();
+    let workflow = h.workflow(
+        r#"
+import { step } from "codemod/workflow";
+export default async function main() {
+  await step("Wait", async () => { await new Promise(() => {}); });
+}
+"#,
+    );
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        stop.stop();
+    });
+    let started = std::time::Instant::now();
+    let report = h.start_loaded(workflow, Value::Null, false);
+    assert_eq!(report.ending, codemod_workflow::Ending::Paused);
+    assert!(started.elapsed() < std::time::Duration::from_secs(30));
+    assert_eq!(report.steps[0].status, StepStatus::Canceled);
+}
+
+/// `workflow cancel` from another process stops a `forEachFile` callback
+/// awaiting a promise nothing settles; the run is canceled.
+#[test]
+fn canceling_the_run_stops_a_callback_awaiting_a_promise_nothing_settles() {
+    let h = Harness::new();
+    h.write("a.txt", "a");
+    let store = std::sync::Arc::clone(&h.store);
+    std::thread::spawn(move || {
+        for _ in 0..500 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            if let Some(run) = store.list_runs(1).unwrap().into_iter().next() {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                codemod_workflow::cancel_run(store.as_ref(), &run.id).unwrap();
+                return;
+            }
+        }
+    });
+    let started = std::time::Instant::now();
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  await step("Wait", forEachFile("*.txt", async () => { await new Promise(() => {}); }));
+}
+"#,
+        Value::Null,
+    );
+    assert_eq!(report.ending, codemod_workflow::Ending::Canceled);
+    assert!(started.elapsed() < std::time::Duration::from_secs(30));
+    assert_eq!(report.steps[0].status, StepStatus::Canceled);
+}
+
+// --------------------------------------------------- built-in modules ----
+
+/// The build refuses what no isolate has (the network, workers, `process`,
+/// ...), so a workflow fails before it runs, not when a callback imports
+/// it; steps keep the modules their isolates have.
+#[test]
+fn the_build_refuses_builtin_modules_no_isolate_has() {
+    let h = Harness::new();
+    for (module, hint) in [
+        ("node:https", "http(url, options)"),
+        ("net", "http(url, options)"),
+        ("node:timers/promises", "sleep(\"10s\")"),
+        ("node:worker_threads", "shell(command)"),
+        ("node:process", "node:crypto"),
+        ("node:stream", "node:path"),
+        ("node:sqlite", "node:os"),
+    ] {
+        let error = load_error(
+            &h,
+            &format!(
+                "import {{ step }} from \"codemod/workflow\";\nimport * as m from \"{module}\";\nexport default async function main() {{\n  return step(\"Use\", () => typeof m);\n}}\n"
+            ),
+        );
+        assert!(
+            error.contains(&format!("'{module}' is not available to workflow code")),
+            "{module}: {error}"
+        );
+        assert!(error.contains(hint), "{module}: {error}");
+    }
+    h.write("a.txt", "a");
+    let report = h.start(
+        r#"
+import { step } from "codemod/workflow";
+import { createHash } from "node:crypto";
+import { EOL } from "node:os";
+export default async function main() {
+  return step("Use", () => [createHash("sha256").update("a").digest("hex").length, typeof EOL]);
+}
+"#,
+        Value::Null,
+    );
+    assert_eq!(output(&report).unwrap(), json!([64, "string"]));
+}

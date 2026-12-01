@@ -197,6 +197,7 @@ fn saved_config(home: &Path) -> serde_json::Value {
 
 const UP: &str = "\x1b[A";
 const RIGHT: &str = "\x1b[C";
+const DOWN: &str = "\x1b[B";
 
 #[test]
 fn telemetry_notice_is_only_shown_once_on_an_interactive_terminal() {
@@ -214,6 +215,19 @@ fn telemetry_notice_is_only_shown_once_on_an_interactive_terminal() {
     };
     let notice = "Codemod collects CLI usage";
     let validate = ["workflow", "validate", "-w", "workflow.ts"];
+    // Telemetry on, as for a user who never opted out, with every request
+    // sent to a closed port.
+    let on: &[(&str, &str)] = &[
+        ("DISABLE_ANALYTICS", "false"),
+        ("HTTPS_PROXY", "http://127.0.0.1:9"),
+        ("HTTP_PROXY", "http://127.0.0.1:9"),
+        ("ALL_PROXY", "http://127.0.0.1:9"),
+        ("NO_PROXY", ""),
+    ];
+    // Opted out: never shown.
+    let (code, output) = start(&validate, &[]);
+    assert_eq!(code, 0, "{output}");
+    assert!(!output.contains(notice), "{output}");
     let (code, output) = start(&validate, &[("CI", "1")]);
     assert_eq!(code, 0, "{output}");
     assert!(!output.contains(notice), "{output}");
@@ -225,17 +239,17 @@ fn telemetry_notice_is_only_shown_once_on_an_interactive_terminal() {
     ] {
         let mut args = vec!["workflow", "run", "-w", "workflow.ts", "--dry-run"];
         args.extend_from_slice(flags);
-        let (code, output) = start(&args, &[]);
+        let (code, output) = start(&args, on);
         assert_eq!(code, 0, "{args:?}: {output}");
         assert!(!output.contains(notice), "{output}");
     }
 
-    let (code, output) = start(&validate, &[]);
+    let (code, output) = start(&validate, on);
     assert_eq!(code, 0, "{output}");
     assert_eq!(output.matches(notice).count(), 1, "{output}");
     assert!(output.contains("DO_NOT_TRACK=1"), "{output}");
     assert!(output.contains("codemod telemetry off"), "{output}");
-    let (_, output) = start(&validate, &[]);
+    let (_, output) = start(&validate, on);
     assert!(!output.contains(notice), "{output}");
 }
 
@@ -406,7 +420,10 @@ fn without_the_opt_in_a_terminal_run_uses_plain_prompts() {
     );
     session.wait_for("Apply the change?");
     assert!(!session.text().contains("Start run"), "{}", session.text());
-    session.keys("y\r");
+    // As in the launcher: approve, reject, or decide later (the default).
+    session.wait_for("Decide later");
+    assert!(session.screen().contains("Reject"), "{}", session.text());
+    session.keys(&format!("{DOWN}\r"));
     session.wait_for("View results in the browser");
     session.keys("n\r");
     // Never switched to the alternate screen.

@@ -41,7 +41,7 @@ pub async fn handler(args: &Command) -> Result<()> {
     let file = path.display().to_string();
     let inspection =
         codemod_workflow::inspect(&file, &source).map_err(|error| anyhow!("{error}"))?;
-    let params = codemod_workflow::params::declared_params(&source);
+    let params = codemod_workflow::params::declared_params_in(&path, &source);
     let modules = codemod_workflow::params::imported_modules(&source);
     let files_module = |module: &str| matches!(module, "codemod/files" | "codemod:files");
     let uses_files = modules.iter().any(|module| files_module(module))

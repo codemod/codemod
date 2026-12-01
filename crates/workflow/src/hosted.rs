@@ -121,7 +121,7 @@ impl HostedRun {
         let ending = self.context.ending(body);
         match execution.save_ending(&ending) {
             Ok(steps) => Ok(RunReport {
-                run: execution.record.clone(),
+                run: crate::redact::shown_run(&execution.record),
                 ending: self.context.redactor.ending(&ending),
                 steps,
             }),

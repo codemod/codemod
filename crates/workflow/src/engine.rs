@@ -87,6 +87,10 @@ pub enum EngineError {
         "run '{run}' cannot be resumed safely: {detail}. Nothing was changed; start a new run"
     )]
     UnverifiableRecord { run: String, detail: String },
+    /// The workflow marks a parameter `@secret` where it cannot be told
+    /// which: the run would store it as given, so it does not start.
+    #[error("{0}")]
+    UndetectedSecret(String),
 }
 
 /// Why a run that handled secrets cannot be resumed as it is.
@@ -412,7 +416,7 @@ impl Execution {
     pub fn conclude(mut self, ending: Ending) -> Result<RunReport, EngineError> {
         let steps = self.save_ending(&ending)?;
         Ok(RunReport {
-            run: self.record,
+            run: crate::redact::shown_run(&self.record),
             // What the CLI prints of it is output too.
             ending: self.context.redactor.ending(&ending),
             steps,
@@ -467,7 +471,13 @@ impl Execution {
                 });
             }
         }
-        let steps = context.store.load_steps(&self.record.id)?;
+        // As shown: literal text the run produced as it was.
+        let steps: Vec<StepRecord> = context
+            .store
+            .load_steps(&self.record.id)?
+            .iter()
+            .map(crate::redact::shown_step)
+            .collect();
         let partial_steps = PartialStep::of(&steps);
         let (output, output_omitted) = bounded(ending.output(), OUTPUT_LIMIT);
         context.events.emit(Event::RunFinished {
@@ -606,11 +616,14 @@ impl Engine {
         } else {
             Arc::clone(&self.store)
         };
-        let redactor = Arc::new(crate::redact::Redactor::with_env(std::env::vars()));
-        redactor.add_params(
-            &crate::params::secret_params(&record.workflow_path),
-            &record.params,
-        );
+        let redactor = Arc::new(crate::redact::Redactor::with_env(
+            crate::redact::environment(),
+        ));
+        // A parameter marked secret that cannot be told is refused, rather
+        // than stored as given.
+        let secret = crate::params::checked_secret_params(&record.workflow_path)
+            .map_err(EngineError::UndetectedSecret)?;
+        redactor.add_params(&secret, &record.params);
         let params = record.params.clone();
         let store: Arc<dyn RunStore> = Arc::new(crate::redact::RedactingStore {
             inner: store,
@@ -730,7 +743,28 @@ impl Engine {
         // Don't hold the state lock across a prompt. A cancel request
         // after this point belongs to this execution and won't be cleared.
         drop(state);
-        self.resolve_interrupted_steps(&record.id, &options)?;
+        if let Err(error) = self.resolve_interrupted_steps(&record.id, &options) {
+            // A `workflow cancel` while the question was open found the run
+            // held, so it only left a request. "Decide later" ends this
+            // resume without executing the run: honor the request now, as
+            // `cancel_run` would for a run nobody executes, rather than
+            // leave it for the next resume to clear.
+            if matches!(error, EngineError::InterruptedStep { .. })
+                && self.store.cancel_requested(&record.id)?
+            {
+                let _state = self.store.lock_run_state(&record.id)?;
+                if let Some(mut stored) = self.store.get_run(&record.id)? {
+                    stored.conclude(butterflow_state::run_store::Outcome::Canceled);
+                    self.store.put_run(&stored)?;
+                }
+                self.store.clear_cancel(&record.id)?;
+                return Err(EngineError::Ended {
+                    run: record.id.clone(),
+                    status: RunStatus::Canceled,
+                });
+            }
+            return Err(error);
+        }
         // Steps recorded from here on are this version's.
         record.codemod_version = Some(CODEMOD_VERSION.to_string());
         // A run that already wrote is not checked again: it made the changes
@@ -774,7 +808,7 @@ impl Engine {
             run: record.id.clone(),
             detail,
         };
-        let redactor = Arc::new(Redactor::with_env(std::env::vars()));
+        let redactor = Arc::new(Redactor::with_env(crate::redact::environment()));
         // Only what the engine recorded replacing counts: a parameter whose
         // stored value merely looks like a marker is not taken for one.
         let replaced: Vec<String> = record
@@ -804,6 +838,9 @@ impl Engine {
                 steps.push(step);
             }
         }
+        // A value recorded as an environment variable's comes back from
+        // that variable, whatever its name or length.
+        redactor.add_env_sources(&crate::redact::recorded_sources(record, &steps));
         let (missing, sources) = missing_for_resume(&redactor, record, &given, &steps);
         if !missing.is_empty() || !sources.is_empty() {
             return Err(EngineError::MissingSecrets {

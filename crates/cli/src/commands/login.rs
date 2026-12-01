@@ -1,7 +1,6 @@
 use anyhow::{anyhow, Result};
 use clap::Args;
 use log::{info, warn};
-use reqwest::Client;
 
 use crate::ascii_art::print_ascii_art;
 use crate::auth::storage::StoredAuth;
@@ -26,8 +25,11 @@ pub struct Command {
     format: TextOrJson,
 }
 
-async fn validate_api_key_and_get_user_info(registry_url: &str, api_key: &str) -> Result<UserInfo> {
-    let client = Client::new();
+pub(crate) async fn validate_api_key_and_get_user_info(
+    registry_url: &str,
+    api_key: &str,
+) -> Result<UserInfo> {
+    let client = butterflow_core::registry::registry_http_client().build()?;
     let user_info_url = format!("{registry_url}/api/auth/oauth2/userinfo");
 
     let response = client

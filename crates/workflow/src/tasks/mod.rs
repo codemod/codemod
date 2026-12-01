@@ -348,7 +348,8 @@ fn task_scope(what: &str) -> Option<&'static str> {
 
 /// Parent environment plus the variables every child process gets.
 pub(crate) fn child_env(task: &TaskContext<'_>) -> std::collections::HashMap<String, String> {
-    let mut env: std::collections::HashMap<String, String> = std::env::vars().collect();
+    // Variables that are not UTF-8 are left out (`std::env::vars` panics).
+    let mut env: std::collections::HashMap<String, String> = crate::redact::environment().collect();
     if !task.run.interaction.is_interactive() {
         env.insert("npm_config_yes".into(), "true".into());
     }

@@ -337,6 +337,58 @@ for (const host of Object.keys(HOSTS)) {
     },
   );
 
+  if (host === "node") {
+    // The embedder's apiKey and baseUrl are for the provider the run resolves
+    // to; a call that picks another provider needs that provider's own key.
+    test(
+      `${host}: decisionModel's apiKey goes only to the run's provider`,
+      HOSTS[host],
+      async () => {
+        const systemone = await fakeSystemOne();
+        const openai = await fakeSystemOne();
+        const names = [
+          "OPENAI_API_KEY",
+          "OPENAI_BASE_URL",
+          "DECISION_API_KEY",
+          "DECISION_PROVIDER",
+        ];
+        const saved = Object.fromEntries(names.map((name) => [name, process.env[name]]));
+        for (const name of names) delete process.env[name];
+        // Anything sent to OpenAI would reach this local server, not OpenAI.
+        process.env.OPENAI_BASE_URL = openai.url;
+        try {
+          const dir = scratch({
+            "workflow.ts": `
+import { step } from "codemod/workflow";
+import { ask, yesNo } from "codemod/ai";
+export default async function main() {
+  const own = await step("Own", async () => (await ask("a.ts", { questions: { ok: yesNo("ok?") } })).answers.ok);
+  await step("Other", async () => ask("a.ts", { provider: "openai", questions: { ok: yesNo("ok?") } }));
+  return own;
+}
+`,
+          });
+          const run = await runWorkflow(join(dir, "workflow.ts"), {
+            target: { "a.ts": "export const a = 1;\n" },
+            decisionModel: { apiKey: "test-key", baseUrl: systemone.url },
+          });
+          assert.equal(run.status, "failed");
+          assert.match(run.error ?? "", /OPENAI_API_KEY/);
+          assert.equal(systemone.requests.length, 1);
+          assert.equal(systemone.requests[0].auth, "Bearer test-key");
+          assert.equal(openai.requests.length, 0, "the key was not sent to OpenAI");
+        } finally {
+          for (const name of names) {
+            if (saved[name] === undefined) delete process.env[name];
+            else process.env[name] = saved[name];
+          }
+          await systemone.close();
+          await openai.close();
+        }
+      },
+    );
+  }
+
   test(
     `${host}: agent and the question builders of codemod/ai need no decision model`,
     HOSTS[host],
@@ -942,14 +994,26 @@ import { astGrep } from "codemod/ast-grep";
 const log = { id: "log", language: "javascript", rule: { pattern: "console.log($A)" }, fix: "logger.info($A)" };
 const todo = { id: "todo", language: "javascript", rule: { pattern: "todo()" } };
 export default async function main() {
-  const counted = await step("Counted", forEachFile("**/*.js", astGrep([log, todo], { findings: true })));
+  const counted = await step("Counted", forEachFile("**/*.js", astGrep([log, todo], { findings: true, byFile: true })));
   const folded = await step("Folded", forEachFile(
     "**/*.js",
     astGrep(todo),
     (paths: string[], file, path) => [...paths, path + ":" + file.rules.todo.matched],
     [] as string[],
   ));
-  return { counted, reduced: folded.reduced, plain: Object.keys(folded).sort() };
+  const listed = await step("Listed", forEachFile(
+    "**/*.js",
+    astGrep(todo, { byFile: true }),
+    (n: number, file) => n + file.rules.todo.matched,
+    0,
+  ));
+  return {
+    counted,
+    reduced: folded.reduced,
+    plain: Object.keys(folded).sort(),
+    totals: folded.matchesByRule,
+    listed: [listed.reduced, listed.matchesByFile.length],
+  };
 }
 `,
         }),
@@ -963,7 +1027,7 @@ export default async function main() {
         },
       });
       assert.equal(result.status, "succeeded", result.error);
-      const { counted, reduced, plain } = result.output;
+      const { counted, reduced, plain, totals, listed } = result.output;
       assert.deepEqual(counted.matchesByFile, [
         { path: "a.js", rules: { todo: { matched: 1, fixed: 0 } } },
         {
@@ -972,6 +1036,10 @@ export default async function main() {
         },
       ]);
       assert.equal(counted.matches, 4);
+      assert.deepEqual(counted.matchesByRule, {
+        log: { matched: 2, fixed: 1 },
+        todo: { matched: 2, fixed: 0 },
+      });
       assert.deepEqual(counted.findings, {
         records: [
           {
@@ -1011,7 +1079,11 @@ export default async function main() {
         omitted: 0,
       });
       assert.deepEqual(reduced, ["a.js:1", "b.js:1"]);
-      assert.deepEqual(plain, ["changes", "failures", "matches", "matchesByFile", "reduced"]);
+      // Without byFile the result has the totals by rule, not the files the
+      // reducer folded.
+      assert.deepEqual(plain, ["changes", "failures", "matches", "matchesByRule", "reduced"]);
+      assert.deepEqual(totals, { todo: { matched: 2, fixed: 0 } });
+      assert.deepEqual(listed, [2, 2]);
       assert.equal(result.files["b.js"], "logger.info(console.log(1));\ntodo();\n");
     },
   );
@@ -1709,6 +1781,105 @@ export default async function main() {
     assert.deepEqual(result.files, { "exec.ts": "a\n", "write.ts": "b\n", "ok.ts": "changed\n" });
   },
 );
+
+// The built-in modules the CLI's isolates lack fail in callbacks on both
+// hosts, so a workflow that passes here also runs with the CLI.
+for (const host of Object.keys(HOSTS)) {
+  test(`${host}: callbacks import only the built-in modules the CLI has`, HOSTS[host], async () => {
+    // Imported outside the run first: a cached module still fails inside it.
+    await import("node:https");
+    const path = join(
+      scratch({
+        "workflow.ts": `
+import { step, forEachFile } from "codemod/workflow";
+const NAMES = ["node:https", "node:net", "dns", "node:worker_threads", "node:stream", "node:crypto", "node:path", "os"];
+async function tryImport(name: string) {
+  try {
+    await import(name);
+    return "ok";
+  } catch (error) {
+    return String((error as Error).message ?? error);
+  }
+}
+export default async function main() {
+  const inStep = await step("Step", async () => {
+    const out: Record<string, string> = {};
+    for (const name of NAMES) out[name] = await tryImport(name);
+    return out;
+  });
+  const inCallback = await step("Files", forEachFile("*.ts", () => tryImport("node:http")));
+  return { inStep, inCallback: inCallback.outputs };
+}
+`,
+      }),
+      "workflow.ts",
+    );
+    const result = await run(path, { target: { "a.ts": "a\n" }, host });
+    assert.equal(result.status, "succeeded", result.error ?? undefined);
+    const { inStep, inCallback } = result.output;
+    for (const name of ["node:crypto", "node:path", "os"]) assert.equal(inStep[name], "ok", name);
+    for (const name of ["node:https", "node:net", "dns", "node:worker_threads", "node:stream"]) {
+      assert.notEqual(inStep[name], "ok", name);
+      if (host === "node") assert.match(inStep[name], /is not available to workflow code/, name);
+    }
+    assert.notEqual(inCallback[0], "ok");
+    if (host === "node") {
+      assert.match(inStep["node:https"], /http\(url, options\)/);
+      assert.match(inCallback[0], /'node:http' is not available to workflow code/);
+    }
+  });
+
+  test(`${host}: files are in path order a directory at a time`, HOSTS[host], async () => {
+    const path = join(
+      scratch({
+        "workflow.ts": `
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  const folded = await step("Fold", forEachFile("**/*.txt", (file) => {
+    if (file.text.startsWith("fail")) throw new Error("no");
+    return file.path;
+  }, (acc: string[], path: string) => [...acc, path], []));
+  return { reduced: folded.reduced, failures: folded.failures.map((f: { path: string }) => f.path) };
+}
+`,
+      }),
+      "workflow.ts",
+    );
+    const target = {
+      "a/x.txt": "1",
+      "a-b/x.txt": "2",
+      "a/y.txt": "fail",
+      "a-b/y.txt": "fail",
+    };
+    for (const dryRun of [false, true]) {
+      const result = await run(path, { target, host, dryRun });
+      assert.equal(result.step("Fold").status, "partial", result.error ?? undefined);
+      assert.deepEqual(result.output, {
+        reduced: ["a/x.txt", "a-b/x.txt"],
+        failures: ["a/y.txt", "a-b/y.txt"],
+      });
+    }
+  });
+
+  test(`${host}: a workflow importing node:https fails before it runs`, HOSTS[host], async () => {
+    const path = join(
+      scratch({
+        "workflow.ts": `
+import { step } from "codemod/workflow";
+import { get } from "node:https";
+export default async function main() {
+  return step("Get", () => typeof get);
+}
+`,
+      }),
+      "workflow.ts",
+    );
+    await assert.rejects(
+      run(path, { target: {}, host }),
+      /'node:https' is not available to workflow code/,
+    );
+  });
+}
 
 test("node: callbacks get an empty environment but keep cwd and argv", HOSTS.node, async () => {
   const path = join(

@@ -40,7 +40,7 @@ pub fn anonymous_feedback_client(source: &'static str) -> Result<Option<Anonymou
     }
 
     let storage = TokenStorage::new()?;
-    let env: HashMap<String, String> = std::env::vars().collect();
+    let env: HashMap<String, String> = codemod_workflow::redact::environment().collect();
     let config = storage.load_config_with_env(Some(&env))?;
     if !config.anonymous_feedback.enabled {
         return Ok(None);

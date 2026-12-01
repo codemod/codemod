@@ -5,7 +5,10 @@
 // They cannot reach the network, run processes, write files other than
 // through the file API, change `process.env`, or start timers: those are
 // declared steps (`http()`, `shell()`, `sleep()`), recorded and not done
-// again on resume. The workflow body cannot either, and its `Date`,
+// again on resume. Nor can workflow code import the built-in modules the
+// CLI's isolates lack (`node:http`, `node:net`, `node:worker_threads`, ...):
+// the resolve hook refuses them (`refuseUnavailableModule`, transforms.mts).
+// The workflow body cannot either, and its `Date`,
 // `performance.now`, `Math.random`, `crypto.getRandomValues` and
 // `crypto.randomUUID` are replayed: a workflow clock and numbers seeded by
 // the run, as crates/workflow/src/js/body_globals.ts gives the CLI's body.

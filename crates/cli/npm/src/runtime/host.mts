@@ -165,7 +165,9 @@ export interface HostRunOptions {
   /**
    * The decision model `ask` of `codemod/ai` asks, over what the workflow's
    * codemod.yaml, the user config and the environment choose. `apiKey` and
-   * `baseUrl` are for whichever provider answers.
+   * `baseUrl` are for the provider named here, else the one the run's calls
+   * resolve to: a call or nested codemod that picks another provider needs
+   * that provider's own key.
    */
   decisionModel?: DecisionModelOptions;
 }
@@ -684,7 +686,7 @@ async function forEachFile(
   // The reducer may have finished after the step ran out of time.
   if (limit.expired) throw new CanceledError("the step ran out of time");
 
-  effects.sort((a, b) => (a.path < b.path ? -1 : 1));
+  effects.sort((a, b) => comparePaths(a.path, b.path));
   const committed = await run.commitFiles(
     task.position,
     task.label,
@@ -692,7 +694,7 @@ async function forEachFile(
     JSON.stringify(created),
   );
   const allFailures = [...failures, ...committed.failures].sort((a, b) =>
-    a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
+    comparePaths(a.path, b.path),
   );
   if (recovered > 0) {
     run.log(task.position, `${recovered} files had syntax errors; transformed with error recovery`);
@@ -744,15 +746,19 @@ async function astGrepReduced(run: NativeRun, task: InPlaceTask, limit: Limit): 
   const outer = context.getStore();
   if (!outer) throw new Error("a step started outside its run");
   const { reduce: _, ...rules } = task.task;
+  // The engine lists each file's counts for the fold; the result keeps
+  // them only when the rules asked for them (`byFile: true`).
   const outcome = await runNative(run, {
     ...task,
-    task: { ...rules, stage: true } as InPlaceTask["task"],
+    task: { ...rules, stage: true, byFile: true } as InPlaceTask["task"],
   });
   let committed = false;
   try {
     limit.check();
-    const result = (outcome.result ?? {}) as Record<string, Json>;
-    const entries = (result.matchesByFile ?? []) as { path: string }[];
+    const { matchesByFile = [], ...counts } = (outcome.result ?? {}) as Record<string, Json>;
+    const result: Record<string, Json> =
+      rules.byFile === true ? { ...counts, matchesByFile } : counts;
+    const entries = matchesByFile as { path: string }[];
     const created: [string, string][] = [];
     const fold = inOrderFold(task, outer, stepScope(task.position, task.label), 1, created);
     entries.forEach((entry, index) => {
@@ -895,6 +901,15 @@ function endingOf(error: unknown): BodyEnding {
       ? `${String(name ?? "Error")}: ${String(error.message)}`
       : String(error);
   return { status: "failed", detail: message };
+}
+
+/**
+ * Paths in the engine's order (`path_order` in tasks/for_each_file.rs): a
+ * directory at a time, by UTF-8 bytes, so `a/x` comes before `a-b/x`.
+ * A `/` that sorts below every other character compares the same way.
+ */
+function comparePaths(a: string, b: string): number {
+  return Buffer.compare(Buffer.from(a.replaceAll("/", "\0")), Buffer.from(b.replaceAll("/", "\0")));
 }
 
 /** A value as JSON keeps it; what JSON has no form for (a function) is null. */

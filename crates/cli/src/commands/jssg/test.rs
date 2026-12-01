@@ -146,7 +146,6 @@ pub struct Command {
 
 async fn send_failure_event(
     telemetry: &TelemetrySenderMutex,
-    codemod_file: &str,
     error_category: &str,
     error_message: &str,
 ) {
@@ -155,7 +154,8 @@ async fn send_failure_event(
             BaseEvent {
                 kind: "failedToExecuteCommand".to_string(),
                 properties: HashMap::from([
-                    ("codemodName".to_string(), codemod_file.to_string()),
+                    // A codemod file here is always local: its path is never sent.
+                    ("codemodName".to_string(), "local file".to_string()),
                     ("cliVersion".to_string(), CLI_VERSION.to_string()),
                     ("commandName".to_string(), "codemod.jssgTest".to_string()),
                     ("os".to_string(), std::env::consts::OS.to_string()),
@@ -173,13 +173,7 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
     let result = handler_impl(args).await;
     if let Err(error) = &result {
         let (error_category, error_message) = classify_and_sanitize_error(&error.to_string());
-        send_failure_event(
-            &telemetry,
-            &args.codemod_file,
-            error_category,
-            &error_message,
-        )
-        .await;
+        send_failure_event(&telemetry, error_category, &error_message).await;
     }
     result
 }
@@ -670,24 +664,8 @@ fn classify_and_sanitize_error(error_message: &str) -> (&'static str, String) {
         );
     }
 
-    let first_line = error_message
-        .split('\n')
-        .next()
-        .unwrap_or("")
-        .trim()
-        .replace('\r', "");
-    let sanitized = truncate_with_ellipsis(&first_line, 200);
-    ("command_error", sanitized)
-}
-
-fn truncate_with_ellipsis(input: &str, max_chars: usize) -> String {
-    let char_count = input.chars().count();
-    if char_count <= max_chars {
-        return input.to_string();
-    }
-
-    let truncated: String = input.chars().take(max_chars).collect();
-    format!("{truncated}...")
+    // Other errors can quote paths and file contents: only the category is sent.
+    ("command_error", "Command error".to_string())
 }
 
 /// The step result's shape, `[{ file, data }]` in file order, as canonical
@@ -789,10 +767,11 @@ mod tests {
     }
 
     #[test]
-    fn error_classification_truncates_generic_errors() {
-        let (category, message) = classify_and_sanitize_error(&"x".repeat(260));
+    fn error_classification_never_sends_generic_error_text() {
+        let (category, message) =
+            classify_and_sanitize_error("failed to read /Users/someone/private/repo/src/a.ts");
         assert_eq!(category, "command_error");
-        assert_eq!(message.len(), 203);
+        assert_eq!(message, "Command error");
     }
 
     fn case_end(root: &Path, stopped_early: bool) -> CaseEnd {

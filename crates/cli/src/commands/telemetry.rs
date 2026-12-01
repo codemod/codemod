@@ -41,21 +41,39 @@ pub(crate) fn handler(args: &Command, invocation_opt_out: bool) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn maybe_print_notice() {
-    if !is_interactive(false)
+/// Tell a person once that the CLI collects usage, unless they opted out:
+/// `opted_out` is this invocation's opt-out (DO_NOT_TRACK,
+/// DISABLE_ANALYTICS or --disable-analytics); `codemod telemetry off` is
+/// read here.
+pub(crate) fn maybe_print_notice(opted_out: bool) {
+    if !notice_wanted(opted_out, std::env::args_os().skip(1))
+        || !is_interactive(false)
         || !std::io::stdout().is_terminal()
-        || suppress_notice(std::env::args_os().skip(1))
     {
         return;
     }
 
-    match TokenStorage::new().and_then(|storage| storage.claim_telemetry_notice()) {
+    match TokenStorage::new().and_then(|storage| claim_notice(&storage)) {
         Ok(true) => eprintln!(
             "Codemod collects CLI usage (commands, versions, platform and run results) and may include your account email when signed in. Turn it off with DO_NOT_TRACK=1 or codemod telemetry off."
         ),
         Ok(false) => {}
         Err(error) => log::debug!("Failed to record the telemetry notice: {error}"),
     }
+}
+
+/// Whether this invocation may show the notice, by its opt-out and flags.
+fn notice_wanted(opted_out: bool, args: impl IntoIterator<Item = impl AsRef<OsStr>>) -> bool {
+    !opted_out && !suppress_notice(args)
+}
+
+/// Claim the notice, unless telemetry is off for this installation: then it
+/// is not shown, and not claimed either.
+fn claim_notice(storage: &TokenStorage) -> Result<bool> {
+    if storage.telemetry_disabled()? {
+        return Ok(false);
+    }
+    storage.claim_telemetry_notice()
 }
 
 // Check flags before dispatch, including implicit package runs. An end of
@@ -104,6 +122,23 @@ mod tests {
             "--",
             "--no-interactive"
         ]));
+    }
+
+    /// Opted out (DO_NOT_TRACK, DISABLE_ANALYTICS, --disable-analytics, or
+    /// `codemod telemetry off`), a person is not told what is collected.
+    #[test]
+    fn no_notice_once_opted_out() {
+        assert!(notice_wanted(false, ["--dry-run"]));
+        assert!(!notice_wanted(true, ["--dry-run"]));
+
+        let dir = tempfile::tempdir().unwrap();
+        let storage = TokenStorage::with_config_dir(dir.path().to_path_buf()).unwrap();
+        storage.set_telemetry_enabled(false).unwrap();
+        assert!(!claim_notice(&storage).unwrap());
+        // Not claimed: turned back on, the notice is shown once.
+        storage.set_telemetry_enabled(true).unwrap();
+        assert!(claim_notice(&storage).unwrap());
+        assert!(!claim_notice(&storage).unwrap());
     }
 
     #[test]

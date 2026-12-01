@@ -3,7 +3,7 @@ use std::path::Path;
 use std::str::FromStr;
 use std::{fs, panic};
 
-use ast_grep_config::{from_yaml_string, CombinedScan, RuleConfig};
+use ast_grep_config::{from_yaml_string, CombinedScan, RuleConfig, Severity};
 use ast_grep_core::tree_sitter::StrDoc;
 use ast_grep_core::AstGrep;
 
@@ -69,8 +69,14 @@ pub fn with_combined_scan_of<T>(
     let rule_configs = from_yaml_string(config_content, &Default::default())
         .map_err(|e| AstGrepError::Config(format!("Failed to parse YAML rules: {e:?}")))?;
 
-    let combined_scan = CombinedScan::new(rule_configs.iter().collect());
-    let rule_refs: Vec<&RuleConfig<SupportLang>> = rule_configs.iter().collect();
+    // `severity: off` turns a rule off, as `ast-grep scan` has it: it neither
+    // matches nor fixes. (ast-grep's `RuleCollection` drops such rules;
+    // `CombinedScan` runs every rule it is given.)
+    let rule_refs: Vec<&RuleConfig<SupportLang>> = rule_configs
+        .iter()
+        .filter(|rule| !matches!(rule.severity, Severity::Off))
+        .collect();
+    let combined_scan = CombinedScan::new(rule_refs.clone());
 
     f(&CombinedScanWithRuleConfigs {
         combined_scan,
@@ -350,5 +356,41 @@ fix: disposeNow
             fix(rules, "if (x.dispose !== undefined) { y.dispose(); }\n").as_deref(),
             Some("if (x.dispose != null) { y.disposeNow(); }\n")
         );
+    }
+
+    /// `severity: off` turns a rule off: it neither matches nor fixes, and
+    /// is left out of the scan's rules.
+    #[test]
+    fn rules_with_severity_off_neither_match_nor_fix() {
+        let rules = "\
+id: off
+severity: off
+language: typescript
+rule:
+  pattern: console.log($A)
+fix: logger.info($A)
+---
+id: on
+language: typescript
+rule:
+  pattern: todo()
+fix: done()
+";
+        assert_eq!(
+            fix(rules, "console.log(1);\ntodo();\n").as_deref(),
+            Some("console.log(1);\ndone();\n")
+        );
+        let ids = super::with_combined_scan_of(rules, |scan| {
+            Ok(scan
+                .rule_refs
+                .iter()
+                .map(|rule| rule.id.clone())
+                .collect::<Vec<_>>())
+        })
+        .unwrap();
+        assert_eq!(ids, ["on"]);
+        let only_off =
+            "id: off\nseverity: off\nlanguage: typescript\nrule:\n  pattern: todo()\nfix: done()\n";
+        assert_eq!(fix(only_off, "todo();\n"), None);
     }
 }

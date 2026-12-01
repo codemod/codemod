@@ -104,6 +104,13 @@ impl Files {
     fn project(&self) -> Project {
         let mut paths = project::discover(&self.target);
         if let Some(pending) = &self.pending {
+            // A package.json the step (or an earlier dry-run step) deleted is gone,
+            // not unreadable.
+            paths.retain(|relative| {
+                let path = self.path(relative);
+                let key = path.canonicalize().unwrap_or(path);
+                pending.presence(&key) != Some(false)
+            });
             let root = self
                 .target
                 .canonicalize()
@@ -213,6 +220,27 @@ fn edit(files: &Files, changes: &str) -> Result<Value, String> {
     }
     drop(taken);
     Ok(json!({ "edits": edits, "skipped": skipped }))
+}
+
+/// The catalog specifiers the root lockfile read records, as
+/// `{ catalog: { name: specifier } }`; null when it records none (or is not
+/// pnpm-lock.yaml or bun.lock), so `needsInstall()` compares installed
+/// versions instead.
+fn locked_catalogs(target: &Path, lockfiles: &[String]) -> Value {
+    for lockfile in lockfiles {
+        let Ok(text) = std::fs::read_to_string(target.join(lockfile)) else {
+            continue;
+        };
+        if let Some(entries) = project::locked_catalogs(lockfile, &text) {
+            let mut catalogs = serde_json::Map::new();
+            for (catalog, name, specifier) in entries {
+                let entry = catalogs.entry(catalog).or_insert_with(|| json!({}));
+                entry[name] = json!(specifier);
+            }
+            return Value::Object(catalogs);
+        }
+    }
+    Value::Null
 }
 
 /// Read the lockfiles (the root ones, or those `only` matches) into a graph.
@@ -358,6 +386,7 @@ pub(crate) fn install(
                         "id": graphs.len() - 1,
                         "lockfiles": walk.graph.lockfiles,
                         "skipped": walk.graph.skipped,
+                        "catalogs": locked_catalogs(&target, &walk.graph.lockfiles),
                     }))
                 })())
             })?,

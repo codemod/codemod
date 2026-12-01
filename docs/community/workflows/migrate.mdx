@@ -28,7 +28,7 @@ You can also pass a single workflow file, for example `npx codemod@next workflow
 Some codemod 1.x transforms use what 2.0 removed. `upgrade` rewrites what has a 2.0 equivalent and lists each change:
 
 - **`codemod:metrics`.** The transform's import points at `__codemod_v1/metrics.ts`, a small module `upgrade` adds to the package, and the workflow calls the transform through a wrapper that returns each file's counts as its data (`{ edit, data: { metrics } }`). The counts are in the step's `outputs`. Port the transform to return `{ edit, data }` itself when you can, then delete `__codemod_v1/`.
-- **Transforms that import `fs` or `child_process`.** `upgrade` names the file and warns, leaving the import in place. The upgraded workflow's transforms keep 1.x `fs`: they read inside the target and can create new files, but not overwrite one. Importing `child_process` loads, and starting a process throws. This lasts while `workflow.ts` starts with the line `upgrade` writes (`` // Generated from workflow.yaml by `codemod workflow upgrade`. ``). Use the file API to edit the current file, move other writes and commands to a `shell()` step, and once no transform imports `fs`, delete the line.
+- **Transforms that import `fs`.** `upgrade` rewrites simple reads (`readFileSync(path, "utf8")`, `existsSync`) to `codemod/files`. For any other `fs` use it names the file and leaves the import in place: the upgraded workflow's transforms keep 1.x `fs`, inside the target. They read files, write them (replacing a file that is there, as 1.x did) and delete them with `unlinkSync`, and those changes are part of the step's diff. This lasts while the line `upgrade` writes (`` // Generated from workflow.yaml by `codemod workflow upgrade`. ``) is among the comments `workflow.ts` starts with, so you can add a license comment above it. Moving to `codemod/files` and `file.write()` is optional; once no transform imports `fs`, you can delete the line.
 - **Transforms that would not load.** Before writing, `upgrade` loads each transform once, as the upgraded workflow will. If one fails, for example because it imports a Node.js module 2.0 workflows don't provide, the package stays on `workflow.yaml` and `upgrade` names the transform and the import. Imports of packages that aren't installed can't be checked: `upgrade` notes them and goes on.
 
 `upgrade --dry-run` shows every file it would add, change or remove as a diff, and writes nothing.
@@ -37,8 +37,10 @@ Some codemod 1.x transforms use what 2.0 removed. `upgrade` rewrites what has a 
 
 - a transform that uses workflow state: `getState`, `setState`, `unsetState`, `acquireLock` or the step-output functions from `codemod:workflow`. Port it to return what it finds as `{ edit, data }`, and read that from the step's result;
 - a node or template with `runtime: docker` or `runtime: podman`;
+- a transform (or a file of the package it imports) that imports `child_process`. An upgraded workflow's transforms can't start processes, so its calls would fail only when they run. Move the commands to a `shell()` step, then upgrade;
 - an `install-skill` step. workflow.ts has no function to install a package's skill, so keep the workflow as `workflow.yaml`: it runs as before;
-- a workflow file that is a symbolic link, or two workflows whose `.ts` files would differ only in letter case.
+- a workflow file or a transform that is a symbolic link, or two workflows whose `.ts` files would differ only in letter case;
+- a file it would change that its steps don't select, such as one a `.gitignore` ignores.
 
 It exits with code `2` and lists the problems of every package it checked.
 
@@ -69,6 +71,8 @@ import { parse } from "codemod/ast-grep";
 import { forEachFile, step } from "codemod/workflow";
 import transform from "./scripts/codemod.ts";
 
+type JssgResult = string | { edit?: unknown, data?: unknown } | null | void;
+
 export default async function main() {
   // Apply AST Transformations
   await step(
@@ -80,15 +84,17 @@ export default async function main() {
         language: "typescript",
       },
       (file) => {
-        const out = transform(parse(file));
-        if (typeof out === "string") file.write(out);
+        const result = transform(parse(file)) as JssgResult;
+        if (typeof result === "string") return file.write(result);
+        if (typeof result?.edit === "string") file.write(result.edit);
+        return result?.data;
       },
     ),
   );
 }
 ```
 
-Your transform files don't change. The workflow imports each one and calls it from a `forEachFile` callback, as the YAML step did: `parse(file)` gives the root, with the step's semantic analysis, and the text it returns is written with `file.write`. When the transform reads its options, it gets them (`params`, `language`, `targetDir`, and `matrixValues` in a matrix); with a `getSelector`, files without a match are skipped and the matches are `options.matches`; and when it returns `{ edit, data }`, the callback writes `edit` and returns `data`, which the step collects into its `outputs`. A selector several steps share becomes one `const`.
+Your transform files don't change. The workflow imports each one and calls it from a `forEachFile` callback, as the YAML step did: `parse(file)` gives the root, with the step's semantic analysis, and the text it returns is written with `file.write`. When the transform reads its options, it gets them (`params`, `language`, `targetDir`, and `matrixValues` in a matrix); with a `getSelector`, files without a match are skipped and the matches are `options.matches`; and when it returns `{ edit, data }` (even one built by a helper it imports), the callback writes `edit` and returns `data`, which the step collects into its `outputs`. `JssgResult` types what a transform returns when its own type doesn't say. A selector several steps share becomes one `const`.
 
 Two things a plain callback cannot do: `root.rename()` (in a callback, that is `file.rename()`) and `jssgTransform` on other files. A transform that uses either (or a file of the package it imports does), runs as a dry run, or takes a templated `base_path` runs through `jssgFile` from `codemod/compat`, a compatibility adapter that runs it as workflow.yaml's `js-ast-grep` step did; `upgrade` says which transform and why. `codemod/compat` is part of the `codemod` package you already have, with its types, and is only for migrating 1.x packages: see [1.x compatibility APIs](#1x-compatibility-apis).
 
@@ -127,7 +133,7 @@ npm install --save-dev codemod@next
 | A node | An `async` function. A workflow with one plain node runs its steps in `main` |
 | `depends_on` | Functions called in order; independent nodes run at the same time |
 | A step | `await step("<step name>", <task>)` |
-| `js-ast-grep` | `import transform from "./<js_file>"` and `forEachFile({ include, exclude, language, semanticAnalysis }, (file) => { const out = transform(parse(file)); ... })`. A transform that calls `root.rename()` or `jssgTransform` runs through the compatibility adapter, `jssgFile` from `codemod/compat` |
+| `js-ast-grep` | `import transform from "./<js_file>"` and `forEachFile({ include, exclude, language, semanticAnalysis }, (file) => { const result = transform(parse(file)) as JssgResult; ... })`. A transform that calls `root.rename()` or `jssgTransform` runs through the compatibility adapter, `jssgFile` from `codemod/compat` |
 | `ast-grep` | `import rules from "./<config_file>"` and `forEachFile({ include, exclude }, astGrep(rules))`, with `astGrep` imported from `codemod/ast-grep`. A `base_path` is joined to the globs (`base_path: app` with `include: ["src/**"]` gives `include: ["app/src/**"]`); `max_threads` is dropped |
 | `run` | `shell(command, { env })` |
 | `codemod` | `codemod(source, { params })` |
@@ -191,9 +197,11 @@ In CI, set `CODEMOD_V1=on` instead of passing the flag. Each such run starts wit
 
 `--v1` only runs packages written for 1.x: the workflow it runs is a `.yaml` or `.yml` file, and none of its scripts import a module spelled `codemod/<name>` (1.x knows only `codemod:<name>`). For any other package it stops with an error that says why. With `CODEMOD_V1=on`, other packages run on this version as usual. `--v1` can't be combined with `--control`.
 
-The first such run downloads the codemod 1.18.7 binary for your platform from npm (about 135–160 MB), checks it against a hash built into this CLI, and keeps it in the codemod cache. Set `CODEMOD_V1_BIN` to use a binary you already have, for example on a machine without network access.
+codemod 1.x runs a package's shell steps without asking. So a registry package (not a local directory) is handed to it with nobody to ask, as in CI or with `--no-interactive`, only with `--approve`, the flag this version needs to run such a package's steps unattended. Without it the command stops with an error and runs nothing.
 
-`--target`, `--param`, `--dry-run`, `--allow-dirty`, `--no-interactive`, the `--allow-*` capability flags, `--agent`, `--format jsonl` and `--workflow` are passed on, and the command exits with codemod 1.x's exit code. Options 1.x doesn't have (`--approve`, `--managed-git`, `--allow-ai`, `--model`) are ignored. Runs made this way are kept by codemod 1.x, so `codemod workflow list`, `status` and `resume` don't see them.
+The first such run downloads the codemod 1.18.7 binary for your platform from npm (about 135–160 MB), checks it against a hash built into this CLI, and keeps it in the codemod cache with its own hash. Before each run the cached binary is checked against that hash, and downloaded again if it has changed. Set `CODEMOD_V1_BIN` to use a binary you already have, for example on a machine without network access. That binary is run as it is, without any check, so point it only at a codemod 1.18.7 you trust.
+
+`--target`, `--param`, `--dry-run`, `--allow-dirty`, `--no-interactive`, the `--allow-*` capability flags, `--agent`, `--format jsonl` and `--workflow` are passed on, and the command exits with codemod 1.x's exit code. Options 1.x doesn't have (`--approve`, `--managed-git`, `--allow-ai`, `--model`) are not passed on. Runs made this way are kept by codemod 1.x, so `codemod workflow list`, `status` and `resume` don't see them.
 
 ## 1.x compatibility APIs
 

@@ -73,6 +73,7 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> Result<TaskOutcome,
         "import {{ __graph }} from {DEPENDENCIES_MODULE:?};\nglobalThis.__dependencyGraph = __graph();\n"
     );
     let attach_name = module_name(task, "dependency-graph");
+    let cancel = Arc::clone(&task.cancel);
 
     let (json, failure, changes) = block_on(async move {
         let worker = isolate::start(options, registry, None).await?;
@@ -81,16 +82,16 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> Result<TaskOutcome,
             let run = async {
                 install_graph(&ctx, walk)?;
                 let (_, promise) = Module::declare(ctx.clone(), attach_name.as_str(), attach.as_str())?.eval()?;
-                promise.into_future::<()>().await?;
+                isolate::unless_stopped(&ctx, &cancel, promise.into_future::<()>()).await?;
                 let declared = Module::declare(ctx.clone(), name.as_str(), module.as_str())?;
                 crate::run::set_import_meta(&declared, &workflow_path)?;
                 let (evaluated, promise) = declared.eval()?;
-                promise.into_future::<()>().await?;
+                isolate::unless_stopped(&ctx, &cancel, promise.into_future::<()>()).await?;
                 let init: Function = evaluated.get("__init")?;
                 init.call::<_, ()>((captures.as_str(), None::<&str>))?;
                 let run_graph: Function = evaluated.get("__runGraph")?;
                 let promise: Promise = run_graph.call(())?;
-                promise.into_future::<String>().await
+                isolate::unless_stopped(&ctx, &cancel, promise.into_future::<String>()).await
             };
             run.await.catch(&ctx).map_err(|e| e.to_string())
         })

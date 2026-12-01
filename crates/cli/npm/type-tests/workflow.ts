@@ -191,14 +191,34 @@ export default async function main({
   forEachFile({ language: "tsx" }, "./scripts/migrate.ts");
   const ruled = await step(forEachFile(["src/**/*.ts"], astGrep(rules)));
   expectType<Equal<typeof ruled.matches, number>>(true);
-  // Counts per file and rule, always there; findings only when asked for.
-  expectType<Equal<(typeof ruled.matchesByFile)[number]["path"], string>>(true);
-  expectType<Equal<(typeof ruled.matchesByFile)[number]["rules"][string]["fixed"], number>>(true);
-  expectType<Equal<(typeof ruled.matchesByFile)[number]["rules"][string]["matched"], number>>(true);
+  // Counts per rule, always there; per file and findings only when asked for.
+  expectType<Equal<(typeof ruled.matchesByRule)[string]["fixed"], number>>(true);
+  expectType<Equal<(typeof ruled.matchesByRule)[string]["matched"], number>>(true);
   // @ts-expect-error findings are asked for with { findings: true }
   void ruled.findings;
+  // @ts-expect-error counts per file are asked for with { byFile: true }
+  void ruled.matchesByFile;
+  const byFile = await step(forEachFile(astGrep(rules, { byFile: true })));
+  expectType<Equal<(typeof byFile.matchesByFile)[number]["path"], string>>(true);
+  expectType<Equal<(typeof byFile.matchesByFile)[number]["rules"][string]["fixed"], number>>(true);
+  expectType<Equal<(typeof byFile.matchesByFile)[number]["rules"][string]["matched"], number>>(
+    true,
+  );
+  expectType<Equal<(typeof byFile.matchesByRule)[string]["fixed"], number>>(true);
+  // @ts-expect-error findings are asked for with { findings: true }
+  void byFile.findings;
+  const both = await step(forEachFile(astGrep(rules, { byFile: true, findings: true })));
+  expectType<Equal<typeof both.findings.omitted, number>>(true);
+  expectType<Equal<(typeof both.matchesByFile)[number]["path"], string>>(true);
+  const notByFile = await step(forEachFile(astGrep(rules, { byFile: false, findings: true })));
+  // @ts-expect-error byFile: false lists no counts per file
+  void notByFile.matchesByFile;
+  // @ts-expect-error byFile is true or false
+  astGrep(rules, { byFile: "yes" });
   const listed = await step(forEachFile(astGrep(rules, { findings: true, repeat: true })));
   expectType<Equal<typeof listed.findings.omitted, number>>(true);
+  // @ts-expect-error counts per file are asked for with { byFile: true }
+  void listed.matchesByFile;
   const [record] = listed.findings.records;
   if (record) {
     expectType<Equal<typeof record.outcome, "fixed" | "detected" | "skipped">>(true);
@@ -427,7 +447,13 @@ export async function reducers() {
     ),
   );
   expectType<Equal<typeof fixedByRule.reduced, { readonly [x: string]: number }>>(true);
-  expectType<Equal<(typeof fixedByRule.matchesByFile)[number]["path"], string>>(true);
+  expectType<Equal<(typeof fixedByRule.matchesByRule)[string]["fixed"], number>>(true);
+  // @ts-expect-error the reducer gets each file's counts; the result lists them with { byFile: true }
+  void fixedByRule.matchesByFile;
+  const reducedByFile = await step(
+    forEachFile("**/*.ts", astGrep(rules, { byFile: true }), (count: number) => count + 1, 0),
+  );
+  expectType<Equal<(typeof reducedByFile.matchesByFile)[number]["path"], string>>(true);
   const reducedFindings = await step(
     forEachFile("**/*.ts", astGrep(rules, { findings: true }), (count: number) => count + 1, 0),
   );

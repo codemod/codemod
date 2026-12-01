@@ -415,6 +415,68 @@ export default async function main() {
     assert!(error.contains("ask() needs a decision model"), "{error}");
 }
 
+/// A nested codemod may ask though its parent does not: it shares the run's
+/// decision model, and its calls name its own package's `decision_model`.
+#[test]
+fn a_nested_codemod_asks_with_its_own_packages_decision_model() {
+    use codemod_workflow::assess::ModelPreference;
+
+    let fake = Fake::new(plain);
+    let h = harness(Arc::clone(&fake));
+    h.write("a.ts", "export const a = 1;\n");
+    h.bundle_file(
+        "child/codemod.yaml",
+        "name: child\ndecision_model:\n  provider: openai\n  model: gpt-child\n",
+    );
+    h.bundle_file(
+        "child/workflow.ts",
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import { ask, yesNo } from "codemod/ai";
+export default async function main() {
+  const asked = await step(forEachFile("*.ts", async (file) => {
+    const { answers } = await ask(file, { questions: { ok: yesNo("Is it fine?") } });
+    return answers.ok;
+  }));
+  return asked.outputs;
+}
+"#,
+    );
+    let report = h.start(
+        r#"
+import { step, codemod } from "codemod/workflow";
+export default async function main() {
+  return step(codemod("./child"));
+}
+"#,
+        Value::Null,
+    );
+    assert_eq!(output(&report).unwrap(), json!({ "output": [true] }));
+    let requests = fake.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        requests[0].workflow,
+        Some(ModelPreference {
+            provider: Some("openai".into()),
+            model: Some("gpt-child".into()),
+        })
+    );
+
+    // The run's own calls are set up with the run: they name nothing.
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import { ask, yesNo } from "codemod/ai";
+export default async function main() {
+  return step(forEachFile("*.ts", (file) => ask(file, { questions: { ok: yesNo("Is it fine?") } })));
+}
+"#,
+        Value::Null,
+    );
+    output(&report).unwrap();
+    assert_eq!(fake.requests()[1].workflow, None);
+}
+
 #[test]
 fn bad_questions_fail_the_file_with_the_reason() {
     let fake = Fake::new(plain);

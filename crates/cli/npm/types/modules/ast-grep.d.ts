@@ -586,10 +586,10 @@ declare module "codemod:ast-grep" {
    * The rules are part of the step: a changed rule runs the step again on
    * resume. For workflows: transforms run by `codemod jssg` don't have it.
    *
-   * The step's result counts matches and fixes per file and rule
-   * (`matchesByFile`); `{ findings: true }` also lists the matches. Give a
-   * reducer after it to fold the per-file counts:
-   * `forEachFile(selector, astGrep(rules), reducer, initial)`.
+   * The step's result counts matches and fixes per rule (`matchesByRule`);
+   * `{ byFile: true }` also counts them per file (`matchesByFile`), and
+   * `{ findings: true }` lists the matches. Give a reducer after it to fold
+   * the per-file counts: `forEachFile(selector, astGrep(rules), reducer, initial)`.
    *
    * @example
    * ```ts
@@ -608,12 +608,20 @@ declare module "codemod:ast-grep" {
    */
   export function astGrep(
     rules: import("codemod:workflow").AstGrepRules,
-    options: import("codemod:workflow").AstGrepOptions & { findings: true },
-  ): import("codemod:workflow").AstGrepHandler<true>;
+    options: import("codemod:workflow").AstGrepOptions & { findings: true; byFile: true },
+  ): import("codemod:workflow").AstGrepHandler<true, true>;
   export function astGrep(
     rules: import("codemod:workflow").AstGrepRules,
-    options?: import("codemod:workflow").AstGrepOptions & { findings?: false },
-  ): import("codemod:workflow").AstGrepHandler<false>;
+    options: import("codemod:workflow").AstGrepOptions & { findings: true; byFile?: false },
+  ): import("codemod:workflow").AstGrepHandler<true, false>;
+  export function astGrep(
+    rules: import("codemod:workflow").AstGrepRules,
+    options: import("codemod:workflow").AstGrepOptions & { findings?: false; byFile: true },
+  ): import("codemod:workflow").AstGrepHandler<false, true>;
+  export function astGrep(
+    rules: import("codemod:workflow").AstGrepRules,
+    options?: import("codemod:workflow").AstGrepOptions & { findings?: false; byFile?: false },
+  ): import("codemod:workflow").AstGrepHandler<false, false>;
   export function astGrep(
     rules: import("codemod:workflow").AstGrepRules,
     options: import("codemod:workflow").AstGrepOptions,

@@ -199,15 +199,36 @@ impl Control {
         *self.stop.lock().unwrap_or_else(|e| e.into_inner()) = Some(stop);
         let control = Arc::clone(self);
         std::thread::spawn(move || {
-            let stdin = std::io::stdin();
-            for line in stdin.lock().lines() {
-                let Ok(line) = line else { break };
-                if !line.trim().is_empty() {
-                    control.handle(&line);
-                }
-            }
+            control.read_commands(std::io::stdin().lock());
             control.halt(StopMode::Pause, ClosedBy::Eof);
         });
+    }
+
+    /// Follow each command line of `input` until it ends, or cannot be
+    /// read. A line that is not UTF-8 is a `control_error`, not the end.
+    fn read_commands(&self, mut input: impl BufRead) {
+        let mut bytes = Vec::new();
+        loop {
+            bytes.clear();
+            match input.read_until(b'\n', &mut bytes) {
+                Ok(0) | Err(_) => return,
+                Ok(_) => {}
+            }
+            while bytes
+                .last()
+                .is_some_and(|byte| matches!(byte, b'\n' | b'\r'))
+            {
+                bytes.pop();
+            }
+            match std::str::from_utf8(&bytes) {
+                Ok(line) if line.trim().is_empty() => {}
+                Ok(line) => self.handle(line),
+                Err(error) => self.error(
+                    format!("not a command: the line is not UTF-8 ({error})"),
+                    &String::from_utf8_lossy(&bytes),
+                ),
+            }
+        }
     }
 
     /// Follow one command line.
@@ -509,6 +530,37 @@ mod tests {
         }
         let decision = answer.join().unwrap();
         (decision, events.take())
+    }
+
+    /// A line that is not UTF-8 is reported, and the lines after it are
+    /// still read: it does not end the channel as stdin closing would.
+    #[test]
+    fn a_line_that_is_not_utf8_is_an_error_and_reading_goes_on() {
+        let (control, events) = control();
+        let asking = Arc::clone(&control);
+        let answer = std::thread::spawn(move || asking.ask(&ask("approval:1"), &manual()));
+        while !control.pending.lock().unwrap().contains_key("approval:1") {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let mut input = b"{\"command\":\"approve\",\"question_id\":\"a\xff\"}\r\n\n".to_vec();
+        input.extend_from_slice(b"{\"command\":\"approve\",\"question_id\":\"approval:1\"}\n");
+        control.read_commands(std::io::Cursor::new(input));
+        assert_eq!(answer.join().unwrap(), Decision::Approved);
+        let events = events.take();
+        assert!(
+            matches!(&events[1], Event::ControlError { message, line } if message.contains("not UTF-8") && line.contains('\u{fffd}')),
+            "{events:?}"
+        );
+        assert!(
+            matches!(
+                &events[2],
+                Event::QuestionClosed {
+                    by: ClosedBy::Answer,
+                    ..
+                }
+            ),
+            "{events:?}"
+        );
     }
 
     fn control() -> (Arc<Control>, Arc<CollectEvents>) {

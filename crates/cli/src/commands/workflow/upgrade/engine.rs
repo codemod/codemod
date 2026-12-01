@@ -160,6 +160,12 @@ fn print_outcome(ending: &Ending, target: &Path, dry_run: bool) {
                     strings(&collision["packages"]).join(" and ")
                 );
             }
+            for path in strings(&output["unselected"]) {
+                eprintln!(
+                    "{} {path} cannot be changed: the upgrade does not select it (it is ignored by a .gitignore, or is a link)",
+                    style("✗").red()
+                );
+            }
         }
         _ => {}
     }

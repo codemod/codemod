@@ -4,11 +4,14 @@
 //! which the module loader reads as JSON.
 //!
 //! Besides the totals (`matches`, `changes`, `failures`), the result says per
-//! file and rule what matched and what was fixed (`matchesByFile`, only the
-//! files and rules with either). `astGrep(rules, { findings: true })` adds
-//! the matches themselves, capped at [`FINDINGS_LIMIT`]; a reducer
+//! rule what matched and what was fixed across the files (`matchesByRule`,
+//! only the rules with either). `astGrep(rules, { byFile: true })` also says
+//! it per file (`matchesByFile`), and `astGrep(rules, { findings: true })`
+//! adds the matches themselves, capped at [`FINDINGS_LIMIT`]; a reducer
 //! (`forEachFile(selector, astGrep(rules), reducer, initial)`) folds the
 //! per-file counts in path order, in an isolate, as callback reducers do.
+//! Per-file counts are only kept when one of those asks for them: a step
+//! over many files records a result the size of its rules, not its files.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -46,6 +49,10 @@ pub(crate) struct Request {
     /// `astGrep(rules, { findings: true })`: list the matches, capped.
     #[serde(default)]
     findings: bool,
+    /// `astGrep(rules, { byFile: true })`: list each file's counts
+    /// (`matchesByFile`). Without it, the result has the totals by rule.
+    #[serde(default)]
+    by_file: bool,
     /// `forEachFile(selector, astGrep(rules), reducer, initial)`: fold each
     /// file's `matchesByFile` entry. Hosts that run reducers in place (the
     /// Node.js host) fold themselves and leave this out.
@@ -65,6 +72,13 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
     if request.rules.is_empty() {
         return Err(TaskError::Failed("astGrep needs at least one rule".into()));
     }
+    // The result counts by rule id, and findings name it: two rules with
+    // one id would be counted as one.
+    if let Some(id) = duplicate_id(&request.rules) {
+        return Err(TaskError::Failed(format!(
+            "astGrep: more than one rule has the id '{id}'; give each rule an id of its own, as the step's counts and findings are by rule id"
+        )));
+    }
     // JSON is YAML: one document per rule, as in a multi-rule file.
     let rules = request
         .rules
@@ -75,6 +89,8 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
     let options = ScanOptions {
         passes: request.repeat.unwrap_or(1).max(1),
         findings: request.findings,
+        // A reducer folds each file's counts.
+        by_file: request.by_file || request.reduce.is_some(),
     };
 
     let scanned = with_combined_scan_of(&rules, |scan| {
@@ -199,6 +215,7 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
     let mut matches = 0;
     let mut unmodified = 0;
     let mut by_file = Vec::new();
+    let mut by_rule = Counts::new();
     let mut findings = Findings::default();
     for worker in scanned {
         planned.extend(worker.planned);
@@ -206,11 +223,13 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
         matches += worker.matches;
         unmodified += worker.unmodified;
         by_file.extend(worker.by_file);
+        add_counts(&mut by_rule, worker.by_rule);
         findings.merge(worker.findings);
     }
     planned.sort_by(|a, b| a.path.cmp(&b.path));
     failures.sort();
-    by_file.sort_by(|a, b| a.0.cmp(&b.0));
+    // In the order a reducer folds `forEachFile` outputs in.
+    by_file.sort_by(|a, b| super::for_each_file::path_order(&a.0, &b.0));
     let total = planned.len() + unmodified + failures.len();
     let summary = &run.services.summary;
     summary.add_unmodified(unmodified);
@@ -253,8 +272,11 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
             .iter()
             .map(|(path, error)| json!({ "path": path, "error": error }))
             .collect::<Vec<_>>(),
-        "matchesByFile": matches_by_file,
+        "matchesByRule": rules_json(by_rule),
     });
+    if request.by_file {
+        result["matchesByFile"] = Value::Array(matches_by_file);
+    }
     if request.findings {
         result["findings"] = findings.into_json();
     }
@@ -297,6 +319,17 @@ struct ScanOptions {
     passes: usize,
     /// Keep findings records (`findings: true`).
     findings: bool,
+    /// Keep each file's counts (`byFile: true`, or a reducer to fold them).
+    by_file: bool,
+}
+
+/// The id two of the rules share, if any.
+fn duplicate_id(rules: &[Value]) -> Option<&str> {
+    let mut seen = BTreeSet::new();
+    rules
+        .iter()
+        .filter_map(|rule| rule.get("id")?.as_str())
+        .find(|id| !seen.insert(*id))
 }
 
 /// One rule's counts on one file.
@@ -312,8 +345,17 @@ struct RuleCounts {
 /// A file's counts by rule id: only rules that matched or fixed something.
 type Counts = BTreeMap<String, RuleCounts>;
 
-/// `{ path, rules: { [ruleId]: { matched, fixed } } }`.
-fn file_entry(path: String, counts: Counts) -> Value {
+/// Add `more` to `counts`, rule by rule.
+fn add_counts(counts: &mut Counts, more: Counts) {
+    for (rule, more) in more {
+        let total = counts.entry(rule).or_default();
+        total.matched += more.matched;
+        total.fixed += more.fixed;
+    }
+}
+
+/// `{ [ruleId]: { matched, fixed } }`.
+fn rules_json(counts: Counts) -> Value {
     let rules = counts
         .into_iter()
         .map(|(rule, counts)| {
@@ -323,7 +365,12 @@ fn file_entry(path: String, counts: Counts) -> Value {
             )
         })
         .collect::<Map<_, _>>();
-    json!({ "path": path, "rules": rules })
+    Value::Object(rules)
+}
+
+/// `{ path, rules: { [ruleId]: { matched, fixed } } }`.
+fn file_entry(path: String, counts: Counts) -> Value {
+    json!({ "path": path, "rules": rules_json(counts) })
 }
 
 /// What became of a match, as findings records say it.
@@ -611,8 +658,10 @@ struct Scanned {
     failures: Vec<(String, String)>,
     matches: usize,
     unmodified: usize,
-    /// The files with counts: (path, counts by rule).
+    /// The files with counts: (path, counts by rule), when they are kept.
     by_file: Vec<(String, Counts)>,
+    /// The counts of its files, by rule.
+    by_rule: Counts,
     findings: Findings,
 }
 
@@ -704,8 +753,11 @@ fn scan_one(
             for finding in scanned.findings.kept {
                 out.findings.insert(finding);
             }
-            if !scanned.counts.is_empty() {
+            if options.by_file && !scanned.counts.is_empty() {
+                add_counts(&mut out.by_rule, scanned.counts.clone());
                 out.by_file.push((display.clone(), scanned.counts));
+            } else {
+                add_counts(&mut out.by_rule, scanned.counts);
             }
             match scanned.content {
                 Some(content) => out

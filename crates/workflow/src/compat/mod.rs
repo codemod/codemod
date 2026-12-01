@@ -201,6 +201,18 @@ fn parse_and_validate_with(path: &Path, reader: &dyn reader::Reader) -> Result<W
     let workflow = butterflow_core::utils::parse_workflow_text(path, &text)
         .map_err(|e| format!("{}: {e}", path.display()))?;
     let bundle = path.parent().unwrap_or(Path::new("."));
+    // The target view does not follow links: a linked transform is there,
+    // not missing.
+    for js in jssg_steps(&workflow) {
+        let file = bundle.join(js.js_file.trim());
+        if reader.refuses(&file) {
+            return Err(format!(
+                "{}: {} is a symbolic link (or inside one), which upgrade does not follow: put the file itself there",
+                path.display(),
+                js.js_file.trim()
+            ));
+        }
+    }
     butterflow_core::utils::validate_workflow_with(&workflow, bundle, &|file| reader.exists(file))
         .map_err(|e| format!("{}: {e}", path.display()))?;
     refuse_containers(&workflow).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -434,20 +446,54 @@ fn steps_commit<'a>(
 /// What the translation imports from `codemod/git`.
 const GIT_STEPS: &[&str] = &["branch", "commit", "pullRequest"];
 
+/// What a jssg transform returns, for a plain callback that calls one whose
+/// type does not say: its new text, or `{ edit, data }`. (Commas, so the
+/// printer keeps it on one line.)
+const RESULT_ALIAS: &str =
+    "type JssgResult = string | { edit?: unknown, data?: unknown } | null | void;\n";
+
 /// The first line of every workflow.ts `codemod workflow upgrade` writes.
 pub const GENERATED_HEADER: &str = "// Generated from workflow.yaml by `codemod workflow upgrade`.";
 
 /// The workflow at `path` was written by `codemod workflow upgrade` and
-/// still starts with its header: its transforms get the read-only,
-/// target-local `fs` a workflow.yaml's transforms get, so 1.x transforms
-/// keep working once upgraded. Hand-written workflows don't.
+/// still has its header among the comments it starts with: its transforms
+/// get the target-local `fs` a workflow.yaml's transforms get, so 1.x
+/// transforms keep working once upgraded. Hand-written workflows don't.
 pub fn is_upgraded(path: &Path) -> bool {
-    use std::io::{BufRead, BufReader};
-    let Ok(file) = std::fs::File::open(path) else {
-        return false;
-    };
-    let mut first = String::new();
-    BufReader::new(file).read_line(&mut first).is_ok() && first.trim_end() == GENERATED_HEADER
+    std::fs::read_to_string(path).is_ok_and(|text| has_generated_header(&text))
+}
+
+/// Whether [`GENERATED_HEADER`] is a line of the comments (and blank lines)
+/// before the first statement of `source`, such as below a license comment.
+pub fn has_generated_header(source: &str) -> bool {
+    let mut in_block = false;
+    for (index, line) in source.trim_start_matches('\u{feff}').lines().enumerate() {
+        let line = line.trim();
+        if in_block {
+            if let Some((_, after)) = line.split_once("*/") {
+                in_block = false;
+                if !after.trim().is_empty() {
+                    return false;
+                }
+            }
+            continue;
+        }
+        if line == GENERATED_HEADER {
+            return true;
+        }
+        if line.is_empty() || line.starts_with("//") || (index == 0 && line.starts_with("#!")) {
+            continue;
+        }
+        let Some(rest) = line.strip_prefix("/*") else {
+            return false;
+        };
+        match rest.split_once("*/") {
+            Some((_, after)) if after.trim().is_empty() => {}
+            Some(_) => return false,
+            None => in_block = true,
+        }
+    }
+    false
 }
 
 struct Scope<'a> {
@@ -640,16 +686,17 @@ impl Generator {
             "{}{name}({arguments})",
             if module.is_async { "await " } else { "" }
         );
+        // Every transform may return `{ edit, data }`: one built in a helper
+        // the analysis cannot see is still a result. Typed as one where the
+        // transform's own type does not say so.
         if module.returns_result {
             statements.push(format!("const result = {call}"));
-            statements.push("if (typeof result === \"string\") return file.write(result)".into());
-            statements
-                .push("if (typeof result?.edit === \"string\") file.write(result.edit)".into());
-            statements.push("return result?.data".into());
         } else {
-            statements.push(format!("const out = {call}"));
-            statements.push("if (typeof out === \"string\") file.write(out)".into());
+            statements.push(format!("const result = {call} as JssgResult"));
         }
+        statements.push("if (typeof result === \"string\") return file.write(result)".into());
+        statements.push("if (typeof result?.edit === \"string\") file.write(result.edit)".into());
+        statements.push("return result?.data".into());
         format!(
             "{}(file) => {{ {}; }}",
             if module.is_async { "async " } else { "" },
@@ -1710,6 +1757,9 @@ impl Generator {
                 "unknown"
             };
             let _ = writeln!(aliases, "type Params = Record<string, {value}>;");
+        }
+        if mentions(&self.body, "JssgResult") {
+            aliases.push_str(RESULT_ALIAS);
         }
         if mentions(&self.body, "Matrix") || self.uses_matrix_env {
             aliases.push_str("type Matrix = Record<string, any> | null;\n");

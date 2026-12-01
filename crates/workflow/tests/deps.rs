@@ -289,6 +289,152 @@ fn add_remove_rename() {
 }
 
 #[test]
+fn rename_onto_a_name_the_package_already_declares() {
+    let h = fixture("yarn-berry");
+    h.write(
+        "packages/app/package.json",
+        "{\n  \"name\": \"app\",\n  \"dependencies\": {\n    \"react-router\": \"^6.20.0\",\n    \"react-router-dom\": \"^6.20.0\"\n  }\n}\n",
+    );
+    let edits = value(
+        &h,
+        r#"deps.rename("react-router-dom", "react-router", { range: "^7.0.0" })"#,
+    );
+    assert_eq!(edits[0]["to"], json!("^7.0.0"));
+    assert_eq!(
+        h.read("packages/app/package.json"),
+        "{\n  \"name\": \"app\",\n  \"dependencies\": {\n    \"react-router\": \"^7.0.0\"\n  }\n}\n"
+    );
+}
+
+#[test]
+fn bump_leaves_paths_links_and_git_ranges_and_says_so() {
+    let h = fixture("single");
+    h.write(
+        "package.json",
+        "{\n  \"name\": \"single\",\n  \"dependencies\": {\n    \"chalk\": \"file:./vendor/chalk\",\n    \"left-pad\": \"github:a/left-pad\",\n    \"sw\": \"npm:string-width@^4.2.0\"\n  }\n}\n",
+    );
+    let result = ask(
+        &h,
+        r#"const edits = [deps.bump("chalk", "^5.0.0"), deps.bump("left-pad", "^2.0.0"), deps.bump("sw", "^5.0.0")];
+           return { edits: edits.flat().map((e) => e.to), skipped: edits.flatMap((e) => e.skipped).map((s) => [s.name, s.reason]) };"#,
+    )
+    .unwrap();
+    assert_eq!(
+        result,
+        json!({
+            "edits": ["npm:string-width@^5.0.0"],
+            "skipped": [["chalk", "protocol"], ["left-pad", "protocol"]],
+        })
+    );
+    assert!(h
+        .read("package.json")
+        .contains("\"chalk\": \"file:./vendor/chalk\""));
+}
+
+#[test]
+fn bump_brings_the_root_overrides_along() {
+    let h = fixture("single");
+    h.write(
+        "package.json",
+        "{\n  \"name\": \"single\",\n  \"dependencies\": {\n    \"chalk\": \"^4.1.2\"\n  },\n  \"overrides\": {\n    \"chalk\": \"^4.1.2\",\n    \"x\": {\n      \"chalk\": \"4.0.0\"\n    }\n  }\n}\n",
+    );
+    let result = ask(
+        &h,
+        r#"const edits = deps.bump("chalk", "^5.0.0");
+           return { edits: edits.map((e) => [e.kind, e.to]), skipped: edits.skipped.map((s) => [s.name, s.reason]) };"#,
+    )
+    .unwrap();
+    assert_eq!(
+        result,
+        json!({
+            "edits": [["prod", "^5.0.0"], ["override", "^5.0.0"]],
+            "skipped": [["x>chalk", "override"]],
+        })
+    );
+    assert!(h
+        .read("package.json")
+        .contains("\"overrides\": {\n    \"chalk\": \"^5.0.0\","));
+    // Limited to some packages, the root's overrides are only reported.
+    let skipped = value(
+        &h,
+        r#"deps.bump("chalk", "^5.1.0", { in: "." }).skipped.map((s) => s.name)"#,
+    );
+    assert_eq!(skipped, json!(["chalk", "x>chalk"]));
+}
+
+#[test]
+fn bump_in_one_package_leaves_a_catalog_entry_others_share() {
+    let h = fixture("bun-catalogs");
+    let result = value(
+        &h,
+        r#"(({ length, skipped }) => ({ length, skipped: skipped.map((s) => [s.package, s.reason]) }))(deps.bump("react", "^19.0.0", { in: "packages/ui" }))"#,
+    );
+    assert_eq!(
+        result,
+        json!({ "length": 0, "skipped": [["packages/ui", "catalog"]] })
+    );
+    assert!(h.read("package.json").contains("\"react\": \"^18.2.0\""));
+    // Every package that uses the entry is in scope: it is edited.
+    let edits = value(
+        &h,
+        r#"deps.bump("react", "^19.0.0", { in: [".", "packages/ui"] })"#,
+    );
+    assert_eq!(edits[0]["kind"], json!("catalog"));
+}
+
+#[test]
+fn bump_through_an_anchored_catalog_entry() {
+    let h = fixture("pnpm-catalogs");
+    h.write(
+        "pnpm-workspace.yaml",
+        "packages:\n  - packages/*\n\ncatalog:\n  react: &react ^18.2.0\n  react-dom: *react\n\ncatalogs:\n  legacy:\n    moment: 2.29.4\n",
+    );
+    h.write(
+        "packages/web/package.json",
+        "{\n  \"name\": \"@demo/web\",\n  \"version\": \"1.0.0\",\n  \"dependencies\": {\n    \"react\": \"catalog:\",\n    \"react-dom\": \"catalog:\"\n  }\n}\n",
+    );
+    assert_eq!(
+        value(
+            &h,
+            r#"deps.declarations("react", { kinds: "prod" }).concat(deps.declarations("react-dom")).map((d) => d.resolved)"#
+        ),
+        json!(["^18.2.0", "^18.2.0"])
+    );
+    let edits = value(
+        &h,
+        r#"deps.bump("react", "^19.0.0").map((e) => [e.name, e.from, e.to])"#,
+    );
+    assert_eq!(
+        edits,
+        json!([
+            ["react", "^18.2.0", "^19.0.0"],
+            ["react-dom", "^18.2.0", "^19.0.0"]
+        ])
+    );
+    assert!(h
+        .read("pnpm-workspace.yaml")
+        .contains("catalog:\n  react: &react ^19.0.0\n  react-dom: *react\n"));
+}
+
+#[test]
+fn a_package_json_with_a_byte_order_mark_is_read_and_unreadable_ones_are_listed() {
+    let h = fixture("npm-workspaces");
+    let api = h.read("packages/api/package.json");
+    h.write("packages/api/package.json", &format!("\u{feff}{api}"));
+    h.write("packages/web/package.json", "{ \"name\": ");
+    assert_eq!(
+        value(
+            &h,
+            r#"({ users: deps.declarations("moment").map((d) => d.package.dir), unreadable: deps.unreadable.map((u) => u.file) })"#
+        ),
+        json!({ "users": ["packages/api", "packages/shared"], "unreadable": ["packages/web/package.json"] })
+    );
+    value(&h, r#"deps.bump("moment", "^2.30.1")"#);
+    let api = h.read("packages/api/package.json");
+    assert!(api.starts_with('\u{feff}') && api.contains("\"moment\": \"^2.30.1\""));
+}
+
+#[test]
 fn add_next_to_an_existing_dependency_in_the_same_section() {
     let h = fixture("yarn-berry");
     value(
@@ -508,6 +654,23 @@ fn needs_install_compares_the_manifests_with_the_lockfile() {
     );
     // The next step reads the edited manifest from disk: still behind the lockfile.
     assert_eq!(value(&h, "deps.needsInstall()"), json!(true));
+}
+
+#[test]
+fn needs_install_after_a_catalog_bump() {
+    for name in ["pnpm-catalogs", "bun-catalogs"] {
+        let h = fixture(name);
+        assert_eq!(
+            value(
+                &h,
+                r#"[deps.needsInstall(), deps.bump("react", "^19.0.0").length, deps.needsInstall()]"#
+            ),
+            json!([false, 1, true]),
+            "{name}"
+        );
+        // The lockfile recorded the catalog's old range: later steps see it too.
+        assert_eq!(value(&h, "deps.needsInstall()"), json!(true), "{name}");
+    }
 }
 
 #[test]

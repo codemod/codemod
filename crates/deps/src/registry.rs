@@ -233,13 +233,21 @@ async fn fetch_all(
         .await
 }
 
+/// A crate's path in the sparse index. Crate names are ASCII; one that is
+/// not (from a hand-written manifest) is split by characters, not bytes,
+/// so it gets a path the index answers with "not found" instead of a panic.
 fn sparse_index_path(name: &str) -> String {
     let name = name.to_lowercase();
-    match name.len() {
+    let prefix = |count: usize| name.chars().take(count).collect::<String>();
+    match name.chars().count() {
         1 => format!("1/{name}"),
         2 => format!("2/{name}"),
-        3 => format!("3/{}/{name}", &name[..1]),
-        _ => format!("{}/{}/{name}", &name[..2], &name[2..4]),
+        3 => format!("3/{}/{name}", prefix(1)),
+        _ => format!(
+            "{}/{}/{name}",
+            prefix(2),
+            name.chars().skip(2).take(2).collect::<String>()
+        ),
     }
 }
 
@@ -330,4 +338,18 @@ pub fn pypi_releases(document: &str) -> Result<Vec<Release>, String> {
             })
         })
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_crate_name_that_is_not_ascii_gets_an_index_path_without_panicking() {
+        assert_eq!(sparse_index_path("serde"), "se/rd/serde");
+        assert_eq!(sparse_index_path("syn"), "3/s/syn");
+        assert_eq!(sparse_index_path("é"), "1/é");
+        assert_eq!(sparse_index_path("aéb"), "3/a/aéb");
+        assert_eq!(sparse_index_path("éàüö"), "éà/üö/éàüö");
+    }
 }

@@ -40,7 +40,9 @@ pub struct OpenOptions {
     pub rerun_steps: Option<Vec<u32>>,
     pub skip_steps: Option<Vec<u32>>,
     /// The decision model `ask` of `codemod/ai` asks, over what the workflow's
-    /// codemod.yaml, the user config and the environment choose.
+    /// codemod.yaml, the user config and the environment choose. Its
+    /// `api_key` and `base_url` are for the provider it names, else the one
+    /// the run's calls resolve to, and no other.
     pub decision_model: Option<DecisionModelOptions>,
 }
 
@@ -508,25 +510,37 @@ fn to_napi(error: impl std::fmt::Display) -> Error {
     Error::from_reason(error.to_string())
 }
 
-/// The decision model for a run that uses `ask` of `codemod/ai`: chosen as the
-/// CLI chooses it, with `options` over the environment. Nobody is asked: a
-/// call without a key fails, naming what to set.
+/// The decision model `ask` of `codemod/ai` asks: chosen as the CLI chooses
+/// it, with `options` over the environment. Every run gets one, for a nested
+/// codemod may ask though the workflow does not; settings that cannot be
+/// read fail the run only when `options` are given or the workflow may ask.
+/// Nobody is asked: a call without a key fails, naming what to set.
 fn decision_model(
     workflow: &Path,
     options: Option<DecisionModelOptions>,
 ) -> Result<Option<Arc<dyn codemod_workflow::assess::DecisionModel>>> {
-    use codemod_workflow::assess::config::Layers;
-    use codemod_workflow::assess::HttpDecisionModels;
-
-    if options.is_none() && !(workflow.is_file() && codemod_workflow::uses_ask(workflow)) {
-        return Ok(None);
+    let strict = options.is_some() || (workflow.is_file() && codemod_workflow::uses_ask(workflow));
+    match http_decision_models(workflow, options) {
+        Ok(models) => Ok(Some(Arc::new(models))),
+        Err(error) if strict => Err(Error::from_reason(error)),
+        Err(_) => Ok(None),
     }
-    let mut env: std::collections::HashMap<String, String> = std::env::vars().collect();
-    let mut layers = Layers::for_workflow(workflow).map_err(Error::from_reason)?;
+}
+
+fn http_decision_models(
+    workflow: &Path,
+    options: Option<DecisionModelOptions>,
+) -> std::result::Result<codemod_workflow::assess::HttpDecisionModels, String> {
+    use codemod_workflow::assess::config::{self, Layers};
+    use codemod_workflow::assess::{HttpDecisionModels, ModelPreference};
+
+    let mut env: std::collections::HashMap<String, String> =
+        codemod_workflow::redact::environment().collect();
+    let mut layers = Layers::for_workflow(workflow)?;
     if let Some(options) = options {
         if options.provider.is_some() || options.model.is_some() {
             // Over the workflow's choice, as a call's would be.
-            layers.workflow = codemod_workflow::assess::ModelPreference {
+            layers.workflow = ModelPreference {
                 provider: options.provider.clone(),
                 model: options.model,
             };
@@ -534,16 +548,19 @@ fn decision_model(
         if let Some(provider) = options.provider {
             env.insert("DECISION_PROVIDER".into(), provider);
         }
-        // Given here, they are for whichever provider answers.
-        for provider in codemod_workflow::assess::Provider::ALL {
-            if let Some(key) = &options.api_key {
-                env.insert(provider.key_var().into(), key.clone());
+        // `apiKey` and `baseUrl` are for the provider named here, else the
+        // one the run's calls resolve to: a call (or a nested codemod) that
+        // picks another provider needs that provider's own key, and never
+        // gets this one.
+        if options.api_key.is_some() || options.base_url.is_some() {
+            let provider = config::resolve(&ModelPreference::default(), &layers, &env)?.provider;
+            if let Some(key) = options.api_key {
+                env.insert(provider.key_var().into(), key);
             }
-            if let Some(url) = &options.base_url {
-                env.insert(provider.base_url_var().into(), url.clone());
+            if let Some(url) = options.base_url {
+                env.insert(provider.base_url_var().into(), url);
             }
         }
     }
-    let models = HttpDecisionModels::new(layers, env).map_err(Error::from_reason)?;
-    Ok(Some(Arc::new(models)))
+    HttpDecisionModels::new(layers, env)
 }

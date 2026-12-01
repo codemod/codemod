@@ -71,8 +71,11 @@ declare module "codemod:workflow" {
         readonly [taskResult]: Result;
     }
     const astGrepHandler: unique symbol;
-    export interface AstGrepHandler<Findings extends boolean = boolean> {
-        readonly [astGrepHandler]: Findings;
+    export interface AstGrepHandler<Findings extends boolean = boolean, ByFile extends boolean = boolean> {
+        readonly [astGrepHandler]: {
+            findings: Findings;
+            byFile: ByFile;
+        };
     }
     export interface WorkflowContext<Params = Record<string, unknown>> {
         params: Params;
@@ -151,9 +154,9 @@ declare module "codemod:workflow" {
         exclude?: Globs;
         containing?: string;
     };
-    export function forEachFile<Findings extends boolean>(rules: AstGrepHandler<Findings>): Task<AstGrepResultOf<Findings>>;
-    export function forEachFile<Findings extends boolean>(selector: AstGrepSelector, rules: AstGrepHandler<Findings>): Task<AstGrepResultOf<Findings>>;
-    export function forEachFile<Findings extends boolean, Reduced>(selector: AstGrepSelector, rules: AstGrepHandler<Findings>, reducer: (result: Reduced, output: AstGrepFileMatches, path: string) => ReducerReturn<Reduced>, initial: Reduced): Task<AstGrepReducedResult<Reduced, Findings>>;
+    export function forEachFile<Findings extends boolean, ByFile extends boolean>(rules: AstGrepHandler<Findings, ByFile>): Task<AstGrepResultOf<Findings, ByFile>>;
+    export function forEachFile<Findings extends boolean, ByFile extends boolean>(selector: AstGrepSelector, rules: AstGrepHandler<Findings, ByFile>): Task<AstGrepResultOf<Findings, ByFile>>;
+    export function forEachFile<Findings extends boolean, ByFile extends boolean, Reduced>(selector: AstGrepSelector, rules: AstGrepHandler<Findings, ByFile>, reducer: (result: Reduced, output: AstGrepFileMatches, path: string) => ReducerReturn<Reduced>, initial: Reduced): Task<AstGrepReducedResult<Reduced, Findings, ByFile>>;
     export function forEachFile<Returned>(selector: FileSelector, callback: (file: WorkflowFile) => Returned & NoInfer<CallbackReturn<Returned>>): Task<ForEachFileResult<Exclude<Awaited<Returned>, void | undefined>>>;
     export function forEachFile<Returned>(callback: (file: WorkflowFile) => Returned & NoInfer<CallbackReturn<Returned>>): Task<ForEachFileResult<Exclude<Awaited<Returned>, void | undefined>>>;
     export function forEachFile<Returned, Reduced>(selector: FileSelector, callback: (file: WorkflowFile) => Returned & NoInfer<CallbackReturn<Returned>>, reducer: (result: Reduced, output: Exclude<Awaited<Returned>, void | undefined>, path: string) => ReducerReturn<Reduced>, initial: Reduced): Task<ReducedResult<Reduced>>;
@@ -185,13 +188,16 @@ declare module "codemod:workflow" {
         changes: FileChanges;
         matches: number;
         failures: FileFailure[];
-        matchesByFile: AstGrepFileMatches[];
+        matchesByRule: Record<string, AstGrepRuleCounts>;
     }
     export interface AstGrepFindingsResult extends AstGrepResult {
         findings: AstGrepFindings;
     }
-    export type AstGrepResultOf<Findings extends boolean> = Findings extends true ? AstGrepFindingsResult : AstGrepResult;
-    export type AstGrepReducedResult<Reduced, Findings extends boolean = false> = AstGrepResultOf<Findings> & {
+    export interface AstGrepByFile {
+        matchesByFile: AstGrepFileMatches[];
+    }
+    export type AstGrepResultOf<Findings extends boolean, ByFile extends boolean = false> = (Findings extends true ? AstGrepFindingsResult : AstGrepResult) & (ByFile extends true ? AstGrepByFile : unknown);
+    export type AstGrepReducedResult<Reduced, Findings extends boolean = false, ByFile extends boolean = false> = AstGrepResultOf<Findings, ByFile> & {
         reduced: Reduced;
     };
     export interface AstGrepFileMatches {
@@ -307,6 +313,7 @@ declare module "codemod:workflow" {
     export interface AstGrepOptions {
         repeat?: boolean | number;
         findings?: boolean;
+        byFile?: boolean;
     }
     export function codemod(source: string, options?: {
         params?: Readonly<Record<string, unknown>>;
@@ -579,10 +586,20 @@ declare module "codemod:ast-grep" {
     export function parse<M extends TypesMap = TypesMap>(text: string, options?: ParseOptions): SgRoot<M>;
     export function astGrep(rules: import("codemod:workflow").AstGrepRules, options: import("codemod:workflow").AstGrepOptions & {
         findings: true;
-    }): import("codemod:workflow").AstGrepHandler<true>;
+        byFile: true;
+    }): import("codemod:workflow").AstGrepHandler<true, true>;
+    export function astGrep(rules: import("codemod:workflow").AstGrepRules, options: import("codemod:workflow").AstGrepOptions & {
+        findings: true;
+        byFile?: false;
+    }): import("codemod:workflow").AstGrepHandler<true, false>;
+    export function astGrep(rules: import("codemod:workflow").AstGrepRules, options: import("codemod:workflow").AstGrepOptions & {
+        findings?: false;
+        byFile: true;
+    }): import("codemod:workflow").AstGrepHandler<false, true>;
     export function astGrep(rules: import("codemod:workflow").AstGrepRules, options?: import("codemod:workflow").AstGrepOptions & {
         findings?: false;
-    }): import("codemod:workflow").AstGrepHandler<false>;
+        byFile?: false;
+    }): import("codemod:workflow").AstGrepHandler<false, false>;
     export function astGrep(rules: import("codemod:workflow").AstGrepRules, options: import("codemod:workflow").AstGrepOptions): import("codemod:workflow").AstGrepHandler;
     export function parseAsync<M extends TypesMap = TypesMap>(lang: string, src: string): Promise<SgRoot<M>>;
     export function parseAsync<M extends TypesMap = TypesMap>(source: ParseSource | string, options?: ParseOptions): Promise<SgRoot<M>>;

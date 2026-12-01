@@ -99,12 +99,6 @@ pub(super) fn rewrite(path: &Path, text: &str) -> Option<String> {
             AstKind::AwaitExpression(_)
         );
         let utf8 = |arg: &Argument<'_>| matches!(arg, Argument::StringLiteral(format) if matches!(format.value.as_str(), "utf8" | "utf-8"));
-        let text_arg = |arg: &Argument<'_>| {
-            matches!(
-                arg,
-                Argument::StringLiteral(_) | Argument::TemplateLiteral(_)
-            )
-        };
         let (api, keep) = match (name, call.arguments.as_slice()) {
             ("existsSync", [_]) => ("exists", 1),
             ("readFile" | "readFileSync", [_, format])
@@ -112,13 +106,8 @@ pub(super) fn rewrite(path: &Path, text: &str) -> Option<String> {
             {
                 ("read", 1)
             }
-            ("writeFile" | "writeFileSync", [_, text, rest @ ..])
-                if text_arg(text)
-                    && (name == "writeFileSync" || awaited)
-                    && (rest.is_empty() || matches!(rest, [format] if utf8(format))) =>
-            {
-                ("create", 2)
-            }
+            // Not writes: 1.x `writeFileSync` overwrote a file that was
+            // there, and `files.create` throws. They stay on the fs shim.
             _ => return None,
         };
         if call

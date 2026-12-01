@@ -313,6 +313,8 @@ export interface AstGrepHandler {
   readonly repeat?: number;
   /** `astGrep(rules, { findings: true })`: the step's result lists findings, capped. */
   readonly findings?: true;
+  /** `astGrep(rules, { byFile: true })`: the step's result lists each file's counts. */
+  readonly byFile?: true;
 }
 
 /** Passes `astGrep(rules, { repeat: true })` makes over a file at most. */
@@ -455,6 +457,7 @@ export function createTasks(options: Pick<Host, "callbackId"> = {}) {
       rules: handler.rules,
       repeat: handler.repeat,
       findings: handler.findings,
+      byFile: handler.byFile,
       include: include.length ? include : undefined,
       exclude: exclude.length ? exclude : undefined,
       containing,
@@ -740,17 +743,20 @@ export function astGrep(rules: unknown, options?: unknown): AstGrepHandler {
     throw new TypeError("astGrep's options must be an object: astGrep(rules, { repeat: true })");
   }
   for (const key of Object.keys(options)) {
-    if (key !== "repeat" && key !== "findings") {
+    if (key !== "repeat" && key !== "findings" && key !== "byFile") {
       throw new TypeError(
         ["include", "exclude", "containing", "language", "basePath"].includes(key)
           ? `astGrep: '${key}' goes in forEachFile's selector: forEachFile({ ${key} }, astGrep(rules))`
-          : `astGrep: unknown option '${key}' (it takes repeat and findings)`,
+          : `astGrep: unknown option '${key}' (it takes repeat, findings and byFile)`,
       );
     }
   }
-  const { repeat, findings } = options;
+  const { repeat, findings, byFile } = options;
   if (findings !== undefined && typeof findings !== "boolean") {
     throw new TypeError("astGrep: findings must be true or false");
+  }
+  if (byFile !== undefined && typeof byFile !== "boolean") {
+    throw new TypeError("astGrep: byFile must be true or false");
   }
   let passes = 1;
   if (repeat === true) passes = REPEAT_PASSES;
@@ -771,6 +777,7 @@ export function astGrep(rules: unknown, options?: unknown): AstGrepHandler {
     rules: list,
     ...(passes > 1 ? { repeat: passes } : {}),
     ...(findings === true ? { findings: true as const } : {}),
+    ...(byFile === true ? { byFile: true as const } : {}),
   });
 }
 

@@ -523,6 +523,34 @@ mod tests {
         );
     }
 
+    /// A linked transform is named as a link, not as a missing file.
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_transform_is_named_as_a_link() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("codemod.yaml"), MANIFEST).unwrap();
+        std::fs::write(
+            dir.path().join("workflow.yaml"),
+            "version: \"1\"\nnodes:\n  - id: a\n    name: A\n    steps:\n      - name: T\n        js-ast-grep:\n          js_file: scripts/codemod.ts\n",
+        )
+        .unwrap();
+        std::fs::create_dir(dir.path().join("scripts")).unwrap();
+        std::fs::write(dir.path().join("real.ts"), "export default () => null;\n").unwrap();
+        std::os::unix::fs::symlink("../real.ts", dir.path().join("scripts/codemod.ts")).unwrap();
+        let plan = plan(dir.path(), PendingFiles::default(), ".");
+        assert_eq!(plan.problems.len(), 1, "{:?}", plan.problems);
+        assert!(
+            plan.problems[0].contains("scripts/codemod.ts is a symbolic link"),
+            "{:?}",
+            plan.problems
+        );
+        assert!(
+            !plan.problems[0].contains("not found"),
+            "{:?}",
+            plan.problems
+        );
+    }
+
     #[test]
     fn manifest_paths_are_rewritten_in_place() {
         let text =

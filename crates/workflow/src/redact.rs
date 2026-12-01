@@ -22,10 +22,16 @@
 //! This is not a secret scanner. Only values the run knows are replaced:
 //! a credential in a parameter that is not marked secret, in a file, or
 //! printed by a command in another form (encoded, split, quoted) is not
-//! detected. Values shorter than [`MIN_SECRET_LEN`] (environment variables:
-//! [`MIN_ENV_SECRET_LEN`]) are not searched for in text, where they would
-//! match too much; a secret parameter's own value is replaced whatever its
-//! length.
+//! detected. Values shorter than [`MIN_SECRET_LEN`] (environment variables
+//! read for their name: [`MIN_ENV_SECRET_LEN`]; values a resume cannot get
+//! back, see [`is_restorable`]: [`MIN_UNKEPT_LEN`]) are not searched for in
+//! text, where they would match too much; a secret parameter's own value is
+//! replaced whatever its length.
+//!
+//! A value on several lines (a private key) is also searched for a line at
+//! a time, each line of at least [`MIN_FRAGMENT_LEN`] characters standing
+//! for that part of it (`[redacted:param.key#2]`): output is reported a line
+//! at a time, and cut. Shorter lines of it are not searched for.
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -45,6 +51,22 @@ pub const MIN_SECRET_LEN: usize = 4;
 /// The shortest value of a credential-like environment variable searched
 /// for in text: shorter ones are flags and ids rather than credentials.
 pub const MIN_ENV_SECRET_LEN: usize = 8;
+/// The shortest value a resume cannot get back (`agent.apiKey`,
+/// `http.header`, `http.set-cookie`) searched for in text. Replaced in a
+/// later step's key, such a value keeps that step from being matched on
+/// resume, so a short one (`test`) would make ordinary commands
+/// (`npm test`) unresumable.
+pub const MIN_UNKEPT_LEN: usize = 8;
+/// The shortest line of a value on several lines searched for on its own.
+pub const MIN_FRAGMENT_LEN: usize = 8;
+
+/// The process environment, without the variables whose name or value is
+/// not UTF-8 (which [`std::env::vars`] panics on): a run does not fail over
+/// a variable it does not read.
+pub fn environment() -> impl Iterator<Item = (String, String)> {
+    std::env::vars_os()
+        .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
+}
 
 const MARKER_OPEN: &str = "[redacted:";
 /// What starts a marker, or the escaped literal text (see [`Redactions`]).
@@ -62,7 +84,13 @@ fn is_source(source: &str) -> bool {
     !source.is_empty()
         && source
             .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '#'))
+}
+
+/// The source a line of a value on several lines comes from: `param.key`
+/// for `param.key#2`.
+pub fn base_source(source: &str) -> &str {
+    source.split_once('#').map_or(source, |(base, _)| base)
 }
 
 /// The sources of the marker-shaped text in `text`, read as plain text
@@ -125,6 +153,15 @@ pub fn is_restorable(source: &str) -> bool {
     source.starts_with("param.") || source.starts_with("env.") || is_nested(source)
 }
 
+/// The shortest value from `source` searched for in text.
+fn min_len(source: &str) -> usize {
+    if is_restorable(source) {
+        MIN_SECRET_LEN
+    } else {
+        MIN_UNKEPT_LEN
+    }
+}
+
 /// Whether a marker's source is a nested codemod's own secret parameter
 /// (`nested.<step>.param.<name>`, see [`Redactor::add_nested_params`]). Its
 /// value comes back when the nested codemod runs again with its parameters,
@@ -169,6 +206,9 @@ pub fn is_secret_env(name: &str) -> bool {
 #[derive(Clone)]
 struct Secret {
     source: String,
+    /// Other sources known to give the same value (a resume may know it
+    /// from another one first).
+    also: Vec<String>,
     value: String,
     /// The value as it appears inside a JSON string.
     escaped: String,
@@ -193,13 +233,51 @@ struct Inner {
     params: BTreeSet<String>,
 }
 
+impl Inner {
+    fn add(&mut self, source: &str, value: &str, min_len: usize) {
+        if value.is_empty() {
+            return;
+        }
+        if let Some(secret) = self.secrets.iter_mut().find(|secret| secret.value == value) {
+            if secret.source != source && !secret.also.iter().any(|s| s == source) {
+                if is_restorable(source) && !is_restorable(&secret.source) {
+                    // Replaced by a marker a resume can fill in again.
+                    let first = std::mem::replace(&mut secret.source, source.to_string());
+                    secret.also.push(first);
+                } else {
+                    secret.also.push(source.to_string());
+                }
+            }
+            secret.searched |= value.len() >= min_len;
+            return;
+        }
+        let escaped = serde_json::to_string(value)
+            .map(|quoted| quoted[1..quoted.len() - 1].to_string())
+            .unwrap_or_else(|_| value.to_string());
+        self.secrets.push(Secret {
+            source: source.to_string(),
+            also: Vec::new(),
+            value: value.to_string(),
+            escaped,
+            searched: value.len() >= min_len,
+        });
+    }
+
+    /// The secret known from `source`.
+    fn known(&self, source: &str) -> Option<&Secret> {
+        self.secrets
+            .iter()
+            .find(|secret| secret.source == source || secret.also.iter().any(|s| s == source))
+    }
+}
+
 impl Redactor {
     pub fn new() -> Self {
         Self::default()
     }
 
     /// A redactor knowing the credential-like variables of `vars` (see
-    /// [`is_secret_env`]).
+    /// [`is_secret_env`]); the run's are [`environment`].
     pub fn with_env(vars: impl IntoIterator<Item = (String, String)>) -> Self {
         let redactor = Self::new();
         for (name, value) in vars {
@@ -218,28 +296,43 @@ impl Redactor {
         self.inner.write().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Know `value` as a secret from `source`. A value already known keeps
-    /// its first source, so markers stay the same across resumes.
+    /// Know `value` as a secret from `source`, and each line of one on
+    /// several lines as the part of it from `<source>#<line>`. A value
+    /// already known keeps its first source, so markers stay the same
+    /// across resumes (it is known from `source` too).
     pub fn add(&self, source: &str, value: &str) {
-        if value.is_empty() {
-            return;
-        }
         let mut inner = self.write();
-        if inner.secrets.iter().any(|secret| secret.value == value) {
-            return;
+        inner.add(source, value, min_len(source));
+        if value.contains('\n') {
+            for (index, line) in value.split('\n').enumerate() {
+                let line = line.strip_suffix('\r').unwrap_or(line);
+                if line.trim().len() >= MIN_FRAGMENT_LEN {
+                    inner.add(&format!("{source}#{}", index + 1), line, MIN_FRAGMENT_LEN);
+                }
+            }
         }
-        let escaped = serde_json::to_string(value)
-            .map(|quoted| quoted[1..quoted.len() - 1].to_string())
-            .unwrap_or_else(|_| value.to_string());
-        inner.secrets.push(Secret {
-            source: source.to_string(),
-            value: value.to_string(),
-            escaped,
-            searched: value.len() >= MIN_SECRET_LEN,
-        });
         inner
             .secrets
             .sort_by_key(|secret| std::cmp::Reverse(secret.value.len()));
+    }
+
+    /// Know the values of the environment variables `sources` name
+    /// (`env.NAME`, or a line of one), read from the environment whatever
+    /// their name or length: what a resumed run needs to fill in the
+    /// markers its records hold for them.
+    pub fn add_env_sources<'s>(&self, sources: impl IntoIterator<Item = &'s String>) {
+        for source in sources {
+            let source = base_source(source);
+            let Some(name) = source.strip_prefix("env.") else {
+                continue;
+            };
+            if self.value_of(source).is_some() {
+                continue;
+            }
+            if let Some(value) = std::env::var_os(name).and_then(|value| value.into_string().ok()) {
+                self.add(source, &value);
+            }
+        }
     }
 
     /// Know the parameters `names` of `params` as secret.
@@ -278,11 +371,7 @@ impl Redactor {
 
     /// The value known from `source`, if any.
     pub fn value_of(&self, source: &str) -> Option<String> {
-        self.read()
-            .secrets
-            .iter()
-            .find(|secret| secret.source == source)
-            .map(|secret| secret.value.clone())
+        self.read().known(source).map(|secret| secret.value.clone())
     }
 
     pub fn is_empty(&self) -> bool {
@@ -299,6 +388,25 @@ impl Redactor {
     /// matched as they are written inside a JSON string.
     pub fn json_text<'t>(&self, text: &'t str) -> Cow<'t, str> {
         self.replace(text, |secret| &secret.escaped)
+    }
+
+    /// `text`, the end of a longer output whose start was cut off, without
+    /// the end of a known secret it starts with: the cut may have fallen
+    /// inside one, leaving a part no longer matched as that secret.
+    pub fn without_cut_secret<'t>(&self, text: &'t str) -> &'t str {
+        let inner = self.read();
+        let mut cut = 0;
+        for secret in &inner.secrets {
+            let value = secret.value.as_str();
+            if let Some((at, _)) = value
+                .char_indices()
+                .skip(1)
+                .find(|(at, _)| text.starts_with(&value[*at..]))
+            {
+                cut = cut.max(value.len() - at);
+            }
+        }
+        &text[cut..]
     }
 
     fn replace<'t>(&self, text: &'t str, form: impl Fn(&Secret) -> &String) -> Cow<'t, str> {
@@ -423,7 +531,7 @@ impl Redactor {
                 ));
             }
             found.insert(source.to_string());
-            let known = inner.secrets.iter().find(|s| s.source == source);
+            let known = inner.known(source);
             if is_restorable(source) && (known.is_some() || !is_nested(source)) {
                 let Some(secret) = known else {
                     return Err(format!("the value of '{source}' is not known to this run"));
@@ -1044,6 +1152,65 @@ pub fn fingerprint(key: &[u8], text: &str) -> String {
     format!("hmac-sha256:{hex}")
 }
 
+/// Stored-form `text` as it is shown: the literal text `[redacted` as it
+/// was (stored `[redacted!`), markers as they are. For reports and
+/// listings; a record read back for a resume goes through
+/// [`Redactor::restore_step`].
+pub fn shown(text: &str) -> Cow<'_, str> {
+    if text.contains(LITERAL_OPEN) {
+        Cow::Owned(text.replace(LITERAL_OPEN, OPEN_WORD))
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
+fn shown_value(value: &Value) -> Value {
+    match value {
+        Value::String(text) => Value::String(shown(text).into_owned()),
+        Value::Array(items) => Value::Array(items.iter().map(shown_value).collect()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, item)| (shown(key).into_owned(), shown_value(item)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+/// A step as read from the store, as it is shown (see [`shown`]). A step
+/// not in the stored form, or already shown, is as it was.
+pub fn shown_step(step: &StepRecord) -> StepRecord {
+    let mut step = step.clone();
+    if step.redactions.take().is_none() {
+        return step;
+    }
+    step.label = shown(&step.label).into_owned();
+    step.key = shown(&step.key).into_owned();
+    step.error = step.error.map(|error| shown(&error).into_owned());
+    step.result = step.result.as_ref().map(shown_value);
+    step
+}
+
+/// A run as read from the store, as it is shown: its parameters, the one
+/// part of it kept in the stored form (see [`shown`]).
+pub fn shown_run(run: &RunRecord) -> RunRecord {
+    let mut run = run.clone();
+    if run.redactions.take().is_some() {
+        run.params = shown_value(&run.params);
+    }
+    run
+}
+
+/// The sources of the values the engine recorded replacing in `run`'s
+/// parameters and in `steps`.
+pub(crate) fn recorded_sources(run: &RunRecord, steps: &[StepRecord]) -> BTreeSet<String> {
+    run.redactions
+        .iter()
+        .chain(steps.iter().filter_map(|step| step.redactions.as_ref()))
+        .flat_map(|r| r.sources.iter().cloned())
+        .collect()
+}
+
 /// What a resumed run needs given again before it can go on: the secret
 /// parameters the engine recorded replacing in `run` that `given` lacks,
 /// and the sources of values it recorded replacing in the run's parameters
@@ -1063,11 +1230,10 @@ pub(crate) fn missing_for_resume(
         .filter(|name| !given.contains_key(name.as_str()))
         .cloned()
         .collect();
-    let sources: BTreeSet<String> = run
-        .redactions
+    // A line of a value is named as the value.
+    let sources: BTreeSet<String> = recorded_sources(run, steps)
         .iter()
-        .chain(steps.iter().filter_map(|step| step.redactions.as_ref()))
-        .flat_map(|r| r.sources.iter().cloned())
+        .map(|source| base_source(source).to_string())
         .collect();
     let missing_env = sources
         .into_iter()
@@ -1372,6 +1538,168 @@ mod tests {
         assert!(matches!(redactor.text("hello"), Cow::Borrowed(_)));
         let plain = step_with("hello", &key_of("hello"), None);
         assert_eq!(redactor.step(&plain), plain, "no stored form needed");
+    }
+
+    const PEM: &str = "-----BEGIN SENTINEL KEY-----\nU0VOVElORUwtbGluZS1vbmUtMDAwMQ==\nU0VOVElORUwtbGluZS10d28tMDAwMg==\nAB==\n-----END SENTINEL KEY-----";
+
+    #[test]
+    fn a_value_on_several_lines_is_found_a_line_at_a_time() {
+        let redactor = Redactor::new();
+        redactor.add("param.key", PEM);
+        // Output is reported a line at a time.
+        for (index, line) in PEM.lines().enumerate() {
+            let shown = redactor.text(line);
+            if line.len() >= MIN_FRAGMENT_LEN {
+                assert_eq!(shown, marker(&format!("param.key#{}", index + 1)));
+            } else {
+                assert_eq!(shown, line, "too short to search for");
+            }
+        }
+        // Whole, it is one marker.
+        assert_eq!(redactor.text(&format!("x{PEM}x")), "x[redacted:param.key]x");
+        // A record holding part of it reads back as that part.
+        let part = PEM.lines().skip(1).collect::<Vec<_>>().join("\n");
+        let stored = redactor.step(&step_with(
+            "l",
+            &key_of("k"),
+            Some(Value::String(part.clone())),
+        ));
+        assert!(!serde_json::to_string(&stored)
+            .unwrap()
+            .contains("U0VOVElORUwtbGluZS1vbmUtMDAwMQ"));
+        let resumed = Redactor::new();
+        resumed.add("param.key", PEM);
+        assert_eq!(
+            resumed.restore_step(&stored).unwrap().result,
+            Some(Value::String(part))
+        );
+        // Without the value, the resume names the parameter, not the line.
+        let run = RunRecord {
+            redactions: None,
+            ..run_with(Value::Null)
+        };
+        let (_, missing) =
+            missing_for_resume(&Redactor::new(), &run, &Default::default(), &[stored]);
+        assert_eq!(missing, ["param.key"]);
+    }
+
+    #[test]
+    fn a_short_value_that_is_not_kept_is_not_searched_for() {
+        let redactor = Redactor::new();
+        redactor.add("http.header", "test");
+        redactor.add("agent.apiKey", "abc12");
+        let key = key_of("npm test; echo abc12");
+        let stored = redactor.step(&step_with("npm test", &key, None));
+        assert_eq!(stored.key, key);
+        assert!(redactor.unkept_in_key(&stored).is_empty());
+        // Long enough, it is.
+        redactor.add("http.header", "Bearer SENTINEL-header");
+        assert_eq!(
+            redactor.text("Bearer SENTINEL-header"),
+            "[redacted:http.header]"
+        );
+        // A restorable source of the same value comes first.
+        redactor.add("env.SOME_VAR", "Bearer SENTINEL-header");
+        assert_eq!(
+            redactor.text("Bearer SENTINEL-header"),
+            "[redacted:env.SOME_VAR]"
+        );
+        assert!(redactor.value_of("http.header").is_some());
+    }
+
+    #[test]
+    fn a_value_known_from_two_sources_is_known_from_both() {
+        let redactor = Redactor::new();
+        redactor.add("env.GITHUB_TOKEN", SENTINEL);
+        redactor.add("env.GH_PAT", SENTINEL);
+        assert_eq!(redactor.text(SENTINEL), "[redacted:env.GITHUB_TOKEN]");
+        // A record that named the other one reads back.
+        let first = Redactor::new();
+        first.add("env.GH_PAT", SENTINEL);
+        let stored = first.step(&step_with(SENTINEL, &key_of(SENTINEL), None));
+        assert_eq!(redactor.restore_step(&stored).unwrap().label, SENTINEL);
+    }
+
+    #[test]
+    fn recorded_variables_come_back_whatever_their_name_or_length() {
+        const NAME: &str = "CODEMOD_UNIT_REDACT_PLAIN_NAME";
+        const SHORT: &str = "CODEMOD_UNIT_REDACT_SHORT_TOKEN";
+        std::env::set_var(NAME, SENTINEL);
+        std::env::set_var(SHORT, "ab12");
+        let redactor = Redactor::with_env(environment());
+        assert!(redactor.value_of(&format!("env.{NAME}")).is_none());
+        assert!(redactor.value_of(&format!("env.{SHORT}")).is_none());
+        redactor.add_env_sources(&[
+            format!("env.{NAME}"),
+            format!("env.{SHORT}#2"),
+            "param.x".into(),
+        ]);
+        std::env::remove_var(NAME);
+        std::env::remove_var(SHORT);
+        assert_eq!(
+            redactor.value_of(&format!("env.{NAME}")).as_deref(),
+            Some(SENTINEL)
+        );
+        assert_eq!(
+            redactor.value_of(&format!("env.{SHORT}")).as_deref(),
+            Some("ab12")
+        );
+        assert!(redactor.value_of("param.x").is_none());
+    }
+
+    #[test]
+    fn output_cut_inside_a_secret_loses_its_part() {
+        let redactor = Redactor::new();
+        redactor.add("param.token", SENTINEL);
+        let cut = &SENTINEL[7..];
+        assert_eq!(redactor.without_cut_secret(&format!("{cut} rest")), " rest");
+        assert_eq!(redactor.without_cut_secret("plain rest"), "plain rest");
+    }
+
+    #[test]
+    fn stored_form_is_shown_as_the_run_produced_it() {
+        assert_eq!(
+            shown("a [redacted!:x] [redacted!! [redacted:param.y]"),
+            "a [redacted:x] [redacted! [redacted:param.y]"
+        );
+        let redactor = Redactor::new();
+        redactor.add("param.token", SENTINEL);
+        let literal = "print [redacted:x]";
+        let stored = redactor.step(&step_with(
+            literal,
+            &key_of(literal),
+            Some(serde_json::json!({ literal: SENTINEL })),
+        ));
+        assert_ne!(stored.label, literal);
+        let step = shown_step(&stored);
+        assert_eq!(step.label, literal);
+        assert_eq!(
+            step.result,
+            Some(serde_json::json!({ literal: "[redacted:param.token]" }))
+        );
+        // Shown once: showing it again changes nothing.
+        assert_eq!(shown_step(&step), step);
+    }
+
+    fn run_with(params: Value) -> RunRecord {
+        RunRecord {
+            id: "r".into(),
+            name: None,
+            workflow_path: "w.ts".into(),
+            target: ".".into(),
+            params,
+            status: butterflow_state::run_store::RunStatus::Running,
+            started_at: chrono::Utc::now(),
+            ended_at: None,
+            awaiting: None,
+            question: None,
+            error: None,
+            output: None,
+            exit_code: None,
+            settings: Default::default(),
+            codemod_version: None,
+            redactions: None,
+        }
     }
 
     #[test]

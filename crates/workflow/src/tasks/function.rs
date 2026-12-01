@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use butterflow_core::jssg_runner::JssgFileChange;
 use codemod_sandbox::sandbox::engine::ExecutionResult;
@@ -80,6 +81,7 @@ fn call_with(
     let workflow_path = task.run.workflow_path.clone();
     let registry = isolates.registry.clone();
     let assess = assess.then(|| crate::assess::AssessHandle::new(task));
+    let cancel = Arc::clone(&task.cancel);
 
     let (json, failure, changes) = block_on(async move {
         let worker = isolate::start(options, registry, assess).await?;
@@ -89,14 +91,15 @@ fn call_with(
                 let declared = Module::declare(ctx.clone(), name.as_str(), module.as_str())?;
                 crate::run::set_import_meta(&declared, &workflow_path)?;
                 let (evaluated, promise) = declared.eval()?;
-                promise.into_future::<()>().await?;
+                isolate::unless_stopped(&ctx, &cancel, promise.into_future::<()>()).await?;
                 let init: Function = evaluated.get("__init")?;
                 init.call::<_, ()>((captures.as_str(), None::<&str>))?;
                 let promise: Promise = match &args {
                     None => evaluated.get::<_, Function>("__runStep")?.call(())?,
                     Some(args) => evaluated.get::<_, Function>("__runCall")?.call((args.as_str(),))?,
                 };
-                promise.into_future::<String>().await
+                // A promise nothing settles stops at the step's timeout or a cancel.
+                isolate::unless_stopped(&ctx, &cancel, promise.into_future::<String>()).await
             };
             run.await.catch(&ctx).map_err(|e| e.to_string())
         })
@@ -144,8 +147,24 @@ pub(crate) fn side_effects(sandbox: &Worker) -> (Option<String>, Vec<JssgFileCha
             path,
             original: Some(original),
             content,
+            deleted: false,
         })
         .collect();
+    // Files a 1.x transform deleted with `fs.unlinkSync`.
+    for (path, original) in sandbox
+        .pending_files()
+        .map(|pending| pending.deleted())
+        .unwrap_or_default()
+    {
+        renames.remove(&path);
+        changes.push(JssgFileChange {
+            path,
+            original: Some(original),
+            content: String::new(),
+            rename_to: None,
+            deleted: true,
+        });
+    }
     // Files only renamed: their text as the step found it (in a dry run,
     // as earlier steps left it).
     for (path, to) in renames {
@@ -159,6 +178,7 @@ pub(crate) fn side_effects(sandbox: &Worker) -> (Option<String>, Vec<JssgFileCha
                 original: Some(text.clone()),
                 content: text,
                 rename_to: Some(to),
+                deleted: false,
             });
         }
     }
@@ -177,6 +197,7 @@ pub(crate) fn created_files(sandbox: &Worker) -> Vec<JssgFileChange> {
             original: None,
             content,
             rename_to: None,
+            deleted: false,
         })
         .collect()
 }

@@ -144,10 +144,8 @@ impl ShellSession {
             return;
         }
 
-        if let Some(mut process) = self.process.take() {
-            if process.try_wait().unwrap_or(None).is_none() {
-                std::mem::drop(process.kill());
-            }
+        if let Some(process) = self.process.take() {
+            kill(process);
         }
         self.started = false;
     }
@@ -287,6 +285,31 @@ impl ShellSession {
                 .into())
             }
         }
+    }
+}
+
+/// Stop a shell and every command it started (its process group, on Unix):
+/// a background `sleep 10 &` or a server goes with it.
+fn kill(mut process: Child) {
+    if process.try_wait().unwrap_or(None).is_some() {
+        return;
+    }
+    #[cfg(unix)]
+    if let Some(id) = process.id() {
+        // The shell leads its own group (`process_group(0)`).
+        // SAFETY: killpg only sends a signal.
+        unsafe {
+            libc::killpg(id as libc::pid_t, libc::SIGKILL);
+        }
+    }
+    let _ = process.start_kill();
+}
+
+impl Drop for ShellSession {
+    /// A session dropped with the agent (its step stopped, timed out or
+    /// finished) leaves nothing running.
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 
@@ -467,3 +490,36 @@ impl Default for BashTool {
 }
 
 crate::impl_rig_tooldyn!(BashTool);
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    fn alive(pid: i32) -> bool {
+        // SAFETY: signal 0 only checks that the process exists.
+        unsafe { libc::kill(pid, 0) == 0 }
+    }
+
+    /// Dropping a session stops the commands it started in the background.
+    #[test]
+    fn a_dropped_session_stops_what_it_started() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let pid = runtime.block_on(async {
+            let mut session = ShellSession::new();
+            session.start().await.unwrap();
+            let (_, stdout, _) = session.run("sleep 300 & echo $!").await.unwrap();
+            let pid: i32 = stdout.trim().parse().unwrap();
+            assert!(alive(pid));
+            drop(session);
+            pid
+        });
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while alive(pid) && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!alive(pid), "sleep {pid} was stopped");
+    }
+}

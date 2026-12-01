@@ -4,10 +4,11 @@
 //! Requests are retried on connection errors, timeouts and HTTP 408, 409,
 //! 429 and 5xx, with jittered exponential backoff (500 ms doubling to 8 s),
 //! or after `retry-after-ms` / `Retry-After` when the server sends one (up to
-//! 60 s). At most `DECISION_CONCURRENCY` requests are in flight at once.
+//! 60 s). At most `DECISION_CONCURRENCY` requests are in flight at once, and
+//! a run sends at most `DECISION_MAX_CALLS` (retries not counted), when set.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use serde_json::{json, Map, Value};
@@ -48,17 +49,24 @@ pub struct HttpDecisionModels {
     keys: HashMap<Provider, String>,
     limiter: Limiter,
     retry: RetryPolicy,
+    /// `DECISION_MAX_CALLS`: most requests sent, across the run and the
+    /// codemods it runs (they share the run's models).
+    max_calls: Option<u64>,
+    sent: AtomicU64,
 }
 
 impl HttpDecisionModels {
     pub fn new(layers: Layers, env: Env) -> Result<Self, String> {
         let limit = config::concurrency(&env)?;
+        let max_calls = config::max_calls(&env)?;
         Ok(Self {
             layers,
             env,
             keys: HashMap::new(),
             limiter: Limiter::new(limit),
             retry: RetryPolicy::default(),
+            max_calls,
+            sent: AtomicU64::new(0),
         })
     }
 
@@ -77,11 +85,48 @@ impl HttpDecisionModels {
     /// The settings a call naming `call` gets, with the key given for the
     /// run when the environment has none.
     pub fn settings(&self, call: &ModelPreference) -> Result<Settings, String> {
-        let mut settings = config::resolve(call, &self.layers, &self.env)?;
+        self.settings_for(call, None)
+    }
+
+    /// As [`Self::settings`], for a call from a package whose `codemod.yaml`
+    /// chose `workflow` (a nested codemod's own), in place of the run's.
+    pub fn settings_for(
+        &self,
+        call: &ModelPreference,
+        workflow: Option<&ModelPreference>,
+    ) -> Result<Settings, String> {
+        let mut settings = match workflow {
+            Some(workflow) => {
+                let layers = Layers {
+                    workflow: workflow.clone(),
+                    user: self.layers.user.clone(),
+                };
+                config::resolve(call, &layers, &self.env)?
+            }
+            None => config::resolve(call, &self.layers, &self.env)?,
+        };
         if settings.api_key.is_none() {
             settings.api_key = self.keys.get(&settings.provider).cloned();
         }
         Ok(settings)
+    }
+
+    /// Count one more request, unless the run has sent all it may.
+    fn count(&self) -> Result<(), String> {
+        let Some(max) = self.max_calls else {
+            return Ok(());
+        };
+        let counted = self
+            .sent
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |sent| {
+                (sent < max).then_some(sent + 1)
+            });
+        counted.map(|_| ()).map_err(|_| {
+            format!(
+                "ask() from codemod/ai reached the run's limit of {max} decision model {} (DECISION_MAX_CALLS); nothing was sent",
+                if max == 1 { "request" } else { "requests" }
+            )
+        })
     }
 }
 
@@ -104,6 +149,7 @@ impl HttpDecisionModels {
         };
         let body = encode(settings, request)?;
         let _permit = self.limiter.acquire(cancel)?;
+        self.count()?;
         let answer = post(settings, &key, &body, request.timeout, self.retry, cancel)?;
         decode(settings, request, &answer)
     }
@@ -115,10 +161,13 @@ impl DecisionModel for HttpDecisionModels {
         request: &DecisionRequest,
         cancel: &AtomicBool,
     ) -> Result<DecisionResponse, String> {
-        let settings = self.settings(&ModelPreference {
-            provider: request.provider.clone(),
-            model: request.model.clone(),
-        })?;
+        let settings = self.settings_for(
+            &ModelPreference {
+                provider: request.provider.clone(),
+                model: request.model.clone(),
+            },
+            request.workflow.as_ref(),
+        )?;
         self.send(&settings, request, cancel)
     }
 }
@@ -565,6 +614,7 @@ pub(crate) mod tests {
         DecisionRequest {
             provider: None,
             model: None,
+            workflow: None,
             state: "File: a.ts".into(),
             questions: questions
                 .into_iter()
@@ -588,6 +638,41 @@ pub(crate) mod tests {
             initial_delay: Duration::from_millis(1),
             max_delay: Duration::from_millis(2),
         }
+    }
+
+    /// `DECISION_MAX_CALLS` caps the requests a run sends: past it, a call
+    /// fails before anything is sent.
+    #[test]
+    fn a_run_sends_at_most_decision_max_calls_requests() {
+        let answer = json!({
+            "model": "jev-1",
+            "answers": { "ok": { "type": "noul", "noul": 0.9 } },
+            "usage": { "input_tokens": 1, "output_tokens": 1 },
+        })
+        .to_string();
+        let server = fake(vec![(200, "", answer.clone()), (200, "", answer)]);
+        let models = HttpDecisionModels::new(
+            Layers::default(),
+            env(&[
+                ("TYPESAFE_API_KEY", "k"),
+                ("TYPESAFE_BASE_URL", &server.url),
+                ("DECISION_MAX_CALLS", "1"),
+            ]),
+        )
+        .unwrap();
+        let cancel = AtomicBool::new(false);
+        models
+            .decide(&request(vec![("ok", yes_no())]), &cancel)
+            .unwrap();
+        let error = models
+            .decide(&request(vec![("ok", yes_no())]), &cancel)
+            .unwrap_err();
+        assert!(
+            error.contains("limit of 1 decision model request")
+                && error.contains("DECISION_MAX_CALLS"),
+            "{error}"
+        );
+        assert_eq!(server.seen.lock().unwrap().len(), 1);
     }
 
     #[test]

@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 use tabled::{Table, Tabled};
 
 use crate::workflow_exec::{status_label, store};
+use codemod_workflow::redact::{shown_run, shown_step};
 
 /// How `workflow status` and `workflow list` print.
 #[derive(clap::ValueEnum, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -28,13 +29,15 @@ pub struct Command {
 
 /// A run as `--format json` prints it, counting the files that failed in
 /// `steps`; the steps themselves only `with_steps` (`workflow list` leaves
-/// them out).
+/// them out). Records are shown as they read, not in their stored form.
 pub(crate) fn run_json(
     store: &dyn butterflow_state::run_store::RunStore,
     run: &RunRecord,
     steps: &[StepRecord],
     with_steps: bool,
 ) -> Value {
+    let run = &shown_run(run);
+    let steps: &[StepRecord] = &steps.iter().map(shown_step).collect::<Vec<_>>();
     let mut value = json!({
         "id": run.id,
         "name": run.name,
@@ -99,7 +102,8 @@ pub async fn handler(args: &Command) -> Result<()> {
     let store = store();
     let run = crate::workflow_exec::get_run(store.as_ref(), &args.id)?
         .ok_or_else(|| anyhow!("run '{}' not found", args.id))?;
-    let steps = store.load_steps(&args.id)?;
+    let run = shown_run(&run);
+    let steps: Vec<StepRecord> = store.load_steps(&args.id)?.iter().map(shown_step).collect();
     if args.format == ListFormat::Json {
         println!("{}", run_json(store.as_ref(), &run, &steps, true));
         return Ok(());
@@ -246,5 +250,52 @@ mod tests {
         let listed = run_json(&store, &run, &steps, false);
         assert_eq!(listed["failedFiles"], 0);
         assert!(listed.get("steps").is_none());
+    }
+
+    /// Text that looks like a marker is stored escaped (`[redacted!`), and
+    /// shown as the run produced it; markers stay markers.
+    #[test]
+    fn stored_form_is_shown_as_the_run_produced_it() {
+        use butterflow_state::run_store::{Redactions, REDACTIONS_FORMAT};
+        let store = MemoryStore::default();
+        let redactions = || {
+            Some(Redactions {
+                format: REDACTIONS_FORMAT,
+                sources: vec!["param.token".into()],
+                params: Vec::new(),
+            })
+        };
+        let run = RunRecord {
+            id: "a".into(),
+            name: None,
+            workflow_path: "workflow.ts".into(),
+            target: ".".into(),
+            params: json!({ "note": "[redacted!:x]", "token": "[redacted:param.token]" }),
+            status: RunStatus::Succeeded,
+            started_at: chrono::Utc::now(),
+            ended_at: None,
+            awaiting: None,
+            question: None,
+            error: None,
+            output: None,
+            exit_code: None,
+            settings: RunSettings::default(),
+            codemod_version: None,
+            redactions: redactions(),
+        };
+        let mut stored = step(0, None, None);
+        stored.label = "print [redacted!:x]".into();
+        stored.result = Some(json!({ "stdout": "[redacted:param.token] [redacted!!" }));
+        stored.error = Some("[redacted!".into());
+        stored.redactions = redactions();
+        let shown = run_json(&store, &run, &[stored], true);
+        assert_eq!(shown["params"]["note"], "[redacted:x]");
+        assert_eq!(shown["params"]["token"], "[redacted:param.token]");
+        assert_eq!(shown["steps"][0]["label"], "print [redacted:x]");
+        assert_eq!(
+            shown["steps"][0]["result"]["stdout"],
+            "[redacted:param.token] [redacted!"
+        );
+        assert_eq!(shown["steps"][0]["error"], "[redacted");
     }
 }

@@ -647,6 +647,11 @@ pub(crate) fn plan(
             })
             .transpose()?;
         planned.push(match &change.original {
+            Some(original) if change.deleted => PlannedChange {
+                path,
+                original: original.clone(),
+                change: Change::Delete,
+            },
             Some(original) => {
                 PlannedChange::moved(path, original.clone(), change.content.clone(), rename_to)
             }

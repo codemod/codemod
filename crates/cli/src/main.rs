@@ -507,7 +507,7 @@ async fn run_cli() -> Result<()> {
             }))
         )
     {
-        commands::telemetry::maybe_print_notice();
+        commands::telemetry::maybe_print_notice(invocation_opt_out);
     }
 
     let storage = (!invocation_opt_out).then(TokenStorage::new).transpose()?;

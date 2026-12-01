@@ -643,7 +643,7 @@ async fn handle_share(share_req: ShareRequest, report: &ExecutionReport) -> Resu
             ))
         })?;
 
-    let client = reqwest::Client::new();
+    let client = butterflow_core::registry::registry_http_client().build()?;
     let resp = client
         .post(format!("{registry_url}/api/v1/reports"))
         .bearer_auth(&auth.tokens.access_token)

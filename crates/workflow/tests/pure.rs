@@ -642,3 +642,82 @@ export default async function main() {{
     assert!(output(&report).is_ok(), "{:?}", report.ending);
     assert_eq!(server.hits.load(Ordering::SeqCst), 1);
 }
+
+/// Asked about an interrupted step, cancels the run from "another terminal"
+/// (the run is held, so the cancel is only requested) and decides later.
+struct CancelWhileAsked {
+    store: Arc<dyn codemod_workflow::RunStore>,
+    run: Mutex<Option<String>>,
+}
+
+impl codemod_workflow::interaction::Interaction for CancelWhileAsked {
+    fn is_interactive(&self) -> bool {
+        true
+    }
+
+    fn approve(
+        &self,
+        approval: &codemod_workflow::interaction::Approval,
+    ) -> codemod_workflow::interaction::Decision {
+        use codemod_workflow::interaction::{Approval, Decision};
+        if !matches!(approval, Approval::InterruptedStep { .. }) {
+            return Decision::Approved;
+        }
+        let run = self.run.lock().unwrap().clone().unwrap();
+        assert_eq!(
+            codemod_workflow::cancel_run(self.store.as_ref(), &run).unwrap(),
+            codemod_workflow::Canceled::Requested
+        );
+        Decision::Deferred
+    }
+}
+
+/// A `workflow cancel` while the resume asks about an interrupted step is
+/// not lost when the answer is "Decide later": the run ends canceled, and
+/// the next resume does not clear the request and run it.
+#[test]
+fn a_cancel_while_asked_about_an_interrupted_step_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let store: Arc<dyn codemod_workflow::RunStore> = Arc::new(LocalStore::new(dir.path()));
+    let interaction = Arc::new(CancelWhileAsked {
+        store: Arc::clone(&store),
+        run: Mutex::new(None),
+    });
+    let h = Harness::with(Arc::clone(&store), interaction.clone());
+    let report = h.start(
+        r#"
+import { step, shell } from "codemod/workflow";
+export default async function main({ target }) {
+  await step("Run", shell(`echo x >> ${target}/ran.txt`));
+  throw new Error("stop here");
+}
+"#,
+        Value::Null,
+    );
+    assert!(output(&report).unwrap_err().contains("stop here"));
+    // As if the process died while the step ran: only its start is saved.
+    let log = dir.path().join(&report.run.id).join("steps.jsonl");
+    let records = std::fs::read_to_string(&log).unwrap();
+    let (started, _) = records.split_once('\n').unwrap();
+    std::fs::write(&log, format!("{started}\n")).unwrap();
+    *interaction.run.lock().unwrap() = Some(report.run.id.clone());
+
+    let resumed = h.engine.resume(&report.run.id);
+    assert!(
+        matches!(
+            resumed,
+            Err(EngineError::Ended {
+                status: codemod_workflow::RunStatus::Canceled,
+                ..
+            })
+        ),
+        "{resumed:?}"
+    );
+    let record = store.get_run(&report.run.id).unwrap().unwrap();
+    assert_eq!(record.status, codemod_workflow::RunStatus::Canceled);
+    assert!(!store.cancel_requested(&report.run.id).unwrap());
+    assert!(matches!(
+        h.engine.resume(&report.run.id),
+        Err(EngineError::Ended { .. })
+    ));
+}

@@ -68,6 +68,10 @@ pub struct DecisionRequest {
     pub provider: Option<String>,
     /// The model the call names, if it names one.
     pub model: Option<String>,
+    /// For a call from a nested codemod: the `decision_model` of its own
+    /// package's `codemod.yaml`, which takes the run's workflow's place.
+    /// `None` for the run's own workflow.
+    pub workflow: Option<ModelPreference>,
     pub state: String,
     /// In the order they are asked.
     pub questions: Vec<(String, DecisionQuestion)>,
@@ -168,6 +172,8 @@ pub(crate) struct RunAssess {
     /// The target's import graph, by step: built when a step first asks for
     /// dependents. Files may change between steps, not within one.
     dependents: Mutex<HashMap<u64, Arc<context::DependentsIndex>>>,
+    /// A nested codemod's own `decision_model`, read once.
+    workflow: std::sync::OnceLock<Result<ModelPreference, String>>,
 }
 
 impl RunAssess {
@@ -201,6 +207,16 @@ impl RunAssess {
         // Built under the lock: workers of one step wait for one index.
         let mut all = self.dependents.lock().unwrap_or_else(|e| e.into_inner());
         Arc::clone(all.entry(position).or_insert_with(|| Arc::new(build())))
+    }
+
+    /// The `decision_model` of the package at `package_dir`, read once.
+    fn workflow_preference(
+        &self,
+        package_dir: &std::path::Path,
+    ) -> Result<ModelPreference, String> {
+        self.workflow
+            .get_or_init(|| config::workflow_preference(package_dir))
+            .clone()
     }
 
     /// Forget the step's import graph once it is done.
@@ -257,8 +273,9 @@ impl Drop for Permit<'_> {
 
 pub(crate) const CANCELED: &str = "the assessment was canceled";
 
-/// Why a run has no decision model.
-const NO_MODEL: &str = "ask() needs a decision model, and this run has none: the CLI sets one up when the workflow, or a file it imports, imports ask from codemod/ai (see `codemod workflow run --help` for --allow-ai)";
+/// Why a run has no decision model: its host set none up (an embedder that
+/// gave none, or settings that could not be read when the run started).
+const NO_MODEL: &str = "ask() needs a decision model, and this run has none: its decision model settings (codemod.yaml's decision_model, the user config's decisionModel, DECISION_*) could not be read when it started, or the host running it gave none";
 
 /// Default time one request may take.
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
@@ -326,6 +343,12 @@ pub(crate) fn ask(
         None => DEFAULT_TIMEOUT,
     };
     let model = run.services.decision.clone().ok_or(NO_MODEL)?;
+    // A nested codemod's calls get its own package's choice; the run's own
+    // workflow's was set up with the run.
+    let workflow = match run.key_prefix {
+        Some(_) => Some(run.assess.workflow_preference(&run.package_dir)?),
+        None => None,
+    };
     let mut assembled = context::assemble(
         run,
         position,
@@ -355,6 +378,7 @@ pub(crate) fn ask(
             &DecisionRequest {
                 provider: request.provider.clone(),
                 model: request.model.clone(),
+                workflow: workflow.clone(),
                 state: assembled.state(),
                 questions,
                 timeout,

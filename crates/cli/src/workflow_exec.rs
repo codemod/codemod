@@ -755,6 +755,7 @@ fn engine(
             approvals: settings.approvals(),
             renderer: Arc::clone(&renderer),
             prompt_lock: Arc::clone(&prompt_lock),
+            abandoned: Arc::default(),
         }),
     };
     // Whether an ask() call may send files where it would is asked in the
@@ -1237,6 +1238,91 @@ struct TerminalInteraction {
     renderer: Arc<Renderer>,
     /// Steps running at the same time must not prompt at the same time.
     prompt_lock: Arc<Mutex<()>>,
+    /// Set once a prompt was given up on because its step was stopped from
+    /// elsewhere: that prompt still reads the keyboard, so nothing more is
+    /// asked in this process (see [`TerminalInteraction::prompt`]).
+    abandoned: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl TerminalInteraction {
+    /// Ask `approval` in the terminal. With `ask`, stop waiting once its
+    /// step is stopped (`workflow cancel` in another terminal, or the step's
+    /// timeout), as an unanswered question.
+    fn prompt(&self, approval: &Approval, ask: Option<&Ask>) -> Decision {
+        let approve_all = self.approvals.all;
+        if !self.interactive || (approve_all && approval.given_by_approve_all()) {
+            return NonInteractive { approve_all }.approve(approval);
+        }
+        let _guard = self.prompt_lock.lock().unwrap_or_else(|e| e.into_inner());
+        if self.abandoned.load(Ordering::SeqCst) {
+            return approval.unanswered();
+        }
+        let question = approval.prompt();
+        if matches!(approval, Approval::InterruptedStep { .. }) {
+            let picked = self.until_stopped(ask, move || {
+                inquire::Select::new(&question, vec!["Decide later", "Rerun", "Skip"]).prompt()
+            });
+            return match picked {
+                Some(Ok("Rerun")) => Decision::Approved,
+                Some(Ok("Skip")) => Decision::Denied,
+                _ => Decision::Deferred,
+            };
+        }
+        // As in the launcher (`y`, `n`, `l`): rejecting ends the run,
+        // deciding later stops it there to resume. Enter decides later.
+        if matches!(approval, Approval::Manual { .. }) {
+            let picked = self.until_stopped(ask, move || {
+                inquire::Select::new(&question, vec!["Decide later", "Approve", "Reject"]).prompt()
+            });
+            return match picked {
+                Some(Ok("Approve")) => Decision::Approved,
+                Some(Ok("Reject")) => Decision::Denied,
+                _ => Decision::Deferred,
+            };
+        }
+        // Enter never approves: every one of these runs or publishes something.
+        let answer = self.until_stopped(ask, move || {
+            inquire::Confirm::new(&question)
+                .with_default(false)
+                .prompt()
+        });
+        match answer {
+            Some(Ok(true)) => Decision::Approved,
+            Some(_) => Decision::Denied,
+            None => approval.unanswered(),
+        }
+    }
+
+    /// Run `prompt` on its own thread, and give up on it (`None`) once
+    /// `ask`'s step is stopped. A prompt cannot be taken back from the
+    /// keyboard: the terminal is put back to normal, and later questions
+    /// in this process are left unanswered.
+    fn until_stopped<T: Send + 'static>(
+        &self,
+        ask: Option<&Ask>,
+        prompt: impl FnOnce() -> T + Send + 'static,
+    ) -> Option<T> {
+        self.renderer.suspend(|| {
+            let (sender, answer) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = sender.send(prompt());
+            });
+            loop {
+                match answer.recv_timeout(std::time::Duration::from_millis(200)) {
+                    Ok(answer) => return Some(answer),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                        if !ask.is_some_and(Ask::stopped) => {}
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        self.abandoned.store(true, Ordering::SeqCst);
+                        let _ = crossterm::terminal::disable_raw_mode();
+                        eprintln!("\nThe step was stopped; the question is closed.");
+                        return None;
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return None,
+                }
+            }
+        })
+    }
 }
 
 impl Interaction for TerminalInteraction {
@@ -1252,37 +1338,11 @@ impl Interaction for TerminalInteraction {
         if !self.interactive && ask.trusted && approval.runs_or_sends() {
             return Decision::Approved;
         }
-        self.approve(approval)
+        self.prompt(approval, Some(ask))
     }
 
     fn approve(&self, approval: &Approval) -> Decision {
-        let approve_all = self.approvals.all;
-        if !self.interactive || (approve_all && approval.given_by_approve_all()) {
-            return NonInteractive { approve_all }.approve(approval);
-        }
-        let _guard = self.prompt_lock.lock().unwrap_or_else(|e| e.into_inner());
-        let question = approval.prompt();
-        if matches!(approval, Approval::InterruptedStep { .. }) {
-            return match self.renderer.suspend(|| {
-                inquire::Select::new(&question, vec!["Decide later", "Rerun", "Skip"]).prompt()
-            }) {
-                Ok("Rerun") => Decision::Approved,
-                Ok("Skip") => Decision::Denied,
-                _ => Decision::Deferred,
-            };
-        }
-        // Enter never approves: every one of these runs or publishes something.
-        let answer = self.renderer.suspend(|| {
-            inquire::Confirm::new(&question)
-                .with_default(false)
-                .prompt()
-        });
-        match (answer, approval) {
-            (Ok(true), _) => Decision::Approved,
-            // A manual approval can be given later; the rest are answered now.
-            (_, Approval::Manual { .. }) => Decision::Deferred,
-            _ => Decision::Denied,
-        }
+        self.prompt(approval, None)
     }
 
     fn choose_agent(&self, choices: &[AgentChoice]) -> Option<String> {
