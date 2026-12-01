@@ -81,7 +81,9 @@ npx codemod@next workflow upgrade --dry-run
 npx codemod@next workflow upgrade
 ```
 
-`--dry-run` shows the changes as a diff and writes nothing. The upgrade checks every package before it writes anything: when one can't be upgraded, it names every problem, writes nothing and exits with code `2`. It refuses workflow files that are symbolic links, and two workflows whose new files would differ only in letter case.
+`--dry-run` shows the changes as a diff and writes nothing. The upgrade checks every package before it writes anything: when one can't be upgraded, it names every problem, writes nothing and exits with code `2`. It refuses workflow files that are symbolic links, two workflows whose new files would differ only in letter case, and a package whose transforms would not load in 2.0, naming the transform and the import that stopped it.
+
+Upgraded transforms keep 1.x `fs` reads inside the target, so helpers that read `package.json` keep working. That holds while `workflow.ts` starts with the line `upgrade` writes, `` // Generated from workflow.yaml by `codemod workflow upgrade`. ``; hand-written workflows use `codemod/files` instead.
 
 [Upgrade a 1.x package](/community/workflows/tutorials/upgrade-a-1x-package) walks through it, and [Migrate from workflow.yaml](/community/workflows/migrate) shows how each YAML feature maps to TypeScript.
 

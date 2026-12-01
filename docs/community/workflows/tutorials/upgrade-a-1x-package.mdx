@@ -214,6 +214,16 @@ Commit the conversion. From here you can edit `workflow.ts` like any workflow: a
 1.x's `codemod init` writes `npx codemod@latest jssg test` in `package.json`, and `@latest` is the 1.x CLI. Change it to `codemod jssg test`, and add `codemod` as a dev dependency, so the tests run with the CLI the package uses.
 </Note>
 
+## Transforms that read files
+
+1.x transforms often read the target with `fs`, directly or through a helper library. An upgraded workflow's transforms keep what they had on 1.x: `fs` reads inside the target, and creating new files. Importing `child_process` still loads, but starting a process throws. That allowance comes from the first line of the generated file:
+
+```ts
+// Generated from workflow.yaml by `codemod workflow upgrade`.
+```
+
+Keep that line while the transforms still use `fs`. A `workflow.ts` without it, such as one you write yourself, refuses `fs`: move the transforms to `codemod/files` and then delete the line.
+
 ## What `upgrade` can't convert for you
 
 `upgrade` lists anything it can't translate exactly, and leaves a `// codemod upgrade:` comment where it was. The common ones:
@@ -227,6 +237,7 @@ Commit the conversion. From here you can edit `workflow.ts` like any workflow: a
 - A workflow file is a symbolic link. Upgrade the file it points to, and point `codemod.yaml` at that file.
 - Two workflows would become the same `.ts` file, or names that differ only in letter case (`Build.yaml` and `build.yaml`), which would overwrite each other on macOS and Windows.
 - A support file it would add, such as `__codemod_v1/metrics.ts`, already exists with other contents.
+- A transform would not load in 2.0. Before writing, `upgrade` loads every transform the new `workflow.ts` imports, as the workflow's steps will. When one fails, it names the transform and the import that stopped it, for example `scripts/codemod.ts does not load in 2.0: it imports 'node:net', which 2.0 workflows don't provide`, and the package stays on `workflow.yaml`. A transform that imports a package that isn't installed can't be checked: `upgrade` says so and converts the package anyway. Install the package's dependencies first to have it checked.
 
 It lists every package it can't upgrade, not only the first, and exits with code `2`.
 
