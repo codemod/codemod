@@ -1468,3 +1468,94 @@ nodes:
         "// touch: shared/index.ts\nconst a = 'OLD';\n"
     );
 }
+
+/// The first line `codemod workflow upgrade` writes.
+const UPGRADED: &str = "// Generated from workflow.yaml by `codemod workflow upgrade`.\n";
+
+/// Runs the transform `scripts/t.ts` on the target's a.ts, from a
+/// workflow.ts that starts with `header`, and writes what it returns.
+fn run_transform(header: &str, transform: &str) -> (Harness, Result<Value, String>) {
+    let h = Harness::new();
+    h.write("a.ts", "const a = 1;\n");
+    h.write("name.txt", "const fromFile = 1;\n");
+    h.bundle_file("scripts/t.ts", transform);
+    let workflow = format!(
+        "{header}{}",
+        r#"
+import { parse } from "codemod/ast-grep";
+import { forEachFile, step } from "codemod/workflow";
+import t from "./scripts/t.ts";
+
+export default async function main() {
+  await step("T", forEachFile({ include: "a.ts" }, (file) => {
+    const out = t(parse(file));
+    if (typeof out === "string") file.write(out);
+  }));
+}
+"#
+    );
+    let result = output(&h.start(&workflow, Value::Null));
+    (h, result)
+}
+
+/// 1.x transforms read files with `fs`; once upgraded they still can.
+#[test]
+fn an_upgraded_workflow_s_transforms_read_target_files_with_fs() {
+    let (h, result) = run_transform(
+        UPGRADED,
+        "import { readFileSync } from \"node:fs\";\nexport default function t() { return readFileSync(\"name.txt\", \"utf8\"); }\n",
+    );
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(h.read("a.ts"), "const fromFile = 1;\n");
+}
+
+#[test]
+fn a_hand_written_workflow_s_transforms_cannot_import_fs() {
+    let (h, result) = run_transform(
+        "",
+        "import { readFileSync } from \"node:fs\";\nexport default function t() { return readFileSync(\"name.txt\", \"utf8\"); }\n",
+    );
+    let error = result.unwrap_err();
+    assert!(
+        error.contains("fs is not available in 2.0 workflows"),
+        "{error}"
+    );
+    assert_eq!(h.read("a.ts"), "const a = 1;\n");
+}
+
+#[test]
+fn an_upgraded_workflow_s_fs_cannot_overwrite_a_file() {
+    let (h, result) = run_transform(
+        UPGRADED,
+        "import { writeFileSync } from \"node:fs\";\nexport default function t() { writeFileSync(\"name.txt\", \"x\"); return null; }\n",
+    );
+    let error = result.unwrap_err();
+    assert!(error.contains("already exists"), "{error}");
+    assert_eq!(h.read("name.txt"), "const fromFile = 1;\n");
+}
+
+#[test]
+fn an_upgraded_workflow_s_fs_cannot_read_outside_the_target() {
+    let (_h, result) = run_transform(
+        UPGRADED,
+        "import { readFileSync } from \"node:fs\";\nexport default function t() { return readFileSync(\"../outside.txt\", \"utf8\"); }\n",
+    );
+    let error = result.unwrap_err();
+    assert!(error.contains("must stay inside the target"), "{error}");
+}
+
+/// 1.x helpers import `child_process` at the top and only some calls use
+/// it: the import loads, and running a command is refused.
+#[test]
+fn an_upgraded_workflow_s_transforms_import_child_process_but_cannot_run_commands() {
+    let (h, result) = run_transform(
+        UPGRADED,
+        "import { spawn } from \"node:child_process\";\nexport default function t() { spawn(\"echo\", [\"hi\"]); return \"ran\"; }\n",
+    );
+    let error = result.unwrap_err();
+    assert!(
+        error.contains("child_process.spawn is not available in workflow callbacks"),
+        "{error}"
+    );
+    assert_eq!(h.read("a.ts"), "const a = 1;\n");
+}

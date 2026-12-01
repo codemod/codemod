@@ -314,6 +314,15 @@ async fn bundle_js_file(package_path: &Path, js_file: &str) -> Result<String> {
         js_file,
         bundle_result.code.len()
     );
+    // Bundling drops comments; an upgraded workflow keeps the header that
+    // gives its transforms 1.x fs reads.
+    if codemod_workflow::compat::is_upgraded(&js_file_path) {
+        return Ok(format!(
+            "{}\n{}",
+            codemod_workflow::compat::GENERATED_HEADER,
+            bundle_result.code
+        ));
+    }
     Ok(bundle_result.code)
 }
 
@@ -1052,6 +1061,11 @@ export default async function main() {
             names.push(name);
         }
         assert!(names.contains(&"workflow.ts".to_string()), "{names:?}");
+        // Still marked as upgraded: its transforms keep 1.x fs reads.
+        assert!(
+            workflow.starts_with(codemod_workflow::compat::GENERATED_HEADER),
+            "{workflow}"
+        );
         assert!(transform.contains("bundled-helper"), "{transform}");
         // The workflow's bundle still imports its callback, which is not
         // bundled into it.

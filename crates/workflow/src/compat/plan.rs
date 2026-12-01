@@ -38,6 +38,16 @@ pub struct UpgradePlan {
     pub problems: Vec<String>,
 }
 
+impl UpgradePlan {
+    /// With problems, the plan changes nothing.
+    pub(crate) fn blocked(&mut self) {
+        self.create.clear();
+        self.rewrite.clear();
+        self.remove.clear();
+        self.converted.clear();
+    }
+}
+
 #[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct PlannedFile {
     pub path: String,

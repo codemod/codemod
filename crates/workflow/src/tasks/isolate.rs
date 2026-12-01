@@ -64,6 +64,10 @@ pub(crate) struct StepIsolates {
     /// The run is of a workflow.yaml: its code gets the codemod 1.x
     /// modules (see [`isolate_codemod_modules`]).
     pub v1: bool,
+    /// Transforms may import a read-only, target-local `fs`: the run is of
+    /// a workflow.yaml, or of a workflow.ts `codemod workflow upgrade`
+    /// wrote (see [`crate::compat::is_upgraded`]).
+    pub legacy_fs: bool,
 }
 
 impl StepIsolates {
@@ -76,6 +80,7 @@ impl StepIsolates {
             registry: task.run.services.package_registry.clone(),
             semantic_provider: None,
             v1: task.run.v1_compat(),
+            legacy_fs: task.run.v1_compat() || crate::compat::is_upgraded(&task.run.workflow_path),
         })
     }
 
@@ -115,7 +120,7 @@ impl StepIsolates {
                 .overlay
                 .as_ref()
                 .map(super::overlay::Overlay::pending_files),
-            legacy_fs: self.v1,
+            legacy_fs: self.legacy_fs,
             // How the build's callback modules import the 1.x transforms
             // `jssgFile` runs (build.rs).
             compat_entry: Some(crate::build::compat_entry().to_string()),
@@ -324,8 +329,8 @@ pub(crate) const SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from
 /// Start one isolate, with `__dependencyHost` installed for
 /// `codemod-internal:dependencies`, and `__assessHost` for `ask()` of
 /// `codemod/ai` when the step may ask (`forEachFile` callbacks and function steps).
-pub(crate) async fn start(
-    options: WorkerOptions<OxcResolver>,
+pub(crate) async fn start<R: codemod_sandbox::sandbox::resolvers::ModuleResolver + 'static>(
+    options: WorkerOptions<R>,
     registry: Option<Arc<dyn Registry>>,
     assess: Option<crate::assess::AssessHandle>,
 ) -> Result<Worker, String> {

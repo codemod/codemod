@@ -34,6 +34,7 @@ pub mod expr;
 mod files;
 pub(crate) mod host;
 mod legacy;
+mod load_check;
 pub mod plan;
 mod print;
 pub mod reader;
@@ -432,6 +433,22 @@ fn steps_commit<'a>(
 /// Where a list of steps is being generated.
 /// What the translation imports from `codemod/git`.
 const GIT_STEPS: &[&str] = &["branch", "commit", "pullRequest"];
+
+/// The first line of every workflow.ts `codemod workflow upgrade` writes.
+pub const GENERATED_HEADER: &str = "// Generated from workflow.yaml by `codemod workflow upgrade`.";
+
+/// The workflow at `path` was written by `codemod workflow upgrade` and
+/// still starts with its header: its transforms get the read-only,
+/// target-local `fs` a workflow.yaml's transforms get, so 1.x transforms
+/// keep working once upgraded. Hand-written workflows don't.
+pub fn is_upgraded(path: &Path) -> bool {
+    use std::io::{BufRead, BufReader};
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut first = String::new();
+    BufReader::new(file).read_line(&mut first).is_ok() && first.trim_end() == GENERATED_HEADER
+}
 
 struct Scope<'a> {
     env: &'a HashMap<String, String>,
@@ -1586,7 +1603,8 @@ impl Generator {
         let body = self.body.clone();
         self.body = self.selectors_in(body, &mut consts);
         let mut source = String::new();
-        source.push_str("// Generated from workflow.yaml by `codemod workflow upgrade`.\n");
+        source.push_str(GENERATED_HEADER);
+        source.push('\n');
         for warning in &self.warnings {
             let _ = writeln!(source, "// codemod upgrade: {}", comment_text(warning));
         }

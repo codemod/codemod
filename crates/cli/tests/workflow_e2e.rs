@@ -416,6 +416,82 @@ fn an_upgrade_names_what_blocks_it_and_writes_nothing() {
     assert_eq!(files_in(fixture.package.path()), before);
 }
 
+/// The transform workflow.yaml runs, with `import` added at the top.
+fn transform_importing(fixture: &Fixture, import: &str) {
+    fixture.package_file(
+        "scripts/codemod.ts",
+        &format!(
+            "{import}\nexport default function transform(root: any) {{\n  const text = root.root().text();\n  return text.includes(\"var \") ? text.replaceAll(\"var \", \"let \") : null;\n}}\n"
+        ),
+    );
+    fixture.package_file("workflow.yaml", YAML);
+}
+
+#[test]
+fn an_upgrade_leaves_a_package_whose_transform_does_not_load_on_yaml() {
+    let fixture = Fixture::new();
+    transform_importing(&fixture, "import net from \"node:net\";");
+    let before = files_in(fixture.package.path());
+    let output = upgrade(&fixture, &[]);
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+    assert!(
+        text(&output).contains("scripts/codemod.ts does not load in 2.0: it imports 'node:net'"),
+        "{}",
+        text(&output)
+    );
+    assert_eq!(files_in(fixture.package.path()), before);
+}
+
+#[test]
+fn an_upgrade_dry_run_names_a_transform_that_does_not_load() {
+    let fixture = Fixture::new();
+    transform_importing(&fixture, "import net from \"node:net\";");
+    let output = upgrade(&fixture, &["--dry-run"]);
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+    assert!(
+        text(&output).contains("scripts/codemod.ts does not load in 2.0: it imports 'node:net'"),
+        "{}",
+        text(&output)
+    );
+}
+
+/// Whether a package that is not installed loads is not the upgrade's to
+/// judge: it upgrades, and says what it could not check.
+#[test]
+fn an_upgrade_notes_a_transform_it_could_not_check_and_upgrades() {
+    let fixture = Fixture::new();
+    transform_importing(&fixture, "import pad from \"not-installed\";");
+    let output = upgrade(&fixture, &[]);
+    assert!(output.status.success(), "{}", text(&output));
+    assert!(
+        text(&output).contains("scripts/codemod.ts was not checked: it imports 'not-installed'"),
+        "{}",
+        text(&output)
+    );
+    assert!(fixture.package.path().join("workflow.ts").is_file());
+}
+
+/// 1.x transforms read files with `fs`. Upgraded, they load and still can.
+#[test]
+fn an_upgraded_transform_reads_target_files_with_fs() {
+    let fixture = Fixture::new();
+    fixture.package_file(
+        "scripts/codemod.ts",
+        r#"
+import { readFileSync } from "node:fs";
+export default function transform(root: any) {
+  return root.root().text().includes("var ") ? readFileSync("src/b.ts", "utf8") : null;
+}
+"#,
+    );
+    fixture.package_file("workflow.yaml", YAML);
+    let output = upgrade(&fixture, &[]);
+    assert!(output.status.success(), "{}", text(&output));
+    let output = fixture.run(&[]);
+    assert!(output.status.success(), "{}", text(&output));
+    assert_eq!(fixture.read("src/a.ts"), "const b = 2;\n");
+}
+
 #[test]
 fn a_dry_run_changes_nothing() {
     let fixture = Fixture::new();

@@ -25,6 +25,17 @@ pub(crate) fn install(
             let root = files.root().to_path_buf();
             let reader = Rc::new(Target(files.clone()));
             plan_upgrade(reader, &root, &path)
+                .map(|mut plan| {
+                    if plan.problems.is_empty() {
+                        let checked = super::load_check::check(&root, &plan);
+                        plan.notes.extend(checked.notes);
+                        plan.problems = checked.problems;
+                        if !plan.problems.is_empty() {
+                            plan.blocked();
+                        }
+                    }
+                    plan
+                })
                 .and_then(|plan| serde_json::to_string(&plan).map_err(|e| e.to_string()))
                 .map_err(|e| Exception::throw_message(&ctx, &e))
         })?,
