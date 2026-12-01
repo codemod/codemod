@@ -5,7 +5,7 @@ launchers or debug builds. For example, on Apple Silicon:
 
 ```sh
 export CI=1 DO_NOT_TRACK=1
-root="${TMPDIR%/}/codemod-cards/T-84"
+root="${TMPDIR%/}/codemod-perf"
 npm install --prefix "$root/v1" --no-audit --no-fund codemod@1.18.7
 npm install --prefix "$root/v2" --no-audit --no-fund codemod@2.0.0-alpha.11
 v1="$root/v1/node_modules/@codemod.com/cli-darwin-arm64/codemod"

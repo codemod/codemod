@@ -35,7 +35,7 @@ fn no_command_in_non_interactive_mode_prints_next_steps() {
 
     assert_eq!(stdout.matches("      __                  __").count(), 1);
     assert!(stderr.contains("No command provided."));
-    // Pinned to this version: a bare `npx codemod` is 1.x while 2.x is a prerelease.
+    // Pinned to this version: a bare `npx codemod` is 1.x while 2.x is on `next`.
     let npx = format!("npx codemod@{}", env!("CARGO_PKG_VERSION"));
     assert!(stderr.contains(&format!("1. Install Master Codemod Skills: {npx} ai")));
     assert!(stderr.contains(&format!("2. Create a new codemod package: {npx} init")));

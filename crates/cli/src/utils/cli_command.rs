@@ -1,7 +1,7 @@
 //! How hints tell someone to run this CLI again.
 //!
-//! Hints pin the running version (`npx codemod@2.0.0-alpha.7 login`)
-//! instead of the `latest` tag: while 2.x is a prerelease, `latest` is 1.x,
+//! Hints pin the running version (`npx codemod@2.0.0 login`)
+//! instead of the `latest` tag: while 2.x is on `next`, `latest` is 1.x,
 //! a different CLI. The MCP launcher `codemod ai` writes is pinned the same
 //! way.
 
