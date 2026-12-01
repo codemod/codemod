@@ -17,7 +17,7 @@ use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use butterflow_core::jssg_runner::SemanticMode;
+use butterflow_core::jssg_runner::{SemanticMode, SemanticTypes};
 use codemod_deps::Registry;
 use codemod_llrt_capabilities::types::LlrtSupportedModules;
 use codemod_sandbox::sandbox::engine::JssgTransformGate;
@@ -239,10 +239,11 @@ pub(crate) fn ignore_capabilities(
 }
 
 /// The semantic analysis a `semanticAnalysis` option asks for: `"file"`
-/// (the default), `"workspace"` (the whole target, or `{ mode, root }`), or
-/// `"none"`. A workspace's `root` must be a directory inside the target,
-/// links resolved; what the analysis reads is kept to the target too
-/// (`butterflow_core::confined_semantic`).
+/// (the default), `"workspace"` (the whole target, or `{ mode, root,
+/// types }`), or `"none"`. `types: "ts7"` turns on the TypeScript 7
+/// checker (workspace mode only). A workspace's `root` must be a directory
+/// inside the target, links resolved; what the analysis reads is kept to
+/// the target too (`butterflow_core::confined_semantic`).
 pub(crate) fn semantic_mode(
     task: &TaskContext<'_>,
     option: Option<&Value>,
@@ -251,11 +252,11 @@ pub(crate) fn semantic_mode(
 }
 
 fn workspace_mode(target: &Path, option: Option<&Value>) -> Result<SemanticMode, String> {
-    let workspace = |root: Option<&str>| -> Result<SemanticMode, String> {
+    let workspace = |root: Option<&str>, types: SemanticTypes| -> Result<SemanticMode, String> {
         let canonical_target = std::fs::canonicalize(target)
             .map_err(|e| format!("cannot resolve the target '{}': {e}", target.display()))?;
         let Some(root) = root else {
-            return Ok(SemanticMode::Workspace(canonical_target));
+            return Ok(SemanticMode::Workspace(canonical_target, types));
         };
         let resolved = std::fs::canonicalize(target.join(root)).map_err(|e| {
             format!("semanticAnalysis.root '{root}' is not a directory in the target: {e}")
@@ -267,25 +268,163 @@ fn workspace_mode(target: &Path, option: Option<&Value>) -> Result<SemanticMode,
                 canonical_target.display()
             ));
         }
-        Ok(SemanticMode::Workspace(resolved))
+        Ok(SemanticMode::Workspace(resolved, types))
     };
     Ok(match option {
         None => SemanticMode::File,
         Some(Value::String(mode)) if mode == "none" => SemanticMode::None,
         Some(Value::String(mode)) if mode == "file" => SemanticMode::File,
-        Some(Value::String(mode)) if mode == "workspace" => workspace(None)?,
-        Some(Value::Object(detail)) => match detail.get("mode").and_then(Value::as_str) {
-            Some("none") => SemanticMode::None,
-            Some("file") => SemanticMode::File,
-            Some("workspace") => workspace(detail.get("root").and_then(Value::as_str))?,
-            _ => return Err("semanticAnalysis.mode must be 'none', 'file' or 'workspace'".into()),
-        },
+        Some(Value::String(mode)) if mode == "workspace" => workspace(None, SemanticTypes::Off)?,
+        Some(Value::Object(detail)) => {
+            let types = match detail.get("types") {
+                None | Some(Value::Null) => SemanticTypes::Off,
+                Some(Value::String(types)) if types == "none" => SemanticTypes::Off,
+                Some(Value::String(types)) if types == "ts7" => SemanticTypes::Ts7,
+                Some(other) => {
+                    return Err(format!(
+                        "semanticAnalysis.types must be 'ts7' or 'none', not {other}"
+                    ))
+                }
+            };
+            let mode = detail.get("mode").and_then(Value::as_str);
+            if types != SemanticTypes::Off && mode != Some("workspace") {
+                return Err("semanticAnalysis.types needs mode: 'workspace'".into());
+            }
+            match mode {
+                Some("none") => SemanticMode::None,
+                Some("file") => SemanticMode::File,
+                Some("workspace") => workspace(detail.get("root").and_then(Value::as_str), types)?,
+                _ => {
+                    return Err(
+                        "semanticAnalysis.mode must be 'none', 'file' or 'workspace'".into(),
+                    )
+                }
+            }
+        }
         Some(other) => {
             return Err(format!(
                 "semanticAnalysis must be 'file', 'workspace', 'none' or an object, not {other}"
             ))
         }
     })
+}
+
+/// The analyses that only answer whole-workspace questions: code that
+/// imports one gets workspace scope. `dataflow` and `symbols` follow the
+/// step's scope instead (file by default), and `crawl` and `lookup` go
+/// wherever their lookups do.
+const ANALYSES: &[&str] = &["callGraph", "types", "entryPoints", "join"];
+
+/// The semantic analysis code gets: what `semanticAnalysis` says, or
+/// workspace scope when it names none and the code imports a
+/// whole-workspace analysis from `codemod/ast-grep`. Importing `types` turns the TypeScript 7 checker on,
+/// also under `semanticAnalysis: "workspace"`, unless the option sets
+/// `types` itself.
+pub(crate) fn semantic_mode_for(
+    task: &TaskContext<'_>,
+    option: Option<&Value>,
+    code: &str,
+) -> Result<SemanticMode, String> {
+    let imported = imported_analyses(code);
+    let types = if imported.contains(&"types") {
+        SemanticTypes::Ts7
+    } else {
+        SemanticTypes::Off
+    };
+    match option {
+        None if !imported.is_empty() => Ok(
+            match workspace_mode(&task.run.target, Some(&Value::String("workspace".into())))? {
+                SemanticMode::Workspace(root, _) => SemanticMode::Workspace(root, types),
+                mode => mode,
+            },
+        ),
+        _ => {
+            let sets_types = option
+                .and_then(|value| value.get("types"))
+                .is_some_and(|value| !value.is_null());
+            Ok(match semantic_mode(task, option)? {
+                SemanticMode::Workspace(root, SemanticTypes::Off) if !sets_types => {
+                    SemanticMode::Workspace(root, types)
+                }
+                mode => mode,
+            })
+        }
+    }
+}
+
+/// The analyses `code` imports from `codemod/ast-grep`, by name or through
+/// a namespace (`sg.callGraph(...)`).
+pub(crate) fn imported_analyses(code: &str) -> Vec<&'static str> {
+    static IMPORT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"import\s+(?:type\s+)?([^;]*?)\s*from\s*["']codemod[/:]ast-grep["']"#)
+            .expect("a valid pattern")
+    });
+    let mut found = Vec::new();
+    for clause in IMPORT
+        .captures_iter(code)
+        .map(|c| c.get(1).map_or("", |m| m.as_str()))
+    {
+        if let Some(named) = clause
+            .split_once('{')
+            .and_then(|(_, rest)| rest.split_once('}'))
+        {
+            for name in named.0.split(',') {
+                let name = name.trim().trim_start_matches("type ").trim();
+                let name = name.split_whitespace().next().unwrap_or("");
+                if let Some(analysis) = ANALYSES.iter().find(|a| **a == name) {
+                    found.push(*analysis);
+                }
+            }
+        }
+        let namespace = clause
+            .split_once("* as ")
+            .map(|(_, rest)| rest.trim())
+            .or_else(|| (!clause.contains('{')).then(|| clause.trim()))
+            .filter(|n| !n.is_empty());
+        if let Some(namespace) = namespace {
+            for analysis in ANALYSES {
+                if code.contains(&format!("{namespace}.{analysis}(")) {
+                    found.push(*analysis);
+                }
+            }
+        }
+    }
+    found.sort_unstable();
+    found.dedup();
+    found
+}
+
+/// The rules in `semanticAnalysis.entryPoints`: each
+/// `{ files?, exports?, decorators?, kind }`, naming exports or decorators.
+/// Workspace mode only: entry points are a whole-workspace question.
+pub(crate) fn entry_point_rules(
+    option: Option<&Value>,
+) -> Result<Vec<butterflow_core::jssg_runner::EntryPointRule>, String> {
+    let Some(Value::Object(detail)) = option else {
+        return Ok(Vec::new());
+    };
+    let Some(rules) = detail.get("entryPoints") else {
+        return Ok(Vec::new());
+    };
+    if detail.get("mode").and_then(Value::as_str) != Some("workspace") {
+        return Err("semanticAnalysis.entryPoints needs mode: 'workspace'".into());
+    }
+    let rules: Vec<butterflow_core::jssg_runner::EntryPointRule> =
+        serde_json::from_value(rules.clone()).map_err(|e| {
+            format!(
+                "semanticAnalysis.entryPoints must be a list of {{ files?, exports?, decorators?, kind }}: {e}"
+            )
+        })?;
+    if let Some(rule) = rules
+        .iter()
+        .find(|rule| rule.exports.is_empty() && rule.decorators.is_empty())
+    {
+        return Err(format!(
+            "semanticAnalysis.entryPoints: the rule of kind '{}' names no exports or decorators",
+            rule.kind
+        ));
+    }
+    Ok(rules)
 }
 
 /// A name for an in-memory module that resolves relative imports against
@@ -432,11 +571,11 @@ mod tests {
         let canonical = target.path().canonicalize().unwrap();
         assert!(matches!(
             mode("packages").unwrap(),
-            SemanticMode::Workspace(root) if root == canonical.join("packages")
+            SemanticMode::Workspace(root, _) if root == canonical.join("packages")
         ));
         assert!(matches!(
             workspace_mode(target.path(), Some(&json!("workspace"))).unwrap(),
-            SemanticMode::Workspace(root) if root == canonical
+            SemanticMode::Workspace(root, _) if root == canonical
         ));
     }
 }

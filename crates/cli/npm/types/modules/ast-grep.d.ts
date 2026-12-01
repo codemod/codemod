@@ -44,53 +44,85 @@ declare module "codemod:ast-grep" {
     replace(text: string | Built): Edit;
     commitEdits(edits: Array<Edit>): string;
 
-    // Semantic analysis methods (requires semantic provider)
+    /**
+     * A string naming this node across answers and roots: its file, range and
+     * kind. Each semantic query wraps nodes in new objects (and other files in
+     * new roots), so `===` and `id()` do not match across queries; keys do.
+     * Use it in a `Set` or `Map` to dedupe or remember nodes.
+     *
+     * @example
+     * ```ts
+     * const seen = new Set<string>();
+     * for (const caller of callGraph("typescript").callers.get(fn) ?? []) {
+     *   if (seen.has(caller.node.key())) continue; // one edit per function
+     *   seen.add(caller.node.key());
+     * }
+     * ```
+     */
+    key(): string;
 
     /**
-     * Get the definition for the symbol at this node's position.
-     *
-     * Returns an object containing:
-     * - `node`: The SgNode at the definition location
-     * - `root`: The SgRoot for the file containing the definition
-     * - `kind`: The kind of definition ('local', 'import', or 'external')
-     *
-     * Returns null if:
-     * - No semantic provider is configured
-     * - No symbol is found at this position
-     *
-     * When a symbol comes from an import that can't be resolved (e.g., external module),
-     * the definition will point to the import statement with `kind: 'import'`.
-     *
-     * In workspace scope, imported names and names inside a named re-export
-     * (`export { a as b } from "./a"`) follow the re-export chain, through
-     * any `export *`, to the original declaration (`kind: 'external'`).
-     *
-     * @param options - Optional settings for definition lookup
-     * @param options.resolveExternal - If false, stop at import statements without
-     *   attempting to resolve the source module. Default: true
-     * @returns An object with the definition node, its root, and kind, or null
-     * @experimental
+     * The node in JSON: its key. A node a step returns is its key in the
+     * step's result; analyses in later steps take the key where they take a
+     * node, and `root.nodeByKey(key)` makes it a node again.
      */
-    definition(options?: DefinitionOptions): DefinitionResult<M> | null;
+    toJSON(): string;
 
     /**
-     * Find all references to the symbol at this node's position.
-     *
-     * Returns an array of objects, one per file, each containing:
-     * - `root`: The SgRoot for the file
-     * - `nodes`: Array of SgNode objects for each reference in that file
-     *
-     * Returns an empty array if:
-     * - No semantic provider is configured
-     * - No symbol is found at this position
-     *
-     * In file scope mode, it only searches files that have been processed.
-     * In workspace scope mode, it searches the entire workspace.
-     *
-     * @returns An array of file references, each with a root and nodes
-     * @experimental
+     * Whether `other` is the same syntax node (same file, range and kind),
+     * even when it comes from another query or root. Same as comparing `key()`.
      */
-    references(): Array<FileReferences<M>>;
+    equals(other: SgNode<M>): boolean;
+
+    /**
+     * Whether `other` is this node or inside it: same file, and its range
+     * within this one's. Works across queries and roots, like `equals()`.
+     *
+     * @example
+     * ```ts
+     * // Uses of a name inside this function only
+     * const uses = symbols("typescript").references.get(name) ?? [];
+     * const own = uses.filter((edge) => fn.contains(edge.node));
+     * ```
+     */
+    contains(other: SgNode<M>): boolean;
+
+    // Mutations (experimental; JavaScript, TypeScript and Python). The call
+    // graph, data flow, symbols and types are lookups: `callGraph(lang)`,
+    // `dataflow(lang)`, `symbols(lang)`, `types(lang)`. Every answer is a
+    // "may" answer: see https://docs.codemod.com/community/jssg/dataflow.
+
+    /**
+     * Places that change the variable at this node, or the object it holds:
+     * reassignments, `++`/`--`, property writes, `delete`, mutating method
+     * calls, and calls it is passed to. Includes changes made through other
+     * variables holding the same value (`viaAlias`) and inside nested
+     * functions (`deferred`). Stays inside the node's file.
+     *
+     * Soundness:
+     * - `confidence`: `"definite"` is a write in the syntax, `"likely"` a
+     *   method known to mutate (`push`, `set`, ...), `"maybe"` a call the
+     *   analysis has no summary for (it may or may not change the value).
+     * - `after` uses text order plus "same loop", and counts every deferred
+     *   mutation as "after": a closure can run at any time.
+     *
+     * @throws when the query cannot run, rather than answering `[]` (which
+     *   would read as "nothing found"): semantic analysis is off for the step,
+     *   the file is not JavaScript or TypeScript, the root was parsed from a
+     *   string, the host is Node.js or WebAssembly, or an option is unknown;
+     *   and (a TypeError naming the node's kind) when the node is not a
+     *   variable or a use of one (for `a.b`, ask about `a`).
+     *
+     * @experimental
+     * @example
+     * ```ts
+     * // Is `items` changed after the audit() call?
+     * const changed = items
+     *   .mutations({ after: auditCall })
+     *   .some((m) => m.confidence !== "maybe");
+     * ```
+     */
+    mutations(options?: MutationOptions<M>): Array<Mutation<M>>;
   }
   /** Represents the parsed tree of code. */
   export class SgRoot<M extends TypesMap = TypesMap> {
@@ -135,7 +167,8 @@ declare module "codemod:ast-grep" {
     /**
      * Write content to this file.
      *
-     * This method is only valid for files obtained via `definition()` or `references()`.
+     * This method is only valid for files reached through `symbols(lang).definition` or
+     * `.references` (or another analysis), not the file being processed.
      * It cannot be called on the current file being processed - for that, return the
      * modified content from the `transform()` function instead.
      *
@@ -150,13 +183,13 @@ declare module "codemod:ast-grep" {
      * ```ts
      * export default function transform(root) {
      *   const node = root.root().find({ rule: { pattern: "myVar" } });
-     *   const def = node.definition();
+     *   const def = symbols("typescript").definition.get(node)?.[0];
+     *   const other = def?.node.getRoot();
      *
-     *   if (def && def.root.filename() !== root.filename()) {
+     *   if (other && other.filename() !== root.filename()) {
      *     // Edit the other file
      *     const edits = [def.node.replace("newVar")];
-     *     const newContent = def.root.root().commitEdits(edits);
-     *     def.root.write(newContent);
+     *     other.write(other.root().commitEdits(edits));
      *   }
      *
      *   // Return changes for the current file
@@ -165,6 +198,82 @@ declare module "codemod:ast-grep" {
      * ```
      */
     write(content: string): void;
+
+    // Module resolution (experimental; JavaScript and TypeScript, workspace scope).
+
+    /**
+     * What export `name` (`"default"` for the default export) of `module`
+     * lands on, following re-exports through barrels and `export *`.
+     * `module` is a specifier, resolved from this root's file, or an
+     * absolute path (from `symbols(lang).resolveModule()`).
+     *
+     * @throws when semantic analysis is off for the step, or this root was
+     *   parsed from a string.
+     * @returns The declaration (`node`, `nameNode`, `root`, `kind`, and
+     *   `exportName`: how the declaring module exports it), or null when the
+     *   module does not export the name or does not resolve.
+     * @experimental
+     * @example
+     * ```ts
+     * const modal = root.resolveExport("@/components", "Modal");
+     * modal?.root.filename(); // ".../components/modal.tsx"
+     * modal?.exportName;      // "default"
+     * ```
+     */
+    resolveExport(module: string, name: string): DefinitionResult<M> | null;
+
+    /**
+     * The node a `node.key()` names, in this root; null when the key names
+     * another file, or this file has no node of that range and kind any more.
+     * Keys are plain strings, so a step can return them (in `forEachFile`
+     * outputs, JSON) and a later step can turn them back into nodes.
+     *
+     * @throws a TypeError when `key` is not a `node.key()`.
+     * @example
+     * ```ts
+     * // Step 1 collects keys; step 2, in each file:
+     * const call = parse(file).nodeByKey(plan.key);
+     * if (call) file.write(parse(file).root().commitEdits([call.replace("fixed()")]));
+     * ```
+     */
+    nodeByKey(key: string): SgNode<M> | null;
+
+    /**
+     * Whether importing this module runs code: a call made at module top
+     * level, an `import "./x"`
+     * side-effect import, or a top-level write to an object member
+     * (`registry.x = …`). Declarations alone are not effects. A "may" answer:
+     * an unresolved call counts even if it is pure, and a side-effect import
+     * counts without looking at the imported module.
+     *
+     * @throws as `resolveExport()` does.
+     * @experimental
+     * @example
+     * ```ts
+     * // Skipping a barrel also skips its side effects: keep it when it has some.
+     * if (barrel.hasTopLevelEffects()) return null;
+     * ```
+     */
+    hasTopLevelEffects(): boolean;
+
+    /**
+     * The specifiers another package can import this file with: its
+     * package's name (when it is the package's entry) and the `exports`
+     * subpaths that resolve to it. Empty when the file is not part of its
+     * package's public API, or not in a named package. Each is checked by
+     * resolving it; a file named by `main` / `module` / `types` / `source` in
+     * a package without `exports` is public by declaration, even when the
+     * name does not resolve (no install, no workspace config).
+     *
+     * @throws as `resolveExport()` does.
+     * @experimental
+     * @example
+     * ```ts
+     * // A barrel that is its package's entry point cannot be removed.
+     * if (barrel.publicSpecifiers().length > 0) return null;
+     * ```
+     */
+    publicSpecifiers(): string[];
     /**
      * Rename the current file to a new path.
      *
@@ -426,9 +535,6 @@ declare module "codemod:ast-grep" {
   }
 
   /**
-   * Result of getDefinition() - contains the definition node and its root.
-   */
-  /**
    * The kind of definition that was found.
    * - 'local': Definition is in the same file (local variable, function, class, etc.)
    * - 'import': Definition traced to an import statement but module couldn't be resolved
@@ -437,38 +543,170 @@ declare module "codemod:ast-grep" {
    */
   export type DefinitionKind = "local" | "import" | "external";
 
-  /**
-   * Options for definition lookup.
-   * @experimental
-   */
-  export interface DefinitionOptions {
+  export interface SpecifierOptions {
     /**
-     * If true, attempt to resolve imports to their source modules.
-     * If false, stop at the import statement.
-     * @default true
+     * The specifier being replaced: its style (relative or alias), alias
+     * prefix and extension are kept when a specifier like it reaches the file.
+     * Takes precedence over `prefer`.
      */
-    resolveExternal?: boolean;
+    like?: string;
+    /** Which kind to choose when both reach the file. */
+    prefer?: "relative" | "alias";
   }
 
-  /** @experimental */
+  /** What `root.resolveExport()` finds: the declaration an export lands on. */
   export interface DefinitionResult<M extends TypesMap = TypesMap> {
-    /** The SgNode at the definition location */
+    /**
+     * The SgNode at the definition location. Depending on the declaration
+     * this is the name, the whole declarator (`LIMIT: number = 10`) or the
+     * whole `export default function ...` statement; use `nameNode` for the name.
+     */
     node: SgNode<M>;
     /** The SgRoot for the file containing the definition */
     root: SgRoot<M>;
     /** The kind of definition (local, import, or external) */
     kind: DefinitionKind;
+    /**
+     * The declared name's identifier inside `node` (`format` in
+     * `function format() {}`, `Modal` in `export default function Modal`).
+     * Null for an anonymous declaration.
+     */
+    nameNode: SgNode<M> | null;
+    /**
+     * The name the declaration is exported under from its module:
+     * `"default"` for a default export, `"formatValue"` for
+     * `export { format as formatValue }`. Null when it is not exported.
+     * A declaration exported under several names reports one of them.
+     */
+    exportName: string | null;
+  }
+
+  // ---- Data flow ----------------------------------------------------------
+
+  /**
+   * What a step of a data-flow answer is.
+   * - 'variable': a local binding (`const`, `let`, `var`, function or class name)
+   * - 'parameter': a function parameter; the value comes from the callers (boundary)
+   * - 'import': an imported binding (boundary)
+   * - 'reference': a read of a binding
+   * - 'function' / 'class': a function, arrow function or class value
+   * - 'call': a call or `new`; its result is a boundary
+   * - 'member': a property read (`a.b`, `a[b]`) or a property write's target
+   * - 'literal', 'object', 'array', 'jsx', 'expression': values built in place
+   * - 'global': a name with no binding in the module (boundary)
+   * - 'this': `this` (boundary)
+   * - 'jsx-attribute': a JSX attribute
+   */
+  export type FlowNodeKind =
+    | "variable"
+    | "parameter"
+    | "import"
+    | "reference"
+    | "function"
+    | "class"
+    | "call"
+    | "member"
+    | "literal"
+    | "global"
+    | "this"
+    | "object"
+    | "array"
+    | "jsx"
+    | "jsx-attribute"
+    | "expression";
+
+  /**
+   * How a value gets from one step to the next.
+   * - 'assign': initializer or assignment into a variable
+   * - 'read': a variable read by a reference
+   * - 'alias': the same value under another expression (`(x)`, `a ?? b`, `c ? a : b`)
+   * - 'property' / 'element': part of the value (`x.p`, `const { p } = x`, `x[i]`)
+   * - 'argument' / 'receiver': the value is passed to, or is the receiver of, a call
+   * - 'derive': computed from the value (`x + 1`, a template literal, `await x`)
+   * - 'capture': stored in a new object or array (`{ p: x }`, `[x]`)
+   * - 'store': written to a property (`o.p = x`); forward answers stop here
+   * - 'jsx-attribute' / 'jsx-child': the value is passed to a JSX element
+   * - 'return': the value is returned from the function; forward answers stop here
+   */
+  export type FlowEdgeKind =
+    | "assign"
+    | "read"
+    | "alias"
+    | "property"
+    | "element"
+    | "argument"
+    | "receiver"
+    | "derive"
+    | "capture"
+    | "store"
+    | "jsx-attribute"
+    | "jsx-child"
+    | "return";
+
+  // ---- Call graph ---------------------------------------------------------
+
+  /**
+   * Why the call graph has an edge.
+   * - 'direct': `f()`
+   * - 'method': `o.m()`, `this.m()`, `ns.f()`
+   * - 'constructor': `new C()`
+   * - 'callback': the function is passed to a call the analysis cannot see
+   *   into (`items.map(f)`, `setTimeout(f)`) and is assumed to be called
+   * - 'jsx': `<Component />`
+   * - 'type': `x.m()` resolved by the type of `x` (TypeScript checker), when
+   *   the values alone did not resolve it. For an interface member: the
+   *   class members that implement it. Experimental.
+   */
+  export type CallEdgeKind = "direct" | "method" | "constructor" | "callback" | "jsx" | "type";
+
+  // ---- Mutations ----------------------------------------------------------
+
+  export interface MutationOptions<M extends TypesMap = TypesMap> {
+    /**
+     * Only mutations that can run after this node (same file). Uses text
+     * order, plus "inside the same loop", plus every deferred mutation.
+     */
+    after?: SgNode<M>;
   }
 
   /**
-   * References in a single file - contains the root and all reference nodes.
-   * @experimental
+   * How a variable, or the value it holds, is changed.
+   * - 'reassign': `x = ...`
+   * - 'update': `x++`, `x.p--`
+   * - 'property-write': `x.p = ...`
+   * - 'delete': `delete x.p`
+   * - 'method-call': `x.m(...)`
+   * - 'escape': `f(x)`, the callee may change it
    */
-  export interface FileReferences<M extends TypesMap = TypesMap> {
-    /** The SgRoot for the file */
+  export type MutationKind =
+    | "reassign"
+    | "update"
+    | "property-write"
+    | "delete"
+    | "method-call"
+    | "escape";
+
+  /**
+   * How sure the analysis is that a mutation happens.
+   * - 'definite': a write in the syntax
+   * - 'likely': a method known to mutate its receiver (`push`, `set`, ...)
+   * - 'maybe': a call the analysis has no summary for
+   */
+  export type MutationConfidence = "definite" | "likely" | "maybe";
+
+  /** One place that changes a variable or its value, found by `mutations()`. */
+  export interface Mutation<M extends TypesMap = TypesMap> {
+    /** The write, update, `delete`, or call (`alias.sort(byPrice)`). */
+    node: SgNode<M>;
     root: SgRoot<M>;
-    /** Array of SgNode objects for each reference in this file */
-    nodes: Array<SgNode<M>>;
+    kind: MutationKind;
+    confidence: MutationConfidence;
+    /** The property or method name (`"sort"`, `"length"`); null for `reassign`, `escape` and `x++`. */
+    name: string | null;
+    /** In a nested function: runs whenever that function is called, not where it is written. */
+    deferred: boolean;
+    /** Made through another variable that holds the same value (`const alias = x; alias.sort()`). */
+    viaAlias: boolean;
   }
 
   /**
@@ -857,4 +1095,333 @@ declare module "codemod:ast-grep" {
 
   // `jssgTransform` (codemod 1.x) is declared by `codemod/compat` only
   // (types/compat.d.ts): 2.0 workflows do not have it.
+
+  /**
+   * Create a file (relative to the target) with the step's other changes.
+   * Also exported from `codemod/workflow`; see there.
+   *
+   * @experimental
+   */
+  export function createFile(path: string, text: string): void;
+
+  // ---- Analyses as values ---------------------------------------------------
+
+  /** A language an analysis covers. */
+  export type AnalysisLanguage = "typescript" | "tsx" | "javascript" | "jsx" | "python";
+
+  /** One edge of a lookup: the node it reaches, and what the lookup knows about the hop. */
+  export type Edge<To = SgNode, Meta = {}> = { node: To } & Meta;
+
+  /**
+   * A node's key, `node.key()`. Across steps, a node is its key: anywhere an
+   * analysis takes a node, its key works too.
+   */
+  export type NodeKey = string;
+
+  /** A lookup row in JSON: `[from, to, meta]` for edges, `[node, edge | null]` for a crawl. */
+  export type LookupRow = ReadonlyArray<NodeKey | { readonly [field: string]: unknown } | null>;
+
+  /**
+   * A lookup as a step's result, nodes as keys: `lookup` holds
+   * `[from, to, meta]` edges and `nodeFields` names the meta fields that
+   * held nodes. `lookup(json)` in a later step makes it a lookup again.
+   */
+  export interface LookupJSON {
+    readonly lookup: ReadonlyArray<LookupRow>;
+    readonly nodeFields: ReadonlyArray<string>;
+  }
+
+  /** A crawl's result as a step's result: `[node, edge | null]` rows. */
+  export interface ReachedJSON {
+    readonly reached: ReadonlyArray<LookupRow>;
+    readonly nodeFields: ReadonlyArray<string>;
+  }
+
+  /**
+   * A read-only map from a node to the edges that leave it. Nodes match by
+   * syntax node (`node.key()`), not by object, so a node from another query,
+   * or its key, finds its edges. `get(node)` is `undefined` when no edge
+   * leaves it.
+   *
+   * Built-in lookups (`callGraph`, `dataflow`, `symbols`) are answered node
+   * by node and can't be listed: `size`, `keys()` and iteration throw.
+   * Lookups from `lookup()` and `join()` list their edges, as a Map does,
+   * and can be a step's result (`toJSON()`).
+   */
+  export interface Lookup<From = SgNode, To = SgNode, Meta = {}>
+    extends ReadonlyMap<From, ReadonlyArray<Edge<To, Meta>>> {
+    get(node: From | NodeKey): ReadonlyArray<Edge<To, Meta>> | undefined;
+    has(node: From | NodeKey): boolean;
+    toJSON(): LookupJSON;
+    readonly [Symbol.toStringTag]: "Lookup";
+  }
+
+  /** Where a call is: the call expression. */
+  export interface SiteMeta {
+    site: SgNode;
+  }
+
+  /** `callGraph(lang)`: who calls a function, and whom it calls (resolved calls only). */
+  export function callGraph(language: AnalysisLanguage): {
+    callers: Lookup<SgNode, SgNode, SiteMeta & { via: CallEdgeKind }>;
+    callees: Lookup<SgNode, SgNode, SiteMeta & { via: CallEdgeKind }>;
+  };
+
+  /**
+   * One hop of a value: what kind of node, and how it got there.
+   * `name` is set for parameters, variables, imports, references, globals
+   * and calls (a call's name is the callee text, `"db.query"`); `index` is a
+   * parameter's position, or the argument's for `via: "argument"`.
+   * `boundary` (sources only): the value comes from outside the analyzed
+   * code (a parameter, an import, a global, `this`, a call result), so the
+   * trail ends here. "Unknown", not "safe".
+   */
+  export interface FlowMeta {
+    kind: FlowNodeKind;
+    via: FlowEdgeKind;
+    name: string | null;
+    index: number | null;
+    boundary: boolean;
+  }
+
+  /** `dataflow(lang)`: where a value comes from one hop back, and where it goes one hop on. */
+  export function dataflow(language: AnalysisLanguage): {
+    sources: Lookup<SgNode, SgNode, FlowMeta>;
+    uses: Lookup<SgNode, SgNode, FlowMeta>;
+  };
+
+  /**
+   * How a file names a module:
+   * - 'import': `import … from "m"`, `import "m"`; Python `import m`, `from m import x`
+   * - 'export': `export … from "m"`, `export * from "m"`
+   * - 'require': `require("m")`
+   * - 'dynamic': `import("m")`; Python `importlib.import_module("m")`, `__import__("m")`
+   * - 'mock': `jest.mock("m")`, `vi.mock("m")`, ...; Python `mock.patch("m.x")`, `monkeypatch.setattr("m.x", …)`
+   */
+  export type ModuleRefKind = "import" | "export" | "require" | "dynamic" | "mock";
+
+  /** Where a module is named (`site`: the statement or call), how, and with what specifier. */
+  export interface ModuleMeta extends SiteMeta {
+    kind: ModuleRefKind;
+    specifier: string;
+  }
+
+  /**
+   * `symbols(lang)`: an identifier's definition and a name's references, in
+   * the step's scope (the file, unless the step asks for the workspace), and
+   * module resolution (workspace scope).
+   *
+   * `imports` and `importers` are keyed by a file's root node
+   * (`parse(file).root()`) and land on root nodes: the workspace modules a
+   * file imports (installed packages left out), and the files that import
+   * it, statically, dynamically or in test mocks. Crawl `importers` for
+   * every file that depends on a module, directly or not. Workspace scope.
+   */
+  export function symbols(language: AnalysisLanguage): {
+    /**
+     * The declaration a name means, through imports (to the import binding
+     * when the module does not resolve). One edge: `node` is the
+     * declaration (the name, the declarator or the whole `export default`
+     * statement), `nameNode` its name, `exportName` how its module exports it.
+     *
+     * @example
+     * ```ts
+     * // <Modal /> → export default function Modal() in ./modal.tsx
+     * const def = symbols("typescript").definition.get(tag)?.[0];
+     * def?.exportName; // "default"
+     * def?.nameNode?.text(); // "Modal"
+     * def?.node.getRoot().filename(); // ".../modal.tsx"
+     * ```
+     */
+    definition: Lookup<
+      SgNode,
+      SgNode,
+      { nameNode: SgNode | null; kind: DefinitionKind; exportName: string | null }
+    >;
+    /** Every use of the name, one edge per reference, across files in workspace scope. */
+    references: Lookup<SgNode, SgNode>;
+    /**
+     * The file `specifier` resolves to from `file`, or null. Follows
+     * tsconfig/jsconfig `paths` (with `extends`), package `exports`, and
+     * index files. For Python, relative imports and absolute ones from the
+     * workspace root, `src/`, the importing package's root and pytest's
+     * `pythonpath`.
+     *
+     * @throws when semantic analysis is off for the step, or `file` has no path.
+     * @example
+     * ```ts
+     * symbols("typescript").resolveModule(file, "@/components"); // "/repo/src/components/index.ts"
+     * ```
+     */
+    resolveModule(file: ModuleFile, specifier: string): string | null;
+    /**
+     * A specifier `file` can import `target` with, checked by resolving it;
+     * null when none reaches it. Across workspace packages, only what the
+     * target's package makes public (its `exports`, or its entry).
+     *
+     * @throws as `resolveModule()` does, and on an unknown option.
+     * @example
+     * ```ts
+     * const { specifierFor } = symbols("typescript");
+     * specifierFor(file, modal.root, { like: "@/components" }); // "@/components/modal"
+     * specifierFor(file, modal.root, { like: "../components" }); // "../components/modal"
+     * ```
+     */
+    specifierFor(file: ModuleFile, target: ModuleFile, options?: SpecifierOptions): string | null;
+    imports: Lookup<SgNode, SgNode, ModuleMeta>;
+    importers: Lookup<SgNode, SgNode, ModuleMeta>;
+  };
+
+  /**
+   * A file for `symbols(lang).resolveModule` and `.specifierFor`: an
+   * absolute path or one relative to the target, a workflow file
+   * (`{ path }`), an SgRoot, or a node in one.
+   */
+  export type ModuleFile = string | { readonly path: string } | SgRoot | SgNode;
+
+  /**
+   * `types(lang)`: an expression's type, or `undefined`: from the
+   * TypeScript 7 checker for JavaScript and TypeScript, from ty (Ruff's
+   * checker) for Python. Importing `types` turns them on for the step, and
+   * `callGraph(lang)` then also resolves method calls by the receiver's type.
+   */
+  export function types(language: AnalysisLanguage): {
+    typeOf: ReadonlyMap<SgNode, string>;
+  };
+
+  /** Why a function is an entry point. */
+  export interface EntryPoint {
+    /** `"export"` for the package's public API, else the declaring rule's `kind`. */
+    kind: string;
+    /** What reaches it: `"@acme/ui#Button"`, `"GET app/api/users/[id]/route.ts"`. */
+    label: string;
+  }
+
+  /** `entryPoints(lang)` as a step's result: `[function, reasons]` rows. */
+  export interface EntryPointsJSON {
+    readonly entryPoints: ReadonlyArray<readonly [NodeKey, ReadonlyArray<EntryPoint>]>;
+  }
+
+  /**
+   * Every function in the workspace something outside its code calls, mapped
+   * to why. Pass it as `crawl()`'s start to walk from all of them.
+   */
+  export interface EntryPoints extends ReadonlyMap<SgNode, ReadonlyArray<EntryPoint>> {
+    get(fn: SgNode | NodeKey): ReadonlyArray<EntryPoint> | undefined;
+    has(fn: SgNode | NodeKey): boolean;
+    toJSON(): EntryPointsJSON;
+  }
+
+  /**
+   * `entryPoints(lang)`: every function in the workspace something outside
+   * its code calls, and why: its package exports it (`kind: "export"`), or a
+   * `semanticAnalysis.entryPoints` rule declares it (the rule's `kind`).
+   *
+   * @example
+   * ```ts
+   * const outside = entryPoints("typescript");
+   * outside.get(button); // [{ kind: "export", label: "@acme/ui#Button" }]
+   * const live = await crawl(callGraph("typescript").callees, outside);
+   * ```
+   */
+  export function entryPoints(language: AnalysisLanguage): EntryPoints;
+
+  /**
+   * A lookup from `[from, to, meta?]` edges. Both ends are nodes or their
+   * keys (a key resolves against this step's files); the error names the
+   * edge that is neither. Built once, read-only.
+   *
+   * @example
+   * ```ts
+   * const renders = lookup(pages.map((page) => [page, page.find("<$C $$$/>")!, { via: "jsx" }]));
+   * ```
+   */
+  export function lookup<Meta extends object = {}>(
+    edges: Iterable<readonly [SgNode | NodeKey, SgNode | NodeKey] | readonly [SgNode | NodeKey, SgNode | NodeKey, Meta]>,
+  ): Lookup<SgNode, SgNode, Meta>;
+  /**
+   * A lookup an earlier step returned, made a lookup again: its keys name
+   * nodes in this step's files, and fail if the file changed since.
+   *
+   * @example
+   * ```ts
+   * const routes = await step(() => join({ ... }));
+   * await step(async () => crawl([lookup(routes), callees], start));
+   * ```
+   */
+  export function lookup<Meta extends object = any>(json: LookupJSON): Lookup<SgNode, SgNode, Meta>;
+  /** A crawl's result an earlier step returned, made one again. */
+  export function lookup<Meta extends object = any>(json: ReachedJSON): ReachedMap<Meta>;
+  /** `entryPoints(lang)` an earlier step returned, as entry points again. */
+  export function lookup(json: EntryPointsJSON): EntryPoints;
+
+  /** One side of a `join`. */
+  export interface JoinSide<M extends TypesMap = TypesMap> {
+    /** A pattern, or a rule as `findAll()` takes. */
+    find: string | { rule: Rule<M> };
+    /** The metavariable whose captured text joins the two sides, like "$NAME". */
+    on: string;
+    /** Which node the edge holds: the match (default), or the function around it. */
+    anchor?: "match" | "function";
+  }
+
+  /**
+   * A lookup from two patterns matched across the workspace: an edge from
+   * each `from` match to each `to` match whose `on` metavariables captured
+   * the same thing. Built in Rust, in one pass. Each edge has `site` (the
+   * `from` match), `name` (the captured text) and `meta`.
+   *
+   * By default, two captures that both resolve (an imported function, a
+   * variable) join when they resolve to the same declaration; when either
+   * doesn't (a string, a property without types), when their text is equal.
+   * So results get more precise with types on: a tRPC client's
+   * `trpc.user.getUser` resolves only through the TypeScript 7 checker.
+   * `by: "text"` compares text only; `by: symbols(lang).definition` (or any
+   * lookup) resolves only, and drops what doesn't resolve. For text that
+   * needs normalizing, build the edges with `lookup()`.
+   *
+   * @example
+   * ```ts
+   * // tRPC: a client call reaches the procedure it names.
+   * const procedures = join({
+   *   from: { find: "trpc.$R.$P.$M($$$)", anchor: "function", on: "$P" },
+   *   to: { find: { rule: { pattern: { context: "({ $P: publicProcedure.$M($$$) })", selector: "pair" } } }, on: "$P" },
+   *   meta: { via: "trpc" },
+   * });
+   * ```
+   */
+  export function join<Meta extends object = {}>(spec: {
+    from: JoinSide;
+    to: JoinSide;
+    meta?: Meta;
+    /** How captures are compared; see above. */
+    by?: "text" | Lookup<SgNode, SgNode, any>;
+    /** The language to match; the step's language when it has one. */
+    language?: AnalysisLanguage;
+  }): Lookup<SgNode, SgNode, SiteMeta & { name: string } & Meta>;
+
+  /** How `crawl` reached a node: the edge, and the node it left from. */
+  export type Reached<Meta = {}> = Edge<SgNode, Meta> & { from: SgNode };
+
+  /** What `crawl` reached: each node, and the edge that reached it (null for a start). */
+  export interface ReachedMap<Meta = {}> extends ReadonlyMap<SgNode, Reached<Meta> | null> {
+    get(node: SgNode | NodeKey): Reached<Meta> | null | undefined;
+    has(node: SgNode | NodeKey): boolean;
+    toJSON(): ReachedJSON;
+  }
+
+  /**
+   * Every node reached from `start` through the lookups' edges, breadth
+   * first, each once. Maps each node to the edge that reached it first, and
+   * each start node to `null`. Never walks past a node in `stopAt` (it is
+   * still reached). Takes lookups only: make a Map into one with `lookup()`,
+   * and a lookup an earlier step returned with `lookup(result)`. Start and
+   * `stopAt` take nodes or their keys; a lookup, a crawl's result or
+   * `entryPoints(lang)` as the start means its nodes.
+   */
+  export function crawl<Meta = {}>(
+    lookups: Lookup<SgNode, SgNode, Meta> | ReadonlyArray<Lookup<SgNode, SgNode, any>>,
+    start: SgNode | NodeKey | Iterable<SgNode | NodeKey> | ReadonlyMap<SgNode, unknown>,
+    options?: { stopAt?: Iterable<SgNode | NodeKey> },
+  ): Promise<ReachedMap<Meta>>;
 }

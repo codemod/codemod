@@ -96,7 +96,7 @@ fn experimental_apis_are_noticed_once_and_do_not_pollute_data() {
     fixture.package_file(
         "workflow.ts",
         r#"
-import { parse } from "codemod/ast-grep";
+import { parse, symbols } from "codemod/ast-grep";
 import { semver } from "codemod/deps";
 import { step, sleep, http } from "codemod/workflow";
 export default async function workflow() {
@@ -107,9 +107,10 @@ export default async function workflow() {
   await step("Look up symbols", () => {
     if (!semver.lt("1.0.0", "2.0.0")) throw new Error("unexpected comparison");
     const root = parse("typescript", "const x = 1").root();
-    root.definition();
-    root.definition();
-    root.references();
+    const { definition, references } = symbols("typescript");
+    definition.get(root);
+    definition.get(root);
+    references.get(root);
   });
   return { finished: true };
 }
@@ -146,8 +147,8 @@ export default async function workflow() {
     let expected = [
         "sleep()",
         "codemod/deps.semver",
-        "SgNode.definition()",
-        "SgNode.references()",
+        "symbols(lang).definition",
+        "symbols(lang).references",
     ];
     assert_eq!(notices, expected);
     for api in expected {

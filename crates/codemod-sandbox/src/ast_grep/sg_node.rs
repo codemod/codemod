@@ -71,6 +71,8 @@ pub(crate) struct SgRootInner {
     target_directory: Option<std::path::PathBuf>,
     /// Optional rename target path set by root.rename()
     pub(crate) rename_to: Mutex<Option<String>>,
+    /// `filename`, canonicalized once, for `SgNode.key()`.
+    canonical_filename: std::sync::OnceLock<String>,
     /// Optional semantic provider for symbol indexing (native only)
     #[cfg(feature = "native")]
     pub(crate) semantic_provider: Option<Arc<dyn SemanticProvider>>,
@@ -243,7 +245,7 @@ impl<'js> SgRootRjs<'js> {
             if self.inner.current_file_path.is_none() && in_callback_isolate(&ctx) {
                 return Err(Exception::throw_message(
                     &ctx,
-                    "root.write() is for files found through definition() or references(), which roots parsed in a forEachFile callback have none of; call file.write(text) for the callback's file",
+                    "root.write() is for files found through symbols(lang).definition or .references, which roots parsed in a forEachFile callback have none of; call file.write(text) for the callback's file",
                 ));
             }
 
@@ -272,6 +274,11 @@ impl<'js> SgRootRjs<'js> {
             }
 
             let path = std::path::Path::new(file_path);
+            // Answers describe the step's start: pin the old text before it
+            // goes, so the rest of the step doesn't see this write.
+            if let Some(ref provider) = self.inner.semantic_provider {
+                let _ = provider.snapshot_content(path);
+            }
             std::fs::write(path, &content).map_err(|e| {
                 Exception::throw_message(
                     &ctx,
@@ -279,13 +286,291 @@ impl<'js> SgRootRjs<'js> {
                 )
             })?;
 
-            if let Some(ref provider) = self.inner.semantic_provider {
-                let _ = provider.notify_file_processed(path, &content);
-            }
-
             Ok(())
         }
     }
+
+    /// What `name` (`"default"` for the default export) of `module` lands
+    /// on, following re-exports: a `definition()`-shaped object, or null.
+    /// `module` is a specifier resolved from this root's file, or a path.
+    #[qjs(rename = "resolveExport")]
+    pub fn resolve_export(
+        &self,
+        ctx: Ctx<'js>,
+        module: String,
+        name: String,
+    ) -> Result<Value<'js>> {
+        #[cfg(not(feature = "native"))]
+        {
+            let _ = (module, name);
+            return Err(Exception::throw_message(
+                &ctx,
+                &not_in_wasm("resolveExport"),
+            ));
+        }
+        #[cfg(feature = "native")]
+        {
+            let (provider, file) = self.module_query(&ctx, "resolveExport")?;
+            let Some(module_path) = module_path(&*provider, &file, &module)
+                .map_err(|e| Exception::throw_message(&ctx, &e.to_string()))?
+            else {
+                return Ok(Value::new_null(ctx));
+            };
+            match provider
+                .resolve_export(&module_path, &name)
+                .map_err(|e| Exception::throw_message(&ctx, &e.to_string()))?
+            {
+                Some(def) => definition_value(&ctx, &self.inner, &file, &def),
+                None => Ok(Value::new_null(ctx)),
+            }
+        }
+    }
+
+    /// The node a `node.key()` names, in this root: null when the key names
+    /// another file, or this file has no node of that range and kind (its
+    /// text changed). Keys are plain strings, so they can be passed between
+    /// workflow steps and turned back into nodes here.
+    #[qjs(rename = "nodeByKey")]
+    pub fn node_by_key(&self, ctx: Ctx<'js>, key: String) -> Result<Value<'js>> {
+        let Some((file, start, end, kind)) = parse_node_key(&key) else {
+            return Err(Exception::throw_type(
+                &ctx,
+                &format!("nodeByKey(key): `{key}` is not a node.key() (file:start-end:kind)"),
+            ));
+        };
+        if file != self.inner.canonical_filename() {
+            return Ok(Value::new_null(ctx));
+        }
+        match SgNodeRjs::node_with(&self.inner, start, end, kind) {
+            Some(node) => node.into_js(&ctx),
+            None => Ok(Value::new_null(ctx)),
+        }
+    }
+
+    /// The specifiers other packages can import this file with (its
+    /// package's name and `exports` subpaths that resolve to it); empty when
+    /// it is not part of its package's public API.
+    #[qjs(rename = "publicSpecifiers")]
+    pub fn public_specifiers(&self, ctx: Ctx<'js>) -> Result<Vec<String>> {
+        #[cfg(not(feature = "native"))]
+        {
+            return Err(Exception::throw_message(
+                &ctx,
+                &not_in_wasm("publicSpecifiers"),
+            ));
+        }
+        #[cfg(feature = "native")]
+        {
+            let (provider, file) = self.module_query(&ctx, "publicSpecifiers")?;
+            provider
+                .public_specifiers(&file)
+                .map_err(|e| Exception::throw_message(&ctx, &e.to_string()))
+        }
+    }
+
+    /// Whether importing this module runs code: a call made at module top
+    /// level (`program.callees()`), an `import "./x"` side-effect import, or
+    /// a top-level write to an object's member (`registry.x = …`,
+    /// `window.y++`). Declarations alone (functions, classes, constants
+    /// from literals) are not effects. A "may" answer: an unresolved call
+    /// counts, even if it is pure.
+    #[qjs(rename = "hasTopLevelEffects")]
+    pub fn has_top_level_effects(&self, ctx: Ctx<'js>) -> Result<bool> {
+        #[cfg(not(feature = "native"))]
+        {
+            return Err(Exception::throw_message(
+                &ctx,
+                &not_in_wasm("hasTopLevelEffects"),
+            ));
+        }
+        #[cfg(feature = "native")]
+        {
+            let program = self.inner.grep.root();
+            for statement in program.children() {
+                match statement.kind().as_ref() {
+                    "import_statement"
+                        if !statement.children().any(|c| c.kind() == "import_clause") =>
+                    {
+                        return Ok(true);
+                    }
+                    "expression_statement" => {
+                        let writes_member = statement.dfs().any(|n| {
+                            matches!(
+                                n.kind().as_ref(),
+                                "assignment_expression"
+                                    | "augmented_assignment_expression"
+                                    | "update_expression"
+                            ) && n.children().next().is_some_and(|target| {
+                                matches!(
+                                    target.kind().as_ref(),
+                                    "member_expression" | "subscript_expression"
+                                )
+                            })
+                        });
+                        if writes_member {
+                            return Ok(true);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let length = self.inner.grep.root().range().end as u32;
+            let Some(node) =
+                SgNodeRjs::node_in(&self.inner, language_core::ByteRange::new(0, length))
+            else {
+                return Ok(false);
+            };
+            let calls = node.call_graph(ctx.clone(), Opt(None), true)?;
+            Ok(calls.as_array().is_some_and(|calls| !calls.is_empty()))
+        }
+    }
+}
+
+#[cfg(feature = "native")]
+impl SgRootRjs<'_> {
+    /// The provider and this root's file, or why a module query cannot run.
+    fn module_query(
+        &self,
+        ctx: &Ctx<'_>,
+        method: &str,
+    ) -> Result<(Arc<dyn SemanticProvider>, std::path::PathBuf)> {
+        let Some(filename) = self.inner.filename.as_ref() else {
+            return Err(Exception::throw_message(
+                ctx,
+                &format!("{method}() needs this root's file, and it was parsed from a string."),
+            ));
+        };
+        let Some(provider) = self.inner.semantic_provider.clone() else {
+            return Err(Exception::throw_message(
+                ctx,
+                &format!(
+                    "{method}() needs semantic analysis in workspace scope, and it is off for this \
+                     code. Set `semanticAnalysis: \"workspace\"` on the step (`semantic_analysis: \
+                     workspace` in workflow.yaml, `--semantic-workspace <dir>` with `codemod jssg run`)."
+                ),
+            ));
+        };
+        Ok((provider, std::path::PathBuf::from(filename)))
+    }
+}
+
+/// The file `value` names, for `symbols(lang).resolveModule` and
+/// `.specifierFor`: a path (absolute, or relative to the target directory),
+/// a workflow file (`{ path }`), an SgRoot, or a node in one.
+#[cfg(feature = "native")]
+pub(crate) fn file_of_value<'js>(
+    ctx: &Ctx<'js>,
+    value: &Value<'js>,
+    target_directory: Option<&std::path::Path>,
+    what: &str,
+) -> Result<std::path::PathBuf> {
+    let from_root = |root: &SgRootInner| {
+        root.filename
+            .clone()
+            .map(std::path::PathBuf::from)
+            .ok_or_else(|| {
+                Exception::throw_type(
+                    ctx,
+                    &format!("{what}: this root was parsed from a string and has no file"),
+                )
+            })
+    };
+    let path = if let Some(path) = value.as_string() {
+        std::path::PathBuf::from(path.to_string()?)
+    } else if let Ok(root) = rquickjs::Class::<SgRootRjs>::from_value(value) {
+        return from_root(&root.borrow().inner);
+    } else if let Ok(node) = rquickjs::Class::<SgNodeRjs>::from_value(value) {
+        return from_root(&node.borrow().root);
+    } else if let Some(path) = value
+        .as_object()
+        .and_then(|o| o.get::<_, Option<String>>("path").ok().flatten())
+    {
+        std::path::PathBuf::from(path)
+    } else {
+        return Err(Exception::throw_type(
+            ctx,
+            &format!("{what}: expected a path, a workflow file, an SgRoot or an SgNode"),
+        ));
+    };
+    if path.is_absolute() {
+        return Ok(path);
+    }
+    match target_directory {
+        Some(dir) => Ok(dir.join(path)),
+        None => Err(Exception::throw_type(
+            ctx,
+            &format!(
+                "{what}: `{}` is relative, and there is no target directory here to resolve it \
+                 against. Pass an absolute path, an SgRoot or an SgNode.",
+                path.display()
+            ),
+        )),
+    }
+}
+
+/// `symbols(lang).resolveModule(file, specifier)`: the file `specifier`
+/// resolves to from `file`, or null.
+#[cfg(feature = "native")]
+pub(crate) fn resolve_module_from<'js>(
+    ctx: &Ctx<'js>,
+    provider: &dyn SemanticProvider,
+    file: &std::path::Path,
+    specifier: &str,
+) -> Result<Value<'js>> {
+    let path = provider
+        .resolve_module(file, specifier)
+        .map_err(|e| Exception::throw_message(ctx, &format!("resolveModule(): {e}")))?;
+    or_null(ctx, path.map(|p| p.to_string_lossy().to_string()))
+}
+
+/// `symbols(lang).specifierFor(file, target, options)`: a specifier `file`
+/// can import `target` with, checked by resolving it; null when none
+/// reaches it. `options.like` keeps the style of the specifier being
+/// replaced; `options.prefer` is "relative" or "alias".
+#[cfg(feature = "native")]
+pub(crate) fn specifier_from<'js>(
+    ctx: &Ctx<'js>,
+    provider: &dyn SemanticProvider,
+    file: &std::path::Path,
+    target: &std::path::Path,
+    options: Opt<Value<'js>>,
+) -> Result<Value<'js>> {
+    let mut spec_options = language_core::SpecifierOptions::default();
+    if let Some(opts) = query_options(ctx, options, "specifierFor", &["prefer", "like"])? {
+        spec_options.like = opts.get::<_, Option<String>>("like")?;
+        spec_options.prefer = match opts.get::<_, Option<String>>("prefer")?.as_deref() {
+            None => None,
+            Some("relative") => Some(language_core::SpecifierStyle::Relative),
+            Some("alias") => Some(language_core::SpecifierStyle::Alias),
+            Some(other) => {
+                return Err(Exception::throw_range(
+                    ctx,
+                    &format!(
+                        "specifierFor(options): prefer must be \"relative\" or \"alias\", not \"{other}\""
+                    ),
+                ))
+            }
+        };
+    }
+    let specifier = provider
+        .specifier_for(file, target, &spec_options)
+        .map_err(|e| Exception::throw_message(ctx, &format!("specifierFor(): {e}")))?;
+    or_null(ctx, specifier)
+}
+
+/// `module` as a path: absolute paths as they are, anything else resolved
+/// as a specifier from `from_file`.
+#[cfg(feature = "native")]
+fn module_path(
+    provider: &dyn SemanticProvider,
+    from_file: &std::path::Path,
+    module: &str,
+) -> language_core::SemanticResult<Option<std::path::PathBuf>> {
+    let path = std::path::Path::new(module);
+    if path.is_absolute() {
+        return Ok(Some(path.to_path_buf()));
+    }
+    provider.resolve_module(from_file, module)
 }
 
 /// Whether this context runs workflow callbacks, whose file changes go
@@ -294,6 +579,49 @@ impl<'js> SgRootRjs<'js> {
 fn in_callback_isolate(ctx: &Ctx<'_>) -> bool {
     ctx.userdata::<crate::sandbox::engine::execution_engine::CallbackIsolate>()
         .is_some()
+}
+
+impl SgRootInner {
+    /// Why a semantic query on this root can't run: its text is not the text
+    /// the provider answers about, because the step produced it. Answers
+    /// describe the file as it was when the step started; mapping their
+    /// offsets into this text would silently point at the wrong code.
+    #[cfg(feature = "native")]
+    fn edited_in_this_step(
+        &self,
+        provider: &dyn SemanticProvider,
+        file_path: &std::path::Path,
+        method: &str,
+    ) -> Option<String> {
+        let snapshot = provider.snapshot_content(file_path)?;
+        if *snapshot == *document_source(&self.grep) {
+            return None;
+        }
+        let name = self
+            .relative_filename
+            .as_deref()
+            .or(self.filename.as_deref())
+            .unwrap_or_default();
+        Some(format!(
+            "{method}(): {name} changed in this step; semantic answers describe the file as it \
+             was when the step started. Query it in the next step."
+        ))
+    }
+
+    /// The file this root was parsed from, canonicalized (so two roots for
+    /// one file agree), or "" for a root parsed from a string.
+    pub(crate) fn canonical_filename(&self) -> &str {
+        self.canonical_filename
+            .get_or_init(|| match &self.filename {
+                #[cfg(feature = "native")]
+                Some(name) => std::fs::canonicalize(name)
+                    .map(|path| path.to_string_lossy().to_string())
+                    .unwrap_or_else(|_| name.clone()),
+                #[cfg(not(feature = "native"))]
+                Some(name) => name.clone(),
+                None => String::new(),
+            })
+    }
 }
 
 impl<'js> SgRootRjs<'js> {
@@ -345,6 +673,7 @@ impl<'js> SgRootRjs<'js> {
                     target_directory: target_directory.map(|path| path.to_path_buf()),
                     filename,
                     rename_to: Mutex::new(None),
+                    canonical_filename: std::sync::OnceLock::new(),
                 }),
                 _phantom: PhantomData,
             })
@@ -368,6 +697,7 @@ impl<'js> SgRootRjs<'js> {
                     target_directory: target_directory.map(|path| path.to_path_buf()),
                     filename,
                     rename_to: Mutex::new(None),
+                    canonical_filename: std::sync::OnceLock::new(),
                     #[cfg(feature = "native")]
                     semantic_provider: None,
                     #[cfg(feature = "native")]
@@ -394,6 +724,7 @@ impl<'js> SgRootRjs<'js> {
                     target_directory: target_directory.map(|path| path.to_path_buf()),
                     filename,
                     rename_to: Mutex::new(None),
+                    canonical_filename: std::sync::OnceLock::new(),
                     #[cfg(feature = "native")]
                     semantic_provider: None,
                     #[cfg(feature = "native")]
@@ -418,6 +749,7 @@ impl<'js> SgRootRjs<'js> {
                 target_directory: target_directory.map(|path| path.to_path_buf()),
                 filename,
                 rename_to: Mutex::new(None),
+                canonical_filename: std::sync::OnceLock::new(),
                 #[cfg(feature = "native")]
                 semantic_provider: None,
                 #[cfg(feature = "native")]
@@ -445,6 +777,7 @@ impl<'js> SgRootRjs<'js> {
                 target_directory: target_directory.map(|path| path.to_path_buf()),
                 filename,
                 rename_to: Mutex::new(None),
+                canonical_filename: std::sync::OnceLock::new(),
                 semantic_provider,
                 current_file_path,
                 transformed_file: false,
@@ -980,13 +1313,14 @@ impl<'js> SgNodeRjs<'js> {
     /// - No semantic provider is configured
     /// - No symbol is found at this position
     /// - The definition cannot be resolved (e.g., external symbol)
-    #[qjs(rename = "definition")]
+    /// Hidden from JavaScript: `symbols(lang).definition` answers through it.
+    #[qjs(skip)]
     pub fn definition(
         &self,
         ctx: Ctx<'js>,
         options: Opt<rquickjs::Object<'js>>,
     ) -> Result<Value<'js>> {
-        crate::sandbox::runtime_module::experimental(&ctx, "SgNode.definition()");
+        crate::sandbox::runtime_module::experimental(&ctx, "symbols(lang).definition");
         #[cfg(not(feature = "native"))]
         {
             let _ = options;
@@ -1003,13 +1337,21 @@ impl<'js> SgNodeRjs<'js> {
                 Some(f) => std::path::PathBuf::from(f),
                 None => return Ok(Value::new_null(ctx)),
             };
+            if let Some(message) =
+                self.root
+                    .edited_in_this_step(&**provider, &file_path, "definition")
+            {
+                return Err(Exception::throw_message(&ctx, &message));
+            }
 
             // Parse options
-            let resolve_external = if let Some(opts) = options.0 {
-                opts.get::<_, Option<bool>>("resolveExternal")?
-                    .unwrap_or(true)
-            } else {
-                true
+            let (resolve_external, follow) = match options.0 {
+                Some(opts) => (
+                    opts.get::<_, Option<bool>>("resolveExternal")?
+                        .unwrap_or(true),
+                    opts.get::<_, Option<bool>>("follow")?.unwrap_or(false),
+                ),
+                None => (true, false),
             };
 
             let def_options = language_core::DefinitionOptions { resolve_external };
@@ -1018,92 +1360,33 @@ impl<'js> SgNodeRjs<'js> {
             let range =
                 language_core::ByteRange::new(byte_range.start as u32, byte_range.end as u32);
 
-            match provider.get_definition(&file_path, range, def_options) {
-                Ok(Some(def_result)) => {
-                    let is_same_file = def_result.location.file_path == file_path;
-                    let loc = &def_result.location;
-
-                    // Convert DefinitionKind to string for JS
-                    let kind_str = def_result.kind.as_str();
-
-                    if is_same_file {
-                        // Definition is in the same file, use existing root
-                        let root_node = self.root.grep.root();
-                        if let Some(node) = find_node_at_range(
-                            &root_node,
-                            loc.range.start as usize,
-                            loc.range.end as usize,
-                        ) {
-                            let node_match: NodeMatch<_> = node.into();
-                            let static_node_match: NodeMatch<'static, TSDoc> =
-                                unsafe { std::mem::transmute(node_match) };
-
-                            let result_obj = rquickjs::Object::new(ctx.clone())?;
-
-                            let sg_node = SgNodeRjs {
-                                root: Arc::clone(&self.root),
-                                inner_node: static_node_match,
-                                _phantom: PhantomData,
-                            };
-                            result_obj.set("node", sg_node)?;
-
-                            let sg_root = SgRootRjs {
-                                inner: Arc::clone(&self.root),
-                                _phantom: PhantomData,
-                            };
-                            result_obj.set("root", sg_root)?;
-                            result_obj.set("kind", kind_str)?;
-
-                            return result_obj.into_js(&ctx);
-                        }
-                    } else {
-                        // Definition is in a different file, create new root
-                        let lang_str = detect_language_from_path(&def_result.location.file_path);
-                        let lang = Lang::from_str(&lang_str).map_err(|e| {
-                            Exception::throw_message(&ctx, &format!("Unsupported language: {}", e))
-                        })?;
-                        let grep = AstGrep::new(def_result.content.clone(), lang);
-
-                        if let Ok(new_root) = SgRootRjs::try_new_with_semantic(
-                            grep,
-                            Some(def_result.location.file_path.to_string_lossy().to_string()),
-                            self.root.semantic_provider.clone(),
-                            self.root.current_file_path.clone(),
-                            self.root.target_directory.as_deref(),
-                        ) {
-                            let root_node = new_root.inner.grep.root();
-                            if let Some(node) = find_node_at_range(
-                                &root_node,
-                                loc.range.start as usize,
-                                loc.range.end as usize,
-                            ) {
-                                let node_match: NodeMatch<_> = node.into();
-                                let static_node_match: NodeMatch<'static, TSDoc> =
-                                    unsafe { std::mem::transmute(node_match) };
-
-                                let result_obj = rquickjs::Object::new(ctx.clone())?;
-
-                                let sg_node = SgNodeRjs {
-                                    root: Arc::clone(&new_root.inner),
-                                    inner_node: static_node_match,
-                                    _phantom: PhantomData,
-                                };
-                                result_obj.set("node", sg_node)?;
-                                result_obj.set("root", new_root)?;
-                                result_obj.set("kind", kind_str)?;
-
-                                return result_obj.into_js(&ctx);
-                            }
-                        }
+            let get = |path: &std::path::Path, range| {
+                provider
+                    .get_definition(path, range, def_options)
+                    .map_err(|e| {
+                        Exception::throw_message(&ctx, &format!("Failed to get definition: {}", e))
+                    })
+            };
+            let mut found = get(&file_path, range)?;
+            // `follow`: a use of an imported name lands on its import binding
+            // in this file; ask again from there to reach the declaration.
+            if follow {
+                for _ in 0..8 {
+                    let Some(def) = &found else { break };
+                    if def.kind != language_core::DefinitionKind::Local
+                        || def.location.kind != language_core::SymbolKind::Import
+                    {
+                        break;
                     }
-
-                    Ok(Value::new_null(ctx))
+                    match get(&def.location.file_path, def.location.range)? {
+                        Some(next) if next.location != def.location => found = Some(next),
+                        _ => break,
+                    }
                 }
-                Ok(None) => Ok(Value::new_null(ctx)),
-                Err(e) => Err(Exception::throw_message(
-                    &ctx,
-                    &format!("Failed to get definition: {}", e),
-                )),
+            }
+            match found {
+                Some(def_result) => self.definition_object(&ctx, &file_path, &def_result),
+                None => Ok(Value::new_null(ctx)),
             }
         }
     }
@@ -1120,9 +1403,10 @@ impl<'js> SgNodeRjs<'js> {
     ///
     /// In lightweight mode, this only searches files that have been processed.
     /// In accurate mode, this searches the entire workspace.
-    #[qjs(rename = "references")]
+    /// Hidden from JavaScript: `symbols(lang).references` answers through it.
+    #[qjs(skip)]
     pub fn references(&self, ctx: Ctx<'js>) -> Result<Value<'js>> {
-        crate::sandbox::runtime_module::experimental(&ctx, "SgNode.references()");
+        crate::sandbox::runtime_module::experimental(&ctx, "symbols(lang).references");
         #[cfg(not(feature = "native"))]
         {
             return rquickjs::Array::new(ctx.clone())?.into_js(&ctx);
@@ -1138,6 +1422,12 @@ impl<'js> SgNodeRjs<'js> {
                 Some(f) => std::path::PathBuf::from(f),
                 None => return rquickjs::Array::new(ctx.clone())?.into_js(&ctx),
             };
+            if let Some(message) =
+                self.root
+                    .edited_in_this_step(&**provider, &file_path, "references")
+            {
+                return Err(Exception::throw_message(&ctx, &message));
+            }
 
             let byte_range = self.inner_node.range();
             let range =
@@ -1243,14 +1533,185 @@ impl<'js> SgNodeRjs<'js> {
         }
     }
 
-    /// Get type information for the symbol at this node's position.
+    /// A string naming this node across answers and roots: its file, range
+    /// and kind. Two nodes with the same key are the same syntax node, even
+    /// when they come from different queries (which wrap nodes in new
+    /// objects, and other files in new roots). Use it in a Set or Map.
+    #[qjs(rename = "key")]
+    pub fn key(&self) -> String {
+        let range = self.inner_node.range();
+        format!(
+            "{}:{}-{}:{}",
+            self.root.canonical_filename(),
+            range.start,
+            range.end,
+            self.inner_node.kind()
+        )
+    }
+
+    /// The node in JSON, as in a step's result: its key. A later step makes
+    /// it a node again with `root.nodeByKey(key)`, or passes the key where
+    /// an analysis takes a node.
+    #[qjs(rename = "toJSON")]
+    pub fn to_json(&self) -> String {
+        self.key()
+    }
+
+    /// Whether `other` is this node or inside it (same file, its range within
+    /// this one's), even when it comes from another query or root. False for
+    /// anything but an SgNode.
+    #[qjs(rename = "contains")]
+    pub fn contains(&self, other: Value<'js>) -> bool {
+        rquickjs::Class::<SgNodeRjs>::from_value(&other).is_ok_and(|other| {
+            let other = other.borrow();
+            let (outer, inner) = (self.inner_node.range(), other.inner_node.range());
+            self.root.canonical_filename() == other.root.canonical_filename()
+                && outer.start <= inner.start
+                && inner.end <= outer.end
+        })
+    }
+
+    /// Whether `other` is the same syntax node (same file, range and kind),
+    /// even from another query or root. False for anything but an SgNode.
+    #[qjs(rename = "equals")]
+    pub fn equals(&self, other: Value<'js>) -> bool {
+        rquickjs::Class::<SgNodeRjs>::from_value(&other)
+            .is_ok_and(|other| other.borrow().key() == self.key())
+    }
+
+    /// Follow this node's value backward: what it is computed from.
     ///
-    /// TODO: Currently, this is not implemented by any of the semantic providers. So it's not publicly available.
+    /// Returns an array of steps, nearest first. Each step has the `node` and
+    /// its `root`, the node's `kind`, the edge that reached it (`via`), and
+    /// `boundary: true` where the value comes from outside the module's own
+    /// code (a parameter, an import, a global, a call result).
+    ///
+    /// Empty when no semantic provider is configured.
+    /// Hidden from JavaScript: `dataflow(lang).sources` answers through it.
+    #[qjs(skip)]
+    pub fn flows_from(&self, ctx: Ctx<'js>, options: Opt<Value<'js>>) -> Result<Value<'js>> {
+        self.data_flow(ctx, options, true)
+    }
+
+    /// Follow this node's value forward: the bindings, calls, returns, property
+    /// writes and JSX attributes it reaches.
+    ///
+    /// Returns the same step objects as `flowsFrom()`. A step with
+    /// `via: "argument"` is a call that receives the value (`index` is the
+    /// argument position).
+    #[qjs(skip)]
+    pub fn flows_to(&self, ctx: Ctx<'js>, options: Opt<Value<'js>>) -> Result<Value<'js>> {
+        self.data_flow(ctx, options, false)
+    }
+
+    /// Functions called from the function (or by the call) at this node.
+    ///
+    /// Returns an array of `{ node, root, name, resolved, via, depth, callSite }`.
+    /// A call whose callee is not a function in the workspace comes back with
+    /// `resolved: false` and the call as its `node`.
+    #[qjs(skip)]
+    pub fn callees(&self, ctx: Ctx<'js>, options: Opt<Value<'js>>) -> Result<Value<'js>> {
+        self.call_graph(ctx, options, true)
+    }
+
+    /// Functions that call the function at this node. Needs workspace scope
+    /// to see callers in other files.
+    #[qjs(skip)]
+    pub fn callers(&self, ctx: Ctx<'js>, options: Opt<Value<'js>>) -> Result<Value<'js>> {
+        self.call_graph(ctx, options, false)
+    }
+
+    /// Places that change the variable at this node, or the object it holds.
+    ///
+    /// `options.after` (an SgNode in the same file) keeps only the mutations
+    /// that can run after that node. Returns an array of
+    /// `{ node, root, kind, confidence, name, deferred, viaAlias }`.
+    #[qjs(rename = "mutations")]
+    pub fn mutations(&self, ctx: Ctx<'js>, options: Opt<Value<'js>>) -> Result<Value<'js>> {
+        #[cfg(not(feature = "native"))]
+        {
+            let _ = options;
+            return Err(Exception::throw_message(&ctx, &not_in_wasm("mutations")));
+        }
+        #[cfg(feature = "native")]
+        {
+            let result = rquickjs::Array::new(ctx.clone())?;
+            let (provider, file_path, range) = self
+                .semantic_query("mutations")
+                .map_err(|message| Exception::throw_message(&ctx, &message))?;
+
+            let mut after = None;
+            if let Some(opts) = query_options(&ctx, options, "mutations", &["after"])? {
+                let value: Value = opts.get("after")?;
+                if !value.is_undefined() && !value.is_null() {
+                    let Ok(node) = rquickjs::Class::<SgNodeRjs>::from_value(&value) else {
+                        return Err(Exception::throw_type(
+                            &ctx,
+                            "mutations({ after }): `after` must be an SgNode. For a flow step or \
+                             a call-graph entry, pass its `.node`.",
+                        ));
+                    };
+                    let node = node.borrow();
+                    let same_file = Arc::ptr_eq(&node.root, &self.root)
+                        || (node.root.filename.is_some()
+                            && node.root.filename == self.root.filename
+                            && node.root.grep.root().text() == self.root.grep.root().text());
+                    if !same_file {
+                        return Err(Exception::throw_range(
+                            &ctx,
+                            &format!(
+                                "mutations({{ after }}): `after` is in {}, not in this node's \
+                                 file ({}). Mutations are found within one file.",
+                                node.root.filename.as_deref().unwrap_or("a string"),
+                                self.root.filename.as_deref().unwrap_or("?"),
+                            ),
+                        ));
+                    }
+                    let node_range = node.inner_node.range();
+                    after = Some(language_core::ByteRange::new(
+                        node_range.start as u32,
+                        node_range.end as u32,
+                    ));
+                }
+            }
+
+            let found = provider
+                .get_mutations(&file_path, range, language_core::MutationOptions { after })
+                .map_err(|e| self.query_error(&ctx, "mutations", "Failed to find mutations", e))?;
+            let mut count = 0;
+            for mutation in &found.mutations {
+                let Some(node) = Self::node_in(&self.root, mutation.range) else {
+                    continue;
+                };
+                let object = rquickjs::Object::new(ctx.clone())?;
+                object.set("node", node)?;
+                object.set(
+                    "root",
+                    SgRootRjs {
+                        inner: Arc::clone(&self.root),
+                        _phantom: PhantomData,
+                    },
+                )?;
+                object.set("kind", mutation.kind.as_str())?;
+                object.set("confidence", mutation.confidence.as_str())?;
+                object.set("name", or_null(&ctx, mutation.name.clone())?)?;
+                object.set("deferred", mutation.deferred)?;
+                object.set("viaAlias", mutation.via_alias)?;
+                result.set(count, object)?;
+                count += 1;
+            }
+            result.into_js(&ctx)
+        }
+    }
+
+    /// The type of the expression at this node's range, printed by the
+    /// TypeScript 7 checker. Experimental; JavaScript/TypeScript in workspace
+    /// scope with types on (`types: "ts7"`).
     ///
     /// Returns null if:
     /// - No semantic provider is configured
-    /// - Type information is not available
-    #[qjs(rename = "typeInfo")]
+    /// - Types are off, or no expression has exactly this range
+    #[qjs(skip)]
     pub fn type_info(&self, ctx: Ctx<'js>) -> Result<Value<'js>> {
         #[cfg(not(feature = "native"))]
         {
@@ -1267,6 +1728,12 @@ impl<'js> SgNodeRjs<'js> {
                 Some(f) => std::path::PathBuf::from(f),
                 None => return Ok(Value::new_null(ctx)),
             };
+            if let Some(message) =
+                self.root
+                    .edited_in_this_step(&**provider, &file_path, "typeInfo")
+            {
+                return Err(Exception::throw_message(&ctx, &message));
+            }
 
             let byte_range = self.inner_node.range();
             let range =
@@ -1282,6 +1749,941 @@ impl<'js> SgNodeRjs<'js> {
             }
         }
     }
+}
+
+/// The data-flow and call-graph queries behind `flowsFrom()`, `flowsTo()`,
+/// `callees()` and `callers()`.
+impl<'js> SgNodeRjs<'js> {
+    fn data_flow(
+        &self,
+        ctx: Ctx<'js>,
+        options: Opt<Value<'js>>,
+        backward: bool,
+    ) -> Result<Value<'js>> {
+        #[cfg(not(feature = "native"))]
+        {
+            let _ = options;
+            let method = if backward { "flowsFrom" } else { "flowsTo" };
+            return Err(Exception::throw_message(&ctx, &not_in_wasm(method)));
+        }
+        #[cfg(feature = "native")]
+        {
+            let result = rquickjs::Array::new(ctx.clone())?;
+            let (provider, file_path, range) = self
+                .semantic_query(if backward { "flowsFrom" } else { "flowsTo" })
+                .map_err(|message| Exception::throw_message(&ctx, &message))?;
+
+            let mut flow_options = language_core::FlowOptions {
+                direction: if backward {
+                    language_core::FlowDirection::Backward
+                } else {
+                    language_core::FlowDirection::Forward
+                },
+                ..Default::default()
+            };
+            let method = if backward { "flowsFrom" } else { "flowsTo" };
+            if let Some(opts) = query_options(
+                &ctx,
+                options,
+                method,
+                &[
+                    "throughCalls",
+                    "maxDepth",
+                    "stopAt",
+                    "interprocedural",
+                    "maxCallers",
+                ],
+            )? {
+                if let Some(through_calls) = opts.get::<_, Option<bool>>("throughCalls")? {
+                    flow_options.through_calls = through_calls;
+                }
+                if let Some(interprocedural) = opts.get::<_, Option<bool>>("interprocedural")? {
+                    flow_options.interprocedural = interprocedural;
+                }
+                flow_options.max_callers = whole_number(&ctx, &opts, method, "maxCallers")?;
+                flow_options.max_depth = max_depth(&ctx, &opts, method)?;
+                flow_options.stop_at = stop_at(
+                    &ctx,
+                    &opts,
+                    method,
+                    language_core::FlowEdgeKind::ALL,
+                    language_core::FlowEdgeKind::as_str,
+                )?;
+            }
+
+            let flow = match provider.get_data_flow(&file_path, range, flow_options) {
+                Ok(flow) => flow,
+                // An expression the analysis does not track (in a type
+                // position: `typeof import("./x")`, `x as T`'s type) has no
+                // flow: `[]`, not an error. Statements and declarations throw.
+                Err(language_core::SemanticError::NotApplicable { .. })
+                    if is_expression_kind(&self.inner_node.kind()) =>
+                {
+                    language_core::FlowResult::default()
+                }
+                Err(e) => {
+                    return Err(self.query_error(&ctx, method, "Failed to follow data flow", e))
+                }
+            };
+
+            let mut roots = Vec::new();
+            let mut steps = Vec::new();
+            for (file_index, file) in flow.files.iter().enumerate() {
+                let Some(root) = self.root_for(&mut roots, &file.file_path, &file.content) else {
+                    continue;
+                };
+                for (step_index, step) in file.steps.iter().enumerate() {
+                    if let Some(node) = Self::node_in(&root, step.range) {
+                        steps.push(((file_index, step_index), step, node, Arc::clone(&root)));
+                    }
+                }
+            }
+            steps.sort_by_key(|(_, step, _, _)| step.depth);
+
+            // `from` points at another step object: make them all first.
+            let mut objects = std::collections::HashMap::new();
+            let mut links = Vec::new();
+            for (index, (at, step, node, root)) in steps.into_iter().enumerate() {
+                let object = rquickjs::Object::new(ctx.clone())?;
+                objects.insert(at, object.clone());
+                links.push((
+                    object.clone(),
+                    step.from.map(|from| {
+                        let file = step.from_file.map_or(at.0, |file| file as usize);
+                        (file, from as usize)
+                    }),
+                ));
+                object.set("node", node)?;
+                object.set(
+                    "root",
+                    SgRootRjs {
+                        inner: root,
+                        _phantom: PhantomData,
+                    },
+                )?;
+                object.set("kind", step.kind.as_str())?;
+                object.set("via", step.via.as_str())?;
+                object.set("name", or_null(&ctx, step.name.clone())?)?;
+                object.set("index", or_null(&ctx, step.index)?)?;
+                object.set("depth", step.depth)?;
+                object.set("boundary", step.boundary)?;
+                result.set(index, object)?;
+            }
+            for (object, from) in links {
+                match from.and_then(|at| objects.get(&at)) {
+                    Some(previous) => object.set("from", previous.clone())?,
+                    None => object.set("from", Value::new_null(ctx.clone()))?,
+                }
+            }
+            result.as_object().set("truncated", flow.truncated)?;
+            result.into_js(&ctx)
+        }
+    }
+
+    fn call_graph(
+        &self,
+        ctx: Ctx<'js>,
+        options: Opt<Value<'js>>,
+        callees: bool,
+    ) -> Result<Value<'js>> {
+        #[cfg(not(feature = "native"))]
+        {
+            let _ = options;
+            let method = if callees { "callees" } else { "callers" };
+            return Err(Exception::throw_message(&ctx, &not_in_wasm(method)));
+        }
+        #[cfg(feature = "native")]
+        {
+            let result = rquickjs::Array::new(ctx.clone())?;
+            let (provider, file_path, range) = self
+                .semantic_query(if callees { "callees" } else { "callers" })
+                .map_err(|message| Exception::throw_message(&ctx, &message))?;
+
+            let mut graph_options = language_core::CallGraphOptions {
+                direction: if callees {
+                    language_core::CallGraphDirection::Callees
+                } else {
+                    language_core::CallGraphDirection::Callers
+                },
+                ..Default::default()
+            };
+            let method = if callees { "callees" } else { "callers" };
+            if let Some(opts) =
+                query_options(&ctx, options, method, &["transitive", "maxDepth", "stopAt"])?
+            {
+                graph_options.transitive =
+                    opts.get::<_, Option<bool>>("transitive")?.unwrap_or(false);
+                graph_options.max_depth = max_depth(&ctx, &opts, method)?;
+                graph_options.stop_at = stop_at(
+                    &ctx,
+                    &opts,
+                    method,
+                    language_core::CallEdgeKind::ALL,
+                    language_core::CallEdgeKind::as_str,
+                )?;
+            }
+
+            let graph = provider
+                .get_call_graph(&file_path, range, graph_options)
+                .map_err(|e| self.query_error(&ctx, method, "Failed to walk the call graph", e))?;
+
+            // Call sites can sit in files that have no entry of their own.
+            let contents: std::collections::HashMap<&std::path::Path, &str> = graph
+                .files
+                .iter()
+                .map(|file| (file.file_path.as_path(), file.content.as_str()))
+                .collect();
+            let mut roots = Vec::new();
+            let mut entries = Vec::new();
+            for file in &graph.files {
+                let Some(root) = self.root_for(&mut roots, &file.file_path, &file.content) else {
+                    continue;
+                };
+                for entry in &file.entries {
+                    if let Some(node) = Self::node_in(&root, entry.range) {
+                        entries.push((entry, node, Arc::clone(&root)));
+                    }
+                }
+            }
+            entries.sort_by_key(|(entry, _, _)| entry.depth);
+
+            for (index, (entry, node, root)) in entries.into_iter().enumerate() {
+                let object = rquickjs::Object::new(ctx.clone())?;
+                object.set("node", node)?;
+                object.set(
+                    "root",
+                    SgRootRjs {
+                        inner: root,
+                        _phantom: PhantomData,
+                    },
+                )?;
+                object.set("name", or_null(&ctx, entry.name.clone())?)?;
+                object.set("resolved", entry.resolved)?;
+                object.set("via", entry.via.as_str())?;
+                object.set("depth", entry.depth)?;
+                // Types on: where the checker says an unresolved call's
+                // member is declared (a library `.d.ts`, an interface).
+                if let Some(declaration) = &entry.declaration {
+                    let found = (|| {
+                        let content = match contents.get(declaration.file_path.as_path()) {
+                            Some(content) => (*content).to_string(),
+                            None => std::fs::read_to_string(&declaration.file_path).ok()?,
+                        };
+                        let root = self.root_for(&mut roots, &declaration.file_path, &content)?;
+                        let node = Self::node_in(&root, declaration.range)?;
+                        Some((node, root))
+                    })();
+                    if let Some((node, root)) = found {
+                        let target = rquickjs::Object::new(ctx.clone())?;
+                        target.set("node", node)?;
+                        target.set(
+                            "root",
+                            SgRootRjs {
+                                inner: root,
+                                _phantom: PhantomData,
+                            },
+                        )?;
+                        target.set("name", or_null(&ctx, declaration.name.clone())?)?;
+                        object.set("declaration", target)?;
+                    }
+                }
+
+                let call_site = entry.call_site.as_ref().and_then(|(path, call_range)| {
+                    let content = match contents.get(path.as_path()) {
+                        Some(content) => (*content).to_string(),
+                        None => std::fs::read_to_string(path).ok()?,
+                    };
+                    let root = self.root_for(&mut roots, path, &content)?;
+                    let node = Self::node_in(&root, *call_range)?;
+                    Some((node, root))
+                });
+                if !callees {
+                    let callee = entry.callee.as_ref().and_then(|callee| {
+                        let content = match contents.get(callee.file_path.as_path()) {
+                            Some(content) => (*content).to_string(),
+                            None => std::fs::read_to_string(&callee.file_path).ok()?,
+                        };
+                        let root = self.root_for(&mut roots, &callee.file_path, &content)?;
+                        let node = Self::node_in(&root, callee.range)?;
+                        Some((node, root, callee.name.clone()))
+                    });
+                    match callee {
+                        Some((node, root, name)) => {
+                            let callee = rquickjs::Object::new(ctx.clone())?;
+                            callee.set("node", node)?;
+                            callee.set(
+                                "root",
+                                SgRootRjs {
+                                    inner: root,
+                                    _phantom: PhantomData,
+                                },
+                            )?;
+                            callee.set("name", or_null(&ctx, name)?)?;
+                            object.set("callee", callee)?;
+                        }
+                        None => object.set("callee", Value::new_null(ctx.clone()))?,
+                    }
+                }
+                match call_site {
+                    Some((node, root)) => {
+                        let site = rquickjs::Object::new(ctx.clone())?;
+                        site.set("node", node)?;
+                        site.set(
+                            "root",
+                            SgRootRjs {
+                                inner: root,
+                                _phantom: PhantomData,
+                            },
+                        )?;
+                        object.set("callSite", site)?;
+                    }
+                    None => {
+                        // The call graph always records the call; only an
+                        // unreadable file can lose it.
+                        let path = entry
+                            .call_site
+                            .as_ref()
+                            .map(|(path, _)| path.display().to_string())
+                            .unwrap_or_default();
+                        return Err(Exception::throw_message(
+                            &ctx,
+                            &format!(
+                                "{}(): could not read {} to find the call for `{}`",
+                                if callees { "callees" } else { "callers" },
+                                path,
+                                entry.name.as_deref().unwrap_or("?"),
+                            ),
+                        ));
+                    }
+                }
+                result.set(index, object)?;
+            }
+            result.as_object().set("truncated", graph.truncated)?;
+            let unparsed = rquickjs::Array::new(ctx.clone())?;
+            for (index, file) in graph.unparsed.iter().enumerate() {
+                let object = rquickjs::Object::new(ctx.clone())?;
+                object.set("path", file.file_path.to_string_lossy().to_string())?;
+                object.set("message", file.message.clone())?;
+                unparsed.set(index, object)?;
+            }
+            result.as_object().set("unparsed", unparsed)?;
+            result.into_js(&ctx)
+        }
+    }
+}
+
+#[cfg(feature = "native")]
+impl<'js> SgNodeRjs<'js> {
+    /// The object `definition()` returns. See [`definition_value`].
+    fn definition_object(
+        &self,
+        ctx: &Ctx<'js>,
+        file_path: &std::path::Path,
+        def_result: &language_core::DefinitionResult,
+    ) -> Result<Value<'js>> {
+        definition_value(ctx, &self.root, file_path, def_result)
+    }
+
+    /// The provider, file and byte range a data-flow or call-graph query
+    /// about this node needs, or why the query cannot run here and what to do.
+    ///
+    /// These queries throw rather than answer `[]`: an empty answer reads as
+    /// "no callers" or "no sources", which a codemod may act on.
+    fn semantic_query(
+        &self,
+        method: &str,
+    ) -> std::result::Result<
+        (
+            Arc<dyn SemanticProvider>,
+            std::path::PathBuf,
+            language_core::ByteRange,
+        ),
+        String,
+    > {
+        let lang = get_language(&self.root.grep);
+        let supported = matches!(
+            lang,
+            Lang::Static(
+                ast_grep_language::SupportLang::JavaScript
+                    | ast_grep_language::SupportLang::TypeScript
+                    | ast_grep_language::SupportLang::Tsx
+                    | ast_grep_language::SupportLang::Python
+            )
+        );
+        if !supported {
+            return Err(format!(
+                "{method}() supports JavaScript, TypeScript and Python only, and this file is parsed as {lang}."
+            ));
+        }
+        let Some(filename) = self.root.filename.as_ref() else {
+            return Err(format!(
+                "{method}() needs the file this node is in, and its root has no path: it was \
+                 parsed from a string. Query a root the step parsed from a file (in forEachFile, \
+                 `parse(file)`)."
+            ));
+        };
+        let Some(provider) = self.root.semantic_provider.clone() else {
+            return Err(format!(
+                "{method}() needs semantic analysis, and it is off for this code. Set \
+                 `semanticAnalysis: \"file\"` on the jssg step or the forEachFile selector \
+                 (`\"workspace\"` to follow calls across files), or `semantic_analysis: file` \
+                 in workflow.yaml. With `codemod jssg run`, pass `--semantic-workspace <dir>` \
+                 for workspace scope."
+            ));
+        };
+        let file_path = std::path::PathBuf::from(filename);
+        if let Some(message) = self
+            .root
+            .edited_in_this_step(&*provider, &file_path, method)
+        {
+            return Err(message);
+        }
+        let range = self.inner_node.range();
+        Ok((
+            provider,
+            file_path,
+            language_core::ByteRange::new(range.start as u32, range.end as u32),
+        ))
+    }
+
+    /// The root for a file a semantic answer points into: this node's root
+    /// for its own file, otherwise one parsed from `content` and kept in
+    /// `roots`, so every node of the answer in that file shares it.
+    fn root_for(
+        &self,
+        roots: &mut Vec<(std::path::PathBuf, Arc<SgRootInner>)>,
+        file_path: &std::path::Path,
+        content: &str,
+    ) -> Option<Arc<SgRootInner>> {
+        let own = self.root.filename.as_ref().is_some_and(|name| {
+            let own_path = std::path::Path::new(name);
+            own_path == file_path || own_path.canonicalize().is_ok_and(|p| p == file_path)
+        });
+        if own {
+            return Some(Arc::clone(&self.root));
+        }
+        if let Some((_, root)) = roots.iter().find(|(path, _)| path == file_path) {
+            return Some(Arc::clone(root));
+        }
+        let lang = Lang::from_str(&detect_language_from_path(file_path)).ok()?;
+        let root = SgRootRjs::try_new_with_semantic(
+            AstGrep::new(content, lang),
+            Some(file_path.to_string_lossy().to_string()),
+            self.root.semantic_provider.clone(),
+            self.root.current_file_path.clone(),
+            self.root.target_directory.as_deref(),
+        )
+        .ok()?;
+        roots.push((file_path.to_path_buf(), Arc::clone(&root.inner)));
+        Some(root.inner)
+    }
+
+    /// The exception for a failed query: a query that does not apply to this
+    /// node names the node's kind and what to ask instead (a TypeError);
+    /// anything else keeps the provider's message.
+    fn query_error(
+        &self,
+        ctx: &Ctx<'js>,
+        method: &str,
+        failed: &str,
+        error: language_core::SemanticError,
+    ) -> rquickjs::Error {
+        match error {
+            language_core::SemanticError::NotApplicable { reason } => Exception::throw_type(
+                ctx,
+                &format!("{method}() on `{}`: {reason}.", self.inner_node.kind()),
+            ),
+            other => Exception::throw_message(ctx, &format!("{failed}: {other}")),
+        }
+    }
+
+    /// The nearest ancestor of this kind.
+    pub(crate) fn ancestor_of_kind(&self, kind: &str) -> Option<Self> {
+        let mut current = self.inner_node.get_node().parent();
+        while let Some(node) = current {
+            if node.kind() == kind {
+                let node_match: NodeMatch<_> = node.into();
+                let static_node_match: NodeMatch<'static, TSDoc> =
+                    unsafe { std::mem::transmute(node_match) };
+                return Some(SgNodeRjs {
+                    root: Arc::clone(&self.root),
+                    inner_node: static_node_match,
+                    _phantom: PhantomData,
+                });
+            }
+            current = node.parent();
+        }
+        None
+    }
+
+    /// The innermost syntax node with this byte range, or the tightest one around it.
+    fn node_in(root: &Arc<SgRootInner>, range: language_core::ByteRange) -> Option<Self> {
+        let (start, end) = (range.start as usize, range.end as usize);
+        let mut current = root.grep.root();
+        let top = current.range();
+        if top.start > start || top.end < end {
+            return None;
+        }
+        loop {
+            let inner = current.children().find(|child| {
+                let child_range = child.range();
+                child_range.start <= start && child_range.end >= end
+            });
+            match inner {
+                Some(child) => current = child,
+                None => break,
+            }
+        }
+        let node_match: NodeMatch<_> = current.into();
+        let static_node_match: NodeMatch<'static, TSDoc> =
+            unsafe { std::mem::transmute(node_match) };
+        Some(SgNodeRjs {
+            root: Arc::clone(root),
+            inner_node: static_node_match,
+            _phantom: PhantomData,
+        })
+    }
+}
+
+/// What `codemod/ast-grep`'s analyses (`analysis.rs`) need from nodes and roots.
+#[cfg(feature = "native")]
+impl<'js> SgNodeRjs<'js> {
+    /// The language this node's file is parsed as, as `parse` names it.
+    pub(crate) fn language_name(&self) -> String {
+        get_language(&self.root.grep).to_string()
+    }
+
+    /// The root node of `root`: its whole file.
+    pub(crate) fn root_node(root: &Arc<SgRootInner>) -> Self {
+        let node_match: NodeMatch<_> = root.grep.root().into();
+        let static_node_match: NodeMatch<'static, TSDoc> =
+            unsafe { std::mem::transmute(node_match) };
+        SgNodeRjs {
+            root: Arc::clone(root),
+            inner_node: static_node_match,
+            _phantom: PhantomData,
+        }
+    }
+
+    /// Whether this is its file's root node.
+    pub(crate) fn is_root(&self) -> bool {
+        self.inner_node.get_node().parent().is_none()
+    }
+
+    /// The innermost node with this byte range in `root`.
+    pub(crate) fn node_at(
+        root: &Arc<SgRootInner>,
+        range: language_core::ByteRange,
+    ) -> Option<Self> {
+        Self::node_in(root, range)
+    }
+
+    /// A node for a match in `root`.
+    pub(crate) fn from_match(root: &Arc<SgRootInner>, node_match: NodeMatch<'_, TSDoc>) -> Self {
+        let static_node_match: NodeMatch<'static, TSDoc> =
+            unsafe { std::mem::transmute(node_match) };
+        SgNodeRjs {
+            root: Arc::clone(root),
+            inner_node: static_node_match,
+            _phantom: PhantomData,
+        }
+    }
+
+    /// The text a metavariable (`P` for `$P`) captured in this match.
+    pub(crate) fn captured_text(&self, name: &str) -> Option<String> {
+        self.inner_node
+            .get_env()
+            .get_match(name)
+            .map(|node| node.text().to_string())
+    }
+
+    /// The node a metavariable (`P` for `$P`) captured in this match.
+    pub(crate) fn captured_node(&self, name: &str) -> Option<Self> {
+        let node = self.inner_node.get_env().get_match(name)?.clone();
+        Some(Self::from_match(&self.root, node.into()))
+    }
+
+    /// The nearest function around this node, or the node itself when it is one.
+    pub(crate) fn enclosing_function(&self) -> Option<Self> {
+        const FUNCTIONS: &[&str] = &[
+            "function_declaration",
+            "generator_function_declaration",
+            "function_expression",
+            "function",
+            "generator_function",
+            "arrow_function",
+            "method_definition",
+            "function_definition",
+            "lambda",
+        ];
+        if FUNCTIONS.contains(&&*self.inner_node.kind()) {
+            return Some(self.clone());
+        }
+        let mut current = self.inner_node.get_node().parent();
+        while let Some(node) = current {
+            if FUNCTIONS.contains(&&*node.kind()) {
+                return Some(Self::from_match(&self.root, node.into()));
+            }
+            current = node.parent();
+        }
+        None
+    }
+
+    /// Every match of `pattern` in this root's file.
+    pub(crate) fn matches_in(
+        root: &Arc<SgRootInner>,
+        pattern: &crate::ast_grep::utils::JsMatcherRjs,
+    ) -> Vec<Self> {
+        root.grep
+            .root()
+            .find_all(pattern)
+            .map(|node_match| Self::from_match(root, node_match))
+            .collect()
+    }
+}
+
+/// The parts of a `node.key()`: file, start, end and kind.
+pub(crate) fn parse_node_key(key: &str) -> Option<(&str, usize, usize, &str)> {
+    let (rest, kind) = key.rsplit_once(':')?;
+    let (file, range) = rest.rsplit_once(':')?;
+    let (start, end) = range.split_once('-')?;
+    Some((file, start.parse().ok()?, end.parse().ok()?, kind))
+}
+
+impl SgNodeRjs<'_> {
+    /// The node in `root` with this range and kind: the innermost node with
+    /// the range, then outward through nodes with the same range (`f()` and
+    /// its expression statement) to the kind.
+    pub(crate) fn node_with(
+        root: &Arc<SgRootInner>,
+        start: usize,
+        end: usize,
+        kind: &str,
+    ) -> Option<Self> {
+        let mut current = root.grep.root();
+        loop {
+            let inner = current.children().find(|child| {
+                let r = child.range();
+                r.start <= start && r.end >= end
+            });
+            match inner {
+                Some(child) => current = child,
+                None => break,
+            }
+        }
+        let mut candidate = Some(current);
+        while let Some(node) = candidate {
+            let r = node.range();
+            if r.start != start || r.end != end {
+                return None;
+            }
+            if node.kind() == kind {
+                let node_match: NodeMatch<_> = node.into();
+                let static_node_match: NodeMatch<'static, TSDoc> =
+                    unsafe { std::mem::transmute(node_match) };
+                return Some(SgNodeRjs {
+                    root: Arc::clone(root),
+                    inner_node: static_node_match,
+                    _phantom: PhantomData,
+                });
+            }
+            candidate = node.parent();
+        }
+        None
+    }
+}
+
+/// A root for a file the analyses read from disk, with the step's semantic
+/// analysis, so its nodes answer `callers()`, `callees()` and the rest.
+#[cfg(feature = "native")]
+pub(crate) fn root_for_path(
+    provider: Option<Arc<dyn SemanticProvider>>,
+    file_path: &std::path::Path,
+    target_directory: Option<&std::path::Path>,
+) -> Option<Arc<SgRootInner>> {
+    let content = std::fs::read_to_string(file_path).ok()?;
+    root_for_text(provider, file_path, content, target_directory)
+}
+
+/// [`root_for_path`], for the file's text as the caller has it (in a dry
+/// run, as earlier steps left it).
+#[cfg(feature = "native")]
+pub(crate) fn root_for_text(
+    provider: Option<Arc<dyn SemanticProvider>>,
+    file_path: &std::path::Path,
+    content: String,
+    target_directory: Option<&std::path::Path>,
+) -> Option<Arc<SgRootInner>> {
+    let lang = Lang::from_str(&detect_language_from_path(file_path)).ok()?;
+    let root = SgRootRjs::try_new_with_semantic(
+        AstGrep::new(content, lang),
+        Some(file_path.to_string_lossy().to_string()),
+        provider,
+        None,
+        target_directory,
+    )
+    .ok()?;
+    Some(root.inner)
+}
+
+/// The object `definition()` returns: `node`, `root`, `kind`, `exportName`
+/// and `nameNode`. `own_root` answers for its own file; other files get a
+/// new root. Null when the range has no node.
+#[cfg(feature = "native")]
+fn definition_value<'js>(
+    ctx: &Ctx<'js>,
+    own_root: &Arc<SgRootInner>,
+    file_path: &std::path::Path,
+    def_result: &language_core::DefinitionResult,
+) -> Result<Value<'js>> {
+    let loc = &def_result.location;
+    let root = if loc.file_path == file_path {
+        Arc::clone(own_root)
+    } else {
+        let lang_str = detect_language_from_path(&loc.file_path);
+        let lang = Lang::from_str(&lang_str)
+            .map_err(|e| Exception::throw_message(ctx, &format!("Unsupported language: {}", e)))?;
+        let grep = AstGrep::new(def_result.content.clone(), lang);
+        match SgRootRjs::try_new_with_semantic(
+            grep,
+            Some(loc.file_path.to_string_lossy().to_string()),
+            own_root.semantic_provider.clone(),
+            own_root.current_file_path.clone(),
+            own_root.target_directory.as_deref(),
+        ) {
+            Ok(new_root) => new_root.inner,
+            Err(_) => return Ok(Value::new_null(ctx.clone())),
+        }
+    };
+    let wrap = |node: Node<'_, TSDoc>| {
+        let node_match: NodeMatch<_> = node.into();
+        let static_node_match: NodeMatch<'static, TSDoc> =
+            unsafe { std::mem::transmute(node_match) };
+        SgNodeRjs {
+            root: Arc::clone(&root),
+            inner_node: static_node_match,
+            _phantom: PhantomData,
+        }
+    };
+    let root_node = root.grep.root();
+    let Some(node) =
+        find_node_at_range(&root_node, loc.range.start as usize, loc.range.end as usize)
+    else {
+        return Ok(Value::new_null(ctx.clone()));
+    };
+    // The declared name: the node itself for a binding, the identifier
+    // inside it for a declaration or `export default function f`.
+    // A default export's symbol is named "default": fall back to the
+    // `name` field of the declaration inside.
+    let name_node = node
+        .dfs()
+        .find(|n| n.kind().ends_with("identifier") && n.text() == loc.name.as_str())
+        .or_else(|| {
+            node.dfs()
+                .find_map(|n| n.field("name"))
+                .filter(|n| n.kind().ends_with("identifier"))
+        });
+
+    let result_obj = rquickjs::Object::new(ctx.clone())?;
+    result_obj.set("node", wrap(node))?;
+    result_obj.set("nameNode", or_null(ctx, name_node.map(wrap))?)?;
+    result_obj.set(
+        "root",
+        SgRootRjs {
+            inner: Arc::clone(&root),
+            _phantom: PhantomData,
+        },
+    )?;
+    result_obj.set("kind", def_result.kind.as_str())?;
+    result_obj.set("exportName", or_null(ctx, def_result.export_name.clone())?)?;
+    result_obj.into_js(ctx)
+}
+
+/// Whether a node kind is an expression in JS/TS or Python syntax: a query
+/// on one the analysis does not track answers `[]` rather than throwing.
+#[cfg(feature = "native")]
+fn is_expression_kind(kind: &str) -> bool {
+    kind.ends_with("_expression")
+        || matches!(
+            kind,
+            "identifier"
+                | "property_identifier"
+                | "shorthand_property_identifier"
+                | "this"
+                | "super"
+                | "string"
+                | "template_string"
+                | "number"
+                | "true"
+                | "false"
+                | "null"
+                | "undefined"
+                | "regex"
+                | "array"
+                | "object"
+                // Python
+                | "call"
+                | "attribute"
+                | "subscript"
+                | "integer"
+                | "float"
+                | "none"
+                | "list"
+                | "dictionary"
+                | "tuple"
+                | "set"
+                | "concatenated_string"
+                | "lambda"
+        )
+}
+
+/// `null`, not `undefined`, for a missing value: the public types say
+/// `string | null`, and `=== null` checks must work.
+#[cfg(feature = "native")]
+fn or_null<'js, T: IntoJs<'js>>(ctx: &Ctx<'js>, value: Option<T>) -> Result<Value<'js>> {
+    match value {
+        Some(value) => value.into_js(ctx),
+        None => Ok(Value::new_null(ctx.clone())),
+    }
+}
+
+/// The options object of a data-flow, call-graph or mutation query. Throws on
+/// something that is not an object, and on a key the query does not know
+/// (a typo there would otherwise silently change the answer).
+#[cfg(feature = "native")]
+fn query_options<'js>(
+    ctx: &Ctx<'js>,
+    options: Opt<Value<'js>>,
+    method: &str,
+    known: &[&str],
+) -> Result<Option<rquickjs::Object<'js>>> {
+    let Some(value) = options.0 else {
+        return Ok(None);
+    };
+    if value.is_undefined() || value.is_null() {
+        return Ok(None);
+    }
+    let Some(object) = value.into_object() else {
+        return Err(Exception::throw_type(
+            ctx,
+            &format!("{method}(options): options must be an object"),
+        ));
+    };
+    for key in object.keys::<String>() {
+        let key = key?;
+        if !known.contains(&key.as_str()) {
+            return Err(Exception::throw_type(
+                ctx,
+                &format!(
+                    "{method}(options): unknown option `{key}`; expected {}",
+                    known
+                        .iter()
+                        .map(|k| format!("`{k}`"))
+                        .collect::<Vec<_>>()
+                        .join(" or ")
+                ),
+            ));
+        }
+    }
+    Ok(Some(object))
+}
+
+/// A positive whole-number option, or absent.
+#[cfg(feature = "native")]
+fn whole_number<'js>(
+    ctx: &Ctx<'js>,
+    options: &rquickjs::Object<'js>,
+    method: &str,
+    key: &str,
+) -> Result<Option<u32>> {
+    let value: Value = options.get(key)?;
+    if value.is_undefined() || value.is_null() {
+        return Ok(None);
+    }
+    match value.as_number() {
+        Some(n) if n >= 1.0 && n.fract() == 0.0 && n <= u32::MAX as f64 => Ok(Some(n as u32)),
+        _ => Err(Exception::throw_range(
+            ctx,
+            &format!("{method}(options): {key} must be a whole number of at least 1"),
+        )),
+    }
+}
+
+/// `maxDepth`: a positive whole number, or absent.
+#[cfg(feature = "native")]
+fn max_depth<'js>(
+    ctx: &Ctx<'js>,
+    options: &rquickjs::Object<'js>,
+    method: &str,
+) -> Result<Option<u32>> {
+    let value: Value = options.get("maxDepth")?;
+    if value.is_undefined() || value.is_null() {
+        return Ok(None);
+    }
+    match value.as_number() {
+        Some(n) if n >= 1.0 && n.fract() == 0.0 && n <= u32::MAX as f64 => Ok(Some(n as u32)),
+        _ => Err(Exception::throw_range(
+            ctx,
+            &format!("{method}(options): maxDepth must be a whole number of at least 1"),
+        )),
+    }
+}
+
+/// `stopAt`: an array of edge kinds (by their JavaScript names), or absent.
+#[cfg(feature = "native")]
+fn stop_at<'js, T: Copy + Into<u32>>(
+    ctx: &Ctx<'js>,
+    options: &rquickjs::Object<'js>,
+    method: &str,
+    all: &[T],
+    name: fn(&T) -> &'static str,
+) -> Result<language_core::KindSet<T>> {
+    let value: Value = options.get("stopAt")?;
+    if value.is_undefined() || value.is_null() {
+        return Ok(language_core::KindSet::default());
+    }
+    let expected = || {
+        all.iter()
+            .map(|kind| format!("\"{}\"", name(kind)))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let Some(array) = value.into_array() else {
+        return Err(Exception::throw_type(
+            ctx,
+            &format!(
+                "{method}(options): stopAt must be an array of edge kinds: {}",
+                expected()
+            ),
+        ));
+    };
+    let mut set = language_core::KindSet::default();
+    for item in array.iter::<Value>() {
+        let item = item?;
+        let text = item.as_string().map(|s| s.to_string()).transpose()?;
+        match text.and_then(|text| all.iter().copied().find(|kind| name(kind) == text)) {
+            Some(kind) => set.insert(kind),
+            None => {
+                return Err(Exception::throw_type(
+                    ctx,
+                    &format!(
+                        "{method}(options): unknown edge kind in stopAt; expected {}",
+                        expected()
+                    ),
+                ))
+            }
+        }
+    }
+    Ok(set)
+}
+
+/// Why a data-flow or call-graph query cannot run in the WebAssembly build.
+#[cfg(not(feature = "native"))]
+fn not_in_wasm(method: &str) -> String {
+    format!(
+        "{method}() is not available in the WebAssembly build of JSSG: it needs the native \
+         semantic provider. Run the codemod with the codemod CLI."
+    )
 }
 
 /// Detect language from file path extension.

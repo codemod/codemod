@@ -39,8 +39,10 @@ use crate::run::RunContext;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct Selector {
+    /// The globs to pick files by. `None`: the language's files; an empty
+    /// list picks none.
     #[serde(default)]
-    pub include: Vec<String>,
+    pub include: Option<Vec<String>>,
     #[serde(default)]
     pub exclude: Vec<String>,
     pub language: Option<String>,
@@ -330,10 +332,10 @@ fn run_callback(
 
     let mut isolates = StepIsolates::new(task)?;
     isolate::ignore_capabilities(task, &selector.capabilities)?;
-    let mode = isolate::semantic_mode(task, selector.semantic_analysis.as_ref())?;
+    let mode = isolate::semantic_mode_for(task, selector.semantic_analysis.as_ref(), module)?;
     // Only a workspace-wide provider needs the files up front.
     let paths: Vec<_> = match mode {
-        SemanticMode::Workspace(_) => files
+        SemanticMode::Workspace(..) => files
             .iter()
             .map(|selected| {
                 selected
@@ -346,6 +348,40 @@ fn run_callback(
     };
     isolates.semantic_provider =
         butterflow_core::jssg_runner::semantic_provider(&mode, &paths, &task.run.target);
+    let rules = isolate::entry_point_rules(selector.semantic_analysis.as_ref())?;
+    if let (Some(provider), false) = (&isolates.semantic_provider, rules.is_empty()) {
+        provider.set_entry_point_rules(rules);
+    }
+    // A dry run: answers describe what earlier steps left, not the disk (a
+    // removed file has no references left in it). The workspace index takes
+    // every changed file; a file-scope provider only reads the files this
+    // call visits.
+    if let (Some(provider), Some(overlay)) = (&isolates.semantic_provider, &run.overlay) {
+        let visited: std::collections::HashSet<_> = match mode {
+            SemanticMode::File => files
+                .iter()
+                .map(|selected| {
+                    selected
+                        .file
+                        .canonicalize()
+                        .unwrap_or_else(|_| selected.file.clone())
+                })
+                .collect(),
+            _ => Default::default(),
+        };
+        for (path, text) in overlay.snapshot() {
+            let seed = match mode {
+                SemanticMode::Workspace(..) => true,
+                SemanticMode::File => {
+                    visited.contains(&path.canonicalize().unwrap_or_else(|_| path.clone()))
+                }
+                SemanticMode::None => false,
+            };
+            if seed {
+                let _ = provider.notify_file_processed(&path, text.as_deref().unwrap_or(""));
+            }
+        }
+    }
     let name = module_name(task, callback);
     let v1_host = isolates.v1.then(V1Host::new);
     let next = AtomicUsize::new(0);
@@ -505,7 +541,12 @@ pub(crate) fn select_paths(
     run: &RunContext,
     mut selector: Selector,
 ) -> Result<(Selector, Vec<Selected>), String> {
-    let default_languages = if selector.include.is_empty() && selector.language.is_none() {
+    // `include: []` (often a list an earlier step worked out, and empty)
+    // picks no file, not every file of the language.
+    if selector.include.as_ref().is_some_and(Vec::is_empty) {
+        return Ok((selector, Vec::new()));
+    }
+    let default_languages = if selector.include.is_none() && selector.language.is_none() {
         let languages = package_languages(&run.package_dir)?;
         if languages.is_empty() {
             return Err("forEachFile needs a selector here: give it one (a glob, or { language }), or list the package's languages under `targets.languages` in codemod.yaml".to_string());
@@ -522,7 +563,11 @@ pub(crate) fn select_paths(
     // the ones they would have renamed into place are there.
     if let Some(overlay) = &run.overlay {
         paths.retain(|selected| !overlay.is_gone(&selected.path));
-        let include = include_globs(&selector, &default_languages)?;
+        let include = literal_paths(
+            &run.target,
+            Some(overlay),
+            include_globs(&selector, &default_languages)?,
+        );
         for path in overlay.created(&include, &selector.exclude)? {
             paths.push(Selected {
                 file: changes::under(&run.target, &path),
@@ -608,7 +653,7 @@ pub(crate) fn select(
     selector: &Selector,
     default_languages: &[String],
 ) -> Result<Vec<Selected>, String> {
-    let include = include_globs(selector, default_languages)?;
+    let include = literal_paths(target, None, include_globs(selector, default_languages)?);
     execution::select_files(target, &include, &selector.exclude)?
         .into_iter()
         .map(|file| {
@@ -618,6 +663,30 @@ pub(crate) fn select(
                 .to_string_lossy()
                 .replace('\\', "/");
             Ok(Selected { path, file })
+        })
+        .collect()
+}
+
+/// An include pattern that names an existing file as written (Next.js
+/// `app/[id]/route.ts`) selects that file: its glob characters are escaped.
+fn literal_paths(target: &Path, overlay: Option<&Overlay>, globs: Vec<String>) -> Vec<String> {
+    globs
+        .into_iter()
+        .map(|glob| {
+            let special = glob.contains(['[', ']', '{', '}', '*', '?']);
+            let exists = match overlay {
+                Some(overlay) => overlay.exists(&glob),
+                None => target.join(&glob).is_file(),
+            };
+            if !special || !exists {
+                return glob;
+            }
+            glob.chars()
+                .map(|c| match c {
+                    '[' | ']' | '{' | '}' | '*' | '?' => format!("[{c}]"),
+                    c => c.to_string(),
+                })
+                .collect()
         })
         .collect()
 }
@@ -634,8 +703,12 @@ pub(crate) fn include_globs(
     selector: &Selector,
     default_languages: &[String],
 ) -> Result<Vec<String>, String> {
-    if !selector.include.is_empty() {
-        return Ok(selector.include.clone());
+    if let Some(include) = selector
+        .include
+        .as_ref()
+        .filter(|include| !include.is_empty())
+    {
+        return Ok(include.clone());
     }
     let languages: Vec<&str> = match selector.language.as_deref() {
         Some(language) => vec![language],

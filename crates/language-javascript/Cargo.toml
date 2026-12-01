@@ -6,6 +6,7 @@ description = "JavaScript/TypeScript semantic analysis provider using oxc"
 
 [dependencies]
 language-core = { workspace = true }
+language-flow = { workspace = true }
 thiserror = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
@@ -18,6 +19,8 @@ ignore = { workspace = true }
 
 # Concurrency
 parking_lot = "0.12"
+rayon = "1.10"
+rustc-hash = "2"
 
 # Virtual filesystem
 vfs = { workspace = true }
@@ -28,4 +31,5 @@ yarn_pnp = ["oxc_resolver/yarn_pnp"]
 
 [dev-dependencies]
 tempfile = { workspace = true }
+libc = "0.2"
 

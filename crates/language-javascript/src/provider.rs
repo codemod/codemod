@@ -1,10 +1,13 @@
 //! Main OXC semantic provider implementation.
 
 use crate::accurate::{AccurateAnalyzer, WorkspaceWalker};
+use crate::cache::SymbolCache;
 use crate::lightweight::LightweightAnalyzer;
 use language_core::{
-    filesystem, ByteRange, DefinitionOptions, DefinitionResult, ProviderMode, ReferencesResult,
-    SemanticProvider, SemanticResult,
+    filesystem, ByteRange, CallGraphOptions, CallGraphResult, DefinitionOptions, DefinitionResult,
+    FileSnapshot, FlowOptions, FlowResult, MutationOptions, MutationsResult, ProviderMode,
+    ReferencesResult, SemanticError, SemanticProvider, SemanticResult, SpecifierOptions,
+    SymbolKind,
 };
 use std::path::{Path, PathBuf};
 use vfs::VfsPath;
@@ -37,6 +40,8 @@ pub struct OxcSemanticProvider {
     /// Physical root path for converting absolute paths to relative paths.
     /// Only used when fs_root is PhysicalFS.
     physical_root: Option<PathBuf>,
+    /// File texts as they were when the step started.
+    snapshot: FileSnapshot,
 }
 
 impl OxcSemanticProvider {
@@ -55,6 +60,7 @@ impl OxcSemanticProvider {
             analyzer: AnalyzerKind::FileScope(LightweightAnalyzer::new()),
             fs_root: filesystem::physical_path(&cwd),
             physical_root: Some(cwd),
+            snapshot: FileSnapshot::new(),
         }
     }
 
@@ -72,6 +78,7 @@ impl OxcSemanticProvider {
             analyzer: AnalyzerKind::FileScope(LightweightAnalyzer::new()),
             fs_root,
             physical_root: None, // MemoryFS or other VFS - paths are virtual
+            snapshot: FileSnapshot::new(),
         }
     }
 
@@ -96,6 +103,7 @@ impl OxcSemanticProvider {
             )),
             fs_root,
             physical_root: Some(canonical_root),
+            snapshot: FileSnapshot::new(),
         }
     }
 
@@ -113,6 +121,7 @@ impl OxcSemanticProvider {
             )),
             fs_root,
             physical_root: None, // Custom VFS - paths handled by VFS implementation
+            snapshot: FileSnapshot::new(),
         }
     }
 
@@ -132,6 +141,7 @@ impl OxcSemanticProvider {
             )),
             fs_root,
             physical_root: Some(canonical_root),
+            snapshot: FileSnapshot::new(),
         }
     }
 
@@ -152,7 +162,18 @@ impl OxcSemanticProvider {
             )),
             fs_root,
             physical_root: None,
+            snapshot: FileSnapshot::new(),
         }
+    }
+
+    /// Turn on types from the TypeScript 7 checker (`types: "ts7"`):
+    /// `typeInfo()`, and method calls resolved by the receiver's type.
+    /// Workspace scope only; a file-scope provider ignores it.
+    pub fn with_types(self, enabled: bool) -> Self {
+        if let (true, AnalyzerKind::WorkspaceScope(analyzer)) = (enabled, &self.analyzer) {
+            analyzer.enable_types();
+        }
+        self
     }
 
     /// Clear all cached data.
@@ -171,8 +192,15 @@ impl OxcSemanticProvider {
         }
     }
 
+    /// The text queries about `file_path` read: pinned on first read, so
+    /// a step's answers never see what the step writes.
+    fn read_file(&self, file_path: &Path) -> SemanticResult<std::sync::Arc<str>> {
+        self.snapshot
+            .get_or_read(file_path, || self.read_disk(file_path))
+    }
+
     /// Read file content using the virtual filesystem.
-    fn read_file(&self, file_path: &Path) -> SemanticResult<String> {
+    fn read_disk(&self, file_path: &Path) -> SemanticResult<String> {
         // Canonicalize the file path to handle symlinks (e.g., /var -> /private/var on macOS)
         let canonical_file = file_path
             .canonicalize()
@@ -238,6 +266,48 @@ impl std::fmt::Debug for OxcSemanticProvider {
 }
 
 impl SemanticProvider for OxcSemanticProvider {
+    fn resolve_module(&self, from_file: &Path, specifier: &str) -> SemanticResult<Option<PathBuf>> {
+        Ok(self
+            .workspace("resolveModule")?
+            .resolve_module_path(from_file, specifier))
+    }
+
+    fn resolve_export(
+        &self,
+        module_path: &Path,
+        export_name: &str,
+    ) -> SemanticResult<Option<DefinitionResult>> {
+        let analyzer = self.workspace("resolveExport")?;
+        Ok(analyzer
+            .resolve_export_definition(module_path, export_name)
+            .map(|definition| with_export_name(definition, analyzer.cache())))
+    }
+
+    fn specifier_for(
+        &self,
+        from_file: &Path,
+        target: &Path,
+        options: &SpecifierOptions,
+    ) -> SemanticResult<Option<String>> {
+        Ok(self
+            .workspace("specifierFor")?
+            .specifier_for(from_file, target, options))
+    }
+
+    fn public_specifiers(&self, file: &Path) -> SemanticResult<Vec<String>> {
+        Ok(self
+            .workspace("publicSpecifiers")?
+            .public_specifiers_of(file))
+    }
+
+    fn importers(&self, target: &Path) -> SemanticResult<language_core::ImportersResult> {
+        Ok(self.workspace("importers")?.importers(target))
+    }
+
+    fn imports(&self, file: &Path) -> SemanticResult<Vec<language_core::Import>> {
+        Ok(self.workspace("imports")?.imports(file))
+    }
+
     fn get_definition(
         &self,
         file_path: &Path,
@@ -246,15 +316,7 @@ impl SemanticProvider for OxcSemanticProvider {
     ) -> SemanticResult<Option<DefinitionResult>> {
         // We need the file content for analysis
         let content = self.read_file(file_path)?;
-
-        match &self.analyzer {
-            AnalyzerKind::FileScope(analyzer) => {
-                analyzer.get_definition(file_path, &content, range, options)
-            }
-            AnalyzerKind::WorkspaceScope(analyzer) => {
-                analyzer.get_definition(file_path, &content, range, options)
-            }
-        }
+        self.get_definition_with_content(file_path, &content, range, options)
     }
 
     fn find_references(
@@ -274,14 +336,106 @@ impl SemanticProvider for OxcSemanticProvider {
         }
     }
 
-    fn get_type(&self, _file_path: &Path, _range: ByteRange) -> SemanticResult<Option<String>> {
-        // Type inference is more complex and would require TypeScript's type checker
-        // For now, return None (type info not available)
-        // Future: could integrate with oxc's type inference or use TypeScript server
-        Ok(None)
+    /// The TypeScript checker's type for the expression at range. Workspace
+    /// scope only, and only when a TypeScript 7 checker is installed in the
+    /// workspace or named by `CODEMOD_TS_API` (spike).
+    fn get_type(&self, file_path: &Path, range: ByteRange) -> SemanticResult<Option<String>> {
+        match &self.analyzer {
+            AnalyzerKind::FileScope(_) => Ok(None),
+            AnalyzerKind::WorkspaceScope(analyzer) => {
+                let content = self.read_file(file_path)?;
+                analyzer.get_type(file_path, &content, range)
+            }
+        }
+    }
+
+    fn get_data_flow(
+        &self,
+        file_path: &Path,
+        range: ByteRange,
+        options: FlowOptions,
+    ) -> SemanticResult<FlowResult> {
+        let content = self.read_file(file_path)?;
+        match &self.analyzer {
+            AnalyzerKind::FileScope(analyzer) => {
+                analyzer.data_flow(file_path, &content, range, options)
+            }
+            AnalyzerKind::WorkspaceScope(analyzer) => {
+                analyzer.data_flow(file_path, &content, range, options)
+            }
+        }
+    }
+
+    fn get_call_graph(
+        &self,
+        file_path: &Path,
+        range: ByteRange,
+        options: CallGraphOptions,
+    ) -> SemanticResult<CallGraphResult> {
+        let content = self.read_file(file_path)?;
+        match &self.analyzer {
+            AnalyzerKind::FileScope(analyzer) => {
+                analyzer.call_graph(file_path, &content, range, options)
+            }
+            AnalyzerKind::WorkspaceScope(analyzer) => {
+                analyzer.call_graph(file_path, &content, range, options)
+            }
+        }
+    }
+
+    fn set_entry_point_rules(&self, rules: Vec<language_core::EntryPointRule>) {
+        if let AnalyzerKind::WorkspaceScope(analyzer) = &self.analyzer {
+            analyzer.set_entry_point_rules(rules);
+        }
+    }
+
+    fn get_entry_points(
+        &self,
+        file_path: &Path,
+        range: ByteRange,
+    ) -> SemanticResult<Vec<language_core::EntryPoint>> {
+        let content = self.read_file(file_path)?;
+        match &self.analyzer {
+            AnalyzerKind::FileScope(_) => Err(needs_workspace("entryPoints")),
+            AnalyzerKind::WorkspaceScope(analyzer) => {
+                analyzer.entry_points(file_path, &content, range)
+            }
+        }
+    }
+
+    fn list_entry_points(
+        &self,
+        _language: &str,
+    ) -> SemanticResult<Vec<language_core::FunctionEntryPoints>> {
+        match &self.analyzer {
+            AnalyzerKind::FileScope(_) => Err(needs_workspace("entryPoints")),
+            AnalyzerKind::WorkspaceScope(analyzer) => Ok(analyzer.all_entry_points()),
+        }
+    }
+
+    fn get_mutations(
+        &self,
+        file_path: &Path,
+        range: ByteRange,
+        options: MutationOptions,
+    ) -> SemanticResult<MutationsResult> {
+        let content = self.read_file(file_path)?;
+        match &self.analyzer {
+            AnalyzerKind::FileScope(analyzer) => {
+                analyzer.mutations(file_path, &content, range, options)
+            }
+            AnalyzerKind::WorkspaceScope(analyzer) => {
+                analyzer.mutations(file_path, &content, range, options)
+            }
+        }
+    }
+
+    fn snapshot_content(&self, file_path: &Path) -> Option<std::sync::Arc<str>> {
+        self.read_file(file_path).ok()
     }
 
     fn notify_file_processed(&self, file_path: &Path, content: &str) -> SemanticResult<()> {
+        self.snapshot.pin(file_path, content);
         match &self.analyzer {
             AnalyzerKind::FileScope(analyzer) => analyzer.process_file(file_path, content),
             AnalyzerKind::WorkspaceScope(analyzer) => analyzer.process_file(file_path, content),
@@ -313,13 +467,30 @@ impl OxcSemanticProvider {
         range: ByteRange,
         options: DefinitionOptions,
     ) -> SemanticResult<Option<DefinitionResult>> {
+        let (definition, cache) = match &self.analyzer {
+            AnalyzerKind::FileScope(analyzer) => (
+                analyzer.get_definition(file_path, content, range, options)?,
+                analyzer.cache(),
+            ),
+            AnalyzerKind::WorkspaceScope(analyzer) => (
+                analyzer.get_definition(file_path, content, range, options)?,
+                analyzer.cache(),
+            ),
+        };
+        Ok(definition.map(|definition| with_export_name(definition, cache)))
+    }
+
+    /// The workspace analyzer, or why module queries need it.
+    fn workspace(&self, operation: &str) -> SemanticResult<&AccurateAnalyzer> {
         match &self.analyzer {
-            AnalyzerKind::FileScope(analyzer) => {
-                analyzer.get_definition(file_path, content, range, options)
-            }
-            AnalyzerKind::WorkspaceScope(analyzer) => {
-                analyzer.get_definition(file_path, content, range, options)
-            }
+            AnalyzerKind::WorkspaceScope(analyzer) => Ok(analyzer),
+            AnalyzerKind::FileScope(_) => Err(SemanticError::Unsupported {
+                operation: operation.to_string(),
+                reason: "module resolution needs workspace scope: set `semanticAnalysis: \"workspace\"` \
+                         on the step (`semantic_analysis: workspace` in workflow.yaml, \
+                         `--semantic-workspace <dir>` with `codemod jssg run`)"
+                    .to_string(),
+            }),
         }
     }
 
@@ -343,6 +514,26 @@ impl OxcSemanticProvider {
     /// Get the virtual filesystem root used by this provider.
     pub fn fs_root(&self) -> &VfsPath {
         &self.fs_root
+    }
+}
+
+/// Fill in how the definition is exported from its module.
+fn with_export_name(mut definition: DefinitionResult, cache: &SymbolCache) -> DefinitionResult {
+    let location = &definition.location;
+    definition.export_name = match location.kind {
+        // Resolution stopped at an export specifier: that is the name.
+        SymbolKind::Export => Some(location.name.clone()),
+        _ => cache.export_name_at(&location.file_path, location.range),
+    };
+    definition
+}
+
+/// Entry points are about the whole workspace: a package's exports, and
+/// everything that calls a function.
+fn needs_workspace(operation: &str) -> language_core::SemanticError {
+    language_core::SemanticError::Unsupported {
+        operation: operation.to_string(),
+        reason: "it needs `semanticAnalysis: \"workspace\"`".to_string(),
     }
 }
 
@@ -606,7 +797,7 @@ console.log(x);"#;
         let file_path = PathBuf::from("test.js");
         let read_result = provider.read_file(&file_path);
         assert!(read_result.is_ok());
-        assert_eq!(read_result.unwrap(), content);
+        assert_eq!(&*read_result.unwrap(), content);
     }
 
     #[test]
@@ -639,6 +830,6 @@ console.log(x);"#;
         let file_path = PathBuf::from("src/components/Button.tsx");
         let read_result = provider.read_file(&file_path);
         assert!(read_result.is_ok());
-        assert_eq!(read_result.unwrap(), content);
+        assert_eq!(&*read_result.unwrap(), content);
     }
 }

@@ -17,6 +17,9 @@ function bodyOnly(name: string): () => never {
   };
 }
 
+/** Create a file (relative to the target), kept with the step's changes. */
+export { createFile } from "codemod:ast-grep";
+
 export const step = bodyOnly("step");
 export const sleep = bodyOnly("sleep");
 export const waitForEvent = bodyOnly("waitForEvent");
@@ -26,4 +29,5 @@ export const http = bodyOnly("http");
 export const shard = bodyOnly("shard");
 export const codemod = bodyOnly("codemod");
 export const approval = bodyOnly("approval");
+export const choose = bodyOnly("choose");
 export const fail = bodyOnly("fail");
