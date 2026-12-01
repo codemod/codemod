@@ -1107,7 +1107,7 @@ declare module "codemod:ast-grep" {
   // ---- Analyses as values ---------------------------------------------------
 
   /** A language an analysis covers. */
-  export type AnalysisLanguage = "typescript" | "tsx" | "javascript" | "jsx" | "python";
+  export type AnalysisLanguage = "typescript" | "tsx" | "javascript" | "jsx" | "python" | "rust";
 
   /** One edge of a lookup: the node it reaches, and what the lookup knows about the hop. */
   export type Edge<To = SgNode, Meta = {}> = { node: To } & Meta;
