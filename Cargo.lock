@@ -3624,15 +3624,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "language-flow"
+version = "2.0.0"
+dependencies = [
+ "language-core",
+ "parking_lot",
+ "rayon",
+ "rustc-hash",
+]
+
+[[package]]
 name = "language-javascript"
 version = "2.0.0"
 dependencies = [
  "ignore",
  "language-core",
+ "language-flow",
+ "libc",
  "log",
  "oxc 0.99.0",
  "oxc_resolver",
  "parking_lot",
+ "rayon",
+ "rustc-hash",
  "serde",
  "serde_json",
  "tempfile",

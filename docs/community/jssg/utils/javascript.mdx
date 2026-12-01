@@ -442,14 +442,14 @@ import { importBindingOf } from "@jssg/utils/javascript/bindings";
 
 The lookup stops at the import in the file that contains the use. `import { server } from "./browser"` reports source `"./browser"`, not the package `./browser` imported from. `ns.graphql` after `import * as ns` is not resolved; call this on `ns` and read the property text yourself.
 
-Returns `null` when semantic analysis is unavailable. `definition()` can throw in that case; this function does not.
+Returns `null` when semantic analysis is unavailable; this function does not throw.
 
 ## `resolveDefinition`
 
-The node that defines this use, following one import into another project file.
+The node that defines this use, following imports into other project files.
 
 - A local declaration returns that node.
-- An import the workspace can resolve returns that file's definition. In the semantic API this kind is `"external"`, which means another project file, not a package on npm.
+- An import the workspace can resolve returns the declaration it leads to, through re-exports.
 - An unresolved package import returns the import specifier.
 - `const a = setup(); const b = a` resolves `b` to `b`, not to `setup()`. A second hop is out of scope.
 
@@ -480,11 +480,129 @@ These stay false:
 
 Edits that rename references of one binding in `currentFile`. Pass `root.filename()`.
 
-Shadowed names stay. `references()` only returns this binding, so a parameter spelled the same as the import is not renamed. Comments, string literals, and property names such as `record.cleanUrl` are not references and stay. A shorthand property is an identifier, so `{ cleanUrl }` becomes `{ getCleanUrlString }` and the key changes. The import clause is not renamed; use `updateImport` for that.
+Shadowed names stay. `symbols(lang).references` only returns this binding, so a parameter spelled the same as the import is not renamed. Comments, string literals, and property names such as `record.cleanUrl` are not references and stay. A shorthand property is an identifier, so `{ cleanUrl }` becomes `{ getCleanUrlString }` and the key changes. The import clause is not renamed; use `updateImport` for that.
 
-Workspace `references()` also returns other files. Those edits are omitted. Writing them onto the file currently being committed targets the wrong tree. Cross-file renames stay with the caller, via `root.write` on the other file.
+In workspace scope the references include other files. Those edits are omitted. Writing them onto the file currently being committed targets the wrong tree. Cross-file renames stay with the caller, via `root.write` on the other file.
 
 Returns `[]` when semantic analysis is unavailable.
+
+---
+
+## Moving imports
+
+```typescript
+import {
+  importedBindings,
+  retargetImport,
+  importFromDeclarations,
+  declarationTargets,
+  retargetMock,
+} from "@jssg/utils/javascript/modules";
+```
+
+## `importedBindings`
+
+The default and named bindings of an ESM `import` statement: `{ local, imported, typeOnly, node }`, where `imported` is `"default"` or the export name. Empty for namespace (`import * as ns`) and side-effect imports.
+
+## `retargetImport`
+
+Split one `import` statement so some of its bindings come from other modules. The callback gets each binding and returns `{ from, name }` (the module and the export to import, `"default"` for a default export), or `null` to keep it. Returns one edit, or `null` when nothing moves.
+
+```typescript
+// import { Button, Modal } from "@/ui";
+const edit = retargetImport(statement, (binding) =>
+  binding.imported === "Modal" ? { from: "@/ui/modal", name: "default" } : null,
+);
+// import { Button } from "@/ui";
+// import Modal from "@/ui/modal";
+```
+
+Bindings that stay come first. Bindings moved to one module share a statement; a default export becomes a default import, and a second one for the same module `{ default as X }`. Local names, `import type`, inline `type` modifiers, quotes and the semicolon are kept; a moved group of type-only bindings is written `import type { … }`.
+
+`export { … } from` statements work the same way (`binding.local` is the exported name): `export { Checkbox } from "./checkbox"` can become `export { Checkbox } from "./checkbox/Checkbox"`, and a default is re-exported as `export { default as Modal } from "./modal"`. `export * from` is left alone.
+
+## `importFromDeclarations`
+
+Import (or re-export) every binding of an `import` or `export { … } from` statement straight from the module that declares it instead of through a barrel. Needs `semanticAnalysis: "workspace"`. It uses `root.resolveExport()` to follow the re-exports and `symbols(lang).specifierFor()` to write a specifier in the original's style (relative or alias, with or without `.js`). A binding stays when it does not resolve, is declared in the barrel itself, or no specifier reaches its file. Imports of installed packages (in `node_modules`) are never rewritten.
+
+```typescript
+export default function transform(root) {
+  const edits = [];
+  const statements = root.root().findAll({
+    rule: {
+      any: [
+        { kind: "import_statement" },
+        { kind: "export_statement", has: { field: "source", kind: "string" } },
+      ],
+    },
+  });
+  for (const statement of statements) {
+    const edit = importFromDeclarations(root, statement);
+    if (edit) edits.push(edit);
+  }
+  return edits.length ? root.root().commitEdits(edits) : null;
+}
+// import { Button, Modal, VERSION } from "./ui";
+// becomes
+// import { VERSION } from "./ui";
+// import { Button } from "./ui/button";
+// import Modal from "./ui/modal";
+```
+
+## `declarationTargets`
+
+The moves `importFromDeclarations` would make, without making them: a `Map` from each binding's local name to `{ from, name }`, for the bindings that move. Use it to know where a barrel's bindings went, for example to update mocks.
+
+```typescript
+const targets = declarationTargets(root, statement);
+const edit = retargetImport(statement, (binding) => targets.get(binding.local) ?? null);
+const modules = [...new Set([...targets.values()].map((target) => target.from))];
+```
+
+## `retargetMock`
+
+Point a test-framework mock at the modules a barrel's bindings moved to. `call` is a `jest.mock` / `vi.mock` / `jest.doMock` / `vi.doMock` / `jest.unmock` / `vi.unmock` / `jest.requireActual` / `jest.requireMock` / `vi.importActual` / `vi.importMock` call; `to` the new specifiers. Returns one edit, or `null`.
+
+- An automatic mock (`jest.mock("./components")`, no factory) stays, and a `jest.mock("<module>")` is added after it for each module.
+- A factory mock or `requireActual`: with one module, its specifier is replaced; with several it is left alone (`null`), because the factory's object would have to be split. Flag it for review.
+
+```typescript
+// Mocks of the barrel in this file
+for (const mock of root.root().findAll("jest.mock($SOURCE, $$$)")) {
+  if (mock.getMatch("SOURCE")!.text().slice(1, -1) !== barrel) continue;
+  const edit = retargetMock(mock, modules);
+  if (edit) edits.push(edit);
+}
+// jest.mock("./components");
+// jest.mock("./components/Button");
+```
+
+## Type-check gate
+
+```typescript
+import { parseTypeErrors, newTypeErrors, typeErrorCauses } from "@jssg/utils/javascript/typecheck";
+```
+
+For codemods that move or remove files: run the project's checker before and after in workflow `shell` steps, keep the errors the codemod introduced, and find the file change behind each. See [the workflow pattern](/community/jssg/dataflow#type-check-gate).
+
+## `parseTypeErrors`
+
+The errors in `tsc` output, plain (`src/a.ts(3,10): error TS2307: …`) or `--pretty` (`src/a.ts:3:10 - error TS2307: …`): `{ file, line, column, code, message }`.
+
+## `newTypeErrors`
+
+Errors in `after` that were not in `before`, compared by file, code and message (lines move under a codemod).
+
+## `typeErrorCauses`
+
+Groups errors by the `{ from, to }` file change that caused them: a "cannot find module" error (`TS2307`, `TS2305`, `TS2614`) whose relative specifier resolves to a removed or moved file, or any error in a moved file. Errors with no file change behind them come back under `null`. Pass a resolver for aliases.
+
+```typescript
+const causes = typeErrorCauses(newTypeErrors(before, after), [
+  { from: "src/components/index.ts", to: null },
+]);
+causes.get(null); // errors the codemod's edits caused: review them
+```
 
 ---
 

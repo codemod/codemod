@@ -1,3 +1,5 @@
+#[cfg(feature = "native")]
+pub(crate) mod analysis;
 pub(crate) mod sg_node;
 mod types;
 pub(crate) mod utils;
@@ -56,6 +58,19 @@ pub use native::{
     MatchOutcome, RuleMatch, RulePass, ScanPass,
 };
 
+/// The analyses `codemod/ast-grep` exports beside `parse` (`analysis.rs`).
+#[cfg(feature = "native")]
+const ANALYSIS_EXPORTS: &[&str] = &[
+    "callGraph",
+    "dataflow",
+    "symbols",
+    "types",
+    "entryPoints",
+    "lookup",
+    "join",
+    "crawl",
+];
+
 /// The `codemod/ast-grep` runtime module. Public so other hosts can register
 /// it in their own QuickJS runtimes.
 #[allow(dead_code)]
@@ -73,6 +88,12 @@ impl ModuleDef for AstGrepModule {
         declare.declare("parseFile")?;
         #[cfg(feature = "native")]
         declare.declare("jssgTransform")?;
+        #[cfg(feature = "native")]
+        declare.declare("createFile")?;
+        #[cfg(feature = "native")]
+        for name in ANALYSIS_EXPORTS {
+            declare.declare(*name)?;
+        }
         Ok(())
     }
 
@@ -89,6 +110,36 @@ impl ModuleDef for AstGrepModule {
             exports.export("parseFile", Func::from(parse_file_rjs))?;
             default.set("jssgTransform", Func::from(jssg_transform_rjs))?;
             exports.export("jssgTransform", Func::from(jssg_transform_rjs))?;
+            default.set("createFile", Func::from(create_file_rjs))?;
+            exports.export("createFile", Func::from(create_file_rjs))?;
+            Class::<analysis::Lookup>::define(&default)?;
+            let analyses: [(&str, Function); 8] = [
+                (
+                    "callGraph",
+                    Function::new(ctx.clone(), analysis::call_graph_rjs)?,
+                ),
+                (
+                    "dataflow",
+                    Function::new(ctx.clone(), analysis::dataflow_rjs)?,
+                ),
+                (
+                    "symbols",
+                    Function::new(ctx.clone(), analysis::symbols_rjs)?,
+                ),
+                ("types", Function::new(ctx.clone(), analysis::types_rjs)?),
+                (
+                    "entryPoints",
+                    Function::new(ctx.clone(), analysis::entry_points_rjs)?,
+                ),
+                ("lookup", Function::new(ctx.clone(), analysis::lookup_rjs)?),
+                ("join", Function::new(ctx.clone(), analysis::join_rjs)?),
+                ("crawl", Function::new(ctx.clone(), analysis::crawl_rjs)?),
+            ];
+            for (name, function) in analyses {
+                let function = function.with_name(name)?;
+                default.set(name, function.clone())?;
+                exports.export(name, function)?;
+            }
         }
         exports.export("default", default)?;
         exports.export("parse", Func::from(parse_rjs))?;
@@ -397,6 +448,48 @@ fn kind_rjs(ctx: Ctx<'_>, lang: String, kind_name: String) -> Result<u16> {
 /// Execute a transform function on a file, writing back the result.
 ///
 /// `jssgTransform(transformFn, pathToFile, language)` reads the file,
+/// `createFile(path, text)`: a new file (or new text for one), relative to
+/// the target, kept with the step's other changes: a dry run shows it, a
+/// real run writes it when the step commits.
+#[cfg(feature = "native")]
+fn create_file_rjs<'js>(ctx: Ctx<'js>, path: String, text: String) -> Result<()> {
+    let file_changes = ctx
+        .userdata::<JssgFileChanges>()
+        .map(|guard| guard.clone())
+        .ok_or_else(|| Exception::throw_message(&ctx, "createFile() works inside a step"))?;
+    let Some(pending) = file_changes.pending else {
+        return Err(Exception::throw_message(
+            &ctx,
+            "createFile() works inside a function step or a forEachFile callback",
+        ));
+    };
+    let target = ctx
+        .userdata::<crate::sandbox::engine::execution_engine::TargetDirectory>()
+        .map(|guard| guard.0.clone())
+        .ok_or_else(|| Exception::throw_message(&ctx, "TargetDirectory not found in userdata"))?;
+    let relative = std::path::Path::new(&path);
+    if relative
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(Exception::throw_message(
+            &ctx,
+            &format!("createFile(): '{path}' must stay inside the target"),
+        ));
+    }
+    let file = if relative.is_absolute() {
+        relative.to_path_buf()
+    } else {
+        target.join(relative)
+    };
+    validate_path_within_target(&ctx, &file, "createFile()")?;
+    let (_, taken) = pending
+        .take_creating(&file)
+        .map_err(|e| Exception::throw_message(&ctx, &format!("createFile('{path}'): {e}")))?;
+    taken.set(text);
+    Ok(())
+}
+
 /// parses it, calls the transform, and writes back content + handles rename.
 ///
 /// Returns a promise that resolves when the transform is complete.

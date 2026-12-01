@@ -38,12 +38,20 @@
 //! ```
 
 mod accurate;
+#[cfg(test)]
+mod bench;
 mod cache;
+#[cfg(test)]
+mod corpus_metric;
+mod dataflow;
 mod error;
+mod flow_query;
 mod lightweight;
 mod oxc_adapter;
 mod provider;
+mod ts_api;
 mod vfs_fs;
+mod workspace_packages;
 
 pub use accurate::WorkspaceWalker;
 pub use error::JsSemanticError;

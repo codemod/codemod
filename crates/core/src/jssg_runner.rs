@@ -20,8 +20,10 @@ use codemod_sandbox::sandbox::runtime_module::{
     RuntimeEvent, RuntimeEventCallback, RuntimeEventKind,
 };
 use codemod_sandbox::utils::project_discovery::find_tsconfig;
+pub use language_core::EntryPointRule;
 use language_core::SemanticProvider;
 use semantic_factory::LazySemanticProvider;
+pub use semantic_factory::SemanticTypes;
 
 use crate::confined_semantic::ConfinedProvider;
 use serde_json::Value;
@@ -34,7 +36,9 @@ pub enum SemanticMode {
     #[default]
     None,
     File,
-    Workspace(PathBuf),
+    /// Workspace-wide, rooted here, with types from the TypeScript 7
+    /// checker when `types` is `SemanticTypes::Ts7`.
+    Workspace(PathBuf, SemanticTypes),
 }
 
 pub struct JssgRunRequest {
@@ -127,12 +131,12 @@ pub fn semantic_provider(
     let inner: Arc<dyn SemanticProvider> = match mode {
         SemanticMode::None => return None,
         SemanticMode::File => Arc::new(LazySemanticProvider::file_scope()),
-        SemanticMode::Workspace(root) => {
-            Arc::new(LazySemanticProvider::workspace_scope(root.clone()))
-        }
+        SemanticMode::Workspace(root, types) => Arc::new(
+            LazySemanticProvider::workspace_scope_with_types(root.clone(), *types),
+        ),
     };
     let provider = Arc::new(ConfinedProvider::new(inner, target));
-    if matches!(mode, SemanticMode::Workspace(_)) {
+    if matches!(mode, SemanticMode::Workspace(..)) {
         for file in files.iter().filter(|file| provider.contains(file)) {
             if let Ok(content) = std::fs::read_to_string(file) {
                 let _ = provider.notify_file_processed(file, &content);
@@ -198,7 +202,7 @@ pub fn run_jssg(request: JssgRunRequest) -> Result<JssgRunOutcome, String> {
     };
 
     let files = match &request.semantic {
-        SemanticMode::Workspace(_) => config.collect_files(),
+        SemanticMode::Workspace(..) => config.collect_files(),
         _ => Vec::new(),
     };
     let semantic = semantic_provider(&request.semantic, &files, &target);
