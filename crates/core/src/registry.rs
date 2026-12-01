@@ -184,6 +184,11 @@ pub struct ResolvedPackage {
     pub registry_metadata: Option<RegistryPackageMetadata>,
 }
 
+/// Sent on every registry request. The registry routes clients by it: a
+/// request without it, or from `codemod-cli/1.x`, only gets versions that 1.x
+/// can run.
+pub const REGISTRY_USER_AGENT: &str = concat!("codemod-cli/", env!("CARGO_PKG_VERSION"));
+
 #[derive(Clone)]
 pub struct RegistryClient {
     pub config: RegistryConfig,
@@ -207,8 +212,12 @@ impl RegistryClient {
         Self {
             config,
             auth_provider,
-            client: reqwest::Client::new(),
+            client: reqwest::Client::builder()
+                .user_agent(REGISTRY_USER_AGENT)
+                .build()
+                .expect("registry client"),
             download_client: reqwest::Client::builder()
+                .user_agent(REGISTRY_USER_AGENT)
                 .no_gzip()
                 .no_brotli()
                 .no_deflate()
@@ -1599,6 +1608,28 @@ mod tests {
             }
             server.abort();
         }
+    }
+
+    #[tokio::test]
+    async fn every_registry_request_names_the_cli_version() {
+        let archive = package_archive();
+        let (url, heads, server) = spawn_routes(|url| {
+            let mut routes = vec![info_route(&archive, archive.len())];
+            routes.extend(package_routes(url, true, archive.clone()));
+            routes
+        })
+        .await;
+        let cache = tempfile::tempdir().unwrap();
+
+        resolve_from(&url, cache.path()).await.expect("resolution");
+
+        let expected = format!("user-agent: codemod-cli/{}", env!("CARGO_PKG_VERSION"));
+        let heads = heads.lock().unwrap();
+        assert!(!heads.is_empty());
+        for head in heads.iter() {
+            assert!(head.to_ascii_lowercase().contains(&expected), "{head}");
+        }
+        server.abort();
     }
 
     #[tokio::test]

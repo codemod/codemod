@@ -650,7 +650,7 @@ async fn upload_package(
     let response = client
         .post(&url)
         .header("Authorization", format!("Bearer {access_token}"))
-        .header("User-Agent", "codemod-cli/1.0")
+        .header("User-Agent", butterflow_core::registry::REGISTRY_USER_AGENT)
         .multipart(form)
         .send()
         .await?;

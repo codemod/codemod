@@ -198,7 +198,7 @@ async fn unpublish_package(
     let mut request = client
         .delete(&url)
         .header("Authorization", format!("Bearer {access_token}"))
-        .header("User-Agent", "codemod-cli/1.0");
+        .header("User-Agent", butterflow_core::registry::REGISTRY_USER_AGENT);
 
     // Add query parameters
     let mut query_params = Vec::new();
