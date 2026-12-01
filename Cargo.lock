@@ -750,7 +750,7 @@ dependencies = [
 
 [[package]]
 name = "butterflow-core"
-version = "1.18.7"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "ast-grep-config",
@@ -792,7 +792,7 @@ dependencies = [
 
 [[package]]
 name = "butterflow-models"
-version = "1.18.7"
+version = "2.0.0"
 dependencies = [
  "chrono",
  "codemod-llrt-capabilities",
@@ -810,7 +810,7 @@ dependencies = [
 
 [[package]]
 name = "butterflow-runners"
-version = "1.18.7"
+version = "2.0.0"
 dependencies = [
  "async-trait",
  "butterflow-models",
@@ -824,7 +824,7 @@ dependencies = [
 
 [[package]]
 name = "butterflow-state"
-version = "1.18.7"
+version = "2.0.0"
 dependencies = [
  "chrono",
  "dirs",
@@ -1079,7 +1079,7 @@ dependencies = [
 
 [[package]]
 name = "codemod"
-version = "1.18.7"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "arboard",
@@ -1159,7 +1159,7 @@ dependencies = [
 
 [[package]]
 name = "codemod-agents"
-version = "1.18.7"
+version = "2.0.0"
 dependencies = [
  "libc",
  "serde",
@@ -1171,7 +1171,7 @@ dependencies = [
 
 [[package]]
 name = "codemod-ai"
-version = "1.18.7"
+version = "2.0.0"
 dependencies = [
  "ignore",
  "jsonpath-rust",
@@ -1201,7 +1201,7 @@ dependencies = [
 
 [[package]]
 name = "codemod-deps"
-version = "1.18.7"
+version = "2.0.0"
 dependencies = [
  "futures",
  "ignore",
@@ -1219,7 +1219,7 @@ dependencies = [
 
 [[package]]
 name = "codemod-llrt-capabilities"
-version = "1.18.7"
+version = "2.0.0"
 dependencies = [
  "llrt_modules",
  "serde",
@@ -1228,7 +1228,7 @@ dependencies = [
 
 [[package]]
 name = "codemod-mcp"
-version = "1.18.7"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "ast-grep-core",
@@ -1252,7 +1252,7 @@ dependencies = [
 
 [[package]]
 name = "codemod-node"
-version = "1.18.7"
+version = "2.0.0"
 dependencies = [
  "ast-grep-core",
  "butterflow-state",
@@ -1270,7 +1270,7 @@ dependencies = [
 
 [[package]]
 name = "codemod-sandbox"
-version = "1.18.7"
+version = "2.0.0"
 dependencies = [
  "ast-grep-config",
  "ast-grep-core",
@@ -1323,7 +1323,7 @@ dependencies = [
 
 [[package]]
 name = "codemod-telemetry"
-version = "1.18.7"
+version = "2.0.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1339,7 +1339,7 @@ dependencies = [
 
 [[package]]
 name = "codemod-workflow"
-version = "1.18.7"
+version = "2.0.0"
 dependencies = [
  "base64 0.22.1",
  "butterflow-core",
@@ -3615,7 +3615,7 @@ dependencies = [
 
 [[package]]
 name = "language-core"
-version = "1.18.7"
+version = "2.0.0"
 dependencies = [
  "serde",
  "tempfile",
@@ -3625,7 +3625,7 @@ dependencies = [
 
 [[package]]
 name = "language-javascript"
-version = "1.18.7"
+version = "2.0.0"
 dependencies = [
  "ignore",
  "language-core",
@@ -3642,7 +3642,7 @@ dependencies = [
 
 [[package]]
 name = "language-python"
-version = "1.18.7"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "language-core",
@@ -8087,7 +8087,7 @@ checksum = "16c2f82143577edb4921b71ede051dac62ca3c16084e918bf7b40c96ae10eb33"
 
 [[package]]
 name = "semantic-factory"
-version = "1.18.7"
+version = "2.0.0"
 dependencies = [
  "language-core",
  "language-javascript",
@@ -9798,7 +9798,7 @@ dependencies = [
 
 [[package]]
 name = "testing-utils"
-version = "1.18.7"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "codemod-llrt-capabilities",
@@ -10435,7 +10435,7 @@ checksum = "c4013970217383f67b18aef68f6fb2e8d409bc5755227092d32efb0422ba24b8"
 
 [[package]]
 name = "tree-sitter-loader"
-version = "1.18.7"
+version = "2.0.0"
 dependencies = [
  "ast-grep-dynamic",
  "dirs",
@@ -12058,7 +12058,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "1.18.7"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "butterflow-models",
