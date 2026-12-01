@@ -1029,18 +1029,22 @@ struct LocalLease {
 
 impl RunLease for LocalLease {}
 
-/// A target's lock file where the file system has no locks: it names the
+/// A target's holder file where the file system has no locks: it names the
 /// holder's process, and goes when the lease does. One a killed process
 /// left is taken over (its process is gone).
 struct PidLease {
     path: PathBuf,
+    /// What this lease wrote, to tell its own file from a later holder's.
+    text: String,
 }
 
 impl RunLease for PidLease {}
 
 impl Drop for PidLease {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
+        if fs::read(&self.path).is_ok_and(|text| text == self.text.as_bytes()) {
+            let _ = fs::remove_file(&self.path);
+        }
     }
 }
 
@@ -1072,22 +1076,86 @@ impl LocalStore {
         lock_path.with_extension("json")
     }
 
-    /// Take a target where file locks are not supported: by the process id
-    /// written in its lock file.
+    /// `<root>/.targets/<hash>.pid`: the holder where file locks are not
+    /// supported, kept apart from the lock file that trying a lock creates.
+    fn target_pid_path(lock_path: &Path) -> PathBuf {
+        lock_path.with_extension("pid")
+    }
+
+    /// Take a target where file locks are not supported: by creating its
+    /// holder file, which only one run can do, and which names the process.
     fn lock_target_by_pid(
         path: PathBuf,
         holder: TargetHolder,
     ) -> StoreResult<Result<Box<dyn RunLease>, TargetHolder>> {
-        let current: Option<TargetHolder> = fs::read_to_string(&path)
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok());
-        if let Some(current) = current {
-            if current.pid.is_some_and(process_alive) {
-                return Ok(Err(current));
+        let io = |source| StoreError::Io {
+            path: path.clone(),
+            source,
+        };
+        let text = serde_json::to_string(&holder).unwrap_or_default();
+        let mut current = None;
+        // Each pass either takes the target, finds it held, or clears a
+        // holder whose process is gone; only a race with other runs repeats.
+        for _ in 0..8 {
+            if Self::create_complete(&path, text.as_bytes()).map_err(io)? {
+                return Ok(Ok(Box::new(PidLease { path, text })));
             }
+            let seen = match fs::read(&path) {
+                Ok(seen) => seen,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(io(error)),
+            };
+            current = serde_json::from_slice::<TargetHolder>(&seen).ok();
+            if let Some(held) = current
+                .as_ref()
+                .filter(|h| h.pid.is_some_and(process_alive))
+            {
+                return Ok(Err(held.clone()));
+            }
+            Self::move_stale_aside(&path, &seen).map_err(io)?;
         }
-        Self::write_json(&path, &holder)?;
-        Ok(Ok(Box::new(PidLease { path })))
+        Ok(Err(current.unwrap_or(TargetHolder {
+            run_id: "unknown".to_string(),
+            pid: None,
+            target: holder.target,
+        })))
+    }
+
+    /// Create `path` with `bytes`, or return false when it exists. It appears
+    /// whole (linked from a staged file), so no reader sees it half-written.
+    fn create_complete(path: &Path, bytes: &[u8]) -> std::io::Result<bool> {
+        use std::io::Write as _;
+        let staged = path.with_extension(format!("{}.staged", uuid::Uuid::new_v4().simple()));
+        let mut file = Self::private_file_options()
+            .write(true)
+            .create_new(true)
+            .open(&staged)?;
+        let written = file.write_all(bytes).and_then(|()| file.sync_all());
+        drop(file);
+        let linked = written.and_then(|()| fs::hard_link(&staged, path));
+        let _ = fs::remove_file(&staged);
+        match linked {
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Clear a holder file judged stale (`seen`). Only one run can move a
+    /// given file away; when the one moved is not the stale one (another run
+    /// took the target in between), it is put back.
+    fn move_stale_aside(path: &Path, seen: &[u8]) -> std::io::Result<()> {
+        let aside = path.with_extension(format!("{}.stale", uuid::Uuid::new_v4().simple()));
+        match fs::rename(path, &aside) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        }
+        if !fs::read(&aside).is_ok_and(|moved| moved == seen) {
+            let _ = fs::hard_link(&aside, path);
+        }
+        let _ = fs::remove_file(&aside);
+        Ok(())
     }
 }
 
@@ -1306,7 +1374,7 @@ impl RunStore for LocalStore {
             // No file locks here (some network file systems): by process id.
             Err(fs::TryLockError::Error(_)) => {
                 drop(file);
-                Self::lock_target_by_pid(path, holder)
+                Self::lock_target_by_pid(Self::target_pid_path(&path), holder)
             }
         }
     }
@@ -1891,6 +1959,34 @@ mod tests {
         assert_eq!(held.err().unwrap().run_id, "a");
         drop(lease);
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn without_file_locks_two_runs_never_hold_one_target_at_once() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("t.lock");
+        let holder = |run: &str| TargetHolder {
+            run_id: run.into(),
+            pid: Some(std::process::id()),
+            target: "/work/app".into(),
+        };
+        for _ in 0..200 {
+            let _ = fs::remove_file(&path);
+            let start = std::sync::Arc::new(std::sync::Barrier::new(2));
+            let runs: Vec<_> = ["a", "b"]
+                .map(|run| {
+                    let (start, path, holder) = (start.clone(), path.clone(), holder(run));
+                    std::thread::spawn(move || {
+                        start.wait();
+                        LocalStore::lock_target_by_pid(path, holder).unwrap()
+                    })
+                })
+                .into_iter()
+                .map(|run| run.join().unwrap())
+                .collect();
+            let holders = runs.iter().filter(|lease| lease.is_ok()).count();
+            assert_eq!(holders, 1, "both runs were given the target");
+        }
     }
 
     #[test]
