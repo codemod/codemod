@@ -1207,6 +1207,7 @@ impl<'a> Builder<'a> {
             function,
             callee,
             callee_text,
+            arg_names: vec![None; args.len()].into_boxed_slice(),
             args: args.into_boxed_slice(),
             is_new: false,
             is_jsx: false,
