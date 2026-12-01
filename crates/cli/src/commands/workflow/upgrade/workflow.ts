@@ -38,11 +38,12 @@ export default async function upgrade({ params }: { params: Params }) {
     : (
         await step(
           "Plan",
-          forEachFile({ include: [...PACKAGE_FILES, "**/codemod.yaml"], exclude: SKIPPED }, (file) =>
-          {
-            const at = file.path.split("/").slice(0, -1).join("/") || ".";
-            return planned(at, () => planUpgrade(at));
-          },
+          forEachFile(
+            { include: [...PACKAGE_FILES, "**/codemod.yaml"], exclude: SKIPPED },
+            (file) => {
+              const at = file.path.split("/").slice(0, -1).join("/") || ".";
+              return planned(at, () => planUpgrade(at));
+            },
           ),
         )
       ).outputs;
@@ -63,7 +64,9 @@ export default async function upgrade({ params }: { params: Params }) {
   // One step, so one commit: each file rewritten or removed in its own
   // callback, and each package's new files created from the callback of
   // its first YAML workflow, which is always visited.
-  const rewrite = Object.fromEntries(upgrading.flatMap((p) => p.rewrite.map((r) => [r.path, r.text])));
+  const rewrite = Object.fromEntries(
+    upgrading.flatMap((p) => p.rewrite.map((r) => [r.path, r.text])),
+  );
   const remove = params.keepYaml ? [] : upgrading.flatMap((p) => p.remove);
   const createAt = Object.fromEntries(upgrading.map((p) => [p.remove[0], p.create]));
   await step(
@@ -91,7 +94,16 @@ function planned(at: string, plan: () => Plan): Plan {
     return plan();
   } catch (error) {
     const problems = [(error as Error).message];
-    return { package: at, create: [], rewrite: [], remove: [], converted: [], warnings: [], notes: [], problems };
+    return {
+      package: at,
+      create: [],
+      rewrite: [],
+      remove: [],
+      converted: [],
+      warnings: [],
+      notes: [],
+      problems,
+    };
   }
 }
 
