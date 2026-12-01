@@ -13,8 +13,10 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use language_core::{
-    ByteRange, DefinitionOptions, DefinitionResult, ProviderMode, ReferencesResult, SemanticError,
-    SemanticProvider, SemanticResult,
+    ByteRange, CallGraphOptions, CallGraphResult, DefinitionOptions, DefinitionResult, EntryPoint,
+    EntryPointRule, FlowOptions, FlowResult, FunctionEntryPoints, Import, ImportersResult,
+    MutationOptions, MutationsResult, ProviderMode, ReferencesResult, SemanticError,
+    SemanticProvider, SemanticResult, SpecifierOptions,
 };
 
 pub struct ConfinedProvider {
@@ -119,6 +121,147 @@ impl SemanticProvider for ConfinedProvider {
             return Ok(());
         }
         self.inner.notify_file_processed(file_path, content)
+    }
+
+    fn get_data_flow(
+        &self,
+        file_path: &Path,
+        range: ByteRange,
+        options: FlowOptions,
+    ) -> SemanticResult<FlowResult> {
+        if !self.contains(file_path) {
+            return Err(self.refuse(file_path));
+        }
+        let mut found = self.inner.get_data_flow(file_path, range, options)?;
+        found.files.retain(|file| self.contains(&file.file_path));
+        Ok(found)
+    }
+
+    fn get_call_graph(
+        &self,
+        file_path: &Path,
+        range: ByteRange,
+        options: CallGraphOptions,
+    ) -> SemanticResult<CallGraphResult> {
+        if !self.contains(file_path) {
+            return Err(self.refuse(file_path));
+        }
+        let mut found = self.inner.get_call_graph(file_path, range, options)?;
+        found.files.retain(|file| self.contains(&file.file_path));
+        for file in &mut found.files {
+            file.entries.retain(|entry| {
+                entry
+                    .call_site
+                    .as_ref()
+                    .map_or(true, |(site, _)| self.contains(site))
+            });
+        }
+        found.unparsed.retain(|file| self.contains(&file.file_path));
+        Ok(found)
+    }
+
+    fn get_mutations(
+        &self,
+        file_path: &Path,
+        range: ByteRange,
+        options: MutationOptions,
+    ) -> SemanticResult<MutationsResult> {
+        if !self.contains(file_path) {
+            return Err(self.refuse(file_path));
+        }
+        self.inner.get_mutations(file_path, range, options)
+    }
+
+    fn resolve_module(&self, from_file: &Path, specifier: &str) -> SemanticResult<Option<PathBuf>> {
+        if !self.contains(from_file) {
+            return Err(self.refuse(from_file));
+        }
+        Ok(self
+            .inner
+            .resolve_module(from_file, specifier)?
+            .filter(|path| self.contains(path)))
+    }
+
+    fn resolve_export(
+        &self,
+        module_path: &Path,
+        export_name: &str,
+    ) -> SemanticResult<Option<DefinitionResult>> {
+        if !self.contains(module_path) {
+            return Err(self.refuse(module_path));
+        }
+        Ok(self
+            .inner
+            .resolve_export(module_path, export_name)?
+            .filter(|found| self.contains(&found.location.file_path)))
+    }
+
+    fn specifier_for(
+        &self,
+        from_file: &Path,
+        target: &Path,
+        options: &SpecifierOptions,
+    ) -> SemanticResult<Option<String>> {
+        for path in [from_file, target] {
+            if !self.contains(path) {
+                return Err(self.refuse(path));
+            }
+        }
+        self.inner.specifier_for(from_file, target, options)
+    }
+
+    fn importers(&self, target: &Path) -> SemanticResult<ImportersResult> {
+        if !self.contains(target) {
+            return Err(self.refuse(target));
+        }
+        let mut found = self.inner.importers(target)?;
+        found.files.retain(|file| self.contains(&file.file_path));
+        found.unparsed.retain(|file| self.contains(&file.file_path));
+        Ok(found)
+    }
+
+    fn imports(&self, file: &Path) -> SemanticResult<Vec<Import>> {
+        if !self.contains(file) {
+            return Err(self.refuse(file));
+        }
+        let mut found = self.inner.imports(file)?;
+        found.retain(|import| self.contains(&import.target));
+        Ok(found)
+    }
+
+    fn public_specifiers(&self, file: &Path) -> SemanticResult<Vec<String>> {
+        if !self.contains(file) {
+            return Err(self.refuse(file));
+        }
+        self.inner.public_specifiers(file)
+    }
+
+    fn set_entry_point_rules(&self, rules: Vec<EntryPointRule>) {
+        self.inner.set_entry_point_rules(rules)
+    }
+
+    fn get_entry_points(
+        &self,
+        file_path: &Path,
+        range: ByteRange,
+    ) -> SemanticResult<Vec<EntryPoint>> {
+        if !self.contains(file_path) {
+            return Err(self.refuse(file_path));
+        }
+        self.inner.get_entry_points(file_path, range)
+    }
+
+    fn list_entry_points(&self, language: &str) -> SemanticResult<Vec<FunctionEntryPoints>> {
+        let mut found = self.inner.list_entry_points(language)?;
+        found.retain(|function| self.contains(&function.file_path));
+        Ok(found)
+    }
+
+    fn snapshot_content(&self, file_path: &Path) -> Option<Arc<str>> {
+        if !self.contains(file_path) {
+            return None;
+        }
+        self.inner.snapshot_content(file_path)
     }
 
     fn supports_language(&self, lang: &str) -> bool {

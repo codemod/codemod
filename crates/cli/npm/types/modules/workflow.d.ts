@@ -99,7 +99,12 @@ declare module "codemod:workflow" {
             ? NotJson<"a function">
             : T extends ReadonlySet<unknown>
               ? NotJson<"a Set: use an array">
-              : T extends ReadonlyMap<unknown, unknown>
+              : T extends Date
+                ? NotJson<"a Date: use date.toISOString()">
+                : // A syntax node (its key) or a lookup (its edges): JSON by toJSON.
+                  T extends { toJSON(): unknown }
+                  ? T
+                  : T extends ReadonlyMap<unknown, unknown>
                 ? NotJson<"a Map: use a plain object">
                 : T extends Date
                   ? NotJson<"a Date: use date.toISOString()">
@@ -109,9 +114,14 @@ declare module "codemod:workflow" {
                       ? { [K in keyof T]: JsonCompatible<T[K]> }
                       : NotJson<"not JSON">;
 
-  /** Step results are deeply frozen. */
+  /** Step results are JSON (a value with `toJSON()` is what it returns), deeply frozen. */
   export type Frozen<T> = T extends (...args: never[]) => unknown
     ? T
+    : T extends Date
+      ? T
+      : // What the step recorded: a node's key, a lookup's JSON.
+        T extends { toJSON(): infer J }
+        ? Frozen<J>
     : T extends readonly (infer U)[]
       ? readonly Frozen<U>[]
       : T extends object
@@ -296,10 +306,14 @@ declare module "codemod:workflow" {
      */
     concurrency?: number;
     /**
-     * What `definition()` and `references()` on roots `parse(file)` makes can
-     * find: `"file"` (the default) looks within each file, `"workspace"`
-     * across the selected files of the target (or under `root`), and
-     * `"none"` turns it off. Analysis runs only when they are called.
+     * What the analyses from `"codemod/ast-grep"` can see on roots
+     * `parse(file)` makes: `"file"` (the default) looks within each file,
+     * `"workspace"` across the selected files of the target (or under
+     * `root`), and `"none"` turns it off. Analysis runs only when asked.
+     * `symbols(lang)` and `dataflow(lang)` follow this scope. Code that
+     * imports `callGraph`, `types`, `entryPoints` or `join` gets workspace
+     * analysis without this option, and importing `types` turns the
+     * TypeScript 7 checker on.
      * @experimental
      */
     semanticAnalysis?: SemanticAnalysis;
@@ -319,7 +333,50 @@ declare module "codemod:workflow" {
     | "file"
     | "workspace"
     | "none"
-    | { mode: "file" | "workspace"; root?: string };
+    | { mode: "file" | "workspace"; root?: string }
+    | {
+        mode: "workspace";
+        root?: string;
+        /**
+         * @deprecated Import `types` from `"codemod/ast-grep"` instead.
+         * Types from the TypeScript 7 checker: `types(lang).typeOf`, and
+         * call-graph edges that follow `x.m()` by the type of `x`
+         * (`via: "type"`). Needs `typescript@7.0` in the target's
+         * `node_modules` (or `CODEMOD_TS_API` naming its `tsc`), and a full
+         * install of the target's dependencies before this step for library
+         * types. Off by default.
+         * @experimental
+         */
+        types?: "ts7" | "none";
+        /**
+         * Functions that count as entry points besides the package's
+         * exports: what `entryPoints(lang)` reports.
+         * @experimental
+         */
+        entryPoints?: EntryPointRule[];
+      };
+
+  /**
+   * Functions matching this rule are entry points of its `kind`. A rule
+   * names `exports`, `decorators` or both (a function must match both).
+   *
+   * ```ts
+   * { files: "app/**&#47;route.ts", exports: ["GET", "POST"], kind: "http" }
+   * { decorators: ["*.route", "shared_task"], kind: "handler" }
+   * ```
+   */
+  export interface EntryPointRule {
+    /**
+     * A glob over the path relative to the workspace root. `**` crosses
+     * directories; brackets are literal (`[id]`). Absent: any file.
+     */
+    files?: string;
+    /** Export names (`"default"` for the default export). */
+    exports?: string[];
+    /** Decorator names without arguments; `*` matches any run of characters. */
+    decorators?: string[];
+    kind: string;
+  }
 
   /**
    * Which files `forEachFile` visits, and how: a glob, a list of globs, or an
@@ -1111,6 +1168,34 @@ declare module "codemod:workflow" {
    * the run pauses here until `codemod workflow resume --id <id> --approve`.
    */
   export function approval(message: string): Task<{ approved: true }>;
+
+  /**
+   * Creates a file (or gives an existing one new text), `path` relative to the
+   * target. Only inside a function step or a forEachFile callback: the file is
+   * kept with the step's other changes, so a dry run shows it in the diff and a
+   * real run writes it when the step commits (directories are made).
+   *
+   * @experimental
+   */
+  export function createFile(path: string, text: string): void;
+
+  /**
+   * Asks a person to pick one of `options`; the step's result is the option
+   * picked. Interactive runs ask; unattended runs (`--no-interactive`,
+   * `--control stdio`) take `default`, else the first option. Recorded like
+   * any step, so a resume does not ask again.
+   *
+   * @experimental
+   * @example
+   * ```ts
+   * const mode = await step("Mode", choose("How should we migrate?", ["codemod", "agent"]));
+   * ```
+   */
+  export function choose<const Option extends string>(
+    message: string,
+    options: readonly Option[],
+    opts?: { default?: NoInfer<Option> },
+  ): Task<Option>;
 
   /** What `fail()` takes besides its message. */
   export interface FailOptions {

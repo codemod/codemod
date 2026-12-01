@@ -4,8 +4,9 @@ use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use language_core::{
-    ByteRange, DefinitionOptions, DefinitionResult, ProviderMode, ReferencesResult,
-    SemanticProvider, SemanticResult,
+    ByteRange, CallGraphOptions, CallGraphResult, DefinitionOptions, DefinitionResult, FlowOptions,
+    FlowResult, MutationOptions, MutationsResult, ProviderMode, ReferencesResult, SemanticProvider,
+    SemanticResult,
 };
 use vfs::VfsPath;
 
@@ -38,6 +39,8 @@ use crate::factory::SemanticFactory;
 pub struct LazySemanticProvider {
     inner: OnceLock<Option<Arc<dyn SemanticProvider>>>,
     config: SemanticConfig,
+    /// Set before the provider exists; handed to it when it is created.
+    entry_point_rules: std::sync::Mutex<Vec<language_core::EntryPointRule>>,
 }
 
 impl LazySemanticProvider {
@@ -46,6 +49,7 @@ impl LazySemanticProvider {
         Self {
             inner: OnceLock::new(),
             config,
+            entry_point_rules: Default::default(),
         }
     }
 
@@ -92,6 +96,15 @@ impl LazySemanticProvider {
         Self::new(SemanticConfig::workspace_scope(root))
     }
 
+    /// Workspace scope with a type source (`SemanticTypes::Ts7`: the
+    /// TypeScript 7 checker).
+    pub fn workspace_scope_with_types(
+        root: std::path::PathBuf,
+        types: crate::config::SemanticTypes,
+    ) -> Self {
+        Self::new(SemanticConfig::workspace_scope(root).with_types(types))
+    }
+
     /// Create a lazy provider with WorkspaceScope configuration and a custom virtual filesystem.
     ///
     /// # Arguments
@@ -114,7 +127,18 @@ impl LazySemanticProvider {
             return None;
         }
         self.inner
-            .get_or_init(|| SemanticFactory::create(language, self.config.clone()))
+            .get_or_init(|| {
+                let provider = SemanticFactory::create(language, self.config.clone())?;
+                let rules = self
+                    .entry_point_rules
+                    .lock()
+                    .map(|r| r.clone())
+                    .unwrap_or_default();
+                if !rules.is_empty() {
+                    provider.set_entry_point_rules(rules);
+                }
+                Some(provider)
+            })
             .as_ref()
     }
 
@@ -185,12 +209,144 @@ impl SemanticProvider for LazySemanticProvider {
         }
     }
 
+    fn get_data_flow(
+        &self,
+        file_path: &Path,
+        range: ByteRange,
+        options: FlowOptions,
+    ) -> SemanticResult<FlowResult> {
+        let lang = Self::detect_language(file_path);
+        match self.get_or_init(lang) {
+            Some(provider) => provider.get_data_flow(file_path, range, options),
+            None => Ok(FlowResult::default()), // Unsupported language
+        }
+    }
+
+    fn get_call_graph(
+        &self,
+        file_path: &Path,
+        range: ByteRange,
+        options: CallGraphOptions,
+    ) -> SemanticResult<CallGraphResult> {
+        let lang = Self::detect_language(file_path);
+        match self.get_or_init(lang) {
+            Some(provider) => provider.get_call_graph(file_path, range, options),
+            None => Ok(CallGraphResult::default()), // Unsupported language
+        }
+    }
+
+    fn get_mutations(
+        &self,
+        file_path: &Path,
+        range: ByteRange,
+        options: MutationOptions,
+    ) -> SemanticResult<MutationsResult> {
+        let lang = Self::detect_language(file_path);
+        match self.get_or_init(lang) {
+            Some(provider) => provider.get_mutations(file_path, range, options),
+            None => Ok(MutationsResult::default()), // Unsupported language
+        }
+    }
+
+    fn set_entry_point_rules(&self, rules: Vec<language_core::EntryPointRule>) {
+        if let Some(Some(provider)) = self.inner.get() {
+            provider.set_entry_point_rules(rules.clone());
+        }
+        if let Ok(mut kept) = self.entry_point_rules.lock() {
+            *kept = rules;
+        }
+    }
+
+    fn get_entry_points(
+        &self,
+        file_path: &Path,
+        range: ByteRange,
+    ) -> SemanticResult<Vec<language_core::EntryPoint>> {
+        match self.get_or_init(Self::detect_language(file_path)) {
+            Some(provider) => provider.get_entry_points(file_path, range),
+            None => Err(unsupported_language("entryPoints", file_path)),
+        }
+    }
+
+    fn list_entry_points(
+        &self,
+        language: &str,
+    ) -> SemanticResult<Vec<language_core::FunctionEntryPoints>> {
+        match self.get_or_init(language) {
+            Some(provider) => provider.list_entry_points(language),
+            None => Err(language_core::SemanticError::Unsupported {
+                operation: "entryPoints".to_string(),
+                reason: format!("{language} has no semantic analysis"),
+            }),
+        }
+    }
+
+    fn resolve_module(
+        &self,
+        from_file: &Path,
+        specifier: &str,
+    ) -> SemanticResult<Option<std::path::PathBuf>> {
+        match self.get_or_init(Self::detect_language(from_file)) {
+            Some(provider) => provider.resolve_module(from_file, specifier),
+            None => Err(unsupported_language("resolveModule", from_file)),
+        }
+    }
+
+    fn resolve_export(
+        &self,
+        module_path: &Path,
+        export_name: &str,
+    ) -> SemanticResult<Option<language_core::DefinitionResult>> {
+        match self.get_or_init(Self::detect_language(module_path)) {
+            Some(provider) => provider.resolve_export(module_path, export_name),
+            None => Err(unsupported_language("resolveExport", module_path)),
+        }
+    }
+
+    fn specifier_for(
+        &self,
+        from_file: &Path,
+        target: &Path,
+        options: &language_core::SpecifierOptions,
+    ) -> SemanticResult<Option<String>> {
+        match self.get_or_init(Self::detect_language(from_file)) {
+            Some(provider) => provider.specifier_for(from_file, target, options),
+            None => Err(unsupported_language("specifierFor", from_file)),
+        }
+    }
+
+    fn importers(&self, target: &Path) -> SemanticResult<language_core::ImportersResult> {
+        match self.get_or_init(Self::detect_language(target)) {
+            Some(provider) => provider.importers(target),
+            None => Err(unsupported_language("importers", target)),
+        }
+    }
+
+    fn imports(&self, file: &Path) -> SemanticResult<Vec<language_core::Import>> {
+        match self.get_or_init(Self::detect_language(file)) {
+            Some(provider) => provider.imports(file),
+            None => Err(unsupported_language("imports", file)),
+        }
+    }
+
+    fn public_specifiers(&self, file: &Path) -> SemanticResult<Vec<String>> {
+        match self.get_or_init(Self::detect_language(file)) {
+            Some(provider) => provider.public_specifiers(file),
+            None => Err(unsupported_language("publicSpecifiers", file)),
+        }
+    }
+
     fn notify_file_processed(&self, file_path: &Path, content: &str) -> SemanticResult<()> {
         let lang = Self::detect_language(file_path);
         match self.get_or_init(lang) {
             Some(provider) => provider.notify_file_processed(file_path, content),
             None => Ok(()), // Unsupported language - no-op
         }
+    }
+
+    fn snapshot_content(&self, file_path: &Path) -> Option<std::sync::Arc<str>> {
+        self.get_or_init(Self::detect_language(file_path))?
+            .snapshot_content(file_path)
     }
 
     fn supports_language(&self, lang: &str) -> bool {
@@ -210,6 +366,16 @@ impl SemanticProvider for LazySemanticProvider {
 // OnceLock is already Send + Sync, and Arc<dyn SemanticProvider> is Send + Sync
 unsafe impl Send for LazySemanticProvider {}
 unsafe impl Sync for LazySemanticProvider {}
+
+fn unsupported_language(operation: &str, path: &Path) -> language_core::SemanticError {
+    language_core::SemanticError::Unsupported {
+        operation: operation.to_string(),
+        reason: format!(
+            "no semantic provider handles {} (JavaScript, TypeScript and Python are supported)",
+            path.display()
+        ),
+    }
+}
 
 #[cfg(test)]
 mod tests {

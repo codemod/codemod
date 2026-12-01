@@ -956,9 +956,11 @@ export default function transform() { return null; }
 #[test]
 fn a_yaml_transform_gets_semantic_analysis_and_dry_run_as_before() {
     let transform = r#"
+import { symbols } from "codemod:ast-grep";
+
 export default function transform(root: any, options: any) {
   const use = root.root().find({ rule: { pattern: "console.log($A)" } });
-  const definition = use.getMatch("A").definition();
+  const [definition] = symbols("typescript").definition.get(use.getMatch("A")) ?? [];
   const edit = `// defined: ${definition ? definition.node.text() : "unknown"}\n` + root.root().text();
   return { edit, data: options.dryRun ? "dry run" : "run" };
 }
@@ -985,6 +987,43 @@ export default function transform(root: any, options: any) {
         // The transform ran, and saw whether it was a dry run.
         let result = report.steps[0].result.as_ref().unwrap();
         assert_eq!(result["outputs"], json!([ran]), "{options}: {result}");
+    }
+}
+
+/// `semantic_analysis: { mode: workspace, types: ts7 }` reaches the step as
+/// `types: "ts7"`: `types(lang).typeOf` answers when a checker is around
+/// (`CODEMOD_TS_API`, set in CI), and is null with types off.
+#[test]
+fn a_yaml_transform_can_turn_types_on() {
+    let transform = r#"
+import { types } from "codemod:ast-grep";
+export default function transform(root: any) {
+  const use = root.root().find({ rule: { pattern: "console.log($A)" } });
+  return { edit: null, data: types("typescript").typeOf.get(use.getMatch("A")) ?? null };
+}
+"#;
+    let checker = std::env::var("CODEMOD_TS_API").is_ok_and(|v| !v.is_empty() && v != "off");
+    for (options, expected) in [
+        ("          semantic_analysis: workspace", json!([null])),
+        (
+            "          semantic_analysis:\n            mode: workspace\n            types: ts7",
+            if checker {
+                json!(["number"])
+            } else {
+                json!([null])
+            },
+        ),
+    ] {
+        let h = Harness::new();
+        h.write(
+            "src/a.ts",
+            "const value: number = 1;\nconsole.log(value);\n",
+        );
+        let step = format!("          include: [\"src/**/*.ts\"]\n{options}");
+        let report = js_step(&h, transform, &step);
+        assert!(output(&report).is_ok(), "{options}: {:?}", report.ending);
+        let result = report.steps[0].result.as_ref().unwrap();
+        assert_eq!(result["outputs"], expected, "{options}: {result}");
     }
 }
 
