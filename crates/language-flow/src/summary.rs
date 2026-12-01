@@ -103,13 +103,18 @@ impl FileInfo {
 type Key = (PathBuf, u32);
 /// A cached value and the file content it was computed from.
 type Cached<T> = (Arc<str>, Arc<T>);
+/// The files a summary was computed from, with their content then: the
+/// function's own file and every callee's, through the whole call chain.
+type Read = Arc<[(PathBuf, Arc<str>)]>;
 
 /// Summaries and file info kept between queries, next to the callers table
 /// (cleared with it, when the workspace changes). Each entry remembers the
-/// content it was computed from and is ignored once the file changes.
+/// content it was computed from and is ignored once that changes: for a
+/// summary, the content of every file it read, since a callee's edit can
+/// change what its callers pass through.
 #[derive(Default)]
 pub struct SummaryCache {
-    summaries: RwLock<FxHashMap<Key, Cached<Summary>>>,
+    summaries: RwLock<FxHashMap<Key, (Read, Arc<Summary>)>>,
     files: RwLock<FxHashMap<PathBuf, Cached<FileInfo>>>,
 }
 
@@ -155,9 +160,12 @@ pub(crate) struct Summaries<'h> {
     host: &'h dyn FlowHost,
     single: bool,
     cache: Option<&'h SummaryCache>,
-    local: FxHashMap<Key, Arc<Summary>>,
+    local: FxHashMap<Key, (Read, Arc<Summary>)>,
     files: FxHashMap<PathBuf, Arc<FileInfo>>,
     active: FxHashSet<Key>,
+    /// For each summary being computed (innermost last), the files it has
+    /// read so far.
+    reading: Vec<FxHashMap<PathBuf, Arc<str>>>,
 }
 
 impl<'h> Summaries<'h> {
@@ -169,6 +177,7 @@ impl<'h> Summaries<'h> {
             local: FxHashMap::default(),
             files: FxHashMap::default(),
             active: FxHashSet::default(),
+            reading: Vec::new(),
         }
     }
 
@@ -246,8 +255,10 @@ impl<'h> Summaries<'h> {
     /// caller treats None as "may return anything it is given".
     pub(crate) fn of(&mut self, path: &Path, function: u32) -> Option<Arc<Summary>> {
         let key = (path.to_path_buf(), function);
-        if let Some(found) = self.local.get(&key) {
-            return Some(Arc::clone(found));
+        if let Some((read, found)) = self.local.get(&key) {
+            let (read, found) = (Arc::clone(read), Arc::clone(found));
+            self.note_read(&read);
+            return Some(found);
         }
         let content = self.host.content(path)?;
         if let Some(cache) = self.cache {
@@ -255,11 +266,16 @@ impl<'h> Summaries<'h> {
                 .summaries
                 .read()
                 .get(&key)
-                .filter(|(then, _)| same(then, &content))
-                .map(|(_, summary)| Arc::clone(summary));
-            if let Some(summary) = cached {
-                self.local.insert(key, Arc::clone(&summary));
-                return Some(summary);
+                .map(|(read, summary)| (Arc::clone(read), Arc::clone(summary)));
+            if let Some((read, summary)) = cached {
+                let current = read.iter().all(|(file, then)| {
+                    self.host.content(file).is_some_and(|now| same(then, &now))
+                });
+                if current {
+                    self.note_read(&read);
+                    self.local.insert(key, (read, Arc::clone(&summary)));
+                    return Some(summary);
+                }
             }
         }
         if self.active.contains(&key) || self.active.len() >= MAX_NESTED {
@@ -267,16 +283,31 @@ impl<'h> Summaries<'h> {
         }
         let flow = self.host.flow(path)?;
         self.active.insert(key.clone());
+        self.reading
+            .push(FxHashMap::from_iter([(key.0.clone(), content)]));
         let summary = Arc::new(self.compute(path, &flow, function));
+        let read: Read = self.reading.pop().unwrap_or_default().into_iter().collect();
         self.active.remove(&key);
+        self.note_read(&read);
         if let Some(cache) = self.cache {
             cache
                 .summaries
                 .write()
-                .insert(key.clone(), (content, Arc::clone(&summary)));
+                .insert(key.clone(), (Arc::clone(&read), Arc::clone(&summary)));
         }
-        self.local.insert(key, Arc::clone(&summary));
+        self.local.insert(key, (read, Arc::clone(&summary)));
         Some(summary)
+    }
+
+    /// The summary being computed, if any, depends on these files too.
+    fn note_read(&mut self, read: &[(PathBuf, Arc<str>)]) {
+        if let Some(reading) = self.reading.last_mut() {
+            for (file, content) in read {
+                reading
+                    .entry(file.clone())
+                    .or_insert_with(|| Arc::clone(content));
+            }
+        }
     }
 
     /// Where each argument of `call` lands in `target`. None when it can't
