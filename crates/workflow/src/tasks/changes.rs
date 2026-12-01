@@ -485,6 +485,52 @@ mod containment_tests {
     }
 }
 
+#[cfg(all(test, unix))]
+mod partial_write_tests {
+    use super::*;
+
+    #[test]
+    fn a_write_that_fails_partway_is_rolled_back() {
+        if std::env::var_os("PARTIAL_WRITE_CHILD").is_none() {
+            // Run again in a process that cannot write past 1 KiB, with
+            // SIGXFSZ ignored so the write fails (EFBIG) instead of killing it.
+            // Its output is piped: the limit would also stop it writing to a
+            // file it inherited.
+            let child = std::process::Command::new("bash")
+                .arg("-c")
+                .arg(r#"ulimit -f 1; trap '' XFSZ; exec "$0" --exact tasks::changes::partial_write_tests::a_write_that_fails_partway_is_rolled_back --nocapture"#)
+                .arg(std::env::current_exe().unwrap())
+                .env("PARTIAL_WRITE_CHILD", "1")
+                .output()
+                .unwrap();
+            assert!(
+                child.status.success(),
+                "{}{}",
+                String::from_utf8_lossy(&child.stdout),
+                String::from_utf8_lossy(&child.stderr)
+            );
+            return;
+        }
+        let target = tempfile::tempdir().unwrap();
+        let original = "{\"a\": 1}\n";
+        fs::write(target.path().join("config.json"), original).unwrap();
+        let planned = [PlannedChange {
+            path: "config.json".into(),
+            original: original.into(),
+            change: Change::Edit("x".repeat(64 * 1024)),
+        }];
+
+        assert!(apply(target.path(), &planned).is_err());
+        let now = fs::read_to_string(target.path().join("config.json")).unwrap();
+        assert_eq!(
+            now,
+            original,
+            "left with {} bytes of the new text",
+            now.len()
+        );
+    }
+}
+
 /// How to take one applied operation back.
 enum Undo {
     /// Put this text back (the file was overwritten or removed).
@@ -565,11 +611,13 @@ fn apply_steps(
             rewritten.insert(to);
             continue;
         }
-        fs::write(&full, text).map_err(|e| format!("{}: {e}", full.display()))?;
+        // Recorded before writing: `fs::write` empties the file first, so a
+        // write that fails part-way still has to be taken back.
         undo.push(match before {
-            Some(original) => Undo::Restore(full, original.to_string()),
-            None => Undo::Remove(full),
+            Some(original) => Undo::Restore(full.clone(), original.to_string()),
+            None => Undo::Remove(full.clone()),
         });
+        fs::write(&full, text).map_err(|e| format!("{}: {e}", full.display()))?;
         rewritten.insert(to);
     }
     for plan in planned {
