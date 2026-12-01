@@ -60,13 +60,13 @@ The workflow engine handles the complexity of coordinating transformations:
 
 <Steps>
   <Step title="Choose a codemod">
-    Navigate to **[Campaigns](https://app.codemod.com/workflows/create/registry)** and click **Create Campaign**. Search the [Codemod Registry](https://go.codemod.com/registry) by name or keyword, then select the codemod you want to run. Use the version picker to choose a specific version or default to the latest.
+    Select your organization, open **Campaigns**, and choose **Create Campaign**, or open the [Campaign creation form](https://app.codemod.com/workflows/create/registry) directly. Search the [Codemod Registry](https://go.codemod.com/registry) by name or keyword, then select the codemod you want to run. Use the version picker to choose a specific version or default to the latest.
 
-    Pro codemods are available to Pro and Enterprise plan customers.
+    If the package has multiple workflows, select the **Workflow variant** before configuring parameters. Each variant has its own steps and parameters. Confirm that your account can run the selected package.
   </Step>
 
   <Step title="Select target repositories">
-    Open the repository selector and choose the repository or repositories from your connected GitHub or GitLab accounts.
+    Open the repository selector and choose repositories or repository groups from your connected GitHub or GitLab accounts. Review the resolved repository selection before starting.
 
     <Info>
       Codemod needs access to your repositories via the [GitHub App](/enterprise/integrations/github) or [GitLab integration](/enterprise/integrations/gitlab). If no repositories appear, connect your account first.
@@ -82,7 +82,7 @@ The workflow engine handles the complexity of coordinating transformations:
     - Pass API keys or tokens needed by the transformation
 
     <Tip>
-      Use the value reference button to insert organization-level secrets (e.g., `${secrets.apiKey}`) instead of hardcoding sensitive values.
+      Use the value reference button to insert organization-level secrets (e.g., `${secrets.API_KEY}`) instead of hardcoding sensitive values. Set up [organization values and secrets](#secrets-management) first.
     </Tip>
 
     The parameters you configure here are accessible at every stage of the workflow:
@@ -169,12 +169,12 @@ Click **View Logs** on any task to open the log panel. Logs stream in real-time 
 
 Tasks move through simple status states like `Todo`, `In Review`, `Done`, or `Won't Do`, which you can update from the status dropdown.
 
-If a task fails (e.g. a network timeout or build error), you can re-run it individually from the task's dropdown menu without re-running the entire Campaign. Only tasks in a failed or errored state can be re-run.
+Use **Retry** in an eligible task's menu to run it again without restarting the entire Campaign. Retry is available for previously triggered tasks and tasks marked Done, Failed, or Closed, provided they are not processing, in progress, or queued and the Campaign is not archived. Retrying completed work can repeat its side effects; review existing branches, PRs, and external actions first.
 
-To stop an active run, click **Cancel Run**. Completed tasks are not affected, but in-flight tasks will be terminated.
+For a running task, choose **Cancel** from its menu. This cancels the associated **workflow run**, not just the selected task. The run is marked Canceled and its trigger-linked tasks are marked Failed.
 
 <Warning>
-  Cancelling is immediate. In-flight tasks may leave partial changes. You can re-run individual tasks afterward.
+  Cancellation does not undo commits, pull requests, or other side effects already produced. Worker stop timing can vary. Inspect the run's logs and repository state before retrying eligible tasks.
 </Warning>
 
 ### Pull request checks and auto-heal
@@ -193,14 +193,18 @@ Recovery status appears inline with the PR checks. When available, use **View ag
 
 ## Project management integration
 
-Link a Campaign to a Jira epic for bidirectional task sync. When task statuses change in Codemod, they update in your project management tool, and vice versa.
+Link a Campaign to a **Jira Project** and choose a **Jira Issue Type**. Linking creates mapped Jira issues for Campaign tasks; it does not select an existing parent epic. Configure the [Jira webhook](/enterprise/integrations/jira#webhook-configuration-recommended) for inbound status updates.
 
 | Campaign status | Jira status |
 |-----------------|----------------------|
 | Todo            | To Do                |
-| In Review       | In Progress          |
+| In Progress     | In Progress          |
+| In Review       | In Review            |
 | Done            | Done                 |
+| Closed          | Closed               |
 | Won't Do        | Won't Do             |
+
+Outbound sync requires an available Jira transition to the mapped destination name. Custom statuses may not match; unknown inbound names fall back to Todo. Review your Jira workflow and a mapped task before relying on status sync for reporting.
 
 <CardGroup cols={2}>
   <Card title="Set up Jira" icon="jira" href="/enterprise/integrations/jira">
@@ -241,9 +245,13 @@ Parameters can control conditional execution within workflows:
 ### Secrets management
 
 For workflows that need API keys, tokens, or other credentials:
-1. Store secrets at the organization level in Codemod
-2. Reference them in parameters using `${secrets.secretName}`
-3. Secrets are injected at runtime and never exposed in logs
+1. Open **Organization Settings**, find **Organization values**, and use **Add value** to create a secret, such as `API_KEY`.
+2. Reference it in parameters using `${secrets.API_KEY}` or the reference picker. Names must start with an uppercase letter and contain only uppercase letters, numbers, and underscores.
+3. Use ordinary variables for non-sensitive configuration, referenced as `${org.VALUE_NAME}`; use secrets for credentials.
+
+Supported workflow logging masks known raw secret values. This is not a guarantee for encoded, split, or derived values. Do not print credentials, include them in command output, or copy them into support messages. Inspect logs carefully before sharing them.
+
+If the workflow also needs a private registry or external API, configure [hosted workflow network access](/enterprise/network-access). Allowing a hostname and supplying credentials are separate requirements; a secret does not grant network access.
 
 <Card title="Parameter Reference" icon="sliders" href="/community/workflows/reference#parameters">
   Complete parameter schema options and access patterns.

@@ -35,8 +35,8 @@ Repository scope follows the app context: the active organization when one is se
     When some repositories are already searchable, use **Add repositories** to index more without leaving the search studio.
   </Step>
 
-  <Step title="Choose a mode and write a query">
-    Pick **Pattern**, **Regex**, or **YAML**, then enter the query. Optionally narrow by language, repository, and path filter.
+  <Step title="Write a query">
+    Enter a code pattern in the unified search box. Add inline language, repository, and path filters. Use quoted text or the **Exact text** toggle for literal text, `/expression/` for regex, or the **YAML rule** control for a full ast-grep rule.
   </Step>
 
   <Step title="Review matches">
@@ -46,17 +46,33 @@ Repository scope follows the app context: the active organization when one is se
 
 ## Query modes
 
-| Mode | Use when | Example |
+The search box recognizes the query syntax below; it is not a separate Pattern/Regex/YAML picker. The MCP API still uses the explicit `pattern`, `regex`, and `yaml` mode values.
+
+| Query | Use when | Example |
 | ---- | -------- | ------- |
-| **Pattern** | You want structural matches with ast-grep pattern syntax and metavariables | `console.log($$$ARGS)` |
-| **Regex** | You want text, names, or messages (PostgreSQL regular expressions) | `class\s+StandardScaler` |
-| **YAML** | You need a full ast-grep rule with `language` and `rule` (optional `constraints` / `utils`) | A single YAML document containing `language` and `rule` |
+| **Pattern** | You want structural matches with ast-grep pattern syntax and metavariables | `console.log($$$ARGS) lang:ts` |
+| **Exact text** | You want a literal string rather than syntax matching | `"TODO: remove"` |
+| **Regex** | You want textual patterns using Rust regex syntax | `/class\s+StandardScaler/` |
+| **YAML** | You need a full ast-grep rule with `language` and `rule` (optional `constraints` / `utils`) | Use **YAML rule** to edit the rule; keep filters in the search box |
 
 <Tip>
   Prefer **Pattern** for source-code searches and **YAML** for multi-condition or constrained ast-grep rules. Use **Regex** when the target is genuinely textual, the language parser is unsupported, or a precise ast-grep query cannot be formed.
 </Tip>
 
-Pattern and YAML run through Codemod's indexed ast-grep engine. Regex runs as a PostgreSQL regular expression against decrypted snapshot content inside the database. Interactive Grep does not execute user-authored JavaScript.
+Pattern and YAML use ast-grep matching over indexed snapshots. Regex searches run in Codemod's Grep search service using Rust's `regex` engine, not PostgreSQL or JavaScript regex. Lookaround and backreferences are unsupported. Use `i` for case-insensitive matching, `m` for line-oriented `^`/`$` anchors, `s` for dot matching newlines, and `x` for extended whitespace mode, for example `/^import\s/m`. Without `m`, `^` and `$` anchor the whole file. Interactive Grep does not execute user-authored JavaScript.
+
+### Query cheat sheet
+
+| Goal | Search box input |
+| --- | --- |
+| Structural calls in TypeScript | `console.log($A) lang:ts` |
+| Limit to a repository | `requests.get($URL, verify=False) lang:py repo:acme/api` |
+| Exclude test files | `useEffect($FN, []) -path:**/*.test.ts` |
+| Case-insensitive text pattern | `/deprecated/i path:src/**` |
+| Files with a call but without a literal string | `` lang:ts `fetch($U)` AND NOT "AbortController" `` |
+| Either of two call patterns | `` (`axios.get($$$)` OR `axios.post($$$)`) lang:ts `` |
+
+In combined queries, wrap code patterns in backticks, text in double quotes, and regex in slashes. Uppercase `AND`, `OR`, and `NOT` combine file-level conditions. For relationships between matched syntax nodes, the query language also supports `inside`, `has`, and `where`; use a YAML rule when you need a larger reusable rule definition.
 
 ## Filters
 
@@ -65,6 +81,19 @@ Pattern and YAML run through Codemod's indexed ast-grep engine. Regex runs as a 
 - **Path**: optional `glob`, `contains`, `prefix`, or `basename` filter to limit which files are considered.
 
 YAML mode uses the language declared in the YAML document. That top-level `language` is authoritative for the rule.
+
+## Indexing, freshness, and retained snapshots
+
+Open **Repositories → Indexing** to manage indexing policy in your current personal or organization context. The default cadence is Daily; the UI also offers Weekly and Every commit. Periodic captures use the latest default-branch commit, not every intervening commit. Every commit follows new default-branch pushes. The OAuth settings API additionally accepts Monthly.
+
+- Personal owners and organization Developers/Admins can request indexing. Viewers cannot. Changing cadence or deleting a retained snapshot requires the personal owner or an organization Admin.
+- A requested branch-head commit is not necessarily searchable yet. Wait for capture to finish and check the published indexed commit before treating results as current.
+- Retained snapshots remain available until explicitly deleted. With OAuth, `grep_list_snapshots` lists captures and their commit SHAs; use an exact returned SHA for historical searches. `grep_repository_status` reports requested capture progress, while `grep_list_repositories` reports searchable state.
+- Use `grep_get_settings` to check your indexing and management permissions. An OAuth scope authorizes a class of calls; it does not override app roles or repository access.
+
+<Warning>
+  Deleting a retained snapshot makes that snapshot, its source ranges, and existing cursors inaccessible. Deleting the indexed head makes latest search unavailable until an explicit new capture completes. This is an access consequence, not a promise of immediate physical erasure. Review the exact repository and commit before confirming deletion.
+</Warning>
 
 ## Results
 
@@ -107,7 +136,7 @@ Authenticate with a Codemod API key that has **Use Grep** enabled, or with OAuth
 }
 ```
 
-API keys expose Grep read tools only (`grep_list_repositories`, `grep_search`, `grep_read_ranges`, and related Grep reads). OAuth can also index and create Insights dashboards when scopes allow. Index repositories in the Grep UI (or with `grep_index_*` under OAuth) before searching from an MCP client.
+API keys expose exactly four tools: `grep_list_repositories`, `grep_search`, `grep_multi_search`, and `grep_read_ranges`. Other reads, such as files, dependencies, settings, and retained snapshots, require OAuth. OAuth can also request indexing, change policy, delete snapshots, and create Insights dashboards when scopes and app roles allow. Index repositories in the Grep UI (or with `grep_index_repository` / `grep_index_repositories` under OAuth) before searching from an MCP client.
 
 Store the key in a secret or environment variable. Do not commit it into MCP configuration files.
 
@@ -173,7 +202,7 @@ After creation, the dashboard is a normal Insights dashboard: you can edit widge
 </Tip>
 
 <Note>
-  Regex dashboards use Insights/JSSG regex semantics, which can differ slightly from interactive Grep's PostgreSQL regex results.
+  Regex dashboards use Insights/JSSG regex semantics, which can differ from interactive Grep's Rust regex engine. Preview the generated widget before relying on its totals, especially when the expression uses flags or anchors.
 </Note>
 
 ## Troubleshooting

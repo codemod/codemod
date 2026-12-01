@@ -46,12 +46,20 @@ Check these first:
 
 Preview each query-backed widget before you save, so you can see real results and fix errors early.
 
+### Choose a sample or a full run
+
+For an exploratory question, `insights_dashboard_start_widget_preview` evaluates a bounded sample on existing indexed snapshots. `insights_dashboard_resume_widget_preview` continues the same sample within its original budget. A completed sample means sampling stopped, not that all selected files were checked.
+
+Inspect the matching-file evidence and coverage before drawing a conclusion. A Smart score is not calibrated confidence, and sample recall is unknown. No matches, skipped files, missing access, and computation errors mean different things; an empty or failed sample does not prove absence.
+
+When you want results across the full selected scope, deliberately choose a full run with `insights_dashboard_preview_widget`. A full run does not save the widget and can still report skipped files or classification errors. For point-in-time Smart results, continuing with the preview session preserves the query and frozen snapshots rather than silently evaluating newer code.
+
 <Steps>
-  <Step title="Preview the widget">
-    `insights_dashboard_preview_widget` waits up to 90 seconds and returns `ready`, `error`, or `pending`. If it returns `pending`, wait, then ask the assistant to check again. Don't start a new preview of the same widget.
+  <Step title="Run the chosen preview">
+    Start with a bounded sample for exploration, or a full run for full-scope results. The full-run tool waits up to 90 seconds and returns `ready`, `error`, or `pending`. Pending work is not a result: wait for the returned retry timing, then continue the same session or query. Don't restart the preview to bypass capacity limits.
   </Step>
   <Step title="Save the widget as previewed">
-    Ask the assistant to save the widget exactly as you previewed it. If it changes the code or query names, preview it again before saving.
+    Check the preview's data and any query errors, not just its status or title. Save the widget exactly as you previewed it. If it changes the code or query names, preview it again before saving. A sample is not a substitute for full totals.
   </Step>
   <Step title="Check the saved dashboard">
     Ask the assistant to read the dashboard with `insights_dashboard_get` and check each widget's status.
@@ -60,7 +68,7 @@ Preview each query-backed widget before you save, so you can see real results an
 
 | Status | What it means | What to do |
 | --- | --- | --- |
-| `ready` | The widget has a computed result. | Use the result. |
+| `ready` | The widget has a computed result. | Check coverage and query diagnostics before using the total. |
 | `stale` | The widget changed after its result was computed. | Preview the widget to get current values. |
 | `no-saved-result` | Nothing has been computed yet. This doesn't mean zero. | Open the dashboard in the app or preview the widget. |
 | `unavailable` | The result couldn't be loaded. | Read the error details, fix the input or access problem, and preview again. |

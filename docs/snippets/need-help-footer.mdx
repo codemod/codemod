@@ -1,8 +1,7 @@
-export const NeedHelpFooter = ({ provider, troubleshootingText = "troubleshooting steps" }) => {
+export const NeedHelpFooter = ({ provider, troubleshootingHref }) => {
   return (
     <p>
-      <strong>Need help?</strong> If you encounter any issues setting up the {provider} integration, please contact our support team or visit our documentation for {troubleshootingText}.
+      <strong>Need help?</strong> For the {provider} integration, {troubleshootingHref && <><a href={troubleshootingHref}>check the troubleshooting steps</a> or </>}<a href="https://codemod.com/contact">contact the Codemod team</a>. You can also ask in the <a href="https://go.codemod.com/community">Slack community</a>. Do not include tokens or webhook secrets in support messages.
     </p>
   );
 };
-

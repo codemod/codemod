@@ -1,6 +1,7 @@
 ---
 title: "Smart (Jev-powered) queries"
 sidebarTitle: "Smart (Jev-powered) queries"
+description: "Classify indexed files with natural-language criteria and interpret score thresholds, coverage, and breakdowns."
 ---
 
 Smart queries count files that match a natural-language description of a code characteristic. Use them when you want a file-count signal for security smells, environment-variable usage, missing error handling, or similar characteristics before you have an exact ast-grep rule or JSSG metric.
@@ -24,7 +25,7 @@ Smart is an Insights query source over indexed repository snapshots. It is not a
     Click **Run** to draft match rules, probability, globs, and group-by from your prompt. **Run** does not execute analysis. If you edit the prompt while interpret is running, Codemod discards the draft result.
   </Step>
   <Step title="Tune probability and match rules">
-    Set **Probability** to Low (60%), Medium (85%, default), or High (90%). Only files at or above that confidence count as matches. Optionally add **Match rules** for "Count as a match when" and "Do not match when".
+    Set **Probability** to Low (60%), Medium (85%, default), or High (90%). Despite the UI label, this is a model-score cutoff, not calibrated confidence, precision, or recall. Only files whose score reaches the cutoff count as matches. Optionally add **Match rules** for "Count as a match when" and "Do not match when".
   </Step>
   <Step title="Select repositories and breakdowns">
     Choose repositories, optional include and exclude globs, and group-by dimensions. Save the widget. Smart widgets show **Analyzing code** with progress such as `N of M checks` while file judgments run.
@@ -34,7 +35,7 @@ Smart is an Insights query source over indexed repository snapshots. It is not a
 | Configuration | Description |
 |---|---|
 | **Prompt** | Natural-language description of the file characteristic (up to 4,000 characters). You can bind a dashboard **String** template variable instead of a fixed prompt. |
-| **Probability** | Minimum match confidence: Low `60%`, Medium `85%` (default), or High `90%` |
+| **Probability** | Model-score cutoff: Low `60%`, Medium `85%` (default), or High `90%`. An `85%` cutoff does not mean 85% accuracy or coverage |
 | **Match rules** | Optional include and exclude criteria that refine what counts as a match |
 | **Select** | File count only |
 | **Repository** | One or more repositories, or a repository template variable |
@@ -55,6 +56,8 @@ Smart is an Insights query source over indexed repository snapshots. It is not a
 - Changing the prompt or match rules invalidates cached judgments. Changing **Probability**, globs, or group-by reuses existing judgments for the same matcher.
 
 ## Example recipes
+
+For an environment-variable inventory, start with "Find files that read environment variables" and group a table by file path. Review the matching files against your criteria and check skipped/error counts before using the total. If the sample counts documentation examples you meant to exclude, refine the match rules or path filters. An empty sample does not prove that no matching files exist, and increasing the score cutoff does not establish better recall.
 
 - **Security breakdown** — prompt for insecure patterns, group by the **OWASP 2025** semantic category in a table widget.
 - **Environment usage** — prompt for environment-variable reads, group by file path.

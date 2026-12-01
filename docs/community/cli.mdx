@@ -27,7 +27,7 @@ npx codemod workflow run -w ./my-package/
 ### Quick Testing Commands (Development)
 ```bash
 # Test a jssg transform directly
-npx codemod jssg run ./transform.ts ./src --language tsx
+npx codemod jssg run ./transform.ts --target ./src --language tsx
 
 # Test jssg transform with fixtures
 npx codemod jssg test ./transform.ts --language tsx
@@ -448,15 +448,27 @@ npx codemod <package-name>
 Resume a paused workflow.
 
 ```bash
-npx codemod workflow resume -i <ID> [-t <TASK>] [--trigger-all]
+npx codemod workflow resume -w workflow.yaml -i <run-id> --trigger-all
+# Or select a task (repeat --tasks_ids for more tasks)
+npx codemod workflow resume -w workflow.yaml -i <run-id> --tasks_ids <task-uuid>
 ```
+
+Use the workflow file or package directory you ran originally. The run command prints the run ID; `npx codemod workflow status -i <run-id>` lists task IDs.
+
+<ResponseField name="-w, --workflow <PATH>" type="string" required>
+  Workflow file or package directory.
+</ResponseField>
 
 <ResponseField name="-i, --id <ID>" type="string" required>
   Workflow run ID.
 </ResponseField>
 
-<ResponseField name="-t, --task <TASK>" type="string">
+<ResponseField name="--tasks_ids <TASK>" type="string">
   Task ID to trigger (can be specified multiple times).
+</ResponseField>
+
+<ResponseField name="-t, --target <PATH>" type="string">
+  Target codebase path (default: current directory), not a task selector.
 </ResponseField>
 
 <ResponseField name="--trigger-all" type="boolean">
@@ -564,8 +576,9 @@ jssg is the **primary transformation engine** for Codemod. These commands let yo
 
 **When NOT to use**:
 - ❌ Multi-step transformations → use `codemod workflow`
-- ❌ Parameterized transforms → use `codemod workflow` with `--param`
 - ❌ Production deployments → use `codemod workflow` for orchestration
+
+Single transforms can receive parameters through repeated `--param KEY=VALUE` options.
 
 <Tip>
   For production, embed your jssg transform in a workflow using a `js-ast-grep` step. See [Workflow Reference: JSSG Step](/community/workflows/reference#jssg-step).
@@ -579,7 +592,7 @@ jssg is the **primary transformation engine** for Codemod. These commands let yo
   </Step>
   <Step title="Run your codemod">
     ```bash
-    npx codemod jssg run my-codemod.js ./src --language javascript
+    npx codemod jssg run my-codemod.js --target ./src --language javascript
     ```
   </Step>
   <Step title="Test your codemod">
@@ -619,31 +632,23 @@ jssg is the **primary transformation engine** for Codemod. These commands let yo
 Run a JS ast-grep (jssg) codemod.
 
 ```bash
-npx codemod jssg run <codemod_file> <target_directory> [options]
+npx codemod jssg run <codemod_file> --language <LANG> [--target <PATH>] [options]
 ```
 
 <ResponseField name="codemod_file" type="string" required>
   Path to the JS ast-grep (jssg) codemod file (JS/TS).
 </ResponseField>
 
-<ResponseField name="target_directory" type="string" required>
-  Directory to apply the codemod to.
+<ResponseField name="-t, --target <PATH>" type="string">
+  Target path to apply the codemod to (default: current directory).
 </ResponseField>
 
 <ResponseField name="--language <LANG>" type="string" required>
   Target language (e.g., `javascript`, `typescript`, `python`, `java`, `cpp`, `php`, `kotlin`, `json`, `yaml`, `xml`, `toml`, etc.).
 </ResponseField>
 
-<ResponseField name="--extensions <ext1,ext2>" type="string">
-  Comma-separated list of file extensions to process.
-</ResponseField>
-
-<ResponseField name="--no-gitignore" type="boolean">
-  Do not respect `.gitignore` files.
-</ResponseField>
-
-<ResponseField name="--include-hidden" type="boolean">
-  Include hidden files and directories in the scan.
+<ResponseField name="--param KEY=VALUE" type="string">
+  Pass a transform parameter. Repeat for multiple parameters. For file selection with `include`/`exclude` globs, use a workflow's `js-ast-grep` step.
 </ResponseField>
 
 <ResponseField name="--max-threads <N>" type="number">
@@ -651,7 +656,7 @@ npx codemod jssg run <codemod_file> <target_directory> [options]
 </ResponseField>
 
 <ResponseField name="--dry-run" type="boolean">
-  Perform a dry-run to see the changes without applying them.
+  Preview transform changes. This does not undo network requests or subprocess side effects when those capabilities are explicitly granted; see [Security & Capabilities](/community/jssg/security).
 </ResponseField>
 
 **`jssg test`**
@@ -659,7 +664,7 @@ npx codemod jssg run <codemod_file> <target_directory> [options]
 Test a JS ast-grep(jssg) codemod using before/after fixtures. Supports both single-file `input.*`/`expected.*` cases and directory snapshot fixtures using `input/` + `expected/`.
 
 ```bash
-npx codemod jssg test <codemod_file> [options]
+npx codemod jssg test <codemod_file> [test_directory] [options]
 ```
 
 <ResponseField name="codemod_file" type="string" required>
@@ -670,8 +675,8 @@ npx codemod jssg test <codemod_file> [options]
   Target language (e.g., `javascript`, `typescript`, `python`, `java`, `cpp`, `php`, `kotlin`, `json`, `yaml`, `xml`, `toml`, etc.).
 </ResponseField>
 
-<ResponseField name="--test-directory" type="string">
-  The parent directory containing your test case subdirectories (default: `"tests"`). Do not pass a specific test case subdirectory — use `--filter` instead.
+<ResponseField name="test_directory" type="string">
+  Optional positional parent directory containing your test case subdirectories (default: `"tests"`). For example: `npx codemod jssg test ./transform.ts ./tests --language tsx`. Do not pass a specific test case subdirectory — use `--filter` instead.
 </ResponseField>
 
 <ResponseField name="--filter" type="string">

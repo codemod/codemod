@@ -1,24 +1,25 @@
 Add team members to your organization to collaborate on migrations and control access to Campaigns and Insights.
 
 <Note>
-  If your organization uses [SAML SSO](/enterprise/saml#user-provisioning-and-access-control), users are provisioned automatically on first login (JIT) and access is controlled through your IdP — you do not need to invite them manually. Use the steps below to manage roles for users who already exist, or to invite users when SSO is not in use.
+  The Members page manages existing members; it does not provide a manual invitation flow. GitHub organization membership sync and [SAML SSO just-in-time provisioning](/enterprise/saml#user-provisioning-and-access-control) are supported onboarding paths. For GitLab organizations without SSO, [contact the Codemod team](https://codemod.com/contact) to confirm your onboarding path.
 </Note>
 
 <Steps>
-  <Step title="Navigate to Organization Settings">
-    Go to **Organization Settings** → **Members** in the Codemod app.
+  <Step title="Onboard through your organization provider">
+    For GitHub-connected organizations, add the user to the GitHub organization and have them sign in with GitHub to synchronize membership. For SAML, assign the user to the Codemod app in your IdP and have them sign in through SSO.
+
+    Configuring SSO does not disable other login methods. See [Require SSO](/enterprise/saml#require-sso-for-all-members) before relying on SSO-only access.
   </Step>
 
-  <Step title="Invite team members">
-    Click **Invite Members** and enter the email addresses of team members you want to add.
+  <Step title="Navigate to Organization Settings">
+    As an organization Admin, open **Organization Settings** → **Members** and confirm the user appears.
   </Step>
 
   <Step title="Assign roles">
     Assign one of the following roles to each team member:
     
     - **Admin**: Full access to organization settings and features
-    - **Member**: Can create and manage Campaigns, view Insights
+    - **Developer**: Can create and manage Campaigns and Insights
     - **Viewer**: Read-only access to Campaigns and Insights
   </Step>
 </Steps>
-

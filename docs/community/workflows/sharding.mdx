@@ -218,8 +218,12 @@ Custom shard functions run in the jssg engine with full access to:
 - **`codemod:ast-grep`** — Parse files, match patterns, navigate ASTs. Useful for building dependency graphs from import statements.
 - **`codemod:workflow`** — Types (`ShardInput`, `ShardResult`) and state management APIs.
 
+The following is an illustrative dependency-graph fragment, not a complete shard function. Supply your own `graph` representation and `groupAndPack` implementation, including import-path resolution and graph edges.
+
 ```typescript
 import { parse } from "codemod:ast-grep";
+import { readFileSync } from "fs";
+import { join } from "path";
 import type { ShardInput, ShardResult } from "codemod:workflow";
 
 export default function shard(input: ShardInput): ShardResult[] {
@@ -227,7 +231,8 @@ export default function shard(input: ShardInput): ShardResult[] {
 
   // Use ast-grep to parse imports and build a dependency graph
   for (const file of files) {
-    const root = parse("tsx", targetDir + "/" + file);
+    const source = readFileSync(join(targetDir, file), "utf-8");
+    const root = parse("tsx", source);
     const imports = root.root().findAll({
       rule: { kind: "string_fragment", inside: { kind: "import_statement" } },
     });
@@ -253,5 +258,4 @@ When the target repo changes (files added, moved, or deleted), retry the evaluat
 This means re-running the shard step never disrupts work that's already in flight.
 
 For custom shard functions, the engine passes `previousShards` in the input so the function can implement its own incremental logic.
-
 
