@@ -1,4 +1,4 @@
-from lib import Repo, audit, by_name, collect, first, identity, options, save
+from lib import Repo, appended, audit, by_name, collect, first, identity, options, save, yielded
 
 
 def local(text):
@@ -28,3 +28,5 @@ def passes(user):
     same = Repo.same(user)
     save(user)
     trimmed = local(user)
+    generated = yielded(user)
+    collected = appended(user)

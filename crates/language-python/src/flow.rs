@@ -250,6 +250,15 @@ impl<'s> Builder<'s> {
         self.scopes.last().and_then(|scope| scope.function)
     }
 
+    /// `value` comes out of the enclosing function: returned, or yielded
+    /// (a generator's yielded values come out through its result).
+    fn returned(&mut self, value: u32) {
+        if let Some(function) = self.function() {
+            let node = self.flow.functions[function as usize].node;
+            self.edge(value, node, FlowEdgeKind::Return);
+        }
+    }
+
     /// The class whose body is the innermost scope.
     fn class_scope(&self) -> Option<u32> {
         self.scopes
@@ -401,10 +410,7 @@ impl<'s> Builder<'s> {
             Stmt::Return(ret) => {
                 if let Some(value) = &ret.value {
                     let value = self.expr(value);
-                    if let Some(function) = self.function() {
-                        let node = self.flow.functions[function as usize].node;
-                        self.edge(value, node, FlowEdgeKind::Return);
-                    }
+                    self.returned(value);
                 }
             }
             Stmt::Delete(delete) => {
@@ -1103,6 +1109,7 @@ impl<'s> Builder<'s> {
                 if let Some(value) = &yield_expr.value {
                     let value = self.expr(value);
                     self.edge(value, index, FlowEdgeKind::Derive);
+                    self.returned(value);
                 }
                 index
             }
@@ -1110,6 +1117,7 @@ impl<'s> Builder<'s> {
                 let value = self.expr(&yield_from.value);
                 let index = self.describe(range, FlowNodeKind::Expression, None);
                 self.edge(value, index, FlowEdgeKind::Derive);
+                self.returned(value);
                 index
             }
             Expr::Named(named) => {

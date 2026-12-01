@@ -43,3 +43,14 @@ class Repo:
     @staticmethod
     def same(value):
         return value
+
+
+
+def yielded(value):
+    yield value
+
+
+def appended(value):
+    out = []
+    out.append(value)
+    return out

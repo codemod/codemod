@@ -60,6 +60,8 @@ const cases = [
   ["a method's self is skipped when arguments land", "repo.get(user)", "carries"],
   ["a static method has no self", "Repo.same(user)", "carries"],
   ["a value stored outside the callee does not come back", "save(user)", "stop"],
+  ["a generator's yielded values come out through its result", "yielded(user)", "carries"],
+  ["a value added to a local list by a method comes back with it", "appended(user)", "carries"],
 ];
 for (const [name, call, expected] of cases) {
   test(name, (root) => {
