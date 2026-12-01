@@ -60,10 +60,14 @@ declare module "codemod:workflow" {
         T
     ] extends [
         JsonValue | undefined | void
-    ] ? T : T extends string | number | boolean | null | undefined | void ? T : T extends PromiseLike<unknown> ? NotJson<"a Promise: await it first"> : T extends (...args: never[]) => unknown ? NotJson<"a function"> : T extends ReadonlySet<unknown> ? NotJson<"a Set: use an array"> : T extends ReadonlyMap<unknown, unknown> ? NotJson<"a Map: use a plain object"> : T extends Date ? NotJson<"a Date: use date.toISOString()"> : T extends RegExp ? NotJson<"a RegExp: use its source string"> : T extends object ? {
+    ] ? T : T extends string | number | boolean | null | undefined | void ? T : T extends PromiseLike<unknown> ? NotJson<"a Promise: await it first"> : T extends (...args: never[]) => unknown ? NotJson<"a function"> : T extends ReadonlySet<unknown> ? NotJson<"a Set: use an array"> : T extends Date ? NotJson<"a Date: use date.toISOString()"> : T extends {
+        toJSON(): unknown;
+    } ? T : T extends ReadonlyMap<unknown, unknown> ? NotJson<"a Map: use a plain object"> : T extends Date ? NotJson<"a Date: use date.toISOString()"> : T extends RegExp ? NotJson<"a RegExp: use its source string"> : T extends object ? {
         [K in keyof T]: JsonCompatible<T[K]>;
     } : NotJson<"not JSON">;
-    export type Frozen<T> = T extends (...args: never[]) => unknown ? T : T extends readonly (infer U)[] ? readonly Frozen<U>[] : T extends object ? {
+    export type Frozen<T> = T extends (...args: never[]) => unknown ? T : T extends Date ? T : T extends {
+        toJSON(): infer J;
+    } ? Frozen<J> : T extends readonly (infer U)[] ? readonly Frozen<U>[] : T extends object ? {
         readonly [K in keyof T]: Frozen<T[K]>;
     } : T;
     const taskResult: unique symbol;
