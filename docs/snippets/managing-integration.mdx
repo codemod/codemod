@@ -1,13 +1,18 @@
-export const ManagingIntegration = ({ provider, settingsPath = "Settings → Integrations", actionText = "Configure or Disconnect" }) => {
+export const ManagingIntegration = ({ provider, settingsPath = "Organization Settings" }) => {
   return (
     <>
       <h2>Managing the Integration</h2>
-      <p>To disconnect or modify the {provider} integration:</p>
+      <p>To modify the {provider} integration:</p>
       <ol>
         <li>Go to Codemod <strong>{settingsPath}</strong></li>
-        <li>Find your {provider} integration and click <strong>{actionText}</strong></li>
+        <li>Find your {provider} integration and open <strong>Manage</strong>.</li>
       </ol>
+      {provider === "GitHub" && <p>Choose <strong>Configure installation</strong> to manage repository access in GitHub. Revoke or uninstall the app in GitHub when you need to remove upstream access.</p>}
+      {provider === "GitLab" && <p>Choose <strong>Update API token</strong> or <strong>Update webhook secret</strong>. To revoke upstream access, revoke the token in GitLab; changing a webhook secret does not revoke repository credentials.</p>}
+      {provider === "Jira" && <>
+        <p>Choose <strong>Enable</strong> / <strong>Disable</strong>, <strong>Update credentials</strong>, <strong>Configure webhook</strong>, or <strong>Remove</strong>. Disable deactivates the connection without removing its configuration; it does not revoke your Atlassian token.</p>
+        <p><strong>Before Remove:</strong> inventory dependent project links and automations. Remove deletes the connection, its project links, and automations that use it. Revoke the API token separately in Atlassian if it should no longer be usable.</p>
+      </>}
     </>
   );
 };
-

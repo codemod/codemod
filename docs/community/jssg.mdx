@@ -30,122 +30,30 @@ You can author rules as plain JavaScript objects. See the [ast‑grep rule confi
 
 ### Sample codemod
 
-Below is a sample JSSG codemod that moves React components declared inside other components up to module scope.
+This sample simplifies JSX `disabled={true}` to `disabled`. Both forms pass the boolean value `true`; the transform leaves other attributes and values unchanged and does not move code across scopes.
 
 ```ts scripts/codemod.ts expandable
 import type { Codemod, Edit } from "codemod:ast-grep";
-import type { SgNode } from "codemod:ast-grep";
 import type TSX from "codemod:ast-grep/langs/tsx";
 
 const codemod: Codemod<TSX> = async (root) => {
   const rootNode = root.root();
   const edits: Edit[] = [];
 
-  // Function components nested inside another function component
-  const innerFuncComponents = rootNode.findAll({
+  const attributes = rootNode.findAll({
     rule: {
-      kind: "function_declaration",
-      has: {
-        field: "name",
-        kind: "identifier",
-        regex: "^[A-Z]",
-      },
-      inside: {
-        kind: "statement_block",
-        inside: {
-          kind: "function_declaration",
-          has: {
-            field: "name",
-            kind: "identifier",
-            regex: "^[A-Z]",
-          },
-        },
+      pattern: {
+        context: "<button disabled={true} />",
+        selector: "jsx_attribute",
       },
     },
   });
 
-  // `const Foo = () => { ... }` inside another component
-  const innerArrowComponents = rootNode.findAll({
-    rule: {
-      kind: "lexical_declaration",
-      has: {
-        kind: "variable_declarator",
-        has: {
-          field: "name",
-          kind: "identifier",
-          regex: "^[A-Z]",
-        },
-      },
-      inside: {
-        kind: "statement_block",
-        inside: {
-          kind: "function_declaration",
-          has: {
-            field: "name",
-            kind: "identifier",
-            regex: "^[A-Z]",
-          },
-        },
-      },
-    },
-  });
-
-  if (innerFuncComponents.length === 0 && innerArrowComponents.length === 0) {
-    return null;
+  for (const attribute of attributes) {
+    edits.push(attribute.replace("disabled"));
   }
 
-  const allInner = [...innerFuncComponents, ...innerArrowComponents];
-
-  const parentMap = new Map<
-    number,
-    { parent: SgNode<TSX>; children: SgNode<TSX>[] }
-  >();
-
-  for (const inner of allInner) {
-    const ancestors = inner.ancestors();
-    const parentComponent = ancestors.find(
-      (a) =>
-        a.kind() === "function_declaration" &&
-        a.field("name")?.matches({ rule: { regex: "^[A-Z]" } }),
-    );
-    if (!parentComponent) continue;
-
-    const parentId = parentComponent.id();
-    if (!parentMap.has(parentId)) {
-      parentMap.set(parentId, { parent: parentComponent, children: [] });
-    }
-    parentMap.get(parentId)!.children.push(inner);
-  }
-
-  for (const { parent, children } of parentMap.values()) {
-    const extractedParts: string[] = [];
-
-    for (const child of children) {
-      extractedParts.push(child.text());
-
-      edits.push({
-        startPos: child.range().start.index,
-        endPos: child.range().end.index,
-        insertedText: "",
-      });
-    }
-
-    // Insert before the parent, or before `export function ...` if wrapped
-    const parentParent = parent.parent();
-    const insertTarget =
-      parentParent && parentParent.kind() === "export_statement"
-        ? parentParent
-        : parent;
-
-    const insertText = extractedParts.join("\n\n") + "\n\n";
-    edits.push({
-      startPos: insertTarget.range().start.index,
-      endPos: insertTarget.range().start.index,
-      insertedText: insertText,
-    });
-  }
-
-  return rootNode.commitEdits(edits);
+  return edits.length ? rootNode.commitEdits(edits) : null;
 };
 
 export default codemod;
@@ -173,7 +81,7 @@ export default codemod;
 
 *How codemods run: safety, observability, and power during execution.*
 
-- **Deny-by-default security** — No file system, child processes, or network access unless you grant [capabilities](/community/jssg/security)—unlike typical Node transform runners where full `fs` and `require` are the default.
+- **Scoped filesystem and explicit capabilities** — The default curated `fs` supports reads and writes within the target directory. Unrestricted `fs`, network requests, and child processes require explicit [capability grants](/community/jssg/security). Review codemods before running them; these controls are not a guarantee of complete isolation for untrusted code.
 - **Metrics for mining, not only edits** — Use [`codemod:metrics`](/community/jssg/metrics) to count and aggregate findings (usage, readiness, rollouts) with the same harness you use for rewrites.
 - **Import and edit utilities** — [`@jssg/utils`](/community/jssg/utils) and similar helpers cover tedious import and AST chores without custom Babel plugins.
 - **Multi-file and file-path changes** — Use [`jssgTransform`](/community/jssg/reference#multi-file-transforms-with-jssgtransform) to drive coordinated edits across files, and [`root.rename()`](/community/jssg/reference#file-renaming) for moves and extension changes—not only in-place source edits.

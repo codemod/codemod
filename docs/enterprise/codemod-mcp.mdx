@@ -77,7 +77,7 @@ Once connected, you can ask your assistant things like:
 </Steps>
 
 <Note>
-  The server registers clients with [Client ID Metadata Documents](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization) (CIMD). It does not support dynamic client registration. Use a current version of your MCP client.
+  The server supports [Client ID Metadata Documents](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization) (CIMD) and dynamic client registration, including registration before sign-in. Your client discovers the authorization endpoints and completes OAuth; you don't need to register a client manually.
 </Note>
 
 ## Scopes
@@ -89,9 +89,9 @@ Access tokens are limited to the scopes you approve. Each tool requires one scop
 | `insights:read` | Read your Insights dashboards and widget data |
 | `insights:write` | Create and update your Insights dashboards |
 | `repositories:read` | List your connected repositories and git accounts |
-| `code:read` | Search and list files in your indexed repositories |
-| `grep:read` | Run Grep searches across your repositories |
-| `grep:write` | Index repositories for Grep and create dashboards from searches |
+| `code:read` | Compatibility scope; no tools in the current catalog require it. Use `grep:read` for indexed-code access |
+| `grep:read` | Search indexed code and read files, dependencies, indexing status, retained snapshots, and settings |
+| `grep:write` | Request indexing, change indexing settings, delete retained snapshots, and create dashboards from searches |
 | `registry:read` | Search and read registry packages |
 | `campaigns:read` | Read your campaigns |
 | `campaigns:write` | Create campaigns from registry packages |
@@ -118,11 +118,13 @@ Tool names follow the pattern `<area>_<action>`. Tools with a `:read` scope don'
 | `insights_dashboard_describe_package_metrics` | `insights:read` | Describe a package's metrics |
 | `insights_dashboard_get_packages_with_jssg` | `insights:read` | List packages usable as widget sources |
 | `insights_dashboard_get_package_default_template` | `insights:read` | Get a package's default dashboard template |
-| `insights_dashboard_create` | `insights:write` | Create an Insights dashboard. **Asks first when supported**. Returns `fitnessWarnings` as a post-save backstop |
-| `insights_dashboard_update` | `insights:write` | Update an Insights dashboard. **Asks first when supported**. Returns `fitnessWarnings` as a post-save backstop |
+| `insights_dashboard_create` | `insights:write` | Create an Insights dashboard. No server confirmation prompt. Returns `fitnessWarnings` as a post-save backstop |
+| `insights_dashboard_update` | `insights:write` | Update an Insights dashboard. No server confirmation prompt. Returns `fitnessWarnings` as a post-save backstop |
 | `insights_dashboard_promote_recommended` | `insights:write` | Promote a recommended dashboard. **Asks first when supported** |
 
 ### Repositories and code
+
+Use these tools to discover connected repositories. Use the [Grep tools](#grep) below to search their indexed code; the former `global_code_*` tools are no longer available.
 
 | Tool | Scope | Description |
 | --- | --- | --- |
@@ -130,11 +132,6 @@ Tool names follow the pattern `<area>_<action>`. Tools with a `:read` scope don'
 | `git_providers_list_installations` | `repositories:read` | List git accounts |
 | `git_providers_list_repositories_for_installation` | `repositories:read` | List repositories of a git account |
 | `git_providers_get_repository_with_owner` | `repositories:read` | Get a repository |
-| `global_code_check_index` | `code:read` | Check a repository's code index. Can start indexing |
-| `global_code_list_files` | `code:read` | List indexed files |
-| `global_code_search_text` | `code:read` | Search repository text |
-| `global_code_search_ast` | `code:read` | Search repository AST |
-| `global_code_list_dependencies` | `code:read` | List repository dependencies |
 
 ### Grep
 
@@ -146,9 +143,19 @@ These tools use the same indexed repositories as [Grep](/enterprise/grep). Prefe
 | `grep_search` | `grep:read` | Run a Grep search. MCP returns ~12 KiB text pages with a coverage header and `readHints` |
 | `grep_multi_search` | `grep:read` | Run up to eight labelled queries in one call (for example naming variants) |
 | `grep_read_ranges` | `grep:read` | Read focused source ranges at pinned commits; prefer `readHints` from `grep_search` |
+| `grep_get_settings` | `grep:read` | Read indexing cadence, retention, and your indexing/management permissions |
+| `grep_repository_status` | `grep:read` | Read capture progress, requested commit, and next sync; distinguish these from the published searchable commit |
+| `grep_list_snapshots` | `grep:read` | List retained searchable snapshots for a repository |
+| `grep_list_files` | `grep:read` | List files in an indexed snapshot |
+| `grep_list_dependencies` | `grep:read` | Read dependencies from indexed manifests and lockfiles |
 | `grep_insights_dashboard_options` | `grep:read` | Resolve options for turning a Grep search into an Insights dashboard |
 | `grep_index_repository` | `grep:write` | Index a repository for Grep. **Requires approval** |
+| `grep_index_repositories` | `grep:write` | Queue default-branch indexing for multiple repositories. **Requires approval** |
+| `grep_update_settings` | `grep:write` | Change indexing cadence. Owner or organization administrator only. **Requires approval** |
+| `grep_delete_snapshot` | `grep:write` | Delete an exact retained snapshot. Owner or organization administrator only. **Requires approval** |
 | `grep_create_insights_dashboard` | `grep:write` | Create an Insights dashboard from a Grep search. **Asks first when supported** |
+
+API keys with **Use Grep** enabled expose only `grep_list_repositories`, `grep_search`, `grep_multi_search`, and `grep_read_ranges`. The other tools require OAuth with the listed scope and the appropriate app permissions.
 
 ### Registry
 
@@ -157,6 +164,7 @@ These tools use the same indexed repositories as [Grep](/enterprise/grep). Prefe
 | `registry_search` | `registry:read` | Search registry packages |
 | `registry_get_package` | `registry:read` | Get a registry package |
 | `registry_list_version_workflows` | `registry:read` | List a package version's workflows |
+| `registry_get_workflow` | `registry:read` | Read a package workflow's definition and parameters |
 | `registry_find_editable_source` | `registry:read` | Find a package's editable source |
 
 ### Campaigns
@@ -178,25 +186,27 @@ These tools use the same indexed repositories as [Grep](/enterprise/grep). Prefe
 | `automation_get` | `automations:read` | Get an automation |
 
 <Note>
-  `insights_dashboard_preview_widget` and `global_code_check_index` are not marked read-only, because they can start widget computations or indexing jobs.
+  `insights_dashboard_preview_widget` uses a read scope but can start a full widget computation. Read scopes do not mean that every call is free of computation or background work. See [sample previews versus full runs](/enterprise/insights/mcp-troubleshooting#preview-save-and-freshness).
 </Note>
 
 ## Approvals
 
 Some tools change data or start long-running work. The server asks you to confirm them through MCP elicitation, so your client shows a prompt with the tool name and its arguments. Whether a tool can run without that prompt depends on the tool:
 
-- **Requires approval:** `project_create_from_package` and `grep_index_repository` run only if you accept. If your client can't show the prompt, the server refuses the call.
-- **Asks first when supported:** dashboard create, update, and promote, and `grep_create_insights_dashboard`, ask when your client can show the prompt and run only if you accept. If your client can't, they run **without asking**.
+- **Requires approval:** campaign creation, single/batch Grep indexing, indexing-setting changes, and snapshot deletion run only if you accept. If your client can't show the prompt, the server refuses the call.
+- **Asks first when supported:** `insights_dashboard_promote_recommended` and `grep_create_insights_dashboard` ask when your client can show the prompt and run only if you accept. If your client can't, they run **without asking**.
+- **No server confirmation prompt:** `insights_dashboard_create` and `insights_dashboard_update` can save changes immediately when scopes and app permissions allow them, even in an elicitation-capable client. Your assistant may have its own confirmation controls; those are separate from the server.
 
 | Tools | If your client supports elicitation | If it doesn't |
 | --- | --- | --- |
-| `project_create_from_package`, `grep_index_repository` | Asks, then runs on approval | Refused. The tool needs your approval |
-| Dashboard create, update, and promote, and `grep_create_insights_dashboard` | Asks, then runs on approval | Runs without asking |
+| `project_create_from_package`, `grep_index_repository`, `grep_index_repositories`, `grep_update_settings`, `grep_delete_snapshot` | Asks, then runs on approval | Refused. The tool needs your approval |
+| `insights_dashboard_promote_recommended`, `grep_create_insights_dashboard` | Asks, then runs on approval | Runs without asking |
+| `insights_dashboard_create`, `insights_dashboard_update` | Runs without a server prompt | Runs without a server prompt |
 
 If you decline or cancel a prompt, nothing changes.
 
 <Tip>
-  If you want a confirmation before any dashboard is created or changed, use a client that supports MCP elicitation, or approve only the read scopes (`insights:read`, `grep:read`) when you connect.
+  To prevent dashboard writes through this connection, approve only read scopes such as `insights:read` and `grep:read`. Elicitation support alone does not guarantee confirmation before dashboard creation or updates.
 </Tip>
 
 <Warning>
@@ -214,7 +224,7 @@ If you decline or cancel a prompt, nothing changes.
 
 <AccordionGroup>
   <Accordion title="The client can't complete sign-in">
-    The server does not support dynamic client registration. Update your MCP client to a version that supports the current MCP authorization flow, then remove and re-add the server.
+    Update your MCP client and check that it can discover the server's OAuth metadata and complete either CIMD or dynamic client registration. Remove and re-add the server if it has cached an older authorization configuration. If sign-in still fails, record the discovery, registration, or redirect error without sharing tokens.
   </Accordion>
   <Accordion title="A tool returns insufficient_scope">
     The token doesn't include the scope the tool needs. Reconnect the server and approve the scope listed in the [scopes table](#scopes).

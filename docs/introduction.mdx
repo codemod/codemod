@@ -1,6 +1,7 @@
 ---
 title: Introduction
 sidebarTitle: 'Intro to Codemod'
+description: 'Choose Codemod tools for searching code, authoring transformations, and tracking migrations across repositories.'
 ---
 
 Codemod provides tools and infrastructure to automate repetitive or large-scale code maintenance projects end-to-end, effectively making them invisible to software teams. 
@@ -51,6 +52,10 @@ Its automations are fast, reliable, reusable, easy to deploy, and proven at ente
 ## Codemod platform core features
 
 <CardGroup cols={3}>
+  <Card title="Grep" icon="magnifying-glass" href="/enterprise/grep">
+    Search indexed private and organization code with patterns, text, or regex.
+  </Card>
+
   <Card title="Insights" icon="chart-simple" href="/enterprise/insights">
     Plan & track projects with confidence.
   </Card>
@@ -68,7 +73,7 @@ Its automations are fast, reliable, reusable, easy to deploy, and proven at ente
   </Card>
 
   <Card title="Studio" icon="wrench" href="/enterprise/codemod-studio">
-    Generate and test codemods with AI assistance.
+    Author and test code patterns and transformations in a browser workspace.
   </Card>
 
   <Card title="MCP" icon="screwdriver-wrench" href="/community/model-context-protocol">
@@ -88,6 +93,11 @@ Its automations are fast, reliable, reusable, easy to deploy, and proven at ente
   </Card>
 </CardGroup>
 
+### Choose a starting point
+
+Use **Grep** to investigate connected private repositories, or [public Grep](https://grep.codemod.com/) to search open-source code. Choose **Insights** when you need repeatable measurements and trends rather than a one-off answer. **Codemod Agent** helps with questions and migration work inside the app; **Studio** is the manual browser authoring workspace.
+
+Use the **CLI** to author, test, and run codemods locally. **CLI MCP** exposes local authoring tools to your coding assistant; **hosted MCP** connects an external assistant to your Codemod account's repositories and platform features. The two MCP servers serve different environments and permissions.
 
 ## Who it's for
 

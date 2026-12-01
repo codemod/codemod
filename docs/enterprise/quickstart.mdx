@@ -10,7 +10,9 @@ description: "Get started with Codemod by running your first codemod and creatin
 By the end of this guide, you'll have:
 - Discovered a Codemod package from the registry
 - Created a Campaign that runs the Codemod package on your repository
-- Received a pull request with valuable code changes
+- Reviewed the run and any pull request it produces when there are changes to commit
+
+Before you start, sign in to [Codemod](https://app.codemod.com), select your organization, and confirm you can create Campaigns and access the target repository. Start with a small repository or a limited rollout and review generated changes before merging.
 
 <Steps>
   <Step title="Discover a Codemod package in the Registry">
@@ -19,15 +21,13 @@ By the end of this guide, you'll have:
     The registry includes Codemod packages for framework upgrades, security patches, API migrations, code modernization patterns, and [more](/introduction#codemod-platform-core-features).
   </Step>
 
-  <Step title="Apply a Codemod package to your repository">
-    Once you've found a Codemod package you want to try:
-    
-    1. Click **Apply to Repository**
-    2. You'll be prompted to create a new Campaign using the package you selected
-    3. If you're not signed in, you'll be prompted to sign in (GitHub, GitLab, or SSO)
+  <Step title="Choose how to continue">
+    The Registry's **Connect a repo** button opens the Agent with the selected package as context, with sign-in when needed. Use that path for guided help; it does not open Campaign creation directly.
+
+    For this tutorial, open the [Campaign creation form](https://app.codemod.com/workflows/create/registry) directly and select the package and version you found. If the package has multiple workflows, choose its **Workflow variant** before filling in parameters.
 
     <Tip>
-      To run a codemod without signing in, use the [CLI](/community/cli). Each Codemod package's registry page includes a copy-able command you can run locally.
+      To test locally, use the [CLI](/community/cli) command from the package's Registry page. Public-access packages can be run without signing in; restricted packages require appropriate access.
 
       CLI execution is great for local testing and one-off transformations. Campaigns provide centralized tracking, multi-repo orchestration, and team collaboration features.
     </Tip>
@@ -49,10 +49,11 @@ By the end of this guide, you'll have:
   <Step title="Configure and run your Campaign">
     In the Campaign creation flow:
     
-    1. **Select target repository**
+    1. **Select target repositories** or repository groups and review the selection
     2. **Configure parameters** (if the codemod supports them)
     3. **Name your Campaign**
-    4. **Review**, **Create**, and **Run** your Campaign
+    4. Review the configuration and click **Create Campaign**
+    5. Open the Campaign to inspect task statuses, logs, and generated PRs. If there are no changes, review the logs and selected inputs rather than expecting a PR on every run.
   </Step>
 </Steps>
 
@@ -78,11 +79,11 @@ By the end of this guide, you'll have:
 Once you're comfortable with the basics, explore these enterprise capabilities to scale your migrations:
 
 <Card title="Team Management" icon="people-group">
-Add team members to your organization to collaborate on migrations. Invite members and assign roles (Admin, Member, or Viewer) to control access to Campaigns and Insights.
+Onboard members through GitHub organization membership sync or SAML SSO, then manage roles (Admin, Developer, or Viewer). Developers can create and manage Campaigns and Insights.
 
-If your organization uses SAML SSO, users are provisioned automatically on first login and access is controlled through your IdP.
+SAML provisions users on first SSO login. Configuring SSO alone does not disable social login; test the login and recovery path before enabling **Require SSO**.
 
-<b>Learn more:</b> [GitHub Integration](/enterprise/integrations/github#managing-team-members) or [GitLab Integration](/enterprise/integrations/gitlab#managing-team-members) for manual invites, or [SAML SSO](/enterprise/saml#user-provisioning-and-access-control) for IdP-based access control.
+<b>Learn more:</b> [Managing team members](/enterprise/integrations/github#managing-team-members) or [SAML SSO](/enterprise/saml#user-provisioning-and-access-control). For GitLab organizations without SSO, confirm onboarding with the Codemod team; the Members page has no manual invitation flow.
 </Card>
 
 <Card title="Search with Grep" icon="magnifying-glass">
@@ -116,7 +117,7 @@ Publish organization-specific codemods accessible only to your team. Maintain in
 </Card>
 
 <Card title="Project Management Integrations" icon="tasks">
-Connect Jira to sync Campaign progress with your project management tools. Link Campaigns to Jira epics for unified tracking and bidirectional status updates.
+Connect Jira to sync Campaign progress with your project management tools. Select a Jira project and issue type to create mapped issues for Campaign tasks. Configure webhooks for inbound status updates.
 
 <b>Learn more:</b> [Jira Integration](/enterprise/integrations/jira)
 </Card>

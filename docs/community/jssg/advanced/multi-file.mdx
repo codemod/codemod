@@ -30,7 +30,7 @@ export default codemod;
 
 ## Multi-File Transforms
 
-Sometimes a codemod needs to modify multiple files in a coordinated way. For example, renaming a `.less` file to `.css` and updating every import that references it. JSSG provides two mechanisms for this:
+Sometimes a codemod needs to modify multiple files in a coordinated way. For example, renaming a stylesheet file and updating its import. The example below demonstrates path changes only; it does not convert Less syntax to CSS. JSSG provides two mechanisms for this:
 
 ### `jssgTransform` — Transform Secondary Files
 
@@ -45,8 +45,7 @@ import type CSS from "codemod:ast-grep/langs/css";
 const migrateStyles: Codemod<CSS> = async (root) => {
   // Rename the file from .less to .css
   root.rename(root.filename().replace('.less', '.css'));
-  // Optionally transform the content
-  return transformedContent;
+  return null; // Rename only; content stays unchanged.
 };
 
 const codemod: Codemod<TSX> = async (root) => {
@@ -102,4 +101,3 @@ const codemod: Codemod<CSS> = async (root) => {
 - `rename()` can only be called once per file.
 
 See the [API Reference](/community/jssg/reference#file-renaming) for the full behavior matrix.
-

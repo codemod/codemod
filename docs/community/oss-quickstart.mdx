@@ -32,13 +32,13 @@ Tell the agent to follow [Performant codemods](/community/jssg/advanced/performa
 For example:
 
 <Prompt
-  description="Extract React components from inside other components to module scope to prevent re-creation on render."
+  description="Simplify JSX disabled={true} attributes to their equivalent shorthand."
   icon="react"
   iconType="solid"
   actions={["copy", "cursor"]}
 >
-Build a codemod to move React components defined inside other components
-to module scope to fix re-creation on every render.
+Build a codemod to simplify JSX `disabled={true}` to `disabled`.
+Leave other attributes and values unchanged, including `disabled={false}`.
 </Prompt>
 
 <Card title="Prompting best practices" icon="lightbulb" href="/community/model-context-protocol#best-practices">
@@ -68,9 +68,9 @@ You will end up with a [Codemod package](/community/package-structure):
 ```yaml codemod.yaml expandable
 schema_version: "1.0"
 
-name: "extract-inner-components"
+name: "simplify-jsx-disabled"
 version: "0.1.0"
-description: "Move React components defined inside other components to module scope"
+description: "Simplify JSX disabled={true} attributes to disabled"
 author: "Your Name <you@example.com>"
 license: "MIT"
 workflow: "workflow.yaml"
@@ -78,7 +78,7 @@ workflow: "workflow.yaml"
 targets:
   languages: ["tsx"]
 
-keywords: ["react", "performance", "components"]
+keywords: ["react", "jsx", "attributes"]
 
 registry:
   access: "public"
@@ -92,160 +92,39 @@ capabilities: []
 
 version: "1"
 
-params:
-  schema:
-    run_ai_step:
-      name: "Run AI step"
-      description: "Enable AI-powered fixups for edge cases"
-      type: string
-      default: "false"
-
 nodes:
-  - id: extract-inner-components
-    name: Extract inner React components to module scope
+  - id: simplify-jsx-disabled
+    name: Simplify JSX disabled attributes
     type: automatic
     steps:
-      - name: "Move inner components to module scope"
+      - name: "Simplify disabled={true} to disabled"
         js-ast-grep:
           js_file: scripts/codemod.ts
           language: "tsx"
-
-      - name: "AI fixups for complex cases"
-        if: params.run_ai_step == "true"
-        ai:
-          prompt: |
-            The previous AST step extracted inner React components to module scope.
-            Some cases could not be handled deterministically. Scan for remaining
-            components defined inside other components and fix them:
-
-            1. If the inner component closes over parent state or props, convert those
-               to explicit props on the extracted component and update the call site.
-            2. If the inner component uses generics from the parent, lift the type
-               parameters to the extracted component's signature.
-            3. Add a TODO comment for any case you cannot safely transform.
-
-            Only modify files that still contain inner component definitions.
 ```
 
 ```ts scripts/codemod.ts expandable
 import type { Codemod, Edit } from "codemod:ast-grep";
-import type { SgNode } from "codemod:ast-grep";
 import type TSX from "codemod:ast-grep/langs/tsx";
 
 const codemod: Codemod<TSX> = async (root) => {
   const rootNode = root.root();
   const edits: Edit[] = [];
 
-  // Find function components defined inside other function components.
-  // A component is a function_declaration whose name starts with uppercase,
-  // nested inside another function_declaration's statement_block.
-  const innerFuncComponents = rootNode.findAll({
+  const attributes = rootNode.findAll({
     rule: {
-      kind: "function_declaration",
-      has: {
-        field: "name",
-        kind: "identifier",
-        regex: "^[A-Z]",
-      },
-      inside: {
-        kind: "statement_block",
-        inside: {
-          kind: "function_declaration",
-          has: {
-            field: "name",
-            kind: "identifier",
-            regex: "^[A-Z]",
-          },
-        },
+      pattern: {
+        context: "<button disabled={true} />",
+        selector: "jsx_attribute",
       },
     },
   });
 
-  // Find arrow function components: `const Foo = (...) => { ... }`
-  const innerArrowComponents = rootNode.findAll({
-    rule: {
-      kind: "lexical_declaration",
-      has: {
-        kind: "variable_declarator",
-        has: {
-          field: "name",
-          kind: "identifier",
-          regex: "^[A-Z]",
-        },
-      },
-      inside: {
-        kind: "statement_block",
-        inside: {
-          kind: "function_declaration",
-          has: {
-            field: "name",
-            kind: "identifier",
-            regex: "^[A-Z]",
-          },
-        },
-      },
-    },
-  });
-
-  if (innerFuncComponents.length === 0 && innerArrowComponents.length === 0) {
-    return null;
+  for (const attribute of attributes) {
+    edits.push(attribute.replace("disabled"));
   }
 
-  const allInner = [...innerFuncComponents, ...innerArrowComponents];
-
-  // Group by parent component
-  const parentMap = new Map<
-    number,
-    { parent: SgNode<TSX>; children: SgNode<TSX>[] }
-  >();
-
-  for (const inner of allInner) {
-    const ancestors = inner.ancestors();
-    const parentComponent = ancestors.find(
-      (a) =>
-        a.kind() === "function_declaration" &&
-        a.field("name")?.matches({ rule: { regex: "^[A-Z]" } }),
-    );
-    if (!parentComponent) continue;
-
-    const parentId = parentComponent.id();
-    if (!parentMap.has(parentId)) {
-      parentMap.set(parentId, { parent: parentComponent, children: [] });
-    }
-    parentMap.get(parentId)!.children.push(inner);
-  }
-
-  for (const { parent, children } of parentMap.values()) {
-    const extractedParts: string[] = [];
-
-    for (const child of children) {
-      extractedParts.push(child.text());
-
-      // Remove the inner component from its original location
-      edits.push({
-        startPos: child.range().start.index,
-        endPos: child.range().end.index,
-        insertedText: "",
-      });
-    }
-
-    // Insert extracted components before the parent function.
-    // If the parent is wrapped in an export_statement, insert before that instead.
-    const parentParent = parent.parent();
-    const insertTarget =
-      parentParent && parentParent.kind() === "export_statement"
-        ? parentParent
-        : parent;
-
-    const insertText = extractedParts.join("\n\n") + "\n\n";
-    edits.push({
-      startPos: insertTarget.range().start.index,
-      endPos: insertTarget.range().start.index,
-      insertedText: insertText,
-    });
-  }
-
-  return rootNode.commitEdits(edits);
+  return edits.length ? rootNode.commitEdits(edits) : null;
 };
 
 export default codemod;
@@ -280,16 +159,6 @@ From the same package directory, run your codemod on a target codebase:
 ```bash
 npx codemod workflow run -w . -t /path/to/your/project
 ```
-
-<Tip>
-  **AI-powered steps**: If your workflow includes an AI step gated by a parameter, enable it at runtime:
-
-  ```bash
-  LLM_API_KEY=your-key npx codemod workflow run -w . -t /path/to/project --param run_ai_step=true
-  ```
-
-  Set `LLM_API_KEY` as an environment variable for your chosen provider. With an API key, the built-in AI step runs normally. Without one, Codemod prints `[AI INSTRUCTIONS]`, which parent agents such as Codex- or Claude-style tooling can pick up. See [Workflow Reference — AI steps](/community/workflows/reference#ai-step) for provider configuration.
-</Tip>
 
 For all CLI options, see [CLI reference](/community/cli#codemod-workflow).
 

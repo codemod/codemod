@@ -176,30 +176,42 @@ The recommended way to use semantic analysis is through workflow files. Create a
 ```yaml workflow.yaml (File Scope)
 version: "1"
 nodes:
-  transform:
-    js-ast-grep:
-      js_file: scripts/codemod.ts
-      semantic_analysis: file
+  - id: transform
+    name: Transform files
+    steps:
+      - name: Run transform
+        js-ast-grep:
+          js_file: scripts/codemod.ts
+          language: tsx
+          semantic_analysis: file
 ```
 
 ```yaml workflow.yaml (Workspace Scope)
 version: "1"
 nodes:
-  transform:
-    js-ast-grep:
-      js_file: scripts/codemod.ts
-      semantic_analysis: workspace
+  - id: transform
+    name: Transform files
+    steps:
+      - name: Run transform
+        js-ast-grep:
+          js_file: scripts/codemod.ts
+          language: tsx
+          semantic_analysis: workspace
 ```
 
 ```yaml workflow.yaml (Custom Root)
 version: "1"
 nodes:
-  transform:
-    js-ast-grep:
-      js_file: scripts/codemod.ts
-      semantic_analysis:
-        mode: workspace
-        root: ./path/to/workspace
+  - id: transform
+    name: Transform files
+    steps:
+      - name: Run transform
+        js-ast-grep:
+          js_file: scripts/codemod.ts
+          language: tsx
+          semantic_analysis:
+            mode: workspace
+            root: ./path/to/workspace
 ```
 
 </CodeGroup>
@@ -263,8 +275,10 @@ npx codemod jssg test ./scripts/codemod.ts --language tsx
 # Workspace scope
 npx codemod jssg test ./scripts/codemod.ts \
   --language tsx \
-  --semantic-workspace /path/to/project
+  --semantic-workspace
 ```
+
+For directory snapshot tests, the workspace root is the fixture's temporary directory. Unlike `jssg run`, test's `--semantic-workspace` is a boolean flag and does not accept a path. Pass the fixture parent directory as the optional second positional argument.
 
 </Tab>
 </Tabs>
@@ -372,10 +386,14 @@ export default function transform(root) {
 ```yaml workflow.yaml
 version: "1"
 nodes:
-  rename-format-date:
-    js-ast-grep:
-      js_file: scripts/rename-format-date.ts
-      semantic_analysis: workspace
+  - id: rename-format-date
+    name: Rename formatDate
+    steps:
+      - name: Run transform
+        js-ast-grep:
+          js_file: scripts/rename-format-date.ts
+          language: tsx
+          semantic_analysis: workspace
 ```
 
 </CodeGroup>
@@ -521,10 +539,14 @@ export default function transform(root) {
 ```yaml workflow.yaml
 version: "1"
 nodes:
-  analyze-user-class:
-    js-ast-grep:
-      js_file: scripts/analyze-user-class.ts
-      semantic_analysis: workspace
+  - id: analyze-user-class
+    name: Analyze User class
+    steps:
+      - name: Run analysis
+        js-ast-grep:
+          js_file: scripts/analyze-user-class.ts
+          language: python
+          semantic_analysis: workspace
 ```
 
 </CodeGroup>
@@ -602,7 +624,7 @@ export default function transform(root) {
   const identifiers = ["axios", "z", "useQuery"];
 
   for (const name of identifiers) {
-    const node = rootNode.find({ rule: { pattern: name } });
+    const nodes = rootNode.findAll({ rule: { pattern: name } });
     for (const node of nodes) {
       const def = node.definition();
 
@@ -632,10 +654,14 @@ return null;
 ```yaml workflow.yaml
 version: "1"
 nodes:
-  trace-imports:
-    js-ast-grep:
-      js_file: scripts/trace-external-imports.ts
-      semantic_analysis: workspace
+  - id: trace-imports
+    name: Trace external imports
+    steps:
+      - name: Run analysis
+        js-ast-grep:
+          js_file: scripts/trace-external-imports.ts
+          language: typescript
+          semantic_analysis: workspace
 ```
 
 </CodeGroup>
@@ -743,10 +769,14 @@ export default function transform(root) {
 ```yaml workflow.yaml
 version: "1"
 nodes:
-  rename-constant:
-    js-ast-grep:
-      js_file: scripts/rename-constant.ts
-      semantic_analysis: workspace
+  - id: rename-constant
+    name: Rename constant
+    steps:
+      - name: Run transform
+        js-ast-grep:
+          js_file: scripts/rename-constant.ts
+          language: typescript
+          semantic_analysis: workspace
 ```
 
 </CodeGroup>
@@ -807,10 +837,14 @@ File scope analysis is faster and doesn't require workspace configuration. Use i
 ```yaml workflow.yaml
 version: "1"
 nodes:
-  transform:
-    js-ast-grep:
-      js_file: scripts/codemod.ts
-      semantic_analysis: file # Fast, single-file analysis
+  - id: transform
+    name: Transform files
+    steps:
+      - name: Run transform
+        js-ast-grep:
+          js_file: scripts/codemod.ts
+          language: tsx
+          semantic_analysis: file # Fast, single-file analysis
 ```
 
 </Accordion>
@@ -883,10 +917,14 @@ Ensure you're using workspace scope mode in your workflow:
 ```yaml workflow.yaml
 version: "1"
 nodes:
-  transform:
-    js-ast-grep:
-      js_file: scripts/codemod.ts
-      semantic_analysis: workspace
+  - id: transform
+    name: Transform files
+    steps:
+      - name: Run transform
+        js-ast-grep:
+          js_file: scripts/codemod.ts
+          language: tsx
+          semantic_analysis: workspace
 ```
 
 Then run:
