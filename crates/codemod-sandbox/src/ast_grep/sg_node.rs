@@ -1480,7 +1480,18 @@ impl<'js> SgNodeRjs<'js> {
                                 Ok(l) => l,
                                 Err(_) => continue, // Skip files with unsupported languages
                             };
-                            let grep = AstGrep::new(file_refs.content.clone(), lang);
+                            let ranges: Vec<(usize, usize)> = file_refs
+                                .locations
+                                .iter()
+                                .map(|loc| (loc.range.start as usize, loc.range.end as usize))
+                                .collect();
+                            let (text, ranges) = text_as_the_run_has_it(
+                                &ctx,
+                                &file_refs.file_path,
+                                &file_refs.content,
+                                &ranges,
+                            );
+                            let grep = AstGrep::new(text, lang);
 
                             if let Ok(new_root) = SgRootRjs::try_new_with_semantic(
                                 grep,
@@ -1495,12 +1506,9 @@ impl<'js> SgNodeRjs<'js> {
                                 let nodes_array = rquickjs::Array::new(ctx.clone())?;
                                 let root_node = new_root.inner.grep.root();
 
-                                for (node_idx, loc) in file_refs.locations.iter().enumerate() {
-                                    if let Some(node) = find_node_at_range(
-                                        &root_node,
-                                        loc.range.start as usize,
-                                        loc.range.end as usize,
-                                    ) {
+                                for (node_idx, (start, end)) in ranges.iter().enumerate() {
+                                    if let Some(node) = find_node_at_range(&root_node, *start, *end)
+                                    {
                                         let node_match: NodeMatch<_> = node.into();
                                         let static_node_match: NodeMatch<'static, TSDoc> =
                                             unsafe { std::mem::transmute(node_match) };
@@ -2447,6 +2455,60 @@ pub(crate) fn root_for_text(
     Some(root.inner)
 }
 
+/// The text of another file for a root the transform may edit and write,
+/// with `ranges` (into `snapshot`, the text answers describe) moved onto it.
+/// Answers describe the step's start, but a root built from that text would
+/// write back over what the run already changed in the file. When every
+/// range lies outside the changed span, the root gets the run's text;
+/// otherwise it keeps the snapshot so its nodes stay where answers point.
+#[cfg(feature = "native")]
+fn text_as_the_run_has_it(
+    ctx: &Ctx<'_>,
+    path: &std::path::Path,
+    snapshot: &str,
+    ranges: &[(usize, usize)],
+) -> (String, Vec<(usize, usize)>) {
+    let pending = ctx
+        .userdata::<crate::sandbox::engine::execution_engine::JssgFileChanges>()
+        .and_then(|changes| changes.pending.clone());
+    let current = match pending {
+        Some(pending) => pending.read(path).ok(),
+        None => std::fs::read_to_string(path).ok(),
+    };
+    match current.and_then(|text| Some((moved_ranges(snapshot, &text, ranges)?, text))) {
+        Some((moved, text)) => (text, moved),
+        None => (snapshot.to_string(), ranges.to_vec()),
+    }
+}
+
+/// `ranges` in `old` moved onto `new`: kept before the changed span,
+/// shifted after it, none when one overlaps it.
+#[cfg(feature = "native")]
+fn moved_ranges(old: &str, new: &str, ranges: &[(usize, usize)]) -> Option<Vec<(usize, usize)>> {
+    let (old, new) = (old.as_bytes(), new.as_bytes());
+    let prefix = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+    let suffix = old
+        .iter()
+        .rev()
+        .zip(new.iter().rev())
+        .take(old.len().min(new.len()) - prefix)
+        .take_while(|(a, b)| a == b)
+        .count();
+    let (old_end, new_end) = (old.len() - suffix, new.len() - suffix);
+    ranges
+        .iter()
+        .map(|&(start, end)| {
+            if end <= prefix {
+                Some((start, end))
+            } else if start >= old_end {
+                Some((start - old_end + new_end, end - old_end + new_end))
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
 /// The object `definition()` returns: `node`, `root`, `kind`, `exportName`
 /// and `nameNode`. `own_root` answers for its own file; other files get a
 /// new root. Null when the range has no node.
@@ -2458,13 +2520,21 @@ fn definition_value<'js>(
     def_result: &language_core::DefinitionResult,
 ) -> Result<Value<'js>> {
     let loc = &def_result.location;
+    let mut range = (loc.range.start as usize, loc.range.end as usize);
     let root = if loc.file_path == file_path {
         Arc::clone(own_root)
     } else {
         let lang_str = detect_language_from_path(&loc.file_path);
         let lang = Lang::from_str(&lang_str)
             .map_err(|e| Exception::throw_message(ctx, &format!("Unsupported language: {}", e)))?;
-        let grep = AstGrep::new(def_result.content.clone(), lang);
+        let (text, ranges) = text_as_the_run_has_it(
+            ctx,
+            &loc.file_path,
+            &def_result.content,
+            std::slice::from_ref(&range),
+        );
+        range = ranges[0];
+        let grep = AstGrep::new(text, lang);
         match SgRootRjs::try_new_with_semantic(
             grep,
             Some(loc.file_path.to_string_lossy().to_string()),
@@ -2487,9 +2557,7 @@ fn definition_value<'js>(
         }
     };
     let root_node = root.grep.root();
-    let Some(node) =
-        find_node_at_range(&root_node, loc.range.start as usize, loc.range.end as usize)
-    else {
+    let Some(node) = find_node_at_range(&root_node, range.0, range.1) else {
         return Ok(Value::new_null(ctx.clone()));
     };
     // The declared name: the node itself for a binding, the identifier
@@ -2849,5 +2917,30 @@ mod splice_tests {
             let error = splice_edits("a = 1;", 10, vec![edit]).unwrap_err();
             assert!(error.contains("outside this node"), "{error}");
         }
+    }
+}
+
+#[cfg(all(test, feature = "native"))]
+mod moved_ranges_tests {
+    use super::moved_ranges;
+
+    const OLD: &str = "export const x = 'OLD';\nexport const y = 1;\n";
+    const NEW: &str = "export const x = 'NEWER';\nexport const y = 1;\n";
+
+    #[test]
+    fn a_range_before_the_change_stays() {
+        assert_eq!(moved_ranges(OLD, NEW, &[(13, 14)]), Some(vec![(13, 14)]));
+    }
+
+    #[test]
+    fn a_range_after_the_change_moves_by_its_length() {
+        let y = OLD.find('y').unwrap();
+        let moved = moved_ranges(OLD, NEW, &[(y, y + 1)]).unwrap();
+        assert_eq!(&NEW[moved[0].0..moved[0].1], "y");
+    }
+
+    #[test]
+    fn a_range_over_the_change_has_no_place() {
+        assert_eq!(moved_ranges(OLD, NEW, &[(0, 24)]), None);
     }
 }
