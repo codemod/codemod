@@ -9,3 +9,5 @@ language-core = { workspace = true }
 parking_lot = "0.12"
 rayon = "1.10"
 rustc-hash = "2"
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }

@@ -483,6 +483,10 @@ fn origins(
         if let Some(&declared) = flow.annotations.get(&current) {
             stack.push(declared);
         }
+        // `function save(repo) { repo.create() }`: what its callers pass.
+        if node.binding && node.kind == FlowNodeKind::Parameter {
+            parameter_origins(host, path, flow, current, seen, out);
+        }
         // `await import("./m")`, `import("./m").then((ns) => …)`: the
         // module's namespace (the promise of it stands for it too:
         // `.then(({ f }) => …)` destructures it).
@@ -558,6 +562,236 @@ fn origins(
 
 /// Calls whose returns are being followed nest at most this deep.
 const MAX_RETURN_DEPTH: usize = 8;
+
+/// Parameters whose callers are being followed nest at most this deep.
+const MAX_CALLER_DEPTH: usize = 4;
+
+thread_local! {
+    /// The functions parameter_origins is walking the callers of, on this thread.
+    static CALLERS_IN_PROGRESS: std::cell::RefCell<Vec<(PathBuf, u32)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+    /// Set while this thread resolves calls for the callers table: the walk
+    /// needs that table, so it is off while the table is built.
+    static BUILDING_CALLERS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// PROTOTYPE switch: `CODEMOD_CALLER_WALK=0` turns the walk off.
+fn caller_walk_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("CODEMOD_CALLER_WALK").map_or(true, |v| v != "0"))
+}
+
+/// What a parameter may be: the argument each workspace caller passes at its
+/// position. A function with no visible caller (an export, a function handed
+/// to a call the analysis can't see into) gives nothing here.
+fn parameter_origins(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    binding: u32,
+    seen: &mut HashSet<(PathBuf, u32)>,
+    out: &mut Vec<Origin>,
+) {
+    if !caller_walk_on() || BUILDING_CALLERS.with(|b| b.get()) {
+        return;
+    }
+    let node = &flow.nodes[binding as usize];
+    let (Some(function), Some(position)) = (node.function, node.index) else {
+        return;
+    };
+    if flow.variadic.contains_key(&binding) {
+        return;
+    }
+    let Some(fact) = flow.functions.get(function as usize) else {
+        return;
+    };
+    // Python `self`: the method's first parameter is the receiver.
+    let method = flow.bound_self
+        && fact.class_node.is_some()
+        && !flow
+            .decorators
+            .get(&function)
+            .is_some_and(|names| names.iter().any(|n| n.ends_with("staticmethod")));
+    if method && position == 0 {
+        return;
+    }
+    let key = (path.to_path_buf(), function);
+    let entered = CALLERS_IN_PROGRESS.with(|walking| {
+        let mut walking = walking.borrow_mut();
+        if walking.len() >= MAX_CALLER_DEPTH || walking.contains(&key) {
+            false
+        } else {
+            walking.push(key.clone());
+            true
+        }
+    });
+    if !entered {
+        return;
+    }
+    let sites = call_sites_of(host, path, function);
+    // More callers than the dataflow walk follows: an entry point in all
+    // but name, left to the declared type and the checker.
+    if sites.len() <= DEFAULT_MAX_CALLERS as usize {
+        for (site_path, call_index, via) in sites {
+            let offset = match (method, via) {
+                (false, _) => 0,
+                (true, CallEdgeKind::Method | CallEdgeKind::Type | CallEdgeKind::Constructor) => 1,
+                (true, _) => continue,
+            };
+            let Some(site_flow) = host.flow(&site_path) else {
+                continue;
+            };
+            let Some(call) = site_flow.calls.get(call_index as usize) else {
+                continue;
+            };
+            let at = (position - offset) as usize;
+            // Keyword, spread or unpacked arguments before it: positions don't line up.
+            if call.arg_names.iter().take(at + 1).any(Option::is_some) {
+                continue;
+            }
+            if let Some(&argument) = call.args.get(at) {
+                origins(host, &site_path, &site_flow, argument, seen, out);
+            }
+        }
+    }
+    // `handlers.map(run)`, `_.map(xs, run)`: a model's callback rule says
+    // what the call passes to `run`.
+    if !crate::callback_rules::rules().is_empty() {
+        for (site_path, call_index) in callback_sites_of(host, path, function) {
+            let Some(site_flow) = host.flow(&site_path) else {
+                continue;
+            };
+            let Some(call) = site_flow.calls.get(call_index as usize) else {
+                continue;
+            };
+            for rule in crate::callback_rules::rules() {
+                let Some(&argument) = call.args.get(rule.callback as usize) else {
+                    continue;
+                };
+                if !rule_matches(&site_flow, call, rule)
+                    || !functions_from(host, &site_path, &site_flow, argument)
+                        .iter()
+                        .any(|(p, f)| p == path && *f == function)
+                {
+                    continue;
+                }
+                let Some(Some(source)) = rule.params.get(position as usize) else {
+                    continue;
+                };
+                rule_origins(host, &site_path, &site_flow, call, *source, seen, out);
+            }
+        }
+    }
+    CALLERS_IN_PROGRESS.with(|walking| walking.borrow_mut().retain(|k| k != &key));
+}
+
+/// The calls a function is handed to as a callback (`items.map(f)`), as
+/// (calling file, call index).
+fn callback_sites_of(host: &dyn FlowHost, path: &Path, function: u32) -> Vec<(PathBuf, u32)> {
+    if host.single_file() {
+        let Some(flow) = host.flow(path) else {
+            return Vec::new();
+        };
+        let mut sites = Vec::new();
+        for (call_index, call) in flow.calls.iter().enumerate() {
+            let resolved = call_targets_untyped(host, path, &flow, call);
+            if callback_targets(host, path, &flow, call, &resolved)
+                .iter()
+                .any(|(p, f, _)| p == path && *f == function)
+            {
+                sites.push((path.to_path_buf(), call_index as u32));
+            }
+        }
+        return sites;
+    }
+    let index = match host.caller_index() {
+        Some(slot) => slot.get_or_build(host),
+        None => Arc::new(CallerIndex::build(host)),
+    };
+    let Some(key) = index.key_for(host, &(path.to_path_buf(), Some(function))) else {
+        return Vec::new();
+    };
+    index
+        .calls_to(host, &key)
+        .into_iter()
+        .filter(|(_, _, via)| *via == CallEdgeKind::Callback)
+        .map(|(file_id, call_index, _)| (index.paths[file_id as usize].clone(), call_index))
+        .collect()
+}
+
+/// The import a name reads, through local aliases (`const m = _.map`).
+fn import_behind(flow: &FileFlow, node: u32) -> Option<&crate::facts::ImportFact> {
+    let mut current = node;
+    for _ in 0..8 {
+        if let Some(import) = flow.imports.get(&current) {
+            return Some(import);
+        }
+        current = flow.in_edges[current as usize]
+            .iter()
+            .find(|(_, edge)| matches!(edge, FlowEdgeKind::Read | FlowEdgeKind::Alias | FlowEdgeKind::Assign))?
+            .0;
+    }
+    None
+}
+
+/// Whether a callback rule is about this call.
+fn rule_matches(flow: &FileFlow, call: &CallFact, rule: &crate::callback_rules::CallbackRule) -> bool {
+    match (&rule.module, &call.callee) {
+        (None, CalleeFact::Member { property, .. }) => rule.methods.iter().any(|m| m == &**property),
+        (None, CalleeFact::Node(_)) => false,
+        // `_.map(xs, f)`: a function of the module's default or namespace import.
+        (Some(module), CalleeFact::Member { object, property }) => {
+            import_behind(flow, *object).is_some_and(|import| {
+                &import.module == module
+                    && (import.namespace || import.name == "default")
+                    && rule.exports.iter().any(|e| e == &**property)
+            })
+        }
+        // `map(xs, f)` with `import { map } from "lodash"`.
+        (Some(module), CalleeFact::Node(callee)) => import_behind(flow, *callee).is_some_and(|import| {
+            &import.module == module && rule.exports.iter().any(|e| e == &import.name)
+        }),
+    }
+}
+
+/// What a callback rule says a callback's parameter is, at one call.
+fn rule_origins(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    call: &CallFact,
+    source: crate::callback_rules::ParamSource,
+    seen: &mut HashSet<(PathBuf, u32)>,
+    out: &mut Vec<Origin>,
+) {
+    use crate::callback_rules::ParamSource;
+    let receiver = match &call.callee {
+        CalleeFact::Member { object, .. } => Some(*object),
+        CalleeFact::Node(_) => None,
+    };
+    let (value, element) = match source {
+        ParamSource::Argument(at) => (call.args.get(at as usize).copied(), false),
+        ParamSource::Element(at) => (call.args.get(at as usize).copied(), true),
+        ParamSource::Receiver => (receiver, false),
+        ParamSource::ReceiverElement => (receiver, true),
+    };
+    let Some(value) = value else {
+        return;
+    };
+    if !element {
+        origins(host, path, flow, value, seen, out);
+        return;
+    }
+    let mut bases = Vec::new();
+    origins(host, path, flow, value, seen, &mut bases);
+    for base in &bases {
+        if let Origin::Node(base_path, base_flow, base_node) = base {
+            for element in base_flow.array_elements.get(base_node).into_iter().flatten().flatten() {
+                origins(host, base_path, base_flow, *element, seen, out);
+            }
+        }
+    }
+}
 
 thread_local! {
     /// The calls returned_origins is resolving, on this thread.
@@ -1714,7 +1948,9 @@ impl CallerIndex {
                 let (Some(flow), Some(content)) = (host.flow(&file), host.content(&file)) else {
                     return None;
                 };
+                BUILDING_CALLERS.with(|b| b.set(true));
                 let (calls, unresolved) = file_calls(host, &file, &flow);
+                BUILDING_CALLERS.with(|b| b.set(false));
                 let sites = FileSites::of(&flow);
                 Some((file, sites, content, calls, unresolved))
             })
