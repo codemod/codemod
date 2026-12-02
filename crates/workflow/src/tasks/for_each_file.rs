@@ -20,6 +20,7 @@ use butterflow_core::execution::{self, language_globs};
 use butterflow_core::jssg_runner::{JssgFileChange, SemanticMode};
 use butterflow_state::run_store::FileCount;
 use codemod_deps::Registry;
+use codemod_sandbox::commit::Committed;
 use codemod_sandbox::sandbox::engine::{
     ExecutionResult, FileChange, JssgTransformGate, ModifiedResult, PendingFiles, TakenFile,
 };
@@ -31,6 +32,7 @@ use serde_json::{json, Value};
 
 use super::changes::{self, Change, PlannedChange};
 use super::isolate::{self, module_name, StepIsolates};
+use super::merge;
 use super::overlay::Overlay;
 use super::reduce::{self, FinishOnDrop, Fold, InOrder, Reduce, Reduction};
 use super::v1_host::{self, V1Host};
@@ -82,6 +84,14 @@ pub(crate) struct FileOutcome {
     pub has_output: bool,
     #[serde(default)]
     pub recovered_syntax: bool,
+    /// What `commit()` kept while the callback ran (with `batch`, while
+    /// its batch ran).
+    #[serde(skip)]
+    pub committed: Vec<Committed>,
+    /// With `concurrency`, the batch whose callbacks share one `committed`:
+    /// they merge, and fail, together.
+    #[serde(skip)]
+    pub batch: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -127,9 +137,17 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
     // Files the callback ran on, for the run summary's unmodified count.
     let mut ran: Vec<String> = Vec::new();
     let mut not_text: Vec<String> = Vec::new();
-    let mut outputs = Vec::new();
     let mut failures: Vec<(String, String)> = Vec::new();
     let mut planned = Vec::new();
+    // What each callback (or batch) committed, its own file's changes
+    // included, merged below; and its files, with their outputs.
+    let mut units: Vec<merge::Unit> = Vec::new();
+    let mut unit_files: Vec<Vec<usize>> = Vec::new();
+    let mut batches: std::collections::HashMap<usize, usize> = Default::default();
+    let mut entries: Vec<(String, Option<Value>)> = Vec::new();
+    // Where `file.rename` moves each file: two to one path fail the whole
+    // step, as they did before `commit()`.
+    let mut renamed_to: std::collections::HashMap<String, String> = Default::default();
     for (Selected { path, .. }, outcome) in files.into_iter().zip(outcomes) {
         let outcome = outcome.unwrap_or_else(|| Err("the file was not processed".to_string()));
         if matches!(outcome, Ok(Done::Skipped)) {
@@ -145,20 +163,48 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
             Err(error) => failures.push((path, error)),
             Ok(Done::Ran { outcome, original }) => {
                 recovered += usize::from(outcome.recovered_syntax);
-                if outcome.has_output {
-                    outputs.push(outcome.output);
-                }
                 // A file the callback left alone is not part of the commit, so
                 // steps over other files may change it meanwhile.
                 ran.push(path.clone());
-                let Some(original) = original else {
-                    continue;
+                let mut changes = match original {
+                    None => Vec::new(),
+                    Some(original) => match fold(path.clone(), original, outcome.effects) {
+                        Ok(Some(plan)) => {
+                            if let Change::Move { to, .. } = &plan.change {
+                                if let Some(other) = renamed_to.insert(to.clone(), path.clone()) {
+                                    return Err(format!(
+                                        "conflicting changes: '{other}' and '{path}' are both renamed to '{to}'"
+                                    )
+                                    .into());
+                                }
+                            }
+                            merge::own_file(plan)
+                        }
+                        Ok(None) => Vec::new(),
+                        Err(error) => {
+                            failures.push((path, error));
+                            continue;
+                        }
+                    },
                 };
-                match fold(path.clone(), original, outcome.effects) {
-                    Ok(Some(plan)) => planned.push(plan),
-                    Ok(None) => {}
-                    Err(error) => failures.push((path, error)),
-                }
+                changes.extend(outcome.committed);
+                let mut new_unit = |label: String| {
+                    units.push(merge::Unit {
+                        label,
+                        changes: Vec::new(),
+                    });
+                    unit_files.push(Vec::new());
+                    units.len() - 1
+                };
+                let unit = match outcome.batch {
+                    Some(batch) => *batches
+                        .entry(batch)
+                        .or_insert_with(|| new_unit(format!("the batch of callbacks with {path}"))),
+                    None => new_unit(format!("the callback for {path}")),
+                };
+                units[unit].changes.extend(changes);
+                unit_files[unit].push(entries.len());
+                entries.push((path, outcome.has_output.then_some(outcome.output)));
             }
         }
     }
@@ -169,12 +215,35 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
     // A reducer that failed fails the step before anything is written; the
     // files left when it stopped are not failures of their own.
     let reduced = reduced.transpose()?;
-    let reduced = if let Some((value, created)) = reduced {
+    let reducer = reduced.as_ref().map(|_| units.len());
+    let reduced = if let Some((value, created, committed)) = reduced {
         planned.extend(changes::plan(task, &created)?);
+        units.push(merge::Unit {
+            label: "the reducer".to_string(),
+            changes: committed,
+        });
         Some(value)
     } else {
         None
     };
+    let merged = merge::merge(&units, &merge::step_start(task));
+    let mut failed_entries = std::collections::HashSet::new();
+    for (unit, error) in merged.failed {
+        if Some(unit) == reducer {
+            return Err(format!("the reducer's commit failed: {error}").into());
+        }
+        for &entry in &unit_files[unit] {
+            failed_entries.insert(entry);
+            failures.push((entries[entry].0.clone(), error.clone()));
+        }
+    }
+    planned.extend(merged.planned);
+    let outputs: Vec<Value> = entries
+        .into_iter()
+        .enumerate()
+        .filter(|(entry, _)| !failed_entries.contains(entry))
+        .filter_map(|(_, (_, output))| output)
+        .collect();
     if recovered > 0 {
         task.log(format!(
             "{recovered} files had syntax errors; transformed with error recovery"
@@ -256,6 +325,38 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
     }
     Ok(TaskOutcome::new(result).with_failures(failed, total))
 }
+
+/// Give a batch's callbacks what they committed: one callback gets its
+/// own. Several (with `concurrency`) can't be told apart, so they share it,
+/// and a callback of theirs that failed keeps any of it from the others.
+fn attach_commits(
+    outcomes: &mut [Result<FileOutcome, String>],
+    committed: Vec<Committed>,
+    batch: usize,
+) {
+    if committed.is_empty() {
+        return;
+    }
+    match outcomes {
+        [Ok(outcome)] => outcome.committed = committed,
+        [Err(_)] => {}
+        batch_outcomes if batch_outcomes.iter().any(Result::is_err) => {
+            for outcome in batch_outcomes.iter_mut().filter(|o| o.is_ok()) {
+                *outcome = Err(BATCH_COMMIT.to_string());
+            }
+        }
+        batch_outcomes => {
+            for outcome in batch_outcomes.iter_mut().flatten() {
+                outcome.batch = Some(batch);
+            }
+            if let Some(Ok(first)) = batch_outcomes.first_mut() {
+                first.committed = committed;
+            }
+        }
+    }
+}
+
+const BATCH_COMMIT: &str = "a callback in the batch failed; with `concurrency`, the batch's commit() calls are kept together or not at all, so none were kept";
 
 fn hard_file_failure(message: String, total: usize) -> TaskError {
     TaskError::FailedFiles {
@@ -938,6 +1039,7 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                         .map_err(|e| e.to_string())
                         .and_then(|json| serde_json::from_str(&json).map_err(|e| e.to_string()));
                     let effects = sandbox.take_side_effects();
+                    let committed = effects.committed;
                     let compat = {
                         let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
                         slot.current = None;
@@ -1028,6 +1130,7 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                             transaction.finish(error.is_none());
                         }
                     }
+                    attach_commits(&mut outcomes, committed, indices[0]);
                     break outcomes;
                 };
                 for ((index, outcome), text) in indices.iter().zip(outcomes).zip(texts) {

@@ -78,16 +78,31 @@ pub struct JsEdit {
     /// made it: it is only valid on that text. A hidden property in JS.
     #[serde(skip)]
     pub tree: Option<usize>,
+    /// The file the edit was made on (its root's `filename()`), when a node
+    /// of a file made it: a workspace `commit()` puts it there. A hidden
+    /// property in JS.
+    #[serde(skip)]
+    pub file: Option<String>,
 }
 
 /// The hidden property that carries [`JsEdit::tree`].
 const TREE: &str = "__codemodTree";
+/// The hidden property that carries [`JsEdit::file`].
+const FILE: &str = "__codemodFile";
 
 impl JsEdit {
     /// The tree the edit was made from, if it is known.
     pub fn tree(&self) -> Option<usize> {
         self.tree
             .or_else(|| self.ast_edit.as_ref()?.root.map(|root| root as usize))
+    }
+
+    /// The file the edit was made on, if it is known.
+    pub fn file(&self) -> Option<&str> {
+        self.file
+            .as_deref()
+            .or_else(|| self.ast_edit.as_ref()?.file.as_deref())
+            .filter(|file| !file.is_empty())
     }
 }
 
@@ -100,6 +115,9 @@ pub struct AstEditMeta {
     /// The tree the edit was made from (`rootId` of its target).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub root: Option<f64>,
+    /// The file of the edit's target (its root's `filename()`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -156,6 +174,7 @@ impl<'js> FromJs<'js> for JsEdit {
         let end_pos = obj.get("endPos")?;
         let inserted_text = obj.get("insertedText")?;
         let tree = obj.get::<_, Option<f64>>(TREE)?.map(|tree| tree as usize);
+        let file = obj.get::<_, Option<String>>(FILE)?;
         let ast_edit = match obj.get::<_, Value>("astEdit")? {
             value if value.is_undefined() || value.is_null() => None,
             value => {
@@ -175,6 +194,7 @@ impl<'js> FromJs<'js> for JsEdit {
             inserted_text,
             ast_edit,
             tree,
+            file,
         })
     }
 }
@@ -193,6 +213,9 @@ impl<'js> IntoJs<'js> for JsEdit {
         }
         if let Some(tree) = self.tree {
             obj.prop(TREE, tree as f64)?;
+        }
+        if let Some(file) = self.file {
+            obj.prop(FILE, file)?;
         }
         obj.into_js(ctx)
     }

@@ -252,8 +252,13 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
     // for callbacks.
     let reduced = match &request.reduce {
         Some(reduce) => {
-            let (value, created) = fold_counts(task, reduce, &matches_by_file)?;
+            let (value, created, committed) = fold_counts(task, reduce, &matches_by_file)?;
             planned.extend(changes::plan(task, &created)?);
+            planned.extend(super::merge::alone(
+                "the reducer",
+                committed,
+                &super::merge::step_start(task),
+            )?);
             Some(value)
         }
         None => None,

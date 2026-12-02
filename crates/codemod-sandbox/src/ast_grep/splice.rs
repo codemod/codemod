@@ -92,6 +92,76 @@ pub fn splice(
     doc.apply((offset, offset + old.len()), &top)
 }
 
+/// One edit as it lands: an ast-edit edit with the edits inside its copies
+/// applied, so it has no holes left. Positions are in the document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resolved {
+    pub start: usize,
+    pub end: usize,
+    pub text: String,
+    /// The part of `text` each ast-edit edit wrote, relative to `text`.
+    pub origins: Vec<(usize, usize, String)>,
+}
+
+/// The edits [`splice`] would apply to the whole of `old`, each with what
+/// lands inside it, in document order: what a workspace commit merges with
+/// other callbacks' edits.
+pub fn resolve(
+    old: &str,
+    edits: Vec<SpliceEdit>,
+    overlaps: Overlaps,
+) -> Result<Vec<Resolved>, String> {
+    // The same checks, and nothing kept: only the edits are wanted.
+    splice(old, 0, edits.clone(), overlaps)?;
+    let parents = innermost_holes(&edits);
+    let top: Vec<usize> = (0..edits.len()).filter(|&i| parents[i].is_none()).collect();
+    let doc = Doc {
+        old,
+        offset: 0,
+        edits: &edits,
+        parents: &parents,
+        overlaps,
+    };
+    doc.landed((0, old.len()), &top)?
+        .into_iter()
+        .map(|i| {
+            let rendered = doc.render(i)?;
+            let edit = &edits[i];
+            let mut origins = Vec::new();
+            if let Some(origin) = &edit.origin {
+                origins.push((0, rendered.text.len(), origin.clone()));
+            }
+            origins.extend(rendered.origins);
+            Ok(Resolved {
+                start: edit.start,
+                end: edit.end,
+                text: rendered.text,
+                origins,
+            })
+        })
+        .collect()
+}
+
+/// `old` with `edits` applied, which must not overlap: [`resolve`]'s output,
+/// or several of them merged. Origins are in the result.
+pub fn apply_resolved(old: &str, edits: &[Resolved]) -> Spliced {
+    let mut out = Spliced::default();
+    let mut done = 0;
+    for edit in edits {
+        out.text.push_str(&old[done..edit.start]);
+        let at = out.text.len();
+        out.origins.extend(
+            edit.origins
+                .iter()
+                .map(|(s, e, o)| (s + at, e + at, o.clone())),
+        );
+        out.text.push_str(&edit.text);
+        done = edit.end;
+    }
+    out.text.push_str(&old[done..]);
+    out
+}
+
 /// For each edit, the edit and hole whose copy it falls in, the smallest
 /// such copy when copies nest.
 fn innermost_holes(edits: &[SpliceEdit]) -> Vec<Option<(usize, usize)>> {
@@ -128,11 +198,10 @@ struct Doc<'a> {
 }
 
 impl Doc<'_> {
-    /// The document's `range` with the edits `inside` it applied.
-    fn apply(&self, range: (usize, usize), inside: &[usize]) -> Result<Spliced, String> {
+    /// Which of the edits `inside` the document's `range` land, in order:
+    /// an edit that overlaps one before it is an error, or dropped.
+    fn landed(&self, range: (usize, usize), inside: &[usize]) -> Result<Vec<usize>, String> {
         let mut order = inside.to_vec();
-        // At one position an insertion goes before a replacement; otherwise
-        // edits keep the order they were given in.
         order.sort_by_key(|&i| {
             (
                 self.edits[i].start,
@@ -140,7 +209,7 @@ impl Doc<'_> {
                 i,
             )
         });
-        let mut out = Spliced::default();
+        let mut landed = Vec::new();
         let mut done = range.0;
         let mut last: Option<usize> = None;
         for i in order {
@@ -154,6 +223,19 @@ impl Doc<'_> {
                 }
                 return Err(overlap_error(before, edit));
             }
+            landed.push(i);
+            done = edit.end;
+            last = Some(i);
+        }
+        Ok(landed)
+    }
+
+    /// The document's `range` with the edits `inside` it applied.
+    fn apply(&self, range: (usize, usize), inside: &[usize]) -> Result<Spliced, String> {
+        let mut out = Spliced::default();
+        let mut done = range.0;
+        for i in self.landed(range, inside)? {
+            let edit = &self.edits[i];
             out.text.push_str(self.slice(done, edit.start));
             let rendered = self.render(i)?;
             let at = out.text.len();
@@ -169,7 +251,6 @@ impl Doc<'_> {
             );
             out.text.push_str(&rendered.text);
             done = edit.end;
-            last = Some(i);
         }
         out.text.push_str(self.slice(done, range.1));
         Ok(out)
@@ -398,5 +479,32 @@ mod tests {
         assert_eq!(out.text, "function f() if (a) {\n    go();\n  }");
         let (s, e, _) = out.origins.iter().find(|o| o.2 == "t.ts:2").unwrap();
         assert_eq!(&out.text[*s..*e], "go");
+    }
+
+    #[test]
+    fn resolving_gives_each_edit_with_what_lands_in_its_copies() {
+        let old = "render(app(x), el); y;";
+        let outer = templated(
+            0,
+            18,
+            "createRoot(el).render(app(x))",
+            vec![hole((7, 13), 22, 6), hole((15, 17), 11, 2)],
+            "t.ts:1",
+        );
+        let inner = templated(11, 12, "z", vec![], "t.ts:2");
+        let after = plain(20, 21, "w");
+        let resolved = resolve(old, vec![after, outer, inner], Overlaps::Error).unwrap();
+        let landed: Vec<_> = resolved
+            .iter()
+            .map(|r| (r.start, r.end, r.text.as_str()))
+            .collect();
+        assert_eq!(
+            landed,
+            [(0, 18, "createRoot(el).render(app(z))"), (20, 21, "w")]
+        );
+        assert_eq!(
+            apply_resolved(old, &resolved).text,
+            "createRoot(el).render(app(z)); w;"
+        );
     }
 }

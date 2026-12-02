@@ -77,13 +77,18 @@ impl SgRootInner {
     }
 
     pub(crate) fn text_id(&self) -> usize {
-        use std::hash::{Hash, Hasher};
-        *self.text_id.get_or_init(|| {
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            document_source(&self.grep).hash(&mut hasher);
-            hasher.finish() & ((1 << 53) - 1)
-        }) as usize
+        *self
+            .text_id
+            .get_or_init(|| text_id_of(&document_source(&self.grep)) as u64) as usize
     }
+}
+
+/// [`SgRootInner::text_id`] of a tree parsed from `text`.
+pub(crate) fn text_id_of(text: &str) -> usize {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut hasher);
+    (hasher.finish() & ((1 << 53) - 1)) as usize
 }
 
 pub(crate) struct SgRootInner {
@@ -1266,6 +1271,7 @@ impl<'js> SgNodeRjs<'js> {
             inserted_text: replacement_text(&ctx, text)?,
             ast_edit: None,
             tree: Some(self.root.text_id()),
+            file: self.root.filename.clone(),
         })
     }
 

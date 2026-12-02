@@ -155,4 +155,23 @@ declare module "codemod:ast-edit" {
 
   /** `name`, or `name2`, `name3`... whichever `node`'s file doesn't use yet. */
   export function freshName(node: SgNode, name: string): string;
+
+  /** A whole-file change for `commit()` from `codemod/workflow`. */
+  export type FileChange =
+    | { readonly op: "create"; readonly path: string; readonly text: string }
+    | { readonly op: "move"; readonly from: string; readonly to: string }
+    | { readonly op: "delete"; readonly path: string };
+
+  /**
+   * A new file, for `commit()`. Paths are relative to the target. The file
+   * must not exist, unless the same commit deletes it.
+   */
+  export function createFile(path: string, text: string): FileChange;
+  /**
+   * Move a file, for `commit()`. Edits in the same commit, made on the file
+   * at `from`, land at `to`.
+   */
+  export function moveFile(from: string, to: string): FileChange;
+  /** Delete a file, for `commit()`. The same commit can't edit it. */
+  export function deleteFile(path: string): FileChange;
 }
