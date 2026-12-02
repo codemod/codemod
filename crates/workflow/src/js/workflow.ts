@@ -14,10 +14,21 @@ export {
   fail,
 } from "codemod-internal:orchestrator";
 
-/** Only steps create files; in the body it says where to call it. */
+/** Only steps change files; in the body these say where to call them. */
 export function createFile(): never {
   throw new Error(
     "createFile() works inside a function step or a forEachFile callback, not in the workflow body",
+  );
+}
+
+export function commit(changes?: unknown): never {
+  if (!Array.isArray(changes)) {
+    throw new Error(
+      'git\'s commit moved to "codemod/git": import { commit } from "codemod/git". commit() from "codemod/workflow" keeps edits: commit([edits]), inside a function step, a forEachFile callback or a reducer',
+    );
+  }
+  throw new Error(
+    "commit() works inside a function step, a forEachFile callback or a reducer, not in the workflow body",
   );
 }
 

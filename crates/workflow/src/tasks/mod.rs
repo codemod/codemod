@@ -26,6 +26,7 @@ mod git;
 mod http;
 mod install_skill;
 pub(crate) mod isolate;
+pub(crate) mod merge;
 pub(crate) mod overlay;
 mod reduce;
 mod shard;

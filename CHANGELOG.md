@@ -79,6 +79,7 @@ The 2.0 alphas are tagged `cli-2.0.0-alpha.N` and published to npm under the `al
 ## [Unreleased]
 
 - *(ast-grep)* **Breaking:** `commitEdits` throws when two edits overlap (the first no longer wins silently), and `file.write()`, `root.write()` and a transform's returned text fail that file when they add a syntax error. Skip matches inside another match (`.inside()`), use a `codemod/ast-edit` template hole, or pass `{ overlaps: "first-wins" }` / `{ check: false }` for the old behavior.
+- *(workflow)* `commit(changes)` (experimental): edits in any file plus `createFile` / `moveFile` / `deleteFile` from `codemod/ast-edit`, all or nothing; every callback's commits merge at the end of the step, and a real clash fails both callbacks.
 - *(workflow)* **Breaking:** `forEachFile`'s `semanticAnalysis` (and YAML `semantic_analysis`) is ignored, with a warning: lookups always see the whole target, lazily. `root` is now `symbols(lang, { root })`, `entryPoints` rules are `entryPoints(lang, { rules })`, and importing `types` turns the TypeScript 7 checker on.
 - *(jssg)* `crawl()` throws past 10,000 steps, naming the limit and the start node; `maxSteps` raises the limit and `maxDepth` stops early. `typeOf` answers no type when part of the type is unknown (`Unknown`, `Any`); `typeOf.get(node, { partial: true })` returns it as is.
 - *(jssg)* Rust semantic analysis (experimental) is open source: `callGraph`, `dataflow`, `symbols`, `types` and `entryPoints` answer `"rust"` through rust-analyzer in every CLI build, as JavaScript, TypeScript and Python do.

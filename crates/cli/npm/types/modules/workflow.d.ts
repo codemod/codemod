@@ -1156,6 +1156,74 @@ declare module "codemod:workflow" {
    */
   export function createFile(path: string, text: string): void;
 
+  export interface CommitOptions {
+    /**
+     * `"error"` (the default) throws when two of the commit's edits overlap;
+     * `"first-wins"` keeps the first and drops the ones it covers.
+     */
+    overlaps?: "error" | "first-wins";
+    /**
+     * Whether each edited file must parse as well as before (default
+     * `true`): a new syntax error throws, and keeps nothing.
+     */
+    check?: boolean;
+  }
+
+  /**
+   * Keeps edits in any file of the target (from `node.replace()`,
+   * `codemod/ast-edit`, or a lookup's nodes) and whole-file changes
+   * (`createFile`, `moveFile`, `deleteFile` from `codemod/ast-edit`) for the
+   * end of the step. A commit is all or nothing: an overlap, a new syntax
+   * error, an edit to a file it deletes, a missing file or a path outside the
+   * target throws, and none of it is kept. Edits are on the files as the step
+   * started; edits to a file the commit moves land at its new path.
+   *
+   * At the end of the step, every callback's commits are merged, with what
+   * callbacks did through `file`: the same edit counts once, insertions at
+   * one point are all kept in file order, and the same new file counts once.
+   * When two callbacks' changes really clash (overlapping edits, a file one
+   * writes with `file.write` and another edits, different text for one new
+   * file), both callbacks fail, naming the file and the other callback, and
+   * everything else is written. With `concurrency`, a batch of callbacks
+   * shares its commits: one of them failing keeps them all out.
+   *
+   * Inside a function step, a forEachFile callback or its reducer. Git's
+   * commit is `commit` from `codemod/git`.
+   *
+   * ```ts
+   * import { commit } from "codemod/workflow";
+   * import { parse, symbols } from "codemod/ast-grep";
+   * import { moveFile } from "codemod/ast-edit";
+   *
+   * forEachFile({ include: "src/**\/*.ts" }, (file) => {
+   *   const root = parse(file).root();
+   *   const name = root.find("export function fetchUser($$$) { $$$ }")?.field("name");
+   *   if (!name) return;
+   *   // The declaration and every use, in any file, or none of them.
+   *   const uses = symbols("typescript").references.get(name) ?? [];
+   *   commit([
+   *     moveFile(file.path, file.path.replace(/\.ts$/, ".mts")),
+   *     name.replace("loadUser"),
+   *     ...uses.map((use) => use.node.replace("loadUser")),
+   *   ]);
+   * });
+   * ```
+   *
+   * @experimental
+   */
+  export function commit(changes: ReadonlyArray<CommitChange>, options?: CommitOptions): void;
+
+  /**
+   * What `commit()` takes: an `Edit` from `codemod/ast-grep` or
+   * `codemod/ast-edit`, or a `FileChange` from `createFile`, `moveFile` or
+   * `deleteFile` in `codemod/ast-edit`.
+   */
+  export type CommitChange =
+    | { readonly startPos: number; readonly endPos: number; readonly insertedText: string }
+    | { readonly op: "create"; readonly path: string; readonly text: string }
+    | { readonly op: "move"; readonly from: string; readonly to: string }
+    | { readonly op: "delete"; readonly path: string };
+
   /**
    * Asks a person to pick one of `options`; the step's result is the option
    * picked. Interactive runs ask; unattended runs (`--no-interactive`,
