@@ -333,11 +333,16 @@ declare module "codemod:workflow" {
         mode: "none" | "file" | "workspace";
         root?: string;
         types?: "ts7" | "none";
-        entryPoints?: import("codemod:ast-grep").EntryPointRule[];
+        entryPoints?: EntryPointRule[];
       };
 
   /** @deprecated Moved to `"codemod/ast-grep"`. */
-  export type EntryPointRule = import("codemod:ast-grep").EntryPointRule;
+  export interface EntryPointRule {
+    files?: string;
+    exports?: string[];
+    decorators?: string[];
+    kind: string;
+  }
 
   /**
    * Which files `forEachFile` visits, and how: a glob, a list of globs, or an
