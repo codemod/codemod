@@ -76,6 +76,17 @@ impl SgRootInner {
             .unwrap_or("<text>")
     }
 
+    /// This root's file and semantic provider, when it has both.
+    #[cfg(feature = "native")]
+    pub(crate) fn file_and_provider(
+        &self,
+    ) -> Option<(std::path::PathBuf, Arc<dyn SemanticProvider>)> {
+        Some((
+            std::path::PathBuf::from(self.filename.as_ref()?),
+            self.semantic_provider.clone()?,
+        ))
+    }
+
     pub(crate) fn text_id(&self) -> usize {
         *self
             .text_id
@@ -2284,7 +2295,7 @@ impl<'js> SgNodeRjs<'js> {
         }
         let lang = Lang::from_str(&detect_language_from_path(file_path)).ok()?;
         let root = SgRootRjs::try_new_with_semantic(
-            AstGrep::new(content, lang),
+            parses::parse(file_path, content, lang),
             Some(file_path.to_string_lossy().to_string()),
             self.root.semantic_provider.clone(),
             self.root.current_file_path.clone(),
@@ -2533,7 +2544,7 @@ pub(crate) fn root_for_text(
 ) -> Option<Arc<SgRootInner>> {
     let lang = Lang::from_str(&detect_language_from_path(file_path)).ok()?;
     let root = SgRootRjs::try_new_with_semantic(
-        AstGrep::new(content, lang),
+        parses::parse(file_path, &content, lang),
         Some(file_path.to_string_lossy().to_string()),
         provider,
         None,
@@ -3062,5 +3073,69 @@ mod moved_ranges_tests {
     #[test]
     fn a_range_over_the_change_has_no_place() {
         assert_eq!(moved_ranges(OLD, NEW, &[(0, 24)]), None);
+    }
+}
+
+/// Parses of the files semantic answers point into, kept for later answers
+/// and callbacks: a crawl's `callees()` calls name the same files again and
+/// again, large library `.d.ts` files among them. A copy shares the parsed
+/// tree, so every answer still gets roots of its own. A hit must have the
+/// same text, so a file that changed is parsed again.
+#[cfg(feature = "native")]
+mod parses {
+    use super::{AstGrep, Lang, TSDoc};
+    use std::collections::HashMap;
+    use std::path::{Path, PathBuf};
+    use std::sync::{LazyLock, Mutex};
+
+    /// Source bytes kept; least recently used files go first.
+    const BUDGET: usize = 32 << 20;
+
+    #[derive(Default)]
+    struct Parses {
+        files: HashMap<PathBuf, (AstGrep<TSDoc>, u64)>,
+        bytes: usize,
+        clock: u64,
+    }
+
+    static PARSES: LazyLock<Mutex<Parses>> = LazyLock::new(Default::default);
+
+    pub(super) fn parse(path: &Path, content: &str, lang: Lang) -> AstGrep<TSDoc> {
+        let lock = || PARSES.lock().unwrap_or_else(|e| e.into_inner());
+        {
+            let mut parses = lock();
+            parses.clock += 1;
+            let now = parses.clock;
+            if let Some((grep, used)) = parses.files.get_mut(path) {
+                if grep.get_text() == content {
+                    *used = now;
+                    return grep.clone();
+                }
+            }
+        }
+        let grep = AstGrep::new(content, lang);
+        if content.len() > BUDGET / 4 {
+            return grep;
+        }
+        let mut parses = lock();
+        let now = parses.clock;
+        if let Some((old, _)) = parses.files.insert(path.to_path_buf(), (grep.clone(), now)) {
+            parses.bytes -= old.get_text().len();
+        }
+        parses.bytes += content.len();
+        while parses.bytes > BUDGET {
+            let Some(oldest) = parses
+                .files
+                .iter()
+                .min_by_key(|(_, (_, used))| *used)
+                .map(|(path, _)| path.clone())
+            else {
+                break;
+            };
+            if let Some((old, _)) = parses.files.remove(&oldest) {
+                parses.bytes -= old.get_text().len();
+            }
+        }
+        grep
     }
 }

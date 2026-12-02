@@ -75,6 +75,43 @@ fn a_dry_run_file_scope_answer_uses_the_previous_steps_text() {
     );
 }
 
+/// Step 1 asks for a callee in lib.ts, step 2 rewrites lib.ts, step 3 asks
+/// again: the answer comes from the new text, not step 1's parse of it.
+#[test]
+fn a_callee_in_a_file_an_earlier_step_rewrote_has_the_new_text() {
+    let h = Harness::new();
+    h.write("src/lib.ts", "export function helper() {}\n");
+    h.write(
+        "src/a.ts",
+        "import { helper } from \"./lib\";\nexport function run() { helper(); }\n",
+    );
+    let workflow = r#"
+import { step, forEachFile } from "codemod/workflow";
+import { callGraph, parse } from "codemod/ast-grep";
+export default async function main() {
+  const before = await step("Ask", forEachFile({ include: "src/a.ts" }, (file) => {
+    const run = parse(file).root().find({ rule: { kind: "function_declaration" } });
+    return callGraph("typescript").callees.get(run).map((edge) => edge.node.text());
+  }));
+  await step("Rewrite", forEachFile({ include: "src/lib.ts" }, (file) => {
+    file.write("// moved down a line\nexport function helper() { return 2; }\n");
+  }));
+  const after = await step("Ask again", forEachFile({ include: "src/a.ts" }, (file) => {
+    const run = parse(file).root().find({ rule: { kind: "function_declaration" } });
+    return callGraph("typescript").callees.get(run).map((edge) => edge.node.text());
+  }));
+  return [...before.outputs, ...after.outputs];
+}
+"#;
+    assert_eq!(
+        output(&h.start(workflow, Value::Null)).unwrap(),
+        json!([
+            ["function helper() {}"],
+            ["function helper() { return 2; }"]
+        ])
+    );
+}
+
 #[test]
 fn a_node_from_text_this_step_produced_throws() {
     let h = harness();

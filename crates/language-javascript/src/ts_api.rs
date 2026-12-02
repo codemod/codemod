@@ -203,6 +203,32 @@ impl TsTypes {
         }
     }
 
+    /// Open, in one round trip, those of `files` no loaded project lists
+    /// (a crawl's next level), before they are asked about one at a time.
+    /// Each open otherwise rebuilds the inferred project, which grows with
+    /// every library file a crawl walks into. Answers are the same.
+    pub(crate) fn open_ahead(&self, files: &[PathBuf]) {
+        self.with_session(|s| {
+            let new: Vec<&Path> = files
+                .iter()
+                .map(PathBuf::as_path)
+                .filter(|file| {
+                    !s.file_project.contains_key(*file)
+                        && !s.opened_ahead.contains(*file)
+                        && !s.root_owner.contains_key(&s.server_path(file))
+                })
+                .collect();
+            // One file is opened when it is asked about, if it is.
+            if new.len() < 2 {
+                return Ok(());
+            }
+            s.open(&new)?;
+            s.opened_ahead
+                .extend(new.into_iter().map(Path::to_path_buf));
+            Ok(())
+        })
+    }
+
     /// Round trips and time spent per method so far.
     #[cfg(test)]
     pub(crate) fn stats(&self) -> Vec<(String, u32, std::time::Duration)> {
@@ -384,6 +410,8 @@ struct Session {
     symbols: HashMap<(PathBuf, u32), Vec<String>>,
     /// Files whose method calls were asked about in one batch.
     prefetched: HashSet<PathBuf>,
+    /// Files [`TsTypes::open_ahead`] opened before anyone asked about them.
+    opened_ahead: HashSet<PathBuf>,
     /// Round trips and time spent, by method (for the corpus metric).
     stats: HashMap<String, (u32, std::time::Duration)>,
     broken: bool,
@@ -427,6 +455,7 @@ impl Session {
             related: HashMap::new(),
             symbols: HashMap::new(),
             prefetched: HashSet::new(),
+            opened_ahead: HashSet::new(),
             stats: HashMap::new(),
             broken: false,
         };
@@ -461,22 +490,14 @@ impl Session {
         real
     }
 
-    /// The project a file belongs to: a project already loaded that lists
-    /// it, else the one the checker opens for it (nearest tsconfig, or an
-    /// inferred project).
-    fn project_for(&mut self, file: &Path) -> Result<Option<String>, String> {
-        if let Some(project) = self.file_project.get(file) {
-            return Ok(project.clone());
-        }
-        let key = self.server_path(file);
-        if let Some(project) = self.root_owner.get(&key) {
-            let project = Some(project.clone());
-            self.file_project
-                .insert(file.to_path_buf(), project.clone());
-            return Ok(project);
-        }
+    /// Open `files` in a new snapshot, in one round trip, and note which
+    /// project lists which root file. A file outside every project lands in
+    /// the inferred project, and opens persist, so opening files together
+    /// leaves the checker as opening them one by one would, without
+    /// rebuilding the inferred project once per file.
+    fn open(&mut self, files: &[&Path]) -> Result<(), String> {
         let previous = self.snapshot;
-        let snapshot = self.request_json("updateSnapshot", &json!({ "openFiles": [file] }))?;
+        let snapshot = self.request_json("updateSnapshot", &json!({ "openFiles": files }))?;
         self.snapshot = snapshot
             .get("snapshot")
             .and_then(Value::as_u64)
@@ -506,6 +527,28 @@ impl Session {
                     .entry(server)
                     .or_insert_with(|| id.to_string());
             }
+        }
+        Ok(())
+    }
+
+    /// The project a file belongs to: a project already loaded that lists
+    /// it, else the one the checker opens for it (nearest tsconfig, or an
+    /// inferred project).
+    fn project_for(&mut self, file: &Path) -> Result<Option<String>, String> {
+        if let Some(project) = self.file_project.get(file) {
+            return Ok(project.clone());
+        }
+        let key = self.server_path(file);
+        // Opened ahead: already open, but its project is what the checker
+        // says, as for a file opened now.
+        if !self.opened_ahead.contains(file) {
+            if let Some(project) = self.root_owner.get(&key) {
+                let project = Some(project.clone());
+                self.file_project
+                    .insert(file.to_path_buf(), project.clone());
+                return Ok(project);
+            }
+            self.open(&[file])?;
         }
         let default = self.request_json(
             "getDefaultProjectForFile",

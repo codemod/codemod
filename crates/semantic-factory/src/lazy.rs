@@ -1,6 +1,6 @@
 //! Lazy-initialized semantic provider.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use language_core::{
@@ -177,6 +177,22 @@ impl std::fmt::Debug for LazySemanticProvider {
 }
 
 impl SemanticProvider for LazySemanticProvider {
+    fn prepare(&self, files: &[PathBuf]) {
+        let mut by_language: Vec<(&'static str, Vec<PathBuf>)> = Vec::new();
+        for file in files {
+            let lang = Self::detect_language(file);
+            match by_language.iter_mut().find(|(l, _)| *l == lang) {
+                Some((_, group)) => group.push(file.clone()),
+                None => by_language.push((lang, vec![file.clone()])),
+            }
+        }
+        for (lang, group) in by_language {
+            if let Some(provider) = self.get_or_init(lang) {
+                provider.prepare(&group);
+            }
+        }
+    }
+
     fn get_definition(
         &self,
         file_path: &Path,

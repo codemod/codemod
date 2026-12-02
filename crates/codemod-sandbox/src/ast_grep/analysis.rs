@@ -1562,9 +1562,33 @@ fn crawl<'js>(
         let start = entries.len() - 1;
         queue.push_back((key, node, false, start, 0));
     }
+    // Call graph answers open each file the crawl reaches; opening a
+    // level's files together costs the checker one update instead of one
+    // per file. A hint only: every answer is the same without it.
+    let prepares = walk.iter().any(|lookup| {
+        matches!(
+            lookup.builtin,
+            Some((Builtin::Callees | Builtin::Callers, _))
+        )
+    });
+    let mut prepared_depth = None;
     while let Some((key, node, inside, start, depth)) = queue.pop_front() {
         if stop.contains(&key) {
             continue;
+        }
+        if prepares && prepared_depth < Some(depth) && max_depth.is_none_or(|max| depth < max) {
+            prepared_depth = Some(depth);
+            let level = std::iter::once((&key, &node)).chain(
+                queue
+                    .iter()
+                    .filter(|queued| queued.4 == depth)
+                    .map(|queued| (&queued.0, &queued.1)),
+            );
+            prepare(
+                level
+                    .filter(|(key, _)| !stop.contains(*key))
+                    .map(|(_, node)| node),
+            );
         }
         steps += 1;
         if steps > max_steps {
@@ -1616,6 +1640,34 @@ fn crawl<'js>(
         }
     }
     Ok(Lookup::stored(entries, index, Shape::Reached))
+}
+
+/// Opens the nodes' files in their semantic providers together; see
+/// [`language_core::SemanticProvider::prepare`].
+fn prepare<'a, 'js: 'a>(nodes: impl Iterator<Item = &'a Value<'js>>) {
+    let mut groups: Vec<(
+        Arc<dyn language_core::SemanticProvider>,
+        Vec<std::path::PathBuf>,
+    )> = Vec::new();
+    let mut seen = HashSet::new();
+    for node in nodes {
+        let Ok(node) = Class::<SgNodeRjs>::from_value(node) else {
+            continue;
+        };
+        let Some((file, provider)) = node.borrow().root.file_and_provider() else {
+            continue;
+        };
+        if !seen.insert(file.clone()) {
+            continue;
+        }
+        match groups.iter_mut().find(|(p, _)| Arc::ptr_eq(p, &provider)) {
+            Some((_, files)) => files.push(file),
+            None => groups.push((provider, vec![file])),
+        }
+    }
+    for (provider, files) in groups {
+        provider.prepare(&files);
+    }
 }
 
 /// Whether a checker's type has a part it could not work out: `Unknown`,
