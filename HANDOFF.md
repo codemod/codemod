@@ -1,6 +1,6 @@
 # Handoff: Rust semantic support for JSSG
 
-Status on Dec 2, 2026: finished and tested on its branch, not merged, no PR. Two decisions wait on Dev (below).
+Status on Dec 2, 2026: finished and tested on its branch, not merged, no PR. One decision waits on Dev (below). Rust is set to ship open source in the 2.1 PR.
 
 ## Goal
 
@@ -85,15 +85,13 @@ const dead = root.findAll({ rule: { kind: "function_item" } })
    - `docs/community/workflows/changelog.mdx`: keep both bullets.
 
    Upstream also added `symbols(lang).imports` / `.importers` lookups (`59badb1`). Rust has `importers` in the provider but no `imports` lookup yet.
-2. **No PR.** The plan is that the semantic work goes in as ONE PR into `engine/code-first`, so Rust most likely folds into the semantic-queries PR rather than getting its own.
+2. **No PR.** According to the task page, Rust ships in the 2.1 PR, so it most likely folds into the semantic-queries PR rather than getting its own.
 3. **Not measured:** the size of the release CLI binary with rust-analyzer linked in.
 4. **Not built:** `imports` lookup for Rust, proc-macro expansion, build scripts.
 
 ## Decisions waiting on Dev
 
-1. **Is Rust analysis open source or enterprise-only?** The docs listed Rust as enterprise-only, and the branch removes it from that list.
-   - Options: open source (like JS/TS and Python), or enterprise-only (restore the list entry, and gate `"rust"` in the factory behind the enterprise feature).
-   - My pick: open source. It sits on the same shared engine as Python, and Rust codemod authors are a devrel story.
+1. **Is Rust analysis open source or enterprise-only?** This is settled. The task page records it on Dec 2 as open source, like JS/TS and Python, with next step "Ship Rust in the 2.1 PR, with the enterprise-only mention removed from the docs". The branch already removes Rust from the enterprise-only list, so nothing more is needed on that point.
 2. **Ship rust-analyzer, or something lighter?**
    - Cost: 193 crates (32 `ra_ap_*`) against about 5 for a syn-only approach. A release build of the rust-analyzer crates takes about 2.5 min on 4 cores, a debug test binary is about 1.5 GB, and a workspace load takes about 2s per step.
    - syn alone can't resolve calls, definitions or types, so most of the API would be text matches.
