@@ -1,4 +1,4 @@
-//! `commit()` from `codemod/workflow`: edits in any file and whole-file
+//! `commitChanges()` from `codemod/workflow`: edits in any file and whole-file
 //! changes, all or nothing, merged with every other callback's at the end
 //! of the step.
 
@@ -8,7 +8,7 @@ use common::{output, Harness};
 use serde_json::Value;
 
 const IMPORTS: &str = r#"
-import { step, forEachFile, commit } from "codemod/workflow";
+import { step, forEachFile, commitChanges } from "codemod/workflow";
 import { parse } from "codemod/ast-grep";
 import { files } from "codemod/files";
 import { createFile, moveFile, deleteFile } from "codemod/ast-edit";
@@ -54,7 +54,7 @@ fn a_callback_commits_edits_to_its_file_and_another_together() {
             ("src/b.js", "import { x } from './a.js';\n"),
         ],
         "",
-        r#"if (file.path.endsWith("b.js")) commit([root.find("x").replace("y"), other("src/a.js").find("x").replace("y")]);"#,
+        r#"if (file.path.endsWith("b.js")) commitChanges([root.find("x").replace("y"), other("src/a.js").find("x").replace("y")]);"#,
     );
     assert_eq!(failures, "[]");
     assert_eq!(h.read("src/a.js"), "export const y = 1;\n");
@@ -70,7 +70,7 @@ fn two_callbacks_edits_to_one_file_both_land() {
             ("lib/shared.js", SHARED),
         ],
         "",
-        r#"const name = file.path.endsWith("a.js") ? "A" : "B"; commit([other("lib/shared.js").find(name).replace(name + name)]);"#,
+        r#"const name = file.path.endsWith("a.js") ? "A" : "B"; commitChanges([other("lib/shared.js").find(name).replace(name + name)]);"#,
     );
     assert_eq!(failures, "[]");
     assert_eq!(h.read("lib/shared.js"), "const AA = 1;\nconst BB = 2;\n");
@@ -85,7 +85,7 @@ fn the_same_edit_from_two_callbacks_lands_once() {
             ("lib/shared.js", SHARED),
         ],
         "",
-        r#"commit([other("lib/shared.js").find("A").replace("AA")]);"#,
+        r#"commitChanges([other("lib/shared.js").find("A").replace("AA")]);"#,
     );
     assert_eq!(failures, "[]");
     assert_eq!(h.read("lib/shared.js"), "const AA = 1;\nconst B = 2;\n");
@@ -101,9 +101,9 @@ fn clashing_edits_fail_both_callbacks_and_keep_every_other_change() {
             ("lib/shared.js", SHARED),
         ],
         "",
-        r#"if (file.path.endsWith("c.js")) { commit([root.find("c").replace("cc")]); return; }
+        r#"if (file.path.endsWith("c.js")) { commitChanges([root.find("c").replace("cc")]); return; }
 const own = root.find(file.path.endsWith("a.js") ? "a" : "b");
-commit([own.replace(own.text() + own.text()), other("lib/shared.js").find("A").replace(file.path.endsWith("a.js") ? "X" : "Y")]);"#,
+commitChanges([own.replace(own.text() + own.text()), other("lib/shared.js").find("A").replace(file.path.endsWith("a.js") ? "X" : "Y")]);"#,
     );
     assert_eq!(h.read("lib/shared.js"), SHARED);
     assert_eq!(h.read("src/a.js"), "a;\n");
@@ -126,7 +126,7 @@ fn a_whole_file_write_clashes_with_another_callbacks_edit_to_that_file() {
     let (h, failures) = each_file(
         &[("src/a.js", "a;\n"), ("src/b.js", "b;\n")],
         "",
-        r#"if (file.path.endsWith("a.js")) file.write("aa;\n"); else commit([other("src/a.js").find("a").replace("z")]);"#,
+        r#"if (file.path.endsWith("a.js")) file.write("aa;\n"); else commitChanges([other("src/a.js").find("a").replace("z")]);"#,
     );
     assert_eq!(h.read("src/a.js"), "a;\n");
     assert!(failures.contains("file.write"), "{failures}");
@@ -137,7 +137,7 @@ fn edits_to_a_moved_file_land_at_its_new_path() {
     let (h, failures) = each_file(
         &[("src/a.js", "export const x = 1;\n")],
         "",
-        r#"commit([moveFile(file.path, "src/c.js"), root.find("x").replace("y")]);"#,
+        r#"commitChanges([moveFile(file.path, "src/c.js"), root.find("x").replace("y")]);"#,
     );
     assert_eq!(failures, "[]");
     assert!(!h.exists("src/a.js"));
@@ -149,7 +149,7 @@ fn files_are_created_and_deleted() {
     let (h, failures) = each_file(
         &[("src/a.js", "a;\n"), ("src/b.js", "b;\n")],
         "",
-        r#"if (file.path.endsWith("a.js")) commit([createFile("gen/a.txt", "made\n")]); else commit([deleteFile(file.path)]);"#,
+        r#"if (file.path.endsWith("a.js")) commitChanges([createFile("gen/a.txt", "made\n")]); else commitChanges([deleteFile(file.path)]);"#,
     );
     assert_eq!(failures, "[]");
     assert_eq!(h.read("gen/a.txt"), "made\n");
@@ -176,11 +176,11 @@ fn a_commit_that_cannot_be_kept_throws_and_keeps_nothing() {
         let (h, failures) = each_file(
             &[("src/a.js", "a;\nb;\n")],
             "",
-            &format!(r#"commit([root.find("a").replace("aa"), {change}]);"#),
+            &format!(r#"commitChanges([root.find("a").replace("aa"), {change}]);"#),
         );
         assert_eq!(h.read("src/a.js"), "a;\nb;\n", "{change}");
         assert!(
-            failures.contains("commit(): ") && failures.contains(expected),
+            failures.contains("commitChanges(): ") && failures.contains(expected),
             "{change}: {failures}"
         );
     }
@@ -195,7 +195,7 @@ fn with_concurrency_a_failed_callback_keeps_its_batchs_commits_out() {
             ("src/c.js", "c;\n"),
         ],
         ", concurrency: 2",
-        r#"if (file.path.endsWith("b.js")) throw new Error("boom"); const own = root.find("$X;").getMatch("X"); commit([own.replace(own.text() + own.text())]);"#,
+        r#"if (file.path.endsWith("b.js")) throw new Error("boom"); const own = root.find("$X;").getMatch("X"); commitChanges([own.replace(own.text() + own.text())]);"#,
     );
     assert_eq!(h.read("src/a.js"), "a;\n");
     assert_eq!(h.read("src/c.js"), "cc;\n");
@@ -220,7 +220,7 @@ fn a_function_step_commits_edits() {
 export default async function main() {{
   await step("Rename", () => {{
     {OTHER}
-    commit([other("a.js").find("a").replace("x"), other("b.js").find("b").replace("y")]);
+    commitChanges([other("a.js").find("a").replace("x"), other("b.js").find("b").replace("y")]);
   }});
 }}
 "#
@@ -237,14 +237,14 @@ fn commit_in_the_workflow_body_says_where_it_works() {
     let h = Harness::new();
     let report = h.start(
         r#"
-import { commit } from "codemod/workflow";
-export default async function main() { commit([]); }
+import { commitChanges } from "codemod/workflow";
+export default async function main() { commitChanges([]); }
 "#,
         Value::Null,
     );
     let error = output(&report).unwrap_err();
     assert!(
-        error.contains("commit() works inside a function step"),
+        error.contains("commitChanges() works inside a function step"),
         "{error}"
     );
 }
@@ -260,11 +260,11 @@ fn a_reducer_commits_alongside_the_callbacks() {
 export default async function main() {{
   await step(forEachFile({{ include: "src/*.js" }}, (file) => {{
     const root = parse(file).root();
-    commit([root.find("a").replace("b")]);
+    commitChanges([root.find("a").replace("b")]);
     return file.path;
   }}, (paths, path) => {{
     {OTHER}
-    commit([other("lib/index.js").find("export {{}};").replace(`export * from "../${{path}}";`)]);
+    commitChanges([other("lib/index.js").find("export {{}};").replace(`export * from "../${{path}}";`)]);
     return [...paths, path];
   }}, []));
 }}

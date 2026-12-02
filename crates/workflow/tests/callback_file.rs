@@ -152,12 +152,12 @@ fn commits_to_the_file_come_back_as_its_text_and_other_files_fail() {
     let dir = TempDir::new().unwrap();
     let callback = r#"
 import { parse } from "codemod/ast-grep";
-import { commit } from "codemod/workflow";
+import { commitChanges } from "codemod/workflow";
 import { createFile } from "codemod/ast-edit";
 export default (file: any) => {
   const root = parse(file).root();
-  commit([root.find("var").replace("let")]);
-  if (file.path === "b.ts") commit([createFile("c.ts", "x")]);
+  commitChanges([root.find("var").replace("let")]);
+  if (file.path === "b.ts") commitChanges([createFile("c.ts", "x")]);
 };
 "#;
     let run_a = run(dir.path(), callback, "a.ts", "var a = 1;").unwrap();

@@ -181,7 +181,7 @@ pub struct JssgFileChanges {
     /// The step's unwritten files, when the caller keeps them: `jssgTransform`
     /// then reads and updates a file through it.
     pub pending: Option<super::PendingFiles>,
-    /// Where `commit()` from `codemod/workflow` keeps what it commits, when
+    /// Where `commitChanges()` from `codemod/workflow` keeps what it commits, when
     /// the host takes commits (a workflow's steps).
     #[cfg(feature = "native")]
     pub commits: Option<crate::ast_grep::commit::CommitSink>,

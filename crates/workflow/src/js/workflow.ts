@@ -21,14 +21,9 @@ export function createFile(): never {
   );
 }
 
-export function commit(changes?: unknown): never {
-  if (!Array.isArray(changes)) {
-    throw new Error(
-      'git\'s commit moved to "codemod/git": import { commit } from "codemod/git". commit() from "codemod/workflow" keeps edits: commit([edits]), inside a function step, a forEachFile callback or a reducer',
-    );
-  }
+export function commitChanges(): never {
   throw new Error(
-    "commit() works inside a function step, a forEachFile callback or a reducer, not in the workflow body",
+    "commitChanges() works inside a function step, a forEachFile callback or a reducer, not in the workflow body",
   );
 }
 

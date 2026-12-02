@@ -32,6 +32,8 @@ import { astGrep as oldAstGrep } from "codemod/workflow";
 // @ts-expect-error the git steps moved to codemod/git
 import { branch as oldBranch } from "codemod/workflow";
 // @ts-expect-error the git steps moved to codemod/git
+import { commit as oldCommit } from "codemod/workflow";
+// @ts-expect-error the git steps moved to codemod/git
 import { pullRequest as oldPullRequest } from "codemod/workflow";
 import migrate from "./scripts/migrate.ts";
 import sumByPackage from "./scripts/sum-by-package.ts";
@@ -358,6 +360,7 @@ export default async function main({
   void oldAgent;
   void installSkill;
   void oldBranch;
+  void oldCommit;
   void oldPullRequest;
 
   // ── values between steps ─────────────────────────────────────────────

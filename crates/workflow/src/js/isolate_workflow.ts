@@ -23,7 +23,7 @@ type CommitOptions = { overlaps?: "error" | "first-wins"; check?: boolean };
  * Edits in any file and whole-file changes, checked together and kept for
  * the end of the step: all of them, or (when this throws) none.
  */
-export function commit(changes: readonly unknown[], options?: CommitOptions): void {
+export function commitChanges(changes: readonly unknown[], options?: CommitOptions): void {
   (
     globalThis as unknown as {
       __codemodCommit: (changes: readonly unknown[], options?: CommitOptions) => void;

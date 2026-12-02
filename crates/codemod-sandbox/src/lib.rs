@@ -14,7 +14,7 @@ pub mod utils;
 pub use ast_edit::AstEditModule;
 #[cfg(feature = "native")]
 pub use ast_grep::check::new_syntax_error;
-/// `commit()` from `codemod/workflow` and what it keeps for the host.
+/// `commitChanges()` from `codemod/workflow` and what it keeps for the host.
 #[cfg(feature = "native")]
 pub mod commit {
     pub use crate::ast_grep::commit::{install, CommitSink, Committed};

@@ -71,10 +71,10 @@ pub(crate) fn call(
     Ok((result, changes))
 }
 
-/// Where `commit()` is not kept: shard functions and `dependencyGraph`
+/// Where `commitChanges()` is not kept: shard functions and `dependencyGraph`
 /// callbacks.
 pub(crate) const NO_COMMIT: &str =
-    "commit() works in function steps, forEachFile callbacks and reducers, not in shard functions or dependencyGraph callbacks";
+    "commitChanges() works in function steps, forEachFile callbacks and reducers, not in shard functions or dependencyGraph callbacks";
 
 /// [`call`], where a function step (`assess`) may call `ask()`.
 fn call_with(

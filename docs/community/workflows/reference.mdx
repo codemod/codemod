@@ -284,11 +284,11 @@ export default async function main() {
 
 Standalone `jssg run` and `jssg test` also support `codemod/files` without `--allow-fs`. They keep the flag for transforms that explicitly import `fs`.
 
-### `commit()`
+### `commitChanges()`
 
 <Note>Experimental. It runs in the CLI's own host; the Node.js host throws for now.</Note>
 
-`commit(changes, options?)` from `codemod/workflow` keeps edits in any file of the target, and whole-file changes, for the end of the step. Use it in a function step, a `forEachFile` callback or its reducer. It takes:
+`commitChanges(changes, options?)` from `codemod/workflow` keeps edits in any file of the target, and whole-file changes, for the end of the step. Use it in a function step, a `forEachFile` callback or its reducer. It takes:
 
 - edits from `node.replace()` and `codemod/ast-edit`, on `parse(file)`, on another file parsed with its path (`parse({ path, text: files.read(path) })`), or on the nodes a lookup such as `symbols(lang).references` gives from other files. Each edit knows its file.
 - `createFile(path, text)`, `moveFile(from, to)` and `deleteFile(path)` from `codemod/ast-edit`.
@@ -296,7 +296,7 @@ Standalone `jssg run` and `jssg test` also support `codemod/files` without `--al
 A commit is all or nothing. It throws, and keeps none of its changes, when two of its edits overlap (the same edit twice is fine), when an edited file gets a new syntax error, when it edits a file it deletes, when a file it moves or deletes is missing or a file it creates exists, or when a path is outside the target. Edits are on the files as the step started: an edit made from a `root.edited()` tree, or from text parsed without a path, throws. Edits to a file the commit moves land at its new path. `{ overlaps: "first-wins" }` and `{ check: false }` work as they do for `commitEdits`.
 
 ```ts workflow.ts
-import { commit, forEachFile, step } from "codemod/workflow";
+import { commitChanges, forEachFile, step } from "codemod/workflow";
 import { parse, symbols } from "codemod/ast-grep";
 import { moveFile } from "codemod/ast-edit";
 
@@ -307,7 +307,7 @@ export default async function main() {
       if (!name) return;
       const uses = symbols("typescript").references.get(name) ?? [];
       // The declaration, every use in other files and the move, or none of them.
-      commit([
+      commitChanges([
         moveFile(file.path, file.path.replace(/\.ts$/, ".mts")),
         name.replace("loadUser"),
         ...uses.map((use) => use.node.replace("loadUser")),

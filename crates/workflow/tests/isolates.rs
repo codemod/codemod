@@ -169,31 +169,12 @@ fn importing_git_steps_from_the_workflow_module_points_to_codemod_git() {
     let error = load_error(
         &h,
         r#"
-import { step, branch } from "codemod/workflow";
-export default async function main() { await step(branch("x")); }
-"#,
-    );
-    assert!(
-        error.contains(r#"'branch' moved to "codemod/git": import { branch } from "codemod/git""#),
-        "{error}"
-    );
-}
-
-#[test]
-fn a_git_commit_from_the_workflow_module_points_to_codemod_git() {
-    let h = Harness::new();
-    let report = h.start(
-        r#"
 import { step, commit } from "codemod/workflow";
-export default async function main() { await step(commit({ message: "x" })); }
+export default async function main() { await step(commit("x")); }
 "#,
-        Value::Null,
     );
-    let error = output(&report).unwrap_err();
     assert!(
-        error.contains(
-            r#"git's commit moved to "codemod/git": import { commit } from "codemod/git""#
-        ),
+        error.contains(r#"'commit' moved to "codemod/git": import { commit } from "codemod/git""#),
         "{error}"
     );
 }
