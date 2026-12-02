@@ -10,6 +10,7 @@ use crate::commands::harness_adapter::{
 };
 use crate::commands::output::{
     exit_adapter_error, format_output_path, prompt_for_overwrite_confirmation,
+    KEPT_EXISTING_SKILL_FILES,
 };
 use crate::commands::TelemetrySenderExt;
 use crate::feedback;
@@ -339,6 +340,10 @@ async fn handle_install_like_action(
         if overwrite_required {
             install_inputs.force = prompt_for_overwrite_confirmation()
                 .unwrap_or_else(|error| exit_adapter_error(error, command.format));
+            if !install_inputs.force {
+                eprintln!("{KEPT_EXISTING_SKILL_FILES}");
+                return Ok(());
+            }
         }
     }
     let update_policy = resolve_update_policy_context(&UpdatePolicyResolveOptions {

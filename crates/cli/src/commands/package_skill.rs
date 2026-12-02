@@ -5,7 +5,9 @@ use crate::commands::harness_adapter::{
     upsert_skill_discovery_guides_with_runtime, Harness, HarnessAdapterError, InstallRequest,
     InstallScope, InstalledSkill, OutputFormat, SkillPackageInstallSpec,
 };
-use crate::commands::output::{format_output_path, prompt_for_overwrite_confirmation};
+use crate::commands::output::{
+    format_output_path, prompt_for_overwrite_confirmation, KEPT_EXISTING_SKILL_FILES,
+};
 use crate::commands::TelemetrySenderExt;
 use crate::engine::create_registry_client_with_env;
 use crate::utils::manifest::CodemodManifest;
@@ -209,6 +211,22 @@ async fn execute_install_package_skill(
         )?;
         if overwrite_required {
             force = prompt_for_overwrite_confirmation()?;
+            if !force {
+                return Ok(PackageSkillInstallExecution {
+                    rendered_output: KEPT_EXISTING_SKILL_FILES.to_string(),
+                    telemetry_input: PackageSkillInstallTelemetryInput {
+                        requested_harness: selected_harness,
+                        resolved_harness: resolved_adapter.harness,
+                        scope: selected_scope,
+                        force,
+                        format: request.format,
+                        package_id: package.id.clone(),
+                        package_version: package.version.clone(),
+                        installed_names: Vec::new(),
+                        warnings_count: 0,
+                    },
+                });
+            }
         }
     }
 

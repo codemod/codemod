@@ -1,5 +1,5 @@
 use crate::commands::harness_adapter::{HarnessAdapterError, OutputFormat};
-use inquire::Confirm;
+use inquire::{Confirm, InquireError};
 use serde::Serialize;
 use std::path::Path;
 
@@ -45,26 +45,24 @@ pub(crate) fn exit_adapter_error(error: HarnessAdapterError, format: OutputForma
     std::process::exit(envelope.exit_code);
 }
 
+/// Asks whether to overwrite skill files that already exist. Declining or
+/// interrupting the prompt returns `Ok(false)`.
 pub(crate) fn prompt_for_overwrite_confirmation() -> std::result::Result<bool, HarnessAdapterError>
 {
-    let confirmed = Confirm::new("Overwrite existing skill files if they already exist?")
+    match Confirm::new("Codemod skill files already exist here. Overwrite them?")
         .with_default(false)
         .prompt()
-        .map_err(|error| {
-            HarnessAdapterError::InstallFailed(format!(
-                "interactive overwrite prompt failed: {error}"
-            ))
-        })?;
-
-    if confirmed {
-        return Ok(true);
+    {
+        Ok(confirmed) => Ok(confirmed),
+        Err(InquireError::OperationCanceled | InquireError::OperationInterrupted) => Ok(false),
+        Err(error) => Err(HarnessAdapterError::InstallFailed(format!(
+            "interactive overwrite prompt failed: {error}"
+        ))),
     }
-
-    Err(HarnessAdapterError::InstallFailed(
-        "Installation cancelled because existing skill files would be overwritten. Re-run with --force to overwrite."
-            .to_string(),
-    ))
 }
+
+/// Shown when the user keeps their existing skill files.
+pub(crate) const KEPT_EXISTING_SKILL_FILES: &str = "Kept your existing skill files.";
 
 pub(crate) fn format_output_path(path: &Path) -> String {
     if let Ok(current_dir) = std::env::current_dir() {
