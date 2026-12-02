@@ -1336,6 +1336,7 @@ dependencies = [
  "language-javascript",
  "language-python",
  "language-rust",
+ "log",
  "oxc 0.99.0",
  "oxc_resolver",
  "regex",

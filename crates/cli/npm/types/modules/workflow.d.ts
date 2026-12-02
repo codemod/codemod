@@ -406,8 +406,12 @@ declare module "codemod:workflow" {
     readonly text: string;
     /** The selector's `language`, which `parse(file)` uses; otherwise undefined. */
     readonly language?: string;
-    /** Replace the contents. */
-    write(text: string): void;
+    /**
+     * Replace the contents. Text with syntax errors the file didn't have
+     * throws, so the file fails with where the error is; `{ check: false }`
+     * skips that, for syntax the language's grammar doesn't know yet.
+     */
+    write(text: string, options?: { check?: boolean }): void;
     /** Move the file to `path`, relative to the target. */
     rename(path: string): void;
     /** Remove the file. */

@@ -516,6 +516,7 @@ pub(crate) async fn start<R: codemod_sandbox::sandbox::resolvers::ModuleResolver
             .map_err(|e| e.to_string())?;
         deps_host::install(&ctx, registry, cancel, target, pending).map_err(|e| e.to_string())?;
         crate::assess::install_notice(&ctx).map_err(|e| e.to_string())?;
+        install_write_check(&ctx).map_err(|e| e.to_string())?;
         if let Some(handle) = assess {
             crate::assess::install(&ctx, handle.run, handle.position, handle.cancel)
                 .map_err(|e| e.to_string())?;
@@ -531,6 +532,18 @@ pub(crate) async fn start<R: codemod_sandbox::sandbox::resolvers::ModuleResolver
     })
     .await?;
     Ok(worker)
+}
+
+/// `__codemodCheckWrite(language, path, before, after)` for `file.write`:
+/// why `after` can't replace `before`, as a message, or null.
+fn install_write_check(ctx: &rquickjs::Ctx<'_>) -> rquickjs::Result<()> {
+    let check = rquickjs::Function::new(
+        ctx.clone(),
+        |language: Option<String>, path: String, before: String, after: String| {
+            codemod_sandbox::new_syntax_error(language.as_deref(), &path, &before, &after)
+        },
+    )?;
+    ctx.globals().set("__codemodCheckWrite", check)
 }
 
 #[cfg(all(test, unix))]

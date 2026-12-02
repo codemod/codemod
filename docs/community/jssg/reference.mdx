@@ -193,11 +193,21 @@ if (node.is("function_declaration")) {
 ### Editing Methods
 
 <ParamField path="replace(text)" type="Edit">Create a replacement edit for this node. `text` is a string or a node from [`root.builder`](#building-nodes).</ParamField>
-<ParamField path="commitEdits(edits)" type="string">Apply array of edits and return new code.</ParamField>
+<ParamField path="commitEdits(edits, options?)" type="string">Apply array of edits and return new code.</ParamField>
+<ParamField path="edited(edits, options?)" type="SgNode">Experimental. The root node of the file with `edits` applied, parsed again; this tree stays as it was.</ParamField>
 
 Calling `root.root().commitEdits(edits)` preserves the file's leading whitespace and UTF-8 byte
 order mark (BOM). An empty edits array returns the original source unchanged. Calling
 `commitEdits` on a non-root node returns only that node's updated text.
+
+Two edits that overlap throw: each place takes one edit. The same edit made twice is not an overlap,
+and an edit inside a node that a [`codemod/ast-edit`](/community/jssg/ast-edit) template copied lands
+in the copy. Skip matches inside another match with `.inside()`, or pass `{ overlaps: "first-wins" }`
+to keep the first of two edits that overlap.
+
+`root.write(text)`, `file.write(text)` in a workflow and the text a transform returns fail that file
+when the text has more syntax errors than the file had, naming where the new error is. Pass
+`{ check: false }` to `write` to write it anyway. Files of no known language aren't checked.
 
 ### Semantic Analysis Methods
 

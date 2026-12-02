@@ -54,7 +54,7 @@ impl CodemodModuleResolver {
     /// The modules every transform gets, and `llm` when `llm` is set (it
     /// makes network requests, so it needs the fetch capability).
     pub fn offering(llm: bool) -> Self {
-        let mut modules = vec!["ast-grep", "runtime", "files"];
+        let mut modules = vec!["ast-grep", "ast-edit", "runtime", "files"];
         if llm {
             modules.push("llm");
         }
@@ -131,6 +131,7 @@ macro_rules! with_codemod_modules {
                 $crate::sandbox::engine::target_files::FilesModule,
             )
             .with_module("codemod/ast-grep", $crate::AstGrepModule)
+            .with_module("codemod/ast-edit", $crate::AstEditModule)
             .with_module(
                 "codemod/runtime",
                 $crate::sandbox::runtime_module::RuntimeModule,

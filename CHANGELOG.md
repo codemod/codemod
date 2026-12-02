@@ -63,6 +63,8 @@ The 2.0 alphas are tagged `cli-2.0.0-alpha.N` and published to npm under the `al
 
 ## [Unreleased]
 
+- *(ast-grep)* **Breaking:** `commitEdits` throws when two edits overlap (the first no longer wins silently), and `file.write()`, `root.write()` and a transform's returned text fail that file when they add a syntax error. Skip matches inside another match (`.inside()`), use a `codemod/ast-edit` template hole, or pass `{ overlaps: "first-wins" }` / `{ check: false }` for the old behavior.
+- *(ast-edit)* New experimental `codemod/ast-edit`: templates and grammar builders for every engine language, nested edits that compose, list- and comment-aware `replace`/`remove`/`insertBefore`/`insertAfter`, and `ensureImport` for JavaScript, TypeScript, Python and Rust. `root.edited(edits)` reparses without touching `root`.
 - *(workflow)* On Windows, a tagged `shell\`…\`` template with substitutions is refused before it runs: its quoting is POSIX-only in 2.0. A plain-string `shell(command)` still runs.
 - *(workflow)* Node.js built-in modules workflow code can't use (`node:http`, `node:net`, `node:worker_threads`, ...) are a build error, and fail the same way under `codemod/testing` on Node.js.
 - *(workflow)* `DECISION_*` settings without `DECISION_PROVIDER` apply only to the provider you chose, never to one a package or `ask()` call picks. `DECISION_MAX_CALLS` caps decision-model requests; nested codemods can call `ask()`.

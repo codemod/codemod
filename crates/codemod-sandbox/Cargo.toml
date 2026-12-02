@@ -5,6 +5,7 @@ edition = "2021"
 
 [dependencies]
 dunce = "1"
+log = { workspace = true }
 rquickjs = { version = "0.11", default-features = false, optional = true }
 thiserror = { workspace = true }
 serde = { workspace = true, features = ["derive"] }

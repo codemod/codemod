@@ -4,6 +4,7 @@ use butterflow_models::Workflow;
 use clap::{Parser, Subcommand};
 use serde_json::to_writer_pretty;
 
+mod grammars;
 mod tree_sitter_compress;
 
 #[derive(Parser)]
@@ -19,6 +20,8 @@ enum Commands {
     Schema,
     /// Compress tree-sitter grammar node types to AI-friendly format.
     CompressTreeSitter,
+    /// Write the grammar data codemod/ast-edit builds and checks code with.
+    Grammars,
 }
 
 #[tokio::main]
@@ -39,6 +42,15 @@ async fn main() {
             };
             to_writer_pretty(&mut json_file, &schema).unwrap();
             json_file.write_all(b"\n").unwrap();
+        }
+        Commands::Grammars => {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+            let out = root.join("crates/codemod-sandbox/src/ast_edit/grammars");
+            let types = root.join("crates/cli/npm/types/modules/ast-edit");
+            if let Err(e) = grammars::generate(&out, &types) {
+                eprintln!("Error writing the grammar data: {e:#}");
+                std::process::exit(1);
+            }
         }
         Commands::CompressTreeSitter => {
             if let Err(e) = tree_sitter_compress::compress_tree_sitter_grammar().await {
