@@ -425,6 +425,7 @@ pub(crate) async fn start<R: codemod_sandbox::sandbox::resolvers::ModuleResolver
         deps_host::install(&ctx, registry, cancel, target, pending).map_err(|e| e.to_string())?;
         crate::assess::install_notice(&ctx).map_err(|e| e.to_string())?;
         install_write_check(&ctx).map_err(|e| e.to_string())?;
+        codemod_sandbox::commit::install(&ctx).map_err(|e| e.to_string())?;
         if let Some(handle) = assess {
             crate::assess::install(&ctx, handle.run, handle.position, handle.cancel)
                 .map_err(|e| e.to_string())?;

@@ -1,6 +1,8 @@
 #[cfg(feature = "native")]
 pub(crate) mod analysis;
 pub mod check;
+#[cfg(feature = "native")]
+pub mod commit;
 pub(crate) mod sg_node;
 pub mod splice;
 mod types;

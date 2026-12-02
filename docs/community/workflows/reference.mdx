@@ -284,6 +284,49 @@ export default async function main() {
 
 Standalone `jssg run` and `jssg test` also support `codemod/files` without `--allow-fs`. They keep the flag for transforms that explicitly import `fs`.
 
+### `commit()`
+
+<Note>Experimental. It runs in the CLI's own host; the Node.js host throws for now.</Note>
+
+`commit(changes, options?)` from `codemod/workflow` keeps edits in any file of the target, and whole-file changes, for the end of the step. Use it in a function step, a `forEachFile` callback or its reducer. It takes:
+
+- edits from `node.replace()` and `codemod/ast-edit`, on `parse(file)`, on another file parsed with its path (`parse({ path, text: files.read(path) })`), or on the nodes a lookup such as `symbols(lang).references` gives from other files. Each edit knows its file.
+- `createFile(path, text)`, `moveFile(from, to)` and `deleteFile(path)` from `codemod/ast-edit`.
+
+A commit is all or nothing. It throws, and keeps none of its changes, when two of its edits overlap (the same edit twice is fine), when an edited file gets a new syntax error, when it edits a file it deletes, when a file it moves or deletes is missing or a file it creates exists, or when a path is outside the target. Edits are on the files as the step started: an edit made from a `root.edited()` tree, or from text parsed without a path, throws. Edits to a file the commit moves land at its new path. `{ overlaps: "first-wins" }` and `{ check: false }` work as they do for `commitEdits`.
+
+```ts workflow.ts
+import { commit, forEachFile, step } from "codemod/workflow";
+import { parse, symbols } from "codemod/ast-grep";
+import { moveFile } from "codemod/ast-edit";
+
+export default async function main() {
+  await step(
+    forEachFile({ include: "src/api/*.ts" }, (file) => {
+      const name = parse(file).root().find("export function fetchUser($$$) { $$$ }")?.field("name");
+      if (!name) return;
+      const uses = symbols("typescript").references.get(name) ?? [];
+      // The declaration, every use in other files and the move, or none of them.
+      commit([
+        moveFile(file.path, file.path.replace(/\.ts$/, ".mts")),
+        name.replace("loadUser"),
+        ...uses.map((use) => use.node.replace("loadUser")),
+      ]);
+    }),
+  );
+}
+```
+
+At the end of the step, every callback's commits are merged with what the callbacks did through `file`, one file at a time:
+
+- The same edit from two callbacks counts once, and so does the same new file with the same text.
+- Insertions at one point from several callbacks are all kept, in file order.
+- When two callbacks' changes clash (edits that overlap, a file one writes with `file.write()` while another edits it, a file deleted by one and edited by another, different text for one new file, or edits that parse alone but not together), both callbacks fail, naming the file and the other callback. Everything else is written.
+
+With `concurrency`, callbacks of a batch run together and share their commits: when one of them fails, the others fail too and none of the batch's commits are kept. A clash in the reducer's commits fails the step. Shard functions and `dependencyGraph` callbacks can't commit.
+
+`codemod jssg test --callback` keeps a callback's commits to the file under test, and fails on commits to other files. Git's commit is `commit` from `codemod/git`; called with `{ message }` in the workflow body, `commit` from `codemod/workflow` says so.
+
 ### Using outside variables
 
 A callback (or function step) runs in its own isolate, so the build copies in what it needs:

@@ -242,6 +242,11 @@ export function install(native: Native) {
     return native.rootId(a) === native.rootId(b);
   }
 
+  /** The file `node` is in, for a workspace `commit()`; undefined for parsed text. */
+  function fileOf(node: Node): string | undefined {
+    return node.getRoot().filename() || undefined;
+  }
+
   /** The field of its parent `node` fills, or "" for a child without one. */
   function fieldOf(lang: string, node: Node): string | null {
     const parent = node.parent();
@@ -848,7 +853,7 @@ export function install(native: Native) {
       startPos: start,
       endPos: end,
       insertedText: rendered.text,
-      astEdit: { holes, origin, root: native.rootId(target) },
+      astEdit: { holes, origin, root: native.rootId(target), file: fileOf(target) },
     };
   }
 
@@ -1424,7 +1429,12 @@ export function install(native: Native) {
       edit = {
         startPos: at,
         endPos: at,
-        astEdit: { holes: [], origin: callerOrigin(), root: native.rootId(node) },
+        astEdit: {
+          holes: [],
+          origin: callerOrigin(),
+          root: native.rootId(node),
+          file: fileOf(node),
+        },
       };
     } else {
       const imports = root.findAll({ rule: { kind: "import_statement" } });
@@ -1443,7 +1453,12 @@ export function install(native: Native) {
       edit = {
         startPos: at,
         endPos: at,
-        astEdit: { holes: [], origin: callerOrigin(), root: native.rootId(node) },
+        astEdit: {
+          holes: [],
+          origin: callerOrigin(),
+          root: native.rootId(node),
+          file: fileOf(node),
+        },
       };
     }
     Object.defineProperty(edit, "insertedText", { get: render, enumerable: true });
@@ -1510,7 +1525,7 @@ export function install(native: Native) {
     const edit: any = {
       startPos: at,
       endPos: at,
-      astEdit: { holes: [], origin: callerOrigin(), root: native.rootId(node) },
+      astEdit: { holes: [], origin: callerOrigin(), root: native.rootId(node), file: fileOf(node) },
     };
     Object.defineProperty(edit, "insertedText", { get: render, enumerable: true });
     pending.set(planKey, { names, edit, render });
@@ -1577,7 +1592,7 @@ export function install(native: Native) {
     const edit: any = {
       startPos: at,
       endPos: at,
-      astEdit: { holes: [], origin: callerOrigin(), root: native.rootId(node) },
+      astEdit: { holes: [], origin: callerOrigin(), root: native.rootId(node), file: fileOf(node) },
     };
     Object.defineProperty(edit, "insertedText", { get: render, enumerable: true });
     pending.set(planKey, { names, edit, render });
@@ -1592,6 +1607,33 @@ export function install(native: Native) {
     return root.range().end.index;
   }
 
+  // ------------------------------------------------------- file changes
+  // Plain values for `commit()` from codemod/workflow, which checks them.
+
+  function pathArgument(name: string, value: unknown): string {
+    if (typeof value !== "string" || value === "") {
+      throw new TypeError(`${name} expects a non-empty path relative to the target`);
+    }
+    return value;
+  }
+
+  function createFile(path: string, text: string) {
+    pathArgument("createFile(path, text)", path);
+    if (typeof text !== "string") throw new TypeError("createFile(path, text) expects text");
+    return { op: "create", path, text } as const;
+  }
+
+  function moveFile(from: string, to: string) {
+    pathArgument("moveFile(from, to)", from);
+    pathArgument("moveFile(from, to)", to);
+    return { op: "move", from, to } as const;
+  }
+
+  function deleteFile(path: string) {
+    pathArgument("deleteFile(path)", path);
+    return { op: "delete", path } as const;
+  }
+
   return {
     code,
     builders,
@@ -1601,5 +1643,8 @@ export function install(native: Native) {
     insertAfter: (node: Node, value: Value) => insertNear(node, value, "after"),
     ensureImport,
     freshName,
+    createFile,
+    moveFile,
+    deleteFile,
   };
 }

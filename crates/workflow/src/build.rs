@@ -441,8 +441,10 @@ const REMOVED_STATE_API: &[&str] = &[
 /// Exports that moved from `codemod/workflow` to `codemod/deps`.
 const MOVED_TO_DEPS: &[&str] = &["dependencyGraph", "registry", "semver"];
 
-/// Exports that moved from `codemod/workflow` to `codemod/git`.
-const MOVED_TO_GIT: &[&str] = &["branch", "commit", "pullRequest"];
+/// Exports that moved from `codemod/workflow` to `codemod/git`. `commit`
+/// moved too, but `codemod/workflow` has its own now (edits, kept with the
+/// step); called as a git step in the body, it points to `codemod/git`.
+const MOVED_TO_GIT: &[&str] = &["branch", "pullRequest"];
 
 /// Exports that moved from `codemod/workflow` to `codemod/ast-grep`.
 const MOVED_TO_AST_GREP: &[&str] = &["astGrep"];
@@ -1482,8 +1484,9 @@ impl Analysis<'_> {
             let imported = import.imported.as_deref().unwrap_or_default();
             // Other imports are copied as written: in an isolate,
             // `codemod/deps` gives `registry` and `semver` that run there.
-            // `createFile` is the exception: it only works inside steps.
-            if is_flow_module(&import.source) && imported == "createFile" {
+            // `createFile` and `commit` are the exception: they only work
+            // inside steps.
+            if is_flow_module(&import.source) && matches!(imported, "createFile" | "commit") {
                 parts.imports.insert((import.at, import.line.clone()));
                 return Ok(());
             }
