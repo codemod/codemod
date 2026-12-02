@@ -1674,10 +1674,23 @@ export interface WorkflowFile {
   readonly path: string;
   readonly text: string;
   readonly language: string | undefined;
-  write(text: string): void;
+  /**
+   * Replace the file's text when the callback finishes. Text with syntax
+   * errors the file didn't have throws, and the file fails; pass
+   * `{ check: false }` for syntax the language's grammar doesn't know yet.
+   */
+  write(text: string, options?: { check?: boolean }): void;
   rename(to: string): void;
   delete(): void;
 }
+
+/** Why `after` can't replace `before`, from the CLI's parser; absent elsewhere. */
+type CheckWrite = (
+  language: string | undefined,
+  path: string,
+  before: string,
+  after: string,
+) => string | null;
 
 /**
  * The `file` a `forEachFile` callback gets, and the effects it records on it.
@@ -1702,9 +1715,14 @@ export function fileHandle(
       guard("markSyntaxRecovery");
       recoveredSyntax = true;
     },
-    write(next: string) {
+    write(next: string, options?: { check?: boolean }) {
       guard("write");
       if (typeof next !== "string") throw new TypeError("file.write(text) expects a string");
+      const check = (globalThis as { __codemodCheckWrite?: CheckWrite }).__codemodCheckWrite;
+      if (options?.check !== false && check && next !== text) {
+        const problem = check(language, path, text, next);
+        if (problem) throw new Error(`${path}: ${problem}`);
+      }
       effects.push({ op: "write", text: next });
     },
     rename(to: string) {

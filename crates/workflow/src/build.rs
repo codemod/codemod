@@ -969,11 +969,18 @@ pub fn build(file: &str, source: &str) -> Result<Built, BuildError> {
             &module,
             None,
         );
+        // Where the callback starts, in the module and in the workflow file,
+        // so an error inside it can name the workflow's line.
+        let callback_at = module[..module.rfind("const __make = ").unwrap_or(0)]
+            .matches('\n')
+            .count();
         module.push_str(crate::js::CALLBACK_PRELUDE_TS);
         // After stripping types, which drops an import nothing uses.
-        let module = strip_types(file, &module, true)
-            .map_err(|message| analysis.error(span.start, message))?
-            + helpers.as_str();
+        let (stripped, module_lines) = strip_types_mapped(file, &module, true)
+            .map_err(|message| analysis.error(span.start, message))?;
+        let module = stripped
+            + helpers.as_str()
+            + workflow_lines(file, source, span, callback_at, &module_lines, &id).as_str();
         let reference = format!("__flowCallback({id:?}, () => ({{ {destructure} }}))");
         if matches!(kind, Isolated::ShardFunction | Isolated::ShardFilter) {
             node_splices.push((span, reference.clone()));
@@ -2060,6 +2067,16 @@ pub(crate) fn module_specifiers(path: &Path, text: &str) -> Vec<String> {
 
 /// Strip TypeScript syntax, keeping comments or not.
 pub(crate) fn strip_types(file: &str, source: &str, comments: bool) -> Result<String, String> {
+    strip_types_mapped(file, source, comments).map(|(code, _)| code)
+}
+
+/// [`strip_types`], with the line of `source` each output line came from
+/// (0-based; `None` for a line with nothing from `source`).
+fn strip_types_mapped(
+    file: &str,
+    source: &str,
+    comments: bool,
+) -> Result<(String, Vec<Option<u32>>), String> {
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, source, SourceType::ts()).parse();
     if let Some(error) = parsed.errors.first() {
@@ -2082,9 +2099,49 @@ pub(crate) fn strip_types(file: &str, source: &str, comments: bool) -> Result<St
         } else {
             CommentOptions::disabled()
         },
+        source_map_path: Some(PathBuf::from(file)),
         ..CodegenOptions::default()
     };
-    Ok(Codegen::new().with_options(options).build(&program).code)
+    let generated = Codegen::new().with_options(options).build(&program);
+    let mut lines = vec![None; generated.code.lines().count() + 1];
+    for token in generated.map.iter().flat_map(|map| map.get_tokens()) {
+        if let Some(line) = lines.get_mut(token.get_dst_line() as usize) {
+            line.get_or_insert(token.get_src_line());
+        }
+    }
+    Ok((generated.code, lines))
+}
+
+/// Registers which workflow line each line of a callback module came from,
+/// as `__codemodLines[id] = [file, lines]` (0-based, -1 for none):
+/// `codemod/ast-edit` names the workflow line in its errors with it.
+fn workflow_lines(
+    file: &str,
+    source: &str,
+    span: Span,
+    callback_at: usize,
+    module_lines: &[Option<u32>],
+    id: &str,
+) -> String {
+    let start = source[..span.start as usize].matches('\n').count();
+    let length = source[span.start as usize..span.end as usize]
+        .matches('\n')
+        .count();
+    let lines: Vec<i64> = module_lines
+        .iter()
+        .map(|line| match line.map(|line| line as usize) {
+            Some(line) if line >= callback_at && line - callback_at <= length => {
+                (start + line - callback_at) as i64
+            }
+            _ => -1,
+        })
+        .collect();
+    format!(
+        "\n(globalThis.__codemodLines ??= {{}})[{}] = [{}, {}];\n",
+        serde_json::to_string(id).unwrap_or_default(),
+        serde_json::to_string(file).unwrap_or_default(),
+        serde_json::to_string(&lines).unwrap_or_default(),
+    )
 }
 
 fn content_id(source: &str) -> String {

@@ -1,7 +1,9 @@
 mod builders;
 #[cfg(feature = "native")]
 pub(crate) mod analysis;
+pub mod check;
 pub(crate) mod sg_node;
+pub mod splice;
 mod types;
 pub(crate) mod utils;
 
