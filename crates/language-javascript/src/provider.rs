@@ -366,6 +366,12 @@ impl SemanticProvider for OxcSemanticProvider {
         }
     }
 
+    fn prepare(&self, files: &[PathBuf]) {
+        if let AnalyzerKind::WorkspaceScope(analyzer) = &self.analyzer {
+            analyzer.prepare_types(files);
+        }
+    }
+
     fn get_call_graph(
         &self,
         file_path: &Path,
