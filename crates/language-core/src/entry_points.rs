@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// A rule from `semanticAnalysis.entryPoints`: functions it matches are
+/// A rule from `entryPoints(lang, { rules })`: functions it matches are
 /// entry points of its `kind`.
 ///
 /// ```text

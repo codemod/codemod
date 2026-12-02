@@ -76,7 +76,7 @@ export default async function main() {
   const renamed = await step(
     "Rename toMoment to toDayjs",
     forEachFile(
-      { include: "packages/*/src/**/*.ts", containing: "toMoment", semanticAnalysis: "workspace" },
+      { include: "packages/*/src/**/*.ts", containing: "toMoment" },
       (file) => {
         const root = parse(file).root();
         const edits = [];
@@ -98,7 +98,7 @@ export default async function main() {
 }
 ```
 
-- `semanticAnalysis: "workspace"` lets `definition()` look into other files of the project. The default, `"file"`, only sees the file itself.
+- Lookups see every file of the target, so `definition()` looks into other files of the project.
 - `containing: "toMoment"` skips files that don't mention the name, so only those files are parsed.
 - `node.definition()` returns where a name is declared: `def.root` is that file and `def.node` the declaration. It follows re-exports, `export *` and path aliases to any depth.
 - A use of an imported name resolves to its import first (`kind: "local"`, an `import_specifier`); calling `definition()` on that follows the import to the exported function.

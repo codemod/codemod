@@ -209,11 +209,16 @@ pub trait SemanticProvider: Send + Sync {
         Err(unsupported("publicSpecifiers"))
     }
 
-    /// Rules from the selector's `semanticAnalysis.entryPoints`: functions
+    /// Rules from `entryPoints(lang, { rules })`: functions
     /// they match count as entry points, besides the package's exports.
     ///
     /// The default ignores them, for providers without entry points.
     fn set_entry_point_rules(&self, _rules: Vec<EntryPointRule>) {}
+
+    /// The rules [`Self::set_entry_point_rules`] last set; empty by default.
+    fn entry_point_rules(&self) -> Vec<EntryPointRule> {
+        Vec::new()
+    }
 
     /// Why the function at the given byte range is called from outside the
     /// workspace's code: its package exports it, or a rule declares it.

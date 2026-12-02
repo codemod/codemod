@@ -240,6 +240,10 @@ impl SemanticProvider for ConfinedProvider {
         self.inner.set_entry_point_rules(rules)
     }
 
+    fn entry_point_rules(&self) -> Vec<EntryPointRule> {
+        self.inner.entry_point_rules()
+    }
+
     fn get_entry_points(
         &self,
         file_path: &Path,

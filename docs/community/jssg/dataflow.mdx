@@ -54,11 +54,10 @@ export default async function main() {
 }
 ```
 
-`dataflow(lang)`, `symbols(lang)` and `node.mutations()` follow the step's scope: one file with the
-default `semanticAnalysis: "file"`, the whole workspace with `semanticAnalysis: "workspace"` (so
-`symbols(lang).references` finds uses in other files only then). Roots that the callback parses
-with `parse(file)` get the step's analysis. In `workflow.yaml`, use `semantic_analysis: workspace` on the `js-ast-grep` step; with
-`codemod jssg run`, pass `--semantic-workspace <dir>`.
+In a workflow, every lookup sees the whole target, and is built the first time a step asks. Roots
+that the callback parses with `parse(file)` get the analysis. `symbols(lang, { root })` narrows
+`symbols` answers to files under a directory of the target. With `codemod jssg run`, lookups answer
+inside one file unless you pass `--semantic-workspace <dir>`.
 
 <Note>
   The queries **throw** instead of answering "nothing" when they cannot run: semantic analysis is
@@ -244,22 +243,15 @@ A package export counts when the function is exported, directly or re-exported, 
 the package's `exports` points at (without `exports`: `main`, `module`, `types` or `source`).
 
 Route handlers, tasks and other functions a framework calls are entry points only when you
-declare them, on the selector:
+declare them, as `rules`:
 
 ```ts
-forEachFile(
-  {
-    include: "app/**/*.ts",
-    semanticAnalysis: {
-      mode: "workspace",
-      entryPoints: [
-        { files: "app/**/route.ts", exports: ["GET", "POST", "PUT", "PATCH", "DELETE"], kind: "http" },
-        { decorators: ["*.route", "shared_task"], kind: "handler" },
-      ],
-    },
-  },
-  (file) => { /* ... */ },
-);
+const outside = entryPoints("typescript", {
+  rules: [
+    { files: "app/**/route.ts", exports: ["GET", "POST", "PUT", "PATCH", "DELETE"], kind: "http" },
+    { decorators: ["*.route", "shared_task"], kind: "handler" },
+  ],
+});
 ```
 
 | Rule field | Matches |
@@ -269,8 +261,9 @@ forEachFile(
 | `decorators` | Functions with a decorator of this name, without its arguments (`app.route` for `@app.route("/x")`); `*` matches any run of characters. Python only for now |
 | `kind` | A name for what the rule matches, so you can tell routes from tasks |
 
-A rule names `exports`, `decorators` or both (then a function must match both). `entryPoints` rules
-are only accepted with `semanticAnalysis: "workspace"`.
+A rule names `exports`, `decorators` or both (then a function must match both). The rules hold for
+the whole step, so every `entryPoints(lang, { rules })` call in a step passes the same rules; a
+call without `rules` gets the ones already given, and other rules throw.
 
 A function that has callers can still be dead: when no caller is an entry point or reached from
 one, nothing runs it. To check, [crawl](#follow-edges-crawl) from `entryPoints("typescript")`.
@@ -307,7 +300,10 @@ result. With types on, the TypeScript 7 checker answers instead (experimental):
   interface or property-signature member, the edge goes to every class member or object property
   that implements it (up to 16; past that the call stays unresolved).
 - `types(lang).typeOf.get(node)` is the type as the checker prints it: `"UserRepo"`,
-  `"{ id: string; }"`. It is `undefined` with types off.
+  `"{ id: string; }"`. It is `undefined` with types off, and for a type with a part the checker
+  could not work out (`Unknown`, `Any` or `any`, as in `Unknown & ~None` or
+  `Record<string, any>`): such a type rules nothing in or out. `typeOf.get(node, { partial: true })`
+  gives it anyway.
 
 Turn them on by importing `types` in the code that uses them. That also turns on workspace analysis:
 
@@ -320,9 +316,8 @@ forEachFile({ include: "src/**/*.{ts,tsx}" }, (file) => {
 });
 ```
 
-The selector option `semanticAnalysis: { mode: "workspace", types: "ts7" }` still works, as a
-deprecated shorthand for the import. In `workflow.yaml`, where there is no import:
-`semantic_analysis: { mode: workspace, types: ts7 }`.
+Importing `types` is the only switch: a transform run from `workflow.yaml` turns the checker on the
+same way. The old selector option `semanticAnalysis: { types: "ts7" }` is ignored.
 
 What types need:
 
@@ -412,10 +407,8 @@ callees.get(handler);
 callers.get(unused); // undefined, like a Map
 ```
 
-Code that imports `callGraph`, `types`, `entryPoints` or `join` gets workspace analysis without
-`semanticAnalysis` on the selector, in `forEachFile` callbacks and in plain `step(() => ...)`
-functions; importing `types` turns on the checker too. `dataflow` and `symbols` follow the step's
-scope. Nodes match by syntax node (`key()`), so a node from another query finds its edges.
+Lookups see the whole target in `forEachFile` callbacks and in plain `step(() => ...)` functions;
+importing `types` turns on the checker too. Nodes match by syntax node (`key()`), so a node from another query finds its edges.
 Built-in lookups are answered node by node and can't be listed: `size`, `keys()` and `for...of`
 throw. Like every answer, they describe the workspace when the step started.
 
@@ -486,6 +479,15 @@ const dead = exported.filter((fn) => !live.has(fn));
 
 `crawl()` takes lookups only. To crawl edges you hold in a `Map`, make it one with
 `lookup([...map].flatMap(([from, tos]) => tos.map((to) => [from, to])))`.
+
+A crawl walks from at most 10,000 nodes. Past that it throws, naming the limit and the start it was
+crawling from: a real trace stays far below it, so reaching it usually means a lookup that fans out
+without end. `{ maxSteps }` raises the limit. `{ maxDepth }` stops on purpose at that many edges
+from the start and returns what it reached:
+
+```ts
+const near = await crawl(callees, handler, { maxDepth: 2 }); // the handler, what it calls, and what those call
+```
 
 ### Across steps: nodes are keys
 
@@ -629,7 +631,7 @@ export default async function main() {
 
   await step(
     "Debarrel",
-    forEachFile({ include: "src/**/*.{ts,tsx}", language: "tsx", semanticAnalysis: "workspace" }, debarrel),
+    forEachFile({ include: "src/**/*.{ts,tsx}", language: "tsx" }, debarrel),
   );
 
   // The barrels the codemod set aside.

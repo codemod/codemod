@@ -244,9 +244,8 @@ export interface RunCallbackOptions {
   /** The language of the files, as `forEachFile`'s `language` (`"typescript"`). */
   language: string;
   /**
-   * What `definition()` and `references()` on roots `parse(file)` makes can
-   * find, as `forEachFile`'s option: `"file"` (the default), `"workspace"`
-   * (every file of the target) or `"none"`.
+   * @deprecated Ignored, as `forEachFile`'s option is: lookups always see
+   * every file of the target.
    */
   semanticAnalysis?: "file" | "workspace" | "none";
   /** Capabilities granted on top of those codemod.yaml declares. */

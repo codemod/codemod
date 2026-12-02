@@ -64,9 +64,8 @@ fn shop() -> Harness {
     h
 }
 
-/// The cases. `test(name, { file, scope }, fn)` runs `fn(root, file)` in a
-/// step over `file` with that scope (`workspace` unless it says `file`);
-/// `expect(actual, expected)` fails the case with both values.
+/// The cases. `test(name, { file }, fn)` runs `fn(root, file)` in a step over
+/// `file`; `expect(actual, expected)` fails the case with both values.
 const CASES: &str = r#"
 test("callers are the call sites in every file", { file: "src/tax.rs" }, (root) => {
   const { callers } = callGraph("rust");
@@ -97,12 +96,6 @@ test("a definition is the declaration in the file that holds it", { file: "src/l
   const { definition } = symbols("rust");
   const call = root.find({ rule: { pattern: "vat(10)" } }).field("function");
   expect(definition.get(call).map((edge) => where(edge.node)), ["src/tax.rs vat"]);
-});
-
-test("in file scope a name from another file has no definition", { file: "src/lib.rs", scope: "file" }, (root) => {
-  const { definition } = symbols("rust");
-  const call = root.find({ rule: { pattern: "vat(10)" } }).field("function");
-  expect(definition.get(call), undefined);
 });
 
 test("references are every use including the use item", { file: "src/tax.rs" }, (root) => {
@@ -160,8 +153,8 @@ test("crawling callees from the entry points leaves out dead code", { file: "src
 });
 "#;
 
-/// The workflow that runs [`CASES`]: one `forEachFile` step per scope, each
-/// running the cases for the file it is on. Each case answers `"ok"` or why
+/// The workflow that runs [`CASES`]: one `forEachFile` step, running the cases
+/// for the file it is on. Each case answers `"ok"` or why
 /// it failed.
 fn workflow() -> String {
     format!(
@@ -179,11 +172,11 @@ function expect(actual, expected) {{
     throw new Error("expected " + JSON.stringify(expected) + ", got " + JSON.stringify(actual));
   }}
 }}
-async function run(scope, file) {{
+async function run(file) {{
   const root = parse(file).root();
   const cases = [];
   const test = (name, at, fn) => {{
-    if ((at.scope ?? "workspace") === scope && root.getRoot().filename().endsWith(at.file)) cases.push([name, fn]);
+    if (root.getRoot().filename().endsWith(at.file)) cases.push([name, fn]);
   }};
   {CASES}
   const results = {{}};
@@ -198,9 +191,8 @@ async function run(scope, file) {{
   return results;
 }}
 export default async function main() {{
-  const workspace = await step(forEachFile({{ include: "src/*.rs", semanticAnalysis: "workspace" }}, (file) => run("workspace", file)));
-  const fileScope = await step(forEachFile({{ include: "src/*.rs", semanticAnalysis: "file" }}, (file) => run("file", file)));
-  return Object.assign({{}}, ...workspace.outputs, ...fileScope.outputs);
+  const result = await step(forEachFile({{ include: "src/*.rs" }}, (file) => run(file)));
+  return Object.assign({{}}, ...result.outputs);
 }}
 "#
     )
@@ -249,7 +241,6 @@ cases! {
     a_call_through_a_trait_object_reaches_every_impl => "a call through a trait object reaches every impl",
     crawling_sources_from_a_variable_reaches_every_value_assigned_to_it => "crawling sources from a variable reaches every value assigned to it",
     a_definition_is_the_declaration_in_the_file_that_holds_it => "a definition is the declaration in the file that holds it",
-    in_file_scope_a_name_from_another_file_has_no_definition => "in file scope a name from another file has no definition",
     references_are_every_use_including_the_use_item => "references are every use including the use item",
     a_module_path_resolves_to_the_file_that_holds_the_module => "a module path resolves to the file that holds the module",
     the_path_to_a_module_file_starts_at_the_crate => "the path to a module file starts at the crate",

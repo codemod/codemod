@@ -158,7 +158,6 @@ import secondApi from "./scripts/second-api.ts";
 
 const sources = {
   language: "typescript",
-  semanticAnalysis: "file",
   include: ["**/*.{ts,tsx}"],
   exclude: ["**/node_modules/**", "**/dist/**"],
 } as const;
@@ -169,7 +168,7 @@ export default async function workflow() {
 }
 ```
 
-Use `semanticAnalysis: "workspace"` when a step must resolve cross-file imports or rename across modules. Set it to `"none"` only when the callback is a pure AST shape with no shared method names or symbol renames, and explain why in the README. In existing YAML workflows, the equivalent option is `semantic_analysis`.
+Semantic lookups (`symbols(lang)`, `callGraph(lang)`, ...) need no option: they see the whole target and cost nothing until a callback asks. Use `symbols(lang, { root })` to keep answers to one package. If a callback skips semantic checks, explain why in the README (a pure AST shape with no shared method names or symbol renames).
 
 ## 2. Codemods built locally
 
@@ -208,7 +207,7 @@ Replace `npm` / `typescript` / `MIT` with plan values when they differ. Ask once
 3. Replace starter transform, README, and fixtures. Wire every **`codemod`** break into `src/workflow.ts`. Keep each step focused on one exact migration.
 4. Stay AST-first with JSSG for parser-backed languages. Use `npx codemod ai dump-ast` and `npx codemod ai node-types <lang>` when node shape is unclear.
 5. **Prefer `@jssg/utils`** for JS/TS/Java: import gates (`getImport` / `listImports`), style (`getFileStyle`), renames/bindings (`importBindingOf` / `renameReferences`). Do not ship hand-rolled import pattern lists or bare identifier renames when a helper covers the case. Add `@jssg/utils` to package dependencies when used.
-6. **Decide `semanticAnalysis` per step** before matching generic methods (`.update`, `.get`, …), renaming types/APIs, or following aliases. Binding-aware checks beat filename-level “has import” gates alone.
+6. **Check symbol origin with `symbols(lang)`** before matching generic methods (`.update`, `.get`, …), renaming types/APIs, or following aliases. Binding-aware checks beat filename-level “has import” gates alone.
 7. **Count edits per transform step**: return `{ edit, data }` with an entry for each real edit. Include a field such as `kind`, `shape`, or `callee` so the workflow can group edits by variant. Snapshot `data.json` beside standalone JSSG fixtures that produce counts.
 8. Follow Performant codemods in `jssg-gotchas`: discriminating selectors/token gates, no per-file full-repo walks, timed no-op vs real run before done.
 9. Align transforms, fixtures, README, the `codemod.yaml` manifest, the workflow entry point, and package scripts on the same migration and globs.
@@ -277,7 +276,7 @@ If publish fails because of scope verification or permissions, explain the error
 - Full changelog inventory with `codemod` / `deferred-automatable` / `manual` — no collapsed “out of scope” dump of automatable breaks.
 - Explicit user confirmation of that inventory before build/publish; auth-only replies are not scope approval.
 - Fixture backlog for every `deferred-automatable` break in the same publish cycle as the first package.
-- Prefer `@jssg/utils` and use `semanticAnalysis` when import origin, aliases, or generic method names matter.
+- Prefer `@jssg/utils` and use `symbols(lang)` lookups when import origin, aliases, or generic method names matter.
 - Count changes with `{ edit, data }`: include an entry per real edit and a field such as `kind` so the workflow can group by variant.
 - Registry package names: no dots — hyphenate version segments (`1-24-to-1-25`).
 - After any material change to an existing package, bump `version` in `codemod.yaml` and `package.json` before republish.

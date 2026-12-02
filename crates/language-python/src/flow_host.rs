@@ -57,7 +57,7 @@ pub struct PyFlow {
     root: Option<PathBuf>,
     files: RwLock<HashMap<PathBuf, Cached>>,
     callers: CallerIndexSlot,
-    /// The selector's `semanticAnalysis.entryPoints`.
+    /// The rules given to `entryPoints(lang, { rules })`.
     entry_point_rules: RwLock<Vec<EntryPointRule>>,
     /// File texts as the step started. None: read each file once, as is.
     snapshot: Option<Arc<FileSnapshot>>,

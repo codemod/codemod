@@ -50,8 +50,8 @@ pub struct Selector {
     /// Files each worker keeps in flight; more than one only helps callbacks
     /// that wait (network, `codemod/llm`).
     pub concurrency: Option<usize>,
-    /// `"file"` (the default), `"workspace"` or `"none"`: what `definition()`
-    /// and `references()` on roots `parse(file)` makes can find.
+    /// Gone in 2.1: lookups always see the workspace. Accepted, ignored,
+    /// and warned about with where each setting moved.
     #[serde(rename = "semanticAnalysis")]
     pub semantic_analysis: Option<Value>,
     /// Capabilities the callback needs besides the run's (`fs`, `fetch`,
@@ -332,10 +332,12 @@ fn run_callback(
 
     let mut isolates = StepIsolates::new(task)?;
     isolate::ignore_capabilities(task, &selector.capabilities)?;
-    let mode = isolate::semantic_mode_for(task, selector.semantic_analysis.as_ref(), module)?;
-    // Only a workspace-wide provider needs the files up front.
+    isolate::warn_semantic_analysis(task, selector.semantic_analysis.as_ref());
+    let mode = isolate::semantic_mode_for(task, module)?;
+    // Code that asks about the workspace gets the step's files up front;
+    // anything else reads them only if a lookup asks.
     let paths: Vec<_> = match mode {
-        SemanticMode::Workspace(..) => files
+        SemanticMode::Workspace(..) if !isolate::imported_analyses(module).is_empty() => files
             .iter()
             .map(|selected| {
                 selected
@@ -348,10 +350,6 @@ fn run_callback(
     };
     isolates.semantic_provider =
         butterflow_core::jssg_runner::semantic_provider(&mode, &paths, &task.run.target);
-    let rules = isolate::entry_point_rules(selector.semantic_analysis.as_ref())?;
-    if let (Some(provider), false) = (&isolates.semantic_provider, rules.is_empty()) {
-        provider.set_entry_point_rules(rules);
-    }
     // A dry run: answers describe what earlier steps left, not the disk (a
     // removed file has no references left in it). The workspace index takes
     // every changed file; a file-scope provider only reads the files this

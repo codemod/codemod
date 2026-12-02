@@ -1120,20 +1120,34 @@ declare module "codemod:ast-grep" {
     specifier: string;
   }
 
+  /** Options for `symbols(lang, options)`. @experimental */
+  export interface SymbolsOptions {
+    /**
+     * A directory of the target, relative to it: the lookups answer only
+     * for nodes in files under it. The analysis still sees the whole
+     * target, so a definition outside `root` is found, then left out.
+     */
+    root?: string;
+  }
+
   /**
-   * `symbols(lang)`: an identifier's definition and a name's references, in
-   * the step's scope (the file, unless the step asks for the workspace), and
-   * module resolution (workspace scope).
+   * `symbols(lang)`: an identifier's definition and a name's references
+   * across the target, and module resolution.
    *
    * `imports` and `importers` are keyed by a file's root node
    * (`parse(file).root()`) and land on root nodes: the workspace modules a
    * file imports (installed packages left out), and the files that import
    * it, statically, dynamically or in test mocks. Crawl `importers` for
-   * every file that depends on a module, directly or not. Workspace scope.
+   * every file that depends on a module, directly or not.
+   *
+   * `{ root }` narrows the answers to files under a directory of the target.
    *
    * @experimental
    */
-  export function symbols(language: AnalysisLanguage): {
+  export function symbols(
+    language: AnalysisLanguage,
+    options?: SymbolsOptions,
+  ): {
     /**
      * The declaration a name means, through imports (to the import binding
      * when the module does not resolve). One edge: `node` is the
@@ -1207,11 +1221,21 @@ declare module "codemod:ast-grep" {
    * checker) for Python. Importing `types` turns them on for the step, and
    * `callGraph(lang)` then also resolves method calls by the receiver's type.
    *
+   * A type with a part the checker could not work out (`Unknown`, `Any` or
+   * `any`, as in `Unknown & ~None` or `Record<string, any>`) is no type:
+   * `get` gives `undefined`, so it rules nothing in or out.
+   * `typeOf.get(node, { partial: true })` gives it as the checker wrote it.
+   *
    * @experimental
    */
   export function types(language: AnalysisLanguage): {
-    typeOf: ReadonlyMap<SgNode, string>;
+    typeOf: TypeOfLookup;
   };
+
+  /** `types(lang).typeOf`. @experimental */
+  export interface TypeOfLookup extends ReadonlyMap<SgNode, string> {
+    get(node: SgNode | NodeKey, options?: { partial?: boolean }): string | undefined;
+  }
 
   /** Why a function is an entry point. @experimental */
   export interface EntryPoint {
@@ -1239,20 +1263,61 @@ declare module "codemod:ast-grep" {
   }
 
   /**
+   * Functions matching this rule are entry points of its `kind`. A rule
+   * names `exports`, `decorators` or both (a function must match both).
+   *
+   * ```ts
+   * { files: "app/**&#47;route.ts", exports: ["GET", "POST"], kind: "http" }
+   * { decorators: ["*.route", "shared_task"], kind: "handler" }
+   * ```
+   *
+   * @experimental
+   */
+  export interface EntryPointRule {
+    /**
+     * A glob over the path relative to the workspace root. `**` crosses
+     * directories; brackets are literal (`[id]`). Absent: any file.
+     */
+    files?: string;
+    /** Export names (`"default"` for the default export). */
+    exports?: string[];
+    /** Decorator names without arguments; `*` matches any run of characters. */
+    decorators?: string[];
+    kind: string;
+  }
+
+  /** Options for `entryPoints(lang, options)`. @experimental */
+  export interface EntryPointsOptions {
+    /**
+     * Functions that count as entry points besides the package's exports.
+     * Every call in one step passes the same rules (or none after the
+     * first); other rules throw.
+     */
+    rules?: readonly EntryPointRule[];
+  }
+
+  /**
    * `entryPoints(lang)`: every function in the workspace something outside
-   * its code calls, and why: its package exports it (`kind: "export"`), or a
-   * `semanticAnalysis.entryPoints` rule declares it (the rule's `kind`).
+   * its code calls, and why: its package exports it (`kind: "export"`), or
+   * one of `rules` declares it (the rule's `kind`).
    *
    * @example
    * ```ts
    * const outside = entryPoints("typescript");
    * outside.get(button); // [{ kind: "export", label: "@acme/ui#Button" }]
    * const live = await crawl(callGraph("typescript").callees, outside);
+   *
+   * const routes = entryPoints("typescript", {
+   *   rules: [{ files: "app/**&#47;route.ts", exports: ["GET", "POST"], kind: "http" }],
+   * });
    * ```
    *
    * @experimental
    */
-  export function entryPoints(language: AnalysisLanguage): EntryPoints;
+  export function entryPoints(
+    language: AnalysisLanguage,
+    options?: EntryPointsOptions,
+  ): EntryPoints;
 
   /**
    * A lookup from `[from, to, meta?]` edges. Both ends are nodes or their
@@ -1356,11 +1421,26 @@ declare module "codemod:ast-grep" {
    * `stopAt` take nodes or their keys; a lookup, a crawl's result or
    * `entryPoints(lang)` as the start means its nodes.
    *
+   * A crawl walks from at most 10,000 nodes; past that it throws, naming
+   * the limit and the start it was crawling from, since a real trace stays
+   * far below it. `maxSteps` raises the limit; `maxDepth` stops on purpose
+   * at that many edges from the start, and returns what it reached.
+   *
    * @experimental
    */
   export function crawl<Meta = {}>(
     lookups: Lookup<SgNode, SgNode, Meta> | ReadonlyArray<Lookup<SgNode, SgNode, any>>,
     start: SgNode | NodeKey | Iterable<SgNode | NodeKey> | ReadonlyMap<SgNode, unknown>,
-    options?: { stopAt?: Iterable<SgNode | NodeKey> },
+    options?: CrawlOptions,
   ): Promise<ReachedMap<Meta>>;
+
+  /** @experimental */
+  export interface CrawlOptions {
+    /** Nodes the crawl reaches but does not walk past. */
+    stopAt?: Iterable<SgNode | NodeKey>;
+    /** How many nodes the crawl may walk from before it throws (10,000 by default). */
+    maxSteps?: number;
+    /** How many edges from the start the crawl goes; it returns normally there. */
+    maxDepth?: number;
+  }
 }
