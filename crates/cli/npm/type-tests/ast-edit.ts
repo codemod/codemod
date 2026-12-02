@@ -22,12 +22,12 @@ b.match_arm({});
 // A language loaded at runtime gets untyped builders.
 builders("my-dsl").anything?.({ x: "y" });
 
-// `commit()` takes edits in any file and whole-file changes.
-import { commit } from "codemod/workflow";
+// `commitChanges()` takes edits in any file and whole-file changes.
+import { commitChanges } from "codemod/workflow";
 import { createFile, deleteFile, moveFile } from "codemod/ast-edit";
-commit([edits[0]!, createFile("a.ts", "x"), moveFile("b.ts", "c.ts"), deleteFile("d.ts")]);
-commit(edits, { overlaps: "first-wins", check: false });
+commitChanges([edits[0]!, createFile("a.ts", "x"), moveFile("b.ts", "c.ts"), deleteFile("d.ts")]);
+commitChanges(edits, { overlaps: "first-wins", check: false });
 // @ts-expect-error: overlaps is "error" or "first-wins".
-commit(edits, { overlaps: "last-wins" });
+commitChanges(edits, { overlaps: "last-wins" });
 // @ts-expect-error: commit takes edits and file changes, not text.
-commit(["const a = 1;"]);
+commitChanges(["const a = 1;"]);

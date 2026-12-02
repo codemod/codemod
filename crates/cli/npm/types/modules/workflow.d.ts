@@ -1156,6 +1156,7 @@ declare module "codemod:workflow" {
    */
   export function createFile(path: string, text: string): void;
 
+  /** @experimental Options for `commitChanges()`. */
   export interface CommitOptions {
     /**
      * `"error"` (the default) throws when two of the commit's edits overlap;
@@ -1191,7 +1192,7 @@ declare module "codemod:workflow" {
    * commit is `commit` from `codemod/git`.
    *
    * ```ts
-   * import { commit } from "codemod/workflow";
+   * import { commitChanges } from "codemod/workflow";
    * import { parse, symbols } from "codemod/ast-grep";
    * import { moveFile } from "codemod/ast-edit";
    *
@@ -1201,7 +1202,7 @@ declare module "codemod:workflow" {
    *   if (!name) return;
    *   // The declaration and every use, in any file, or none of them.
    *   const uses = symbols("typescript").references.get(name) ?? [];
-   *   commit([
+   *   commitChanges([
    *     moveFile(file.path, file.path.replace(/\.ts$/, ".mts")),
    *     name.replace("loadUser"),
    *     ...uses.map((use) => use.node.replace("loadUser")),
@@ -1211,12 +1212,17 @@ declare module "codemod:workflow" {
    *
    * @experimental
    */
-  export function commit(changes: ReadonlyArray<CommitChange>, options?: CommitOptions): void;
+  export function commitChanges(
+    changes: ReadonlyArray<CommitChange>,
+    options?: CommitOptions,
+  ): void;
 
   /**
-   * What `commit()` takes: an `Edit` from `codemod/ast-grep` or
+   * What `commitChanges()` takes: an `Edit` from `codemod/ast-grep` or
    * `codemod/ast-edit`, or a `FileChange` from `createFile`, `moveFile` or
    * `deleteFile` in `codemod/ast-edit`.
+   *
+   * @experimental
    */
   export type CommitChange =
     | { readonly startPos: number; readonly endPos: number; readonly insertedText: string }

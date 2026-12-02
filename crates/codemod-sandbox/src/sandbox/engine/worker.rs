@@ -133,7 +133,7 @@ pub struct SideEffects {
     pub failure: Option<RuntimeFailure>,
     /// Files changed with `jssgTransform`.
     pub other_files: Vec<FileChange>,
-    /// What `commit()` from `codemod/workflow` kept.
+    /// What `commitChanges()` from `codemod/workflow` kept.
     pub committed: Vec<crate::ast_grep::commit::Committed>,
 }
 
@@ -371,7 +371,7 @@ impl Worker {
         }
     }
 
-    /// What `commit()` kept since this was last asked, taken.
+    /// What `commitChanges()` kept since this was last asked, taken.
     pub fn take_committed(&self) -> Vec<crate::ast_grep::commit::Committed> {
         self.file_changes
             .commits

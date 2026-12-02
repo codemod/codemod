@@ -126,20 +126,20 @@ file.write(root.commitEdits(edits));
 
 ## Edits in several files
 
-In a workflow, `commit()` from `codemod/workflow` keeps edits in any file of the target, all or
+In a workflow, `commitChanges()` from `codemod/workflow` keeps edits in any file of the target, all or
 nothing, with `createFile(path, text)`, `moveFile(from, to)` and `deleteFile(path)` from
 `codemod/ast-edit` for whole files. Edits in a file the commit moves land at its new path.
 
 ```ts
-import { commit } from "codemod/workflow";
+import { commitChanges } from "codemod/workflow";
 import { replace, code, moveFile } from "codemod/ast-edit";
 
-commit([
+commitChanges([
   moveFile("src/utils.js", "src/lib/utils.js"),
   replace(root.find("formatDate($D)")!, code("format($D)")),
   ...otherFileEdits,
 ]);
 ```
 
-See [commit()](/community/workflows/reference#commit) for what it checks and how it merges with
+See [commitChanges()](/community/workflows/reference#commitchanges) for what it checks and how it merges with
 other callbacks' commits.

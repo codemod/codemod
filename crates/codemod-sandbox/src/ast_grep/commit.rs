@@ -1,4 +1,4 @@
-//! `commit(changes)` from `codemod/workflow`: edits in any file of the target
+//! `commitChanges(changes)` from `codemod/workflow`: edits in any file of the target
 //! and whole-file changes, checked together. A commit is all or nothing: an
 //! overlap, a new syntax error, an edit to a file it deletes or a path outside
 //! the target throws, and nothing of it is kept. What it keeps waits for the
@@ -61,12 +61,13 @@ impl CommitSink {
 /// `globalThis.__codemodCommit(changes, options)`, which `codemod/workflow`'s
 /// `commit` calls.
 pub fn install(ctx: &Ctx<'_>) -> Result<()> {
-    let commit = rquickjs::Function::new(ctx.clone(), commit_rjs)?.with_name("commit")?;
+    let commit = rquickjs::Function::new(ctx.clone(), commit_rjs)?.with_name("commitChanges")?;
     ctx.globals().set("__codemodCommit", commit)
 }
 
 fn commit_rjs<'js>(ctx: Ctx<'js>, changes: Value<'js>, options: Opt<Value<'js>>) -> Result<()> {
-    let throw = |message: String| Exception::throw_message(&ctx, &format!("commit(): {message}"));
+    let throw =
+        |message: String| Exception::throw_message(&ctx, &format!("commitChanges(): {message}"));
     let (target, file_changes) = match (
         ctx.userdata::<TargetDirectory>().map(|t| t.0.clone()),
         ctx.userdata::<JssgFileChanges>().map(|c| (*c).clone()),
@@ -185,7 +186,7 @@ impl Workspace<'_> {
     }
 }
 
-/// What one `commit()` call was given, sorted out.
+/// What one `commitChanges()` call was given, sorted out.
 #[derive(Default)]
 struct Request {
     /// Edits by file, in the order the files first appear.
