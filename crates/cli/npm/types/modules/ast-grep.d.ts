@@ -41,7 +41,28 @@ declare module "codemod:ast-grep" {
     prev: NodeMethod<M>;
     prevAll(): Array<SgNode<M>>;
     replace(text: string): Edit;
-    commitEdits(edits: Array<Edit>): string;
+    /**
+     * The node's text with `edits` applied. Two edits that overlap throw,
+     * except an edit inside a node a `codemod/ast-edit` template copied, which
+     * lands in the copy, and the same edit made twice. Skip matches inside
+     * another match (`.inside()`), or pass `{ overlaps: "first-wins" }` to keep
+     * the first of two edits that overlap, as before 2.1.
+     */
+    commitEdits(edits: Array<Edit>, options?: { overlaps?: "error" | "first-wins" }): string;
+    /**
+     * The root node of this file with `edits` applied, parsed again. This
+     * tree stays as it was, so its nodes stay valid; `commitEdits` on it
+     * refuses edits made from the result's nodes.
+     *
+     * @example
+     * ```ts
+     * const next = root.edited(edits);
+     * if (next.find("dayjs($X)")) ...
+     * ```
+     *
+     * @experimental
+     */
+    edited(edits: Array<Edit>, options?: { overlaps?: "error" | "first-wins" }): SgNode<M>;
 
     /**
      * A string naming this node across answers and roots: its file, range and
@@ -181,7 +202,7 @@ declare module "codemod:ast-grep" {
      * }
      * ```
      */
-    write(content: string): void;
+    write(content: string, options?: WriteOptions): void;
 
     // Module resolution (experimental; JavaScript and TypeScript, workspace scope).
 
@@ -504,6 +525,13 @@ declare module "codemod:ast-grep" {
     endPos: number;
     /** The text to be inserted */
     insertedText: string;
+  }
+  export interface WriteOptions {
+    /**
+     * Refuse text with syntax errors the file didn't have (default true).
+     * Pass false for syntax the language's grammar doesn't know yet.
+     */
+    check?: boolean;
   }
   export interface Position {
     /** line number starting from 0 */

@@ -60,6 +60,20 @@ pub(crate) fn document_source(grep: &AstGrep<TSDoc>) -> std::borrow::Cow<'_, str
     std::borrow::Cow::Owned(grep.root().get_doc().source_text())
 }
 
+impl SgRootInner {
+    /// Which text the tree was parsed from. Parses of the same text share
+    /// it, so an edit made on one is valid on the others; the result of
+    /// `root.edited()` gets another. It fits a JS number.
+    pub(crate) fn text_id(&self) -> usize {
+        use std::hash::{Hash, Hasher};
+        *self.text_id.get_or_init(|| {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            document_source(&self.grep).hash(&mut hasher);
+            hasher.finish() & ((1 << 53) - 1)
+        }) as usize
+    }
+}
+
 pub(crate) struct SgRootInner {
     pub(crate) grep: AstGrep<TSDoc>,
     filename: Option<String>,
@@ -69,6 +83,8 @@ pub(crate) struct SgRootInner {
     pub(crate) rename_to: Mutex<Option<String>>,
     /// `filename`, canonicalized once, for `SgNode.key()`.
     canonical_filename: std::sync::OnceLock<String>,
+    /// See [`SgRootInner::text_id`].
+    text_id: std::sync::OnceLock<u64>,
     /// Optional semantic provider for symbol indexing (native only)
     #[cfg(feature = "native")]
     pub(crate) semantic_provider: Option<Arc<dyn SemanticProvider>>,
@@ -210,7 +226,7 @@ impl<'js> SgRootRjs<'js> {
         Ok(())
     }
 
-    pub fn write(&self, content: String, ctx: Ctx<'js>) -> Result<()> {
+    pub fn write(&self, content: String, options: Opt<Value<'js>>, ctx: Ctx<'js>) -> Result<()> {
         #[cfg(not(feature = "native"))]
         {
             let _ = content;
@@ -260,6 +276,22 @@ impl<'js> SgRootRjs<'js> {
                 .unwrap_or(false);
             if dry_run {
                 return Ok(());
+            }
+
+            if check_option(&ctx, options.0)? {
+                let before = document_source(&self.inner.grep);
+                let language = get_language(&self.inner.grep).to_string();
+                if let Some(problem) = crate::ast_grep::check::new_syntax_error(
+                    Some(&language),
+                    file_path,
+                    &before,
+                    &content,
+                ) {
+                    return Err(Exception::throw_message(
+                        &ctx,
+                        &format!("{file_path}: {problem}"),
+                    ));
+                }
             }
 
             let path = std::path::Path::new(file_path);
@@ -663,6 +695,7 @@ impl<'js> SgRootRjs<'js> {
                     filename,
                     rename_to: Mutex::new(None),
                     canonical_filename: std::sync::OnceLock::new(),
+                    text_id: std::sync::OnceLock::new(),
                 }),
                 _phantom: PhantomData,
             })
@@ -687,6 +720,7 @@ impl<'js> SgRootRjs<'js> {
                     filename,
                     rename_to: Mutex::new(None),
                     canonical_filename: std::sync::OnceLock::new(),
+                    text_id: std::sync::OnceLock::new(),
                     #[cfg(feature = "native")]
                     semantic_provider: None,
                     #[cfg(feature = "native")]
@@ -714,6 +748,7 @@ impl<'js> SgRootRjs<'js> {
                     filename,
                     rename_to: Mutex::new(None),
                     canonical_filename: std::sync::OnceLock::new(),
+                    text_id: std::sync::OnceLock::new(),
                     #[cfg(feature = "native")]
                     semantic_provider: None,
                     #[cfg(feature = "native")]
@@ -739,6 +774,7 @@ impl<'js> SgRootRjs<'js> {
                 filename,
                 rename_to: Mutex::new(None),
                 canonical_filename: std::sync::OnceLock::new(),
+                text_id: std::sync::OnceLock::new(),
                 #[cfg(feature = "native")]
                 semantic_provider: None,
                 #[cfg(feature = "native")]
@@ -767,6 +803,7 @@ impl<'js> SgRootRjs<'js> {
                 filename,
                 rename_to: Mutex::new(None),
                 canonical_filename: std::sync::OnceLock::new(),
+                text_id: std::sync::OnceLock::new(),
                 semantic_provider,
                 current_file_path,
                 transformed_file: false,
@@ -1206,11 +1243,44 @@ impl<'js> SgNodeRjs<'js> {
             start_pos: byte_range.start as u32,
             end_pos: byte_range.end as u32,
             inserted_text: text,
+            ast_edit: None,
+            tree: Some(self.root.text_id()),
         })
     }
 
+    /// The file with `edits` applied, parsed again; this tree stays as it
+    /// was. Edits made from the result's nodes are made on other text, and
+    /// `commitEdits` here refuses them.
+    pub fn edited(
+        &self,
+        edits: Vec<JsEdit>,
+        options: Opt<Value<'js>>,
+        ctx: Ctx<'js>,
+    ) -> Result<SgNodeRjs<'js>> {
+        if self.inner_node.parent().is_some() {
+            return Err(Exception::throw_message(
+                &ctx,
+                "edited() is a method of the root node: root.edited(edits)",
+            ));
+        }
+        let text = self.commit_edits(edits, options, ctx.clone())?;
+        let root = SgRootRjs::try_new(
+            self.language_name(),
+            text,
+            self.root.filename.clone(),
+            self.root.target_directory.as_deref(),
+        )
+        .map_err(|message| Exception::throw_message(&ctx, &message))?;
+        Ok(Self::root_node(&root.inner))
+    }
+
     #[qjs(rename = "commitEdits")]
-    pub fn commit_edits(&self, edits: Vec<JsEdit>, ctx: Ctx<'js>) -> Result<String> {
+    pub fn commit_edits(
+        &self,
+        edits: Vec<JsEdit>,
+        options: Opt<Value<'js>>,
+        ctx: Ctx<'js>,
+    ) -> Result<String> {
         // tree-sitter starts the root node at its first token, so the root node's text omits
         // leading blank lines, whitespace, and a BOM. Committing against that text silently
         // dropped those bytes from every file, even when `edits` was empty. When committing on
@@ -1223,18 +1293,25 @@ impl<'js> SgNodeRjs<'js> {
             (self.inner_node.text(), self.inner_node.range().start)
         };
 
-        let edits = edits
-            .into_iter()
-            .map(|edit| {
-                (
-                    edit.start_pos as usize,
-                    edit.end_pos as usize,
-                    edit.inserted_text,
-                )
-            })
-            .collect();
-        splice_edits(&old_content, offset, edits)
-            .map_err(|message| Exception::throw_message(&ctx, &message))
+        let overlaps = overlaps_option(&ctx, options.0)?;
+        let tree = self.root.text_id();
+        if edits
+            .iter()
+            .any(|edit| edit.tree().is_some_and(|other| other != tree))
+        {
+            return Err(Exception::throw_message(
+                &ctx,
+                "commitEdits: an edit was made on other text than this, such as the result of root.edited(); \
+                 commit edits on the tree whose nodes made them",
+            ));
+        }
+        let edits = edits.into_iter().map(JsEdit::into_splice).collect();
+        let spliced = crate::ast_grep::splice::splice(&old_content, offset, edits, overlaps)
+            .map_err(|message| Exception::throw_message(&ctx, &message))?;
+        if is_root {
+            crate::ast_grep::check::remember(&spliced.text, spliced.origins);
+        }
+        Ok(spliced.text)
     }
 
     pub fn debug(&self) -> Result<String> {
@@ -2764,7 +2841,7 @@ fn not_in_wasm(method: &str) -> String {
 
 /// Detect language from file path extension.
 #[cfg(feature = "native")]
-fn detect_language_from_path(path: &std::path::Path) -> String {
+pub(crate) fn detect_language_from_path(path: &std::path::Path) -> String {
     match path.extension().and_then(|e| e.to_str()) {
         Some("ts") | Some("mts") | Some("cts") => "typescript".to_string(),
         Some("tsx") => "tsx".to_string(),
@@ -2791,32 +2868,68 @@ fn get_language(grep: &AstGrep<TSDoc>) -> crate::ast_grep::wasm_lang::WasmLang {
 /// the text that starts at document byte `offset`. Of two edits that overlap
 /// the first stands. An edit outside `old` is an error: it belongs to another
 /// node.
+/// `write(text, { check })`: whether to refuse text with new syntax errors,
+/// true unless the codemod says otherwise (for a grammar that lags behind
+/// the language).
+#[cfg(feature = "native")]
+fn check_option<'js>(ctx: &Ctx<'js>, options: Option<Value<'js>>) -> Result<bool> {
+    let Some(options) = options.filter(|value| !value.is_undefined() && !value.is_null()) else {
+        return Ok(true);
+    };
+    let options = options.as_object().ok_or_else(|| {
+        Exception::throw_type(ctx, "write(text, options): options must be an object")
+    })?;
+    Ok(options.get::<_, Option<bool>>("check")?.unwrap_or(true))
+}
+
+/// `commitEdits(edits, { overlaps })`: `"error"` (the default) or
+/// `"first-wins"`.
+fn overlaps_option<'js>(
+    ctx: &Ctx<'js>,
+    options: Option<Value<'js>>,
+) -> Result<crate::ast_grep::splice::Overlaps> {
+    use crate::ast_grep::splice::Overlaps;
+    let Some(options) = options.filter(|value| !value.is_undefined() && !value.is_null()) else {
+        return Ok(Overlaps::Error);
+    };
+    let overlaps: Option<String> = options
+        .as_object()
+        .ok_or_else(|| {
+            Exception::throw_type(
+                ctx,
+                "commitEdits(edits, options): options must be an object",
+            )
+        })?
+        .get("overlaps")?;
+    match overlaps.as_deref() {
+        None | Some("error") => Ok(Overlaps::Error),
+        Some("first-wins") => Ok(Overlaps::FirstWins),
+        Some(other) => Err(Exception::throw_type(
+            ctx,
+            &format!("commitEdits: overlaps is \"error\" or \"first-wins\", not {other:?}"),
+        )),
+    }
+}
+
+/// Apply plain edits, `(start, end, text)` in document bytes, to `old`, the
+/// text at document byte `offset`. Two edits that overlap are an error.
 pub fn splice_edits(
     old: &str,
     offset: usize,
-    mut edits: Vec<(usize, usize, String)>,
+    edits: Vec<(usize, usize, String)>,
 ) -> std::result::Result<String, String> {
-    edits.sort_by_key(|(start, _, _)| *start);
-    let mut text = String::with_capacity(old.len());
-    let mut done = 0;
-    for (start, end, inserted) in edits {
-        let inside = start >= offset && end >= start && end - offset <= old.len();
-        let (from, to) = (start.wrapping_sub(offset), end.wrapping_sub(offset));
-        if !inside || !old.is_char_boundary(from) || !old.is_char_boundary(to) {
-            return Err(format!(
-                "commitEdits: the edit at {start}..{end} is outside this node ({offset}..{}); commit edits on a node that contains them, such as the root",
-                offset + old.len()
-            ));
-        }
-        if done > from {
-            continue;
-        }
-        text.push_str(&old[done..from]);
-        text.push_str(&inserted);
-        done = to;
-    }
-    text.push_str(&old[done..]);
-    Ok(text)
+    let edits = edits
+        .into_iter()
+        .map(|(start, end, text)| crate::ast_grep::splice::SpliceEdit {
+            start,
+            end,
+            text,
+            holes: vec![],
+            origin: None,
+        })
+        .collect();
+    crate::ast_grep::splice::splice(old, offset, edits, crate::ast_grep::splice::Overlaps::Error)
+        .map(|spliced| spliced.text)
 }
 
 #[cfg(test)]
@@ -2824,12 +2937,8 @@ mod splice_tests {
     use super::splice_edits;
 
     #[test]
-    fn edits_are_applied_in_order_and_overlaps_dropped() {
-        let edits = vec![
-            (14, 15, "2".to_string()),
-            (10, 11, "b".to_string()),
-            (10, 12, "x".to_string()),
-        ];
+    fn edits_are_applied_in_position_order() {
+        let edits = vec![(14, 15, "2".to_string()), (10, 11, "b".to_string())];
         assert_eq!(splice_edits("a = 1;", 10, edits).unwrap(), "b = 2;");
         assert_eq!(splice_edits("same", 3, Vec::new()).unwrap(), "same");
     }

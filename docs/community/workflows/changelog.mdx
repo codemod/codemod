@@ -24,6 +24,23 @@ Dates are the npm publish dates (UTC). Each release is also on [GitHub](https://
 <Update label="Unreleased" description="Not published yet">
 **Breaking changes**
 
+- **`commitEdits` and file writes are strict: edits that overlap throw, and an edit that adds a syntax error fails its file.** Before, of two edits that overlapped the first one silently won, and text that no longer parsed was written as is. Now `commitEdits` throws when two edits overlap (the same edit made twice is fine), and `file.write()`, `root.write()` and a transform's returned text fail that file, naming the line and column of the new error, when the text has more syntax errors than the file had. Other files of the step go through. Files of no known language (`.txt`, `.md`) aren't checked. To keep the old behavior, pass `{ overlaps: "first-wins" }` to `commitEdits` or `{ check: false }` to `write`.
+
+  ```ts
+  // before: moment(moment(x)) became dayjs(moment(x)) without a word
+  const edits = root.findAll("moment($X)").map((call) => call.replace(`dayjs(${call.getMatch("X")!.text()})`));
+  file.write(root.commitEdits(edits));
+
+  // after: skip matches inside another match...
+  const edits = root
+    .findAll({ rule: { pattern: "moment($X)", not: { inside: { pattern: "moment($Y)", stopBy: "end" } } } })
+    .map((call) => call.replace(`dayjs(${call.getMatch("X")!.text()})`));
+  // ...or let a codemod/ast-edit template copy the inner call, so the inner edit lands in the copy
+  const edits = root.findAll("moment($X)").map((call) => replace(call, code("dayjs($X)")));
+  // ...or ask for the old behavior
+  file.write(root.commitEdits(edits, { overlaps: "first-wins" }));
+  ```
+
 - **`node.definition()` and `node.references()` are now `symbols(lang).definition` and `.references`**, in `workflow.ts`, `codemod jssg run`, `workflow.yaml` transforms and `@jssg/utils`. `definition` always follows imports to the declaration (the old `{ follow: true }`; `resolveExternal` is gone), and `references` gives one edge per use instead of files with nodes. `symbols(lang)` follows the step's scope: one file by default, the workspace with `semanticAnalysis: "workspace"`. Without semantic analysis, `get(node)` answers `undefined`. `@jssg/utils`'s binding helpers use the lookups and keep working on older CLIs.
 
   ```ts
@@ -42,6 +59,8 @@ Dates are the npm publish dates (UTC). Each release is also on [GitHub](https://
 
 **New**
 
+- **`codemod/ast-edit`: edits written as templates or built from a grammar (experimental)**, for every language the engine parses. `code("createRoot($EL).render($APP)")` copies the nodes a match captured; an edit inside a copied node lands in the copy, so nested edits compose. `replace`, `remove`, `insertBefore` and `insertAfter` re-indent to where the code goes, follow a list's separators and layout, keep comments attached to a node, and fix the code up so it stays valid there (parentheses, braces, semicolons, Python's `pass`; `--verbose` logs each). `builders(lang)` writes nodes from the grammar, typed per language. `ensureImport` and `freshName` add imports for JavaScript, TypeScript, Python and Rust. A hole filled with a node its place can't take throws, naming the line of the template in your workflow. See [ast-edit](/community/jssg/ast-edit).
+- **`root.edited(edits)` (experimental)**: the file with edits applied, parsed again, while `root` stays as it was. `commitEdits` on `root` refuses edits made from the new tree's nodes.
 - **Data flow and call graph in JSSG (experimental: JavaScript, TypeScript, Python and Rust)**: `codemod/ast-grep` exports the analyses as lookups, read-only maps from a node to its edges: `callGraph(lang)` (`callers`, `callees`), `dataflow(lang)` (`sources` and `uses`, one hop inside a function; `calls` and `returns` for the hop across a call), `symbols(lang)` (`definition` with `exportName` and `nameNode`, `references`, and the functions `resolveModule(file, specifier)` and `specifierFor(file, target)`), `types(lang)` (`typeOf`) and `entryPoints(lang)`. On nodes: `mutations()` and `key()` / `equals()`; on roots: `resolveExport()`, `publicSpecifiers()` and `hasTopLevelEffects()`. `@jssg/utils` adds `retargetImport` and `importFromDeclarations`. Code that imports `callGraph`, `types`, `entryPoints` or `join` gets workspace analysis without `semanticAnalysis`; `dataflow` and `symbols` follow the step's scope. The queries throw instead of answering "nothing" when they cannot run. See [Data Flow and Call Graph](/community/jssg/dataflow).
 - **Types from the TypeScript 7 checker (experimental, opt-in)**: importing `types` from `codemod/ast-grep` (or the shorthand `semanticAnalysis: { mode: "workspace", types: "ts7" }`, deprecated) makes `types("typescript").typeOf` answer and lets `callees` / `callers` follow `x.m()` by the type of `x` (`via: "type"`). Needs `typescript@7.0` and the target's dependencies installed. For Python, importing `types("python")` runs ty, Ruff's type checker, in process: `typeOf` answers what ty infers, and `x.m()` calls resolve by `x`'s type. See [Types](/community/jssg/dataflow#types-the-typescript-7-checker).
 - **Rust semantic analysis (experimental)**: `.rs` files answer `callGraph`, `dataflow`, `symbols`, `types` and `entryPoints` with `"rust"`, through rust-analyzer run inside the CLI. Calls resolve by type, including every impl behind a trait object; `types("rust").typeOf` answers the inferred type; `entryPoints("rust")` lists `main`, tests, FFI exports, outside traits' impls and a library's public API. Procedural macros and build scripts are not run. See [Rust](/community/jssg/dataflow#rust).

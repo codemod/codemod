@@ -753,6 +753,20 @@ where
                 &sg_root_inner,
                 ModificationCheck::StringEquality { original_content: options.content },
             )?;
+            // An edit that added a syntax error fails this file.
+            if let ExecutionResult::Modified(modified) = &primary {
+                let path = options.file_path.to_string_lossy();
+                if let Some(problem) = crate::ast_grep::check::new_syntax_error(
+                    Some(&language_str),
+                    &path,
+                    options.content,
+                    &modified.content,
+                ) {
+                    return Err(ExecutionError::Runtime {
+                        source: crate::sandbox::errors::RuntimeError::ExecutionFailed { message: problem },
+                    });
+                }
+            }
 
             let secondary = jssg_file_changes.changes.lock()
                 .map(|guard| guard.clone())
@@ -1385,7 +1399,7 @@ export default function transform(root, options) {
     () => fs.unlinkSync(root.filename()),
   ];
   return tries.map((attempt) => {
-    try { attempt(); return "wrote"; } catch (error) { return `${error.code}: ${error.message}`; }
+    try { attempt(); return "// wrote"; } catch (error) { return `// ${error.code}: ${error.message}`; }
   }).join("\n");
 }
         "#
@@ -1427,7 +1441,7 @@ export default function transform(root, options) {
                 .zip(["writeFileSync", "mkdirSync", "unlinkSync"])
             {
                 assert!(
-                    line.starts_with(&format!("EROFS: fs.{name} needs the fs capability")),
+                    line.starts_with(&format!("// EROFS: fs.{name} needs the fs capability")),
                     "{line}"
                 );
                 assert!(line.contains("--allow-fs"), "{line}");
@@ -1459,7 +1473,7 @@ export default function transform(root, options) {
   parseFile("javascript", `${options.targetDir}/Sibling.js`).write("export const sibling = 2;");
   fs.unlinkSync(root.filename());
   const currentExistsAfterUnlink = fs.existsSync(root.filename());
-  return [
+  return "// " + [
     `currentExistsBeforeRead=${currentExistsBeforeRead}`,
     `currentSizeBeforeRead=${currentSizeBeforeRead}`,
     `entriesBeforeRead=${entriesBeforeRead}`,
@@ -1511,7 +1525,7 @@ export default function transform(root, options) {
                 assert_eq!(
                     modified.content,
                     concat!(
-                        "currentExistsBeforeRead=true;",
+                        "// currentExistsBeforeRead=true;",
                         "currentSizeBeforeRead=20;",
                         "entriesBeforeRead=App.js,Sibling.js;",
                         "siblingExistsBeforeRead=true;",
@@ -2035,7 +2049,7 @@ export default function transform(root) {
   if (parse !== parseColon) throw new Error("two ast-grep modules");
   if (progress !== colon.progress) throw new Error("two runtime modules");
   progress("visiting");
-  return parse("javascript", root.root().text().replace("old", "new")).root().text();
+  return parse("javascript", root.root().text().replace("old", "fresh")).root().text();
 }
         "#
         .trim();
@@ -2065,7 +2079,7 @@ export default function transform(root) {
         match execute_codemod_with_quickjs(options).await {
             Ok(output) => match output.primary {
                 ExecutionResult::Modified(modified) => {
-                    assert_eq!(modified.content, "const new = 1;")
+                    assert_eq!(modified.content, "const fresh = 1;")
                 }
                 other => panic!("expected a modified result, got {other:?}"),
             },

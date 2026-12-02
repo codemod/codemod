@@ -210,3 +210,12 @@ jobs:
           else
             echo "✅ No changes — schema is up to date."
           fi
+      - name: Check ast-edit grammar data
+        run: |
+          # Written from the grammar crates the engine links: a grammar update must regenerate it.
+          cargo xtask grammars
+          if [[ -n "$(git status --porcelain)" ]]; then
+            echo '❌ Uncommitted changes after `cargo xtask grammars`:'
+            git --no-pager status --short
+            exit 1
+          fi

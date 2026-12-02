@@ -13,6 +13,7 @@
   },
   "include": [
     "../types/modules/ast-grep.d.ts",
+    "../types/modules/ast-edit.d.ts",
     "../types/modules/langs.d.ts",
     "../types/modules/workflow.d.ts",
     "../types/modules/deps.d.ts",

@@ -13,6 +13,7 @@
 // index.d.ts
 /// <reference path="llrt/index.d.ts" />
 /// <reference path="modules/ast-grep.d.ts" />
+/// <reference path="modules/ast-edit.d.ts" />
 /// <reference path="modules/llm.d.ts" />
 /// <reference path="modules/runtime.d.ts" />
 /// <reference path="modules/workflow.d.ts" />
@@ -125,7 +126,9 @@ declare module "codemod:workflow" {
         readonly path: string;
         readonly text: string;
         readonly language?: string;
-        write(text: string): void;
+        write(text: string, options?: {
+            check?: boolean;
+        }): void;
         rename(path: string): void;
         delete(): void;
     }
@@ -404,14 +407,16 @@ declare module "codemod:ast-grep" {
         prev: NodeMethod<M>;
         prevAll(): Array<SgNode<M>>;
         replace(text: string): Edit;
-        commitEdits(edits: Array<Edit>): string;
+        commitEdits(edits: Array<Edit>, options?: {
+            overlaps?: "error" | "first-wins";
+        }): string;
     }
     export class SgRoot<M extends TypesMap = TypesMap> {
         root(): SgNode<M, RootKind<M>>;
         filename(): string;
         relativeFilename(): string;
         source(): string;
-        write(content: string): void;
+        write(content: string, options?: WriteOptions): void;
         rename(newPath: string): void;
     }
     interface NodeMethod<M extends TypesMap, Args extends unknown[] = [
@@ -524,6 +529,9 @@ declare module "codemod:ast-grep" {
         startPos: number;
         endPos: number;
         insertedText: string;
+    }
+    export interface WriteOptions {
+        check?: boolean;
     }
     export interface Position {
         line: number;
