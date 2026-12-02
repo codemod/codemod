@@ -311,6 +311,7 @@ declare module "codemod:workflow" {
      * `entryPoints(lang, { rules })`, and importing `types` turns the
      * TypeScript 7 checker on. Still accepted; the step's log says it is
      * ignored.
+     * @experimental
      */
     semanticAnalysis?: SemanticAnalysis;
     /**
@@ -324,7 +325,10 @@ declare module "codemod:workflow" {
 
   export type Capability = "fs" | "fetch" | "child_process";
 
-  /** @deprecated `forEachFile`'s `semanticAnalysis` is ignored. */
+  /**
+   * @deprecated `forEachFile`'s `semanticAnalysis` is ignored.
+   * @experimental
+   */
   export type SemanticAnalysis =
     | "file"
     | "workspace"
@@ -336,7 +340,10 @@ declare module "codemod:workflow" {
         entryPoints?: EntryPointRule[];
       };
 
-  /** @deprecated Moved to `"codemod/ast-grep"`. */
+  /**
+   * @deprecated Moved to `"codemod/ast-grep"`.
+   * @experimental
+   */
   export interface EntryPointRule {
     files?: string;
     exports?: string[];
