@@ -63,6 +63,7 @@ That workflow's outputs are: a public-by-default migration plan (with author nam
 ## Authoring rules
 
 - Keep transforms AST-first. Parser-backed formats (JavaScript, TypeScript, TSX, Python, Rust, Go, Java, HTML, XML, CSS, Kotlin, C#, C, C++, PHP, Ruby, Elixir, JSON, YAML, TOML) use a `js-ast-grep` step: AST queries select the nodes, `node.replace(...)` edits them, `root.root().commitEdits(...)` applies the edits.
+- `commitEdits` throws when two edits overlap, and a write that adds a syntax error fails its file. Skip matches inside another match (`not: { inside: ... }`) rather than passing `{ overlaps: "first-wins" }`, and fix the edit rather than passing `{ check: false }`.
 - Do not use regex, line splitting, whole-file `.replace(...)`, or Python, shell, or Node `fs` rewrites for those formats, and do not use JSSG only as a file walker around such rewrites. Do not add a shell step to reach a related file when JSSG can make that hop. Use raw text only for unsupported plain-text formats, document the fallback, and cover it with fixtures.
 - Run `npx codemod ai dump-ast` before broadening heuristics and `npx codemod ai node-types` when node kinds or fields are unclear.
 - Prefer `@jssg/utils` over hand-rolled import pattern lists, style string building, and bare identifier renames. Add the dependency when used.

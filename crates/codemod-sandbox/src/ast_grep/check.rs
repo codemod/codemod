@@ -70,7 +70,8 @@ pub fn new_syntax_error(
     let language = language.unwrap_or(detected).to_string();
     let errors = |text: &str| syntax_errors(&language, text);
     let added = errors(after)?;
-    if added.len() <= errors(before)?.len() {
+    // Most writes parse cleanly: then the file as it was needn't be parsed.
+    if added.is_empty() || added.len() <= errors(before)?.len() {
         return None;
     }
     // The first error in what changed, or the first one.
@@ -107,6 +108,9 @@ fn syntax_errors(language: &str, text: &str) -> Option<Vec<SyntaxError>> {
         super::sg_node::SgRootRjs::try_new(language.to_string(), text.to_string(), None, None)
             .ok()?;
     let tree = root.inner.grep.root();
+    if !tree.get_inner_node().has_error() {
+        return Some(Vec::new());
+    }
     let mut cursor = tree.get_inner_node().walk();
     let mut errors = Vec::new();
     loop {
