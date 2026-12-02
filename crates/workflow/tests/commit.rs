@@ -133,6 +133,24 @@ fn a_whole_file_write_clashes_with_another_callbacks_edit_to_that_file() {
 }
 
 #[test]
+fn a_callback_whose_commit_clashes_loses_its_file_write_too() {
+    let (h, failures) = each_file(
+        &[
+            ("src/a.js", "a;\n"),
+            ("src/b.js", "b;\n"),
+            ("lib/shared.js", SHARED),
+        ],
+        "",
+        r#"const mine = file.path.endsWith("a.js") ? "X" : "Y";
+file.write(file.text + "// done\n");
+commitChanges([other("lib/shared.js").find("A").replace(mine)]);"#,
+    );
+    assert_eq!(h.read("src/a.js"), "a;\n");
+    assert_eq!(h.read("src/b.js"), "b;\n");
+    assert!(failures.contains("edits overlap"), "{failures}");
+}
+
+#[test]
 fn edits_to_a_moved_file_land_at_its_new_path() {
     let (h, failures) = each_file(
         &[("src/a.js", "export const x = 1;\n")],

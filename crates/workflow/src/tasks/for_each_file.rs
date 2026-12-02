@@ -139,9 +139,13 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
     let mut not_text: Vec<String> = Vec::new();
     let mut failures: Vec<(String, String)> = Vec::new();
     let mut planned = Vec::new();
-    // What each callback (or batch) committed, its own file's changes
-    // included, merged below; and its files, with their outputs.
+    // What each callback (or batch) committed, merged below; and its files,
+    // with their outputs.
     let mut units: Vec<merge::Unit> = Vec::new();
+    // Each callback's change to its own file, by unit. Only those that a
+    // commit also touches go through the merge: the rest would come out as
+    // they went in, after holding a second copy of every rewritten file.
+    let mut own: Vec<(usize, PlannedChange)> = Vec::new();
     let mut unit_files: Vec<Vec<usize>> = Vec::new();
     let mut batches: std::collections::HashMap<usize, usize> = Default::default();
     let mut entries: Vec<(String, Option<Value>)> = Vec::new();
@@ -166,8 +170,8 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
                 // A file the callback left alone is not part of the commit, so
                 // steps over other files may change it meanwhile.
                 ran.push(path.clone());
-                let mut changes = match original {
-                    None => Vec::new(),
+                let plan = match original {
+                    None => None,
                     Some(original) => match fold(path.clone(), original, outcome.effects) {
                         Ok(Some(plan)) => {
                             if let Change::Move { to, .. } = &plan.change {
@@ -178,16 +182,15 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
                                     .into());
                                 }
                             }
-                            merge::own_file(plan)
+                            Some(plan)
                         }
-                        Ok(None) => Vec::new(),
+                        Ok(None) => None,
                         Err(error) => {
                             failures.push((path, error));
                             continue;
                         }
                     },
                 };
-                changes.extend(outcome.committed);
                 let mut new_unit = |label: String| {
                     units.push(merge::Unit {
                         label,
@@ -202,7 +205,8 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
                         .or_insert_with(|| new_unit(format!("the batch of callbacks with {path}"))),
                     None => new_unit(format!("the callback for {path}")),
                 };
-                units[unit].changes.extend(changes);
+                units[unit].changes.extend(outcome.committed);
+                own.extend(plan.map(|plan| (unit, plan)));
                 unit_files[unit].push(entries.len());
                 entries.push((path, outcome.has_output.then_some(outcome.output)));
             }
@@ -226,9 +230,34 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
     } else {
         None
     };
+    let committed_paths: std::collections::HashSet<String> = units
+        .iter()
+        .flat_map(|unit| &unit.changes)
+        .flat_map(|change| {
+            let to = match change {
+                Committed::Move { to, .. } => Some(to.clone()),
+                _ => None,
+            };
+            std::iter::once(change.path().to_string()).chain(to)
+        })
+        .collect();
+    let mut alone = Vec::new();
+    for (unit, plan) in own {
+        let moved_to = match &plan.change {
+            Change::Move { to, .. } => Some(to.as_str()),
+            _ => None,
+        };
+        if committed_paths.contains(&plan.path)
+            || moved_to.is_some_and(|to| committed_paths.contains(to))
+        {
+            units[unit].changes.extend(merge::own_file(plan));
+        } else {
+            alone.push((unit, plan));
+        }
+    }
     let merged = merge::merge(&units, &merge::step_start(task));
     let mut failed_entries = std::collections::HashSet::new();
-    for (unit, error) in merged.failed {
+    for (&unit, error) in &merged.failed {
         if Some(unit) == reducer {
             return Err(format!("the reducer's commit failed: {error}").into());
         }
@@ -238,6 +267,12 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
         }
     }
     planned.extend(merged.planned);
+    planned.extend(
+        alone
+            .into_iter()
+            .filter(|(unit, _)| !merged.failed.contains_key(unit))
+            .map(|(_, plan)| plan),
+    );
     let outputs: Vec<Value> = entries
         .into_iter()
         .enumerate()
