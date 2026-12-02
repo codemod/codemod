@@ -127,6 +127,11 @@ pub trait SemanticProvider: Send + Sync {
         Ok(CallGraphResult::default())
     }
 
+    /// A hint that call-graph questions about these files come next (a
+    /// crawl's next level), so a provider can get ready for them together.
+    /// Answers must not depend on it. The default does nothing.
+    fn prepare(&self, _files: &[PathBuf]) {}
+
     /// Find the places that change the binding at the given byte range, or
     /// the value it holds.
     ///

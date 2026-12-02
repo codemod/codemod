@@ -1734,6 +1734,14 @@ impl AccurateAnalyzer {
         property_name_start(content, object_end, property)
     }
 
+    /// Get the checker ready for questions about `files` (see
+    /// [`TsTypes::open_ahead`]), when types are on.
+    pub fn prepare_types(&self, files: &[PathBuf]) {
+        if let Some(types) = self.types() {
+            types.open_ahead(files);
+        }
+    }
+
     /// The declarations the checker gives for a member call, asking for
     /// every member call of the file in one round trip the first time.
     fn typed_declarations(&self, path: &Path, flow: &FileFlow, call: &CallFact) -> Vec<TsDecl> {

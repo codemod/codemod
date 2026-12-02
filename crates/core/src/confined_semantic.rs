@@ -75,6 +75,11 @@ fn resolve(path: &Path) -> Option<PathBuf> {
 }
 
 impl SemanticProvider for ConfinedProvider {
+    fn prepare(&self, files: &[PathBuf]) {
+        let inside: Vec<PathBuf> = files.iter().filter(|f| self.contains(f)).cloned().collect();
+        self.inner.prepare(&inside);
+    }
+
     fn get_definition(
         &self,
         file_path: &Path,
