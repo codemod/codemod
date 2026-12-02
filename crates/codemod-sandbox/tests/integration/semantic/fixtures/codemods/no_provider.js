@@ -32,6 +32,6 @@ for (const [query, ask] of Object.entries(queries)) {
   });
 }
 
-test("the error says which option to set", async (root) => {
-  await throws(() => callGraph("javascript").callers.get(x(root)), 'semanticAnalysis: "file"');
+test("the error says how to turn it on", async (root) => {
+  await throws(() => callGraph("javascript").callers.get(x(root)), "--semantic-workspace <dir>");
 });

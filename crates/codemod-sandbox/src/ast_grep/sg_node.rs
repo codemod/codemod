@@ -68,6 +68,14 @@ impl SgRootInner {
     /// Which text the tree was parsed from. Parses of the same text share
     /// it, so an edit made on one is valid on the others; the result of
     /// `root.edited()` gets another. It fits a JS number.
+    /// The file's path as the step names it, for messages.
+    pub(crate) fn display_path(&self) -> &str {
+        self.relative_filename
+            .as_deref()
+            .or(self.filename.as_deref())
+            .unwrap_or("<text>")
+    }
+
     pub(crate) fn text_id(&self) -> usize {
         use std::hash::{Hash, Hasher};
         *self.text_id.get_or_init(|| {
@@ -477,8 +485,8 @@ impl SgRootRjs<'_> {
                 ctx,
                 &format!(
                     "{method}() needs semantic analysis in workspace scope, and it is off for this \
-                     code. Set `semanticAnalysis: \"workspace\"` on the step (`semantic_analysis: \
-                     workspace` in workflow.yaml, `--semantic-workspace <dir>` with `codemod jssg run`)."
+                     code. Pass `--semantic-workspace <dir>` to `codemod jssg run` (workflows \
+                     always have it)."
                 ),
             ));
         };
@@ -2230,11 +2238,8 @@ impl<'js> SgNodeRjs<'js> {
         };
         let Some(provider) = self.root.semantic_provider.clone() else {
             return Err(format!(
-                "{method}() needs semantic analysis, and it is off for this code. Set \
-                 `semanticAnalysis: \"file\"` on the jssg step or the forEachFile selector \
-                 (`\"workspace\"` to follow calls across files), or `semantic_analysis: file` \
-                 in workflow.yaml. With `codemod jssg run`, pass `--semantic-workspace <dir>` \
-                 for workspace scope."
+                "{method}() needs semantic analysis, and it is off for this code. Pass \
+                 `--semantic-workspace <dir>` to `codemod jssg run` (workflows always have it)."
             ));
         };
         let file_path = std::path::PathBuf::from(filename);

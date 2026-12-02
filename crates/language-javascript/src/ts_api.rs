@@ -1,5 +1,5 @@
 //! Types from the TypeScript 7 checker (`tsc --api`, the Go port), driven as
-//! a side process. Opt-in: `semanticAnalysis: { mode: "workspace", types: "ts7" }`.
+//! a side process. Opt-in: code that imports `types` from `codemod/ast-grep`.
 //!
 //! The wire protocol is TypeScript's sync API (`typescript/unstable/sync`):
 //! MessagePack tuples `[type, method, payload]` over the child's stdin and

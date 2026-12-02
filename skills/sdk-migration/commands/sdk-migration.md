@@ -19,7 +19,7 @@ Non-negotiable:
 - Registry `name`: letters/numbers/hyphens/underscores only (optional `@scope/`). **No dots** — hyphenate versions (`sdk-1-24-to-1-25`, not `1.24-to-1.25`)
 - Scaffold in a dedicated workspace — not inside unrelated product repos unless asked
 - Read `npx codemod ai docs codemod-creation-workflow`, then `jssg-gotchas`, `ast-grep-gotchas`, `jssg-utils`, and `jssg` (covers semantic analysis + metrics), before writing transforms
-- Prefer `@jssg/utils` for import gates / style / renames; use `semanticAnalysis` in `workflow.ts` when symbol origin or generic method names matter
+- Prefer `@jssg/utils` for import gates / style / renames; use `symbols(lang)` lookups in `workflow.ts` when symbol origin or generic method names matter
 - Count real edits with `{ edit, data }` from the transform. Return one entry per edit with a field such as `kind` so the workflow can group by variant. Snapshot `data.json` in standalone JSSG fixtures.
 - Stay AST-first with `js-ast-grep` for parser-backed formats
 - Fixtures are the coverage map of the whole migration: depth for wired steps (positive / negative / edge / no-op per distinct surface) plus backlog fixtures for deferred-automatable breaks

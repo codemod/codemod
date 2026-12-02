@@ -22,7 +22,7 @@ export default async function main() {
   await step("Add a call", forEachFile({ include: "src/a.ts" }, (file) => {
     file.write(file.text + "helper();\n");
   }));
-  const found = await step("Callers", forEachFile({ include: "src/lib.ts", semanticAnalysis: "workspace" }, (file) => {
+  const found = await step("Callers", forEachFile({ include: "src/lib.ts" }, (file) => {
     const name = parse(file).root().find({ rule: { kind: "identifier", inside: { kind: "function_declaration" } } });
     return callGraph("typescript").callers.get(name)?.length ?? 0;
   }));
@@ -39,7 +39,7 @@ export default async function main() {
   await step("Add a header", forEachFile({ include: "src/b.ts" }, (file) => {
     file.write("// a header that moves every offset\n" + file.text);
   }));
-  const found = await step("Definition", forEachFile({ include: "src/b.ts", semanticAnalysis: "file" }, (file) => {
+  const found = await step("Definition", forEachFile({ include: "src/b.ts" }, (file) => {
     const use = parse(file).root().find({ rule: { pattern: "console.log($A)" } }).getMatch("A");
     return symbols("typescript").definition.get(use)?.[0]?.node.text() ?? null;
   }));
@@ -83,7 +83,7 @@ fn a_node_from_text_this_step_produced_throws() {
 import { step, forEachFile } from "codemod/workflow";
 import { callGraph, parse } from "codemod/ast-grep";
 export default async function main() {
-  const found = await step(forEachFile({ include: "src/lib.ts", semanticAnalysis: "workspace" }, (file) => {
+  const found = await step(forEachFile({ include: "src/lib.ts" }, (file) => {
     const edited = parse({ path: file.path, text: "// moved\n" + file.text, language: "typescript" });
     try {
       callGraph("typescript").callers.get(edited.root().find({ rule: { kind: "identifier", inside: { kind: "function_declaration" } } }));

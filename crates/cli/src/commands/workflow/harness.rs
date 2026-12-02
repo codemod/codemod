@@ -35,8 +35,9 @@ struct Spec {
     /// The language of the files the callback runs on.
     #[serde(default)]
     language: Option<String>,
-    /// For a callback: `"file"` (the default), `"workspace"` or `"none"`.
+    /// Ignored, as `forEachFile`'s `semanticAnalysis` is; still accepted.
     #[serde(default)]
+    #[allow(dead_code)]
     semantic_analysis: Option<String>,
     #[serde(default)]
     workflow_name: Option<String>,
@@ -76,7 +77,6 @@ pub async fn handler(_args: &Command) -> Result<()> {
             callback,
             target: spec.target,
             language,
-            semantic_analysis: spec.semantic_analysis,
         })
         .await?;
         println!("{result}");

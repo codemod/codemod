@@ -129,8 +129,6 @@ pub struct CallbackCaseRequest {
     pub callback: PathBuf,
     pub target: PathBuf,
     pub language: String,
-    /// `"file"` (the default), `"workspace"` or `"none"`.
-    pub semantic_analysis: Option<String>,
 }
 
 /// Run a callback case. The result has the shape of a workflow run's (with
@@ -169,26 +167,16 @@ pub async fn run_callback_case(request: CallbackCaseRequest) -> Result<Value> {
         .collect();
     files.sort();
 
-    let semantic_provider: Option<Arc<dyn SemanticProvider>> = match request
-        .semantic_analysis
-        .as_deref()
-    {
-        None | Some("file") => Some(Arc::new(LazySemanticProvider::file_scope())),
-        Some("none") => None,
-        Some("workspace") => {
-            let provider: Arc<dyn SemanticProvider> =
-                Arc::new(LazySemanticProvider::workspace_scope(target.clone()));
-            for (_, file) in &files {
-                if let Ok(text) = std::fs::read_to_string(file) {
-                    let _ = provider.notify_file_processed(file, &text);
-                }
-            }
-            Some(provider)
+    // As in `forEachFile`, lookups see the whole target; `semanticAnalysis`
+    // is accepted and ignored.
+    let semantic_provider: Arc<dyn SemanticProvider> =
+        Arc::new(LazySemanticProvider::workspace_scope(target.clone()));
+    for (_, file) in &files {
+        if let Ok(text) = std::fs::read_to_string(file) {
+            let _ = semantic_provider.notify_file_processed(file, &text);
         }
-        Some(other) => {
-            anyhow::bail!("semanticAnalysis must be 'file', 'workspace' or 'none', not '{other}'")
-        }
-    };
+    }
+    let semantic_provider = Some(semantic_provider);
     let script_dir = request
         .callback
         .parent()

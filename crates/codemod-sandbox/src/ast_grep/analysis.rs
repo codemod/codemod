@@ -151,6 +151,10 @@ pub struct Lookup<'js> {
     entries: Vec<Stored<'js>>,
     #[qjs(skip_trace)]
     index: HashMap<String, usize>,
+    /// `symbols(lang, { root })`: only edges to nodes in files under this
+    /// directory (canonical).
+    #[qjs(skip_trace)]
+    within: Option<std::path::PathBuf>,
 }
 
 /// What a stored lookup's entries hold.
@@ -176,6 +180,8 @@ impl<'js> Lookup<'js> {
             shape: Shape::Edges,
             entries: Vec::new(),
             index: HashMap::new(),
+
+            within: None,
         }
     }
 
@@ -185,6 +191,8 @@ impl<'js> Lookup<'js> {
             shape,
             entries,
             index,
+
+            within: None,
         }
     }
 
@@ -216,13 +224,23 @@ impl<'js> Lookup<'js> {
         Ok(self.edges_crossing(ctx, node)?.0)
     }
 
-    /// [`Self::edges`], and for each edge whether it steps into a callee or
-    /// out to a function's callers (`sources` and `uses` across calls), for
-    /// `crawl` to match calls with. Empty when no edge crosses a call.
     fn edges_crossing(
         &self,
         ctx: &Ctx<'js>,
         node: &Value<'js>,
+    ) -> Result<(Value<'js>, Vec<Option<Crossing>>)> {
+        self.edges_with(ctx, node, false)
+    }
+
+    /// [`Self::edges`], and for each edge whether it steps into a callee or
+    /// out to a function's callers (`sources` and `uses` across calls), for
+    /// `crawl` to match calls with. Empty when no edge crosses a call.
+    /// `partial`: `typeOf` gives types with an unknown part too.
+    fn edges_with(
+        &self,
+        ctx: &Ctx<'js>,
+        node: &Value<'js>,
+        partial: bool,
     ) -> Result<(Value<'js>, Vec<Option<Crossing>>)> {
         let mut crossings = Vec::new();
         let Some((kind, family)) = self.builtin else {
@@ -381,8 +399,13 @@ impl<'js> Lookup<'js> {
             }
             Builtin::TypeOf => {
                 let found = renamed(ctx, sg.type_info(ctx.clone()), "typeInfo()", kind)?;
+                let unknown = found
+                    .as_string()
+                    .map(|t| t.to_string())
+                    .transpose()?
+                    .is_some_and(|t| has_unknown_part(&t));
                 return Ok((
-                    if found.is_null() {
+                    if found.is_null() || (unknown && !partial) {
                         Value::new_undefined(ctx.clone())
                     } else {
                         found
@@ -390,6 +413,22 @@ impl<'js> Lookup<'js> {
                     crossings,
                 ));
             }
+        }
+        if let Some(within) = &self.within {
+            let kept = Array::new(ctx.clone())?;
+            for edge in array_items(&edges)? {
+                let edge: Object = edge.get()?;
+                let node = node_from_value(ctx, &edge.get("node")?, kind.name())?;
+                let inside = std::path::Path::new(node.borrow().root.canonical_filename())
+                    .starts_with(within);
+                if inside {
+                    kept.set(kept.len(), edge)?;
+                }
+            }
+            if kept.is_empty() {
+                return Ok((Value::new_undefined(ctx.clone()), crossings));
+            }
+            return Ok((kept.into_value(), crossings));
         }
         if edges.is_empty() {
             return Ok((Value::new_undefined(ctx.clone()), crossings));
@@ -408,8 +447,25 @@ impl<'js> Lookup<'js> {
 #[rquickjs::methods(rename_all = "camelCase")]
 impl<'js> Lookup<'js> {
     /// The edges leaving `node` (`{ node, ...meta }`), or undefined.
-    pub fn get(&self, ctx: Ctx<'js>, node: Value<'js>) -> Result<Value<'js>> {
-        self.edges(&ctx, &node)
+    pub fn get(
+        &self,
+        ctx: Ctx<'js>,
+        node: Value<'js>,
+        options: Opt<Value<'js>>,
+    ) -> Result<Value<'js>> {
+        let partial = match options.0.and_then(|o| o.into_object()) {
+            Some(options) => {
+                if !matches!(self.builtin, Some((Builtin::TypeOf, _))) {
+                    return Err(Exception::throw_type(
+                        &ctx,
+                        "get(node, options): only typeOf.get takes options ({ partial: true })",
+                    ));
+                }
+                options.get::<_, Option<bool>>("partial")?.unwrap_or(false)
+            }
+            None => false,
+        };
+        Ok(self.edges_with(&ctx, &node, partial)?.0)
     }
 
     pub fn has(&self, ctx: Ctx<'js>, node: Value<'js>) -> Result<bool> {
@@ -781,18 +837,24 @@ pub(crate) fn dataflow_rjs<'js>(ctx: Ctx<'js>, lang: String) -> Result<Object<'j
 /// `symbols(lang)`: the `definition`, `references`, `imports` and
 /// `importers` lookups, and two functions for codemods that rewrite imports:
 /// `resolveModule(file, specifier)` and `specifierFor(file, target, options)`.
-pub(crate) fn symbols_rjs<'js>(ctx: Ctx<'js>, lang: String) -> Result<Object<'js>> {
+pub(crate) fn symbols_rjs<'js>(
+    ctx: Ctx<'js>,
+    lang: String,
+    options: Opt<Value<'js>>,
+) -> Result<Object<'js>> {
     let family = family_of(&ctx, "symbols", &lang)?;
-    let object = pair(
-        &ctx,
-        family,
-        &[
-            ("definition", Builtin::Definition),
-            ("references", Builtin::References),
-            ("imports", Builtin::Imports),
-            ("importers", Builtin::Importers),
-        ],
-    )?;
+    let within = symbols_root(&ctx, options.0)?;
+    let object = Object::new(ctx.clone())?;
+    for (name, kind) in [
+        ("definition", Builtin::Definition),
+        ("references", Builtin::References),
+        ("imports", Builtin::Imports),
+        ("importers", Builtin::Importers),
+    ] {
+        let mut lookup = Lookup::builtin(kind, family);
+        lookup.within = within.clone();
+        object.set(name, Class::instance(ctx.clone(), lookup)?)?;
+    }
     object.set(
         "resolveModule",
         Function::new(ctx.clone(), resolve_module_rjs)?.with_name("resolveModule")?,
@@ -802,6 +864,94 @@ pub(crate) fn symbols_rjs<'js>(ctx: Ctx<'js>, lang: String) -> Result<Object<'js
         Function::new(ctx.clone(), specifier_for_rjs)?.with_name("specifierFor")?,
     )?;
     Ok(object)
+}
+
+/// `entryPoints(lang, { rules })`'s rules, each naming exports or
+/// decorators.
+fn entry_point_rules<'js>(
+    ctx: &Ctx<'js>,
+    options: Option<Value<'js>>,
+) -> Result<Option<Vec<language_core::EntryPointRule>>> {
+    let Some(options) = options.filter(|o| !o.is_undefined() && !o.is_null()) else {
+        return Ok(None);
+    };
+    let bad = |what: String| {
+        Exception::throw_type(ctx, &format!("entryPoints(lang, {{ rules }}): {what}"))
+    };
+    let Some(options) = options.into_object() else {
+        return Err(bad("options must be an object".into()));
+    };
+    for key in options.keys::<String>() {
+        let key = key?;
+        if key != "rules" {
+            return Err(Exception::throw_type(
+                ctx,
+                &format!("entryPoints(lang, options): unknown option `{key}`; expected `rules`"),
+            ));
+        }
+    }
+    let rules: Value = options.get("rules")?;
+    if rules.is_undefined() || rules.is_null() {
+        return Ok(None);
+    }
+    let json = ctx
+        .json_stringify(rules)?
+        .map(|s| s.to_string())
+        .transpose()?
+        .unwrap_or_default();
+    let rules: Vec<language_core::EntryPointRule> = serde_json::from_str(&json).map_err(|e| {
+        bad(format!(
+            "rules must be a list of {{ files?, exports?, decorators?, kind }}: {e}"
+        ))
+    })?;
+    if let Some(rule) = rules
+        .iter()
+        .find(|rule| rule.exports.is_empty() && rule.decorators.is_empty())
+    {
+        return Err(bad(format!(
+            "the rule of kind '{}' names no exports or decorators",
+            rule.kind
+        )));
+    }
+    Ok(Some(rules))
+}
+
+/// `symbols(lang, { root })`'s root: a directory inside the target, links
+/// resolved.
+fn symbols_root<'js>(
+    ctx: &Ctx<'js>,
+    options: Option<Value<'js>>,
+) -> Result<Option<std::path::PathBuf>> {
+    let Some(options) = options.filter(|o| !o.is_undefined() && !o.is_null()) else {
+        return Ok(None);
+    };
+    let bad =
+        |what: String| Exception::throw_type(ctx, &format!("symbols(lang, {{ root }}): {what}"));
+    let Some(options) = options.into_object() else {
+        return Err(bad("options must be an object".into()));
+    };
+    for key in options.keys::<String>() {
+        let key = key?;
+        if key != "root" {
+            return Err(Exception::throw_type(
+                ctx,
+                &format!("symbols(lang, options): unknown option `{key}`; expected `root`"),
+            ));
+        }
+    }
+    let Some(root) = options.get::<_, Option<String>>("root")? else {
+        return Ok(None);
+    };
+    let target = target_directory(ctx).unwrap_or_else(|| std::path::PathBuf::from("."));
+    let canonical_target = std::fs::canonicalize(&target).unwrap_or(target.clone());
+    let resolved = std::fs::canonicalize(target.join(&root))
+        .map_err(|e| bad(format!("'{root}' is not a directory in the target: {e}")))?;
+    if !resolved.starts_with(&canonical_target) || !resolved.is_dir() {
+        return Err(bad(format!(
+            "'{root}' is not a directory inside the target; lookups answer only for the target"
+        )));
+    }
+    Ok(Some(resolved))
 }
 
 /// The step's provider and `file`'s path, or why a module query can't run.
@@ -967,7 +1117,11 @@ pub(crate) fn types_rjs<'js>(ctx: Ctx<'js>, lang: String) -> Result<Object<'js>>
 /// `entryPoints(lang)`: every function in the workspace something outside
 /// its code calls, mapped to why: `[{ kind, label }]`, where `kind` is
 /// `"export"` for the package's public API, else the declaring rule's kind.
-pub(crate) fn entry_points_rjs<'js>(ctx: Ctx<'js>, lang: String) -> Result<Lookup<'js>> {
+pub(crate) fn entry_points_rjs<'js>(
+    ctx: Ctx<'js>,
+    lang: String,
+    options: Opt<Value<'js>>,
+) -> Result<Lookup<'js>> {
     let family = family_of(&ctx, "entryPoints", &lang)?;
     let provider = step_provider(&ctx).ok_or_else(|| {
         Exception::throw_message(
@@ -975,6 +1129,19 @@ pub(crate) fn entry_points_rjs<'js>(ctx: Ctx<'js>, lang: String) -> Result<Looku
             "entryPoints(): there is no semantic analysis here. It works inside workflow steps.",
         )
     })?;
+    if let Some(rules) = entry_point_rules(&ctx, options.0)? {
+        // The rules belong to the step's analysis, which callbacks share:
+        // two calls that disagree would answer for each other's rules.
+        let current = provider.entry_point_rules();
+        if !current.is_empty() && current != rules {
+            return Err(Exception::throw_message(
+                &ctx,
+                "entryPoints(lang, { rules }): this step already asked with other rules; \
+                 pass the same rules in every call of a step",
+            ));
+        }
+        provider.set_entry_point_rules(rules);
+    }
     let found = provider
         .list_entry_points(family.provider_language())
         .map_err(|e| Exception::throw_message(&ctx, &format!("entryPoints(): {e}")))?;
@@ -1326,10 +1493,12 @@ fn crawl<'js>(
             // A typo would silently crawl everything: say so instead.
             for key in object.keys::<String>() {
                 let key = key?;
-                if key != "stopAt" {
+                if !["stopAt", "maxSteps", "maxDepth"].contains(&key.as_str()) {
                     return Err(Exception::throw_type(
                         ctx,
-                        &format!("crawl(..., options): unknown option `{key}`; expected `stopAt`"),
+                        &format!(
+                            "crawl(..., options): unknown option `{key}`; expected `stopAt`, `maxSteps` or `maxDepth`"
+                        ),
                     ));
                 }
             }
@@ -1346,6 +1515,25 @@ fn crawl<'js>(
         }
     }
 
+    let count = |name: &str| -> Result<Option<usize>> {
+        let Some(options) = options.as_ref() else {
+            return Ok(None);
+        };
+        let value: Value = options.get(name)?;
+        if value.is_undefined() || value.is_null() {
+            return Ok(None);
+        }
+        match value.as_number() {
+            Some(n) if n >= 1.0 && n.fract() == 0.0 => Ok(Some(n as usize)),
+            _ => Err(Exception::throw_type(
+                ctx,
+                &format!("crawl(..., {{ {name} }}): {name} must be a whole number of at least 1"),
+            )),
+        }
+    };
+    let max_steps = count("maxSteps")?.unwrap_or(DEFAULT_CRAWL_STEPS);
+    let max_depth = count("maxDepth")?;
+
     let mut entries: Vec<Stored<'js>> = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
     // A node is walked on from at most twice: before and after the crawl
@@ -1353,7 +1541,9 @@ fn crawl<'js>(
     // out to the callee's other callers: the value comes back to the call
     // it went in by, through that call's own `argument` edge.
     let mut walked: HashSet<(String, bool)> = HashSet::new();
-    let mut queue: VecDeque<(String, Value<'js>, bool)> = VecDeque::new();
+    // Each node with the start it was reached from and how many edges away.
+    let mut queue: VecDeque<(String, Value<'js>, bool, usize, usize)> = VecDeque::new();
+    let mut steps = 0;
     let mut nodes = Nodes::default();
     for node in starts {
         let key = key_of(ctx, &node, "crawl(lookups, start)")?;
@@ -1369,10 +1559,25 @@ fn crawl<'js>(
             value: Value::new_null(ctx.clone()),
         });
         walked.insert((key.clone(), false));
-        queue.push_back((key, node, false));
+        let start = entries.len() - 1;
+        queue.push_back((key, node, false, start, 0));
     }
-    while let Some((key, node, inside)) = queue.pop_front() {
+    while let Some((key, node, inside, start, depth)) = queue.pop_front() {
         if stop.contains(&key) {
+            continue;
+        }
+        steps += 1;
+        if steps > max_steps {
+            return Err(Exception::throw_message(
+                ctx,
+                &format!(
+                    "crawl(): stopped at the limit of {max_steps} steps, crawling from {}. \
+                     Pass {{ maxSteps }} to go further, or {{ maxDepth }} to stop at a depth on purpose.",
+                    describe(ctx, &entries[start].node)?
+                ),
+            ));
+        }
+        if max_depth.is_some_and(|max| depth >= max) {
             continue;
         }
         for lookup in &walk {
@@ -1405,12 +1610,56 @@ fn crawl<'js>(
                 }
                 let inside = inside || crossing == Some(Crossing::Into);
                 if walked.insert((target_key.clone(), inside)) {
-                    queue.push_back((target_key, target, inside));
+                    queue.push_back((target_key, target, inside, start, depth + 1));
                 }
             }
         }
     }
     Ok(Lookup::stored(entries, index, Shape::Reached))
+}
+
+/// Whether a checker's type has a part it could not work out: `Unknown`,
+/// `Any` (Python, as `Unknown & ~None` or `Unknown | ForeignKey`), or `any`
+/// (TypeScript). Such a type rules nothing in or out, so `typeOf` gives
+/// none unless asked for `{ partial: true }`.
+fn has_unknown_part(type_text: &str) -> bool {
+    // Words inside string literal types (`"any"`) don't count.
+    let mut outside = String::with_capacity(type_text.len());
+    let mut quote = None;
+    for c in type_text.chars() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            None if matches!(c, '"' | '\'' | '`') => quote = Some(c),
+            None => outside.push(c),
+        }
+    }
+    outside
+        .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$' || c == '@'))
+        .any(|word| matches!(word, "Unknown" | "Any" | "any" | "@Todo"))
+}
+
+/// How many nodes a crawl walks from before it fails, unless `maxSteps`
+/// says otherwise: far more than a real trace takes, so reaching it means a
+/// lookup that fans out without end.
+const DEFAULT_CRAWL_STEPS: usize = 10_000;
+
+/// `` `text` at file:line:column ``, for an error that names a node.
+fn describe<'js>(ctx: &Ctx<'js>, node: &Value<'js>) -> Result<String> {
+    let node = node_from_value(ctx, node, "crawl()")?;
+    let node = node.borrow();
+    let text = node.inner_node.text();
+    let first = text.lines().next().unwrap_or_default();
+    let snippet: String = first.chars().take(60).collect();
+    let cut = snippet.len() < text.len();
+    let at = node.inner_node.start_pos();
+    Ok(format!(
+        "`{snippet}{}` at {}:{}:{}",
+        if cut { "…" } else { "" },
+        node.root.display_path(),
+        at.line() + 1,
+        at.column(&node.inner_node) + 1
+    ))
 }
 
 /// One side of a `join`: a pattern, the metavariable whose text joins, and

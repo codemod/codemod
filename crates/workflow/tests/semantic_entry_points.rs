@@ -28,7 +28,7 @@ fn package() -> Harness {
 }
 
 /// Runs `query(fn)` on the function named `name` in `file`.
-fn ask(h: &Harness, file: &str, name: &str, semantic: &str, query: &str) -> Value {
+fn ask(h: &Harness, file: &str, name: &str, query: &str) -> Value {
     let function = if file.ends_with(".py") {
         "function_definition"
     } else {
@@ -39,7 +39,7 @@ fn ask(h: &Harness, file: &str, name: &str, semantic: &str, query: &str) -> Valu
 import {{ step, forEachFile }} from "codemod/workflow";
 import {{ callGraph, entryPoints, parse }} from "codemod/ast-grep";
 export default async function main() {{
-  const found = await step(forEachFile({{ include: "{file}", semanticAnalysis: {semantic} }}, (file) => {{
+  const found = await step(forEachFile({{ include: "{file}" }}, (file) => {{
     const lang = file.path.endsWith(".py") ? "python" : "typescript";
     const fn = parse(file).root().find({{ rule: {{ kind: "identifier", regex: "^{name}$", inside: {{ kind: "{function}" }} }} }});
     return ({query})(fn, lang);
@@ -58,7 +58,6 @@ fn callers_never_returns_an_entry_point() {
         &h,
         "packages/ui/src/button.ts",
         "Button",
-        r#""workspace""#,
         "(fn, lang) => callGraph(lang).callers.get(fn)?.length ?? 0",
     );
     assert_eq!(callers, json!(0));
@@ -72,7 +71,6 @@ fn an_export_from_a_public_specifier_is_an_entry_point() {
             &h,
             "packages/ui/src/button.ts",
             name,
-            r#""workspace""#,
             "(fn, lang) => entryPoints(lang).has(fn.parent())",
         )
     };
@@ -92,16 +90,8 @@ fn a_declared_route_export_is_an_entry_point() {
         "app/api/users/[id]/route.ts",
         "export function GET() {}\nexport function helper() {}\n",
     );
-    let semantic = r#"{ mode: "workspace", entryPoints: [{ files: "app/**/route.ts", exports: ["GET", "POST"], kind: "http" }] }"#;
-    let entry_points = |name| {
-        ask(
-            &h,
-            "app/api/users/[id]/route.ts",
-            name,
-            semantic,
-            "(fn, lang) => entryPoints(lang).has(fn.parent())",
-        )
-    };
+    let query = r#"(fn, lang) => entryPoints(lang, { rules: [{ files: "app/**/route.ts", exports: ["GET", "POST"], kind: "http" }] }).has(fn.parent())"#;
+    let entry_points = |name| ask(&h, "app/api/users/[id]/route.ts", name, query);
     assert_eq!(entry_points("GET"), json!(true));
     assert_eq!(entry_points("helper"), json!(false));
 }
@@ -113,17 +103,8 @@ fn a_declared_decorator_is_an_entry_point() {
         "api/views.py",
         "@app.route(\"/users\")\ndef users():\n    return []\n\ndef plain():\n    return []\n",
     );
-    let semantic =
-        r#"{ mode: "workspace", entryPoints: [{ decorators: ["*.route"], kind: "http" }] }"#;
-    let entry_points = |name| {
-        ask(
-            &h,
-            "api/views.py",
-            name,
-            semantic,
-            "(fn, lang) => entryPoints(lang).has(fn.parent())",
-        )
-    };
+    let query = r#"(fn, lang) => entryPoints(lang, { rules: [{ decorators: ["*.route"], kind: "http" }] }).has(fn.parent())"#;
+    let entry_points = |name| ask(&h, "api/views.py", name, query);
     assert_eq!(entry_points("users"), json!(true));
     assert_eq!(entry_points("plain"), json!(false));
 }

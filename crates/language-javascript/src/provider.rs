@@ -486,9 +486,9 @@ impl OxcSemanticProvider {
             AnalyzerKind::WorkspaceScope(analyzer) => Ok(analyzer),
             AnalyzerKind::FileScope(_) => Err(SemanticError::Unsupported {
                 operation: operation.to_string(),
-                reason: "module resolution needs workspace scope: set `semanticAnalysis: \"workspace\"` \
-                         on the step (`semantic_analysis: workspace` in workflow.yaml, \
-                         `--semantic-workspace <dir>` with `codemod jssg run`)"
+                reason: "module resolution needs workspace scope: pass \
+                         `--semantic-workspace <dir>` to `codemod jssg run` (workflows always \
+                         have it)"
                     .to_string(),
             }),
         }
@@ -533,7 +533,8 @@ fn with_export_name(mut definition: DefinitionResult, cache: &SymbolCache) -> De
 fn needs_workspace(operation: &str) -> language_core::SemanticError {
     language_core::SemanticError::Unsupported {
         operation: operation.to_string(),
-        reason: "it needs `semanticAnalysis: \"workspace\"`".to_string(),
+        reason: "it needs workspace scope (`--semantic-workspace <dir>` with `codemod jssg run`)"
+            .to_string(),
     }
 }
 
