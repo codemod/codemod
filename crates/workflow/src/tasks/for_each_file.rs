@@ -84,7 +84,7 @@ pub(crate) struct FileOutcome {
     pub has_output: bool,
     #[serde(default)]
     pub recovered_syntax: bool,
-    /// What `commit()` kept while the callback ran (with `batch`, while
+    /// What `commitChanges()` kept while the callback ran (with `batch`, while
     /// its batch ran).
     #[serde(skip)]
     pub committed: Vec<Committed>,
@@ -146,7 +146,7 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
     let mut batches: std::collections::HashMap<usize, usize> = Default::default();
     let mut entries: Vec<(String, Option<Value>)> = Vec::new();
     // Where `file.rename` moves each file: two to one path fail the whole
-    // step, as they did before `commit()`.
+    // step, as they did before `commitChanges()`.
     let mut renamed_to: std::collections::HashMap<String, String> = Default::default();
     for (Selected { path, .. }, outcome) in files.into_iter().zip(outcomes) {
         let outcome = outcome.unwrap_or_else(|| Err("the file was not processed".to_string()));
@@ -356,7 +356,7 @@ fn attach_commits(
     }
 }
 
-const BATCH_COMMIT: &str = "a callback in the batch failed; with `concurrency`, the batch's commit() calls are kept together or not at all, so none were kept";
+const BATCH_COMMIT: &str = "a callback in the batch failed; with `concurrency`, the batch's commitChanges() calls are kept together or not at all, so none were kept";
 
 fn hard_file_failure(message: String, total: usize) -> TaskError {
     TaskError::FailedFiles {

@@ -95,7 +95,7 @@ pub async fn run_callback_file(request: CallbackFileRequest) -> Result<CallbackF
         target_directory: target.clone(),
         default_language: language.clone(),
         semantic_provider,
-        // The file's text as the callback found it, for `commit()`.
+        // The file's text as the callback found it, for `commitChanges()`.
         pending_files: Some({
             let file = [target.join(&path), dunce::simplified(&target).join(&path)];
             let base = text.clone();
@@ -179,7 +179,7 @@ pub async fn run_callback_file(request: CallbackFileRequest) -> Result<CallbackF
     Ok(run)
 }
 
-/// The file's text with what `commit()` kept for it applied: `None` when
+/// The file's text with what `commitChanges()` kept for it applied: `None` when
 /// nothing was committed. A callback test keeps no other file, so a commit
 /// that touches one is an error.
 fn own_commits(
@@ -204,12 +204,12 @@ fn own_commits(
     if edits.is_empty() {
         return Ok(None);
     }
-    // Separate commit() calls each checked their own edits; together they
+    // Separate commitChanges() calls each checked their own edits; together they
     // must still not overlap, as the workflow's merge requires.
     edits.sort_by_key(|edit| (edit.start, edit.end));
     if let Some(pair) = edits.windows(2).find(|pair| pair[1].start < pair[0].end) {
         return Err(format!(
-            "{path}: two commit() calls edit overlapping text, at {}..{} and {}..{}",
+            "{path}: two commitChanges() calls edit overlapping text, at {}..{} and {}..{}",
             pair[0].start, pair[0].end, pair[1].start, pair[1].end
         ));
     }

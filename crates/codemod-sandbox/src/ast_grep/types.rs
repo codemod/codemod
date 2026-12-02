@@ -79,7 +79,7 @@ pub struct JsEdit {
     #[serde(skip)]
     pub tree: Option<usize>,
     /// The file the edit was made on (its root's `filename()`), when a node
-    /// of a file made it: a workspace `commit()` puts it there. A hidden
+    /// of a file made it: a workspace `commitChanges()` puts it there. A hidden
     /// property in JS.
     #[serde(skip)]
     pub file: Option<String>,

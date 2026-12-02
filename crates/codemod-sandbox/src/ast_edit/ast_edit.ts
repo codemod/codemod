@@ -242,7 +242,7 @@ export function install(native: Native) {
     return native.rootId(a) === native.rootId(b);
   }
 
-  /** The file `node` is in, for a workspace `commit()`; undefined for parsed text. */
+  /** The file `node` is in, for a workspace `commitChanges()`; undefined for parsed text. */
   function fileOf(node: Node): string | undefined {
     return node.getRoot().filename() || undefined;
   }
@@ -1608,7 +1608,7 @@ export function install(native: Native) {
   }
 
   // ------------------------------------------------------- file changes
-  // Plain values for `commit()` from codemod/workflow, which checks them.
+  // Plain values for `commitChanges()` from codemod/workflow, which checks them.
 
   function pathArgument(name: string, value: unknown): string {
     if (typeof value !== "string" || value === "") {

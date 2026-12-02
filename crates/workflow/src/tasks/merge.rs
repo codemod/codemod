@@ -1,5 +1,5 @@
 //! The end of a step that changes files from several callbacks: what each
-//! callback committed (`commit()` from `codemod/workflow`, and its own file's
+//! callback committed (`commitChanges()` from `codemod/workflow`, and its own file's
 //! `write`, `rename` and `delete`) merged into one change per file.
 //!
 //! Callbacks saw the files as the step started, and their edits are on that
@@ -288,7 +288,7 @@ fn attempt(
             continue;
         }
         let Some(original) = text else {
-            // commit() saw the file; it is gone only if another step's
+            // commitChanges() saw the file; it is gone only if another step's
             // commit raced it, which the commit itself reports.
             continue;
         };
