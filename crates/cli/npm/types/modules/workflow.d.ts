@@ -306,15 +306,11 @@ declare module "codemod:workflow" {
      */
     concurrency?: number;
     /**
-     * What the analyses from `"codemod/ast-grep"` can see on roots
-     * `parse(file)` makes: `"file"` (the default) looks within each file,
-     * `"workspace"` across the selected files of the target (or under
-     * `root`), and `"none"` turns it off. Analysis runs only when asked.
-     * `symbols(lang)` and `dataflow(lang)` follow this scope. Code that
-     * imports `callGraph`, `types`, `entryPoints` or `join` gets workspace
-     * analysis without this option, and importing `types` turns the
-     * TypeScript 7 checker on.
-     * @experimental
+     * @deprecated Lookups from `"codemod/ast-grep"` always see the whole
+     * target. `root` is now `symbols(lang, { root })`, `entryPoints` is
+     * `entryPoints(lang, { rules })`, and importing `types` turns the
+     * TypeScript 7 checker on. Still accepted; the step's log says it is
+     * ignored.
      */
     semanticAnalysis?: SemanticAnalysis;
     /**
@@ -328,57 +324,20 @@ declare module "codemod:workflow" {
 
   export type Capability = "fs" | "fetch" | "child_process";
 
-  /** @experimental */
+  /** @deprecated `forEachFile`'s `semanticAnalysis` is ignored. */
   export type SemanticAnalysis =
     | "file"
     | "workspace"
     | "none"
-    | { mode: "file" | "workspace"; root?: string }
     | {
-        mode: "workspace";
+        mode: "none" | "file" | "workspace";
         root?: string;
-        /**
-         * @deprecated Import `types` from `"codemod/ast-grep"` instead.
-         * Types from the TypeScript 7 checker: `types(lang).typeOf`, and
-         * call-graph edges that follow `x.m()` by the type of `x`
-         * (`via: "type"`). Needs `typescript@7.0` in the target's
-         * `node_modules` (or `CODEMOD_TS_API` naming its `tsc`), and a full
-         * install of the target's dependencies before this step for library
-         * types. Off by default.
-         * @experimental
-         */
         types?: "ts7" | "none";
-        /**
-         * Functions that count as entry points besides the package's
-         * exports: what `entryPoints(lang)` reports.
-         * @experimental
-         */
-        entryPoints?: EntryPointRule[];
+        entryPoints?: import("codemod:ast-grep").EntryPointRule[];
       };
 
-  /**
-   * Functions matching this rule are entry points of its `kind`. A rule
-   * names `exports`, `decorators` or both (a function must match both).
-   *
-   * ```ts
-   * { files: "app/**&#47;route.ts", exports: ["GET", "POST"], kind: "http" }
-   * { decorators: ["*.route", "shared_task"], kind: "handler" }
-   * ```
-   *
-   * @experimental
-   */
-  export interface EntryPointRule {
-    /**
-     * A glob over the path relative to the workspace root. `**` crosses
-     * directories; brackets are literal (`[id]`). Absent: any file.
-     */
-    files?: string;
-    /** Export names (`"default"` for the default export). */
-    exports?: string[];
-    /** Decorator names without arguments; `*` matches any run of characters. */
-    decorators?: string[];
-    kind: string;
-  }
+  /** @deprecated Moved to `"codemod/ast-grep"`. */
+  export type EntryPointRule = import("codemod:ast-grep").EntryPointRule;
 
   /**
    * Which files `forEachFile` visits, and how: a glob, a list of globs, or an
@@ -527,7 +486,7 @@ declare module "codemod:workflow" {
    * globs, or an object. Without `include`, the files of the rules'
    * languages. Selected files of other languages are skipped: each rule
    * names its language. Options for callbacks (`language`,
-   * `semanticAnalysis`, `capabilities`, `concurrency`) do not apply.
+   * `capabilities`, `concurrency`) do not apply.
    */
   export type AstGrepSelector =
     | Globs

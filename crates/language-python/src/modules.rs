@@ -81,7 +81,9 @@ where
         let Some(root) = flow.root() else {
             return Err(SemanticError::Unsupported {
                 operation: operation.to_string(),
-                reason: "it needs `semanticAnalysis: \"workspace\"`".to_string(),
+                reason: "it needs workspace scope (`--semantic-workspace <dir>` with \
+                         `codemod jssg run`)"
+                    .to_string(),
             });
         };
         let root = flow.canonical(root);

@@ -950,8 +950,8 @@ export default function transform() { return null; }
     assert!(error.contains("no selector today"), "{error}");
 }
 
-/// File-scope semantic analysis is on by default, as it was; a step
-/// `dry_run` runs the transform (which sees `options.dryRun`) but changes
+/// Semantic analysis is on, over the whole target, with or without
+/// `semantic_analysis`; a step `dry_run` runs the transform (which sees `options.dryRun`) but changes
 /// nothing.
 #[test]
 fn a_yaml_transform_gets_semantic_analysis_and_dry_run_as_before() {
@@ -990,11 +990,11 @@ export default function transform(root: any, options: any) {
     }
 }
 
-/// `semantic_analysis: { mode: workspace, types: ts7 }` reaches the step as
-/// `types: "ts7"`: `types(lang).typeOf` answers when a checker is around
-/// (`CODEMOD_TS_API`, set in CI), and is null with types off.
+/// A transform that imports `types` gets the checker, whatever
+/// `semantic_analysis` says: `types(lang).typeOf` answers when a checker is
+/// around (`CODEMOD_TS_API`, set in CI).
 #[test]
-fn a_yaml_transform_can_turn_types_on() {
+fn a_yaml_transform_that_imports_types_gets_the_checker() {
     let transform = r#"
 import { types } from "codemod:ast-grep";
 export default function transform(root: any) {
@@ -1003,16 +1003,14 @@ export default function transform(root: any) {
 }
 "#;
     let checker = std::env::var("CODEMOD_TS_API").is_ok_and(|v| !v.is_empty() && v != "off");
-    for (options, expected) in [
-        ("          semantic_analysis: workspace", json!([null])),
-        (
-            "          semantic_analysis:\n            mode: workspace\n            types: ts7",
-            if checker {
-                json!(["number"])
-            } else {
-                json!([null])
-            },
-        ),
+    let expected = if checker {
+        json!(["number"])
+    } else {
+        json!([null])
+    };
+    for options in [
+        "",
+        "          semantic_analysis:\n            mode: workspace\n            types: none",
     ] {
         let h = Harness::new();
         h.write(

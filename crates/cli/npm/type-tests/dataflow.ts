@@ -96,6 +96,12 @@ export const reachable = crawl(callGraph("typescript").callees, entries);
 export const restored: EntryPoints = lookup(entries.toJSON());
 // @ts-expect-error entryPoints is not a lookup to crawl through
 crawl(entries, node);
+export const routes: EntryPoints = entryPoints("typescript", {
+  rules: [{ files: "app/**/route.ts", exports: ["GET"], kind: "http" }],
+});
+// @ts-expect-error a rule names its kind
+entryPoints("typescript", { rules: [{ exports: ["GET"] }] });
+export const inSrc = symbols("typescript", { root: "src" }).definition;
 
 // Module helpers on the root.
 // @ts-expect-error moved to symbols(lang).resolveModule

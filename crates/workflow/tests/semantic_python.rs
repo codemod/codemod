@@ -85,7 +85,7 @@ fn crawling_importers_finds_every_file_that_depends_on_a_module() {
 import { step, forEachFile } from "codemod/workflow";
 import { parse, symbols, crawl } from "codemod/ast-grep";
 export default async function main() {
-  const found = await step(forEachFile({ include: "app/db.py", semanticAnalysis: "workspace" }, async (file) => {
+  const found = await step(forEachFile({ include: "app/db.py" }, async (file) => {
     const reached = await crawl(symbols("python").importers, [parse(file).root()]);
     return [...reached.keys()].map((root) => root.getRoot().filename().split("/").pop()).sort();
   }));
@@ -107,7 +107,7 @@ fn imports_land_on_the_modules_a_file_names_with_the_statement_as_site() {
 import { step, forEachFile } from "codemod/workflow";
 import { parse, symbols } from "codemod/ast-grep";
 export default async function main() {
-  const found = await step(forEachFile({ include: "app/views.py", semanticAnalysis: "workspace" }, (file) => {
+  const found = await step(forEachFile({ include: "app/views.py" }, (file) => {
     const edges = symbols("python").imports.get(parse(file).root()) ?? [];
     return edges.map((e) => `${e.site.text()} -> ${e.node.getRoot().filename().split("/").pop()}`);
   }));
@@ -210,7 +210,7 @@ fn definition_of_an_imported_name_lands_in_the_module_that_declares_it() {
 import { step, forEachFile } from "codemod/workflow";
 import { parse, symbols } from "codemod/ast-grep";
 export default async function main() {
-  const found = await step(forEachFile({ include: "pkg/checkout.py", semanticAnalysis: "workspace" }, (file) => {
+  const found = await step(forEachFile({ include: "pkg/checkout.py" }, (file) => {
     const [def] = symbols("python").definition.get(parse(file).root().find("placed.send()").field("function").field("object")) ?? [];
     return `${def.node.getRoot().filename().split("/").pop()}:${def.node.range().start.line + 1} ${def.kind}`;
   }));
@@ -317,4 +317,29 @@ fn a_keyword_arguments_name_has_no_type() {
         Value::Null,
     );
     assert_eq!(output(&report).unwrap(), json!([["limit", null]]));
+}
+
+#[test]
+fn a_type_with_an_unknown_part_is_no_type_unless_partial_is_asked() {
+    let h = Harness::new();
+    h.write(
+        "app.py",
+        "from typing import Any\n\ndef handle(order: Any):\n    if order is not None:\n        print(order)\n",
+    );
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse, types } from "codemod/ast-grep";
+export default async function main() {
+  const found = await step(forEachFile({ include: "app.py" }, (file) => {
+    const { typeOf } = types("python");
+    const use = parse(file).root().find("print($X)").getMatch("X");
+    return [typeOf.get(use) ?? null, typeOf.get(use, { partial: true }) ?? null];
+  }));
+  return found.outputs.flat();
+}
+"#,
+        Value::Null,
+    );
+    assert_eq!(output(&report).unwrap(), json!([null, "Any & ~None"]));
 }

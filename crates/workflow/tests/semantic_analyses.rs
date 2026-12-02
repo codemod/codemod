@@ -1,6 +1,4 @@
-//! Analyses as values in workflows: code that imports `callGraph`, `types`,
-//! `entryPoints` or `join` from `codemod/ast-grep` gets workspace analysis
-//! without naming it; `symbols` and `dataflow` follow the step's scope.
+//! Analyses as values in workflows: every lookup sees the whole target.
 
 mod common;
 
@@ -39,24 +37,28 @@ export default async function main() {
 }
 
 #[test]
-fn symbols_follow_the_step_scope_file_unless_workspace_is_asked() {
+fn symbols_see_the_workspace_and_a_root_narrows_them() {
     let h = harness();
+    h.write(
+        "other/b.ts",
+        "import { helper } from \"../src/lib\";\nhelper();\n",
+    );
     let code = r#"
 import { step, forEachFile } from "codemod/workflow";
 import { parse, symbols } from "codemod/ast-grep";
 export default async function main() {
-  const found = await step(forEachFile({ include: "src/lib.ts", semanticAnalysis: SCOPE }, (file) => {
-    const { references } = symbols("typescript");
+  const found = await step(forEachFile({ include: "src/lib.ts" }, (file) => {
+    const { references } = symbols("typescript", OPTIONS);
     const name = parse(file).root().find("function helper() {}").field("name");
-    return (references.get(name) ?? []).map((edge) => edge.node.getRoot().filename().split("/").pop()).sort();
+    return [...new Set((references.get(name) ?? []).map((edge) => edge.node.getRoot().filename().split("/").pop()))].sort();
   }));
   return found.outputs.flat();
 }
 "#;
-    let file = h.start(&code.replace("SCOPE", r#""file""#), Value::Null);
-    assert_eq!(output(&file).unwrap(), json!([]));
-    let workspace = h.start(&code.replace("SCOPE", r#""workspace""#), Value::Null);
-    assert_eq!(output(&workspace).unwrap(), json!(["a.ts", "a.ts"]));
+    let all = h.start(&code.replace("OPTIONS", "undefined"), Value::Null);
+    assert_eq!(output(&all).unwrap(), json!(["a.ts", "b.ts"]));
+    let src = h.start(&code.replace("OPTIONS", r#"{ root: "src" }"#), Value::Null);
+    assert_eq!(output(&src).unwrap(), json!(["a.ts"]));
 }
 
 #[test]
@@ -329,7 +331,7 @@ fn crawling_importers_finds_every_file_that_depends_on_a_module() {
 import { step, forEachFile } from "codemod/workflow";
 import { parse, symbols, crawl } from "codemod/ast-grep";
 export default async function main() {
-  const found = await step(forEachFile({ include: "src/lib.ts", semanticAnalysis: "workspace" }, async (file) => {
+  const found = await step(forEachFile({ include: "src/lib.ts" }, async (file) => {
     const reached = await crawl(symbols("typescript").importers, [parse(file).root()]);
     return [...reached.keys()].map((root) => root.getRoot().filename().split("/").pop()).sort();
   }));
@@ -348,7 +350,7 @@ fn imports_land_on_the_modules_a_file_names_with_the_statement_as_site() {
 import { step, forEachFile } from "codemod/workflow";
 import { parse, symbols } from "codemod/ast-grep";
 export default async function main() {
-  const found = await step(forEachFile({ include: "src/a.ts", semanticAnalysis: "workspace" }, (file) => {
+  const found = await step(forEachFile({ include: "src/a.ts" }, (file) => {
     const edges = symbols("typescript").imports.get(parse(file).root()) ?? [];
     return edges.map((e) => `${e.site.text()} -> ${e.node.getRoot().filename().split("/").pop()}`);
   }));
@@ -435,4 +437,50 @@ export default async function main() {
             && error.contains("`callGraph(lang)` in the later step or inside the callback"),
         "{error}"
     );
+}
+
+/// Crawl `callees` from `f1` in a chain f1 → f2 → f3 → f4, with `options`.
+fn crawl_chain(options: &str) -> Result<Value, String> {
+    let h = Harness::new();
+    h.write(
+        "src/chain.ts",
+        "function f1() { f2(); }\nfunction f2() { f3(); }\nfunction f3() { f4(); }\nfunction f4() {}\n",
+    );
+    let report = h.start(
+        &r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse, callGraph, crawl } from "codemod/ast-grep";
+export default async function main() {
+  const found = await step(forEachFile({ include: "src/chain.ts" }, async (file) => {
+    const f1 = parse(file).root().find("function f1() { $$$ }");
+    const reached = await crawl(callGraph("typescript").callees, [f1], OPTIONS);
+    return [...reached.keys()].map((node) => node.text().slice(9, 11));
+  }));
+  if (found.failures.length) throw new Error(found.failures[0].error);
+  return found.outputs.flat();
+}
+"#
+        .replace("OPTIONS", options),
+        Value::Null,
+    );
+    output(&report)
+}
+
+#[test]
+fn a_crawl_that_passes_its_step_limit_fails_naming_the_limit_and_the_start() {
+    let error = crawl_chain("{ maxSteps: 2 }").unwrap_err();
+    assert!(
+        error.contains("limit of 2 steps")
+            && error.contains("`function f1() { f2(); }` at src/chain.ts:1:1"),
+        "{error}"
+    );
+    assert_eq!(
+        crawl_chain("{ maxSteps: 4 }").unwrap(),
+        json!(["f1", "f2", "f3", "f4"])
+    );
+}
+
+#[test]
+fn max_depth_stops_a_crawl_early_and_returns_what_it_reached() {
+    assert_eq!(crawl_chain("{ maxDepth: 1 }").unwrap(), json!(["f1", "f2"]));
 }

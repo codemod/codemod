@@ -258,6 +258,13 @@ impl SemanticProvider for LazySemanticProvider {
         }
     }
 
+    fn entry_point_rules(&self) -> Vec<language_core::EntryPointRule> {
+        self.entry_point_rules
+            .lock()
+            .map(|kept| kept.clone())
+            .unwrap_or_default()
+    }
+
     fn get_entry_points(
         &self,
         file_path: &Path,

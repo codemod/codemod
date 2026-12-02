@@ -1495,20 +1495,8 @@ function normalizeSelector(selector: unknown): Selector {
     normalized.concurrency = concurrency;
   }
   const { semanticAnalysis, capabilities } = selector;
+  // Ignored since 2.1; passed on so the step's log can say where each setting moved.
   if (semanticAnalysis !== undefined) {
-    const mode = isRecord(semanticAnalysis) ? semanticAnalysis.mode : semanticAnalysis;
-    if (!["none", "file", "workspace"].includes(mode as string)) {
-      throw new TypeError(
-        'forEachFile: semanticAnalysis must be "none", "file", "workspace" or { mode, root }',
-      );
-    }
-    const types = isRecord(semanticAnalysis) ? semanticAnalysis.types : undefined;
-    if (types !== undefined && types !== "ts7" && types !== "none") {
-      throw new TypeError('forEachFile: semanticAnalysis.types must be "ts7" or "none"');
-    }
-    if (types === "ts7" && mode !== "workspace") {
-      throw new TypeError('forEachFile: semanticAnalysis.types needs mode: "workspace"');
-    }
     checkJson(semanticAnalysis, "forEachFile: semanticAnalysis");
     normalized.semanticAnalysis = semanticAnalysis;
   }

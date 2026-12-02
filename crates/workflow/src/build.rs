@@ -1996,6 +1996,11 @@ fn helper_analyses(base: &Path, module: &str, files: Option<&str>) -> String {
         None => module_specifiers(Path::new("callback.ts"), module)
             .into_iter()
             .filter(|specifier| specifier.starts_with("./") || specifier.starts_with("../"))
+            // A transform `jssgFile` runs is imported with the compat mark.
+            .map(|specifier| match specifier.split_once(compat_entry()) {
+                Some((path, _)) => path.to_string(),
+                None => specifier,
+            })
             .filter_map(|specifier| crate::imported::imported_text(base, &specifier).ok())
             .collect::<Vec<_>>()
             .join("\n"),

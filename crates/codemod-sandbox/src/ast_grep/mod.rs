@@ -163,8 +163,7 @@ unsafe impl<'js> rquickjs::JsLifetime<'js> for DefaultParseLanguage {
 }
 
 /// The semantic analysis roots made by `parse(...)` get, when the host
-/// stores one: a workflow's `forEachFile` step does, as its selector's
-/// `semanticAnalysis` says.
+/// stores one: a workflow's `forEachFile` step does, over the whole target.
 #[cfg(feature = "native")]
 #[derive(Clone)]
 pub struct ParseSemanticProvider(pub Arc<dyn language_core::SemanticProvider>);

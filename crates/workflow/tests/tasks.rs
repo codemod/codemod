@@ -2653,13 +2653,11 @@ export default async function main() {
     );
 }
 
-/// A callback's roots resolve definitions and references within their file
-/// by default, across the selected files with `semanticAnalysis:
-/// "workspace"`, and not at all with `"none"`.
+/// A callback's lookups see the whole target. `semanticAnalysis` is gone:
+/// accepted, ignored, and warned about with where each setting moved.
 #[test]
-fn callbacks_have_semantic_analysis_as_the_selector_says() {
+fn callback_lookups_see_the_workspace_and_semantic_analysis_is_ignored() {
     let h = Harness::new();
-    h.write("src/a.ts", "const value = 1;\nconsole.log(value);\n");
     h.write("src/lib.ts", "export function helper() {}\n");
     h.write("src/b.ts", "import { helper } from \"./lib\";\nhelper();\n");
     let workflow = |options: &str| {
@@ -2668,19 +2666,10 @@ fn callbacks_have_semantic_analysis_as_the_selector_says() {
 import {{ step, forEachFile }} from "codemod/workflow";
 import {{ parse, symbols }} from "codemod/ast-grep";
 export default async function main() {{
-  const found = await step(forEachFile({{ include: "src/**/*.ts", language: "typescript"{options} }}, (file) => {{
-    const root = parse(file).root();
-    const {{ definition: definitions, references }} = symbols("typescript");
-    if (file.path === "src/a.ts") {{
-      const [definition] = definitions.get(root.find({{ rule: {{ pattern: "console.log($A)" }} }}).getMatch("A")) ?? [];
-      return ["definition", definition ? definition.node.text() : null];
-    }}
-    if (file.path === "src/lib.ts") {{
-      const name = root.find({{ rule: {{ kind: "identifier", inside: {{ kind: "function_declaration" }} }} }});
-      const names = (references.get(name) ?? []).map((edge) => edge.node.getRoot().filename().split("/").pop());
-      const files = [...new Set(names)].sort();
-      return ["references", files];
-    }}
+  const found = await step(forEachFile({{ include: "src/lib.ts", language: "typescript"{options} }}, (file) => {{
+    const name = parse(file).root().find({{ rule: {{ kind: "identifier", inside: {{ kind: "function_declaration" }} }} }});
+    const names = (symbols("typescript").references.get(name) ?? []).map((edge) => edge.node.getRoot().filename().split("/").pop());
+    return [...new Set(names)].sort();
   }}));
   return found.outputs;
 }}
@@ -2689,97 +2678,61 @@ export default async function main() {{
     };
     assert_eq!(
         output(&h.start(&workflow(""), Value::Null)).unwrap(),
-        json!([["definition", "value"], ["references", []]])
+        json!([["b.ts"]])
     );
+    h.events.take();
     assert_eq!(
-        output(&h.start(&workflow(r#", semanticAnalysis: "workspace""#), Value::Null)).unwrap(),
-        json!([["definition", "value"], ["references", ["b.ts"]]])
+        output(&h.start(
+            &workflow(r#", semanticAnalysis: { mode: "none", root: "src", types: "ts7" }"#),
+            Value::Null
+        ))
+        .unwrap(),
+        json!([["b.ts"]])
     );
-    for none in [r#""none""#, r#"{ mode: "none" }"#] {
-        assert_eq!(
-            output(&h.start(
-                &workflow(&format!(", semanticAnalysis: {none}")),
-                Value::Null
-            ))
-            .unwrap(),
-            json!([["definition", null], ["references", []]]),
-            "{none}"
-        );
-    }
+    let warning = h.events.take().into_iter().find_map(|event| match event {
+        Event::StepLog { line, .. } if line.contains("semanticAnalysis") => Some(line),
+        _ => None,
+    });
+    assert_eq!(
+        warning.as_deref(),
+        Some("warning: forEachFile's `semanticAnalysis` is ignored: lookups always see the workspace; `root` is now `symbols(lang, { root })`; `types: \"ts7\"` is now importing `types` from codemod/ast-grep")
+    );
 }
 
-/// Importing `types` turns on the TypeScript 7 checker for `typeOf`, under
-/// `semanticAnalysis: "workspace"` too; `types: "none"` turns it off, and
-/// bad values are refused. The checked answer needs a checker
-/// (`CODEMOD_TS_API`, set in CI).
+/// Importing `types` turns on the TypeScript 7 checker for `typeOf`. The
+/// checked answer needs a checker (`CODEMOD_TS_API`, set in CI).
 #[test]
-fn semantic_analysis_types_turn_on_the_checker() {
+fn importing_types_turns_on_the_checker() {
     let h = Harness::new();
     h.write(
         "src/a.ts",
         "const value: number = 1;\nconsole.log(value);\n",
     );
-    let workflow = |options: &str| {
-        format!(
-            r#"
-import {{ step, forEachFile }} from "codemod/workflow";
-import {{ parse, types }} from "codemod/ast-grep";
-export default async function main() {{
-  const found = await step(forEachFile({{ include: "src/**/*.ts", language: "typescript"{options} }}, (file) => {{
-    const value = parse(file).root().find({{ rule: {{ pattern: "console.log($A)" }} }}).getMatch("A");
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse, types } from "codemod/ast-grep";
+export default async function main() {
+  const found = await step(forEachFile({ include: "src/**/*.ts", language: "typescript" }, (file) => {
+    const value = parse(file).root().find({ rule: { pattern: "console.log($A)" } }).getMatch("A");
     return types("typescript").typeOf.get(value) ?? null;
-  }}));
+  }));
   return found.outputs;
-}}
-"#
-        )
-    };
+}
+"#,
+        Value::Null,
+    );
     let checker = std::env::var("CODEMOD_TS_API").is_ok_and(|v| !v.is_empty() && v != "off");
     let checked = if checker {
         json!(["number"])
     } else {
         json!([null])
     };
-    assert_eq!(
-        output(&h.start(&workflow(r#", semanticAnalysis: "workspace""#), Value::Null)).unwrap(),
-        checked,
-        "importing types turns the checker on"
-    );
-    assert_eq!(
-        output(&h.start(
-            &workflow(r#", semanticAnalysis: { mode: "workspace", types: "none" }"#),
-            Value::Null
-        ))
-        .unwrap(),
-        json!([null]),
-        "types: \"none\" turns it off"
-    );
-    for bad in [
-        r#"{ mode: "workspace", types: "ts9" }"#,
-        r#"{ mode: "file", types: "ts7" }"#,
-    ] {
-        assert!(
-            output(&h.start(
-                &workflow(&format!(", semanticAnalysis: {bad}")),
-                Value::Null
-            ))
-            .is_err(),
-            "{bad} is refused"
-        );
-    }
-    assert_eq!(
-        output(&h.start(
-            &workflow(r#", semanticAnalysis: { mode: "workspace", types: "ts7" }"#),
-            Value::Null
-        ))
-        .unwrap(),
-        checked,
-        "the deprecated shorthand"
-    );
+    assert_eq!(output(&report).unwrap(), checked);
 }
 
-/// Semantic analysis reads only the target: a workspace root outside it
-/// fails the step, and a file reached through a link inside the target
+/// Semantic analysis reads only the target: `symbols(lang, { root })`
+/// outside it fails the step, and a file reached through a link inside the target
 /// that points out of it is never read or handed to a callback.
 #[cfg(unix)]
 #[test]
@@ -2807,8 +2760,9 @@ fn semantic_analysis_reads_only_the_target() {
             &format!(
                 r#"
 import {{ step, forEachFile }} from "codemod/workflow";
+import {{ symbols }} from "codemod/ast-grep";
 export default async function main() {{
-  await step(forEachFile({{ include: "src/b.ts", language: "typescript", semanticAnalysis: {{ mode: "workspace", root: "{root}" }} }}, () => null));
+  await step(forEachFile({{ include: "src/b.ts", language: "typescript" }}, () => {{ symbols("typescript", {{ root: "{root}" }}); }}));
 }}
 "#
             ),
@@ -2826,7 +2780,7 @@ export default async function main() {{
 import { step, forEachFile } from "codemod/workflow";
 import { parse, symbols } from "codemod/ast-grep";
 export default async function main() {
-  const found = await step(forEachFile({ include: "src/b.ts", language: "typescript", semanticAnalysis: "workspace" }, (file) => {
+  const found = await step(forEachFile({ include: "src/b.ts", language: "typescript" }, (file) => {
     const call = parse(file).root().find({ rule: { pattern: "helper()" } });
     const [definition] = symbols("typescript").definition.get(call.field("function")) ?? [];
     const root = definition?.node.getRoot();

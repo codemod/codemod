@@ -188,7 +188,7 @@ pub struct AccurateAnalyzer {
     types_enabled: AtomicBool,
     /// Texts the run told this analyzer about, for the TypeScript checker.
     type_texts: Arc<ts_api::FileTexts>,
-    /// The selector's `semanticAnalysis.entryPoints`.
+    /// The rules given to `entryPoints(lang, { rules })`.
     entry_point_rules: RwLock<Vec<EntryPointRule>>,
     /// By package directory: the declarations its public entry modules
     /// export (file, name range), with each one's label (`@acme/ui#Button`).
