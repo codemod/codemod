@@ -1364,3 +1364,19 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod rename_spec {
+    use super::*;
+
+    /// Renaming onto a name that is already there removes only the old
+    /// key's line, so a value written on the next line is left behind and
+    /// the YAML no longer parses. Fails until `map_remove` removes the
+    /// whole entry.
+    #[test]
+    fn renaming_onto_an_existing_key_leaves_valid_yaml_when_the_value_is_on_its_own_line() {
+        let text = "overrides:\n  a:\n    ^2.0.0\n  b: ^1.0.0\nafter: 1\n";
+        let (renamed, _) = yaml_rename(text, &["overrides"], "a", "b", Some("^3.0.0"));
+        assert_eq!(renamed, "overrides:\n  b: ^3.0.0\nafter: 1\n");
+    }
+}
