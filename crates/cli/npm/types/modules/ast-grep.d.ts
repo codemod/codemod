@@ -40,7 +40,8 @@ declare module "codemod:ast-grep" {
     nextAll(): Array<SgNode<M>>;
     prev: NodeMethod<M>;
     prevAll(): Array<SgNode<M>>;
-    replace(text: string): Edit;
+    /** An edit that replaces this node with `text` or a node from `root.builder`. */
+    replace(text: string | Built): Edit;
     commitEdits(edits: Array<Edit>): string;
 
     // Semantic analysis methods (requires semantic provider)
@@ -95,6 +96,28 @@ declare module "codemod:ast-grep" {
   export class SgRoot<M extends TypesMap = TypesMap> {
     /** Returns the root SgNode of the ast-grep instance. */
     root(): SgNode<M, RootKind<M>>;
+    /**
+     * Node builders for this root's language, which print in the style of
+     * its file: its quotes, semicolons and indentation, the spacing between
+     * each pair of children, where it breaks lines before braces, trailing
+     * commas and member separators. Each builder is named after a node kind
+     * in camelCase, and takes the kind's fields, its children, and optional
+     * keywords such as `async: true`. Parentheses are added where the
+     * parser would read the code another way. JavaScript, TypeScript and
+     * TSX only, for now; other languages throw.
+     *
+     * @example
+     * ```ts
+     * const b = root.builder;
+     * const fn = b.functionDeclaration({
+     *   async: true,
+     *   name: "load",
+     *   body: b.statementBlock([b.returnStatement([b.awaitExpression([call])])]),
+     * });
+     * node.replace(fn);
+     * ```
+     */
+    readonly builder: Builders<M>;
     /**
      * Returns the path of the file if it is discovered by ast-grep's `findInFiles`.
      * Returns `"anonymous"` if the instance is created by `lang.parse(source)`.
@@ -453,6 +476,113 @@ declare module "codemod:ast-grep" {
    * Rust CLI Impl
    * https://github.com/tree-sitter/tree-sitter/blob/f279d10aa2aca37c0004d84b2261685739f3cab8/cli/generate/src/node_types.rs#L35-L47
    */
+
+  /** A node a builder made. It goes into `replace()`, or a template string as its text. */
+  export interface Built<K extends string = string> {
+    kind(): K;
+    text(): string;
+    toString(): string;
+  }
+
+  /** How builders print. `root.builder` reads it from the root's file. */
+  export interface BuilderStyle {
+    /** Quote for new string literals. */
+    quote: string;
+    /** `";"` to end statements with a semicolon, `""` to leave it out. */
+    semicolon: string;
+    /** Whitespace of one indent level. */
+    indentUnit: string;
+  }
+
+  /** What every `root.builder` has besides its node kinds. */
+  export interface BuilderExtras {
+    /** Text used as it is. With no `kind` it fits any slot; nothing checks it. */
+    raw(text: string, kind?: string): Built<never>;
+    /** Builds a node by kind name, in camelCase or as the grammar spells it. */
+    build(kind: string, input?: unknown): Built;
+    /** The same builders with another style. */
+    withStyle(style: Partial<BuilderStyle>): this;
+    /** The same builders printing like another file. */
+    learnStyle(root: SgNode): this;
+    readonly style: BuilderStyle;
+  }
+
+  /** `function_declaration` → `functionDeclaration`. */
+  type CamelCase<S extends string> = S extends `${infer Head}_${infer Tail}`
+    ? `${Head}${Capitalize<CamelCase<Tail>>}`
+    : S;
+
+  /** Kinds with no fields and no children: identifiers, numbers, keywords. */
+  type IsLeaf<N> = N extends { subtypes: unknown }
+    ? false
+    : N extends { children: unknown }
+      ? false
+      : N extends { fields: infer F }
+        ? keyof F extends never
+          ? true
+          : false
+        : true;
+
+  type LeafKinds<M extends TypesMap> = {
+    [K in keyof M & string]: IsLeaf<M[K]> extends true ? K : never;
+  }[keyof M & string];
+
+  /** Kinds a builder makes: not supertypes, not hidden rules. */
+  type BuildableKinds<M extends TypesMap> = {
+    [K in keyof M & string]: M[K] extends { subtypes: unknown }
+      ? never
+      : K extends `_${string}`
+        ? never
+        : K;
+  }[keyof M & string];
+
+  /**
+   * What fills a slot of kinds `K`: a built node, a node from a file, or text
+   * for a leaf such as an identifier. A built leaf fits any slot its text
+   * fits (an `identifier` where the grammar renames it `property_identifier`).
+   */
+  export type BuilderChild<M extends TypesMap, K extends string = string> =
+    | Built<K>
+    | Built<LeafKinds<M>>
+    | SgNode<M>
+    | string;
+
+  type SlotKinds<M extends TypesMap, I extends NodeFieldInfo> = Extract<TypesInField<M, I>, string>;
+
+  type FieldInput<M extends TypesMap, I extends NodeFieldInfo> = I["multiple"] extends true
+    ? BuilderChild<M, SlotKinds<M, I>> | BuilderChild<M, SlotKinds<M, I>>[]
+    : BuilderChild<M, SlotKinds<M, I>>;
+
+  type ChildrenOf<M extends TypesMap, N extends NodeType> = N extends {
+    children: infer C extends NodeFieldInfo;
+  }
+    ? BuilderChild<M, SlotKinds<M, C>>
+    : never;
+
+  /** A builder's input: fields by camelCase name, `children`, and optional keywords. */
+  export type BuilderInput<M extends TypesMap, N extends NodeType> = {
+    [F in FieldNames<N> & string as CamelCase<F>]?: FieldInput<M, ExtractField<N, F>>;
+  } & {
+    children?: ChildrenOf<M, N>[];
+    /** Optional keywords the grammar has for the kind: `async`, `static`, `export`. */
+    [keyword: string]: unknown;
+  };
+
+  type NodeBuilder<M extends TypesMap, K extends keyof M & string> =
+    IsLeaf<M[K]> extends true
+      ? (text?: string) => Built<K>
+      : (input?: BuilderInput<M, M[K]> | ChildrenOf<M, M[K]>[]) => Built<K>;
+
+  /** `root.builder`: a builder per node kind of the language, and the extras. */
+  export type Builders<M extends TypesMap = TypesMap> = {
+    [K in Exclude<BuildableKinds<M>, "string"> as CamelCase<K>]: NodeBuilder<M, K>;
+  } & ("string" extends keyof M
+    ? {
+        /** A string literal of `value`, quoted with `options.quote` or the file's quote. */
+        string(value: string, options?: { quote?: string }): Built<"string">;
+      }
+    : unknown) &
+    BuilderExtras;
 
   export interface NodeBasicInfo {
     type: string;

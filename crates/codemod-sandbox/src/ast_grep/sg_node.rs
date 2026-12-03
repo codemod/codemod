@@ -14,7 +14,11 @@ use ast_grep_language::SupportLang;
 use language_core::SemanticProvider;
 
 use rquickjs::{
-    class, class::Trace, methods, prelude::Opt, Ctx, Exception, IntoJs, JsLifetime, Result, Value,
+    class,
+    class::Trace,
+    methods,
+    prelude::{Opt, This},
+    Ctx, Exception, IntoJs, JsLifetime, Result, Value,
 };
 use std::marker::PhantomData;
 use std::str::FromStr;
@@ -129,6 +133,13 @@ impl<'js> SgRootRjs<'js> {
 
     pub fn source(&self) -> Result<String> {
         Ok(document_source(&self.inner.grep).into_owned())
+    }
+
+    /// Node builders for this root's language, printing in its file's style:
+    /// `root.builder.functionDeclaration({ name: "f" })`. Made once per root.
+    #[qjs(get)]
+    pub fn builder(&self, this: This<Value<'js>>, ctx: Ctx<'js>) -> Result<Value<'js>> {
+        crate::ast_grep::builders::builder_for(&ctx, this.0, language_name(&self.inner.grep))
     }
 
     /// Internal JSSG compatibility diagnostic for a recovered target tree.
@@ -867,12 +878,14 @@ impl<'js> SgNodeRjs<'js> {
             .collect())
     }
 
-    pub fn replace(&self, text: String) -> Result<JsEdit> {
+    /// An edit that replaces this node with `text`: a string, or a node made
+    /// by `root.builder` (anything whose `text()` returns a string).
+    pub fn replace(&self, text: Value<'js>, ctx: Ctx<'js>) -> Result<JsEdit> {
         let byte_range = self.inner_node.range();
         Ok(JsEdit {
             start_pos: byte_range.start as u32,
             end_pos: byte_range.end as u32,
-            inserted_text: text,
+            inserted_text: replacement_text(&ctx, text)?,
         })
     }
 
@@ -1282,6 +1295,48 @@ fn detect_language_from_path(path: &std::path::Path) -> String {
         Some("py") | Some("pyi") => "python".to_string(),
         _ => "typescript".to_string(), // Default to typescript
     }
+}
+
+/// The text `replace()` puts in: a string, or the `text()` of a built node.
+fn replacement_text<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<String> {
+    if let Some(text) = value.as_string() {
+        return text.to_string();
+    }
+    if let Some(object) = value.as_object() {
+        let method: Value<'js> = object.get("text")?;
+        if let Some(method) = method.as_function() {
+            let text: Value<'js> = method.call((This(object.clone()),))?;
+            if let Some(text) = text.as_string() {
+                return text.to_string();
+            }
+        }
+    }
+    Err(Exception::throw_type(
+        ctx,
+        &format!(
+            "replace() expects a string or a node from root.builder, got {}",
+            value.type_name()
+        ),
+    ))
+}
+
+/// The root's language as the builders name it (`typescript`, `tsx`); a
+/// host may capitalize it.
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32")))]
+fn language_name(grep: &AstGrep<TSDoc>) -> String {
+    get_language(grep).to_string()
+}
+
+#[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+fn language_name(grep: &AstGrep<TSDoc>) -> String {
+    use crate::ast_grep::wasm_lang::WasmLang;
+    match get_language(grep) {
+        WasmLang::JavaScript => "javascript",
+        WasmLang::TypeScript => "typescript",
+        WasmLang::Tsx => "tsx",
+        _ => "other",
+    }
+    .to_string()
 }
 
 /// Get the language from an AstGrep instance.

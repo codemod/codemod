@@ -72,6 +72,7 @@ The root object provides access to the parsed file:
 <ParamField path="filename()" type="string">Get the file path or "anonymous" for ad-hoc parsing.</ParamField>
 <ParamField path="relativeFilename()" type="string">Get the file path relative to the target directory when available.</ParamField>
 <ParamField path="source()" type="string">Get the full source code of the file.</ParamField>
+<ParamField path="builder" type="Builders">Node builders for the file's language that print in the file's style. See [Building Nodes](#building-nodes). JavaScript, TypeScript and TSX.</ParamField>
 <ParamField path="write(content)" type="void">Write content to this file. Only valid for files obtained via `definition()` or `references()` — cannot be called on the current file being processed.</ParamField>
 <ParamField path="rename(newPath)" type="void">Rename the current file to a new path. If relative, resolved against the file's parent directory. Can only be called once per file. See [File Renaming](#file-renaming) for details.</ParamField>
 
@@ -80,6 +81,47 @@ const rootNode = root.root();
 const filePath = root.filename();
 const relativePath = root.relativeFilename();
 ```
+
+### Building Nodes
+
+`root.builder` has a builder for each node kind of the file's language, named after the kind in camelCase (`function_declaration` is `functionDeclaration`). A builder takes the kind's fields by name, its children as `children` or as a plain array, and the grammar's optional keywords as flags such as `async: true`. Each argument can be a built node, a node from the file, or a string for a leaf such as an identifier. The builder returns a node that `replace()` takes as it is; `text()` gives its code, and a template string uses that code.
+
+```ts
+export default function transform(root: SgRoot<TSX>) {
+  const b = root.builder;
+  const edits = root
+    .root()
+    .findAll({ rule: { pattern: "fetchUser($ID)" } })
+    .map((call) =>
+      call.replace(
+        b.awaitExpression([
+          b.callExpression({
+            function: b.memberExpression({ object: "api", property: "getUser" }),
+            arguments: b.arguments([call.getMatch("ID")!]),
+          }),
+        ]),
+      ),
+    );
+  return root.root().commitEdits(edits);
+}
+```
+
+What builders print follows the file being changed:
+
+- its quotes, semicolons and indentation;
+- the spacing it puts between each pair of children (`if (` or `if(`, `{ a }` or `{a}`);
+- whether it puts opening braces on their own line;
+- the member separators and trailing commas it writes (`interface A { a: number, }`);
+- whether it writes empty parts such as the `()` of `new A()`.
+
+Empty parts that a kind requires, such as parameters and a body, are filled in: `b.functionDeclaration({ async: true, name: "f" })` prints `async function f() {}`. Parentheses are added where the parser would read the code another way, so a sum built as the left side of a product prints `(a + b) * c`. A node from the file keeps its own text and is re-indented where it goes.
+
+<ParamField path="b.raw(text)" type="Built">Text used as it is, which fits any slot.</ParamField>
+<ParamField path="b.string(value, options?)" type="Built">A string literal, escaped and quoted like the file's strings, or with `options.quote`.</ParamField>
+<ParamField path="b.withStyle(style)" type="Builders">The same builders with another `quote`, `semicolon` or `indentUnit`.</ParamField>
+<ParamField path="b.learnStyle(node)" type="Builders">The same builders printing like another file's root node.</ParamField>
+
+A builder throws when its input does not fit the grammar, naming the kind and the input.
 
 ## SgNode API
 
@@ -140,7 +182,7 @@ if (node.is("function_declaration")) {
 
 ### Editing Methods
 
-<ParamField path="replace(text)" type="Edit">Create a replacement edit for this node.</ParamField>
+<ParamField path="replace(text)" type="Edit">Create a replacement edit for this node. `text` is a string or a node from [`root.builder`](#building-nodes).</ParamField>
 <ParamField path="commitEdits(edits)" type="string">Apply array of edits and return new code.</ParamField>
 
 Calling `root.root().commitEdits(edits)` preserves the file's leading whitespace and UTF-8 byte
