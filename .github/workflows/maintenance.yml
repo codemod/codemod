@@ -13,7 +13,7 @@ permissions:
 jobs:
   repo-health:
     name: Repo health
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
