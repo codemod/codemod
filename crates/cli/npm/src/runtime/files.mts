@@ -1,4 +1,4 @@
-import { current } from "./context.mts";
+import { current, deprecated } from "./context.mts";
 
 function target() {
   const api = current("files").files;
@@ -11,7 +11,10 @@ export const files = Object.freeze({
   exists: (path: string) => target().exists(path),
   list: (glob: string) => target().list(glob),
   /** @deprecated `commitChanges([createFile(path, text)])`. */
-  create: (path: string, text: string) => target().create(path, text),
+  create: (path: string, text: string) => {
+    deprecated("files.create");
+    return target().create(path, text);
+  },
 });
 
 // The whole-file changes `commitChanges()` takes: plain values, as in the

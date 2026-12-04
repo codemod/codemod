@@ -38,7 +38,7 @@ Look for `@experimental` in TypeScript, an **Experimental** badge or callout in 
 - `commitChanges` in `codemod/workflow`, and the whole-file changes it takes, `createFile`, `moveFile` and `deleteFile`, in `codemod/files`.
 - `generate` in `codemod/ai`. It was `codemod/llm` (experimental in 2.0), which is no longer an export of the `codemod` package: importing it in a workflow is a build error that names `codemod/ai`.
 
-Deprecated in 2.1. They keep working in 2.x, TypeScript marks them `@deprecated`, and [`codemod workflow upgrade`](/community/workflows/upgrade-from-1x) rewrites them:
+Deprecated in 2.1. They keep working in 2.x, TypeScript marks them `@deprecated`, and [`codemod workflow upgrade`](/community/workflows/upgrade-from-1x) rewrites them. The first time a run uses one, it prints a notice on stderr in text mode, such as `Deprecated: codemod/main — use codemod/ast-grep`, or emits a `deprecated` event with `api` and `instead` on the [JSONL event stream](/community/workflows/control), once per API per run, as experimental notices are. `codemod/main` and `codemod/langs/*` are noticed when the workflow file imports them, types included:
 
 | Deprecated | Use instead |
 | --- | --- |

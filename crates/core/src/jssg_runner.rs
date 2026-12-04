@@ -245,6 +245,9 @@ pub fn run_jssg(request: JssgRunRequest) -> Result<JssgRunOutcome, String> {
             let unit = Mutex::new(relative.clone());
             let relative = relative.clone();
             let callback: RuntimeEventCallback = Arc::new(move |event: RuntimeEvent| {
+                if matches!(event.kind, RuntimeEventKind::Deprecated(_)) {
+                    return;
+                }
                 if matches!(
                     event.kind,
                     RuntimeEventKind::SetCurrentUnit | RuntimeEventKind::Experimental(_)

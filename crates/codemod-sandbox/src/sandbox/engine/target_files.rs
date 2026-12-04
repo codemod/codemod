@@ -347,7 +347,14 @@ fn list(ctx: Ctx<'_>, glob: String) -> Result<Vec<String>> {
     with_files(&ctx, |files| files.list(&glob))
 }
 
+/// `files.create`, deprecated in 2.1 for `commitChanges([createFile(...)])`.
 fn create(ctx: Ctx<'_>, path: String, text: String) -> Result<()> {
+    crate::sandbox::runtime_module::deprecated(&ctx, "files.create");
+    with_files(&ctx, |files| files.create(&path, text))
+}
+
+/// What `files.create` does, for the 1.x `fs` shim, which is not deprecated.
+fn create_file_now(ctx: Ctx<'_>, path: String, text: String) -> Result<()> {
     with_files(&ctx, |files| files.create(&path, text))
 }
 
@@ -490,6 +497,7 @@ impl ModuleDef for CompatFsHost {
             .declare("directory")?
             .declare("mkdir")?
             .declare("write")?
+            .declare("create")?
             .declare("remove")?
             .declare("defer")?;
         Ok(())
@@ -501,6 +509,7 @@ impl ModuleDef for CompatFsHost {
             .export("directory", Func::from(directory))?
             .export("mkdir", Func::from(mkdir))?
             .export("write", Func::from(write))?
+            .export("create", Func::from(create_file_now))?
             .export("remove", Func::from(remove))?
             .export("defer", Func::from(Async(defer)))?;
         Ok(())

@@ -43,6 +43,11 @@ pub(crate) fn experimental_notice(api: &str) -> String {
     format!("Experimental: {api} may change in a minor release.")
 }
 
+/// The notice for the first use of a deprecated API in a run.
+pub(crate) fn deprecated_notice(api: &str, instead: &str) -> String {
+    format!("Deprecated: {api} — use {instead}")
+}
+
 #[derive(Parser)]
 #[command(name = "codemod", after_help = crate::launcher::HELP)]
 #[command(

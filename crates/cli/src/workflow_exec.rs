@@ -1061,6 +1061,9 @@ impl crate::journal::Stamped for Renderer {
         };
         match event {
             Event::Experimental { api } => self.line(crate::experimental_notice(&api)),
+            Event::Deprecated { api, instead } => {
+                self.line(crate::deprecated_notice(&api, &instead))
+            }
             // A dry run is not saved, so its id names nothing to look up.
             Event::RunStarted { dry_run: true, .. } => self.line(format!(
                 "{} {}",
