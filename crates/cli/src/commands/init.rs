@@ -8,7 +8,7 @@ use inquire::{Confirm, Select, Text};
 use log::info;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command as ProcessCommand;
+use std::process::{Command as ProcessCommand, Stdio};
 
 #[derive(Args, Debug, Default)]
 #[command(after_help = INIT_AFTER_HELP)]
@@ -992,11 +992,8 @@ fn create_shell_project(project_path: &Path, _config: &ProjectConfig) -> Result<
 /// workflow.ts and JSSG scripts). The package depends on `codemod`: the CLI
 /// its scripts run, which also ships the types.
 fn create_typescript_package_files(project_path: &Path, config: &ProjectConfig) -> Result<()> {
-    let package_json = JS_PACKAGE_JSON_TEMPLATE
-        .replace("{name}", &config.name)
-        .replace("{description}", &config.description)
-        .replace("{package_manager}", selected_package_manager_spec(config))
-        .replace("{cli_version}", crate::CLI_VERSION);
+    let version = installed_package_manager_version(selected_package_manager(config));
+    let package_json = typescript_package_json(config, version.as_deref());
     fs::write(project_path.join("package.json"), package_json)?;
     fs::write(project_path.join("tsconfig.json"), JS_TSCONFIG_TEMPLATE)?;
     Ok(())
@@ -1651,13 +1648,52 @@ fn selected_package_manager(config: &ProjectConfig) -> &str {
     config.package_manager.as_deref().unwrap_or("npm")
 }
 
-fn selected_package_manager_spec(config: &ProjectConfig) -> &'static str {
-    match selected_package_manager(config) {
-        "yarn" => "yarn@4.x",
-        "pnpm" => "pnpm@10.x",
-        "bun" => "bun@1.x",
-        _ => "npm@10.x",
+/// The package.json of a TypeScript package. `packageManager` must name an
+/// exact version (`pnpm@10.19.0`): corepack, and pnpm itself, refuse to run
+/// with a range such as `pnpm@10.x`. So it names the version given, the one
+/// installed here, and is left out when there is none.
+fn typescript_package_json(
+    config: &ProjectConfig,
+    package_manager_version: Option<&str>,
+) -> String {
+    let package_manager = selected_package_manager(config);
+    let template: String = match package_manager_version {
+        Some(version) => JS_PACKAGE_JSON_TEMPLATE
+            .replace("{package_manager}", &format!("{package_manager}@{version}")),
+        None => JS_PACKAGE_JSON_TEMPLATE
+            .split_inclusive('\n')
+            .filter(|line| !line.contains("{package_manager}"))
+            .collect(),
+    };
+    template
+        .replace("{name}", &config.name)
+        .replace("{description}", &config.description)
+        .replace("{cli_version}", crate::CLI_VERSION)
+}
+
+/// The version `package_manager --version` reports, if it is an exact semver
+/// version. It runs outside the project, so a `packageManager` field in a
+/// package.json above it does not pick the version, and with no prompt, so
+/// corepack does not stop to ask about downloading one.
+fn installed_package_manager_version(package_manager: &str) -> Option<String> {
+    let output = ProcessCommand::new(package_manager)
+        .arg("--version")
+        .current_dir(std::env::temp_dir())
+        .env("COREPACK_ENABLE_DOWNLOAD_PROMPT", "0")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
     }
+    exact_version(&String::from_utf8_lossy(&output.stdout))
+}
+
+fn exact_version(text: &str) -> Option<String> {
+    let version = text.trim();
+    semver::Version::parse(version).ok()?;
+    Some(version.to_string())
 }
 
 /// Whether the project gets a package.json that depends on `codemod`.
@@ -1730,6 +1766,48 @@ mod tests {
             github_action: false,
             workspace,
         }
+    }
+
+    /// `packageManager` names an exact version of the package manager when
+    /// it is installed here, and is left out when it is not.
+    fn assert_package_manager_field(package_json: &str, package_manager: &str) {
+        let value: serde_json::Value = serde_json::from_str(package_json).unwrap();
+        if let Some(field) = value.get("packageManager") {
+            let field = field.as_str().unwrap();
+            let version = field
+                .strip_prefix(&format!("{package_manager}@"))
+                .unwrap_or_else(|| panic!("packageManager is {field}"));
+            semver::Version::parse(version)
+                .unwrap_or_else(|e| panic!("packageManager {field} is not exact: {e}"));
+        }
+    }
+
+    #[test]
+    fn package_json_names_an_exact_package_manager_version_or_none() {
+        let config = ProjectConfig {
+            package_manager: Some("pnpm".to_string()),
+            project_type: ProjectType::AstGrepJs,
+            package_behavior: PackageBehavior::WorkflowOnly,
+            ..skill_project_config(false)
+        };
+
+        let with_version = typescript_package_json(&config, Some("10.19.0"));
+        let value: serde_json::Value = serde_json::from_str(&with_version).unwrap();
+        assert_eq!(value["packageManager"], "pnpm@10.19.0");
+
+        let without = typescript_package_json(&config, None);
+        let value: serde_json::Value = serde_json::from_str(&without).unwrap();
+        assert!(value.get("packageManager").is_none(), "{without}");
+        assert_eq!(value["name"], config.name);
+
+        assert_eq!(exact_version("10.19.0\n").as_deref(), Some("10.19.0"));
+        assert_eq!(
+            exact_version("1.2.3-beta.1").as_deref(),
+            Some("1.2.3-beta.1")
+        );
+        assert_eq!(exact_version("10.x"), None);
+        assert_eq!(exact_version(""), None);
+        assert_eq!(exact_version("v10.19.0"), None);
     }
 
     #[test]
@@ -1924,7 +2002,7 @@ mod tests {
         let package_json = fs::read_to_string(project_path.join("package.json")).unwrap();
         let readme = fs::read_to_string(project_path.join("README.md")).unwrap();
 
-        assert!(package_json.contains("\"packageManager\": \"yarn@4.x\""));
+        assert_package_manager_field(&package_json, "yarn");
         assert!(package_json.contains("\"test\": \"node --test \\\"tests/**/*.test.ts\\\"\""));
         let package_json: serde_json::Value = serde_json::from_str(&package_json).unwrap();
         assert_eq!(
@@ -2081,7 +2159,7 @@ mod tests {
         assert!(workflow.contains("\"**/node_modules/**\""));
 
         let package_json = fs::read_to_string(project_path.join("package.json")).unwrap();
-        assert!(package_json.contains("\"packageManager\": \"pnpm@10.x\""));
+        assert_package_manager_field(&package_json, "pnpm");
 
         let gitignore = fs::read_to_string(project_path.join(".gitignore")).unwrap();
         assert!(gitignore.contains("*.tgz\n"));
