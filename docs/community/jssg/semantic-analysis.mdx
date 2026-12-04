@@ -79,13 +79,13 @@ Workspace-wide analysis that resolves cross-file imports and finds references ac
 
 ### `symbols(lang).definition` and `symbols(lang).references`
 
-Import `symbols` from `"codemod:ast-grep"` (`"codemod/ast-grep"` in `workflow.ts`) and call it with
+Import `symbols` from `"codemod/semantic"` (`"codemod:semantic"` works too) and call it with
 the language you work on. It returns lookups: read-only maps from a node to its edges. See
 [Data Flow and Call Graph](/community/jssg/dataflow) for
 lookups in general.
 
 ```ts
-import { symbols } from "codemod:ast-grep";
+import { symbols } from "codemod:semantic";
 
 const { definition, references } = symbols("typescript");
 
@@ -251,7 +251,7 @@ for (const file of name.references()) {
 ```
 
 ```ts After
-import { symbols } from "codemod:ast-grep";
+import { symbols } from "codemod:semantic";
 
 const { definition, references } = symbols("typescript");
 
@@ -477,7 +477,7 @@ export function Dashboard({ events }) {
 
 <CodeGroup>
 ```typescript scripts/rename-format-date.ts
-import { symbols } from "codemod:ast-grep";
+import { symbols } from "codemod:semantic";
 
 export default function transform(root) {
   const rootNode = root.root();
@@ -640,7 +640,7 @@ def get_current_user(request) -> User:
 
 <CodeGroup>
 ```typescript scripts/analyze-user-class.ts
-import { symbols } from "codemod:ast-grep";
+import { symbols } from "codemod:semantic";
 
 export default function transform(root) {
   const rootNode = root.root();
@@ -765,7 +765,7 @@ export function useUser(userId: string) {
 
 <CodeGroup>
 ```typescript scripts/trace-external-imports.ts
-import { symbols } from "codemod:ast-grep";
+import { symbols } from "codemod:semantic";
 
 export default function transform(root) {
   const rootNode = root.root();
@@ -877,7 +877,7 @@ export const config = {
 
 <CodeGroup>
 ```typescript scripts/rename-constant.ts
-import { symbols } from "codemod:ast-grep";
+import { symbols } from "codemod:semantic";
 
 export default function transform(root) {
   const rootNode = root.root();

@@ -10,8 +10,9 @@ description: "Ask where a value comes from, where it goes, who calls a function,
 </Warning>
 
 These analyses answer questions about **values and calls**, so a codemod can decide whether a
-rewrite is safe before it makes it. Most are **lookups**, imported from `codemod/ast-grep`: a
-read-only map from a node to the edges that leave it.
+rewrite is safe before it makes it. They are all in `codemod/semantic`. Most are **lookups**: a
+read-only map from a node to the edges that leave it; the rest are functions of a node or a file
+(`mutations(node)`, `resolveExport(root, ...)`, ...).
 
 | Question | Ask |
 | --- | --- |
@@ -23,22 +24,35 @@ read-only map from a node to the edges that leave it.
 | Is it called from outside the workspace? | `entryPoints(lang)` |
 | What type is this expression? | `types(lang).typeOf` |
 | Where is this name declared, and used? | `symbols(lang).definition`, `symbols(lang).references` |
-| Is this variable, or the object it holds, changed? | `node.mutations()` |
+| Is this variable, or the object it holds, changed? | `mutations(node)` |
 | What can this reach, through calls and framework edges? | [`crawl()`](#follow-edges-crawl) over lookups, with [`join()`](#edges-between-two-patterns-join) for framework edges |
 
 Every edge carries `node`, so you can go straight from an answer to an edit. On top of them:
 `key()` / `equals()` to compare nodes across answers, and module resolution
-(`symbols(lang).resolveModule()`, `symbols(lang).specifierFor()`, `root.resolveExport()`) for
+(`symbols(lang).resolveModule()`, `symbols(lang).specifierFor()`, `resolveExport(root, ...)`) for
 codemods that rewrite imports.
+
+```ts
+import { parse } from "codemod/ast-grep";
+import { callGraph, dataflow, mutations, symbols } from "codemod/semantic";
+```
+
+<Note>
+  Before 2.1 was released these were exported from `codemod/ast-grep`, and `mutations`,
+  `resolveExport`, `publicSpecifiers` and `hasTopLevelEffects` were methods of nodes and roots.
+  Importing an analysis from `codemod/ast-grep` is now a build error that names `codemod/semantic`;
+  `codemod workflow upgrade` moves the imports and rewrites the method calls.
+</Note>
 
 ## Turn it on
 
-Importing `callGraph`, `types`, `entryPoints` or `join` turns workspace analysis on for the code
+Importing `callGraph`, `types`, `entryPoints` or `join` from `codemod/semantic` turns workspace analysis on for the code
 that imports it, in `forEachFile` callbacks and in plain `step(() => ...)` functions:
 
 ```ts workflow.ts
 import { step, forEachFile } from "codemod/workflow";
-import { callGraph, parse } from "codemod/ast-grep";
+import { parse } from "codemod/ast-grep";
+import { callGraph } from "codemod/semantic";
 
 export default async function main() {
   await step(
@@ -92,7 +106,7 @@ pointing at the wrong code.
 hops to where they start:
 
 ```ts
-import { crawl, dataflow } from "codemod/ast-grep";
+import { crawl, dataflow } from "codemod/semantic";
 
 const { sources } = dataflow("typescript");
 // db.query("select ... " + id) where the text depends on the request:
@@ -139,7 +153,7 @@ fields. An edge with `via: "argument"` is a call that receives the value; a `ret
 the hops:
 
 ```ts
-import { crawl, dataflow } from "codemod/ast-grep";
+import { crawl, dataflow } from "codemod/semantic";
 
 const { uses } = dataflow("typescript");
 // Every call that receives a value derived from req.body
@@ -178,7 +192,7 @@ are the hops across calls, for a crawl to add:
 | `returns` (with `sources`) | A parameter | The arguments at every call of the function | `"out"` |
 
 ```ts
-import { crawl, dataflow } from "codemod/ast-grep";
+import { crawl, dataflow } from "codemod/semantic";
 
 const { uses, calls } = dataflow("typescript");
 // Where req.body goes, into the functions it is passed to.
@@ -305,10 +319,10 @@ result. With types on, the TypeScript 7 checker answers instead (experimental):
   `Record<string, any>`): such a type rules nothing in or out. `typeOf.get(node, { partial: true })`
   gives it anyway.
 
-Turn them on by importing `types` in the code that uses them. That also turns on workspace analysis:
+Turn them on by importing `types` from `codemod/semantic` in the code that uses them. That also turns on workspace analysis:
 
 ```ts
-import { types } from "codemod/ast-grep";
+import { types } from "codemod/semantic";
 
 const { typeOf } = types("typescript");
 forEachFile({ include: "src/**/*.{ts,tsx}" }, (file) => {
@@ -332,7 +346,7 @@ the checker sees the files as they were when the step started, including earlier
 dry run. They cost a side process (about 200–350 MB of memory) and a few seconds on a large
 workspace, the first time a query needs them.
 
-## Is it changed: `mutations()`
+## Is it changed: `mutations(node)`
 
 Places that change the variable at the node, or the object it holds: reassignments, `++`, property
 writes, `delete`, method calls, and calls it is passed to. Changes through another variable holding
@@ -343,14 +357,14 @@ mutate, like `push`) or `maybe` (a call with no summary).
 ```ts
 // moment's d.add(...) mutates d. With the result unused, rewrite to d = d.add(...);
 // flag changes through aliases or callbacks for review.
-for (const m of due.mutations()) {
+for (const m of mutations(due)) {
   if (m.kind !== "method-call" || !MUTATORS.includes(m.name!)) continue;
   if (m.viaAlias || m.deferred) {
     // TODO comment: cannot rewrite in place
   }
 }
 // Is `items` changed after audit()? `after` takes a node of the same file.
-const changed = items.mutations({ after: auditCall }).some((m) => m.confidence !== "maybe");
+const changed = mutations(items, { after: auditCall }).some((m) => m.confidence !== "maybe");
 ```
 
 ## Compare nodes: `key()` and `equals()`
@@ -362,16 +376,16 @@ never finds a node that came from another query.
 
 ## Rewrite imports: module resolution
 
-In workspace scope. `file` is a path (absolute, or relative to the target), a workflow file, an
-SgRoot, or a node in one:
+In workspace scope, from `codemod/semantic`. `file` is a path (absolute, or relative to the target),
+a workflow file, an SgRoot, or a node in one; `root` is an SgRoot or a node in one:
 
 | Call | Answer |
 | --- | --- |
 | `symbols(lang).resolveModule(file, "@/ui")` | The file an import in `file` resolves to (tsconfig `paths` with `extends`, workspace packages, index files), or `null` |
-| `root.resolveExport("@/ui", "Modal")` | What the export lands on through barrels and `export *`: `{ node, root, kind, exportName, nameNode }`, with `exportName` `"default"` or the name |
+| `resolveExport(root, "@/ui", "Modal")` | What the export lands on through barrels and `export *`: `{ node, root, kind, exportName, nameNode }`, with `exportName` `"default"` or the name |
 | `symbols(lang).specifierFor(file, modal.root, { like: "@/ui" })` | A specifier `file` can import the target with, in the style of `like` (relative or alias, `.js` or not), checked by resolving it: `"@/ui/modal"` |
-| `root.publicSpecifiers()` | The specifiers other packages import this file with: its package name when it is the entry (`main`, or `exports["."]`), and `exports` subpaths. Empty for private files |
-| `root.hasTopLevelEffects()` | Whether importing the module runs code: a top-level call, an `import "./x"` side-effect import, or a top-level write to an object member |
+| `publicSpecifiers(root)` | The specifiers other packages import this file with: its package name when it is the entry (`main`, or `exports["."]`), and `exports` subpaths. Empty for private files |
+| `hasTopLevelEffects(root)` | Whether importing the module runs code: a top-level call, an `import "./x"` side-effect import, or a top-level write to an object member |
 
 `specifierFor` keeps to a workspace package's public API: for a file in another package it only
 offers that package's name and its `exports` subpaths (without `exports`, only the name), never a
@@ -380,7 +394,7 @@ debarrel rewrite keeps the original import.
 
 ```ts
 // A barrel can go only when skipping it skips no side effects and no other package imports it.
-const keep = barrel.hasTopLevelEffects() || barrel.publicSpecifiers().length > 0;
+const keep = hasTopLevelEffects(barrel) || publicSpecifiers(barrel).length > 0;
 ```
 
 `symbols(lang).definition` goes from a use of an imported name to its declaration in one call.
@@ -394,7 +408,7 @@ Every analysis above is a **lookup**: a read-only map from a node to the edges t
 analysis can't see.
 
 ```ts
-import { callGraph, crawl, dataflow, entryPoints, join, lookup, symbols, types } from "codemod/ast-grep";
+import { callGraph, crawl, dataflow, entryPoints, join, lookup, symbols, types } from "codemod/semantic";
 
 const { callers, callees } = callGraph("typescript"); // meta: { site, via }
 const { sources, uses } = dataflow("typescript");     // one hop back, one hop forward
@@ -578,7 +592,7 @@ const edits = statements.map((s) => importFromDeclarations(root, s)).filter(Bool
 ```
 
 Then, on the barrel itself, decide whether it can go: it has no code of its own, no
-`root.hasTopLevelEffects()`, no `root.publicSpecifiers()`, and every import of it can be pointed at
+`hasTopLevelEffects(root)`, no `publicSpecifiers(root)`, and every import of it can be pointed at
 the declarations (no namespace import, no `require`, no dynamic import whose members are unknown). Run a type check after the codemod and restore any barrel named in a new error.
 
 ### Follow the barrel in test mocks
@@ -727,7 +741,8 @@ caller. Now it walks the real call graph from everything called from outside:
 
 ```ts
 import { step, forEachFile } from "codemod/workflow";
-import { parse, callGraph, crawl, entryPoints } from "codemod/ast-grep";
+import { parse } from "codemod/ast-grep";
+import { callGraph, crawl, entryPoints } from "codemod/semantic";
 
 export default async function main() {
   return await step(forEachFile({ include: "src/**/*.rs" }, async (file) => {
