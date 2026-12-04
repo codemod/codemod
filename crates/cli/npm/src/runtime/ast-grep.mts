@@ -8,6 +8,8 @@ import { readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 
 import { addon } from "./addon.mts";
+import { builderTables } from "./builder-tables.mts";
+import { createRootBuilder, type BuilderRoot, type ParsedNode } from "./builders.mts";
 import { context } from "./context.mts";
 
 /** `astGrep(rules)`, the rule handler `forEachFile` runs: the shared builder. */
@@ -22,6 +24,43 @@ function languageOption(options: unknown): string | undefined {
   return isRecord(options) && typeof options.language === "string" ? options.language : undefined;
 }
 
+/** The addon's `SgRoot`, as `root.builder` uses it. */
+interface NativeRoot extends BuilderRoot {
+  _language(): string;
+}
+
+let rootBuilder: ReturnType<typeof createRootBuilder> | undefined;
+let builderInstalled = false;
+
+/**
+ * `addon().parse`, whose roots get `builder` as the engine's do: the getter
+ * goes on the addon's `SgRoot` prototype with the first root, so roots from
+ * `getRoot()` and `definition()` have it too. The builders are the engine's
+ * (`builders.ts` in codemod-sandbox, copied in by scripts/build.mjs).
+ */
+function parseNative(
+  language: string,
+  text: string,
+  filename?: string,
+  relativeFilename?: string,
+): unknown {
+  const root = addon().parse(language, text, filename, relativeFilename);
+  if (!builderInstalled && isRecord(root)) {
+    builderInstalled = true;
+    Object.defineProperty(Object.getPrototypeOf(root), "builder", {
+      configurable: true,
+      get(this: NativeRoot) {
+        rootBuilder ??= createRootBuilder(
+          (lang, source) => addon().parse(lang, source) as { root(): ParsedNode },
+          (lang) => builderTables[lang],
+        );
+        return rootBuilder(this, this._language());
+      },
+    });
+  }
+  return root;
+}
+
 /**
  * `parse(lang, text)`, `parse(text, { language })`, or `parse(file, { language })`
  * with a `forEachFile` file. Without a language, it comes from the file, then
@@ -33,12 +72,12 @@ export function parse(source: unknown, second?: unknown): unknown {
   const fallback = store?.step?.language;
 
   if (typeof source === "string") {
-    if (typeof second === "string") return native.parse(source, second);
+    if (typeof second === "string") return parseNative(source, second);
     const language = languageOption(second) ?? fallback;
     if (!language) {
       throw new Error('parse(text) needs a language: parse(text, { language: "tsx" })');
     }
-    return native.parse(language, source);
+    return parseNative(language, source);
   }
   if (!isRecord(source)) {
     throw new TypeError(
@@ -61,14 +100,14 @@ export function parse(source: unknown, second?: unknown): unknown {
       `parse(file): no language for '${path ?? "<file>"}'; pass one with parse(file, { language })`,
     );
   }
-  if (path === undefined) return native.parse(language, source.text);
+  if (path === undefined) return parseNative(language, source.text);
   // The file's real path, and its path inside the target: what the CLI's
   // runtime gives `filename()` and `relativeFilename()`.
   const target = store?.run.target;
   const filename = real(isAbsolute(path) || !target ? path : join(target, path));
   const inTarget = target ? relative(real(target), filename) : path;
   const outside = inTarget.startsWith("..") || isAbsolute(inTarget);
-  return native.parse(language, source.text, filename, outside ? undefined : inTarget);
+  return parseNative(language, source.text, filename, outside ? undefined : inTarget);
 }
 
 /** A path with links resolved; as given when it does not exist. */
@@ -88,7 +127,7 @@ export function parseAsync(source: unknown, second?: unknown): unknown {
 export function parseFile(language: string, path: string): unknown {
   const store = context.getStore();
   if (store && !store.files) throw new Error("parseFile() requires a workflow callback");
-  return addon().parse(language, store?.files?.read(path) ?? readFileSync(path, "utf8"), path);
+  return parseNative(language, store?.files?.read(path) ?? readFileSync(path, "utf8"), path);
 }
 
 /** The numeric id of a named node kind, for `{ kind: id }` matchers. */
