@@ -2,9 +2,32 @@
 // Each call is one durable step, so it shows up in the run's events and diff.
 // Prototype: the proposal is to ship these (or their equivalents) in
 // `codemod/files`, so code written against them also runs in a real workflow.ts.
+//
+// The server prepends three constants to the generated workflow (see compose.mjs):
+//   __REPO_EXCLUDE: globs of the target's git-ignored paths (2.1's explicit globs and
+//                   files.list() do not apply .gitignore, so node_modules etc. would be walked)
+//   __REPO_DRY:     whether this run is a dry run
+//   __REPO_GIT:     `git status`/`git diff` of the target taken just before a dry run, or null
 import { createFile, deleteFile, files, moveFile } from "codemod/files";
 import { commitChanges, forEachFile, shell, step } from "codemod/workflow";
-import { astGrep as astGrepRules } from "codemod/ast-grep";
+import { astGrep as astGrepRules, parse } from "codemod/ast-grep";
+
+declare const __REPO_EXCLUDE: string[];
+declare const __REPO_DRY: boolean;
+declare const __REPO_GIT: { status: string; diff: string; truncated: boolean } | null;
+
+type Globs = string | string[];
+
+// A server started before these constants existed re-reads this file on every call but does
+// not define them: fall back instead of failing.
+const REPO_EXCLUDE: string[] = typeof __REPO_EXCLUDE === "undefined" ? ["**/node_modules/**", ".git/**"] : __REPO_EXCLUDE;
+const REPO_DRY: boolean = typeof __REPO_DRY === "undefined" ? false : __REPO_DRY;
+const REPO_GIT = typeof __REPO_GIT === "undefined" ? null : __REPO_GIT;
+
+function withExclude(extra?: Globs): string[] {
+  const own = extra === undefined ? [] : Array.isArray(extra) ? extra : [extra];
+  return [...REPO_EXCLUDE, ...own];
+}
 
 export interface ReadOptions {
   /** 1-based first line. */
@@ -32,9 +55,16 @@ export function read(path: string, options: ReadOptions = {}) {
   });
 }
 
-/** Paths matching a glob, relative to the target, sorted. `.gitignore` is respected. */
-export function list(glob = "**/*") {
-  return step(`list ${glob}`, () => files.list(glob));
+/**
+ * Text files matching a glob, relative to the target, sorted. Git-ignored paths
+ * (node_modules, build output) are left out, and so are binary files.
+ */
+export async function list(glob: Globs = "**/*", options: { exclude?: Globs } = {}) {
+  const r = await step(
+    `list ${glob}`,
+    forEachFile({ include: glob, exclude: withExclude(options.exclude) }, (file) => file.path),
+  );
+  return r.outputs as string[];
 }
 
 export function exists(path: string) {
@@ -42,8 +72,9 @@ export function exists(path: string) {
 }
 
 export interface GrepOptions {
-  /** Files to search (default every file). */
-  glob?: string | string[];
+  /** Files to search (default every text file that git does not ignore). */
+  glob?: Globs;
+  exclude?: Globs;
   /** Treat `pattern` as a regular expression (default: plain text). */
   regex?: boolean;
   ignoreCase?: boolean;
@@ -60,13 +91,14 @@ export interface GrepMatch {
 /** Text search across files: matching lines with their paths and line numbers. */
 export async function grep(pattern: string, options: GrepOptions = {}) {
   const include = options.glob ?? "**/*";
+  const exclude = withExclude(options.exclude);
   const regex = options.regex ?? false;
   const flags = options.ignoreCase ? "i" : "";
   const max = options.max ?? 200;
   const result = await step(
     `grep ${pattern}`,
     forEachFile(
-      regex || options.ignoreCase ? { include } : { include, containing: pattern },
+      regex || options.ignoreCase ? { include, exclude } : { include, exclude, containing: pattern },
       (file) => {
         const re = regex ? new RegExp(pattern, flags) : null;
         const needle = options.ignoreCase ? pattern.toLowerCase() : pattern;
@@ -88,19 +120,40 @@ export async function grep(pattern: string, options: GrepOptions = {}) {
 }
 
 export interface AstSearchOptions {
-  /** ast-grep language, e.g. "typescript", "tsx", "python". */
-  language: string;
-  glob?: string | string[];
+  /**
+   * ast-grep language: "typescript" for .ts, "tsx" for .tsx, "javascript" for .js/.jsx,
+   * "python", ... Default: typescript, tsx and javascript, each on its own files.
+   * A pattern run with the wrong grammar matches nothing: TypeScript annotations
+   * do not parse as JavaScript.
+   */
+  language?: string;
+  glob?: Globs;
+  exclude?: Globs;
 }
 
-/** ast-grep pattern search (e.g. `useState($A)`): matches with paths, lines and text. */
-export async function astSearch(pattern: string, options: AstSearchOptions) {
-  const rule = { id: "search", language: options.language, rule: { pattern } };
+/**
+ * ast-grep pattern search (e.g. `useState($A)`): matches with paths, lines and text.
+ * The pattern must be a complete node: `function f($$$) { $$$ }`, not `function f($$$) $BODY`.
+ * To find where a name is declared, `repo.defs(name)` is simpler.
+ */
+export async function astSearch(pattern: string, options: AstSearchOptions = {}) {
+  const languages = options.language ? [options.language] : ["typescript", "tsx", "javascript"];
+  const rules = languages.map((language) => ({ id: `search-${language}`, language, rule: { pattern } }));
+  const selector = options.glob
+    ? { include: options.glob, exclude: withExclude(options.exclude) }
+    : { exclude: withExclude(options.exclude) };
   const result = (await step(
     `ast-grep ${pattern}`,
-    forEachFile(options.glob ?? { include: undefined }, astGrepRules(rule as never, { findings: true }) as never),
+    forEachFile(selector as never, astGrepRules(rules as never, { findings: true }) as never),
   )) as { matches: number; findings?: { records: { path: string; range: { start: number; end: number } }[] } };
-  const records = (result.findings?.records ?? []).map((r) => ({ path: r.path, start: r.range.start, end: r.range.end }));
+  // The tsx grammar also takes .ts files, so one node can match under two rules.
+  const seen = new Set<string>();
+  const records = (result.findings?.records ?? [])
+    .map((r) => ({ path: r.path, start: r.range.start, end: r.range.end }))
+    .filter((r) => {
+      const key = `${r.path}:${r.start}:${r.end}`;
+      return seen.has(key) ? false : (seen.add(key), true);
+    });
   // Findings carry byte ranges; turn them into lines and text. (Byte offsets are treated as
   // character offsets here: exact for ASCII files.)
   const matches = await step(`ast-grep ${pattern}: lines`, () =>
@@ -110,7 +163,54 @@ export async function astSearch(pattern: string, options: AstSearchOptions) {
       return { path: r.path, line, text: text.slice(r.start, r.end).slice(0, 300) };
     }),
   );
-  return { matches, total: result.matches };
+  if (!matches.length) {
+    return {
+      matches,
+      total: 0,
+      hint:
+        "No match. Check the language (.ts needs typescript, .tsx needs tsx) and that the pattern is a complete node; repo.defs(name) finds declarations by name.",
+    };
+  }
+  return { matches, total: matches.length };
+}
+
+/**
+ * Where a name is declared (function, class, method, variable, interface, type, enum),
+ * in JavaScript and TypeScript files. Signature details (parameters, return types,
+ * generics, async, export) do not matter.
+ */
+export async function defs(name: string, options: { glob?: Globs; exclude?: Globs } = {}) {
+  const include = options.glob ?? "**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}";
+  const exclude = withExclude(options.exclude);
+  const r = await step(
+    `defs ${name}`,
+    forEachFile({ include, exclude, containing: name }, (file) => {
+      const root = parse(file).root();
+      const kinds = [
+        "function_declaration",
+        "generator_function_declaration",
+        "class_declaration",
+        "abstract_class_declaration",
+        "method_definition",
+        "variable_declarator",
+        "interface_declaration",
+        "type_alias_declaration",
+        "enum_declaration",
+      ];
+      const found = root.findAll({
+        rule: { any: kinds.map((kind) => ({ kind, has: { field: "name", regex: `^${name}$` } })) },
+      } as never);
+      if (!found.length) return;
+      return found.map((node) => ({
+        path: file.path,
+        line: node.range().start.line + 1,
+        kind: node.kind() as string,
+        exported: node.parent()?.kind() === "export_statement",
+        text: node.text().split("\n")[0].slice(0, 200),
+      }));
+    }),
+  );
+  return (r.outputs as unknown[][]).flat();
 }
 
 export interface EditOptions {
@@ -182,13 +282,70 @@ export function remove(path: string) {
   });
 }
 
-/**
- * Run a command in the target (the repo's tests, scripts, git). Needs
- * `allow: ["shell"]` and `apply: true`: dry runs skip commands.
- */
-export async function sh(command: string, options: { allowFailure?: boolean; timeout?: string } = {}) {
-  const r = await step(`$ ${command}`, shell(command, { allowFailure: options.allowFailure ?? true }), {
-    timeout: (options.timeout ?? "10m") as never,
-  });
-  return r;
+export interface ShOptions {
+  /** Directory to run in, relative to the target. */
+  cwd?: string;
+  /** Extra environment variables (PATH and HOME come from the server's environment). */
+  env?: Record<string, string>;
+  /** Fail the call when the command exits non-zero (default false: return the exit code). */
+  check?: boolean;
+  /** Stop the command after this long, e.g. "90s", "10m" (default "10m"). */
+  timeout?: string;
+  /** Keep this many characters from the end of stdout and of stderr (default 6000). */
+  tail?: number;
 }
+
+function tailOf(text: string | undefined, n: number) {
+  const t = text ?? "";
+  return t.length > n ? { text: `… [${t.length - n} chars cut]\n${t.slice(-n)}`, cut: true } : { text: t, cut: false };
+}
+
+/**
+ * Run a command in the target (the repo's tests, scripts, builds). Needs
+ * `allow: ["shell"]`, and `apply: true` or `sandbox: true`: dry runs skip commands.
+ * Returns { exitCode, stdout, stderr } with the end of long output kept.
+ */
+export async function sh(command: string, options: ShOptions = {}) {
+  const n = options.tail ?? 6000;
+  const r = await step(
+    `$ ${command}`,
+    shell(command, { allowFailure: !options.check, cwd: options.cwd, env: options.env }),
+    { timeout: (options.timeout ?? "10m") as never },
+  );
+  if (r.skipped) return { skipped: true, exitCode: null, stdout: "", stderr: "", note: "dry run: commands do not run (use sandbox: true or apply: true)" };
+  const out = tailOf(r.stdout, n);
+  const err = tailOf(r.stderr, n);
+  return { exitCode: r.exitCode, stdout: out.text, stderr: err.text, ...(out.cut || err.cut ? { truncated: true } : {}) };
+}
+
+const SAFE_PATH = /^[\w./@+-]+$/;
+
+/** Read-only git, without the shell capability. */
+export const git = {
+  /**
+   * `git status --porcelain=v1 --branch`. In a dry run: the repository as it is on disk
+   * (this run's own changes are in the result's `diff`).
+   */
+  async status() {
+    if (REPO_DRY) {
+      return { output: REPO_GIT?.status ?? "", note: "on disk, before this run (dry run)" };
+    }
+    const r = await step("git status", shell("git status --porcelain=v1 --branch"));
+    return { output: r.stdout ?? "" };
+  },
+  /** `git diff` (working tree against the index; `cached` for staged; `stat` for a summary). */
+  async diff(options: { paths?: string[]; cached?: boolean; stat?: boolean } = {}) {
+    if (REPO_DRY) {
+      if (options.paths || options.cached || options.stat) {
+        return { output: "", note: "in a dry run only the plain diff (taken before this run) is available" };
+      }
+      return { output: REPO_GIT?.diff ?? "", note: "on disk, before this run (dry run)", truncated: REPO_GIT?.truncated ?? false };
+    }
+    const paths = options.paths ?? [];
+    for (const p of paths) if (!SAFE_PATH.test(p)) throw new Error(`git.diff: unsupported path ${p}`);
+    const cmd = `git --no-pager diff --no-color --no-ext-diff${options.cached ? " --cached" : ""}${options.stat ? " --stat" : ""}${paths.length ? ` -- ${paths.join(" ")}` : ""}`;
+    const r = await step("git diff", shell(cmd));
+    const out = tailOf(r.stdout, 60000);
+    return { output: out.text, ...(out.cut ? { truncated: true } : {}) };
+  },
+};

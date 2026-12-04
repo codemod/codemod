@@ -32,6 +32,12 @@ function fixture(name) {
   writeFileSync(join(dir, "config.json"), `{\n  "name": "fx",\n  "retries": 3\n}\n`);
   writeFileSync(join(dir, "test.mjs"), `import { readFileSync } from "node:fs";\nconst cfg = JSON.parse(readFileSync("config.json", "utf8"));\nif (cfg.retries !== 5) { console.error("expected retries 5, got " + cfg.retries); process.exit(1); }\nconsole.log("1 test passed");\n`);
   writeFileSync(join(dir, "package.json"), `{ "name": "fx", "private": true, "type": "module", "scripts": { "test": "node test.mjs" } }\n`);
+  // Shaped like codemod-app's trackActivity: destructured, typed, multi-line parameters.
+  writeFileSync(join(dir, "src/track.ts"), `export function track(\n  {\n    actor,\n  }: {\n    actor: string;\n  },\n  db: unknown,\n) {\n  return actor;\n}\n\nexport async function typed(n: number): Promise<number> {\n  return n;\n}\n`);
+  writeFileSync(join(dir, "logo.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff, 0xfe, 0x00]));
+  writeFileSync(join(dir, ".gitignore"), "node_modules\n");
+  mkdirSync(join(dir, "node_modules/dep"), { recursive: true });
+  writeFileSync(join(dir, "node_modules/dep/index.js"), "export const x = helper(9);\n");
   git(dir, "init", "-q");
   git(dir, "add", ".");
   git(dir, "commit", "-qm", "init");
@@ -70,7 +76,7 @@ async function call(name, args) {
   return { ...parsed, _ms: ms, _isError: res.isError };
 }
 const show = (value, max = 600) => {
-  const text = typeof value === "string" ? value : JSON.stringify(value);
+  const text = typeof value === "string" ? value : (JSON.stringify(value) ?? String(value));
   return text.length > max ? `${text.slice(0, max)}…` : text;
 };
 
@@ -209,7 +215,7 @@ const grep = await call("execute", {
 });
 check(
   "day: grep (text, regex), ast-grep search and glob in one call",
-  grep.status === "succeeded" && grep.output?.text?.matches?.length === 3 && grep.output?.regex?.matches?.length === 4 && grep.output?.ast?.matches?.[0]?.line === 4 && grep.output?.files?.length >= 4,
+  grep.status === "succeeded" && grep.output?.text?.matches?.length === 3 && grep.output?.regex?.matches?.length === 5 && grep.output?.ast?.matches?.[0]?.line === 4 && grep.output?.files?.length >= 4,
   `${grep.status} ${show(grep.output ?? grep.error, 900)} (${grep._ms} ms)`,
 );
 
@@ -242,7 +248,130 @@ check("day: ambiguous edit fails with a useful message", ambiguous.status === "f
 const buildError = await call("execute", { target: fxDay, code: `const t = files.read("README.md");\nreturn t;` });
 check("errors: reading outside a step is reported against the agent's code", buildError.status === "error" && /code:1:/.test(buildError.error ?? ""), show(buildError.error, 400));
 
-// --- 7. latency
+// --- 7. fixes from the trackActivity A/B run
+// (1) own imports keep the bindings; codemod: and codemod/ imports merge
+const mixed = await call("execute", {
+  target: fx,
+  code: `import { parse } from "codemod/ast-grep";
+import { step } from "codemod:workflow";
+import { files } from "codemod/files";
+const n = await step("count", () => parse({ path: "src/b.ts", text: files.read("src/b.ts") }).root().findAll("helper($A)").length);
+const head = await repo.read("src/b.ts", { limit: 1 });
+const sites = await step("callers", () => (semantic.callGraph("typescript").callers.get(parse({ path: "src/b.ts", text: files.read("src/b.ts") }).root().find("function helper($$$) { $$$ }").field("name")) ?? []).length);
+return { n, head, sites };`,
+});
+check(
+  "fix 1: own imports + bare step + repo.* + namespaces in one call",
+  mixed.status === "succeeded" && mixed.output?.n === 1 && mixed.output?.sites === 3 && mixed.output?.head?.startsWith("1: export function helper"),
+  `${mixed.status} ${show(mixed.output ?? mixed.error)}`,
+);
+const bare = await call("execute", { target: fx, code: `import { parse } from "codemod/ast-grep";\nreturn await step("x", () => parse("typescript", "let a = 1").root().kind());` });
+check("fix 1: bare step with an unrelated import (the A/B failure)", bare.status === "succeeded" && bare.output === "program", show(bare.output ?? bare.error));
+
+// (2) sandbox: edit, run the tests in a copy, the target stays as it was
+const before = readFileSync(join(fx, "config.json"), "utf8");
+const boxed = await call("execute", {
+  target: fx,
+  sandbox: true,
+  allow: ["shell"],
+  code: `await repo.edit("config.json", '"retries": 3', '"retries": 5');
+const test = await repo.sh("npm test --silent");
+const status = await repo.git.status();
+const env = await repo.sh("printf '%s|%s' \\"$HOME\\" \\"$(command -v node)\\"");
+return { exitCode: test.exitCode, stdout: test.stdout.trim(), status: status.output, env: env.stdout };`,
+});
+check(
+  "fix 2: sandbox applies to a copy, runs the tests there, leaves the target untouched",
+  boxed.status === "succeeded" && boxed.output?.exitCode === 0 && boxed.diff?.files?.[0]?.path === "config.json" && readFileSync(join(fx, "config.json"), "utf8") === before && /M config\.json/.test(boxed.output?.status ?? "") && boxed.sandbox?.path === null,
+  `${boxed.status} ${show(boxed.output ?? boxed.error)} sandbox=${boxed.timing_ms?.sandbox} ms total=${boxed._ms} ms`,
+);
+check(
+  "fix 2: commands get the server's HOME and PATH",
+  boxed.output?.env?.split("|")[0] === env.HOME && /node$/.test(boxed.output?.env?.split("|")[1] ?? ""),
+  show(boxed.output?.env),
+);
+const longCmd = await call("execute", {
+  target: fx,
+  sandbox: true,
+  allow: ["shell"],
+  code: `const r = await repo.sh("node -e 'for (let i = 0; i < 5000; i++) console.log(\\"line \\" + i)'", { tail: 300 });
+let timedOut;
+try { await repo.sh("sleep 5", { timeout: "1s" }); } catch (e) { timedOut = String(e).slice(0, 200); }
+return { exitCode: r.exitCode, truncated: r.truncated, last: r.stdout.trim().split("\\n").pop(), timedOut };`,
+});
+check(
+  "fix 2: repo.sh keeps the tail of long output, and stops at its timeout",
+  longCmd.output?.exitCode === 0 && longCmd.output?.truncated === true && longCmd.output?.last === "line 4999" && /time|out|cancel/i.test(longCmd.output?.timedOut ?? ""),
+  `${longCmd.status} ${show(longCmd.output ?? longCmd.error)} (${longCmd._ms} ms)`,
+);
+
+// (3) grep: no list of skipped binary files, ignored paths not searched
+const quiet = await call("execute", { target: fx, code: `return await repo.grep("helper(");` });
+check(
+  "fix 3: repo.grep logs nothing about binary files and skips git-ignored node_modules",
+  quiet.status === "succeeded" && !quiet.logs && !(quiet.notices ?? []).some((n) => /UTF-8|non-text/.test(n)) && quiet.output?.matches?.length === 3,
+  `logs=${show(quiet.logs)} notices=${show(quiet.notices)} matches=${quiet.output?.matches?.length}`,
+);
+
+// (4) patterns: language and complete nodes
+const pat = await call("execute", {
+  target: fx,
+  code: `return {
+  defs: await repo.defs("track"),
+  noLang: await repo.astSearch("export function track($$$) { $$$ }"),
+  js: await repo.astSearch("export function track($$$) { $$$ }", { language: "javascript" }),
+  typed: await repo.astSearch("export async function typed($$$): $T { $$$ }"),
+  fields: await step("export vs declaration", () => {
+    const root = parse({ path: "src/track.ts", text: files.read("src/track.ts") }).root();
+    return {
+      withExport: root.find("export function track($$$) { $$$ }")?.field("name")?.text() ?? null,
+      withoutExport: root.find("function track($$$) { $$$ }")?.field("name")?.text() ?? null,
+    };
+  }),
+};`,
+});
+check(
+  "fix 4: trackActivity-shaped function found by defs and by astSearch; wrong grammar gives a hint",
+  pat.status === "succeeded" && pat.output?.defs?.[0]?.line === 1 && pat.output?.noLang?.matches?.length === 1 && pat.output?.js?.matches?.length === 0 && /language/.test(pat.output?.js?.hint ?? "") && pat.output?.typed?.matches?.length === 1 &&
+    pat.output?.fields?.withExport === null && pat.output?.fields?.withoutExport === "track",
+  `${pat.status} ${show(pat.output ?? pat.error, 900)}`,
+);
+const patSearch = await call("search", { query: "ast-grep pattern matches nothing" });
+check("fix 4: search surfaces the pattern gotchas", patSearch.docs?.some((d) => /gotchas/.test(d.ref)), show(patSearch.docs?.map((d) => d.ref)));
+
+// (5) git without the shell capability
+const fxGit = join(scratch, "fx-git");
+cpSync(fx, fxGit, { recursive: true });
+writeFileSync(join(fxGit, "README.md"), "# fixture\n\nchanged on disk\n");
+const gitDry = await call("execute", { target: fxGit, code: `return { status: await repo.git.status(), diff: await repo.git.diff() };` });
+const gitApply = await call("execute", {
+  target: fxGit,
+  apply: true,
+  code: `await repo.edit("config.json", '"retries": 3', '"retries": 4');\nreturn { status: await repo.git.status(), stat: await repo.git.diff({ stat: true }) };`,
+});
+check(
+  "fix 5: repo.git.status/diff work without allow: shell (dry run: on-disk state; apply: after the edit)",
+  gitDry.status === "succeeded" && /M README\.md/.test(gitDry.output?.status?.output ?? "") && /changed on disk/.test(gitDry.output?.diff?.output ?? "") &&
+    gitApply.status === "succeeded" && /M config\.json/.test(gitApply.output?.status?.output ?? "") && /config\.json/.test(gitApply.output?.stat?.output ?? ""),
+  `dry: ${show(gitDry.output ?? gitDry.error, 300)}\napply: ${show(gitApply.output ?? gitApply.error ?? gitApply.refused, 300)}`,
+);
+
+// (6) one diff per file for apply runs
+const fxTwice = join(scratch, "fx-twice");
+cpSync(fx, fxTwice, { recursive: true });
+const twice = await call("execute", {
+  target: fxTwice,
+  apply: true,
+  code: `await repo.edit("config.json", '"retries": 3', '"retries": 5');\nawait repo.edit("config.json", '"name": "fx"', '"name": "fx2"');\nreturn "ok";`,
+});
+const headers = (twice.diff?.text ?? "").split("\n").filter((l) => l.startsWith("--- ")).length;
+check(
+  "fix 6: an apply run that edits a file twice reports one diff for it",
+  twice.status === "succeeded" && twice.diff?.files?.length === 1 && headers === 1 && /\+  "name": "fx2"/.test(twice.diff.text) && /\+  "retries": 5/.test(twice.diff.text),
+  show(twice.diff),
+);
+
+// --- 8. latency
 const times = [];
 for (let i = 0; i < 5; i++) times.push((await call("execute", { target: fxDay, code: `return await repo.read("README.md");` }))._ms);
 times.sort((a, b) => a - b);

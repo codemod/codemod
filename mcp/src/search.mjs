@@ -22,9 +22,6 @@ const SYNONYMS = {
   reference: ["references", "symbols"],
   references: ["symbols"],
   rename: ["references", "symbols", "replace"],
-  definition: ["definition", "symbols"],
-  defined: ["definition", "symbols"],
-  declared: ["definition", "symbols"],
   goto: ["definition"],
   read: ["read", "files"],
   file: ["files", "read"],
@@ -32,7 +29,6 @@ const SYNONYMS = {
   replace: ["edit", "replace"],
   grep: ["grep", "search", "findall"],
   search: ["grep", "astsearch", "findall"],
-  pattern: ["astsearch", "astgrep", "rule"],
   ast: ["astgrep", "astsearch", "parse"],
   test: ["shell", "sh"],
   tests: ["shell", "sh"],
@@ -44,7 +40,21 @@ const SYNONYMS = {
   move: ["movefile", "move"],
   list: ["list", "glob"],
   glob: ["list"],
-  git: ["git", "commit", "branch"],
+  git: ["git", "status", "diff"],
+  status: ["git", "status"],
+  diff: ["git", "diff"],
+  sandbox: ["sandbox", "sh"],
+  before: ["sandbox"],
+  try: ["sandbox"],
+  declared: ["defs", "definition", "symbols"],
+  defined: ["defs", "definition", "symbols"],
+  declaration: ["defs", "definition"],
+  definition: ["defs", "definition", "symbols"],
+  pattern: ["astsearch", "astgrep", "rule", "gotchas"],
+  match: ["astsearch", "pattern", "gotchas"],
+  matches: ["astsearch", "pattern", "gotchas"],
+  nothing: ["gotchas"],
+  long: ["timeout", "tail"],
   dependency: ["dependencies", "deps"],
   dependencies: ["deps", "dependencygraph"],
   dataflow: ["dataflow", "crawl"],
@@ -178,7 +188,7 @@ function indexDocs(docsDir, repoRoot) {
   return entries;
 }
 
-export function buildIndex({ typesDir, docsDir, helperFile, repoRoot }) {
+export function buildIndex({ typesDir, docsDir, guideDir, helperFile, repoRoot }) {
   const entries = [];
   for (const file of walk(typesDir, ".d.ts")) {
     if (file.includes(`${join("modules", "ast-edit")}/`)) continue; // per-language builders
@@ -187,6 +197,8 @@ export function buildIndex({ typesDir, docsDir, helperFile, repoRoot }) {
   }
   entries.push(...indexDeclarations(helperFile, readFileSync(helperFile, "utf8"), "repo"));
   entries.push(...indexDocs(docsDir, repoRoot));
+  // The MCP's own guide: recipes and gotchas, ranked above general docs.
+  if (guideDir) for (const e of indexDocs(guideDir, repoRoot)) entries.push({ ...e, guide: true });
   for (const e of entries) {
     e.nameTokens = new Set([...tokenize(`${e.name} ${e.ref}`), e.name.toLowerCase()]);
     e.sigTokens = tokenize(e.signature ?? "");
@@ -210,6 +222,7 @@ function score(entry, terms) {
   // deprecated and internal noise down
   if (/@deprecated/.test(entry.doc ?? "")) s *= 0.3;
   if (entry.type === "doc") s /= 1 + Math.log10(1 + entry.docTokens.length / 400);
+  if (entry.guide) s *= 1.8;
   return s;
 }
 
