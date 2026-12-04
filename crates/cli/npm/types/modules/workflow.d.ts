@@ -302,11 +302,11 @@ declare module "codemod:workflow" {
     containing?: string;
     /**
      * Files each worker keeps in flight (default 1). Raise it for async
-     * callbacks that wait on the network or `codemod/llm`.
+     * callbacks that wait on the network or on `generate()` from `codemod/ai`.
      */
     concurrency?: number;
     /**
-     * @deprecated Lookups from `"codemod/ast-grep"` always see the whole
+     * @deprecated Lookups from `"codemod/semantic"` always see the whole
      * target. `root` is now `symbols(lang, { root })`, `entryPoints` is
      * `entryPoints(lang, { rules })`, and importing `types` turns the
      * TypeScript 7 checker on. Still accepted; the step's log says it is
@@ -341,7 +341,7 @@ declare module "codemod:workflow" {
       };
 
   /**
-   * @deprecated Moved to `"codemod/ast-grep"`.
+   * @deprecated Moved to `"codemod/semantic"`.
    * @experimental
    */
   export interface EntryPointRule {
@@ -1146,16 +1146,6 @@ declare module "codemod:workflow" {
    */
   export function approval(message: string): Task<{ approved: true }>;
 
-  /**
-   * Creates a file (or gives an existing one new text), `path` relative to the
-   * target. Only inside a function step or a forEachFile callback: the file is
-   * kept with the step's other changes, so a dry run shows it in the diff and a
-   * real run writes it when the step commits (directories are made).
-   *
-   * @experimental
-   */
-  export function createFile(path: string, text: string): void;
-
   /** @experimental Options for `commitChanges()`. */
   export interface CommitOptions {
     /**
@@ -1173,7 +1163,7 @@ declare module "codemod:workflow" {
   /**
    * Keeps edits in any file of the target (from `node.replace()`,
    * `codemod/ast-edit`, or a lookup's nodes) and whole-file changes
-   * (`createFile`, `moveFile`, `deleteFile` from `codemod/ast-edit`) for the
+   * (`createFile`, `moveFile`, `deleteFile` from `codemod/files`) for the
    * end of the step. A commit is all or nothing: an overlap, a new syntax
    * error, an edit to a file it deletes, a missing file or a path outside the
    * target throws, and none of it is kept. Edits are on the files as the step
@@ -1193,8 +1183,9 @@ declare module "codemod:workflow" {
    *
    * ```ts
    * import { commitChanges } from "codemod/workflow";
-   * import { parse, symbols } from "codemod/ast-grep";
-   * import { moveFile } from "codemod/ast-edit";
+   * import { parse } from "codemod/ast-grep";
+   * import { moveFile } from "codemod/files";
+   * import { symbols } from "codemod/semantic";
    *
    * forEachFile({ include: "src/**\/*.ts" }, (file) => {
    *   const root = parse(file).root();
@@ -1220,7 +1211,7 @@ declare module "codemod:workflow" {
   /**
    * What `commitChanges()` takes: an `Edit` from `codemod/ast-grep` or
    * `codemod/ast-edit`, or a `FileChange` from `createFile`, `moveFile` or
-   * `deleteFile` in `codemod/ast-edit`.
+   * `deleteFile` in `codemod/files`.
    *
    * @experimental
    */

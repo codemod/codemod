@@ -1,17 +1,21 @@
 // The data-flow and call-graph answers narrow the way a codemod uses them.
+import type { SgNode, SgRoot } from "codemod:ast-grep";
 import {
   callGraph,
   crawl,
   dataflow,
   entryPoints,
+  hasTopLevelEffects,
   lookup,
+  mutations,
+  publicSpecifiers,
+  resolveExport,
   symbols,
+  type DefinitionResult,
   type EntryPoint,
   type EntryPoints,
   type Mutation,
-  type SgNode,
-  type SgRoot,
-} from "codemod:ast-grep";
+} from "codemod:semantic";
 
 declare const root: SgRoot;
 declare const node: SgNode;
@@ -59,8 +63,8 @@ node.typeInfo();
 node.entryPoints();
 
 // Mutations.
-const mutations: Mutation[] = node.mutations({ after: root.root() });
-export const definite = mutations.filter(
+const changes: Mutation[] = mutations(node, { after: root.root() });
+export const definite = changes.filter(
   (m) => m.confidence === "definite" && !m.viaAlias && !m.deferred,
 );
 
@@ -106,7 +110,19 @@ export const inSrc = symbols("typescript", { root: "src" }).definition;
 // Module helpers on the root.
 // @ts-expect-error moved to symbols(lang).resolveModule
 root.resolveModule("./x");
-export const effects: boolean = root.hasTopLevelEffects();
+export const effects: boolean = hasTopLevelEffects(root);
+export const exported: DefinitionResult | null = resolveExport(root, "./ui", "Button");
+export const fromNode: DefinitionResult | null = resolveExport(node, "./ui", "Button");
+export const specifiers: string[] = publicSpecifiers(root);
+
+// The node and file queries are functions of `codemod/semantic` now.
+// @ts-expect-error mutations() is not a node method.
+node.mutations();
+// @ts-expect-error resolveExport() is not a root method.
+root.resolveExport("./ui", "Button");
+// @ts-expect-error the analyses are not in codemod/ast-grep.
+import type { symbols as fromAstGrep } from "codemod:ast-grep";
+export type Moved = typeof fromAstGrep;
 
 // Module resolution on symbols(lang): a path, a workflow file, a root or a node.
 const { resolveModule, specifierFor } = symbols("typescript");
