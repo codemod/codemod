@@ -21,9 +21,11 @@ mod choose;
 mod codemod;
 mod dependency_graph;
 pub(crate) mod for_each_file;
+mod format;
 mod function;
 mod git;
 mod http;
+mod install;
 mod install_skill;
 pub(crate) mod isolate;
 pub(crate) mod merge;
@@ -236,6 +238,8 @@ pub(crate) fn dispatch(task: &TaskContext<'_>, content: Value) -> TaskResult {
         "branch" => Some("codemod/git.branch"),
         "commit" => Some("codemod/git.commit"),
         "pullRequest" => Some("codemod/git.pullRequest"),
+        "install" => Some("codemod/deps.install"),
+        "format" => Some("codemod/workflow.languageServer"),
         _ => None,
     };
     if let Some(api) = experimental {
@@ -244,8 +248,10 @@ pub(crate) fn dispatch(task: &TaskContext<'_>, content: Value) -> TaskResult {
     // Steps that change the target outside the file commits `before_write`
     // already guards. Git steps only touch git with `--managed-git`.
     let git_step = matches!(kind.as_str(), "branch" | "commit" | "pullRequest");
-    if matches!(kind.as_str(), "shell" | "agent" | "installSkill")
-        || (git_step && task.run.services.managed_git)
+    if matches!(
+        kind.as_str(),
+        "shell" | "agent" | "installSkill" | "install" | "format"
+    ) || (git_step && task.run.services.managed_git)
     {
         task.run.before_write().map_err(TaskError::Failed)?;
     }
@@ -254,6 +260,8 @@ pub(crate) fn dispatch(task: &TaskContext<'_>, content: Value) -> TaskResult {
         "function" => function::run(task, content).map_err(TaskError::from),
         "dependencyGraph" => dependency_graph::run(task, content).map_err(TaskError::from),
         "shell" => shell::run(task, parse(content)?),
+        "install" => install::run(task, parse(content)?),
+        "format" => format::run(task, parse(content)?),
         "http" => http::run(task, parse(content)?),
         "astGrep" => ast_grep::run(task, parse(content)?),
         "shard" => shard::run(task, content),

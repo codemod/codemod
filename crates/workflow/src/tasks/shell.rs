@@ -74,19 +74,7 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
     };
     let cwd = target_dir.join(request.cwd.as_deref().unwrap_or(""));
 
-    let events = Arc::clone(&run.events);
-    let at = task.at();
-    let on_line: butterflow_runners::OutputCallback = Arc::new(move |line: String| {
-        // The runner tags each line with its stream; stdout needs no tag in step logs.
-        let line = line
-            .strip_prefix("[stdout] ")
-            .map(str::to_string)
-            .unwrap_or(line);
-        events.emit(crate::events::Event::StepLog {
-            at: at.clone(),
-            line,
-        });
-    });
+    let on_line = step_log(task);
     let runner = DirectRunner::with_quiet(true)
         .with_cancel(Arc::clone(&task.cancel))
         .with_cwd(cwd);
@@ -127,6 +115,42 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
         "stderr": stderr,
         "exitCode": output.exit_code,
     })))
+}
+
+/// Each line a command prints, as a line of the step's log.
+pub(super) fn step_log(task: &TaskContext<'_>) -> butterflow_runners::OutputCallback {
+    let events = Arc::clone(&task.run.events);
+    let at = task.at();
+    Arc::new(move |line: String| {
+        // The runner tags each line with its stream; stdout needs no tag in step logs.
+        let line = line
+            .strip_prefix("[stdout] ")
+            .map(str::to_string)
+            .unwrap_or(line);
+        events.emit(crate::events::Event::StepLog {
+            at: at.clone(),
+            line,
+        });
+    })
+}
+
+/// Why a command that exited with an error failed: its exit code and the
+/// last lines it printed (stderr, or stdout when stderr is empty), with
+/// known secrets replaced.
+pub(super) fn failure(
+    task: &TaskContext<'_>,
+    output: &butterflow_runners::direct_runner::CommandOutput,
+) -> String {
+    let printed = if output.stderr.trim().is_empty() {
+        &output.stdout
+    } else {
+        &output.stderr
+    };
+    format!(
+        "exited with code {}{}",
+        output.exit_code,
+        last_lines(&task.run.redactor.text(printed), 20)
+    )
 }
 
 /// Kept output `text` without the end of a secret it starts with, when its

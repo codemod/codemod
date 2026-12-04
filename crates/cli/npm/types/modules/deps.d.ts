@@ -3,7 +3,7 @@
 // the registries, and version comparison.
 
 declare module "codemod:deps" {
-  import type { Globs, Task } from "codemod:workflow";
+  import type { Globs, Skippable, Task } from "codemod:workflow";
 
   /** @experimental */
   export type Ecosystem = "npm" | "cargo" | "pypi";
@@ -463,6 +463,55 @@ declare module "codemod:deps" {
       to: NodeRef | readonly NodeRef[];
       kinds?: DependencyKind | readonly DependencyKind[];
     }): [from: PackageNode, ...rest: PackageNode[]][];
+
+    /**
+     * Install with the repository's package manager at the target's root, as
+     * a step of the workflow body (the one member that works there; inside a
+     * step it throws). The manager is the one `packageManager` names; the
+     * root package.json and its lockfile must exist, and when `packageManager`
+     * declares a version the installed manager must be that version. Nothing
+     * else is overridden, so the repository's own settings apply (pnpm's
+     * `minimumReleaseAge`, build approvals). A change the install makes to the
+     * manager's config files (package.json, pnpm-workspace.yaml, .npmrc,
+     * .yarnrc.yml, .yarnrc, bunfig.toml) fails the step with the change,
+     * unless `allowConfigChanges` is set. It asks for approval as a shell
+     * command does (`--approve=shell`); a dry run skips it. It is meant for
+     * every ecosystem `codemod/deps` reads; npm, pnpm, Yarn and Bun for now.
+     *
+     * @example
+     * ```ts
+     * await step("Refresh the lockfile", dependencies().install());
+     * await step("Check a frozen install", dependencies().install({ frozen: true }));
+     * ```
+     * @experimental
+     */
+    install(options?: InstallOptions): Task<Skippable<InstallResult>>;
+  }
+
+  /** @experimental */
+  export interface InstallOptions {
+    /** The install CI runs: fails when the lockfile is behind the manifests, and changes nothing. */
+    frozen?: boolean;
+    /** Keep changes the package manager makes to its own config files instead of failing the step. */
+    allowConfigChanges?: boolean;
+  }
+
+  /**
+   * What `dependencies().install()` did. In a dry run the step's result is
+   * `{ skipped: true }`: nothing was installed.
+   * @experimental
+   */
+  export interface InstallResult {
+    manager: PackageManagerName;
+    /** What `<manager> --version` printed. */
+    version: string;
+    /** The lockfile, relative to the target. */
+    lockfile: string;
+    /** The command that ran. */
+    command: string;
+    frozen: boolean;
+    /** Lines the install added to and removed from the manager's config files (kept with `allowConfigChanges`). */
+    configChanges: { file: string; added: string[]; removed: string[] }[];
   }
 
   /**
@@ -470,8 +519,9 @@ declare module "codemod:deps" {
    * `forEachFile` callback, or a file they import). Reads its package.json
    * files now; its lockfiles (the root ones, or those `lockfiles` matches)
    * only when a graph member is first used. One object per step and options.
-   * In the workflow body it throws: read in a step, so the answer is recorded.
-   * Not available on the Node.js host yet.
+   * In the workflow body only `install()` works; the rest throws: read in a
+   * step, so the answer is recorded. Not available on the Node.js host yet,
+   * except `install()`.
    *
    * @example
    * ```ts

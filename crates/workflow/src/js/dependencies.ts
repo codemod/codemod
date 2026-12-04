@@ -539,6 +539,13 @@ function createDependencies(only: string[]) {
       return project.packageManager;
     },
 
+    /** A step of the workflow body; here it says so. */
+    install(_options?: unknown): never {
+      throw new Error(
+        "install() is a step: await step(dependencies().install()) in the workflow body",
+      );
+    },
+
     /**
      * The repository's packages: the root, then the workspaces it declares,
      * by dir. `{ all: true }`: every package.json under the target.

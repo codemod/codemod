@@ -699,12 +699,34 @@ export function createTasks(options: Pick<Host, "callbackId"> = {}) {
     });
   }
 
+  /**
+   * The language server of `language`, as steps: `format(paths)` formats
+   * files with the repository's formatter. The language picks the toolchain
+   * (the engine refuses one it has none for), not which files.
+   */
+  function languageServer(language: unknown): { format(paths: unknown): HostTask } {
+    if (typeof language !== "string" || language === "") {
+      throw new TypeError('languageServer: give a language name, such as "typescript"');
+    }
+    return Object.freeze({
+      format(paths: unknown): HostTask {
+        if (!Array.isArray(paths) || paths.some((path) => typeof path !== "string")) {
+          throw new TypeError(
+            `languageServer("${language}").format(paths): paths must be an array of file paths, relative to the target`,
+          );
+        }
+        return hostTask("format", { language, paths: [...paths] });
+      },
+    });
+  }
+
   return {
     callbackOf,
     __callback,
     __importedCallback,
     forEachFile,
     dependencyGraph,
+    languageServer,
     shell,
     http,
     shard,
@@ -815,6 +837,33 @@ export const gitTasks = Object.freeze({
   },
 });
 
+// ----------------------------------------------------------------- deps ---
+
+/**
+ * The steps of `codemod/deps`: `dependencies().install(options)` in the
+ * workflow body. Not part of `createTasks`, so `codemod/workflow` doesn't
+ * export them.
+ */
+export const depsTasks = Object.freeze({
+  /** Install with the repository's package manager, at the target's root. */
+  install(options: unknown = {}): HostTask {
+    onlyKeys(options, ["frozen", "allowConfigChanges"], "install");
+    const { frozen, allowConfigChanges } = options as Record<string, unknown>;
+    for (const [name, value] of [
+      ["frozen", frozen],
+      ["allowConfigChanges", allowConfigChanges],
+    ] as const) {
+      if (value !== undefined && typeof value !== "boolean") {
+        throw new TypeError(`install: ${name} must be true or false`);
+      }
+    }
+    return hostTask("install", {
+      frozen: frozen === true ? true : undefined,
+      allowConfigChanges: allowConfigChanges === true ? true : undefined,
+    });
+  },
+});
+
 // ------------------------------------------------------------------- ai ---
 
 /**
@@ -876,6 +925,8 @@ const SIDE_EFFECTS = new Set([
   "pullRequest",
   "http",
   "codemod",
+  "install",
+  "format",
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -1550,6 +1601,10 @@ function defaultLabel(position: number, content: TaskContent): string {
     }
     case "agent":
       return `agent: ${truncate(content.prompt)}`;
+    case "install":
+      return content.frozen === true ? "install (frozen)" : "install";
+    case "format":
+      return `format ${Array.isArray(content.paths) ? content.paths.length : 0} files`;
     default:
       return content.kind;
   }

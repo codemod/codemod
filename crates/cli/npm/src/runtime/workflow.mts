@@ -27,6 +27,7 @@ export const {
   __callback,
   __importedCallback,
   forEachFile,
+  languageServer,
   shell,
   http,
   shard,

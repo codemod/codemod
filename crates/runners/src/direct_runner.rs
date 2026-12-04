@@ -58,6 +58,25 @@ impl DirectRunner {
         self
     }
 
+    /// Run `program` with `args`, each passed as one argument with no shell
+    /// in between, with only `env` as its environment. Output is streamed
+    /// and kept as for [`Runner::run_command`].
+    pub async fn run_program(
+        &self,
+        program: &std::path::Path,
+        args: &[String],
+        env: &HashMap<String, String>,
+        output_callback: Option<OutputCallback>,
+    ) -> Result<CommandOutput> {
+        let mut cmd = Command::new(program);
+        cmd.args(args);
+        cmd.env_clear();
+        for (key, value) in env {
+            cmd.env(key, value);
+        }
+        self.execute_with_streaming(cmd, output_callback).await
+    }
+
     /// Wait for the command, stopping it if the runner is canceled. `None`
     /// when it was stopped.
     async fn wait(&self, mut child: Child) -> Result<Option<ExitStatus>> {

@@ -1,9 +1,11 @@
 // `codemod:deps` in Node.js and Bun. The dependency APIs need the engine's
 // lockfile reader and registry client, which only the codemod CLI has. They
 // are exported here so a workflow that imports them still loads, and fail
-// with a clear message when used.
+// with a clear message when used. `dependencies().install()` is a step,
+// which the engine runs on both hosts.
 
-import { experimental } from "./context.mts";
+import { context, experimental } from "./context.mts";
+import { depsTasks } from "./orchestrator.mts";
 
 const QUICKJS_ONLY =
   'is not available on the Node.js host yet: run the workflow with the codemod CLI, or test it with { host: "quickjs" }';
@@ -17,8 +19,28 @@ export function dependencyGraph(..._args: unknown[]): never {
   return unavailable("dependencyGraph()", "codemod/deps.dependencyGraph");
 }
 
-export function dependencies(..._args: unknown[]): never {
-  return unavailable("dependencies()", "codemod/deps.dependencies");
+/** `install(options)`, a step of the workflow body. */
+function install(options?: unknown): unknown {
+  if (context.getStore()?.step) {
+    throw new Error(
+      "install() is a step: await step(dependencies().install()) in the workflow body",
+    );
+  }
+  return depsTasks.install(options);
+}
+
+/** `install()`; the rest of `dependencies()` says it needs the CLI. */
+const dependenciesObject: object = new Proxy(Object.freeze({ install }), {
+  get(target, key) {
+    if (key === "install") return target.install;
+    // Not a thenable, and printable.
+    if (typeof key === "symbol" || key === "then" || key === "toJSON") return undefined;
+    return unavailable("dependencies()", "codemod/deps.dependencies");
+  },
+});
+
+export function dependencies(..._args: unknown[]): object {
+  return dependenciesObject;
 }
 
 function registryLookup(ecosystem: string): Promise<never> {

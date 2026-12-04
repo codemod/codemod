@@ -4,16 +4,32 @@
 // Inside steps and callbacks `codemod/deps` is `dependencies.ts`, which runs
 // in the isolate.
 
+import { depsTasks } from "codemod-internal:orchestrator";
 import { makeSemver } from "codemod-internal:semver";
 import { __dependencyGraph } from "codemod/workflow";
 
 export const dependencyGraph = __dependencyGraph;
 
-/** Reads the repository's dependencies; only inside a step, so what it reads is recorded. */
-export function dependencies(): never {
-  throw new Error(
-    "dependencies() must run inside a step, so what it reads is recorded: await step(() => dependencies()...)",
-  );
+const OUTSIDE_STEP =
+  "dependencies() must run inside a step, so what it reads is recorded: await step(() => dependencies()...)";
+
+/**
+ * In the workflow body, the steps of `dependencies()`: `install(options)`.
+ * What it reads and edits only works inside a step, so what it reads is
+ * recorded; using any of that here throws.
+ */
+const inBody: object = new Proxy(Object.freeze({ install: depsTasks.install }), {
+  get(target, key) {
+    if (key === "install") return target.install;
+    // Not a thenable, and printable.
+    if (typeof key === "symbol" || key === "then" || key === "toJSON") return undefined;
+    throw new Error(OUTSIDE_STEP);
+  },
+});
+
+/** In the body: `install()`. The rest reads the repository, only inside a step, so what it reads is recorded. */
+export function dependencies(): object {
+  return inBody;
 }
 
 /** Package releases from npm, crates.io and PyPI; only inside a step or callback, so the answer is recorded. */
