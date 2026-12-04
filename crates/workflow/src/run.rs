@@ -354,6 +354,24 @@ impl RunContext {
         self.events.emit(Event::Experimental { api: api.into() });
     }
 
+    /// Report the first use in the run of a deprecated API (one of
+    /// `codemod_sandbox::sandbox::runtime_module::DEPRECATED`). Shares the
+    /// experimental notices' set, under its own keys.
+    pub(crate) fn deprecated(&self, api: &str) {
+        let Some(instead) = codemod_sandbox::sandbox::runtime_module::deprecation_hint(api) else {
+            return;
+        };
+        let mut seen = self.experimental.lock().unwrap_or_else(|e| e.into_inner());
+        if !seen.insert(format!("deprecated:{api}")) {
+            return;
+        }
+        drop(seen);
+        self.events.emit(Event::Deprecated {
+            api: api.into(),
+            instead: instead.into(),
+        });
+    }
+
     /// The workflow is a workflow.yaml, so the package is a codemod 1.x
     /// package: its transforms get the 1.x APIs 2.0 removed (see
     /// `js/v1.ts`). Nested codemods decide for their own workflow.
@@ -779,6 +797,9 @@ type Settlement = (u32, Result<String, String>);
 
 pub(crate) fn execute(built: &Built, run: Arc<RunContext>) -> Result<Ending, RunError> {
     let recorded = replay_history(&run, run.store.load_steps(&run.run_id)?)?;
+    for api in &built.deprecated {
+        run.deprecated(api);
+    }
 
     let runtime = Runtime::new().map_err(|e| RunError::Runtime(e.to_string()))?;
     let context = Context::full(&runtime).map_err(|e| RunError::Runtime(e.to_string()))?;
@@ -847,10 +868,10 @@ pub(crate) fn execute(built: &Built, run: Arc<RunContext>) -> Result<Ending, Run
             llrt_globals.attach(&ctx)?;
             let notices = Arc::clone(&run);
             ctx.store_userdata(RuntimeHooksContext::new(
-                Some(Arc::new(move |event| {
-                    if let RuntimeEventKind::Experimental(api) = event.kind {
-                        notices.experimental(api);
-                    }
+                Some(Arc::new(move |event| match event.kind {
+                    RuntimeEventKind::Experimental(api) => notices.experimental(api),
+                    RuntimeEventKind::Deprecated(api) => notices.deprecated(api),
+                    _ => {}
                 })),
                 Some(Arc::clone(&run.cancel)),
             ))

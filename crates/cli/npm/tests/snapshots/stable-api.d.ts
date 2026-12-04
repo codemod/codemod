@@ -884,6 +884,10 @@ declare module "codemod/protocol" {
         event: "experimental";
         api: string;
     } | {
+        event: "deprecated";
+        api: string;
+        instead: string;
+    } | {
         event: "run_started";
         run_id: string;
         workflow: string;

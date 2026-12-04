@@ -184,6 +184,40 @@ pub struct Built {
     /// (`shard`'s) become references to their extracted modules, and
     /// imported `forEachFile` callbacks get the ids given to them here.
     pub node_splices: Vec<(Span, String)>,
+    /// Deprecated modules the workflow file imports, types included
+    /// (`codemod/main`, `codemod/langs/*`): the run notes each once.
+    pub deprecated: Vec<&'static str>,
+}
+
+/// The deprecated codemod modules a file imports or re-exports from, type-only
+/// imports included: `"codemod/main"` and `"codemod/langs/*"`, as named in
+/// `codemod_sandbox::sandbox::runtime_module::DEPRECATED`.
+pub fn deprecated_imports(source: &str) -> Vec<&'static str> {
+    use oxc::ast::ast::ModuleDeclaration;
+
+    let allocator = Allocator::default();
+    let parsed = Parser::new(&allocator, source, SourceType::ts()).parse();
+    let mut found = Vec::new();
+    for statement in &parsed.program.body {
+        let specifier = match statement.as_module_declaration() {
+            Some(ModuleDeclaration::ImportDeclaration(import)) => import.source.value.as_str(),
+            Some(ModuleDeclaration::ExportNamedDeclaration(export)) => match &export.source {
+                Some(source) => source.value.as_str(),
+                None => continue,
+            },
+            Some(ModuleDeclaration::ExportAllDeclaration(export)) => export.source.value.as_str(),
+            _ => continue,
+        };
+        let api = match specifier {
+            "codemod/main" => "codemod/main",
+            s if s.starts_with("codemod/langs/") => "codemod/langs/*",
+            _ => continue,
+        };
+        if !found.contains(&api) {
+            found.push(api);
+        }
+    }
+    found
 }
 
 /// A package or relative import used by the workflow body.
@@ -1238,6 +1272,7 @@ pub fn build(file: &str, source: &str) -> Result<Built, BuildError> {
         strip_types(file, &main, true).map_err(|message| error_at(file, source, 0, message))?;
 
     Ok(Built {
+        deprecated: deprecated_imports(source),
         main,
         callbacks,
         body_imports,

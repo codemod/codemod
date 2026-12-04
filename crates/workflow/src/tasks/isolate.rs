@@ -103,6 +103,7 @@ impl StepIsolates {
             llm_request_handler: None,
             runtime_event_callback: Some(Arc::new(move |event: RuntimeEvent| match event.kind {
                 RuntimeEventKind::Experimental(api) => notices.experimental(api),
+                RuntimeEventKind::Deprecated(api) => notices.deprecated(api),
                 RuntimeEventKind::SetCurrentUnit => {}
                 _ => notices.events.emit(Event::StepLog {
                     at: at.clone(),

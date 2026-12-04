@@ -97,6 +97,12 @@ pub enum Event {
     Experimental {
         api: String,
     },
+    /// The first use in the run of an API deprecated in 2.x, and what to
+    /// use instead. It keeps working.
+    Deprecated {
+        api: String,
+        instead: String,
+    },
     RunStarted {
         run_id: String,
         workflow: PathBuf,

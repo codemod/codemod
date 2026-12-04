@@ -228,6 +228,11 @@ impl RunView {
                 self.log(None, notice.clone());
                 self.experimental_notices.push(notice);
             }
+            Event::Deprecated { api, instead } => {
+                let notice = crate::deprecated_notice(&api, &instead);
+                self.log(None, notice.clone());
+                self.experimental_notices.push(notice);
+            }
             Event::RunStarted {
                 run_id, resumed, ..
             } => {
