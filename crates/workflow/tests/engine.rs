@@ -20,6 +20,91 @@ fn build_error(source: &str) -> String {
 
 // ---------------------------------------------------------------- build ----
 
+/// A module-level helper the body itself calls runs in the body: its use of
+/// a step-only module is reported where the helper uses it.
+#[test]
+fn a_helper_the_body_calls_cannot_use_step_only_modules() {
+    let error = build_error(
+        r#"
+import { files } from "codemod/files";
+import { step } from "codemod/workflow";
+export default async function main() {
+  const x = readIt("a");
+  await step("use", () => readIt("b"));
+}
+function readIt(path: string) {
+  return files.read(path);
+}
+"#,
+    );
+    assert!(
+        error.contains("uses 'files' from 'codemod/files' outside a step"),
+        "{error}"
+    );
+    assert!(error.starts_with("workflow.ts:9:"), "{error}");
+}
+
+#[test]
+fn a_module_level_value_that_uses_a_step_only_module_is_a_build_error() {
+    let error = build_error(
+        r#"
+import { files } from "codemod/files";
+import { step } from "codemod/workflow";
+const data = files.read("x");
+export default async function main() {
+  await step("use", () => data.length);
+}
+"#,
+    );
+    assert!(
+        error.contains("uses 'files' from 'codemod/files' outside a step"),
+        "{error}"
+    );
+    assert!(error.starts_with("workflow.ts:4:"), "{error}");
+}
+
+/// A class whose declaration runs code (here `extends` and a static field)
+/// is the body's.
+#[test]
+fn a_class_that_runs_code_when_declared_cannot_use_step_only_modules() {
+    let error = build_error(
+        r#"
+import { replace } from "codemod/ast-edit";
+import { step } from "codemod/workflow";
+class Edits extends Array { static first = replace; }
+export default async function main() {
+  await step("use", () => new Edits().length);
+}
+"#,
+    );
+    assert!(
+        error.contains("uses 'replace' from 'codemod/ast-edit' outside a step"),
+        "{error}"
+    );
+}
+
+#[test]
+fn helpers_and_classes_only_steps_reach_may_use_step_only_modules() {
+    build(
+        "workflow.ts",
+        r#"
+import { ensureImport } from "codemod/ast-edit";
+import { parse } from "codemod/ast-grep";
+import { step } from "codemod/workflow";
+export default async function main() {
+  await step("use", () => outer("a.ts"));
+}
+function outer(path: string) { return middle(path); }
+const middle = (path: string) => inner(path);
+function inner(path: string) { return new Importer().add(path); }
+class Importer {
+  add(path: string) { return ensureImport(parse({ path, text: "" }).root(), { from: "x", name: "y" }); }
+}
+"#,
+    )
+    .unwrap();
+}
+
 #[test]
 fn assigning_to_an_outside_variable_is_a_build_error() {
     let error = build_error(

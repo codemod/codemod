@@ -1195,6 +1195,20 @@ pub fn build(file: &str, source: &str) -> Result<Built, BuildError> {
         }
     }
 
+    // The code the body can run: what runs when the module loads (top-level
+    // statements other than function and class declarations and
+    // function-valued variables), the default export, and every
+    // module-level declaration such code refers to, outside the extracted
+    // callbacks. A module-level function only steps call never runs in the
+    // body, so the modules it uses need not be the body's.
+    let runs_in_body = body_code(&program, &analysis, &in_extracted);
+    let in_body = |at: Span| {
+        !in_extracted(at)
+            && runs_in_body
+                .iter()
+                .any(|span| span.start <= at.start && at.end <= span.end)
+    };
+
     // The body's imports, by source position: modules are evaluated in the
     // order they are imported, which a side-effect import may rely on.
     let mut body_lines: Vec<(u32, String)> = Vec::new();
@@ -1210,7 +1224,7 @@ pub fn build(file: &str, source: &str) -> Result<Built, BuildError> {
         let body_use = analysis
             .references
             .iter()
-            .find(|r| r.value && r.symbol == Some(*symbol) && !in_extracted(r.span));
+            .find(|r| r.value && r.symbol == Some(*symbol) && in_body(r.span));
         let Some(body_use) = body_use else {
             continue;
         };
@@ -1278,6 +1292,93 @@ pub fn build(file: &str, source: &str) -> Result<Built, BuildError> {
         body_imports,
         node_splices,
     })
+}
+
+/// The spans of the workflow file that can run in the body: the top-level
+/// code that runs when the module loads (the default export included), and,
+/// transitively, the module-level declarations it refers to outside the
+/// extracted callbacks (`in_extracted`). A function, or a class nothing of
+/// which runs when it is declared, that only extracted code reaches is not
+/// part of it.
+fn body_code(
+    program: &oxc::ast::ast::Program<'_>,
+    analysis: &Analysis<'_>,
+    in_extracted: &dyn Fn(Span) -> bool,
+) -> Vec<Span> {
+    use oxc::ast::ast::{Class, ClassElement, ExportDefaultDeclarationKind};
+
+    // Whether declaring the class runs none of its code: no `extends`, no
+    // computed keys, no static fields or blocks (decorators aside).
+    fn inert(class: &Class<'_>) -> bool {
+        class.super_class.is_none()
+            && class.body.body.iter().all(|element| match element {
+                ClassElement::StaticBlock(_) => false,
+                ClassElement::MethodDefinition(method) => !method.computed,
+                ClassElement::PropertyDefinition(property) => {
+                    !property.computed && !(property.r#static && property.value.is_some())
+                }
+                ClassElement::AccessorProperty(property) => {
+                    !property.computed && !(property.r#static && property.value.is_some())
+                }
+                ClassElement::TSIndexSignature(_) => true,
+            })
+    }
+    let lazy_init = |init: Option<&Expression<'_>>| match init.map(Expression::get_inner_expression)
+    {
+        Some(Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)) => true,
+        Some(Expression::ClassExpression(class)) => inert(class),
+        _ => false,
+    };
+    let variables = |declaration: &VariableDeclaration<'_>, spans: &mut Vec<Span>| {
+        for declarator in &declaration.declarations {
+            if !lazy_init(declarator.init.as_ref()) {
+                spans.push(declarator.span);
+            }
+        }
+    };
+
+    let mut spans: Vec<Span> = Vec::new();
+    for statement in &program.body {
+        match statement {
+            Statement::ImportDeclaration(_) | Statement::FunctionDeclaration(_) => {}
+            Statement::ClassDeclaration(class) if inert(class) => {}
+            Statement::VariableDeclaration(declaration) => variables(declaration, &mut spans),
+            Statement::ExportNamedDeclaration(export) => match &export.declaration {
+                Some(Declaration::VariableDeclaration(declaration)) => {
+                    variables(declaration, &mut spans)
+                }
+                Some(Declaration::FunctionDeclaration(_)) => {}
+                Some(Declaration::ClassDeclaration(class)) if inert(class) => {}
+                _ => spans.push(export.span),
+            },
+            Statement::ExportDefaultDeclaration(export) => match &export.declaration {
+                // The workflow's main function: the body.
+                ExportDefaultDeclarationKind::FunctionDeclaration(f) => spans.push(f.span),
+                _ => spans.push(export.span),
+            },
+            other => spans.push(other.span()),
+        }
+    }
+
+    // What that code refers to, transitively.
+    let mut reached: HashSet<SymbolId> = HashSet::new();
+    let mut next = 0;
+    while next < spans.len() {
+        let span = spans[next];
+        next += 1;
+        let found: Vec<SymbolId> = analysis
+            .references_in(span)
+            .filter(|reference| !in_extracted(reference.span))
+            .filter_map(|reference| reference.symbol)
+            .filter(|symbol| analysis.decls.contains_key(symbol))
+            .collect();
+        for symbol in found {
+            if reached.insert(symbol) {
+                spans.push(analysis.decls[&symbol].span);
+            }
+        }
+    }
+    spans
 }
 
 /// The reducer of `forEachFile(selector, callback, reducer, initial)` (or of
