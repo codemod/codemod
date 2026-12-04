@@ -74,7 +74,8 @@ export const {
   // `codemod/deps` exports it as `dependencyGraph`.
   dependencyGraph: __dependencyGraph,
   forEachFile,
-  languageServer,
+  // `codemod/semantic` exports it as `languageServer`.
+  languageServer: __languageServer,
   shell,
   http,
   shard,

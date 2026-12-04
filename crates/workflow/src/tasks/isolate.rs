@@ -39,6 +39,8 @@ const ISOLATE_GIT_MODULE: &str = "codemod-internal:isolate-git";
 pub(crate) const ASK_MODULE: &str = "codemod-internal:ask";
 /// `codemod/ai` in isolates.
 const ISOLATE_AI_MODULE: &str = "codemod-internal:isolate-ai";
+/// `codemod/semantic` in TypeScript workflows' isolates (`js/isolate_semantic.ts`).
+const ISOLATE_SEMANTIC_MODULE: &str = "codemod-internal:isolate-semantic";
 /// The globals of steps' and callbacks' isolates (`js/callback_globals.ts`).
 const CALLBACK_GLOBALS_MODULE: &str = "codemod-internal:callback-globals";
 
@@ -125,6 +127,7 @@ impl StepIsolates {
             // How the build's callback modules import the 1.x transforms
             // `jssgFile` runs (build.rs).
             compat_entry: Some(crate::build::compat_entry().to_string()),
+            package_directory: Some(run.bundle_dir.clone()),
         }
     }
 }
@@ -168,6 +171,10 @@ pub(crate) fn isolate_modules() -> Vec<(String, String)> {
             crate::js::isolate_ai_module().to_string(),
         ),
         (
+            ISOLATE_SEMANTIC_MODULE.to_string(),
+            crate::js::isolate_semantic_module().to_string(),
+        ),
+        (
             CALLBACK_GLOBALS_MODULE.to_string(),
             crate::js::callback_globals_module().to_string(),
         ),
@@ -192,7 +199,8 @@ pub(crate) fn isolate_modules() -> Vec<(String, String)> {
 /// helpers they share with the body, and `codemod/compat` for 1.x jssg
 /// transforms. In TypeScript workflows `codemod/ast-grep` also has
 /// `astGrep`, as in the body, and its `jssgTransform` only runs inside a
-/// transform `codemod/compat` runs. With `v1` (a run of a workflow.yaml,
+/// transform `codemod/compat` runs; `codemod/semantic` also has
+/// `languageServer`, which throws there. With `v1` (a run of a workflow.yaml,
 /// a codemod 1.x package), also what 1.x transforms imported that 2.0
 /// removed: `codemod:metrics`, and the state functions of
 /// `codemod:workflow`. TypeScript workflows never get them.
@@ -213,6 +221,7 @@ pub(crate) fn isolate_codemod_modules(v1: bool) -> Vec<(&'static str, String)> {
         modules.push(("metrics", V1_MODULE.to_string()));
     } else {
         modules.push(("ast-grep", crate::run::AST_GREP_MODULE.to_string()));
+        modules.push(("semantic", ISOLATE_SEMANTIC_MODULE.to_string()));
     }
     modules
 }

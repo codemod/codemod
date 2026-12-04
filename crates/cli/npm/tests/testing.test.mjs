@@ -1318,7 +1318,8 @@ export default async function main() {
     HOSTS[host],
     async () => {
       const source = `
-import { step, languageServer } from "codemod/workflow";
+import { step } from "codemod/workflow";
+import { languageServer } from "codemod/semantic";
 import { dependencies } from "codemod/deps";
 export default async function main() {
   const installed = await step(dependencies().install({ frozen: true }));

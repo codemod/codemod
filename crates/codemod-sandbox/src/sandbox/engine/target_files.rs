@@ -311,6 +311,135 @@ impl TargetFiles {
     }
 }
 
+/// `packageFiles` of `codemod/files`: the workflow package's own files (the
+/// directory of its workflow), read-only. Symlinks are not followed and
+/// `node_modules` is not part of it.
+#[derive(Clone)]
+pub struct PackageFiles {
+    root: PathBuf,
+}
+
+// No references to JS values are stored here.
+unsafe impl<'js> JsLifetime<'js> for PackageFiles {
+    type Changed<'to> = PackageFiles;
+}
+
+impl PackageFiles {
+    pub fn new(directory: PathBuf) -> Self {
+        let root = dunce::canonicalize(&directory).unwrap_or(directory);
+        Self { root }
+    }
+
+    /// A path of the package: relative, no `..` out of it, no symlink or
+    /// `node_modules` on the way.
+    fn resolve(&self, call: &str, input: &str) -> std::result::Result<PathBuf, String> {
+        let outside = || {
+            format!(
+                "packageFiles.{call}('{input}'): the path must be relative to the package and stay inside it (symlinks and node_modules are not part of it)"
+            )
+        };
+        let input_slashed = input.replace('\\', "/");
+        let path = Path::new(&input_slashed);
+        if path.is_absolute() || input_slashed.as_bytes().get(1) == Some(&b':') {
+            return Err(outside());
+        }
+        let mut full = self.root.clone();
+        for part in path.components() {
+            match part {
+                Component::CurDir => {}
+                Component::Normal(part) if part != "node_modules" => {
+                    full.push(part);
+                    match std::fs::symlink_metadata(&full) {
+                        Ok(metadata) if metadata.is_symlink() => return Err(outside()),
+                        Ok(_) => {}
+                        Err(e) if missing(&e) => {}
+                        Err(e) => return Err(format!("packageFiles.{call}('{input}'): {e}")),
+                    }
+                }
+                _ => return Err(outside()),
+            }
+        }
+        Ok(full)
+    }
+
+    pub fn read(&self, path: &str) -> std::result::Result<String, String> {
+        let full = self.resolve("read", path)?;
+        match std::fs::metadata(&full) {
+            Ok(meta) if meta.is_file() => std::fs::read_to_string(&full)
+                .map_err(|e| format!("packageFiles.read('{path}'): {e}")),
+            Ok(_) => Err(format!("packageFiles.read('{path}'): not a file")),
+            Err(_) => Err(format!(
+                "packageFiles.read('{path}'): no such file in the package"
+            )),
+        }
+    }
+
+    pub fn exists(&self, path: &str) -> std::result::Result<bool, String> {
+        let full = self.resolve("exists", path)?;
+        Ok(std::fs::metadata(full).is_ok_and(|meta| meta.is_file()))
+    }
+
+    pub fn list(&self, pattern: &str) -> std::result::Result<Vec<String>, String> {
+        let pattern = pattern.replace('\\', "/");
+        if pattern.starts_with('/')
+            || pattern.as_bytes().get(1) == Some(&b':')
+            || pattern.split('/').any(|part| part == "..")
+        {
+            return Err(format!(
+                "packageFiles.list('{pattern}'): the glob must stay inside the package"
+            ));
+        }
+        let glob = GlobBuilder::new(pattern.trim_start_matches("./"))
+            .literal_separator(true)
+            .build()
+            .map_err(|e| format!("packageFiles.list('{pattern}'): {e}"))?
+            .compile_matcher();
+        let mut paths = BTreeSet::new();
+        let mut walk = ignore::WalkBuilder::new(&self.root);
+        walk.standard_filters(false)
+            .follow_links(false)
+            .filter_entry(|entry| {
+                !matches!(entry.file_name().to_str(), Some(".git" | "node_modules"))
+            });
+        for entry in walk.build() {
+            let entry = entry.map_err(|e| e.to_string())?;
+            if entry.file_type().is_some_and(|kind| kind.is_file()) {
+                if let Ok(relative) = entry.path().strip_prefix(&self.root) {
+                    if glob.is_match(relative) {
+                        paths.insert(slash(relative));
+                    }
+                }
+            }
+        }
+        Ok(paths.into_iter().collect())
+    }
+}
+
+fn with_package<'js, T>(
+    ctx: &Ctx<'js>,
+    f: impl FnOnce(&PackageFiles) -> std::result::Result<T, String>,
+) -> Result<T> {
+    let files = ctx.userdata::<PackageFiles>().ok_or_else(|| {
+        Exception::throw_message(
+            ctx,
+            "packageFiles works inside a function step, a forEachFile callback or its reducer of a workflow",
+        )
+    })?;
+    f(&files).map_err(|e| Exception::throw_message(ctx, &e))
+}
+
+fn package_read(ctx: Ctx<'_>, path: String) -> Result<String> {
+    with_package(&ctx, |files| files.read(&path))
+}
+
+fn package_exists(ctx: Ctx<'_>, path: String) -> Result<bool> {
+    with_package(&ctx, |files| files.exists(&path))
+}
+
+fn package_list(ctx: Ctx<'_>, glob: String) -> Result<Vec<String>> {
+    with_package(&ctx, |files| files.list(&glob))
+}
+
 fn slash(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
@@ -454,6 +583,7 @@ impl ModuleDef for FilesModule {
     fn declare(declare: &Declarations) -> Result<()> {
         declare
             .declare("files")?
+            .declare("packageFiles")?
             .declare("createFile")?
             .declare("moveFile")?
             .declare("deleteFile")?;
@@ -470,6 +600,12 @@ impl ModuleDef for FilesModule {
         let freeze: rquickjs::Function = ctx.eval("Object.freeze")?;
         let files: Object = freeze.call((files,))?;
         exports.export("files", files)?;
+        let package = Object::new(ctx.clone())?;
+        package.set("read", Func::from(package_read))?;
+        package.set("exists", Func::from(package_exists))?;
+        package.set("list", Func::from(package_list))?;
+        let package: Object = freeze.call((package,))?;
+        exports.export("packageFiles", package)?;
         let functions: [(&str, rquickjs::Function); 3] = [
             (
                 "createFile",

@@ -231,6 +231,26 @@ declare module "codemod:deps" {
     bump(name: string, range: RangeOrUpdate, options?: KindsOption): EditResult;
     remove(name: string, options?: KindsOption): EditResult;
     rename(from: string, to: string, options?: KindsOption & { range?: string }): EditResult;
+    /**
+     * The tasks the package defines, by name: package.json `scripts` (those
+     * whose command is a string). It maps npm-style `scripts` now, and is
+     * where other managers' task tables (deno.json `tasks`, pyproject
+     * scripts) would go later.
+     * @experimental
+     */
+    readonly scripts: Readonly<Record<string, string>>;
+    /**
+     * Set a script's command (adds it when missing). An edit like `add`:
+     * the step's file change, formatting kept, listed in `edits` with kind
+     * `"script"`.
+     * @experimental
+     */
+    setScript(name: string, command: string): EditResult;
+    /**
+     * Remove a script; no edit when it isn't there.
+     * @experimental
+     */
+    removeScript(name: string): EditResult;
     /** `name@version`, the name, or the dir when it has no name: what it becomes in a step's result. */
     toString(): string;
     toJSON(): string;
@@ -329,13 +349,13 @@ declare module "codemod:deps" {
     readonly file: string;
     /** The package's dir; null for a catalog entry or an override. */
     readonly package: string | null;
-    /** The dependency, or for an override its key. */
+    /** The dependency, for an override its key, or for a script its name. */
     readonly name: string;
-    /** The section, "catalog" for a catalog entry, or "override" for a root override. */
-    readonly kind: DependencyKind | "catalog" | "override";
-    /** The range before; null when added. */
+    /** The section, "catalog" for a catalog entry, "override" for a root override, or "script" for a script. */
+    readonly kind: DependencyKind | "catalog" | "override" | "script";
+    /** The range (a script's command) before; null when added. */
     readonly from: string | null;
-    /** The range after; null when removed. */
+    /** The range (a script's command) after; null when removed. */
     readonly to: string | null;
     /** For a rename: the old name. */
     readonly renamedFrom?: string;

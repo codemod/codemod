@@ -284,7 +284,20 @@ fn attempt(
             continue;
         }
         if let Some(&(_, created)) = file.creates.first() {
-            planned.push(PlannedChange::create(path.to_string(), created.to_string()));
+            // Deleted and created again in one commit: the file's text is
+            // replaced.
+            match text {
+                Some(original) if !file.deletes.is_empty() => {
+                    if original != created {
+                        planned.push(PlannedChange::edit(
+                            path.to_string(),
+                            original,
+                            created.to_string(),
+                        ));
+                    }
+                }
+                _ => planned.push(PlannedChange::create(path.to_string(), created.to_string())),
+            }
             continue;
         }
         let Some(original) = text else {
@@ -515,6 +528,30 @@ mod tests {
         let different = merge(&[unit("A", create("x")), unit("B", create("y"))], &base);
         assert_eq!(different.failed.len(), 2);
         assert!(different.planned.is_empty());
+    }
+
+    #[test]
+    fn deleting_and_creating_a_file_in_one_commit_replaces_its_text() {
+        let replace = |text: &str| {
+            vec![
+                Committed::Delete {
+                    path: "x.ts".into(),
+                },
+                Committed::Create {
+                    path: "x.ts".into(),
+                    text: text.into(),
+                },
+            ]
+        };
+        let merged = merge(&[unit("A", replace("const c = 3;\n"))], &base);
+        assert!(merged.failed.is_empty());
+        assert_eq!(
+            texts(&merged),
+            [("x.ts".into(), Change::Edit("const c = 3;\n".into()))]
+        );
+        // The same text again: nothing changes.
+        let merged = merge(&[unit("A", replace(BASE))], &base);
+        assert!(merged.failed.is_empty() && merged.planned.is_empty());
     }
 
     #[test]

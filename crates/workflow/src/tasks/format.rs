@@ -1,4 +1,4 @@
-//! `languageServer(language).format(paths)` of `codemod/workflow`: format
+//! `languageServer(language).format(paths)` of `codemod/semantic`: format
 //! the given files with the formatter the repository set up at the target's
 //! root, never one it would have to download.
 //!

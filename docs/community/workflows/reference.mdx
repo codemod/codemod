@@ -284,6 +284,35 @@ export default async function main() {
 
 Standalone `jssg run` and `jssg test` also support `codemod/files` without `--allow-fs`. They keep the flag for transforms that explicitly import `fs`.
 
+#### The package's own files
+
+<Experimental />
+
+`packageFiles` from `codemod/files` reads the workflow package's own files, the directory of `workflow.ts`: templates and data the package ships. It is read-only and works inside a function step, a `forEachFile` callback or its reducer.
+
+| Method | Returns |
+|---|---|
+| `packageFiles.read(path)` | The file's UTF-8 text. Throws if it is missing or outside the package. |
+| `packageFiles.exists(path)` | `true` if the path names a file of the package. |
+| `packageFiles.list(glob)` | A sorted array of package-relative file paths matching the glob. |
+
+```ts workflow.ts
+import { commitChanges, step } from "codemod/workflow";
+import { createFile, packageFiles } from "codemod/files";
+
+export default async function main() {
+  await step("Add the stand-ins", () => {
+    commitChanges(
+      packageFiles.list("stand-ins/**/*.tsx").map((path) =>
+        createFile(`src/${path}`, packageFiles.read(path)),
+      ),
+    );
+  });
+}
+```
+
+Paths are relative to the package. Absolute paths, `..` out of the package, symlinks and `node_modules` are not part of it. A published package has the files `codemod publish` packs: every file of the package directory except what its `.gitignore` files ignore, `node_modules`, `.git`, `target/` and environment files. So a template ships as long as it isn't gitignored. A step's record doesn't include what it read, so when you change a template, a resumed run doesn't run again a step that already finished; start a new run instead. The Node.js host of `codemod/testing` doesn't have `packageFiles` yet: test a workflow that uses it with `{ host: "quickjs" }`.
+
 ### `commitChanges()`
 
 <Note>Experimental. It runs in the CLI's own host; the Node.js host throws for now.</Note>
@@ -291,7 +320,9 @@ Standalone `jssg run` and `jssg test` also support `codemod/files` without `--al
 `commitChanges(changes, options?)` from `codemod/workflow` keeps edits in any file of the target, and whole-file changes, for the end of the step. Use it in a function step, a `forEachFile` callback or its reducer. It takes:
 
 - edits from `node.replace()` and `codemod/ast-edit`, on `parse(file)`, on another file parsed with its path (`parse({ path, text: files.read(path) })`), or on the nodes a lookup such as `symbols(lang).references` gives from other files. Each edit knows its file.
-- `createFile(path, text)`, `moveFile(from, to)` and `deleteFile(path)` from `codemod/files`.
+- `createFile(path, text)`, `moveFile(from, to)` and `deleteFile(path)` from `codemod/files`. To replace a file, delete it and create it (or move another file onto it) in the same commit.
+
+Edits made with `codemod/ast-edit` keep their file and the text they were made on, so a step can return them and a later step can commit them, as long as the file hasn't changed in between. Edits from `node.replace()` keep their file only in the step that made them: returned from a step, they have no file, and committing them throws.
 
 A commit is all or nothing. It throws, and keeps none of its changes, when two of its edits overlap (the same edit twice is fine), when an edited file gets a new syntax error, when it edits a file it deletes, when a file it moves or deletes is missing or a file it creates exists, or when a path is outside the target. Edits are on the files as the step started: an edit made from a `root.edited()` tree, or from text parsed without a path, throws. Edits to a file the commit moves land at its new path. `{ overlaps: "first-wins" }` and `{ check: false }` work as they do for `commitEdits`.
 
@@ -614,7 +645,7 @@ export default async function main() {
 | `agent(prompt, options)` | Hand a prompt to a coding agent. Imported from `codemod/ai`. See [Coding agents](#coding-agents). |
 | `dependencyGraph(callback)`, `dependencyGraph({ lockfiles }, callback)` | Read the target's lockfiles into a graph and run `callback`, written inline, on it. Imported from `codemod/deps`. See [Dependencies](#dependencies). Result: what the callback returns. |
 | `dependencies().install({ frozen, allowConfigChanges }?)` | Install with the repository's package manager. Imported from `codemod/deps`. Result: `{ manager, version, lockfile, command, frozen, configChanges }`. See [`install()`](#install). |
-| `languageServer(language).format(paths)` | Format files with the repository's formatter. Result: `{ formatter, files, reason? }`. See [Formatting files](#formatting-files). |
+| `languageServer(language).format(paths)` | Format files with the repository's formatter. Imported from `codemod/semantic`. Result: `{ formatter, files, reason? }`. See [Formatting files](#formatting-files). |
 | `approval(message)` | Wait for a person to approve. See [Approvals](#approvals). |
 | `branch(name)`, `commit(message, { add, allowEmpty })`, `pullRequest({ title, body, draft, base, branch })` | Git automation. Imported from `codemod/git`. See [Git steps](#git-steps). |
 
@@ -675,7 +706,7 @@ Steps without git can still run in parallel, before or after. Separate checkouts
 | `installed(name)`, `nodes(name?)`, `node(name, version?)`, `workspaces()`, `dependents(name, options)`, `chains({ from, to, kinds })` | As on the `dependencyGraph` graph; `from` and `to` also take a package or a name (reads the lockfiles) |
 | `needsInstall()` | Whether the lockfile is behind the manifests (reads the lockfiles) |
 
-A package has `name`, `version`, `dir`, `manifest`, `member` (the root or a declared workspace), and `declarations`, `declaration(name)`, `uses`, `add`, `bump`, `remove` and `rename`. A declaration has `package`, `name`, `range` as written, `kind`, `protocol` (`registry`, `catalog`, `workspace`, `alias` or `other`), `resolved` (a catalog ref's entry, a workspace ref's local version, an alias's range), `catalog`, `local`, `readable`, `accepts(version)`, `minVersion()` and `installed()`, which reads the lockfiles.
+A package has `name`, `version`, `dir`, `manifest`, `member` (the root or a declared workspace), `scripts`, and `declarations`, `declaration(name)`, `uses`, `add`, `bump`, `remove`, `rename`, `setScript(name, command)` and `removeScript(name)`. `scripts` is package.json's `scripts` by name (those whose command is a string); `setScript` sets a command, adding the script when it is missing, and `removeScript` removes one. They are edits like `add`, with kind `"script"`, `from` and `to` the commands. It maps npm-style `scripts` now, and is where other managers' task tables (deno.json `tasks`, pyproject scripts) would go later. A declaration has `package`, `name`, `range` as written, `kind`, `protocol` (`registry`, `catalog`, `workspace`, `alias` or `other`), `resolved` (a catalog ref's entry, a workspace ref's local version, an alias's range), `catalog`, `local`, `readable`, `accepts(version)`, `minVersion()` and `installed()`, which reads the lockfiles.
 
 Edits follow a `catalog:` ref into its catalog and edit the entry once (a YAML anchor stays, so its aliases follow), leave `workspace:` refs and ranges that don't come from the registry (`file:`, `link:`, git, URLs) alone, keep an `npm:` alias's target, and change peer dependencies only when `kinds` names `"peer"`. `bump`, `remove` and `rename` also set, remove or rename the root's overrides that pin the package by name (`overrides`, `resolutions`, `pnpm.overrides`, `pnpm-workspace.yaml`'s `overrides`); overrides they can't safely edit (selectors such as `foo>react` or `react@<18`, nested ones, `$name` references a remove would leave dangling) are listed in `skipped` with `reason: "override"`. With `in`, an edit changes nothing outside those packages: a catalog entry other packages share (`reason: "catalog"`) and the root's overrides are left and listed in `skipped`. `rename` to a name the package already declares removes the old declaration, and the existing one keeps its range unless `range` is given. They change only the text that changes, through the step's files: they are the step's file changes, shown and not written in a dry run, and later steps see them. They don't touch the lockfile: [`install()`](#install) does, as a step of its own.
 
@@ -837,10 +868,11 @@ If a `codemod()` step resolves a preview-only registry package during an apply r
 
 <Experimental />
 
-`languageServer(language)` from `codemod/workflow` is a language's tooling, as steps of the workflow body. It has `format(paths)` for now; later language server features go on the same object.
+`languageServer(language)` from `codemod/semantic` is a language's tooling, as steps of the workflow body. It has `format(paths)` for now; later language server features go on the same object.
 
 ```ts
-import { step, languageServer } from "codemod/workflow";
+import { step } from "codemod/workflow";
+import { languageServer } from "codemod/semantic";
 
 await step("Format what the migration wrote", languageServer("typescript").format(paths));
 ```

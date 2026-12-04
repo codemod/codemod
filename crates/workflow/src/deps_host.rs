@@ -165,6 +165,7 @@ fn project_json(project: &Project) -> Value {
                 "version": package.version,
                 "member": package.member,
                 "declarations": declarations,
+                "scripts": package.scripts,
             })
         })
         .collect();

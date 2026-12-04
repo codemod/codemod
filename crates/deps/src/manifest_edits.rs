@@ -49,6 +49,14 @@ pub enum Change {
         #[serde(default)]
         range: Option<String>,
     },
+    /// Set a script's command in package.json `scripts` (added when missing).
+    SetScript {
+        dir: String,
+        name: String,
+        command: String,
+    },
+    /// Remove a script from package.json `scripts`.
+    RemoveScript { dir: String, name: String },
     /// Bring the root's overrides of `name` along with an edit of it.
     Overrides {
         name: String,
@@ -83,7 +91,8 @@ pub struct Edit {
     /// The package's dir; none for a catalog entry.
     pub package: Option<String>,
     pub name: String,
-    /// The section's kind, or "catalog".
+    /// The section's kind, "catalog", "override", or "script" for a script
+    /// (`name` is the script, `from` and `to` its commands).
     pub kind: String,
     pub from: Option<String>,
     pub to: Option<String>,
@@ -120,7 +129,9 @@ pub fn files(project: &Project, changes: &[Change]) -> Vec<String> {
                 Change::Set { dir, .. }
                 | Change::Add { dir, .. }
                 | Change::Remove { dir, .. }
-                | Change::Rename { dir, .. } => dir.as_str(),
+                | Change::Rename { dir, .. }
+                | Change::SetScript { dir, .. }
+                | Change::RemoveScript { dir, .. } => dir.as_str(),
                 Change::Overrides { .. } => ".",
             };
             manifest_path(dir)
@@ -496,6 +507,44 @@ pub fn apply(
                             .unwrap_or_else(|| old.unwrap_or_default()),
                     ),
                     renamed_from: Some(from.clone()),
+                });
+            }
+            Change::SetScript { dir, name, command } => {
+                let file = manifest_path(dir);
+                let text = text_of(&out, &file)?;
+                let (edited, old) = edit::json_set(&text, &["scripts"], name, command, &[])
+                    .map_err(|e| format!("{file}: {e}"))?;
+                if old.as_deref() == Some(command.as_str()) {
+                    continue;
+                }
+                out.insert(file.clone(), edited);
+                edits.push(Edit {
+                    file,
+                    package: Some(dir.clone()),
+                    name: name.clone(),
+                    kind: "script".into(),
+                    from: old,
+                    to: Some(command.clone()),
+                    renamed_from: None,
+                });
+            }
+            Change::RemoveScript { dir, name } => {
+                let file = manifest_path(dir);
+                let text = text_of(&out, &file)?;
+                let (edited, old) = edit::json_remove(&text, &["scripts"], name)
+                    .map_err(|e| format!("{file}: {e}"))?;
+                if old.is_none() {
+                    continue;
+                }
+                out.insert(file.clone(), edited);
+                edits.push(Edit {
+                    file,
+                    package: Some(dir.clone()),
+                    name: name.clone(),
+                    kind: "script".into(),
+                    from: old,
+                    to: None,
+                    renamed_from: None,
                 });
             }
             Change::Overrides {
@@ -942,6 +991,78 @@ mod tests {
         .unwrap();
         assert_eq!(out["package.json"], "{\n  \"name\": \"root\",\n  \"private\": true,\n  \"devDependencies\": {\n    \"vitest\": \"^3.0.0\"\n  }\n}\n");
         assert_eq!(edits[0].from, None);
+    }
+
+    #[test]
+    fn scripts_are_set_added_and_removed_keeping_the_formatting() {
+        let text = "{\n\t\"name\": \"app\",\n\t\"scripts\": {\n\t\t\"dev\": \"next dev\",\n\t\t\"build\": \"next build\"\n\t}\n}";
+        let (project, files) = project_of(&[("package.json", text)]);
+        assert_eq!(
+            project.packages[0].scripts,
+            [
+                ("dev".to_string(), "next dev".to_string()),
+                ("build".to_string(), "next build".to_string())
+            ]
+        );
+        let script = |name: &str, command: &str| Change::SetScript {
+            dir: ".".into(),
+            name: name.into(),
+            command: command.into(),
+        };
+        let (out, edits, _) = apply(
+            &project,
+            &[
+                script("dev", "vite dev"),
+                script("start", "vite preview"),
+                script("build", "next build"),
+                Change::RemoveScript {
+                    dir: ".".into(),
+                    name: "missing".into(),
+                },
+            ],
+            &files,
+        )
+        .unwrap();
+        assert_eq!(
+            out["package.json"],
+            "{\n\t\"name\": \"app\",\n\t\"scripts\": {\n\t\t\"dev\": \"vite dev\",\n\t\t\"build\": \"next build\",\n\t\t\"start\": \"vite preview\"\n\t}\n}"
+        );
+        assert_eq!(
+            edits
+                .iter()
+                .map(|e| (
+                    e.kind.as_str(),
+                    e.name.as_str(),
+                    e.from.as_deref(),
+                    e.to.as_deref()
+                ))
+                .collect::<Vec<_>>(),
+            [
+                ("script", "dev", Some("next dev"), Some("vite dev")),
+                ("script", "start", None, Some("vite preview")),
+            ]
+        );
+        let (out, edits, _) = apply(
+            &project,
+            &[Change::RemoveScript {
+                dir: ".".into(),
+                name: "dev".into(),
+            }],
+            &files,
+        )
+        .unwrap();
+        assert_eq!(
+            out["package.json"],
+            "{\n\t\"name\": \"app\",\n\t\"scripts\": {\n\t\t\"build\": \"next build\"\n\t}\n}"
+        );
+        assert_eq!(edits[0].to, None);
+        // A package without scripts gets the object.
+        let (project, files) = project_of(&[("package.json", "{\n  \"name\": \"app\"\n}\n")]);
+        let (out, _, _) = apply(&project, &[script("dev", "vite")], &files).unwrap();
+        assert_eq!(
+            out["package.json"],
+            "{\n  \"name\": \"app\",\n  \"scripts\": {\n    \"dev\": \"vite\"\n  }\n}\n"
+        );
     }
 
     fn project_of(files: &[(&str, &str)]) -> (Project, BTreeMap<String, String>) {

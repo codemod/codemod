@@ -239,7 +239,7 @@ pub(crate) fn dispatch(task: &TaskContext<'_>, content: Value) -> TaskResult {
         "commit" => Some("codemod/git.commit"),
         "pullRequest" => Some("codemod/git.pullRequest"),
         "install" => Some("codemod/deps.install"),
-        "format" => Some("codemod/workflow.languageServer"),
+        "format" => Some("codemod/semantic.languageServer"),
         _ => None,
     };
     if let Some(api) = experimental {

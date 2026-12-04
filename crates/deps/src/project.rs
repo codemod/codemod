@@ -50,6 +50,8 @@ pub struct Manifest {
     pub name: Option<String>,
     pub version: Option<String>,
     pub declarations: Vec<Declared>,
+    /// Its `scripts`, in file order: those whose command is a string.
+    pub scripts: Vec<(String, String)>,
     /// One of the repository's packages: the root, or a workspace the root
     /// declares. Other package.json files (fixtures, examples, a repository
     /// without workspaces) are read too, but are not members.
@@ -225,6 +227,7 @@ impl Project {
                         .and_then(|v| v.as_str())
                         .map(String::from),
                     declarations: declarations(&json),
+                    scripts: edit::json_entries(&text, &["scripts"]).unwrap_or_default(),
                     member: member(&dir),
                     dir,
                     manifest,

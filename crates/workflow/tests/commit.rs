@@ -293,3 +293,149 @@ export default async function main() {{
     assert_eq!(h.read("src/a.js"), "b;\n");
     assert_eq!(h.read("lib/index.js"), "export * from \"../src/a.js\";\n");
 }
+
+/// A callback over \`src/a.js\` that commits \`changes\` (JavaScript); the
+/// run, real or dry, returns the step's \`changes\`.
+fn replace_run(h: &Harness, changes: &str, dry_run: bool) -> Result<Value, String> {
+    let source = format!(
+        r#"{IMPORTS}
+export default async function main() {{
+  const result = await step(forEachFile({{ include: "src/a.js" }}, (file) => {{
+    commitChanges([{changes}]);
+  }}));
+  if (result.failures.length) throw new Error(result.failures.map((f) => f.error ?? f.message).join("\n"));
+  return result.changes;
+}}
+"#
+    );
+    let report = if dry_run {
+        h.dry_run(&source)
+    } else {
+        h.start(&source, Value::Null)
+    };
+    output(&report)
+}
+
+#[test]
+fn deleting_and_creating_a_file_in_one_commit_replaces_it() {
+    let replace = r#"deleteFile("Dockerfile"), createFile("Dockerfile", "FROM node:22\n")"#;
+    let h = Harness::new();
+    h.write("src/a.js", "a;\n");
+    h.write("Dockerfile", "FROM node:18\n");
+    let changes = replace_run(&h, replace, false).unwrap();
+    assert_eq!(changes["written"], serde_json::json!(["Dockerfile"]));
+    assert_eq!(changes["deleted"], serde_json::json!([]));
+    assert_eq!(h.read("Dockerfile"), "FROM node:22\n");
+
+    // A dry run shows it as a change to the file, and writes nothing.
+    let h = Harness::new();
+    h.write("src/a.js", "a;\n");
+    h.write("Dockerfile", "FROM node:18\n");
+    let changes = replace_run(&h, replace, true).unwrap();
+    assert_eq!(changes["written"], serde_json::json!(["Dockerfile"]));
+    assert_eq!(h.read("Dockerfile"), "FROM node:18\n");
+    assert_eq!(h.engine_summary_diffs(), 1);
+}
+
+#[test]
+fn a_file_moves_onto_one_the_commit_deletes() {
+    let h = Harness::new();
+    h.write("src/a.js", "a;\n");
+    h.write("src/b.js", "b;\n");
+    let changes = replace_run(
+        &h,
+        r#"deleteFile("src/b.js"), moveFile("src/a.js", "src/b.js")"#,
+        false,
+    )
+    .unwrap();
+    assert!(!h.exists("src/a.js"));
+    assert_eq!(h.read("src/b.js"), "a;\n");
+    assert_eq!(
+        changes["renamed"],
+        serde_json::json!([{ "from": "src/a.js", "to": "src/b.js" }])
+    );
+}
+
+#[test]
+fn a_path_is_still_created_or_moved_onto_once() {
+    let cases = [
+        r#"createFile("gen/x.js", "1"), createFile("gen/x.js", "2")"#,
+        r#"moveFile("src/a.js", "gen/x.js"), createFile("gen/x.js", "2")"#,
+        r#"deleteFile("src/b.js"), createFile("src/b.js", "1"), moveFile("src/a.js", "src/b.js")"#,
+        r#"deleteFile("src/b.js"), deleteFile("src/b.js")"#,
+        r#"deleteFile("src/b.js"), moveFile("src/b.js", "gen/x.js")"#,
+    ];
+    for changes in cases {
+        let h = Harness::new();
+        h.write("src/a.js", "a;\n");
+        h.write("src/b.js", "b;\n");
+        let error = replace_run(&h, changes, false).unwrap_err();
+        assert!(
+            error.contains("and also created, moved or deleted in the same commit"),
+            "{changes}: {error}"
+        );
+        assert_eq!(h.read("src/b.js"), "b;\n");
+        assert!(!h.exists("gen/x.js"));
+    }
+    // An edit to a file the commit deletes and creates again is refused.
+    let h = Harness::new();
+    h.write("src/a.js", "a;\n");
+    let error = replace_run(
+        &h,
+        r#"deleteFile("src/a.js"), createFile("src/a.js", "x;\n"), parse(file).root().find("a").replace("b")"#,
+        false,
+    )
+    .unwrap_err();
+    assert!(error.contains("edited and deleted"), "{error}");
+}
+
+/// Edits made with \`codemod/ast-edit\` carry their file and the text they
+/// were made on, so a step can return them and a later one commit them.
+#[test]
+fn ast_edit_edits_and_file_changes_returned_by_a_step_are_committed_by_a_later_one() {
+    let h = Harness::new();
+    h.write("a.js", "old(1);\n");
+    let report = h.start(
+        &format!(
+            r#"{IMPORTS}
+import {{ replace, code }} from "codemod/ast-edit";
+export default async function main() {{
+  const planned = await step("Plan", () => {{
+    {OTHER}
+    return [replace(other("a.js").find("old($X)"), code("next($X)")), createFile("b.js", "b;\n")];
+  }});
+  await step("Apply", () => {{ commitChanges(planned); }});
+}}
+"#
+        ),
+        Value::Null,
+    );
+    output(&report).unwrap();
+    assert_eq!(h.read("a.js"), "next(1);\n");
+    assert_eq!(h.read("b.js"), "b;\n");
+}
+
+/// \`node.replace()\` edits keep their file in a hidden property, which a
+/// step's result does not: committed by a later step, they have no file.
+#[test]
+fn node_replace_edits_returned_by_a_step_have_no_file() {
+    let h = Harness::new();
+    h.write("a.js", "old(1);\n");
+    let report = h.start(
+        &format!(
+            r#"{IMPORTS}
+export default async function main() {{
+  const planned = await step("Plan", () => {{
+    {OTHER}
+    return [other("a.js").find("old($X)").replace("next(1)")];
+  }});
+  await step("Apply", () => {{ commitChanges(planned); }});
+}}
+"#
+        ),
+        Value::Null,
+    );
+    let error = output(&report).unwrap_err();
+    assert!(error.contains("has no file"), "{error}");
+    assert_eq!(h.read("a.js"), "old(1);\n");
+}

@@ -3,6 +3,24 @@
 // none of. Each throws when called, so a codemod that uses one fails with
 // what to do instead of reading "no callers" from a missing export.
 
+import { context } from "./context.mts";
+import { createTasks } from "./orchestrator.mts";
+
+const tasks = createTasks();
+
+/**
+ * The language server of `language`: `format(paths)` is a step of the
+ * workflow body, which the engine runs on this host too.
+ */
+export function languageServer(language: string): ReturnType<typeof tasks.languageServer> {
+  if (context.getStore()?.step) {
+    throw new Error(
+      "languageServer() can only be called in the workflow body, not inside a step or forEachFile callback",
+    );
+  }
+  return tasks.languageServer(language);
+}
+
 function needsTheCli(what: string): never {
   throw new Error(
     `${what} is not available on the Node.js host yet: run the workflow with the codemod CLI, or test it with { host: "quickjs" }`,

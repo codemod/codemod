@@ -36,7 +36,6 @@ export const sleep = bodyOnly("sleep");
 export const waitForEvent = bodyOnly("waitForEvent");
 export const forEachFile = bodyOnly("forEachFile");
 export const shell = bodyOnly("shell");
-export const languageServer = bodyOnly("languageServer");
 export const http = bodyOnly("http");
 export const shard = bodyOnly("shard");
 export const codemod = bodyOnly("codemod");

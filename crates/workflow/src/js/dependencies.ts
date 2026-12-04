@@ -232,6 +232,8 @@ interface PackageRecord {
   name: string | null;
   version: string | null;
   declarations: DeclarationRecord[];
+  /** `scripts` whose command is a string, in file order. */
+  scripts: [string, string][];
   member: boolean;
 }
 
@@ -278,6 +280,12 @@ function allOf(options: unknown, what: string): boolean {
     throw new TypeError(`${what}: all must be a boolean`);
   }
   return all === true;
+}
+
+function scriptName(script: unknown): void {
+  if (typeof script !== "string" || script === "") {
+    throw new TypeError("a script name must be a non-empty string");
+  }
 }
 
 /** One object per isolate and options: later calls in the step get it back. */
@@ -476,6 +484,8 @@ function createDependencies(only: string[]) {
     readonly manifest: string;
     /** The root, or a workspace the root declares. */
     readonly member: boolean;
+    /** package.json `scripts`, by name. */
+    readonly scripts: Readonly<Record<string, string>>;
     readonly #declarations: Declaration[];
 
     constructor(record: PackageRecord) {
@@ -484,6 +494,7 @@ function createDependencies(only: string[]) {
       this.dir = record.dir;
       this.manifest = record.manifest;
       this.member = record.member;
+      this.scripts = Object.freeze(Object.fromEntries(record.scripts ?? []));
       this.#declarations = record.declarations.map((d) => new Declaration(this, d));
       Object.freeze(this);
     }
@@ -519,6 +530,21 @@ function createDependencies(only: string[]) {
 
     rename(from: string, to: string, options?: KindOptions & { range?: string }) {
       return deps.rename(from, to, { ...options, in: this });
+    }
+
+    /** Set a script's command, adding it when missing. */
+    setScript(script: string, command: string) {
+      scriptName(script);
+      if (typeof command !== "string") {
+        throw new TypeError("setScript(name, command): command must be a string");
+      }
+      return apply([{ op: "setScript", dir: this.dir, name: script, command }]);
+    }
+
+    /** Remove a script; no edit when it isn't there. */
+    removeScript(script: string) {
+      scriptName(script);
+      return apply([{ op: "removeScript", dir: this.dir, name: script }]);
     }
 
     toString(): string {

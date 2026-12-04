@@ -17,6 +17,19 @@ export const files = Object.freeze({
   },
 });
 
+function packageOnly(): never {
+  throw new Error(
+    'packageFiles is not available on the Node.js host yet: run the workflow with the codemod CLI, or test it with { host: "quickjs" }',
+  );
+}
+
+/** The workflow package's own files: the CLI's for now. */
+export const packageFiles = Object.freeze({
+  read: (_path: string): string => packageOnly(),
+  exists: (_path: string): boolean => packageOnly(),
+  list: (_glob: string): string[] => packageOnly(),
+});
+
 // The whole-file changes `commitChanges()` takes: plain values, as in the
 // CLI (crates/codemod-sandbox/src/sandbox/engine/target_files.rs).
 

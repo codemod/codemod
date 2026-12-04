@@ -44,6 +44,9 @@ const PATH_SHIM_MODULE: &str = "codemod-internal:path";
 /// `codemod/ast-grep` in the body and TypeScript workflows' isolates
 /// (`js/ast_grep.ts`): the native module, and `astGrep`.
 pub(crate) const AST_GREP_MODULE: &str = "codemod-internal:ast-grep";
+/// `codemod/semantic` in the workflow body (`js/semantic.ts`): the native
+/// module, and `languageServer`.
+pub(crate) const SEMANTIC_MODULE: &str = "codemod-internal:semantic";
 /// `installSkill`, for the translation of workflow.yaml's `install-skill`
 /// steps (`js/yaml_steps.ts`). Only runs of a workflow.yaml have it.
 pub(crate) const YAML_STEPS_MODULE: &str = "codemod-internal:yaml-steps";
@@ -812,12 +815,14 @@ pub(crate) fn execute(built: &Built, run: Arc<RunContext>) -> Result<Ending, Run
         .map_err(|e| RunError::Runtime(format!("cannot resolve imports: {e}")))?;
     let mut builtins = BuiltinResolver::default()
         .with_module(AST_GREP_MODULE)
+        .with_module(SEMANTIC_MODULE)
         .with_module(ORCHESTRATOR_MODULE)
         .with_module(SEMVER_MODULE)
         .with_module(crate::tasks::isolate::ASK_MODULE);
     let mut builtin_sources = BuiltinLoader::default()
         .with_module(FLOW_MODULE, crate::js::workflow_module())
         .with_module(AST_GREP_MODULE, crate::js::ast_grep_module())
+        .with_module(SEMANTIC_MODULE, crate::js::semantic_module())
         .with_module(DEPS_MODULE, crate::js::deps_module())
         .with_module(GIT_MODULE, crate::js::git_module())
         .with_module(AI_MODULE, crate::js::ai_module())
@@ -837,7 +842,10 @@ pub(crate) fn execute(built: &Built, run: Arc<RunContext>) -> Result<Ending, Run
             codemod_sandbox::sandbox::engine::target_files::WorkflowFsResolver(false),
             // The body's codemod modules: `codemod/<name>`, or `codemod:<name>`.
             CodemodModuleResolver::new(&["ast-grep", "semantic", "workflow", "deps", "git", "ai"])
-                .providing(vec![("ast-grep", AST_GREP_MODULE.to_string())]),
+                .providing(vec![
+                    ("ast-grep", AST_GREP_MODULE.to_string()),
+                    ("semantic", SEMANTIC_MODULE.to_string()),
+                ]),
             BodyPathResolver,
             llrt_resolver,
             builtins,

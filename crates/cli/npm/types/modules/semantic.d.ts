@@ -17,6 +17,7 @@
  */
 declare module "codemod:semantic" {
   import type { Rule, SgNode, SgRoot, TypesMap } from "codemod:ast-grep";
+  import type { Skippable, Task } from "codemod:workflow";
 
   /** A language an analysis covers. @experimental */
   export type AnalysisLanguage = "typescript" | "tsx" | "javascript" | "jsx" | "python" | "rust";
@@ -761,4 +762,60 @@ declare module "codemod:semantic" {
    * ```
    */
   export function publicSpecifiers(root: SgRoot | SgNode): string[];
+
+  // ------------------------------------------------------ languageServer ---
+
+  /**
+   * A language's tooling, as steps. Only `format` for now; later language
+   * server features go on this object too.
+   * @experimental
+   */
+  export interface LanguageServer {
+    /**
+     * Formats only these files (paths relative to the target) with the
+     * repository's configured formatter, as a step. The formatter is the one
+     * set up at the target's root: oxfmt, prettier or biome, declared in the
+     * root package.json, with its config at the root, and installed in
+     * `node_modules/.bin`. Without one, prettier's defaults when prettier is
+     * installed; nothing is ever downloaded. When none (or more than one) is
+     * set up, nothing is formatted and the result says why. Only the files
+     * the formatter handles, and that exist, are given to it; lockfiles never
+     * are. It asks for approval as a shell command does (`--approve=shell`);
+     * a dry run skips it.
+     *
+     * @example
+     * await step("Format what the migration wrote", languageServer("typescript").format(paths));
+     */
+    format(paths: readonly string[]): Task<Skippable<FormatResult>>;
+  }
+
+  /**
+   * What `languageServer(language).format(paths)` did. In a dry run the
+   * step's result is `{ skipped: true }`.
+   * @experimental
+   */
+  export interface FormatResult {
+    /** The formatter that ran; null when none ran (`reason` says why). */
+    formatter: "oxfmt" | "prettier" | "biome" | null;
+    /** The files given to it: those of `paths` it formats and that exist. */
+    files: string[];
+    /** Why nothing was formatted, when `formatter` is null. */
+    reason?: string;
+  }
+
+  /**
+   * The language server of `language`: its tooling, as steps of the
+   * workflow body. The language picks the toolchain, not the files:
+   * `"typescript"`, `"tsx"`, `"javascript"` and `"jsx"` (also `"ts"` and
+   * `"js"`) use the JavaScript formatters. Other languages fail the step for
+   * now. Unlike the analyses, it works on the Node.js host too; inside a
+   * step or callback it throws.
+   *
+   * @example
+   * import { step } from "codemod/workflow";
+   * import { languageServer } from "codemod/semantic";
+   * await step("Format", languageServer("typescript").format(["src/app.tsx", "package.json"]));
+   * @experimental
+   */
+  export function languageServer(language: string): LanguageServer;
 }

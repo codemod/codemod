@@ -4122,7 +4122,8 @@ fn formatter_repo(package: &str, config: &str, bin: &str) -> Harness {
 
 #[cfg(unix)]
 const FORMAT: &str = r#"
-import { step, languageServer } from "codemod/workflow";
+import { step } from "codemod/workflow";
+import { languageServer } from "codemod/semantic";
 export default async function main() {
   return step(languageServer("typescript").format(["src/a.ts", "src/b.txt", "src/missing.ts", "src/a.ts", "pnpm-lock.yaml", "../out.ts"]));
 }
@@ -4199,7 +4200,8 @@ fn format_of_another_language_fails_the_step() {
     let h = Harness::new();
     let error = output(&h.start(
         r#"
-import { step, languageServer } from "codemod/workflow";
+import { step } from "codemod/workflow";
+import { languageServer } from "codemod/semantic";
 export default async function main() { await step(languageServer("python").format(["a.py"])); }
 "#,
         Value::Null,
@@ -4219,7 +4221,8 @@ fn format_paths_are_checked_when_the_task_is_built() {
     let h = Harness::new();
     let error = output(&h.start(
         r#"
-import { step, languageServer } from "codemod/workflow";
+import { step } from "codemod/workflow";
+import { languageServer } from "codemod/semantic";
 export default async function main() { await step(languageServer("typescript").format("a.ts" as any)); }
 "#,
         Value::Null,
@@ -4229,4 +4232,146 @@ export default async function main() { await step(languageServer("typescript").f
         error.contains("paths must be an array of file paths"),
         "{error}"
     );
+}
+
+#[test]
+fn language_server_is_imported_from_codemod_semantic() {
+    let h = Harness::new();
+    let error = h.build_error(
+        r#"
+import { step, languageServer } from "codemod/workflow";
+export default async function main() { await step(languageServer("typescript").format([])); }
+"#,
+    );
+    assert!(
+        error.contains(r#"'languageServer' moved to "codemod/semantic""#),
+        "{error}"
+    );
+}
+
+#[test]
+fn language_server_only_starts_steps_from_the_body_and_callbacks_keep_the_analyses() {
+    let h = Harness::new();
+    h.write("a.ts", "const a = 1;\nconsole.log(a);\n");
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import { languageServer, symbols } from "codemod/semantic";
+export default async function main() {
+  const found = await step(forEachFile("a.ts", (file) => typeof symbols("typescript").definition.get));
+  let error = "";
+  try {
+    await step(() => { languageServer("typescript"); });
+  } catch (e) {
+    error = (e as Error).message;
+  }
+  return { kind: found.outputs[0], error };
+}
+"#,
+        Value::Null,
+    );
+    let result = output(&report).unwrap();
+    assert_eq!(result["kind"], "function");
+    assert!(
+        result["error"]
+            .as_str()
+            .unwrap()
+            .contains("languageServer() can only be called in the workflow body"),
+        "{result}"
+    );
+}
+
+// ── packageFiles of codemod/files ────────────────────────────────────────
+
+#[test]
+fn package_files_reads_the_workflow_packages_own_files() {
+    let h = Harness::new();
+    h.write("a.ts", "a\n");
+    h.bundle_file("templates/a.txt", "template a\n");
+    h.bundle_file("templates/nested/b.txt", "template b\n");
+    h.bundle_file("node_modules/x/c.txt", "dependency\n");
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import { packageFiles } from "codemod/files";
+export default async function main() {
+  const read = await step("Read", () => ({
+    text: packageFiles.read("templates/a.txt"),
+    exists: [packageFiles.exists("templates/a.txt"), packageFiles.exists("templates/missing.txt"), packageFiles.exists("templates")],
+    list: packageFiles.list("templates/**/*.txt"),
+    all: packageFiles.list("**/*.txt"),
+  }));
+  const each = await step(forEachFile("a.ts", () => packageFiles.read("./templates/nested/b.txt")));
+  const errors: string[] = [];
+  for (const path of ["../outside.txt", "/etc/hosts", "node_modules/x/c.txt", "templates/missing.txt"]) {
+    errors.push(await step(() => { try { packageFiles.read(path); return "read"; } catch (e) { return (e as Error).message; } }));
+  }
+  return { ...read, each: each.outputs, errors };
+}
+"#,
+        Value::Null,
+    );
+    let result = output(&report).unwrap();
+    assert_eq!(result["text"], "template a\n");
+    assert_eq!(result["exists"], json!([true, false, false]));
+    assert_eq!(
+        result["list"],
+        json!(["templates/a.txt", "templates/nested/b.txt"])
+    );
+    assert_eq!(
+        result["all"],
+        json!(["templates/a.txt", "templates/nested/b.txt"])
+    );
+    assert_eq!(result["each"], json!(["template b\n"]));
+    let errors = result["errors"].as_array().unwrap();
+    for error in &errors[..3] {
+        assert!(
+            error
+                .as_str()
+                .unwrap()
+                .contains("must be relative to the package and stay inside it"),
+            "{error}"
+        );
+    }
+    assert!(
+        errors[3]
+            .as_str()
+            .unwrap()
+            .contains("no such file in the package"),
+        "{}",
+        errors[3]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn package_files_does_not_follow_symlinks_out_of_the_package() {
+    let h = Harness::new();
+    h.write("secret.txt", "secret\n");
+    std::fs::create_dir_all(h.bundle.path().join("templates")).unwrap();
+    std::os::unix::fs::symlink(
+        h.target.path().join("secret.txt"),
+        h.bundle.path().join("templates/link.txt"),
+    )
+    .unwrap();
+    let report = h.start(
+        r#"
+import { step } from "codemod/workflow";
+import { packageFiles } from "codemod/files";
+export default async function main() {
+  return step(() => {
+    let read = "";
+    try { read = packageFiles.read("templates/link.txt"); } catch (e) { read = (e as Error).message; }
+    return { read, list: packageFiles.list("**/*") };
+  });
+}
+"#,
+        Value::Null,
+    );
+    let result = output(&report).unwrap();
+    assert!(
+        result["read"].as_str().unwrap().contains("stay inside it"),
+        "{result}"
+    );
+    assert_eq!(result["list"], json!(["workflow.ts"]));
 }

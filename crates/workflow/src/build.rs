@@ -545,6 +545,10 @@ const MOVED_TO_AST_GREP: &[&str] = &["astGrep"];
 /// Exports that moved from `codemod/workflow` to `codemod/ai`.
 const MOVED_TO_AI: &[&str] = &["agent"];
 
+/// Exports that moved from `codemod/workflow` to `codemod/semantic` (in
+/// 2.1, before either was released there).
+const MOVED_FROM_WORKFLOW_TO_SEMANTIC: &[&str] = &["languageServer"];
+
 /// The build error for importing `jssgTransform` in a workflow file. Files
 /// it imports may still: a 1.x transform that calls it runs through
 /// `jssgFile`, and only there does it run (js/ast_grep.ts).
@@ -608,6 +612,8 @@ fn moved_from_workflow(name: &str) -> Option<&'static str> {
         Some(AST_GREP_MODULE)
     } else if MOVED_TO_AI.contains(&name) {
         Some(AI_MODULE)
+    } else if MOVED_FROM_WORKFLOW_TO_SEMANTIC.contains(&name) {
+        Some(SEMANTIC_MODULE)
     } else {
         None
     }

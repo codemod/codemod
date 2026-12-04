@@ -10,7 +10,6 @@ import {
   fail,
   forEachFile,
   http,
-  languageServer,
   shard,
   shell,
   sleep,
@@ -24,6 +23,9 @@ import {
 } from "codemod/workflow";
 import { branch, commit, pullRequest, type PullRequestOptions } from "codemod/git";
 import { agent } from "codemod/ai";
+import { languageServer } from "codemod/semantic";
+// @ts-expect-error languageServer is in codemod/semantic
+import { languageServer as oldLanguageServer } from "codemod/workflow";
 // @ts-expect-error agent moved to codemod/ai
 import { agent as oldAgent } from "codemod/workflow";
 // @ts-expect-error installSkill was removed: skill packages keep workflow.yaml's install-skill step

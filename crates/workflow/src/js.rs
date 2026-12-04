@@ -54,6 +54,16 @@ javascript! {
     pub(crate) fn ast_grep_module = include_str!("js/ast_grep.ts"), "ast_grep.ts"
 }
 javascript! {
+    /// `codemod/semantic` in the workflow body: the native module, and
+    /// `languageServer` from the orchestrator.
+    pub(crate) fn semantic_module = include_str!("js/semantic.ts"), "semantic.ts"
+}
+javascript! {
+    /// `codemod/semantic` in TypeScript workflows' isolates: the native
+    /// module, and `languageServer` as an error (it starts steps).
+    pub(crate) fn isolate_semantic_module = include_str!("js/isolate_semantic.ts"), "isolate_semantic.ts"
+}
+javascript! {
     /// `codemod/git` in the workflow body: `branch`, `commit` and
     /// `pullRequest`.
     pub(crate) fn git_module = include_str!("js/git.ts"), "git.ts"

@@ -12,7 +12,7 @@ description: "Ask where a value comes from, where it goes, who calls a function,
 These analyses answer questions about **values and calls**, so a codemod can decide whether a
 rewrite is safe before it makes it. They are all in `codemod/semantic`. Most are **lookups**: a
 read-only map from a node to the edges that leave it; the rest are functions of a node or a file
-(`mutations(node)`, `resolveExport(root, ...)`, ...).
+(`mutations(node)`, `resolveExport(root, ...)`, ...). The module also has `languageServer(language)`, whose `format(paths)` is a step of the workflow body: see [Formatting files](/community/workflows/reference#formatting-files).
 
 | Question | Ask |
 | --- | --- |

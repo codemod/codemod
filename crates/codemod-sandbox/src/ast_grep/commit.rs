@@ -270,10 +270,15 @@ impl Request {
         check: bool,
     ) -> std::result::Result<Vec<Committed>, String> {
         let mut committed = Vec::new();
-        // Whole-file changes first: the edits are checked against them.
+        // Whole-file changes first: the edits are checked against them. A
+        // path is deleted at most once, and otherwise used once: as a move's
+        // source, or as a move's destination or a created file. A deleted
+        // path may also be one destination or created file, which replaces
+        // the file.
+        let mut deleted: Vec<&str> = Vec::new();
         let mut touched: Vec<&str> = Vec::new();
-        let once = |touched: &[&str], path: &str, what: &str| -> std::result::Result<(), String> {
-            if touched.contains(&path) {
+        let once = |taken: &[&str], path: &str, what: &str| -> std::result::Result<(), String> {
+            if taken.contains(&path) {
                 return Err(format!(
                     "'{path}' is {what} and also created, moved or deleted in the same commit"
                 ));
@@ -281,14 +286,15 @@ impl Request {
             Ok(())
         };
         for path in &self.deletes {
-            once(&touched, path, "deleted")?;
+            once(&deleted, path, "deleted")?;
             if workspace.text(path).is_none() {
                 return Err(format!("deleteFile('{path}'): there is no such file"));
             }
-            touched.push(path);
+            deleted.push(path);
         }
         for (from, to) in &self.moves {
             once(&touched, from, "moved")?;
+            once(&deleted, from, "moved")?;
             once(&touched, to, "a move's destination")?;
             if workspace.text(from).is_none() {
                 return Err(format!("moveFile('{from}', '{to}'): there is no such file"));

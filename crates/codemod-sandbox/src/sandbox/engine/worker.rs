@@ -109,6 +109,9 @@ pub struct WorkerOptions<R> {
     ///
     /// [`COMPAT_GRAPH_MARK`]: super::quickjs_adapters::COMPAT_GRAPH_MARK
     pub compat_entry: Option<String>,
+    /// The workflow package's directory, read-only through `packageFiles`
+    /// of `codemod/files`. `None`: `packageFiles` throws.
+    pub package_directory: Option<PathBuf>,
 }
 
 /// A JSSG runtime kept alive across calls. Run code in it with
@@ -247,6 +250,10 @@ impl Worker {
             options.target_directory,
             file_changes.pending.clone().unwrap_or_default(),
         );
+        let package_files = options
+            .package_directory
+            .clone()
+            .map(super::target_files::PackageFiles::new);
         let installed: Result<(), String> = async_with!(context => |ctx| {
             let store = || -> rquickjs::Result<()> {
                 let fail = |e: String| rquickjs::Error::new_from_js_message("userdata", "worker", e);
@@ -267,6 +274,10 @@ impl Worker {
                     .map_err(|e| fail(format!("{e:?}")))?;
                 ctx.store_userdata(files)
                     .map_err(|e| fail(format!("{e:?}")))?;
+                if let Some(package) = &package_files {
+                    ctx.store_userdata(package.clone())
+                        .map_err(|e| fail(format!("{e:?}")))?;
+                }
                 ctx.store_userdata(llm.clone())
                     .map_err(|e| fail(format!("{e:?}")))?;
                 ctx.store_userdata(hooks_for_ctx.clone())
@@ -419,6 +430,7 @@ mod tests {
             pending_files: None,
             legacy_fs: false,
             compat_entry: None,
+            package_directory: None,
         };
         // Only this test harness installs LLRT timers to exercise shutdown.
         Worker::new_inner(options, true).await.unwrap()

@@ -23,6 +23,26 @@ declare module "codemod:files" {
   export const files: Readonly<Files>;
 
   /**
+   * The workflow package's own files (the directory of workflow.ts),
+   * read-only: templates and data it ships. Paths are relative to the
+   * package; absolute paths, `..` out of it, symlinks and `node_modules`
+   * are not part of it. Inside a function step, a forEachFile callback or its
+   * reducer; not on the Node.js host yet.
+   *
+   * @example
+   * const layout = packageFiles.read("templates/layout.tsx");
+   * @experimental
+   */
+  export const packageFiles: Readonly<{
+    /** Read a UTF-8 file of the package. Throws if it is missing or outside the package. */
+    read(path: string): string;
+    /** Whether a path names an existing file. */
+    exists(path: string): boolean;
+    /** Matching file paths, relative to the package, sorted by path. */
+    list(glob: string): string[];
+  }>;
+
+  /**
    * A whole-file change for `commitChanges()` from `codemod/workflow`.
    *
    * @experimental

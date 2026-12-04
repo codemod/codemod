@@ -824,6 +824,56 @@ export default async function main() {
 }
 
 #[test]
+fn scripts_are_read_set_and_removed_with_other_edits_to_the_manifest() {
+    let h = fixture("single");
+    h.write(
+        "package.json",
+        "{\n  \"name\": \"single\",\n  \"scripts\": {\n    \"dev\": \"next dev\",\n    \"lint\": \"next lint\",\n    \"odd\": 1\n  },\n  \"dependencies\": {\n    \"chalk\": \"^4.1.2\"\n  }\n}\n",
+    );
+    let report = h.start(
+        r#"
+import { step } from "codemod/workflow";
+import { dependencies } from "codemod/deps";
+export default async function main() {
+  return step("Scripts", () => {
+    const deps = dependencies();
+    const before = { ...deps.package(".").scripts };
+    const set = deps.package(".").setScript("dev", "vite dev");
+    deps.package(".").setScript("start", "vite preview");
+    deps.package(".").removeScript("lint");
+    const none = deps.package(".").removeScript("missing");
+    deps.add("vite", "^7.0.0", { kind: "dev" });
+    return { before, set, none, after: deps.package(".").scripts, kinds: deps.edits.map((e) => e.kind) };
+  });
+}
+"#,
+        Value::Null,
+    );
+    let result = output(&report).unwrap();
+    assert_eq!(
+        result["before"],
+        json!({ "dev": "next dev", "lint": "next lint" })
+    );
+    assert_eq!(
+        result["set"],
+        json!([{ "file": "package.json", "package": ".", "name": "dev", "kind": "script", "from": "next dev", "to": "vite dev" }])
+    );
+    assert_eq!(result["none"], json!([]));
+    assert_eq!(
+        result["after"],
+        json!({ "dev": "vite dev", "start": "vite preview" })
+    );
+    assert_eq!(
+        result["kinds"],
+        json!(["script", "script", "script", "dev"])
+    );
+    assert_eq!(
+        h.read("package.json"),
+        "{\n  \"name\": \"single\",\n  \"scripts\": {\n    \"dev\": \"vite dev\",\n    \"odd\": 1,\n    \"start\": \"vite preview\"\n  },\n  \"dependencies\": {\n    \"chalk\": \"^4.1.2\"\n  },\n  \"devDependencies\": {\n    \"vite\": \"^7.0.0\"\n  }\n}\n"
+    );
+}
+
+#[test]
 fn dependencies_runs_inside_steps_not_in_the_body() {
     let h = fixture("single");
     let report = h.start(
