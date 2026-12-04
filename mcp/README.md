@@ -5,9 +5,12 @@ A local MCP server with two tools:
 - **`search({ query })`**: how the agent learns the APIs. Searches the 2.1 type declarations
   (`crates/cli/npm/types/modules/*.d.ts`), the `repo.*` helpers and `docs/community/**`. It
   returns signatures, short docs, docs sections and one example.
-- **`execute({ code, target, apply?, allow?, approve?, resume? })`**: runs the agent's code as the
-  body of a workflow's `main` in the 2.1 workflow runtime (`codemod workflow run`). It returns
-  `output`, logs, notices, errors and the diff.
+- **`execute({ code, target, apply?, sandbox?, allow?, approve?, resume? })`**: runs the agent's
+  code as the body of a workflow's `main` in the 2.1 workflow runtime (`codemod workflow run`).
+  It returns `output`, logs, notices, errors and the diff, one per file. Three modes:
+  - **Dry run** (the default): nothing is written.
+  - **Sandbox**: changes go to a throwaway copy, and commands run there.
+  - **Apply**: writes to the target.
 
 The aim is for this server to replace an agent's built-in file and shell tools for **coding work
 in a repository**: reading and searching code, navigating symbols, editing source and config,
@@ -46,6 +49,8 @@ Test (an SDK client over stdio; every target is a scratch git repo it creates):
 
 ```bash
 CODEMOD_CLI=/path/to/codemod-2.1 node test/client.mjs [--mid <scratch git repo>]
+# the trackActivity rename, one call per step, on a scratch copy of codemod-app
+CODEMOD_CLI=/path/to/codemod-2.1 node test/smoke-rename.mjs <scratch codemod-app> --new
 ```
 
 ## `execute`
@@ -55,20 +60,28 @@ execute({
   code: string,            // body of main(ctx), or a whole workflow.ts with `export default`
   target: string,          // absolute path of the repo to run on
   apply?: boolean,         // default false: dry run, nothing written, diff returned
+  sandbox?: boolean,       // apply to a throwaway copy and run commands there; target untouched
+  keepSandbox?: boolean,   // keep the copy and return its path
   allow?: ("shell" | "network" | "ai")[],   // default none
   approve?: true | string[],                // answers approval() questions, e.g. ["approval:1"]
   resume?: string,         // run id of a saved apply run paused at an approval
   emitWorkflow?: boolean,  // also return the generated workflow.ts
-  timeoutSeconds?: number, // default 300
+  timeoutSeconds?: number, // default 900
 })
 // → { status: "succeeded" | "failed" | "pending" | "refused" | "error" | "timeout",
-//     dry_run, applied, run_id, output, error, diff: { files, text } | null,
+//     dry_run, sandbox?, applied, run_id, output, error, diff: { files, text } | null,
 //     logs?, notices?, pending?: { question, message, how_to_continue },
 //     refused?: { question, capability, what, fix }, timing_ms }
 ```
 
-**Bindings.** Code can use these namespaces without imports. The server rewrites them to named
-imports (see "Where the runtime had to be bent"), so the generated file is a plain `workflow.ts`:
+**Bindings.** Code can use these namespaces without imports, and they stay bound when the code has
+its own imports.
+- The server rewrites them to named imports (see "Where the runtime had to be bent"), so the
+  generated file is a plain `workflow.ts`.
+- Bare names of those modules (`step`, `forEachFile`, `parse`, `symbols`, `commitChanges`, …) are
+  imported when the code uses them without importing or declaring them. A few names too generic
+  to guess are skipped: `number`, `list`, `code`, `replace`, `remove`, `join`, …
+- Imports are merged and deduped; `codemod:x` and `codemod/x` count as one module.
 
 | Namespace | Module | e.g. |
 | --- | --- | --- |
@@ -80,7 +93,51 @@ imports (see "Where the runtime had to be bent"), so the generated file is a pla
 | `deps` | `codemod/deps` | `deps.dependencies` |
 | `ai` | `codemod/ai` | `ai.ask`, `ai.agent` |
 | `git` | `codemod/git` | `git.branch`, `git.commit` |
-| `repo` | prototype helpers, inlined | `repo.read`, `repo.list`, `repo.grep`, `repo.astSearch`, `repo.edit`, `repo.write`, `repo.move`, `repo.remove`, `repo.sh` |
+| `repo` | prototype helpers, inlined | `repo.read`, `repo.list`, `repo.grep`, `repo.astSearch`, `repo.defs`, `repo.edit`, `repo.write`, `repo.move`, `repo.remove`, `repo.sh`, `repo.git.status`, `repo.git.diff` |
+
+`repo.list`, `repo.grep`, `repo.astSearch` and `repo.defs` skip git-ignored paths. On every call
+that uses them, the server passes in the target's ignored paths (`git ls-files -o -i --directory`,
+cached for 15 s) as exclude globs. 2.1's explicit globs walk `node_modules` and other ignored
+directories (see the runtime findings below).
+
+**Sandbox** (`sandbox: true`): the run applies to a copy of the target, runs commands there, and
+returns the diff and the command results. The copy is deleted after the call unless `keepSandbox`
+is set. It lives in `<state dir>/sandboxes/<id>/tree`, not inside the target, for two reasons:
+- A copy inside the target would be walked by the target's own tools (tsc, vitest, linters,
+  watchers), and not all of them read `.gitignore`.
+- It would need an ignore entry the user didn't write.
+
+The state dir is under tmpdir, on the same APFS volume as the user's checkouts, so files are
+cloned copy-on-write. What goes in the copy:
+- **Copied:** every file git doesn't ignore, as it is on disk (dirty or not); ignored files
+  (`.env`, generated files) and small ignored directories; and `.git`. For a linked worktree, its
+  per-worktree git dir is copied, and objects and refs stay shared and are only read. Git
+  commands in the copy never touch the target's index.
+- **Linked:** ignored `node_modules` and `.pnpm-store` directories are symlinks to the target's.
+  Cloning codemod-app's 270k `node_modules` files took 52 s. A command that writes into
+  `node_modules` writes into the real one, so sandbox runs turn off pnpm's pre-run install check
+  (`verifyDepsBeforeRun`) and set pnpm to offline. Without that, `pnpm exec` tried to reinstall
+  through the links: 43 s, and it failed.
+- **Left out:** build caches (`.next`, `.turbo`, `.cache`, `.swc`, `target`, `coverage`).
+- **Not a git repo:** the whole directory is cloned.
+
+Creating a sandbox takes 0.09 s on the fixture and 1.7–1.9 s on codemod-app (5,156 files plus a
+5,540-file `.git`).
+
+**Commands.** `repo.sh(command, { timeout, cwd, env, tail, check })`:
+- Returns `{ exitCode, stdout, stderr }` and keeps the last `tail` characters of each (default
+  6000; `truncated: true` when it cut).
+- Stops the command at `timeout` (default `10m`).
+- Commands get the server's environment: PATH and HOME are passed through, and HOME is isolated
+  only when the server's own environment is (as in the tests).
+- A run's logs keep their start and their end, so a test summary isn't cut off.
+
+**Git.** `repo.git.status()` and `repo.git.diff({ paths, stat, cached })` need no `allow`:
+- In a dry run they return the repository on disk, taken just before the run; the run's own
+  changes are in `diff`.
+- In sandbox and apply runs they run as shell steps, and the server approves only these exact
+  read-only commands: `git status --porcelain=v1 --branch` and
+  `git --no-pager diff --no-color --no-ext-diff [--cached] [--stat] [-- safe paths]`.
 
 Normal imports work too (`import { symbols } from "codemod/semantic"`) and are hoisted. A name the
 code imports itself shadows the namespace of the same name.
@@ -100,7 +157,15 @@ code imports itself shadows the namespace of the same name.
   - In an apply run, the run is left `awaiting-approval` in the run store, and the result says to
     call `execute({ resume: run_id, approve: [...] })`. Finished steps are not redone.
 - `apply: true` approves the CLI's uncommitted-changes question: an agent works in a dirty tree,
-  and `apply` is its explicit request to write there.
+  and `apply` is its explicit request to write there. A sandbox approves it for its copy.
+- `sandbox` and `apply` can't be combined. Shell in a sandbox still needs `allow: ["shell"]`.
+
+**Diffs.** Each changed file gets one whole-run diff, in every mode.
+- Dry runs use 2.1's `run_diff` events.
+- Apply and sandbox runs only get per-step `step_diff` events, so the server rebuilds each file's
+  original by undoing its step diffs from the final contents, last first. It then diffs original
+  against final with `git diff --no-index` (`src/rundiff.mjs`).
+- If a diff doesn't undo cleanly, the server falls back to the per-step diffs, labelled.
 
 ## Example agent session
 
@@ -151,66 +216,138 @@ These are taken from `test/client.mjs`, and every call passes.
 
 | Built-in | `execute` equivalent | Status |
 | --- | --- | --- |
-| **Read** (a file, a line range) | `repo.read(path, { offset, limit })` | Works (helper). Prototype-only: needs to ship as a runtime API (e.g. `files.read` with a range, usable without wrapping in `step`). |
-| **Glob** | `repo.list("src/**/*.ts")` (`files.list` in a step) | Works. `.gitignore` is respected; there is no way to include ignored files. |
-| **Grep** (text, regex) | `repo.grep(pattern, { regex, glob, ignoreCase })` | Works (helper over `forEachFile`, one JS callback per file; 0.34 s over 190 TS files). Needs an engine-side grep API for big repos (`containing` prefilters plain text only). |
-| **Grep** (AST pattern) | `repo.astSearch("useState($A)", { language })`, or `forEachFile(glob, astGrep(rule, { findings: true }))` | Works. Findings come as byte ranges; the helper turns them into lines. |
-| **Symbol navigation** (no built-in equivalent) | `semantic.symbols(lang).definition/references`, `semantic.callGraph(lang).callers` | Works, inside a step. The 2.1 API is node-based: getting the node for "the function named X" takes a `parse` + `find`. A `symbols.byName(...)`-style entry point would cut that. |
-| **Edit** (exact string replace, any file type) | `repo.edit(path, old, new, { replaceAll })` | Works (helper: `forEachFile` + `file.write(text, { check: false })`). Needs a runtime API: there is no plain-text edit in 2.1. AST edits (`astEdit`, `commitChanges`) work for code. |
-| **Write** (create / overwrite) | `repo.write(path, text)`; `files.createFile` + `commitChanges` | Works. Needs API: overwrite takes `forEachFile`, because `commitChanges([deleteFile(p), createFile(p, …)])` is rejected even though its doc says a commit may delete and recreate a file. |
-| **Move / delete** | `repo.move`, `repo.remove` (`moveFile`/`deleteFile` + `commitChanges`) | Works. |
-| **Bash: tests and scripts** | `repo.sh("pnpm test")` with `apply: true, allow: ["shell"]` | Works, but needs a runtime mode: dry runs skip commands, so running tests forces `apply: true`, and there is no way to test dry-run edits before writing them. |
-| **Bash: git status / diff** | `repo.sh("git status --short")` (shell); the run's own diff comes back in every result | Needs API: `codemod/git` has only `branch`/`commit`/`pullRequest` (and only with `--managed-git`). Read-only `git.status()`/`git.diff()` should not need the shell capability. |
-| **Several of the above at once** | one `execute` with many awaits | Works, and this is where `execute` beats single-shot tools: read + edit + test + status in one call (0.9 s). |
+| **Read** (a file, a line range) | `repo.read(path, { offset, limit })` | Works (helper). Needs a runtime API to ship (`files.read` with a range, usable without wrapping in `step`). |
+| **Glob** | `repo.list("src/**/*.ts")` | Works (helper), skipping git-ignored paths. Lists text files only (it walks with `forEachFile`): raw `files.list` walks `node_modules`. Needs API: an ignore-aware `files.list`. |
+| **Grep** (text, regex) | `repo.grep(pattern, { regex, glob, ignoreCase })` | Works (helper), skipping ignored paths: 0.43–0.53 s on codemod-app (was 10.8–12.9 s). Needs an engine-side grep API for big repos (`containing` prefilters plain text only). |
+| **Grep** (AST pattern) | `repo.astSearch("useState($A)", { language? })` | Works. Without `language` it tries typescript, tsx and javascript, each on its own files. Says why when nothing matches. |
+| **Go to definition by name** | `repo.defs("trackActivity")` | Works (helper, kind-based rule, no pattern to get wrong). 0.28–0.37 s on codemod-app. |
+| **Symbol navigation** (no built-in equivalent) | `semantic.symbols(lang).definition/references`, `semantic.callGraph(lang).callers` | Works, inside a step. Node-based: you need the name node (`parse` + `find`, or a pattern without `export`). |
+| **Edit** (exact string replace, any file type) | `repo.edit(path, old, new, { replaceAll })` | Works (helper). Needs a runtime API: there is no plain-text edit in 2.1. AST edits (`astEdit`, `commitChanges`) work for code. |
+| **Write** (create / overwrite) | `repo.write(path, text)` | Works (helper). Needs API: overwrite takes `forEachFile`, because `commitChanges([deleteFile(p), createFile(p, …)])` is rejected. |
+| **Move / delete** | `repo.move`, `repo.remove` | Works. |
+| **Bash: tests, scripts, lint** | `repo.sh("pnpm vitest run …", { timeout })` with `sandbox: true` (test before writing) or `apply: true`, plus `allow: ["shell"]` | Works. Sandbox mode is in the MCP, not the runtime: a 2.1 run can't apply to a copy itself. |
+| **Bash: git status / diff** | `repo.git.status()`, `repo.git.diff({ stat, paths, cached })` | Works without the shell grant. Needs API: `codemod/git` has only `branch`/`commit`/`pullRequest`. |
+| **Several of the above at once** | one `execute` with many awaits | Works, and this is where `execute` beats single-shot tools. Read + edit + test + status took one call (0.9 s); rename + lint + leftover grep + status in a sandbox on codemod-app took one call (3.8 s). |
 
-### Gaps that block replacing the built-in tools for coding
+### Gaps that still block replacing the built-in tools for coding
 
-1. **Latency per call.** About 0.2 s of every call is starting the CLI and building the
-   workflow; the steps themselves take a few ms. Built-in Read/Grep are much faster. A warm
-   engine would fix this (see the numbers below).
-2. **Dry-run by default vs running tests.** Commands never run in a dry run. A mode that applies
-   the run's changes to a throwaway copy (a git worktree or an overlay of the target) and runs the
-   commands there would let an agent test an edit before writing it, which the agent's own loop
-   needs.
-3. **No plain-text edit API, and reads only inside steps.** Both are bridged by inlined helpers.
-   They should become runtime APIs (`files.edit`, `files.read` with ranges) so the same code works
-   in a real `workflow.ts`. Today the `repo.*` helpers exist only inside `execute`.
-4. **No git read APIs.** Status and diff go through the shell capability.
-5. **Apply runs return per-step diffs.** 2.1 emits `run_diff` (the whole run) only for dry runs;
-   apply runs emit `step_diff` per step, so a file changed by two steps appears twice.
-6. **No state between calls.** Each call is a new run. Values (a parsed index, a list of nodes)
-   cannot be kept between calls, except as JSON the agent passes back in its code.
+1. **Latency per call.** Every call spends about 0.2 s starting the CLI and building the
+   workflow; the steps themselves take a few ms. A sandbox adds 1.7–1.9 s on codemod-app. A warm
+   engine would fix the first (numbers below). A sandbox kept between calls, refreshed instead
+   of rebuilt, would fix the second.
+2. **The helpers are not runtime APIs.** `repo.*` exists only inside `execute`, so this code
+   doesn't run unchanged in a real `workflow.ts`. The runtime needs:
+   - `files.read` with ranges, callable outside a step;
+   - a text edit;
+   - an ignore-aware `files.list`;
+   - read-only `git.status`/`git.diff`.
+3. **Ignored files in the runtime.** `files.list` and explicit `forEachFile`/`astGrep` globs walk
+   git-ignored directories (`node_modules`, `.turbo`). The server works around it per call.
+4. **No state between calls.** Each call is a new run. Values (a parsed index, a list of nodes)
+   can't be kept between calls, except as JSON the agent passes back in its code.
+5. **Sandbox fidelity.** `node_modules` is shared through symlinks. A test that writes into
+   `node_modules` (a cache) writes into the real one, and cross-package imports resolve through
+   the links into the *target's* sibling packages (pnpm workspace links are relative to the real
+   path), so an edit in package A isn't seen by package B's tests in the sandbox. A mode that
+   clones `node_modules` too is exact but slow (52 s on codemod-app).
 
-### Latency (this Mac, under other load)
+## Runtime findings (2.1 @ 78bdb916)
+
+**`export function f(...)` patterns match the export statement.** This is what broke the A/B
+rename. `export function trackActivity($$$) { $$$ }` matches codemod-app's `activity-tracker.ts`
+through every API (`find`, `findAll`, `astGrep` rules, ts and tsx). The node it returns is the
+`export_statement`, whose `.field("name")` is `null`. Passing that to
+`symbols(...).references.get(name)` throws "expected an SgNode", and a guarded `?.` silently
+finds nothing. Leave `export` out (`function trackActivity($$$) { $$$ }` matches exported
+functions too), or take `.field("declaration")`. This is engine behaviour, not a bug: the guide in
+`search` and the server instructions now say so, and `repo.defs(name)` avoids patterns
+altogether. Two more ways to get zero matches, both documented:
+- Parse a `.ts` file as `javascript` (type annotations become errors).
+- Call `parse(text)` without a language, which throws.
+
+**Bug: an incomplete pattern throws an error `try`/`catch` can't catch.** Minimal repro (run with
+`codemod workflow run -w repro.ts --target <any dir> --dry-run --no-interactive`):
+
+```ts
+import { step } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+
+export default async function main() {
+  return await step("incomplete pattern", () => {
+    try {
+      return parse("typescript", "function f(a) { return 1; }").root().findAll("function f($$$ARGS) $BODY").length;
+    } catch (e) {
+      return "caught: " + String(e);
+    }
+  });
+}
+// Expected: "caught: <an error saying the pattern is not a complete node>"
+// Actual:   the step fails with "Exception generated by quickjs: Uninitialized\"uninitialized\""
+//           (or "[uninitialized]"); the catch block never runs.
+```
+
+**Bug: explicit globs walk git-ignored directories.** On codemod-app, `files.list("**/*")` returns
+277,252 paths, 270,914 of them under `node_modules`, and takes 9 s. `forEachFile("**/*", …)` skips
+`node_modules` but reads `.turbo/cache` and other ignored directories: 1,602 binary files in one
+grep. `forEachFile({ language: "typescript" })` with no `include` respects `.gitignore`, and takes
+0.5 s for the same search. The reference docs say `.gitignore` is respected.
+
+**Bug: `commitChanges([deleteFile(p), createFile(p, text)])` is rejected** ("is created and also
+created, moved or deleted in the same commit"), although its doc says a new file may exist when
+the same commit deletes it.
+
+**Apply runs report per-step diffs only** (`step_diff`), with no `run_diff`. The MCP merges them.
+
+**Semantic references don't include object keys in mocks.** The rename found 26 references in 10
+files and missed `trackActivity: vi.fn()` in `entity-html-urls.test.ts` (a `vi.mock` factory's
+object key). That's arguably correct, but a rename needs a text grep afterwards; the guide's
+rename recipe says so.
+
+### Latency
+
+Fixture and mid-size repo (scratch copy of this repo's TS packages, 190 TS files); ranges come
+from several test runs, some with other heavy work on this Mac:
 
 | Call | Time per call |
 | --- | --- |
 | `codemod workflow run` of a trivial workflow (CLI alone, no MCP) | 0.20–0.21 s |
-| `execute` trivial read, fixture repo | 0.19–0.31 s (median of 5: 0.19 s on a quiet run, 0.31 s under load) |
-| `execute` trivial read, mid-size repo (scratch copy of this repo's TS packages, 190 TS files) | 0.19–0.28 s |
-| `execute` `semantic.callGraph` callers for 5 functions, same repo | 0.23–0.45 s |
-| `execute` text grep over `**/*.ts`, same repo | 0.20–0.34 s |
-| `search` | ≤ 0.04 s (index of 847 entries built in ~30 ms) |
+| `execute` trivial read, fixture | 0.19–0.31 s |
+| `execute` trivial read, mid-size repo | 0.19–0.28 s |
+| `execute` `semantic.callGraph` callers for 5 functions, mid-size repo | 0.23–0.45 s |
+| `execute` sandbox: edit + `npm test` + git status, fixture | 1.0 s (sandbox 0.09 s) |
+| `search` | ≤ 0.06 s |
 
-The ranges come from two test runs: one while other heavy work was running on this Mac, and a
-quieter one.
+The trackActivity rename on a scratch copy of codemod-app, one call per step, run with
+`test/smoke-rename.mjs`. "Before" is the server at f6120822; "after" is this one:
+
+| Call | Before | After |
+| --- | --- | --- |
+| search "rename a function across files" | 28–64 ms | 29–39 ms |
+| `repo.grep("trackActivity")` | 12.1–12.9 s | 0.43–0.53 s |
+| `repo.astSearch` of the definition | 0.53–0.86 s | 0.45–0.47 s |
+| semantic references (26) | 1.66 s | 1.3–1.9 s |
+| rename, dry run (10 files) | 1.33 s | 1.27–1.42 s |
+| `repo.defs("trackActivity")` | n/a | 0.28–0.37 s |
+| rename in a sandbox + `pnpm exec oxlint` on the 10 files + leftover grep + git status | n/a | 3.8 s (sandbox 1.7–1.9 s; 43.6 s before pnpm's install check was turned off) |
 
 Inside a run, a read step takes 3–6 ms. A warm engine process, kept between calls and holding
 the parsed workflow runtime and the semantic index, would make trivial calls ~10–30 ms (an
-estimate: step time plus JSON-RPC), and repeated semantic lookups would stop paying for the
-index each call. That is the difference between replacing Read/Grep and not.
+estimate: step time plus JSON-RPC), and repeated semantic lookups would stop paying for the index
+each call (1.3–1.9 s here). That is the difference between replacing Read/Grep and not.
 
 ## Where the runtime had to be bent
 
 | Rule in 2.1 | What the prototype does |
 | --- | --- |
 | `files.*` and semantic lookups in the workflow body are build errors ("use it inside step(() => ...)") | The `repo.*` helpers wrap each read in a step. Agents writing raw APIs get the build error, mapped to their own line (`code:L:C`). |
-| `import * as workflow from "codemod/workflow"` is a build error, and `workflow.step(() => …)` through an object fails at run time ("write the function inline") because the build finds callbacks by imported name | The server rewrites `ns.member` to named imports before running. |
-| Helpers that call `step()` with a callback must be in the workflow file ("callbacks are only extracted from the workflow file") | The helpers are inlined into the generated file (prefixed `__repo_`). |
+| `import * as workflow from "codemod/workflow"` is a build error, and `workflow.step(() => …)` through an object fails at run time ("write the function inline") because the build finds callbacks by imported name | The server rewrites `ns.member` to named imports, and imports bare `step`/`forEachFile`/… the code uses. |
+| Helpers that call `step()` with a callback must be in the workflow file ("callbacks are only extracted from the workflow file") | The helpers are inlined into the generated file (prefixed `__repo_`), with three constants the server computes: ignored-path globs, dry run or not, and a git snapshot. |
+| Explicit globs walk ignored directories | The server passes the target's ignored paths in as exclude globs. |
 | No plain-text edit; `commitChanges` rejects delete + create of the same path | `repo.edit`/`repo.write` use `forEachFile` + `file.write(text, { check: false })`. |
-| Dry runs skip `shell` | `repo.sh` needs `apply: true`. A dry run with a shell step returns a notice. |
-| Apply runs stop at a dirty tree (uncommitted-changes question) | `apply: true` approves it. |
+| Dry runs skip `shell` | `sandbox: true` runs commands on a copy; `apply: true` on the target. A dry run with a shell step returns a notice. |
+| Apply runs stop at a dirty tree (uncommitted-changes question) | `apply: true` approves it, and so does a sandbox for its copy. |
 | An `approval()` in a dry run exits 1 without `--control` | `--control stdio` + `stop`/`later` give a clean `pending` result. |
+| Apply runs emit per-step diffs only | The server merges them into one diff per file. |
 
 ## Prototype-only
 
@@ -223,13 +360,17 @@ index each call. That is the difference between replacing Read/Grep and not.
   pile up there too.
 - `search` uses word scoring with a hand-written synonym list. It knows nothing about registry
   codemods or node types yet.
-- Output is truncated at fixed sizes (output 20k chars, diff 30k, logs 6k).
+- Output is truncated at fixed sizes (output 20k chars, diff 30k, logs 2k head + 6k tail, `repo.sh` 6k tail per stream).
+- Sandboxes live under the state dir and are deleted after each call (`keepSandbox` keeps one; nothing cleans those up).
+- The server loads its modules once. A running server picks up `repo.ts` edits (it re-reads that file per call) but not
+  changes to the other modules: restart it after updating. `repo.ts` falls back when the constants a newer server
+  injects are missing.
 - The approval/refusal mapping covers the 2.1 question ids it saw (`shell`, `http`, `agent*`,
   `approval`, `uncommitted-changes`). Any other id is rejected.
 
 ## Open design questions
 
-1. **Warm engine between calls.** Options:
+1. **Warm engine and warm sandbox between calls.** Options:
    - A long-lived `codemod mcp` process that hosts the runtime in-process: a QuickJS isolate per
      call, with semantic indexes cached per target and invalidated by file mtimes or watching.
    - The Node host (`codemod/host`), which already runs workflows in-process; but it has no
@@ -243,9 +384,14 @@ index each call. That is the difference between replacing Read/Grep and not.
    - Should dry runs be resumable, perhaps as a saved "plan" that `apply` later commits exactly,
      instead of re-running? That would also give "preview, then apply the same diff" without the
      two runs drifting.
-3. **Testing before writing.** Should `execute` get a sandbox mode (apply to a worktree or
-   overlay, run `shell` there, return the diff plus the command results)? This is the missing
-   piece for an agent's edit-test loop under dry-run-by-default.
+3. **Testing before writing.** The prototype's sandbox lives in the MCP: it is a copy plus an
+   apply run.
+   - Should the runtime own it instead, so `codemod workflow run --sandbox` means the same thing
+     everywhere (CI, the CLI, `execute_cloud`)?
+   - How exact should it be? Symlinked `node_modules` is fast but shares caches and
+     cross-package links with the target; a full clone is exact but slow.
+   - Should a passing sandbox run be promotable to the target as-is, instead of re-running with
+     `apply`?
 4. **Text edits and ranged reads as real APIs.** Is `files.edit(path, old, new)` /
    `files.read(path, { lines })` the right shape, and may they be called outside a step (reads
    recorded like steps)? Otherwise every agent call pays for the step ceremony.

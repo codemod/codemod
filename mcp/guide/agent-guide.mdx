@@ -1,0 +1,94 @@
+---
+title: "codemod MCP: working in a repository"
+---
+
+Recipes for `execute`, searched by `search` along with the API declarations.
+
+## Find where a name is declared
+
+`repo.defs(name)` finds functions, classes, methods, variables, interfaces, types and enums by
+name in JavaScript and TypeScript files. Parameters, return types, generics, `async` and `export`
+do not matter.
+
+```ts
+return await repo.defs("trackActivity");
+// [{ path: "packages/api/src/models/core/activity-tracker.ts", line: 16, kind: "function_declaration", exported: true, text: "export function trackActivity(" }]
+```
+
+## ast-grep pattern gotchas: language and complete nodes
+
+- Parse with the file's language: `.ts` is `typescript`, `.tsx` is `tsx`, `.js`/`.jsx` is
+  `javascript`. `parse({ path, text })` and `parse(file)` pick it from the extension. A
+  TypeScript file parsed as `javascript` has errors wherever there are type annotations, and a
+  pattern then silently matches nothing.
+- `repo.astSearch(pattern)` without `language` tries typescript, tsx and javascript, each on its
+  own files. With `language`, only that grammar's files are searched.
+- A pattern that starts with `export` matches the `export_statement`, not the declaration:
+  `root.find("export function f($$$) { $$$ }").field("name")` is `null`, so a lookup on it
+  (`symbols(...).references.get(name)`) finds nothing or throws "expected an SgNode". Leave
+  `export` out (`function f($$$) { $$$ }` also matches exported functions), or take
+  `.field("declaration")` first.
+- A pattern must parse as one complete node. `function f($$$) { $$$ }` matches any declaration
+  of `f`, with any parameters (destructured, typed, trailing commas) and no return type.
+  `function f($$$) $BODY` is not a complete node: in 2.1 it fails the step with
+  `[uninitialized]`, and `try`/`catch` does not catch it.
+- A function with a return type needs it in the pattern: `function f($$$): $T { $$$ }`. Or use a
+  rule: `{ rule: { kind: "function_declaration", has: { field: "name", regex: "^f$" } } }`.
+
+## Rename a symbol across files
+
+Find the declaration's name node, then every reference to it with `symbols`, and commit all the
+edits at once. Dry run first: the result's `diff` shows every file.
+
+```ts
+const path = "packages/api/src/models/core/activity-tracker.ts";
+return await step("rename trackActivity", () => {
+  const root = parse({ path, text: files.read(path) }).root();
+  // No `export` in the pattern: it would match the export statement, which has no name field.
+  const name = root.find("function trackActivity($$$) { $$$ }")?.field("name");
+  if (!name) throw new Error("declaration not found");
+  const uses = symbols("typescript").references.get(name) ?? [];
+  commitChanges([name.replace("recordActivity"), ...uses.map((use) => use.node.replace("recordActivity"))]);
+  return { references: uses.length };
+});
+```
+
+Text mentions outside code (docs, YAML) are not references: find them with `repo.grep` and change
+them with `repo.edit`.
+
+## Test an edit before writing it: sandbox
+
+`execute({ code, target, sandbox: true, allow: ["shell"] })` applies the run's changes to a
+throwaway copy of the target and runs commands there, then deletes the copy. The result has the
+diff and each command's exit code and output. The target is not touched. When it passes, run the
+same code with `apply: true`.
+
+```ts
+await repo.edit("src/config.ts", "retries: 3", "retries: 5");
+const test = await repo.sh("pnpm vitest run src/config.test.ts", { timeout: "5m" });
+return { exitCode: test.exitCode, tail: test.stdout };
+```
+
+The copy has every file git does not ignore, and `.git`. `node_modules` directories are links to
+the target's. Build caches (`.next`, `.turbo`, `target`) are left out.
+
+## Run tests, scripts and long commands
+
+`repo.sh(command, { timeout, cwd, env, tail, check })` runs a command in the target and returns
+`{ exitCode, stdout, stderr }`, keeping the end of long output (`tail`, default 6000 characters).
+It needs `allow: ["shell"]` and `sandbox: true` or `apply: true`: dry runs skip commands. The
+command gets the server's environment (PATH, HOME). A command that runs past `timeout` (default
+`10m`) is stopped; raise the call's `timeoutSeconds` (default 900) for long ones too.
+
+## Git status and diff without the shell
+
+`repo.git.status()` and `repo.git.diff({ paths, stat, cached })` run read-only git and need no
+grant. In a dry run they show the repository on disk before the run; the run's own changes are in
+the result's `diff`. In sandbox and apply runs they run after the changes.
+
+## Ignored files
+
+`repo.list`, `repo.grep`, `repo.astSearch` and `repo.defs` skip git-ignored paths (the server
+passes them in). Raw `files.list("**/*")` and `forEachFile("**/*", ...)` in 2.1 do not: on a
+pnpm monorepo `files.list("**/*")` returns every file under `node_modules`. `forEachFile` with
+`{ language }` and no `include` respects `.gitignore`.
