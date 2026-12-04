@@ -1,6 +1,6 @@
 // The definition and references lookups through barrel re-exports: named,
 // `export *` (twice), renamed, and `import` + `export { x }`.
-import { symbols } from "codemod:ast-grep";
+import { symbols } from "codemod:semantic";
 import { equal, onFile, test } from "./spec.js";
 export { run as default } from "./spec.js";
 

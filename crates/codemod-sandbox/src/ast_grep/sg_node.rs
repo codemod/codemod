@@ -349,7 +349,7 @@ impl<'js> SgRootRjs<'js> {
     /// What `name` (`"default"` for the default export) of `module` lands
     /// on, following re-exports: a `definition()`-shaped object, or null.
     /// `module` is a specifier resolved from this root's file, or a path.
-    #[qjs(rename = "resolveExport")]
+    #[qjs(skip)]
     pub fn resolve_export(
         &self,
         ctx: Ctx<'js>,
@@ -406,7 +406,7 @@ impl<'js> SgRootRjs<'js> {
     /// The specifiers other packages can import this file with (its
     /// package's name and `exports` subpaths that resolve to it); empty when
     /// it is not part of its package's public API.
-    #[qjs(rename = "publicSpecifiers")]
+    #[qjs(skip)]
     pub fn public_specifiers(&self, ctx: Ctx<'js>) -> Result<Vec<String>> {
         #[cfg(not(feature = "native"))]
         {
@@ -430,7 +430,7 @@ impl<'js> SgRootRjs<'js> {
     /// `window.y++`). Declarations alone (functions, classes, constants
     /// from literals) are not effects. A "may" answer: an unresolved call
     /// counts, even if it is pure.
-    #[qjs(rename = "hasTopLevelEffects")]
+    #[qjs(skip)]
     pub fn has_top_level_effects(&self, ctx: Ctx<'js>) -> Result<bool> {
         #[cfg(not(feature = "native"))]
         {
@@ -1736,7 +1736,7 @@ impl<'js> SgNodeRjs<'js> {
     /// `options.after` (an SgNode in the same file) keeps only the mutations
     /// that can run after that node. Returns an array of
     /// `{ node, root, kind, confidence, name, deferred, viaAlias }`.
-    #[qjs(rename = "mutations")]
+    #[qjs(skip)]
     pub fn mutations(&self, ctx: Ctx<'js>, options: Opt<Value<'js>>) -> Result<Value<'js>> {
         #[cfg(not(feature = "native"))]
         {

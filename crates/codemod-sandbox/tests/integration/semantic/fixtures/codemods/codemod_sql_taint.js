@@ -2,7 +2,7 @@
 // query: `db.query("... id = " + id)` becomes `db.query("... id = ?", [id])`.
 // Only queries whose text depends on the request (`req`), as a crawl of the
 // sources lookup finds, are rewritten.
-import { crawl, dataflow } from "codemod:ast-grep";
+import { crawl, dataflow } from "codemod:semantic";
 
 // Split a "..." + x + "..." chain or a template literal into SQL text and parameters.
 function parameterize(node, out = { sql: "", params: [] }) {

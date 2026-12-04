@@ -1,5 +1,5 @@
 // The importers lookup: every place that refers to a module, by kind.
-import { symbols } from "codemod:ast-grep";
+import { symbols } from "codemod:semantic";
 import { equal, test } from "./spec.js";
 export { run as default } from "./spec.js";
 

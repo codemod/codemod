@@ -1,6 +1,6 @@
 // An overloaded function resolves to its implementation, not to the first
 // signature. Found by comparing with Jelly on solid-router (createAsync).
-import { callGraph, crawl } from "codemod:ast-grep";
+import { callGraph, crawl } from "codemod:semantic";
 import { equal, test } from "./spec.js";
 export { run as default } from "./spec.js";
 

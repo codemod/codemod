@@ -1,7 +1,7 @@
 // The symbols and dataflow lookups within one TypeScript file, in file
 // scope: definitions and references, type-annotated names, and type
 // positions.
-import { crawl, dataflow, symbols } from "codemod:ast-grep";
+import { crawl, dataflow, symbols } from "codemod:semantic";
 import { equal, includes, test, throws } from "./spec.js";
 export { run as default } from "./spec.js";
 

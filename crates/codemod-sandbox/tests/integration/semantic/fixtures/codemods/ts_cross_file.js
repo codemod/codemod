@@ -1,6 +1,6 @@
 // The definition and references lookups across files, in workspace scope,
 // with the importing file processed before the codemod runs.
-import { symbols } from "codemod:ast-grep";
+import { symbols } from "codemod:semantic";
 import { equal, test } from "./spec.js";
 export { run as default } from "./spec.js";
 

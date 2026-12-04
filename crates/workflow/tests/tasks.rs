@@ -2664,7 +2664,8 @@ fn callback_lookups_see_the_workspace_and_semantic_analysis_is_ignored() {
         format!(
             r#"
 import {{ step, forEachFile }} from "codemod/workflow";
-import {{ parse, symbols }} from "codemod/ast-grep";
+import {{ parse }} from "codemod/ast-grep";
+import {{ symbols }} from "codemod/semantic";
 export default async function main() {{
   const found = await step(forEachFile({{ include: "src/lib.ts", language: "typescript"{options} }}, (file) => {{
     const name = parse(file).root().find({{ rule: {{ kind: "identifier", inside: {{ kind: "function_declaration" }} }} }});
@@ -2695,7 +2696,7 @@ export default async function main() {{
     });
     assert_eq!(
         warning.as_deref(),
-        Some("warning: forEachFile's `semanticAnalysis` is ignored: lookups always see the workspace; `root` is now `symbols(lang, { root })`; `types: \"ts7\"` is now importing `types` from codemod/ast-grep")
+        Some("warning: forEachFile's `semanticAnalysis` is ignored: lookups always see the workspace; `root` is now `symbols(lang, { root })`; `types: \"ts7\"` is now importing `types` from codemod/semantic")
     );
 }
 
@@ -2711,7 +2712,8 @@ fn importing_types_turns_on_the_checker() {
     let report = h.start(
         r#"
 import { step, forEachFile } from "codemod/workflow";
-import { parse, types } from "codemod/ast-grep";
+import { parse } from "codemod/ast-grep";
+import { types } from "codemod/semantic";
 export default async function main() {
   const found = await step(forEachFile({ include: "src/**/*.ts", language: "typescript" }, (file) => {
     const value = parse(file).root().find({ rule: { pattern: "console.log($A)" } }).getMatch("A");
@@ -2760,7 +2762,7 @@ fn semantic_analysis_reads_only_the_target() {
             &format!(
                 r#"
 import {{ step, forEachFile }} from "codemod/workflow";
-import {{ symbols }} from "codemod/ast-grep";
+import {{ symbols }} from "codemod/semantic";
 export default async function main() {{
   await step(forEachFile({{ include: "src/b.ts", language: "typescript" }}, () => {{ symbols("typescript", {{ root: "{root}" }}); }}));
 }}
@@ -2778,7 +2780,8 @@ export default async function main() {{
     let report = h.start(
         r#"
 import { step, forEachFile } from "codemod/workflow";
-import { parse, symbols } from "codemod/ast-grep";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
 export default async function main() {
   const found = await step(forEachFile({ include: "src/b.ts", language: "typescript" }, (file) => {
     const call = parse(file).root().find({ rule: { pattern: "helper()" } });

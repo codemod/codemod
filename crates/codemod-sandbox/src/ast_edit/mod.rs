@@ -19,9 +19,6 @@ const EXPORTS: &[&str] = &[
     "insertAfter",
     "ensureImport",
     "freshName",
-    "createFile",
-    "moveFile",
-    "deleteFile",
 ];
 
 pub struct AstEditModule;

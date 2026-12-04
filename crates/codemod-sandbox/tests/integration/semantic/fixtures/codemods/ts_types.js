@@ -1,7 +1,7 @@
 // With the TypeScript 7 checker: calls resolve through the receiver's type
 // (a class, or an interface's implementations), and the typeOf lookup gives
 // the checker's type of an expression. Needs CODEMOD_TS_API.
-import { callGraph, crawl, types } from "codemod:ast-grep";
+import { callGraph, crawl, types } from "codemod:semantic";
 import { equal, test } from "./spec.js";
 export { run as default } from "./spec.js";
 

@@ -8,3 +8,12 @@ import { aiTasks } from "codemod-internal:orchestrator";
 export { ask, choice, list, number, yesNo } from "codemod-internal:ask";
 
 export const { agent } = aiTasks;
+
+/** `generate` asks the LLM from a step; the body says where to call it. */
+export function generate(): Promise<never> {
+  return Promise.reject(
+    new Error(
+      "generate() works inside a function step or a forEachFile callback, not in the workflow body",
+    ),
+  );
+}

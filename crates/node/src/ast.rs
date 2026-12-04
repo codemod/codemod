@@ -2,9 +2,9 @@
 //! methods, matchers and languages as the engine's QuickJS binding
 //! (`codemod-sandbox`'s `sg_node.rs`).
 //!
-//! Roots parsed here have no semantic provider: `mutations()` and the root's
-//! module queries throw, and so do the analyses (`callGraph()`, `symbols()`,
-//! ...) that `codemod/ast-grep` exports on this host.
+//! Roots parsed here have no semantic provider: `codemod/semantic`'s analyses
+//! and queries (`callGraph()`, `symbols()`, `mutations()`, ...) throw on this
+//! host (`crates/cli/npm/src/runtime/semantic.mts`).
 
 use std::str::FromStr;
 use std::sync::Arc;
@@ -177,24 +177,6 @@ impl SgRoot {
         Err(Error::from_reason(
             "root.write() is for files found through symbols(lang).definition or .references, which roots parsed in a forEachFile callback have none of; call file.write(text) for the callback's file",
         ))
-    }
-
-    /// Throws: module resolution needs the semantic provider.
-    #[napi]
-    pub fn public_specifiers(&self) -> Result<Vec<String>> {
-        Err(no_semantic_provider("publicSpecifiers"))
-    }
-
-    /// Throws: it uses the call graph, which needs the semantic provider.
-    #[napi]
-    pub fn has_top_level_effects(&self) -> Result<bool> {
-        Err(no_semantic_provider("hasTopLevelEffects"))
-    }
-
-    /// Throws: module resolution needs the semantic provider.
-    #[napi]
-    pub fn resolve_export(&self, _module: String, _name: String) -> Result<Option<Value>> {
-        Err(no_semantic_provider("resolveExport"))
     }
 }
 
@@ -514,22 +496,6 @@ impl SgNode {
             && outer.start <= inner.start
             && inner.end <= outer.end
     }
-
-    /// Throws: roots parsed in Node have no semantic provider, and an empty
-    /// answer would read as "never changed".
-    #[napi]
-    pub fn mutations(&self, _options: Option<Value>) -> Result<Vec<Value>> {
-        Err(no_semantic_provider("mutations"))
-    }
-}
-
-/// Why a data-flow or call-graph query cannot run on this host, and what to do.
-fn no_semantic_provider(method: &str) -> Error {
-    Error::from_reason(format!(
-        "{method}() is not available on the Node.js host yet: roots parsed here have no \
-         semantic provider. Run the workflow with the codemod CLI (`npx codemod workflow run`), \
-         or test it with `{{ host: \"quickjs\" }}`."
-    ))
 }
 
 /// A root's file, canonicalized (so `/var/...` and `/private/var/...` agree), or "".

@@ -1,5 +1,5 @@
 // Analyses as values: built-in lookups, lookup(edges), crawl() and join().
-import { callGraph, crawl, join, lookup } from "codemod:ast-grep";
+import { callGraph, crawl, join, lookup } from "codemod:semantic";
 import { equal, test, throws } from "./spec.js";
 export { run as default } from "./spec.js";
 

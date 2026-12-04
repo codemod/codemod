@@ -10,8 +10,7 @@ use serde_json::Value;
 const IMPORTS: &str = r#"
 import { step, forEachFile, commitChanges } from "codemod/workflow";
 import { parse } from "codemod/ast-grep";
-import { files } from "codemod/files";
-import { createFile, moveFile, deleteFile } from "codemod/ast-edit";
+import { files, createFile, moveFile, deleteFile } from "codemod/files";
 "#;
 
 /// Another file's root, as the step started.

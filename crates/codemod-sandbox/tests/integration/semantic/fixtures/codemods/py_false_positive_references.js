@@ -1,7 +1,7 @@
 // The references lookup only reaches modules that import the name from the
 // module that declares it: really_imports.py imports my_var from app, so it
 // is among app.py's references and not among models.py's.
-import { symbols } from "codemod:ast-grep";
+import { symbols } from "codemod:semantic";
 import { equal, onFile, test } from "./spec.js";
 export { run as default } from "./spec.js";
 

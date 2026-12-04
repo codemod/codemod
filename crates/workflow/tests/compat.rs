@@ -956,7 +956,7 @@ export default function transform() { return null; }
 #[test]
 fn a_yaml_transform_gets_semantic_analysis_and_dry_run_as_before() {
     let transform = r#"
-import { symbols } from "codemod:ast-grep";
+import { symbols } from "codemod:semantic";
 
 export default function transform(root: any, options: any) {
   const use = root.root().find({ rule: { pattern: "console.log($A)" } });
@@ -996,7 +996,7 @@ export default function transform(root: any, options: any) {
 #[test]
 fn a_yaml_transform_that_imports_types_gets_the_checker() {
     let transform = r#"
-import { types } from "codemod:ast-grep";
+import { types } from "codemod:semantic";
 export default function transform(root: any) {
   const use = root.root().find({ rule: { pattern: "console.log($A)" } });
   return { edit: null, data: types("typescript").typeOf.get(use.getMatch("A")) ?? null };

@@ -1,7 +1,8 @@
 // Data flow and the call graph in JavaScript: the sources and uses lookups,
 // crawls over them, mutations(), the callees and callers lookups, node
 // identity, and the errors a mistaken query throws.
-import { callGraph, crawl, dataflow, parse, symbols } from "codemod:ast-grep";
+import { parse } from "codemod:ast-grep";
+import { callGraph, crawl, dataflow, mutations, symbols } from "codemod:semantic";
 import { equal, excludes, includes, onFile, test, throws } from "./spec.js";
 export { run as default } from "./spec.js";
 
@@ -315,7 +316,7 @@ onFile("cart.js", () => {
       })
       .field("name");
   const audit = (root) => find(root, "audit(total)");
-  const mutations = (list) =>
+  const summary = (list) =>
     list.map(
       (m) =>
         m.kind +
@@ -328,7 +329,7 @@ onFile("cart.js", () => {
     );
 
   test("mutations include calls, escapes, writes through an alias and deferred writes", (root) => {
-    equal(mutations(declared(root, "items").mutations()), [
+    equal(summary(mutations(declared(root, "items"))), [
       'method-call:likely items.push({ sku: "gift" })',
       "escape:maybe sum(items)",
       "method-call:likely:alias snapshot.sort(byPrice)",
@@ -337,26 +338,24 @@ onFile("cart.js", () => {
   });
 
   test("mutations after a node leave out the ones before it, not deferred ones", (root) => {
-    equal(mutations(declared(root, "items").mutations({ after: audit(root) })), [
+    equal(summary(mutations(declared(root, "items"), { after: audit(root) })), [
       "method-call:likely:alias snapshot.sort(byPrice)",
       "property-write:definite:deferred items.length = 0",
     ]);
   });
 
   test("a reassignment is a mutation", (root) => {
-    equal(mutations(declared(root, "count").mutations({ after: audit(root) })), [
+    equal(summary(mutations(declared(root, "count"), { after: audit(root) })), [
       "reassign:definite count = count + coupons.length",
     ]);
   });
 
   test("a value only handed to a call is not mutated after it", (root) => {
-    equal(declared(root, "total").mutations({ after: audit(root) }), []);
+    equal(mutations(declared(root, "total"), { after: audit(root) }), []);
   });
 
   test("an escape has a null name, not undefined", (root) => {
-    const escape = declared(root, "items")
-      .mutations()
-      .find((m) => m.kind === "escape");
+    const escape = mutations(declared(root, "items")).find((m) => m.kind === "escape");
     equal(escape.name, null);
   });
 
@@ -374,12 +373,12 @@ onFile("cart.js", () => {
   test("mutations({ after }) asks for an edge's node", async (root) => {
     const items = find(root, "items");
     const edge = dataflow("javascript").sources.get(items)[0];
-    await throws(() => items.mutations({ after: edge }), "pass its `.node`");
+    await throws(() => mutations(items, { after: edge }), "pass its `.node`");
   });
 
   test("mutations({ after }) rejects a node of another file", async (root) => {
     const other = parse("javascript", "audit(total)").root();
-    await throws(() => find(root, "items").mutations({ after: other }), "not in this node's file");
+    await throws(() => mutations(find(root, "items"), { after: other }), "not in this node's file");
   });
 
   test("crawl takes undefined options", async (root) => {
@@ -406,13 +405,13 @@ onFile("cart.js", () => {
 
   test("mutations of a literal throw: it is not a variable", async (root) => {
     await throws(
-      () => find(root, '"gift"').mutations(),
+      () => mutations(find(root, '"gift"')),
       "mutations() on `string`: this is not a variable",
     );
   });
 
   test("mutations of a member ask about its object", async (root) => {
-    await throws(() => find(root, "cart.items").mutations(), "for `a.b`, ask about `a`");
+    await throws(() => mutations(find(root, "cart.items")), "for `a.b`, ask about `a`");
   });
 
   test("a member's property answers for the member", (root) => {
@@ -526,9 +525,9 @@ onFile("patterns.js", () => {
 
   test("each destructuring assignment is a reassignment", (root) => {
     equal(
-      member(root, "variable_declarator", "name", "first")
-        .mutations()
-        .map((m) => m.kind + " " + m.node.text()),
+      mutations(member(root, "variable_declarator", "name", "first")).map(
+        (m) => m.kind + " " + m.node.text(),
+      ),
       [
         'reassign [first, second = "none"] = pair(req.query.id)',
         "reassign [first]",

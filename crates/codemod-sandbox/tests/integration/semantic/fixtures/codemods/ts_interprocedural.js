@@ -9,7 +9,7 @@
 // through; one reached without entering a call, at every caller's argument.
 // Forward: a crawl of the uses lookup plus a lookup from each argument to
 // the parameter it binds.
-import { callGraph, crawl, dataflow, lookup } from "codemod:ast-grep";
+import { callGraph, crawl, dataflow, lookup } from "codemod:semantic";
 import { excludes, includes, equal, test } from "./spec.js";
 export { run as default } from "./spec.js";
 

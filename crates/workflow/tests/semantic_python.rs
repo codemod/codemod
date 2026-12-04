@@ -25,7 +25,8 @@ fn type_of_is_what_ty_infers() {
     let report = h.start(
         r#"
 import { step, forEachFile } from "codemod/workflow";
-import { parse, types } from "codemod/ast-grep";
+import { parse } from "codemod/ast-grep";
+import { types } from "codemod/semantic";
 export default async function main() {
   const found = await step(forEachFile({ include: "shop/checkout.py" }, (file) => {
     const { typeOf } = types("python");
@@ -41,7 +42,8 @@ export default async function main() {
 
 const SAVE_CALLEES: &str = r#"
 import { step, forEachFile } from "codemod/workflow";
-import { parse, callGraph, types } from "codemod/ast-grep";
+import { parse } from "codemod/ast-grep";
+import { callGraph, types } from "codemod/semantic";
 export default async function main() {
   const found = await step(forEachFile({ include: "shop/checkout.py" }, (file) => {
     TYPES
@@ -83,7 +85,8 @@ fn crawling_importers_finds_every_file_that_depends_on_a_module() {
     let report = layers().start(
         r#"
 import { step, forEachFile } from "codemod/workflow";
-import { parse, symbols, crawl } from "codemod/ast-grep";
+import { parse } from "codemod/ast-grep";
+import { symbols, crawl } from "codemod/semantic";
 export default async function main() {
   const found = await step(forEachFile({ include: "app/db.py" }, async (file) => {
     const reached = await crawl(symbols("python").importers, [parse(file).root()]);
@@ -105,7 +108,8 @@ fn imports_land_on_the_modules_a_file_names_with_the_statement_as_site() {
     let report = layers().start(
         r#"
 import { step, forEachFile } from "codemod/workflow";
-import { parse, symbols } from "codemod/ast-grep";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
 export default async function main() {
   const found = await step(forEachFile({ include: "app/views.py" }, (file) => {
     const edges = symbols("python").imports.get(parse(file).root()) ?? [];
@@ -135,7 +139,7 @@ fn crawling_from_python_entry_points_reaches_what_routes_call_and_not_dead_code(
     let report = h.start(
         r#"
 import { step, forEachFile } from "codemod/workflow";
-import { callGraph, crawl, entryPoints } from "codemod/ast-grep";
+import { callGraph, crawl, entryPoints } from "codemod/semantic";
 export default async function main() {
   const found = await step(forEachFile({ include: "api/main.py" }, async () => {
     const live = await crawl(callGraph("python").callees, entryPoints("python"));
@@ -162,7 +166,8 @@ fn crawling_sources_stops_at_a_sanitizer_the_value_was_reassigned_through() {
     let report = h.start(
         r#"
 import { step, forEachFile } from "codemod/workflow";
-import { parse, dataflow, crawl } from "codemod/ast-grep";
+import { parse } from "codemod/ast-grep";
+import { dataflow, crawl } from "codemod/semantic";
 export default async function main() {
   const found = await step(forEachFile({ include: "shop/search.py" }, async (file) => {
     const root = parse(file).root();
@@ -208,7 +213,8 @@ fn definition_of_an_imported_name_lands_in_the_module_that_declares_it() {
     let report = signals().start(
         r#"
 import { step, forEachFile } from "codemod/workflow";
-import { parse, symbols } from "codemod/ast-grep";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
 export default async function main() {
   const found = await step(forEachFile({ include: "pkg/checkout.py" }, (file) => {
     const [def] = symbols("python").definition.get(parse(file).root().find("placed.send()").field("function").field("object")) ?? [];
@@ -227,7 +233,7 @@ fn join_by_default_joins_a_send_to_the_receiver_of_the_same_imported_signal() {
     let report = signals().start(
         r#"
 import { step } from "codemod/workflow";
-import { join } from "codemod/ast-grep";
+import { join } from "codemod/semantic";
 export default async function main() {
   return await step("join", () => {
     const sent = join({
@@ -254,7 +260,8 @@ fn crawling_callers_goes_past_a_module_level_decorator_which_has_no_callers() {
     let report = h.start(
         r#"
 import { step, forEachFile } from "codemod/workflow";
-import { parse, callGraph, crawl } from "codemod/ast-grep";
+import { parse } from "codemod/ast-grep";
+import { callGraph, crawl } from "codemod/semantic";
 export default async function main() {
   const found = await step(forEachFile({ include: "app.py" }, async (file) => {
     const send = parse(file).root().find({ rule: { kind: "function_definition", has: { field: "name", regex: "^send$" } } });
@@ -278,7 +285,8 @@ export default async function main() {
 
 const KEYWORD_CALL: &str = r#"
 import { step, forEachFile } from "codemod/workflow";
-import { parse, ANALYSIS } from "codemod/ast-grep";
+import { parse } from "codemod/ast-grep";
+import { ANALYSIS } from "codemod/semantic";
 export default async function main() {
   const found = await step(forEachFile({ include: "app.py" }, (file) => {
     const name = parse(file).root().find({ rule: { kind: "keyword_argument" } }).field("name");
@@ -329,7 +337,8 @@ fn a_type_with_an_unknown_part_is_no_type_unless_partial_is_asked() {
     let report = h.start(
         r#"
 import { step, forEachFile } from "codemod/workflow";
-import { parse, types } from "codemod/ast-grep";
+import { parse } from "codemod/ast-grep";
+import { types } from "codemod/semantic";
 export default async function main() {
   const found = await step(forEachFile({ include: "app.py" }, (file) => {
     const { typeOf } = types("python");

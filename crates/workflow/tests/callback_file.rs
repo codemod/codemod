@@ -153,7 +153,7 @@ fn commits_to_the_file_come_back_as_its_text_and_other_files_fail() {
     let callback = r#"
 import { parse } from "codemod/ast-grep";
 import { commitChanges } from "codemod/workflow";
-import { createFile } from "codemod/ast-edit";
+import { createFile } from "codemod/files";
 export default (file: any) => {
   const root = parse(file).root();
   commitChanges([root.find("var").replace("let")]);

@@ -284,7 +284,7 @@ pub(crate) fn warn_semantic_analysis(task: &TaskContext<'_>, option: Option<&Val
             .get("types")
             .is_some_and(|v| v.as_str() == Some("ts7"))
         {
-            moved.push("`types: \"ts7\"` is now importing `types` from codemod/ast-grep".into());
+            moved.push("`types: \"ts7\"` is now importing `types` from codemod/semantic".into());
         }
     }
     task.log(format!(
@@ -293,11 +293,11 @@ pub(crate) fn warn_semantic_analysis(task: &TaskContext<'_>, option: Option<&Val
     ));
 }
 
-/// The analyses `code` imports from `codemod/ast-grep`, by name or through
-/// a namespace (`sg.callGraph(...)`).
+/// The analyses `code` imports from `codemod/semantic`, by name or through
+/// a namespace (`semantic.callGraph(...)`).
 pub(crate) fn imported_analyses(code: &str) -> Vec<&'static str> {
     static IMPORT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r#"import\s+(?:type\s+)?([^;]*?)\s*from\s*["']codemod[/:]ast-grep["']"#)
+        regex::Regex::new(r#"import\s+(?:type\s+)?([^;]*?)\s*from\s*["']codemod[/:]semantic["']"#)
             .expect("a valid pattern")
     });
     let mut found = Vec::new();

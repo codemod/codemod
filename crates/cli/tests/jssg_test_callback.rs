@@ -144,7 +144,8 @@ fn semantic_analysis_resolves_definitions_in_a_callback() {
         dir.path(),
         "find.ts",
         r#"
-import { parse, symbols } from "codemod/ast-grep";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
 export default (file: any) => {
   const root = parse(file).root();
   const use = root.find({ rule: { pattern: "console.log($X)" } }).getMatch("X");
