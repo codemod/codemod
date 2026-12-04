@@ -344,6 +344,80 @@ fn upgrade_converts_the_package_and_the_result_runs_the_same() {
     assert_eq!(fixture.read("src/a.ts"), "let a = 1;\n");
 }
 
+/// A workflow written against 2.1's earlier module layout (and 2.0's
+/// deprecated `codemod/main` and `codemod/langs/*`): `workflow upgrade`
+/// moves its imports and rewrites the calls that changed with them, and the
+/// result builds.
+#[test]
+fn upgrade_moves_imports_to_the_2_1_module_layout() {
+    let fixture = Fixture::new();
+    fixture.package_file(
+        "workflow.ts",
+        r#"import { step, forEachFile, createFile } from "codemod/workflow";
+import { parse, symbols, type FlowMeta } from "codemod/ast-grep";
+import { files } from "codemod/files";
+import { moveFile } from "codemod/ast-edit";
+import type TSX from "codemod/langs/tsx";
+import { kind } from "codemod/main";
+
+export default async function workflow() {
+  await step("Go", forEachFile("src/**/*.ts", (file) => {
+    const root = parse<TSX>(file);
+    const node = root.root();
+    const meta: FlowMeta[] = [];
+    void [meta, kind, moveFile, symbols];
+    if (node.mutations({ after: node }).length > 0 && root.hasTopLevelEffects()) {
+      files.create("made.txt", "x");
+      createFile("other.txt", root.resolveExport("./a", "a")?.exportName ?? "");
+    }
+  }));
+}
+"#,
+    );
+    let output = upgrade(&fixture, &[]);
+    assert!(output.status.success(), "{}", text(&output));
+    let upgraded = fs::read_to_string(fixture.package.path().join("workflow.ts")).unwrap();
+    assert_eq!(
+        upgraded,
+        r#"import { step, forEachFile, commitChanges } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { files, createFile, moveFile } from "codemod/files";
+import type TSX from "codemod/ast-grep/langs/tsx";
+import { kind } from "codemod/ast-grep";
+import { symbols, type FlowMeta, mutations, hasTopLevelEffects, resolveExport } from "codemod/semantic";
+
+export default async function workflow() {
+  await step("Go", forEachFile("src/**/*.ts", (file) => {
+    const root = parse<TSX>(file);
+    const node = root.root();
+    const meta: FlowMeta[] = [];
+    void [meta, kind, moveFile, symbols];
+    if (mutations(node, { after: node }).length > 0 && hasTopLevelEffects(root)) {
+      commitChanges([createFile("made.txt", "x")]);
+      commitChanges([createFile("other.txt", resolveExport(root, "./a", "a")?.exportName ?? "")]);
+    }
+  }));
+}
+"#,
+        "{}",
+        text(&output)
+    );
+    assert!(text(&output).contains("TODO"), "{}", text(&output));
+
+    let package = fixture.package.path().to_str().unwrap();
+    let output = fixture.codemod(&["workflow", "validate", "-w", package]);
+    assert!(output.status.success(), "{}", text(&output));
+
+    // Upgraded once, there is nothing left to move.
+    let output = upgrade(&fixture, &[]);
+    assert!(output.status.success(), "{}", text(&output));
+    assert!(
+        text(&output).contains("Nothing to upgrade"),
+        "{}",
+        text(&output)
+    );
+}
+
 fn upgrade(fixture: &Fixture, extra: &[&str]) -> Output {
     let package = fixture.package.path().to_str().unwrap();
     fixture.codemod(&[&["workflow", "upgrade", package], extra].concat())
