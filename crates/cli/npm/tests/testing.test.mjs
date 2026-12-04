@@ -1619,7 +1619,8 @@ test("runCallback runs a callback file on fixtures as jssg test does", HOSTS.qui
 test("runCallback resolves definitions with semantic analysis", HOSTS.quickjs, async () => {
   const dir = scratch({
     "find.ts": `
-import { parse, symbols } from "codemod/ast-grep";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
 export default (file: any) => {
   const use = parse(file).root().find({ rule: { pattern: "console.log($X)" } }).getMatch("X");
   const [def] = symbols("typescript").definition.get(use) ?? [];
@@ -1641,7 +1642,8 @@ export default (file: any) => {
 test("runCallback answers data-flow and call-graph queries", HOSTS.quickjs, async () => {
   const dir = scratch({
     "flow.ts": `
-import { callGraph, crawl, dataflow, parse } from "codemod/ast-grep";
+import { parse } from "codemod/ast-grep";
+import { callGraph, crawl, dataflow } from "codemod/semantic";
 export default async (file: any) => {
   const root = parse(file).root();
   const arg = root.find({ rule: { pattern: "save($X)" } }).getMatch("X");
@@ -1686,7 +1688,8 @@ test("node: data-flow and call-graph queries say they need the CLI", HOSTS.node,
     scratch({
       "workflow.ts": `
 import { step, forEachFile } from "codemod/workflow";
-import { callGraph, parse } from "codemod/ast-grep";
+import { parse } from "codemod/ast-grep";
+import { callGraph } from "codemod/semantic";
 export default async function main() {
   await step("Callers", forEachFile("**/*.ts", (file) => {
     const fn = parse(file).root().find({ rule: { kind: "function_declaration" } })!;

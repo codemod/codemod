@@ -12,8 +12,10 @@ const MODULES: Readonly<Record<string, string>> = {
   "codemod:ai": "./ai.mjs",
   "codemod:files": "./files.mjs",
   "codemod:ast-grep": "./ast-grep.mjs",
+  "codemod:semantic": "./semantic.mjs",
   "codemod:runtime": "./runtime.mjs",
-  "codemod:llm": "./llm.mjs",
+  // Codemod 1.x's `codemod:llm`: `generate` is in `codemod/ai` now.
+  "codemod:llm": "./ai.mjs",
   // What workflows `codemod workflow upgrade` wrote before `codemod/compat`
   // existed import `jssgFile` and `jssgWouldChange` from: the same module.
   "codemod-internal:jssg-compat": "./jssg-compat.mjs",
@@ -23,7 +25,8 @@ export const CODEMOD_MODULES: readonly string[] = Object.keys(MODULES);
 
 /**
  * Throws, saying where it went, for a codemod module 2.0 replaced:
- * `codemod/assess` is `codemod/ai`, where `assess` is called `ask`.
+ * `codemod/assess` is `codemod/ai`, where `assess` is called `ask`, and
+ * `generate` of `codemod/llm` is in `codemod/ai` too.
  * @internal
  */
 export function refuseRemovedModule(specifier: string): void {
@@ -31,6 +34,9 @@ export function refuseRemovedModule(specifier: string): void {
     throw new Error(
       `'${specifier}' moved to "codemod/ai", where assess is called ask: import { ask, yesNo, choice, number, list } from "codemod/ai"`,
     );
+  }
+  if (specifier === "codemod/llm") {
+    throw new Error(`'${specifier}' moved to "codemod/ai": import { generate } from "codemod/ai"`);
   }
 }
 

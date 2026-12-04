@@ -35,11 +35,6 @@ export const {
   choose,
 } = createTasks({ callbackId });
 
-/** Not on the Node.js host yet: run with the CLI (QuickJS) for createFile(). */
-export function createFile(_path: string, _text: string): never {
-  throw new Error("createFile() runs in the CLI's QuickJS host only for now");
-}
-
 /** Not on the Node.js host yet: run with the CLI (QuickJS) for commitChanges(). */
 export function commitChanges(_changes: readonly unknown[], _options?: unknown): never {
   throw new Error("commitChanges() runs in the CLI's QuickJS host only for now");

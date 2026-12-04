@@ -23,7 +23,11 @@ const rename = (dir) => {
       rename(path);
     } else if (path.endsWith(".d.ts")) {
       const text = readFileSync(path, "utf8");
-      const renamed = text.replace(/(["'])codemod\//g, "$1@codemod.com/jssg-types/");
+      // This package's language maps are `./langs/*`, the `codemod` package's
+      // `./ast-grep/langs/*` (its `./langs/*` is a deprecated alias).
+      const renamed = text
+        .replace(/(["'])codemod\/ast-grep\/langs\//g, "$1@codemod.com/jssg-types/langs/")
+        .replace(/(["'])codemod\//g, "$1@codemod.com/jssg-types/");
       if (renamed !== text) writeFileSync(path, renamed);
     }
   }
