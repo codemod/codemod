@@ -31,6 +31,8 @@ export interface RunScope {
   body?: BodyClock;
   step?: StepScope;
   files?: NativeFiles;
+  /** The workflow package's directory, for `packageFiles`. */
+  packageDir?: string;
 }
 
 /**

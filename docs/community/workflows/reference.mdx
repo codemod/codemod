@@ -311,7 +311,7 @@ export default async function main() {
 }
 ```
 
-Paths are relative to the package. Absolute paths, `..` out of the package, symlinks and `node_modules` are not part of it. A published package has the files `codemod publish` packs: every file of the package directory except what its `.gitignore` files ignore, `node_modules`, `.git`, `target/` and environment files. So a template ships as long as it isn't gitignored. A step's record doesn't include what it read, so when you change a template, a resumed run doesn't run again a step that already finished; start a new run instead. The Node.js host of `codemod/testing` doesn't have `packageFiles` yet: test a workflow that uses it with `{ host: "quickjs" }`.
+Paths are relative to the package. Absolute paths, `..` out of the package, symlinks and `node_modules` are not part of it. A published package has the files `codemod publish` packs: every file of the package directory except what its `.gitignore` files ignore, `node_modules`, `.git`, `target/` and environment files. So a template ships as long as it isn't gitignored. A step's record doesn't include what it read, so when you change a template, a resumed run doesn't run again a step that already finished; start a new run instead. It works the same with the CLI and on the Node.js host of `codemod/testing`.
 
 ### `commitChanges()`
 

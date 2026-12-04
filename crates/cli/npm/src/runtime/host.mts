@@ -42,7 +42,7 @@
 import "../register.mts";
 
 import { createHash } from "node:crypto";
-import { isAbsolute, resolve } from "node:path";
+import { dirname, isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { JsonValue } from "../testing/index.mts";
@@ -282,6 +282,7 @@ export async function runWorkflow(
     runtime,
     captureConsole: options.captureConsole ?? false,
     body,
+    packageDir: dirname(path),
   };
   const abort = () => run.cancel();
   if (options.signal?.aborted) abort();

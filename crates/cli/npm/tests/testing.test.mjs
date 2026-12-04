@@ -1313,6 +1313,41 @@ export default async function main() {
     },
   );
 
+  test(`${host}: packageFiles reads the workflow package's own files`, HOSTS[host], async () => {
+    const dir = scratch({
+      "templates/a.txt": "template a\n",
+      "templates/nested/b.txt": "template b\n",
+      "node_modules/x/c.txt": "dependency\n",
+      "workflow.ts": `
+import { step, forEachFile } from "codemod/workflow";
+import { packageFiles } from "codemod/files";
+export default async function main() {
+  const read = await step("Read", () => ({
+    text: packageFiles.read("templates/a.txt"),
+    exists: [packageFiles.exists("templates/a.txt"), packageFiles.exists("templates/missing.txt"), packageFiles.exists("templates")],
+    list: packageFiles.list("templates/**/*.txt"),
+  }));
+  const each = await step(forEachFile("a.ts", () => packageFiles.read("./templates/nested/b.txt")));
+  const errors: string[] = [];
+  for (const path of ["../outside.txt", "/etc/hosts", "node_modules/x/c.txt", "templates/missing.txt"]) {
+    errors.push(await step(() => { try { packageFiles.read(path); return "read"; } catch (e) { return (e as Error).message; } }));
+  }
+  return { ...read, each: each.outputs, errors };
+}
+`,
+    });
+    const result = await runWorkflow(join(dir, "workflow.ts"), { target: { "a.ts": "a\n" } });
+    assert.equal(result.status, "succeeded", result.error);
+    assert.equal(result.output.text, "template a\n");
+    assert.deepEqual(result.output.exists, [true, false, false]);
+    assert.deepEqual(result.output.list, ["templates/a.txt", "templates/nested/b.txt"]);
+    assert.deepEqual(result.output.each, ["template b\n"]);
+    for (const error of result.output.errors.slice(0, 3)) {
+      assert.match(error, /must be relative to the package and stay inside it/);
+    }
+    assert.match(result.output.errors[3], /no such file in the package/);
+  });
+
   test(
     `${host}: install() and languageServer().format() run as steps, and given stands in for them`,
     HOSTS[host],

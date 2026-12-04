@@ -37,6 +37,8 @@ export interface RealGlobals {
   dateNow: () => number;
   performanceNow: () => number;
   random: () => number;
+  /** For `packageFiles`, which reads the workflow package from callbacks. */
+  fs: Pick<typeof import("node:fs"), "readFileSync" | "statSync" | "lstatSync" | "readdirSync">;
 }
 
 interface Installed {
@@ -57,6 +59,15 @@ export function installGuards(): RealGlobals {
     dateNow: Date.now.bind(Date),
     performanceNow: performance.now.bind(performance),
     random: Math.random,
+    fs: (() => {
+      const fs = require("node:fs") as typeof import("node:fs");
+      return {
+        readFileSync: fs.readFileSync,
+        statSync: fs.statSync,
+        lstatSync: fs.lstatSync,
+        readdirSync: fs.readdirSync,
+      };
+    })(),
   };
   shared[KEY] = { real };
   install(real);

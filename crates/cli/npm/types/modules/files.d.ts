@@ -27,7 +27,7 @@ declare module "codemod:files" {
    * read-only: templates and data it ships. Paths are relative to the
    * package; absolute paths, `..` out of it, symlinks and `node_modules`
    * are not part of it. Inside a function step, a forEachFile callback or its
-   * reducer; not on the Node.js host yet.
+   * reducer, with the CLI and on the Node.js host.
    *
    * @example
    * const layout = packageFiles.read("templates/layout.tsx");
