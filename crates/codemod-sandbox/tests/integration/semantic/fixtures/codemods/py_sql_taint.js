@@ -2,7 +2,7 @@
 // cursor.execute(f"... '{q}'") becomes cursor.execute("... %s", [q]).
 // Only queries whose text a crawl of the sources lookup traces back to the
 // `request` parameter are rewritten.
-import { crawl, dataflow } from "codemod:ast-grep";
+import { crawl, dataflow } from "codemod:semantic";
 
 export default async function transform(root) {
   const { sources } = dataflow("python");

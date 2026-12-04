@@ -4,7 +4,7 @@
 // a callback, cannot be rewritten in place: it gets a TODO comment instead.
 // A variable is a moment when one hop of the sources lookup is a moment(...)
 // call.
-import { dataflow } from "codemod:ast-grep";
+import { dataflow, mutations } from "codemod:semantic";
 
 const MUTATORS = ["add", "subtract", "startOf", "endOf", "set", "utc", "local"];
 
@@ -19,7 +19,7 @@ export default function transform(root) {
     if (!(sources.get(name) ?? []).some(created)) continue;
 
     let reassigned = false;
-    for (const m of name.mutations()) {
+    for (const m of mutations(name)) {
       if (m.kind !== "method-call" || !MUTATORS.includes(m.name)) continue;
       if (m.viaAlias) {
         edits.push(

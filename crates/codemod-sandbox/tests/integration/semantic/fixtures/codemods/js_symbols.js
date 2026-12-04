@@ -1,5 +1,5 @@
 // The definition and references lookups within one file.
-import { symbols } from "codemod:ast-grep";
+import { symbols } from "codemod:semantic";
 import { equal, test, throws } from "./spec.js";
 export { run as default } from "./spec.js";
 

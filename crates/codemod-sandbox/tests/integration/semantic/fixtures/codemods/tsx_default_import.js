@@ -1,7 +1,7 @@
 // The references and callers lookups see uses through a default import. The
 // stale-flags demo deleted a live email template whose only uses were
 // `import Welcome from "./emails/WelcomeEmail"`.
-import { callGraph, symbols } from "codemod:ast-grep";
+import { callGraph, symbols } from "codemod:semantic";
 import { equal, test } from "./spec.js";
 export { run as default } from "./spec.js";
 

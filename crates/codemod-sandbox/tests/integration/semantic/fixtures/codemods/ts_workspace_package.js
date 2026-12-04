@@ -1,7 +1,7 @@
 // A workspace package imported by name, with nothing installed and its dist/
 // not built: lookups still land in its sources. Fixture: debarrel gap G
 // (library entry).
-import { callGraph, symbols } from "codemod:ast-grep";
+import { callGraph, symbols } from "codemod:semantic";
 import { equal, test } from "./spec.js";
 export { run as default } from "./spec.js";
 

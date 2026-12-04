@@ -31,9 +31,6 @@ export function commitChanges(changes: readonly unknown[], options?: CommitOptio
   ).__codemodCommit(changes, options);
 }
 
-/** Create a file (relative to the target), kept with the step's changes. */
-export { createFile } from "codemod:ast-grep";
-
 export const step = bodyOnly("step");
 export const sleep = bodyOnly("sleep");
 export const waitForEvent = bodyOnly("waitForEvent");

@@ -2,7 +2,7 @@
 // counts the definition among the references. (Function references are
 // covered across modules in py_cross_file.js: each Python references query
 // costs a few hundred milliseconds.)
-import { symbols } from "codemod:ast-grep";
+import { symbols } from "codemod:semantic";
 import { equal, test } from "./spec.js";
 export { run as default } from "./spec.js";
 

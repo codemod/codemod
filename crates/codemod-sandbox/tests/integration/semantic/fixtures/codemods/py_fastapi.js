@@ -2,7 +2,7 @@
 // return annotations and package re-exports, decorators as calls, taint
 // through a comprehension and into SQL text, and the types of parameters
 // and assigned names.
-import { callGraph, crawl, dataflow, types } from "codemod:ast-grep";
+import { callGraph, crawl, dataflow, types } from "codemod:semantic";
 import { equal, onFile, test } from "./spec.js";
 export { run as default } from "./spec.js";
 

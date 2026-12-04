@@ -1,13 +1,13 @@
 // symbols(lang).resolveModule and .specifierFor, and root.resolveExport,
 // with tsconfig `paths` inherited through `extends`.
-import { symbols } from "codemod:ast-grep";
+import { resolveExport, symbols } from "codemod:semantic";
 import { equal, test, throws } from "./spec.js";
 export { run as default } from "./spec.js";
 
 const tail = (path) => path && path.split("/").slice(-3).join("/");
 const { resolveModule, specifierFor } = symbols("typescript");
-const button = (root) => root.resolveExport(resolveModule(root, "@/ui"), "Button");
-const modal = (root) => root.resolveExport("@/ui", "Modal");
+const button = (root) => resolveExport(root, resolveModule(root, "@/ui"), "Button");
+const modal = (root) => resolveExport(root, "@/ui", "Modal");
 
 test("resolveModule follows an alias with *, an exact alias and a relative path", (root) => {
   equal(
@@ -29,7 +29,7 @@ test("resolveExport goes through a barrel to the declaration, with how it is exp
 });
 
 test("resolveExport answers null for a name the module does not export", (root) => {
-  equal(root.resolveExport("@/ui", "Missing"), null);
+  equal(resolveExport(root, "@/ui", "Missing"), null);
 });
 
 test("resolveExport takes a path as well as a specifier", (root) => {

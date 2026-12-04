@@ -37,7 +37,8 @@ fn ask(h: &Harness, file: &str, name: &str, query: &str) -> Value {
     let workflow = format!(
         r#"
 import {{ step, forEachFile }} from "codemod/workflow";
-import {{ callGraph, entryPoints, parse }} from "codemod/ast-grep";
+import {{ parse }} from "codemod/ast-grep";
+import {{ callGraph, entryPoints }} from "codemod/semantic";
 export default async function main() {{
   const found = await step(forEachFile({{ include: "{file}" }}, (file) => {{
     const lang = file.path.endsWith(".py") ? "python" : "typescript";

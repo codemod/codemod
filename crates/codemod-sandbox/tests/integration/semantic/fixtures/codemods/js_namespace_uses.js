@@ -1,6 +1,6 @@
 // Uses through `import * as utils` count as references and as callers, or a
 // safe-delete codemod deletes functions that are still used.
-import { callGraph, symbols } from "codemod:ast-grep";
+import { callGraph, symbols } from "codemod:semantic";
 import { equal, test } from "./spec.js";
 export { run as default } from "./spec.js";
 

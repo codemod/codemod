@@ -1,6 +1,6 @@
 // join() matches captures by what they resolve to where it can, and by text
 // elsewhere. Two files each register their own `handler`.
-import { join, symbols } from "codemod:ast-grep";
+import { join, symbols } from "codemod:semantic";
 import { equal, test } from "./spec.js";
 export { run as default } from "./spec.js";
 

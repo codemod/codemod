@@ -1,8 +1,8 @@
 // What importing a module runs: the callees lookup on a program node
-// answers with the calls made at its top level, and root.hasTopLevelEffects()
+// answers with the calls made at its top level, and hasTopLevelEffects(root)
 // says whether it runs code at all. Fixture: debarrel gap D (side-effect
 // barrel).
-import { callGraph, crawl, symbols } from "codemod:ast-grep";
+import { callGraph, crawl, hasTopLevelEffects, resolveExport, symbols } from "codemod:semantic";
 import { equal, onFile, test } from "./spec.js";
 export { run as default } from "./spec.js";
 
@@ -50,20 +50,20 @@ onFile("src/App.ts", () => {
       .find((r) => r.filename().endsWith(file));
 
   test("hasTopLevelEffects: true for a top-level call", (root) => {
-    equal(root.hasTopLevelEffects(), true);
+    equal(hasTopLevelEffects(root), true);
   });
 
   test("hasTopLevelEffects: false for a module that only declares", (root) => {
-    equal(root.resolveExport("./icons", "Icon").root.hasTopLevelEffects(), false);
+    equal(hasTopLevelEffects(resolveExport(root, "./icons", "Icon").root), false);
   });
 
   test("hasTopLevelEffects: true for a bare import", (root) => {
-    const icon = root.resolveExport("./icons", "Icon").root;
-    equal(rootReferring(icon, "Icon", "icons/index.ts").hasTopLevelEffects(), true);
+    const icon = resolveExport(root, "./icons", "Icon").root;
+    equal(hasTopLevelEffects(rootReferring(icon, "Icon", "icons/index.ts")), true);
   });
 
   test("hasTopLevelEffects: true for a method call on an imported value", (root) => {
-    const registry = root.resolveExport("./registry", "registry").root;
-    equal(rootReferring(registry, "registry", "register.ts").hasTopLevelEffects(), true);
+    const registry = resolveExport(root, "./registry", "registry").root;
+    equal(hasTopLevelEffects(rootReferring(registry, "registry", "register.ts")), true);
   });
 });

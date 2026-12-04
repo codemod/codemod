@@ -2,7 +2,7 @@
 // no edge in the references lookup besides its own name (a reference means
 // the function escapes as a value and can be called in ways the graph cannot
 // see).
-import { callGraph, symbols } from "codemod:ast-grep";
+import { callGraph, symbols } from "codemod:semantic";
 
 export default function transform(root) {
   const { callers } = callGraph("javascript");

@@ -160,7 +160,8 @@ fn workflow() -> String {
     format!(
         r#"
 import {{ step, forEachFile }} from "codemod/workflow";
-import {{ parse, callGraph, crawl, dataflow, symbols, types, entryPoints, join }} from "codemod/ast-grep";
+import {{ parse }} from "codemod/ast-grep";
+import {{ callGraph, crawl, dataflow, symbols, types, entryPoints, join }} from "codemod/semantic";
 function fnNamed(root, name) {{
   return root.find({{ rule: {{ kind: "function_item", has: {{ field: "name", regex: "^" + name + "$" }} }} }});
 }}

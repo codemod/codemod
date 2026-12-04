@@ -1607,33 +1607,6 @@ export function install(native: Native) {
     return root.range().end.index;
   }
 
-  // ------------------------------------------------------- file changes
-  // Plain values for `commitChanges()` from codemod/workflow, which checks them.
-
-  function pathArgument(name: string, value: unknown): string {
-    if (typeof value !== "string" || value === "") {
-      throw new TypeError(`${name} expects a non-empty path relative to the target`);
-    }
-    return value;
-  }
-
-  function createFile(path: string, text: string) {
-    pathArgument("createFile(path, text)", path);
-    if (typeof text !== "string") throw new TypeError("createFile(path, text) expects text");
-    return { op: "create", path, text } as const;
-  }
-
-  function moveFile(from: string, to: string) {
-    pathArgument("moveFile(from, to)", from);
-    pathArgument("moveFile(from, to)", to);
-    return { op: "move", from, to } as const;
-  }
-
-  function deleteFile(path: string) {
-    pathArgument("deleteFile(path)", path);
-    return { op: "delete", path } as const;
-  }
-
   return {
     code,
     builders,
@@ -1643,8 +1616,5 @@ export function install(native: Native) {
     insertAfter: (node: Node, value: Value) => insertNear(node, value, "after"),
     ensureImport,
     freshName,
-    createFile,
-    moveFile,
-    deleteFile,
   };
 }

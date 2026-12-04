@@ -22,7 +22,7 @@ use codemod_sandbox::sandbox::engine::quickjs_adapters::{
     CodemodModuleResolver, QuickJSLoader, QuickJSResolver,
 };
 use codemod_sandbox::sandbox::resolvers::OxcResolver;
-use codemod_sandbox::AstGrepModule;
+use codemod_sandbox::{AstGrepModule, SemanticModule};
 use rquickjs::loader::{BuiltinLoader, BuiltinResolver, Resolver};
 use rquickjs::promise::PromiseState;
 use rquickjs::{CatchResultExt, Context, Ctx, Function, Module, Object, Promise, Runtime, Value};
@@ -815,7 +815,7 @@ pub(crate) fn execute(built: &Built, run: Arc<RunContext>) -> Result<Ending, Run
         (
             codemod_sandbox::sandbox::engine::target_files::WorkflowFsResolver(false),
             // The body's codemod modules: `codemod/<name>`, or `codemod:<name>`.
-            CodemodModuleResolver::new(&["ast-grep", "workflow", "deps", "git", "ai"])
+            CodemodModuleResolver::new(&["ast-grep", "semantic", "workflow", "deps", "git", "ai"])
                 .providing(vec![("ast-grep", AST_GREP_MODULE.to_string())]),
             BodyPathResolver,
             llrt_resolver,
@@ -823,7 +823,9 @@ pub(crate) fn execute(built: &Built, run: Arc<RunContext>) -> Result<Ending, Run
             QuickJSResolver::new(Arc::new(packages)),
         ),
         (
-            llrt_loader.with_module("codemod/ast-grep", AstGrepModule),
+            llrt_loader
+                .with_module("codemod/ast-grep", AstGrepModule)
+                .with_module("codemod/semantic", SemanticModule),
             builtin_sources,
             QuickJSLoader,
         ),

@@ -1333,6 +1333,56 @@ export default async function transform() {
         );
     }
 
+    /// `generate` moved to `codemod/ai` in 2.1: transforms with fetch get it there too.
+    #[tokio::test]
+    async fn test_codemod_ai_generate_is_the_engine_llm() {
+        let codemod_content = r#"
+import { generate } from "codemod/ai";
+
+export default async function transform() {
+  return (await generate({ prompt: "Name it" })).output;
+}
+        "#
+        .trim();
+        let (temp_dir, codemod_path) = setup_test_codemod(codemod_content);
+        let resolver = Arc::new(OxcResolver::new(temp_dir.path().to_path_buf(), None).unwrap());
+        let handler: LlmRequestHandler = Arc::new(|request| {
+            Box::pin(async move {
+                Ok(crate::llm::LlmResponse {
+                    output: format!("const answer = {:?};", request.prompt),
+                })
+            })
+        });
+        let options = JssgExecutionOptions {
+            script_path: &codemod_path,
+            resolver,
+            language: js_lang(),
+            file_path: Path::new("test.js"),
+            content: "const value = true;",
+            selector_config: None,
+            params: None,
+            matrix_values: None,
+            capabilities: Some([LlrtSupportedModules::Fetch].into_iter().collect()),
+            semantic_provider: None,
+            llm_request_handler: Some(handler),
+            runtime_event_callback: None,
+            cancellation_flag: None,
+            test_mode: false,
+            dry_run: false,
+            target_directory: Path::new("."),
+            pending_files: None,
+        };
+        let output = execute_codemod_with_quickjs(options)
+            .await
+            .expect("generate from codemod/ai should succeed");
+        match output.primary {
+            ExecutionResult::Modified(modified) => {
+                assert_eq!(modified.content, "const answer = \"Name it\";");
+            }
+            other => panic!("Expected modified result, got: {other:?}"),
+        }
+    }
+
     #[tokio::test]
     async fn test_codemod_llm_is_unavailable_without_fetch_capability() {
         let codemod_content = r#"

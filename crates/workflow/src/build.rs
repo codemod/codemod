@@ -82,6 +82,56 @@ pub fn is_ast_grep_handler(source: &str, imported: Option<&str>) -> bool {
     is_ast_grep_module(source) && imported == Some("astGrep")
 }
 
+/// Specifier of the semantic module: the analyses (`symbols`, `dataflow`,
+/// `callGraph`, ...) and the node and file queries (`mutations`, ...).
+pub const SEMANTIC_MODULE: &str = "codemod/semantic";
+
+/// Exports that moved from `codemod/ast-grep` to `codemod/semantic` (in
+/// 2.1, before either was released there).
+const MOVED_TO_SEMANTIC: &[&str] = &[
+    "callGraph",
+    "dataflow",
+    "symbols",
+    "types",
+    "entryPoints",
+    "lookup",
+    "join",
+    "crawl",
+];
+
+/// Why `name` cannot be imported from `codemod/ast-grep`, when it moved or
+/// was removed.
+fn ast_grep_import_hint(name: &str) -> Option<String> {
+    if name == "jssgTransform" {
+        return Some(JSSG_TRANSFORM_REMOVED.to_string());
+    }
+    if name == "createFile" {
+        return Some(CREATE_FILE_MOVED.to_string());
+    }
+    MOVED_TO_SEMANTIC
+        .contains(&name)
+        .then(|| moved_message(name, SEMANTIC_MODULE))
+}
+
+/// Specifier of the files module: `files`, and the whole-file changes
+/// `commitChanges()` takes.
+pub const FILES_MODULE: &str = "codemod/files";
+
+/// Exports that moved from `codemod/ast-edit` to `codemod/files` (in 2.1,
+/// before either was released there).
+const MOVED_TO_FILES: &[&str] = &["createFile", "moveFile", "deleteFile", "FileChange"];
+
+/// The build error for importing the void `createFile(path, text)` of
+/// `codemod/ast-grep` or `codemod/workflow`, which 2.1 replaced.
+const CREATE_FILE_MOVED: &str = "'createFile' moved to \"codemod/files\", where it makes a change for commitChanges(): import { createFile } from \"codemod/files\" and call commitChanges([createFile(path, text)]) (`codemod workflow upgrade` rewrites it)";
+
+/// Why `name` cannot be imported from `codemod/ast-edit`, when it moved.
+fn ast_edit_import_hint(name: &str) -> Option<String> {
+    MOVED_TO_FILES
+        .contains(&name)
+        .then(|| moved_message(name, FILES_MODULE))
+}
+
 /// Specifier of the AI module: `agent`, the coding-agent step, and `ask`
 /// with its question builders (`yesNo`, `choice`, `number`, `list`).
 pub const AI_MODULE: &str = "codemod/ai";
@@ -99,6 +149,11 @@ fn is_assess_module(specifier: &str) -> bool {
 
 /// The build error for importing `codemod/assess`.
 const ASSESS_MOVED: &str = "'codemod/assess' moved to \"codemod/ai\", where assess is called ask: import { ask, yesNo, choice, number, list } from \"codemod/ai\"";
+
+/// The build error for importing `codemod/llm` in a workflow. 1.x jssg
+/// transforms may still import `codemod:llm` (the CLI keeps it for them).
+const LLM_MOVED: &str =
+    "'codemod/llm' moved to \"codemod/ai\": import { generate } from \"codemod/ai\"";
 
 /// The build error for importing `assess` from `codemod/ai`.
 const ASSESS_RENAMED: &str =
@@ -220,12 +275,17 @@ pub fn module_class(specifier: &str) -> Result<ModuleClass, String> {
     if is_assess_module(specifier) {
         return Err(ASSESS_MOVED.into());
     }
+    if codemod_module(specifier) == Some("llm") {
+        return Err(LLM_MOVED.into());
+    }
     match codemod_module(specifier) {
         Some("workflow") => return Ok(ModuleClass::Workflow),
         // `codemod/git` only describes steps, as `codemod/workflow` does,
         // and so does `agent` of `codemod/ai`, whose question builders work
         // anywhere; `ask()` itself rejects outside a step, as `registry` does.
-        Some("ast-grep" | "deps" | "git" | "ai") => return Ok(ModuleClass::Pure),
+        // The analyses of `codemod/semantic` only make lookups, which read
+        // files when asked (inside steps), as `codemod/ast-grep`'s `parse`.
+        Some("ast-grep" | "semantic" | "deps" | "git" | "ai") => return Ok(ModuleClass::Pure),
         Some(_) => return Ok(ModuleClass::StepsOnly),
         None => {}
     }
@@ -250,6 +310,7 @@ pub fn module_class(specifier: &str) -> Result<ModuleClass, String> {
         }
         let modules: Vec<String> = CODEMOD_MODULES
             .iter()
+            .filter(|module| **module != "llm")
             .map(|module| format!("codemod/{module}"))
             .collect();
         return Err(format!(
@@ -529,6 +590,9 @@ fn workflow_import_hint(name: &str) -> Option<String> {
     if name == "installSkill" {
         return Some(INSTALL_SKILL_REMOVED.to_string());
     }
+    if name == "createFile" {
+        return Some(CREATE_FILE_MOVED.to_string());
+    }
     moved_from_workflow(name).map(|moved_to| moved_message(name, moved_to))
 }
 
@@ -607,9 +671,15 @@ pub fn build(file: &str, source: &str) -> Result<Built, BuildError> {
                                     analysis.error(s.span.start, ASSESS_RENAMED.to_string())
                                 );
                             }
-                            if imported == "jssgTransform" && is_ast_grep_module(&module) {
-                                return Err(analysis
-                                    .error(s.span.start, JSSG_TRANSFORM_REMOVED.to_string()));
+                            if is_ast_grep_module(&module) {
+                                if let Some(hint) = ast_grep_import_hint(&imported) {
+                                    return Err(analysis.error(s.span.start, hint));
+                                }
+                            }
+                            if codemod_module(&module) == Some("ast-edit") {
+                                if let Some(hint) = ast_edit_import_hint(&imported) {
+                                    return Err(analysis.error(s.span.start, hint));
+                                }
                             }
                             let line = format!(
                                 "import {{ {imported} as {} }} from {:?};",
@@ -1482,10 +1552,8 @@ impl Analysis<'_> {
             let imported = import.imported.as_deref().unwrap_or_default();
             // Other imports are copied as written: in an isolate,
             // `codemod/deps` gives `registry` and `semver` that run there.
-            // `createFile` and `commitChanges` are the exception: they only work
-            // inside steps.
-            if is_flow_module(&import.source) && matches!(imported, "createFile" | "commitChanges")
-            {
+            // `commitChanges` is the exception: it only works inside steps.
+            if is_flow_module(&import.source) && imported == "commitChanges" {
                 parts.imports.insert((import.at, import.line.clone()));
                 return Ok(());
             }
@@ -1845,6 +1913,13 @@ fn moved_import(path: &Path, text: &str) -> Option<String> {
         if codemod_module(module) == Some("workflow") {
             return workflow_import_hint(name);
         }
+        if codemod_module(module) == Some("ast-grep") && name != "jssgTransform" {
+            // A helper may import `jssgTransform`: a 1.x transform `jssgFile` runs.
+            return ast_grep_import_hint(name);
+        }
+        if codemod_module(module) == Some("ast-edit") {
+            return ast_edit_import_hint(name);
+        }
         None
     };
     for statement in &parsed.program.body {
@@ -2017,7 +2092,7 @@ fn helper_analyses(base: &Path, module: &str, files: Option<&str>) -> String {
         String::new()
     } else {
         format!(
-            "import {{ {} }} from \"codemod:ast-grep\";\n",
+            "import {{ {} }} from \"codemod/semantic\";\n",
             names.join(", ")
         )
     }

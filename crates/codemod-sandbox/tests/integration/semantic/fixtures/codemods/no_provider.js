@@ -1,7 +1,7 @@
 // Without a semantic provider: the symbols and types lookups have no edges,
 // and the call-graph and data-flow lookups and mutations() throw, since an
 // empty answer would read as "no callers" or "no sources".
-import { callGraph, dataflow, symbols, types } from "codemod:ast-grep";
+import { callGraph, dataflow, mutations, symbols, types } from "codemod:semantic";
 import { equal, test, throws } from "./spec.js";
 export { run as default } from "./spec.js";
 
@@ -24,7 +24,7 @@ const queries = {
   "uses.get(node)": (node) => dataflow("javascript").uses.get(node),
   "callees.get(node)": (node) => callGraph("javascript").callees.get(node),
   "callers.get(node)": (node) => callGraph("javascript").callers.get(node),
-  "mutations()": (node) => node.mutations(),
+  "mutations()": (node) => mutations(node),
 };
 for (const [query, ask] of Object.entries(queries)) {
   test(`${query} throws, saying it needs semantic analysis`, async (root) => {

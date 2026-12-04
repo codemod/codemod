@@ -1,7 +1,7 @@
 // The definition and references lookups across Python modules, in
 // workspace scope: run with the importing module processed first, and run
 // with nothing processed first, where the workspace on disk still answers.
-import { symbols } from "codemod:ast-grep";
+import { symbols } from "codemod:semantic";
 import { equal, test } from "./spec.js";
 export { run as default } from "./spec.js";
 

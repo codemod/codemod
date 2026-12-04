@@ -17,7 +17,8 @@ fn harness() -> Harness {
 /// Step 1 adds a second call to `helper` in a.ts; step 2 asks for its callers.
 const CALLERS_AFTER_AN_EDIT: &str = r#"
 import { step, forEachFile } from "codemod/workflow";
-import { callGraph, parse } from "codemod/ast-grep";
+import { parse } from "codemod/ast-grep";
+import { callGraph } from "codemod/semantic";
 export default async function main() {
   await step("Add a call", forEachFile({ include: "src/a.ts" }, (file) => {
     file.write(file.text + "helper();\n");
@@ -34,7 +35,8 @@ export default async function main() {
 /// question whose answer depends on byte offsets.
 const DEFINITION_AFTER_AN_EDIT: &str = r#"
 import { step, forEachFile } from "codemod/workflow";
-import { parse, symbols } from "codemod/ast-grep";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
 export default async function main() {
   await step("Add a header", forEachFile({ include: "src/b.ts" }, (file) => {
     file.write("// a header that moves every offset\n" + file.text);
@@ -87,7 +89,8 @@ fn a_callee_in_a_file_an_earlier_step_rewrote_has_the_new_text() {
     );
     let workflow = r#"
 import { step, forEachFile } from "codemod/workflow";
-import { callGraph, parse } from "codemod/ast-grep";
+import { parse } from "codemod/ast-grep";
+import { callGraph } from "codemod/semantic";
 export default async function main() {
   const before = await step("Ask", forEachFile({ include: "src/a.ts" }, (file) => {
     const run = parse(file).root().find({ rule: { kind: "function_declaration" } });
@@ -118,7 +121,8 @@ fn a_node_from_text_this_step_produced_throws() {
     let report = h.start(
         r#"
 import { step, forEachFile } from "codemod/workflow";
-import { callGraph, parse } from "codemod/ast-grep";
+import { parse } from "codemod/ast-grep";
+import { callGraph } from "codemod/semantic";
 export default async function main() {
   const found = await step(forEachFile({ include: "src/lib.ts" }, (file) => {
     const edited = parse({ path: file.path, text: "// moved\n" + file.text, language: "typescript" });
@@ -156,7 +160,8 @@ fn types_see_the_previous_steps_edits_in_a_dry_run() {
     );
     let workflow = r#"
 import { step, forEachFile } from "codemod/workflow";
-import { parse, types } from "codemod/ast-grep";
+import { parse } from "codemod/ast-grep";
+import { types } from "codemod/semantic";
 export default async function main() {
   await step("Retype", forEachFile({ include: "src/c.ts" }, (file) => {
     file.write(file.text.replace("const value: number = 1;", "const value: string = \"1\";"));

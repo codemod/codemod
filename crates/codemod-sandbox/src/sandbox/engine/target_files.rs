@@ -381,11 +381,75 @@ async fn defer() {
     tokio::task::yield_now().await;
 }
 
+/// A path argument of `createFile`, `moveFile` or `deleteFile`: a
+/// non-empty string. `commitChanges()` checks it stays inside the target.
+fn path_argument(ctx: &Ctx<'_>, call: &str, value: &rquickjs::Value<'_>) -> Result<String> {
+    match value.as_string().map(|s| s.to_string()).transpose()? {
+        Some(path) if !path.is_empty() => Ok(path),
+        _ => Err(Exception::throw_type(
+            ctx,
+            &format!("{call} expects a non-empty path relative to the target"),
+        )),
+    }
+}
+
+/// A frozen `FileChange` for `commitChanges()`.
+fn file_change<'js>(ctx: &Ctx<'js>, fields: &[(&str, String)]) -> Result<Object<'js>> {
+    let change = Object::new(ctx.clone())?;
+    for (name, value) in fields {
+        change.set(*name, value.as_str())?;
+    }
+    let freeze: rquickjs::Function = ctx.eval("Object.freeze")?;
+    freeze.call((change,))
+}
+
+/// `createFile(path, text)`: a new file, for `commitChanges()`.
+fn create_file<'js>(
+    ctx: Ctx<'js>,
+    path: rquickjs::Value<'js>,
+    text: rquickjs::Value<'js>,
+) -> Result<Object<'js>> {
+    let call = "createFile(path, text)";
+    let path = path_argument(&ctx, call, &path)?;
+    let Some(text) = text.as_string().map(|s| s.to_string()).transpose()? else {
+        return Err(Exception::throw_type(&ctx, &format!("{call} expects text")));
+    };
+    file_change(
+        &ctx,
+        &[("op", "create".into()), ("path", path), ("text", text)],
+    )
+}
+
+/// `moveFile(from, to)`: move a file, for `commitChanges()`.
+fn move_file<'js>(
+    ctx: Ctx<'js>,
+    from: rquickjs::Value<'js>,
+    to: rquickjs::Value<'js>,
+) -> Result<Object<'js>> {
+    let call = "moveFile(from, to)";
+    let from = path_argument(&ctx, call, &from)?;
+    let to = path_argument(&ctx, call, &to)?;
+    file_change(&ctx, &[("op", "move".into()), ("from", from), ("to", to)])
+}
+
+/// `deleteFile(path)`: delete a file, for `commitChanges()`.
+fn delete_file<'js>(ctx: Ctx<'js>, path: rquickjs::Value<'js>) -> Result<Object<'js>> {
+    let path = path_argument(&ctx, "deleteFile(path)", &path)?;
+    file_change(&ctx, &[("op", "delete".into()), ("path", path)])
+}
+
+/// `codemod/files`: `files` (reads of the target, and the deprecated
+/// `files.create`), and the whole-file changes `commitChanges()` from
+/// `codemod/workflow` takes: `createFile`, `moveFile` and `deleteFile`.
 pub struct FilesModule;
 
 impl ModuleDef for FilesModule {
     fn declare(declare: &Declarations) -> Result<()> {
-        declare.declare("files")?;
+        declare
+            .declare("files")?
+            .declare("createFile")?
+            .declare("moveFile")?
+            .declare("deleteFile")?;
         Ok(())
     }
 
@@ -394,10 +458,25 @@ impl ModuleDef for FilesModule {
         files.set("read", Func::from(read))?;
         files.set("exists", Func::from(exists))?;
         files.set("list", Func::from(list))?;
+        // Deprecated: `commitChanges([createFile(path, text)])`. Still works.
         files.set("create", Func::from(create))?;
         let freeze: rquickjs::Function = ctx.eval("Object.freeze")?;
         let files: Object = freeze.call((files,))?;
         exports.export("files", files)?;
+        let functions: [(&str, rquickjs::Function); 3] = [
+            (
+                "createFile",
+                rquickjs::Function::new(ctx.clone(), create_file)?,
+            ),
+            ("moveFile", rquickjs::Function::new(ctx.clone(), move_file)?),
+            (
+                "deleteFile",
+                rquickjs::Function::new(ctx.clone(), delete_file)?,
+            ),
+        ];
+        for (name, function) in functions {
+            exports.export(name, function.with_name(name)?)?;
+        }
         Ok(())
     }
 }

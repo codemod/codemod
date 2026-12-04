@@ -14,13 +14,7 @@ export {
   fail,
 } from "codemod-internal:orchestrator";
 
-/** Only steps change files; in the body these say where to call them. */
-export function createFile(): never {
-  throw new Error(
-    "createFile() works inside a function step or a forEachFile callback, not in the workflow body",
-  );
-}
-
+/** Only steps change files; in the body this says where to call it. */
 export function commitChanges(): never {
   throw new Error(
     "commitChanges() works inside a function step, a forEachFile callback or a reducer, not in the workflow body",
