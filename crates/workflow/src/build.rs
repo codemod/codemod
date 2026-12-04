@@ -82,6 +82,56 @@ pub fn is_ast_grep_handler(source: &str, imported: Option<&str>) -> bool {
     is_ast_grep_module(source) && imported == Some("astGrep")
 }
 
+/// Specifier of the semantic module: the analyses (`symbols`, `dataflow`,
+/// `callGraph`, ...) and the node and file queries (`mutations`, ...).
+pub const SEMANTIC_MODULE: &str = "codemod/semantic";
+
+/// Exports that moved from `codemod/ast-grep` to `codemod/semantic` (in
+/// 2.1, before either was released there).
+const MOVED_TO_SEMANTIC: &[&str] = &[
+    "callGraph",
+    "dataflow",
+    "symbols",
+    "types",
+    "entryPoints",
+    "lookup",
+    "join",
+    "crawl",
+];
+
+/// Why `name` cannot be imported from `codemod/ast-grep`, when it moved or
+/// was removed.
+fn ast_grep_import_hint(name: &str) -> Option<String> {
+    if name == "jssgTransform" {
+        return Some(JSSG_TRANSFORM_REMOVED.to_string());
+    }
+    if name == "createFile" {
+        return Some(CREATE_FILE_MOVED.to_string());
+    }
+    MOVED_TO_SEMANTIC
+        .contains(&name)
+        .then(|| moved_message(name, SEMANTIC_MODULE))
+}
+
+/// Specifier of the files module: `files`, and the whole-file changes
+/// `commitChanges()` takes.
+pub const FILES_MODULE: &str = "codemod/files";
+
+/// Exports that moved from `codemod/ast-edit` to `codemod/files` (in 2.1,
+/// before either was released there).
+const MOVED_TO_FILES: &[&str] = &["createFile", "moveFile", "deleteFile", "FileChange"];
+
+/// The build error for importing the void `createFile(path, text)` of
+/// `codemod/ast-grep` or `codemod/workflow`, which 2.1 replaced.
+const CREATE_FILE_MOVED: &str = "'createFile' moved to \"codemod/files\", where it makes a change for commitChanges(): import { createFile } from \"codemod/files\" and call commitChanges([createFile(path, text)]) (`codemod workflow upgrade` rewrites it)";
+
+/// Why `name` cannot be imported from `codemod/ast-edit`, when it moved.
+fn ast_edit_import_hint(name: &str) -> Option<String> {
+    MOVED_TO_FILES
+        .contains(&name)
+        .then(|| moved_message(name, FILES_MODULE))
+}
+
 /// Specifier of the AI module: `agent`, the coding-agent step, and `ask`
 /// with its question builders (`yesNo`, `choice`, `number`, `list`).
 pub const AI_MODULE: &str = "codemod/ai";
@@ -99,6 +149,11 @@ fn is_assess_module(specifier: &str) -> bool {
 
 /// The build error for importing `codemod/assess`.
 const ASSESS_MOVED: &str = "'codemod/assess' moved to \"codemod/ai\", where assess is called ask: import { ask, yesNo, choice, number, list } from \"codemod/ai\"";
+
+/// The build error for importing `codemod/llm` in a workflow. 1.x jssg
+/// transforms may still import `codemod:llm` (the CLI keeps it for them).
+const LLM_MOVED: &str =
+    "'codemod/llm' moved to \"codemod/ai\": import { generate } from \"codemod/ai\"";
 
 /// The build error for importing `assess` from `codemod/ai`.
 const ASSESS_RENAMED: &str =
@@ -129,6 +184,40 @@ pub struct Built {
     /// (`shard`'s) become references to their extracted modules, and
     /// imported `forEachFile` callbacks get the ids given to them here.
     pub node_splices: Vec<(Span, String)>,
+    /// Deprecated modules the workflow file imports, types included
+    /// (`codemod/main`, `codemod/langs/*`): the run notes each once.
+    pub deprecated: Vec<&'static str>,
+}
+
+/// The deprecated codemod modules a file imports or re-exports from, type-only
+/// imports included: `"codemod/main"` and `"codemod/langs/*"`, as named in
+/// `codemod_sandbox::sandbox::runtime_module::DEPRECATED`.
+pub fn deprecated_imports(source: &str) -> Vec<&'static str> {
+    use oxc::ast::ast::ModuleDeclaration;
+
+    let allocator = Allocator::default();
+    let parsed = Parser::new(&allocator, source, SourceType::ts()).parse();
+    let mut found = Vec::new();
+    for statement in &parsed.program.body {
+        let specifier = match statement.as_module_declaration() {
+            Some(ModuleDeclaration::ImportDeclaration(import)) => import.source.value.as_str(),
+            Some(ModuleDeclaration::ExportNamedDeclaration(export)) => match &export.source {
+                Some(source) => source.value.as_str(),
+                None => continue,
+            },
+            Some(ModuleDeclaration::ExportAllDeclaration(export)) => export.source.value.as_str(),
+            _ => continue,
+        };
+        let api = match specifier {
+            "codemod/main" => "codemod/main",
+            s if s.starts_with("codemod/langs/") => "codemod/langs/*",
+            _ => continue,
+        };
+        if !found.contains(&api) {
+            found.push(api);
+        }
+    }
+    found
 }
 
 /// A package or relative import used by the workflow body.
@@ -220,12 +309,17 @@ pub fn module_class(specifier: &str) -> Result<ModuleClass, String> {
     if is_assess_module(specifier) {
         return Err(ASSESS_MOVED.into());
     }
+    if codemod_module(specifier) == Some("llm") {
+        return Err(LLM_MOVED.into());
+    }
     match codemod_module(specifier) {
         Some("workflow") => return Ok(ModuleClass::Workflow),
         // `codemod/git` only describes steps, as `codemod/workflow` does,
         // and so does `agent` of `codemod/ai`, whose question builders work
         // anywhere; `ask()` itself rejects outside a step, as `registry` does.
-        Some("ast-grep" | "deps" | "git" | "ai") => return Ok(ModuleClass::Pure),
+        // The analyses of `codemod/semantic` only make lookups, which read
+        // files when asked (inside steps), as `codemod/ast-grep`'s `parse`.
+        Some("ast-grep" | "semantic" | "deps" | "git" | "ai") => return Ok(ModuleClass::Pure),
         Some(_) => return Ok(ModuleClass::StepsOnly),
         None => {}
     }
@@ -250,6 +344,7 @@ pub fn module_class(specifier: &str) -> Result<ModuleClass, String> {
         }
         let modules: Vec<String> = CODEMOD_MODULES
             .iter()
+            .filter(|module| **module != "llm")
             .map(|module| format!("codemod/{module}"))
             .collect();
         return Err(format!(
@@ -529,6 +624,9 @@ fn workflow_import_hint(name: &str) -> Option<String> {
     if name == "installSkill" {
         return Some(INSTALL_SKILL_REMOVED.to_string());
     }
+    if name == "createFile" {
+        return Some(CREATE_FILE_MOVED.to_string());
+    }
     moved_from_workflow(name).map(|moved_to| moved_message(name, moved_to))
 }
 
@@ -607,9 +705,15 @@ pub fn build(file: &str, source: &str) -> Result<Built, BuildError> {
                                     analysis.error(s.span.start, ASSESS_RENAMED.to_string())
                                 );
                             }
-                            if imported == "jssgTransform" && is_ast_grep_module(&module) {
-                                return Err(analysis
-                                    .error(s.span.start, JSSG_TRANSFORM_REMOVED.to_string()));
+                            if is_ast_grep_module(&module) {
+                                if let Some(hint) = ast_grep_import_hint(&imported) {
+                                    return Err(analysis.error(s.span.start, hint));
+                                }
+                            }
+                            if codemod_module(&module) == Some("ast-edit") {
+                                if let Some(hint) = ast_edit_import_hint(&imported) {
+                                    return Err(analysis.error(s.span.start, hint));
+                                }
                             }
                             let line = format!(
                                 "import {{ {imported} as {} }} from {:?};",
@@ -964,9 +1068,23 @@ pub fn build(file: &str, source: &str) -> Result<Built, BuildError> {
                 &spliced(source, span, &splices),
             ),
         };
+        let helpers = helper_analyses(
+            Path::new(file).parent().unwrap_or(Path::new(".")),
+            &module,
+            None,
+        );
+        // Where the callback starts, in the module and in the workflow file,
+        // so an error inside it can name the workflow's line.
+        let callback_at = module[..module.rfind("const __make = ").unwrap_or(0)]
+            .matches('\n')
+            .count();
         module.push_str(crate::js::CALLBACK_PRELUDE_TS);
-        let module = strip_types(file, &module, true)
+        // After stripping types, which drops an import nothing uses.
+        let (stripped, module_lines) = strip_types_mapped(file, &module, true)
             .map_err(|message| analysis.error(span.start, message))?;
+        let module = stripped
+            + helpers.as_str()
+            + workflow_lines(file, source, span, callback_at, &module_lines, &id).as_str();
         let reference = format!("__flowCallback({id:?}, () => ({{ {destructure} }}))");
         if matches!(kind, Isolated::ShardFunction | Isolated::ShardFilter) {
             node_splices.push((span, reference.clone()));
@@ -991,12 +1109,14 @@ pub fn build(file: &str, source: &str) -> Result<Built, BuildError> {
         let stripped = strip_types(file, &module, false)
             .map_err(|message| analysis.error(callback.argument.start, message))?;
         let id = content_id(&format!("{stripped}\0{files}"));
+        let helpers = helper_analyses(base, &module, Some(&files));
         let module = strip_types(
             file,
             &format!("{module}{}", crate::js::CALLBACK_PRELUDE_TS),
             true,
         )
-        .map_err(|message| analysis.error(callback.argument.start, message))?;
+        .map_err(|message| analysis.error(callback.argument.start, message))?
+            + helpers.as_str();
         callbacks.insert(id.clone(), module);
         let keyed = |text: String| match callback.shorthand {
             Some(key) => format!("{key}: {text}"),
@@ -1152,6 +1272,7 @@ pub fn build(file: &str, source: &str) -> Result<Built, BuildError> {
         strip_types(file, &main, true).map_err(|message| error_at(file, source, 0, message))?;
 
     Ok(Built {
+        deprecated: deprecated_imports(source),
         main,
         callbacks,
         body_imports,
@@ -1466,6 +1587,11 @@ impl Analysis<'_> {
             let imported = import.imported.as_deref().unwrap_or_default();
             // Other imports are copied as written: in an isolate,
             // `codemod/deps` gives `registry` and `semver` that run there.
+            // `commitChanges` is the exception: it only works inside steps.
+            if is_flow_module(&import.source) && imported == "commitChanges" {
+                parts.imports.insert((import.at, import.line.clone()));
+                return Ok(());
+            }
             if is_flow_module(&import.source)
                 || is_git_module(&import.source)
                 || is_deps_module(&import.source) && imported == "dependencyGraph"
@@ -1822,6 +1948,13 @@ fn moved_import(path: &Path, text: &str) -> Option<String> {
         if codemod_module(module) == Some("workflow") {
             return workflow_import_hint(name);
         }
+        if codemod_module(module) == Some("ast-grep") && name != "jssgTransform" {
+            // A helper may import `jssgTransform`: a 1.x transform `jssgFile` runs.
+            return ast_grep_import_hint(name);
+        }
+        if codemod_module(module) == Some("ast-edit") {
+            return ast_edit_import_hint(name);
+        }
         None
     };
     for statement in &parsed.program.body {
@@ -1962,6 +2095,44 @@ fn callback_call(path: &Path, text: &str) -> Option<&'static str> {
 
 /// Every module a JavaScript or TypeScript file imports, re-exports,
 /// imports dynamically (with a string) or `require`s.
+/// The analyses a callback reaches only through the relative files it
+/// imports (`files`, or read here from the module's relative imports), as
+/// an import line for the module. The step's scope and the TypeScript
+/// checker follow the analyses a callback's module imports, so a helper
+/// file that imports `types` turns types on for the step that calls it.
+/// Added after the callback's id is taken: the id already covers what the
+/// author wrote.
+fn helper_analyses(base: &Path, module: &str, files: Option<&str>) -> String {
+    let text = match files {
+        Some(files) => files.to_string(),
+        None => module_specifiers(Path::new("callback.ts"), module)
+            .into_iter()
+            .filter(|specifier| specifier.starts_with("./") || specifier.starts_with("../"))
+            // A transform `jssgFile` runs is imported with the compat mark.
+            .map(|specifier| match specifier.split_once(compat_entry()) {
+                Some((path, _)) => path.to_string(),
+                None => specifier,
+            })
+            .filter_map(|specifier| crate::imported::imported_text(base, &specifier).ok())
+            .collect::<Vec<_>>()
+            .join("\n"),
+    };
+    let own = crate::tasks::isolate::imported_analyses(module);
+    let names: Vec<String> = crate::tasks::isolate::imported_analyses(&text)
+        .into_iter()
+        .filter(|analysis| !own.contains(analysis))
+        .map(|analysis| format!("{analysis} as __helper_{analysis}"))
+        .collect();
+    if names.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "import {{ {} }} from \"codemod/semantic\";\n",
+            names.join(", ")
+        )
+    }
+}
+
 pub(crate) fn module_specifiers(path: &Path, text: &str) -> Vec<String> {
     use oxc::ast::ast::ModuleDeclaration;
 
@@ -2013,6 +2184,16 @@ pub(crate) fn module_specifiers(path: &Path, text: &str) -> Vec<String> {
 
 /// Strip TypeScript syntax, keeping comments or not.
 pub(crate) fn strip_types(file: &str, source: &str, comments: bool) -> Result<String, String> {
+    strip_types_mapped(file, source, comments).map(|(code, _)| code)
+}
+
+/// [`strip_types`], with the line of `source` each output line came from
+/// (0-based; `None` for a line with nothing from `source`).
+fn strip_types_mapped(
+    file: &str,
+    source: &str,
+    comments: bool,
+) -> Result<(String, Vec<Option<u32>>), String> {
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, source, SourceType::ts()).parse();
     if let Some(error) = parsed.errors.first() {
@@ -2035,9 +2216,49 @@ pub(crate) fn strip_types(file: &str, source: &str, comments: bool) -> Result<St
         } else {
             CommentOptions::disabled()
         },
+        source_map_path: Some(PathBuf::from(file)),
         ..CodegenOptions::default()
     };
-    Ok(Codegen::new().with_options(options).build(&program).code)
+    let generated = Codegen::new().with_options(options).build(&program);
+    let mut lines = vec![None; generated.code.lines().count() + 1];
+    for token in generated.map.iter().flat_map(|map| map.get_tokens()) {
+        if let Some(line) = lines.get_mut(token.get_dst_line() as usize) {
+            line.get_or_insert(token.get_src_line());
+        }
+    }
+    Ok((generated.code, lines))
+}
+
+/// Registers which workflow line each line of a callback module came from,
+/// as `__codemodLines[id] = [file, lines]` (0-based, -1 for none):
+/// `codemod/ast-edit` names the workflow line in its errors with it.
+fn workflow_lines(
+    file: &str,
+    source: &str,
+    span: Span,
+    callback_at: usize,
+    module_lines: &[Option<u32>],
+    id: &str,
+) -> String {
+    let start = source[..span.start as usize].matches('\n').count();
+    let length = source[span.start as usize..span.end as usize]
+        .matches('\n')
+        .count();
+    let lines: Vec<i64> = module_lines
+        .iter()
+        .map(|line| match line.map(|line| line as usize) {
+            Some(line) if line >= callback_at && line - callback_at <= length => {
+                (start + line - callback_at) as i64
+            }
+            _ => -1,
+        })
+        .collect();
+    format!(
+        "\n(globalThis.__codemodLines ??= {{}})[{}] = [{}, {}];\n",
+        serde_json::to_string(id).unwrap_or_default(),
+        serde_json::to_string(file).unwrap_or_default(),
+        serde_json::to_string(&lines).unwrap_or_default(),
+    )
 }
 
 fn content_id(source: &str) -> String {

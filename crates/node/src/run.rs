@@ -243,6 +243,12 @@ impl Run {
         self.inner.run.experimental(&api);
     }
 
+    /// The first use of a deprecated API in the run (`files.create`, ...).
+    #[napi]
+    pub fn deprecated(&self, api: String) {
+        self.inner.run.deprecated(&api);
+    }
+
     #[napi]
     pub fn log(&self, position: Option<u32>, line: String) {
         self.inner.run.log(position.map(u64::from), line);

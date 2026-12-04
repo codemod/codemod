@@ -1,11 +1,11 @@
 // `codemod/ast-grep` in Node.js and Bun, backed by the native addon: the same
 // SgRoot and SgNode methods, matchers and languages as in the engine.
 //
-// Roots parsed here have no semantic provider, as with `parse()` in an engine
-// `forEachFile` callback: `definition()` returns null.
+// Roots parsed here have no semantic provider: `codemod/semantic`'s
+// analyses and queries throw (runtime/semantic.mts).
 
 import { readFileSync, realpathSync } from "node:fs";
-import { isAbsolute, join, relative } from "node:path";
+import { isAbsolute, join as joinPath, relative } from "node:path";
 
 import { addon } from "./addon.mts";
 import { context } from "./context.mts";
@@ -65,7 +65,7 @@ export function parse(source: unknown, second?: unknown): unknown {
   // The file's real path, and its path inside the target: what the CLI's
   // runtime gives `filename()` and `relativeFilename()`.
   const target = store?.run.target;
-  const filename = real(isAbsolute(path) || !target ? path : join(target, path));
+  const filename = real(isAbsolute(path) || !target ? path : joinPath(target, path));
   const inTarget = target ? relative(real(target), filename) : path;
   const outside = inTarget.startsWith("..") || isAbsolute(inTarget);
   return native.parse(language, source.text, filename, outside ? undefined : inTarget);
@@ -107,4 +107,10 @@ export function jssgTransform(): never {
   );
 }
 
-export default { parse, parseAsync, parseFile, kind, jssgTransform };
+export default {
+  parse,
+  parseAsync,
+  parseFile,
+  kind,
+  jssgTransform,
+};

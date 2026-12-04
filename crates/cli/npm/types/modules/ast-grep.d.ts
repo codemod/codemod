@@ -41,55 +41,79 @@ declare module "codemod:ast-grep" {
     prev: NodeMethod<M>;
     prevAll(): Array<SgNode<M>>;
     replace(text: string): Edit;
-    commitEdits(edits: Array<Edit>): string;
-
-    // Semantic analysis methods (requires semantic provider)
-
     /**
-     * Get the definition for the symbol at this node's position.
+     * The node's text with `edits` applied. Two edits that overlap throw,
+     * except an edit inside a node a `codemod/ast-edit` template copied, which
+     * lands in the copy, and the same edit made twice. Skip matches inside
+     * another match (`.inside()`), or pass `{ overlaps: "first-wins" }` to keep
+     * the first of two edits that overlap, as before 2.1.
+     */
+    commitEdits(edits: Array<Edit>, options?: { overlaps?: "error" | "first-wins" }): string;
+    /**
+     * The root node of this file with `edits` applied, parsed again. This
+     * tree stays as it was, so its nodes stay valid; `commitEdits` on it
+     * refuses edits made from the result's nodes.
      *
-     * Returns an object containing:
-     * - `node`: The SgNode at the definition location
-     * - `root`: The SgRoot for the file containing the definition
-     * - `kind`: The kind of definition ('local', 'import', or 'external')
+     * @example
+     * ```ts
+     * const next = root.edited(edits);
+     * if (next.find("dayjs($X)")) ...
+     * ```
      *
-     * Returns null if:
-     * - No semantic provider is configured
-     * - No symbol is found at this position
-     *
-     * When a symbol comes from an import that can't be resolved (e.g., external module),
-     * the definition will point to the import statement with `kind: 'import'`.
-     *
-     * In workspace scope, imported names and names inside a named re-export
-     * (`export { a as b } from "./a"`) follow the re-export chain, through
-     * any `export *`, to the original declaration (`kind: 'external'`).
-     *
-     * @param options - Optional settings for definition lookup
-     * @param options.resolveExternal - If false, stop at import statements without
-     *   attempting to resolve the source module. Default: true
-     * @returns An object with the definition node, its root, and kind, or null
      * @experimental
      */
-    definition(options?: DefinitionOptions): DefinitionResult<M> | null;
+    edited(edits: Array<Edit>, options?: { overlaps?: "error" | "first-wins" }): SgNode<M>;
 
     /**
-     * Find all references to the symbol at this node's position.
+     * A string naming this node across answers and roots: its file, range and
+     * kind. Each semantic query wraps nodes in new objects (and other files in
+     * new roots), so `===` and `id()` do not match across queries; keys do.
+     * Use it in a `Set` or `Map` to dedupe or remember nodes.
      *
-     * Returns an array of objects, one per file, each containing:
-     * - `root`: The SgRoot for the file
-     * - `nodes`: Array of SgNode objects for each reference in that file
+     * @example
+     * ```ts
+     * const seen = new Set<string>();
+     * for (const caller of callGraph("typescript").callers.get(fn) ?? []) {
+     *   if (seen.has(caller.node.key())) continue; // one edit per function
+     *   seen.add(caller.node.key());
+     * }
+     * ```
      *
-     * Returns an empty array if:
-     * - No semantic provider is configured
-     * - No symbol is found at this position
-     *
-     * In file scope mode, it only searches files that have been processed.
-     * In workspace scope mode, it searches the entire workspace.
-     *
-     * @returns An array of file references, each with a root and nodes
      * @experimental
      */
-    references(): Array<FileReferences<M>>;
+    key(): string;
+
+    /**
+     * The node in JSON: its key. A node a step returns is its key in the
+     * step's result; analyses in later steps take the key where they take a
+     * node, and `root.nodeByKey(key)` makes it a node again.
+     *
+     * @experimental
+     */
+    toJSON(): string;
+
+    /**
+     * Whether `other` is the same syntax node (same file, range and kind),
+     * even when it comes from another query or root. Same as comparing `key()`.
+     *
+     * @experimental
+     */
+    equals(other: SgNode<M>): boolean;
+
+    /**
+     * Whether `other` is this node or inside it: same file, and its range
+     * within this one's. Works across queries and roots, like `equals()`.
+     *
+     * @example
+     * ```ts
+     * // Uses of a name inside this function only
+     * const uses = symbols("typescript").references.get(name) ?? [];
+     * const own = uses.filter((edge) => fn.contains(edge.node));
+     * ```
+     *
+     * @experimental
+     */
+    contains(other: SgNode<M>): boolean;
   }
   /** Represents the parsed tree of code. */
   export class SgRoot<M extends TypesMap = TypesMap> {
@@ -111,7 +135,8 @@ declare module "codemod:ast-grep" {
     /**
      * Write content to this file.
      *
-     * This method is only valid for files obtained via `definition()` or `references()`.
+     * This method is only valid for files reached through `symbols(lang).definition` or
+     * `.references` (or another analysis), not the file being processed.
      * It cannot be called on the current file being processed - for that, return the
      * modified content from the `transform()` function instead.
      *
@@ -126,13 +151,13 @@ declare module "codemod:ast-grep" {
      * ```ts
      * export default function transform(root) {
      *   const node = root.root().find({ rule: { pattern: "myVar" } });
-     *   const def = node.definition();
+     *   const def = symbols("typescript").definition.get(node)?.[0];
+     *   const other = def?.node.getRoot();
      *
-     *   if (def && def.root.filename() !== root.filename()) {
+     *   if (other && other.filename() !== root.filename()) {
      *     // Edit the other file
      *     const edits = [def.node.replace("newVar")];
-     *     const newContent = def.root.root().commitEdits(edits);
-     *     def.root.write(newContent);
+     *     other.write(other.root().commitEdits(edits));
      *   }
      *
      *   // Return changes for the current file
@@ -140,7 +165,25 @@ declare module "codemod:ast-grep" {
      * }
      * ```
      */
-    write(content: string): void;
+    write(content: string, options?: WriteOptions): void;
+
+    /**
+     * The node a `node.key()` names, in this root; null when the key names
+     * another file, or this file has no node of that range and kind any more.
+     * Keys are plain strings, so a step can return them (in `forEachFile`
+     * outputs, JSON) and a later step can turn them back into nodes.
+     *
+     * @throws a TypeError when `key` is not a `node.key()`.
+     * @example
+     * ```ts
+     * // Step 1 collects keys; step 2, in each file:
+     * const call = parse(file).nodeByKey(plan.key);
+     * if (call) file.write(parse(file).root().commitEdits([call.replace("fixed()")]));
+     * ```
+     *
+     * @experimental
+     */
+    nodeByKey(key: string): SgNode<M> | null;
     /**
      * Rename the current file to a new path.
      *
@@ -386,6 +429,13 @@ declare module "codemod:ast-grep" {
     /** The text to be inserted */
     insertedText: string;
   }
+  export interface WriteOptions {
+    /**
+     * Refuse text with syntax errors the file didn't have (default true).
+     * Pass false for syntax the language's grammar doesn't know yet.
+     */
+    check?: boolean;
+  }
   export interface Position {
     /** line number starting from 0 */
     line: number;
@@ -399,52 +449,6 @@ declare module "codemod:ast-grep" {
     start: Position;
     /** ending position of the range */
     end: Position;
-  }
-
-  /**
-   * Result of getDefinition() - contains the definition node and its root.
-   */
-  /**
-   * The kind of definition that was found.
-   * - 'local': Definition is in the same file (local variable, function, class, etc.)
-   * - 'import': Definition traced to an import statement but module couldn't be resolved
-   * - 'external': Definition resolved to a different file in the workspace
-   * @experimental
-   */
-  export type DefinitionKind = "local" | "import" | "external";
-
-  /**
-   * Options for definition lookup.
-   * @experimental
-   */
-  export interface DefinitionOptions {
-    /**
-     * If true, attempt to resolve imports to their source modules.
-     * If false, stop at the import statement.
-     * @default true
-     */
-    resolveExternal?: boolean;
-  }
-
-  /** @experimental */
-  export interface DefinitionResult<M extends TypesMap = TypesMap> {
-    /** The SgNode at the definition location */
-    node: SgNode<M>;
-    /** The SgRoot for the file containing the definition */
-    root: SgRoot<M>;
-    /** The kind of definition (local, import, or external) */
-    kind: DefinitionKind;
-  }
-
-  /**
-   * References in a single file - contains the root and all reference nodes.
-   * @experimental
-   */
-  export interface FileReferences<M extends TypesMap = TypesMap> {
-    /** The SgRoot for the file */
-    root: SgRoot<M>;
-    /** Array of SgNode objects for each reference in this file */
-    nodes: Array<SgNode<M>>;
   }
 
   /**

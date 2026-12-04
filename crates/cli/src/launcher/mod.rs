@@ -236,6 +236,7 @@ enum Message {
     Event(Event),
     Approval(Approval, Sender<Decision>),
     Agent(Vec<AgentChoice>, Sender<Option<String>>),
+    Choice(String, Vec<String>, Sender<Option<String>>),
     /// The approval asked last is no longer waited for: its step was
     /// stopped from elsewhere (`workflow cancel` in another terminal).
     Withdrawn,
@@ -260,6 +261,19 @@ struct ScreenInteraction {
 impl Interaction for ScreenInteraction {
     fn is_interactive(&self) -> bool {
         true
+    }
+
+    fn choose(&self, _ask: &Ask, message: &str, options: &[String]) -> Option<String> {
+        let _guard = self.asking.lock().unwrap_or_else(|e| e.into_inner());
+        let (reply, answer) = std::sync::mpsc::channel();
+        self.messages
+            .send(Message::Choice(
+                message.to_string(),
+                options.to_vec(),
+                reply,
+            ))
+            .ok()?;
+        answer.recv().ok().flatten()
     }
 
     fn ask(&self, ask: &Ask, approval: &Approval) -> Decision {
@@ -611,6 +625,13 @@ fn receive(view: &mut RunView, summary: &Summary, message: Message) {
                 let _ = reply.send(None);
             } else {
                 view.ask_agent(choices, reply);
+            }
+        }
+        Message::Choice(question, options, reply) => {
+            if view.stopping {
+                let _ = reply.send(None);
+            } else {
+                view.ask_choice(question, options, reply);
             }
         }
         Message::Withdrawn => view.withdraw_approval(),

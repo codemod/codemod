@@ -196,6 +196,8 @@ declare module "codemod/protocol" {
 
   export type RunEvent =
     | { event: "experimental"; api: string }
+    /** The first use in the run of a deprecated API, and what to use instead. */
+    | { event: "deprecated"; api: string; instead: string }
     | {
         event: "run_started";
         run_id: string;

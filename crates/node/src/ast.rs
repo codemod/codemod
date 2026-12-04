@@ -2,9 +2,9 @@
 //! methods, matchers and languages as the engine's QuickJS binding
 //! (`codemod-sandbox`'s `sg_node.rs`).
 //!
-//! Like `parse()` in a QuickJS `forEachFile` callback, roots parsed here have
-//! no semantic provider: `definition()` returns `null` and `references()` an
-//! empty array.
+//! Roots parsed here have no semantic provider: `codemod/semantic`'s analyses
+//! and queries (`callGraph()`, `symbols()`, `mutations()`, ...) throw on this
+//! host (`crates/cli/npm/src/runtime/semantic.mts`).
 
 use std::str::FromStr;
 use std::sync::Arc;
@@ -91,6 +91,49 @@ impl SgRoot {
         SgNode::new(&self.inner, self.inner.grep.root().into())
     }
 
+    /// The node a `node.key()` names in this root, or null (another file, or
+    /// no node of that range and kind).
+    #[napi]
+    pub fn node_by_key(&self, key: String) -> Result<Option<SgNode>> {
+        let malformed = || {
+            Error::from_reason(format!(
+                "nodeByKey(key): `{key}` is not a node.key() (file:start-end:kind)"
+            ))
+        };
+        let (rest, kind) = key.rsplit_once(':').ok_or_else(malformed)?;
+        let (file, range) = rest.rsplit_once(':').ok_or_else(malformed)?;
+        let (start, end) = range.split_once('-').ok_or_else(malformed)?;
+        let (Ok(start), Ok(end)) = (start.parse::<usize>(), end.parse::<usize>()) else {
+            return Err(malformed());
+        };
+        if file != canonical_file(&self.inner) {
+            return Ok(None);
+        }
+        let mut current = self.inner.grep.root();
+        loop {
+            let inner = current.children().find(|child| {
+                let r = child.range();
+                r.start <= start && r.end >= end
+            });
+            match inner {
+                Some(child) => current = child,
+                None => break,
+            }
+        }
+        let mut candidate = Some(current);
+        while let Some(node) = candidate {
+            let r = node.range();
+            if r.start != start || r.end != end {
+                break;
+            }
+            if node.kind() == kind {
+                return Ok(Some(SgNode::new(&self.inner, node.into())));
+            }
+            candidate = node.parent();
+        }
+        Ok(None)
+    }
+
     #[napi]
     pub fn filename(&self) -> String {
         self.inner.filename.clone().unwrap_or_default()
@@ -126,7 +169,7 @@ impl SgRoot {
     #[napi]
     pub fn write(&self, _content: String) -> Result<()> {
         Err(Error::from_reason(
-            "root.write() is for files found through definition() or references(), which roots parsed in a forEachFile callback have none of; call file.write(text) for the callback's file",
+            "root.write() is for files found through symbols(lang).definition or .references, which roots parsed in a forEachFile callback have none of; call file.write(text) for the callback's file",
         ))
     }
 }
@@ -403,20 +446,38 @@ impl SgNode {
         }
     }
 
-    /// Always `null`: roots parsed in Node have no semantic provider.
+    /// A string naming this node across roots: its file, range and kind.
     #[napi]
-    pub fn definition(&self, _options: Option<Value>) -> Option<Value> {
-        None
+    pub fn key(&self) -> String {
+        let range = self.node.range();
+        let file = canonical_file(&self.root);
+        format!("{file}:{}-{}:{}", range.start, range.end, self.node.kind())
     }
 
-    /// Always empty: roots parsed in Node have no semantic provider.
+    /// Whether `other` is the same syntax node (same file, range and kind).
     #[napi]
-    pub fn references(&self) -> Vec<Value> {
-        Vec::new()
+    pub fn equals(&self, other: &SgNode) -> bool {
+        self.key() == other.key()
     }
 
+    /// Whether `other` is this node or inside it (same file, range within).
     #[napi]
-    pub fn type_info(&self) -> Option<String> {
-        None
+    pub fn contains(&self, other: &SgNode) -> bool {
+        let (outer, inner) = (self.node.range(), other.node.range());
+        canonical_file(&self.root) == canonical_file(&other.root)
+            && outer.start <= inner.start
+            && inner.end <= outer.end
     }
+}
+
+/// A root's file, canonicalized (so `/var/...` and `/private/var/...` agree), or "".
+fn canonical_file(root: &RootInner) -> String {
+    root.filename
+        .as_ref()
+        .map(|name| {
+            std::fs::canonicalize(name)
+                .map(|path| path.to_string_lossy().to_string())
+                .unwrap_or_else(|_| name.clone())
+        })
+        .unwrap_or_default()
 }

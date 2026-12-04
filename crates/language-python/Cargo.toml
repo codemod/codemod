@@ -8,15 +8,20 @@ description = "Python semantic analysis provider using Ruff ty_ide"
 
 [dependencies]
 language-core.workspace = true
+language-flow.workspace = true
+rustc-hash = "2"
 thiserror.workspace = true
 log.workspace = true
 anyhow.workspace = true
+# Packaging metadata (pyproject.toml) for entry points
+toml = "0.9"
 
 # Ruff ty_ide for semantic analysis (goto-definition, find-references)
 ty_ide.workspace = true
 ty_project.workspace = true
 ty_python_semantic.workspace = true
-ruff_db.workspace = true
+ruff_db = { workspace = true, features = ["os"] }
+ruff_notebook = { git = "https://github.com/astral-sh/ruff.git", tag = "0.14.0" }
 ruff_text_size.workspace = true
 ruff_python_ast.workspace = true
 ruff_python_parser.workspace = true
@@ -29,6 +34,7 @@ ty_vendored = { git = "https://github.com/astral-sh/ruff.git", tag = "0.14.0" }
 
 # Concurrency
 parking_lot = "0.12"
+rayon = "1.10"
 
 # Virtual filesystem
 vfs = { workspace = true }

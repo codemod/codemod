@@ -950,15 +950,17 @@ export default function transform() { return null; }
     assert!(error.contains("no selector today"), "{error}");
 }
 
-/// File-scope semantic analysis is on by default, as it was; a step
-/// `dry_run` runs the transform (which sees `options.dryRun`) but changes
+/// Semantic analysis is on, over the whole target, with or without
+/// `semantic_analysis`; a step `dry_run` runs the transform (which sees `options.dryRun`) but changes
 /// nothing.
 #[test]
 fn a_yaml_transform_gets_semantic_analysis_and_dry_run_as_before() {
     let transform = r#"
+import { symbols } from "codemod:semantic";
+
 export default function transform(root: any, options: any) {
   const use = root.root().find({ rule: { pattern: "console.log($A)" } });
-  const definition = use.getMatch("A").definition();
+  const [definition] = symbols("typescript").definition.get(use.getMatch("A")) ?? [];
   const edit = `// defined: ${definition ? definition.node.text() : "unknown"}\n` + root.root().text();
   return { edit, data: options.dryRun ? "dry run" : "run" };
 }
@@ -985,6 +987,41 @@ export default function transform(root: any, options: any) {
         // The transform ran, and saw whether it was a dry run.
         let result = report.steps[0].result.as_ref().unwrap();
         assert_eq!(result["outputs"], json!([ran]), "{options}: {result}");
+    }
+}
+
+/// A transform that imports `types` gets the checker, whatever
+/// `semantic_analysis` says: `types(lang).typeOf` answers when a checker is
+/// around (`CODEMOD_TS_API`, set in CI).
+#[test]
+fn a_yaml_transform_that_imports_types_gets_the_checker() {
+    let transform = r#"
+import { types } from "codemod:semantic";
+export default function transform(root: any) {
+  const use = root.root().find({ rule: { pattern: "console.log($A)" } });
+  return { edit: null, data: types("typescript").typeOf.get(use.getMatch("A")) ?? null };
+}
+"#;
+    let checker = std::env::var("CODEMOD_TS_API").is_ok_and(|v| !v.is_empty() && v != "off");
+    let expected = if checker {
+        json!(["number"])
+    } else {
+        json!([null])
+    };
+    for options in [
+        "",
+        "          semantic_analysis:\n            mode: workspace\n            types: none",
+    ] {
+        let h = Harness::new();
+        h.write(
+            "src/a.ts",
+            "const value: number = 1;\nconsole.log(value);\n",
+        );
+        let step = format!("          include: [\"src/**/*.ts\"]\n{options}");
+        let report = js_step(&h, transform, &step);
+        assert!(output(&report).is_ok(), "{options}: {:?}", report.ending);
+        let result = report.steps[0].result.as_ref().unwrap();
+        assert_eq!(result["outputs"], expected, "{options}: {result}");
     }
 }
 

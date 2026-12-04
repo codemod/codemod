@@ -1,5 +1,8 @@
 use std::sync::Arc;
-use swc_core::common::{errors::Handler, SourceMap};
+use swc_core::common::{
+    errors::{Handler, HANDLER},
+    SourceMap,
+};
 use swc_ts_fast_strip::{Mode, Options};
 struct NullEmitter;
 impl swc_core::common::errors::Emitter for NullEmitter {
@@ -12,21 +15,32 @@ pub fn transpile(source: String, filename: String) -> Result<Vec<u8>, Box<dyn st
 
     let handler = Handler::with_emitter(false, false, Box::new(NullEmitter));
 
-    let code = swc_ts_fast_strip::operate(
-        &cm,
-        &handler,
-        source,
-        Options {
-            filename: Some(filename),
-            mode: Mode::StripOnly,
-            source_map: false,
-            ..Default::default()
-        },
-    )?
-    .code
-    .into_bytes();
+    // The stripper reports syntax it can't strip, such as parameter
+    // properties, through `HANDLER`; without one set it panics.
+    let output = HANDLER.set(&handler, || {
+        swc_ts_fast_strip::operate(
+            &cm,
+            &handler,
+            source,
+            Options {
+                filename: Some(filename),
+                mode: Mode::StripOnly,
+                source_map: false,
+                ..Default::default()
+            },
+        )
+    })?;
 
-    Ok(code)
+    Ok(output.code.into_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn typescript_that_only_a_transform_can_remove_is_an_error() {
+        let source = "class A { constructor(readonly a: number) {} }".to_string();
+        assert!(super::transpile(source, "a.ts".into()).is_err());
+    }
 }
 
 // TODO(mohebifar): I tried replacing swc with oxc and it works, but it doesn't support type stripping which leads to wrong positions for tracing the source code.

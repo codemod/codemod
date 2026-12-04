@@ -1,0 +1,146 @@
+---
+title: "ast-edit"
+description: "Write edits as templates or build nodes from a grammar, in any language the engine parses: nested edits compose, and the code stays valid where it goes."
+---
+
+<Warning>
+  Experimental. The API can change between releases. `codemod/ast-edit` runs in the codemod
+  engine (`codemod workflow run`, `codemod jssg run`); Node.js and Bun don't have it yet.
+</Warning>
+
+`node.replace(text)` writes text. `codemod/ast-edit` writes code: a template copies the nodes a match
+captured, and the result is re-indented and fixed up for where it goes. Everything it makes is a
+plain `Edit`, so you commit it with `root.commitEdits(edits)` as usual, and mix it with
+`node.replace()`.
+
+```ts
+import { forEachFile, step } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { code, ensureImport, replace } from "codemod/ast-edit";
+
+export default async function main() {
+  await step(forEachFile({ include: "src/**/*.jsx" }, (file) => {
+    const root = parse(file).root();
+    const call = root.find("ReactDOM.render($APP, $EL)");
+    if (!call) return;
+    const { name, edit } = ensureImport(root, { from: "react-dom/client", name: "createRoot" });
+    file.write(root.commitEdits([edit, replace(call, code(`${name}($EL).render($APP)`))]));
+  }));
+}
+```
+
+```jsx
+// before
+import ReactDOM from "react-dom";
+ReactDOM.render(<App />, document.getElementById("root"));
+
+// after
+import ReactDOM from "react-dom";
+import { createRoot } from "react-dom/client";
+createRoot(document.getElementById("root")).render(<App />);
+```
+
+## Templates
+
+`code(template, values?)` makes a template. `$NAME` takes the node the match captured under that
+name, `$$$NAME` the nodes, and `values` fills holes by name. A tagged template takes values in place.
+
+```ts
+replace(call, code("createRoot($EL).render($APP)"));      // from the match
+replace(node, code("$X * 2", { X: other }));               // from values
+replace(node, code`track(${node.getMatch("ARG")});`);      // in place
+```
+
+A hole copies a node, so **edits compose**: an edit inside a copied node lands in the copy.
+
+```ts
+// render(app(x), el);  →  createRoot(el).render(app(y));
+return [replace(call, code("createRoot($B).render($A)")), replace(root.find("x"), "y")];
+```
+
+An edit that only partly overlaps another still throws, as in `commitEdits`.
+
+## Where the code goes
+
+`replace`, `remove`, `insertBefore` and `insertAfter` fit the code to its place:
+
+- **Indentation**: the code is re-indented to its new line. Nothing else is formatted.
+- **Values stay one value**: `double(a + b)` into `$X * 2` gives `(a + b) * 2`.
+- **Statements**: several statements in a place that takes one get braces (`if (a) log(x);` →
+  `if (a) { track(x); log(x); }`), and the file's semicolon style is kept.
+- **Lists**: `remove` takes the separator too and the list keeps its layout, one item per line or
+  all on one; `insertAfter` on a list item adds an item.
+- **Comments**: the comments directly above a node (no blank line between) and one after it on its
+  line belong to it. `replace` keeps them; pass `{ comments: "drop" }` to replace them too.
+- **Language rules**: a Python block left empty gets `pass`; a Rust block's tail expression keeps
+  returning its value.
+
+Run with `--verbose` to see each fix-up and the template line that caused it.
+
+## Builders
+
+`builders(lang)` writes nodes from the language's grammar, with the grammar's node and field names.
+In TypeScript each builder is typed: a call needs its `function`, and a node the language doesn't
+have is an error.
+
+```ts
+const b = builders("javascript");
+replace(node, b.call_expression({ function: "f", arguments: b.arguments({ children: ["a", "b"] }) }));
+// f(a, b)
+```
+
+A builder takes the node's fields, `children` for its children without a field, or its text.
+
+## Imports
+
+`ensureImport(node, { from, name | default | namespace })` makes an import available in `node`'s
+file and returns the local name to use, with the edit that adds it (`null` when the file has it
+already). JavaScript, TypeScript, Python and Rust.
+
+- A new import takes a fresh name when the file uses the name already: `createRoot as createRoot2`.
+- Imports asked for in one file merge into one statement per module:
+  `use std::collections::{HashMap, HashSet};`.
+
+`freshName(node, name)` gives `name`, or `name2`, `name3`... whichever the file doesn't use yet.
+
+## Checks
+
+- **A hole filled with the wrong kind of node throws** before anything is written, naming the line
+  of the template in your workflow: `$X takes expression, ..., not if_statement (template at
+  workflow.ts:12)`.
+- **Every write is checked**: text that adds a syntax error fails that file, naming the error's line
+  and column, and the template that wrote it when one did. See
+  [commitEdits](/community/jssg/reference#editing-methods).
+
+## Edited roots
+
+`root.edited(edits)` gives the root node of the file with `edits` applied, parsed again, while
+`root` stays as it was, so its nodes stay valid. Use it to look at the result before you write it.
+`commitEdits` on `root` refuses edits made from the new tree's nodes.
+
+```ts
+const next = root.edited(edits);
+if (next.find("moment($X)")) throw new Error("some moment() calls are left");
+file.write(root.commitEdits(edits));
+```
+
+## Edits in several files
+
+In a workflow, `commitChanges()` from `codemod/workflow` keeps edits in any file of the target, all or
+nothing, with `createFile(path, text)`, `moveFile(from, to)` and `deleteFile(path)` from
+`codemod/files` for whole files. Edits in a file the commit moves land at its new path.
+
+```ts
+import { commitChanges } from "codemod/workflow";
+import { replace, code } from "codemod/ast-edit";
+import { moveFile } from "codemod/files";
+
+commitChanges([
+  moveFile("src/utils.js", "src/lib/utils.js"),
+  replace(root.find("formatDate($D)")!, code("format($D)")),
+  ...otherFileEdits,
+]);
+```
+
+See [commitChanges()](/community/workflows/reference#commitchanges) for what it checks and how it merges with
+other callbacks' commits.

@@ -1,0 +1,62 @@
+// `codemod/semantic` in Node.js and Bun. The analyses and the node and file
+// queries need the engine's semantic provider, which roots parsed here have
+// none of. Each throws when called, so a codemod that uses one fails with
+// what to do instead of reading "no callers" from a missing export.
+
+function needsTheCli(what: string): never {
+  throw new Error(
+    `${what} is not available on the Node.js host yet: run the workflow with the codemod CLI, or test it with { host: "quickjs" }`,
+  );
+}
+
+export function callGraph(..._args: unknown[]): never {
+  return needsTheCli("callGraph()");
+}
+export function dataflow(..._args: unknown[]): never {
+  return needsTheCli("dataflow()");
+}
+export function symbols(..._args: unknown[]): never {
+  return needsTheCli("symbols()");
+}
+export function types(..._args: unknown[]): never {
+  return needsTheCli("types()");
+}
+export function entryPoints(..._args: unknown[]): never {
+  return needsTheCli("entryPoints()");
+}
+export function lookup(..._args: unknown[]): never {
+  return needsTheCli("lookup()");
+}
+export function join(..._args: unknown[]): never {
+  return needsTheCli("join()");
+}
+export function crawl(..._args: unknown[]): never {
+  return needsTheCli("crawl()");
+}
+export function mutations(..._args: unknown[]): never {
+  return needsTheCli("mutations()");
+}
+export function resolveExport(..._args: unknown[]): never {
+  return needsTheCli("resolveExport()");
+}
+export function publicSpecifiers(..._args: unknown[]): never {
+  return needsTheCli("publicSpecifiers()");
+}
+export function hasTopLevelEffects(..._args: unknown[]): never {
+  return needsTheCli("hasTopLevelEffects()");
+}
+
+export default {
+  callGraph,
+  dataflow,
+  symbols,
+  types,
+  entryPoints,
+  lookup,
+  join,
+  crawl,
+  mutations,
+  resolveExport,
+  publicSpecifiers,
+  hasTopLevelEffects,
+};

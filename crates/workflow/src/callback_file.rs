@@ -3,7 +3,8 @@
 //! `codemod jssg test --callback` tests. The callback runs as a
 //! `forEachFile` step runs it, in an isolate with the same modules, the same
 //! `file` object and the same `parse(file)`; what it did through `file`
-//! (`write`, `rename`, `delete`) is returned, not committed. As in a
+//! (`write`, `rename`, `delete`) or committed to that file is returned, not
+//! written. As in a
 //! workflow, it has no network, processes or other writes.
 
 use std::collections::HashSet;
@@ -11,6 +12,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
+use codemod_sandbox::commit::{apply_resolved, Committed};
+use codemod_sandbox::sandbox::engine::PendingFiles;
 use codemod_sandbox::sandbox::resolvers::OxcResolver;
 use codemod_sandbox::sandbox::runtime_module::RuntimeEventCallback;
 use codemod_sandbox::{SemanticProvider, WorkerOptions};
@@ -89,15 +92,25 @@ pub async fn run_callback_file(request: CallbackFileRequest) -> Result<CallbackF
         runtime_event_callback,
         cancel: Arc::new(AtomicBool::new(false)),
         dry_run: false,
-        target_directory: target,
+        target_directory: target.clone(),
         default_language: language.clone(),
         semantic_provider,
-        pending_files: None,
+        // The file's text as the callback found it, for `commitChanges()`.
+        pending_files: Some({
+            let file = [target.join(&path), dunce::simplified(&target).join(&path)];
+            let base = text.clone();
+            PendingFiles::with_base(move |asked| {
+                file.iter()
+                    .any(|file| file == asked)
+                    .then(|| Ok(base.clone()))
+            })
+        }),
         legacy_fs: false,
         compat_entry: None,
     };
     let worker = isolate::start(options, None, None).await?;
     let sandbox = &worker;
+    let (path_in, text_in) = (path.clone(), text.clone());
     let outcome: Result<FileOutcome, String> = async_with!(sandbox.context => |ctx| {
         let setup = async {
             let declared = Module::declare(ctx.clone(), name.as_str(), module.as_str())?;
@@ -113,7 +126,7 @@ pub async fn run_callback_file(request: CallbackFileRequest) -> Result<CallbackF
             .catch(&ctx)
             .map_err(|e| format!("could not load the callback: {e}"))?;
         let settled = async {
-            let promise: Promise = run_batch.call((vec![path.as_str()], vec![text.as_str()]))?;
+            let promise: Promise = run_batch.call((vec![path_in.as_str()], vec![text_in.as_str()]))?;
             promise.into_future::<String>().await
         };
         let json = settled.await.catch(&ctx).map_err(|e| e.to_string())?;
@@ -139,6 +152,7 @@ pub async fn run_callback_file(request: CallbackFileRequest) -> Result<CallbackF
     if !effects.other_files.is_empty() {
         return Err("a 1.x transform changed other files with jssgTransform, which a callback test does not keep: test the transform itself with codemod jssg test".to_string());
     }
+    let committed = own_commits(&path, &text, effects.committed)?;
     let mut run = CallbackFileRun {
         output: outcome.has_output.then_some(outcome.output),
         ..CallbackFileRun::default()
@@ -154,7 +168,52 @@ pub async fn run_callback_file(request: CallbackFileRequest) -> Result<CallbackF
             Effect::Delete => run.deleted = true,
         }
     }
+    if let Some(committed) = committed {
+        if run.written.is_some() {
+            return Err(format!(
+                "the callback both wrote {path} with file.write and committed edits to it; a workflow fails that callback"
+            ));
+        }
+        run.written = Some(committed);
+    }
     Ok(run)
+}
+
+/// The file's text with what `commitChanges()` kept for it applied: `None` when
+/// nothing was committed. A callback test keeps no other file, so a commit
+/// that touches one is an error.
+fn own_commits(
+    path: &str,
+    text: &str,
+    committed: Vec<Committed>,
+) -> Result<Option<String>, String> {
+    let mut edits = Vec::new();
+    for change in committed {
+        match change {
+            Committed::Edits { path: file, edits: resolved, .. } if file == path => {
+                edits.extend(resolved);
+            }
+            other => {
+                return Err(format!(
+                    "the callback committed a change to {} that a callback test does not keep: only edits to the file under test are kept; test the whole workflow with codemod workflow test",
+                    other.path()
+                ))
+            }
+        }
+    }
+    if edits.is_empty() {
+        return Ok(None);
+    }
+    // Separate commitChanges() calls each checked their own edits; together they
+    // must still not overlap, as the workflow's merge requires.
+    edits.sort_by_key(|edit| (edit.start, edit.end));
+    if let Some(pair) = edits.windows(2).find(|pair| pair[1].start < pair[0].end) {
+        return Err(format!(
+            "{path}: two commitChanges() calls edit overlapping text, at {}..{} and {}..{}",
+            pair[0].start, pair[0].end, pair[1].start, pair[1].end
+        ));
+    }
+    Ok(Some(apply_resolved(text, &edits).text))
 }
 
 /// How long the worker waits, once the callback is done, for work it left

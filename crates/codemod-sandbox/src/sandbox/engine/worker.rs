@@ -133,6 +133,8 @@ pub struct SideEffects {
     pub failure: Option<RuntimeFailure>,
     /// Files changed with `jssgTransform`.
     pub other_files: Vec<FileChange>,
+    /// What `commitChanges()` from `codemod/workflow` kept.
+    pub committed: Vec<crate::ast_grep::commit::Committed>,
 }
 
 impl Worker {
@@ -230,6 +232,7 @@ impl Worker {
         // `jssgTransform` calls in one step build on each other's results.
         let file_changes = JssgFileChanges {
             pending: Some(options.pending_files.clone().unwrap_or_default()),
+            commits: Some(Default::default()),
             ..JssgFileChanges::default()
         };
         // Not `\\?\C:\...` on Windows: code builds paths from this one by
@@ -364,7 +367,17 @@ impl Worker {
         SideEffects {
             failure: self.hooks.take_pending_failure(),
             other_files: std::mem::take(&mut *self.file_changes.changes.lock().unwrap()),
+            committed: self.take_committed(),
         }
+    }
+
+    /// What `commitChanges()` kept since this was last asked, taken.
+    pub fn take_committed(&self) -> Vec<crate::ast_grep::commit::Committed> {
+        self.file_changes
+            .commits
+            .as_ref()
+            .map(|sink| sink.take())
+            .unwrap_or_default()
     }
 
     /// The files `jssgTransform` reads and changes through.

@@ -7,7 +7,7 @@
 
 /// The codemod runtime modules, by name.
 pub const CODEMOD_MODULES: &[&str] = &[
-    "files", "ast-grep", "workflow", "deps", "git", "ai", "runtime", "llm",
+    "files", "ast-grep", "ast-edit", "semantic", "workflow", "deps", "git", "ai", "runtime", "llm",
 ];
 
 /// The module a specifier names (`"ast-grep"` for both `codemod/ast-grep` and

@@ -29,13 +29,16 @@ JSSG is a JavaScript runtime similar to Node.js with most Node globals/modules (
 
 Built-in codemod modules:
 - `codemod/ast-grep` — parsing, traversal, pattern matching
-- `codemod/llm` — engine-owned text generation for codemods that declare the `fetch` capability
+- `codemod/ast-edit` — edits written as templates or built from a grammar (experimental)
+- `codemod/semantic` — the analyses: `symbols`, `dataflow`, `callGraph`, `types`, `entryPoints`, and `mutations(node)` (experimental; see [Data Flow and Call Graph](/community/jssg/dataflow))
+- `codemod/files` — reads of the target
+- `codemod/ai` — `generate`, engine-owned text generation for codemods that declare the `fetch` capability (experimental)
 - `codemod/workflow` — workflow integration
 - `codemod/runtime` — progress, warning, cancellation, and explicit failure hooks
 
 These are also exports of the `codemod` npm package, so editors and Node.js resolve them like any other import. Code written for older CLI versions imports them as `codemod:ast-grep`, `codemod:workflow`, and so on; that spelling still works and names the same modules. Code that imports `codemod/*` needs a CLI version that knows the new spelling, which `npx codemod@next` always fetches.
 
-`codemod/llm` is also supported when you publish a codemod package, so published JSSG codemods can keep importing it without bundling errors.
+`generate` was `codemod/llm` before 2.1. Codemod 1.x transforms that import `codemod:llm` keep working, also when you publish them; new code imports `generate` from `codemod/ai`.
 
 ## Transform Function
 
@@ -141,11 +144,21 @@ if (node.is("function_declaration")) {
 ### Editing Methods
 
 <ParamField path="replace(text)" type="Edit">Create a replacement edit for this node.</ParamField>
-<ParamField path="commitEdits(edits)" type="string">Apply array of edits and return new code.</ParamField>
+<ParamField path="commitEdits(edits, options?)" type="string">Apply array of edits and return new code.</ParamField>
+<ParamField path="edited(edits, options?)" type="SgNode">Experimental. The root node of the file with `edits` applied, parsed again; this tree stays as it was.</ParamField>
 
 Calling `root.root().commitEdits(edits)` preserves the file's leading whitespace and UTF-8 byte
 order mark (BOM). An empty edits array returns the original source unchanged. Calling
 `commitEdits` on a non-root node returns only that node's updated text.
+
+Two edits that overlap throw: each place takes one edit. The same edit made twice is not an overlap,
+and an edit inside a node that a [`codemod/ast-edit`](/community/jssg/ast-edit) template copied lands
+in the copy. Skip matches inside another match with `.inside()`, or pass `{ overlaps: "first-wins" }`
+to keep the first of two edits that overlap.
+
+`root.write(text)`, `file.write(text)` in a workflow and the text a transform returns fail that file
+when the text has more syntax errors than the file had, naming where the new error is. Pass
+`{ check: false }` to `write` to write it anyway. Files of no known language aren't checked.
 
 ### Semantic Analysis Methods
 
@@ -951,10 +964,10 @@ Language kinds and editor IntelliSense are available via [codemod/ast-grep/langs
 <Experimental />
 
 ```ts
-import generate, { type LlmRequest, type LlmResponse } from "codemod/llm";
+import { generate, type LlmRequest, type LlmResponse } from "codemod/ai";
 ```
 
-Use `codemod/llm` when your codemod needs engine-provided text generation. The engine owns provider credentials, model selection, and usage accounting.
+Use `generate` when your codemod needs engine-provided text generation. The engine owns provider credentials, model selection, and usage accounting.
 
 ### Types
 
@@ -994,7 +1007,7 @@ Use `codemod/llm` when your codemod needs engine-provided text generation. The e
 
 ### Notes
 
-- Your codemod must declare the `fetch` capability before `codemod/llm` can be used.
+- Your codemod must declare the `fetch` capability before `generate` can be used.
 - Provider credentials and model selection come from the engine, not from your codemod.
 - Provider-reported usage is recorded by the engine automatically.
 
