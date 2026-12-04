@@ -73,7 +73,13 @@ Each edit returns what it changed, `{ file, package, name, kind, from, to }`, an
 
 The edits are the step's file changes, like a `forEachFile` callback's: with `--dry-run` they show in the diff and later steps see them, and nothing is written.
 
-Edits change the manifests, not the lockfile, and `codemod/deps` does not run the package manager. To refresh the lockfile, run it as a [`shell`](/community/workflows/reference#shell-commands) step after the edits, such as `shell("pnpm install --lockfile-only")`.
+Edits change the manifests, not the lockfile. To refresh the lockfile, install with the repository's package manager as a step of the workflow body, after the edits:
+
+```ts
+await step("Refresh the lockfile", dependencies().install());
+```
+
+It runs the manager `packageManager` reports, at the declared version, and fails the step when the install changes the manager's config files, such as pnpm adding a release to `minimumReleaseAgeExclude`. See [`install()`](/community/workflows/reference#install).
 
 ## Ask the lockfile
 
@@ -97,4 +103,4 @@ A step that edits and then asks the lockfile sees the lockfile as it was: the ed
 
 A `package.json` that can't be read (it isn't JSON) isn't one of `deps.packages()`; `deps.unreadable` lists each with why. A byte order mark at the start of a file is fine, and edits keep it.
 
-`dependencies()` runs with the codemod CLI. The Node.js host that `codemod/testing` uses by default doesn't have it yet: test a workflow that uses it with `{ host: "quickjs" }`.
+`dependencies()` runs with the codemod CLI. The Node.js host that `codemod/testing` uses by default doesn't have it yet, except `install()`: test a workflow that uses it with `{ host: "quickjs" }`.

@@ -613,6 +613,8 @@ export default async function main() {
 | `codemod(source, { params })` | Run another codemod package (registry name or local path) as part of this step. |
 | `agent(prompt, options)` | Hand a prompt to a coding agent. Imported from `codemod/ai`. See [Coding agents](#coding-agents). |
 | `dependencyGraph(callback)`, `dependencyGraph({ lockfiles }, callback)` | Read the target's lockfiles into a graph and run `callback`, written inline, on it. Imported from `codemod/deps`. See [Dependencies](#dependencies). Result: what the callback returns. |
+| `dependencies().install({ frozen, allowConfigChanges }?)` | Install with the repository's package manager. Imported from `codemod/deps`. Result: `{ manager, version, lockfile, command, frozen, configChanges }`. See [`install()`](#install). |
+| `languageServer(language).format(paths)` | Format files with the repository's formatter. Result: `{ formatter, files, reason? }`. See [Formatting files](#formatting-files). |
 | `approval(message)` | Wait for a person to approve. See [Approvals](#approvals). |
 | `branch(name)`, `commit(message, { add, allowEmpty })`, `pullRequest({ title, body, draft, base, branch })` | Git automation. Imported from `codemod/git`. See [Git steps](#git-steps). |
 
@@ -656,7 +658,7 @@ Steps without git can still run in parallel, before or after. Separate checkouts
 
 #### `dependencies()`
 
-`dependencies({ lockfiles? })` runs inside a step (a function step, a `forEachFile` callback, or a file they import); in the workflow body it throws. It reads the target's `package.json` files, `pnpm-workspace.yaml` and `.yarnrc.yml` when called, and no lockfile: the package manager comes from `packageManager` in the root `package.json`, or from which root lockfile is present. The lockfiles (the root ones, or those `lockfiles` matches, as for `dependencyGraph`) are read the first time a graph member is used, once per step. Each step gets one object per `lockfiles` option. See [Dependencies](/community/workflows/dependencies) for a walkthrough.
+`dependencies({ lockfiles? })` runs inside a step (a function step, a `forEachFile` callback, or a file they import); in the workflow body only [`install()`](#install) works, and the rest throws. It reads the target's `package.json` files, `pnpm-workspace.yaml` and `.yarnrc.yml` when called, and no lockfile: the package manager comes from `packageManager` in the root `package.json`, or from which root lockfile is present. The lockfiles (the root ones, or those `lockfiles` matches, as for `dependencyGraph`) are read the first time a graph member is used, once per step. Each step gets one object per `lockfiles` option. See [Dependencies](/community/workflows/dependencies) for a walkthrough.
 
 | On `dependencies()` | Returns |
 |---|---|
@@ -675,9 +677,38 @@ Steps without git can still run in parallel, before or after. Separate checkouts
 
 A package has `name`, `version`, `dir`, `manifest`, `member` (the root or a declared workspace), and `declarations`, `declaration(name)`, `uses`, `add`, `bump`, `remove` and `rename`. A declaration has `package`, `name`, `range` as written, `kind`, `protocol` (`registry`, `catalog`, `workspace`, `alias` or `other`), `resolved` (a catalog ref's entry, a workspace ref's local version, an alias's range), `catalog`, `local`, `readable`, `accepts(version)`, `minVersion()` and `installed()`, which reads the lockfiles.
 
-Edits follow a `catalog:` ref into its catalog and edit the entry once (a YAML anchor stays, so its aliases follow), leave `workspace:` refs and ranges that don't come from the registry (`file:`, `link:`, git, URLs) alone, keep an `npm:` alias's target, and change peer dependencies only when `kinds` names `"peer"`. `bump`, `remove` and `rename` also set, remove or rename the root's overrides that pin the package by name (`overrides`, `resolutions`, `pnpm.overrides`, `pnpm-workspace.yaml`'s `overrides`); overrides they can't safely edit (selectors such as `foo>react` or `react@<18`, nested ones, `$name` references a remove would leave dangling) are listed in `skipped` with `reason: "override"`. With `in`, an edit changes nothing outside those packages: a catalog entry other packages share (`reason: "catalog"`) and the root's overrides are left and listed in `skipped`. `rename` to a name the package already declares removes the old declaration, and the existing one keeps its range unless `range` is given. They change only the text that changes, through the step's files: they are the step's file changes, shown and not written in a dry run, and later steps see them. They don't touch the lockfile, and `codemod/deps` doesn't run the package manager.
+Edits follow a `catalog:` ref into its catalog and edit the entry once (a YAML anchor stays, so its aliases follow), leave `workspace:` refs and ranges that don't come from the registry (`file:`, `link:`, git, URLs) alone, keep an `npm:` alias's target, and change peer dependencies only when `kinds` names `"peer"`. `bump`, `remove` and `rename` also set, remove or rename the root's overrides that pin the package by name (`overrides`, `resolutions`, `pnpm.overrides`, `pnpm-workspace.yaml`'s `overrides`); overrides they can't safely edit (selectors such as `foo>react` or `react@<18`, nested ones, `$name` references a remove would leave dangling) are listed in `skipped` with `reason: "override"`. With `in`, an edit changes nothing outside those packages: a catalog entry other packages share (`reason: "catalog"`) and the root's overrides are left and listed in `skipped`. `rename` to a name the package already declares removes the old declaration, and the existing one keeps its range unless `range` is given. They change only the text that changes, through the step's files: they are the step's file changes, shown and not written in a dry run, and later steps see them. They don't touch the lockfile: [`install()`](#install) does, as a step of its own.
 
-Only npm-family manifests are read. Python manifests (`pyproject.toml`, `requirements*.txt`) and an `install()` step are not part of `dependencies()` yet.
+Only npm-family manifests are read. Python manifests (`pyproject.toml`, `requirements*.txt`) are not part of `dependencies()` yet.
+
+#### `install()`
+
+`dependencies().install(options?)` is a step of the workflow body: it runs the repository's package manager at the target's root, so the lockfile follows the edits earlier steps made.
+
+```ts
+import { step } from "codemod/workflow";
+import { dependencies } from "codemod/deps";
+
+await step("Update dependencies", () => dependencies().bump("next", "^16.0.0"));
+await step("Refresh the lockfile", dependencies().install());
+await step("Check a frozen install", dependencies().install({ frozen: true }));
+```
+
+The manager is the one `packageManager` reports. The target needs a `package.json` and that manager's lockfile at its root: run the workflow at the workspace root. `install()` refreshes the lockfile the repository keeps and never creates one. When `packageManager` in the root `package.json` declares a version, `<manager> --version` must print that version (enable corepack, or install it), so the lockfile is written the way the repository's CI reads it. A manager that isn't installed fails the step and says so.
+
+| Manager | Refresh | `frozen: true` |
+|---|---|---|
+| pnpm | `pnpm install --no-frozen-lockfile` | `pnpm install --frozen-lockfile` |
+| npm | `npm install` | `npm ci` |
+| Yarn 2 and later | `yarn install --no-immutable` | `yarn install --immutable` |
+| Yarn 1 | `yarn install --no-frozen-lockfile` | `yarn install --frozen-lockfile` |
+| Bun | `bun install` | `bun install --frozen-lockfile` |
+
+`frozen: true` is the install CI runs: it changes nothing, and fails the step when the lockfile is behind the manifests. Nothing else is overridden, so the repository's own settings apply, such as pnpm's `minimumReleaseAge` and its build approvals. The output goes to the step's log, and a failing install fails the step with its last lines.
+
+An install can change the manager's own config files: pnpm, for one, adds a release newer than `minimumReleaseAge` to `minimumReleaseAgeExclude`, which relaxes the repository's policy. When the root `package.json`, `pnpm-workspace.yaml`, `.npmrc`, `.yarnrc.yml`, `.yarnrc` or `bunfig.toml` changes, the step fails with the lines added and removed, and the files stay as the install left them: review the change, then keep it or pin an older version. With `allowConfigChanges: true` the step succeeds and the result's `configChanges` lists them as `{ file, added, removed }`.
+
+It asks for approval as a shell command does, so `--approve=shell` covers it, and it is skipped in a dry run, with the result `{ skipped: true }`. It works on both hosts, the CLI and the Node.js host of `codemod/testing`; inside a step it throws. `install()` is meant for every ecosystem `codemod/deps` reads; it runs npm, pnpm, Yarn and Bun for now, and any other manager fails the step.
 
 #### `dependencyGraph`
 
@@ -687,7 +718,7 @@ Python packages have the ecosystem `pypi`, and their names are normalized as PyP
 
 Without `lockfiles`, only the lockfiles at the target's root are read, since nested ones are usually fixtures or examples, and one that cannot be read is left out and listed in `g.skipped` as `{ lockfile, error }`. A target with no lockfile at its root, or none that can be read, gets an empty graph: `g.lockfiles` is empty, and the callback still runs. `lockfiles` picks which lockfiles are read instead, as a glob or a list of globs relative to the target: `**/yarn.lock` reads every `yarn.lock`, the root's included. When you name lockfiles you expect them, so globs that match no lockfile fail the step, and so does a lockfile they match that cannot be read.
 
-`dependencies`, `dependencyGraph`, `registry` and `semver` run with the codemod CLI. The Node.js host that `codemod/testing` uses by default doesn't have them yet: test a workflow that uses them with `{ host: "quickjs" }`.
+`dependencies`, `dependencyGraph`, `registry` and `semver` run with the codemod CLI. The Node.js host that `codemod/testing` uses by default doesn't have them yet, except `dependencies().install()`: test a workflow that uses them with `{ host: "quickjs" }`.
 
 The callback gets the graph itself, not a copy. It runs in its own isolate, like a `forEachFile` callback, may be `async`, and only what it returns is recorded:
 
@@ -796,11 +827,39 @@ const { major } = JSON.parse(stdout.trim().split("\n").at(-1)!);
 
 A command that exits with an error fails the step, and the error ends with what it printed on stderr. Pass `allowFailure: true` to get the result instead and check `exitCode` yourself. Each stream keeps its last 1 MiB of bytes. The result preserves line endings and replaces invalid UTF-8 with `�`.
 
-Shell commands, HTTP requests, agents and skill installs are skipped in a dry run (an `http()` step with `dryRun: "perform"` is sent), and callbacks never write but through `file`: a dry run changes nothing.
+Shell commands, HTTP requests, agents, skill installs, `dependencies().install()` and `languageServer().format()` are skipped in a dry run (an `http()` step with `dryRun: "perform"` is sent), and callbacks never write but through `file`: a dry run changes nothing.
 
 A dry run keeps what each step would change in memory, and later steps read that instead of the disk: `forEachFile` callbacks, `astGrep` rules, the files `shard` picks and its `filter`, and nested `codemod()` runs see the text earlier steps left, renamed files at their new paths, and not the files they deleted. Shell commands don't run in a dry run, so they see none of it. When the run ends, the CLI prints a unified diff of everything the run would change (with `--format jsonl`, one `run_diff` event per file, with `path`, `diff`, `additions` and `deletions`). A renamed file shows as its old path removed and its new path added.
 
 If a `codemod()` step resolves a preview-only registry package during an apply run, the step fails before starting that package. Rerun the workflow with `--dry-run` to preview it. This also applies to packages called by nested workflows.
+
+### Formatting files
+
+<Experimental />
+
+`languageServer(language)` from `codemod/workflow` is a language's tooling, as steps of the workflow body. It has `format(paths)` for now; later language server features go on the same object.
+
+```ts
+import { step, languageServer } from "codemod/workflow";
+
+await step("Format what the migration wrote", languageServer("typescript").format(paths));
+```
+
+`format(paths)` formats only the files given, relative to the target, with the formatter the repository set up at the target's root. The language picks the toolchain, not the files: `"typescript"`, `"tsx"`, `"javascript"` and `"jsx"` (or `"ts"` and `"js"`) use the JavaScript formatters, and each formatter gets the files of `paths` it handles. Other languages fail the step for now; ruff for Python and rustfmt for Rust are planned.
+
+A formatter is set up when the root `package.json` declares its package, its config is at the root, and its bin is installed in `node_modules/.bin`:
+
+| Formatter | Package | Config | Files | Runs |
+|---|---|---|---|---|
+| oxfmt | `oxfmt` | `.oxfmtrc.json`, `.oxfmtrc.jsonc` | JavaScript and TypeScript, JSON, CSS, SCSS, Less, Markdown, MDX, YAML, HTML, Vue | `oxfmt <paths>` |
+| prettier | `prettier` | `.prettierrc` (`.json`, `.yaml`, `.yml`, `.js`, `.cjs`, `.mjs`), `prettier.config.{js,cjs,mjs}`, or a `"prettier"` key in `package.json` | as oxfmt | `prettier --write --ignore-unknown <paths>` |
+| biome | `@biomejs/biome` | `biome.json`, `biome.jsonc` | JavaScript and TypeScript, JSON, CSS | `biome format --write --no-errors-on-unmatched <paths>` |
+
+With one set up, it runs. With none, prettier formats with its defaults when `node_modules/.bin/prettier` is installed. Nothing is ever downloaded. Otherwise nothing is formatted, and the result says why in `reason` with `formatter: null`: no formatter is set up, more than one is, or the one set up isn't installed (install dependencies first, with `dependencies().install()`).
+
+Only paths that exist as files inside the target are given to the formatter, once each and in order; lockfiles never are. The step's result is `{ formatter, files }`, the files it was given. A long list runs in chunks of 200 paths, the paths passed as arguments, not through a shell. A formatter that exits with an error fails the step with its last lines.
+
+It asks for approval as a shell command does, so `--approve=shell` covers it, and it is skipped in a dry run, with the result `{ skipped: true }`.
 
 ### HTTP requests
 
