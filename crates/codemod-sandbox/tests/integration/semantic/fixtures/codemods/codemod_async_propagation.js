@@ -4,7 +4,7 @@
 // lookup. A call that hands the function to code we cannot see
 // (`names.map(getSetting)`, a callback edge) gets a TODO, and the crawl
 // does not walk past it.
-import { callGraph, crawl } from "codemod:ast-grep";
+import { callGraph, crawl } from "codemod:semantic";
 
 function awaitCall(call) {
   const parent = call.parent();

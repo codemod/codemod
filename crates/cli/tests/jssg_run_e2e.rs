@@ -369,7 +369,7 @@ fn jssg_run_keeps_a_files_change_and_a_later_root_write_to_it() {
         package.path(),
         "codemod.js",
         r#"
-import { symbols } from "codemod:ast-grep";
+import { symbols } from "codemod:semantic";
 
 export default function transform(root) {
   const text = root.root().text();

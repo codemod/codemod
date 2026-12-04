@@ -1,6 +1,6 @@
 // Values followed across calls with function summaries, TypeScript, in
 // workspace scope: app.ts calls into lib.ts.
-import { crawl, dataflow } from "codemod:ast-grep";
+import { crawl, dataflow } from "codemod:semantic";
 import { excludes, includes, test } from "./spec.js";
 export { run as default } from "./spec.js";
 

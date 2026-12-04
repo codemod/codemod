@@ -1,6 +1,6 @@
 // The callees lookup follows a call's result to what the called function
 // returns: tuples (const [s, setS] = createSignal()), objects, f.bind(…).
-import { callGraph } from "codemod:ast-grep";
+import { callGraph } from "codemod:semantic";
 import { equal, test } from "./spec.js";
 export { run as default } from "./spec.js";
 

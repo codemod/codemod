@@ -96,7 +96,8 @@ fn experimental_apis_are_noticed_once_and_do_not_pollute_data() {
     fixture.package_file(
         "workflow.ts",
         r#"
-import { parse, symbols } from "codemod/ast-grep";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
 import { semver } from "codemod/deps";
 import { step, sleep, http } from "codemod/workflow";
 export default async function workflow() {

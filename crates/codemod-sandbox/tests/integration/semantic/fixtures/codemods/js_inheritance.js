@@ -1,6 +1,6 @@
 // Class inheritance in the callees lookup: methods and constructors up the
 // extends chain, super(...) and super.m(...), across modules.
-import { callGraph } from "codemod:ast-grep";
+import { callGraph } from "codemod:semantic";
 import { equal, test } from "./spec.js";
 export { run as default } from "./spec.js";
 

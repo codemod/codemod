@@ -1,7 +1,7 @@
 // Models of built-in methods: Promise then/catch, Array callbacks and
 // dynamic import(). Fixture: the debarrel review's dynamic-import probe
 // (consumer.ts) plus models.ts.
-import { callGraph, crawl, dataflow } from "codemod:ast-grep";
+import { callGraph, crawl, dataflow } from "codemod:semantic";
 import { equal, excludes, includes, onFile, test } from "./spec.js";
 export { run as default } from "./spec.js";
 

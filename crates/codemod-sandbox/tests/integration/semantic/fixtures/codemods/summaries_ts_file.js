@@ -1,6 +1,6 @@
 // Values followed across calls with function summaries, TypeScript, in
 // file scope: lib.ts, which app.ts calls into, is out of reach.
-import { dataflow } from "codemod:ast-grep";
+import { dataflow } from "codemod:semantic";
 import { excludes, includes, test } from "./spec.js";
 export { run as default } from "./spec.js";
 

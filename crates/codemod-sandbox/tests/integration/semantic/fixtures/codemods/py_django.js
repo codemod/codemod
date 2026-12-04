@@ -1,7 +1,7 @@
 // A Django-ish app: callers through views, callees through annotations, DRF
 // class-based views and Celery tasks, list mutations, and the typeOf lookup
 // for annotations.
-import { callGraph, crawl, dataflow, types } from "codemod:ast-grep";
+import { callGraph, crawl, dataflow, mutations, types } from "codemod:semantic";
 import { equal, onFile, test } from "./spec.js";
 export { run as default } from "./spec.js";
 
@@ -54,7 +54,7 @@ onFile("shop/services.py", () => {
       .find({ rule: { pattern: "lines = []" } })
       .field("left");
     equal(
-      lines.mutations().map((m) => m.kind + ":" + m.confidence + " " + m.node.text()),
+      mutations(lines).map((m) => m.kind + ":" + m.confidence + " " + m.node.text()),
       [
         "method-call:likely lines.append(item)",
         "method-call:likely lines.sort()",

@@ -1,7 +1,7 @@
 // JSX: the callees lookup on an element answers with the component it
 // renders, and a crawl of uses stops at the first sink. Fixture: the i18n
 // review's visibility case (Toolbar.tsx), plus member tags (Nav.tsx).
-import { callGraph, crawl, dataflow } from "codemod:ast-grep";
+import { callGraph, crawl, dataflow } from "codemod:semantic";
 import { equal, onFile, test, throws } from "./spec.js";
 export { run as default } from "./spec.js";
 

@@ -1,6 +1,6 @@
 // Rename a variable: every edge in the references lookup from its declared
 // name, and that name itself.
-import { symbols } from "codemod:ast-grep";
+import { symbols } from "codemod:semantic";
 
 export default function transform(root) {
   const { references } = symbols("javascript");

@@ -21,7 +21,8 @@ fn importing_an_analysis_turns_on_workspace_analysis() {
     let report = h.start(
         r#"
 import { step, forEachFile } from "codemod/workflow";
-import { parse, callGraph } from "codemod/ast-grep";
+import { parse } from "codemod/ast-grep";
+import { callGraph } from "codemod/semantic";
 export default async function main() {
   const found = await step(forEachFile({ include: "src/lib.ts" }, (file) => {
     const { callers } = callGraph("typescript");
@@ -45,7 +46,8 @@ fn symbols_see_the_workspace_and_a_root_narrows_them() {
     );
     let code = r#"
 import { step, forEachFile } from "codemod/workflow";
-import { parse, symbols } from "codemod/ast-grep";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
 export default async function main() {
   const found = await step(forEachFile({ include: "src/lib.ts" }, (file) => {
     const { references } = symbols("typescript", OPTIONS);
@@ -67,7 +69,7 @@ fn a_plain_step_can_join_and_crawl_the_workspace() {
     let report = h.start(
         r#"
 import { step } from "codemod/workflow";
-import { callGraph, crawl, join } from "codemod/ast-grep";
+import { callGraph, crawl, join } from "codemod/semantic";
 export default async function main() {
   return await step(async () => {
     const exported = join({
@@ -105,7 +107,7 @@ fn crawling_from_the_entry_points_leaves_out_dead_code() {
     let report = h.start(
         r#"
 import { step } from "codemod/workflow";
-import { callGraph, crawl, entryPoints } from "codemod/ast-grep";
+import { callGraph, crawl, entryPoints } from "codemod/semantic";
 export default async function main() {
   return await step(async () => {
     const live = await crawl(callGraph("typescript").callees, entryPoints("typescript"));
@@ -132,7 +134,7 @@ fn entry_points_say_why_each_function_is_called_from_outside() {
     let report = h.start(
         r#"
 import { step } from "codemod/workflow";
-import { entryPoints } from "codemod/ast-grep";
+import { entryPoints } from "codemod/semantic";
 export default async function main() {
   return await step(() => {
     const outside = entryPoints("typescript");
@@ -162,7 +164,7 @@ fn join_links_python_routes_to_their_views() {
     let report = h.start(
         r#"
 import { step } from "codemod/workflow";
-import { join } from "codemod/ast-grep";
+import { join } from "codemod/semantic";
 export default async function main() {
   return await step(() => {
     const routes = join({
@@ -189,7 +191,8 @@ fn a_node_a_step_returns_is_its_key_and_a_later_step_asks_about_it() {
     let report = h.start(
         r#"
 import { step, forEachFile } from "codemod/workflow";
-import { parse, callGraph } from "codemod/ast-grep";
+import { parse } from "codemod/ast-grep";
+import { callGraph } from "codemod/semantic";
 export default async function main() {
   const found = await step(forEachFile({ include: "src/a.ts" }, (file) =>
     parse(file).root().find("function run() { $$$ }"),
@@ -215,7 +218,7 @@ fn a_lookup_a_step_returns_is_a_lookup_again_in_a_later_step() {
     let report = h.start(
         r#"
 import { step } from "codemod/workflow";
-import { join, lookup } from "codemod/ast-grep";
+import { join, lookup } from "codemod/semantic";
 export default async function main() {
   const exports = await step(() =>
     join({
@@ -249,7 +252,8 @@ fn a_crawl_result_a_step_returns_keeps_where_each_node_came_from() {
     let report = h.start(
         r#"
 import { step, forEachFile } from "codemod/workflow";
-import { parse, callGraph, crawl, lookup } from "codemod/ast-grep";
+import { parse } from "codemod/ast-grep";
+import { callGraph, crawl, lookup } from "codemod/semantic";
 export default async function main() {
   const found = await step(forEachFile({ include: "src/a.ts" }, (file) =>
     parse(file).root().find("function run() { $$$ }"),
@@ -277,7 +281,8 @@ fn a_key_from_before_its_file_changed_fails_and_says_so() {
     let report = h.start(
         r#"
 import { step, forEachFile } from "codemod/workflow";
-import { parse, lookup } from "codemod/ast-grep";
+import { parse } from "codemod/ast-grep";
+import { lookup } from "codemod/semantic";
 export default async function main() {
   const found = await step(forEachFile({ include: "src/a.ts" }, (file) =>
     parse(file).root().find("function run() { $$$ }"),
@@ -305,7 +310,8 @@ fn in_a_dry_run_keys_name_nodes_as_earlier_steps_left_the_files() {
     let report = h.dry_run(
         r#"
 import { step, forEachFile } from "codemod/workflow";
-import { parse, lookup } from "codemod/ast-grep";
+import { parse } from "codemod/ast-grep";
+import { lookup } from "codemod/semantic";
 export default async function main() {
   await step(forEachFile({ include: "src/a.ts" }, (file) => {
     file.write(`// moved\n${file.text}`);
@@ -329,7 +335,8 @@ fn crawling_importers_finds_every_file_that_depends_on_a_module() {
     let report = h.start(
         r#"
 import { step, forEachFile } from "codemod/workflow";
-import { parse, symbols, crawl } from "codemod/ast-grep";
+import { parse } from "codemod/ast-grep";
+import { symbols, crawl } from "codemod/semantic";
 export default async function main() {
   const found = await step(forEachFile({ include: "src/lib.ts" }, async (file) => {
     const reached = await crawl(symbols("typescript").importers, [parse(file).root()]);
@@ -348,7 +355,8 @@ fn imports_land_on_the_modules_a_file_names_with_the_statement_as_site() {
     let report = harness().start(
         r#"
 import { step, forEachFile } from "codemod/workflow";
-import { parse, symbols } from "codemod/ast-grep";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
 export default async function main() {
   const found = await step(forEachFile({ include: "src/a.ts" }, (file) => {
     const edges = symbols("typescript").imports.get(parse(file).root()) ?? [];
@@ -370,7 +378,8 @@ fn an_analysis_imported_by_a_helper_file_counts_for_the_step() {
     let h = harness();
     h.bundle_file(
         "lib/callers.ts",
-        r#"import { parse, callGraph } from "codemod/ast-grep";
+        r#"import { parse } from "codemod/ast-grep";
+import { callGraph } from "codemod/semantic";
 export function callersOf(file: string): string[] {
   const { callers } = callGraph("typescript");
   const helper = parse(file).root().find("function helper() {}");
@@ -397,7 +406,8 @@ fn a_lookup_a_callback_captures_arrives_as_edges_and_is_a_lookup_again() {
     let report = harness().start(
         r#"
 import { step, forEachFile } from "codemod/workflow";
-import { join, lookup, parse } from "codemod/ast-grep";
+import { parse } from "codemod/ast-grep";
+import { join, lookup } from "codemod/semantic";
 export default async function main() {
   const exports = lookup(await step(() =>
     join({
@@ -423,7 +433,8 @@ fn capturing_a_built_in_lookup_fails_and_says_to_ask_for_it_in_the_callback() {
     let report = harness().start(
         r#"
 import { step, forEachFile } from "codemod/workflow";
-import { callGraph, parse } from "codemod/ast-grep";
+import { parse } from "codemod/ast-grep";
+import { callGraph } from "codemod/semantic";
 export default async function main() {
   const { callers } = callGraph("typescript");
   await step(forEachFile({ include: "src/lib.ts" }, (file) => callers.get(parse(file).root())));
@@ -449,7 +460,8 @@ fn crawl_chain(options: &str) -> Result<Value, String> {
     let report = h.start(
         &r#"
 import { step, forEachFile } from "codemod/workflow";
-import { parse, callGraph, crawl } from "codemod/ast-grep";
+import { parse } from "codemod/ast-grep";
+import { callGraph, crawl } from "codemod/semantic";
 export default async function main() {
   const found = await step(forEachFile({ include: "src/chain.ts" }, async (file) => {
     const f1 = parse(file).root().find("function f1() { $$$ }");

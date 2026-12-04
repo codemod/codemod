@@ -116,7 +116,7 @@ fn commit_rjs<'js>(ctx: Ctx<'js>, changes: Value<'js>, options: Opt<Value<'js>>)
     };
     let Some(items) = changes.as_array() else {
         return Err(throw(
-            "expects an array of edits and file changes (createFile, moveFile, deleteFile from codemod/ast-edit)".into(),
+            "expects an array of edits and file changes (createFile, moveFile, deleteFile from codemod/files)".into(),
         ));
     };
     let workspace = Workspace {
@@ -206,7 +206,7 @@ fn read_request<'js>(
         let item = item.map_err(|e| e.to_string())?;
         let Some(object) = item.as_object() else {
             return Err(format!(
-                "item {index} is not an edit or a file change (createFile, moveFile, deleteFile from codemod/ast-edit)"
+                "item {index} is not an edit or a file change (createFile, moveFile, deleteFile from codemod/files)"
             ));
         };
         let op: Option<String> = object.get("op").map_err(|e| e.to_string())?;
@@ -242,7 +242,7 @@ fn read_request<'js>(
             None => {
                 let edit = JsEdit::from_js(ctx, item.clone()).map_err(|_| {
                     format!(
-                        "item {index} is not an edit (node.replace(), codemod/ast-edit) or a file change (createFile, moveFile, deleteFile)"
+                        "item {index} is not an edit (node.replace(), codemod/ast-edit) or a file change (createFile, moveFile, deleteFile from codemod/files)"
                     )
                 })?;
                 let Some(file) = edit.file().map(str::to_string) else {

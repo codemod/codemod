@@ -1,6 +1,6 @@
 // CommonJS in the call graph: require(), module.exports, exports.x,
 // re-exports, and ES modules importing CommonJS.
-import { callGraph, crawl } from "codemod:ast-grep";
+import { callGraph, crawl } from "codemod:semantic";
 import { equal, test } from "./spec.js";
 export { run as default } from "./spec.js";
 

@@ -1,6 +1,6 @@
 // Values followed across calls with function summaries, Python, in
 // workspace scope: app.py calls into lib.py.
-import { crawl, dataflow } from "codemod:ast-grep";
+import { crawl, dataflow } from "codemod:semantic";
 import { excludes, includes, test } from "./spec.js";
 export { run as default } from "./spec.js";
 

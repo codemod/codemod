@@ -1,6 +1,6 @@
 // The definition lookup says how the declaration it lands on is exported,
 // and gives its name node.
-import { symbols } from "codemod:ast-grep";
+import { symbols } from "codemod:semantic";
 import { equal, test } from "./spec.js";
 export { run as default } from "./spec.js";
 
