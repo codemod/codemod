@@ -168,7 +168,7 @@ export default async function workflow() {
 }
 ```
 
-Semantic lookups (`symbols(lang)`, `callGraph(lang)`, ...) need no option: they see the whole target and cost nothing until a callback asks. Use `symbols(lang, { root })` to keep answers to one package. If a callback skips semantic checks, explain why in the README (a pure AST shape with no shared method names or symbol renames).
+Semantic lookups (`symbols(lang)`, `callGraph(lang)`, ... from `codemod/semantic`) need no option: they see the whole target and cost nothing until a callback asks. Use `symbols(lang, { root })` to keep answers to one package. If a callback skips semantic checks, explain why in the README (a pure AST shape with no shared method names or symbol renames).
 
 ## 2. Codemods built locally
 
