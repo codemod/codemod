@@ -1,9 +1,10 @@
 import type JS from "codemod/langs/javascript";
 import type TSX from "codemod/langs/tsx";
 import type TS from "codemod/langs/typescript";
-// The namespace on purpose: a CLI without `symbols` still loads this module.
-import * as sg from "codemod:ast-grep";
 import type { Edit, SgNode, SgRoot } from "codemod/main";
+import type { DefinitionResult } from "codemod/semantic";
+
+import { semantic } from "../semantic";
 
 type Language = JS | TS | TSX;
 
@@ -198,17 +199,21 @@ export function declarationTargets<T extends Language>(
   const source = sourceOf(statement);
   if (!source) return targets;
   const from = source.text().slice(1, -1);
-  if (typeof sg.symbols !== "function") return targets;
-  const { resolveModule, specifierFor } = sg.symbols("typescript");
-  const file = root as unknown as sg.SgRoot;
+  if (!semantic) return targets;
+  const { resolveModule, specifierFor } = semantic.symbols("typescript");
+  const file = root as unknown as SgRoot;
   const barrel = resolveModule(file, from);
   // Installed packages are not debarrelled: their internals are not theirs to
   // import (vitest's `vi` lives in `dist/vendor/vi.<hash>`).
   if (!barrel || barrel.includes("/node_modules/")) return targets;
   for (const binding of importedBindings(statement)) {
-    const declaration = root.resolveExport(barrel, binding.imported);
+    const declaration: DefinitionResult | null = semantic.resolveExport(
+      file,
+      barrel,
+      binding.imported,
+    );
     if (!declaration?.exportName || declaration.root.filename() === barrel) continue;
-    const specifier = specifierFor(file, declaration.root as unknown as sg.SgRoot, { like: from });
+    const specifier = specifierFor(file, declaration.root, { like: from });
     if (specifier) targets.set(binding.local, { from: specifier, name: declaration.exportName });
   }
   return targets;
@@ -220,7 +225,7 @@ export function declarationTargets<T extends Language>(
  * or an `export { … } from` statement. Needs semantic analysis in workspace
  * scope.
  *
- * For each binding, `root.resolveExport()` follows the re-exports to the
+ * For each binding, `resolveExport()` from `codemod/semantic` follows the re-exports to the
  * declaration and `symbols(lang).specifierFor()` writes a specifier for its file in
  * the style of the original (relative or alias, with or without `.js`).
  * A binding stays when it does not resolve, when it is declared in the

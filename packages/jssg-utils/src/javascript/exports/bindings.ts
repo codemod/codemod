@@ -1,10 +1,9 @@
-// The namespace on purpose: a CLI without `symbols` still loads this module,
-// and these helpers answer null there instead of failing at import.
-import * as sg from "codemod:ast-grep";
 import type JS from "codemod/langs/javascript";
 import type TS from "codemod/langs/typescript";
 import type TSX from "codemod/langs/tsx";
 import type { Edit, SgNode } from "codemod/main";
+
+import { semantic } from "../semantic";
 
 type Language = JS | TS | TSX;
 type Node = SgNode<TS>;
@@ -34,7 +33,7 @@ type SymbolsOf = (language: "typescript") => {
 
 /** `symbols(lang)` on a CLI that has it. Its lookups throw without semantic analysis. */
 function lookups() {
-  const symbols = (sg as unknown as { symbols?: SymbolsOf }).symbols;
+  const symbols = semantic?.symbols as SymbolsOf | undefined;
   return symbols ? symbols("typescript") : null;
 }
 

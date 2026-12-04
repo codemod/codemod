@@ -4,6 +4,10 @@
   "exclude": ["./dist", "./build", "./node_modules"],
   "compilerOptions": {
     "baseUrl": ".",
+    // Codemods run as ES modules: `src/javascript/semantic.ts` awaits at
+    // the top level, and imports need no file extension.
+    "module": "preserve",
+    "moduleResolution": "bundler",
     "rootDir": "./src",
     "outDir": "./dist",
     "declaration": true,
