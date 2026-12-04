@@ -1,0 +1,21 @@
+{
+  "name": "@codemod.com/mcp-v2-prototype",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Prototype: a local MCP server with two tools, search and execute, over the codemod 2.1 workflow runtime.",
+  "type": "module",
+  "bin": {
+    "codemod-mcp-v2": "./src/server.mjs"
+  },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node test/client.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.20.0",
+    "zod": "^3.25.0"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
