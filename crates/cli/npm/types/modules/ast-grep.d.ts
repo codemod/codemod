@@ -103,8 +103,9 @@ declare module "codemod:ast-grep" {
      * commas and member separators. Each builder is named after a node kind
      * in camelCase, and takes the kind's fields, its children, and optional
      * keywords such as `async: true`. Parentheses are added where the
-     * parser would read the code another way. JavaScript, TypeScript and
-     * TSX only, for now; other languages throw.
+     * parser would read the code another way. Every language built into the
+     * CLI has builders; languages it downloads parsers for (less, xml, toml)
+     * throw.
      *
      * @example
      * ```ts
@@ -573,10 +574,37 @@ declare module "codemod:ast-grep" {
       ? (text?: string) => Built<K>
       : (input?: BuilderInput<M, M[K]> | ChildrenOf<M, M[K]>[]) => Built<K>;
 
+  /**
+   * Languages whose `string` builder takes the string's value and quotes it:
+   * JavaScript, TypeScript and TSX (they have `template_string`) and Python
+   * (`string_start`). Elsewhere `string` builds the node from its parts.
+   */
+  type StringFromValue<M extends TypesMap> = "template_string" extends keyof M
+    ? true
+    : "string_start" extends keyof M
+      ? true
+      : false;
+
   /** `root.builder`: a builder per node kind of the language, and the extras. */
-  export type Builders<M extends TypesMap = TypesMap> = {
-    [K in Exclude<BuildableKinds<M>, "string"> as CamelCase<K>]: NodeBuilder<M, K>;
-  } & ("string" extends keyof M
+  export type Builders<M extends TypesMap = TypesMap> = string extends keyof M
+    ? UntypedBuilders
+    : TypedBuilders<M>;
+
+  /**
+   * Builders of a root parsed without its language's node types
+   * (`parse(src, { language })` with no type argument): every kind, untyped.
+   * `build(kind, input)` needs no `!` where indexed access may be undefined.
+   */
+  export interface UntypedBuilders extends BuilderExtras {
+    // oxlint-disable-next-line typescript/no-explicit-any
+    readonly [kind: string]: any;
+  }
+
+  type TypedBuilders<M extends TypesMap> = {
+    [K in StringFromValue<M> extends true
+      ? Exclude<BuildableKinds<M>, "string">
+      : BuildableKinds<M> as CamelCase<K>]: NodeBuilder<M, K>;
+  } & (StringFromValue<M> extends true
     ? {
         /** A string literal of `value`, quoted with `options.quote` or the file's quote. */
         string(value: string, options?: { quote?: string }): Built<"string">;

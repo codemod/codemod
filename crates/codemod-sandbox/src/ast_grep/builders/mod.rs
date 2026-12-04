@@ -22,14 +22,53 @@ const BUILDERS_TS: &str = include_str!("builders.ts");
 /// Where the function `createRootBuilder` makes is kept, on the prototype.
 const ROOT_BUILDER_KEY: &str = "__codemodRootBuilder";
 
-/// The table of a language with builders, as JSON text.
+/// The table of a language with builders, as JSON text, by the language's
+/// lowercased name (`csharp`). The WASM build parses fewer languages and
+/// leaves out the tables it cannot use.
 fn table(language: String) -> Option<&'static str> {
-    match language.as_str() {
-        "javascript" => Some(include_str!("tables/javascript.json")),
-        "typescript" => Some(include_str!("tables/typescript.json")),
-        "tsx" => Some(include_str!("tables/tsx.json")),
-        _ => None,
+    macro_rules! tables {
+        ($($name:literal),* $(,)?) => {
+            match language.as_str() {
+                $($name => Some(include_str!(concat!("tables/", $name, ".json"))),)*
+                #[cfg(not(all(feature = "wasm", target_arch = "wasm32")))]
+                "dart" => Some(include_str!("tables/dart.json")),
+                #[cfg(not(all(feature = "wasm", target_arch = "wasm32")))]
+                "hcl" => Some(include_str!("tables/hcl.json")),
+                #[cfg(not(all(feature = "wasm", target_arch = "wasm32")))]
+                "markdown" => Some(include_str!("tables/markdown.json")),
+                #[cfg(not(all(feature = "wasm", target_arch = "wasm32")))]
+                "nix" => Some(include_str!("tables/nix.json")),
+                #[cfg(not(all(feature = "wasm", target_arch = "wasm32")))]
+                "solidity" => Some(include_str!("tables/solidity.json")),
+                _ => None,
+            }
+        };
     }
+    tables!(
+        "bash",
+        "c",
+        "cpp",
+        "csharp",
+        "css",
+        "elixir",
+        "go",
+        "haskell",
+        "html",
+        "java",
+        "javascript",
+        "json",
+        "kotlin",
+        "lua",
+        "php",
+        "python",
+        "ruby",
+        "rust",
+        "scala",
+        "swift",
+        "tsx",
+        "typescript",
+        "yaml",
+    )
 }
 
 /// `builders.ts` without its types. It is part of the runtime: a file that
@@ -103,7 +142,16 @@ mod tests {
         .unwrap();
         context.with(|ctx| {
             let tables = Object::new(ctx.clone()).unwrap();
-            for language in ["javascript", "typescript", "tsx"] {
+            for language in [
+                "javascript",
+                "typescript",
+                "tsx",
+                "python",
+                "go",
+                "rust",
+                "java",
+                "ruby",
+            ] {
                 tables
                     .set(language, super::table(language.to_string()).unwrap())
                     .unwrap();

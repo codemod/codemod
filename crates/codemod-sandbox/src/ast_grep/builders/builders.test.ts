@@ -547,7 +547,530 @@ function testRootBuilder() {
     "function f(): void {}",
     "Fields take camelCase names",
   );
-  throws(() => parse("python", "x = 1").builder, /not available for python/, "Other languages");
+}
+
+/** The languages built into the CLI, as `root.builder` names them. */
+const LANGUAGES = [
+  "bash",
+  "c",
+  "cpp",
+  "csharp",
+  "css",
+  "dart",
+  "elixir",
+  "go",
+  "haskell",
+  "hcl",
+  "html",
+  "java",
+  "javascript",
+  "json",
+  "kotlin",
+  "lua",
+  "markdown",
+  "nix",
+  "php",
+  "python",
+  "ruby",
+  "rust",
+  "scala",
+  "solidity",
+  "swift",
+  "tsx",
+  "typescript",
+  "yaml",
+];
+
+function testEveryLanguage() {
+  for (const language of LANGUAGES) {
+    const b = parse(language, "").builder;
+    assert(typeof b.build === "function", `${language} has builders`);
+  }
+}
+
+function testOtherLanguages() {
+  const py = parse("python", "").builder;
+  const body = py.block([
+    py.returnStatement([
+      py.call({ function: py.identifier("open"), arguments: py.argumentList(["path"]) }),
+    ]),
+  ]);
+  check(
+    "python",
+    py.functionDefinition({ name: "load", parameters: py.parameters(["path"]), body }),
+    "def load(path):\n    return open(path)",
+    "Python bodies go on their own lines, indented",
+  );
+  check(
+    "python",
+    py.ifStatement({
+      condition: py.comparisonOperator({ children: ["a", "1"], operators: ">" }),
+      consequence: py.block([py.expressionStatement(["a"])]),
+      alternative: py.elseClause({ body: py.block([py.passStatement()]) }),
+    }),
+    "if a > 1:\n    a\nelse:\n    pass",
+    "Python's else follows its body on a line of its own",
+  );
+  check(
+    "python",
+    py.binaryOperator({
+      left: "a",
+      operator: "*",
+      right: py.binaryOperator({ left: "b", operator: "+", right: "c" }),
+    }),
+    "a * (b + c)",
+    "Python expressions get parentheses",
+  );
+  const learned = parse("python", "def f():\n  x = 1\n  return x\n").builder;
+  check(
+    "python",
+    learned.functionDefinition({ name: "g", parameters: learned.parameters([]), body }),
+    "def g():\n  return open(path)",
+    "Python bodies take the file's indent",
+  );
+  equal(py.string('say "hi"').text(), "'say \"hi\"'", "Python strings quote their value");
+
+  const rs = parse("rust", "").builder;
+  check(
+    "rust",
+    rs.functionItem({
+      name: "add",
+      parameters: rs.parameters([rs.parameter({ pattern: "a", type: rs.primitiveType("u32") })]),
+      returnType: rs.primitiveType("u32"),
+      body: rs.block([
+        rs.binaryExpression({
+          left: "a",
+          operator: "*",
+          right: rs.binaryExpression({ left: "a", operator: "+", right: "1" }),
+        }),
+      ]),
+    }),
+    "fn add(a: u32) -> u32 {\n    a * (a + 1)\n}",
+    "Rust functions",
+  );
+
+  const go = parse("go", "").builder;
+  check(
+    "go",
+    go.functionDeclaration({
+      name: "add",
+      parameters: go.parameterList([go.parameterDeclaration({ name: "a", type: "int" })]),
+      result: go.typeIdentifier("int"),
+      body: go.block([
+        go.statementList([
+          go.returnStatement([go.expressionList(["a"])]),
+          go.expressionStatement([
+            go.callExpression({ function: "f", arguments: go.argumentList([]) }),
+          ]),
+        ]),
+      ]),
+    }),
+    "func add(a int) int {\n\treturn a\n\tf()\n}",
+    "Go statements end at line breaks, indented with tabs",
+  );
+
+  const rb = parse("ruby", "").builder;
+  check(
+    "ruby",
+    rb.method({
+      name: "load",
+      body: rb.bodyStatement([
+        rb.call({ receiver: rb.identifier("a"), operator: ".", method: rb.identifier("b") }),
+      ]),
+    }),
+    "def load\n  a.b\nend",
+    "Ruby bodies closed by end are indented",
+  );
+
+  const c = parse("c", "").builder;
+  equal(
+    c.updateExpression({ argument: "i", operator: "++" }).text(),
+    "i++",
+    "Fields keep the order they are given in",
+  );
+  equal(
+    c.updateExpression({ operator: "++", argument: "i" }).text(),
+    "++i",
+    "Prefix when the operator comes first",
+  );
+  equal(
+    c.unaryExpression({ operator: "-", argument: "x" }).text(),
+    "-x",
+    "Unary operators are not spaced",
+  );
+
+  const java = parse("java", "").builder;
+  equal(
+    java
+      .methodInvocation({
+        object: java.fieldAccess({ object: "System", field: "out" }),
+        name: "println",
+        arguments: java.argumentList([java.stringLiteral([java.stringFragment("hi")])]),
+      })
+      .text(),
+    'System.out.println("hi")',
+    "Java calls",
+  );
+
+  const php = parse("php", "<?php\n$a = 1;\n").builder;
+  equal(php.variableName([php.name("x")]).text(), "$x", "PHP variables are not spaced after $");
+}
+
+/** The named kinds of a tree, nested: `program(expression_statement(identifier))`. */
+function shape(node: { kind(): string; isNamed(): boolean; children(): any[] }): string {
+  const kids = node.children().filter((c) => c.isNamed());
+  return kids.length ? `${node.kind()}(${kids.map(shape).join(" ")})` : node.kind();
+}
+
+/**
+ * The text, placed in `source` at `$`, parses with no errors into a tree
+ * whose shape holds `tree`: the parser reads it as it was built.
+ */
+function readsAs(lang: string, node: Built, expected: string, source: string, tree: string) {
+  equal(node.text(), expected, `${node.kind()} text`);
+  const root = parse(lang, source.replace("$", node.text())).root();
+  assert(!root.find({ rule: { kind: "ERROR" } }), `${expected} parses with errors`);
+  const actual = shape(root);
+  assert(actual.includes(tree), `${expected} reads as ${actual}, not ${tree}`);
+}
+
+/** Text that tree-sitter or the language would read as another tree than the one built. */
+function testAmbiguities() {
+  const neg = (argument: unknown) => js.unaryExpression({ operator: "-", argument });
+  const stmt = (e: unknown) => js.expressionStatement([e]);
+  check("javascript", stmt(neg(neg("x"))), "- -x;", "Two minus signs stay apart");
+  check(
+    "javascript",
+    stmt(js.binaryExpression({ left: "a", operator: "-", right: neg("b") })),
+    "a - -b;",
+    "Minus before a negative",
+  );
+  check(
+    "javascript",
+    stmt(js.binaryExpression({ left: neg("a"), operator: "**", right: "b" })),
+    "(-a) ** b;",
+    "JavaScript refuses a unary operand on the left of **",
+  );
+  check(
+    "javascript",
+    stmt(js.object([js.pair({ key: "a", value: "1" })])),
+    "({ a: 1 });",
+    "An object starting a statement would be a block",
+  );
+  check(
+    "javascript",
+    stmt(
+      js.callExpression({
+        function: js.functionExpression({
+          parameters: js.formalParameters([]),
+          body: js.statementBlock([]),
+        }),
+        arguments: js.arguments([]),
+      }),
+    ),
+    "(function () {}());",
+    "A function starting a statement would be a declaration",
+  );
+  check(
+    "javascript",
+    stmt(js.arrowFunction({ parameters: js.formalParameters([]), body: js.object([]) })),
+    "() => ({});",
+    "An arrow's object body would be a block",
+  );
+  check(
+    "javascript",
+    stmt(js.memberExpression({ object: js.number("1"), property: "x" })),
+    "(1).x;",
+    "A number's member would be a decimal point",
+  );
+  check(
+    "javascript",
+    stmt(
+      js.callExpression({
+        function: "f",
+        arguments: js.arguments([js.sequenceExpression(["a", "b"])]),
+      }),
+    ),
+    "f((a, b));",
+    "A sequence as one argument",
+  );
+  readsAs(
+    "javascript",
+    js.ifStatement({
+      condition: js.parenthesizedExpression(["a"]),
+      consequence: js.ifStatement({
+        condition: js.parenthesizedExpression(["b"]),
+        consequence: stmt("x"),
+      }),
+      alternative: js.elseClause([stmt("y")]),
+    }),
+    "if (a) {\n  if (b) x;\n} else y;",
+    "$",
+    "if_statement(parenthesized_expression(identifier) statement_block(if_statement(parenthesized_expression(identifier) expression_statement(identifier))) else_clause(",
+  );
+  const bare = js.withStyle({ semicolon: "" });
+  readsAs(
+    "javascript",
+    bare.program([
+      bare.expressionStatement(["a"]),
+      bare.expressionStatement([
+        js.parenthesizedExpression([
+          js.callExpression({ function: "b", arguments: js.arguments([]) }),
+        ]),
+      ]),
+      bare.expressionStatement([js.array(["1"])]),
+    ]),
+    "a;\n(b());\n[1]",
+    "$",
+    "program(expression_statement(identifier) expression_statement(parenthesized_expression",
+  );
+
+  check(
+    "typescript",
+    ts.typeAliasDeclaration({
+      name: "X",
+      value: ts.arrayType([ts.unionType([ts.typeIdentifier("A"), ts.typeIdentifier("B")])]),
+    }),
+    "type X = (A | B)[];",
+    "An array of a union",
+  );
+  check(
+    "typescript",
+    ts.typeAliasDeclaration({
+      name: "X",
+      value: ts.unionType([
+        ts.functionType({
+          parameters: ts.formalParameters([]),
+          returnType: ts.typeIdentifier("A"),
+        }),
+        ts.typeIdentifier("B"),
+      ]),
+    }),
+    "type X = (() => A) | B;",
+    "A function type in a union",
+  );
+
+  const py = parse("python", "").builder;
+  const pyStmt = (e: unknown) => py.expressionStatement([e]);
+  check(
+    "python",
+    pyStmt(
+      py.comparisonOperator({
+        children: [py.comparisonOperator({ children: ["a", "b"], operators: "<" }), "c"],
+        operators: "<",
+      }),
+    ),
+    "(a < b) < c",
+    "A comparison as an operand is not a chain",
+  );
+  check(
+    "python",
+    pyStmt(
+      py.comparisonOperator({
+        children: [py.notOperator({ argument: "a" }), "b"],
+        operators: "==",
+      }),
+    ),
+    "(not a) == b",
+    "not as an operand",
+  );
+  check(
+    "python",
+    pyStmt(py.call({ function: py.lambda({ body: "x" }), arguments: py.argumentList([]) })),
+    "(lambda: x)()",
+    "Calling a lambda",
+  );
+  check(
+    "python",
+    pyStmt(
+      py.binaryOperator({
+        left: py.conditionalExpression(["a", "b", "c"]),
+        operator: "+",
+        right: "1",
+      }),
+    ),
+    "(a if b else c) + 1",
+    "A conditional expression as an operand",
+  );
+  check(
+    "python",
+    pyStmt(py.attribute({ object: py.integer("1"), attribute: "real" })),
+    "(1).real",
+    "An integer's attribute",
+  );
+
+  const rs = parse("rust", "").builder;
+  readsAs(
+    "rust",
+    rs.binaryExpression({
+      left: rs.typeCastExpression({ value: "a", type: rs.primitiveType("u8") }),
+      operator: "<",
+      right: "b",
+    }),
+    "(a as u8) < b",
+    "fn f() { $; }",
+    "binary_expression(parenthesized_expression(type_cast_expression",
+  );
+
+  const go = parse("go", "").builder;
+  readsAs(
+    "go",
+    go.ifStatement({
+      condition: go.binaryExpression({
+        left: "x",
+        operator: "==",
+        right: go.compositeLiteral({ type: go.typeIdentifier("T"), body: go.literalValue([]) }),
+      }),
+      consequence: go.block([]),
+    }),
+    "if (x == T {}) {}",
+    "package p\nfunc f() {\n$\n}",
+    "if_statement(parenthesized_expression(binary_expression(identifier composite_literal",
+  );
+
+  const c = parse("c", "").builder;
+  readsAs(
+    "c",
+    c.ifStatement({
+      condition: c.parenthesizedExpression(["a"]),
+      consequence: c.ifStatement({
+        condition: c.parenthesizedExpression(["b"]),
+        consequence: c.expressionStatement(["x"]),
+      }),
+      alternative: c.elseClause([c.expressionStatement(["y"])]),
+    }),
+    "if (a) {\n    if (b) x;\n} else y;",
+    "void f() { $ }",
+    "if_statement(parenthesized_expression(identifier) compound_statement(if_statement",
+  );
+  readsAs(
+    "c",
+    c.callExpression({
+      function: "f",
+      arguments: c.argumentList([c.commaExpression({ left: "a", right: "b" })]),
+    }),
+    "f((a, b))",
+    "void g() { $; }",
+    "argument_list(parenthesized_expression(comma_expression",
+  );
+
+  const rb = parse("ruby", "").builder;
+  check(
+    "ruby",
+    rb.call({
+      receiver: rb.binary({ left: "a", operator: "+", right: "b" }),
+      operator: ".",
+      method: rb.identifier("c"),
+    }),
+    "(a + b).c",
+    "A method called on a binary expression",
+  );
+  check(
+    "ruby",
+    rb.binary({ left: "a", operator: "-", right: rb.unary({ operator: "-", operand: "b" }) }),
+    "a - -b",
+    "Ruby's unary minus, a token its scanner makes",
+  );
+}
+
+/** Content that printing must not change, keywords inside longer forms, and style overrides. */
+function testContentAndKeywords() {
+  const template = js.templateString([js.stringFragment("a\nb")]);
+  check(
+    "javascript",
+    js.functionDeclaration({
+      name: "f",
+      body: js.statementBlock([js.returnStatement([template])]),
+    }),
+    "function f() {\n  return `a\nb`;\n}",
+    "A template's lines are not indented with the code around it",
+  );
+  const root = parse("javascript", "function g() {\n  return `x\n  y`;\n}\n");
+  const b = root.builder;
+  const ret = root.root().find({ rule: { kind: "return_statement" } })!;
+  check(
+    "javascript",
+    b.statementBlock([
+      b.ifStatement({
+        condition: b.parenthesizedExpression(["ok"]),
+        consequence: b.statementBlock([ret]),
+      }),
+    ]),
+    "{\n  if (ok) {\n    return `x\n  y`;\n  }\n}",
+    "A moved template keeps the whitespace of its lines",
+  );
+  check(
+    "javascript",
+    js.templateString([
+      js.stringFragment("a"),
+      js.templateSubstitution(["x"]),
+      js.stringFragment("b"),
+    ]),
+    "`a${x}b`",
+    "Nothing goes between a template's pieces",
+  );
+  check(
+    "tsx",
+    tsx.jsxElement({
+      openTag: tsx.jsxOpeningElement({ name: "a" }),
+      children: [tsx.jsxText("hi"), tsx.jsxExpression(["x"])],
+      closeTag: tsx.jsxClosingElement({ name: "a" }),
+    }),
+    "<a>hi{x}</a>",
+    "Nothing goes between JSX text and an expression",
+  );
+  readsAs(
+    "tsx",
+    tsx.jsxAttribute([
+      tsx.propertyIdentifier("title"),
+      tsx.string('say "hi" & bye', { quote: '"' }),
+    ]),
+    "title='say \"hi\" &amp; bye'",
+    "<a $ />;",
+    "jsx_attribute(property_identifier string",
+  );
+
+  readsAs(
+    "javascript",
+    js.methodDefinition({
+      set: true,
+      name: "x",
+      parameters: js.formalParameters(["v"]),
+      body: js.statementBlock([]),
+    }),
+    "set x(v) {}",
+    "class A { $ }",
+    "method_definition(property_identifier formal_parameters",
+  );
+  check(
+    "javascript",
+    js.exportStatement({ default: true, value: "a" }),
+    "export default a;",
+    "A keyword inside a longer alternative",
+  );
+
+  const semi = parse("javascript", "x;\n").builder;
+  check(
+    "javascript",
+    semi.withStyle({ semicolon: "" }).expressionStatement(["y"]),
+    "y",
+    "withStyle wins over the file's semicolons",
+  );
+  const bare = js.withStyle({ semicolon: "" });
+  check(
+    "javascript",
+    bare.forStatement({
+      initializer: bare.lexicalDeclaration({
+        kind: "let",
+        children: [bare.variableDeclarator({ name: "i", value: "0" })],
+      }),
+      condition: bare.binaryExpression({ left: "i", operator: "<", right: "3" }),
+      increment: bare.updateExpression({ argument: "i", operator: "++" }),
+      body: bare.statementBlock([]),
+    }),
+    "for (let i = 0; i < 3; i++) {}",
+    "A for header keeps its first ; without semicolons",
+  );
 }
 
 function testReplace() {
@@ -582,4 +1105,8 @@ testRaw();
 testErrors();
 testLearnedStyle();
 testRootBuilder();
+testEveryLanguage();
+testOtherLanguages();
+testAmbiguities();
+testContentAndKeywords();
 testReplace();

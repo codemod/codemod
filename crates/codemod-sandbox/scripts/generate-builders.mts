@@ -19,7 +19,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 interface LanguageSource {
-  /** Output name, e.g. `typescript`. */
+  /** Output name: the language's name as hosts report it, lowercased (`csharp`). */
   name: string;
   /** Cargo package that ships the grammar. */
   crate: string;
@@ -27,10 +27,39 @@ interface LanguageSource {
   srcDir: string;
 }
 
+/**
+ * The languages built into the CLI (ast-grep's `SupportLang`), with the
+ * grammar each one parses with.
+ */
 const LANGUAGES: LanguageSource[] = [
+  { name: "bash", crate: "tree-sitter-bash", srcDir: "src" },
+  { name: "c", crate: "tree-sitter-c", srcDir: "src" },
+  { name: "cpp", crate: "tree-sitter-cpp", srcDir: "src" },
+  { name: "csharp", crate: "tree-sitter-c-sharp", srcDir: "src" },
+  { name: "css", crate: "tree-sitter-css", srcDir: "src" },
+  { name: "dart", crate: "tree-sitter-dart", srcDir: "src" },
+  { name: "elixir", crate: "tree-sitter-elixir", srcDir: "src" },
+  { name: "go", crate: "tree-sitter-go", srcDir: "src" },
+  { name: "haskell", crate: "tree-sitter-haskell", srcDir: "src" },
+  { name: "hcl", crate: "tree-sitter-hcl", srcDir: "src" },
+  { name: "html", crate: "tree-sitter-html", srcDir: "src" },
+  { name: "java", crate: "tree-sitter-java", srcDir: "src" },
   { name: "javascript", crate: "tree-sitter-javascript", srcDir: "src" },
-  { name: "typescript", crate: "tree-sitter-typescript", srcDir: "typescript/src" },
+  { name: "json", crate: "tree-sitter-json", srcDir: "src" },
+  { name: "kotlin", crate: "tree-sitter-kotlin-sg", srcDir: "src" },
+  { name: "lua", crate: "tree-sitter-lua", srcDir: "src" },
+  { name: "markdown", crate: "tree-sitter-md", srcDir: "tree-sitter-markdown/src" },
+  { name: "nix", crate: "tree-sitter-nix", srcDir: "src" },
+  { name: "php", crate: "tree-sitter-php", srcDir: "php_only/src" },
+  { name: "python", crate: "tree-sitter-python", srcDir: "src" },
+  { name: "ruby", crate: "tree-sitter-ruby", srcDir: "src" },
+  { name: "rust", crate: "tree-sitter-rust", srcDir: "src" },
+  { name: "scala", crate: "tree-sitter-scala", srcDir: "src" },
+  { name: "solidity", crate: "tree-sitter-solidity", srcDir: "src" },
+  { name: "swift", crate: "tree-sitter-swift", srcDir: "src" },
   { name: "tsx", crate: "tree-sitter-typescript", srcDir: "tsx/src" },
+  { name: "typescript", crate: "tree-sitter-typescript", srcDir: "typescript/src" },
+  { name: "yaml", crate: "tree-sitter-yaml", srcDir: "src" },
 ];
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -164,8 +193,11 @@ function generate(lang: LanguageSource, crateDir: string): string {
   for (const [name, rule] of Object.entries(grammar.rules)) rules[name] = compact(rule);
 
   // Named aliases create node kinds that have no rule of their own
-  // (`property_identifier` is `identifier` printed under another name).
+  // (`property_identifier` is `identifier` printed under another name), and
+  // other forms of kinds that have one (Ruby's `call` is also `_call`, a
+  // call with no arguments).
   const aliases: Record<string, Rule> = {};
+  const alternatives: Record<string, Rule[]> = {};
   const findAliases = (rule: Rule) => {
     switch (rule[0]) {
       case 2:
@@ -182,6 +214,13 @@ function generate(lang: LanguageSource, crateDir: string): string {
       case 7:
         if (rule[2] === 1 && !(rule[3] in rules) && !(rule[3] in aliases)) {
           aliases[rule[3]] = rule[1];
+        } else if (rule[2] === 1 && rule[3] in rules) {
+          const self = rule[1][0] === 1 && rule[1][1] === rule[3];
+          if (!Object.hasOwn(alternatives, rule[3])) alternatives[rule[3]] = [];
+          const known = alternatives[rule[3]]!;
+          if (!self && !known.some((r) => JSON.stringify(r) === JSON.stringify(rule[1]))) {
+            known.push(rule[1]);
+          }
         }
         findAliases(rule[1]);
         break;
@@ -275,8 +314,11 @@ function generate(lang: LanguageSource, crateDir: string): string {
 
   const table = {
     name: grammar.name,
+    // The first rule is the grammar's start rule: the root of every file.
+    root: Object.keys(grammar.rules)[0],
     rules,
     aliases,
+    alternatives,
     supertypes: subtypes,
     leaves,
     externals,

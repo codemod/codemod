@@ -9,7 +9,7 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
@@ -44,10 +44,10 @@ writeIfChanged(
   ) + readFileSync(`${builders}builders.ts`, "utf8"),
 );
 const tables = Object.fromEntries(
-  ["javascript", "typescript", "tsx"].map((language) => [
-    language,
-    readFileSync(`${builders}tables/${language}.json`, "utf8"),
-  ]),
+  readdirSync(`${builders}tables`)
+    .filter((file) => file.endsWith(".json"))
+    .sort()
+    .map((file) => [file.slice(0, -5), readFileSync(`${builders}tables/${file}`, "utf8")]),
 );
 writeIfChanged(
   here("../src/runtime/builder-tables.mts"),
