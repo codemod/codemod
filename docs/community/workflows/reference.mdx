@@ -336,6 +336,24 @@ A callback (or function step) runs in its own isolate, so the build copies in wh
 - **Local variables of the surrounding function** are passed in as frozen copies when the step starts. They must be JSON values.
 - **Imports** it uses are available: `codemod/ast-grep`, `codemod/runtime`, `codemod/ai` (`ask` and its questions; `agent` throws here, as it starts a step), `codemod/files`, Node-style modules such as `path`, npm packages and files next to the workflow (`import { rule } from "./lib/rules.ts"`).
 
+So one `workflow.ts` can hold the whole migration: the steps first, then the functions they call. A function declared at the top level of the workflow file may use modules only steps can (`codemod/files`, `codemod/ast-edit`, ...) when only steps and callbacks call it, directly or through other functions; the body calling it, or a top-level value computed with such a module (`const data = files.read("x")`), is still a build error.
+
+```ts workflow.ts
+import { parse } from "codemod/ast-grep";
+import { replace } from "codemod/ast-edit";
+import { createFile, files } from "codemod/files";
+import { commitChanges, step } from "codemod/workflow";
+
+export default async function main() {
+  await step("rename", () => commitChanges(renameFoo("src/a.ts")));
+}
+
+function renameFoo(path: string) {
+  const root = parse({ text: files.read(path), path }).root();
+  return [replace(root.find("foo")!, "bar"), createFile("NOTE.md", "renamed\n")];
+}
+```
+
 These are build errors, reported with the file, line and column:
 
 - assigning to a variable declared outside the callback (return a value instead);
