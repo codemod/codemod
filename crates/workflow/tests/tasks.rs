@@ -4093,3 +4093,140 @@ export default async function main() {
         "{events:?}"
     );
 }
+
+// ── languageServer(language).format(paths) ───────────────────────────────
+
+/// A repository with a formatter set up at the root: declared, configured,
+/// and a fake bin that marks each file it is given and logs its arguments.
+#[cfg(unix)]
+fn formatter_repo(package: &str, config: &str, bin: &str) -> Harness {
+    use std::os::unix::fs::PermissionsExt;
+    let h = Harness::new();
+    h.write(
+        "package.json",
+        &format!(r#"{{ "devDependencies": {{ "{package}": "1.0.0" }} }}"#),
+    );
+    h.write(config, "{}");
+    let script = format!("node_modules/.bin/{bin}");
+    h.write(
+        &script,
+        "#!/bin/sh\necho \"$*\" >> .formatter-log\nfor f in \"$@\"; do case \"$f\" in -*) ;; *) echo formatted >> \"$f\";; esac; done\n",
+    );
+    std::fs::set_permissions(
+        h.target.path().join(&script),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    h
+}
+
+#[cfg(unix)]
+const FORMAT: &str = r#"
+import { step, languageServer } from "codemod/workflow";
+export default async function main() {
+  return step(languageServer("typescript").format(["src/a.ts", "src/b.txt", "src/missing.ts", "src/a.ts", "pnpm-lock.yaml", "../out.ts"]));
+}
+"#;
+
+#[cfg(unix)]
+#[test]
+fn format_gives_the_configured_formatter_the_existing_files_it_formats() {
+    let h = formatter_repo("oxfmt", ".oxfmtrc.json", "oxfmt");
+    h.write("src/a.ts", "const a=1\n");
+    h.write("src/b.txt", "text\n");
+    h.write("pnpm-lock.yaml", "lockfileVersion: '9.0'\n");
+    let result = output(&h.start(FORMAT, Value::Null)).unwrap();
+    assert_eq!(
+        result,
+        json!({ "formatter": "oxfmt", "files": ["src/a.ts"] })
+    );
+    assert_eq!(h.read(".formatter-log"), "src/a.ts\n");
+    assert_eq!(h.read("src/a.ts"), "const a=1\nformatted\n");
+    assert_eq!(h.read("pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn format_runs_biome_with_its_arguments() {
+    let h = formatter_repo("@biomejs/biome", "biome.json", "biome");
+    h.write("src/a.ts", "const a=1\n");
+    let result = output(&h.start(FORMAT, Value::Null)).unwrap();
+    assert_eq!(
+        result,
+        json!({ "formatter": "biome", "files": ["src/a.ts"] })
+    );
+    assert_eq!(
+        h.read(".formatter-log"),
+        "format --write --no-errors-on-unmatched src/a.ts\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn format_with_two_formatters_set_up_formats_nothing_and_says_why() {
+    let h = formatter_repo("oxfmt", ".oxfmtrc.json", "oxfmt");
+    h.write(
+        "package.json",
+        r#"{ "devDependencies": { "oxfmt": "1.0.0", "prettier": "3.0.0" } }"#,
+    );
+    h.write(".prettierrc", "{}");
+    h.write("src/a.ts", "const a=1\n");
+    let result = output(&h.start(FORMAT, Value::Null)).unwrap();
+    assert_eq!(result["formatter"], Value::Null);
+    assert_eq!(result["files"], json!([]));
+    assert!(
+        result["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("more than one formatter is set up (oxfmt, prettier)"),
+        "{result}"
+    );
+    assert!(!h.exists(".formatter-log"));
+}
+
+#[cfg(unix)]
+#[test]
+fn format_is_skipped_in_a_dry_run() {
+    let h = formatter_repo("oxfmt", ".oxfmtrc.json", "oxfmt");
+    h.write("src/a.ts", "const a=1\n");
+    let report = h.dry_run(FORMAT);
+    assert_eq!(output(&report).unwrap(), json!({ "skipped": true }));
+    assert!(!h.exists(".formatter-log"));
+}
+
+#[test]
+fn format_of_another_language_fails_the_step() {
+    let h = Harness::new();
+    let error = output(&h.start(
+        r#"
+import { step, languageServer } from "codemod/workflow";
+export default async function main() { await step(languageServer("python").format(["a.py"])); }
+"#,
+        Value::Null,
+    ))
+    .unwrap_err();
+    assert!(
+        error.contains(
+            r#"languageServer("python").format() isn't supported yet: JavaScript and TypeScript only (ruff for Python and rustfmt for Rust are planned)"#
+        ),
+        "{error}"
+    );
+    assert!(error.contains("step 'format 1 files' failed"), "{error}");
+}
+
+#[test]
+fn format_paths_are_checked_when_the_task_is_built() {
+    let h = Harness::new();
+    let error = output(&h.start(
+        r#"
+import { step, languageServer } from "codemod/workflow";
+export default async function main() { await step(languageServer("typescript").format("a.ts" as any)); }
+"#,
+        Value::Null,
+    ))
+    .unwrap_err();
+    assert!(
+        error.contains("paths must be an array of file paths"),
+        "{error}"
+    );
+}

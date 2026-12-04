@@ -1312,6 +1312,45 @@ export default async function main() {
       ]);
     },
   );
+
+  test(
+    `${host}: install() and languageServer().format() run as steps, and given stands in for them`,
+    HOSTS[host],
+    async () => {
+      const source = `
+import { step, languageServer } from "codemod/workflow";
+import { dependencies } from "codemod/deps";
+export default async function main() {
+  const installed = await step(dependencies().install({ frozen: true }));
+  const given = await step(languageServer("typescript").format(["a.ts", "b.ts"]));
+  const ran = await step("Format", languageServer("typescript").format(["a.ts"]));
+  return { installed, given, ran };
+}
+`;
+      const result = await runWorkflow(join(scratch({ "workflow.ts": source }), "workflow.ts"), {
+        target: { "a.ts": "const a=1\n" },
+        given: {
+          "install (frozen)": { skipped: true },
+          "format 2 files": { formatter: "oxfmt", files: ["a.ts", "b.ts"] },
+        },
+      });
+
+      assert.equal(result.status, "succeeded", result.error);
+      assert.deepEqual(result.output.installed, { skipped: true });
+      assert.deepEqual(result.output.given, { formatter: "oxfmt", files: ["a.ts", "b.ts"] });
+      // No formatter is set up in the target: nothing is formatted.
+      assert.equal(result.output.ran.formatter, null);
+      assert.match(result.output.ran.reason, /^no formatter found/);
+      assert.deepEqual(
+        result.steps.map((s) => [s.label, s.given]),
+        [
+          ["install (frozen)", true],
+          ["format 2 files", true],
+          ["Format", false],
+        ],
+      );
+    },
+  );
 }
 
 // ------------------------------------------------------------ node host ---

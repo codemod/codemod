@@ -100,4 +100,14 @@ export default async function main() {
     deps.remove("solid-testing-library", { kinds: "dev", in: ["apps/web", "packages/ui"] });
     return { first, skipped, needsInstall: deps.needsInstall() };
   });
+
+  // install() is a step of the workflow body.
+  const installed = await step("Refresh the lockfile", dependencies().install());
+  if (!installed.skipped) {
+    expectType<Equal<typeof installed.manager, "npm" | "pnpm" | "yarn" | "bun">>(true);
+    expectType<Equal<(typeof installed.configChanges)[number]["added"], readonly string[]>>(true);
+  }
+  await step(dependencies().install({ frozen: true, allowConfigChanges: false }));
+  // @ts-expect-error install takes frozen and allowConfigChanges
+  dependencies().install({ force: true });
 }

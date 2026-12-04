@@ -10,6 +10,7 @@ import {
   fail,
   forEachFile,
   http,
+  languageServer,
   shard,
   shell,
   sleep,
@@ -270,6 +271,19 @@ export default async function main({
   await step(shell({ cwd: target })`npm run build`);
   // @ts-expect-error a template takes strings, numbers and booleans
   void step(shell`echo ${{ not: "a word" }}`);
+
+  // The repository's formatter, on the files given.
+  const formatted = await step(
+    "Format",
+    languageServer("typescript").format(["src/app.tsx", "package.json"]),
+  );
+  if (!formatted.skipped) {
+    expectType<Equal<typeof formatted.formatter, "oxfmt" | "prettier" | "biome" | null>>(true);
+    expectType<Equal<typeof formatted.files, readonly string[]>>(true);
+    expectType<Equal<typeof formatted.reason, string | undefined>>(true);
+  }
+  // @ts-expect-error format takes an array of paths
+  languageServer("typescript").format("src/app.tsx");
 
   // HTTP requests are steps; the response is recorded.
   const got = await step(
