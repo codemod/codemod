@@ -25,7 +25,7 @@
       "default": "./runtime/ast-edit.mjs"
     },
     "./ast-grep": {
-      "types": "./types/main.d.ts",
+      "types": "./types/ast-grep.d.ts",
       "default": "./runtime/ast-grep.mjs"
     },
     "./ast-grep/langs/*": {
@@ -52,11 +52,7 @@
       "default": "./runtime/host.mjs"
     },
     "./langs/*": {
-      "types": "./types/langs/*.d.ts"
-    },
-    "./llm": {
-      "types": "./types/llm.d.ts",
-      "default": "./runtime/llm.mjs"
+      "types": "./types/langs-deprecated/*.d.ts"
     },
     "./main": {
       "types": "./types/main.d.ts",
@@ -73,6 +69,10 @@
     "./runtime": {
       "types": "./types/runtime.d.ts",
       "default": "./runtime/runtime.mjs"
+    },
+    "./semantic": {
+      "types": "./types/semantic.d.ts",
+      "default": "./runtime/semantic.mjs"
     },
     "./testing": {
       "types": "./testing/index.d.mts",

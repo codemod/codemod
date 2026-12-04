@@ -204,7 +204,7 @@ export default async function main() {
 
 A codemod package can depend on `codemod` directly: its scripts and `npx codemod` then run that
 CLI, pinned to your `package.json`, and editors get the matching types for writing codemods and
-workflows, the `codemod:*` modules (`codemod/workflow`, `codemod/git`, `codemod/ai`, `codemod/ast-grep`, `codemod/runtime`, ...)
+workflows, the `codemod:*` modules (`codemod/workflow`, `codemod/git`, `codemod/ai`, `codemod/ast-grep`, `codemod/semantic`, `codemod/files`, `codemod/runtime`, ...)
 and the per-language node types:
 
 ```bash
@@ -215,7 +215,7 @@ npm install --save-dev codemod@next
 { "compilerOptions": { "types": ["codemod"] } }
 ```
 
-Type-only imports: `codemod/main` (`SgRoot`, `SgNode`, ...) and `codemod/langs/<language>`.
+Type-only imports: `codemod/ast-grep` (`SgRoot`, `SgNode`, ...) and `codemod/ast-grep/langs/<language>`. (`codemod/main` and `codemod/langs/<language>` are deprecated aliases of them.)
 `@codemod.com/jssg-types` mirrors the same declarations for existing projects.
 
 ## Testing workflows

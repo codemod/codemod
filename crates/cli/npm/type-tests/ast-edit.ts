@@ -24,8 +24,14 @@ builders("my-dsl").anything?.({ x: "y" });
 
 // `commitChanges()` takes edits in any file and whole-file changes.
 import { commitChanges } from "codemod/workflow";
-import { createFile, deleteFile, moveFile } from "codemod/ast-edit";
+import { createFile, deleteFile, moveFile } from "codemod/files";
 commitChanges([edits[0]!, createFile("a.ts", "x"), moveFile("b.ts", "c.ts"), deleteFile("d.ts")]);
+// The file changes moved to `codemod/files`; `codemod/ast-edit` only edits.
+// @ts-expect-error: createFile is in codemod/files.
+import type { createFile as fromAstEdit } from "codemod/ast-edit";
+// @ts-expect-error: the void createFile(path, text) was removed from codemod/workflow.
+import type { createFile as fromWorkflow } from "codemod/workflow";
+export type Moved = [typeof fromAstEdit, typeof fromWorkflow];
 commitChanges(edits, { overlaps: "first-wins", check: false });
 // @ts-expect-error: overlaps is "error" or "first-wins".
 commitChanges(edits, { overlaps: "last-wins" });

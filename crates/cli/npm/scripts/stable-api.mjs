@@ -12,6 +12,7 @@ const printer = ts.createPrinter({ removeComments: true, newLine: ts.NewLineKind
 const types = [
   "index.d.ts",
   "workflow.d.ts",
+  "ast-grep.d.ts",
   "main.d.ts",
   "files.d.ts",
   "runtime.d.ts",

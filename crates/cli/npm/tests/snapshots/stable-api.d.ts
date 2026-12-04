@@ -2,9 +2,9 @@
 // oxlint-disable triple-slash-reference
 // .: {"types":"./types/index.d.ts"}
 // ./workflow: {"types":"./types/workflow.d.ts","default":"./runtime/workflow.mjs"}
-// ./ast-grep: {"types":"./types/main.d.ts","default":"./runtime/ast-grep.mjs"}
+// ./ast-grep: {"types":"./types/ast-grep.d.ts","default":"./runtime/ast-grep.mjs"}
 // ./ast-grep/langs/*: {"types":"./types/langs/*.d.ts"}
-// ./langs/*: {"types":"./types/langs/*.d.ts"}
+// ./langs/*: {"types":"./types/langs-deprecated/*.d.ts"}
 // ./main: {"types":"./types/main.d.ts","default":"./runtime/ast-grep.mjs"}
 // ./files: {"types":"./types/files.d.ts","default":"./runtime/files.mjs"}
 // ./runtime: {"types":"./types/runtime.d.ts","default":"./runtime/runtime.mjs"}
@@ -14,18 +14,23 @@
 /// <reference path="llrt/index.d.ts" />
 /// <reference path="modules/ast-grep.d.ts" />
 /// <reference path="modules/ast-edit.d.ts" />
+/// <reference path="modules/semantic.d.ts" />
+/// <reference path="modules/ai.d.ts" />
 /// <reference path="modules/llm.d.ts" />
 /// <reference path="modules/runtime.d.ts" />
 /// <reference path="modules/workflow.d.ts" />
 /// <reference path="modules/deps.d.ts" />
 /// <reference path="modules/git.d.ts" />
-/// <reference path="modules/ai.d.ts" />
 /// <reference path="modules/files.d.ts" />
 /// <reference path="modules/langs.d.ts" />
 
 // workflow.d.ts
 /// <reference path="modules/workflow.d.ts" />
 export * from "codemod:workflow";
+
+// ast-grep.d.ts
+/// <reference path="modules/ast-grep.d.ts" />
+export * from "codemod:ast-grep";
 
 // main.d.ts
 /// <reference path="modules/ast-grep.d.ts" />
@@ -912,68 +917,68 @@ declare module "codemod/protocol" {
 
 // modules/langs.d.ts
 declare module "codemod:ast-grep/langs/angular" {
-    export { default } from "codemod/langs/angular";
+    export { default } from "codemod/ast-grep/langs/angular";
 }
 declare module "codemod:ast-grep/langs/c" {
-    export { default } from "codemod/langs/c";
+    export { default } from "codemod/ast-grep/langs/c";
 }
 declare module "codemod:ast-grep/langs/c_sharp" {
-    export { default } from "codemod/langs/c_sharp";
+    export { default } from "codemod/ast-grep/langs/c_sharp";
 }
 declare module "codemod:ast-grep/langs/cpp" {
-    export { default } from "codemod/langs/cpp";
+    export { default } from "codemod/ast-grep/langs/cpp";
 }
 declare module "codemod:ast-grep/langs/css" {
-    export { default } from "codemod/langs/css";
+    export { default } from "codemod/ast-grep/langs/css";
 }
 declare module "codemod:ast-grep/langs/elixir" {
-    export { default } from "codemod/langs/elixir";
+    export { default } from "codemod/ast-grep/langs/elixir";
 }
 declare module "codemod:ast-grep/langs/go" {
-    export { default } from "codemod/langs/go";
+    export { default } from "codemod/ast-grep/langs/go";
 }
 declare module "codemod:ast-grep/langs/html" {
-    export { default } from "codemod/langs/html";
+    export { default } from "codemod/ast-grep/langs/html";
 }
 declare module "codemod:ast-grep/langs/xml" {
-    export { default } from "codemod/langs/xml";
+    export { default } from "codemod/ast-grep/langs/xml";
 }
 declare module "codemod:ast-grep/langs/json" {
-    export { default } from "codemod/langs/json";
+    export { default } from "codemod/ast-grep/langs/json";
 }
 declare module "codemod:ast-grep/langs/java" {
-    export { default } from "codemod/langs/java";
+    export { default } from "codemod/ast-grep/langs/java";
 }
 declare module "codemod:ast-grep/langs/javascript" {
-    export { default } from "codemod/langs/javascript";
+    export { default } from "codemod/ast-grep/langs/javascript";
 }
 declare module "codemod:ast-grep/langs/kotlin" {
-    export { default } from "codemod/langs/kotlin";
+    export { default } from "codemod/ast-grep/langs/kotlin";
 }
 declare module "codemod:ast-grep/langs/php" {
-    export { default } from "codemod/langs/php";
+    export { default } from "codemod/ast-grep/langs/php";
 }
 declare module "codemod:ast-grep/langs/python" {
-    export { default } from "codemod/langs/python";
+    export { default } from "codemod/ast-grep/langs/python";
 }
 declare module "codemod:ast-grep/langs/ruby" {
-    export { default } from "codemod/langs/ruby";
+    export { default } from "codemod/ast-grep/langs/ruby";
 }
 declare module "codemod:ast-grep/langs/rust" {
-    export { default } from "codemod/langs/rust";
+    export { default } from "codemod/ast-grep/langs/rust";
 }
 declare module "codemod:ast-grep/langs/scala" {
-    export { default } from "codemod/langs/scala";
+    export { default } from "codemod/ast-grep/langs/scala";
 }
 declare module "codemod:ast-grep/langs/tsx" {
-    export { default } from "codemod/langs/tsx";
+    export { default } from "codemod/ast-grep/langs/tsx";
 }
 declare module "codemod:ast-grep/langs/typescript" {
-    export { default } from "codemod/langs/typescript";
+    export { default } from "codemod/ast-grep/langs/typescript";
 }
 declare module "codemod:ast-grep/langs/toml" {
-    export { default } from "codemod/langs/toml";
+    export { default } from "codemod/ast-grep/langs/toml";
 }
 declare module "codemod:ast-grep/langs/yaml" {
-    export { default } from "codemod/langs/yaml";
+    export { default } from "codemod/ast-grep/langs/yaml";
 }

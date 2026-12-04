@@ -1,8 +1,8 @@
 // `codemod/ast-grep` in Node.js and Bun, backed by the native addon: the same
 // SgRoot and SgNode methods, matchers and languages as in the engine.
 //
-// Roots parsed here have no semantic provider, as with `parse()` in an engine
-// `forEachFile` callback: `definition()` returns null.
+// Roots parsed here have no semantic provider: `codemod/semantic`'s
+// analyses and queries throw (runtime/semantic.mts).
 
 import { readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, join as joinPath, relative } from "node:path";
@@ -107,52 +107,10 @@ export function jssgTransform(): never {
   );
 }
 
-// The workspace analyses need the engine's semantic provider, which roots parsed
-// here have none of. Each throws when called, so a codemod that uses one fails
-// with what to do instead of reading "no callers" from a missing export.
-function needsTheCli(what: string): never {
-  throw new Error(
-    `${what} is not available on the Node.js host yet: run the workflow with the codemod CLI, or test it with { host: "quickjs" }`,
-  );
-}
-
-export function callGraph(..._args: unknown[]): never {
-  return needsTheCli("callGraph()");
-}
-export function dataflow(..._args: unknown[]): never {
-  return needsTheCli("dataflow()");
-}
-export function symbols(..._args: unknown[]): never {
-  return needsTheCli("symbols()");
-}
-export function types(..._args: unknown[]): never {
-  return needsTheCli("types()");
-}
-export function entryPoints(..._args: unknown[]): never {
-  return needsTheCli("entryPoints()");
-}
-export function lookup(..._args: unknown[]): never {
-  return needsTheCli("lookup()");
-}
-export function join(..._args: unknown[]): never {
-  return needsTheCli("join()");
-}
-export function crawl(..._args: unknown[]): never {
-  return needsTheCli("crawl()");
-}
-
 export default {
   parse,
   parseAsync,
   parseFile,
   kind,
   jssgTransform,
-  callGraph,
-  dataflow,
-  symbols,
-  types,
-  entryPoints,
-  lookup,
-  join,
-  crawl,
 };

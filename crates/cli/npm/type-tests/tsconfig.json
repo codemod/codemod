@@ -14,11 +14,13 @@
   "include": [
     "../types/modules/ast-grep.d.ts",
     "../types/modules/ast-edit.d.ts",
+    "../types/modules/semantic.d.ts",
     "../types/modules/langs.d.ts",
     "../types/modules/workflow.d.ts",
     "../types/modules/deps.d.ts",
     "../types/modules/git.d.ts",
     "../types/modules/ai.d.ts",
+    "../types/modules/llm.d.ts",
     "../types/modules/protocol.d.ts",
     "../testing/index.d.mts",
     "../runtime/host.d.mts",
