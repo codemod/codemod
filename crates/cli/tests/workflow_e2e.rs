@@ -157,6 +157,71 @@ export default async function workflow() {
     }
 }
 
+/// The 2.0 APIs that 2.1 moved keep working, with one notice per run for
+/// each: in the text output and as a `deprecated` event in JSONL.
+#[test]
+fn deprecated_apis_work_and_are_noticed_once() {
+    let fixture = Fixture::new();
+    fixture.package_file(
+        "workflow.ts",
+        r#"
+import type { SgRoot } from "codemod/main";
+import type TS from "codemod/langs/typescript";
+import type TSX from "codemod/langs/tsx";
+import { files } from "codemod/files";
+import { step } from "codemod/workflow";
+export default async function workflow() {
+  const typed: SgRoot<TS> | SgRoot<TSX> | null = null;
+  await step("Create", () => {
+    files.create("made/a.txt", "a\n");
+    files.create("made/b.txt", "b\n");
+    return typed;
+  });
+}
+"#,
+    );
+    // A dry run first: the real run below creates the files.
+    let structured = fixture.run(&["--format", "jsonl", "--dry-run"]);
+    assert!(
+        structured.status.success(),
+        "{}",
+        String::from_utf8_lossy(&structured.stderr)
+    );
+    assert!(!String::from_utf8_lossy(&structured.stderr).contains("Deprecated:"));
+    let deprecated: Vec<(String, String)> = String::from_utf8(structured.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|event| event["event"] == "deprecated")
+        .map(|event| {
+            (
+                event["api"].as_str().unwrap().to_string(),
+                event["instead"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    let apis: Vec<&str> = deprecated.iter().map(|(api, _)| api.as_str()).collect();
+    assert_eq!(apis, ["codemod/main", "codemod/langs/*", "files.create"]);
+    assert_eq!(deprecated[0].1, "codemod/ast-grep");
+
+    let text = fixture.run(&[]);
+    assert!(
+        text.status.success(),
+        "{}",
+        String::from_utf8_lossy(&text.stderr)
+    );
+    assert_eq!(fixture.read("made/a.txt"), "a\n");
+    assert_eq!(fixture.read("made/b.txt"), "b\n");
+    let stderr = String::from_utf8(text.stderr).unwrap();
+    for notice in [
+        "Deprecated: codemod/main — use codemod/ast-grep",
+        "Deprecated: codemod/langs/* — use codemod/ast-grep/langs/*",
+        "Deprecated: files.create — use commitChanges([createFile(path, text)]) from codemod/files + codemod/workflow",
+    ] {
+        assert_eq!(stderr.matches(notice).count(), 1, "{notice}\n{stderr}");
+    }
+}
+
 fn text(output: &Output) -> String {
     format!(
         "{}{}",

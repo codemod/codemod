@@ -67,6 +67,7 @@ impl Engine {
             false,
             NODE_HOST,
         )?;
+        note_deprecated_imports(&execution.context, &request.workflow);
         Ok(HostedRun::new(execution, Vec::new()))
     }
 
@@ -92,11 +93,25 @@ impl Engine {
         // Runs opened here never check for uncommitted changes, and do not
         // continue canceled or rejected runs.
         let execution = self.begin_resumed(record, callbacks, NODE_HOST, options)?;
+        note_deprecated_imports(&execution.context, &execution.context.workflow_path);
         let history = crate::run::replay_history(
             &execution.context,
             execution.context.store.load_steps(run_id)?,
         )?;
         Ok(HostedRun::new(execution, history))
+    }
+}
+
+/// The deprecated modules the workflow file imports, noted once, as the
+/// CLI notes them when it builds the file.
+fn note_deprecated_imports(context: &RunContext, workflow: &Path) {
+    if !crate::engine::is_typescript(workflow) {
+        return;
+    }
+    if let Ok(source) = std::fs::read_to_string(workflow) {
+        for api in crate::build::deprecated_imports(&source) {
+            context.deprecated(api);
+        }
     }
 }
 
@@ -198,6 +213,11 @@ impl HostedRun {
     /// Report the first use of an experimental API in this run.
     pub fn experimental(&self, api: &str) {
         self.context.experimental(api);
+    }
+
+    /// Report the first use of a deprecated API in this run.
+    pub fn deprecated(&self, api: &str) {
+        self.context.deprecated(api);
     }
 
     /// A line the body or a step wrote; `position` is the step's.

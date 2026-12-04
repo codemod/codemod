@@ -9,6 +9,8 @@ pub type RuntimeEventCallback = Arc<dyn Fn(RuntimeEvent) + Send + Sync>;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RuntimeEventKind {
     Experimental(&'static str),
+    /// A deprecated API was used: one of [`DEPRECATED`].
+    Deprecated(&'static str),
     Progress,
     Warn,
     SetCurrentUnit,
@@ -125,6 +127,37 @@ impl ModuleDef for RuntimeModule {
         exports.export("isCanceled", is_canceled)?;
         exports.export("default", default)?;
         Ok(())
+    }
+}
+
+/// The APIs that were stable in 2.0 and moved in 2.1, and what to use
+/// instead. They keep working in 2.x; a run notes the first use of each.
+pub const DEPRECATED: &[(&str, &str)] = &[
+    ("codemod/main", "codemod/ast-grep"),
+    ("codemod/langs/*", "codemod/ast-grep/langs/*"),
+    (
+        "files.create",
+        "commitChanges([createFile(path, text)]) from codemod/files + codemod/workflow",
+    ),
+];
+
+/// What to use instead of the deprecated `api` (one of [`DEPRECATED`]).
+pub fn deprecation_hint(api: &str) -> Option<&'static str> {
+    DEPRECATED
+        .iter()
+        .find(|(name, _)| *name == api)
+        .map(|(_, instead)| *instead)
+}
+
+/// Report a use of a deprecated API to the host, if this invocation has an
+/// event consumer, as [`experimental`] does.
+pub fn deprecated(ctx: &Ctx<'_>, api: &'static str) {
+    if let Some(hooks) = ctx.userdata::<RuntimeHooksContext>() {
+        hooks.emit(RuntimeEvent {
+            kind: RuntimeEventKind::Deprecated(api),
+            message: String::new(),
+            meta: None,
+        });
     }
 }
 
