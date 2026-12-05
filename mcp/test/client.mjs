@@ -84,6 +84,25 @@ const show = (value, max = 600) => {
 const tools = await client.listTools();
 check("tools/list has exactly search and execute", tools.tools.map((t) => t.name).sort().join(",") === "execute,search", tools.tools.map((t) => t.name).join(", "));
 
+// --- 0. the instructions say when to use the server, name both call paths, and their example runs
+const instructions = client.getInstructions() ?? "";
+check(
+  "instructions: 'When to use' first, both Code Mode call paths named",
+  /^Codemod:[^\n]*\n\nWhen to use this/.test(instructions) && instructions.includes("tools.codemod.execute(") && instructions.includes("tools.codemod.search("),
+  instructions.split("\n").slice(0, 3).join(" | "),
+);
+const exampleCode = instructions.match(/code: `([\s\S]*?)` \}\);/)?.[1];
+const example = exampleCode
+  ? await call("execute", { target: fx, code: exampleCode.replaceAll("src/util.ts", "src/b.ts").replaceAll("oldName", "helper").replaceAll("newName", "double") })
+  : null;
+check(
+  "instructions: the rename example runs as a dry run and renames across files",
+  example?.status === "succeeded" && example.diff?.files?.map((f) => f.path).sort().join(",") === "src/a.ts,src/b.ts" && !readFileSync(join(fx, "src/a.ts"), "utf8").includes("double"),
+  `${example?.status} ${show(example?.diff?.files ?? example?.error)}`,
+);
+const execTool = tools.tools.find((t) => t.name === "execute");
+check("execute description starts with when to use it", /^Use it for renames/.test(execTool?.description ?? ""), show(execTool?.description, 120));
+
 // --- 1. search, then callers through semantic.callGraph
 const found = await call("search", { query: "find all callers of a function" });
 const top = found.results.slice(0, 3).map((r) => r.ref);
