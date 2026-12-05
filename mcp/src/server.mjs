@@ -37,25 +37,28 @@ const getIndex = () =>
     repoRoot,
   }));
 
-const INSTRUCTIONS = `Codemod: understand, search and change code in a local repository by running TypeScript in the codemod workflow runtime.
+const INSTRUCTIONS = `Codemod: semantic search and multi-file edits on a local repository, by running TypeScript in the codemod workflow runtime.
 
-1. search({ query }) to find the API you need (signatures, docs, an example).
-2. execute({ code, target }) runs your code as the body of a workflow's main function against \`target\` (a directory). \`return\` a JSON value; it comes back as \`output\`, with the run's whole diff (one per file).
+When to use this instead of grep + manual edits:
+- Renames and API changes across files: symbols().references follows imports, aliases, re-exports and barrels that text grep misses or over-matches.
+- "Who calls / references X?", dataflow and reach questions (callGraph, dataflow, crawl).
+- Multi-file edits you want to see as one diff before writing: every run is a dry run unless you pass apply: true.
+- Testing an edit before touching the repo: sandbox: true applies it to a copy and runs your tests there.
+Plain read/grep is fine for one known file or a quick text lookup: each call here costs ~0.2 s or more.
 
-Bound without imports, and still bound when you add your own imports:
-- repo: everyday helpers. repo.read(path, { offset, limit }), repo.list(glob), repo.grep(text | regex, { regex, glob }), repo.astSearch(pattern, { language, glob }), repo.defs(name) (where a name is declared), repo.edit(path, old, new, { replaceAll }), repo.write(path, text), repo.move, repo.remove, repo.sh(command, { timeout, cwd, env }), repo.git.status(), repo.git.diff({ paths, stat, cached }).
-- Module namespaces: workflow (step, forEachFile, shell, approval, commitChanges, ...), semantic (symbols, callGraph, dataflow, ...), astGrep (parse, astGrep), astEdit (replace, code, ensureImport, ...), files (files.read, createFile, moveFile, deleteFile), deps, ai, git (branch, commit, pullRequest).
-- Bare names of those modules (step, forEachFile, parse, symbols, ...) are imported for you when you use them. Normal imports work too: import { symbols } from "codemod/semantic".
+How to call: in Code Mode, inside \`execute\`: await tools.codemod.execute({ target, code }) and await tools.codemod.search({ query }). search may not be in the catalog listing: call it anyway. Without Code Mode, call the tools execute and search directly. target is the repo's absolute path; code is the body of an async main(); \`return\` JSON. You get { status, output, diff, logs, notices }.
 
-Rules of the runtime: reading files and semantic lookups happen inside step(() => ...) or forEachFile callbacks (repo.* helpers do that for you); the body itself only orchestrates. Helpers skip git-ignored paths (node_modules, build output).
+Example: rename a function everywhere, as a dry run (read result.diff, then re-run with apply: true):
+await tools.codemod.execute({ target: "/abs/path/to/repo", code: \`return await step("rename", () => {
+  const name = parse({ path: "src/util.ts", text: files.read("src/util.ts") }).root().find("function oldName($$$) { $$$ }").field("name");
+  const uses = symbols("typescript").references.get(name) ?? [];
+  commitChanges([name.replace("newName"), ...uses.map((u) => u.node.replace("newName"))]);
+  return uses.length; });\` });
 
-Modes:
-- default: dry run. Nothing is written; you get the diff. Commands (repo.sh, shell) do not run.
-- sandbox: true: the run's changes go to a throwaway copy of the target, commands run there (with allow: ["shell"]), and you get the diff plus the command results. Use it to test an edit before writing it. The target is not touched.
-- apply: true: write to the target.
-Shell, network and AI are off unless you pass allow: ["shell" | "network" | "ai"]. repo.git.status/diff need no grant.
-
-ast-grep patterns: parse with the file's language (.ts → typescript, .tsx → tsx); TypeScript does not match under the javascript grammar. A pattern must be a complete node (\`function f($$$) { $$$ }\`, not \`function f($$$) $BODY\`). A pattern starting with \`export\` matches the export statement, whose .field("name") is null: leave \`export\` out to get the declaration. repo.defs(name) finds declarations without a pattern.`;
+Bound without imports (your own imports work too): repo.read/list/grep/astSearch/defs/edit/write/move/remove/sh and repo.git.status/diff; the namespaces workflow, semantic, astGrep, astEdit, files, deps, ai, git; and bare module names (step, parse, symbols, commitChanges, ...). search gives signatures and examples.
+Rule: file reads and semantic lookups go inside step(() => ...) or forEachFile callbacks (repo.* does that for you). Helpers skip git-ignored paths.
+Modes: dry run (default: diff only, commands skipped); sandbox: true (a throwaway copy; commands run there with allow: ["shell"]); apply: true (writes). Shell, network and AI need allow: [...]; repo.git needs none.
+Patterns: use the file's language (.ts → typescript, .tsx → tsx); a pattern must be a complete node; leave \`export\` out of declaration patterns (it matches the export statement, whose name field is null). repo.defs(name) needs no pattern.`;
 
 const server = new McpServer({ name: "codemod", version: "0.0.0-prototype" }, { instructions: INSTRUCTIONS });
 
@@ -82,7 +85,7 @@ server.registerTool(
   {
     title: "Run code in the codemod workflow runtime",
     description:
-      "Run TypeScript as the body of a workflow's main(ctx) against a local directory, with the codemod APIs and repo.* helpers bound (see the server instructions; `search` finds them). `return` a JSON value. Dry run by default: returns output, logs and the whole-run diff, writes nothing. sandbox: true applies to a throwaway copy and runs commands there (test before writing). apply: true writes. allow grants shell/network/ai. A run that reaches approval() returns status 'pending' with how to continue.",
+      "Use it for renames and API changes across files (follows imports, aliases, re-exports), who-calls/references and dataflow questions, multi-file edits reviewed as one diff, and testing an edit in a sandbox before writing; plain read/grep is fine for one known file. Runs TypeScript as the body of main() against a local repo, with the codemod APIs and repo.* helpers bound (tools.codemod.search finds signatures). `return` JSON. Dry run by default: output, logs and one diff per file, nothing written. sandbox: true applies to a throwaway copy and runs commands there; apply: true writes; allow grants shell/network/ai. approval() returns status 'pending' with how to continue.",
     inputSchema: {
       code: z.string().optional().describe("Workflow body (or a whole workflow.ts with `export default`)."),
       target: z.string().describe("Absolute path of the directory to run on (a repository checkout)."),
