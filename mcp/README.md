@@ -53,6 +53,19 @@ CODEMOD_CLI=/path/to/codemod-2.1 node test/client.mjs [--mid <scratch git repo>]
 CODEMOD_CLI=/path/to/codemod-2.1 node test/smoke-rename.mjs <scratch codemod-app> --new
 ```
 
+## Instructions
+
+The server's `instructions` (OpenCode puts them in the system prompt) live in
+[`src/instructions.md`](./src/instructions.md), about 6k characters:
+- when to start with codemod instead of grep, and what grep is still fine for;
+- how to call the two tools;
+- five worked examples: references through aliases and barrels, a rename, a positional-args
+  migration, testing it in a sandbox, and a reach question;
+- gotchas.
+
+`test/client.mjs` runs every example on a fixture with an alias import, a barrel and an unrelated
+same-name local, so they can't drift from the API.
+
 ## `execute`
 
 ```ts
