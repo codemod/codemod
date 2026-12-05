@@ -680,6 +680,21 @@ export function createBuilders<B>(
     walk(rule);
     return parts.join(" ");
   };
+  /** The tokens `flagKey` names, as printed items. */
+  const flagItems = (rule: Rule): Item[] => {
+    const items: Item[] = [];
+    const walk = (r: Rule) => {
+      if (r[0] === 0) {
+        if (r[1] === "\n" || r[1] === "\r\n") items.push({ t: NEWLINE });
+        else if (r[1] !== "\u0000") items.push({ t: r[1] });
+      } else if (r[0] === 1) walk(table.rules[r[1]]!);
+      else if (r[0] === 2) r[1].forEach(walk);
+      else if (r[0] === 3) walk(r[1][0]!);
+      else if (r[0] === 7) items.push({ t: r[3] });
+    };
+    walk(rule);
+    return items;
+  };
 
   // ----- the search
 
@@ -902,9 +917,22 @@ export function createBuilders<B>(
       const key = flagKey(member);
       if (!cx.flags.has(key) || st.used.includes(key)) continue;
       const marked = { ...st, used: [...st.used, key], n: st.n + 1, inl: [] };
-      yield* walk(member, marked, cx, depth);
+      // The flag names the tokens to print. A walk would drop those behind an
+      // optional (`optional("accessor")`, `"abstract readonly"`), since the
+      // flag is already used.
+      yield [flagItems(member), marked];
     }
-    for (const member of byFixedTokens(members)) yield* walk(member, st, cx, depth);
+    // An optional alternative that takes input but was given none would print
+    // a keyword nobody asked for (`declare` of `declare public x`): after blank.
+    const unasked: [Item[], State][] = [];
+    for (const member of byFixedTokens(members)) {
+      for (const result of walk(member, st, cx, depth)) {
+        const [items, end] = result;
+        if (hasBlank && end.n === st.n && items.some((i) => !i.k && wordChar.test(i.t))) {
+          unasked.push(result);
+        } else yield result;
+      }
+    }
     if (!hasBlank) {
       // Inside an alternative a flag chose (`static`), its token comes first.
       const chosen = members.filter((m) => isPure(m) && st.used.includes(flagKey(m)));
@@ -919,6 +947,7 @@ export function createBuilders<B>(
       for (const member of others) yield* walk(member, forced, cx, depth);
     } else {
       yield [[], st];
+      yield* unasked;
     }
   }
 

@@ -1048,6 +1048,25 @@ function testContentAndKeywords() {
     "export default a;",
     "A keyword inside a longer alternative",
   );
+  // Flags whose alternative holds their keywords behind optionals, and no
+  // `declare` that only the alternative with an accessibility modifier prints.
+  const fields: [Record<string, true>, string][] = [
+    [{}, "x"],
+    [{ accessor: true }, "accessor x"],
+    [{ "abstract readonly": true }, "abstract readonly x"],
+    [{ "readonly abstract": true }, "readonly abstract x"],
+    [{ static: true, readonly: true }, "static readonly x"],
+    [{ declare: true }, "declare x"],
+  ];
+  for (const [flags, expected] of fields) {
+    readsAs(
+      "typescript",
+      ts.publicFieldDefinition({ name: "x", ...flags }),
+      expected,
+      "class A { $ }",
+      "class_body(public_field_definition(property_identifier",
+    );
+  }
 
   const semi = parse("javascript", "x;\n").builder;
   check(
