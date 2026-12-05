@@ -15,6 +15,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { moduleExports } from "./compose.mjs";
 import { CAPABILITIES, execute } from "./execute.mjs";
+import { fitSearch, pageResult } from "./results.mjs";
 import { buildIndex, search } from "./search.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -57,6 +58,7 @@ await tools.codemod.execute({ target: "/abs/path/to/repo", code: \`return await 
 
 Bound without imports (your own imports work too): repo.read/list/grep/astSearch/defs/edit/write/move/remove/sh and repo.git.status/diff; the namespaces workflow, semantic, astGrep, astEdit, files, deps, ai, git; and bare module names (step, parse, symbols, commitChanges, ...). search gives signatures and examples.
 Rule: file reads and semantic lookups go inside step(() => ...) or forEachFile callbacks (repo.* does that for you). Helpers skip git-ignored paths.
+Large results come back summarized (totals, the first files/items) with a resultId: page with execute({ resultId, part: "diff" | "output" | "logs", offset }) and its \`next\`; return compact JSON (counts, paths) rather than whole files.
 Modes: dry run (default: diff only, commands skipped); sandbox: true (a throwaway copy; commands run there with allow: ["shell"]); apply: true (writes). Shell, network and AI need allow: [...]; repo.git needs none.
 Patterns: use the file's language (.ts → typescript, .tsx → tsx); a pattern must be a complete node; leave \`export\` out of declaration patterns (it matches the export statement, whose name field is null). repo.defs(name) needs no pattern.`;
 
@@ -75,7 +77,7 @@ server.registerTool(
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
   async ({ query, limit }) => {
-    const res = search(getIndex(), query, { limit });
+    const res = fitSearch(search(getIndex(), query, { limit }));
     return { content: [{ type: "text", text: JSON.stringify(res, null, 1) }] };
   },
 );
@@ -88,7 +90,13 @@ server.registerTool(
       "Use it for renames and API changes across files (follows imports, aliases, re-exports), who-calls/references and dataflow questions, multi-file edits reviewed as one diff, and testing an edit in a sandbox before writing; plain read/grep is fine for one known file. Runs TypeScript as the body of main() against a local repo, with the codemod APIs and repo.* helpers bound (tools.codemod.search finds signatures). `return` JSON. Dry run by default: output, logs and one diff per file, nothing written. sandbox: true applies to a throwaway copy and runs commands there; apply: true writes; allow grants shell/network/ai. approval() returns status 'pending' with how to continue.",
     inputSchema: {
       code: z.string().optional().describe("Workflow body (or a whole workflow.ts with `export default`)."),
-      target: z.string().describe("Absolute path of the directory to run on (a repository checkout)."),
+      target: z.string().optional().describe("Absolute path of the directory to run on (a repository checkout). Not needed with resultId."),
+      resultId: z.string().optional().describe("Page through a large earlier result instead of running code (from its `resultId`)."),
+      part: z.enum(["diff", "output", "logs"]).optional().describe("With resultId: which part to page (default diff)."),
+      path: z.array(z.union([z.string(), z.number()])).optional().describe("With resultId and part output: keys/indices of the nested value to page."),
+      offset: z.number().int().min(0).optional().describe("With resultId: first file / item / line / char (default 0)."),
+      limit: z.number().int().min(1).optional().describe("With resultId: max files / items / lines in the page."),
+      charOffset: z.number().int().min(0).optional().describe("With resultId and part diff: continue inside one large file diff (from `next`)."),
       apply: z.boolean().optional().describe("Write the changes (default false: dry run)."),
       sandbox: z
         .boolean()
@@ -107,6 +115,11 @@ server.registerTool(
     annotations: { destructiveHint: true, openWorldHint: false },
   },
   async (args) => {
+    if (args.resultId) {
+      const page = pageResult(args, config.stateDir);
+      return { content: [{ type: "text", text: JSON.stringify(page, null, 1) }], isError: page.status === "error" };
+    }
+    if (!args.target) return { content: [{ type: "text", text: JSON.stringify({ status: "error", error: "target is required" }) }], isError: true };
     const res = await execute(args, config);
     const isError = res.status === "error" || res.status === "failed" || res.status === "timeout";
     return { content: [{ type: "text", text: JSON.stringify(res, null, 1) }], isError };

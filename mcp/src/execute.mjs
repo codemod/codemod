@@ -10,13 +10,13 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { compose, needsExclude, needsGit } from "./compose.mjs";
+import { shapeResult } from "./results.mjs";
 import { wholeRunDiff } from "./rundiff.mjs";
 import { createSandbox } from "./sandbox.mjs";
 
 /** Capabilities an `execute` call can grant. */
 export const CAPABILITIES = ["shell", "network", "ai"];
 
-const LIMITS = { output: 20_000, diff: 30_000, logsHead: 2_000, logsTail: 6_000 };
 
 // Commands `repo.git.status()` / `repo.git.diff()` run: read-only, so no shell grant needed.
 const READ_ONLY_GIT = [
@@ -27,12 +27,6 @@ const READ_ONLY_GIT = [
 function truncate(text, max) {
   if (text.length <= max) return text;
   return `${text.slice(0, max)}\n… [truncated ${text.length - max} chars]`;
-}
-
-function jsonTruncate(value) {
-  const text = JSON.stringify(value);
-  if (text === undefined || text.length <= LIMITS.output) return value;
-  return { truncated: true, chars: text.length, preview: truncate(JSON.stringify(value, null, 1), LIMITS.output) };
 }
 
 function gitOut(cwd, args, max = 0) {
@@ -263,8 +257,11 @@ export async function execute(args, config) {
         result.notices.push(`control error: ${e.message}`);
         break;
       case "run_diff":
-        result.diff.files.push({ path: e.path, additions: e.additions, deletions: e.deletions });
-        result.diff.text += e.diff.endsWith("\n") ? e.diff : `${e.diff}\n`;
+        {
+          const t = e.diff.endsWith("\n") ? e.diff : `${e.diff}\n`;
+          result.diff.files.push({ path: e.path, additions: e.additions, deletions: e.deletions, diff: t });
+          result.diff.text += t;
+        }
         break;
       case "step_diff":
         stepDiffs.push({ path: e.path, diff: e.diff, additions: e.additions, deletions: e.deletions, step: labels.get(e.step) ?? e.step });
@@ -312,7 +309,7 @@ export async function execute(args, config) {
   if (composed && (args.emitWorkflow || (!finished && stderr))) result.workflow_ts = composed.source;
 
   if (finished) {
-    result.output = jsonTruncate(finished.output);
+    result.output = finished.output;
     result.error = finished.error;
     result.applied = apply && result.diff.files.length > 0;
     if (result.pending) {
@@ -342,16 +339,13 @@ export async function execute(args, config) {
     }
     result.error = truncate(message.replace(/\u001b\[[0-9;]*m/g, ""), 4000);
   }
-  // Long logs: keep the start and the end (a test run's summary is at the end).
-  const logText = logLines.join("\n");
-  if (logText.length > LIMITS.logsHead + LIMITS.logsTail) {
-    result.logs = [logText.slice(0, LIMITS.logsHead), `… [${logText.length - LIMITS.logsHead - LIMITS.logsTail} chars cut]`, logText.slice(-LIMITS.logsTail)];
-  } else result.logs = logLines;
-  result.diff.text = truncate(result.diff.text, LIMITS.diff);
-  return finish(result, box, null, args.keepSandbox, started);
+  // Kept whole here: shapeResult() summarizes what is over the response budget and keeps the
+  // full result for paging.
+  result.logs = logLines;
+  return finish(result, box, null, args.keepSandbox, started, config.stateDir);
 }
 
-function finish(result, box, override, keep, started) {
+function finish(result, box, override, keep, started, stateDir) {
   if (override) Object.assign(result, override);
   if (box) {
     if (keep) result.sandbox = { path: box.tree, note: "kept; delete it when done" };
@@ -366,5 +360,10 @@ function finish(result, box, override, keep, started) {
   if (!result.pending) delete result.pending;
   if (!result.refused) delete result.refused;
   if (!result.diff?.files?.length) result.diff = null;
+  return stateDir ? shapeResult(result, stateDir) : stripFileDiffs(result);
+}
+
+function stripFileDiffs(result) {
+  if (result.diff) result.diff.files = result.diff.files.map(({ diff: _, ...f }) => f);
   return result;
 }

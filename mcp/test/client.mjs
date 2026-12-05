@@ -61,6 +61,8 @@ const transport = new StdioClientTransport({ command: process.execPath, args: [j
 const client = new Client({ name: "mcp-v2-proto-test", version: "0.0.0" });
 await client.connect(transport);
 
+let maxResponse = 0;
+let maxLines = 0;
 let failures = 0;
 const results = [];
 function check(name, ok, detail = "") {
@@ -72,8 +74,11 @@ async function call(name, args) {
   const t = Date.now();
   const res = await client.callTool({ name, arguments: args });
   const ms = Date.now() - t;
-  const parsed = JSON.parse(res.content[0].text);
-  return { ...parsed, _ms: ms, _isError: res.isError };
+  const text = res.content[0].text;
+  const parsed = JSON.parse(text);
+  maxResponse = Math.max(maxResponse, text.length);
+  maxLines = Math.max(maxLines, text.split("\n").length);
+  return { ...parsed, _ms: ms, _isError: res.isError, _chars: text.length, _lines: text.split("\n").length };
 }
 const show = (value, max = 600) => {
   const text = typeof value === "string" ? value : (JSON.stringify(value) ?? String(value));
@@ -390,7 +395,79 @@ check(
   show(twice.diff),
 );
 
-// --- 8. latency
+// --- 8. large results: summarized under the budget, full result paged with resultId
+const BUDGET = 20_000;
+const fxBig = join(scratch, "fx-big");
+mkdirSync(join(fxBig, "src"), { recursive: true });
+for (let i = 0; i < 150; i++) {
+  writeFileSync(join(fxBig, "src", `m${String(i).padStart(3, "0")}.ts`), Array.from({ length: 40 }, (_, j) => `export const v${j} = oldCall(${i}, ${j});`).join("\n") + "\n");
+}
+git(fxBig, "init", "-q");
+git(fxBig, "add", ".");
+git(fxBig, "commit", "-qm", "init");
+const bigDiff = await call("execute", {
+  target: fxBig,
+  code: `return await step("migrate", forEachFile("src/**/*.ts", (file) => {
+  file.write(file.text.replaceAll("oldCall(", "newCall({ args: [").replaceAll(");", "] });"));
+  return file.path;
+}));`,
+});
+const shownDiffs = bigDiff.truncated?.diff?.diffs_shown ?? -1;
+check(
+  "large diff: summarized under the budget with totals, stat and whole first file diffs",
+  bigDiff.status === "succeeded" && bigDiff._chars <= BUDGET && bigDiff.resultId && bigDiff.diff?.totals?.files === 150 && bigDiff.diff.totals.additions === 6000 &&
+    shownDiffs > 0 && (bigDiff.diff.text.match(/^--- \[before\]/gm) ?? []).length === shownDiffs && bigDiff.truncated.diff.files_total === 150,
+  `${bigDiff._chars} chars, ${bigDiff._lines} lines; totals=${show(bigDiff.diff?.totals)} truncated=${show(bigDiff.truncated?.diff)}`,
+);
+// the output (150 paths in an outputs array) fits or is cut whole-item; either way valid JSON
+const outputs = bigDiff.output?.outputs ?? [];
+check("large diff: output kept as whole JSON items", Array.isArray(outputs) && outputs.every((p) => /^src\/m\d{3}\.ts$/.test(p)), `${outputs.length} paths shown`);
+
+let page = await call("execute", { resultId: bigDiff.resultId, part: "diff" });
+const pagedFiles = [];
+let pages = 0;
+while (page && pages < 100) {
+  pages++;
+  for (const f of page.files ?? []) {
+    if (f.diff_from === undefined || f.diff_from === 0) pagedFiles.push({ path: f.path, diff: f.diff });
+    else pagedFiles[pagedFiles.length - 1].diff += f.diff;
+  }
+  page = page.next ? await call("execute", page.next) : null;
+}
+check(
+  "large diff: paging with next returns every file's full diff, each page under the budget",
+  pagedFiles.length === 150 && new Set(pagedFiles.map((f) => f.path)).size === 150 && pagedFiles.every((f) => (f.diff.match(/^\+export const/gm) ?? []).length === 40) && maxResponse <= BUDGET,
+  `${pages} pages, ${pagedFiles.length} files, largest response so far ${maxResponse} chars / ${maxLines} lines`,
+);
+
+const bigOut = await call("execute", {
+  target: fx,
+  code: `return { summary: { kind: "usages", count: 5000 }, rows: Array.from({ length: 5000 }, (_, i) => ({ file: "src/f" + i + ".ts", line: i % 300, text: "callSite(" + i + ")" })), blob: "y".repeat(40000) };`,
+});
+check(
+  "large output: small fields whole, big ones cut at whole items / chars, cuts listed by path",
+  bigOut._chars <= BUDGET && bigOut.output?.summary?.count === 5000 && Array.isArray(bigOut.output?.rows) && bigOut.output.rows.every((r) => typeof r.file === "string" && typeof r.line === "number") &&
+    bigOut.truncated?.output?.some((c) => c.path.join(".") === "rows" && c.unit === "items" && c.total === 5000) && bigOut.truncated.output.some((c) => c.path.join(".") === "blob" && c.unit === "chars"),
+  `${bigOut._chars} chars; cuts=${show(bigOut.truncated?.output)}`,
+);
+const rows = [];
+let opage = await call("execute", { resultId: bigOut.resultId, part: "output", path: ["rows"] });
+let opages = 0;
+while (opage && opages < 200) {
+  opages++;
+  for (const it of opage.items ?? []) rows.push(it.value);
+  opage = opage.next ? await call("execute", opage.next) : null;
+}
+const blob = await call("execute", { resultId: bigOut.resultId, part: "output", path: ["blob"], offset: 39990 });
+check(
+  "large output: paging a nested array returns all 5000 rows in order; strings page by chars",
+  rows.length === 5000 && rows.every((r, i) => r.file === `src/f${i}.ts`) && blob.value === "y".repeat(10) && blob.next === null && maxResponse <= BUDGET,
+  `${opages} pages; blob tail ${show(blob.value)}; largest response ${maxResponse} chars / ${maxLines} lines`,
+);
+const missing = await call("execute", { resultId: "nope1234", part: "diff" });
+check("paging an unknown resultId fails cleanly", missing.status === "error" && /no saved result/.test(missing.error), show(missing.error));
+
+// --- 9. latency
 const times = [];
 for (let i = 0; i < 5; i++) times.push((await call("execute", { target: fxDay, code: `return await repo.read("README.md");` }))._ms);
 times.sort((a, b) => a - b);
