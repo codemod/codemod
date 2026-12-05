@@ -101,8 +101,9 @@ export function wholeRunDiff(root, stepDiffs) {
     const steps = [...new Set(diffs.map((d) => d.step).filter(Boolean))];
     if (diffs.length === 1) {
       const d = diffs[0];
-      files.push({ path, additions: d.additions, deletions: d.deletions, ...(steps.length ? { steps } : {}) });
-      text += d.diff.endsWith("\n") ? d.diff : `${d.diff}\n`;
+      const t = d.diff.endsWith("\n") ? d.diff : `${d.diff}\n`;
+      files.push({ path, additions: d.additions, deletions: d.deletions, ...(steps.length ? { steps } : {}), diff: t });
+      text += t;
       continue;
     }
     let final = null;
@@ -115,12 +116,14 @@ export function wholeRunDiff(root, stepDiffs) {
       for (const d of [...diffs].reverse()) ({ text: content, created } = unapply(content, d.diff));
       const merged = unifiedDiff(path, created ? null : content, final);
       if (!merged) continue; // the steps undid each other
-      files.push({ path, additions: merged.additions, deletions: merged.deletions, steps });
+      files.push({ path, additions: merged.additions, deletions: merged.deletions, steps, diff: merged.text });
       text += merged.text;
     } catch {
       // Could not rebuild the original: fall back to the per-step diffs, labelled.
-      files.push({ path, additions: diffs.reduce((n, d) => n + d.additions, 0), deletions: diffs.reduce((n, d) => n + d.deletions, 0), steps, per_step: true });
-      for (const d of diffs) text += `# step: ${d.step ?? "?"}\n${d.diff.endsWith("\n") ? d.diff : `${d.diff}\n`}`;
+      let t = "";
+      for (const d of diffs) t += `# step: ${d.step ?? "?"}\n${d.diff.endsWith("\n") ? d.diff : `${d.diff}\n`}`;
+      files.push({ path, additions: diffs.reduce((n, d) => n + d.additions, 0), deletions: diffs.reduce((n, d) => n + d.deletions, 0), steps, per_step: true, diff: t });
+      text += t;
     }
   }
   return { files, text };

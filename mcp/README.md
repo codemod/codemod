@@ -160,6 +160,41 @@ code imports itself shadows the namespace of the same name.
   and `apply` is its explicit request to write there. A sandbox approves it for its copy.
 - `sandbox` and `apply` can't be combined. Shell in a sandbox still needs `allow: ["shell"]`.
 
+**Large results.** OpenCode shows at most 2,000 lines or 50 KiB of a Code Mode result (it moves
+the rest to a file the agent has to read separately); the server used to cut `output` at 20k
+characters mid-JSON itself. Now every response stays under 20,000 characters and 600 lines, and
+nothing is cut mid-structure. When a result is bigger (`src/results.mjs`):
+
+```ts
+{
+  status, dry_run, applied, run_id, error, notices,          // as before
+  output,   // small fields whole; big arrays keep their first whole items, big strings their first chars
+  diff: { totals: { files, additions, deletions, chars }, files: [/* stat of the first files */], text /* whole diffs of the first files */ },
+  logs,     // first and last lines, "… [N lines omitted]" between
+  resultId: "1a2b3c4d",
+  truncated: {
+    budget_chars: 20000,
+    output: [{ path: ["rows"], unit: "items", total: 5000, shown: 97 }, { path: ["blob"], unit: "chars", total: 40000, shown: 6769 }],
+    diff: { files_total: 150, stat_shown: 48, diffs_shown: 1, chars_total: 523400, chars_shown: 3388 },
+    logs: { lines_total, head, tail },
+    full_result: "<state dir>/results/1a2b3c4d.json",
+    how_to_page: "execute({ resultId, part: \"diff\" | \"output\" | \"logs\", offset }) …",
+  },
+}
+```
+
+`execute({ resultId, part, path?, offset?, limit?, charOffset? })` pages through the saved result
+without running anything. Each page carries `next` (the arguments for the following page, or
+`null`):
+
+- `part: "diff"`: whole file diffs from `offset`. A single diff over the budget comes in pieces,
+  using `charOffset`.
+- `part: "output"`: the value at `path`. Arrays page by item, objects by key, strings by
+  character.
+- `part: "logs"`: lines.
+
+`search` results are trimmed to the same budget.
+
 **Diffs.** Each changed file gets one whole-run diff, in every mode.
 - Dry runs use 2.1's `run_diff` events.
 - Apply and sandbox runs only get per-step `step_diff` events, so the server rebuilds each file's
@@ -360,7 +395,7 @@ each call (1.3–1.9 s here). That is the difference between replacing Read/Grep
   pile up there too.
 - `search` uses word scoring with a hand-written synonym list. It knows nothing about registry
   codemods or node types yet.
-- Output is truncated at fixed sizes (output 20k chars, diff 30k, logs 2k head + 6k tail, `repo.sh` 6k tail per stream).
+- Results over 20,000 characters are summarized and saved for paging (see "Large results"); saved results are kept for the last 100 and never expire otherwise. `repo.sh` keeps a 6k tail per stream.
 - Sandboxes live under the state dir and are deleted after each call (`keepSandbox` keeps one; nothing cleans those up).
 - The server loads its modules once. A running server picks up `repo.ts` edits (it re-reads that file per call) but not
   changes to the other modules: restart it after updating. `repo.ts` falls back when the constants a newer server
