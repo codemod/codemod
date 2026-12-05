@@ -578,7 +578,14 @@ declare module "codemod:ast-grep" {
     };
     type NodeBuilder<M extends TypesMap, K extends keyof M & string> = IsLeaf<M[K]> extends true ? (text?: string) => Built<K> : (input?: BuilderInput<M, M[K]> | ChildrenOf<M, M[K]>[]) => Built<K>;
     type StringFromValue<M extends TypesMap> = "template_string" extends keyof M ? true : "string_start" extends keyof M ? true : false;
-    export type Builders<M extends TypesMap = TypesMap> = string extends keyof M ? UntypedBuilders : TypedBuilders<M>;
+    export type Builders<M extends TypesMap = TypesMap> = string extends keyof M ? UntypedBuilders : [
+        LanguageBuilders<M>
+    ] extends [
+        never
+    ] ? TypedBuilders<M> : LanguageBuilders<M>;
+    type LanguageBuilders<M> = {
+        [K in keyof M]: K extends symbol ? M[K] : never;
+    }[keyof M];
     export interface UntypedBuilders extends BuilderExtras {
         readonly [kind: string]: any;
     }
@@ -626,10 +633,10 @@ declare module "codemod:ast-grep" {
     type ResolveType<M extends TypesMap, K> = K extends keyof M ? M[K] extends {
         subtypes: infer S extends NodeBasicInfo[];
     } ? ResolveType<M, S[number]["type"]> : K : K;
-    export type NamedKinds<M extends TypesMap> = ResolveType<M, keyof M>;
+    export type NamedKinds<M extends TypesMap> = ResolveType<M, keyof M & string>;
     type LowPriorityKey = string & {};
     export type Kinds<M extends TypesMap = TypesMap> = NamedKinds<M> | LowPriorityKey;
-    export type RootKind<M extends TypesMap> = NoNever<Extract<M[keyof M], {
+    export type RootKind<M extends TypesMap> = NoNever<Extract<M[keyof M & string], {
         root: true;
     }>["type"], Kinds<M>>;
     export interface ParseSource {

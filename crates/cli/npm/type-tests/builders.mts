@@ -35,6 +35,32 @@ b.binaryExpression({ left: b.returnStatement([]), operator: "+", right: "1" });
 // @ts-expect-error builders are named in camelCase
 export const snake = b.function_declaration;
 
+// Each builder's input lists the kind's fields, keywords and tokens.
+export const constDecl: string = b
+  .lexicalDeclaration({
+    kind: "const",
+    children: [b.variableDeclarator({ name: "a", value: b.number("1") })],
+  })
+  .text();
+// @ts-expect-error a misspelled keyword is an error, not an ignored key
+b.functionDeclaration({ asyn: true, name: "f" });
+// @ts-expect-error `kind` takes the tokens the grammar has for it
+b.lexicalDeclaration({ kind: "var", children: [] });
+// @ts-expect-error a required field cannot be left out
+b.functionDeclaration({ async: true });
+// @ts-expect-error a function's body is a statement block
+b.functionDeclaration({ name: "f", body: b.identifier("x") });
+// @ts-expect-error a function declaration has no children
+b.functionDeclaration({ name: "f", children: [] });
+// A field that takes a parenthesized expression takes what goes inside it too.
+export const grouped: string = b
+  .binaryExpression({
+    left: b.binaryExpression({ left: "a", operator: "+", right: "b" }),
+    operator: "*",
+    right: "c",
+  })
+  .text();
+
 // Other languages: Python's `string` takes a value, Ruby's builds the node.
 const py = parse<Python>("x = 1", { language: "python" }).builder;
 export const pyString: string = py.string("hi").text();

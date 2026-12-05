@@ -585,10 +585,22 @@ declare module "codemod:ast-grep" {
       ? true
       : false;
 
-  /** `root.builder`: a builder per node kind of the language, and the extras. */
+  /**
+   * `root.builder`: a builder per node kind of the language, and the extras.
+   * A language from `codemod/ast-grep/langs/*` brings its own, generated from
+   * its grammar, under a symbol key of its node types: they list each kind's
+   * fields and keywords. Other node types get builders derived from them.
+   */
   export type Builders<M extends TypesMap = TypesMap> = string extends keyof M
     ? UntypedBuilders
-    : TypedBuilders<M>;
+    : [LanguageBuilders<M>] extends [never]
+      ? TypedBuilders<M>
+      : LanguageBuilders<M>;
+
+  /** The builders a language's node types keep under a symbol key, if any. */
+  type LanguageBuilders<M> = {
+    [K in keyof M]: K extends symbol ? M[K] : never;
+  }[keyof M];
 
   /**
    * Builders of a root parsed without its language's node types
@@ -679,7 +691,7 @@ declare module "codemod:ast-grep" {
    * All named nodes' kinds that are usable in ast-grep rule
    * NOTE: SgNode can return kind not in this list
    */
-  export type NamedKinds<M extends TypesMap> = ResolveType<M, keyof M>;
+  export type NamedKinds<M extends TypesMap> = ResolveType<M, keyof M & string>;
 
   /**
    * See open-ended unions / string literal completion in TypeScript
@@ -699,7 +711,7 @@ declare module "codemod:ast-grep" {
    * The root node kind of the tree.
    */
   export type RootKind<M extends TypesMap> = NoNever<
-    Extract<M[keyof M], { root: true }>["type"],
+    Extract<M[keyof M & string], { root: true }>["type"],
     Kinds<M>
   >;
 

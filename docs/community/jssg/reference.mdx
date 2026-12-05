@@ -106,6 +106,8 @@ export default function transform(root: SgRoot<TSX>) {
 }
 ```
 
+With a language's node types (`SgRoot<TSX>`, or `parse<TS>(...)` with a type from `codemod/ast-grep/langs/*`), each builder's input is typed from the same grammar. An editor completes the kind's fields, its keywords, and the tokens a token field takes (`kind: "const"`, `operator: "+"`). Hovering a builder shows the kind's shape and which fields it needs. A misspelled field or keyword, a missing required field, or a node of the wrong kind in a field is a type error. A root parsed without node types gets builders that accept any input.
+
 What builders print follows the file being changed:
 
 - its quotes, semicolons and indentation;

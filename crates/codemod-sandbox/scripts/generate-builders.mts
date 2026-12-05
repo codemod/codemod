@@ -7,16 +7,19 @@
  * Cargo resolves for this workspace, and writes
  * `src/ast_grep/builders/tables/<lang>.json`: the rules in a compact tuple
  * form, with the facts about kinds that `builders.ts` reads at run time
- * behind `root.builder`. The builders' types come from the language's
- * `TypesMap` instead (`Builders` in `codemod/ast-grep`).
+ * behind `root.builder`. For a language whose node types the npm package
+ * ships (`crates/cli/npm/types/langs/<lang>.d.ts`), it also writes the
+ * builders' types at the end of that file (`builder-types.mts`).
  *
  * Run from the repository root:
  *   node crates/codemod-sandbox/scripts/generate-builders.mts
  */
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { BUILDERS_MARKER, builderTypes, type Table } from "./builder-types.mts";
 
 interface LanguageSource {
   /** Output name: the language's name as hosts report it, lowercased (`csharp`). */
@@ -65,6 +68,11 @@ const LANGUAGES: LanguageSource[] = [
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(here, "..", "..", "..");
 const outDir = join(here, "..", "src", "ast_grep", "builders", "tables");
+const langsDir = join(repoRoot, "crates", "cli", "npm", "types", "langs");
+/** Languages whose types file has another name. */
+const TYPES_FILE: Record<string, string> = { csharp: "c_sharp" };
+/** Languages with a `string(value, options)` builder (`custom` in builders.ts). */
+const CUSTOM_STRING = new Set(["javascript", "typescript", "tsx", "python"]);
 
 // ---------------------------------------------------------------------------
 // grammar.json and node-types.json shapes
@@ -181,7 +189,10 @@ function isHiddenRule(a: Analysis, name: string): boolean {
 // ---------------------------------------------------------------------------
 // Output
 
-function generate(lang: LanguageSource, crateDir: string): string {
+function generate(
+  lang: LanguageSource,
+  crateDir: string,
+): { json: string; table: Table; nodeTypes: NodeTypeEntry[] } {
   const grammar: Grammar = JSON.parse(
     readFileSync(join(crateDir, lang.srcDir, "grammar.json"), "utf8"),
   );
@@ -324,7 +335,26 @@ function generate(lang: LanguageSource, crateDir: string): string {
     externals,
     emptyKinds: [...emptyKinds].sort(),
   };
-  return `${JSON.stringify(table)}\n`;
+  return { json: `${JSON.stringify(table)}\n`, table, nodeTypes };
+}
+
+/** Writes the builders' types at the end of the language's types file, if it has one. */
+function writeTypes(lang: LanguageSource, table: Table, nodeTypes: NodeTypeEntry[]): string | null {
+  const file = join(langsDir, `${TYPES_FILE[lang.name] ?? lang.name}.d.ts`);
+  if (!existsSync(file)) return null;
+  const text = readFileSync(file, "utf8");
+  const typesName = /^type (\w+) = /m.exec(text)?.[1];
+  if (!typesName) throw new Error(`${file} has no node types`);
+  const marker = text.indexOf(BUILDERS_MARKER);
+  const head = (marker >= 0 ? text.slice(0, marker) : text)
+    .replace(new RegExp(`^export default ${typesName};\\s*$`, "m"), "")
+    .trimEnd();
+  const types = builderTypes(table, nodeTypes, {
+    typesName,
+    customString: CUSTOM_STRING.has(lang.name),
+  });
+  writeFileSync(file, `${head}\n\n${types}`);
+  return file;
 }
 
 // ---------------------------------------------------------------------------
@@ -350,10 +380,19 @@ function crateDirs(): Map<string, string> {
 
 const dirs = crateDirs();
 mkdirSync(outDir, { recursive: true });
+const typeFiles: string[] = [];
 for (const lang of LANGUAGES) {
   const crateDir = dirs.get(lang.crate);
   if (!crateDir) throw new Error(`${lang.crate} is not a dependency of this workspace`);
   const file = join(outDir, `${lang.name}.json`);
-  writeFileSync(file, generate(lang, crateDir));
+  const { json, table, nodeTypes } = generate(lang, crateDir);
+  writeFileSync(file, json);
   process.stdout.write(`wrote ${file}\n`);
+  const types = writeTypes(lang, table, nodeTypes);
+  if (types) {
+    typeFiles.push(types);
+    process.stdout.write(`wrote ${types}\n`);
+  }
 }
+// The repository's formatter, so the files stay as `pnpm format` leaves them.
+execFileSync("pnpm", ["exec", "oxfmt", ...typeFiles], { cwd: repoRoot, stdio: "ignore" });
