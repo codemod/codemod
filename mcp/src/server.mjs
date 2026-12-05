@@ -6,7 +6,7 @@
 // Env: CODEMOD_CLI (default `codemod` on PATH, must be 2.1+), CODEMOD_MCP_STATE_DIR (temp
 // workflows and the run store; default <tmpdir>/codemod-mcp), CODEMOD_MCP_REPO (the codemod
 // checkout whose types and docs `search` indexes; default: this file's repo).
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -38,29 +38,9 @@ const getIndex = () =>
     repoRoot,
   }));
 
-const INSTRUCTIONS = `Codemod: semantic search and multi-file edits on a local repository, by running TypeScript in the codemod workflow runtime.
-
-When to use this instead of grep + manual edits:
-- Renames and API changes across files: symbols().references follows imports, aliases, re-exports and barrels that text grep misses or over-matches.
-- "Who calls / references X?", dataflow and reach questions (callGraph, dataflow, crawl).
-- Multi-file edits you want to see as one diff before writing: every run is a dry run unless you pass apply: true.
-- Testing an edit before touching the repo: sandbox: true applies it to a copy and runs your tests there.
-Plain read/grep is fine for one known file or a quick text lookup: each call here costs ~0.2 s or more.
-
-How to call: in Code Mode, inside \`execute\`: await tools.codemod.execute({ target, code }) and await tools.codemod.search({ query }). search may not be in the catalog listing: call it anyway. Without Code Mode, call the tools execute and search directly. target is the repo's absolute path; code is the body of an async main(); \`return\` JSON. You get { status, output, diff, logs, notices }.
-
-Example: rename a function everywhere, as a dry run (read result.diff, then re-run with apply: true):
-await tools.codemod.execute({ target: "/abs/path/to/repo", code: \`return await step("rename", () => {
-  const name = parse({ path: "src/util.ts", text: files.read("src/util.ts") }).root().find("function oldName($$$) { $$$ }").field("name");
-  const uses = symbols("typescript").references.get(name) ?? [];
-  commitChanges([name.replace("newName"), ...uses.map((u) => u.node.replace("newName"))]);
-  return uses.length; });\` });
-
-Bound without imports (your own imports work too): repo.read/list/grep/astSearch/defs/edit/write/move/remove/sh and repo.git.status/diff; the namespaces workflow, semantic, astGrep, astEdit, files, deps, ai, git; and bare module names (step, parse, symbols, commitChanges, ...). search gives signatures and examples.
-Rule: file reads and semantic lookups go inside step(() => ...) or forEachFile callbacks (repo.* does that for you). Helpers skip git-ignored paths.
-Large results come back summarized (totals, the first files/items) with a resultId: page with execute({ resultId, part: "diff" | "output" | "logs", offset }) and its \`next\`; return compact JSON (counts, paths) rather than whole files.
-Modes: dry run (default: diff only, commands skipped); sandbox: true (a throwaway copy; commands run there with allow: ["shell"]); apply: true (writes). Shell, network and AI need allow: [...]; repo.git needs none.
-Patterns: use the file's language (.ts → typescript, .tsx → tsx); a pattern must be a complete node; leave \`export\` out of declaration patterns (it matches the export statement, whose name field is null). repo.defs(name) needs no pattern.`;
+// The guidance agents get in their system prompt (OpenCode: <mcp_instructions>). Its examples
+// are run by test/client.mjs.
+const INSTRUCTIONS = readFileSync(join(here, "instructions.md"), "utf8").trim();
 
 const server = new McpServer({ name: "codemod", version: "0.0.0-prototype" }, { instructions: INSTRUCTIONS });
 

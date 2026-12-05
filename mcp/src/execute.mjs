@@ -154,11 +154,11 @@ export async function execute(args, config) {
     // The sandbox's node_modules are links to the target's. pnpm (verifyDepsBeforeRun) would
     // otherwise try to reinstall before `pnpm exec`/`pnpm run`, which is slow and could write
     // through the links into the target.
-    // pnpm 10 reads npm_config_*, pnpm 11+ pnpm_config_*.
-    for (const prefix of ["npm_config_", "pnpm_config_"]) {
-      env[`${prefix}verify_deps_before_run`] = "false";
-      env[`${prefix}offline`] = "true";
-    }
+    // pnpm 11+ reads pnpm_config_*. (npm_config_verify_deps_before_run would make npm warn about
+    // an unknown setting in every npm script.)
+    env.pnpm_config_verify_deps_before_run = "false";
+    env.pnpm_config_offline = "true";
+    env.npm_config_offline = "true";
   }
 
   const child = spawn(config.cli, cliArgs, { cwd: config.stateDir, env, stdio: ["pipe", "pipe", "pipe"] });

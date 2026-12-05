@@ -45,6 +45,27 @@ function fixture(name) {
 }
 
 const fx = fixture("fx");
+
+// The instructions' examples run on this: an alias import, a barrel re-export, an unrelated local
+// with the same name, a test that expects the options-object signature, and a token that is logged.
+function exampleFixture(name) {
+  const dir = join(scratch, name);
+  mkdirSync(join(dir, "src"), { recursive: true });
+  mkdirSync(join(dir, "test"), { recursive: true });
+  const w = (p, t) => writeFileSync(join(dir, p), t);
+  w("src/api.ts", "export function fetchUser(id: string, withPosts: boolean, retries: number) {\n  return { id, withPosts, retries };\n}\n");
+  w("src/index.ts", 'export { fetchUser } from "./api";\n');
+  w("src/app.ts", 'import { fetchUser as getUser } from "./index";\nimport { fetchUser } from "./api";\n\nexport function load(id: string) {\n  const a = getUser(id, true, 3);\n  const b = fetchUser("admin", false, 0);\n  return [a, b];\n}\n');
+  w("src/other.ts", '// An unrelated local with the same name: not a reference.\nconst fetchUser = (id: string) => id;\nexport const x = fetchUser("local");\n');
+  w("src/debug.ts", 'function format(value: string) {\n  return "token=" + value;\n}\n\nexport function debug() {\n  const token = process.env.API_TOKEN ?? "";\n  const line = format(token);\n  console.log(line);\n}\n');
+  w("test/api.test.ts", 'import { test } from "node:test";\nimport assert from "node:assert";\nimport { fetchUser } from "../src/api.ts";\ntest("fetchUser", () => {\n  assert.deepStrictEqual(fetchUser({ id: "1", withPosts: true, retries: 2 }), { id: "1", withPosts: true, retries: 2 });\n});\n');
+  w("package.json", '{ "name": "fx-ex", "private": true, "type": "module", "scripts": { "test": "node --test test/*.test.ts" } }\n');
+  git(dir, "init", "-q");
+  git(dir, "add", ".");
+  git(dir, "commit", "-qm", "init");
+  return dir;
+}
+
 const env = {
   PATH: process.env.PATH,
   HOME: join(scratch, "home"),
@@ -89,21 +110,64 @@ const show = (value, max = 600) => {
 const tools = await client.listTools();
 check("tools/list has exactly search and execute", tools.tools.map((t) => t.name).sort().join(",") === "execute,search", tools.tools.map((t) => t.name).join(", "));
 
-// --- 0. the instructions say when to use the server, name both call paths, and their example runs
+// --- 0. the instructions: grep-vs-codemod guidance first, both call paths, and every example runs
 const instructions = client.getInstructions() ?? "";
 check(
-  "instructions: 'When to use' first, both Code Mode call paths named",
-  /^Codemod:[^\n]*\n\nWhen to use this/.test(instructions) && instructions.includes("tools.codemod.execute(") && instructions.includes("tools.codemod.search("),
-  instructions.split("\n").slice(0, 3).join(" | "),
+  "instructions: 'Start here, before grep' first, 4-6k chars, both Code Mode call paths named",
+  /^Codemod:[^\n]*\n\n## Start here, before grep/.test(instructions) && instructions.length >= 4000 && instructions.length <= 6500 &&
+    instructions.includes("tools.codemod.execute(") && instructions.includes("tools.codemod.search("),
+  `${instructions.length} chars`,
 );
-const exampleCode = instructions.match(/code: `([\s\S]*?)` \}\);/)?.[1];
-const example = exampleCode
-  ? await call("execute", { target: fx, code: exampleCode.replaceAll("src/util.ts", "src/b.ts").replaceAll("oldName", "helper").replaceAll("newName", "double") })
-  : null;
+const blocks = [...instructions.matchAll(/```ts\n([\s\S]*?)```/g)].map((m) => m[1]);
+check("instructions: five examples", blocks.length === 5, `${blocks.length} blocks`);
+const [exA, exB, exC, exD, exE] = blocks;
+const exfx = exampleFixture("exfx");
+
+const refsA = await call("execute", { target: exfx, code: exA });
+const refRows = Array.isArray(refsA.output) ? refsA.output : [];
 check(
-  "instructions: the rename example runs as a dry run and renames across files",
-  example?.status === "succeeded" && example.diff?.files?.map((f) => f.path).sort().join(",") === "src/a.ts,src/b.ts" && !readFileSync(join(fx, "src/a.ts"), "utf8").includes("double"),
-  `${example?.status} ${show(example?.diff?.files ?? example?.error)}`,
+  "example (a): references follow the alias and the barrel, and skip the unrelated local",
+  refsA.status === "succeeded" && refRows.length === 7 && refRows.some((r) => r.file === "src/index.ts" && r.kind === "export_specifier") &&
+    refRows.some((r) => r.file === "src/app.ts" && r.kind === "call_expression" && r.text.startsWith("getUser(")) && !refRows.some((r) => r.file === "src/other.ts"),
+  `${refsA.status} ${show(refsA.output ?? refsA.error, 500)}`,
+);
+
+const renameDry = await call("execute", { target: exfx, code: exB });
+const exfxApply = join(scratch, "exfx-apply");
+cpSync(exfx, exfxApply, { recursive: true });
+const renameApply = await call("execute", { target: exfxApply, code: exB, apply: true });
+const appAfter = readFileSync(join(exfxApply, "src/app.ts"), "utf8");
+check(
+  "example (b): rename dry run shows 4 files and writes nothing; apply keeps the alias import consistent",
+  renameDry.status === "succeeded" && renameDry.diff?.files?.length === 4 && readFileSync(join(exfx, "src/api.ts"), "utf8").includes("fetchUser") &&
+    renameApply.status === "succeeded" && appAfter.includes("import { loadUser as getUser } from \"./index\"") && appAfter.includes("getUser(id, true, 3)") &&
+    readFileSync(join(exfxApply, "src/index.ts"), "utf8").includes("export { loadUser }") && readFileSync(join(exfxApply, "src/other.ts"), "utf8").includes("const fetchUser"),
+  `${renameDry.status}/${renameApply.status} ${show(renameDry.output ?? renameDry.error)} files=${show(renameDry.diff?.files?.map((f) => f.path))}`,
+);
+
+const migrate = await call("execute", { target: exfx, code: exC });
+check(
+  "example (c): migration rewrites the declaration and both calls (one via the alias), reports the skipped one",
+  migrate.status === "succeeded" && migrate.output?.callsMigrated === 2 && migrate.output?.skipped?.length === 1 &&
+    /getUser\(\{ id: id, withPosts: true, retries: 3 \}\)/.test(migrate.diff?.text ?? "") && /fetchUser\(\{ id, withPosts, retries \}: \{ id: string; withPosts: boolean; retries: number \}\)/.test(migrate.diff?.text ?? ""),
+  `${migrate.status} ${show(migrate.output ?? migrate.error)}`,
+);
+
+// (d) as the instructions say: (c)'s step kept, (d)'s lines after it
+const exD_code = exC.replace(/^return await step\(/, "const summary = await step(") + exD.split("\n").slice(1).join("\n");
+const exfxBefore = readFileSync(join(exfx, "src/api.ts"), "utf8");
+const boxedEx = await call("execute", { target: exfx, code: exD_code, sandbox: true, allow: ["shell"] });
+check(
+  "example (d): the migration's tests pass in the sandbox; the target is untouched",
+  boxedEx.status === "succeeded" && boxedEx.output?.exitCode === 0 && boxedEx.output?.summary?.callsMigrated === 2 && readFileSync(join(exfx, "src/api.ts"), "utf8") === exfxBefore,
+  `${boxedEx.status} exit=${boxedEx.output?.exitCode} ${show(boxedEx.output?.tail ?? boxedEx.error, 300)}`,
+);
+
+const reach = await call("execute", { target: exfx, code: exE });
+check(
+  "example (e): API_TOKEN reaches console.log, with the path",
+  reach.status === "succeeded" && reach.output?.reaches === true && reach.output.path[0] === "6: process.env.API_TOKEN" && reach.output.path.at(-1) === "8: line",
+  `${reach.status} ${show(reach.output ?? reach.error)}`,
 );
 const execTool = tools.tools.find((t) => t.name === "execute");
 check("execute description starts with when to use it", /^Use it for renames/.test(execTool?.description ?? ""), show(execTool?.description, 120));
