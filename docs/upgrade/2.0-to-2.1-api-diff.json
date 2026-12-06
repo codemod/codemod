@@ -1,0 +1,4173 @@
+{
+  "from": {
+    "ref": "codemod-cli@2.0.0",
+    "commit": "ece316b53e9e0389c9efad6d6018a95c0ffd138d",
+    "modules": 88,
+    "entries": 14442
+  },
+  "to": {
+    "ref": "HEAD",
+    "commit": "b5d9ccb7dac5592cc8621051413971319084a8b9",
+    "modules": 91,
+    "entries": 14951
+  },
+  "summary": {
+    "total": 183,
+    "breaking": 15,
+    "breakingStable": 2,
+    "nonBreaking": 168,
+    "byKind": {
+      "added": 132,
+      "deprecated": 4,
+      "module-added": 4,
+      "module-removed": 1,
+      "moved": 9,
+      "removed": 3,
+      "renamed": 22,
+      "signature": 3,
+      "type": 5
+    }
+  },
+  "changes": [
+    {
+      "kind": "module-removed",
+      "breaking": true,
+      "symbol": "codemod/llm",
+      "symbolKind": "namespace",
+      "modules": [
+        "codemod/llm"
+      ],
+      "from": null,
+      "to": null,
+      "description": "module `codemod/llm` removed",
+      "experimental": true
+    },
+    {
+      "kind": "removed",
+      "breaking": true,
+      "symbol": "DefinitionOptions",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/ast-grep",
+        "codemod/main",
+        "codemod:ast-grep"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/ast-grep",
+        "symbol": "DefinitionOptions",
+        "file": "crates/cli/npm/types/modules/ast-grep.d.ts",
+        "line": 420,
+        "signature": "interface DefinitionOptions"
+      },
+      "to": null,
+      "description": "`DefinitionOptions` (interface) removed from `codemod/ast-grep`",
+      "experimental": true
+    },
+    {
+      "kind": "removed",
+      "breaking": true,
+      "symbol": "FileReferences",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/ast-grep",
+        "codemod/main",
+        "codemod:ast-grep"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/ast-grep",
+        "symbol": "FileReferences",
+        "file": "crates/cli/npm/types/modules/ast-grep.d.ts",
+        "line": 443,
+        "signature": "interface FileReferences<M extends TypesMap = TypesMap>"
+      },
+      "to": null,
+      "description": "`FileReferences` (interface) removed from `codemod/ast-grep`",
+      "experimental": true
+    },
+    {
+      "kind": "removed",
+      "breaking": true,
+      "symbol": "default",
+      "symbolKind": "function",
+      "modules": [
+        "codemod/llm"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/llm",
+        "symbol": "default",
+        "file": "crates/cli/npm/types/modules/llm.d.ts",
+        "line": 23,
+        "signature": "function default(request: LlmRequest): Promise<LlmResponse>"
+      },
+      "to": null,
+      "description": "`default` removed with module `codemod/llm`",
+      "experimental": true
+    },
+    {
+      "kind": "moved",
+      "breaking": true,
+      "symbol": "DefinitionKind",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/ast-grep",
+        "codemod/semantic",
+        "codemod:ast-grep",
+        "codemod/main",
+        "codemod:semantic"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/ast-grep",
+        "symbol": "DefinitionKind",
+        "file": "crates/cli/npm/types/modules/ast-grep.d.ts",
+        "line": 414,
+        "signature": "type DefinitionKind = \"local\" | \"import\" | \"external\""
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "DefinitionKind",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 489,
+        "signature": "type DefinitionKind = \"local\" | \"import\" | \"external\""
+      },
+      "description": "`DefinitionKind` moved from `codemod/ast-grep` to `codemod/semantic`",
+      "similarity": 1.0,
+      "experimental": true
+    },
+    {
+      "kind": "moved",
+      "breaking": true,
+      "symbol": "DefinitionResult",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/ast-grep",
+        "codemod/semantic",
+        "codemod:ast-grep",
+        "codemod/main",
+        "codemod:semantic"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/ast-grep",
+        "symbol": "DefinitionResult",
+        "file": "crates/cli/npm/types/modules/ast-grep.d.ts",
+        "line": 430,
+        "signature": "interface DefinitionResult<M extends TypesMap = TypesMap>"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "DefinitionResult",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 504,
+        "signature": "interface DefinitionResult<M extends TypesMap = TypesMap>"
+      },
+      "description": "`DefinitionResult` moved from `codemod/ast-grep` to `codemod/semantic`",
+      "similarity": 0.75,
+      "experimental": true
+    },
+    {
+      "kind": "moved",
+      "breaking": true,
+      "symbol": "LlmRequest",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/llm",
+        "codemod/ai"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/llm",
+        "symbol": "LlmRequest",
+        "file": "crates/cli/npm/types/modules/llm.d.ts",
+        "line": 3,
+        "signature": "interface LlmRequest"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ai",
+        "symbol": "LlmRequest",
+        "file": "crates/cli/npm/types/modules/ai.d.ts",
+        "line": 316,
+        "signature": "interface LlmRequest"
+      },
+      "description": "`LlmRequest` moved from `codemod/llm` to `codemod/ai`",
+      "similarity": 1.0,
+      "experimental": true
+    },
+    {
+      "kind": "moved",
+      "breaking": true,
+      "symbol": "LlmResponse",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/llm",
+        "codemod/ai"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/llm",
+        "symbol": "LlmResponse",
+        "file": "crates/cli/npm/types/modules/llm.d.ts",
+        "line": 11,
+        "signature": "interface LlmResponse"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ai",
+        "symbol": "LlmResponse",
+        "file": "crates/cli/npm/types/modules/ai.d.ts",
+        "line": 324,
+        "signature": "interface LlmResponse"
+      },
+      "description": "`LlmResponse` moved from `codemod/llm` to `codemod/ai`",
+      "similarity": 1.0,
+      "experimental": true
+    },
+    {
+      "kind": "moved",
+      "breaking": true,
+      "symbol": "SgNode.definition",
+      "symbolKind": "method",
+      "modules": [
+        "codemod/ast-grep",
+        "codemod/semantic",
+        "codemod:ast-grep",
+        "codemod/main",
+        "codemod:semantic"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/ast-grep",
+        "symbol": "SgNode.definition",
+        "file": "crates/cli/npm/types/modules/ast-grep.d.ts",
+        "line": 73,
+        "signature": "definition(options?: DefinitionOptions): DefinitionResult<M> | null"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "symbols().definition",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 199,
+        "signature": "definition: Lookup<SgNode, SgNode, {nameNode: SgNode | null; kind: DefinitionKind; exportName: string | null}>"
+      },
+      "description": "`SgNode.definition` (codemod/ast-grep) moved to `symbols().definition` (codemod/semantic), now `definition: Lookup<SgNode, SgNode, {nameNode: SgNode | null; kind: DefinitionKind; exportName: string | null}>`",
+      "similarity": 0.5,
+      "experimental": true
+    },
+    {
+      "kind": "moved",
+      "breaking": true,
+      "symbol": "SgNode.references",
+      "symbolKind": "method",
+      "modules": [
+        "codemod/ast-grep",
+        "codemod/semantic",
+        "codemod:ast-grep",
+        "codemod/main",
+        "codemod:semantic"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/ast-grep",
+        "symbol": "SgNode.references",
+        "file": "crates/cli/npm/types/modules/ast-grep.d.ts",
+        "line": 92,
+        "signature": "references(): Array<FileReferences<M>>"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "symbols().references",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 209,
+        "signature": "references: Lookup<SgNode, SgNode>"
+      },
+      "description": "`SgNode.references` (codemod/ast-grep) moved to `symbols().references` (codemod/semantic), now `references: Lookup<SgNode, SgNode>`",
+      "similarity": 0.5,
+      "experimental": true
+    },
+    {
+      "kind": "moved",
+      "breaking": true,
+      "symbol": "generate",
+      "symbolKind": "function",
+      "modules": [
+        "codemod/llm",
+        "codemod/ai"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/llm",
+        "symbol": "generate",
+        "file": "crates/cli/npm/types/modules/llm.d.ts",
+        "line": 23,
+        "signature": "function generate(request: LlmRequest): Promise<LlmResponse>"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ai",
+        "symbol": "generate",
+        "file": "crates/cli/npm/types/modules/ai.d.ts",
+        "line": 338,
+        "signature": "function generate(request: LlmRequest): Promise<LlmResponse>"
+      },
+      "description": "`generate` moved from `codemod/llm` to `codemod/ai`",
+      "similarity": 1.0,
+      "experimental": true
+    },
+    {
+      "kind": "type",
+      "breaking": true,
+      "symbol": "Edit.kind",
+      "symbolKind": "property",
+      "modules": [
+        "codemod/deps",
+        "codemod:deps"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/deps",
+        "symbol": "Edit.kind",
+        "file": "crates/cli/npm/types/modules/deps.d.ts",
+        "line": 335,
+        "signature": "readonly kind: DependencyKind | \"catalog\" | \"override\""
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/deps",
+        "symbol": "Edit.kind",
+        "file": "crates/cli/npm/types/modules/deps.d.ts",
+        "line": 355,
+        "signature": "readonly kind: DependencyKind | \"catalog\" | \"override\" | \"script\""
+      },
+      "description": "`Edit.kind` (property): property type widened: `DependencyKind | \"catalog\" | \"override\"` → `DependencyKind | \"catalog\" | \"override\" | \"script\"`",
+      "details": [
+        {
+          "breaking": true,
+          "description": "property type widened: `DependencyKind | \"catalog\" | \"override\"` → `DependencyKind | \"catalog\" | \"override\" | \"script\"`"
+        }
+      ],
+      "experimental": true
+    },
+    {
+      "kind": "type",
+      "breaking": true,
+      "symbol": "Frozen",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/workflow",
+        "codemod:workflow"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/workflow",
+        "symbol": "Frozen",
+        "file": "crates/cli/npm/types/modules/workflow.d.ts",
+        "line": 113,
+        "signature": "type Frozen<T> = T extends (...args: never[]) => unknown? T: T extends readonly (infer U)[]? readonly Frozen<U>[]: T extends object? {readonly [K in keyof T]: Frozen<T[K]>}: T"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/workflow",
+        "symbol": "Frozen",
+        "file": "crates/cli/npm/types/modules/workflow.d.ts",
+        "line": 118,
+        "signature": "type Frozen<T> = T extends (...args: never[]) => unknown? T: T extends Date? T: T extends {toJSON(): infer J}? Frozen<J>: T extends readonly (infer U)[]? readonly Frozen<U>[]: T extends object? {readonly [K in keyof T]: Frozen<T[K]>}: T"
+      },
+      "description": "`Frozen` (type): alias type changed: `T extends (...args: never[]) => unknown? T: T extends readonly (infer U)[]? readonly Frozen<U>[]: T extends object? {readonly [K in keyof T]: Frozen<T[K]>}: T` → `T extends (...args: never[]) => unknown? T: T extends Date? T: T extends {toJSON(): infer J}? Frozen<J>: T extends readonly (infer U)[]? readonly Frozen<U>[]: T extends object? {readonly [K in keyof T]: Frozen<T[K]>}: T`",
+      "details": [
+        {
+          "breaking": true,
+          "description": "alias type changed: `T extends (...args: never[]) => unknown? T: T extends readonly (infer U)[]? readonly Frozen<U>[]: T extends object? {readonly [K in keyof T]: Frozen<T[K]>}: T` → `T extends (...args: never[]) => unknown? T: T extends Date? T: T extends {toJSON(): infer J}? Frozen<J>: T extends readonly (infer U)[]? readonly Frozen<U>[]: T extends object? {readonly [K in keyof T]: Frozen<T[K]>}: T`"
+        }
+      ]
+    },
+    {
+      "kind": "type",
+      "breaking": true,
+      "symbol": "JsonCompatible",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/workflow",
+        "codemod:workflow"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/workflow",
+        "symbol": "JsonCompatible",
+        "file": "crates/cli/npm/types/modules/workflow.d.ts",
+        "line": 89,
+        "signature": "type JsonCompatible<T> = unknown extends T? T: [T] extends [JsonValue | undefined | void]? T: T extends string | number | boolean | null | undefined | void? T: T extends PromiseLike<unknown>? NotJson<\"a Promise: await it first\">: T extends (...args: never[]) => unknown? NotJson<\"a function\">: T extends ReadonlySet<unknown>? NotJson<\"a Set: use an array\">: T extends ReadonlyMap<unknown, unknown>? NotJson<\"a Map: use a plain object\">: T extends Date? NotJson<\"a Date: use date.toISOString()\">: T extends RegExp? NotJson<\"a RegExp: use its source string\">: T extends object? {[K in keyof T]: JsonCompatible<T[K]>}: NotJson<\"not JSON\">"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/workflow",
+        "symbol": "JsonCompatible",
+        "file": "crates/cli/npm/types/modules/workflow.d.ts",
+        "line": 89,
+        "signature": "type JsonCompatible<T> = unknown extends T? T: [T] extends [JsonValue | undefined | void]? T: T extends string | number | boolean | null | undefined | void? T: T extends PromiseLike<unknown>? NotJson<\"a Promise: await it first\">: T extends (...args: never[]) => unknown? NotJson<\"a function\">: T extends ReadonlySet<unknown>? NotJson<\"a Set: use an array\">: T extends Date? NotJson<\"a Date: use date.toISOString()\">: T extends {toJSON(): unknown}? T: T extends ReadonlyMap<unknown, unknown>? NotJson<\"a Map: use a plain object\">: T extends Date? NotJson<\"a Date: use date.toISOString()\">: T extends RegExp? NotJson<\"a RegExp: use its source string\">: T extends object? {[K in keyof T]: JsonCompatible<T[K]>}: NotJson<\"not JSON\">"
+      },
+      "description": "`JsonCompatible` (type): alias type changed: `unknown extends T? T: [T] extends [JsonValue | undefined | void]? T: T extends string | number | boolean | null | undefined | void? T: T extends PromiseLike<unknown>? NotJson<\"a Promise: await it first\">: T extends (...args: never[]) => unknown? NotJson<\"a function\">: T extends ReadonlySet<unknown>? NotJson<\"a Set: use an array\">: T extends ReadonlyMap<unknown, unknown>? NotJson<\"a Map: use a plain object\">: T extends Date? NotJson<\"a Date: use date.toISOString()\">: T extends RegExp? NotJson<\"a RegExp: use its source string\">: T extends object? {[K in keyof T]: JsonCompatible<T[K]>}: NotJson<\"not JSON\">` → `unknown extends T? T: [T] extends [JsonValue | undefined | void]? T: T extends string | number | boolean | null | undefined | void? T: T extends PromiseLike<unknown>? NotJson<\"a Promise: await it first\">: T extends (...args: never[]) => unknown? NotJson<\"a function\">: T extends ReadonlySet<unknown>? NotJson<\"a Set: use an array\">: T extends Date? NotJson<\"a Date: use date.toISOString()\">: T extends {toJSON(): unknown}? T: T extends ReadonlyMap<unknown, unknown>? NotJson<\"a Map: use a plain object\">: T extends Date? NotJson<\"a Date: use date.toISOString()\">: T extends RegExp? NotJson<\"a RegExp: use its source string\">: T extends object? {[K in keyof T]: JsonCompatible<T[K]>}: NotJson<\"not JSON\">`",
+      "details": [
+        {
+          "breaking": true,
+          "description": "alias type changed: `unknown extends T? T: [T] extends [JsonValue | undefined | void]? T: T extends string | number | boolean | null | undefined | void? T: T extends PromiseLike<unknown>? NotJson<\"a Promise: await it first\">: T extends (...args: never[]) => unknown? NotJson<\"a function\">: T extends ReadonlySet<unknown>? NotJson<\"a Set: use an array\">: T extends ReadonlyMap<unknown, unknown>? NotJson<\"a Map: use a plain object\">: T extends Date? NotJson<\"a Date: use date.toISOString()\">: T extends RegExp? NotJson<\"a RegExp: use its source string\">: T extends object? {[K in keyof T]: JsonCompatible<T[K]>}: NotJson<\"not JSON\">` → `unknown extends T? T: [T] extends [JsonValue | undefined | void]? T: T extends string | number | boolean | null | undefined | void? T: T extends PromiseLike<unknown>? NotJson<\"a Promise: await it first\">: T extends (...args: never[]) => unknown? NotJson<\"a function\">: T extends ReadonlySet<unknown>? NotJson<\"a Set: use an array\">: T extends Date? NotJson<\"a Date: use date.toISOString()\">: T extends {toJSON(): unknown}? T: T extends ReadonlyMap<unknown, unknown>? NotJson<\"a Map: use a plain object\">: T extends Date? NotJson<\"a Date: use date.toISOString()\">: T extends RegExp? NotJson<\"a RegExp: use its source string\">: T extends object? {[K in keyof T]: JsonCompatible<T[K]>}: NotJson<\"not JSON\">`"
+        }
+      ]
+    },
+    {
+      "kind": "type",
+      "breaking": true,
+      "symbol": "SemanticAnalysis",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/workflow",
+        "codemod:workflow"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/workflow",
+        "symbol": "SemanticAnalysis",
+        "file": "crates/cli/npm/types/modules/workflow.d.ts",
+        "line": 318,
+        "signature": "type SemanticAnalysis = | \"file\" | \"workspace\" | \"none\" | {mode: \"file\" | \"workspace\"; root?: string}"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/workflow",
+        "symbol": "SemanticAnalysis",
+        "file": "crates/cli/npm/types/modules/workflow.d.ts",
+        "line": 332,
+        "signature": "type SemanticAnalysis = | \"file\" | \"workspace\" | \"none\" | {mode: \"none\" | \"file\" | \"workspace\"; root?: string; types?: \"ts7\" | \"none\"; entryPoints?: EntryPointRule[]}"
+      },
+      "description": "`SemanticAnalysis` (type): alias type changed: `| \"file\" | \"workspace\" | \"none\" | {mode: \"file\" | \"workspace\"; root?: string}` → `| \"file\" | \"workspace\" | \"none\" | {mode: \"none\" | \"file\" | \"workspace\"; root?: string; types?: \"ts7\" | \"none\"; entryPoints?: EntryPointRule[]}`",
+      "details": [
+        {
+          "breaking": true,
+          "description": "alias type changed: `| \"file\" | \"workspace\" | \"none\" | {mode: \"file\" | \"workspace\"; root?: string}` → `| \"file\" | \"workspace\" | \"none\" | {mode: \"none\" | \"file\" | \"workspace\"; root?: string; types?: \"ts7\" | \"none\"; entryPoints?: EntryPointRule[]}`"
+        }
+      ],
+      "experimental": true
+    },
+    {
+      "kind": "module-added",
+      "breaking": false,
+      "symbol": "codemod/ast-edit",
+      "symbolKind": "namespace",
+      "modules": [
+        "codemod/ast-edit"
+      ],
+      "from": null,
+      "to": null,
+      "description": "module `codemod/ast-edit` added"
+    },
+    {
+      "kind": "module-added",
+      "breaking": false,
+      "symbol": "codemod/semantic",
+      "symbolKind": "namespace",
+      "modules": [
+        "codemod/semantic"
+      ],
+      "from": null,
+      "to": null,
+      "description": "module `codemod/semantic` added"
+    },
+    {
+      "kind": "module-added",
+      "breaking": false,
+      "symbol": "codemod:ast-edit",
+      "symbolKind": "namespace",
+      "modules": [
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": null,
+      "description": "module `codemod:ast-edit` added"
+    },
+    {
+      "kind": "module-added",
+      "breaking": false,
+      "symbol": "codemod:semantic",
+      "symbolKind": "namespace",
+      "modules": [
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": null,
+      "description": "module `codemod:semantic` added"
+    },
+    {
+      "kind": "renamed",
+      "breaking": false,
+      "symbol": "angularTypes",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/langs/angular"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/langs/angular",
+        "symbol": "angularTypes",
+        "file": "crates/cli/npm/types/langs/angular.d.ts",
+        "line": 4,
+        "signature": "type angularTypes = { ... }"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/langs/angular",
+        "symbol": "Deprecated",
+        "file": "crates/cli/npm/types/langs/angular.d.ts",
+        "line": 4,
+        "signature": "type Deprecated = { ... }"
+      },
+      "description": "`angularTypes` renamed to `Deprecated` in `codemod/langs/angular`",
+      "similarity": 1.0
+    },
+    {
+      "kind": "renamed",
+      "breaking": false,
+      "symbol": "cTypes",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/langs/c"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/langs/c",
+        "symbol": "cTypes",
+        "file": "crates/cli/npm/types/langs/c.d.ts",
+        "line": 4,
+        "signature": "type cTypes = { ... }"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/langs/c",
+        "symbol": "Deprecated",
+        "file": "crates/cli/npm/types/langs/c.d.ts",
+        "line": 4,
+        "signature": "type Deprecated = { ... }"
+      },
+      "description": "`cTypes` renamed to `Deprecated` in `codemod/langs/c`",
+      "similarity": 1.0
+    },
+    {
+      "kind": "renamed",
+      "breaking": false,
+      "symbol": "c_sharpTypes",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/langs/c_sharp"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/langs/c_sharp",
+        "symbol": "c_sharpTypes",
+        "file": "crates/cli/npm/types/langs/c_sharp.d.ts",
+        "line": 4,
+        "signature": "type c_sharpTypes = { ... }"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/langs/c_sharp",
+        "symbol": "Deprecated",
+        "file": "crates/cli/npm/types/langs/c_sharp.d.ts",
+        "line": 4,
+        "signature": "type Deprecated = { ... }"
+      },
+      "description": "`c_sharpTypes` renamed to `Deprecated` in `codemod/langs/c_sharp`",
+      "similarity": 1.0
+    },
+    {
+      "kind": "renamed",
+      "breaking": false,
+      "symbol": "cppTypes",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/langs/cpp"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/langs/cpp",
+        "symbol": "cppTypes",
+        "file": "crates/cli/npm/types/langs/cpp.d.ts",
+        "line": 4,
+        "signature": "type cppTypes = { ... }"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/langs/cpp",
+        "symbol": "Deprecated",
+        "file": "crates/cli/npm/types/langs/cpp.d.ts",
+        "line": 4,
+        "signature": "type Deprecated = { ... }"
+      },
+      "description": "`cppTypes` renamed to `Deprecated` in `codemod/langs/cpp`",
+      "similarity": 1.0
+    },
+    {
+      "kind": "renamed",
+      "breaking": false,
+      "symbol": "cssTypes",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/langs/css"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/langs/css",
+        "symbol": "cssTypes",
+        "file": "crates/cli/npm/types/langs/css.d.ts",
+        "line": 4,
+        "signature": "type cssTypes = { ... }"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/langs/css",
+        "symbol": "Deprecated",
+        "file": "crates/cli/npm/types/langs/css.d.ts",
+        "line": 4,
+        "signature": "type Deprecated = { ... }"
+      },
+      "description": "`cssTypes` renamed to `Deprecated` in `codemod/langs/css`",
+      "similarity": 1.0
+    },
+    {
+      "kind": "renamed",
+      "breaking": false,
+      "symbol": "elixirTypes",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/langs/elixir"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/langs/elixir",
+        "symbol": "elixirTypes",
+        "file": "crates/cli/npm/types/langs/elixir.d.ts",
+        "line": 4,
+        "signature": "type elixirTypes = { ... }"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/langs/elixir",
+        "symbol": "Deprecated",
+        "file": "crates/cli/npm/types/langs/elixir.d.ts",
+        "line": 4,
+        "signature": "type Deprecated = { ... }"
+      },
+      "description": "`elixirTypes` renamed to `Deprecated` in `codemod/langs/elixir`",
+      "similarity": 1.0
+    },
+    {
+      "kind": "renamed",
+      "breaking": false,
+      "symbol": "goTypes",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/langs/go"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/langs/go",
+        "symbol": "goTypes",
+        "file": "crates/cli/npm/types/langs/go.d.ts",
+        "line": 4,
+        "signature": "type goTypes = { ... }"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/langs/go",
+        "symbol": "Deprecated",
+        "file": "crates/cli/npm/types/langs/go.d.ts",
+        "line": 4,
+        "signature": "type Deprecated = { ... }"
+      },
+      "description": "`goTypes` renamed to `Deprecated` in `codemod/langs/go`",
+      "similarity": 1.0
+    },
+    {
+      "kind": "renamed",
+      "breaking": false,
+      "symbol": "htmlTypes",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/langs/html"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/langs/html",
+        "symbol": "htmlTypes",
+        "file": "crates/cli/npm/types/langs/html.d.ts",
+        "line": 4,
+        "signature": "type htmlTypes = { ... }"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/langs/html",
+        "symbol": "Deprecated",
+        "file": "crates/cli/npm/types/langs/html.d.ts",
+        "line": 4,
+        "signature": "type Deprecated = { ... }"
+      },
+      "description": "`htmlTypes` renamed to `Deprecated` in `codemod/langs/html`",
+      "similarity": 1.0
+    },
+    {
+      "kind": "renamed",
+      "breaking": false,
+      "symbol": "javaTypes",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/langs/java"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/langs/java",
+        "symbol": "javaTypes",
+        "file": "crates/cli/npm/types/langs/java.d.ts",
+        "line": 4,
+        "signature": "type javaTypes = { ... }"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/langs/java",
+        "symbol": "Deprecated",
+        "file": "crates/cli/npm/types/langs/java.d.ts",
+        "line": 4,
+        "signature": "type Deprecated = { ... }"
+      },
+      "description": "`javaTypes` renamed to `Deprecated` in `codemod/langs/java`",
+      "similarity": 1.0
+    },
+    {
+      "kind": "renamed",
+      "breaking": false,
+      "symbol": "javascriptTypes",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/langs/javascript"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/langs/javascript",
+        "symbol": "javascriptTypes",
+        "file": "crates/cli/npm/types/langs/javascript.d.ts",
+        "line": 4,
+        "signature": "type javascriptTypes = { ... }"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/langs/javascript",
+        "symbol": "Deprecated",
+        "file": "crates/cli/npm/types/langs/javascript.d.ts",
+        "line": 4,
+        "signature": "type Deprecated = { ... }"
+      },
+      "description": "`javascriptTypes` renamed to `Deprecated` in `codemod/langs/javascript`",
+      "similarity": 1.0
+    },
+    {
+      "kind": "renamed",
+      "breaking": false,
+      "symbol": "jsonTypes",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/langs/json"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/langs/json",
+        "symbol": "jsonTypes",
+        "file": "crates/cli/npm/types/langs/json.d.ts",
+        "line": 4,
+        "signature": "type jsonTypes = { ... }"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/langs/json",
+        "symbol": "Deprecated",
+        "file": "crates/cli/npm/types/langs/json.d.ts",
+        "line": 4,
+        "signature": "type Deprecated = { ... }"
+      },
+      "description": "`jsonTypes` renamed to `Deprecated` in `codemod/langs/json`",
+      "similarity": 1.0
+    },
+    {
+      "kind": "renamed",
+      "breaking": false,
+      "symbol": "kotlinTypes",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/langs/kotlin"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/langs/kotlin",
+        "symbol": "kotlinTypes",
+        "file": "crates/cli/npm/types/langs/kotlin.d.ts",
+        "line": 4,
+        "signature": "type kotlinTypes = { ... }"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/langs/kotlin",
+        "symbol": "Deprecated",
+        "file": "crates/cli/npm/types/langs/kotlin.d.ts",
+        "line": 4,
+        "signature": "type Deprecated = { ... }"
+      },
+      "description": "`kotlinTypes` renamed to `Deprecated` in `codemod/langs/kotlin`",
+      "similarity": 1.0
+    },
+    {
+      "kind": "renamed",
+      "breaking": false,
+      "symbol": "phpTypes",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/langs/php"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/langs/php",
+        "symbol": "phpTypes",
+        "file": "crates/cli/npm/types/langs/php.d.ts",
+        "line": 4,
+        "signature": "type phpTypes = { ... }"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/langs/php",
+        "symbol": "Deprecated",
+        "file": "crates/cli/npm/types/langs/php.d.ts",
+        "line": 4,
+        "signature": "type Deprecated = { ... }"
+      },
+      "description": "`phpTypes` renamed to `Deprecated` in `codemod/langs/php`",
+      "similarity": 1.0
+    },
+    {
+      "kind": "renamed",
+      "breaking": false,
+      "symbol": "pythonTypes",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/langs/python"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/langs/python",
+        "symbol": "pythonTypes",
+        "file": "crates/cli/npm/types/langs/python.d.ts",
+        "line": 4,
+        "signature": "type pythonTypes = { ... }"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/langs/python",
+        "symbol": "Deprecated",
+        "file": "crates/cli/npm/types/langs/python.d.ts",
+        "line": 4,
+        "signature": "type Deprecated = { ... }"
+      },
+      "description": "`pythonTypes` renamed to `Deprecated` in `codemod/langs/python`",
+      "similarity": 1.0
+    },
+    {
+      "kind": "renamed",
+      "breaking": false,
+      "symbol": "rubyTypes",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/langs/ruby"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/langs/ruby",
+        "symbol": "rubyTypes",
+        "file": "crates/cli/npm/types/langs/ruby.d.ts",
+        "line": 4,
+        "signature": "type rubyTypes = { ... }"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/langs/ruby",
+        "symbol": "Deprecated",
+        "file": "crates/cli/npm/types/langs/ruby.d.ts",
+        "line": 4,
+        "signature": "type Deprecated = { ... }"
+      },
+      "description": "`rubyTypes` renamed to `Deprecated` in `codemod/langs/ruby`",
+      "similarity": 1.0
+    },
+    {
+      "kind": "renamed",
+      "breaking": false,
+      "symbol": "rustTypes",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/langs/rust"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/langs/rust",
+        "symbol": "rustTypes",
+        "file": "crates/cli/npm/types/langs/rust.d.ts",
+        "line": 4,
+        "signature": "type rustTypes = { ... }"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/langs/rust",
+        "symbol": "Deprecated",
+        "file": "crates/cli/npm/types/langs/rust.d.ts",
+        "line": 4,
+        "signature": "type Deprecated = { ... }"
+      },
+      "description": "`rustTypes` renamed to `Deprecated` in `codemod/langs/rust`",
+      "similarity": 1.0
+    },
+    {
+      "kind": "renamed",
+      "breaking": false,
+      "symbol": "scalaTypes",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/langs/scala"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/langs/scala",
+        "symbol": "scalaTypes",
+        "file": "crates/cli/npm/types/langs/scala.d.ts",
+        "line": 4,
+        "signature": "type scalaTypes = { ... }"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/langs/scala",
+        "symbol": "Deprecated",
+        "file": "crates/cli/npm/types/langs/scala.d.ts",
+        "line": 4,
+        "signature": "type Deprecated = { ... }"
+      },
+      "description": "`scalaTypes` renamed to `Deprecated` in `codemod/langs/scala`",
+      "similarity": 1.0
+    },
+    {
+      "kind": "renamed",
+      "breaking": false,
+      "symbol": "tomlTypes",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/langs/toml"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/langs/toml",
+        "symbol": "tomlTypes",
+        "file": "crates/cli/npm/types/langs/toml.d.ts",
+        "line": 4,
+        "signature": "type tomlTypes = { ... }"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/langs/toml",
+        "symbol": "Deprecated",
+        "file": "crates/cli/npm/types/langs/toml.d.ts",
+        "line": 4,
+        "signature": "type Deprecated = { ... }"
+      },
+      "description": "`tomlTypes` renamed to `Deprecated` in `codemod/langs/toml`",
+      "similarity": 1.0
+    },
+    {
+      "kind": "renamed",
+      "breaking": false,
+      "symbol": "tsxTypes",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/langs/tsx"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/langs/tsx",
+        "symbol": "tsxTypes",
+        "file": "crates/cli/npm/types/langs/tsx.d.ts",
+        "line": 4,
+        "signature": "type tsxTypes = { ... }"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/langs/tsx",
+        "symbol": "Deprecated",
+        "file": "crates/cli/npm/types/langs/tsx.d.ts",
+        "line": 4,
+        "signature": "type Deprecated = { ... }"
+      },
+      "description": "`tsxTypes` renamed to `Deprecated` in `codemod/langs/tsx`",
+      "similarity": 1.0
+    },
+    {
+      "kind": "renamed",
+      "breaking": false,
+      "symbol": "typescriptTypes",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/langs/typescript"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/langs/typescript",
+        "symbol": "typescriptTypes",
+        "file": "crates/cli/npm/types/langs/typescript.d.ts",
+        "line": 4,
+        "signature": "type typescriptTypes = { ... }"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/langs/typescript",
+        "symbol": "Deprecated",
+        "file": "crates/cli/npm/types/langs/typescript.d.ts",
+        "line": 4,
+        "signature": "type Deprecated = { ... }"
+      },
+      "description": "`typescriptTypes` renamed to `Deprecated` in `codemod/langs/typescript`",
+      "similarity": 1.0
+    },
+    {
+      "kind": "renamed",
+      "breaking": false,
+      "symbol": "xmlTypes",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/langs/xml"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/langs/xml",
+        "symbol": "xmlTypes",
+        "file": "crates/cli/npm/types/langs/xml.d.ts",
+        "line": 4,
+        "signature": "type xmlTypes = { ... }"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/langs/xml",
+        "symbol": "Deprecated",
+        "file": "crates/cli/npm/types/langs/xml.d.ts",
+        "line": 4,
+        "signature": "type Deprecated = { ... }"
+      },
+      "description": "`xmlTypes` renamed to `Deprecated` in `codemod/langs/xml`",
+      "similarity": 1.0
+    },
+    {
+      "kind": "renamed",
+      "breaking": false,
+      "symbol": "yamlTypes",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/langs/yaml"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/langs/yaml",
+        "symbol": "yamlTypes",
+        "file": "crates/cli/npm/types/langs/yaml.d.ts",
+        "line": 4,
+        "signature": "type yamlTypes = { ... }"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/langs/yaml",
+        "symbol": "Deprecated",
+        "file": "crates/cli/npm/types/langs/yaml.d.ts",
+        "line": 4,
+        "signature": "type Deprecated = { ... }"
+      },
+      "description": "`yamlTypes` renamed to `Deprecated` in `codemod/langs/yaml`",
+      "similarity": 1.0
+    },
+    {
+      "kind": "moved",
+      "breaking": false,
+      "symbol": "LlmRequest",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod:llm"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod:llm",
+        "symbol": "LlmRequest",
+        "file": "crates/cli/npm/types/modules/llm.d.ts",
+        "line": 3,
+        "signature": "interface LlmRequest"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod:llm",
+        "symbol": "LlmRequest",
+        "file": "crates/cli/npm/types/modules/ai.d.ts",
+        "line": 316,
+        "signature": "interface LlmRequest"
+      },
+      "description": "`LlmRequest` moved from crates/cli/npm/types/modules/llm.d.ts to crates/cli/npm/types/modules/ai.d.ts, still exported from `codemod:llm`",
+      "similarity": 1.0,
+      "experimental": true
+    },
+    {
+      "kind": "moved",
+      "breaking": false,
+      "symbol": "LlmResponse",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod:llm"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod:llm",
+        "symbol": "LlmResponse",
+        "file": "crates/cli/npm/types/modules/llm.d.ts",
+        "line": 11,
+        "signature": "interface LlmResponse"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod:llm",
+        "symbol": "LlmResponse",
+        "file": "crates/cli/npm/types/modules/ai.d.ts",
+        "line": 324,
+        "signature": "interface LlmResponse"
+      },
+      "description": "`LlmResponse` moved from crates/cli/npm/types/modules/llm.d.ts to crates/cli/npm/types/modules/ai.d.ts, still exported from `codemod:llm`",
+      "similarity": 1.0,
+      "experimental": true
+    },
+    {
+      "kind": "signature",
+      "breaking": false,
+      "symbol": "SgNode.commitEdits",
+      "symbolKind": "method",
+      "modules": [
+        "codemod/ast-grep",
+        "codemod/main",
+        "codemod:ast-grep"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/ast-grep",
+        "symbol": "SgNode.commitEdits",
+        "file": "crates/cli/npm/types/modules/ast-grep.d.ts",
+        "line": 44,
+        "signature": "commitEdits(edits: Array<Edit>): string"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-grep",
+        "symbol": "SgNode.commitEdits",
+        "file": "crates/cli/npm/types/modules/ast-grep.d.ts",
+        "line": 51,
+        "signature": "commitEdits(edits: Array<Edit>, options?: {overlaps?: \"error\" | \"first-wins\"}): string"
+      },
+      "description": "`SgNode.commitEdits` (method): optional parameter `options?: {overlaps?: \"error\" | \"first-wins\"}` added",
+      "details": [
+        {
+          "breaking": false,
+          "description": "optional parameter `options?: {overlaps?: \"error\" | \"first-wins\"}` added"
+        }
+      ]
+    },
+    {
+      "kind": "signature",
+      "breaking": false,
+      "symbol": "SgRoot.write",
+      "symbolKind": "method",
+      "modules": [
+        "codemod/ast-grep",
+        "codemod/main",
+        "codemod:ast-grep"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/ast-grep",
+        "symbol": "SgRoot.write",
+        "file": "crates/cli/npm/types/modules/ast-grep.d.ts",
+        "line": 143,
+        "signature": "write(content: string): void"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-grep",
+        "symbol": "SgRoot.write",
+        "file": "crates/cli/npm/types/modules/ast-grep.d.ts",
+        "line": 168,
+        "signature": "write(content: string, options?: WriteOptions): void"
+      },
+      "description": "`SgRoot.write` (method): optional parameter `options?: WriteOptions` added",
+      "details": [
+        {
+          "breaking": false,
+          "description": "optional parameter `options?: WriteOptions` added"
+        }
+      ]
+    },
+    {
+      "kind": "signature",
+      "breaking": false,
+      "symbol": "WorkflowFile.write",
+      "symbolKind": "method",
+      "modules": [
+        "codemod/workflow",
+        "codemod:workflow"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/workflow",
+        "symbol": "WorkflowFile.write",
+        "file": "crates/cli/npm/types/modules/workflow.d.ts",
+        "line": 351,
+        "signature": "write(text: string): void"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/workflow",
+        "symbol": "WorkflowFile.write",
+        "file": "crates/cli/npm/types/modules/workflow.d.ts",
+        "line": 385,
+        "signature": "write(text: string, options?: {check?: boolean}): void"
+      },
+      "description": "`WorkflowFile.write` (method): optional parameter `options?: {check?: boolean}` added",
+      "details": [
+        {
+          "breaking": false,
+          "description": "optional parameter `options?: {check?: boolean}` added"
+        }
+      ]
+    },
+    {
+      "kind": "type",
+      "breaking": false,
+      "symbol": "RunEvent",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/protocol"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/protocol",
+        "symbol": "RunEvent",
+        "file": "crates/cli/npm/types/modules/protocol.d.ts",
+        "line": 197,
+        "signature": "type RunEvent = | {event: \"experimental\"; api: string} | {event: \"run_started\"; run_id: string; workflow: string; resumed: boolean; target: string; params: JsonValue; dry_run: boolean; settings: {capabilities: string[]; managed_git: boolean; agent: string | null; host: string | null}} | ({event: \"step_started\"; label: string; kind: StepKind | null} & StepAt) | ({event: \"step_replayed\"; label: string; kind: StepKind | null} & StepAt) | ({event: \"step_progress\"; processed: number; total: number} & StepAt) | ({event: \"step_log\"; line: string} & StepAt) | {event: \"run_log\"; line: string; step: string | null} | ({event: \"step_agent\"; agent: string; activity: AgentActivity} & StepAt) | ({event: \"step_retrying\"; label: string; attempt: number; attempts: number; error: string} & StepAt) | ({event: \"step_finished\"; label: string; kind: StepKind | null; status: StepStatus; error: string | null; duration_ms: number} & StepAt) | ({event: \"step_diff\"; path: string; diff: string; additions: number; deletions: number; diff_omitted?: Omitted} & StepAt) | {event: \"question\"; id: string; kind: \"approval\" | \"agent\"; step: string | null; message: string; approval?: Approval; choices?: AgentChoice[]} | {event: \"question_closed\"; id: string; answer: string | null; by: \"answer\" | \"stop\" | \"eof\"} | {event: \"control_error\"; message: string; line: string} | {event: \"run_diff\"; path: string; diff: string; additions: number; deletions: number} | {event: \"run_finished\"; run_id: string; status: RunStatus; error: string | null; awaiting: string | null; question: string | null; failed_files: number; partial_steps: PartialStep[]; output: JsonValue; output_omitted?: Omitted; steps: StepResult[]}"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/protocol",
+        "symbol": "RunEvent",
+        "file": "crates/cli/npm/types/modules/protocol.d.ts",
+        "line": 197,
+        "signature": "type RunEvent = | {event: \"experimental\"; api: string} | {event: \"deprecated\"; api: string; instead: string} | {event: \"run_started\"; run_id: string; workflow: string; resumed: boolean; target: string; params: JsonValue; dry_run: boolean; settings: {capabilities: string[]; managed_git: boolean; agent: string | null; host: string | null}} | ({event: \"step_started\"; label: string; kind: StepKind | null} & StepAt) | ({event: \"step_replayed\"; label: string; kind: StepKind | null} & StepAt) | ({event: \"step_progress\"; processed: number; total: number} & StepAt) | ({event: \"step_log\"; line: string} & StepAt) | {event: \"run_log\"; line: string; step: string | null} | ({event: \"step_agent\"; agent: string; activity: AgentActivity} & StepAt) | ({event: \"step_retrying\"; label: string; attempt: number; attempts: number; error: string} & StepAt) | ({event: \"step_finished\"; label: string; kind: StepKind | null; status: StepStatus; error: string | null; duration_ms: number} & StepAt) | ({event: \"step_diff\"; path: string; diff: string; additions: number; deletions: number; diff_omitted?: Omitted} & StepAt) | {event: \"question\"; id: string; kind: \"approval\" | \"agent\"; step: string | null; message: string; approval?: Approval; choices?: AgentChoice[]} | {event: \"question_closed\"; id: string; answer: string | null; by: \"answer\" | \"stop\" | \"eof\"} | {event: \"control_error\"; message: string; line: string} | {event: \"run_diff\"; path: string; diff: string; additions: number; deletions: number} | {event: \"run_finished\"; run_id: string; status: RunStatus; error: string | null; awaiting: string | null; question: string | null; failed_files: number; partial_steps: PartialStep[]; output: JsonValue; output_omitted?: Omitted; steps: StepResult[]}"
+      },
+      "description": "`RunEvent` (type): alias type widened: `| {event: \"experimental\"; api: string} | {event: \"run_started\"; run_id: string; workflow: string; resumed: boolean; target: string; params: JsonValue; dry_run: boolean; settings: {capabilities: string[]; managed_git: boolean; agent: string | null; host: string | null}} | ({event: \"step_started\"; label: string; kind: StepKind | null} & StepAt) | ({event: \"step_replayed\"; label: string; kind: StepKind | null} & StepAt) | ({event: \"step_progress\"; processed: number; total: number} & StepAt) | ({event: \"step_log\"; line: string} & StepAt) | {event: \"run_log\"; line: string; step: string | null} | ({event: \"step_agent\"; agent: string; activity: AgentActivity} & StepAt) | ({event: \"step_retrying\"; label: string; attempt: number; attempts: number; error: string} & StepAt) | ({event: \"step_finished\"; label: string; kind: StepKind | null; status: StepStatus; error: string | null; duration_ms: number} & StepAt) | ({event: \"step_diff\"; path: string; diff: string; additions: number; deletions: number; diff_omitted?: Omitted} & StepAt) | {event: \"question\"; id: string; kind: \"approval\" | \"agent\"; step: string | null; message: string; approval?: Approval; choices?: AgentChoice[]} | {event: \"question_closed\"; id: string; answer: string | null; by: \"answer\" | \"stop\" | \"eof\"} | {event: \"control_error\"; message: string; line: string} | {event: \"run_diff\"; path: string; diff: string; additions: number; deletions: number} | {event: \"run_finished\"; run_id: string; status: RunStatus; error: string | null; awaiting: string | null; question: string | null; failed_files: number; partial_steps: PartialStep[]; output: JsonValue; output_omitted?: Omitted; steps: StepResult[]}` → `| {event: \"experimental\"; api: string} | {event: \"deprecated\"; api: string; instead: string} | {event: \"run_started\"; run_id: string; workflow: string; resumed: boolean; target: string; params: JsonValue; dry_run: boolean; settings: {capabilities: string[]; managed_git: boolean; agent: string | null; host: string | null}} | ({event: \"step_started\"; label: string; kind: StepKind | null} & StepAt) | ({event: \"step_replayed\"; label: string; kind: StepKind | null} & StepAt) | ({event: \"step_progress\"; processed: number; total: number} & StepAt) | ({event: \"step_log\"; line: string} & StepAt) | {event: \"run_log\"; line: string; step: string | null} | ({event: \"step_agent\"; agent: string; activity: AgentActivity} & StepAt) | ({event: \"step_retrying\"; label: string; attempt: number; attempts: number; error: string} & StepAt) | ({event: \"step_finished\"; label: string; kind: StepKind | null; status: StepStatus; error: string | null; duration_ms: number} & StepAt) | ({event: \"step_diff\"; path: string; diff: string; additions: number; deletions: number; diff_omitted?: Omitted} & StepAt) | {event: \"question\"; id: string; kind: \"approval\" | \"agent\"; step: string | null; message: string; approval?: Approval; choices?: AgentChoice[]} | {event: \"question_closed\"; id: string; answer: string | null; by: \"answer\" | \"stop\" | \"eof\"} | {event: \"control_error\"; message: string; line: string} | {event: \"run_diff\"; path: string; diff: string; additions: number; deletions: number} | {event: \"run_finished\"; run_id: string; status: RunStatus; error: string | null; awaiting: string | null; question: string | null; failed_files: number; partial_steps: PartialStep[]; output: JsonValue; output_omitted?: Omitted; steps: StepResult[]}`",
+      "details": [
+        {
+          "breaking": false,
+          "description": "alias type widened: `| {event: \"experimental\"; api: string} | {event: \"run_started\"; run_id: string; workflow: string; resumed: boolean; target: string; params: JsonValue; dry_run: boolean; settings: {capabilities: string[]; managed_git: boolean; agent: string | null; host: string | null}} | ({event: \"step_started\"; label: string; kind: StepKind | null} & StepAt) | ({event: \"step_replayed\"; label: string; kind: StepKind | null} & StepAt) | ({event: \"step_progress\"; processed: number; total: number} & StepAt) | ({event: \"step_log\"; line: string} & StepAt) | {event: \"run_log\"; line: string; step: string | null} | ({event: \"step_agent\"; agent: string; activity: AgentActivity} & StepAt) | ({event: \"step_retrying\"; label: string; attempt: number; attempts: number; error: string} & StepAt) | ({event: \"step_finished\"; label: string; kind: StepKind | null; status: StepStatus; error: string | null; duration_ms: number} & StepAt) | ({event: \"step_diff\"; path: string; diff: string; additions: number; deletions: number; diff_omitted?: Omitted} & StepAt) | {event: \"question\"; id: string; kind: \"approval\" | \"agent\"; step: string | null; message: string; approval?: Approval; choices?: AgentChoice[]} | {event: \"question_closed\"; id: string; answer: string | null; by: \"answer\" | \"stop\" | \"eof\"} | {event: \"control_error\"; message: string; line: string} | {event: \"run_diff\"; path: string; diff: string; additions: number; deletions: number} | {event: \"run_finished\"; run_id: string; status: RunStatus; error: string | null; awaiting: string | null; question: string | null; failed_files: number; partial_steps: PartialStep[]; output: JsonValue; output_omitted?: Omitted; steps: StepResult[]}` → `| {event: \"experimental\"; api: string} | {event: \"deprecated\"; api: string; instead: string} | {event: \"run_started\"; run_id: string; workflow: string; resumed: boolean; target: string; params: JsonValue; dry_run: boolean; settings: {capabilities: string[]; managed_git: boolean; agent: string | null; host: string | null}} | ({event: \"step_started\"; label: string; kind: StepKind | null} & StepAt) | ({event: \"step_replayed\"; label: string; kind: StepKind | null} & StepAt) | ({event: \"step_progress\"; processed: number; total: number} & StepAt) | ({event: \"step_log\"; line: string} & StepAt) | {event: \"run_log\"; line: string; step: string | null} | ({event: \"step_agent\"; agent: string; activity: AgentActivity} & StepAt) | ({event: \"step_retrying\"; label: string; attempt: number; attempts: number; error: string} & StepAt) | ({event: \"step_finished\"; label: string; kind: StepKind | null; status: StepStatus; error: string | null; duration_ms: number} & StepAt) | ({event: \"step_diff\"; path: string; diff: string; additions: number; deletions: number; diff_omitted?: Omitted} & StepAt) | {event: \"question\"; id: string; kind: \"approval\" | \"agent\"; step: string | null; message: string; approval?: Approval; choices?: AgentChoice[]} | {event: \"question_closed\"; id: string; answer: string | null; by: \"answer\" | \"stop\" | \"eof\"} | {event: \"control_error\"; message: string; line: string} | {event: \"run_diff\"; path: string; diff: string; additions: number; deletions: number} | {event: \"run_finished\"; run_id: string; status: RunStatus; error: string | null; awaiting: string | null; question: string | null; failed_files: number; partial_steps: PartialStep[]; output: JsonValue; output_omitted?: Omitted; steps: StepResult[]}`"
+        }
+      ]
+    },
+    {
+      "kind": "deprecated",
+      "breaking": false,
+      "symbol": "Files.create",
+      "symbolKind": "method",
+      "modules": [
+        "codemod/files",
+        "codemod:files"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/files",
+        "symbol": "Files.create",
+        "file": "crates/cli/npm/types/modules/files.d.ts",
+        "line": 11,
+        "signature": "create(path: string, text: string): void"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/files",
+        "symbol": "Files.create",
+        "file": "crates/cli/npm/types/modules/files.d.ts",
+        "line": 19,
+        "signature": "create(path: string, text: string): void"
+      },
+      "description": "`Files.create` (method) deprecated: Use `commitChanges([createFile(path, text)])`, with `createFile` from `codemod/files` and `commitChanges` from `codemod/workflow`: it is checked and kept with the step's other changes. `files.create` keeps working in 2.x; `codemod workflow upgrade` rewrites it."
+    },
+    {
+      "kind": "deprecated",
+      "breaking": false,
+      "symbol": "ForEachFileOptions.semanticAnalysis",
+      "symbolKind": "property",
+      "modules": [
+        "codemod/workflow",
+        "codemod:workflow"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod/workflow",
+        "symbol": "ForEachFileOptions.semanticAnalysis",
+        "file": "crates/cli/npm/types/modules/workflow.d.ts",
+        "line": 305,
+        "signature": "semanticAnalysis?: SemanticAnalysis"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/workflow",
+        "symbol": "ForEachFileOptions.semanticAnalysis",
+        "file": "crates/cli/npm/types/modules/workflow.d.ts",
+        "line": 316,
+        "signature": "semanticAnalysis?: SemanticAnalysis"
+      },
+      "description": "`ForEachFileOptions.semanticAnalysis` (property) deprecated: Lookups from `\"codemod/semantic\"` always see the whole target. `root` is now `symbols(lang, { root })`, `entryPoints` is `entryPoints(lang, { rules })`, and importing `types` turns the TypeScript 7 checker on. Still accepted; the step's log says it is ignored.",
+      "experimental": true
+    },
+    {
+      "kind": "deprecated",
+      "breaking": false,
+      "symbol": "default",
+      "symbolKind": "function",
+      "modules": [
+        "codemod:llm"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod:llm",
+        "symbol": "default",
+        "file": "crates/cli/npm/types/modules/llm.d.ts",
+        "line": 23,
+        "signature": "function default(request: LlmRequest): Promise<LlmResponse>"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod:llm",
+        "symbol": "default",
+        "file": "crates/cli/npm/types/modules/llm.d.ts",
+        "line": 15,
+        "signature": "function default(request: LlmRequest): Promise<LlmResponse>"
+      },
+      "description": "`default` (function) deprecated: Moved to `codemod/ai`: `import { generate } from \"codemod/ai\"`.",
+      "experimental": true
+    },
+    {
+      "kind": "deprecated",
+      "breaking": false,
+      "symbol": "generate",
+      "symbolKind": "function",
+      "modules": [
+        "codemod:llm"
+      ],
+      "from": {
+        "ref": "codemod-cli@2.0.0",
+        "module": "codemod:llm",
+        "symbol": "generate",
+        "file": "crates/cli/npm/types/modules/llm.d.ts",
+        "line": 23,
+        "signature": "function generate(request: LlmRequest): Promise<LlmResponse>"
+      },
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod:llm",
+        "symbol": "generate",
+        "file": "crates/cli/npm/types/modules/llm.d.ts",
+        "line": 15,
+        "signature": "function generate(request: LlmRequest): Promise<LlmResponse>"
+      },
+      "description": "`generate` (function) deprecated: Moved to `codemod/ai`: `import { generate } from \"codemod/ai\"`.",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "AnalysisLanguage",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "AnalysisLanguage",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 23,
+        "signature": "type AnalysisLanguage = \"typescript\" | \"tsx\" | \"javascript\" | \"jsx\" | \"python\" | \"rust\""
+      },
+      "description": "`AnalysisLanguage` (type) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "ApiChange",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "ApiChange",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 914,
+        "signature": "interface ApiChange"
+      },
+      "description": "`ApiChange` (interface) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "ApiChangeKind",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "ApiChangeKind",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 856,
+        "signature": "type ApiChangeKind = | \"module-removed\" | \"module-renamed\" | \"module-added\" | \"removed\" | \"renamed\" | \"moved\" | \"signature\" | \"type\" | \"deprecated\" | \"added\""
+      },
+      "description": "`ApiChangeKind` (type) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "ApiChangeSide",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "ApiChangeSide",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 895,
+        "signature": "interface ApiChangeSide"
+      },
+      "description": "`ApiChangeSide` (interface) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "ApiDiff",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "ApiDiff",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 956,
+        "signature": "interface ApiDiff"
+      },
+      "description": "`ApiDiff` (interface) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "ApiDiffOptions",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "ApiDiffOptions",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 828,
+        "signature": "interface ApiDiffOptions"
+      },
+      "description": "`ApiDiffOptions` (interface) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "ApiSymbolKind",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "ApiSymbolKind",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 874,
+        "signature": "type ApiSymbolKind = | \"function\" | \"class\" | \"interface\" | \"type\" | \"enum\" | \"variable\" | \"namespace\" | \"method\" | \"property\" | \"constructor\" | \"call-signature\" | \"construct-signature\" | \"index-signature\" | \"enum-member\" | \"external\""
+      },
+      "description": "`ApiSymbolKind` (type) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "BuilderMap",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "BuilderMap",
+        "file": "crates/cli/npm/types/modules/ast-edit.d.ts",
+        "line": 99,
+        "signature": "interface BuilderMap"
+      },
+      "description": "`BuilderMap` (interface) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "BuilderMap",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "BuilderMap",
+        "file": "crates/cli/npm/types/modules/ast-edit/bash.d.ts",
+        "line": 3,
+        "signature": "interface BuilderMap"
+      },
+      "description": "`BuilderMap` (interface) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "BuilderMap",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "BuilderMap",
+        "file": "crates/cli/npm/types/modules/ast-edit/c.d.ts",
+        "line": 3,
+        "signature": "interface BuilderMap"
+      },
+      "description": "`BuilderMap` (interface) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "BuilderMap",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "BuilderMap",
+        "file": "crates/cli/npm/types/modules/ast-edit/cpp.d.ts",
+        "line": 3,
+        "signature": "interface BuilderMap"
+      },
+      "description": "`BuilderMap` (interface) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "BuilderMap",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "BuilderMap",
+        "file": "crates/cli/npm/types/modules/ast-edit/csharp.d.ts",
+        "line": 3,
+        "signature": "interface BuilderMap"
+      },
+      "description": "`BuilderMap` (interface) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "BuilderMap",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "BuilderMap",
+        "file": "crates/cli/npm/types/modules/ast-edit/css.d.ts",
+        "line": 3,
+        "signature": "interface BuilderMap"
+      },
+      "description": "`BuilderMap` (interface) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "BuilderMap",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "BuilderMap",
+        "file": "crates/cli/npm/types/modules/ast-edit/dart.d.ts",
+        "line": 3,
+        "signature": "interface BuilderMap"
+      },
+      "description": "`BuilderMap` (interface) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "BuilderMap",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "BuilderMap",
+        "file": "crates/cli/npm/types/modules/ast-edit/elixir.d.ts",
+        "line": 3,
+        "signature": "interface BuilderMap"
+      },
+      "description": "`BuilderMap` (interface) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "BuilderMap",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "BuilderMap",
+        "file": "crates/cli/npm/types/modules/ast-edit/go.d.ts",
+        "line": 3,
+        "signature": "interface BuilderMap"
+      },
+      "description": "`BuilderMap` (interface) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "BuilderMap",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "BuilderMap",
+        "file": "crates/cli/npm/types/modules/ast-edit/haskell.d.ts",
+        "line": 3,
+        "signature": "interface BuilderMap"
+      },
+      "description": "`BuilderMap` (interface) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "BuilderMap",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "BuilderMap",
+        "file": "crates/cli/npm/types/modules/ast-edit/hcl.d.ts",
+        "line": 3,
+        "signature": "interface BuilderMap"
+      },
+      "description": "`BuilderMap` (interface) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "BuilderMap",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "BuilderMap",
+        "file": "crates/cli/npm/types/modules/ast-edit/html.d.ts",
+        "line": 3,
+        "signature": "interface BuilderMap"
+      },
+      "description": "`BuilderMap` (interface) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "BuilderMap",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "BuilderMap",
+        "file": "crates/cli/npm/types/modules/ast-edit/java.d.ts",
+        "line": 3,
+        "signature": "interface BuilderMap"
+      },
+      "description": "`BuilderMap` (interface) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "BuilderMap",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "BuilderMap",
+        "file": "crates/cli/npm/types/modules/ast-edit/javascript.d.ts",
+        "line": 3,
+        "signature": "interface BuilderMap"
+      },
+      "description": "`BuilderMap` (interface) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "BuilderMap",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "BuilderMap",
+        "file": "crates/cli/npm/types/modules/ast-edit/json.d.ts",
+        "line": 3,
+        "signature": "interface BuilderMap"
+      },
+      "description": "`BuilderMap` (interface) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "BuilderMap",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "BuilderMap",
+        "file": "crates/cli/npm/types/modules/ast-edit/kotlin.d.ts",
+        "line": 3,
+        "signature": "interface BuilderMap"
+      },
+      "description": "`BuilderMap` (interface) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "BuilderMap",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "BuilderMap",
+        "file": "crates/cli/npm/types/modules/ast-edit/lua.d.ts",
+        "line": 3,
+        "signature": "interface BuilderMap"
+      },
+      "description": "`BuilderMap` (interface) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "BuilderMap",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "BuilderMap",
+        "file": "crates/cli/npm/types/modules/ast-edit/nix.d.ts",
+        "line": 3,
+        "signature": "interface BuilderMap"
+      },
+      "description": "`BuilderMap` (interface) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "BuilderMap",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "BuilderMap",
+        "file": "crates/cli/npm/types/modules/ast-edit/php.d.ts",
+        "line": 3,
+        "signature": "interface BuilderMap"
+      },
+      "description": "`BuilderMap` (interface) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "BuilderMap",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "BuilderMap",
+        "file": "crates/cli/npm/types/modules/ast-edit/python.d.ts",
+        "line": 3,
+        "signature": "interface BuilderMap"
+      },
+      "description": "`BuilderMap` (interface) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "BuilderMap",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "BuilderMap",
+        "file": "crates/cli/npm/types/modules/ast-edit/ruby.d.ts",
+        "line": 3,
+        "signature": "interface BuilderMap"
+      },
+      "description": "`BuilderMap` (interface) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "BuilderMap",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "BuilderMap",
+        "file": "crates/cli/npm/types/modules/ast-edit/rust.d.ts",
+        "line": 3,
+        "signature": "interface BuilderMap"
+      },
+      "description": "`BuilderMap` (interface) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "BuilderMap",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "BuilderMap",
+        "file": "crates/cli/npm/types/modules/ast-edit/scala.d.ts",
+        "line": 3,
+        "signature": "interface BuilderMap"
+      },
+      "description": "`BuilderMap` (interface) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "BuilderMap",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "BuilderMap",
+        "file": "crates/cli/npm/types/modules/ast-edit/solidity.d.ts",
+        "line": 3,
+        "signature": "interface BuilderMap"
+      },
+      "description": "`BuilderMap` (interface) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "BuilderMap",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "BuilderMap",
+        "file": "crates/cli/npm/types/modules/ast-edit/swift.d.ts",
+        "line": 3,
+        "signature": "interface BuilderMap"
+      },
+      "description": "`BuilderMap` (interface) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "BuilderMap",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "BuilderMap",
+        "file": "crates/cli/npm/types/modules/ast-edit/tsx.d.ts",
+        "line": 3,
+        "signature": "interface BuilderMap"
+      },
+      "description": "`BuilderMap` (interface) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "BuilderMap",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "BuilderMap",
+        "file": "crates/cli/npm/types/modules/ast-edit/typescript.d.ts",
+        "line": 3,
+        "signature": "interface BuilderMap"
+      },
+      "description": "`BuilderMap` (interface) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "BuilderMap",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "BuilderMap",
+        "file": "crates/cli/npm/types/modules/ast-edit/yaml.d.ts",
+        "line": 3,
+        "signature": "interface BuilderMap"
+      },
+      "description": "`BuilderMap` (interface) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "CallEdgeKind",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "CallEdgeKind",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 612,
+        "signature": "type CallEdgeKind = \"direct\" | \"method\" | \"constructor\" | \"callback\" | \"jsx\" | \"type\""
+      },
+      "description": "`CallEdgeKind` (type) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "Code",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "Code",
+        "file": "crates/cli/npm/types/modules/ast-edit.d.ts",
+        "line": 64,
+        "signature": "interface Code"
+      },
+      "description": "`Code` (interface) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "CommitChange",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/workflow",
+        "codemod:workflow"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/workflow",
+        "symbol": "CommitChange",
+        "file": "crates/cli/npm/types/modules/workflow.d.ts",
+        "line": 1223,
+        "signature": "type CommitChange = | {readonly startPos: number; readonly endPos: number; readonly insertedText: string} | {readonly op: \"create\"; readonly path: string; readonly text: string} | {readonly op: \"move\"; readonly from: string; readonly to: string} | {readonly op: \"delete\"; readonly path: string}"
+      },
+      "description": "`CommitChange` (type) added to `codemod/workflow`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "CommitOptions",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/workflow",
+        "codemod:workflow"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/workflow",
+        "symbol": "CommitOptions",
+        "file": "crates/cli/npm/types/modules/workflow.d.ts",
+        "line": 1150,
+        "signature": "interface CommitOptions"
+      },
+      "description": "`CommitOptions` (interface) added to `codemod/workflow`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "CrawlOptions",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "CrawlOptions",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 471,
+        "signature": "interface CrawlOptions"
+      },
+      "description": "`CrawlOptions` (interface) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "Dependencies.install",
+      "symbolKind": "method",
+      "modules": [
+        "codemod/deps",
+        "codemod:deps"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/deps",
+        "symbol": "Dependencies.install",
+        "file": "crates/cli/npm/types/modules/deps.d.ts",
+        "line": 508,
+        "signature": "install(options?: InstallOptions): Task<Skippable<InstallResult>>"
+      },
+      "description": "`Dependencies.install` (method) added to `codemod/deps`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "Edge",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "Edge",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 26,
+        "signature": "type Edge<To = SgNode, Meta = {}> = {node: To} & Meta"
+      },
+      "description": "`Edge` (type) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "EntryPoint",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "EntryPoint",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 274,
+        "signature": "interface EntryPoint"
+      },
+      "description": "`EntryPoint` (interface) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "EntryPointRule",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "EntryPointRule",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 309,
+        "signature": "interface EntryPointRule"
+      },
+      "description": "`EntryPointRule` (interface) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "EntryPointRule",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/workflow",
+        "codemod:workflow"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/workflow",
+        "symbol": "EntryPointRule",
+        "file": "crates/cli/npm/types/modules/workflow.d.ts",
+        "line": 347,
+        "signature": "interface EntryPointRule"
+      },
+      "description": "`EntryPointRule` (interface) added to `codemod/workflow`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "EntryPoints",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "EntryPoints",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 292,
+        "signature": "interface EntryPoints extends ReadonlyMap<SgNode, ReadonlyArray<EntryPoint>>"
+      },
+      "description": "`EntryPoints` (interface) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "EntryPointsJSON",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "EntryPointsJSON",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 282,
+        "signature": "interface EntryPointsJSON"
+      },
+      "description": "`EntryPointsJSON` (interface) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "EntryPointsOptions",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "EntryPointsOptions",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 323,
+        "signature": "interface EntryPointsOptions"
+      },
+      "description": "`EntryPointsOptions` (interface) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "FileChange",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/files",
+        "codemod:files"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/files",
+        "symbol": "FileChange",
+        "file": "crates/cli/npm/types/modules/files.d.ts",
+        "line": 50,
+        "signature": "type FileChange = | {readonly op: \"create\"; readonly path: string; readonly text: string} | {readonly op: \"move\"; readonly from: string; readonly to: string} | {readonly op: \"delete\"; readonly path: string}"
+      },
+      "description": "`FileChange` (type) added to `codemod/files`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "FlowEdgeKind",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "FlowEdgeKind",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 581,
+        "signature": "type FlowEdgeKind = | \"assign\" | \"read\" | \"alias\" | \"property\" | \"element\" | \"argument\" | \"receiver\" | \"derive\" | \"capture\" | \"store\" | \"jsx-attribute\" | \"jsx-child\" | \"return\""
+      },
+      "description": "`FlowEdgeKind` (type) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "FlowMeta",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "FlowMeta",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 107,
+        "signature": "interface FlowMeta"
+      },
+      "description": "`FlowMeta` (interface) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "FlowNodeKind",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "FlowNodeKind",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 548,
+        "signature": "type FlowNodeKind = | \"variable\" | \"parameter\" | \"import\" | \"reference\" | \"function\" | \"class\" | \"call\" | \"member\" | \"literal\" | \"global\" | \"this\" | \"object\" | \"array\" | \"jsx\" | \"jsx-attribute\" | \"expression\""
+      },
+      "description": "`FlowNodeKind` (type) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "FormatResult",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "FormatResult",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 797,
+        "signature": "interface FormatResult"
+      },
+      "description": "`FormatResult` (interface) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "ImportRequest",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "ImportRequest",
+        "file": "crates/cli/npm/types/modules/ast-edit.d.ts",
+        "line": 131,
+        "signature": "interface ImportRequest"
+      },
+      "description": "`ImportRequest` (interface) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "InstallOptions",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/deps",
+        "codemod:deps"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/deps",
+        "symbol": "InstallOptions",
+        "file": "crates/cli/npm/types/modules/deps.d.ts",
+        "line": 512,
+        "signature": "interface InstallOptions"
+      },
+      "description": "`InstallOptions` (interface) added to `codemod/deps`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "InstallResult",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/deps",
+        "codemod:deps"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/deps",
+        "symbol": "InstallResult",
+        "file": "crates/cli/npm/types/modules/deps.d.ts",
+        "line": 524,
+        "signature": "interface InstallResult"
+      },
+      "description": "`InstallResult` (interface) added to `codemod/deps`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "JoinSide",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "JoinSide",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 392,
+        "signature": "interface JoinSide<M extends TypesMap = TypesMap>"
+      },
+      "description": "`JoinSide` (interface) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "LanguageServer",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "LanguageServer",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 773,
+        "signature": "interface LanguageServer"
+      },
+      "description": "`LanguageServer` (interface) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "LlmRequest",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod:ai"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod:ai",
+        "symbol": "LlmRequest",
+        "file": "crates/cli/npm/types/modules/ai.d.ts",
+        "line": 316,
+        "signature": "interface LlmRequest"
+      },
+      "description": "`LlmRequest` (interface) added to `codemod:ai`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "LlmResponse",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod:ai"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod:ai",
+        "symbol": "LlmResponse",
+        "file": "crates/cli/npm/types/modules/ai.d.ts",
+        "line": 324,
+        "signature": "interface LlmResponse"
+      },
+      "description": "`LlmResponse` (interface) added to `codemod:ai`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "Lookup",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "Lookup",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 70,
+        "signature": "interface Lookup<From = SgNode, To = SgNode, Meta = {}> extends ReadonlyMap<From, ReadonlyArray<Edge<To, Meta>>>"
+      },
+      "description": "`Lookup` (interface) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "LookupJSON",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "LookupJSON",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 46,
+        "signature": "interface LookupJSON"
+      },
+      "description": "`LookupJSON` (interface) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "LookupRow",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "LookupRow",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 37,
+        "signature": "type LookupRow = ReadonlyArray<NodeKey | {readonly [field: string]: unknown} | null>"
+      },
+      "description": "`LookupRow` (type) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "ModuleFile",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "ModuleFile",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 249,
+        "signature": "type ModuleFile = string | {readonly path: string} | SgRoot | SgNode"
+      },
+      "description": "`ModuleFile` (type) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "ModuleMeta",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "ModuleMeta",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 151,
+        "signature": "interface ModuleMeta extends SiteMeta"
+      },
+      "description": "`ModuleMeta` (interface) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "ModuleRefKind",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "ModuleRefKind",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 148,
+        "signature": "type ModuleRefKind = \"import\" | \"export\" | \"require\" | \"dynamic\" | \"mock\""
+      },
+      "description": "`ModuleRefKind` (type) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "Mutation",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "Mutation",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 655,
+        "signature": "interface Mutation<M extends TypesMap = TypesMap>"
+      },
+      "description": "`Mutation` (interface) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "MutationConfidence",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "MutationConfidence",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 652,
+        "signature": "type MutationConfidence = \"definite\" | \"likely\" | \"maybe\""
+      },
+      "description": "`MutationConfidence` (type) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "MutationKind",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "MutationKind",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 636,
+        "signature": "type MutationKind = | \"reassign\" | \"update\" | \"property-write\" | \"delete\" | \"method-call\" | \"escape\""
+      },
+      "description": "`MutationKind` (type) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "MutationOptions",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "MutationOptions",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 617,
+        "signature": "interface MutationOptions<M extends TypesMap = TypesMap>"
+      },
+      "description": "`MutationOptions` (interface) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "NodeKey",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "NodeKey",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 34,
+        "signature": "type NodeKey = string"
+      },
+      "description": "`NodeKey` (type) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "Package.removeScript",
+      "symbolKind": "method",
+      "modules": [
+        "codemod/deps",
+        "codemod:deps"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/deps",
+        "symbol": "Package.removeScript",
+        "file": "crates/cli/npm/types/modules/deps.d.ts",
+        "line": 253,
+        "signature": "removeScript(name: string): EditResult"
+      },
+      "description": "`Package.removeScript` (method) added to `codemod/deps`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "Package.scripts",
+      "symbolKind": "property",
+      "modules": [
+        "codemod/deps",
+        "codemod:deps"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/deps",
+        "symbol": "Package.scripts",
+        "file": "crates/cli/npm/types/modules/deps.d.ts",
+        "line": 241,
+        "signature": "readonly scripts: Readonly<Record<string, string>>"
+      },
+      "description": "`Package.scripts` (property) added to `codemod/deps`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "Package.setScript",
+      "symbolKind": "method",
+      "modules": [
+        "codemod/deps",
+        "codemod:deps"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/deps",
+        "symbol": "Package.setScript",
+        "file": "crates/cli/npm/types/modules/deps.d.ts",
+        "line": 248,
+        "signature": "setScript(name: string, command: string): EditResult"
+      },
+      "description": "`Package.setScript` (method) added to `codemod/deps`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "Reached",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "Reached",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 439,
+        "signature": "type Reached<Meta = {}> = Edge<SgNode, Meta> & {from: SgNode}"
+      },
+      "description": "`Reached` (type) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "ReachedJSON",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "ReachedJSON",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 52,
+        "signature": "interface ReachedJSON"
+      },
+      "description": "`ReachedJSON` (interface) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "ReachedMap",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "ReachedMap",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 442,
+        "signature": "interface ReachedMap<Meta = {}> extends ReadonlyMap<SgNode, Reached<Meta> | null>"
+      },
+      "description": "`ReachedMap` (interface) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "ReplaceOptions",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "ReplaceOptions",
+        "file": "crates/cli/npm/types/modules/ast-edit.d.ts",
+        "line": 101,
+        "signature": "interface ReplaceOptions"
+      },
+      "description": "`ReplaceOptions` (interface) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "SgNode.contains",
+      "symbolKind": "method",
+      "modules": [
+        "codemod/ast-grep",
+        "codemod/main",
+        "codemod:ast-grep"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-grep",
+        "symbol": "SgNode.contains",
+        "file": "crates/cli/npm/types/modules/ast-grep.d.ts",
+        "line": 116,
+        "signature": "contains(other: SgNode<M>): boolean"
+      },
+      "description": "`SgNode.contains` (method) added to `codemod/ast-grep`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "SgNode.edited",
+      "symbolKind": "method",
+      "modules": [
+        "codemod/ast-grep",
+        "codemod/main",
+        "codemod:ast-grep"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-grep",
+        "symbol": "SgNode.edited",
+        "file": "crates/cli/npm/types/modules/ast-grep.d.ts",
+        "line": 65,
+        "signature": "edited(edits: Array<Edit>, options?: {overlaps?: \"error\" | \"first-wins\"}): SgNode<M>"
+      },
+      "description": "`SgNode.edited` (method) added to `codemod/ast-grep`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "SgNode.equals",
+      "symbolKind": "method",
+      "modules": [
+        "codemod/ast-grep",
+        "codemod/main",
+        "codemod:ast-grep"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-grep",
+        "symbol": "SgNode.equals",
+        "file": "crates/cli/npm/types/modules/ast-grep.d.ts",
+        "line": 101,
+        "signature": "equals(other: SgNode<M>): boolean"
+      },
+      "description": "`SgNode.equals` (method) added to `codemod/ast-grep`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "SgNode.key",
+      "symbolKind": "method",
+      "modules": [
+        "codemod/ast-grep",
+        "codemod/main",
+        "codemod:ast-grep"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-grep",
+        "symbol": "SgNode.key",
+        "file": "crates/cli/npm/types/modules/ast-grep.d.ts",
+        "line": 84,
+        "signature": "key(): string"
+      },
+      "description": "`SgNode.key` (method) added to `codemod/ast-grep`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "SgNode.toJSON",
+      "symbolKind": "method",
+      "modules": [
+        "codemod/ast-grep",
+        "codemod/main",
+        "codemod:ast-grep"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-grep",
+        "symbol": "SgNode.toJSON",
+        "file": "crates/cli/npm/types/modules/ast-grep.d.ts",
+        "line": 93,
+        "signature": "toJSON(): string"
+      },
+      "description": "`SgNode.toJSON` (method) added to `codemod/ast-grep`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "SgRoot.nodeByKey",
+      "symbolKind": "method",
+      "modules": [
+        "codemod/ast-grep",
+        "codemod/main",
+        "codemod:ast-grep"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-grep",
+        "symbol": "SgRoot.nodeByKey",
+        "file": "crates/cli/npm/types/modules/ast-grep.d.ts",
+        "line": 186,
+        "signature": "nodeByKey(key: string): SgNode<M> | null"
+      },
+      "description": "`SgRoot.nodeByKey` (method) added to `codemod/ast-grep`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "SiteMeta",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "SiteMeta",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 81,
+        "signature": "interface SiteMeta"
+      },
+      "description": "`SiteMeta` (interface) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "SpecifierOptions",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "SpecifierOptions",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 492,
+        "signature": "interface SpecifierOptions"
+      },
+      "description": "`SpecifierOptions` (interface) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "SymbolsOptions",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "SymbolsOptions",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 157,
+        "signature": "interface SymbolsOptions"
+      },
+      "description": "`SymbolsOptions` (interface) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "TypeOfLookup",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "TypeOfLookup",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 269,
+        "signature": "interface TypeOfLookup extends ReadonlyMap<SgNode, string>"
+      },
+      "description": "`TypeOfLookup` (interface) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "Value",
+      "symbolKind": "type",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "Value",
+        "file": "crates/cli/npm/types/modules/ast-edit.d.ts",
+        "line": 61,
+        "signature": "type Value = SgNode | Code | string | null | undefined | readonly Value[]"
+      },
+      "description": "`Value` (type) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "WriteOptions",
+      "symbolKind": "interface",
+      "modules": [
+        "codemod/ast-grep",
+        "codemod/main",
+        "codemod:ast-grep"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-grep",
+        "symbol": "WriteOptions",
+        "file": "crates/cli/npm/types/modules/ast-grep.d.ts",
+        "line": 432,
+        "signature": "interface WriteOptions"
+      },
+      "description": "`WriteOptions` (interface) added to `codemod/ast-grep`"
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "apiDiff",
+      "symbolKind": "function",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "apiDiff",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 1002,
+        "signature": "function apiDiff(from: string, to?: string | null, options?: ApiDiffOptions): Task<ApiDiff>"
+      },
+      "description": "`apiDiff` (function) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "builders",
+      "symbolKind": "function",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "builders",
+        "file": "crates/cli/npm/types/modules/ast-edit.d.ts",
+        "line": 93,
+        "signature": "function builders<L extends keyof BuilderMap>(lang: L): BuilderMap[L]; function builders(lang: string): Record<string, (input: string | Record<string, Value>) => Code>"
+      },
+      "description": "`builders` (function) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "callGraph",
+      "symbolKind": "function",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "callGraph",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 86,
+        "signature": "function callGraph(language: AnalysisLanguage): {callers: Lookup<SgNode, SgNode, SiteMeta & {via: CallEdgeKind}>; callees: Lookup<SgNode, SgNode, SiteMeta & {via: CallEdgeKind}>}"
+      },
+      "description": "`callGraph` (function) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "callGraph().callees",
+      "symbolKind": "property",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "callGraph().callees",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 88,
+        "signature": "callees: Lookup<SgNode, SgNode, SiteMeta & {via: CallEdgeKind}>"
+      },
+      "description": "`callGraph().callees` (property) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "callGraph().callers",
+      "symbolKind": "property",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "callGraph().callers",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 87,
+        "signature": "callers: Lookup<SgNode, SgNode, SiteMeta & {via: CallEdgeKind}>"
+      },
+      "description": "`callGraph().callers` (property) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "choose",
+      "symbolKind": "function",
+      "modules": [
+        "codemod/workflow",
+        "codemod:workflow"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/workflow",
+        "symbol": "choose",
+        "file": "crates/cli/npm/types/modules/workflow.d.ts",
+        "line": 1241,
+        "signature": "function choose<Option extends string>(message: string, options: readonly Option[], opts?: {default?: NoInfer<Option>}): Task<Option>"
+      },
+      "description": "`choose` (function) added to `codemod/workflow`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "code",
+      "symbolKind": "function",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "code",
+        "file": "crates/cli/npm/types/modules/ast-edit.d.ts",
+        "line": 79,
+        "signature": "function code(template: string, values?: Record<string, Value>): Code; function code(template: TemplateStringsArray, ...values?: Value[]): Code"
+      },
+      "description": "`code` (function) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "commitChanges",
+      "symbolKind": "function",
+      "modules": [
+        "codemod/workflow",
+        "codemod:workflow"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/workflow",
+        "symbol": "commitChanges",
+        "file": "crates/cli/npm/types/modules/workflow.d.ts",
+        "line": 1211,
+        "signature": "function commitChanges(changes: ReadonlyArray<CommitChange>, options?: CommitOptions): void"
+      },
+      "description": "`commitChanges` (function) added to `codemod/workflow`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "crawl",
+      "symbolKind": "function",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "crawl",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 464,
+        "signature": "function crawl<Meta = {}>(lookups: Lookup<SgNode, SgNode, Meta> | ReadonlyArray<Lookup<SgNode, SgNode, any>>, start: SgNode | NodeKey | Iterable<SgNode | NodeKey> | ReadonlyMap<SgNode, unknown>, options?: CrawlOptions): Promise<ReachedMap<Meta>>"
+      },
+      "description": "`crawl` (function) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "createFile",
+      "symbolKind": "function",
+      "modules": [
+        "codemod/files",
+        "codemod:files"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/files",
+        "symbol": "createFile",
+        "file": "crates/cli/npm/types/modules/files.d.ts",
+        "line": 69,
+        "signature": "function createFile(path: string, text: string): FileChange"
+      },
+      "description": "`createFile` (function) added to `codemod/files`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "dataflow",
+      "symbolKind": "function",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "dataflow",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 131,
+        "signature": "function dataflow(language: AnalysisLanguage): {sources: Lookup<SgNode, SgNode, FlowMeta>; uses: Lookup<SgNode, SgNode, FlowMeta>; calls: Lookup<SgNode, SgNode, FlowMeta>; returns: Lookup<SgNode, SgNode, FlowMeta>}"
+      },
+      "description": "`dataflow` (function) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "dataflow().calls",
+      "symbolKind": "property",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "dataflow().calls",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 134,
+        "signature": "calls: Lookup<SgNode, SgNode, FlowMeta>"
+      },
+      "description": "`dataflow().calls` (property) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "dataflow().returns",
+      "symbolKind": "property",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "dataflow().returns",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 135,
+        "signature": "returns: Lookup<SgNode, SgNode, FlowMeta>"
+      },
+      "description": "`dataflow().returns` (property) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "dataflow().sources",
+      "symbolKind": "property",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "dataflow().sources",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 132,
+        "signature": "sources: Lookup<SgNode, SgNode, FlowMeta>"
+      },
+      "description": "`dataflow().sources` (property) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "dataflow().uses",
+      "symbolKind": "property",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "dataflow().uses",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 133,
+        "signature": "uses: Lookup<SgNode, SgNode, FlowMeta>"
+      },
+      "description": "`dataflow().uses` (property) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "deleteFile",
+      "symbolKind": "function",
+      "modules": [
+        "codemod/files",
+        "codemod:files"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/files",
+        "symbol": "deleteFile",
+        "file": "crates/cli/npm/types/modules/files.d.ts",
+        "line": 84,
+        "signature": "function deleteFile(path: string): FileChange"
+      },
+      "description": "`deleteFile` (function) added to `codemod/files`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "ensureImport",
+      "symbolKind": "function",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "ensureImport",
+        "file": "crates/cli/npm/types/modules/ast-edit.d.ts",
+        "line": 151,
+        "signature": "function ensureImport(node: SgNode, request: ImportRequest): {name: string; edit: Edit | null}"
+      },
+      "description": "`ensureImport` (function) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "ensureImport().edit",
+      "symbolKind": "property",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "ensureImport().edit",
+        "file": "crates/cli/npm/types/modules/ast-edit.d.ts",
+        "line": 154,
+        "signature": "edit: Edit | null"
+      },
+      "description": "`ensureImport().edit` (property) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "ensureImport().name",
+      "symbolKind": "property",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "ensureImport().name",
+        "file": "crates/cli/npm/types/modules/ast-edit.d.ts",
+        "line": 154,
+        "signature": "name: string"
+      },
+      "description": "`ensureImport().name` (property) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "entryPoints",
+      "symbolKind": "function",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "entryPoints",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 350,
+        "signature": "function entryPoints(language: AnalysisLanguage, options?: EntryPointsOptions): EntryPoints"
+      },
+      "description": "`entryPoints` (function) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "freshName",
+      "symbolKind": "function",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "freshName",
+        "file": "crates/cli/npm/types/modules/ast-edit.d.ts",
+        "line": 157,
+        "signature": "function freshName(node: SgNode, name: string): string"
+      },
+      "description": "`freshName` (function) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "generate",
+      "symbolKind": "function",
+      "modules": [
+        "codemod:ai"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod:ai",
+        "symbol": "generate",
+        "file": "crates/cli/npm/types/modules/ai.d.ts",
+        "line": 338,
+        "signature": "function generate(request: LlmRequest): Promise<LlmResponse>"
+      },
+      "description": "`generate` (function) added to `codemod:ai`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "hasTopLevelEffects",
+      "symbolKind": "function",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "hasTopLevelEffects",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 745,
+        "signature": "function hasTopLevelEffects(root: SgRoot | SgNode): boolean"
+      },
+      "description": "`hasTopLevelEffects` (function) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "insertAfter",
+      "symbolKind": "function",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "insertAfter",
+        "file": "crates/cli/npm/types/modules/ast-edit.d.ts",
+        "line": 129,
+        "signature": "function insertAfter(node: SgNode, value: Value): Edit"
+      },
+      "description": "`insertAfter` (function) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "insertBefore",
+      "symbolKind": "function",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "insertBefore",
+        "file": "crates/cli/npm/types/modules/ast-edit.d.ts",
+        "line": 126,
+        "signature": "function insertBefore(node: SgNode, value: Value): Edit"
+      },
+      "description": "`insertBefore` (function) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "join",
+      "symbolKind": "function",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "join",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 428,
+        "signature": "function join<Meta extends object = {}>(spec: {from: JoinSide; to: JoinSide; meta?: Meta; by?: \"text\" | Lookup<SgNode, SgNode, any>; language?: AnalysisLanguage}): Lookup<SgNode, SgNode, SiteMeta & {name: string} & Meta>"
+      },
+      "description": "`join` (function) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "languageServer",
+      "symbolKind": "function",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "languageServer",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 820,
+        "signature": "function languageServer(language: string): LanguageServer"
+      },
+      "description": "`languageServer` (function) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "lookup",
+      "symbolKind": "function",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "lookup",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 367,
+        "signature": "function lookup<Meta extends object = {}>(edges: Iterable<| readonly [SgNode | NodeKey, SgNode | NodeKey] | readonly [SgNode | NodeKey, SgNode | NodeKey, Meta]>): Lookup<SgNode, SgNode, Meta>; function lookup<Meta extends object = any>(json: LookupJSON): Lookup<SgNode, SgNode, Meta>; function lookup<Meta extends object = any>(json: ReachedJSON): ReachedMap<Meta>; function lookup(json: EntryPointsJSON): EntryPoints"
+      },
+      "description": "`lookup` (function) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "moveFile",
+      "symbolKind": "function",
+      "modules": [
+        "codemod/files",
+        "codemod:files"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/files",
+        "symbol": "moveFile",
+        "file": "crates/cli/npm/types/modules/files.d.ts",
+        "line": 77,
+        "signature": "function moveFile(from: string, to: string): FileChange"
+      },
+      "description": "`moveFile` (function) added to `codemod/files`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "mutations",
+      "symbolKind": "function",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "mutations",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 698,
+        "signature": "function mutations<M extends TypesMap = TypesMap>(node: SgNode<M>, options?: MutationOptions<M>): Array<Mutation<M>>"
+      },
+      "description": "`mutations` (function) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "packageFiles",
+      "symbolKind": "variable",
+      "modules": [
+        "codemod/files",
+        "codemod:files"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/files",
+        "symbol": "packageFiles",
+        "file": "crates/cli/npm/types/modules/files.d.ts",
+        "line": 36,
+        "signature": "const packageFiles: Readonly<{read(path: string): string; exists(path: string): boolean; list(glob: string): string[]}>"
+      },
+      "description": "`packageFiles` (variable) added to `codemod/files`"
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "publicSpecifiers",
+      "symbolKind": "function",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "publicSpecifiers",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 764,
+        "signature": "function publicSpecifiers(root: SgRoot | SgNode): string[]"
+      },
+      "description": "`publicSpecifiers` (function) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "remove",
+      "symbolKind": "function",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "remove",
+        "file": "crates/cli/npm/types/modules/ast-edit.d.ts",
+        "line": 123,
+        "signature": "function remove(node: SgNode): Edit"
+      },
+      "description": "`remove` (function) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "replace",
+      "symbolKind": "function",
+      "modules": [
+        "codemod/ast-edit",
+        "codemod:ast-edit"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/ast-edit",
+        "symbol": "replace",
+        "file": "crates/cli/npm/types/modules/ast-edit.d.ts",
+        "line": 117,
+        "signature": "function replace(node: SgNode, value: Value, options?: ReplaceOptions): Edit"
+      },
+      "description": "`replace` (function) added to `codemod/ast-edit`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "resolveExport",
+      "symbolKind": "function",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "resolveExport",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 723,
+        "signature": "function resolveExport<M extends TypesMap = TypesMap>(root: SgRoot<M> | SgNode<M>, module: string, name: string): DefinitionResult<M> | null"
+      },
+      "description": "`resolveExport` (function) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "symbols",
+      "symbolKind": "function",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "symbols",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 180,
+        "signature": "function symbols(language: AnalysisLanguage, options?: SymbolsOptions): {definition: Lookup<SgNode, SgNode, {nameNode: SgNode | null; kind: DefinitionKind; exportName: string | null}>; references: Lookup<SgNode, SgNode>; resolveModule(file: ModuleFile, specifier: string): string | null; specifierFor(file: ModuleFile, target: ModuleFile, options?: SpecifierOptions): string | null; imports: Lookup<SgNode, SgNode, ModuleMeta>; importers: Lookup<SgNode, SgNode, ModuleMeta>}"
+      },
+      "description": "`symbols` (function) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "symbols().importers",
+      "symbolKind": "property",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "symbols().importers",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 239,
+        "signature": "importers: Lookup<SgNode, SgNode, ModuleMeta>"
+      },
+      "description": "`symbols().importers` (property) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "symbols().imports",
+      "symbolKind": "property",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "symbols().imports",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 238,
+        "signature": "imports: Lookup<SgNode, SgNode, ModuleMeta>"
+      },
+      "description": "`symbols().imports` (property) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "symbols().resolveModule",
+      "symbolKind": "method",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "symbols().resolveModule",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 223,
+        "signature": "resolveModule(file: ModuleFile, specifier: string): string | null"
+      },
+      "description": "`symbols().resolveModule` (method) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "symbols().specifierFor",
+      "symbolKind": "method",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "symbols().specifierFor",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 237,
+        "signature": "specifierFor(file: ModuleFile, target: ModuleFile, options?: SpecifierOptions): string | null"
+      },
+      "description": "`symbols().specifierFor` (method) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "types",
+      "symbolKind": "function",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "types",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 264,
+        "signature": "function types(language: AnalysisLanguage): {typeOf: TypeOfLookup}"
+      },
+      "description": "`types` (function) added to `codemod/semantic`",
+      "experimental": true
+    },
+    {
+      "kind": "added",
+      "breaking": false,
+      "symbol": "types().typeOf",
+      "symbolKind": "property",
+      "modules": [
+        "codemod/semantic",
+        "codemod:semantic"
+      ],
+      "from": null,
+      "to": {
+        "ref": "HEAD",
+        "module": "codemod/semantic",
+        "symbol": "types().typeOf",
+        "file": "crates/cli/npm/types/modules/semantic.d.ts",
+        "line": 265,
+        "signature": "typeOf: TypeOfLookup"
+      },
+      "description": "`types().typeOf` (property) added to `codemod/semantic`",
+      "experimental": true
+    }
+  ]
+}
