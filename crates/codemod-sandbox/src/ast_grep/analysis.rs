@@ -256,7 +256,11 @@ impl<'js> Lookup<'js> {
         let class = as_node(ctx, node, kind.name())?;
         let sg = class.borrow();
         let node_family = Family::from_lang(&sg.language_name());
-        if node_family != Some(family) {
+        // Modules are files: a module in a language no analysis covers (a
+        // CSS module) is a module still, with no edges of its own.
+        let any_module =
+            matches!(kind, Builtin::Imports | Builtin::Importers) && node_family.is_none();
+        if node_family != Some(family) && !any_module {
             return Err(Exception::throw_type(
                 ctx,
                 &format!(
