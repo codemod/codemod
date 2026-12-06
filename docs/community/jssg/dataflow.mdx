@@ -168,10 +168,10 @@ for (const body of root.root().findAll({ rule: { pattern: "req.body" } })) {
 const sinks = (uses.get(literal) ?? []).filter((e) => e.via === "jsx-attribute" || e.via === "jsx-child");
 ```
 
-A crawl goes on past `return` and `store` edges. A `return` edge's node is the function that
-returns the value, so from there the crawl follows where the function itself goes, which is not the
-value. To stop there, crawl once, then crawl again with the nodes the first crawl reached through
-`return` or `store` edges as `stopAt`.
+A `return` or `store` edge from `uses` has `stop: true`: a crawl keeps the edge and goes no further
+from it, because the next node is the function or the object, not the value. To follow a returned
+value out to the function's calls, or a stored value to the reads of the same property, crawl
+[`calls`](#across-calls-calls-and-returns) as well.
 
 Does the value reach a node? Crawl and ask the result: `(await crawl(uses, body)).has(target)`.
 
@@ -220,7 +220,7 @@ hops.
 ### Through properties
 
 `calls` and `returns` also link a property's stores to its reads, in other functions and files
-(JavaScript and TypeScript):
+(JavaScript, TypeScript and Python):
 
 | Lookup | From | To | `via` |
 | --- | --- | --- | --- |
@@ -244,6 +244,13 @@ receiver is (or, declared nowhere, the receiver is one class or object). A recei
 something else (`any`, an untyped parameter, an unresolved call, one of two classes), a getter or
 setter, or a method gets no edge: another class's `label`, or `x.label` on an unknown `x`, is never
 linked by name.
+
+In Python, an attribute is set by `obj.p = v` (`self.p = v` in any method) or a class attribute
+(`p = 0` in the class body), and the receiver is known when it is `self` in a method, a
+constructor call (`Store()`, also returned from a function), or a parameter or variable annotated
+with a class (`store: Store`). Python declares no attributes, so a read is linked to the stores on
+the nearest class up the bases that sets `p`: `self.label` in a subclass reads what the base
+class's `__init__` stored. A name that is a method there gets no edge.
 
 ## Who calls this: `callGraph(lang).callers`
 

@@ -95,9 +95,9 @@ declare module "codemod:semantic" {
    * `boundary` (sources only): the value comes from outside the analyzed
    * code (a parameter, an import, a global, `this`, a call result), so the
    * trail ends here. "Unknown", not "safe".
-   * `stop` (uses only): an argument the called function neither returns nor
-   * keeps, so the call's result doesn't carry the value; `crawl` keeps the
-   * edge and goes no further.
+   * `stop` (uses only): a `return` or `store` edge, or an argument the
+   * called function neither returns nor keeps (the call's result doesn't
+   * carry the value); `crawl` keeps the edge and goes no further.
    * `crossing` (`calls` and `returns` only): `"into"` a called function, or
    * `"out"` of a function to its callers.
    *
