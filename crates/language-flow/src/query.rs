@@ -4,7 +4,9 @@
 //! modules: an imported callee is resolved by the host, which is the same
 //! import/re-export resolution that answers go-to-definition.
 
-use crate::facts::{Accessor, CallFact, CalleeFact, FileFlow, MemberAccess, Name};
+use crate::facts::{
+    Accessor, CallFact, CalleeFact, DeclaredType, FileFlow, MemberAccess, Name, TypeName,
+};
 use crate::once::BuildOnce;
 use language_core::{
     ByteRange, CallEdgeKind, CallGraphDirection, CallGraphEntry, CallGraphFile, CallGraphOptions,
@@ -38,6 +40,17 @@ pub trait FlowHost: Sync {
         specifier: &str,
         export_name: &str,
     ) -> Option<(PathBuf, ByteRange)>;
+    /// [`Self::resolve_import`] for a type: prefers the module's type
+    /// declarations (a package's `types` entry, `foo.d.ts` beside `foo.js`)
+    /// over JavaScript that declares no types.
+    fn resolve_type_import(
+        &self,
+        from: &Path,
+        specifier: &str,
+        export_name: &str,
+    ) -> Option<(PathBuf, ByteRange)> {
+        self.resolve_import(from, specifier, export_name)
+    }
     /// The file a module specifier (in the file from) resolves to, for
     /// `require()`. None when it does not resolve to a workspace file.
     fn module_path(&self, _from: &Path, _specifier: &str) -> Option<PathBuf> {
@@ -418,6 +431,7 @@ pub fn mutations(
 type FunctionKey = (PathBuf, Option<u32>);
 
 /// Where a callee expression's value comes from.
+#[derive(Clone)]
 enum Origin {
     /// A function, class, object literal or call result.
     Node(PathBuf, Arc<FileFlow>, u32),
@@ -425,6 +439,19 @@ enum Origin {
     Instance(PathBuf, Arc<FileFlow>, u32),
     /// import * as ns from specifier, seen from a file.
     Namespace(PathBuf, String),
+    /// A value of a declared type that is not a class (an interface, a type
+    /// literal, a function type): index into `type_decls`.
+    Type(PathBuf, Arc<FileFlow>, u32),
+    /// A member declared without a body to run: a method signature, a
+    /// `declare class` or `.d.ts` method. Calling it gives its declared
+    /// return type; `this` is what it was found on.
+    Signature {
+        path: PathBuf,
+        flow: Arc<FileFlow>,
+        decl: u32,
+        member: u32,
+        this: Box<Origin>,
+    },
 }
 
 /// Follow a value back to the functions, classes and objects it may be,
@@ -486,12 +513,24 @@ fn origins(
             }
             FlowNodeKind::Import => {
                 if let Some(import) = flow.imports.get(&current) {
+                    let value = (!import.namespace)
+                        .then(|| host.resolve_import(path, &import.module, &import.name))
+                        .flatten();
+                    // A package's JavaScript declares no types: its `.d.ts`
+                    // says what it exports.
+                    let typed = (!import.namespace)
+                        .then(|| host.resolve_type_import(path, &import.module, &import.name))
+                        .flatten()
+                        .filter(|typed| value.as_ref() != Some(typed));
                     if import.namespace {
                         out.push(Origin::Namespace(path.to_path_buf(), import.module.clone()));
-                    } else if let Some((target, range)) =
-                        host.resolve_import(path, &import.module, &import.name)
-                    {
-                        origins_at(host, &target, range, seen, out);
+                    } else if value.is_some() || typed.is_some() {
+                        if let Some((target, range)) = value {
+                            origins_at(host, &target, range, seen, out);
+                        }
+                        if let Some((target, range)) = typed {
+                            origins_at(host, &target, range, seen, out);
+                        }
                     } else if let Some(specifier) =
                         host.submodule(path, &import.module, &import.name)
                     {
@@ -514,6 +553,10 @@ fn origins(
             stack.push(declared);
         }
         instance_origins(host, path, flow, current, seen, out);
+        // `q: QueryBuilder`, `declare const knex: Knex`.
+        if let Some(ty) = flow.value_types.get(&current) {
+            declared_origins(host, path, flow, ty, None, out);
+        }
         // `await import("./m")`, `import("./m").then((ns) => …)`: the
         // module's namespace (the promise of it stands for it too:
         // `.then(({ f }) => …)` destructures it).
@@ -628,6 +671,337 @@ fn instance_origins(
     }
 }
 
+/// Origins of the values of a declared type: a class's instances, or the
+/// declared type itself. `this` stands for `TypeName::This`.
+fn declared_origins(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    ty: &[TypeName],
+    this: Option<&Origin>,
+    out: &mut Vec<Origin>,
+) {
+    for name in ty {
+        if *name == TypeName::This {
+            out.extend(this.cloned());
+            continue;
+        }
+        for (decl_path, decl_flow, decl) in type_decls_of(host, path, flow, *name, 0) {
+            match decl_flow.type_decls[decl as usize].class_node {
+                Some(class) => out.push(Origin::Instance(decl_path, decl_flow, class)),
+                None => out.push(Origin::Type(decl_path, decl_flow, decl)),
+            }
+        }
+    }
+}
+
+/// Type aliases of aliases are followed this deep at most.
+const MAX_ALIAS_DEPTH: u32 = 8;
+
+/// The declarations a type name stands for, through imports and aliases.
+fn type_decls_of(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    name: TypeName,
+    depth: u32,
+) -> Vec<(PathBuf, Arc<FileFlow>, u32)> {
+    let (path, flow, decl) = match name {
+        TypeName::This => return Vec::new(),
+        TypeName::Local(decl) => (path.to_path_buf(), Arc::clone(flow), decl),
+        TypeName::Import(binding) => match imported_type(host, path, flow, binding) {
+            Some(found) => found,
+            None => return Vec::new(),
+        },
+    };
+    let alias = flow.type_decls[decl as usize].alias.clone();
+    match alias {
+        None => vec![(path, flow, decl)],
+        Some(Some(ty)) if depth < MAX_ALIAS_DEPTH => ty
+            .iter()
+            .flat_map(|name| type_decls_of(host, &path, &flow, *name, depth + 1))
+            .collect(),
+        Some(_) => Vec::new(),
+    }
+}
+
+/// The type declaration an import binding names, in the module's type
+/// declarations.
+fn imported_type(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    binding: u32,
+) -> Option<(PathBuf, Arc<FileFlow>, u32)> {
+    let import = flow.imports.get(&binding).filter(|i| !i.namespace)?;
+    let (target, range) = host.resolve_type_import(path, &import.module, &import.name)?;
+    let target_flow = host.flow(&target)?;
+    let decl = target_flow
+        .type_decls
+        .iter()
+        .position(|decl| decl.name_range == Some(range))?;
+    Some((target, target_flow, decl as u32))
+}
+
+/// What a call returns by declaration: the callee's declared return type,
+/// its type's call (or, for `new`, construct) signatures, a method
+/// signature's return type. Nothing when they do not say or disagree.
+fn declared_results(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    call: &CallFact,
+    out: &mut Vec<Origin>,
+) {
+    let mut callees = Vec::new();
+    callee_origins(host, path, flow, &call.callee, &mut callees);
+    for callee in &callees {
+        match callee {
+            Origin::Node(callee_path, callee_flow, node)
+                if !call.is_new
+                    && callee_flow.nodes[*node as usize].kind == FlowNodeKind::Function =>
+            {
+                if let Some(ty) = callee_flow.return_types.get(node) {
+                    declared_origins(host, callee_path, callee_flow, ty, None, out);
+                }
+            }
+            Origin::Type(type_path, type_flow, decl) => {
+                let decl = &type_flow.type_decls[*decl as usize];
+                let signatures = if call.is_new {
+                    &decl.constructs
+                } else {
+                    &decl.calls
+                };
+                if let Some(ty) = agreed(signatures) {
+                    declared_origins(host, type_path, type_flow, &ty, None, out);
+                }
+            }
+            Origin::Signature {
+                path: member_path,
+                flow: member_flow,
+                decl,
+                member,
+                this,
+            } if !call.is_new => {
+                let member = &member_flow.type_decls[*decl as usize].members[*member as usize];
+                if let Some(ty) = &member.ty {
+                    declared_origins(host, member_path, member_flow, ty, Some(this), out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The return type every signature agrees on. Overloads that return
+/// different types, called without picking one, are not known.
+fn agreed(signatures: &[(ByteRange, Option<DeclaredType>)]) -> Option<DeclaredType> {
+    let (_, first) = signatures.first()?;
+    let first = first.as_ref()?;
+    signatures
+        .iter()
+        .all(|(_, ty)| ty.as_ref() == Some(first))
+        .then(|| first.clone())
+}
+
+/// A member declared on a type (not inherited): a method gives its
+/// signature, a property the values of its type. True when one is declared.
+#[allow(clippy::too_many_arguments)]
+fn declared_member_here(
+    host: &dyn FlowHost,
+    this: &Origin,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    decl: u32,
+    property: &str,
+    is_static: bool,
+    out: &mut Vec<Origin>,
+) -> bool {
+    let mut declared = false;
+    for (index, member) in flow.type_decls[decl as usize].members.iter().enumerate() {
+        if &*member.name != property || member.is_static != is_static {
+            continue;
+        }
+        declared = true;
+        if member.kind == language_core::SymbolKind::Method {
+            out.push(Origin::Signature {
+                path: path.to_path_buf(),
+                flow: Arc::clone(flow),
+                decl,
+                member: index as u32,
+                this: Box::new(this.clone()),
+            });
+        } else if let Some(ty) = &member.ty {
+            declared_origins(host, path, flow, ty, Some(this), out);
+        }
+    }
+    declared
+}
+
+/// A member of a value of a declared type, else of the types it extends.
+#[allow(clippy::too_many_arguments)]
+fn type_member(
+    host: &dyn FlowHost,
+    this: &Origin,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    decl: u32,
+    property: &str,
+    depth: u32,
+    out: &mut Vec<Origin>,
+) {
+    if declared_member_here(host, this, path, flow, decl, property, false, out)
+        || depth >= MAX_CLASS_DEPTH
+    {
+        return;
+    }
+    for name in flow.type_decls[decl as usize].extends.clone() {
+        for (parent_path, parent_flow, parent) in type_decls_of(host, path, flow, name, 0) {
+            match parent_flow.type_decls[parent as usize].class_node {
+                Some(class) => class_signature(
+                    host,
+                    this,
+                    &parent_path,
+                    &parent_flow,
+                    class,
+                    property,
+                    depth + 1,
+                    out,
+                ),
+                None => type_member(
+                    host,
+                    this,
+                    &parent_path,
+                    &parent_flow,
+                    parent,
+                    property,
+                    depth + 1,
+                    out,
+                ),
+            }
+        }
+    }
+}
+
+/// A class member with no body to run (a `declare class` or `.d.ts`
+/// method, a field with only a type), else the nearest up its `extends`
+/// chain. Used when no method or field value was found.
+#[allow(clippy::too_many_arguments)]
+fn class_signature(
+    host: &dyn FlowHost,
+    this: &Origin,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    class: u32,
+    property: &str,
+    depth: u32,
+    out: &mut Vec<Origin>,
+) {
+    if let Some(&decl) = flow.class_types.get(&class) {
+        if declared_member_here(host, this, path, flow, decl, property, false, out) {
+            return;
+        }
+    }
+    if depth >= MAX_CLASS_DEPTH {
+        return;
+    }
+    for (parent_path, parent_flow, parent) in parent_classes(host, path, flow, class) {
+        class_signature(
+            host,
+            this,
+            &parent_path,
+            &parent_flow,
+            parent,
+            property,
+            depth + 1,
+            out,
+        );
+    }
+}
+
+/// The declared members a property access names on a declared type, else
+/// on the types it extends.
+fn type_definition(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    decl: u32,
+    name: &str,
+    depth: u32,
+    found: &mut Vec<SymbolLocation>,
+) {
+    let start = found.len();
+    for member in &flow.type_decls[decl as usize].members {
+        if &*member.name == name && !member.is_static {
+            found.push(SymbolLocation::new(
+                path.to_path_buf(),
+                member.name_range,
+                member.kind,
+                name.to_string(),
+            ));
+        }
+    }
+    if found.len() > start || depth >= MAX_CLASS_DEPTH {
+        return;
+    }
+    for parent in flow.type_decls[decl as usize].extends.clone() {
+        for (parent_path, parent_flow, parent) in type_decls_of(host, path, flow, parent, 0) {
+            match parent_flow.type_decls[parent as usize].class_node {
+                Some(class) => MemberLookup::new(host, name, false, found).visit(
+                    &parent_path,
+                    &parent_flow,
+                    class,
+                    depth + 1,
+                ),
+                None => type_definition(
+                    host,
+                    &parent_path,
+                    &parent_flow,
+                    parent,
+                    name,
+                    depth + 1,
+                    found,
+                ),
+            }
+        }
+    }
+}
+
+/// The declarations a member call lands on when it calls no workspace
+/// function: a method signature, a `declare class` or `.d.ts` method.
+/// (file, declaration, name). Nothing runs there, so a callees walk stops
+/// at them. A plain call of a `declare function` or a call signature gets
+/// no edge: it has no member, and no body.
+fn declared_targets(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    call: &CallFact,
+) -> Vec<(PathBuf, ByteRange, Option<Name>)> {
+    if call.is_jsx || call.is_new || !matches!(call.callee, CalleeFact::Member { .. }) {
+        return Vec::new();
+    }
+    let mut callees = Vec::new();
+    callee_origins(host, path, flow, &call.callee, &mut callees);
+    let mut found = Vec::new();
+    for callee in callees {
+        if let Origin::Signature {
+            path,
+            flow,
+            decl,
+            member,
+            ..
+        } = callee
+        {
+            let member = &flow.type_decls[decl as usize].members[member as usize];
+            found.push((path, member.range, Some(Name::clone(&member.name))));
+        }
+    }
+    found.sort_by(|a, b| (&a.0, a.1.start, a.1.end).cmp(&(&b.0, b.1.start, b.1.end)));
+    found.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
+    found
+}
+
 /// Calls whose returns are being followed nest at most this deep.
 const MAX_RETURN_DEPTH: usize = 8;
 
@@ -651,7 +1025,13 @@ fn returned_origins(
         return;
     };
     let call = &flow.calls[call as usize];
-    if call.is_new || call.is_jsx {
+    if call.is_jsx {
+        return;
+    }
+    if call.is_new {
+        // `new C()` of a workspace class is handled where its members are
+        // looked up; a construct signature says what other `new`s make.
+        declared_results(host, path, flow, call, out);
         return;
     }
     // f.bind(…) is f, with some arguments filled in.
@@ -697,6 +1077,9 @@ fn returned_origins(
             origins(host, &target_path, &target_flow, value, seen, out);
         }
     }
+    // What the callee is declared to return: a return type, a call
+    // signature, a method signature.
+    declared_results(host, path, flow, call, out);
     RETURNS_IN_PROGRESS.with(|calls| calls.borrow_mut().retain(|k| k != &key));
 }
 
@@ -1015,8 +1398,16 @@ fn member_origins(
 ) {
     match origin {
         Origin::Instance(path, flow, class) => {
+            let before = out.len();
             class_member(path, flow, *class, property, host, seen, out);
+            if out.len() == before {
+                class_signature(host, origin, path, flow, *class, property, 0, out);
+            }
         }
+        Origin::Type(path, flow, decl) => {
+            type_member(host, origin, path, flow, *decl, property, 0, out);
+        }
+        Origin::Signature { .. } => {}
         Origin::Namespace(from, specifier) => {
             if let Some((target, range)) = host.resolve_import(from, specifier, property) {
                 origins_at(host, &target, range, seen, out);
@@ -1060,6 +1451,7 @@ fn member_origins(
                     for class in &classes {
                         if let Origin::Node(class_path, class_flow, class_node) = class {
                             if class_flow.nodes[*class_node as usize].kind == FlowNodeKind::Class {
+                                let before = out.len();
                                 class_member(
                                     class_path,
                                     class_flow,
@@ -1069,6 +1461,23 @@ fn member_origins(
                                     seen,
                                     out,
                                 );
+                                if out.len() == before {
+                                    let this = Origin::Instance(
+                                        class_path.clone(),
+                                        Arc::clone(class_flow),
+                                        *class_node,
+                                    );
+                                    class_signature(
+                                        host,
+                                        &this,
+                                        class_path,
+                                        class_flow,
+                                        *class_node,
+                                        property,
+                                        0,
+                                        out,
+                                    );
+                                }
                             }
                         }
                     }
@@ -1100,6 +1509,10 @@ pub fn member_definition(
 ) -> Option<SymbolLocation> {
     let owners = member_owners(host, path, flow, access.receiver);
     let mut found = declarations_on(host, &owners.owners, &access.name);
+    for (path, flow, decl) in owners.types {
+        type_definition(host, &path, &flow, decl, &access.name, 0, &mut found);
+    }
+    sort_declarations(&mut found);
     if found.len() == 1 {
         found.pop()
     } else {
@@ -1120,6 +1533,7 @@ pub(crate) struct Owner {
 /// What a receiver may be, as member owners.
 pub(crate) struct Owners {
     pub owners: Vec<Owner>,
+    types: Vec<(PathBuf, Arc<FileFlow>, u32)>,
     /// Some origin of the receiver is not an owner (a function, an array, a
     /// namespace, a call with no workspace callee): the owners may not be
     /// all it is.
@@ -1143,6 +1557,7 @@ pub(crate) fn member_owners(
         &mut receivers,
     );
     let mut owners = Vec::new();
+    let mut types = Vec::new();
     let mut partial = receivers.is_empty();
     for origin in receivers {
         match origin {
@@ -1206,10 +1621,18 @@ pub(crate) fn member_owners(
                 }
                 _ => partial = true,
             },
-            Origin::Namespace(_, _) => partial = true,
+            Origin::Type(path, flow, decl) => {
+                types.push((path, flow, decl));
+                partial = true;
+            }
+            Origin::Namespace(_, _) | Origin::Signature { .. } => partial = true,
         }
     }
-    Owners { owners, partial }
+    Owners {
+        owners,
+        types,
+        partial,
+    }
 }
 
 /// The declarations of `name` on the owners (up their `extends` chains),
@@ -1224,11 +1647,15 @@ fn declarations_on(host: &dyn FlowHost, owners: &[Owner], name: &str) -> Vec<Sym
             0,
         );
     }
+    sort_declarations(&mut found);
+    found
+}
+
+fn sort_declarations(found: &mut Vec<SymbolLocation>) {
     found.sort_unstable_by(|a, b| {
         (&a.file_path, a.range.start, a.range.end).cmp(&(&b.file_path, b.range.start, b.range.end))
     });
     found.dedup();
-    found
 }
 
 /// Which member slot a property access reads or writes, when that is
@@ -1258,7 +1685,9 @@ pub(crate) fn member_key(
     receiver: u32,
     name: &Name,
 ) -> Option<MemberKey> {
-    let Owners { owners, partial } = member_owners(host, path, flow, receiver);
+    let Owners {
+        owners, partial, ..
+    } = member_owners(host, path, flow, receiver);
     if partial || owners.is_empty() {
         return None;
     }
@@ -2118,7 +2547,30 @@ fn callees(
                 continue;
             }
             let mut targets = call_targets(host, &path, &flow, call);
-            if targets.is_empty() {
+            // No workspace function: a declaration it lands on (a `.d.ts`
+            // method, a `declare function`), where the walk stops.
+            let declared = if targets.is_empty() {
+                declared_targets(host, &path, &flow, call)
+            } else {
+                Vec::new()
+            };
+            for (target_path, range, name) in &declared {
+                let entry = CallGraphEntry {
+                    range: *range,
+                    name: name.as_deref().map(str::to_string),
+                    resolved: true,
+                    via: unresolved_kind(call),
+                    depth: depth + 1,
+                    call_site: Some((path.clone(), call.range)),
+                    callee: None,
+                    declaration: None,
+                };
+                if !entries.push(target_path, entry) {
+                    truncated = true;
+                    break 'walk;
+                }
+            }
+            if targets.is_empty() && declared.is_empty() {
                 let unresolved = CallGraphEntry {
                     range: call.range,
                     name: Some(call.callee_text.to_string()),

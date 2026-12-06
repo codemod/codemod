@@ -1126,6 +1126,41 @@ impl AccurateAnalyzer {
         self.target_definition(target, DefinitionKind::External)
     }
 
+    /// The type declarations for a JavaScript module: `foo.d.ts` beside
+    /// `foo.js`, else the `types` (or `typings`) entry of the package it is
+    /// in. None for a TypeScript module, or when there are none.
+    fn declaration_file(&self, module: &Path) -> Option<PathBuf> {
+        let name = module.file_name()?.to_str()?;
+        let (stem, declaration) = [
+            (".mjs", ".d.mts"),
+            (".cjs", ".d.cts"),
+            (".jsx", ".d.ts"),
+            (".js", ".d.ts"),
+        ]
+        .into_iter()
+        .find_map(|(ext, declaration)| Some((name.strip_suffix(ext)?, declaration)))?;
+        let exists = |path: &Path| self.read_file(path).is_ok();
+        let beside = module.with_file_name(format!("{stem}{declaration}"));
+        if exists(&beside) {
+            return Some(beside);
+        }
+        // The package the file is in, inside node_modules or the workspace.
+        let mut dir = module.parent();
+        for _ in 0..8 {
+            let current = dir?;
+            if let Ok(text) = self.read_file(&current.join("package.json")) {
+                let json: serde_json::Value = serde_json::from_str(&text).ok()?;
+                let entry = ["types", "typings"]
+                    .iter()
+                    .find_map(|field| json.get(*field).and_then(|v| v.as_str()))?;
+                let path = current.join(entry.trim_start_matches("./"));
+                return exists(&path).then_some(path);
+            }
+            dir = current.parent();
+        }
+        None
+    }
+
     /// The workspace package a file belongs to: the nearest `package.json`
     /// at or below the workspace root, read through the analyzer's
     /// filesystem. None outside any package.
@@ -2098,6 +2133,35 @@ impl FlowHost for AccurateAnalyzer {
             });
         self.import_targets.write().insert(key, found.clone());
         found
+    }
+
+    fn resolve_type_import(
+        &self,
+        from: &Path,
+        specifier: &str,
+        export_name: &str,
+    ) -> Option<(PathBuf, ByteRange)> {
+        let module = self.resolve_module(specifier, from).ok()?;
+        let Some(declarations) = self.declaration_file(&module) else {
+            return self.resolve_import(from, specifier, export_name);
+        };
+        // Cached with the value imports, under a name no export has.
+        let key = (
+            from.parent().unwrap_or(&self.workspace_root).to_path_buf(),
+            specifier.to_string(),
+            format!("\0type {export_name}"),
+        );
+        if let Some(found) = self.import_targets.read().get(&key) {
+            return found.clone();
+        }
+        let found = self
+            .resolve_export(&declarations, export_name, &mut HashSet::new())
+            .map(|target| match target {
+                ExportTarget::Symbol { path, symbol } => (path, symbol.range),
+                ExportTarget::Site { path, range, .. } => (path, range),
+            });
+        self.import_targets.write().insert(key, found.clone());
+        found.or_else(|| self.resolve_import(from, specifier, export_name))
     }
 
     fn module_path(&self, from: &Path, specifier: &str) -> Option<PathBuf> {

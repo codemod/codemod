@@ -145,6 +145,80 @@ pub struct MemberAccess {
     pub receiver: u32,
 }
 
+/// A type name the declared-type lookups can follow (see
+/// [`FileFlow::type_decls`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TypeName {
+    /// A declaration in this file: index into [`FileFlow::type_decls`].
+    Local(u32),
+    /// An imported name: the import binding's node.
+    Import(u32),
+    /// `this`: the type the member was found on.
+    This,
+}
+
+/// A declared type, one name per part of a union. A type with any part the
+/// lookups cannot follow (`any`, a type parameter, a conditional type, a
+/// global) is not recorded at all.
+pub type DeclaredType = Box<[TypeName]>;
+
+/// A member declared on a type: a method or property signature, or a class
+/// member. Overloads of one method are one member.
+#[derive(Debug)]
+pub struct TypeMember {
+    pub name: Name,
+    pub name_range: ByteRange,
+    /// The whole signature or member (what a call-graph edge points at).
+    pub range: ByteRange,
+    pub kind: language_core::SymbolKind,
+    pub is_static: bool,
+    /// A method's return type, a property's type. None when not known, or
+    /// when overloads disagree.
+    pub ty: Option<DeclaredType>,
+}
+
+/// A type declaration: an interface, a type alias, a type literal, a
+/// function type, a class (with or without bodies), or a `declare
+/// function`'s signatures. Declarations only: nothing here runs.
+#[derive(Debug)]
+pub struct TypeDecl {
+    pub name: Option<Name>,
+    /// The declared name, which an import of it resolves to. None for a
+    /// type literal or function type written in place.
+    pub name_range: Option<ByteRange>,
+    pub range: ByteRange,
+    /// For a class: its node. Its instances are looked up as the class's.
+    pub class_node: Option<u32>,
+    /// `type A = B | C`: the type it names, followed instead of members.
+    /// `Some(None)` when that type is not known.
+    pub alias: Option<Option<DeclaredType>>,
+    pub members: Vec<TypeMember>,
+    /// Call signatures, by their range: what calling a value of this type
+    /// returns (None: not known).
+    pub calls: Vec<(ByteRange, Option<DeclaredType>)>,
+    /// Construct signatures: what `new` on a value of this type makes.
+    pub constructs: Vec<(ByteRange, Option<DeclaredType>)>,
+    /// `interface A extends B, C`.
+    pub extends: Vec<TypeName>,
+}
+
+impl TypeDecl {
+    /// A declaration at range with nothing in it yet.
+    pub fn new(range: ByteRange) -> Self {
+        TypeDecl {
+            name: None,
+            name_range: None,
+            range,
+            class_node: None,
+            alias: None,
+            members: Vec::new(),
+            calls: Vec::new(),
+            constructs: Vec::new(),
+            extends: Vec::new(),
+        }
+    }
+}
+
 /// Value-flow facts for one module.
 #[derive(Debug, Default)]
 pub struct FileFlow {
@@ -182,6 +256,16 @@ pub struct FileFlow {
     /// Binding, field or function -> annotated class's constructor binding.
     /// A call/return hint, not an edge in the public value-flow graph.
     pub instance_types: FxHashMap<u32, u32>,
+    /// Declared types (see [`TypeDecl`]). Only call and member resolution
+    /// reads them; they add no value-flow edges.
+    pub type_decls: Vec<TypeDecl>,
+    /// Class node -> its entry in `type_decls`.
+    pub class_types: FxHashMap<u32, u32>,
+    /// A binding -> its declared type (`q: QueryBuilder`, `declare const
+    /// knex: Knex`, a `declare function`'s signatures).
+    pub value_types: FxHashMap<u32, DeclaredType>,
+    /// A function's node -> its declared return type.
+    pub return_types: FxHashMap<u32, DeclaredType>,
     /// `require("m")` call node -> "m".
     pub requires: FxHashMap<u32, String>,
     /// CommonJS exports: `module.exports = v` (None) and `exports.f = v`,
@@ -336,6 +420,20 @@ impl FileFlow {
                 .sum::<usize>()
             + map(self.instance_types.capacity(), 8)
             + map(self.class_receivers.capacity(), 12)
+            + self.type_decls.capacity() * size_of::<TypeDecl>()
+            + self
+                .type_decls
+                .iter()
+                .map(|decl| {
+                    decl.members.capacity() * size_of::<TypeMember>()
+                        + (decl.calls.capacity() + decl.constructs.capacity())
+                            * size_of::<(ByteRange, Option<DeclaredType>)>()
+                        + decl.extends.capacity() * size_of::<TypeName>()
+                })
+                .sum::<usize>()
+            + map(self.class_types.capacity(), 8)
+            + map(self.value_types.capacity(), 20)
+            + map(self.return_types.capacity(), 20)
             + map(self.model_edges.capacity(), 8)
             + map(self.not_values.capacity(), 8)
             + map(self.field_accesses.capacity(), 32)
