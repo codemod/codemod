@@ -217,6 +217,34 @@ instances of the same struct share a slot; same-named fields on different struct
 fields do not match. Struct destructuring and struct update syntax (`..other`) do not add these
 hops.
 
+### Through properties
+
+`calls` and `returns` also link a property's stores to its reads, in other functions and files
+(JavaScript and TypeScript):
+
+| Lookup | From | To | `via` |
+| --- | --- | --- | --- |
+| `calls` (with `uses`) | A value stored in `o.p` (or the store itself) | Every read of the same `p` | `property` |
+| `returns` (with `sources`) | A read `o.p` | Every place the same `p` is set | `store` |
+
+A place `p` is set is `o.p = v`, a class field initializer (`p = []`), an object literal property
+(`{ p: v }`) or a constructor parameter property (`constructor(private p: T)`). These edges have no
+`crossing`.
+
+```ts
+const { sources, returns } = dataflow("typescript");
+// Where is this.label set, and from what? Back to the callers' arguments.
+const origins = await crawl([sources, returns], read);
+```
+
+Two accesses are "the same `p`" only when both receivers are known: `this` in a class's methods,
+a variable holding an object literal, a class or `new C()`, or a parameter or field typed with a
+class (`store: Store`), through imports. A read is linked when `p` has one declaration on what the
+receiver is (or, declared nowhere, the receiver is one class or object). A receiver that may be
+something else (`any`, an untyped parameter, an unresolved call, one of two classes), a getter or
+setter, or a method gets no edge: another class's `label`, or `x.label` on an unknown `x`, is never
+linked by name.
+
 ## Who calls this: `callGraph(lang).callers`
 
 One edge per call. `node` is the calling function (or the call, for module top-level code), `site`
