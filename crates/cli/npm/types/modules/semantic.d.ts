@@ -116,7 +116,11 @@ declare module "codemod:semantic" {
   /**
    * `dataflow(lang)`: where a value comes from one hop back, and where it goes
    * one hop on. `sources` and `uses` stay in the function; `calls` (with
-   * `uses`) and `returns` (with `sources`) are the hops across calls:
+   * `uses`) and `returns` (with `sources`) are the hops across calls, and
+   * through properties: a stored value to the reads of the same member
+   * (`via: "property"`), a read `o.p` to where that member is set
+   * (`via: "store"`), only when both receivers are known to be the same
+   * class or object:
    *
    * ```ts
    * const { uses, calls } = dataflow("typescript");
