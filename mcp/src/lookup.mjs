@@ -79,7 +79,8 @@ export async function runLookup(tool, args, config) {
   const decls = meta?.declarations?.length && tool !== "definition"
     ? ` of ${meta.declarations.slice(0, 3).map((d) => `${d.path}:${d.line}`).join(", ")}${meta.declarations.length > 3 ? ` (+${meta.declarations.length - 3})` : ""}`
     : "";
-  const label = { definition: "definitions", references: "references", callers: "call sites", grep: "matching lines", outline: "declarations" }[tool];
+  const plural = { definition: "definitions", references: "references", callers: "call sites", grep: "matching lines", outline: "declarations" }[tool];
+  const label = total === 1 ? { definition: "definition", references: "reference", callers: "call site", grep: "matching line", outline: "declaration" }[tool] : plural;
   const where = tool === "outline" ? ` in ${value}` : ` of ${q(value)}`;
   lines.push(`${total} ${label}${where}${decls}${scope}${total > rows.length ? ` (showing ${offset + 1}-${offset + rows.length})` : ""}`);
   for (const r of rows) lines.push(rowLine(tool, r));

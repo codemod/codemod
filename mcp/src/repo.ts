@@ -431,7 +431,16 @@ async function lookup(mode: "def" | "refs" | "callers", query: string, options: 
   const sel = (glob: string) => (isLoc ? { include: path } : { include: options.glob ?? glob, exclude, containing: want });
   const outputs: any[] = [];
   const failures: any[] = [];
-  if (runPy) {
+  if (mode === "def" && !isLoc) {
+    // Declarations by name are syntax only: no semantic provider to start (much faster).
+    const r = await step(
+      `def ${query}`,
+      forEachFile(sel(CODE_GLOB) as never, (file) => lookupFile(file, null, mode, isLoc, path, line, col, want)),
+    );
+    outputs.push(...(r.outputs as any[]));
+    failures.push(...((r.failures as any[]) ?? []));
+  }
+  if (runPy && !(mode === "def" && !isLoc)) {
     const r = await step(
       `${mode} ${query} (python)`,
       forEachFile(sel(PY_GLOB) as never, (file) => (/\.pyi?$/.test(file.path) ? lookupFile(file, symbols("python"), mode, isLoc, path, line, col, want) : undefined)),
@@ -439,7 +448,7 @@ async function lookup(mode: "def" | "refs" | "callers", query: string, options: 
     outputs.push(...(r.outputs as any[]));
     failures.push(...((r.failures as any[]) ?? []));
   }
-  if (runJs) {
+  if (runJs && !(mode === "def" && !isLoc)) {
     const r = await step(
       `${mode} ${query} (js/ts)`,
       forEachFile(sel(JS_GLOB) as never, (file) => (/\.pyi?$/.test(file.path) ? undefined : lookupFile(file, symbols("typescript"), mode, isLoc, path, line, col, want))),
@@ -482,13 +491,42 @@ async function lookup(mode: "def" | "refs" | "callers", query: string, options: 
         rows.push(groups.length > 1 ? { ...row, of: `${g.decl.path}:${g.decl.line}` } : { ...row });
       }
     }
-    if (mode === "callers") rows = rows.filter((row) => row.kind === "call" || row.kind === "jsx");
+    // Declarations found, but no semantic reference (TS class members used as `this.x`, Python
+    // attributes): fall back to whole-word text matches, labelled as such.
+    if (groups.length && !rows.some((row) => row.kind !== "definition") && !isLoc) {
+      const word = want;
+      const t = await step(
+        `${mode} ${query} (text fallback)`,
+        forEachFile({ include: options.glob ?? CODE_GLOB, exclude, containing: word } as never, (file) => {
+          const re = new RegExp(`(^|[^\\w$])${word.replace(/[$]/g, "\\$")}(?![\\w$])`);
+          const out: any[] = [];
+          file.text.split("\n").forEach((l: string, i: number) => {
+            if (!re.test(l)) return;
+            const call = new RegExp(`${word.replace(/[$]/g, "\\$")}\\s*\\(`).test(l);
+            out.push({ path: file.path, line: i + 1, col: l.search(re) + 2, text: l.trim().slice(0, 200), kind: call ? "text-call" : "text" });
+          });
+          return out.length ? out : undefined;
+        }),
+      );
+      const declKeys = new Set(meta.declarations.map((d: any) => `${d.path}:${d.line}`));
+      const textRows = (t.outputs as any[][]).flat().filter((row) => !declKeys.has(`${row.path}:${row.line}`));
+      if (textRows.length) {
+        rows = [...rows, ...textRows.map((row) => ({ ...row }))];
+        notes.push(`semantic analysis found no references for this declaration (members used as this.x / obj.x and dynamic access are not resolved yet), so these are whole-word text matches: check each`);
+      }
+    }
+    const refCount = rows.filter((row) => row.kind !== "definition").length;
+    if (mode === "callers") rows = rows.filter((row) => row.kind === "call" || row.kind === "jsx" || row.kind === "text-call");
     const files = new Set(rows.map((row) => row.path));
-    meta.scope = files.size > 1 ? "cross-file (semantic)" : "semantic, all results in one file";
+    const textOnly = rows.length > 0 && rows.every((row) => row.kind === "definition" || row.kind.startsWith("text"));
+    meta.scope = !rows.length ? "none found" : textOnly ? "text matches (semantic found none)" : files.size > 1 ? "cross-file (semantic)" : "semantic, all results in one file";
+    if (mode === "callers" && !rows.length && refCount) {
+      notes.push(`no call sites, but ${refCount} other reference(s), e.g. passed as a value (onClick={this.f}, callbacks) or imported: use refs/references to see them`);
+    }
     if (!groups.length) {
       notes.push(`no declaration of '${query}' in JS/TS/Python files of the target; try repo.grep(${JSON.stringify(query)}) for text matches`);
       meta.scope = "none";
-    } else if (files.size <= 1 && rows.length) {
+    } else if (files.size === 1 && rows.length > 1) {
       notes.push(`every ${mode === "callers" ? "call" : "reference"} found is in ${[...files][0]}; uses through dynamic access (getattr, obj[name], untyped receivers) are not found`);
     }
     if (mode === "callers") notes.push("callers = references in call position (f(), obj.f(), new F(), <F />); method calls on receivers the checker can't type are missed");

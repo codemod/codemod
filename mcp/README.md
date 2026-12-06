@@ -1,16 +1,20 @@
 # codemod MCP v2: prototype
 
-A local MCP server with two tools:
+A local MCP server, in three profiles (`CODEMOD_MCP_PROFILE`: `codefirst`, `lookup`, `bench`; see
+[PROFILES.md](./PROFILES.md)). Every profile has:
 
-- **`search({ query })`**: how the agent learns the APIs. Searches the 2.1 type declarations
-  (`crates/cli/npm/types/modules/*.d.ts`), the `repo.*` helpers and `docs/community/**`. It
-  returns signatures, short docs, docs sections and one example.
+- **`api_docs({ query })`** (was `search`): the Codemod API reference. Searches the 2.1 type
+  declarations (`crates/cli/npm/types/modules/*.d.ts`), the `repo.*` helpers, `docs/community/**`
+  and the cookbook (`docs/cookbook/`: 25 recipes and worked examples per API). It does not search
+  the codebase: a code question gets a pointer and a ready-to-run `forEachFile` snippet.
 - **`execute({ code, target, apply?, sandbox?, allow?, approve?, resume? })`**: runs the agent's
   code as the body of a workflow's `main` in the 2.1 workflow runtime (`codemod workflow run`).
   It returns `output`, logs, notices, errors and the diff, one per file. Three modes:
   - **Dry run** (the default): nothing is written.
   - **Sandbox**: changes go to a throwaway copy, and commands run there.
   - **Apply**: writes to the target.
+- **`definition`, `references`, `callers`, `grep`, `outline`** (`lookup` and `bench` only): plain-argument
+  lookups with compact `path:line: text` answers, each ending with the same query for `execute`.
 
 The aim is for this server to replace an agent's built-in file and shell tools for **coding work
 in a repository**: reading and searching code, navigating symbols, editing source and config,
@@ -20,7 +24,7 @@ files outside a repo are out of scope; the built-in tools stay for those.
 `execute_cloud` (same runtime and APIs, run in Codemod's cloud over its index) is not built. Its
 seam is in `src/server.mjs`: the tool is registered only when a signed-in session exists.
 [INVENTORY.md](./INVENTORY.md) maps every tool of the legacy MCP and the current remote MCP onto
-`search`, `execute` or `execute_cloud`.
+`search` (now `api_docs`), `execute` or `execute_cloud`.
 
 ## Where it lives and why
 
@@ -41,7 +45,9 @@ CODEMOD_CLI=/path/to/codemod-2.1 node src/server.mjs        # stdio MCP server
 | --- | --- |
 | `CODEMOD_CLI` | The `codemod` binary (2.1 or later). Default: `codemod` on `PATH`. |
 | `CODEMOD_MCP_STATE_DIR` | Generated workflows and the run store for apply runs. Default: `<tmpdir>/codemod-mcp`. |
-| `CODEMOD_MCP_REPO` | The codemod checkout whose types and docs `search` indexes. Default: this repo. |
+| `CODEMOD_MCP_REPO` | The codemod checkout whose types, docs and cookbook `api_docs` and the instructions use. Default: this repo. |
+| `CODEMOD_MCP_PROFILE` | `codefirst` (default), `lookup` or `bench`. |
+| `CODEMOD_MCP_TARGET` | Default `target` for calls that give none. Default: the server's working directory. |
 
 As an MCP server entry: `{ "command": "node", "args": ["<repo>/mcp/src/server.mjs"], "env": { "CODEMOD_CLI": "…" } }`.
 
@@ -55,16 +61,15 @@ CODEMOD_CLI=/path/to/codemod-2.1 node test/smoke-rename.mjs <scratch codemod-app
 
 ## Instructions
 
-The server's `instructions` (OpenCode puts them in the system prompt) live in
-[`src/instructions.md`](./src/instructions.md), about 6k characters:
-- when to start with codemod instead of grep, and what grep is still fine for;
-- how to call the two tools;
-- five worked examples: references through aliases and barrels, a rename, a positional-args
-  migration, testing it in a sandbox, and a reach question;
-- gotchas.
+The server's `instructions` (put in the agent's system prompt) are built at start-up from
+`src/instructions/frame.md`, the profile's section (`codefirst.md`, `lookup.md`, `bench.md`) and
+recipes 1, 5, 8, 11, 19, 22 and 23 of `docs/cookbook/`, about 2,500 words:
+- when to use `execute` (a rule of thumb) and how to call it;
+- a `forEachFile` search (text plus a structural match) as the first example;
+- the `repo.*` helpers (`codefirst`) or the lookup tools (`lookup`, `bench`);
+- the recipes, an API orientation and gotchas.
 
-`test/client.mjs` runs every example on a fixture with an alias import, a barrel and an unrelated
-same-name local, so they can't drift from the API.
+`test/client.mjs` runs the first example and checks the shape for every profile.
 
 ## `execute`
 
@@ -220,7 +225,7 @@ without running anything. Each page carries `next` (the arguments for the follow
 These are taken from `test/client.mjs`, and every call passes.
 
 ```text
-→ search { query: "find all callers of a function" }
+→ api_docs { query: "find all callers of a function" }
 ← semantic.callGraph, semantic.dataflow, … + docs/community/jssg/dataflow.mdx#who-calls-this-callgraph-lang-callers-
 
 → execute { target, code:
@@ -363,7 +368,7 @@ from several test runs, some with other heavy work on this Mac:
 | `execute` trivial read, mid-size repo | 0.19–0.28 s |
 | `execute` `semantic.callGraph` callers for 5 functions, mid-size repo | 0.23–0.45 s |
 | `execute` sandbox: edit + `npm test` + git status, fixture | 1.0 s (sandbox 0.09 s) |
-| `search` | ≤ 0.06 s |
+| `api_docs` | ≤ 0.06 s |
 
 The trackActivity rename on a scratch copy of codemod-app, one call per step, run with
 `test/smoke-rename.mjs`. "Before" is the server at f6120822; "after" is this one:
