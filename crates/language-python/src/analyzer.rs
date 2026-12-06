@@ -12,10 +12,14 @@ use language_core::{
     ReferencesResult, SymbolKind, SymbolLocation,
 };
 use parking_lot::{Mutex, RwLock};
+use ruff_db::files::File;
+use ruff_db::parsed::parsed_module;
 use ruff_db::source::source_text;
 use ruff_db::system::SystemPathBuf;
-use ruff_text_size::TextSize;
-use std::collections::HashMap;
+use ruff_python_ast::visitor::{walk_stmt, Visitor};
+use ruff_python_ast::Stmt;
+use ruff_text_size::{Ranged, TextRange, TextSize};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use ty_ide::{goto_definition, goto_references};
@@ -366,18 +370,18 @@ impl WorkspaceScopeAnalyzer {
             })?;
 
         let offset = TextSize::from(range.start);
-        let refs = goto_references(&db, file, offset, true);
+        let refs = references_through_aliases(&db, file, offset);
 
         let mut result = ReferencesResult::new();
 
         if let Some(reference_list) = refs {
             let mut file_refs: HashMap<PathBuf, Vec<SymbolLocation>> = HashMap::new();
 
-            for ref_target in reference_list {
-                let ref_path = PathBuf::from(ref_target.file().path(&db).as_str());
-                let ref_range = text_range_to_byte_range(ref_target.range());
+            for (ref_file, ref_range) in reference_list {
+                let ref_path = PathBuf::from(ref_file.path(&db).as_str());
+                let ref_range = text_range_to_byte_range(ref_range);
 
-                let ref_content = source_text(&db, ref_target.file()).to_string();
+                let ref_content = source_text(&db, ref_file).to_string();
                 let name = ref_content
                     .get(ref_range.start as usize..ref_range.end as usize)
                     .unwrap_or("")
@@ -418,6 +422,80 @@ impl std::fmt::Debug for WorkspaceScopeAnalyzer {
             .field("file_count", &self.file_contents.read().len())
             .finish()
     }
+}
+
+/// References of the name at `offset`, followed through import aliases:
+/// `from m import x as y` binds `y` to `x`, so the uses of `y` are uses of
+/// `x`'s definition, and a use of `y` reaches `x`'s other references. ty's
+/// own references stop at the alias, in both directions.
+fn references_through_aliases(
+    db: &PythonSemanticDb,
+    file: File,
+    offset: TextSize,
+) -> Option<Vec<(File, TextRange)>> {
+    // Enough for chains of re-imports under new names; a real program has few.
+    const MAX_QUERIES: usize = 64;
+    let mut aliases: HashMap<File, Vec<(TextRange, TextRange)>> = HashMap::new();
+    let mut asked: HashSet<(File, TextSize)> = HashSet::new();
+    let mut queue = vec![(file, offset)];
+    let mut seen: HashSet<(File, TextRange)> = HashSet::new();
+    let mut found = Vec::new();
+    let mut any = false;
+    while let Some((at_file, at)) = queue.pop() {
+        if asked.len() >= MAX_QUERIES || !asked.insert((at_file, at)) {
+            continue;
+        }
+        let Some(list) = goto_references(db, at_file, at, true) else {
+            continue;
+        };
+        any = true;
+        for target in list {
+            let (ref_file, ref_range) = (target.file(), target.range());
+            if !seen.insert((ref_file, ref_range)) {
+                continue;
+            }
+            found.push((ref_file, ref_range));
+            let pairs = aliases
+                .entry(ref_file)
+                .or_insert_with(|| import_aliases(db, ref_file));
+            for &(name, asname) in pairs.iter() {
+                if name == ref_range {
+                    queue.push((ref_file, asname.start()));
+                } else if asname == ref_range {
+                    // ty answers `x` in `x as y` with `y`'s uses: ask at
+                    // the definition `x` names instead.
+                    let defs = goto_definition(db, ref_file, name.start());
+                    for def in defs.into_iter().flat_map(|d| d.value) {
+                        queue.push((def.file(), def.focus_range().start()));
+                    }
+                }
+            }
+        }
+    }
+    any.then_some(found)
+}
+
+/// Each `from m import x as y` in `file`, anywhere in it: (`x`, `y`).
+fn import_aliases(db: &PythonSemanticDb, file: File) -> Vec<(TextRange, TextRange)> {
+    struct Aliases(Vec<(TextRange, TextRange)>);
+    impl<'a> Visitor<'a> for Aliases {
+        fn visit_stmt(&mut self, stmt: &'a Stmt) {
+            if let Stmt::ImportFrom(import) = stmt {
+                for alias in &import.names {
+                    if let Some(asname) = &alias.asname {
+                        if asname.id != alias.name.id {
+                            self.0.push((alias.name.range(), asname.range()));
+                        }
+                    }
+                }
+            }
+            walk_stmt(self, stmt);
+        }
+    }
+    let parsed = parsed_module(db, file).load(db);
+    let mut found = Aliases(Vec::new());
+    found.visit_body(&parsed.syntax().body);
+    found.0
 }
 
 /// Cache statistics.
