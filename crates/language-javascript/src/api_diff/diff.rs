@@ -731,7 +731,7 @@ impl Differ {
 }
 
 /// How alike two declarations are, from 0 to 1.
-fn likeness(a: &ApiEntry, b: &ApiEntry) -> f32 {
+pub(super) fn likeness(a: &ApiEntry, b: &ApiEntry) -> f32 {
     if a.body.is_some() && a.body == b.body {
         return 1.0;
     }

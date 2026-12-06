@@ -44,7 +44,7 @@ fn globs(patterns: &[String]) -> Result<GlobSet, String> {
     builder.build().map_err(|error| error.to_string())
 }
 
-fn git(repo: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+pub(super) fn git(repo: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let output = Command::new("git")
         .args(args)
         .current_dir(repo)
@@ -145,7 +145,10 @@ pub fn read_files(
 }
 
 /// Reads the blobs with one `git cat-file --batch`.
-fn cat_blobs(repo: &Path, blobs: &[(String, String)]) -> Result<Vec<SourceFile>, String> {
+pub(super) fn cat_blobs(
+    repo: &Path,
+    blobs: &[(String, String)],
+) -> Result<Vec<SourceFile>, String> {
     if blobs.is_empty() {
         return Ok(Vec::new());
     }

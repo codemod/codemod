@@ -32,6 +32,160 @@ fn write(dir: &Path, files: &[(&str, &str)]) {
     }
 }
 
+use super::timeline::{timeline, EventKind, TimelineOptions};
+
+fn commit(dir: &Path, tag: &str) {
+    git(dir, &["add", "-A"]);
+    git(dir, &["commit", "-q", "-m", tag]);
+    git(dir, &["tag", tag]);
+}
+
+#[test]
+fn timeline_follows_a_private_symbol_through_an_existing_destination_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "-b", "main"]);
+    write(
+        root,
+        &[
+            ("src/a.ts", "// empty"),
+            ("src/b.ts", "export const unrelated = 1;"),
+        ],
+    );
+    commit(root, "baseline");
+
+    let old = "function charge(n: number): number { return n * 19; }";
+    let new = "function chargeAll(n: number): number { return n * 19; }";
+    write(root, &[("src/a.ts", old)]);
+    commit(root, "birth");
+    write(root, &[("README", "not a relevant commit")]);
+    commit(root, "noise");
+    write(
+        root,
+        &[("src/a.ts", &format!("{old}\nexport {{ charge as bill }};"))],
+    );
+    commit(root, "exported");
+    write(
+        root,
+        &[
+            ("src/a.ts", "// retained"),
+            (
+                "src/b.ts",
+                &format!("export const unrelated = 1;\n{new}\nexport {{ chargeAll as bill }};"),
+            ),
+        ],
+    );
+    commit(root, "moved");
+    write(root, &[("src/b.ts", "export const unrelated = 1;\nfunction chargeAll(n: number, fee = 0): number { return n * 19 + fee; }\nexport { chargeAll as bill };")]);
+    commit(root, "signature");
+    write(root, &[("src/b.ts", "export const unrelated = 1;\nfunction chargeAll(n: number, fee = 0): number { return n * 19 + fee; }")]);
+    commit(root, "private");
+    write(root, &[("src/b.ts", "export const unrelated = 1;")]);
+    commit(root, "deleted");
+    // Timeline must not see changes on disk.
+    write(
+        root,
+        &[("src/b.ts", "export function chargeAll(): void {}")],
+    );
+
+    let options = TimelineOptions {
+        from: Some("baseline".into()),
+        to: None,
+    };
+    let older = timeline(root, "src/a.ts:charge", &options).unwrap();
+    let newer = timeline(root, "src/b.ts:chargeAll", &options).unwrap();
+    assert_eq!(older.commits_examined, 6);
+    assert_eq!(newer.commits_examined, 6);
+    assert_eq!(
+        serde_json::to_value(&older.events).unwrap(),
+        serde_json::to_value(&newer.events).unwrap()
+    );
+    assert_eq!(
+        older
+            .events
+            .iter()
+            .map(|event| event.kind)
+            .collect::<Vec<_>>(),
+        [
+            EventKind::Introduced,
+            EventKind::ExportAdded,
+            EventKind::Renamed,
+            EventKind::Moved,
+            EventKind::SignatureChanged,
+            EventKind::ExportRemoved,
+            EventKind::Deleted,
+        ]
+    );
+    let moved = &older.events[3];
+    assert_eq!(moved.before.as_ref().unwrap().file, "src/a.ts");
+    assert_eq!(moved.after.as_ref().unwrap().file, "src/b.ts");
+    assert_eq!(older.events[1].export_name.as_deref(), Some("bill"));
+    assert_eq!(older.events[5].export_name.as_deref(), Some("bill"));
+
+    let scoped = timeline(
+        &root.join("src"),
+        "b.ts:bill",
+        &TimelineOptions {
+            from: Some("moved".into()),
+            to: Some("signature".into()),
+        },
+    )
+    .unwrap();
+    assert_eq!(scoped.events.len(), 1);
+    assert_eq!(scoped.events[0].kind, EventKind::SignatureChanged);
+    assert_eq!(scoped.events[0].after.as_ref().unwrap().file, "b.ts");
+
+    let quiet = timeline(
+        root,
+        "src/a.ts:charge",
+        &TimelineOptions {
+            from: Some("birth".into()),
+            to: Some("noise".into()),
+        },
+    )
+    .unwrap();
+    assert!(quiet.events.is_empty());
+    assert_eq!(quiet.commits_examined, 0);
+}
+
+#[test]
+fn timeline_file_tracks_git_renames_and_first_parent_merges() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "-b", "main"]);
+    write(
+        root,
+        &[("original.ts", "export interface Item { x: number }")],
+    );
+    commit(root, "birth");
+    git(root, &["checkout", "-q", "-b", "topic"]);
+    git(root, &["mv", "original.ts", "next.ts"]);
+    commit(root, "rename");
+    git(root, &["checkout", "-q", "main"]);
+    git(root, &["merge", "-q", "--no-ff", "topic", "-m", "merge"]);
+    let result = timeline(root, "next.ts", &TimelineOptions::default()).unwrap();
+    assert_eq!(result.commits_examined, 2);
+    let file_events = result
+        .events
+        .iter()
+        .filter(|event| {
+            event
+                .before
+                .as_ref()
+                .or(event.after.as_ref())
+                .unwrap()
+                .symbol
+                .is_none()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(file_events.len(), 2);
+    assert_eq!(file_events[0].kind, EventKind::Introduced);
+    assert_eq!(file_events[1].kind, EventKind::Moved);
+    assert_eq!(file_events[1].commit, result.to);
+    assert_eq!(file_events[1].before.as_ref().unwrap().file, "original.ts");
+    assert_eq!(file_events[1].after.as_ref().unwrap().file, "next.ts");
+}
+
 const PACKAGE: (&str, &str) = (
     "package.json",
     r#"{ "name": "lib", "exports": { ".": { "types": "./src/index.ts" } } }"#,

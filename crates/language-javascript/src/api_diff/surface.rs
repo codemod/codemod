@@ -301,7 +301,7 @@ impl PackageJson {
     }
 }
 
-fn is_typescript(path: &str) -> bool {
+pub(super) fn is_typescript(path: &str) -> bool {
     [".ts", ".tsx", ".mts", ".cts"]
         .iter()
         .any(|extension| path.ends_with(extension))
@@ -1147,6 +1147,118 @@ fn ambient_block(
     ambient.extend(nested);
 }
 
+fn collect_file(
+    file: &SourceFile,
+    ambient: &mut Vec<(String, Module)>,
+    global: &mut Module,
+    scripts_as_globals: bool,
+) -> Option<Module> {
+    let source_type = SourceType::from_path(&file.path).ok()?;
+    let allocator = Allocator::default();
+    let parsed = Parser::new(&allocator, &file.text, source_type).parse();
+    if parsed.panicked {
+        return None;
+    }
+    let extractor = Extractor {
+        file: &file.path,
+        source: &file.text,
+        lines: Lines::new(&file.text),
+        comments: parsed
+            .program
+            .comments
+            .iter()
+            .filter(|comment| comment.is_block())
+            .map(|comment| comment.span)
+            .collect(),
+    };
+    let is_module = parsed.program.body.iter().any(|statement| {
+        matches!(
+            statement,
+            Statement::ImportDeclaration(_)
+                | Statement::ExportAllDeclaration(_)
+                | Statement::ExportDefaultDeclaration(_)
+                | Statement::ExportNamedDeclaration(_)
+                | Statement::TSExportAssignment(_)
+        )
+    });
+    if is_module || !scripts_as_globals {
+        let mut module = Module {
+            file: file.path.clone(),
+            implicit: is_declaration_file(&file.path),
+            ..Module::default()
+        };
+        collect(
+            &extractor,
+            &parsed.program.body,
+            &mut module,
+            ambient,
+            global,
+        );
+        Some(module)
+    } else {
+        // A script: its declarations are globals.
+        collect(
+            &extractor,
+            &parsed.program.body,
+            global,
+            ambient,
+            &mut Module::default(),
+        );
+        None
+    }
+}
+
+/// A local declaration and the names under which this file exports it,
+/// including ambient exports but not exports in other files.
+#[derive(Debug)]
+pub(super) struct LocalEntry {
+    pub(super) entry: ApiEntry,
+    pub(super) exports: BTreeSet<String>,
+}
+
+/// Extracts declarations even when private, preserving local names and
+/// separating export membership from declaration identity.
+pub(super) fn local_entries(file: &SourceFile) -> Vec<LocalEntry> {
+    let mut ambient = Vec::new();
+    let mut global = Module {
+        implicit: true,
+        ..Module::default()
+    };
+    let local = collect_file(file, &mut ambient, &mut global, false);
+    let mut entries = Vec::new();
+    for (scope, module) in local
+        .into_iter()
+        .map(|module| (String::new(), module))
+        .chain(ambient)
+        .chain([("global".to_string(), global)])
+    {
+        for (name, decls) in module.decls {
+            let mut exports: BTreeSet<String> = module
+                .exports
+                .iter()
+                .filter(|(_, target)| matches!(target, Target::Local(local) if local == &name))
+                .map(|(exported, _)| exported.clone())
+                .collect();
+            if module.implicit {
+                exports.insert(name);
+            }
+            for mut entry in decls.into_iter().flatten() {
+                entry.module.clone_from(&scope);
+                entry.experimental |= module.experimental;
+                entries.push(LocalEntry {
+                    entry,
+                    exports: exports.clone(),
+                });
+            }
+        }
+    }
+    entries.sort_by(|a, b| {
+        let (a, b) = (&a.entry, &b.entry);
+        (&a.module, &a.path, a.kind, a.line).cmp(&(&b.module, &b.path, b.kind, b.line))
+    });
+    entries
+}
+
 /// Parses `files` and lists the public API: the exports of the entry files
 /// `package` names (all files by path without one), of every
 /// `declare module "name"` block, and the globals of script files.
@@ -1158,59 +1270,8 @@ pub fn api_surface(files: &[&SourceFile], package: Option<&PackageJson>) -> ApiS
         ..Module::default()
     };
     for file in files {
-        let Ok(source_type) = SourceType::from_path(&file.path) else {
-            continue;
-        };
-        let allocator = Allocator::default();
-        let parsed = Parser::new(&allocator, &file.text, source_type).parse();
-        if parsed.panicked {
-            continue;
-        }
-        let extractor = Extractor {
-            file: &file.path,
-            source: &file.text,
-            lines: Lines::new(&file.text),
-            comments: parsed
-                .program
-                .comments
-                .iter()
-                .filter(|comment| comment.is_block())
-                .map(|comment| comment.span)
-                .collect(),
-        };
-        let is_module = parsed.program.body.iter().any(|statement| {
-            matches!(
-                statement,
-                Statement::ImportDeclaration(_)
-                    | Statement::ExportAllDeclaration(_)
-                    | Statement::ExportDefaultDeclaration(_)
-                    | Statement::ExportNamedDeclaration(_)
-                    | Statement::TSExportAssignment(_)
-            )
-        });
-        if is_module {
-            let mut module = Module {
-                file: file.path.clone(),
-                implicit: is_declaration_file(&file.path),
-                ..Module::default()
-            };
-            collect(
-                &extractor,
-                &parsed.program.body,
-                &mut module,
-                &mut ambient,
-                &mut global,
-            );
+        if let Some(module) = collect_file(file, &mut ambient, &mut global, true) {
             modules.insert(file.path.clone(), module);
-        } else {
-            // A script: its declarations are globals.
-            collect(
-                &extractor,
-                &parsed.program.body,
-                &mut global,
-                &mut ambient,
-                &mut Module::default(),
-            );
         }
     }
     let ambient_names: HashSet<String> = ambient.iter().map(|(name, _)| name.clone()).collect();

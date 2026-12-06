@@ -23,6 +23,7 @@ pub mod diff;
 mod normalize;
 pub mod source;
 pub mod surface;
+pub mod timeline;
 
 pub use diff::{diff_surfaces, ApiChange, ApiDiff, ChangeKind, Side, Summary};
 pub use source::{read_files, SourceFile, SourceSpec};
