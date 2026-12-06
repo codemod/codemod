@@ -1004,27 +1004,69 @@ pub fn member_definition(
     flow: &Arc<FileFlow>,
     access: &MemberAccess,
 ) -> Option<SymbolLocation> {
+    let owners = member_owners(host, path, flow, access.receiver);
+    let mut found = declarations_on(host, &owners.owners, &access.name);
+    if found.len() == 1 {
+        found.pop()
+    } else {
+        None
+    }
+}
+
+/// A class (its instances, or the class itself when `is_static`) or an
+/// object literal whose members an access may read.
+#[derive(Clone)]
+pub(crate) struct Owner {
+    pub path: PathBuf,
+    pub flow: Arc<FileFlow>,
+    pub node: u32,
+    pub is_static: bool,
+}
+
+/// What a receiver may be, as member owners.
+pub(crate) struct Owners {
+    pub owners: Vec<Owner>,
+    /// Some origin of the receiver is not an owner (a function, an array, a
+    /// namespace, a call with no workspace callee): the owners may not be
+    /// all it is.
+    pub partial: bool,
+}
+
+/// The classes, instances and object literals a receiver may be.
+pub(crate) fn member_owners(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    receiver: u32,
+) -> Owners {
     let mut receivers = Vec::new();
     origins(
         host,
         path,
         flow,
-        access.receiver,
+        receiver,
         &mut HashSet::new(),
         &mut receivers,
     );
-    let mut found = Vec::new();
+    let mut owners = Vec::new();
+    let mut partial = receivers.is_empty();
     for origin in receivers {
         match origin {
-            Origin::Instance(path, flow, class) => {
-                MemberLookup::new(host, &access.name, false, &mut found)
-                    .visit(&path, &flow, class, 0);
-            }
+            Origin::Instance(path, flow, class) => owners.push(Owner {
+                path,
+                flow,
+                node: class,
+                is_static: false,
+            }),
             Origin::Node(path, flow, node) => match flow.nodes[node as usize].kind {
                 FlowNodeKind::Class | FlowNodeKind::Object => {
                     let is_static = flow.nodes[node as usize].kind == FlowNodeKind::Class;
-                    MemberLookup::new(host, &access.name, is_static, &mut found)
-                        .visit(&path, &flow, node, 0);
+                    owners.push(Owner {
+                        path,
+                        flow,
+                        node,
+                        is_static,
+                    });
                 }
                 FlowNodeKind::Call => {
                     let Some(call) = flow
@@ -1032,35 +1074,114 @@ pub fn member_definition(
                         .get(&node)
                         .map(|i| &flow.calls[*i as usize])
                     else {
+                        partial = true;
                         continue;
                     };
                     if !call.is_new {
+                        // What the callees return is among the origins
+                        // already; a call with none is unknown.
+                        if call_targets(host, &path, &flow, call).is_empty() {
+                            partial = true;
+                        }
                         continue;
                     }
                     let mut classes = Vec::new();
                     callee_origins(host, &path, &flow, &call.callee, &mut classes);
+                    let before = owners.len();
                     for class in classes {
                         if let Origin::Node(path, flow, node) = class {
                             if flow.nodes[node as usize].kind == FlowNodeKind::Class {
-                                MemberLookup::new(host, &access.name, false, &mut found)
-                                    .visit(&path, &flow, node, 0);
+                                owners.push(Owner {
+                                    path,
+                                    flow,
+                                    node,
+                                    is_static: false,
+                                });
                             }
                         }
                     }
+                    partial |= owners.len() == before;
                 }
-                _ => {}
+                _ => partial = true,
             },
-            Origin::Namespace(_, _) => {}
+            Origin::Namespace(_, _) => partial = true,
         }
+    }
+    Owners { owners, partial }
+}
+
+/// The declarations of `name` on the owners (up their `extends` chains),
+/// sorted and without duplicates.
+fn declarations_on(host: &dyn FlowHost, owners: &[Owner], name: &str) -> Vec<SymbolLocation> {
+    let mut found = Vec::new();
+    for owner in owners {
+        MemberLookup::new(host, name, owner.is_static, &mut found).visit(
+            &owner.path,
+            &owner.flow,
+            owner.node,
+            0,
+        );
     }
     found.sort_unstable_by(|a, b| {
         (&a.file_path, a.range.start, a.range.end).cmp(&(&b.file_path, b.range.start, b.range.end))
     });
     found.dedup();
-    if found.len() == 1 {
-        found.pop()
-    } else {
-        None
+    found
+}
+
+/// Which member slot a property access reads or writes, when that is
+/// certain. Two accesses with equal keys read and write the same slot.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum MemberKey {
+    /// The member's one declaration: file and the range of its name.
+    Declared(PathBuf, ByteRange),
+    /// A member declared nowhere, on exactly one owner (`this.p = v` in a
+    /// plain JavaScript constructor): the owner's file and node.
+    Undeclared {
+        path: PathBuf,
+        owner: u32,
+        is_static: bool,
+        name: Name,
+    },
+}
+
+/// The member key of `receiver.name`, or None when the receiver may be
+/// something unknown, may be several owners, or the name is a method or
+/// accessor (code that runs, not a slot holding a value). See
+/// `PROPERTY_FLOW.md`.
+pub(crate) fn member_key(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    receiver: u32,
+    name: &Name,
+) -> Option<MemberKey> {
+    let Owners { owners, partial } = member_owners(host, path, flow, receiver);
+    if partial || owners.is_empty() {
+        return None;
+    }
+    let mut found = declarations_on(host, &owners, name);
+    match found.len() {
+        0 => {
+            let first = &owners[0];
+            let same = owners.iter().all(|o| {
+                o.path == first.path && o.node == first.node && o.is_static == first.is_static
+            });
+            same.then(|| MemberKey::Undeclared {
+                path: first.path.clone(),
+                owner: first.node,
+                is_static: first.is_static,
+                name: Arc::clone(name),
+            })
+        }
+        1 => {
+            let decl = found.pop()?;
+            if decl.kind == language_core::SymbolKind::Method {
+                return None;
+            }
+            Some(MemberKey::Declared(decl.file_path, decl.range))
+        }
+        _ => None,
     }
 }
 

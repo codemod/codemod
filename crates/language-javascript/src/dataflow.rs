@@ -1234,6 +1234,7 @@ impl<'s, 'a> Builder<'s, 'a> {
             }
             AstKind::FormalParameter(parameter) => {
                 self.record_binding_type(&parameter.pattern);
+                self.record_parameter_property(node.id(), parameter);
                 return;
             }
             AstKind::VariableDeclarator(variable) => {
@@ -1265,6 +1266,46 @@ impl<'s, 'a> Builder<'s, 'a> {
                     is_static,
                 });
         }
+    }
+
+    /// `constructor(private p: T)` declares the instance member `p`, at the
+    /// parameter's name (the same range as its binding node).
+    fn record_parameter_property(&mut self, id: NodeId, parameter: &FormalParameter<'a>) {
+        if !parameter.has_modifier() {
+            return;
+        }
+        let nodes = self.semantic.nodes();
+        let params = nodes.parent_node(id);
+        let function = nodes.parent_node(params.id());
+        let method = nodes.parent_node(function.id());
+        let is_constructor = matches!(
+            method.kind(),
+            AstKind::MethodDefinition(m) if m.kind == MethodDefinitionKind::Constructor
+        );
+        if !is_constructor {
+            return;
+        }
+        let Some(ident) = parameter.pattern.get_binding_identifier() else {
+            return;
+        };
+        let Some(binding) = self.binding_for_symbol(ident.symbol_id()) else {
+            return;
+        };
+        let Some(class) = self.member_class(method.id()) else {
+            return;
+        };
+        let range = self.flow.nodes[binding as usize].range;
+        let name = self.intern(ident.name.as_str());
+        self.flow
+            .member_declarations
+            .entry(class)
+            .or_default()
+            .push(MemberDecl {
+                name,
+                range,
+                kind: language_core::SymbolKind::Property,
+                is_static: false,
+            });
     }
 
     fn member_class(&mut self, member: NodeId) -> Option<u32> {

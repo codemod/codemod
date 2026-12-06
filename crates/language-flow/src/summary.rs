@@ -17,6 +17,7 @@
 //! ([`Crossing::Out`]).
 
 use crate::facts::{CallFact, FileFlow, Name, Variadic};
+use crate::properties;
 use crate::query::{call_sites_of, call_targets, is_boundary, FlowHost};
 use language_core::{
     ByteRange, CallEdgeKind, Crossing, FileFlowSteps, FlowDirection, FlowEdgeKind, FlowNodeKind,
@@ -884,21 +885,40 @@ pub fn one_hop(
         }
     }
 
-    // Through the heap: a stored value to the reads of the same field,
-    // anywhere; a read back to the places that field is stored. Only for a
-    // field the builder pinned to one declaration (see `fields`). No
-    // crossing: the heap is not a call.
+    // Through the heap: a stored value to the reads of the same member,
+    // anywhere; a read back to the places that member is stored. Only for
+    // a member the receiver pins down (see PROPERTY_FLOW.md and `fields`).
     if call_steps {
+        let sites = if backward {
+            properties::read_key(host, &path, &flow, start)
+                .map(|(key, name)| properties::stores_of(host, &path, &key, &name))
+                .unwrap_or_default()
+        } else {
+            let mut sites = Vec::new();
+            for (key, name) in properties::stored_keys(host, &path, &flow, start) {
+                sites.extend(properties::reads_of(host, &path, &key, &name));
+            }
+            sites
+        };
         let via = if backward {
             FlowEdgeKind::Store
         } else {
             FlowEdgeKind::Property
         };
-        for site in crate::fields::sites(host, &path, &flow, start, backward) {
-            let file = open(&site.path, &site.flow);
+        let sites = sites
+            .into_iter()
+            .map(|site| (site.path, site.flow, site.node));
+        let fields = crate::fields::sites(host, &path, &flow, start, backward)
+            .into_iter()
+            .map(|site| (site.path, site.flow, site.node));
+        for (site_path, site_flow, node) in sites.chain(fields) {
+            if site_path == path && node == start {
+                continue;
+            }
+            let file = open(&site_path, &site_flow);
             hops.push(Hop {
                 file,
-                node: site.node,
+                node,
                 via,
                 index: None,
                 boundary: false,

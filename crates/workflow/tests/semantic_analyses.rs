@@ -164,6 +164,73 @@ export default async function main() {
 }
 
 #[test]
+fn a_crawl_follows_a_property_from_its_stores_to_its_reads() {
+    let h = Harness::new();
+    h.write(
+        "src/store.ts",
+        "export class Store {\n\
+           label: string;\n\
+           constructor(name: string) { this.label = name; }\n\
+           rename(next: string) { this.label = next; }\n\
+           read() { return this.label; }\n\
+         }\n\
+         export class Other { label = 'other'; }\n",
+    );
+    h.write(
+        "src/use.ts",
+        "import { Store, Other } from './store';\n\
+         const s = new Store('initial');\n\
+         s.rename('renamed');\n\
+         export function show(store: Store, other: Other, any: any) {\n\
+           return [store.label, other.label, any.label];\n\
+         }\n",
+    );
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { crawl, dataflow } from "codemod/semantic";
+export default async function main() {
+  const result = await step(forEachFile({ include: "src/*.ts" }, async (file) => {
+    const { sources, uses, calls, returns } = dataflow("typescript");
+    const root = parse(file).root();
+    const texts = (reached, keep) =>
+      [...reached.keys()].filter(keep).map((n) => n.text()).sort();
+    if (root.getRoot().filename().endsWith("store.ts")) {
+      // Where is label set? One crawl back from the read, through calls.
+      const read = root.find("return this.label").find("this.label");
+      const origins = await crawl([sources, returns], read);
+      return { from: texts(origins, (n) => n.kind() === "string") };
+    }
+    // Where does a stored value end up? Forward to every read of the member.
+    const initial = root.find("'initial'");
+    const reached = await crawl([uses, calls], initial);
+    return { to: texts(reached, (n) => n.kind() === "member_expression") };
+  }));
+  return result.outputs;
+}
+"#,
+        Value::Null,
+    );
+    let outputs = output(&report).unwrap();
+    let outputs = outputs.as_array().unwrap();
+    assert!(
+        outputs.contains(&json!({ "from": ["'initial'", "'renamed'"] })),
+        "{outputs:?}"
+    );
+    let to = outputs
+        .iter()
+        .find_map(|o| o.get("to"))
+        .and_then(Value::as_array)
+        .unwrap();
+    // The read in another file, through the typed parameter...
+    assert!(to.contains(&json!("store.label")), "{to:?}");
+    // ...not Other's `label`, not an `any`'s.
+    assert!(!to.contains(&json!("other.label")), "{to:?}");
+    assert!(!to.contains(&json!("any.label")), "{to:?}");
+}
+
+#[test]
 fn a_plain_step_can_join_and_crawl_the_workspace() {
     let h = harness();
     let report = h.start(
