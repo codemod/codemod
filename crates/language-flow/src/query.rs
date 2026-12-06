@@ -443,22 +443,6 @@ fn origins(
             continue;
         }
         let node = &flow.nodes[current as usize];
-        if flow.instance_types.contains(&current) {
-            // Resolve the type identifier through imports using the class's
-            // value binding, but keep instances distinct from static access.
-            let mut classes = Vec::new();
-            for &(binding, _) in &flow.in_edges[current as usize] {
-                origins(host, path, flow, binding, seen, &mut classes);
-            }
-            for class in classes {
-                if let Origin::Node(path, flow, node) = class {
-                    if flow.nodes[node as usize].kind == FlowNodeKind::Class {
-                        out.push(Origin::Instance(path, flow, node));
-                    }
-                }
-            }
-            continue;
-        }
         if let Some(&(class, is_static)) = flow.class_receivers.get(&current) {
             out.push(if is_static {
                 Origin::Node(path.to_path_buf(), Arc::clone(flow), class)
@@ -526,6 +510,7 @@ fn origins(
         if let Some(&declared) = flow.annotations.get(&current) {
             stack.push(declared);
         }
+        instance_origins(host, path, flow, current, seen, out);
         // `await import("./m")`, `import("./m").then((ns) => …)`: the
         // module's namespace (the promise of it stands for it too:
         // `.then(({ f }) => …)` destructures it).
@@ -599,6 +584,40 @@ fn origins(
     }
 }
 
+/// Follow an annotation's constructor binding, but use its instances as the
+/// receiver. Do not add type identifiers to value flow.
+fn instance_origins(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    annotated: u32,
+    seen: &mut HashSet<(PathBuf, u32)>,
+    out: &mut Vec<Origin>,
+) {
+    let Some(&binding) = flow.instance_types.get(&annotated) else {
+        return;
+    };
+    let mut classes = Vec::new();
+    // Keep the constructor visit separate: the original value may also
+    // flow to the constructor, and instance and static lookups differ.
+    let mut annotation_seen = seen.clone();
+    origins(
+        host,
+        path,
+        flow,
+        binding,
+        &mut annotation_seen,
+        &mut classes,
+    );
+    for class in classes {
+        if let Origin::Node(path, flow, node) = class {
+            if flow.nodes[node as usize].kind == FlowNodeKind::Class {
+                out.push(Origin::Instance(path, flow, node));
+            }
+        }
+    }
+}
+
 /// Calls whose returns are being followed nest at most this deep.
 const MAX_RETURN_DEPTH: usize = 8;
 
@@ -663,6 +682,7 @@ fn returned_origins(
         if let Some(&declared) = target_flow.annotations.get(&function_node) {
             returned.push(declared);
         }
+        instance_origins(host, &target_path, &target_flow, function_node, seen, out);
         for value in returned {
             origins(host, &target_path, &target_flow, value, seen, out);
         }
@@ -1168,7 +1188,17 @@ fn class_member_at(
     // `this.#box ||= make()` stores on the write, not on the field
     // declaration. A later `this.#box` is that same slot.
     fields.extend(this_member_stores(flow, class_node, property));
-    if !fields.is_empty() {
+    let before = out.len();
+    for (_, field) in flow
+        .class_fields
+        .get(&class_node)
+        .into_iter()
+        .flatten()
+        .filter(|(name, _)| &**name == property)
+    {
+        instance_origins(host, path, flow, *field, seen, out);
+    }
+    if !fields.is_empty() || out.len() > before {
         for value in fields {
             origins(host, path, flow, value, seen, out);
         }

@@ -173,8 +173,9 @@ pub struct FileFlow {
     pub member_accesses: Vec<MemberAccess>,
     /// A `this` node -> its class and whether it means the constructor.
     pub class_receivers: FxHashMap<u32, (u32, bool)>,
-    /// Type identifier nodes whose value-side symbol denotes a constructor.
-    pub instance_types: FxHashSet<u32>,
+    /// Binding, field or function -> annotated class's constructor binding.
+    /// A call/return hint, not an edge in the public value-flow graph.
+    pub instance_types: FxHashMap<u32, u32>,
     /// `require("m")` call node -> "m".
     pub requires: FxHashMap<u32, String>,
     /// CommonJS exports: `module.exports = v` (None) and `exports.f = v`,
@@ -316,7 +317,7 @@ impl FileFlow {
                 .values()
                 .map(|decls| decls.capacity() * size_of::<MemberDecl>())
                 .sum::<usize>()
-            + map(self.instance_types.capacity(), 4)
+            + map(self.instance_types.capacity(), 8)
             + map(self.class_receivers.capacity(), 12)
             + map(self.model_edges.capacity(), 8)
             + map(self.not_values.capacity(), 8)
