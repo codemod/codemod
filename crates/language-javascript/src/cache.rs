@@ -6,6 +6,11 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+/// The export name TypeScript gives `export = x`: what
+/// `import x = require("m")` binds, and what a default import binds when the
+/// module has no default export.
+pub const EXPORT_EQUALS: &str = "export=";
+
 /// Information about a symbol defined in a file.
 #[derive(Debug, Clone)]
 pub struct Symbol {

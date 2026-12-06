@@ -30,6 +30,14 @@ jssg_test! {
 }
 
 jssg_test! {
+    name: export_equals,
+    fixture: "typescript/export_equals",
+    codemod: "ts_export_equals.js",
+    targets: ["consumer.ts"],
+    scope: workspace,
+}
+
+jssg_test! {
     name: definition_exports,
     fixture: "typescript/definition_exports",
     codemod: "ts_definition_exports.js",
