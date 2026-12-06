@@ -1,6 +1,6 @@
 # Semantic history
 
-Status: design note, first slice shipped (`apiDiff`, TypeScript). Not a Mintlify page.
+Status: `apiDiff` and `timeline` implemented for TypeScript. Not a Mintlify page.
 
 A queryable history of semantic changes. For each commit: the symbols added, removed, renamed
 and moved; signature changes; export and public-API changes; call-graph edges gained and lost;
@@ -120,6 +120,20 @@ Limits (the next precision step is the TS 7 checker that `types()` already drive
 This list is what the workflow upgrade kit (`codemod workflow upgrade` and the build's
 moved-export hints in `crates/workflow/src/build.rs`) must cover.
 
+## Slice 2: `timeline(target, { from?, to? })`
+
+The one-off workflow API is in `codemod/semantic`; the later `history()` facade is still
+a design. The first-parent query starts at the newest matching file or declaration in the
+range. It walks in both directions, so it can trace a symbol from its old or new path and name.
+The file's own exports are tracked separately from declaration identity, including while
+the declaration is private. Barrels and package entry points are not resolved by this query.
+
+Each walk uses a literal-path Git log with old/new blob IDs, batches blob reads via the
+`apiDiff` Git helper, and caches the parsed local declarations for the query. Only on a
+possible transition does it inspect other changed files in the same commit. It uses Git
+file renames and `apiDiff`'s shape/body similarity; tied heuristic matches don't create an
+identity link. Nothing is checked out or written. See [the real-repo demo](semantic-history-timeline.md).
+
 ## Storage on top of the persistent index
 
 The index prototypes (`~/codemod/work/index-proto`) already store facts per git blob
@@ -154,21 +168,18 @@ parent. History builds on the same store:
 
 ## Next slices
 
-1. **`timeline(symbol)`**: per commit touching the symbol's file, the entry's signature and
-   location, its rename/move edges, and its doc tags. Needs per-commit surfaces, private
-   declarations included (a `--all` surface mode: every declaration, not just exports).
-2. **`coChange({ minCommits })`**: symbol pairs (not files) changed in the same commits, from the
+1. **`coChange({ minCommits })`**: symbol pairs (not files) changed in the same commits, from the
    per-commit diffs plus body hashes, so whitespace-only edits don't count. Needs function-body
    hashes for every declaration, which `surface.rs` already computes for sources.
-3. **`introduced({ calls })`**: the first commit where a call edge to the target exists.
+2. **`introduced({ calls })`**: the first commit where a call edge to the target exists.
    Bisect over stored commits with `callGraph` facts per blob. "Removed" is the same query
    reversed.
-4. **Python**: the same surface from the Ruff/ty provider (`__all__`, package `__init__`
+3. **Python**: the same surface from the Ruff/ty provider (`__all__`, package `__init__`
    re-exports, `typing` signatures), behind the same `apiDiff` result shape.
-5. **Checker-backed comparison**: ask the TypeScript 7 checker (`ts_api.rs`) for assignability
+4. **Checker-backed comparison**: ask the TypeScript 7 checker (`ts_api.rs`) for assignability
    of old to new parameter and return types. That replaces "changed" with real
    narrowed/widened.
-6. **Dependency majors**: per commit, the lockfile's resolved versions (`dependencyGraph`
+5. **Dependency majors**: per commit, the lockfile's resolved versions (`dependencyGraph`
    already parses them). A change of major is a `dependency` change linked to the commit.
 
 ## Consumers
