@@ -374,6 +374,70 @@ export default async function main() {
 }
 
 #[test]
+fn crawling_imports_walks_past_a_css_module_without_failing() {
+    let h = harness();
+    h.write("src/a.module.css", ".box { color: red; }\n");
+    h.write("src/data.json", "{}\n");
+    h.write(
+        "src/page.tsx",
+        "import styles from \"./a.module.css\";\nimport data from \"./data.json\";\nimport { run } from \"./a\";\nexport const P = () => <div className={styles.box}>{run()}{data}</div>;\n",
+    );
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols, crawl } from "codemod/semantic";
+export default async function main() {
+  const found = await step(forEachFile({ include: "src/page.tsx" }, async (file) => {
+    const { imports } = symbols("typescript");
+    const reached = await crawl(imports, [parse(file).root()]);
+    return [...reached.keys()].map((root) => root.getRoot().filename().split("/").pop()).sort();
+  }));
+  return found.outputs.flat();
+}
+"#,
+        Value::Null,
+    );
+    let names = output(&report).unwrap();
+    let names: Vec<&str> = names
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    for want in ["page.tsx", "a.ts", "lib.ts"] {
+        assert!(names.contains(&want), "{want} missing from {names:?}");
+    }
+}
+
+#[test]
+fn a_css_module_imports_nothing_and_its_importers_are_found() {
+    let h = harness();
+    h.write("src/a.module.css", ".box { color: red; }\n");
+    h.write(
+        "src/page.ts",
+        "import styles from \"./a.module.css\";\nexport const box = styles.box;\n",
+    );
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+export default async function main() {
+  const found = await step(forEachFile({ include: "src/a.module.css" }, (file) => {
+    const { imports, importers } = symbols("typescript");
+    const root = parse(file).root();
+    return [(imports.get(root) ?? []).length, (importers.get(root) ?? []).length];
+  }));
+  return found.outputs.flat();
+}
+"#,
+        Value::Null,
+    );
+    assert_eq!(output(&report).unwrap(), json!([0, 1]));
+}
+
+#[test]
 fn an_analysis_imported_by_a_helper_file_counts_for_the_step() {
     let h = harness();
     h.bundle_file(
