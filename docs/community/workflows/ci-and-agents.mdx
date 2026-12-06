@@ -9,7 +9,7 @@ The CLI has two ways to run:
 - **For people**, in a terminal: it prints progress lines and asks before it does something you should approve (an `approval(...)` step, a shell command, a coding agent, an HTTP request, writing to a repository with uncommitted changes).
 - **For programs**, in CI, scripts and coding agents: it never asks. It prints plain text or JSON lines, and its exit code says how the run ended.
 
-This page is about the second. Pass `--no-interactive`, or run where there is no terminal: the CLI also turns prompts off when `CI` is set, when input or output is piped, and with `--format jsonl`.
+This page is about the second. Pass `--no-interactive`, or run where there is no terminal: the CLI also turns prompts off when `CI` is set, when input or output is piped, and with `--format jsonl`. Piping stdout from a terminal (`codemod … | jq`) also switches the output to `--format jsonl`; in CI the output stays text unless you pass `--format jsonl`.
 
 ## Run in CI
 

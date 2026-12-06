@@ -387,17 +387,24 @@ A Codemod package is a directory containing `workflow.ts` (or a legacy `workflow
 
 Run a complete Codemod package.
 
-- Use `npx codemod@next workflow run -w <path>` for local Codemod packages and directories
+- Use `npx codemod@next workflow run <path>` (or `-w <path>`) for local Codemod packages and directories
 - Use `npx codemod@next <package-name>` to run packages directly from the [Codemod Registry](https://app.codemod.com/registry)
+- Use `npx codemod@next github:<owner>/<repo>[/<dir>][#<branch-or-tag>]` to run a package straight from a GitHub repository: the CLI clones it (shallow, with `git`) for that run and removes it after. Like a registry package it is not your own, so its shell, agent, HTTP and pull request steps need `--approve` in an unattended run
+
+The target is the current directory unless you pass `--target`.
 
 <CodeGroup>
 
 ```bash Running a local workflow
-npx codemod@next workflow run -w <workflow.ts|workflow.yaml|directory>
+npx codemod@next workflow run <workflow.ts|workflow.yaml|directory>
 ```
 
 ```bash Running a workflow from Codemod Registry
 npx codemod@next <package-name>
+```
+
+```bash Running a package from GitHub
+npx codemod@next github:acme/codemods/react-19#main
 ```
 
 </CodeGroup>
@@ -406,8 +413,8 @@ A registry run (`npx codemod@next <package-name>`, or `npx codemod@next run <pac
 
 Package runs use the 2.0 engine by default. `codemod run --v1 <package>` (or `CODEMOD_V1=on`) is a deprecated [opt-in fallback to codemod 1.18.7](/community/workflows/migrate#running-a-package-with-codemod-1x) for eligible 1.x YAML packages.
 
-<ResponseField name="-w, --workflow <PATH>" type="string" required>
-  Path to a workflow file or a package directory. In a directory, the workflow declared in `codemod.yaml` runs, otherwise `workflow.ts`, otherwise `workflow.yaml`.
+<ResponseField name="[WORKFLOW], -w, --workflow <PATH>" type="string" required>
+  Path to a workflow file or a package directory, as the first argument or with `-w` (not both). In a directory, the workflow declared in `codemod.yaml` runs, otherwise `workflow.ts`, otherwise `workflow.yaml`.
 </ResponseField>
 
 <ResponseField name="--dry-run" type="boolean">
@@ -453,7 +460,7 @@ Package runs use the 2.0 engine by default. `codemod run --v1 <package>` (or `CO
 
 By default a run in a terminal prints plain lines and asks with plain prompts. With `CODEMOD_LAUNCHER=1`, `workflow run`, `codemod <package>` and `workflow resume` open a full-screen terminal UI instead. A new run starts on a setup screen (target, dry run, params, coding agent, decision model; your agent and model are saved for next time); then the screen shows the run's steps, logs and diffs, with approvals answered in place (`y` approves, `n` rejects, which ends the run, and `l` stops it there to resume later). After a dry run, `a` runs it for real. Even with `CODEMOD_LAUNCHER=1` it does not open with `--no-interactive`, `--format jsonl`, in CI, or when input or output is piped; those runs print the plain output.
 
-A run is unattended when you pass `--no-interactive`, when there is no terminal to ask on (input piped in), and when the `CI` environment variable is set (to anything but empty, `0` or `false`). When the CLI does ask, pressing Enter answers no: every question is about running or publishing something. See [Running in CI and from agents](/community/workflows/ci-and-agents).
+A run is unattended when you pass `--no-interactive`, when there is no terminal to ask on (input or stderr piped), and when the `CI` environment variable is set (to anything but empty, `0` or `false`). When the CLI does ask, pressing Enter answers no: every question is about running or publishing something. See [Running in CI and from agents](/community/workflows/ci-and-agents).
 
 <ResponseField name="--managed-git" type="boolean">
   <Experimental />
@@ -462,6 +469,8 @@ A run is unattended when you pass `--no-interactive`, when there is no terminal 
 </ResponseField>
 
 <ResponseField name="--format <text|jsonl>" type="string">
+  Defaults to `jsonl` when stdout is piped from a terminal (`codemod … | jq`) or with `--control stdio`, else `text`; in CI, where nothing is a terminal, the text stays. `--format text` keeps text when piped.
+
   `jsonl` prints one JSON object per engine event (`run_started`, `step_started`, `step_progress`, `step_log`, `step_retrying`, `step_finished`, `run_finished`, ...) on stdout. `run_finished` has the run's `status`, its `error`, `failed_files` (how many files failed in all), and `partial_steps`: each step some files failed in, with its `position`, `label`, `failed_files` and `files` (how many it ran on).
 
   If a `forEachFile` callback or a legacy `js-ast-grep` transform module cannot load, the step fails and its selected files count as failed. Syntax errors in target files are different: JSSG runs on the recovered syntax tree and logs a count in text output and in a JSONL `step_log` event without failing those files.
@@ -482,7 +491,7 @@ A run is unattended when you pass `--no-interactive`, when there is no terminal 
 </ResponseField>
 
 <ResponseField name="--control stdio" type="string">
-  Let another program drive the run: it reads the events on stdout and writes commands on stdin (`approve`, `reject`, `answer`, `stop`), one JSON object per line. The first line is a `hello` with the run's id. At an approval or an agent question the run waits for an answer instead of exiting, and a dry run waits too. Closing stdin pauses the run. Needs `--format jsonl`. See [Drive codemod from a program](/community/workflows/control).
+  Let another program drive the run: it reads the events on stdout and writes commands on stdin (`approve`, `reject`, `answer`, `stop`), one JSON object per line. The first line is a `hello` with the run's id. At an approval or an agent question the run waits for an answer instead of exiting, and a dry run waits too. Closing stdin pauses the run. Implies `--format jsonl` (`--format text` is refused). See [Drive codemod from a program](/community/workflows/control).
 
   ```bash
   npx codemod@next workflow run -w workflow.ts --format jsonl --control stdio
