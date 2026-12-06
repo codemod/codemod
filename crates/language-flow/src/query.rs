@@ -4,13 +4,13 @@
 //! modules: an imported callee is resolved by the host, which is the same
 //! import/re-export resolution that answers go-to-definition.
 
-use crate::facts::{Accessor, CallFact, CalleeFact, FileFlow, Name};
+use crate::facts::{Accessor, CallFact, CalleeFact, FileFlow, MemberAccess, Name};
 use crate::once::BuildOnce;
 use language_core::{
     ByteRange, CallEdgeKind, CallGraphDirection, CallGraphEntry, CallGraphFile, CallGraphOptions,
     CallGraphResult, EntryPoint, FileFlowSteps, FlowDirection, FlowEdgeKind, FlowNodeKind,
     FlowOptions, FlowResult, FlowStep, FunctionRef, Mutation, MutationKind, MutationOptions,
-    MutationsResult, SemanticError, UnparsedFile,
+    MutationsResult, SemanticError, SymbolLocation, UnparsedFile,
 };
 use parking_lot::RwLock;
 use rayon::prelude::*;
@@ -421,6 +421,8 @@ type FunctionKey = (PathBuf, Option<u32>);
 enum Origin {
     /// A function, class, object literal or call result.
     Node(PathBuf, Arc<FileFlow>, u32),
+    /// A class instance, as opposed to the constructor value.
+    Instance(PathBuf, Arc<FileFlow>, u32),
     /// import * as ns from specifier, seen from a file.
     Namespace(PathBuf, String),
 }
@@ -441,6 +443,30 @@ fn origins(
             continue;
         }
         let node = &flow.nodes[current as usize];
+        if flow.instance_types.contains(&current) {
+            // Resolve the type identifier through imports using the class's
+            // value binding, but keep instances distinct from static access.
+            let mut classes = Vec::new();
+            for &(binding, _) in &flow.in_edges[current as usize] {
+                origins(host, path, flow, binding, seen, &mut classes);
+            }
+            for class in classes {
+                if let Origin::Node(path, flow, node) = class {
+                    if flow.nodes[node as usize].kind == FlowNodeKind::Class {
+                        out.push(Origin::Instance(path, flow, node));
+                    }
+                }
+            }
+            continue;
+        }
+        if let Some(&(class, is_static)) = flow.class_receivers.get(&current) {
+            out.push(if is_static {
+                Origin::Node(path.to_path_buf(), Arc::clone(flow), class)
+            } else {
+                Origin::Instance(path.to_path_buf(), Arc::clone(flow), class)
+            });
+            continue;
+        }
         match node.kind {
             FlowNodeKind::Call => {
                 // require("./m") is the module's exports.
@@ -884,6 +910,9 @@ fn member_origins(
     out: &mut Vec<Origin>,
 ) {
     match origin {
+        Origin::Instance(path, flow, class) => {
+            class_member(path, flow, *class, property, host, seen, out);
+        }
         Origin::Namespace(from, specifier) => {
             if let Some((target, range)) = host.resolve_import(from, specifier, property) {
                 origins_at(host, &target, range, seen, out);
@@ -943,6 +972,138 @@ fn member_origins(
             }
             _ => {}
         },
+    }
+}
+
+/// The unique declared member a property access points at. Unlike callee
+/// resolution, this stops at the declaration, even for a field without a
+/// value, a getter, or a field whose value is another function.
+pub fn member_definition(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    access: &MemberAccess,
+) -> Option<SymbolLocation> {
+    let mut receivers = Vec::new();
+    origins(
+        host,
+        path,
+        flow,
+        access.receiver,
+        &mut HashSet::new(),
+        &mut receivers,
+    );
+    let mut found = Vec::new();
+    for origin in receivers {
+        match origin {
+            Origin::Instance(path, flow, class) => {
+                MemberLookup::new(host, &access.name, false, &mut found)
+                    .visit(&path, &flow, class, 0);
+            }
+            Origin::Node(path, flow, node) => match flow.nodes[node as usize].kind {
+                FlowNodeKind::Class | FlowNodeKind::Object => {
+                    let is_static = flow.nodes[node as usize].kind == FlowNodeKind::Class;
+                    MemberLookup::new(host, &access.name, is_static, &mut found)
+                        .visit(&path, &flow, node, 0);
+                }
+                FlowNodeKind::Call => {
+                    let Some(call) = flow
+                        .call_by_node
+                        .get(&node)
+                        .map(|i| &flow.calls[*i as usize])
+                    else {
+                        continue;
+                    };
+                    if !call.is_new {
+                        continue;
+                    }
+                    let mut classes = Vec::new();
+                    callee_origins(host, &path, &flow, &call.callee, &mut classes);
+                    for class in classes {
+                        if let Origin::Node(path, flow, node) = class {
+                            if flow.nodes[node as usize].kind == FlowNodeKind::Class {
+                                MemberLookup::new(host, &access.name, false, &mut found)
+                                    .visit(&path, &flow, node, 0);
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            },
+            Origin::Namespace(_, _) => {}
+        }
+    }
+    found.sort_unstable_by(|a, b| {
+        (&a.file_path, a.range.start, a.range.end).cmp(&(&b.file_path, b.range.start, b.range.end))
+    });
+    found.dedup();
+    if found.len() == 1 {
+        found.pop()
+    } else {
+        None
+    }
+}
+
+fn callee_origins(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    callee: &CalleeFact,
+    out: &mut Vec<Origin>,
+) {
+    let mut seen = HashSet::new();
+    match callee {
+        CalleeFact::Node(node) => origins(host, path, flow, *node, &mut seen, out),
+        CalleeFact::Member { object, property } => {
+            let mut bases = Vec::new();
+            origins(host, path, flow, *object, &mut seen, &mut bases);
+            for base in &bases {
+                member_origins(host, base, property, &mut seen, out);
+            }
+        }
+    }
+}
+
+struct MemberLookup<'a> {
+    host: &'a dyn FlowHost,
+    name: &'a str,
+    is_static: bool,
+    found: &'a mut Vec<SymbolLocation>,
+}
+
+impl<'a> MemberLookup<'a> {
+    fn new(
+        host: &'a dyn FlowHost,
+        name: &'a str,
+        is_static: bool,
+        found: &'a mut Vec<SymbolLocation>,
+    ) -> Self {
+        Self {
+            host,
+            name,
+            is_static,
+            found,
+        }
+    }
+
+    fn visit(&mut self, path: &Path, flow: &Arc<FileFlow>, owner: u32, depth: u32) {
+        let start = self.found.len();
+        for decl in flow.member_declarations.get(&owner).into_iter().flatten() {
+            if decl.is_static == self.is_static && &*decl.name == self.name {
+                self.found.push(SymbolLocation::new(
+                    path.to_path_buf(),
+                    decl.range,
+                    decl.kind,
+                    self.name.to_string(),
+                ));
+            }
+        }
+        // A subclass's declaration shadows one with the same name.
+        if self.found.len() == start && depth < MAX_CLASS_DEPTH {
+            for (path, flow, parent) in parent_classes(self.host, path, flow, owner) {
+                self.visit(&path, &flow, parent, depth + 1);
+            }
+        }
     }
 }
 

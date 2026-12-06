@@ -47,6 +47,7 @@ mod dataflow;
 mod error;
 mod flow_query;
 mod lightweight;
+mod members;
 mod oxc_adapter;
 mod provider;
 mod ts_api;

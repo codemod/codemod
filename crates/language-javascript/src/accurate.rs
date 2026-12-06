@@ -782,7 +782,7 @@ impl AccurateAnalyzer {
             )));
         }
 
-        Ok(None)
+        Ok(crate::members::definition(self, &canonical, range, options))
     }
 
     /// Find all references to a symbol at the given range.
@@ -825,6 +825,7 @@ impl AccurateAnalyzer {
                     }
                 }
             }
+            return Ok(crate::members::references(self, &canonical, range));
         }
 
         if let Some(sym) = symbol {

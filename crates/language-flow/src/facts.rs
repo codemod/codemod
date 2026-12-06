@@ -128,6 +128,23 @@ pub struct ImportFact {
     pub namespace: bool,
 }
 
+/// A property or method declaration, distinct from the value it stores.
+#[derive(Debug)]
+pub struct MemberDecl {
+    pub name: Name,
+    pub range: ByteRange,
+    pub kind: language_core::SymbolKind,
+    pub is_static: bool,
+}
+
+#[derive(Debug)]
+pub struct MemberAccess {
+    pub name: Name,
+    pub name_range: ByteRange,
+    pub range: ByteRange,
+    pub receiver: u32,
+}
+
 /// Value-flow facts for one module.
 #[derive(Debug, Default)]
 pub struct FileFlow {
@@ -151,6 +168,13 @@ pub struct FileFlow {
     /// Class node -> (field name, the field's node). The initializer flows
     /// into the field's node with a `store` edge.
     pub class_fields: FxHashMap<u32, Vec<(Name, u32)>>,
+    /// Class or object literal node -> declared members (not their values).
+    pub member_declarations: FxHashMap<u32, Vec<MemberDecl>>,
+    pub member_accesses: Vec<MemberAccess>,
+    /// A `this` node -> its class and whether it means the constructor.
+    pub class_receivers: FxHashMap<u32, (u32, bool)>,
+    /// Type identifier nodes whose value-side symbol denotes a constructor.
+    pub instance_types: FxHashSet<u32>,
     /// `require("m")` call node -> "m".
     pub requires: FxHashMap<u32, String>,
     /// CommonJS exports: `module.exports = v` (None) and `exports.f = v`,
@@ -285,6 +309,15 @@ impl FileFlow {
             + lists(&self.object_members)
             + lists(&self.class_methods)
             + lists(&self.class_fields)
+            + self.member_accesses.capacity() * size_of::<MemberAccess>()
+            + map(self.member_declarations.capacity(), 32)
+            + self
+                .member_declarations
+                .values()
+                .map(|decls| decls.capacity() * size_of::<MemberDecl>())
+                .sum::<usize>()
+            + map(self.instance_types.capacity(), 4)
+            + map(self.class_receivers.capacity(), 12)
             + map(self.model_edges.capacity(), 8)
             + map(self.not_values.capacity(), 8)
             + map(self.field_accesses.capacity(), 32)
