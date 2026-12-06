@@ -735,7 +735,7 @@ pub(super) fn likeness(a: &ApiEntry, b: &ApiEntry) -> f32 {
     if a.body.is_some() && a.body == b.body {
         return 1.0;
     }
-    if a.kind.is_callable() {
+    if a.kind.is_callable() || (!a.callables.is_empty() && !b.callables.is_empty()) {
         let sa: Vec<String> = a.callables.iter().map(Callable::shape).collect();
         let sb: Vec<String> = b.callables.iter().map(Callable::shape).collect();
         if sa == sb {

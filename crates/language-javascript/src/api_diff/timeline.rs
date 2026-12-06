@@ -230,7 +230,7 @@ impl History<'_> {
         Ok(revisions)
     }
 
-    fn changes(&mut self, revision: &Revision) -> Result<Vec<Change>, String> {
+    fn changes(&self, revision: &Revision) -> Result<Vec<Change>, String> {
         let Some(parent) = revision.parent.as_deref() else {
             return Ok(Vec::new());
         };
@@ -257,7 +257,6 @@ impl History<'_> {
                 changes.push(change);
             }
         }
-        self.load(changes.iter())?;
         Ok(changes)
     }
 
@@ -319,9 +318,13 @@ impl From<&LocalEntry> for Identity {
     }
 }
 
+fn entry_key(local: &LocalEntry) -> (&str, &str, EntryKind) {
+    let entry = &local.entry;
+    (&entry.module, &entry.path, entry.kind)
+}
+
 fn exact(a: &LocalEntry, b: &LocalEntry) -> bool {
-    let (a, b) = (&a.entry, &b.entry);
-    a.path == b.path && a.kind == b.kind && a.module == b.module
+    entry_key(a) == entry_key(b)
 }
 
 fn lookup<'a>(entries: &'a [LocalEntry], name: &str) -> Result<Option<&'a LocalEntry>, String> {
@@ -355,6 +358,17 @@ fn best_match<'a>(known: &LocalEntry, candidates: &[&'a LocalEntry]) -> Option<&
         if a.kind != b.kind || a.container.is_some() != b.container.is_some() {
             continue;
         }
+        if a.kind == EntryKind::Variable
+            && a.path != b.path
+            && a.ty.is_none()
+            && b.ty.is_none()
+            && a.callables.is_empty()
+            && b.callables.is_empty()
+            && (a.body.is_none() || a.body != b.body)
+        {
+            // Unannotated, non-callable variables need more than two absent types.
+            continue;
+        }
         let score = likeness(a, b);
         if score < 0.8 {
             continue;
@@ -381,8 +395,9 @@ fn best_match<'a>(known: &LocalEntry, candidates: &[&'a LocalEntry]) -> Option<&
 /// Isolate unmatched declarations from files that actually changed. A
 /// declaration already present on both sides is never a move candidate.
 fn unmatched<'a>(old: &'a [LocalEntry], new: &[LocalEntry]) -> Vec<&'a LocalEntry> {
+    let retained: HashSet<_> = new.iter().map(entry_key).collect();
     old.iter()
-        .filter(|entry| !new.iter().any(|other| exact(entry, other)))
+        .filter(|entry| !retained.contains(&entry_key(entry)))
         .collect()
 }
 
@@ -445,16 +460,18 @@ fn declaration_events(
             if signature_changed(&a.entry, &b.entry) {
                 event(EventKind::SignatureChanged, None);
             }
-            let follows_name = a.entry.name != b.entry.name
-                && a.exports.contains(&a.entry.name)
-                && b.exports.contains(&b.entry.name);
+            let root = |entry: &ApiEntry| entry.path.find(['.', '(']).unwrap_or(entry.path.len());
+            let a_root = &a.entry.path[..root(&a.entry)];
+            let b_root = &b.entry.path[..root(&b.entry)];
+            let follows_name =
+                a_root != b_root && a.exports.contains(a_root) && b.exports.contains(b_root);
             for name in a.exports.difference(&b.exports) {
-                if !follows_name || name != &a.entry.name {
+                if !follows_name || name != a_root {
                     event(EventKind::ExportRemoved, Some(name.clone()));
                 }
             }
             for name in b.exports.difference(&a.exports) {
-                if !follows_name || name != &b.entry.name {
+                if !follows_name || name != b_root {
                     event(EventKind::ExportAdded, Some(name.clone()));
                 }
             }
@@ -483,30 +500,50 @@ impl Direction {
     }
 }
 
+struct Match {
+    entries: Rc<[LocalEntry]>,
+    index: usize,
+}
+
+impl Match {
+    fn entry(&self) -> &LocalEntry {
+        &self.entries[self.index]
+    }
+}
+
 impl History<'_> {
     fn symbol_transition(
         &mut self,
         revision: &Revision,
         known: &LocalEntry,
-        other: &[LocalEntry],
         direction: Direction,
-    ) -> Result<Option<(String, Identity, Rc<[LocalEntry]>, usize)>, String> {
+    ) -> Result<Option<Match>, String> {
         let changes = self.changes(revision)?;
         // A Git file rename supplies stronger evidence than a heuristic match.
         for change in &changes {
             let (old, new) = direction.orient(change.before.as_ref(), change.after.as_ref());
             if old.is_some_and(|old| old.path == known.entry.file) {
                 if let Some(new) = new.filter(|new| new.path != known.entry.file) {
+                    self.load(std::iter::once(change))?;
                     let entries = self.entries(Some(new));
                     if let Some(index) =
                         entries.iter().position(|candidate| exact(known, candidate))
                     {
-                        let identity = Identity::from(&entries[index]);
-                        return Ok(Some((new.path.clone(), identity, entries, index)));
+                        return Ok(Some(Match { entries, index }));
                     }
                 }
             }
         }
+        // No successor on this side of the commit: do not parse a mass deletion.
+        if !changes.iter().any(|change| {
+            direction
+                .orient(change.before.as_ref(), change.after.as_ref())
+                .1
+                .is_some()
+        }) {
+            return Ok(None);
+        }
+        self.load(changes.iter())?;
         // Compare only additions against removals, not with declarations already
         // present on both sides. Retain the owning slice for each candidate.
         let mut pools = Vec::new();
@@ -536,20 +573,13 @@ impl History<'_> {
                     .iter()
                     .position(|entry| std::ptr::eq(entry, candidate))
                 {
-                    return Ok(Some((
-                        candidate.entry.file.clone(),
-                        Identity::from(candidate),
-                        entries.clone(),
+                    return Ok(Some(Match {
+                        entries: entries.clone(),
                         index,
-                    )));
+                    }));
                 }
             }
         }
-        if changes.is_empty() {
-            // A root commit has no predecessor (and no move).
-            return Ok(None);
-        }
-        debug_assert!(other.iter().all(|candidate| !exact(candidate, known)));
         Ok(None)
     }
 
@@ -559,14 +589,16 @@ impl History<'_> {
         path: &str,
         direction: Direction,
     ) -> Result<Option<Blob>, String> {
-        Ok(self.changes(revision)?.into_iter().find_map(|change| {
-            let (old, new) = direction.orient(change.before, change.after);
+        for change in self.changes(revision)? {
+            let (old, new) = direction.orient(change.before.as_ref(), change.after.as_ref());
             if old.is_some_and(|old| old.path == path) {
-                new.filter(|new| new.path != path)
-            } else {
-                None
+                if let Some(new) = new.filter(|new| new.path != path) {
+                    self.load(std::iter::once(&change))?;
+                    return Ok(Some(new.clone()));
+                }
             }
-        }))
+        }
+        Ok(None)
     }
 }
 
@@ -653,22 +685,21 @@ impl History<'_> {
                     };
                     let exact_match = new_entries.iter().find(|candidate| exact(entry, candidate));
                     let moved = if exact_match.is_none() {
-                        self.symbol_transition(revision, entry, &new_entries, direction)?
+                        self.symbol_transition(revision, entry, direction)?
                     } else {
                         None
                     };
-                    let matched = exact_match.or_else(|| {
-                        moved
-                            .as_ref()
-                            .map(|(_, _, entries, index)| &entries[*index])
-                    });
+                    let matched = exact_match.or_else(|| moved.as_ref().map(Match::entry));
                     let (before, after) = direction.orient(Some(entry), matched);
                     declaration_events(&mut batch, &revision.commit, before, after);
                     if matched.is_none() {
                         batches.push(batch);
                         return Ok(batches);
                     }
-                    moved.map(|(file, identity, _, _)| (file, Some(identity)))
+                    moved.as_ref().map(|matched| {
+                        let entry = matched.entry();
+                        (entry.entry.file.clone(), Some(Identity::from(entry)))
+                    })
                 } else {
                     let renamed = if other.is_none() {
                         self.file_transition(revision, &path, direction)?

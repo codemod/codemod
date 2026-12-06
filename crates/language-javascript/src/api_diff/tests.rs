@@ -186,6 +186,51 @@ fn timeline_file_tracks_git_renames_and_first_parent_merges() {
     assert_eq!(file_events[1].after.as_ref().unwrap().file, "next.ts");
 }
 
+#[test]
+fn timeline_records_arrow_signatures_and_does_not_guess_ambiguous_renames() {
+    let dir = repo(
+        &[(
+            "api.ts",
+            "export const old = (x: number): number => x * 42;",
+        )],
+        &[],
+        &[(
+            "api.ts",
+            "export const next = (x: number, y?: number): number => x * 42;",
+        )],
+    );
+    let options = TimelineOptions {
+        from: Some("v1".into()),
+        to: Some("v2".into()),
+    };
+    let trace = timeline(dir.path(), "api.ts:old", &options).unwrap();
+    assert_eq!(
+        trace.events.iter().map(|e| e.kind).collect::<Vec<_>>(),
+        [EventKind::Renamed, EventKind::SignatureChanged,]
+    );
+    assert!(trace.events[1]
+        .after
+        .as_ref()
+        .unwrap()
+        .signature
+        .as_ref()
+        .unwrap()
+        .contains("y?: number"));
+    write(dir.path(), &[("api.ts", "export const a = (x: number, y?: number): number => x * 42;\nexport const b = (x: number, y?: number): number => x * 42;")]);
+    commit(dir.path(), "ambiguous");
+    let trace = timeline(
+        dir.path(),
+        "api.ts:next",
+        &TimelineOptions {
+            from: Some("v2".into()),
+            to: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(trace.events.len(), 1);
+    assert_eq!(trace.events[0].kind, EventKind::Deleted);
+}
+
 const PACKAGE: (&str, &str) = (
     "package.json",
     r#"{ "name": "lib", "exports": { ".": { "types": "./src/index.ts" } } }"#,

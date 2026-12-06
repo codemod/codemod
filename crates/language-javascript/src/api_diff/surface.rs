@@ -354,6 +354,7 @@ struct Extractor<'s> {
     file: &'s str,
     source: &'s str,
     lines: Lines,
+    history: bool,
     /// Spans of the block comments, in order.
     comments: Vec<Span>,
 }
@@ -717,6 +718,29 @@ impl<'s> Extractor<'s> {
                     let mut top = self.entry(&name, EntryKind::Variable, declarator.span);
                     top.ty = self.annotation(declarator.id.type_annotation.as_ref());
                     top.readonly = variables.kind.is_const();
+                    if self.history {
+                        use oxc::ast::ast::Expression;
+                        let callable = match declarator.init.as_ref() {
+                            Some(Expression::ArrowFunctionExpression(arrow)) => {
+                                top.body = Some(self.text(arrow.body.span));
+                                Some(Callable {
+                                    type_params: self.type_params(arrow.type_parameters.as_ref()),
+                                    params: self.params(&arrow.params),
+                                    ret: self.annotation(arrow.return_type.as_ref()),
+                                })
+                            }
+                            Some(Expression::FunctionExpression(function)) => {
+                                top.body = function.body.as_ref().map(|body| self.text(body.span));
+                                Some(self.function(function))
+                            }
+                            Some(expression) => {
+                                top.body = Some(self.text(expression.span()));
+                                None
+                            }
+                            None => None,
+                        };
+                        top.callables.extend(callable);
+                    }
                     let members = self.literal_members(
                         &name,
                         declarator
@@ -926,11 +950,17 @@ fn sign(entry: &mut ApiEntry) {
             if entry.readonly { "readonly " } else { "" },
             entry.name
         ),
-        EntryKind::Variable => format!(
-            "{} {}{ty}",
-            if entry.readonly { "const" } else { "let" },
-            entry.name
-        ),
+        EntryKind::Variable => {
+            let mut text = format!(
+                "{} {}{ty}",
+                if entry.readonly { "const" } else { "let" },
+                entry.name
+            );
+            if let Some(callable) = entry.callables.first() {
+                text.push_str(&format!(" = {}", callable.display("")));
+            }
+            text
+        }
         EntryKind::Class => format!("class {}{type_params}{heritage}", entry.name),
         EntryKind::Interface => format!("interface {}{type_params}{heritage}", entry.name),
         EntryKind::Type => match &entry.ty {
@@ -966,6 +996,9 @@ fn collect(
                 first[0].kind == EntryKind::Function && decl[0].kind == EntryKind::Function
             }) {
                 first[0].callables.extend(decl[0].callables.iter().cloned());
+                if first[0].body.is_none() {
+                    first[0].body.clone_from(&decl[0].body);
+                }
                 first[0].signature.clear();
                 sign(&mut first[0]);
                 continue;
@@ -1163,6 +1196,7 @@ fn collect_file(
         file: &file.path,
         source: &file.text,
         lines: Lines::new(&file.text),
+        history: !scripts_as_globals,
         comments: parsed
             .program
             .comments
