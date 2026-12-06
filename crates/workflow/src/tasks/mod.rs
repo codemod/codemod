@@ -14,6 +14,7 @@ use crate::interaction::{Approval, Ask, Decision};
 use crate::run::RunContext;
 
 mod agent;
+mod api_diff;
 mod approval;
 mod ast_grep;
 pub(crate) mod changes;
@@ -240,6 +241,7 @@ pub(crate) fn dispatch(task: &TaskContext<'_>, content: Value) -> TaskResult {
         "pullRequest" => Some("codemod/git.pullRequest"),
         "install" => Some("codemod/deps.install"),
         "format" => Some("codemod/semantic.languageServer"),
+        "apiDiff" => Some("codemod/semantic.apiDiff"),
         _ => None,
     };
     if let Some(api) = experimental {
@@ -262,6 +264,7 @@ pub(crate) fn dispatch(task: &TaskContext<'_>, content: Value) -> TaskResult {
         "shell" => shell::run(task, parse(content)?),
         "install" => install::run(task, parse(content)?),
         "format" => format::run(task, parse(content)?),
+        "apiDiff" => api_diff::run(task, parse(content)?),
         "http" => http::run(task, parse(content)?),
         "astGrep" => ast_grep::run(task, parse(content)?),
         "shard" => shard::run(task, content),

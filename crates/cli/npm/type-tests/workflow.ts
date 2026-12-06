@@ -23,7 +23,7 @@ import {
 } from "codemod/workflow";
 import { branch, commit, pullRequest, type PullRequestOptions } from "codemod/git";
 import { agent } from "codemod/ai";
-import { languageServer } from "codemod/semantic";
+import { apiDiff, languageServer, type ApiChange } from "codemod/semantic";
 // @ts-expect-error languageServer is in codemod/semantic
 import { languageServer as oldLanguageServer } from "codemod/workflow";
 // @ts-expect-error agent moved to codemod/ai
@@ -286,6 +286,20 @@ export default async function main({
   }
   // @ts-expect-error format takes an array of paths
   languageServer("typescript").format("src/app.tsx");
+
+  // The public API changes between two refs (null: the working tree).
+  const api = await step(
+    "API changes",
+    apiDiff("v2.0.0", null, { include: ["types/**/*.d.ts"], package: "package.json" }),
+  );
+  expectType<Equal<typeof api.summary.breaking, number>>(true);
+  const firstChange: Frozen<ApiChange> | undefined = api.changes[0];
+  if (firstChange?.from) {
+    expectType<Equal<typeof firstChange.from.line, number>>(true);
+  }
+  await step(apiDiff("v1", "v2"));
+  // @ts-expect-error only TypeScript for now
+  apiDiff("v1", "v2", { language: "python" });
 
   // HTTP requests are steps; the response is recorded.
   const got = await step(

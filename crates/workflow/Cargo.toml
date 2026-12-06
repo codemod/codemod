@@ -23,6 +23,7 @@ codemod-sandbox = { path = "../codemod-sandbox", features = ["native"] }
 dirs = { workspace = true }
 dunce = "1"
 ignore = { workspace = true }
+language-javascript = { workspace = true }
 oxc = { version = "0.99.0", features = ["transformer", "codegen", "semantic"] }
 rquickjs = { version = "0.11", default-features = false, features = ["loader", "macro", "classes", "properties", "futures"] }
 regex = { workspace = true }

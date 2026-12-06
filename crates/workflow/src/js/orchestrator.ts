@@ -720,6 +720,50 @@ export function createTasks(options: Pick<Host, "callbackId"> = {}) {
     });
   }
 
+  /**
+   * The public API changes of the target's TypeScript package between two
+   * git refs (`to` omitted or null: the working tree), as a step. The engine
+   * reads the refs from git objects; the working tree is not touched.
+   */
+  function apiDiff(from: unknown, to?: unknown, options: unknown = {}): HostTask {
+    if (typeof from !== "string" || from === "") {
+      throw new TypeError('apiDiff(from, to?, options?): from must be a git ref, such as "v2.0.0"');
+    }
+    if (to !== undefined && to !== null && (typeof to !== "string" || to === "")) {
+      throw new TypeError(
+        "apiDiff(from, to?, options?): to must be a git ref, or null for the working tree",
+      );
+    }
+    onlyKeys(options, ["language", "include", "exclude", "package"], "apiDiff");
+    const {
+      language = "typescript",
+      include,
+      exclude,
+      package: pkg,
+    } = options as Record<string, unknown>;
+    const globs = (value: unknown, name: string): string[] | undefined => {
+      if (value === undefined) return undefined;
+      const list = typeof value === "string" ? [value] : value;
+      if (!Array.isArray(list) || list.some((glob) => typeof glob !== "string")) {
+        throw new TypeError(`apiDiff: ${name} must be a glob or an array of globs`);
+      }
+      return [...list];
+    };
+    if (pkg !== undefined && typeof pkg !== "string") {
+      throw new TypeError(
+        "apiDiff: package must be the path of a package.json, relative to the target",
+      );
+    }
+    return hostTask("apiDiff", {
+      language,
+      from,
+      to: to ?? null,
+      include: globs(include, "include"),
+      exclude: globs(exclude, "exclude"),
+      package: pkg,
+    });
+  }
+
   return {
     callbackOf,
     __callback,
@@ -727,6 +771,7 @@ export function createTasks(options: Pick<Host, "callbackId"> = {}) {
     forEachFile,
     dependencyGraph,
     languageServer,
+    apiDiff,
     shell,
     http,
     shard,
@@ -1605,6 +1650,8 @@ function defaultLabel(position: number, content: TaskContent): string {
       return content.frozen === true ? "install (frozen)" : "install";
     case "format":
       return `format ${Array.isArray(content.paths) ? content.paths.length : 0} files`;
+    case "apiDiff":
+      return `apiDiff ${String(content.from)} → ${content.to === null ? "working tree" : String(content.to)}`;
     default:
       return content.kind;
   }

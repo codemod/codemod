@@ -818,4 +818,190 @@ declare module "codemod:semantic" {
    * @experimental
    */
   export function languageServer(language: string): LanguageServer;
+
+  // ------------------------------------------------------------- apiDiff ---
+
+  /**
+   * Which files make up the API `apiDiff` compares.
+   * @experimental
+   */
+  export interface ApiDiffOptions {
+    /** The language of the package. Only `"typescript"` for now. */
+    language?: "typescript";
+    /**
+     * Globs (relative to the target) of the files to analyze. Default: every
+     * `.ts`, `.tsx`, `.mts` and `.cts` file, declaration files included.
+     */
+    include?: string | string[];
+    /** Globs of files to leave out. */
+    exclude?: string | string[];
+    /**
+     * The package.json (relative to the target) whose `name`, `exports` and
+     * `types` say which files are public and by which specifiers. Default:
+     * the target's own package.json, when it has one; without one, every
+     * file is public by its path.
+     */
+    package?: string;
+  }
+
+  /**
+   * What changed: `removed`, `added`, `renamed` (same module and container,
+   * another name, a similar signature or the same body), `moved` (same
+   * name, another module, container or file), `signature` (a function or
+   * method), `type` (a property, value or type alias), `deprecated`, and
+   * `module-removed` / `module-renamed` / `module-added` for whole entry
+   * points.
+   * @experimental
+   */
+  export type ApiChangeKind =
+    | "module-removed"
+    | "module-renamed"
+    | "module-added"
+    | "removed"
+    | "renamed"
+    | "moved"
+    | "signature"
+    | "type"
+    | "deprecated"
+    | "added";
+
+  /**
+   * What a changed name is: an export (`function`, `class`, `interface`,
+   * `type`, `enum`, `variable`, `namespace`, `external` for a re-export of
+   * a package outside the API), or a member of one.
+   * @experimental
+   */
+  export type ApiSymbolKind =
+    | "function"
+    | "class"
+    | "interface"
+    | "type"
+    | "enum"
+    | "variable"
+    | "namespace"
+    | "method"
+    | "property"
+    | "constructor"
+    | "call-signature"
+    | "construct-signature"
+    | "index-signature"
+    | "enum-member"
+    | "external";
+
+  /**
+   * One side of a change: where the declaration is at that ref.
+   * @experimental
+   */
+  export interface ApiChangeSide {
+    /** The ref, as given (`"working tree"` for `to: null`). */
+    ref: string;
+    /** The public module it is exported from. */
+    module: string;
+    /** Its qualified name: `SgNode.definition`, `symbols().definition`. */
+    symbol: string;
+    /** Path relative to the target. */
+    file: string;
+    /** 1-based line of the declaration. */
+    line: number;
+    /** The declaration on one line, normalized. */
+    signature: string;
+  }
+
+  /**
+   * A change of the public API between the two refs.
+   * @experimental
+   */
+  export interface ApiChange {
+    kind: ApiChangeKind;
+    /**
+     * Whether code that compiled against `from` can stop compiling against
+     * `to`: an export or member removed, renamed or moved; a required
+     * parameter added; a parameter removed, made required or narrowed; a
+     * return type widened; a required property added to a type only the
+     * caller builds; any other type change. An optional parameter, an
+     * overload or an export added, a type widened where the API takes it,
+     * and a deprecation are not.
+     */
+    breaking: boolean;
+    /** The qualified name at `from` (at `to` for an addition). */
+    symbol: string;
+    symbolKind: ApiSymbolKind;
+    /**
+     * Every public module the change shows through: one declaration can be
+     * exported by several (`codemod/ai` and `codemod:ai`).
+     */
+    modules: string[];
+    /** The declaration at `from`; null when it was added. */
+    from: ApiChangeSide | null;
+    /** The declaration at `to`; null when it was removed. */
+    to: ApiChangeSide | null;
+    /** One line, for people. */
+    description: string;
+    /** For `signature` and `type` changes: each difference, and whether it breaks. */
+    details?: Array<{ breaking: boolean; description: string }>;
+    /** How alike the two declarations are (0 to 1), for renames and moves. */
+    similarity?: number;
+    /**
+     * The declaration was marked `@experimental` at `from` (its doc comment,
+     * its container's or its `declare module` block's): breaking it breaks
+     * no stability promise.
+     */
+    experimental?: boolean;
+  }
+
+  /**
+   * The result of `apiDiff`.
+   * @experimental
+   */
+  export interface ApiDiff {
+    /** The ref compared from: as given, the commit, and the API's size. */
+    from: { ref: string; commit: string; modules: number; entries: number };
+    /** The ref compared to; `commit` is empty for the working tree. */
+    to: { ref: string; commit: string; modules: number; entries: number };
+    summary: {
+      total: number;
+      breaking: number;
+      /** Breaking changes to declarations that were not `@experimental`. */
+      breakingStable: number;
+      nonBreaking: number;
+      byKind: Partial<Record<ApiChangeKind, number>>;
+    };
+    /** Breaking changes first. */
+    changes: ApiChange[];
+  }
+
+  /**
+   * The changes of the target's public TypeScript API between two git refs,
+   * as a step: what was removed, added, renamed or moved, and which
+   * signatures and types changed, each marked breaking or not.
+   *
+   * The public API is what another package can import: the exports of the
+   * entry files the package.json names (`exports`, `types`) and of every
+   * `declare module "name"` block, followed through re-exports, with the
+   * members of classes, interfaces and object types. Signatures are the
+   * declared types as written: a function without a return type annotation
+   * has none here.
+   *
+   * The refs are read from git objects, so the working tree is never
+   * touched; `to` omitted or null compares with the working tree. The step
+   * only reads, so it runs in a dry run too. Only in the workflow body;
+   * inside a step or callback it throws.
+   *
+   * @param from A commit, tag or branch, e.g. `"v2.0.0"`.
+   * @param to Another ref; omitted or null: the working tree.
+   * @experimental
+   * @example
+   * import { step } from "codemod/workflow";
+   * import { apiDiff } from "codemod/semantic";
+   * const diff = await step(
+   *   "API changes since 2.0",
+   *   apiDiff("v2.0.0", null, { include: "types/**\/*.d.ts", package: "package.json" }),
+   * );
+   * const breaking = diff.changes.filter((change) => change.breaking);
+   */
+  export function apiDiff(
+    from: string,
+    to?: string | null,
+    options?: ApiDiffOptions,
+  ): Task<ApiDiff>;
 }

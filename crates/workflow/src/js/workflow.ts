@@ -76,6 +76,8 @@ export const {
   forEachFile,
   // `codemod/semantic` exports it as `languageServer`.
   languageServer: __languageServer,
+  // `codemod/semantic` exports it as `apiDiff`.
+  apiDiff: __apiDiff,
   shell,
   http,
   shard,

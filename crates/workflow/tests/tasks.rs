@@ -4281,6 +4281,113 @@ export default async function main() {
     );
 }
 
+// ── apiDiff(from, to?, options?) of codemod/semantic ─────────────────────
+
+/// A target with a `v1` tag, and an uncommitted change after it.
+fn api_repo() -> Harness {
+    let h = Harness::new();
+    h.write(
+        "package.json",
+        r#"{ "name": "lib", "types": "src/index.ts" }"#,
+    );
+    h.write(
+        "src/index.ts",
+        "export function charge(amount: number): number { return amount; }\nexport function refund(): void {}\n",
+    );
+    for args in [
+        &["init", "-q", "-b", "main"][..],
+        &["config", "user.email", "test@example.com"],
+        &["config", "user.name", "Test"],
+        &["config", "commit.gpgsign", "false"],
+        &["add", "-A"],
+        &["commit", "-q", "-m", "v1"],
+        &["tag", "v1"],
+    ] {
+        git(&h, args);
+    }
+    h.write(
+        "src/index.ts",
+        "export function charge(amount: number, currency: string): number { return amount; }\n",
+    );
+    h
+}
+
+const API_DIFF: &str = r#"
+import { step } from "codemod/workflow";
+import { apiDiff } from "codemod/semantic";
+export default async function main() {
+  const diff = await step(apiDiff("v1"));
+  return { summary: diff.summary, changes: diff.changes.map((c) => [c.kind, c.symbol, c.breaking, c.from?.line ?? null]) };
+}
+"#;
+
+#[test]
+fn api_diff_compares_a_ref_with_the_working_tree() {
+    let h = api_repo();
+    let result = output(&h.start(API_DIFF, Value::Null)).unwrap();
+    assert_eq!(result["summary"]["breaking"], 2, "{result}");
+    assert_eq!(
+        result["changes"],
+        json!([
+            ["removed", "refund", true, 2],
+            ["signature", "charge", true, 1]
+        ])
+    );
+    // Nothing written.
+    assert_eq!(
+        h.read("src/index.ts"),
+        "export function charge(amount: number, currency: string): number { return amount; }\n"
+    );
+}
+
+#[test]
+fn api_diff_runs_in_a_dry_run() {
+    let h = api_repo();
+    let result = output(&h.dry_run(API_DIFF)).unwrap();
+    assert_eq!(result["summary"]["total"], 2, "{result}");
+}
+
+#[test]
+fn api_diff_reports_an_unknown_ref_and_only_starts_steps_from_the_body() {
+    let h = api_repo();
+    let error = output(&h.start(
+        r#"
+import { step } from "codemod/workflow";
+import { apiDiff } from "codemod/semantic";
+export default async function main() { await step(apiDiff("v9")); }
+"#,
+        Value::Null,
+    ))
+    .unwrap_err();
+    assert!(error.contains("apiDiff: git rev-parse"), "{error}");
+    assert!(
+        error.contains("step 'apiDiff v9 → working tree' failed"),
+        "{error}"
+    );
+    let result = output(&h.start(
+        r#"
+import { step } from "codemod/workflow";
+import { apiDiff } from "codemod/semantic";
+export default async function main() {
+  try {
+    await step(() => { apiDiff("v1"); });
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+"#,
+        Value::Null,
+    ))
+    .unwrap();
+    assert!(
+        result
+            .as_str()
+            .unwrap()
+            .contains("apiDiff() can only be called in the workflow body"),
+        "{result}"
+    );
+}
+
 // ── packageFiles of codemod/files ────────────────────────────────────────
 
 #[test]

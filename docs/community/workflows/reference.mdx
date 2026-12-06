@@ -664,6 +664,7 @@ export default async function main() {
 | `dependencyGraph(callback)`, `dependencyGraph({ lockfiles }, callback)` | Read the target's lockfiles into a graph and run `callback`, written inline, on it. Imported from `codemod/deps`. See [Dependencies](#dependencies). Result: what the callback returns. |
 | `dependencies().install({ frozen, allowConfigChanges }?)` | Install with the repository's package manager. Imported from `codemod/deps`. Result: `{ manager, version, lockfile, command, frozen, configChanges }`. See [`install()`](#install). |
 | `languageServer(language).format(paths)` | Format files with the repository's formatter. Imported from `codemod/semantic`. Result: `{ formatter, files, reason? }`. See [Formatting files](#formatting-files). |
+| `apiDiff(from, to?, options?)` | The public TypeScript API changes between two git refs, each marked breaking or not. Imported from `codemod/semantic`. Result: `{ from, to, summary, changes }`. See [Public API changes](#public-api-changes). |
 | `approval(message)` | Wait for a person to approve. See [Approvals](#approvals). |
 | `branch(name)`, `commit(message, { add, allowEmpty })`, `pullRequest({ title, body, draft, base, branch })` | Git automation. Imported from `codemod/git`. See [Git steps](#git-steps). |
 
@@ -910,6 +911,43 @@ With one set up, it runs. With none, prettier formats with its defaults when `no
 Only paths that exist as files inside the target are given to the formatter, once each and in order; lockfiles never are. The step's result is `{ formatter, files }`, the files it was given. A long list runs in chunks of 200 paths, the paths passed as arguments, not through a shell. A formatter that exits with an error fails the step with its last lines.
 
 It asks for approval as a shell command does, so `--approve=shell` covers it, and it is skipped in a dry run, with the result `{ skipped: true }`.
+
+### Public API changes
+
+<Experimental />
+
+`apiDiff(from, to?, options?)` from `codemod/semantic` compares the target's public TypeScript API at two git refs, as a step of the workflow body. Use it to gate a release on breaking changes, or to list what an upgrade codemod has to cover.
+
+```ts
+import { step } from "codemod/workflow";
+import { apiDiff } from "codemod/semantic";
+
+const diff = await step("API changes since 2.0", apiDiff("v2.0.0", null, { include: "types/**/*.d.ts" }));
+const breaking = diff.changes.filter((change) => change.breaking);
+```
+
+`from` and `to` are commits, tags or branches. Leave `to` out (or pass `null`) to compare with the working tree. The refs are read from git objects, so the working tree is never touched, and the step only reads: it runs in a dry run too.
+
+The public API is what another package can import:
+
+- the exports of the entry files the package.json names, by their specifiers (`exports` subpaths, or `types`). `package` names the package.json; by default it is the target's own. Without one, every file is public by its path.
+- the exports of every `declare module "name"` block.
+- re-exports (`export *`, `export { a } from`, barrels), followed to the declaration.
+- the members of classes, interfaces, object types and inline object return types (`symbols().definition`).
+
+`include` and `exclude` are globs of the files to analyze; by default every `.ts`, `.tsx`, `.mts` and `.cts` file. Signatures are the declared types as written: a function without a return type annotation has none to compare.
+
+Each change in `changes` has:
+
+- a `kind`: `removed`, `added`, `renamed`, `moved`, `signature`, `type`, `deprecated`, or `module-removed`, `module-renamed` or `module-added`;
+- `symbol`, its qualified name such as `SgNode.definition`, and `symbolKind`;
+- `modules`, every public module it shows through;
+- `from` and `to`: the ref, module, file, line and signature on each side, or `null` for an addition or a removal;
+- a one-line `description`, and `breaking`.
+
+Exports are matched by module, name, kind and container. What is left pairs up as moves (same name in another module, container or file) and renames (same place, another name, with a similar signature or the same body).
+
+These count as breaking: an export or member removed, renamed or moved; a required parameter added; a parameter removed, made required or narrowed; a return type widened; a required property added to a type only callers build; any other type change. These don't: an optional parameter, overload, member or export added; a type widened where the API takes it; a new `@deprecated`. Only TypeScript for now; Python is planned.
 
 ### HTTP requests
 

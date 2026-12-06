@@ -21,6 +21,21 @@ export function languageServer(language: string): ReturnType<typeof tasks.langua
   return tasks.languageServer(language);
 }
 
+/**
+ * The public API changes between two git refs, as a step of the workflow
+ * body; the engine computes them on this host too.
+ */
+export function apiDiff(
+  ...args: Parameters<typeof tasks.apiDiff>
+): ReturnType<typeof tasks.apiDiff> {
+  if (context.getStore()?.step) {
+    throw new Error(
+      "apiDiff() can only be called in the workflow body, not inside a step or forEachFile callback",
+    );
+  }
+  return tasks.apiDiff(...args);
+}
+
 function needsTheCli(what: string): never {
   throw new Error(
     `${what} is not available on the Node.js host yet: run the workflow with the codemod CLI, or test it with { host: "quickjs" }`,
@@ -65,6 +80,7 @@ export function hasTopLevelEffects(..._args: unknown[]): never {
 }
 
 export default {
+  apiDiff,
   callGraph,
   dataflow,
   symbols,

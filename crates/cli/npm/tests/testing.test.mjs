@@ -1387,6 +1387,30 @@ export default async function main() {
       );
     },
   );
+
+  test(
+    `${host}: apiDiff() of codemod/semantic is a step, and given stands in for it`,
+    HOSTS[host],
+    async () => {
+      const source = `
+import { step } from "codemod/workflow";
+import { apiDiff } from "codemod/semantic";
+export default async function main() {
+  const diff = await step(apiDiff("v1"));
+  return diff.summary;
+}
+`;
+      const summary = { total: 0, breaking: 0, nonBreaking: 0, byKind: {} };
+      const result = await runWorkflow(join(scratch({ "workflow.ts": source }), "workflow.ts"), {
+        target: { "a.ts": "export const a = 1;\n" },
+        given: {
+          "apiDiff v1 → working tree": { from: {}, to: {}, summary, changes: [] },
+        },
+      });
+      assert.equal(result.status, "succeeded", result.error);
+      assert.deepEqual(result.output, summary);
+    },
+  );
 }
 
 // ------------------------------------------------------------ node host ---
