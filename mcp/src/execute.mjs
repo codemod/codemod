@@ -171,6 +171,9 @@ export async function execute(args, config) {
     if (!child.stdin.destroyed) child.stdin.write(`${JSON.stringify(command)}\n`);
   };
   const labels = new Map();
+  // forEachFile steps: files each one visited (from step_progress), for the empty-result notice.
+  const fefTotals = new Map();
+  let lastFef = null;
 
   const answer = (q) => {
     const id = q.id;
@@ -231,10 +234,26 @@ export async function execute(args, config) {
         break;
       case "step_started":
         labels.set(e.step, e.label);
+        if (e.kind === "forEachFile") fefTotals.set(e.step, 0);
         break;
-      case "run_log":
+      case "step_progress":
+        if (fefTotals.has(e.step)) fefTotals.set(e.step, Math.max(fefTotals.get(e.step), e.total ?? 0));
+        break;
+      case "run_log": {
+        const mcp = typeof e.line === "string" && e.line.match(/^\[codemod-mcp\] (\S+) ([\s\S]*)$/);
+        if (mcp) {
+          if (mcp[1] === "fef-empty") {
+            let selector = "";
+            try {
+              selector = JSON.parse(mcp[2]).selector;
+            } catch {}
+            result.notices.push(emptyForEachFile(lastFef, selector));
+          } else result.notices.push(mcp[2]);
+          break;
+        }
         logLines.push(e.line);
         break;
+      }
       case "step_log": {
         const label = labels.get(e.step) ?? e.step;
         const skipped = e.line.match(/^left out (\d+) files? that (?:is|are) not UTF-8 text/);
@@ -246,6 +265,7 @@ export async function execute(args, config) {
       }
       case "step_finished":
         if (e.status === "failed" && e.error) logLines.push(`[${e.label}] failed: ${e.error}`);
+        if (fefTotals.has(e.step)) lastFef = { label: e.label, files: fefTotals.get(e.step) };
         break;
       case "deprecated":
         result.notices.push(`deprecated: ${e.api}${e.instead ? ` (use ${e.instead})` : ""}`);
@@ -339,6 +359,8 @@ export async function execute(args, config) {
     }
     result.error = truncate(message.replace(/\u001b\[[0-9;]*m/g, ""), 4000);
   }
+  const fix = fixFor(result.error);
+  if (fix) result.fix = fix;
   // Kept whole here: shapeResult() summarizes what is over the response budget and keeps the
   // full result for paging.
   result.logs = logLines;
@@ -366,4 +388,34 @@ function finish(result, box, override, keep, started, stateDir) {
 function stripFileDiffs(result) {
   if (result.diff) result.diff.files = result.diff.files.map(({ diff: _, ...f }) => f);
   return result;
+}
+
+/** Why a forEachFile step returned nothing, in one notice. */
+function emptyForEachFile(step, selector) {
+  const label = step?.label ? `'${step.label}'` : "";
+  const sel = selector ? ` (selector ${selector})` : "";
+  if (!step || !step.files) {
+    const hints = [];
+    if (/language/.test(selector)) hints.push(`language takes "python", "typescript", "tsx", "javascript", ...; or use include: "**/*.py"`);
+    hints.push("globs are relative to the target, and git-ignored files are skipped");
+    return `forEachFile ${label} matched no files${sel}: ${hints.join("; ")}.`;
+  }
+  const containing = /containing/.test(selector ?? "") ? `; with containing, only files that include that exact text reach the callback` : "";
+  return `forEachFile ${label} visited ${step.files} file(s)${sel} but returned nothing: return a value for each file you want in .outputs (undefined skips the file; pushing into an outer array does not work)${containing}.`;
+}
+
+/** One-line fixes for the errors agents hit most. */
+const FIXES = [
+  [/uses 'step' inside a function step/, "Call repo.* helpers, step() and forEachFile() at the top level of your code, not inside a step(() => ...) callback: `const hits = await repo.grep(\"x\")`."],
+  [/outside a step|use it inside step/i, "Reads and lookups run inside a step: `await step(\"read\", () => files.read(p))`, or use the helpers that do it for you: `await repo.read(p)`, `repo.grep`, `repo.refs`, `repo.def`."],
+  [/captures '[^']+', a function or class/, "Define that function inside the callback (or inline it): callbacks are copied out of your code."],
+  [/is not JSON/, "Return plain data (strings, numbers, arrays, objects) from steps and callbacks: e.g. node.text() and node.range().start.line, not nodes or undefined fields."],
+  [/returns a Promise: write `await/, "Add `await` before the repo.* call."],
+  [/expected an SgNode/, "Pass a name node: root.find(\"function f($$$) { $$$ }\").field(\"name\") (patterns without `export`), or use repo.refs(\"f\") / repo.def(\"f\")."],
+];
+function fixFor(error) {
+  if (!error) return null;
+  const flat = error.replace(/\s*│\s*/g, " ");
+  for (const [re, fix] of FIXES) if (re.test(flat)) return fix;
+  return null;
 }
