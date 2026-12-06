@@ -316,12 +316,13 @@ export function reshapeSteps(body) {
     const masked = maskCode(body);
     let changed = false;
     for (const call of findCalls(body, "step", masked)) {
-      const fn = call.args[1];
-      if (!fn || !call.args[0]) continue;
+      // step(label, fn) or step(fn)
+      const fn = call.args.length === 1 ? call.args[0] : call.args[1];
+      if (!fn) continue;
       const fnText = body.slice(fn.start, fn.end);
       if (!isFunctionText(fnText)) continue;
       if (!/(?<![\w$.])(__repo_\w+|step|forEachFile)\s*\(/.test(masked.slice(fn.start, fn.end))) continue;
-      const label = oneLine(body.slice(call.args[0].start, call.args[0].end), 60);
+      const label = call.args.length === 1 ? "" : oneLine(body.slice(call.args[0].start, call.args[0].end), 60);
       const removed = body.slice(call.start, fn.start) + body.slice(fn.end, call.close + 1);
       const keepLines = "\n".repeat((removed.match(/\n/g) ?? []).length);
       body = `${body.slice(0, call.start)}(${fnText})()${keepLines}${body.slice(call.close + 1)}`;
@@ -333,7 +334,8 @@ export function reshapeSteps(body) {
   }
   for (let guard = 0; guard < 50; guard++) {
     const masked = maskCode(body);
-    const direct = new Set(findCalls(body, "step", masked).filter((s) => s.args[1]).map((s) => s.args[1].start));
+    // step(label, forEachFile(...)) and step(forEachFile(...)) are fine
+    const direct = new Set(findCalls(body, "step", masked).flatMap((s) => s.args.slice(0, 2).map((a) => a.start)));
     const bare = findCalls(body, "forEachFile", masked).find((f) => {
       if (direct.has(f.start)) return false;
       const before = masked.slice(0, f.start).trimEnd();
@@ -347,10 +349,11 @@ export function reshapeSteps(body) {
   }
   const masked = maskCode(body);
   const all = findCalls(body, "forEachFile", masked);
-  const steps = findCalls(body, "step", masked).filter((s) => s.args[1] && all.some((f) => f.start === s.args[1].start));
+  const taskArg = (s) => s.args.slice(0, 2).find((a) => all.some((f) => f.start === a.start));
+  const steps = findCalls(body, "step", masked).filter((s) => taskArg(s));
   steps.sort((a, b) => b.start - a.start);
   for (const s of steps) {
-    const fef = all.find((f) => f.start === s.args[1].start);
+    const fef = all.find((f) => f.start === taskArg(s).start);
     const sel = fef?.args[0] ? oneLine(body.slice(fef.args[0].start, fef.args[0].end), 200) : "";
     body = `${body.slice(0, s.start)}__mcp_fef(${body.slice(s.start, s.close + 1)}, ${JSON.stringify(sel)})${body.slice(s.close + 1)}`;
   }

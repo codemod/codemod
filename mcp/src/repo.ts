@@ -225,7 +225,7 @@ function declNamesIn(root: any, name: string, path: string) {
 }
 
 /** The identifier at a line (and column, or with a given name) of a file. */
-function nodeAt(root: any, path: string, line: number, col: number | null, name: string | null) {
+function nodeAt(root: any, path: string, line: number, col: number | null, name: string | null, mode: string) {
   const kinds = isPython(path) ? ["identifier"] : ["identifier", "property_identifier", "type_identifier", "shorthand_property_identifier", "shorthand_property_identifier_pattern"];
   const ids = root
     .findAll({ rule: { any: kinds.map((kind) => ({ kind })) } } as never)
@@ -243,12 +243,20 @@ function nodeAt(root: any, path: string, line: number, col: number | null, name:
     return !(p && g && g.kind() === "import_from_statement" && sameNode(g.field("module_name"), p));
   });
   if (named.length && named.length < ids.length) ids.splice(0, ids.length, ...named);
-  // prefer a declaration's name on that line
-  const declared = ids.find((n: any) => {
+  const isDeclared = (n: any) => {
     const p = n.parent();
     return p && /definition|declaration|declarator/.test(p.kind()) && sameNode(p.field("name"), n);
-  });
-  return declared ?? ids[0];
+  };
+  // definition: the name being used (a callee first), not the one being declared on that line
+  if (mode === "def") {
+    const callee = ids.find((n: any) => {
+      const p = n.parent();
+      return p && /^(call_expression|call|new_expression)$/.test(p.kind()) && sameNode(p.field("function") ?? p.field("constructor"), n);
+    });
+    return callee ?? ids.find((n: any) => !isDeclared(n)) ?? ids[0];
+  }
+  // references/callers: a declaration's name on that line first
+  return ids.find(isDeclared) ?? ids[0];
 }
 
 /** What a reference is: definition, import, export, call, jsx, type or ref. */
@@ -308,22 +316,38 @@ function rowFor(node: any, base: string, lines: Map<string, string[]>) {
 /** Rows for the references of a name node, with `import { x as y }` reported at `x`. */
 function refRows(sym: any, nameNode: any, base: string, lines: Map<string, string[]>, declName: any) {
   const out: any[] = [];
+  const push = (node: any, at: any, alias: string | null, via: string | null) => {
+    const row: any = { ...rowFor(at, base, lines), kind: refKind(node, declName) };
+    if (alias) row.alias = alias;
+    if (via) row.via = via;
+    if (row.kind === "call" || row.kind === "jsx") row.caller = enclosingName(node);
+    out.push(row);
+  };
   for (const { node } of sym.references.get(nameNode) ?? []) {
     let at = node;
     let alias: string | null = null;
+    let aliasNode: any = null;
     const k = node.kind();
     // `import { x as y }` / `export { x as y }` / Python `from m import x as y`: the edge is
     // the whole specifier; point at the imported name and say what it is bound to.
     if (k === "import_specifier" || k === "export_specifier" || k === "aliased_import") {
       at = node.field("name") ?? node;
-      alias = node.field("alias")?.text() ?? null;
+      aliasNode = node.field("alias");
+    } else if (node.parent()?.kind() === "aliased_import") {
+      aliasNode = node.parent().field("alias");
     } else if (k === "import_clause") {
       at = node.children().find((c: any) => c.kind() === "identifier") ?? node;
     }
-    const row: any = { ...rowFor(at, base, lines), kind: refKind(node, declName) };
-    if (alias) row.alias = alias;
-    if (row.kind === "call" || row.kind === "jsx") row.caller = enclosingName(node);
-    out.push(row);
+    alias = aliasNode?.text() ?? null;
+    push(node, at, alias, null);
+    // Python: references stop at `from m import x as y` (the uses of `y` are not edges of `x`),
+    // so follow the alias's own references in the importing file.
+    if (aliasNode && /\.pyi?$/.test(String(node.getRoot().filename()))) {
+      for (const { node: use } of sym.references.get(aliasNode) ?? []) {
+        if (sameNode(use, aliasNode)) continue;
+        push(use, use, null, `alias ${alias}`);
+      }
+    }
   }
   return out;
 }
@@ -354,7 +378,7 @@ function lookupFile(file: any, sym: any, mode: string, isLoc: boolean, path: str
   const lines = new Map<string, string[]>();
   const groups: any[] = [];
   if (isLoc) {
-    const at = nodeAt(root, file.path, line, col, want || null);
+    const at = nodeAt(root, file.path, line, col, want || null, mode);
     if (!at) return [{ error: `no identifier${want ? ` '${want}'` : ""} on ${file.path}:${line}` }];
     const defs = sym.definition.get(at) ?? [];
     if (mode === "def") {
@@ -460,7 +484,7 @@ async function lookup(mode: "def" | "refs" | "callers", query: string, options: 
     }
     if (mode === "callers") rows = rows.filter((row) => row.kind === "call" || row.kind === "jsx");
     const files = new Set(rows.map((row) => row.path));
-    meta.scope = files.size > 1 ? "cross-file (semantic)" : "single-file";
+    meta.scope = files.size > 1 ? "cross-file (semantic)" : "semantic, all results in one file";
     if (!groups.length) {
       notes.push(`no declaration of '${query}' in JS/TS/Python files of the target; try repo.grep(${JSON.stringify(query)}) for text matches`);
       meta.scope = "none";

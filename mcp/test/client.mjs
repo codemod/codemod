@@ -108,19 +108,73 @@ const show = (value, max = 600) => {
 
 // --- tools/list
 const tools = await client.listTools();
-check("tools/list has exactly search and execute", tools.tools.map((t) => t.name).sort().join(",") === "execute,search", tools.tools.map((t) => t.name).join(", "));
+check("tools/list (codefirst) has exactly api_docs and execute", tools.tools.map((t) => t.name).sort().join(",") === "api_docs,execute", tools.tools.map((t) => t.name).join(", "));
 
-// --- 0. the instructions: grep-vs-codemod guidance first, both call paths, and every example runs
+// --- 0. the instructions: rule of thumb, a forEachFile search first, the codefirst helpers, recipes
 const instructions = client.getInstructions() ?? "";
+const words = instructions.split(/\s+/).filter(Boolean).length;
 check(
-  "instructions: 'Start here, before grep' first, 4-6k chars, both Code Mode call paths named",
-  /^Codemod:[^\n]*\n\n## Start here, before grep/.test(instructions) && instructions.length >= 4000 && instructions.length <= 6500 &&
-    instructions.includes("tools.codemod.execute(") && instructions.includes("tools.codemod.search("),
-  `${instructions.length} chars`,
+  "instructions: rule of thumb, then a forEachFile search, then helpers and recipes 1/5/8/11/19/22/23; ~2.5-3.5k words",
+  /^Codemod:[^\n]*\n\n## When to use it/.test(instructions) && instructions.indexOf("## Search the codebase first: `forEachFile`") < instructions.indexOf("## One-line helpers") &&
+    instructions.indexOf("## One-line helpers") < instructions.indexOf("## Recipes") &&
+    [1, 5, 8, 11, 19, 22, 23].every((id) => instructions.includes(`### ${id}. `)) && !instructions.includes("### 2. ") &&
+    words >= 2200 && words <= 3600 && instructions.includes("tools.codemod.execute(") && instructions.includes("tools.codemod.api_docs("),
+  `${instructions.length} chars, ${words} words`,
 );
-const blocks = [...instructions.matchAll(/```ts\n([\s\S]*?)```/g)].map((m) => m[1]);
-check("instructions: five examples", blocks.length === 5, `${blocks.length} blocks`);
-const [exA, exB, exC, exD, exE] = blocks;
+// The first example in the instructions runs as written (on the Python fixture below).
+const firstExample = instructions.match(/## Search the codebase first[\s\S]*?```ts\n([\s\S]*?)```/)?.[1] ?? "";
+
+// The semantic examples the earlier instructions carried, kept as tests of the APIs.
+const exA = `return await step("references of fetchUser", () => {
+  const root = parse({ path: "src/api.ts", text: files.read("src/api.ts") }).root();
+  const name = root.find("function fetchUser($$$) { $$$ }").field("name");
+  return (symbols("typescript").references.get(name) ?? []).map(({ node }) => ({
+    file: node.getRoot().filename().replace(ctx.target + "/", ""),
+    line: node.range().start.line + 1,
+    kind: node.kind() === "identifier" ? node.parent().kind() : node.kind(),
+    text: node.parent().text().slice(0, 80),
+  }));
+});`;
+const exB = `return await step("rename fetchUser -> loadUser", () => {
+  const root = parse({ path: "src/api.ts", text: files.read("src/api.ts") }).root();
+  const name = root.find("function fetchUser($$$) { $$$ }").field("name");
+  const targets = (symbols("typescript").references.get(name) ?? [])
+    .map(({ node }) => (node.kind().endsWith("_specifier") ? node.field("name") : node))
+    .filter((node) => node.text() === "fetchUser");
+  commitChanges([name.replace("loadUser"), ...targets.map((node) => node.replace("loadUser"))]);
+  return { renamed: targets.length + 1 };
+});`;
+const exC = `return await step("fetchUser(id, withPosts, retries) -> fetchUser({ ... })", () => {
+  const root = parse({ path: "src/api.ts", text: files.read("src/api.ts") }).root();
+  const fn = root.find("function fetchUser($$$) { $$$ }");
+  const params = fn.field("parameters").children().filter((p) => p.isNamed());
+  const names = params.map((p) => p.field("pattern").text());
+  const edits = [fn.field("parameters").replace(\`({ \${names.join(", ")} }: { \${params.map((p) => p.text()).join("; ")} })\`)];
+  const skipped = [];
+  for (const { node } of symbols("typescript").references.get(fn.field("name")) ?? []) {
+    const call = node.parent();
+    if (call.kind() !== "call_expression") continue;
+    const args = call.field("arguments").children().filter((a) => a.isNamed());
+    if (args.length !== names.length) { skipped.push(\`\${call.getRoot().filename()}:\${call.range().start.line + 1}\`); continue; }
+    edits.push(call.field("arguments").replace(\`({ \${names.map((n, i) => \`\${n}: \${args[i].text()}\`).join(", ")} })\`));
+  }
+  commitChanges(edits);
+  return { callsMigrated: edits.length - 1, skipped };
+});`;
+const exD = `
+const test = await repo.sh("npm test", { timeout: "5m" });
+return { summary, exitCode: test.exitCode, tail: test.stdout.slice(-1500) };`;
+const exE = `return await step("does API_TOKEN reach console.log?", async () => {
+  const root = parse({ path: "src/debug.ts", text: files.read("src/debug.ts") }).root();
+  const source = root.find("process.env.API_TOKEN");
+  const sinks = root.findAll("console.log($$$ARGS)").flatMap((call) => call.getMultipleMatches("ARGS"));
+  const { uses, calls } = dataflow("typescript");
+  const reached = await crawl([uses, calls], source);
+  const hit = sinks.find((arg) => reached.has(arg));
+  const path = [];
+  for (let n = hit; n; n = reached.get(n)?.from) path.unshift(\`\${n.range().start.line + 1}: \${n.text()}\`);
+  return { reaches: Boolean(hit), path };
+});`;
 const exfx = exampleFixture("exfx");
 
 const refsA = await call("execute", { target: exfx, code: exA });
@@ -154,7 +208,7 @@ check(
 );
 
 // (d) as the instructions say: (c)'s step kept, (d)'s lines after it
-const exD_code = exC.replace(/^return await step\(/, "const summary = await step(") + exD.split("\n").slice(1).join("\n");
+const exD_code = exC.replace(/^return await step\(/, "const summary = await step(") + exD;
 const exfxBefore = readFileSync(join(exfx, "src/api.ts"), "utf8");
 const boxedEx = await call("execute", { target: exfx, code: exD_code, sandbox: true, allow: ["shell"] });
 check(
@@ -170,12 +224,12 @@ check(
   `${reach.status} ${show(reach.output ?? reach.error)}`,
 );
 const execTool = tools.tools.find((t) => t.name === "execute");
-check("execute description starts with when to use it", /^Use it for renames/.test(execTool?.description ?? ""), show(execTool?.description, 120));
+check("execute description starts with when to use it (search the codebase first)", /^Use it to search the codebase/.test(execTool?.description ?? ""), show(execTool?.description, 120));
 
 // --- 1. search, then callers through semantic.callGraph
-const found = await call("search", { query: "find all callers of a function" });
+const found = await call("api_docs", { query: "find all callers of a function" });
 const top = found.results.slice(0, 3).map((r) => r.ref);
-check("search 'find all callers of a function' ranks semantic.callGraph in the top 3", top.includes("semantic.callGraph"), `top: ${top.join(", ")} (${found._ms} ms)`);
+check("api_docs 'find all callers of a function' ranks semantic.callGraph in the top 3", top.includes("semantic.callGraph"), `top: ${top.join(", ")} (${found._ms} ms)`);
 
 const callers = await call("execute", {
   target: fx,
@@ -303,7 +357,7 @@ const grep = await call("execute", {
 });
 check(
   "day: grep (text, regex), ast-grep search and glob in one call",
-  grep.status === "succeeded" && grep.output?.text?.matches?.length === 3 && grep.output?.regex?.matches?.length === 5 && grep.output?.ast?.matches?.[0]?.line === 4 && grep.output?.files?.length >= 4,
+  grep.status === "succeeded" && grep.output?.text?.length === 3 && grep.output?.regex?.length === 5 && grep.output?.ast?.matches?.[0]?.line === 4 && grep.output?.files?.length >= 4,
   `${grep.status} ${show(grep.output ?? grep.error, 900)} (${grep._ms} ms)`,
 );
 
@@ -397,8 +451,8 @@ check(
 const quiet = await call("execute", { target: fx, code: `return await repo.grep("helper(");` });
 check(
   "fix 3: repo.grep logs nothing about binary files and skips git-ignored node_modules",
-  quiet.status === "succeeded" && !quiet.logs && !(quiet.notices ?? []).some((n) => /UTF-8|non-text/.test(n)) && quiet.output?.matches?.length === 3,
-  `logs=${show(quiet.logs)} notices=${show(quiet.notices)} matches=${quiet.output?.matches?.length}`,
+  quiet.status === "succeeded" && !quiet.logs && !(quiet.notices ?? []).some((n) => /UTF-8|non-text/.test(n)) && quiet.output?.length === 3,
+  `logs=${show(quiet.logs)} notices=${show(quiet.notices)} matches=${quiet.output?.length}`,
 );
 
 // (4) patterns: language and complete nodes
@@ -424,7 +478,7 @@ check(
     pat.output?.fields?.withExport === null && pat.output?.fields?.withoutExport === "track",
   `${pat.status} ${show(pat.output ?? pat.error, 900)}`,
 );
-const patSearch = await call("search", { query: "ast-grep pattern matches nothing" });
+const patSearch = await call("api_docs", { query: "ast-grep pattern matches nothing" });
 check("fix 4: search surfaces the pattern gotchas", patSearch.docs?.some((d) => /gotchas/.test(d.ref)), show(patSearch.docs?.map((d) => d.ref)));
 
 // (5) git without the shell capability
@@ -531,6 +585,178 @@ check(
 const missing = await call("execute", { resultId: "nope1234", part: "diff" });
 check("paging an unknown resultId fails cleanly", missing.status === "error" && /no saved result/.test(missing.error), show(missing.error));
 
+// --- 8b. fixes from the CodeScaleBench pilot (forEachFile, nested steps, return shapes, lookups)
+function pyFixture(name) {
+  const dir = join(scratch, name);
+  const w = (p, t) => {
+    mkdirSync(dirname(join(dir, p)), { recursive: true });
+    writeFileSync(join(dir, p), t);
+  };
+  w("myapp/__init__.py", "");
+  w("myapp/text.py", "def slugify(s):\n    return s.lower().replace(' ', '-')\n");
+  w("myapp/views.py", "from .text import slugify as slug\n\n\ndef post_detail(title):\n    return slug(title)\n\n\ndef csrf_view(request):\n    return request.META.get('csrf_token')\n");
+  w("myapp/csrf.py", "def get_csrf_token(request):\n    return request.COOKIES.get('csrf_token')\n");
+  w("vendor/awesome/__init__.py", "def slugify(x):\n    return x\n");
+  w("vendor/awesome/use.py", "from . import slugify\n\nslugify('a')\n");
+  git(dir, "init", "-q");
+  git(dir, "add", ".");
+  git(dir, "commit", "-qm", "init");
+  return dir;
+}
+const pyfx = pyFixture("pyfx");
+
+const bareFef = await call("execute", { target: pyfx, code: `const r = await forEachFile({ include: "**/*.py", containing: "slugify" }, (file) => file.path);\nreturn r.outputs.length;` });
+check(
+  "fix: forEachFile outside step() runs as a step, with a notice (was: a step description, .outputs undefined)",
+  bareFef.status === "succeeded" && bareFef.output === 4 && bareFef.notices?.some((n) => /only runs as a step/.test(n)),
+  `${bareFef.status} ${show(bareFef.output ?? bareFef.error)} ${show(bareFef.notices)}`,
+);
+const noFiles = await call("execute", { target: pyfx, code: `return (await step(forEachFile({ include: "src/**/*.rb" }, (file) => file.path))).outputs;` });
+check(
+  "fix: forEachFile that matches no files says so",
+  noFiles.status === "succeeded" && noFiles.notices?.some((n) => /matched no files/.test(n) && /src\/\*\*\/\*\.rb/.test(n)),
+  show(noFiles.notices),
+);
+const noReturn = await call("execute", {
+  target: pyfx,
+  code: `const seen = [];\nconst r = await step("collect", forEachFile({ include: "myapp/*.py" }, (file) => { if (file.text.includes("nope-nope")) return 1; }));\nreturn r.outputs;`,
+});
+check(
+  "fix: forEachFile whose callback returns nothing says it visited N files and returned nothing",
+  noReturn.status === "succeeded" && noReturn.notices?.some((n) => /'collect' visited 4 file\(s\)/.test(n) && /returned nothing/.test(n)),
+  show(noReturn.notices),
+);
+const nested = await call("execute", { target: pyfx, code: `return await step("find", async () => {\n  const m = await repo.grep("slugify");\n  return m.length;\n});` });
+check(
+  "fix: repo.* inside step(() => ...) works (callback runs directly), with a one-line notice",
+  nested.status === "succeeded" && nested.output === 5 && nested.notices?.some((n) => /steps can't nest/.test(n)),
+  `${nested.status} ${show(nested.output ?? nested.error)} ${show(nested.notices)}`,
+);
+const iter = await call("execute", {
+  target: pyfx,
+  code: `const m = await repo.grep("slug(ify)?\\\\(", { regex: true });\nconst paths = [];\nfor (const x of m) paths.push(x.path + ":" + x.line);\nreturn { paths, alias: m.matches.length };`,
+});
+check(
+  "fix: repo.grep returns an iterable array (.matches kept as an alias)",
+  iter.status === "succeeded" && iter.output?.alias === iter.output?.paths?.length && iter.output.paths.includes("myapp/views.py:5"),
+  `${iter.status} ${show(iter.output ?? iter.error)}`,
+);
+const unawaited = await call("execute", { target: pyfx, code: `const defs = repo.def("slugify");\nreturn defs.map((d) => d.path);` });
+check(
+  "fix: an un-awaited repo.* call says to await it (was: TypeError: not a function)",
+  unawaited.status === "failed" && /returns a Promise: write `await repo\.def/.test(unawaited.error ?? "") && /await/.test(unawaited.fix ?? ""),
+  `${show(unawaited.error)} fix=${show(unawaited.fix)}`,
+);
+const outside = await call("execute", { target: pyfx, code: `const t = files.read("myapp/text.py");\nreturn t.length;` });
+check("fix: reading outside a step comes with a one-line fix", outside.status === "error" && /repo\.read/.test(outside.fix ?? ""), show(outside.fix));
+
+// references: import { x as y } is reported at x, with the alias
+const aliasRefs = await call("execute", { target: exfx, code: `return await repo.refs("src/api.ts:1:fetchUser");` });
+const aliasRow = (aliasRefs.output ?? []).find((r) => r.alias === "getUser");
+check(
+  "fix: references report `import { fetchUser as getUser }` at `fetchUser` (col 10) with alias getUser, and the call through the alias",
+  aliasRefs.status === "succeeded" && aliasRow?.path === "src/app.ts" && aliasRow.line === 1 && aliasRow.col === 10 && aliasRow.kind === "import" &&
+    aliasRefs.output.some((r) => r.kind === "call" && r.text.includes("getUser(id") && r.caller === "load") && !aliasRefs.output.some((r) => r.path === "src/other.ts"),
+  `${aliasRefs.status} ${show(aliasRefs.output ?? aliasRefs.error, 900)}`,
+);
+
+// Python across modules
+const pyCallers = await call("execute", {
+  target: pyfx,
+  code: `const calls = await repo.callers("myapp/text.py:1:slugify");\nreturn { rows: calls.map((c) => c.path + ":" + c.line + " " + c.caller), meta: calls.meta };`,
+});
+check(
+  "python: callers of myapp.text.slugify follow `from .text import slugify as slug`, leave the vendored slugify out",
+  pyCallers.status === "succeeded" && pyCallers.output?.rows?.includes("myapp/views.py:5 post_detail") && !pyCallers.output.rows.some((r) => r.startsWith("vendor/")),
+  `${pyCallers.status} ${show(pyCallers.output ?? pyCallers.error, 600)}`,
+);
+const pyDef = await call("execute", { target: pyfx, code: `return { at: await repo.def("myapp/views.py:5:slug"), byName: await repo.def("slugify") };` });
+check(
+  "python: definition at a use crosses modules (other-file); by name it lists both declarations",
+  pyDef.status === "succeeded" && pyDef.output?.at?.[0]?.path === "myapp/text.py" && pyDef.output.at[0].kind === "other-file" &&
+    pyDef.output.byName?.length === 2 && pyDef.output.byName.some((d) => d.path === "vendor/awesome/__init__.py"),
+  `${pyDef.status} ${show(pyDef.output ?? pyDef.error, 600)}`,
+);
+const pyOutline = await call("execute", { target: pyfx, code: `return await repo.outline("myapp/views.py");` });
+check(
+  "python: outline lists the file's functions with lines",
+  pyOutline.status === "succeeded" && pyOutline.output?.map((d) => `${d.line}:${d.name}`).join(",") === "4:post_detail,8:csrf_view",
+  show(pyOutline.output ?? pyOutline.error),
+);
+const firstRun = await call("execute", { target: pyfx, code: firstExample });
+check(
+  "instructions: the first example (a forEachFile text + structural search) runs as written",
+  firstRun.status === "succeeded" && firstRun.output?.text?.length === 3 && firstRun.output?.defs?.join(",") === "myapp/csrf.py:1: def get_csrf_token,myapp/views.py:8: def csrf_view",
+  `${firstRun.status} ${show(firstRun.output ?? firstRun.error)}`,
+);
+
+// api_docs: a code question gets a pointer and a runnable execute snippet, not API docs
+const codeQ = await call("api_docs", { query: "where is slugify_title defined" });
+const snippetRun = codeQ.codebase?.execute ? await call("execute", { target: pyfx, code: codeQ.codebase.execute.replaceAll("slugify_title", "slugify") }) : null;
+check(
+  "api_docs: a code question answers with a pointer and a runnable forEachFile snippet (no API results)",
+  /not your code/.test(codeQ.codebase?.note ?? "") && codeQ.results?.length === 0 && snippetRun?.status === "succeeded" && snippetRun.output?.length === 5,
+  `${show(codeQ.codebase)} -> ${snippetRun?.status} ${show(snippetRun?.output)}`,
+);
+const recipe = await call("api_docs", { query: "recipe 11" });
+check("api_docs: 'recipe 11' returns that cookbook recipe", recipe.recipes?.length === 1 && /req\.query/.test(recipe.recipes[0].text), show(recipe.recipes?.[0]?.title));
+
+// --- 8c. the lookup and bench profiles
+async function profileClient(profileName) {
+  const t = new StdioClientTransport({
+    command: process.execPath,
+    args: [join(here, "..", "src", "server.mjs")],
+    env: { ...env, CODEMOD_MCP_PROFILE: profileName, CODEMOD_MCP_TARGET: exfx },
+    stderr: "pipe",
+  });
+  const c = new Client({ name: `mcp-v2-proto-test-${profileName}`, version: "0.0.0" });
+  await c.connect(t);
+  return c;
+}
+async function callText(c, name, args) {
+  const t0 = Date.now();
+  const res = await c.callTool({ name, arguments: args });
+  return { text: res.content[0].text, isError: Boolean(res.isError), ms: Date.now() - t0 };
+}
+for (const profileName of ["lookup", "bench"]) {
+  const c = await profileClient(profileName);
+  const names = (await c.listTools()).tools.map((t) => t.name).sort().join(",");
+  check(`${profileName}: tools/list has api_docs, execute and the 5 lookup tools`, names === "api_docs,callers,definition,execute,grep,outline,references", names);
+  const ins = c.getInstructions() ?? "";
+  check(
+    `${profileName}: instructions have the lookup-tools section${profileName === "bench" ? " and the working-on-a-task section" : ""}, not the codefirst helpers`,
+    ins.includes("## Lookup tools") && !ins.includes("## One-line helpers") && (profileName === "bench") === ins.includes("## Working on a task"),
+    `${ins.length} chars`,
+  );
+  const refs = await callText(c, "references", { symbol: "fetchUser" });
+  check(
+    `${profileName}: references prints path:line rows with kinds and the alias, and the execute equivalent (target from CODEMOD_MCP_TARGET)`,
+    !refs.isError && /^8 references of "fetchUser" of src\/api\.ts:1, src\/other\.ts:2/.test(refs.text) && refs.text.includes("src/app.ts:1: import { fetchUser as getUser } from \"./index\";  [import, as getUser, of src/api.ts:1]") &&
+      refs.text.endsWith('same thing in execute: return await repo.refs("fetchUser")'),
+    refs.text,
+  );
+  const def = await callText(c, "definition", { symbol: "src/app.ts:5" });
+  check(`${profileName}: definition at a use follows the barrel to src/api.ts`, !def.isError && /src\/api\.ts:1: export function fetchUser/.test(def.text) && /other-file/.test(def.text), def.text);
+  const callers = await callText(c, "callers", { symbol: "src/api.ts:1:fetchUser" });
+  check(`${profileName}: callers lists the 3 call sites with their functions`, !callers.isError && /^3 call sites/.test(callers.text) && /\[call, in load/.test(callers.text), callers.text);
+  const g1 = await callText(c, "grep", { pattern: "fetchUser", limit: 3 });
+  const g2 = await callText(c, "grep", { pattern: "fetchUser", limit: 3, offset: 3 });
+  check(
+    `${profileName}: grep pages with more: and offset`,
+    !g1.isError && /^\d+ matching lines of "fetchUser" \(showing 1-3\)/.test(g1.text) && /more: grep\(\{ pattern: "fetchUser", offset: 3 \}\)/.test(g1.text) && /\(showing 4-6\)/.test(g2.text),
+    `${g1.text}\n---\n${g2.text}`,
+  );
+  const outline = await callText(c, "outline", { file: "src/debug.ts" });
+  check(`${profileName}: outline lists declarations with lines`, !outline.isError && /^2 declarations in src\/debug\.ts/.test(outline.text) && outline.text.includes("5: export function debug() {") === false && /\n5: function debug\(\) \{|\n5: export function debug/.test(outline.text) || /\n1: function format/.test(outline.text), outline.text);
+  const missing = await callText(c, "outline", { file: "src/nope.ts" });
+  check(`${profileName}: a missing file is an error that says so`, missing.isError && /no such file src\/nope\.ts/.test(missing.text), missing.text);
+  if (profileName === "bench") {
+    const desc = (await c.listTools()).tools.find((t) => t.name === "references")?.description ?? "";
+    check("bench: tool descriptions speak to working on a task (before changing a function...)", /Use before changing/.test(desc), desc);
+  }
+  await c.close();
+}
+
 // --- 9. latency
 const times = [];
 for (let i = 0; i < 5; i++) times.push((await call("execute", { target: fxDay, code: `return await repo.read("README.md");` }))._ms);
@@ -553,7 +779,7 @@ if (mid) {
   }
   const midRead = [];
   for (let i = 0; i < 3; i++) midRead.push((await call("execute", { target: mid, code: `return (await repo.read("package.json")).length;` }))._ms);
-  const midGrep = await call("execute", { target: mid, code: `return (await repo.grep("export function", { glob: "**/*.ts" })).matches.length;` });
+  const midGrep = await call("execute", { target: mid, code: `return (await repo.grep("export function", { glob: "**/*.ts" })).length;` });
   console.log(`LATENCY mid-size repo (${mid}):`);
   console.log(`  trivial read: ${midRead.join(", ")} ms`);
   console.log(`  semantic callGraph lookup: ${midTimes.join(", ")} ms -> ${last.status} ${show(last.output ?? last.error, 300)}`);

@@ -188,8 +188,33 @@ function indexDocs(docsDir, repoRoot) {
   return entries;
 }
 
-export function buildIndex({ typesDir, docsDir, guideDir, helperFile, repoRoot }) {
+export function buildIndex({ typesDir, docsDir, guideDir, helperFile, repoRoot, recipes = [], apiExamples = [] }) {
   const entries = [];
+  // The cookbook: every recipe, findable by API, language and task.
+  for (const r of recipes) {
+    entries.push({
+      type: "recipe",
+      name: `recipe ${r.id}: ${r.title}`,
+      ref: `docs/cookbook/${r.file}`,
+      id: r.id,
+      language: r.language,
+      task: r.task,
+      apis: r.apis,
+      proposed: r.proposed,
+      doc: `${r.problem}\n${r.why}\n${r.apis.join(" ")} ${r.language} ${r.task} recipe ${r.id}`,
+      recipe: r,
+    });
+  }
+  for (const ex of apiExamples) {
+    entries.push({
+      type: "example",
+      name: `${ex.api}: ${ex.title}`,
+      ref: `docs/cookbook/apis.md#${ex.api.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+      api: ex.api,
+      doc: `${ex.api} ${ex.title}\n${ex.text}`,
+      example: ex.text.match(/```(?:ts|typescript)\n([\s\S]*?)```/)?.[1]?.trim() ?? null,
+    });
+  }
   for (const file of walk(typesDir, ".d.ts")) {
     if (file.includes(`${join("modules", "ast-edit")}/`)) continue; // per-language builders
     if (basename(file) === "langs.d.ts" || basename(file) === "protocol.d.ts") continue;
@@ -200,7 +225,7 @@ export function buildIndex({ typesDir, docsDir, guideDir, helperFile, repoRoot }
   // The MCP's own guide: recipes and gotchas, ranked above general docs.
   if (guideDir) for (const e of indexDocs(guideDir, repoRoot)) entries.push({ ...e, guide: true });
   for (const e of entries) {
-    e.nameTokens = new Set([...tokenize(`${e.name} ${e.ref}`), e.name.toLowerCase()]);
+    e.nameTokens = new Set([...tokenize(`${e.name} ${e.ref} ${e.type === "recipe" ? `${e.apis.join(" ")} ${e.language} ${e.task}` : ""}`), e.name.toLowerCase()]);
     e.sigTokens = tokenize(e.signature ?? "");
     e.docTokens = tokenize(e.doc ?? "");
   }
@@ -223,13 +248,72 @@ function score(entry, terms) {
   if (/@deprecated/.test(entry.doc ?? "")) s *= 0.3;
   if (entry.type === "doc") s /= 1 + Math.log10(1 + entry.docTokens.length / 400);
   if (entry.guide) s *= 1.8;
+  if (entry.type === "recipe" || entry.type === "example") s /= 1 + Math.log10(1 + entry.docTokens.length / 200);
   return s;
+}
+
+// Words that say a query is about the Codemod API (or about how to do something with it), not
+// about the user's code.
+const API_WORDS = new Set(
+  "api apis function functions type types example examples recipe recipes how write workflow workflows step steps foreachfile parse pattern patterns rule rules ast astgrep astedit symbols references reference definition definitions callgraph callers callees dataflow crawl codemod codemods execute repo grep helper helpers edit edits rename replace commitchanges commitedits files read write sandbox shell apply diff import imports importers module modules mutations entrypoints typeof languageserver format deps dependencies semver registry publish search outline approval ai agent".split(" "),
+);
+
+/**
+ * Identifiers in a query that look like names from the user's code (CamelCase, snake_case,
+ * dotted or path-like), not API words or known API names.
+ */
+function codeTerms(index, query) {
+  index.apiNames ??= new Set(index.filter((e) => e.type === "api").map((e) => e.name.toLowerCase()));
+  const raw = query.match(/[A-Za-z_$][\w$]*(?:[./][A-Za-z_$][\w$]*)*(?:\.[a-z]{1,4})?(?::\d+)?/g) ?? [];
+  return raw.filter((t) => {
+    const lower = t.toLowerCase();
+    if (index.apiNames.has(lower) || API_WORDS.has(lower)) return false;
+    const camel = /[a-z][A-Z]/.test(t) || /^[A-Z][a-z]+[A-Z]/.test(t);
+    const snake = /[a-z0-9]_[a-z0-9]/i.test(t);
+    const pathy = /[./]/.test(t) && !/^codemod[./]/.test(t);
+    return camel || snake || pathy;
+  });
+}
+
+/** A ready-to-run execute snippet that searches the codebase for these terms. */
+function codeSearchSnippet(terms, words, profile) {
+  const needle = terms[0] ?? words[0] ?? "TODO";
+  const named = terms.find((t) => /^[A-Za-z_$][\w$]*$/.test(t));
+  const lines = [
+    `const hits = await step(forEachFile({ include: "**/*", containing: ${JSON.stringify(needle)} }, (file) =>`,
+    `  file.text.split("\\n").flatMap((l, i) => (l.includes(${JSON.stringify(needle)}) ? [\`\${file.path}:\${i + 1}: \${l.trim().slice(0, 120)}\`] : [])),`,
+    `));`,
+    `return hits.outputs.flat().slice(0, 100);`,
+  ];
+  const helpers = named
+    ? profile === "codefirst"
+      ? `Or in one line: \`return await repo.grep(${JSON.stringify(needle)})\`, \`repo.def(${JSON.stringify(named)})\`, \`repo.refs(${JSON.stringify(named)})\`.`
+      : `Or the lookup tools: grep({ pattern: ${JSON.stringify(needle)} }), definition({ symbol: ${JSON.stringify(named)} }), references({ symbol: ${JSON.stringify(named)} }).`
+    : profile === "codefirst"
+      ? `Or: \`return await repo.grep(${JSON.stringify(needle)})\`.`
+      : `Or the grep tool: grep({ pattern: ${JSON.stringify(needle)} }).`;
+  return { code: lines.join("\n"), helpers };
 }
 
 const short = (text, max) => (text && text.length > max ? `${text.slice(0, max)}…` : text);
 
-export function search(index, query, { limit = 8 } = {}) {
+export function search(index, query, { limit = 8, profile = "codefirst" } = {}) {
   const words = tokenize(query);
+  // A question about the user's code: point at execute (this tool reads only the API docs).
+  const codeish = codeTerms(index, query);
+  const apiish = words.some((w) => API_WORDS.has(w)) || /recipe\s*\d+/i.test(query);
+  if (codeish.length && !apiish) {
+    const { code, helpers } = codeSearchSnippet(codeish, words, profile);
+    return {
+      query,
+      codebase: {
+        note: `api_docs searches the Codemod API docs, not your code. ${JSON.stringify(codeish.slice(0, 3).join(", "))} looks like a name from your code: search it with execute.`,
+        execute: code,
+        also: helpers,
+      },
+      results: [],
+    };
+  }
   const terms = new Map();
   for (const w of words) {
     terms.set(w, Math.max(terms.get(w) ?? 0, 1));
@@ -256,10 +340,22 @@ export function search(index, query, { limit = 8 } = {}) {
     .filter((r) => r.e.type === "api" && !seen.has(r.e.ref) && seen.add(r.e.ref))
     .slice(0, limit);
   const docs = ranked.filter((r) => r.e.type === "doc").slice(0, 3);
+  const recipeHit = query.match(/recipe\s*#?(\d+)/i);
+  const recipes = (recipeHit ? index.filter((e) => e.type === "recipe" && e.id === Number(recipeHit[1])).map((e) => ({ e })) : ranked.filter((r) => r.e.type === "recipe")).slice(0, recipeHit ? 1 : 2);
+  const examples = ranked.filter((r) => r.e.type === "example").slice(0, 3);
   const example =
-    apis.find((r) => r.e.example)?.e.example ?? docs.find((r) => r.e.example)?.e.example ?? null;
-  return {
+    examples.find((r) => r.e.example)?.e.example ?? apis.find((r) => r.e.example)?.e.example ?? docs.find((r) => r.e.example)?.e.example ?? null;
+  const out = {
     query,
+    recipes: recipes.map(({ e }) => ({
+      ref: e.ref,
+      title: e.name,
+      language: e.language,
+      apis: e.apis,
+      ...(e.proposed ? { proposed: e.recipe.proposed } : {}),
+      text: short(e.recipe.text, recipeHit ? 6000 : 2400),
+    })),
+    examples: examples.map(({ e }) => ({ ref: e.ref, title: e.name, code: short(e.example, 1200) })),
     results: apis.map(({ e, s }) => ({
       ref: e.ref,
       import: e.module === "repo" ? "built into execute (MCP helper)" : `import { ${e.name} } from "${e.module}"`,
@@ -271,4 +367,22 @@ export function search(index, query, { limit = 8 } = {}) {
     docs: docs.map(({ e }) => ({ ref: e.ref, title: e.name, excerpt: short(e.doc.replace(/```[\s\S]*?```/g, "[code]"), 500) })),
     example: short(example, 1500),
   };
+  if (recipeHit && out.recipes.length) return { query, recipes: out.recipes, results: [] };
+  if (!out.recipes.length) delete out.recipes;
+  if (!out.examples.length) delete out.examples;
+  // A query with no API words reads like a question about the code: say so first, with the
+  // execute call that answers it, and keep the API matches below.
+  if (!apiish) {
+    const { code, helpers } = codeSearchSnippet([], words.filter((w) => w.length > 3), profile);
+    return {
+      query,
+      codebase: {
+        note: "api_docs searches the Codemod API docs, not your code. If you meant your code, search it with execute:",
+        execute: code,
+        also: helpers,
+      },
+      ...Object.fromEntries(Object.entries(out).filter(([k]) => k !== "query")),
+    };
+  }
+  return out;
 }
