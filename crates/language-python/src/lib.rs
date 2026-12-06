@@ -44,6 +44,8 @@ mod error;
 pub mod flow;
 mod flow_host;
 mod modules;
+#[cfg(test)]
+mod property_flow_tests;
 mod provider;
 mod ty;
 

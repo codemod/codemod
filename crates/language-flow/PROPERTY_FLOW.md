@@ -66,17 +66,36 @@ every place `.p` is set and what was stored there.
 
 With file scope (`single_file`) only the queried file's sites are scanned.
 
+## Python
+
+Python's builder records every `obj.attr` as a member access, and declares
+no members, so every key is `Undeclared`:
+
+- Receivers: `self` (and `cls`) in a method and annotated bindings reach
+  the class node through `annotations`; `Store()` is a call whose callee
+  is only ever a class, which `member_owners` treats as `new Store()`.
+  Python has one slot per name on a class and its instances, so a class
+  owner is never static there (`bound_self`).
+- Owner: the nearest class up the bases whose `class_fields` has the name
+  (a `self.p = v` in any of its methods, or a class attribute), else the
+  class itself (`writing_class`). So `self.label` in `Child(Store)`
+  links to `Store.__init__`'s `self.label = name`. A name that is a
+  method on that class gets no key.
+- Stores also include class attributes (`p = 0` in the class body).
+
 ## Left for later
 
-- A member declared nowhere and reached through a subclass instance:
-  `this.x = 1` in `A`'s constructor, read as `this.x` in `B extends A` (no
-  declaration, two different owners). Needs "undeclared member of the
-  nearest class that writes it".
+- JavaScript: a member declared nowhere and reached through a subclass
+  instance: `this.x = 1` in `A`'s constructor, read as `this.x` in
+  `B extends A`. `writing_class` does this for Python; JavaScript's
+  `class_fields` would need its `this.x = v` targets too.
+- Python: a subclass that also sets `p` keys its own accesses to itself, so
+  a base-class method's `self.p` read misses the subclass's store.
+  `setattr`/`getattr`, `__slots__`, dataclass fields as constructor
+  parameters, and Protocol-typed receivers get no edge.
 - Typed parameters of an interface or type-literal type (`p: { x: T }`,
   `p: IStore`): no owner, so no key; linking through structural types needs
   the type checker.
 - Computed keys (`o["p"]`, `o[k]`), private `#p` names, `Object.assign`,
   spreads into objects, destructuring reads (`const { p } = o`).
-- Python attributes (`self.p = v`): Python's fact builder records no member
-  accesses yet.
 - No index: each hop scans the workspace's accesses with the same name.

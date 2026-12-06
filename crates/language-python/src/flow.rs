@@ -9,8 +9,8 @@
 
 use language_core::{ByteRange, FlowEdgeKind, FlowNodeKind, MutationConfidence, MutationKind};
 use language_flow::{
-    Adjacency, CallFact, CalleeFact, FileFlow, FlowNode, FunctionFact, ImportFact, MutationFact,
-    Name, Variadic,
+    Adjacency, CallFact, CalleeFact, FileFlow, FlowNode, FunctionFact, ImportFact, MemberAccess,
+    MutationFact, Name, Variadic,
 };
 use ruff_python_ast::visitor::source_order::{self, SourceOrderVisitor, TraversalSignal};
 use ruff_python_ast::{self as ast, AnyNodeRef, Expr, Stmt};
@@ -667,6 +667,7 @@ impl<'s> Builder<'s> {
             Some(attribute.attr.as_str()),
         );
         self.edge(object, target, FlowEdgeKind::Property);
+        self.member_access(attribute, object);
         if self.flow.nodes[object as usize].kind == FlowNodeKind::This {
             if let Some(class_node) = self.flow.class_of(self.function()) {
                 let name = self.intern(attribute.attr.as_str());
@@ -677,6 +678,18 @@ impl<'s> Builder<'s> {
             }
         }
         target
+    }
+
+    /// `obj.attr`, read or written: which member of what. Property-level
+    /// flow (language-flow's PROPERTY_FLOW.md) keys it by what `obj` is.
+    fn member_access(&mut self, attribute: &ast::ExprAttribute, receiver: u32) {
+        let name = self.intern(attribute.attr.as_str());
+        self.flow.member_accesses.push(MemberAccess {
+            name,
+            name_range: range_of(attribute.attr.range),
+            range: range_of(attribute.range),
+            receiver,
+        });
     }
 
     /// Edges from a value into an assignment target.
@@ -1019,6 +1032,7 @@ impl<'s> Builder<'s> {
                 let index =
                     self.describe(range, FlowNodeKind::Member, Some(attribute.attr.as_str()));
                 self.edge(object, index, FlowEdgeKind::Property);
+                self.member_access(attribute, object);
                 index
             }
             Expr::Subscript(subscript) => {
@@ -1427,6 +1441,7 @@ impl<'s> Builder<'s> {
                     Some(attribute.attr.as_str()),
                 );
                 self.edge(object, member, FlowEdgeKind::Property);
+                self.member_access(attribute, object);
                 self.edge(object, call_node, FlowEdgeKind::Receiver);
                 let name = attribute.attr.as_str();
                 if !PURE_METHODS.contains(&name) && !TASK_CALLS.contains(&name) {
