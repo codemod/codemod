@@ -11,6 +11,7 @@
 //! Nodes are keyed by byte range, which is also how the sandbox finds the
 //! matching syntax node.
 
+use crate::cache::EXPORT_EQUALS;
 use crate::error::JsSemanticError;
 use language_core::{ByteRange, FlowEdgeKind, FlowNodeKind, MutationConfidence, MutationKind};
 use oxc::allocator::Allocator;
@@ -780,6 +781,7 @@ impl<'s, 'a> Builder<'s, 'a> {
             let mut kind = FlowNodeKind::Variable;
             let mut index = None;
             let mut import = None;
+            let mut import_equals = None;
             let mut value_span = None;
             let mut rest = false;
             match nodes.kind(declaration) {
@@ -811,6 +813,15 @@ impl<'s, 'a> Builder<'s, 'a> {
                 AstKind::ImportNamespaceSpecifier(_) => {
                     kind = FlowNodeKind::Import;
                     import = Some(("*".to_string(), true));
+                }
+                // `import x = require("m")`: m's `export =`.
+                AstKind::TSImportEqualsDeclaration(declaration) => {
+                    if let TSModuleReference::ExternalModuleReference(external) =
+                        &declaration.module_reference
+                    {
+                        kind = FlowNodeKind::Import;
+                        import_equals = Some(external.expression.value.to_string());
+                    }
                 }
                 AstKind::Function(function) => {
                     // `function f(a: string): void;` overloads declare the
@@ -869,6 +880,16 @@ impl<'s, 'a> Builder<'s, 'a> {
                         },
                     );
                 }
+            }
+            if let Some(module) = import_equals {
+                self.flow.imports.insert(
+                    binding,
+                    ImportFact {
+                        module,
+                        name: EXPORT_EQUALS.to_string(),
+                        namespace: false,
+                    },
+                );
             }
             if let Some(span) = value_span {
                 let value = self.node(span);

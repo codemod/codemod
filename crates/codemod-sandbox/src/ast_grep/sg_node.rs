@@ -1482,7 +1482,13 @@ impl<'js> SgNodeRjs<'js> {
                     }
                     match get(&def.location.file_path, def.location.range)? {
                         Some(next) if next.location != def.location => found = Some(next),
-                        _ => break,
+                        Some(_) => break,
+                        // The import names something its module does not
+                        // export: no definition, not the import binding.
+                        None => {
+                            found = None;
+                            break;
+                        }
                     }
                 }
             }

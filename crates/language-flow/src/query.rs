@@ -497,8 +497,11 @@ fn origins(
                     {
                         out.push(Origin::Namespace(path.to_path_buf(), specifier));
                     } else {
-                        // A CommonJS module imported with `import`.
-                        let name = (import.name != "default").then_some(import.name.as_str());
+                        // A CommonJS module imported with `import`; a default
+                        // import and TypeScript's `import x = require()`
+                        // (`export=`) are its `module.exports`.
+                        let name = (import.name != "default" && import.name != "export=")
+                            .then_some(import.name.as_str());
                         commonjs_export(host, path, &import.module, name, seen, out);
                     }
                 }

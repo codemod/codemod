@@ -1,6 +1,8 @@
 //! Accurate mode implementation for workspace-wide lazy indexing.
 
-use crate::cache::{ExportedSymbol, FileSymbols, ImportedSymbol, Symbol, SymbolCache};
+use crate::cache::{
+    ExportedSymbol, FileSymbols, ImportedSymbol, Symbol, SymbolCache, EXPORT_EQUALS,
+};
 use crate::dataflow::{CallFact, CalleeFact, FileFlow, FlowCache};
 use crate::error::JsSemanticError;
 use crate::flow_query::{self, CallerIndexSlot, FlowHost};
@@ -724,23 +726,30 @@ impl AccurateAnalyzer {
             }
 
             // Try to resolve the import, following re-export chains
-            let target = self.resolve_import_target(&canonical, import);
-            match target.and_then(|t| self.target_definition(t, DefinitionKind::External)) {
-                Some(def) => return Ok(Some(def)),
-                None => {
-                    // Module couldn't be resolved, return the import statement
-                    return Ok(Some(DefinitionResult::new(
-                        SymbolLocation::new(
-                            canonical,
-                            import.range,
-                            language_core::SymbolKind::Import,
-                            import.local_name.clone(),
-                        ),
-                        content.to_string(),
-                        DefinitionKind::Import,
-                    )));
-                }
-            }
+            let import_site = || {
+                DefinitionResult::new(
+                    SymbolLocation::new(
+                        canonical.clone(),
+                        import.range,
+                        language_core::SymbolKind::Import,
+                        import.local_name.clone(),
+                    ),
+                    content.to_string(),
+                    DefinitionKind::Import,
+                )
+            };
+            return Ok(match self.resolve_import_target(&canonical, import) {
+                ImportTarget::Found(target) => Some(
+                    self.target_definition(target, DefinitionKind::External)
+                        .unwrap_or_else(import_site),
+                ),
+                // The module does not export it (or two `export *` disagree):
+                // there is no definition to give.
+                ImportTarget::NotExported => None,
+                // A namespace import, or a module outside what can be read:
+                // the import statement is as far as it goes.
+                ImportTarget::Unknown => Some(import_site()),
+            });
         }
 
         // Check if this is a name inside a re-export (`export { a as b } from './x'`)
@@ -759,18 +768,21 @@ impl AccurateAnalyzer {
                 return Ok(Some(site));
             }
             let mut visited = HashSet::new();
-            return Ok(Some(
+            return Ok(
                 match self.follow_export(&canonical, &file_symbols, export, &mut visited) {
-                    ExportTarget::Symbol { path, symbol } => self
-                        .target_definition(
+                    Some(ExportTarget::Symbol { path, symbol }) => Some(
+                        self.target_definition(
                             ExportTarget::Symbol { path, symbol },
                             DefinitionKind::External,
                         )
                         .unwrap_or(site),
+                    ),
                     // Could not follow the source module: stay on the specifier.
-                    ExportTarget::Site { .. } => site,
+                    Some(ExportTarget::Site { .. }) => Some(site),
+                    // The source module does not export the name.
+                    None => None,
                 },
-            ));
+            );
         }
 
         // Check if this is a direct symbol
@@ -815,7 +827,7 @@ impl AccurateAnalyzer {
         if symbol.is_none() {
             if let Some(export) = file_symbols.find_reexport_specifier_at(range) {
                 let mut visited = HashSet::new();
-                if let ExportTarget::Symbol { path, symbol } =
+                if let Some(ExportTarget::Symbol { path, symbol }) =
                     self.follow_export(&canonical, &file_symbols, export, &mut visited)
                 {
                     if path != canonical {
@@ -1497,18 +1509,29 @@ impl AccurateAnalyzer {
 
     /// Resolve an import to the declaration it ultimately binds to,
     /// following re-export chains through barrels.
-    fn resolve_import_target(
-        &self,
-        from_path: &Path,
-        import: &ImportedSymbol,
-    ) -> Option<ExportTarget> {
+    fn resolve_import_target(&self, from_path: &Path, import: &ImportedSymbol) -> ImportTarget {
         if import.is_namespace {
-            return None;
+            return ImportTarget::Unknown;
         }
-        let module = self
-            .resolve_module(&import.module_specifier, from_path)
-            .ok()?;
-        self.resolve_export(&module, import_export_name(import), &mut HashSet::new())
+        let Ok(module) = self.resolve_module(&import.module_specifier, from_path) else {
+            return ImportTarget::Unknown;
+        };
+        match self.resolve_export(&module, import_export_name(import), &mut HashSet::new()) {
+            Some(target) => ImportTarget::Found(target),
+            None if !self.has_module_exports(&module) => ImportTarget::Unknown,
+            None => ImportTarget::NotExported,
+        }
+    }
+
+    /// Whether the module parses and declares exports with `export`. A
+    /// CommonJS file (`module.exports = …`) or one that does not parse
+    /// says nothing about what it exports here.
+    fn has_module_exports(&self, module: &Path) -> bool {
+        let path = self.canonical_path(module);
+        let _ = self.ensure_indexed(&path);
+        self.cache
+            .get(&path)
+            .is_some_and(|(symbols, _)| !symbols.exports.is_empty())
     }
 
     /// Like [`Self::resolve_export`] with a per-query memo, used when many
@@ -1530,8 +1553,11 @@ impl AccurateAnalyzer {
 
     /// Find what `export_name` of the module at `module_path` refers to,
     /// following named re-exports (`export { a as b } from`), `export *`,
-    /// and local re-exports of imported bindings (`import { a } …; export { a }`).
-    /// Returns `None` when the module does not export the name.
+    /// local re-exports of imported bindings (`import { a } …; export { a }`)
+    /// and TypeScript's `export =` / `import x = require()`.
+    /// Returns `None` when the module does not export the name, when the
+    /// chain dies on the way, or when two `export *` give it two
+    /// declarations: it does not guess.
     fn resolve_export(
         &self,
         module_path: &Path,
@@ -1551,37 +1577,55 @@ impl AccurateAnalyzer {
             .iter()
             .find(|e| e.name == export_name && e.name != "*")
         {
-            return Some(self.follow_export(&path, &symbols, export, visited));
+            return self.follow_export(&path, &symbols, export, visited);
         }
 
-        // `export * from './x'` forwards every name except `default`.
-        if export_name != "default" {
-            for export in symbols.exports.iter().filter(|e| e.name == "*") {
-                let Some(source) = &export.re_export_from else {
-                    continue;
-                };
-                let Ok(target) = self.resolve_module(source, &path) else {
-                    continue;
-                };
-                if let Some(found) = self.resolve_export(&target, export_name, visited) {
-                    return Some(found);
-                }
+        // `export *` forwards neither `default` nor `export =`. A default
+        // import of a module with no default but `export =` binds that
+        // (TypeScript's interop).
+        if export_name == "default" || export_name == EXPORT_EQUALS {
+            let export = symbols
+                .exports
+                .iter()
+                .find(|e| export_name == "default" && e.name == EXPORT_EQUALS)?;
+            return self.follow_export(&path, &symbols, export, visited);
+        }
+
+        // `export * from './x'`: every star that has the name must agree.
+        let mut found: Option<ExportTarget> = None;
+        for export in symbols.exports.iter().filter(|e| e.name == "*") {
+            let Some(source) = &export.re_export_from else {
+                continue;
+            };
+            let Ok(target) = self.resolve_module(source, &path) else {
+                continue;
+            };
+            // A (module, name) already visited answers the same as the first
+            // time, so skipping it cannot hide a second declaration.
+            let Some(next) = self.resolve_export(&target, export_name, visited) else {
+                continue;
+            };
+            match &found {
+                None => found = Some(next),
+                Some(previous) if previous.lands_at() == next.lands_at() => {}
+                Some(_) => return None,
             }
         }
-
-        None
+        found
     }
 
-    /// Follow a single export entry of the module at `path` to its declaration.
-    /// Falls back to the export site when the chain can't be followed (unresolvable
-    /// module, `export * as ns`, `export default <expression>`).
+    /// Follow a single export entry of the module at `path` to its
+    /// declaration. Stays on the export site when that is the value or the
+    /// chain leaves the workspace (an unresolvable module, `export * as ns`,
+    /// `export default <expression>`). `None` when a module it reaches does
+    /// not export the name.
     fn follow_export(
         &self,
         path: &Path,
         symbols: &FileSymbols,
         export: &ExportedSymbol,
         visited: &mut HashSet<(PathBuf, String)>,
-    ) -> ExportTarget {
+    ) -> Option<ExportTarget> {
         let site = ExportTarget::Site {
             path: path.to_path_buf(),
             range: export.specifier_range.unwrap_or(export.range),
@@ -1590,24 +1634,26 @@ impl AccurateAnalyzer {
 
         if let Some(source) = &export.re_export_from {
             let Some(local_name) = &export.local_name else {
-                return site; // `export * as ns from './x'`
+                return Some(site); // `export * as ns from './x'`
             };
             let Ok(target) = self.resolve_module(source, path) else {
-                return site;
+                return Some(site);
             };
-            return self
-                .resolve_export(&target, local_name, visited)
-                .unwrap_or(site);
+            if !self.has_module_exports(&target) {
+                return Some(site); // CommonJS, or does not parse
+            }
+            return self.resolve_export(&target, local_name, visited);
         }
 
         let Some(symbol) = export
             .local_symbol_id
             .and_then(|id| symbols.find_symbol_by_id(id))
         else {
-            return site;
+            return Some(site);
         };
 
-        // `import { a } from './x'; export { a };` — keep following.
+        // `import { a } from './x'; export { a };` and
+        // `import a = require('./x'); export = a;` — keep following.
         let import = symbols.imports.iter().find(|i| {
             i.local_name == symbol.name
                 && i.range.start <= symbol.range.start
@@ -1615,18 +1661,16 @@ impl AccurateAnalyzer {
         });
         if let Some(import) = import.filter(|i| !i.is_namespace) {
             if let Ok(target) = self.resolve_module(&import.module_specifier, path) {
-                if let Some(found) =
-                    self.resolve_export(&target, import_export_name(import), visited)
-                {
-                    return found;
+                if self.has_module_exports(&target) {
+                    return self.resolve_export(&target, import_export_name(import), visited);
                 }
             }
         }
 
-        ExportTarget::Symbol {
+        Some(ExportTarget::Symbol {
             path: path.to_path_buf(),
             symbol: symbol.clone(),
-        }
+        })
     }
 
     /// Turn a resolved export target into a [`DefinitionResult`].
@@ -2221,6 +2265,25 @@ enum ExportTarget {
         range: ByteRange,
         name: String,
     },
+}
+
+/// What an import binds, for go-to-definition.
+enum ImportTarget {
+    Found(ExportTarget),
+    /// The module was read and does not give the name one declaration.
+    NotExported,
+    /// A namespace import, or a module that does not resolve or parse.
+    Unknown,
+}
+
+impl ExportTarget {
+    /// Where it lands: two targets at the same place are one answer.
+    fn lands_at(&self) -> (&Path, ByteRange) {
+        match self {
+            ExportTarget::Symbol { path, symbol } => (path, symbol.range),
+            ExportTarget::Site { path, range, .. } => (path, *range),
+        }
+    }
 }
 
 /// The property read right after an expression that ends at `end`:
@@ -3313,9 +3376,9 @@ console.log(x);
                 ByteRange::new(pos, pos + 7),
                 DefinitionOptions::default(),
             )
-            .unwrap()
-            .expect("falls back to the import statement");
-        assert_eq!(def.kind, DefinitionKind::Import);
+            .unwrap();
+        // The cycle ends, and neither module exports the name.
+        assert!(def.is_none(), "{def:?}");
     }
 
     #[test]
@@ -3586,6 +3649,213 @@ console.log(x);
             .iter()
             .flat_map(|file| file.entries.iter().filter_map(|e| e.name.clone()))
             .collect()
+    }
+
+    /// `get_definition`, then again from an import binding it lands on, as
+    /// `symbols().definition` (`follow: true`) does.
+    fn followed_definition(
+        analyzer: &AccurateAnalyzer,
+        path: &Path,
+        source: &str,
+        range: ByteRange,
+    ) -> Option<DefinitionResult> {
+        let options = DefinitionOptions::default();
+        let mut found = analyzer
+            .get_definition(path, source, range, options)
+            .unwrap();
+        for _ in 0..8 {
+            let Some(def) = &found else { break };
+            if def.kind != DefinitionKind::Local
+                || def.location.kind != language_core::SymbolKind::Import
+            {
+                break;
+            }
+            let next = analyzer
+                .get_definition(
+                    &def.location.file_path,
+                    &def.content,
+                    def.location.range,
+                    options,
+                )
+                .unwrap();
+            match next {
+                Some(next) if next.location != def.location => found = Some(next),
+                Some(_) => break,
+                None => return None,
+            }
+        }
+        found
+    }
+
+    /// Where a definition landed, as `file:name`.
+    fn landed(def: &Option<DefinitionResult>) -> Option<String> {
+        def.as_ref().map(|d| {
+            format!(
+                "{}:{}",
+                d.location.file_path.file_name().unwrap().to_string_lossy(),
+                d.location.name
+            )
+        })
+    }
+
+    /// `export =` and `import x = require()` go through the same re-export
+    /// step as ESM: a use lands on the declaration, and references of the
+    /// declaration find every import of it.
+    #[test]
+    fn export_equals_resolves_to_the_declaration() {
+        let dir = TempDir::new().unwrap();
+        let impl_source = "function origin() { return 1; }\nexport = origin;\n";
+        fs::write(dir.path().join("impl.ts"), impl_source).unwrap();
+        fs::write(
+            dir.path().join("barrel-eq.ts"),
+            "import origin = require(\"./impl\");\nexport = origin;\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("forward.ts"),
+            "export = require(\"./barrel-eq\");\n",
+        )
+        .unwrap();
+        let consumer = dir.path().join("consumer-eq.ts");
+        let consumer_source = "import origin = require(\"./barrel-eq\");\nimport originFrom from \"./barrel-eq\";\nimport viaForward = require(\"./forward\");\nimport { origin as named } from \"./impl\";\norigin();\noriginFrom();\nviaForward();\nnamed();\n";
+        fs::write(&consumer, consumer_source).unwrap();
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+
+        for call in ["origin()", "originFrom()", "viaForward()"] {
+            let name = &call[..call.len() - 2];
+            let start = consumer_source.rfind(call).unwrap() as u32;
+            let range = ByteRange::new(start, start + name.len() as u32);
+            let def = followed_definition(&analyzer, &consumer, consumer_source, range);
+            assert_eq!(
+                landed(&def).as_deref(),
+                Some("impl.ts:origin"),
+                "definition of {call}"
+            );
+        }
+        // A named import of an `export =` module binds nothing.
+        let start = consumer_source.rfind("named()").unwrap() as u32;
+        let def = followed_definition(
+            &analyzer,
+            &consumer,
+            consumer_source,
+            ByteRange::new(start, start + 5),
+        );
+        assert_eq!(landed(&def), None, "definition of named()");
+
+        let result = analyzer
+            .find_references(
+                &dir.path().join("impl.ts"),
+                impl_source,
+                range_of(impl_source, "origin"),
+            )
+            .unwrap();
+        let mut found: Vec<String> = result
+            .files
+            .iter()
+            .flat_map(|f| {
+                let file = f.file_path.file_name().unwrap().to_string_lossy();
+                f.locations.iter().map(move |l| {
+                    let text = &f.content[l.range.start as usize..l.range.end as usize];
+                    format!("{file}:{}", text.lines().next().unwrap_or_default())
+                })
+            })
+            .collect();
+        found.sort();
+        assert_eq!(
+            found,
+            [
+                "barrel-eq.ts:import origin = require(\"./impl\");",
+                "barrel-eq.ts:origin",
+                "consumer-eq.ts:import origin = require(\"./barrel-eq\");",
+                "consumer-eq.ts:import viaForward = require(\"./forward\");",
+                "consumer-eq.ts:origin",
+                "consumer-eq.ts:originFrom",
+                "consumer-eq.ts:originFrom",
+                "consumer-eq.ts:viaForward",
+                "impl.ts:origin",
+            ],
+        );
+
+        // Call and value flow take the same step.
+        let host: &dyn FlowHost = &analyzer;
+        let (path, range) = host
+            .resolve_import(&consumer, "./barrel-eq", EXPORT_EQUALS)
+            .unwrap();
+        assert!(path.ends_with("impl.ts"));
+        assert_eq!(
+            &impl_source[range.start as usize..range.end as usize],
+            "origin"
+        );
+    }
+
+    /// A chain that cannot name one declaration has no definition: the
+    /// module does not export the name, `export *` does not forward
+    /// `default`, or two `export *` give two declarations. Stars that agree
+    /// are one answer, and a CommonJS module stays on the import.
+    #[test]
+    fn dead_or_ambiguous_reexports_have_no_definition() {
+        let dir = TempDir::new().unwrap();
+        let files = [
+            (
+                "a.ts",
+                "export function origin() { return 1; }\nexport default function originDefault() { return 2; }\n",
+            ),
+            ("other.ts", "export function origin() { return 3; }\n"),
+            ("clash.ts", "export * from './a';\nexport * from './other';\n"),
+            ("star-only.ts", "export * from './a';\n"),
+            ("again.ts", "export * from './a';\n"),
+            ("agree.ts", "export * from './star-only';\nexport * from './again';\n"),
+            ("dead.ts", "export { missing } from './a';\n"),
+            ("cjs.js", "module.exports = function legacy() {};\n"),
+            (
+                "barrel.ts",
+                "export { origin } from './a';\nexport { origin as renamed } from './a';\nexport { default } from './a';\nexport { default as FromDefault } from './a';\n",
+            ),
+        ];
+        for (file, source) in files {
+            fs::write(dir.path().join(file), source).unwrap();
+        }
+        let consumer = dir.path().join("consumer.ts");
+        let source = "import { origin as clashing } from './clash';\nimport star from './star-only';\nimport { origin as agreed } from './agree';\nimport { missing } from './dead';\nimport { nothing } from './a';\nimport legacy from './cjs';\nimport { origin, renamed, FromDefault } from './barrel';\nimport def from './barrel';\nclashing(); star(); agreed(); missing(); nothing(); legacy();\norigin(); renamed(); def(); FromDefault();\n";
+        fs::write(&consumer, source).unwrap();
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+
+        let call_line = source.find("clashing();").unwrap();
+        let at = |name: &str| {
+            let start =
+                (call_line + source[call_line..].find(&format!("{name}()")).unwrap()) as u32;
+            ByteRange::new(start, start + name.len() as u32)
+        };
+        let cases = [
+            ("clashing", None),
+            ("star", None),
+            ("agreed", Some("a.ts:origin")),
+            ("missing", None),
+            ("nothing", None),
+            ("legacy", Some("consumer.ts:legacy")),
+            ("origin", Some("a.ts:origin")),
+            ("renamed", Some("a.ts:origin")),
+            ("def", Some("a.ts:originDefault")),
+            ("FromDefault", Some("a.ts:originDefault")),
+        ];
+        for (name, expected) in cases {
+            let def = followed_definition(&analyzer, &consumer, source, at(name));
+            assert_eq!(landed(&def).as_deref(), expected, "definition of {name}()");
+        }
+
+        // The name inside a dead `export { … } from` has no definition
+        // either, not the export clause itself.
+        let dead = dir.path().join("dead.ts");
+        let dead_source = files[6].1;
+        let def = analyzer
+            .get_definition(
+                &dead,
+                dead_source,
+                range_of(dead_source, "missing"),
+                DefinitionOptions::default(),
+            )
+            .unwrap();
+        assert_eq!(landed(&def), None);
     }
 
     fn range_of(source: &str, needle: &str) -> ByteRange {
