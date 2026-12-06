@@ -1254,25 +1254,27 @@ impl<'s, 'a> Builder<'s, 'a> {
     fn collect_members(&mut self, node: &AstNode<'a>) {
         use language_core::SymbolKind::{Method, Property};
         let nodes = self.semantic.nodes();
-        let (owner, key, kind, is_static) = match node.kind() {
+        let (owner, name, key, kind, is_static) = match node.kind() {
             AstKind::StaticMemberExpression(member) => {
-                let object = member.object.get_inner_expression();
-                let class_this = if matches!(object, Expression::ThisExpression(_)) {
-                    self.class_this(node.id(), object.span())
-                } else {
-                    None
-                };
-                let receiver = self.node(object.span());
-                if let Some(class) = class_this {
-                    self.flow.class_receivers.insert(receiver, class);
-                }
-                let name = self.intern(member.property.name.as_str());
-                self.flow.member_accesses.push(MemberAccess {
-                    name,
-                    name_range: range_of(member.property.span),
-                    range: range_of(member.span),
-                    receiver,
-                });
+                self.record_member_access(
+                    node.id(),
+                    &member.object,
+                    member.property.name.as_str(),
+                    member.property.span,
+                    member.span,
+                );
+                return;
+            }
+            // `this.#x`: private members are named `#x`, like their keys.
+            AstKind::PrivateFieldExpression(member) => {
+                let name = format!("#{}", member.field.name);
+                self.record_member_access(
+                    node.id(),
+                    &member.object,
+                    &name,
+                    member.field.span,
+                    member.span,
+                );
                 return;
             }
             AstKind::MethodDefinition(method)
@@ -1280,6 +1282,7 @@ impl<'s, 'a> Builder<'s, 'a> {
             {
                 (
                     self.member_class(node.id()),
+                    class_key(&method.key),
                     &method.key,
                     Method,
                     method.r#static,
@@ -1290,17 +1293,32 @@ impl<'s, 'a> Builder<'s, 'a> {
                 self.record_instance_type(field, property.type_annotation.as_deref());
                 (
                     self.member_class(node.id()),
+                    class_key(&property.key),
                     &property.key,
                     Property,
                     property.r#static,
                 )
             }
+            AstKind::AccessorProperty(property) => (
+                self.member_class(node.id()),
+                class_key(&property.key),
+                &property.key,
+                Property,
+                property.r#static,
+            ),
             AstKind::ObjectProperty(property) => {
                 let AstKind::ObjectExpression(object) = nodes.parent_kind(node.id()) else {
                     return;
                 };
                 let kind = if property.method { Method } else { Property };
-                (Some(self.node(object.span)), &property.key, kind, false)
+                let name = property.key.static_name().map(|name| name.to_string());
+                (
+                    Some(self.node(object.span)),
+                    name,
+                    &property.key,
+                    kind,
+                    false,
+                )
             }
             AstKind::FormalParameter(parameter) => {
                 self.record_binding_type(&parameter.pattern);
@@ -1323,7 +1341,7 @@ impl<'s, 'a> Builder<'s, 'a> {
             }
             _ => return,
         };
-        if let (Some(owner), Some(name)) = (owner, key.static_name()) {
+        if let (Some(owner), Some(name)) = (owner, name) {
             let name = self.intern(&name);
             self.flow
                 .member_declarations
@@ -1336,6 +1354,33 @@ impl<'s, 'a> Builder<'s, 'a> {
                     is_static,
                 });
         }
+    }
+
+    fn record_member_access(
+        &mut self,
+        site: NodeId,
+        object: &Expression<'a>,
+        name: &str,
+        name_span: Span,
+        span: Span,
+    ) {
+        let object = object.get_inner_expression();
+        let class_this = if matches!(object, Expression::ThisExpression(_)) {
+            self.class_this(site, object.span())
+        } else {
+            None
+        };
+        let receiver = self.node(object.span());
+        if let Some(class) = class_this {
+            self.flow.class_receivers.insert(receiver, class);
+        }
+        let name = self.intern(name);
+        self.flow.member_accesses.push(MemberAccess {
+            name,
+            name_range: range_of(name_span),
+            range: range_of(span),
+            receiver,
+        });
     }
 
     /// `constructor(private p: T)` declares the instance member `p`, at the

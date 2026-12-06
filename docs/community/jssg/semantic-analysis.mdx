@@ -112,8 +112,11 @@ For JavaScript and TypeScript, you can pass a dot access such as `q.whereRaw` or
 name to `definition.get()`. It resolves the member when analysis can identify one declaration
 for the receiver, for example from `new Query()`, a function that returns that instance, or a
 simple class annotation like `q: Query`. `references.get()` on a class member name finds accesses
-such as `this.value` in the class and its subclasses, and `q.value` on known instances. A member
-overridden in a subclass is a separate declaration.
+such as `this.value` in the class and its subclasses, and `q.value` on known instances. This also
+covers private members (`this.#value`), `accessor` fields and TypeScript parameter properties
+(`constructor(private value: number)`). A getter and setter pair, or a method's overloads, count
+as one member. A member overridden in a subclass is a separate declaration. An access whose
+receiver can't be resolved, such as `x.value` on an `any`, is never matched by name.
 
 ```ts
 interface DefinitionEdge<M> {

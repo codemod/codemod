@@ -113,6 +113,60 @@ export default async function main() {
 }
 
 #[test]
+fn references_follow_private_overloaded_and_parameter_property_members() {
+    let h = Harness::new();
+    h.write(
+        "src/counter.ts",
+        "export class Counter {\n\
+           #secret = 1;\n\
+           constructor(private start: number) { this.start; }\n\
+           get total() { return this.#secret + this.start; }\n\
+           set total(v: number) { this.#secret = v; }\n\
+           log(a: string): void;\n\
+           log(a: unknown) { this.total = 3; }\n\
+           run() { return () => this.log('x') + this.total; }\n\
+         }\n\
+         function other(o: any) { o.total; o.log(1); o.start; }\n",
+    );
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+export default async function main() {
+  const result = await step(forEachFile({ include: "src/counter.ts" }, (file) => {
+    const { references } = symbols("typescript");
+    const root = parse(file).root();
+    const names = [
+      root.find({ rule: { kind: "private_property_identifier", regex: "^#secret$" } }),
+      root.find({ rule: { kind: "identifier", regex: "^start$" } }),
+      ...root.findAll({ rule: { kind: "method_definition", regex: "^(get|set) total" } }).map((m) => m.field("name")),
+      root.find({ rule: { kind: "method_signature", regex: "^log" } })?.field("name")
+        ?? root.find({ rule: { kind: "property_identifier", regex: "^log$" } }),
+    ];
+    return names.map((name) => [
+      name.text(),
+      (references.get(name) ?? []).map((edge) => edge.node.parent().text()).sort(),
+    ]);
+  }));
+  return result.outputs[0];
+}
+"#,
+        Value::Null,
+    );
+    assert_eq!(
+        output(&report).unwrap(),
+        json!([
+            ["#secret", ["this.#secret", "this.#secret"]],
+            ["start", ["this.start", "this.start"]],
+            ["total", ["this.total", "this.total"]],
+            ["total", ["this.total", "this.total"]],
+            ["log", ["this.log"]]
+        ])
+    );
+}
+
+#[test]
 fn definition_follows_member_access_with_a_known_receiver() {
     let h = Harness::new();
     h.write(
