@@ -399,11 +399,12 @@ declare module "codemod:ast-grep" {
         nextAll(): Array<SgNode<M>>;
         prev: NodeMethod<M>;
         prevAll(): Array<SgNode<M>>;
-        replace(text: string): Edit;
+        replace(text: string | Built): Edit;
         commitEdits(edits: Array<Edit>): string;
     }
     export class SgRoot<M extends TypesMap = TypesMap> {
         root(): SgNode<M, RootKind<M>>;
+        readonly builder: Builders<M>;
         filename(): string;
         relativeFilename(): string;
         source(): string;
@@ -530,6 +531,71 @@ declare module "codemod:ast-grep" {
         start: Position;
         end: Position;
     }
+    export interface Built<K extends string = string> {
+        kind(): K;
+        text(): string;
+        toString(): string;
+    }
+    export interface BuilderStyle {
+        quote: string;
+        semicolon: string;
+        indentUnit: string;
+    }
+    export interface BuilderExtras {
+        raw(text: string, kind?: string): Built<never>;
+        build(kind: string, input?: unknown): Built;
+        withStyle(style: Partial<BuilderStyle>): this;
+        learnStyle(root: SgNode): this;
+        readonly style: BuilderStyle;
+    }
+    type CamelCase<S extends string> = S extends `${infer Head}_${infer Tail}` ? `${Head}${Capitalize<CamelCase<Tail>>}` : S;
+    type IsLeaf<N> = N extends {
+        subtypes: unknown;
+    } ? false : N extends {
+        children: unknown;
+    } ? false : N extends {
+        fields: infer F;
+    } ? keyof F extends never ? true : false : true;
+    type LeafKinds<M extends TypesMap> = {
+        [K in keyof M & string]: IsLeaf<M[K]> extends true ? K : never;
+    }[keyof M & string];
+    type BuildableKinds<M extends TypesMap> = {
+        [K in keyof M & string]: M[K] extends {
+            subtypes: unknown;
+        } ? never : K extends `_${string}` ? never : K;
+    }[keyof M & string];
+    export type BuilderChild<M extends TypesMap, K extends string = string> = Built<K> | Built<LeafKinds<M>> | SgNode<M> | string;
+    type SlotKinds<M extends TypesMap, I extends NodeFieldInfo> = Extract<TypesInField<M, I>, string>;
+    type FieldInput<M extends TypesMap, I extends NodeFieldInfo> = I["multiple"] extends true ? BuilderChild<M, SlotKinds<M, I>> | BuilderChild<M, SlotKinds<M, I>>[] : BuilderChild<M, SlotKinds<M, I>>;
+    type ChildrenOf<M extends TypesMap, N extends NodeType> = N extends {
+        children: infer C extends NodeFieldInfo;
+    } ? BuilderChild<M, SlotKinds<M, C>> : never;
+    export type BuilderInput<M extends TypesMap, N extends NodeType> = {
+        [F in FieldNames<N> & string as CamelCase<F>]?: FieldInput<M, ExtractField<N, F>>;
+    } & {
+        children?: ChildrenOf<M, N>[];
+        [keyword: string]: unknown;
+    };
+    type NodeBuilder<M extends TypesMap, K extends keyof M & string> = IsLeaf<M[K]> extends true ? (text?: string) => Built<K> : (input?: BuilderInput<M, M[K]> | ChildrenOf<M, M[K]>[]) => Built<K>;
+    type StringFromValue<M extends TypesMap> = "template_string" extends keyof M ? true : "string_start" extends keyof M ? true : false;
+    export type Builders<M extends TypesMap = TypesMap> = string extends keyof M ? UntypedBuilders : [
+        LanguageBuilders<M>
+    ] extends [
+        never
+    ] ? TypedBuilders<M> : LanguageBuilders<M>;
+    type LanguageBuilders<M> = {
+        [K in keyof M]: K extends symbol ? M[K] : never;
+    }[keyof M];
+    export interface UntypedBuilders extends BuilderExtras {
+        readonly [kind: string]: any;
+    }
+    type TypedBuilders<M extends TypesMap> = {
+        [K in StringFromValue<M> extends true ? Exclude<BuildableKinds<M>, "string"> : BuildableKinds<M> as CamelCase<K>]: NodeBuilder<M, K>;
+    } & (StringFromValue<M> extends true ? {
+        string(value: string, options?: {
+            quote?: string;
+        }): Built<"string">;
+    } : unknown) & BuilderExtras;
     export interface NodeBasicInfo {
         type: string;
         named: boolean;
@@ -567,10 +633,10 @@ declare module "codemod:ast-grep" {
     type ResolveType<M extends TypesMap, K> = K extends keyof M ? M[K] extends {
         subtypes: infer S extends NodeBasicInfo[];
     } ? ResolveType<M, S[number]["type"]> : K : K;
-    export type NamedKinds<M extends TypesMap> = ResolveType<M, keyof M>;
+    export type NamedKinds<M extends TypesMap> = ResolveType<M, keyof M & string>;
     type LowPriorityKey = string & {};
     export type Kinds<M extends TypesMap = TypesMap> = NamedKinds<M> | LowPriorityKey;
-    export type RootKind<M extends TypesMap> = NoNever<Extract<M[keyof M], {
+    export type RootKind<M extends TypesMap> = NoNever<Extract<M[keyof M & string], {
         root: true;
     }>["type"], Kinds<M>>;
     export interface ParseSource {

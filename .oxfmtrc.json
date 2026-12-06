@@ -10,6 +10,7 @@
     "crates/cli/npm/type-tests/protocol-samples.ts",
     "crates/cli/npm/tests/snapshots/stable-api.d.ts",
     "packages/jssg-types/src/**",
+    "crates/codemod-sandbox/src/ast_grep/builders/tables/**",
     "schemas/*.json"
   ]
 }

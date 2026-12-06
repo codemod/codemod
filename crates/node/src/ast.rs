@@ -111,6 +111,12 @@ impl SgRoot {
         self.inner.grep.source().to_string()
     }
 
+    /// The root's language, for `root.builder` (`crates/cli/npm/src/runtime/ast-grep.mts`).
+    #[napi(js_name = "_language")]
+    pub fn language(&self) -> String {
+        self.inner.grep.lang().to_string()
+    }
+
     #[napi(js_name = "_jssgHasSyntaxErrors")]
     pub fn jssg_has_syntax_errors(&self) -> bool {
         self.inner.grep.root().get_inner_node().has_error()
@@ -128,6 +134,26 @@ impl SgRoot {
         Err(Error::from_reason(
             "root.write() is for files found through definition() or references(), which roots parsed in a forEachFile callback have none of; call file.write(text) for the callback's file",
         ))
+    }
+}
+
+/// The text `replace()` puts in: a string, or the `text()` of a built node.
+fn replacement_text(value: Either<String, Object>) -> Result<String> {
+    let object = match value {
+        Either::A(text) => return Ok(text),
+        Either::B(object) => object,
+    };
+    let not_built = || {
+        Error::new(
+            Status::InvalidArg,
+            "replace() expects a string or a node from root.builder".to_string(),
+        )
+    };
+    let method: Function<(), Either<String, Unknown>> =
+        object.get("text").ok().flatten().ok_or_else(not_built)?;
+    match method.apply(object, ()).map_err(|_| not_built())? {
+        Either::A(text) => Ok(text),
+        Either::B(_) => Err(not_built()),
     }
 }
 
@@ -338,13 +364,15 @@ impl SgNode {
     }
 
     #[napi]
-    pub fn replace(&self, text: String) -> Edit {
+    /// An edit that replaces this node with `text`: a string, or a node made
+    /// by `root.builder` (anything whose `text()` returns a string).
+    pub fn replace(&self, text: Either<String, Object>) -> Result<Edit> {
         let range = self.node.range();
-        Edit {
+        Ok(Edit {
             start_pos: range.start as u32,
             end_pos: range.end as u32,
-            inserted_text: text,
-        }
+            inserted_text: replacement_text(text)?,
+        })
     }
 
     #[napi]

@@ -9,7 +9,7 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
@@ -33,6 +33,25 @@ writeIfChanged(
   here("../src/runtime/ask-core.mts"),
   GENERATED.replace("orchestrator.ts", "ask.ts") +
     readFileSync(here("../../../workflow/src/js/ask.ts"), "utf8"),
+);
+// `root.builder` is codemod-sandbox's, with its grammar tables.
+const builders = here("../../../codemod-sandbox/src/ast_grep/builders/");
+writeIfChanged(
+  here("../src/runtime/builders.mts"),
+  GENERATED.replace(
+    "crates/workflow/src/js/orchestrator.ts",
+    "crates/codemod-sandbox/src/ast_grep/builders/builders.ts",
+  ) + readFileSync(`${builders}builders.ts`, "utf8"),
+);
+const tables = Object.fromEntries(
+  readdirSync(`${builders}tables`)
+    .filter((file) => file.endsWith(".json"))
+    .sort()
+    .map((file) => [file.slice(0, -5), readFileSync(`${builders}tables/${file}`, "utf8")]),
+);
+writeIfChanged(
+  here("../src/runtime/builder-tables.mts"),
+  `${GENERATED.replace("crates/workflow/src/js/orchestrator.ts", "crates/codemod-sandbox/src/ast_grep/builders/tables")}/** Each language's builder table, as JSON text. */\nexport const builderTables: Record<string, string> = ${JSON.stringify(tables)};\n`,
 );
 writeIfChanged(
   here("../src/runtime/orchestrator-version.mts"),
