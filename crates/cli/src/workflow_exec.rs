@@ -48,7 +48,7 @@ pub struct RunFlags {
     #[arg(long)]
     pub allow_ai: bool,
 
-    /// No interactive mode
+    /// No interactive mode (the default without a terminal, or in CI)
     #[arg(long)]
     pub no_interactive: bool,
 
@@ -66,8 +66,14 @@ pub struct RunFlags {
     #[arg(long)]
     pub install_skill: bool,
 
-    /// Output format: "text" (default) or "jsonl" for structured logging
-    #[arg(long, default_value_t = OutputFormat::Text)]
+    /// Output format: "text" or "jsonl" for structured logging. Default: jsonl when stdout
+    /// is piped from a terminal (`codemod … | jq`) or with --control, else text
+    #[arg(long = "format", value_name = "FORMAT")]
+    pub(crate) format_flag: Option<OutputFormat>,
+
+    /// The format the run uses: `--format`, or the default [`Self::resolved`]
+    /// picks.
+    #[arg(skip)]
     pub format: OutputFormat,
 
     /// Let another program drive the run: "stdio" reads JSON commands on stdin (answer, approve,
@@ -132,6 +138,35 @@ impl StartFlags {
 }
 
 impl RunFlags {
+    /// These flags with the defaults the terminal decides filled in; flags
+    /// given explicitly win. Without a terminal to ask on (or in CI) the run
+    /// is unattended, as if `--no-interactive` was given; with stdout piped
+    /// from a terminal (`codemod … | jq`), or a control channel, the output
+    /// is JSONL. In CI, where nothing is a terminal, the text stays.
+    pub fn resolved(&self) -> Self {
+        use std::io::IsTerminal;
+        self.resolved_with(
+            crate::utils::interactive::is_interactive(false),
+            !std::io::stdout().is_terminal() && std::io::stderr().is_terminal(),
+        )
+    }
+
+    fn resolved_with(&self, interactive: bool, stdout_piped: bool) -> Self {
+        let mut flags = self.clone();
+        // A control channel answers questions itself.
+        if flags.control.is_none() {
+            flags.no_interactive |= !interactive;
+        }
+        flags.format = self
+            .format_flag
+            .unwrap_or(if stdout_piped || self.control.is_some() {
+                OutputFormat::Jsonl
+            } else {
+                OutputFormat::Text
+            });
+        flags
+    }
+
     /// The `--allow-*` flags no longer give workflows anything: callbacks
     /// are pure, and reach the network and run commands through declared
     /// steps. Says so for each one given; they are accepted until 2.0.
@@ -1433,6 +1468,51 @@ fn keeps_v1_fs(
                 Some("yaml" | "yml")
             ) || codemod_workflow::compat::is_upgraded(&path)
         })
+}
+
+#[cfg(test)]
+mod run_flags_defaults_tests {
+    use super::{OutputFormat, RunFlags};
+    use clap::Parser;
+
+    #[derive(Parser)]
+    struct Cli {
+        #[command(flatten)]
+        flags: RunFlags,
+    }
+
+    fn flags(args: &[&str]) -> RunFlags {
+        Cli::try_parse_from(std::iter::once("codemod").chain(args.iter().copied()))
+            .unwrap()
+            .flags
+    }
+
+    #[test]
+    fn without_a_terminal_the_run_is_unattended() {
+        assert!(!flags(&[]).resolved_with(true, false).no_interactive);
+        assert!(flags(&[]).resolved_with(false, false).no_interactive);
+        assert!(
+            flags(&["--no-interactive"])
+                .resolved_with(true, false)
+                .no_interactive
+        );
+        // A control channel answers the questions.
+        assert!(
+            !flags(&["--control", "stdio"])
+                .resolved_with(false, false)
+                .no_interactive
+        );
+    }
+
+    #[test]
+    fn piped_stdout_gets_jsonl_unless_format_says_otherwise() {
+        let format = |args: &[&str], piped| flags(args).resolved_with(true, piped).format;
+        assert_eq!(format(&[], false), OutputFormat::Text);
+        assert_eq!(format(&[], true), OutputFormat::Jsonl);
+        assert_eq!(format(&["--format", "text"], true), OutputFormat::Text);
+        assert_eq!(format(&["--format", "jsonl"], false), OutputFormat::Jsonl);
+        assert_eq!(format(&["--control", "stdio"], false), OutputFormat::Jsonl);
+    }
 }
 
 #[cfg(test)]

@@ -79,7 +79,8 @@ struct LegacyFileChange {
 }
 #[derive(Args, Debug, Default)]
 pub struct Command {
-    /// Package name with optional version (e.g., @org/package@1.0.0)
+    /// The codemod: a registry package with optional version (@org/package@1.0.0), a local
+    /// package directory (./my-codemod), or a GitHub package (github:owner/repo[/dir][#ref])
     #[arg(value_name = "PACKAGE")]
     pub(crate) package: String,
 
@@ -192,13 +193,14 @@ pub async fn handler(
     if args.no_color {
         console::set_colors_enabled(false);
     }
+    let mut flags = args.flags.resolved();
 
     // Resolve the package (local path or registry package)
     let download_progress_bar = Some(download_progress_bar());
     let registry_client = create_registry_client(args.registry.clone())?;
     let registry_url = registry_client.config.default_registry.clone();
     // Progress lines go to stderr with `--format jsonl`, so stdout stays JSON.
-    let jsonl = args.flags.format == OutputFormat::Jsonl;
+    let jsonl = flags.format == OutputFormat::Jsonl;
     let progress = |line: String| {
         if jsonl {
             eprintln!("{line}");
@@ -206,28 +208,52 @@ pub async fn handler(
             println!("{line}");
         }
     };
-    if butterflow_core::registry::is_local_source(&args.package) {
+    use crate::utils::github_source::{is_github_source, GithubSource};
+    // A GitHub package is cloned for this run (and removed after it), then
+    // run like a package directory; it is not the person's own, so not trusted.
+    let github_checkout = if is_github_source(&args.package) {
+        let source = GithubSource::parse(&args.package)?;
+        progress(format!(
+            "{} 🐙 Fetching package from GitHub: {} ...",
+            style("[1/2]").bold().dim(),
+            args.package
+        ));
+        match source.checkout() {
+            Ok(checkout) => Some(checkout),
+            Err(error) => {
+                send_failure_event(&telemetry, &args.package, "github fetch error").await;
+                return Err(error);
+            }
+        }
+    } else if butterflow_core::registry::is_local_source(&args.package) {
         progress(format!(
             "{} 📁 Using local package: {}",
             style("[1/2]").bold().dim(),
             args.package
         ));
+        None
     } else {
         progress(format!(
             "{} 🔍 Resolving package from registry: {} ...",
             style("[1/2]").bold().dim(),
             registry_url
         ));
-    }
-    let resolved_package = match registry_client
-        .resolve_package(
-            &args.package,
-            Some(&registry_url),
-            args.force,
-            download_progress_bar,
-        )
-        .await
-    {
+        None
+    };
+    let resolution = match &github_checkout {
+        Some(checkout) => registry_client.resolve_local_package_at(&checkout.package_dir()),
+        None => {
+            registry_client
+                .resolve_package(
+                    &args.package,
+                    Some(&registry_url),
+                    args.force,
+                    download_progress_bar,
+                )
+                .await
+        }
+    };
+    let resolved_package = match resolution {
         Ok(package) => package,
         Err(RegistryError::LegacyPackage { package }) => {
             info!("Package {package} is legacy, running npx codemod@legacy");
@@ -282,7 +308,7 @@ pub async fn handler(
         &resolved_package.package_dir,
         codemod_config.as_ref(),
         args.workflow.as_deref(),
-        args.flags.no_interactive,
+        flags.no_interactive,
     ) {
         Ok(selected) => selected,
         Err(error) => {
@@ -299,7 +325,7 @@ pub async fn handler(
     // codemod 1.x runs a package only when asked: `--v1` or CODEMOD_V1=on.
     let asks = v1_delegate::RunAsks {
         flag: args.v1,
-        control: args.flags.control.is_some(),
+        control: flags.control.is_some(),
         env: std::env::var("CODEMOD_V1").ok(),
     };
     match v1_delegate::detect(&resolved_package.package_dir, &workflow_path, &asks) {
@@ -333,19 +359,15 @@ pub async fn handler(
     let pro_dry_run_required = dry_run_only_dependency.is_some();
     if pro_dry_run_required && !args.dry_run {
         if resolved_package.dry_run_only {
-            notify_pro_dry_run_required(
-                ProDryRunReason::TopLevelCodemod,
-                args.flags.no_interactive,
-            );
+            notify_pro_dry_run_required(ProDryRunReason::TopLevelCodemod, flags.no_interactive);
         } else if let Some(source) = dry_run_only_dependency.as_deref() {
             notify_pro_dry_run_required(
                 ProDryRunReason::BundledChild { source },
-                args.flags.no_interactive,
+                flags.no_interactive,
             );
         }
     }
     let mut dry_run = args.dry_run || pro_dry_run_required;
-    let mut flags = args.flags.clone();
     let mut target_path = target_path;
 
     if crate::launcher::enabled(&flags) {
@@ -520,9 +542,12 @@ async fn run_on_v1(
     resolved: &butterflow_core::registry::ResolvedPackage,
     disable_analytics: bool,
 ) -> Result<()> {
+    let flags = args.flags.resolved();
+    // A GitHub package's clone is a local directory too.
     let is_local = ["./", "../", "/"]
         .iter()
-        .any(|prefix| args.package.starts_with(prefix));
+        .any(|prefix| args.package.starts_with(prefix))
+        || crate::utils::github_source::is_github_source(&args.package);
     let package = if is_local {
         resolved.package_dir.to_string_lossy().into_owned()
     } else {
@@ -531,7 +556,7 @@ async fn run_on_v1(
         spec.version = Some(resolved.version.clone());
         butterflow_core::registry::format_package_spec(&spec)
     };
-    let interactive = crate::utils::interactive::is_interactive(args.flags.no_interactive);
+    let interactive = crate::utils::interactive::is_interactive(flags.no_interactive);
     // codemod 1.x asks nothing before a step runs: the trust decision this
     // version makes for a registry package is made here.
     if let Some(refusal) = v1_delegate::unattended_refusal(
@@ -565,13 +590,13 @@ async fn run_on_v1(
         report: args.report,
         llm_usage_output: args.llm_usage_output.clone(),
         workflow: args.workflow.clone(),
-        allow_fs: args.flags.allow_fs,
-        allow_fetch: args.flags.allow_fetch,
-        allow_child_process: args.flags.allow_child_process,
+        allow_fs: flags.allow_fs,
+        allow_fetch: flags.allow_fetch,
+        allow_child_process: flags.allow_child_process,
         no_interactive: !interactive,
-        agent: args.flags.agent.clone(),
-        install_skill: args.flags.install_skill,
-        jsonl: args.flags.format == OutputFormat::Jsonl,
+        agent: flags.agent.clone(),
+        install_skill: flags.install_skill,
+        jsonl: flags.format == OutputFormat::Jsonl,
         verbose: log::log_enabled!(log::Level::Debug),
         disable_analytics,
     });
@@ -757,6 +782,7 @@ pub async fn run_legacy_codemod_with_raw_args(raw_args: &[String]) -> Result<()>
 }
 
 async fn run_legacy_codemod(args: &Command, disable_analytics: bool) -> Result<()> {
+    let flags = args.flags.resolved();
     // If dry-run mode, use JSON output and generate diffs ourselves
     if args.dry_run {
         return run_legacy_codemod_with_diff(args, disable_analytics).await;
@@ -770,7 +796,7 @@ async fn run_legacy_codemod(args: &Command, disable_analytics: bool) -> Result<(
     if args.allow_dirty {
         legacy_args.push("--skip-git-check".to_string());
     }
-    if args.flags.no_interactive {
+    if flags.no_interactive {
         legacy_args.push("--no-interactive".to_string());
     }
     if disable_analytics {

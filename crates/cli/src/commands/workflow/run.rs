@@ -20,9 +20,18 @@ use crate::{TelemetrySenderMutex, CLI_VERSION};
 
 #[derive(Args, Debug)]
 pub struct Command {
+    /// The workflow to run: a workflow file (workflow.ts or workflow.yaml) or a package directory.
+    /// Same as --workflow
+    #[arg(
+        value_name = "WORKFLOW",
+        conflicts_with = "workflow",
+        required_unless_present = "workflow"
+    )]
+    source: Option<String>,
+
     /// Path to a workflow file (workflow.ts or workflow.yaml) or a directory
     #[arg(short, long, value_name = "PATH")]
-    workflow: String,
+    workflow: Option<String>,
 
     /// Workflow parameters (format: key=value)
     #[arg(long = "param", value_name = "KEY=VALUE")]
@@ -57,6 +66,30 @@ pub struct Command {
 
     #[command(flatten)]
     flags: RunFlags,
+}
+
+impl Command {
+    /// The workflow given positionally or with `--workflow`.
+    fn source(&self) -> Result<&str> {
+        self.source
+            .as_deref()
+            .or(self.workflow.as_deref())
+            .ok_or_else(|| anyhow::anyhow!("Name the workflow to run: codemod workflow run <PATH>"))
+    }
+}
+
+/// `workflow run` runs local workflows; a registry or GitHub package that
+/// is not a local path is pointed at `codemod run`.
+fn not_local_hint(source: &str, error: anyhow::Error) -> anyhow::Error {
+    let local = Path::new(source).exists()
+        || butterflow_core::registry::is_local_source(source)
+        || source.starts_with('.');
+    if local {
+        return error;
+    }
+    anyhow::anyhow!(
+        "{error}\n  `{source}` is not a local path; to run a registry or GitHub package use `codemod run {source}`"
+    )
 }
 
 /// A workflow.yaml codemod depends on, if any, that may only run as a dry run.
@@ -100,10 +133,13 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
     if args.no_color {
         console::set_colors_enabled(false);
     }
-    let format = args.flags.format;
+    let mut flags = args.flags.resolved();
+    let format = flags.format;
 
+    let source = args.source()?;
     let (workflow_path, workflow_dir) =
-        resolve_workflow_source_with_name(&args.workflow, args.workflow_name.as_deref())?;
+        resolve_workflow_source_with_name(source, args.workflow_name.as_deref())
+            .map_err(|error| not_local_hint(source, error))?;
     let params = parse_workflow_params(&workflow_path, &args.params)?;
     let target_path = normalize_target_path(match &args.target_path {
         Some(path) => path.clone(),
@@ -114,7 +150,7 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
         .file_name()
         .and_then(|value| value.to_str())
         .map(str::to_string)
-        .unwrap_or_else(|| args.workflow.clone());
+        .unwrap_or_else(|| source.to_string());
 
     let is_yaml = !codemod_workflow::is_typescript(&workflow_path);
     let registry = create_registry_client(None)?;
@@ -123,13 +159,12 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
         if !args.dry_run {
             notify_pro_dry_run_required(
                 ProDryRunReason::BundledChild { source },
-                args.flags.no_interactive,
+                flags.no_interactive,
             );
         }
     }
     let pro_dry_run = pro_dependency.is_some();
     let mut dry_run = args.dry_run || pro_dry_run;
-    let mut flags = args.flags.clone();
     let mut params = params;
     let mut target_path = target_path;
 
@@ -198,7 +233,7 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
         outcome.files_modified(),
     ) {
         let report = ExecutionReport::build(
-            args.workflow.clone(),
+            source.to_string(),
             None,
             outcome.duration.as_millis() as f64,
             dry_run,

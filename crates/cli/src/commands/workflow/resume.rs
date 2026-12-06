@@ -125,7 +125,7 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
             skip_steps: args.skip_step.clone(),
             allow_dirty: args.allow_dirty,
             secret_params,
-            ..args.flags.settings(
+            ..args.flags.resolved().settings(
                 std::collections::HashSet::new(),
                 create_registry_client(None)?,
                 &telemetry,

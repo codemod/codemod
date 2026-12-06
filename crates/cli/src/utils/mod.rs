@@ -1,6 +1,7 @@
 pub(crate) mod ancestor_search;
 pub(crate) mod cli_command;
 pub(crate) mod env_paths;
+pub(crate) mod github_source;
 pub(crate) mod interactive;
 pub(crate) mod manifest;
 pub(crate) mod package_validation;

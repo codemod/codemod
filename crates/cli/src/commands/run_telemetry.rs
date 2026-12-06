@@ -81,6 +81,9 @@ pub(super) fn telemetry_package_name(name: &str) -> String {
         || name.as_bytes().get(1) == Some(&b':');
     if local {
         "local package".to_string()
+    } else if crate::utils::github_source::is_github_source(name) {
+        // The repository may be private.
+        "github package".to_string()
     } else {
         name.to_string()
     }
@@ -454,6 +457,10 @@ mod tests {
         ] {
             assert_eq!(telemetry_package_name(local), "local package", "{local}");
         }
+        assert_eq!(
+            telemetry_package_name("github:acme/private"),
+            "github package"
+        );
         for registry in ["@codemod/react/19/migration-recipe", "my-codemod@1.2.3"] {
             assert_eq!(telemetry_package_name(registry), registry);
         }

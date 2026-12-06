@@ -842,6 +842,37 @@ mod tests {
     }
 
     #[test]
+    fn workflow_run_takes_the_workflow_positionally_or_with_the_flag() {
+        for args in [
+            &["codemod", "workflow", "run", "./my-codemod"][..],
+            &["codemod", "workflow", "run", "-w", "./my-codemod"][..],
+            &["codemod", "workflow", "run", "workflow.ts", "--dry-run"][..],
+        ] {
+            assert!(Cli::try_parse_from(args).is_ok(), "{args:?}");
+        }
+        // Not both, and not neither.
+        assert!(Cli::try_parse_from(["codemod", "workflow", "run", "a.ts", "-w", "b.ts"]).is_err());
+        assert_eq!(
+            Cli::try_parse_from(["codemod", "workflow", "run"])
+                .err()
+                .map(|error| error.kind()),
+            Some(ErrorKind::MissingRequiredArgument)
+        );
+    }
+
+    #[test]
+    fn a_github_package_runs_like_any_package() {
+        let route = classify_implicit_route(&["github:acme/codemods/react#main".to_string()]);
+        let Some(ImplicitRoute::Run(full)) = route else {
+            panic!("not routed to run");
+        };
+        let Some(Commands::Run(run)) = Cli::try_parse_from(&full).unwrap().command else {
+            panic!("not a run command");
+        };
+        assert_eq!(run.package, "github:acme/codemods/react#main");
+    }
+
+    #[test]
     fn parser_accepts_ai_install_without_subcommand() {
         let parse_result = Cli::try_parse_from(["codemod", "ai"]);
         assert!(parse_result.is_ok());
