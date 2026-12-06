@@ -38,6 +38,7 @@
 //! ```
 
 mod accurate;
+pub mod api_diff;
 #[cfg(test)]
 mod bench;
 mod cache;

@@ -4,6 +4,7 @@ use butterflow_models::Workflow;
 use clap::{Parser, Subcommand};
 use serde_json::to_writer_pretty;
 
+mod api_diff;
 mod grammars;
 mod tree_sitter_compress;
 
@@ -22,6 +23,24 @@ enum Commands {
     CompressTreeSitter,
     /// Write the grammar data codemod/ast-edit builds and checks code with.
     Grammars,
+    /// Diff the public workflow types (crates/cli/npm/types) between a ref and now.
+    ApiDiff {
+        /// The ref to compare from.
+        #[arg(long, default_value = "codemod-cli@2.0.0")]
+        from: String,
+        /// The ref to compare to (default: the working tree).
+        #[arg(long)]
+        to: Option<String>,
+        /// Where the JSON list goes (and what --check reads).
+        #[arg(long, default_value = "docs/upgrade/2.0-to-2.1-api-diff.json")]
+        json: String,
+        /// Where the Markdown summary goes.
+        #[arg(long, default_value = "docs/upgrade/2.0-to-2.1-api-diff.md")]
+        markdown: String,
+        /// Fail when a breaking change is missing from the JSON list instead of writing it.
+        #[arg(long)]
+        check: bool,
+    },
 }
 
 #[tokio::main]
@@ -49,6 +68,26 @@ async fn main() {
             let types = root.join("crates/cli/npm/types/modules/ast-edit");
             if let Err(e) = grammars::generate(&out, &types) {
                 eprintln!("Error writing the grammar data: {e:#}");
+                std::process::exit(1);
+            }
+        }
+        Commands::ApiDiff {
+            from,
+            to,
+            json,
+            markdown,
+            check,
+        } => {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+            let options = api_diff::Options {
+                from,
+                to,
+                json,
+                markdown: Some(markdown),
+                check,
+            };
+            if let Err(e) = api_diff::run(root, options) {
+                eprintln!("{e:#}");
                 std::process::exit(1);
             }
         }

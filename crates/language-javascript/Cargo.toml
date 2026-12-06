@@ -16,6 +16,7 @@ log = { workspace = true }
 oxc = { version = "0.99.0", features = ["semantic"] }
 oxc_resolver = "11.13.1"
 ignore = { workspace = true }
+globset = { workspace = true }
 
 # Concurrency
 parking_lot = "0.12"
