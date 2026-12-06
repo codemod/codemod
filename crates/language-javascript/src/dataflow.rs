@@ -1323,13 +1323,17 @@ impl<'s, 'a> Builder<'s, 'a> {
         let TSTypeName::IdentifierReference(ident) = &ty.type_name else {
             return;
         };
-        let Some(binding) = self.binding_of(ident) else {
+        let scoping = self.semantic.scoping();
+        let Some(symbol) = scoping.get_reference(ident.reference_id()).symbol_id() else {
             return;
         };
-        let type_node = self.node(ident.span);
-        self.edge(binding, type_node, FlowEdgeKind::Read);
-        self.flow.instance_types.insert(type_node);
-        self.flow.annotations.insert(value, type_node);
+        if let Some(binding) = self.binding_for_symbol(symbol) {
+            if scoping.symbol_flags(symbol).contains(SymbolFlags::Class)
+                || self.flow.imports.contains_key(&binding)
+            {
+                self.flow.instance_types.insert(value, binding);
+            }
+        }
     }
 
     /// What a syntax node is in the value-flow graph, recording its calls

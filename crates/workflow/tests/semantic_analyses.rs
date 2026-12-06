@@ -119,12 +119,13 @@ fn definition_follows_member_access_with_a_known_receiver() {
         "src/query.ts",
         "class Query { value = 0; whereRaw() { return this.value; } }\n\
          export function knex() { return new Query(); }\n\
-         export function x() { return { m() {} }; }\n",
+         export function x() { return { m() {} }; }\n\
+         export function typed(): Query { throw new Error(); }\n",
     );
     h.write(
         "src/use.ts",
-        "import { knex, x } from './query';\n\
-         const q = knex(); q.whereRaw(); x().m();\n",
+        "import { knex, typed, x } from './query';\n\
+         const q = knex(); q.whereRaw(); x().m(); typed().whereRaw();\n",
     );
     let report = h.start(
         r#"
@@ -151,6 +152,12 @@ export default async function main() {
         json!([
             ["q.whereRaw", "whereRaw", "method_definition", "external"],
             ["this.value", "value", "public_field_definition", "local"],
+            [
+                "typed().whereRaw",
+                "whereRaw",
+                "method_definition",
+                "external"
+            ],
             ["x().m", "m", "method_definition", "external"]
         ])
     );
