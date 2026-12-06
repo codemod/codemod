@@ -987,6 +987,13 @@ impl AccurateAnalyzer {
             }
         }
 
+        // `constructor(private x: T)`: the parameter is also the field `x`.
+        if symbol.is_some() && crate::members::declares_member(self, &canonical, range) {
+            for (path, locations) in crate::members::accesses(self, &canonical, range) {
+                files_map.entry(path).or_default().extend(locations);
+            }
+        }
+
         // Convert to ReferencesResult
         let mut result = ReferencesResult::new();
         for (path, locations) in files_map {
@@ -4210,5 +4217,62 @@ export function fromNew(secret) {\n\
                 .map(|f| &f.file_path)
                 .collect::<Vec<_>>()
         );
+    }
+
+    /// Class members are found through `this.x` / `this.#x` / `this.m()`,
+    /// whatever kind of declaration introduced them. An unknown receiver is
+    /// never matched by name.
+    #[test]
+    fn test_accurate_find_references_class_members_through_this() {
+        let dir = TempDir::new().unwrap();
+        let content = r#"class Counter {
+  #secret = 1;
+  accessor auto = 2;
+  constructor(private readonly start: number, plain: number) {
+    this.start; plain;
+  }
+  get total() { return this.#secret + this.start; }
+  set total(v: number) { this.#secret = v; }
+  log(a: string): void;
+  log(a: number): void;
+  log(a: unknown) { this.total = 3; this.auto; }
+  run() { const f = () => this.log(1); return this.total; }
+}
+function other(o: any) { o.total; o.log(1); o.start; }
+"#;
+        let file_path = dir.path().join("counter.ts");
+        fs::write(&file_path, content).unwrap();
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+
+        let refs_at = |start: usize, len: usize| -> Vec<String> {
+            let range = ByteRange::new(start as u32, (start + len) as u32);
+            let result = analyzer
+                .find_references(&file_path, content, range)
+                .unwrap();
+            let mut found: Vec<String> = result
+                .files
+                .iter()
+                .flat_map(|file| file.locations.iter())
+                .map(|location| {
+                    let start = location.range.start as usize;
+                    let before = content[..start].rfind(char::is_whitespace).unwrap() + 1;
+                    content[before..location.range.end as usize].to_string()
+                })
+                .collect();
+            found.sort();
+            found
+        };
+        let refs = |needle: &str| refs_at(content.find(needle).unwrap(), needle.len());
+
+        assert_eq!(refs("#secret"), ["this.#secret", "this.#secret"]);
+        assert_eq!(refs("auto"), ["this.auto"]);
+        // The getter, the setter and both accesses are the same member.
+        assert_eq!(refs("total"), ["this.total", "this.total"]);
+        let setter = content.find("set total").unwrap() + "set ".len();
+        assert_eq!(refs_at(setter, "total".len()), ["this.total", "this.total"]);
+        // Overload signatures and the implementation are one method.
+        assert_eq!(refs("log"), ["this.log"]);
+        // A parameter property is both the parameter and the field.
+        assert_eq!(refs("start"), ["this.start", "this.start"]);
     }
 }

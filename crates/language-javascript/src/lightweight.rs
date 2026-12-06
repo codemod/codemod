@@ -239,6 +239,13 @@ impl LightweightAnalyzer {
             }
         }
 
+        // `constructor(private x: T)`: the parameter is also the field `x`.
+        if symbol.is_some() && crate::members::declares_member(self, file_path, range) {
+            for (path, locations) in crate::members::accesses(self, file_path, range) {
+                files_map.entry(path).or_default().extend(locations);
+            }
+        }
+
         // Convert to ReferencesResult
         let mut result = ReferencesResult::new();
         for (path, locations) in files_map {

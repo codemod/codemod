@@ -1367,15 +1367,21 @@ impl<'a> MemberLookup<'a> {
 
     fn visit(&mut self, path: &Path, flow: &Arc<FileFlow>, owner: u32, depth: u32) {
         let start = self.found.len();
-        for decl in flow.member_declarations.get(&owner).into_iter().flatten() {
-            if decl.is_static == self.is_static && &*decl.name == self.name {
-                self.found.push(SymbolLocation::new(
-                    path.to_path_buf(),
-                    decl.range,
-                    decl.kind,
-                    self.name.to_string(),
-                ));
-            }
+        // A getter/setter pair or overloads declare one member: the first
+        // declaration stands for it.
+        if let Some(decl) = flow
+            .member_declarations
+            .get(&owner)
+            .into_iter()
+            .flatten()
+            .find(|decl| decl.is_static == self.is_static && &*decl.name == self.name)
+        {
+            self.found.push(SymbolLocation::new(
+                path.to_path_buf(),
+                decl.range,
+                decl.kind,
+                self.name.to_string(),
+            ));
         }
         // A subclass's declaration shadows one with the same name.
         if self.found.len() == start && depth < MAX_CLASS_DEPTH {
