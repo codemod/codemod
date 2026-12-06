@@ -88,6 +88,8 @@ const PURE_METHODS: &[&str] = &[
 
 pub use language_flow::facts::*;
 
+mod declared_types;
+
 /// How much memory, by [`FileFlow::bytes`], the facts cache keeps by default.
 /// At 13 MB of source the facts take ~100 MB, so most repositories never
 /// reach it; past it, memory stays flat and dropped facts cost a re-parse.
@@ -270,9 +272,11 @@ pub(crate) fn facts_from_semantic(semantic: &Semantic<'_>, content: &str) -> Fil
         in_edges: Vec::new(),
         by_span: FxHashMap::default(),
         names: FxHashSet::default(),
+        type_symbols: FxHashMap::default(),
     };
     builder.collect_functions();
     builder.collect_bindings();
+    builder.collect_types();
     builder.collect_expressions();
     builder.link_callback_returns();
     builder.finish()
@@ -383,6 +387,9 @@ struct Builder<'s, 'a> {
     by_span: FxHashMap<(u32, u32), u32>,
     /// Names seen so far, so each distinct name is stored once.
     names: FxHashSet<Name>,
+    /// Interface, alias and class symbols -> (declaration start, entry in
+    /// `type_decls`), one per declaration (interfaces merge).
+    type_symbols: FxHashMap<SymbolId, Vec<(u32, u32)>>,
 }
 
 /// A class member's name: `m`, or `#m` for a private member.
@@ -1275,6 +1282,24 @@ impl<'s, 'a> Builder<'s, 'a> {
                     member.field.span,
                     member.span,
                 );
+                return;
+            }
+            // `x["m"]`: the same member as `x.m`. A computed name that is
+            // not a literal is not known.
+            AstKind::ComputedMemberExpression(member) => {
+                let Expression::StringLiteral(key) = member.expression.get_inner_expression()
+                else {
+                    return;
+                };
+                let object = member.object.get_inner_expression();
+                let receiver = self.node(object.span());
+                let name = self.intern(key.value.as_str());
+                self.flow.member_accesses.push(MemberAccess {
+                    name,
+                    name_range: range_of(key.span),
+                    range: range_of(member.span),
+                    receiver,
+                });
                 return;
             }
             AstKind::MethodDefinition(method)

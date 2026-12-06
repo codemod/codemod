@@ -89,7 +89,7 @@ jssg_test! {
     name: callees_through_returned_values,
     fixture: "typescript/returns",
     codemod: "ts_returns.js",
-    targets: ["src/app.ts"],
+    targets: ["src/app.ts", "src/db_app.ts"],
     scope: workspace,
 }
 
