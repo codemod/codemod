@@ -595,6 +595,56 @@ export default async function main() {
 }
 
 #[test]
+fn references_follow_an_import_alias() {
+    let h = harness();
+    h.write(
+        "src/c.ts",
+        "import { helper as assist } from \"./lib\";\nassist();\nexport const f = assist;\n",
+    );
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+function where(n) {
+  return `${n.getRoot().filename().split("/").pop()}:${n.range().start.line}:${n.text()}`;
+}
+export default async function main() {
+  const fromDef = await step(forEachFile({ include: "src/lib.ts" }, (file) => {
+    const { references } = symbols("typescript");
+    const name = parse(file).root().find("function helper() {}").field("name");
+    return (references.get(name) ?? []).map((e) => where(e.node)).sort();
+  }));
+  const fromAlias = await step(forEachFile({ include: "src/c.ts" }, (file) => {
+    const { references, definition } = symbols("typescript");
+    const use = parse(file).root().find("assist()").field("function");
+    return {
+      def: (definition.get(use) ?? []).map((e) => where(e.nameNode ?? e.node)),
+      refs: (references.get(use) ?? []).map((e) => where(e.node)).sort(),
+    };
+  }));
+  return { fromDef: fromDef.outputs.flat(), fromAlias: fromAlias.outputs[0] };
+}
+"#,
+        Value::Null,
+    );
+    let out = output(&report).unwrap();
+    let from_def: Vec<String> = serde_json::from_value(out["fromDef"].clone()).unwrap();
+    for want in ["c.ts:1:assist", "c.ts:2:assist", "a.ts:2:helper"] {
+        assert!(
+            from_def.iter().any(|r| r == want),
+            "{want} missing from {from_def:?}"
+        );
+    }
+    assert_eq!(out["fromAlias"]["def"], json!(["lib.ts:0:helper"]));
+    let refs: Vec<String> = serde_json::from_value(out["fromAlias"]["refs"].clone()).unwrap();
+    assert!(
+        refs.iter().any(|r| r == "a.ts:2:helper"),
+        "references of the alias should include the other importers: {refs:?}"
+    );
+}
+
+#[test]
 fn crawling_imports_walks_past_a_css_module_without_failing() {
     let h = harness();
     h.write("src/a.module.css", ".box { color: red; }\n");
