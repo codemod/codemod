@@ -192,7 +192,12 @@ then left out). With `codemod jssg run`, lookups answer inside the one file unle
 **Re-exports.** In workspace scope, JS/TS definitions follow re-exports to the original
 declaration. An imported name, and the name inside a named re-export (`export { a } from "./a"`,
 `export { a as b } from "./a"`, `import { a } from "./a"; export { a }`), resolve to the
-declaration, passing through any `export *` on the way. Module specifiers resolve as the root
+declaration, passing through any `export *` on the way. TypeScript's `export = x` and
+`import x = require("./m")` resolve the same way, and a default import of a module with
+`export =` and no default export binds that. When the chain can't name one declaration, the
+definition is empty rather than a guess: the module doesn't export the name, a default import
+of a module that only has `export *` (which doesn't forward `default`), a named import of an
+`export =` module, or two `export *` that lead to two different declarations. Module specifiers resolve as the root
 tsconfig says (its `paths`), and through workspace packages linked in `node_modules`. A bare
 specifier that doesn't resolve that way is tried again with the tsconfig nearest the importing
 file. To resolve a specifier yourself, use `symbols(lang).resolveModule()` and
