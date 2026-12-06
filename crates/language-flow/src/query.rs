@@ -1060,7 +1060,11 @@ pub(crate) fn member_owners(
             }),
             Origin::Node(path, flow, node) => match flow.nodes[node as usize].kind {
                 FlowNodeKind::Class | FlowNodeKind::Object => {
-                    let is_static = flow.nodes[node as usize].kind == FlowNodeKind::Class;
+                    // Python reaches a class through `self` and annotations
+                    // (`repo: Repo`), meaning its instances; and an instance
+                    // reads the class's attributes. One slot either way.
+                    let is_static =
+                        flow.nodes[node as usize].kind == FlowNodeKind::Class && !flow.bound_self;
                     owners.push(Owner {
                         path,
                         flow,
@@ -1077,7 +1081,13 @@ pub(crate) fn member_owners(
                         partial = true;
                         continue;
                     };
-                    if !call.is_new {
+                    let mut classes = Vec::new();
+                    callee_origins(host, &path, &flow, &call.callee, &mut classes);
+                    let is_class = |origin: &Origin| matches!(origin, Origin::Node(_, f, n) if f.nodes[*n as usize].kind == FlowNodeKind::Class);
+                    // Python's `Repo()` is `new Repo()`: a call whose callee
+                    // is only ever a class makes an instance of it.
+                    let class_call = !classes.is_empty() && classes.iter().all(is_class);
+                    if !call.is_new && !class_call {
                         // What the callees return is among the origins
                         // already; a call with none is unknown.
                         if call_targets(host, &path, &flow, call).is_empty() {
@@ -1085,8 +1095,6 @@ pub(crate) fn member_owners(
                         }
                         continue;
                     }
-                    let mut classes = Vec::new();
-                    callee_origins(host, &path, &flow, &call.callee, &mut classes);
                     let before = owners.len();
                     for class in classes {
                         if let Origin::Node(path, flow, node) = class {
@@ -1167,9 +1175,13 @@ pub(crate) fn member_key(
             let same = owners.iter().all(|o| {
                 o.path == first.path && o.node == first.node && o.is_static == first.is_static
             });
-            same.then(|| MemberKey::Undeclared {
-                path: first.path.clone(),
-                owner: first.node,
+            if !same {
+                return None;
+            }
+            let (path, owner) = writing_class(host, &first.path, &first.flow, first.node, name)?;
+            Some(MemberKey::Undeclared {
+                path,
+                owner,
                 is_static: first.is_static,
                 name: Arc::clone(name),
             })
@@ -1183,6 +1195,38 @@ pub(crate) fn member_key(
         }
         _ => None,
     }
+}
+
+/// The class an undeclared member `name` of `class` lives on: the
+/// nearest one up the `extends` chain that writes it (`self.p = v` in one
+/// of its methods, a class attribute), else `class` itself. None when the
+/// nearest class that has `name` has it as a method: code, not a slot.
+fn writing_class(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    class: u32,
+    name: &str,
+) -> Option<(PathBuf, u32)> {
+    let mut current = (path.to_path_buf(), Arc::clone(flow), class);
+    for _ in 0..MAX_CLASS_DEPTH {
+        let (path, flow, class) = &current;
+        if method_of(flow, *class, name).is_some() {
+            return None;
+        }
+        let writes = flow
+            .class_fields
+            .get(class)
+            .is_some_and(|fields| fields.iter().any(|(field, _)| &**field == name));
+        if writes {
+            return Some((path.clone(), *class));
+        }
+        match parent_classes(host, path, flow, *class).into_iter().next() {
+            Some(parent) => current = parent,
+            None => break,
+        }
+    }
+    Some((path.to_path_buf(), class))
 }
 
 fn callee_origins(

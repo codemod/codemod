@@ -352,3 +352,62 @@ export default async function main() {
     );
     assert_eq!(output(&report).unwrap(), json!([null, "Any & ~None"]));
 }
+
+#[test]
+fn a_crawl_follows_an_attribute_from_its_stores_to_its_reads() {
+    let h = Harness::new();
+    h.write("shop/__init__.py", "");
+    h.write(
+        "shop/store.py",
+        "class Store:\n    def __init__(self, name):\n        self.label = name\n\n    def rename(self, value):\n        self.label = value\n\n    def read(self):\n        return self.label\n\n\nclass Other:\n    def __init__(self):\n        self.label = 'other'\n",
+    );
+    h.write(
+        "shop/use.py",
+        "from shop.store import Store, Other\n\ns = Store('initial')\ns.rename('renamed')\n\n\ndef show(store: Store, other: Other, anything):\n    return [store.label, other.label, anything.label]\n",
+    );
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { crawl, dataflow } from "codemod/semantic";
+export default async function main() {
+  const result = await step(forEachFile({ include: "shop/*.py" }, async (file) => {
+    const { sources, uses, calls, returns } = dataflow("python");
+    const root = parse(file).root();
+    const name = root.getRoot().filename();
+    const texts = (reached, keep) =>
+      [...new Set([...reached.keys()].filter(keep).map((n) => n.text()))].sort();
+    if (name.endsWith("store.py")) {
+      // Where is label set? One crawl back from the read, through calls.
+      const read = root.find("return self.label").find("self.label");
+      const origins = await crawl([sources, returns], read);
+      return { from: texts(origins, (n) => n.kind() === "string") };
+    }
+    if (!name.endsWith("use.py")) return null;
+    // Where does a stored value end up? Forward to every read of the attribute.
+    const initial = root.find("'initial'");
+    const reached = await crawl([uses, calls], initial);
+    return { to: texts(reached, (n) => n.kind() === "attribute") };
+  }));
+  return result.outputs;
+}
+"#,
+        Value::Null,
+    );
+    let outputs = output(&report).unwrap();
+    let outputs = outputs.as_array().unwrap();
+    assert!(
+        outputs.contains(&json!({ "from": ["'initial'", "'renamed'"] })),
+        "{outputs:?}"
+    );
+    let to = outputs
+        .iter()
+        .find_map(|o| o.get("to"))
+        .and_then(Value::as_array)
+        .unwrap();
+    // The read in another file, through the annotated parameter...
+    assert!(to.contains(&json!("store.label")), "{to:?}");
+    // ...not Other's `label`, not an unannotated parameter's.
+    assert!(!to.contains(&json!("other.label")), "{to:?}");
+    assert!(!to.contains(&json!("anything.label")), "{to:?}");
+}

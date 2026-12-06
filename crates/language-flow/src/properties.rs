@@ -77,8 +77,24 @@ fn site_key(
                 .get(class)
                 .into_iter()
                 .flatten()
-                .find(|d| &d.name == name && d.range.is_within(&range))?;
-            return declared(name, decl.range);
+                .find(|d| &d.name == name && d.range.is_within(&range));
+            if let Some(decl) = decl {
+                return declared(name, decl.range);
+            }
+            // A Python class attribute (`x = 0` in the body) declares
+            // nothing: it is the class's undeclared slot, as `self.x` is.
+            if !flow.bound_self {
+                return None;
+            }
+            return Some((
+                MemberKey::Undeclared {
+                    path: path.to_path_buf(),
+                    owner: *class,
+                    is_static: false,
+                    name: Arc::clone(name),
+                },
+                Arc::clone(name),
+            ));
         }
     }
     // `{ p: v }`: the declaration is the key just before the value.
@@ -220,8 +236,37 @@ pub(crate) fn stores_of(
         .filter(|(_, store)| *store)
         .map(|(site, _)| site)
         .collect();
-    let MemberKey::Declared(decl_path, decl) = key else {
-        return found;
+    let (decl_path, decl) = match key {
+        MemberKey::Declared(decl_path, decl) => (decl_path, decl),
+        MemberKey::Undeclared {
+            path: owner_path,
+            owner,
+            ..
+        } => {
+            // Python class attributes: `x = 0` in the class body.
+            if host.single_file() && owner_path != path {
+                return found;
+            }
+            let Some(flow) = host.flow(owner_path) else {
+                return found;
+            };
+            if !flow.bound_self {
+                return found;
+            }
+            for (field_name, field) in flow.class_fields.get(owner).into_iter().flatten() {
+                if &**field_name == name
+                    && access_at(&flow, *field).is_none()
+                    && is_store_target(&flow, *field)
+                {
+                    found.push(Site {
+                        path: owner_path.clone(),
+                        flow: Arc::clone(&flow),
+                        node: *field,
+                    });
+                }
+            }
+            return found;
+        }
     };
     if host.single_file() && decl_path != path {
         return found;
