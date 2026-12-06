@@ -49,6 +49,8 @@ mod flow_query;
 mod lightweight;
 mod members;
 mod oxc_adapter;
+#[cfg(test)]
+mod property_flow_tests;
 mod provider;
 mod ts_api;
 mod vfs_fs;
