@@ -175,7 +175,9 @@ declare module "codemod:semantic" {
    * file imports (installed packages left out), and the files that import
    * it, statically (including type-position `import("m")`), dynamically
    * or in test mocks. Crawl `importers` for
-   * every file that depends on a module, directly or not.
+   * every file that depends on a module, directly or not. A module no
+   * analysis covers (a CSS module, JSON) has no `imports`, and its
+   * `importers` are the code files that import it.
    *
    * `{ root }` narrows the answers to files under a directory of the target.
    *
