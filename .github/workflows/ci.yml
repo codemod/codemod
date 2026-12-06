@@ -27,12 +27,14 @@ jobs:
               - 'crates/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
+              - '.github/workflows/ci.yml'
             js:
               - 'packages/**'
               - 'package.json'
               - 'pnpm-lock.yaml'
               - 'crates/cli/npm/**'
               - 'crates/workflow/src/js/**'
+              - '.github/workflows/ci.yml'
             npm_package:
               - 'crates/cli/npm/**'
               - 'crates/workflow/src/js/**'
