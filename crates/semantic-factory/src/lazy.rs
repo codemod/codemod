@@ -342,14 +342,26 @@ impl SemanticProvider for LazySemanticProvider {
     fn importers(&self, target: &Path) -> SemanticResult<language_core::ImportersResult> {
         match self.get_or_init(Self::detect_language(target)) {
             Some(provider) => provider.importers(target),
-            None => Err(unsupported_language("importers", target)),
+            // A module no provider analyzes (a CSS module, JSON) is still
+            // imported by code: ask the provider already in use, or the
+            // JavaScript one (only JavaScript imports such files).
+            None => match self.inner.get() {
+                Some(Some(provider)) => provider.importers(target),
+                Some(None) => Ok(language_core::ImportersResult::default()),
+                None => match self.get_or_init("typescript") {
+                    Some(provider) => provider.importers(target),
+                    None => Ok(language_core::ImportersResult::default()),
+                },
+            },
         }
     }
 
     fn imports(&self, file: &Path) -> SemanticResult<Vec<language_core::Import>> {
         match self.get_or_init(Self::detect_language(file)) {
             Some(provider) => provider.imports(file),
-            None => Err(unsupported_language("imports", file)),
+            // A module no provider analyzes (a CSS module, JSON) imports no
+            // workspace modules: no edges, so a crawl of the graph walks on.
+            None => Ok(Vec::new()),
         }
     }
 
