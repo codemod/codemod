@@ -78,6 +78,8 @@ export const {
   languageServer: __languageServer,
   // `codemod/semantic` exports it as `apiDiff`.
   apiDiff: __apiDiff,
+  // `codemod/semantic` exports it as `timeline`.
+  timeline: __timeline,
   shell,
   http,
   shard,

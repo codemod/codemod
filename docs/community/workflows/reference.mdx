@@ -665,6 +665,7 @@ export default async function main() {
 | `dependencies().install({ frozen, allowConfigChanges }?)` | Install with the repository's package manager. Imported from `codemod/deps`. Result: `{ manager, version, lockfile, command, frozen, configChanges }`. See [`install()`](#install). |
 | `languageServer(language).format(paths)` | Format files with the repository's formatter. Imported from `codemod/semantic`. Result: `{ formatter, files, reason? }`. See [Formatting files](#formatting-files). |
 | `apiDiff(from, to?, options?)` | The public TypeScript API changes between two git refs, each marked breaking or not. Imported from `codemod/semantic`. Result: `{ from, to, summary, changes }`. See [Public API changes](#public-api-changes). |
+| `timeline(target, options?)` | Trace a TypeScript file or declaration across Git commits. Imported from `codemod/semantic`. See [Symbol and file history](#symbol-and-file-history). |
 | `approval(message)` | Wait for a person to approve. See [Approvals](#approvals). |
 | `branch(name)`, `commit(message, { add, allowEmpty })`, `pullRequest({ title, body, draft, base, branch })` | Git automation. Imported from `codemod/git`. See [Git steps](#git-steps). |
 
@@ -948,6 +949,26 @@ Each change in `changes` has:
 Exports are matched by module, name, kind and container. What is left pairs up as moves (same name in another module, container or file) and renames (same place, another name, with a similar signature or the same body).
 
 These count as breaking: an export or member removed, renamed or moved; a required parameter added; a parameter removed, made required or narrowed; a return type widened; a required property added to a type only callers build; any other type change. These don't: an optional parameter, overload, member or export added; a type widened where the API takes it; a new `@deprecated`. Only TypeScript for now; Python is planned.
+
+### Symbol and file history
+
+<Experimental />
+
+Use `timeline(target, { from?, to? })` from `codemod/semantic` to trace a TypeScript declaration, including private ones, across commits. Use a target-relative path such as `src/billing.ts` for a file, or add a qualified name such as `src/billing.ts:Billing.charge` for a symbol.
+
+```ts workflow.ts
+import { timeline } from "codemod/semantic";
+import { step } from "codemod/workflow";
+
+export default async function main() {
+  const history = await step(timeline("src/billing.ts:charge", { from: "v2.0.0" }));
+  return history.events;
+}
+```
+
+The range follows Git's first parents. `from` is exclusive (omit it to start at the root), and `to` is inclusive (defaults to `HEAD`). The query starts at the most recent matching declaration in the range or its baseline, then follows unambiguous renames and moves. Only committed changes count, including in a dry run.
+
+Events are oldest first. Each has a commit ID, a kind, and `before` and `after` locations (either can be `null`). The kinds are `introduced`, `renamed`, `moved`, `signature-changed`, `export-added`, `export-removed`, and `deleted`. File queries follow Git file renames and show changes to declarations in that file. Export events describe names added to or removed from the declaring file, not changes to re-exports or package entry points elsewhere. Use [Public API changes](#public-api-changes) for the package-wide view.
 
 ### HTTP requests
 

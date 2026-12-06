@@ -764,6 +764,20 @@ export function createTasks(options: Pick<Host, "callbackId"> = {}) {
     });
   }
 
+  function timeline(target: unknown, options: unknown = {}): HostTask {
+    if (typeof target !== "string" || target === "") {
+      throw new TypeError("timeline: expected a TypeScript path or file.ts:qualifiedName");
+    }
+    onlyKeys(options, ["from", "to"], "timeline");
+    const { from, to } = options as Record<string, unknown>;
+    for (const [key, ref] of Object.entries({ from, to })) {
+      if (ref !== undefined && (typeof ref !== "string" || ref === "")) {
+        throw new TypeError(`timeline: ${key} must be a git ref`);
+      }
+    }
+    return hostTask("timeline", { target, from, to });
+  }
+
   return {
     callbackOf,
     __callback,
@@ -772,6 +786,7 @@ export function createTasks(options: Pick<Host, "callbackId"> = {}) {
     dependencyGraph,
     languageServer,
     apiDiff,
+    timeline,
     shell,
     http,
     shard,
@@ -1650,6 +1665,8 @@ function defaultLabel(position: number, content: TaskContent): string {
       return content.frozen === true ? "install (frozen)" : "install";
     case "format":
       return `format ${Array.isArray(content.paths) ? content.paths.length : 0} files`;
+    case "timeline":
+      return `timeline ${String(content.target)}`;
     case "apiDiff":
       return `apiDiff ${String(content.from)} → ${content.to === null ? "working tree" : String(content.to)}`;
     default:

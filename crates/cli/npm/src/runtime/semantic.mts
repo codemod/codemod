@@ -36,6 +36,18 @@ export function apiDiff(
   return tasks.apiDiff(...args);
 }
 
+/** Semantic events for a TypeScript file or symbol, as a workflow step. */
+export function timeline(
+  ...args: Parameters<typeof tasks.timeline>
+): ReturnType<typeof tasks.timeline> {
+  if (context.getStore()?.step) {
+    throw new Error(
+      "timeline() can only be called in the workflow body, not inside a step or forEachFile callback",
+    );
+  }
+  return tasks.timeline(...args);
+}
+
 function needsTheCli(what: string): never {
   throw new Error(
     `${what} is not available on the Node.js host yet: run the workflow with the codemod CLI, or test it with { host: "quickjs" }`,
@@ -81,6 +93,7 @@ export function hasTopLevelEffects(..._args: unknown[]): never {
 
 export default {
   apiDiff,
+  timeline,
   callGraph,
   dataflow,
   symbols,

@@ -23,7 +23,7 @@ import {
 } from "codemod/workflow";
 import { branch, commit, pullRequest, type PullRequestOptions } from "codemod/git";
 import { agent } from "codemod/ai";
-import { apiDiff, languageServer, type ApiChange } from "codemod/semantic";
+import { apiDiff, languageServer, timeline, type ApiChange } from "codemod/semantic";
 // @ts-expect-error languageServer is in codemod/semantic
 import { languageServer as oldLanguageServer } from "codemod/workflow";
 // @ts-expect-error agent moved to codemod/ai
@@ -298,6 +298,10 @@ export default async function main({
     expectType<Equal<typeof firstChange.from.line, number>>(true);
   }
   await step(apiDiff("v1", "v2"));
+  const trace = await step(timeline("src/index.ts:charge", { from: "v1" }));
+  trace.events.map((event) => event.before?.signature);
+  // @ts-expect-error timeline only accepts Git refs
+  timeline("src/index.ts", { to: null });
   // @ts-expect-error only TypeScript for now
   apiDiff("v1", "v2", { language: "python" });
 

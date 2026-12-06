@@ -20,4 +20,10 @@ export function apiDiff(): never {
   );
 }
 
-export default { ...(native as { default?: object }).default, languageServer, apiDiff };
+export function timeline(): never {
+  throw new Error(
+    "timeline() can only be called in the workflow body, not inside a step or forEachFile callback",
+  );
+}
+
+export default { ...(native as { default?: object }).default, languageServer, apiDiff, timeline };

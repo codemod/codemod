@@ -1004,4 +1004,62 @@ declare module "codemod:semantic" {
     to?: string | null,
     options?: ApiDiffOptions,
   ): Task<ApiDiff>;
+
+  export interface TimelineOptions {
+    /** Exclusive lower Git ref. Omit to start at the root commit. */
+    readonly from?: string;
+    /** Inclusive upper Git ref. Defaults to HEAD. */
+    readonly to?: string;
+  }
+
+  export type TimelineEventKind =
+    | "introduced"
+    | "renamed"
+    | "moved"
+    | "signature-changed"
+    | "export-added"
+    | "export-removed"
+    | "deleted";
+
+  export interface TimelineLocation {
+    readonly file: string;
+    readonly symbol?: string;
+    /** An ambient module name or `global`; omitted for regular files. */
+    readonly scope?: string;
+    readonly kind?: ApiSymbolKind;
+    /** One-based declaration line. */
+    readonly line?: number;
+    readonly signature?: string;
+    readonly deprecated?: string;
+    readonly experimental?: boolean;
+  }
+
+  export interface TimelineEvent {
+    readonly commit: string;
+    readonly kind: TimelineEventKind;
+    readonly before: TimelineLocation | null;
+    readonly after: TimelineLocation | null;
+    /** The local export name, for export-added and export-removed events. */
+    readonly exportName?: string;
+  }
+
+  export interface Timeline {
+    readonly from: string | null;
+    readonly to: string;
+    readonly commitsExamined: number;
+    /** Oldest first, following first parents. */
+    readonly events: readonly TimelineEvent[];
+  }
+
+  /**
+   * Trace a target-relative TypeScript file or `file.ts:qualifiedName`, including
+   * private declarations. Starts from the most recent matching declaration in
+   * the range and follows renames and moves when the match is unambiguous.
+   * Export events track the declaring file's exports, not re-exports in other files.
+   *
+   * The query only reads Git objects and runs in dry runs. Call it in the
+   * workflow body, not inside a step or callback.
+   * @experimental
+   */
+  export function timeline(target: string, options?: TimelineOptions): Task<Timeline>;
 }

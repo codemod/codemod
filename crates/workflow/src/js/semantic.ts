@@ -6,7 +6,7 @@
 // is `isolate_semantic.ts`.
 
 import * as native from "codemod/semantic";
-import { __apiDiff, __languageServer } from "codemod/workflow";
+import { __apiDiff, __languageServer, __timeline } from "codemod/workflow";
 
 export * from "codemod/semantic";
 
@@ -14,4 +14,6 @@ export const languageServer = __languageServer;
 
 export const apiDiff = __apiDiff;
 
-export default { ...(native as { default?: object }).default, languageServer, apiDiff };
+export const timeline = __timeline;
+
+export default { ...(native as { default?: object }).default, languageServer, apiDiff, timeline };

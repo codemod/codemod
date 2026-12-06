@@ -4388,6 +4388,26 @@ export default async function main() {
     );
 }
 
+#[test]
+fn timeline_reads_history_in_a_dry_run() {
+    let h = api_repo();
+    git(&h, &["add", "-A"]);
+    git(&h, &["commit", "-q", "-m", "v2"]);
+    let result = output(&h.dry_run(
+        r#"
+import { step } from "codemod/workflow";
+import { timeline } from "codemod/semantic";
+export default async function main() {
+  return await step(timeline("src/index.ts:charge", { from: "v1" }));
+}
+"#,
+    ))
+    .unwrap();
+    assert_eq!(result["commitsExamined"], 1);
+    assert_eq!(result["events"][0]["kind"], "signature-changed");
+    assert_eq!(result["events"][0]["after"]["file"], "src/index.ts");
+}
+
 // ── packageFiles of codemod/files ────────────────────────────────────────
 
 #[test]

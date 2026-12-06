@@ -1413,6 +1413,26 @@ export default async function main() {
   );
 }
 
+for (const host of Object.keys(HOSTS)) {
+  test(`${host}: timeline() of codemod/semantic can be given a result`, HOSTS[host], async () => {
+    const source = `
+import { step } from "codemod/workflow";
+import { timeline } from "codemod/semantic";
+export default async function main() {
+  return await step(timeline("a.ts:added", { from: "v1" }));
+}
+`;
+    const history = { from: "a", to: "b", commitsExamined: 1, events: [] };
+    const result = await run(join(scratch({ "workflow.ts": source }), "workflow.ts"), {
+      host,
+      target: { "a.ts": "export const added = 1;\n" },
+      given: { "timeline a.ts:added": history },
+    });
+    assert.equal(result.status, "succeeded", result.error);
+    assert.deepEqual(result.output, history);
+  });
+}
+
 // ------------------------------------------------------------ node host ---
 
 test(
