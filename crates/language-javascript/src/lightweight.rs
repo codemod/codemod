@@ -157,7 +157,7 @@ impl LightweightAnalyzer {
             )));
         }
 
-        Ok(None)
+        Ok(crate::members::definition(self, file_path, range, options))
     }
 
     /// Find all references to a symbol at the given range.
@@ -188,6 +188,9 @@ impl LightweightAnalyzer {
         // Find the symbol at the given range
         let symbol = find_symbol_at_range(&file_symbols, range);
 
+        if symbol.is_none() {
+            return Ok(crate::members::references(self, file_path, range));
+        }
         if let Some(sym) = symbol {
             // Find all references to this symbol in the same file (excluding the definition)
             for reference in file_symbols.find_references_to(sym.symbol_id) {

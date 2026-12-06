@@ -1150,6 +1150,7 @@ impl<'s, 'a> Builder<'s, 'a> {
     fn collect_expressions(&mut self) {
         let nodes = self.semantic.nodes();
         for node in nodes.iter() {
+            self.collect_members(node);
             let kind = node.kind();
             match kind {
                 AstKind::ForStatement(_)
@@ -1178,6 +1179,157 @@ impl<'s, 'a> Builder<'s, 'a> {
             let index = self.describe(kind.span(), flow_kind, name, function);
             self.link_to_parent(node, index);
         }
+    }
+
+    fn collect_members(&mut self, node: &AstNode<'a>) {
+        use language_core::SymbolKind::{Method, Property};
+        let nodes = self.semantic.nodes();
+        let (owner, key, kind, is_static) = match node.kind() {
+            AstKind::StaticMemberExpression(member) => {
+                let object = member.object.get_inner_expression();
+                let class_this = if matches!(object, Expression::ThisExpression(_)) {
+                    self.class_this(node.id(), object.span())
+                } else {
+                    None
+                };
+                let receiver = self.node(object.span());
+                if let Some(class) = class_this {
+                    self.flow.class_receivers.insert(receiver, class);
+                }
+                let name = self.intern(member.property.name.as_str());
+                self.flow.member_accesses.push(MemberAccess {
+                    name,
+                    name_range: range_of(member.property.span),
+                    range: range_of(member.span),
+                    receiver,
+                });
+                return;
+            }
+            AstKind::MethodDefinition(method)
+                if method.kind != MethodDefinitionKind::Constructor =>
+            {
+                (
+                    self.member_class(node.id()),
+                    &method.key,
+                    Method,
+                    method.r#static,
+                )
+            }
+            AstKind::PropertyDefinition(property) => {
+                let field = self.class_field(node.id(), property);
+                self.record_instance_type(field, property.type_annotation.as_deref());
+                (
+                    self.member_class(node.id()),
+                    &property.key,
+                    Property,
+                    property.r#static,
+                )
+            }
+            AstKind::ObjectProperty(property) => {
+                let AstKind::ObjectExpression(object) = nodes.parent_kind(node.id()) else {
+                    return;
+                };
+                let kind = if property.method { Method } else { Property };
+                (Some(self.node(object.span)), &property.key, kind, false)
+            }
+            AstKind::FormalParameter(parameter) => {
+                self.record_binding_type(&parameter.pattern);
+                return;
+            }
+            AstKind::VariableDeclarator(variable) => {
+                self.record_binding_type(&variable.id);
+                return;
+            }
+            AstKind::Function(function) => {
+                let value = self.node(function.span);
+                self.record_instance_type(value, function.return_type.as_deref());
+                return;
+            }
+            AstKind::ArrowFunctionExpression(function) => {
+                let value = self.node(function.span);
+                self.record_instance_type(value, function.return_type.as_deref());
+                return;
+            }
+            _ => return,
+        };
+        if let (Some(owner), Some(name)) = (owner, key.static_name()) {
+            let name = self.intern(&name);
+            self.flow
+                .member_declarations
+                .entry(owner)
+                .or_default()
+                .push(MemberDecl {
+                    name,
+                    range: range_of(key.span()),
+                    kind,
+                    is_static,
+                });
+        }
+    }
+
+    fn member_class(&mut self, member: NodeId) -> Option<u32> {
+        let span = self.semantic.nodes().ancestors(member).find_map(|node| {
+            if let AstKind::Class(class) = node.kind() {
+                Some(class.span)
+            } else {
+                None
+            }
+        })?;
+        Some(self.node(span))
+    }
+
+    /// Arrows inherit `this`; ordinary functions and object methods don't.
+    fn class_this(&mut self, site: NodeId, object: Span) -> Option<(u32, bool)> {
+        let nodes = self.semantic.nodes();
+        for ancestor in nodes.ancestors(site) {
+            let (member, is_static) = match ancestor.kind() {
+                AstKind::Function(_) => {
+                    let member = nodes.parent_node(ancestor.id());
+                    let AstKind::MethodDefinition(method) = member.kind() else {
+                        return None;
+                    };
+                    (member.id(), method.r#static)
+                }
+                AstKind::PropertyDefinition(field)
+                    if field.value.as_ref().is_some_and(|v| {
+                        v.span().start <= object.start && object.end <= v.span().end
+                    }) =>
+                {
+                    (ancestor.id(), field.r#static)
+                }
+                AstKind::StaticBlock(_) => (ancestor.id(), true),
+                AstKind::Class(_) => return None,
+                _ => continue,
+            };
+            return Some((self.member_class(member)?, is_static));
+        }
+        None
+    }
+
+    fn record_binding_type(&mut self, pattern: &BindingPattern<'a>) {
+        if let Some(binding) = pattern
+            .get_binding_identifier()
+            .and_then(|id| self.binding_for_symbol(id.symbol_id()))
+        {
+            self.record_instance_type(binding, pattern.type_annotation.as_deref());
+        }
+    }
+
+    /// A simple `x: C` names C's instances, not its constructor value.
+    fn record_instance_type(&mut self, value: u32, annotation: Option<&TSTypeAnnotation<'a>>) {
+        let Some(TSType::TSTypeReference(ty)) = annotation.map(|a| &a.type_annotation) else {
+            return;
+        };
+        let TSTypeName::IdentifierReference(ident) = &ty.type_name else {
+            return;
+        };
+        let Some(binding) = self.binding_of(ident) else {
+            return;
+        };
+        let type_node = self.node(ident.span);
+        self.edge(binding, type_node, FlowEdgeKind::Read);
+        self.flow.instance_types.insert(type_node);
+        self.flow.annotations.insert(value, type_node);
     }
 
     /// What a syntax node is in the value-flow graph, recording its calls

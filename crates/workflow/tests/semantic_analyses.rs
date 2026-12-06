@@ -64,6 +64,99 @@ export default async function main() {
 }
 
 #[test]
+fn references_follow_class_members_on_this_and_known_instances() {
+    let h = Harness::new();
+    h.write(
+        "src/base.ts",
+        "export class Base {\n\
+           static value = 0;\n\
+           value: number = 1;\n\
+           method() { this.value++; }\n\
+           caller() { return () => this.method(); }\n\
+           static other() { return this.value; }\n\
+         }\n",
+    );
+    h.write(
+        "src/use.ts",
+        "import { Base } from './base';\n\
+         class Child extends Base { read() { return this.value + this.method(); } }\n\
+         class Override extends Base { value = 2; read() { return this.value; } }\n\
+         function plain(obj: Base, unknown: any) { obj.value; obj.method(); unknown.value; }\n\
+         new Child().value;\n",
+    );
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+export default async function main() {
+  const result = await step(forEachFile({ include: "src/base.ts" }, (file) => {
+    const { references } = symbols("typescript");
+    const root = parse(file).root();
+    return [
+      root.find({ rule: { kind: "public_field_definition", regex: "^value:" } }).field("name"),
+      root.find({ rule: { kind: "method_definition", regex: "^method\\(" } }).field("name"),
+    ].map((name) => (references.get(name) ?? []).map((edge) => edge.node.parent().text()).sort());
+  }));
+  return result.outputs[0];
+}
+"#,
+        Value::Null,
+    );
+    assert_eq!(
+        output(&report).unwrap(),
+        json!([
+            ["new Child().value", "obj.value", "this.value", "this.value"],
+            ["obj.method", "this.method", "this.method"]
+        ])
+    );
+}
+
+#[test]
+fn definition_follows_member_access_with_a_known_receiver() {
+    let h = Harness::new();
+    h.write(
+        "src/query.ts",
+        "class Query { value = 0; whereRaw() { return this.value; } }\n\
+         export function knex() { return new Query(); }\n\
+         export function x() { return { m() {} }; }\n",
+    );
+    h.write(
+        "src/use.ts",
+        "import { knex, x } from './query';\n\
+         const q = knex(); q.whereRaw(); x().m();\n",
+    );
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+export default async function main() {
+  const result = await step(forEachFile({ include: "src/*.ts" }, (file) => {
+    const { definition } = symbols("typescript");
+    return parse(file).root().findAll({ rule: { kind: "member_expression" } }).map((member) => {
+      // Both a property token and the full member expression are valid inputs.
+      const input = member.text().includes("whereRaw") ? member.field("property") : member;
+      const [edge] = definition.get(input) ?? [];
+      return [member.text(), edge?.nameNode?.text(), edge?.nameNode?.parent().kind(), edge?.kind];
+    });
+  }));
+  return result.outputs.flat().sort((a, b) => a[0].localeCompare(b[0]));
+}
+"#,
+        Value::Null,
+    );
+    assert_eq!(
+        output(&report).unwrap(),
+        json!([
+            ["q.whereRaw", "whereRaw", "method_definition", "external"],
+            ["this.value", "value", "public_field_definition", "local"],
+            ["x().m", "m", "method_definition", "external"]
+        ])
+    );
+}
+
+#[test]
 fn a_plain_step_can_join_and_crawl_the_workspace() {
     let h = harness();
     let report = h.start(

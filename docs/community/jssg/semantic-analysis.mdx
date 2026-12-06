@@ -108,6 +108,13 @@ const refs = references.get(def?.nameNode ?? node) ?? [];
   file.
 </ParamField>
 
+For JavaScript and TypeScript, you can pass a dot access such as `q.whereRaw` or its property
+name to `definition.get()`. It resolves the member when analysis can identify one declaration
+for the receiver, for example from `new Query()`, a function that returns that instance, or a
+simple class annotation like `q: Query`. `references.get()` on a class member name finds accesses
+such as `this.value` in the class and its subclasses, and `q.value` on known instances. A member
+overridden in a subclass is a separate declaration.
+
 ```ts
 interface DefinitionEdge<M> {
   /** The AST node at the declaration */
