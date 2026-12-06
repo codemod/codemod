@@ -352,3 +352,68 @@ export default async function main() {
     );
     assert_eq!(output(&report).unwrap(), json!([null, "Any & ~None"]));
 }
+
+fn aliased() -> Harness {
+    let h = Harness::new();
+    h.write("app/__init__.py", "");
+    h.write("app/db.py", "def connect():\n    pass\n");
+    h.write(
+        "app/orders.py",
+        "from app.db import connect as open_db\n\ndef load():\n    open_db()\n    return open_db\n",
+    );
+    h.write("app/plain.py", "from app.db import connect\n\nconnect()\n");
+    h
+}
+
+const ALIAS_QUERY: &str = r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+function where(n) {
+  return `${n.getRoot().filename().split("/").pop()}:${n.range().start.line}:${n.text()}`;
+}
+export default async function main() {
+  const fromDef = await step(forEachFile({ include: "app/db.py" }, (file) => {
+    const { references } = symbols("python");
+    const name = parse(file).root().find({ rule: { kind: "identifier", regex: "^connect$" } });
+    return (references.get(name) ?? []).map((e) => where(e.node)).sort();
+  }));
+  const fromAlias = await step(forEachFile({ include: "app/orders.py" }, (file) => {
+    const { references, definition } = symbols("python");
+    const use = parse(file).root().find({ rule: { kind: "identifier", regex: "^open_db$", inside: { kind: "call" } } });
+    return {
+      def: (definition.get(use) ?? []).map((e) => where(e.node)),
+      refs: (references.get(use) ?? []).map((e) => where(e.node)).sort(),
+    };
+  }));
+  return { fromDef: fromDef.outputs.flat(), fromAlias: fromAlias.outputs[0] };
+}
+"#;
+
+#[test]
+fn references_follow_an_import_alias() {
+    let report = aliased().start(ALIAS_QUERY, Value::Null);
+    let out = output(&report).unwrap();
+    let from_def: Vec<String> = serde_json::from_value(out["fromDef"].clone()).unwrap();
+    for want in [
+        "orders.py:3:open_db",
+        "orders.py:4:open_db",
+        "plain.py:2:connect",
+    ] {
+        assert!(
+            from_def.iter().any(|r| r == want),
+            "{want} missing from {from_def:?}"
+        );
+    }
+    let def = out["fromAlias"]["def"].as_array().unwrap();
+    assert!(
+        def.iter()
+            .any(|d| d.as_str().unwrap().starts_with("db.py:")),
+        "alias definition should reach db.py: {def:?}"
+    );
+    let refs: Vec<String> = serde_json::from_value(out["fromAlias"]["refs"].clone()).unwrap();
+    assert!(
+        refs.iter().any(|r| r == "plain.py:2:connect"),
+        "references of the alias should include the other importers: {refs:?}"
+    );
+}
