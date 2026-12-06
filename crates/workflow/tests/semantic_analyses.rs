@@ -644,6 +644,48 @@ export default async function main() {
     );
 }
 
+/// `knex(t).whereRaw(sql)` and `new Model(d).save()`: the method on what a
+/// call or `new` returns, in workspace code, without types.
+#[test]
+fn callees_follow_a_member_of_a_calls_result() {
+    let h = Harness::new();
+    h.write(
+        "src/db.ts",
+        "class Query {\n  whereRaw(sql: string) { return this; }\n}\nexport default function knex(table: string) {\n  return new Query();\n}\nexport class Model {\n  constructor(d: object) {}\n  save() { return 1; }\n}\nexport function model(name: string) {\n  return Model;\n}\n",
+    );
+    h.write(
+        "src/use.ts",
+        "import knex, { Model, model } from \"./db\";\nexport function run(sql: string) {\n  knex(\"t\").whereRaw(sql);\n  new Model({}).save();\n  const User = model(\"User\");\n  new User({}).save();\n  const q = knex(\"u\");\n  q.whereRaw(sql);\n}\n",
+    );
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { callGraph } from "codemod/semantic";
+export default async function main() {
+  const found = await step(forEachFile({ include: "src/use.ts" }, (file) => {
+    const { callees } = callGraph("typescript");
+    const fn = parse(file).root().find({ rule: { kind: "function_declaration" } });
+    return (callees.get(fn) ?? [])
+      .filter((e) => e.via === "method")
+      .map((e) => `${e.site?.text()} -> ${e.node.text().split("(")[0]}`);
+  }));
+  return found.outputs.flat();
+}
+"#,
+        Value::Null,
+    );
+    assert_eq!(
+        output(&report).unwrap(),
+        json!([
+            "knex(\"t\").whereRaw(sql) -> whereRaw",
+            "new Model({}).save() -> save",
+            "new User({}).save() -> save",
+            "q.whereRaw(sql) -> whereRaw"
+        ])
+    );
+}
+
 #[test]
 fn crawling_imports_walks_past_a_css_module_without_failing() {
     let h = harness();
