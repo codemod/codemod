@@ -27,7 +27,7 @@
   },
   "devDependencies": {
     "@codemod.com/tsconfig": "workspace:*",
-    "codemod": "workspace:*",
+    "codemod": "link:../../crates/cli/npm",
     "typescript": "catalog:"
   },
   "peerDependencies": {
