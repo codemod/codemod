@@ -168,7 +168,7 @@ importers:
         specifier: workspace:*
         version: link:../tsconfig
       codemod:
-        specifier: workspace:*
+        specifier: link:../../crates/cli/npm
         version: link:../../crates/cli/npm
       typescript:
         specifier: 'catalog:'
