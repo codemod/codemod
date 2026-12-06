@@ -70,6 +70,48 @@ fn without_types_a_call_only_the_type_explains_is_left_out() {
     assert_eq!(output(&report).unwrap(), json!([]));
 }
 
+/// One step over Python and TypeScript files: each file is analyzed by its
+/// own language's provider, whichever file the step reaches first.
+#[test]
+fn one_step_analyzes_python_and_typescript_each_with_its_own_provider() {
+    let h = Harness::new();
+    h.write("app/__init__.py", "");
+    h.write("app/db.py", "def connect():\n    pass\n");
+    h.write("app/orders.py", "from app.db import connect\n\nconnect()\n");
+    h.write("web/db.ts", "export function connect() {}\n");
+    h.write(
+        "web/orders.ts",
+        "import { connect } from \"./db\";\n\nconnect();\n",
+    );
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+export default async function main() {
+  const found = await step(forEachFile({ include: ["app/db.py", "web/db.ts"] }, (file) => {
+    const py = symbols("python");
+    const ts = symbols("typescript");
+    const lang = file.path.endsWith(".py") ? "python" : "typescript";
+    const { references } = lang === "python" ? py : ts;
+    const def = parse(file).root().find({ rule: { kind: "identifier", regex: "^connect$" } });
+    const refs = (references.get(def) ?? []).map((e) => `${e.node.getRoot().filename().split("/").pop()}:${e.node.range().start.line}`);
+    return `${lang}: ${refs.sort().join(", ")}`;
+  }));
+  return found.outputs.sort();
+}
+"#,
+        Value::Null,
+    );
+    assert_eq!(
+        output(&report).unwrap(),
+        json!([
+            "python: db.py:0, orders.py:0, orders.py:2",
+            "typescript: orders.ts:0, orders.ts:2"
+        ])
+    );
+}
+
 fn layers() -> Harness {
     let h = Harness::new();
     h.write("app/__init__.py", "");
