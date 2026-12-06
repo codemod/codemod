@@ -118,6 +118,13 @@ covers private members (`this.#value`), `accessor` fields and TypeScript paramet
 as one member. A member overridden in a subclass is a separate declaration. An access whose
 receiver can't be resolved, such as `x.value` on an `any`, is never matched by name.
 
+Without `types`, a member of a call's result is also found from what the callee is declared to
+return: a return type, a callable interface, a method returning `this`, or a `declare class`.
+Imports read a package's `.d.ts` (its `types` entry, or `index.d.ts` beside `index.js`). So
+`knex(config)("users").whereRaw(sql)` and `new Model(doc).save()` resolve to the `whereRaw` and
+`save` declarations, and `callGraph` gives an edge to that signature, where a walk stops since it
+has no body. A return type of `any`, a type parameter, or overloads that disagree give nothing.
+
 ```ts
 interface DefinitionEdge<M> {
   /** The AST node at the declaration */
