@@ -222,6 +222,10 @@ pub struct ApiEntry {
     /// The `@deprecated` note of its doc comment, if it has one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub deprecated: Option<String>,
+    /// Marked `@experimental`: its doc comment, its container's, or its
+    /// `declare module` block's.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub experimental: bool,
 }
 
 /// The public API: its modules and their entries.
@@ -318,6 +322,8 @@ type Decl = Vec<ApiEntry>;
 
 #[derive(Debug, Default)]
 struct Module {
+    /// Its `declare module` block is marked `@experimental`.
+    experimental: bool,
     file: String,
     decls: HashMap<String, Vec<Decl>>,
     imports: HashMap<String, (String, String)>,
@@ -453,9 +459,9 @@ impl<'s> Extractor<'s> {
         }
     }
 
-    /// The `@deprecated` note of the doc comment right before `span` (with
-    /// only modifiers like `export` between them).
-    fn deprecated(&self, span: Span) -> Option<String> {
+    /// The doc comment right before `span` (with only modifiers like
+    /// `export` between them).
+    fn doc(&self, span: Span) -> Option<&str> {
         let at = self
             .comments
             .partition_point(|comment| comment.end <= span.start);
@@ -477,7 +483,18 @@ impl<'s> Extractor<'s> {
         if !only_modifiers {
             return None;
         }
-        let text = &self.source[comment.start as usize..comment.end as usize];
+        Some(&self.source[comment.start as usize..comment.end as usize])
+    }
+
+    /// Whether the doc comment before `span` says `@experimental`.
+    fn experimental(&self, span: Span) -> bool {
+        self.doc(span)
+            .is_some_and(|doc| doc.contains("@experimental"))
+    }
+
+    /// The `@deprecated` note of the doc comment before `span`.
+    fn deprecated(&self, span: Span) -> Option<String> {
+        let text = self.doc(span)?;
         let (_, after) = text.split_once("@deprecated")?;
         let note: Vec<&str> = after
             .lines()
@@ -496,6 +513,7 @@ impl<'s> Extractor<'s> {
 
     fn entry(&self, name: &str, kind: EntryKind, span: Span) -> ApiEntry {
         let deprecated = self.deprecated(span);
+        let experimental = self.experimental(span);
         ApiEntry {
             module: String::new(),
             path: name.to_string(),
@@ -515,6 +533,7 @@ impl<'s> Extractor<'s> {
             body: None,
             implicit: false,
             deprecated,
+            experimental,
         }
     }
 
@@ -837,6 +856,11 @@ fn push_member(out: &mut Vec<ApiEntry>, container: &str, mut entry: ApiEntry) {
 /// A declaration's entries: `top`, with its signature and member names,
 /// then the members with their signatures.
 fn finish(mut top: ApiEntry, mut members: Vec<ApiEntry>) -> Decl {
+    if top.experimental {
+        for member in &mut members {
+            member.experimental = true;
+        }
+    }
     top.members = members
         .iter()
         .filter(|member| member.container.as_deref() == Some(top.path.as_str()))
@@ -1114,6 +1138,7 @@ fn ambient_block(
     let mut module = Module {
         file: extractor.file.to_string(),
         implicit: true,
+        experimental: extractor.experimental(declaration.span),
         ..Module::default()
     };
     let mut nested = Vec::new();
@@ -1197,6 +1222,7 @@ pub fn api_surface(files: &[&SourceFile], package: Option<&PackageJson>) -> ApiS
             merged.implicit = module.implicit;
         }
         merged.implicit &= module.implicit;
+        merged.experimental |= module.experimental;
         for (local, decls) in module.decls {
             merged.decls.entry(local).or_default().extend(decls);
         }
@@ -1407,6 +1433,13 @@ impl Resolver<'_> {
             }
         }
         seen.pop();
+        if module.experimental {
+            for decl in out.values_mut().flatten() {
+                for entry in decl {
+                    entry.experimental = true;
+                }
+            }
+        }
         out
     }
 
@@ -1492,6 +1525,7 @@ impl Resolver<'_> {
                 body: None,
                 implicit: false,
                 deprecated: None,
+                experimental: false,
             };
             sign(&mut entry);
             return vec![vec![entry]];
@@ -1520,6 +1554,7 @@ impl Resolver<'_> {
             body: None,
             implicit: false,
             deprecated: None,
+            experimental: false,
         };
         sign(&mut top);
         let mut decl = vec![top];

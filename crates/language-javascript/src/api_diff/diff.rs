@@ -83,6 +83,10 @@ pub struct ApiChange {
     /// How alike the two declarations are, for renames and moves.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub similarity: Option<f32>,
+    /// The declaration was marked `@experimental` at `from`: a breaking
+    /// change to it breaks no stability promise.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub experimental: bool,
 }
 
 /// One difference inside a signature change.
@@ -108,6 +112,8 @@ pub struct RefInfo {
 pub struct Summary {
     pub total: usize,
     pub breaking: usize,
+    /// Breaking changes to declarations that were not `@experimental`.
+    pub breaking_stable: usize,
     pub non_breaking: usize,
     pub by_kind: BTreeMap<String, usize>,
 }
@@ -484,6 +490,7 @@ fn change(
         description,
         details,
         similarity,
+        experimental: a.or(b).is_some_and(|entry| entry.experimental),
     }
 }
 
@@ -792,6 +799,14 @@ pub fn diff_surfaces(a: &ApiSurface, b: &ApiSurface) -> ApiDiff {
         }
     }
     let mut module_changes = Vec::new();
+    let all_experimental = |module: &str| {
+        let mut entries = a
+            .entries
+            .iter()
+            .filter(|entry| entry.module == module)
+            .peekable();
+        entries.peek().is_some() && entries.all(|entry| entry.experimental)
+    };
     for old in &gone {
         match module_map.get(*old) {
             Some(renamed) => module_changes.push(ApiChange {
@@ -805,6 +820,7 @@ pub fn diff_surfaces(a: &ApiSurface, b: &ApiSurface) -> ApiDiff {
                 description: format!("module `{old}` renamed to `{renamed}`"),
                 details: Vec::new(),
                 similarity: None,
+                experimental: all_experimental(old),
             }),
             None => module_changes.push(ApiChange {
                 kind: ChangeKind::ModuleRemoved,
@@ -817,6 +833,7 @@ pub fn diff_surfaces(a: &ApiSurface, b: &ApiSurface) -> ApiDiff {
                 description: format!("module `{old}` removed"),
                 details: Vec::new(),
                 similarity: None,
+                experimental: all_experimental(old),
             }),
         }
     }
@@ -834,6 +851,7 @@ pub fn diff_surfaces(a: &ApiSurface, b: &ApiSurface) -> ApiDiff {
                 description: format!("module `{added}` added"),
                 details: Vec::new(),
                 similarity: None,
+                experimental: false,
             });
         }
     }
@@ -1172,6 +1190,9 @@ pub fn diff_surfaces(a: &ApiSurface, b: &ApiSurface) -> ApiDiff {
         summary.total += 1;
         if change.breaking {
             summary.breaking += 1;
+            if !change.experimental {
+                summary.breaking_stable += 1;
+            }
         } else {
             summary.non_breaking += 1;
         }

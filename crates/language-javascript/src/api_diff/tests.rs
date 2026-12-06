@@ -344,6 +344,27 @@ fn ambient_modules_and_aliases_count_once() {
 }
 
 #[test]
+fn experimental_declarations_are_flagged() {
+    let dir = repo(
+        &[(
+            "src/index.ts",
+            "/** @experimental */\nexport declare class Node {\n  /** Where it is defined. */\n  definition(): Node | null;\n}\nexport function stable(): void {}\n",
+        )],
+        &[],
+        &[("src/index.ts", "/** @experimental */\nexport declare class Node {}\n")],
+    );
+    let diff = diff(&dir);
+    let member = find(&diff, ChangeKind::Removed, "Node.definition");
+    assert!(member.breaking && member.experimental);
+    let stable = find(&diff, ChangeKind::Removed, "stable");
+    assert!(stable.breaking && !stable.experimental);
+    assert_eq!(
+        (diff.summary.breaking, diff.summary.breaking_stable),
+        (2, 1)
+    );
+}
+
+#[test]
 fn reads_refs_without_touching_the_working_tree() {
     let dir = repo(
         &[("src/index.ts", "export const a = 1;\n")],

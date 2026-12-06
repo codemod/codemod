@@ -147,8 +147,13 @@ fn summary(diff: &ApiDiff, json: &str) -> String {
     );
     let _ = writeln!(
         out,
-        "{} changes: **{} breaking**, {} not breaking.\n",
-        diff.summary.total, diff.summary.breaking, diff.summary.non_breaking
+        "{} changes: **{} breaking** ({} to APIs that were stable in {}, {} to APIs marked `@experimental` there), {} not breaking.\n",
+        diff.summary.total,
+        diff.summary.breaking,
+        diff.summary.breaking_stable,
+        diff.from.reference,
+        diff.summary.breaking - diff.summary.breaking_stable,
+        diff.summary.non_breaking
     );
     let _ = writeln!(out, "| kind | count |\n| --- | --- |");
     for (kind, count) in &diff.summary.by_kind {
@@ -165,7 +170,12 @@ fn summary(diff: &ApiDiff, json: &str) -> String {
             .as_ref()
             .map(|side| format!(" ({}:{})", side.file, side.line))
             .unwrap_or_default();
-        let _ = writeln!(out, "- {}{}", change.description, place);
+        let experimental = if change.experimental {
+            " *(experimental)*"
+        } else {
+            ""
+        };
+        let _ = writeln!(out, "- {}{}{}", change.description, experimental, place);
     }
     out
 }
