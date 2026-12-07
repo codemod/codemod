@@ -14,6 +14,7 @@ use codemod_sandbox::CodemodLang;
 use language_core::SemanticProvider;
 use language_javascript::OxcSemanticProvider;
 use language_python::RuffSemanticProvider;
+use semantic_factory::{LazySemanticProvider, SemanticTypes};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -105,6 +106,11 @@ pub enum ProviderScope {
     /// Workspace scope with types from the TypeScript 7 checker
     /// (`types: "ts7"`).
     WorkspaceWithTypes,
+    /// The provider a workflow step gets: one for every target, whatever
+    /// its language, with a provider per language made on first use, and
+    /// types on (ty for Python; the TypeScript 7 checker when there is one).
+    /// The codemod gets `params.ts7`: whether there is.
+    Mixed,
 }
 
 /// Create a semantic provider for JavaScript/TypeScript
@@ -122,6 +128,7 @@ pub fn create_js_provider(
             let path = workspace_path.expect("Workspace path required for workspace scope");
             Arc::new(OxcSemanticProvider::workspace_scope(path.to_path_buf()).with_types(true))
         }
+        ProviderScope::Mixed => panic!("a mixed scope has no single-language provider"),
     }
 }
 
@@ -142,6 +149,7 @@ pub fn create_python_provider(
             let path = workspace_path.expect("Workspace path required for workspace scope");
             Arc::new(RuffSemanticProvider::workspace_scope(path.to_path_buf()))
         }
+        ProviderScope::Mixed => panic!("a mixed scope has no single-language provider"),
     }
 }
 
@@ -152,6 +160,12 @@ fn provider_for(
     workspace: &Path,
 ) -> Option<Arc<dyn SemanticProvider>> {
     let scope = scope?;
+    if scope == ProviderScope::Mixed {
+        return Some(Arc::new(LazySemanticProvider::workspace_scope_with_types(
+            workspace.to_path_buf(),
+            SemanticTypes::Ts7,
+        )));
+    }
     Some(match language {
         CodemodLang::Static(SupportLang::JavaScript)
         | CodemodLang::Static(SupportLang::TypeScript)
@@ -189,6 +203,7 @@ async fn execute(
     target_path: &Path,
     language: CodemodLang,
     provider: Option<Arc<dyn SemanticProvider>>,
+    params: Option<HashMap<String, serde_json::Value>>,
 ) -> Result<CodemodOutput, String> {
     let content = fs::read_to_string(target_path)
         .unwrap_or_else(|e| panic!("Failed to read target {target_path:?}: {e}"));
@@ -201,7 +216,7 @@ async fn execute(
         file_path: target_path,
         content: &content,
         selector_config: None,
-        params: None,
+        params,
         matrix_values: None,
         capabilities: None,
         semantic_provider: provider,
@@ -237,6 +252,12 @@ pub async fn run_spec(spec: Spec<'_>) {
     let (_codemod_dir, codemod_path) = codemod_dir(spec.codemod);
     let language = language_of(spec.targets[0]);
     let provider = provider_for(spec.scope, language, workspace.path());
+    let params = (spec.scope == Some(ProviderScope::Mixed)).then(|| {
+        HashMap::from([(
+            "ts7".to_string(),
+            serde_json::Value::Bool(ts7_checker_available()),
+        )])
+    });
     if let Some(provider) = &provider {
         for file in spec.preprocess {
             let path = workspace.path().join(file);
@@ -252,7 +273,14 @@ pub async fn run_spec(spec: Spec<'_>) {
     let mut problems: Vec<String> = Vec::new();
     for target in spec.targets {
         let path = workspace.path().join(target);
-        let output = execute(&codemod_path, &path, language_of(target), provider.clone()).await;
+        let output = execute(
+            &codemod_path,
+            &path,
+            language_of(target),
+            provider.clone(),
+            params.clone(),
+        )
+        .await;
         let cases = match output {
             Ok(CodemodOutput {
                 data: Some(serde_json::Value::Array(cases)),
@@ -348,7 +376,7 @@ pub async fn run_transform(t: Transform<'_>) -> Result<(), String> {
     let language = language_of(t.target);
     let provider = provider_for(Some(t.scope), language, workspace.path());
     let target_path = workspace.path().join(t.target);
-    let output = execute(&codemod_path, &target_path, language, provider).await?;
+    let output = execute(&codemod_path, &target_path, language, provider, None).await?;
     let modified = match output.primary {
         ExecutionResult::Modified(modified) => Some(modified.content),
         _ => None,
@@ -388,8 +416,9 @@ pub async fn run_transform(t: Transform<'_>) -> Result<(), String> {
 /// One test per fixture.
 ///
 /// A spec: the codemod's named cases run on each target, and the test fails
-/// with every failed case. `scope` is `none`, `file`, `workspace` or `ts7`
-/// (workspace with the TypeScript 7 checker; skipped without one).
+/// with every failed case. `scope` is `none`, `file`, `workspace`, `ts7`
+/// (workspace with the TypeScript 7 checker; skipped without one) or
+/// `mixed` (one provider for targets in several languages, as a step has).
 ///
 /// A transform: `expected` names the file the target must become, or
 /// `expected_dir` the files the workspace must hold afterwards.
@@ -411,6 +440,7 @@ macro_rules! jssg_test {
                 "none" => None,
                 "file" => Some(ProviderScope::File),
                 "workspace" => Some(ProviderScope::Workspace),
+                "mixed" => Some(ProviderScope::Mixed),
                 "ts7" => {
                     if !super::fixtures::ts7_checker_available() {
                         eprintln!("skipped: set CODEMOD_TS_API to a TypeScript 7.0 tsc");
