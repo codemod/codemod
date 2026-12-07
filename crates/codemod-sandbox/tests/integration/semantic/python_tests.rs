@@ -90,6 +90,16 @@ jssg_test! {
     scope: workspace,
 }
 
+// Member lookups through receiver types ty has no answer for (`self.repo`,
+// factories, generics, a Protocol's one implementation, an ORM result).
+jssg_test! {
+    name: receiver_types,
+    fixture: "python/receiver_types",
+    codemod: "py_receiver_types.js",
+    targets: ["svc.py", "repo.py", "task.py"],
+    scope: workspace,
+}
+
 // Ranges after emoji, CJK, combining marks and full-width names: UTF-8
 // byte offsets on char boundaries that slice back to the node's text. The
 // provider a workflow step gets, so ty answers typeOf.
