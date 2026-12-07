@@ -50,6 +50,7 @@ struct Registry {
 
 enum RegistryEvent {
     Write(RegistryKey, u32),
+    ForgetKey(RegistryKey),
     Forget,
     Read {
         key: Option<RegistryKey>,
@@ -117,6 +118,9 @@ impl Registry {
             match event {
                 RegistryEvent::Write(key, value) => {
                     stored.insert(key, value);
+                }
+                RegistryEvent::ForgetKey(key) => {
+                    stored.remove(&key);
                 }
                 RegistryEvent::Forget => stored.clear(),
                 RegistryEvent::Read {
@@ -398,6 +402,24 @@ impl<'s, 'a> Builder<'s, 'a> {
         let nodes = self.semantic.nodes();
         let receiver_span = nodes.kind(receiver).span();
         let member = nodes.parent_id(receiver);
+        // Returning the object from its allocation block cannot change
+        // earlier reads. Other escapes still invalidate the registry.
+        if kind == Container::Object
+            && nodes.parent_id(member) == registry.block
+            && matches!(nodes.kind(member), AstKind::ReturnStatement(_))
+        {
+            return true;
+        }
+        // The presence guard reads a key without handing the object to
+        // unknown code. The guard itself does not establish a receiver.
+        if kind == Container::Object
+            && matches!(nodes.kind(member), AstKind::BinaryExpression(binary)
+                if binary.operator == BinaryOperator::In
+                    && binary.right.span() == receiver_span
+                    && matches!(binary.left.get_inner_expression(), Expression::StringLiteral(_)))
+        {
+            return true;
+        }
         let key = match nodes.kind(member) {
             AstKind::StaticMemberExpression(m) if m.object.span() == receiver_span => {
                 Some(RegistryKey::String(m.property.name.to_string()))
@@ -454,9 +476,23 @@ impl<'s, 'a> Builder<'s, 'a> {
                 AstKind::AssignmentExpression(assign) if assign.left.span() == outer_span => {
                     let ordinary_key =
                         matches!(&key, Some(RegistryKey::String(name)) if name != "__proto__");
-                    let unconditional = ordinary_key
-                        && assign.operator == AssignmentOperator::Assign
-                        && statement_in_block(site);
+                    let simple = ordinary_key && assign.operator == AssignmentOperator::Assign;
+                    let unconditional = simple && statement_in_block(site);
+                    // A straight-line write in an if arm may not happen.
+                    // Don't resolve later reads of this key, but the RHS
+                    // itself still sees the old value. Loops and other
+                    // constructs may revisit this write, so aren't handled.
+                    if simple
+                        && !unconditional
+                        && matches!(nodes.parent_kind(site), AstKind::ExpressionStatement(_))
+                        && self.registry_if_scope(nodes.parent_id(site), block)
+                    {
+                        registry.has_write = true;
+                        registry
+                            .events
+                            .push((assign.span.end, RegistryEvent::ForgetKey(key.unwrap())));
+                        return true;
+                    }
                     registry.write(
                         assign.span,
                         key,
@@ -505,7 +541,10 @@ impl<'s, 'a> Builder<'s, 'a> {
             }
             cursor = nodes.parent_id(cursor);
         }
-        let local = cursor == block;
+        let local = cursor == block
+            || (kind == Container::Object
+                && self.is_registry_block(cursor)
+                && self.registry_if_scope(cursor, block));
         let span = nodes.kind(read).span();
         registry.events.push((
             span.start,
@@ -517,6 +556,24 @@ impl<'s, 'a> Builder<'s, 'a> {
             },
         ));
         true
+    }
+
+    /// Is this statement nested in `block` only by non-repeating if arms?
+    fn registry_if_scope(&self, mut cursor: NodeId, block: NodeId) -> bool {
+        let nodes = self.semantic.nodes();
+        loop {
+            if cursor == block {
+                return true;
+            }
+            let parent = nodes.parent_id(cursor);
+            match nodes.kind(parent) {
+                AstKind::IfStatement(branch) if nodes.kind(cursor).span() != branch.test.span() => {
+                }
+                AstKind::BlockStatement(_) | AstKind::FunctionBody(_) => {}
+                _ => return false,
+            }
+            cursor = parent;
+        }
     }
 
     fn this_slot(

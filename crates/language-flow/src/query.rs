@@ -61,6 +61,10 @@ pub trait FlowHost: Sync {
     fn module_path(&self, _from: &Path, _specifier: &str) -> Option<PathBuf> {
         None
     }
+    /// Statically enumerated exports of a module namespace.
+    fn namespace_exports(&self, _from: &Path, _specifier: &str) -> Vec<(PathBuf, ByteRange)> {
+        Vec::new()
+    }
     /// When `name` is not declared in the module `specifier` but is a module
     /// of its own (Python's `from pkg import mod`), a specifier for it, seen
     /// from the same file.
@@ -727,6 +731,7 @@ pub(crate) fn origins(
                 _ => flow.element_index.get(&(array, current)).copied(),
             };
             let Some(position) = position else {
+                iterated_origins(host, path, flow, array, seen, out);
                 continue;
             };
             let mut bases = Vec::new();
@@ -760,7 +765,11 @@ pub(crate) fn origins(
                 continue;
             };
             let mut bases = Vec::new();
-            origins(host, path, flow, object, seen, &mut bases);
+            if flow.iterated_object_values.contains_key(&object) {
+                iterated_origins(host, path, flow, object, seen, &mut bases);
+            } else {
+                origins(host, path, flow, object, seen, &mut bases);
+            }
             for base in &bases {
                 member_origins(host, base, name, seen, out);
             }
@@ -779,6 +788,47 @@ pub(crate) fn origins(
             ) {
                 stack.push(source);
             }
+        }
+    }
+}
+
+fn iterated_origins(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    iterable: u32,
+    seen: &mut HashSet<(PathBuf, u32)>,
+    out: &mut Vec<Origin>,
+) {
+    let Some(&object) = flow.iterated_object_values.get(&iterable) else {
+        return;
+    };
+    // Re-entry through an alias/assignment inside the loop must not start
+    // enumerating the same collection again.
+    if !seen.insert((path.to_path_buf(), iterable)) {
+        return;
+    }
+    let mut origins_of_object = Vec::new();
+    origins(host, path, flow, object, seen, &mut origins_of_object);
+    for origin in origins_of_object {
+        match origin {
+            Origin::Namespace(from, specifier) => {
+                for (path, range) in host.namespace_exports(&from, &specifier) {
+                    origins_at(host, &path, range, seen, out);
+                }
+            }
+            Origin::Node(path, flow, node) if !flow.open_objects.contains(&node) => {
+                for (name, value) in flow.object_members.get(&node).into_iter().flatten() {
+                    if object_entry(&flow, node, name) == Some(*value) {
+                        let accessor = flow
+                            .fn_by_node
+                            .get(value)
+                            .and_then(|f| flow.functions[*f as usize].accessor);
+                        accessor_or_value(host, &path, &flow, *value, accessor, seen, out);
+                    }
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -1337,6 +1387,10 @@ fn origins_at(
     let Some(flow) = host.flow(path) else {
         return;
     };
+    if let Some(module) = flow.namespace_reexports.get(&range) {
+        out.push(Origin::Namespace(path.to_path_buf(), module.clone()));
+        return;
+    }
     if let Some(node) = flow.exact(range) {
         origins(host, path, &flow, node, seen, out);
         return;
