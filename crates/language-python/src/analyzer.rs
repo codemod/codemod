@@ -4,7 +4,7 @@
 //! to Ruff's ty_ide crate, which provides battle-tested goto-definition
 //! and find-references functionality.
 
-use crate::db::{create_db_with_files, PythonSemanticDb};
+use crate::db::{create_db_with_files, package_roots_on_disk, PythonSemanticDb};
 use crate::error::{PySemanticError, PySemanticResult};
 use crate::ty::SnapshotSystem;
 use language_core::{
@@ -288,7 +288,8 @@ impl WorkspaceScopeAnalyzer {
                         PySemanticError::Other(format!("not a UTF-8 path: {}", path.display()))
                     })?;
                 let system = SnapshotSystem::new(&root, Arc::clone(snapshot));
-                PythonSemanticDb::over(&root, Arc::new(system))
+                let roots = package_roots_on_disk(&self.workspace_root);
+                PythonSemanticDb::over(&root, Arc::new(system), &roots)
             }
             None => create_db_with_files(&self.workspace_root, &self.file_contents.read()),
         }

@@ -287,6 +287,18 @@ impl SemanticProvider for RuffSemanticProvider {
                 .map_err(Into::into),
             AnalyzerKind::WorkspaceScope(analyzer) => {
                 let found = analyzer.get_definition(file_path, &content, range, options)?;
+                if found.is_none() && options.resolve_external {
+                    // ty knows nothing here when the module an import names
+                    // does not resolve for it: the import's own name, or a
+                    // member of an imported module (`h.get` after
+                    // `import a.b as h`).
+                    let modules = self.modules("definition").ok();
+                    return Ok(modules.and_then(|modules| {
+                        modules
+                            .follow_import(file_path, range)
+                            .or_else(|| modules.follow_member(file_path, range))
+                    }));
+                }
                 Ok(self.past_import(found, options))
             }
         }

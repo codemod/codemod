@@ -19,7 +19,7 @@ use parking_lot::RwLock;
 use rayon::prelude::*;
 use ruff_python_ast::visitor::{walk_expr, walk_stmt, Visitor};
 use ruff_python_ast::{self as ast, Expr, Stmt};
-use ruff_text_size::TextRange;
+use ruff_text_size::{Ranged, TextRange};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -248,6 +248,41 @@ where
         finder.visit_body(&parsed.syntax().body);
         let binding = finder.found?;
         self.landing(&file, &content, &binding, &mut HashSet::new())
+    }
+
+    /// Where the member at `range` of an imported module lands: `get` in
+    /// `h.get()` after `import a.b as h` (or `from a import b as h`, `b` a
+    /// submodule), `c` in `a.b.c` after `import a.b`. None when the chain
+    /// does not start at an import of a workspace module.
+    pub(crate) fn follow_member(&self, file: &Path, range: ByteRange) -> Option<DefinitionResult> {
+        let file = self.flow.canonical(file);
+        let content = (self.read)(&file)?;
+        let parsed = ruff_python_parser::parse_module(&content).ok()?;
+        let range = TextRange::new(range.start.into(), range.end.into());
+        let mut finder = MemberAt { range, found: None };
+        finder.visit_body(&parsed.syntax().body);
+        let parts = finder.found?;
+        let (base, rest) = parts.split_first()?;
+        let (member, middle) = rest.split_last()?;
+        let mut imports = ImportBindings::default();
+        imports.visit_body(&parsed.syntax().body);
+        // The import of `base` that reaches the use: the last one before it.
+        let binding = imports
+            .0
+            .iter()
+            .rev()
+            .filter(|binding| binding.name == *base)
+            .find(|binding| binding.range.start() < range.start())?;
+        let mut specifier = match &binding.what {
+            What::Module(specifier) => specifier.clone(),
+            What::From { module, name } => join_specifier(module, name),
+            What::Defined(_) => return None,
+        };
+        for part in middle {
+            specifier = join_specifier(&specifier, part);
+        }
+        let module = self.resolve_module(&file, &specifier)?;
+        self.export_in(&module, member, &mut HashSet::new())
     }
 
     /// A module as a definition: the whole file.
@@ -1014,7 +1049,9 @@ fn absolutize(relative: &str, package: &str) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("."))
 }
 
-/// The binding an import statement makes whose bound name is at `range`.
+/// The binding an import statement makes for the name at `range`: the bound
+/// name, the imported name of `x as y`, or the whole `x as y` (what ty
+/// answers for an aliased import).
 struct ImportAt {
     range: TextRange,
     found: Option<Binding>,
@@ -1025,15 +1062,81 @@ impl<'a> Visitor<'a> for ImportAt {
         if self.found.is_some() {
             return;
         }
+        // One binding per alias, in order; `*` binds none.
+        let aliases: Vec<TextRange> = match stmt {
+            Stmt::Import(import) => import.names.iter().map(Ranged::range).collect(),
+            Stmt::ImportFrom(import) => import
+                .names
+                .iter()
+                .filter(|alias| alias.name.as_str() != "*")
+                .map(Ranged::range)
+                .collect(),
+            _ => {
+                walk_stmt(self, stmt);
+                return;
+            }
+        };
+        let mut bound = Bindings::default();
+        collect_bindings(std::slice::from_ref(stmt), false, &mut bound);
+        let at = aliases
+            .iter()
+            .position(|alias| alias.contains_range(self.range) || self.range == *alias);
+        self.found = at
+            .filter(|_| bound.bindings.len() == aliases.len())
+            .map(|at| bound.bindings.swap_remove(at));
+    }
+}
+
+/// Every import binding in a file, anywhere in it (a function's own imports
+/// too), in source order.
+#[derive(Default)]
+struct ImportBindings(Vec<Binding>);
+
+impl<'a> Visitor<'a> for ImportBindings {
+    fn visit_stmt(&mut self, stmt: &'a Stmt) {
         if let Stmt::Import(_) | Stmt::ImportFrom(_) = stmt {
             let mut bound = Bindings::default();
             collect_bindings(std::slice::from_ref(stmt), false, &mut bound);
-            self.found = bound
-                .bindings
-                .into_iter()
-                .find(|binding| binding.range == self.range);
+            self.0.extend(bound.bindings);
             return;
         }
         walk_stmt(self, stmt);
+    }
+}
+
+/// The attribute chain whose last name is at `range`: `["h", "get"]` for the
+/// `get` of `h.get()`, `["a", "b", "c"]` for the `c` of `a.b.c`.
+struct MemberAt {
+    range: TextRange,
+    found: Option<Vec<String>>,
+}
+
+impl<'a> Visitor<'a> for MemberAt {
+    fn visit_expr(&mut self, expr: &'a Expr) {
+        if self.found.is_some() {
+            return;
+        }
+        if let Expr::Attribute(attribute) = expr {
+            if attribute.attr.range == self.range {
+                let mut parts = vec![attribute.attr.to_string()];
+                let mut value = attribute.value.as_ref();
+                loop {
+                    match value {
+                        Expr::Attribute(inner) => {
+                            parts.push(inner.attr.to_string());
+                            value = inner.value.as_ref();
+                        }
+                        Expr::Name(name) => {
+                            parts.push(name.id.to_string());
+                            parts.reverse();
+                            self.found = Some(parts);
+                            return;
+                        }
+                        _ => return,
+                    }
+                }
+            }
+        }
+        walk_expr(self, expr);
     }
 }
