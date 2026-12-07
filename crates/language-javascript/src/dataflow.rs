@@ -1367,7 +1367,6 @@ impl<'s, 'a> Builder<'s, 'a> {
         let (owner, name, key, kind, is_static) = match node.kind() {
             AstKind::StaticMemberExpression(member) => {
                 self.record_member_access(
-                    node.id(),
                     &member.object,
                     member.property.name.as_str(),
                     member.property.span,
@@ -1378,13 +1377,7 @@ impl<'s, 'a> Builder<'s, 'a> {
             // `this.#x`: private members are named `#x`, like their keys.
             AstKind::PrivateFieldExpression(member) => {
                 let name = format!("#{}", member.field.name);
-                self.record_member_access(
-                    node.id(),
-                    &member.object,
-                    &name,
-                    member.field.span,
-                    member.span,
-                );
+                self.record_member_access(&member.object, &name, member.field.span, member.span);
                 return;
             }
             // `x["m"]`: the same member as `x.m`. A computed name that is
@@ -1506,22 +1499,13 @@ impl<'s, 'a> Builder<'s, 'a> {
 
     fn record_member_access(
         &mut self,
-        site: NodeId,
         object: &Expression<'a>,
         name: &str,
         name_span: Span,
         span: Span,
     ) {
         let object = object.get_inner_expression();
-        let class_this = if matches!(object, Expression::ThisExpression(_)) {
-            self.class_this(site, object.span())
-        } else {
-            None
-        };
         let receiver = self.node(object.span());
-        if let Some(class) = class_this {
-            self.flow.class_receivers.insert(receiver, class);
-        }
         let name = self.intern(name);
         self.flow.member_accesses.push(MemberAccess {
             name,
@@ -1671,6 +1655,10 @@ impl<'s, 'a> Builder<'s, 'a> {
                 (FlowNodeKind::Literal, None)
             }
             AstKind::ThisExpression(this) => {
+                if let Some(class) = self.class_this(id, this.span) {
+                    let receiver = self.node(this.span);
+                    self.flow.class_receivers.insert(receiver, class);
+                }
                 let nodes = self.semantic.nodes();
                 for ancestor in nodes.ancestors(id) {
                     match ancestor.kind() {

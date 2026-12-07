@@ -129,7 +129,10 @@ pub(crate) fn sites(
     let workspace = (!host.single_file())
         .then(|| host.field_index())
         .flatten()
-        .map(|slot| slot.0.get_or_build(|| FieldIndex::build(host)));
+        .map(|slot| {
+            slot.0
+                .get_or_build(|| crate::query::receiver::lexical(|| FieldIndex::build(host)))
+        });
     let local;
     let index = if let Some(workspace) = workspace.as_deref() {
         workspace

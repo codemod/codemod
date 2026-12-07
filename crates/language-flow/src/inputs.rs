@@ -87,46 +87,50 @@ impl IncomingIndex {
             let Some(flow) = host.flow(path) else {
                 return (Vec::new(), false);
             };
-            let calls = without_parameter_inputs(|| {
-                let mut found = Vec::new();
-                for call in &flow.calls {
-                    if call.is_jsx {
-                        continue;
-                    }
-                    let site = |node| ArgumentSite {
-                        path: path.to_path_buf(),
-                        node,
-                    };
-                    for (target, function, _, bound, mode) in
-                        invocations(host, path, &flow, call, false)
-                    {
-                        let receiver = bound.receiver_at(path, call, mode);
-                        let args = match (bound.args, mode.args(&flow, call)) {
-                            (Some(mut bound), Some(actual)) if call.arg_names.is_empty() => {
-                                bound.extend(actual.iter().copied().map(site));
-                                bound
-                            }
-                            _ => Vec::new(),
+            let calls = crate::query::receiver::lexical(|| {
+                without_parameter_inputs(|| {
+                    let mut found = Vec::new();
+                    for call in &flow.calls {
+                        if call.is_jsx {
+                            continue;
+                        }
+                        let site = |node| ArgumentSite {
+                            path: path.to_path_buf(),
+                            node,
                         };
-                        if receiver.is_some() || !args.is_empty() {
-                            found.push(((target, function), IncomingSite { args, receiver }));
+                        for (target, function, _, bound, mode) in
+                            invocations(host, path, &flow, call, false)
+                        {
+                            let receiver = bound.receiver_at(path, call, mode);
+                            let args = match (bound.args, mode.args(&flow, call)) {
+                                (Some(mut bound), Some(actual)) if call.arg_names.is_empty() => {
+                                    bound.extend(actual.iter().copied().map(site));
+                                    bound
+                                }
+                                _ => Vec::new(),
+                            };
+                            if receiver.is_some() || !args.is_empty() {
+                                found.push(((target, function), IncomingSite { args, receiver }));
+                            }
                         }
-                    }
-                    if call.arg_names.is_empty() {
-                        for (target, function, bound) in bind_invocations(host, path, &flow, call) {
-                            if let Some(args) = bound.args.filter(|args| !args.is_empty()) {
-                                found.push((
-                                    (target, function),
-                                    IncomingSite {
-                                        args,
-                                        receiver: None,
-                                    },
-                                ));
+                        if call.arg_names.is_empty() {
+                            for (target, function, bound) in
+                                bind_invocations(host, path, &flow, call)
+                            {
+                                if let Some(args) = bound.args.filter(|args| !args.is_empty()) {
+                                    found.push((
+                                        (target, function),
+                                        IncomingSite {
+                                            args,
+                                            receiver: None,
+                                        },
+                                    ));
+                                }
                             }
                         }
                     }
-                }
-                found
+                    found
+                })
             });
             (calls, !flow.binding_stores.is_empty())
         };

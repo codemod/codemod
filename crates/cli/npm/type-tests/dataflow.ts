@@ -19,6 +19,7 @@ import {
 
 declare const root: SgRoot;
 declare const node: SgNode;
+declare const outerCall: SgNode;
 
 // Where a value comes from: the sources lookup, walked by crawl.
 export async function fromRequest(value: SgNode): Promise<boolean> {
@@ -76,6 +77,13 @@ for (const def of definition.get(node) ?? []) {
   void [exportName, nameText];
 }
 export const referenced: SgNode[] = (references.get(node) ?? []).map((ref) => ref.node);
+
+// One caller's receiver, rather than every subclass of the enclosing method.
+export const dispatched = callees.get(node, { from: outerCall });
+export const dispatchedDefinition = definition.get(node, { from: outerCall.key() });
+export const dispatchedReturns = dataflow("typescript").returns.get(node, { from: outerCall });
+// @ts-expect-error receiver context belongs to the callee, not callers
+callers.get(node, { from: outerCall });
 
 // Identity.
 export const sameNode: boolean = node.equals(root.root()) || node.key() === root.root().key();
