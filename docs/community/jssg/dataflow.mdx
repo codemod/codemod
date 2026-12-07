@@ -796,6 +796,8 @@ no compiler process.
   which implementation runs. A function passed as a value (`.map(parse)`) is a `callback`
   callee. Code in `std` and dependencies outside the workspace is not followed. If a trait
   call has no workspace target, the call graph can still report its `declaration`.
+  Rust uses the crate graph to identify local code, even if your checkout is under a directory
+  named `node_modules`.
 - **`types("rust").typeOf`** answers what rust-analyzer infers, with no extra setup:
   `Vec<String>`, `Option<&User>`, and for a function its signature. Importing `types` does not
   turn on the TypeScript checker for Rust.

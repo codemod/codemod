@@ -237,7 +237,7 @@ impl<'h> Summaries<'h> {
             .filter(|(target, _, via)| {
                 *via != CallEdgeKind::Callback
                     && (!self.single || target == path)
-                    && !crate::query::installed(target)
+                    && !self.host.is_installed_file(target)
             })
             .filter_map(|(target, function, via)| {
                 let flow = self.host.flow(&target)?;

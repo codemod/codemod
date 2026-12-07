@@ -6,6 +6,31 @@ mod support;
 use support::{has, Project};
 
 #[test]
+fn a_checkout_under_node_modules_keeps_its_rust_callers() {
+    let project = Project::with_root(
+        "node_modules/checkout",
+        &[
+            (
+                "node_modules/checkout/src/lib.rs",
+                "mod client;\nmod helper;",
+            ),
+            (
+                "node_modules/checkout/src/client.rs",
+                "pub async fn connect() { crate::helper::configure().await; }",
+            ),
+            (
+                "node_modules/checkout/src/helper.rs",
+                "pub async fn configure() {}",
+            ),
+        ],
+    );
+    assert_eq!(
+        project.callers("src/helper.rs", "configure"),
+        ["src/client.rs:pub async fn connect() (direct)"]
+    );
+}
+
+#[test]
 fn local_crate_edges_survive_incomplete_cargo_metadata() {
     for cargo_features in ["", "cargo-features = [\"unknown-codemod-feature\"]\n"] {
         let manifest = format!(
