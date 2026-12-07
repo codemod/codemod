@@ -222,11 +222,19 @@ literal `Object.defineProperty(this, "name", { value })` in the constructor, or 
 definition in a local helper the constructor passes `this` to. It can follow a getter
 function in the descriptor, including a lazy getter that replaces itself with a data
 property and then returns it. Dynamic property names and unknown receivers do not match.
+Literal descriptors can also supply values or getter results for an object literal reached
+through an unreassigned local binding or alias.
 
 In JavaScript and TypeScript, `const send = transmit.bind(receiver, prefix); send(body)` still
 calls `transmit`. `prefix` goes to the first parameter and `body` to the second. `receiver` is
 not a positional argument, and `.bind()` itself is not a call of `transmit`. A spread in the
 bound arguments can leave the call target known without a positional data-flow edge.
+For a resolved `fn.call(receiver, first, second)`, the arguments after `receiver` flow to
+`fn`'s parameters. `fn.apply(receiver, [first, second])` does the same for a dense array
+literal with no spreads. What the call passes as `receiver` can flow to `this` in an ordinary
+function; an arrow retains its lexical `this`. An unknown argument list can still leave the
+call target and receiver known without positional edges. Ordinary methods named `call` or
+`apply` keep their own argument positions.
 
 If a call passes a known object literal or module namespace, a property read or object-pattern
 parameter such as `function run({ send: transmit })` can follow the `send` entry. Matching names

@@ -1627,7 +1627,31 @@ impl<'s, 'a> Builder<'s, 'a> {
             AstKind::TemplateLiteral(template) if template.expressions.is_empty() => {
                 (FlowNodeKind::Literal, None)
             }
-            AstKind::ThisExpression(_) => (FlowNodeKind::This, None),
+            AstKind::ThisExpression(this) => {
+                let nodes = self.semantic.nodes();
+                for ancestor in nodes.ancestors(id) {
+                    match ancestor.kind() {
+                        AstKind::Function(_) => {
+                            let function = some(self.fn_by_ast[ancestor.id().index()]);
+                            if let Some(function) = function.filter(|_| {
+                                !matches!(
+                                    nodes.parent_kind(ancestor.id()),
+                                    AstKind::MethodDefinition(_)
+                                )
+                            }) {
+                                let node = self.node(this.span);
+                                self.flow.explicit_this.insert(node, function);
+                            }
+                            break;
+                        }
+                        AstKind::Class(_)
+                        | AstKind::StaticBlock(_)
+                        | AstKind::PropertyDefinition(_) => break,
+                        _ => {}
+                    }
+                }
+                (FlowNodeKind::This, None)
+            }
             AstKind::ArrayExpression(_) => (FlowNodeKind::Array, None),
             AstKind::ObjectExpression(_) => (FlowNodeKind::Object, None),
             AstKind::ObjectProperty(property) => (
@@ -1893,6 +1917,30 @@ impl<'s, 'a> Builder<'s, 'a> {
                     None,
                     id,
                 );
+            }
+        }
+
+        if !spread
+            && matches!(&callee_fact, CalleeFact::Member { property, .. } if &**property == "apply")
+        {
+            let array = arguments.get(1).and_then(Argument::as_expression);
+            let elements = match array.map(Expression::get_inner_expression) {
+                Some(Expression::ArrayExpression(array)) => array
+                    .elements
+                    .iter()
+                    .map(|element| element.as_expression().map(|e| self.node(e.span())))
+                    .collect::<Option<Vec<_>>>(),
+                // A missing or nullish list supplies no positional arguments.
+                None | Some(Expression::NullLiteral(_)) => Some(Vec::new()),
+                _ => None,
+            };
+            if let Some(elements) = elements {
+                for &element in &elements {
+                    self.edge(element, call_node, FlowEdgeKind::Argument);
+                }
+                self.flow
+                    .apply_arguments
+                    .insert(range_of(span), elements.into_boxed_slice());
             }
         }
 

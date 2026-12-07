@@ -1,4 +1,4 @@
-//! Own instance properties installed by a constructor or its local initializer.
+//! Own properties installed on local object literals or by class constructors.
 //! A literal descriptor tells us the member's value even without a field declaration.
 
 use super::*;
@@ -55,13 +55,19 @@ impl<'s, 'a> Builder<'s, 'a> {
         }
 
         for (site, definition) in definitions {
-            let owners = match definition.target {
-                Expression::ThisExpression(_) => self.constructor_class(site).into_iter().collect(),
-                Expression::Identifier(target) => self
-                    .initializer_parameter(site, target)
-                    .and_then(|key| initializers.get(&key).cloned())
-                    .unwrap_or_default(),
-                _ => Vec::new(),
+            let owners = if let Some(object) = self.local_descriptor_object(definition.target) {
+                vec![self.node(object)]
+            } else {
+                match definition.target {
+                    Expression::ThisExpression(_) => {
+                        self.constructor_class(site).into_iter().collect()
+                    }
+                    Expression::Identifier(target) => self
+                        .initializer_parameter(site, target)
+                        .and_then(|key| initializers.get(&key).cloned())
+                        .unwrap_or_default(),
+                    _ => Vec::new(),
+                }
             };
             if owners.is_empty() {
                 continue;
@@ -70,10 +76,48 @@ impl<'s, 'a> Builder<'s, 'a> {
             let name = self.intern(definition.name);
             for owner in owners {
                 self.flow
-                    .class_descriptor_values
+                    .descriptor_values
                     .entry(owner)
                     .or_default()
                     .extend(values.iter().map(|&value| (name.clone(), value)));
+            }
+        }
+    }
+
+    /// Only attach a descriptor to a concrete allocation. A parameter,
+    /// reassigned binding or member expression doesn't identify one.
+    fn local_descriptor_object(&self, mut target: &Expression<'a>) -> Option<Span> {
+        let scoping = self.semantic.scoping();
+        let mut seen = FxHashSet::default();
+        loop {
+            match target.get_inner_expression() {
+                Expression::ObjectExpression(object) => return Some(object.span),
+                Expression::Identifier(ident) => {
+                    let symbol = scoping.get_reference(ident.reference_id()).symbol_id()?;
+                    if !seen.insert(symbol)
+                        || scoping
+                            .get_resolved_references(symbol)
+                            .any(|r| r.is_write())
+                    {
+                        return None;
+                    }
+                    let AstKind::VariableDeclarator(decl) = self
+                        .semantic
+                        .nodes()
+                        .kind(scoping.symbol_declaration(symbol))
+                    else {
+                        return None;
+                    };
+                    if !decl
+                        .id
+                        .get_binding_identifier()
+                        .is_some_and(|i| i.symbol_id() == symbol)
+                    {
+                        return None;
+                    }
+                    target = decl.init.as_ref()?;
+                }
+                _ => return None,
             }
         }
     }

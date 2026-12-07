@@ -4260,6 +4260,179 @@ new NonConfigurable().slot.execute();
         }
     }
 
+    #[test]
+    fn local_descriptors_and_explicit_this_resolve_nested_receivers() {
+        use language_core::FlowEdgeKind;
+
+        let dir = TempDir::new().unwrap();
+        let content = r#"
+function make() { return class { static check() { return 42; } }; }
+const provider = { get Token() { return make(); } };
+const direct = { oidc: { provider } };
+direct.oidc.provider.Token.check();
+const ctx = {};
+const alias = ctx;
+Object.defineProperty(alias, 'oidc', { get: () => direct.oidc });
+ctx.oidc.provider.Token.check();
+const other = {};
+other.oidc.provider.Token.check();
+let changed = {};
+Object.defineProperty(changed, 'oidc', { get: () => direct.oidc });
+changed = {};
+changed.oidc.provider.Token.check();
+
+function respond() {
+    const { Token } = this;
+    return Token.check();
+}
+const run = respond;
+run.call(provider);
+function arrowOwner() {
+    const nested = () => this.Token.check();
+    return nested();
+}
+arrowOwner.apply(provider, []);
+const lexical = () => this.Token.check('lexical');
+lexical.call(provider);
+"#;
+        for ext in ["js", "ts"] {
+            let path = dir.path().join(format!("receivers.{ext}"));
+            fs::write(&path, content).unwrap();
+            let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+            for (call, expected) in [
+                ("direct.oidc.provider.Token.check()", true),
+                ("ctx.oidc.provider.Token.check()", true),
+                ("other.oidc.provider.Token.check()", false),
+                ("changed.oidc.provider.Token.check()", false),
+                ("Token.check()", true),
+                ("this.Token.check()", true),
+                ("this.Token.check('lexical')", false),
+            ] {
+                let range = if call == "Token.check()" {
+                    let start = content.find("return Token.check()").unwrap() + "return ".len();
+                    ByteRange::new(start as u32, (start + call.len()) as u32)
+                } else {
+                    range_of(content, call)
+                };
+                let result = analyzer
+                    .call_graph(&path, content, range, CallGraphOptions::default())
+                    .unwrap();
+                assert_eq!(
+                    result
+                        .files
+                        .iter()
+                        .flat_map(|f| &f.entries)
+                        .any(|entry| { entry.resolved && entry.name.as_deref() == Some("check") }),
+                    expected,
+                    "{ext}: {call}"
+                );
+                let result = analyzer
+                    .data_flow(
+                        &path,
+                        content,
+                        range,
+                        FlowOptions {
+                            one_hop: true,
+                            call_steps: true,
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+                assert_eq!(
+                    result.files.iter().flat_map(|f| &f.steps).any(|s| {
+                        s.via == FlowEdgeKind::Return
+                            && &content[s.range.start as usize..s.range.end as usize] == "42"
+                    }),
+                    expected,
+                    "{ext}: {call}"
+                );
+            }
+            fs::remove_file(path).unwrap();
+        }
+    }
+
+    #[test]
+    fn explicit_call_and_apply_cross_the_right_argument_slots() {
+        use language_core::{Crossing, FlowDirection, FlowEdgeKind};
+
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("call.js");
+        let content = r#"
+function f(first, second) { return this; }
+f(directArg);
+f.call(callReceiver, callFirst, callSecond);
+f.apply(applyReceiver, [applyFirst, applySecond]);
+f.apply(unknownReceiver, unknownList);
+f.call(spreadReceiver, ...spreadArgs);
+const ordinary = { call(methodFirst) {}, apply(methodArray, methodSecond) {} };
+ordinary.call(normalArg);
+ordinary.apply(normalFirst, [normalElement]);
+"#;
+        fs::write(&path, content).unwrap();
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        let steps = |at, direction, crossing| {
+            analyzer
+                .data_flow(
+                    &path,
+                    content,
+                    range_of(content, at),
+                    FlowOptions {
+                        direction,
+                        one_hop: true,
+                        call_steps: true,
+                        ..Default::default()
+                    },
+                )
+                .unwrap()
+                .files
+                .into_iter()
+                .flat_map(|f| f.steps)
+                .filter(move |s| s.crossing == Some(crossing))
+                .map(|s| {
+                    (
+                        &content[s.range.start as usize..s.range.end as usize],
+                        s.index,
+                        s.via,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        for (source, target, index, via) in [
+            ("directArg", "first", Some(0), FlowEdgeKind::Parameter),
+            ("callFirst", "first", Some(0), FlowEdgeKind::Parameter),
+            ("callSecond", "second", Some(1), FlowEdgeKind::Parameter),
+            ("applyFirst", "first", Some(0), FlowEdgeKind::Parameter),
+            ("applySecond", "second", Some(1), FlowEdgeKind::Parameter),
+            ("normalArg", "methodFirst", Some(0), FlowEdgeKind::Parameter),
+            (
+                "[normalElement]",
+                "methodSecond",
+                Some(1),
+                FlowEdgeKind::Parameter,
+            ),
+            ("callReceiver", "this", None, FlowEdgeKind::Receiver),
+            ("applyReceiver", "this", None, FlowEdgeKind::Receiver),
+            ("unknownReceiver", "this", None, FlowEdgeKind::Receiver),
+        ] {
+            assert_eq!(
+                steps(source, FlowDirection::Forward, Crossing::Into),
+                [(target, index, via)],
+                "{source}"
+            );
+            assert!(
+                steps(target, FlowDirection::Backward, Crossing::Out)
+                    .contains(&(source, index, via)),
+                "{target} <- {source}"
+            );
+        }
+        for source in ["unknownList", "spreadArgs", "normalElement"] {
+            assert!(
+                steps(source, FlowDirection::Forward, Crossing::Into).is_empty(),
+                "{source}"
+            );
+        }
+    }
+
     /// Next.js dynamic segments (`[id]`, `[[...slug]]`) and type-position
     /// `import("m")` are module references. A file under a bracket dir must
     /// show up as an importer and as an importee, and
