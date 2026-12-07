@@ -1,0 +1,14 @@
+{
+  "extends": "@codemod.com/tsconfig/base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "incremental": false,
+    "allowImportingTsExtensions": true,
+    "lib": ["ESNext"],
+    "types": [],
+    "skipLibCheck": false
+  },
+  // The workflow `codemod workflow upgrade` embeds and runs
+  // (crates/cli/src/commands/workflow/upgrade/workflow.ts).
+  "include": ["./internal.d.ts", "../../../../src/commands/workflow/upgrade/workflow.ts"]
+}

@@ -7,10 +7,17 @@
 // (`moduleLayout` below): the analyses to `codemod/semantic`, the file
 // changes to `codemod/files`, `codemod/llm` to `codemod/ai`, and the
 // deprecated `codemod/main` and `codemod/langs/*` to `codemod/ast-grep`.
+//
+// Each package's version is detected first (`detectPackage`: workflow.yaml
+// is 1.x, else the `codemod` dependency in package.json), and each file's
+// from what it imports and calls (`fileVersion`). Code written for 1.x or
+// 2.0 then gets 2.1's API changes (`apiChanges` below): what keeps 2.0's
+// behavior is rewritten, and what a person has to decide is a TODO.
 import { commitChanges, fail, forEachFile, step } from "codemod/workflow";
-import { createFile } from "codemod/files";
+import { createFile, files } from "codemod/files";
 import { parse } from "codemod/ast-grep";
-import type { SgNode } from "codemod/ast-grep";
+import type { Edit, SgNode } from "codemod/ast-grep";
+import type { Frozen } from "codemod/workflow";
 import { planUpgrade } from "codemod/compat";
 
 interface Params {
@@ -20,7 +27,7 @@ interface Params {
   file?: string;
 }
 
-type Plan = ReturnType<typeof planUpgrade>;
+type Plan = Frozen<ReturnType<typeof planUpgrade>>;
 
 /** Where find_packages never looked: installed packages, build output, hidden dirs. */
 const SKIPPED = ["**/node_modules/**", "**/target/**", "**/dist/**", "**/.*/**"];
@@ -52,7 +59,7 @@ const PACKAGE_FILES = [
 export default async function upgrade({ params }: { params: Params }) {
   // One named file is planned in a function step: forEachFile would pass
   // over a linked workflow without a word, and the planner says why not.
-  const found: Plan[] = params.file
+  const found: readonly Plan[] = params.file
     ? [(await step("Plan", () => planned(params.file!, () => planUpgrade(params.file!)))) as Plan]
     : (
         await step(
@@ -77,15 +84,23 @@ export default async function upgrade({ params }: { params: Params }) {
       },
     });
   }
+  // Before the YAML upgrade: a converted package is 1.x.
+  const detected = await step("Detect versions", () => plans.map(detectPackage));
   const upgrading = plans.filter((plan) => plan.converted.length > 0);
   if (upgrading.length > 0) await upgradeYaml(upgrading, params);
+  // What the YAML upgrade just wrote is 2.1 code.
+  const generated = upgrading.flatMap((plan) => plan.create.map((c) => c.path));
   const modules = await step(
     "Update codemod imports",
-    forEachFile({ include: SOURCES, exclude: SKIPPED, containing: "codemod" }, (file) =>
-      moduleLayout(file.path, file.text, (text) => file.write(text)),
-    ),
+    forEachFile({ include: SOURCES, exclude: SKIPPED, containing: "codemod" }, (file) => {
+      const from = generated.includes(file.path)
+        ? "2.1"
+        : (packageOf(detected, file.path)?.from ?? "unknown");
+      return upgradeSource(file.path, file.text, from, (text) => file.write(text));
+    }),
   );
   return {
+    detected,
     upgraded: upgrading.map(({ package: name, converted, warnings, notes, rewrite: changed }) => ({
       package: name,
       converted,
@@ -93,7 +108,7 @@ export default async function upgrade({ params }: { params: Params }) {
       warnings,
       notes,
     })),
-    modules: modules.outputs,
+    modules: [...modules.outputs.filter((m) => m !== undefined), ...dependencyTodos(detected)],
   };
 }
 
@@ -102,11 +117,13 @@ async function upgradeYaml(upgrading: Plan[], params: Params) {
   // One step, so one commit: each file rewritten or removed in its own
   // callback, and each package's new files created from the callback of
   // its first YAML workflow.
-  const rewrite = Object.fromEntries(
+  const rewrite: Record<string, string> = Object.fromEntries(
     upgrading.flatMap((p) => p.rewrite.map((r) => [r.path, r.text])),
   );
   const remove = params.keepYaml ? [] : upgrading.flatMap((p) => p.remove);
-  const createAt = Object.fromEntries(upgrading.map((p) => [p.remove[0], p.create]));
+  const createAt: Record<string, Plan["create"]> = Object.fromEntries(
+    upgrading.map((p) => [p.remove[0], p.create]),
+  );
   const paths = [...new Set([...Object.keys(rewrite), ...upgrading.flatMap((p) => p.remove)])];
   const selector = paths.map(exactly);
   // forEachFile passes over what it does not select (a .gitignore'd file,
@@ -123,7 +140,7 @@ async function upgradeYaml(upgrading: Plan[], params: Params) {
       const created = createAt[file.path] ?? [];
       if (created.length > 0) commitChanges(created.map((c) => createFile(c.path, c.text)));
       if (remove.includes(file.path)) file.delete();
-      else if (file.path in rewrite) file.write(rewrite[file.path]);
+      else if (file.path in rewrite) file.write(rewrite[file.path]!);
       return file.path;
     }),
   );
@@ -193,6 +210,8 @@ function findCollisions(plans: Plan[]): { path: string; packages: string[] }[] {
 /** What `moduleLayout` changed in a file, and what it left for a person. */
 interface ModuleLayoutChange {
   path: string;
+  /** The codemod version the file was written for, as detected. */
+  from?: Version;
   changes: string[];
   todos: string[];
 }
@@ -538,4 +557,469 @@ function moduleLayout(
   if (next === text) return undefined;
   write(next);
   return { path, changes: [...new Set(changes)], todos };
+}
+
+// ---- Versions -------------------------------------------------------------
+
+/** The codemod version a package or file was written for. */
+type Version = "1.x" | "2.0" | "2.1" | "unknown";
+
+/** A package's version, and why. */
+interface Detected {
+  package: string;
+  from: Version;
+  /** package.json's `codemod` range, and which package.json. */
+  dependency: { readonly manifest: string; readonly range: string } | null;
+  evidence: readonly string[];
+}
+
+/** workflow.yaml is 1.x; otherwise the `codemod` dependency says. */
+function detectPackage(plan: Plan): Detected {
+  const dependency = codemodDependency(plan.package);
+  const evidence: string[] = [];
+  let from: Version = "unknown";
+  if (dependency) {
+    from = versionOfRange(dependency.range);
+    evidence.push(`${dependency.manifest}: codemod ${dependency.range}`);
+  }
+  if (plan.converted.length > 0) {
+    from = "1.x";
+    evidence.push(...plan.converted.map((c) => `${c.from}: a workflow.yaml (codemod 1.x)`));
+  }
+  return { package: plan.package, from, dependency, evidence };
+}
+
+/** The nearest package.json from `dir` up to the target that depends on codemod. */
+function codemodDependency(dir: string): Detected["dependency"] {
+  const parts = dir === "." ? [] : dir.split("/");
+  for (let n = parts.length; n >= 0; n--) {
+    const manifest = [...parts.slice(0, n), "package.json"].join("/");
+    if (!files.exists(manifest)) continue;
+    let json: Record<string, Record<string, unknown> | undefined>;
+    try {
+      json = JSON.parse(files.read(manifest));
+    } catch {
+      continue;
+    }
+    for (const field of [
+      "dependencies",
+      "devDependencies",
+      "peerDependencies",
+      "optionalDependencies",
+    ]) {
+      const range = json[field]?.["codemod"];
+      if (typeof range === "string") return { manifest, range };
+    }
+  }
+  return null;
+}
+
+/** `^2.0.3` is 2.0, `~2.1.0` and `3` are 2.1 (or later), `workspace:*` is unknown. */
+function versionOfRange(range: string): Version {
+  const match = /(\d+)(?:\.(\d+))?/.exec(range.replace(/^npm:codemod@/, ""));
+  if (!match || range.startsWith("workspace:")) return "unknown";
+  const major = Number(match[1]);
+  const minor = match[2] === undefined ? undefined : Number(match[2]);
+  if (major === 1) return "1.x";
+  if (major === 2 && minor === 0) return "2.0";
+  if ((major === 2 && minor !== undefined) || major > 2) return "2.1";
+  return "unknown";
+}
+
+/** The package a target path is in: the deepest one. */
+function packageOf(detected: readonly Detected[], path: string): Detected | undefined {
+  let found: Detected | undefined;
+  for (const entry of detected) {
+    const inside = entry.package === "." || path.startsWith(`${entry.package}/`);
+    if (inside && (!found || entry.package.length > found.package.length)) found = entry;
+  }
+  return found;
+}
+
+/** Imports and calls only 2.0 (or 1.x) code has. */
+const WRITTEN_FOR_2_0 = [
+  /["']codemod[/:](llm|main)["']/,
+  /["']codemod[/:]langs\//,
+  /\.(definition|references)\s*\(/,
+  /\bsemanticAnalysis\s*:/,
+];
+
+/** Modules that are new in 2.1. */
+const WRITTEN_FOR_2_1 = /["']codemod[/:](semantic|ast-edit)["']/;
+
+/**
+ * A file's version: what it imports and calls, before its package's. A file
+ * that still has a 2.0 API was written for 2.0, whatever package.json says.
+ */
+function fileVersion(text: string, packageFrom: Version): Version {
+  if (WRITTEN_FOR_2_0.some((marker) => marker.test(text))) {
+    return packageFrom === "1.x" ? "1.x" : "2.0";
+  }
+  if (WRITTEN_FOR_2_1.test(text)) return "2.1";
+  return packageFrom;
+}
+
+/** A package that still depends on codemod 1.x or 2.0. */
+function dependencyTodos(detected: readonly Detected[]): ModuleLayoutChange[] {
+  const seen = new Set<string>();
+  const found: ModuleLayoutChange[] = [];
+  for (const { from, dependency } of detected) {
+    if (!dependency || seen.has(dependency.manifest)) continue;
+    const pinned = versionOfRange(dependency.range);
+    if (pinned !== "1.x" && pinned !== "2.0") continue;
+    seen.add(dependency.manifest);
+    found.push({
+      path: dependency.manifest,
+      from,
+      changes: [`depends on codemod ${dependency.range} (${pinned})`],
+      todos: [
+        `${dependency.manifest}: depends on codemod ${dependency.range}; the upgraded code needs 2.1: npm install --save-dev codemod@^2.1`,
+      ],
+    });
+  }
+  return found;
+}
+
+/**
+ * One file: 2.1's module layout, then, for code written for 1.x or 2.0,
+ * 2.1's API changes. Writes once; returns what changed and the TODOs.
+ */
+function upgradeSource(
+  path: string,
+  text: string,
+  packageFrom: Version,
+  write: (text: string) => void,
+): ModuleLayoutChange | undefined {
+  const from = fileVersion(text, packageFrom);
+  let current = text;
+  const layout = moduleLayout(path, text, (next) => {
+    current = next;
+  });
+  const changes = [...(layout?.changes ?? [])];
+  const todos = [...(layout?.todos ?? [])];
+  if (from === "1.x" || from === "2.0") {
+    const api = apiChanges(path, current);
+    current = api.text;
+    changes.push(...api.changes);
+    todos.push(...api.todos);
+  }
+  if (current !== text) write(current);
+  if (current === text && todos.length === 0) return undefined;
+  return {
+    path,
+    from,
+    changes: changes.length > 0 ? [...new Set(changes)] : ["nothing rewritten, see the TODOs"],
+    todos: [...new Set(todos)],
+  };
+}
+
+// ---- 2.0 -> 2.1 API changes -----------------------------------------------
+
+/** SgNode methods that return nodes; `find` and `findAll` without a function argument. */
+const NODE_RETURNING = new Set([
+  "find",
+  "findAll",
+  "root",
+  "parent",
+  "field",
+  "fieldChildren",
+  "child",
+  "children",
+  "ancestors",
+  "next",
+  "nextAll",
+  "prev",
+  "prevAll",
+]);
+
+const FUNCTION_KINDS: ReadonlySet<string> = new Set([
+  "arrow_function",
+  "function_expression",
+  "function",
+  "function_declaration",
+  "method_definition",
+  "generator_function",
+  "generator_function_declaration",
+]);
+
+function isFunction(node: SgNode): boolean {
+  return FUNCTION_KINDS.has(String(node.kind()));
+}
+
+/** Bindings of `@jssg/utils` whose results changed in 2.1. */
+const JSSG_UTILS_BINDINGS = new Set(["importBindingOf", "resolveDefinition", "renameReferences"]);
+
+/** Types of `codemod/ast-grep` that 2.1 removed. */
+const REMOVED_TYPES = new Set(["DefinitionOptions", "FileReferences"]);
+
+/**
+ * 2.1's API changes in a file written for 1.x or 2.0 (on the text with 2.1's
+ * module layout already):
+ *
+ * - `x.commitEdits(edits)` keeps 2.0's "first edit wins" with
+ *   `{ overlaps: "first-wins" }` (2.1 throws on overlapping edits).
+ * - `forEachFile({ semanticAnalysis })`: removed (2.1 ignores it); a TODO
+ *   when it narrowed lookups to the file or a root.
+ * - `forEachFile({ include: [] })` and `forEachFile([])`: 2.0 selected every
+ *   file of the language, 2.1 none; the empty list goes. A list that is not
+ *   written out may be empty: a TODO.
+ * - TODOs for what has no 1:1 rewrite: `node.definition()` and
+ *   `node.references()`, a step or callback that returns an SgNode, the
+ *   removed `DefinitionOptions` / `FileReferences`, and `@jssg/utils`'s
+ *   binding helpers.
+ */
+function apiChanges(
+  path: string,
+  text: string,
+): { text: string; changes: string[]; todos: string[] } {
+  const language = languageOf(path);
+  const root = parse(language, text).root();
+  const changes: string[] = [];
+  const todos: string[] = [];
+  const at = (node: SgNode) => `${path}:${node.range().start.line + 1}`;
+  const imports = codemodImports(root);
+  const localsOf = (module: string, name: string) =>
+    new Set([
+      name,
+      ...imports
+        .filter((i) => i.module === module)
+        .flatMap((i) => i.named.filter((n) => n.imported === name).map((n) => n.local)),
+    ]);
+  const forEachFileNames = localsOf("workflow", "forEachFile");
+  const stepNames = localsOf("workflow", "step");
+  const edits: Edit[] = [];
+
+  for (const entry of imports) {
+    if (entry.module !== "ast-grep") continue;
+    const removed = entry.named.filter((n) => REMOVED_TYPES.has(n.imported));
+    if (removed.length > 0 && entry.node) {
+      todos.push(
+        `${at(entry.node)}: ${removed.map((n) => n.imported).join(", ")}: removed in 2.1 (definition and references are symbols(lang).definition / .references of codemod/semantic)`,
+      );
+    }
+  }
+  for (const node of root.findAll({ rule: { kind: "import_statement" } })) {
+    if (!/^["']@jssg\/utils/.test(node.field("source")?.text() ?? "")) continue;
+    const used = node
+      .findAll({ rule: { kind: "import_specifier" } })
+      .map((spec) => spec.field("name")?.text() ?? "")
+      .filter((name) => JSSG_UTILS_BINDINGS.has(name));
+    if (used.length > 0) {
+      todos.push(
+        `${at(node)}: ${used.join(", ")} of @jssg/utils run on codemod/semantic in 2.1: they follow re-exports, and can be null (or []) where 2.0 found a node, e.g. for a shadowing local`,
+      );
+    }
+  }
+
+  for (const call of root.findAll({ rule: { kind: "call_expression" } })) {
+    const callee = call.field("function");
+    const args = call.field("arguments");
+    if (!callee || !args) continue;
+    const list = args.children().filter((a) => a.isNamed() && a.kind() !== "comment");
+    if (callee.kind() === "member_expression") {
+      const property = callee.field("property")?.text();
+      if (property === "commitEdits" && list.length === 1) {
+        edits.push(args.replace(`(${list[0]!.text()}, { overlaps: "first-wins" })`));
+        changes.push(
+          '.commitEdits(edits) -> .commitEdits(edits, { overlaps: "first-wins" }): 2.0 kept the first of overlapping edits, 2.1 throws (drop the option to get the error)',
+        );
+      } else if (
+        (property === "definition" || property === "references") &&
+        list.length <= 1 &&
+        callee.field("object")?.kind() !== "this"
+      ) {
+        todos.push(
+          property === "definition"
+            ? `${at(call)}: ${callee.text()}() is gone in 2.1 (it throws): symbols(lang).definition.get(node)?.[0] from codemod/semantic; the result has no .root (edge.node.getRoot()), is undefined rather than null, and always follows imports`
+            : `${at(call)}: ${callee.text()}() is gone in 2.1 (it throws): symbols(lang).references.get(node) ?? [] from codemod/semantic, one { node } per use instead of { root, nodes } per file`,
+        );
+      }
+      continue;
+    }
+    const name = callee.text();
+    if (forEachFileNames.has(name) && list.length > 0) {
+      selectorChanges(list[0]!, at, edits, changes, todos);
+    }
+    if (stepNames.has(name) || forEachFileNames.has(name)) {
+      for (const arg of list) {
+        if (!isFunction(arg)) continue;
+        for (const returned of returnedBy(arg)) {
+          const node = returnsNode(returned);
+          if (!node) continue;
+          todos.push(
+            `${at(returned)}: returns an SgNode (${short(node.text())}): 2.0 failed the step, 2.1 records node.key(), a string, so .text() or .field() on it later is undefined. Return node.text(), or the key and find the node again with parse(file).nodeByKey(key)`,
+          );
+        }
+      }
+    }
+  }
+
+  const next = edits.length > 0 ? root.commitEdits(edits, { overlaps: "first-wins" }) : text;
+  return { text: next, changes, todos };
+}
+
+/** `forEachFile`'s first argument: `semanticAnalysis`, and an empty `include`. */
+function selectorChanges(
+  selector: SgNode,
+  at: (node: SgNode) => string,
+  edits: Edit[],
+  changes: string[],
+  todos: string[],
+) {
+  const named = (node: SgNode) =>
+    node.children().filter((c) => c.isNamed() && c.kind() !== "comment");
+  const kind = selector.kind();
+  if (kind === "array") {
+    if (named(selector).length === 0) {
+      edits.push(selector.replace("{}"));
+      changes.push("forEachFile([]) -> forEachFile({}): 2.0 selected every file of the language");
+    } else if (named(selector).some((e) => e.kind() === "spread_element")) {
+      todos.push(emptyListTodo(at(selector)));
+    }
+    return;
+  }
+  if (kind === "string" || kind === "template_string") return;
+  if (kind !== "object") {
+    todos.push(emptyListTodo(at(selector)));
+    return;
+  }
+  const removed: SgNode[] = [];
+  for (const pair of selector.children()) {
+    if (pair.kind() !== "pair") continue;
+    const key = pair
+      .field("key")
+      ?.text()
+      .replace(/^["']|["']$/g, "");
+    const value = pair.field("value");
+    if (!value) continue;
+    if (key === "semanticAnalysis") {
+      removed.push(pair);
+      changes.push(
+        "forEachFile({ semanticAnalysis }) removed: 2.1 ignores it, lookups see the whole target",
+      );
+      if (/["']file["']|\broot\b/.test(value.text())) {
+        todos.push(
+          `${at(pair)}: semanticAnalysis: ${value.text()}: lookups are no longer limited to the file or root; filter by node.getRoot().filename() or use symbols(lang, { root })`,
+        );
+      }
+    } else if (key === "include") {
+      if (value.kind() === "array" && named(value).length === 0) {
+        removed.push(pair);
+        changes.push(
+          "forEachFile({ include: [] }): include removed, 2.0 selected every file of the language and 2.1 would select none",
+        );
+      } else if (
+        value.kind() !== "string" &&
+        value.kind() !== "template_string" &&
+        !(value.kind() === "array" && !named(value).some((e) => e.kind() === "spread_element"))
+      ) {
+        todos.push(emptyListTodo(at(pair)));
+      }
+    }
+  }
+  if (removed.length > 0) edits.push(withoutPairs(selector, removed));
+}
+
+/** Code for a message: one line, at most 60 characters. */
+function short(code: string): string {
+  const line = code.replace(/\s*\n\s*/g, " ");
+  return line.length > 60 ? `${line.slice(0, 59)}…` : line;
+}
+
+function emptyListTodo(where: string): string {
+  return `${where}: if this include list can be empty, 2.0 selected every file of the language and 2.1 selects none (the step succeeds with no outputs)`;
+}
+
+/** An edit that removes `removed` from `object`, in one edit: they share commas. */
+function withoutPairs(object: SgNode, removed: SgNode[]): Edit {
+  const start = (node: SgNode) => node.range().start.index;
+  const gone = new Set(removed.map(start));
+  const kept = object
+    .children()
+    .filter((c) => c.isNamed() && c.kind() !== "comment" && !gone.has(start(c)));
+  if (kept.length === 0) return object.replace("{}");
+  if (removed.length === 1) return removePair(object, removed[0]!);
+  const text = object.text();
+  if (!text.includes("\n")) return object.replace(`{ ${kept.map((k) => k.text()).join(", ")} }`);
+  const indent = /\n([ \t]*)\S/.exec(text)?.[1] ?? "  ";
+  const close = /\n([ \t]*)\}$/.exec(text)?.[1] ?? "";
+  return object.replace(`{\n${kept.map((k) => `${indent}${k.text()},`).join("\n")}\n${close}}`);
+}
+
+/** An edit that removes `pair` from `object`, with its comma. */
+function removePair(object: SgNode, pair: SgNode): Edit {
+  const tokens = object.children();
+  const i = tokens.findIndex(
+    (t) => t.kind() === "pair" && t.range().start.index === pair.range().start.index,
+  );
+  const prev = tokens[i - 1];
+  const next = tokens[i + 1];
+  const after = tokens[i + 2];
+  const start = pair.range().start.index;
+  const end = pair.range().end.index;
+  const edit = (startPos: number, endPos: number): Edit => ({ startPos, endPos, insertedText: "" });
+  if (next?.text() === ",") {
+    // `a, pair, b`: up to b. `a, pair,}` (trailing comma): from after a's comma.
+    if (after && after.text() !== "}") return edit(start, after.range().start.index);
+    if (prev?.text() === ",") return edit(prev.range().end.index, next.range().end.index);
+    return edit(start, next.range().end.index);
+  }
+  if (prev?.text() === ",") return edit(prev.range().start.index, end);
+  return edit(start, end);
+}
+
+/** What a function returns: its expression body, or its own return statements. */
+function returnedBy(fn: SgNode): SgNode[] {
+  const body = fn.field("body");
+  if (!body) return [];
+  if (body.kind() !== "statement_block") return [body];
+  const start = fn.range().start.index;
+  return body
+    .findAll({ rule: { kind: "return_statement" } })
+    .filter((ret) => {
+      for (let up = ret.parent(); up; up = up.parent()) {
+        if (isFunction(up)) return up.range().start.index === start;
+      }
+      return false;
+    })
+    .flatMap((ret) => ret.children().filter((c) => c.isNamed() && c.kind() !== "comment"));
+}
+
+/** The SgNode-returning call in a returned expression, or its object and array values. */
+function returnsNode(expr: SgNode): SgNode | undefined {
+  const kind = expr.kind();
+  if (kind === "parenthesized_expression" || kind === "await_expression") {
+    const inner = expr.children().find((c) => c.isNamed());
+    return inner ? returnsNode(inner) : undefined;
+  }
+  if (kind === "call_expression") {
+    const callee = expr.field("function");
+    if (callee?.kind() !== "member_expression") return undefined;
+    const method = callee.field("property")?.text() ?? "";
+    if (!NODE_RETURNING.has(method)) return undefined;
+    // Array's find takes a function; ast-grep's a pattern or a rule.
+    const first = expr
+      .field("arguments")
+      ?.children()
+      .find((c) => c.isNamed());
+    if ((method === "find" || method === "findAll") && first && isFunction(first)) {
+      return undefined;
+    }
+    return expr;
+  }
+  if (kind === "object") {
+    for (const pair of expr.children()) {
+      const value = pair.kind() === "pair" ? pair.field("value") : null;
+      const found = value ? returnsNode(value) : undefined;
+      if (found) return found;
+    }
+    return undefined;
+  }
+  if (kind === "array") {
+    for (const element of expr.children().filter((c) => c.isNamed())) {
+      const found = returnsNode(element);
+      if (found) return found;
+    }
+  }
+  return undefined;
 }

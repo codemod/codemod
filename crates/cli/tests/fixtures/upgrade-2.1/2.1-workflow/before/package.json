@@ -1,0 +1,7 @@
+{
+  "name": "recipe",
+  "private": true,
+  "devDependencies": {
+    "codemod": "^2.1.0"
+  }
+}

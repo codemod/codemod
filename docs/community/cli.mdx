@@ -686,7 +686,9 @@ Run it in a directory that holds several packages, such as a monorepo of recipes
 npx codemod@next workflow upgrade .        # every package under the current directory
 ```
 
-Transform files and their tests are not changed: `codemod jssg test` keeps working on them as before. To run fixtures through the whole workflow, add a [test file](/community/workflows/testing). The generated `workflow.ts` references the `codemod/workflow` types, so `tsc` checks it in any project that depends on `codemod`. If the nearest `package.json` does not, `upgrade` suggests adding it.
+It then brings the package's TypeScript and JavaScript to 2.1. Imports of the codemod modules move to where 2.1 has them. Code written for 1.x or 2.0 (a `workflow.yaml` package, a `package.json` that depends on codemod 1.x or 2.0, or a file that still uses a 2.0 API) is changed to behave as before: `commitEdits(edits)` keeps the first of overlapping edits with `{ overlaps: "first-wins" }`, and `forEachFile` loses `semanticAnalysis` and `include: []`. What has no one-to-one rewrite, such as `node.definition()`, is listed as a TODO with its file and line. Running it again changes nothing.
+
+Transform files and their tests are not changed otherwise: `codemod jssg test` keeps working on them as before. To run fixtures through the whole workflow, add a [test file](/community/workflows/testing). The generated `workflow.ts` references the `codemod/workflow` types, so `tsc` checks it in any project that depends on `codemod`. If the nearest `package.json` does not, `upgrade` suggests adding it.
 
 <ResponseField name="--keep-yaml" type="boolean">
   Keep the YAML files.

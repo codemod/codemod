@@ -1,0 +1,7 @@
+workflow.ts:2: DefinitionOptions: removed in 2.1
+workflow.ts:13: call?.definition() is gone in 2.1
+workflow.ts:14: call?.references() is gone in 2.1
+semanticAnalysis: "file": lookups are no longer limited to the file or root
+workflow.ts:21: returns an SgNode (parse<TS>("typescript", file.text).root().find(
+workflow.ts:28: if this include list can be empty
+package.json: depends on codemod ^2.0.3; the upgraded code needs 2.1

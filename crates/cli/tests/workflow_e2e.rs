@@ -483,6 +483,46 @@ export default async function workflow() {
     );
 }
 
+/// `tests/fixtures/upgrade-2.1`: packages written for 1.x, 2.0 and 2.1, each
+/// upgraded and compared with its `after/` (see the README there).
+#[test]
+fn upgrade_2_1_fixtures() {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/upgrade-2.1");
+    let mut cases: Vec<_> = fs::read_dir(&base)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    cases.sort();
+    assert!(!cases.is_empty(), "no cases in {}", base.display());
+    for case in cases {
+        let name = case.file_name().unwrap().to_string_lossy().into_owned();
+        let fixture = Fixture::new();
+        for (path, text) in files_in(&case.join("before")) {
+            fixture.package_file(&path, &text);
+        }
+        let output = upgrade(&fixture, &[]);
+        let shown = text(&output);
+        assert!(output.status.success(), "{name}: {shown}");
+        if case.join("after").is_dir() {
+            for (path, want) in files_in(&case.join("after")) {
+                let got =
+                    fs::read_to_string(fixture.package.path().join(&path)).unwrap_or_default();
+                assert_eq!(got, want, "{name}: {path}\n{shown}");
+            }
+        }
+        if let Ok(todos) = fs::read_to_string(case.join("todos.txt")) {
+            for line in todos.lines().filter(|line| !line.is_empty()) {
+                assert!(shown.contains(line), "{name}: no {line:?} in\n{shown}");
+            }
+        }
+        if case.join("nothing.txt").is_file() {
+            assert!(shown.contains("Nothing to upgrade"), "{name}: {shown}");
+        }
+    }
+}
+
 fn upgrade(fixture: &Fixture, extra: &[&str]) -> Output {
     let package = fixture.package.path().to_str().unwrap();
     fixture.codemod(&[&["workflow", "upgrade", package], extra].concat())

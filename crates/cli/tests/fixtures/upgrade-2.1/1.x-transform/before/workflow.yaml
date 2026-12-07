@@ -1,0 +1,9 @@
+version: "1"
+nodes:
+  - id: apply
+    name: Apply
+    steps:
+      - name: Replace var
+        js-ast-grep:
+          js_file: scripts/codemod.ts
+          include: ["src/**/*.ts"]
