@@ -439,9 +439,14 @@ declare module "codemod:ast-grep" {
   export interface Position {
     /** line number starting from 0 */
     line: number;
-    /** column number starting from 0 */
+    /** column number starting from 0, in characters (code points) from the line's start */
     column: number;
-    /** byte offset of the position */
+    /**
+     * UTF-8 byte offset of the position in the file. Not an index into a JS
+     * string (`file.text`, `root.root().text()`, UTF-16) once non-ASCII text
+     * comes before it: to slice or edit the text, use `applyEdits` from
+     * `@jssg/utils/core/edits`, which converts.
+     */
     index: number;
   }
   export interface Range {

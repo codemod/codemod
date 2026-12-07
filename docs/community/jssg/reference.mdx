@@ -104,7 +104,7 @@ const relativePath = root.relativeFilename();
 
 <ParamField path="text()" type="string">Get the text content of this node.</ParamField>
 <ParamField path="kind()" type="string">Get the node type (e.g., "function_declaration", "arrow_function").</ParamField>
-<ParamField path="range()" type="Range">Get the source position range.</ParamField>
+<ParamField path="range()" type="Range">Where the node is: `start` and `end`, each `{ line, column, index }`. `line` and `column` count from 0, `column` in characters. `index` is a UTF-8 byte offset, not an index into the JS string `file.text` once non-ASCII text comes before the node: to slice or edit `file.text` with it, use `applyEdits` from [`@jssg/utils/core/edits`](/community/jssg/utils/core#applyedits). Nodes the semantic analyses return have the same ranges.</ParamField>
 <ParamField path="is(kind)" type="boolean">Check if node is of specific type.</ParamField>
 <ParamField path="isLeaf()" type="boolean">Check if node has no children.</ParamField>
 <ParamField path="isNamed()" type="boolean">Check if node is a named AST node.</ParamField>
