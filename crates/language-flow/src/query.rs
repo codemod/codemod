@@ -64,6 +64,11 @@ pub trait FlowHost: Sync {
     }
     /// Every file a "who calls this" query has to look at.
     fn workspace_files(&self) -> Vec<PathBuf>;
+    /// Whether to exclude this file as an installed dependency. Providers
+    /// that already distinguish workspace code can override the directory heuristic.
+    fn is_installed_file(&self, path: &Path) -> bool {
+        installed(path)
+    }
     /// Why the module specifier (imported from the file from) could not be
     /// parsed, when it resolves to a file that does not parse.
     fn import_parse_error(&self, from: &Path, specifier: &str) -> Option<UnparsedFile>;
@@ -2721,7 +2726,7 @@ impl CallerIndex {
         // who in a dependency calls its function, and a dependency's
         // bundled files (react-dom's minified build) take long to resolve.
         let mut files = host.workspace_files();
-        files.retain(|file| !installed(file));
+        files.retain(|file| !host.is_installed_file(file));
         files.sort();
         // Each file's calls are resolved on their own, in parallel; the
         // table is then put together in file order. Only the compact sites
@@ -2918,7 +2923,7 @@ fn file_calls(
 }
 
 /// A file of an installed package (`node_modules`, `site-packages`).
-pub(crate) fn installed(path: &Path) -> bool {
+fn installed(path: &Path) -> bool {
     path.components().any(|part| {
         matches!(
             part.as_os_str().to_str(),

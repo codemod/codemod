@@ -7,7 +7,7 @@
 //! edge. See `PROPERTY_FLOW.md` next to this crate's `Cargo.toml`.
 
 use crate::facts::{FileFlow, MemberAccess, Name};
-use crate::query::{installed, member_key, FlowHost, MemberKey};
+use crate::query::{member_key, FlowHost, MemberKey};
 use language_core::{FlowEdgeKind, FlowNodeKind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -174,7 +174,7 @@ fn files(host: &dyn FlowHost, path: &Path) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = host
         .workspace_files()
         .into_iter()
-        .filter(|file| !installed(file))
+        .filter(|file| !host.is_installed_file(file))
         .collect();
     if !files.iter().any(|file| file == path) {
         files.push(path.to_path_buf());

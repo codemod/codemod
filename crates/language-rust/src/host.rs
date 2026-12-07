@@ -253,6 +253,12 @@ impl FlowHost for RsFlow {
         }
     }
 
+    fn is_installed_file(&self, _path: &Path) -> bool {
+        // The provider only indexes and emits targets for RA's local files.
+        // A workspace can itself be checked out under e.g. `node_modules`.
+        false
+    }
+
     fn import_parse_error(&self, _from: &Path, _specifier: &str) -> Option<UnparsedFile> {
         // rust-analyzer's parser recovers from errors: every file parses.
         None
