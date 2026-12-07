@@ -603,6 +603,167 @@ rekeyed(Object.fromEntries(Object.entries({review}).map(([k, f]) => ["alias", f.
 }
 
 #[test]
+fn bound_helpers_follow_handlers_projected_from_namespace_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let path = root.join("use.js");
+    let src = r#"
+import * as modules from "./barrel.js";
+import * as helpers from "./helpers.js";
+const mapped = Object.fromEntries(Object.entries(helpers).map(([k, fn]) => [k, fn.bind(null, 41)]));
+for (const { handler } of Object.values(modules)) register(handler.bind(null, mapped));
+for (const { wrong } of Object.values(opaque)) register(wrong.bind(null, mapped));
+"#;
+    let handler = r#"
+export function handler(helpers, input) {
+    const { review } = helpers;
+    return review(input);
+}
+export function notRegistered(helpers, input) {
+    const { review } = helpers;
+    return review("decoy");
+}
+"#;
+    let helper = "export function review(owner, input) { return input; }";
+    for (file, text) in [
+        ("use.js", src),
+        ("handler.js", handler),
+        ("barrel.js", r#"export * as selected from "./handler.js";"#),
+        ("helpers.js", helper),
+        ("other.js", "export function review() {}"),
+    ] {
+        fs::write(root.join(file), text).unwrap();
+    }
+    let analyzer = AccurateAnalyzer::new(root.to_path_buf());
+    let helper_path = root.join("helpers.js");
+    let graph = analyzer
+        .call_graph(
+            &helper_path,
+            helper,
+            text_range(helper, "review"),
+            CallGraphOptions {
+                direction: CallGraphDirection::Callers,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(call_sites(&graph), ["handler.js:review(input)"]);
+    let owner = hops(&flow(
+        &analyzer,
+        &helper_path,
+        helper,
+        text_range(helper, "owner"),
+        FlowDirection::Backward,
+        true,
+    ));
+    assert_eq!(
+        owner
+            .iter()
+            .filter_map(|hop| hop.index.map(|index| (index, hop.text.as_str())))
+            .collect::<Vec<_>>(),
+        [(0, "41")]
+    );
+    // Binding the handler in the loop doesn't execute it.
+    let graph = analyzer
+        .call_graph(
+            &path,
+            src,
+            text_range(src, "handler.bind(null, mapped)"),
+            CallGraphOptions::default(),
+        )
+        .unwrap();
+    assert!(graph
+        .files
+        .iter()
+        .flat_map(|file| &file.entries)
+        .all(|entry| !entry.resolved));
+}
+
+#[test]
+fn instance_receiver_reads_the_store_that_precedes_an_overwrite() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("receiver.js");
+    let src = r#"
+class Job { issue(input) { return input; } }
+class Decoy { issue(input) { return input; } }
+function build(enabled) {
+    const response = {};
+    response.job = new Job();
+    if (enabled && "job" in response) {
+        response.job = response.job.issue("original");
+    }
+    response.job.issue("ambiguous");
+    return response;
+}
+function similar() {
+    const response = {};
+    response.job = new Decoy();
+    response.job.issue("decoy");
+    return response;
+}
+function unknown(response) { response.job.issue("unknown"); }
+function loop(enabled) {
+    const response = {};
+    response.job = new Job();
+    while (enabled) response.job = response.job.issue("repeated");
+}
+"#;
+    fs::write(&path, src).unwrap();
+    let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+    let issues = ident_ranges(src, "issue");
+    for (i, declaration) in [
+        (2, Some(issues[0])),
+        (3, None),
+        (4, Some(issues[1])),
+        (5, None),
+        (6, None),
+    ] {
+        let def = analyzer
+            .get_definition(&path, src, issues[i], Default::default())
+            .unwrap()
+            .map(|result| result.location.range);
+        assert_eq!(def, declaration, "call {i}");
+    }
+    for (id, caller) in [
+        (issues[0], r#"receiver.js:response.job.issue("original")"#),
+        (issues[1], r#"receiver.js:response.job.issue("decoy")"#),
+    ] {
+        let graph = analyzer
+            .call_graph(
+                &path,
+                src,
+                id,
+                CallGraphOptions {
+                    direction: CallGraphDirection::Callers,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(call_sites(&graph), [caller]);
+    }
+    let read = src.find(r#"response.job.issue("original")"#).unwrap() as u32;
+    let result = flow(
+        &analyzer,
+        &path,
+        src,
+        ByteRange::new(read, read + "response.job".len() as u32),
+        FlowDirection::Backward,
+        true,
+    );
+    let store = src.find("response.job = new Job()").unwrap() as u32;
+    assert_eq!(
+        result
+            .files
+            .iter()
+            .flat_map(|file| &file.steps)
+            .filter(|hop| hop.via == language_core::FlowEdgeKind::Store)
+            .map(|hop| hop.range.start)
+            .collect::<Vec<_>>(),
+        [store]
+    );
+}
+
+#[test]
 fn bound_this_projects_the_original_receiver_without_invoking_registration() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("app.js");

@@ -266,6 +266,10 @@ pub struct FileFlow {
     pub parameter_properties: FxHashMap<u32, Option<Box<[Name]>>>,
     /// `Object.fromEntries(Object.entries(ns).map(([k, v]) => [k, v.bind(...) ]))`.
     pub bound_entries: FxHashMap<u32, BoundEntries>,
+    /// Export site of `export * as ns from './m'` -> module specifier.
+    pub namespace_reexports: FxHashMap<ByteRange, String>,
+    /// `for (... of Object.values(o))`: right-hand node -> `o`.
+    pub iterated_object_values: FxHashMap<u32, u32>,
     /// Object literals containing a spread or unknown computed key.
     pub open_objects: FxHashSet<u32>,
     /// Object literal node -> (property name, value node).
@@ -462,6 +466,8 @@ impl FileFlow {
                 .sum::<usize>()
             + lists(&self.object_members)
             + lists(&self.binding_stores)
+            + map(self.namespace_reexports.capacity(), 32)
+            + map(self.iterated_object_values.capacity(), 8)
             + lists(&self.class_methods)
             + lists(&self.class_fields)
             + lists(&self.descriptor_values)

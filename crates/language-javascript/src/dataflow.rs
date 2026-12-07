@@ -1294,6 +1294,13 @@ impl<'s, 'a> Builder<'s, 'a> {
                     self.flow.type_imports.push((range_of(import.span), module));
                 }
             }
+            if let AstKind::ExportAllDeclaration(export) = kind {
+                if export.exported.is_some() && !export.export_kind.is_type() {
+                    self.flow
+                        .namespace_reexports
+                        .insert(range_of(export.span), export.source.value.to_string());
+                }
+            }
             match kind {
                 AstKind::ForStatement(_)
                 | AstKind::ForInStatement(_)
@@ -2125,6 +2132,30 @@ impl<'s, 'a> Builder<'s, 'a> {
             .then_some(EntryMapSource::Object(object.span))
     }
 
+    fn iterated_object_values(&self, expr: &Expression<'a>) -> Option<Span> {
+        let Expression::CallExpression(call) = expr.get_inner_expression() else {
+            return None;
+        };
+        let Expression::StaticMemberExpression(method) = call.callee.get_inner_expression() else {
+            return None;
+        };
+        let [arg] = &call.arguments[..] else {
+            return None;
+        };
+        let source = arg.as_expression()?.get_inner_expression();
+        if call.optional
+            || method.optional
+            || method.property.name != "values"
+            || !self.is_global(&method.object, "Object")
+        {
+            return None;
+        }
+        // Start with closed sources; an object handed to arbitrary code
+        // need not have the same own enumerable properties at iteration.
+        self.entry_map_source(source)?;
+        Some(source.span())
+    }
+
     /// `<Component />` calls `Component`.
     fn record_jsx(&mut self, id: NodeId, element: &JSXElement<'a>) {
         let (callee, callee_text) = match &element.opening_element.name {
@@ -2397,6 +2428,12 @@ impl<'s, 'a> Builder<'s, 'a> {
                 self.edge(index, whole, FlowEdgeKind::JsxChild);
             }
             AstKind::ForOfStatement(for_of) if for_of.right.span() == span => {
+                if let Some(source) = self.iterated_object_values(&for_of.right) {
+                    let source = self.node(source);
+                    // Key this by the expression that supplies the bindings,
+                    // not the underlying call when the right is parenthesized.
+                    self.flow.iterated_object_values.insert(index, source);
+                }
                 if let ForStatementLeft::VariableDeclaration(declaration) = &for_of.left {
                     for declarator in &declaration.declarations {
                         self.bind_pattern(&declarator.id, index, FlowEdgeKind::Element);

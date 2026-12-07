@@ -2173,6 +2173,20 @@ impl FlowHost for AccurateAnalyzer {
         Some(self.canonical(&module))
     }
 
+    fn namespace_exports(&self, from: &Path, specifier: &str) -> Vec<(PathBuf, ByteRange)> {
+        let Ok(module) = self.resolve_module(specifier, from) else {
+            return Vec::new();
+        };
+        let names = self.export_names(&self.canonical(&module));
+        if names.len() > 64 {
+            return Vec::new();
+        }
+        names
+            .iter()
+            .filter_map(|name| self.resolve_import(from, specifier, name))
+            .collect()
+    }
+
     fn workspace_files(&self) -> Vec<PathBuf> {
         // Every file's facts are about to be needed: build them in the
         // indexing parse.

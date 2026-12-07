@@ -40,3 +40,30 @@ callback();
 function opaque(ctx) {
   return new ctx.service.Job().issue("unresolved");
 }
+
+class Task {
+  finish(payload) {
+    return payload;
+  }
+}
+class DifferentTask {
+  finish(payload) {
+    return payload;
+  }
+}
+function collect(enabled) {
+  const output = {};
+  output.current = new Task("before");
+  if (enabled && "current" in output) {
+    output.current = output.current.finish("during");
+  }
+  return output;
+}
+function different() {
+  const output = {};
+  output.current = new DifferentTask("other");
+  return output.current.finish("other");
+}
+function unresolved(output) {
+  return output.current.finish("unknown");
+}

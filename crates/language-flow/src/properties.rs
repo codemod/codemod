@@ -35,6 +35,25 @@ fn is_store_target(flow: &FileFlow, node: u32) -> bool {
         .any(|(_, edge)| *edge == FlowEdgeKind::Store)
 }
 
+/// If the JS builder pinned a local object read to one reaching value, use
+/// that evidence in the heap lookup too. A store may be represented by its
+/// RHS (literal property) or by the member expression written to.
+pub(crate) fn reaches_read(
+    read_path: &Path,
+    read_flow: &FileFlow,
+    read: u32,
+    store_path: &Path,
+    store_flow: &FileFlow,
+    store: u32,
+) -> bool {
+    let Some(Some(value)) = read_flow.registry_reads.get(&read) else {
+        return true;
+    };
+    read_path == store_path
+        && (store == *value
+            || store_flow.in_edges[store as usize].contains(&(*value, FlowEdgeKind::Store)))
+}
+
 fn access_key(
     host: &dyn FlowHost,
     path: &Path,

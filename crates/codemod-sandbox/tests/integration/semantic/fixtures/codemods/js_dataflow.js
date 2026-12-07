@@ -52,16 +52,26 @@ onFile("wrappers.js", () => {
     const { callers, callees } = callGraph("javascript");
     const call = find(root, "launch(message)");
     const fn = find(root, "function fire($$$) { $$$ }");
-    equal((callees.get(call) ?? []).map((e) => e.node.equals(fn)), [true]);
-    equal((callers.get(fn) ?? []).map((e) => e.site.equals(call)), [true]);
+    equal(
+      (callees.get(call) ?? []).map((e) => e.node.equals(fn)),
+      [true],
+    );
+    equal(
+      (callers.get(fn) ?? []).map((e) => e.site.equals(call)),
+      [true],
+    );
     const { returns } = dataflow("javascript");
     for (const [parameter, index, text] of [
       ["owner", 0, '"captured"'],
       ["message", 1, "message"],
     ]) {
-      const param = fn.field("parameters").children().find((n) => n.text() === parameter);
+      const param = fn
+        .field("parameters")
+        .children()
+        .find((n) => n.text() === parameter);
       equal(
-        (returns.get(param) ?? []).filter((e) => e.crossing === "out")
+        (returns.get(param) ?? [])
+          .filter((e) => e.crossing === "out")
           .map((e) => [e.node.text(), e.index]),
         [[text, index]],
       );
@@ -70,11 +80,19 @@ onFile("wrappers.js", () => {
 
   test("binding this resolves a destructured class getter only on the known receiver", (root) => {
     const { callees, callers } = callGraph("javascript");
-    const issue = root.root().findAll({ rule: { kind: "method_definition" } })
+    const issue = root
+      .root()
+      .findAll({ rule: { kind: "method_definition" } })
       .find((n) => n.field("name")?.text() === "issue");
     const call = find(root, 'new Job().issue("rendered")');
-    equal((callees.get(call) ?? []).map((e) => e.node.equals(issue)), [true]);
-    equal((callers.get(issue) ?? []).map((e) => e.site.equals(call)), [true]);
+    equal(
+      (callees.get(call) ?? []).map((e) => e.node.equals(issue)),
+      [true],
+    );
+    equal(
+      (callers.get(issue) ?? []).map((e) => e.site.equals(call)),
+      [true],
+    );
     equal(callees.get(find(root, 'new ctx.service.Job().issue("unresolved")')) ?? [], []);
     const capture = argOf(root, "render.bind(receiver)");
     const { calls } = dataflow("javascript");
@@ -82,6 +100,25 @@ onFile("wrappers.js", () => {
       (calls.get(capture) ?? []).filter((e) => e.via === "receiver").map((e) => e.node.text()),
       ["this"],
     );
+  });
+
+  test("a keyed receiver in an overwrite RHS comes from its earlier store", async (root) => {
+    const call = find(root, 'output.current.finish("during")');
+    const member = call.field("function");
+    const receiver = member.field("object");
+    const definition = symbols("javascript").definition.get(member.field("property"));
+    equal(
+      definition.map((edge) => edge.node.parent().parent().parent().field("name").text()),
+      ["Task"],
+    );
+    const { sources, returns } = dataflow("javascript");
+    const reached = await crawl([sources, returns], receiver);
+    equal(reached.has(find(root, 'new Task("before")')), true);
+    equal(reached.has(call), false);
+    equal(reached.has(find(root, 'new DifferentTask("other")')), false);
+    const { callees } = callGraph("javascript");
+    equal(callees.get(call)?.length, 1);
+    equal(callees.get(find(root, 'output.current.finish("unknown")')) ?? [], []);
   });
 });
 

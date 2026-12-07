@@ -246,6 +246,9 @@ or object spreads. It can also project through
 `Object.fromEntries(Object.entries(ns).map(([key, fn]) => [key, fn.bind(receiver, prefix)]))`
 when the map preserves each key and `ns` is a namespace import, a plain object literal,
 or a local object literal used only as the input to `Object.entries`.
+When you iterate `Object.values(ns)` in a `for…of` loop, a destructured member can
+resolve to the corresponding explicit exports, including `export * as group` namespaces.
+Binding a function found this way supplies the bound arguments, but isn't itself an invocation.
 
 Crawled together, a value that goes into a function comes back out only to the call it went in by:
 with `const a = identity(req.body)` and `const b = identity("literal")` in two places, a crawl from
@@ -278,6 +281,10 @@ hops.
 A place `p` is set is `o.p = v`, a class field initializer (`p = []`), an object literal property
 (`{ p: v }`) or a constructor parameter property (`constructor(private p: T)`). These edges have no
 `crossing`.
+
+For a fresh local JavaScript object, when the analyzer can pin a keyed read to one earlier
+write, it uses that write rather than all stores. In `result.job = result.job.finish()`,
+for example, the receiver on the right can come from the previous `result.job` assignment.
 
 ```ts
 const { sources, returns } = dataflow("typescript");

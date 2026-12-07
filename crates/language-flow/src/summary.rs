@@ -1070,10 +1070,23 @@ pub fn one_hop(
             properties::read_key(host, &path, &flow, start)
                 .map(|(key, name)| properties::stores_of(host, &path, &key, &name))
                 .unwrap_or_default()
+                .into_iter()
+                .filter(|site| {
+                    properties::reaches_read(&path, &flow, start, &site.path, &site.flow, site.node)
+                })
+                .collect()
         } else {
             let mut sites = Vec::new();
             for (key, name) in properties::stored_keys(host, &path, &flow, start) {
-                sites.extend(properties::reads_of(host, &path, &key, &name));
+                sites.extend(
+                    properties::reads_of(host, &path, &key, &name)
+                        .into_iter()
+                        .filter(|site| {
+                            properties::reaches_read(
+                                &site.path, &site.flow, site.node, &path, &flow, start,
+                            )
+                        }),
+                );
             }
             sites
         };
