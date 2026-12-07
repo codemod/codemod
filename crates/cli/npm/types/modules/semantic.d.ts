@@ -173,10 +173,11 @@ declare module "codemod:semantic" {
    * - 'require': `require("m")`
    * - 'dynamic': `import("m")`; Python `importlib.import_module("m")`, `__import__("m")`
    * - 'mock': `jest.mock("m")`, `vi.mock("m")`, ...; Python `mock.patch("m.x")`, `monkeypatch.setattr("m.x", …)`
+   * - 'type': `import("m")` in a type (`type T = import("m").Foo`, `typeof import("m")`): type-only
    *
    * @experimental
    */
-  export type ModuleRefKind = "import" | "export" | "require" | "dynamic" | "mock";
+  export type ModuleRefKind = "import" | "export" | "require" | "dynamic" | "mock" | "type";
 
   /** Where a module is named (`site`: the statement or call), how, and with what specifier. @experimental */
   export interface ModuleMeta extends SiteMeta {
@@ -204,7 +205,9 @@ declare module "codemod:semantic" {
    * it, statically, dynamically or in test mocks. Crawl `importers` for
    * every file that depends on a module, directly or not. A module no
    * analysis covers (a CSS module, JSON) has no `imports`, and its
-   * `importers` are the code files that import it.
+   * `importers` are the code files that import it. An import of one is an
+   * edge like any other, landing on its root, so a crawl reaches it and
+   * walks on.
    *
    * `{ root }` narrows the answers to files under a directory of the target.
    *

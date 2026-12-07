@@ -502,6 +502,75 @@ export default async function main() {
     }
 }
 
+/// A Next.js app: route directories with brackets, CSS modules and
+/// type-position `import()` are all edges of the import graph.
+#[test]
+fn imports_follow_bracket_route_dirs_css_modules_and_type_imports() {
+    let h = Harness::new();
+    h.write("app/globals.css", "body { margin: 0; }\n");
+    h.write(
+        "app/layout.tsx",
+        "import \"./globals.css\";\nimport Page from \"./[[...slug]]/page\";\nexport type Meta = import(\"./types\").Meta;\nexport const Layout = () => <Page />;\n",
+    );
+    h.write("app/[[...slug]]/page.module.css", ".box { color: red; }\n");
+    h.write(
+        "app/[[...slug]]/page.tsx",
+        "import styles from \"./page.module.css\";\nimport { View } from \"../[id]/view\";\nexport default function Page() { return <div className={styles.box}><View /></div>; }\n",
+    );
+    h.write(
+        "app/[id]/view.tsx",
+        "import { all } from \"../[...rest]/all\";\nexport type Config = typeof import(\"../config\");\nexport const View = () => <span>{all}</span>;\n",
+    );
+    h.write("app/[...rest]/all.ts", "export const all = \"all\";\n");
+    h.write("app/types.ts", "export interface Meta { title: string }\n");
+    h.write("app/config.ts", "export const config = {};\n");
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols, crawl } from "codemod/semantic";
+const rel = (node) => node.getRoot().filename().split("/app/").pop();
+export default async function main() {
+  const each = await step(forEachFile({ include: "app/**/*.tsx" }, (file) => {
+    const { imports } = symbols("typescript");
+    const root = parse(file).root();
+    return (imports.get(root) ?? []).map((e) => `${rel(root)} -> ${rel(e.node)} (${e.kind})`);
+  }));
+  const crawled = await step(forEachFile({ include: "app/layout.tsx" }, async (file) => {
+    const reached = await crawl(symbols("typescript").imports, [parse(file).root()]);
+    return [...reached.keys()].map(rel);
+  }));
+  return { each: each.outputs.flat().sort(), crawled: crawled.outputs.flat().sort() };
+}
+"#,
+        Value::Null,
+    );
+    assert_eq!(
+        output(&report).unwrap(),
+        json!({
+            "each": [
+                "[[...slug]]/page.tsx -> [[...slug]]/page.module.css (import)",
+                "[[...slug]]/page.tsx -> [id]/view.tsx (import)",
+                "[id]/view.tsx -> [...rest]/all.ts (import)",
+                "[id]/view.tsx -> config.ts (type)",
+                "layout.tsx -> [[...slug]]/page.tsx (import)",
+                "layout.tsx -> globals.css (import)",
+                "layout.tsx -> types.ts (type)",
+            ],
+            "crawled": [
+                "[...rest]/all.ts",
+                "[[...slug]]/page.module.css",
+                "[[...slug]]/page.tsx",
+                "[id]/view.tsx",
+                "config.ts",
+                "globals.css",
+                "layout.tsx",
+                "types.ts",
+            ],
+        })
+    );
+}
+
 #[test]
 fn a_css_module_imports_nothing_and_its_importers_are_found() {
     let h = harness();

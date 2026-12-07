@@ -93,6 +93,9 @@ pub struct FileSymbols {
     pub references: Vec<SymbolReference>,
     /// `const` bindings that alias another name
     pub aliases: Vec<Alias>,
+    /// Type-position `import("m")` (`type T = import("m").Foo`,
+    /// `typeof import("m")`): the `import(…)` type's range and "m".
+    pub type_imports: Vec<(ByteRange, String)>,
     /// Source content hash (for invalidation)
     pub content_hash: u64,
 }
