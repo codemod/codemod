@@ -6,6 +6,78 @@ mod support;
 use support::{has, Project};
 
 #[test]
+fn fallible_calls_keep_their_targets_with_manifest_only_loading() {
+    let project = Project::new(&[
+        (
+            "rust-toolchain.toml",
+            "[toolchain]\nchannel = \"codemod-fixture-missing-toolchain\"\n",
+        ),
+        (
+            "Cargo.toml",
+            "cargo-features = [\"unknown-codemod-feature\"]\n\
+             [package]\nname = \"fallible-test\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        ),
+        ("src/lib.rs", "mod client;\nmod helper;"),
+        (
+            "src/client.rs",
+            r#"
+use crate::helper::{self, Builder};
+
+pub fn direct() -> Result<(), ()> { helper::check()?; Ok(()) }
+pub async fn awaited(b: Builder) -> Result<(), ()> { b.connect().await?; Ok(()) }
+pub fn built() -> Result<(), ()> { Builder::new()?.build(); Ok(()) }
+pub async fn chained(b: Builder) -> Result<(), ()> { (b.connect().await?).build(); Ok(()) }
+pub fn optional() -> Option<()> { helper::maybe()?.build(); Some(()) }
+pub fn unknown(b: unknown::Result<Builder, ()>) -> Result<(), ()> { b?.build(); Ok(()) }
+"#,
+        ),
+        (
+            "src/helper.rs",
+            r#"
+pub struct Builder;
+type Fallible<T> = Result<T, ()>;
+pub fn check() -> Fallible<()> { Ok(()) }
+pub fn maybe() -> Option<Builder> { Some(Builder) }
+impl Builder {
+    pub fn new() -> Fallible<Self> { Ok(Self) }
+    pub async fn connect(self) -> Fallible<Self> { Ok(self) }
+    pub fn build(self) {}
+}
+"#,
+        ),
+    ]);
+    let client = "src/client.rs";
+    let helper = "src/helper.rs";
+    assert_eq!(
+        project.callees(client, "helper::check()?"),
+        ["src/helper.rs:pub fn check() -> Fallible<()> (direct)"],
+    );
+    assert_eq!(
+        project.callees(client, "b.connect().await?"),
+        ["src/helper.rs:pub async fn connect(self) -> Fallible<Self> (method)"],
+    );
+    for call in [
+        "Builder::new()?.build()",
+        "(b.connect().await?).build()",
+        "helper::maybe()?.build()",
+    ] {
+        assert_eq!(
+            project.callees(client, call),
+            ["src/helper.rs:pub fn build(self) (method)"],
+            "{call}",
+        );
+    }
+    assert_eq!(
+        project.callers(helper, "build(self)"),
+        [
+            "src/client.rs:pub async fn chained(b: Builder) -> Result<(), ()> (method)",
+            "src/client.rs:pub fn built() -> Result<(), ()> (method)",
+            "src/client.rs:pub fn optional() -> Option<()> (method)",
+        ],
+    );
+}
+
+#[test]
 fn conditional_call_candidates_include_inactive_modules_and_impls() {
     for prefix in ["", "cargo-features = [\"unknown-codemod-feature\"]\n"] {
         let manifest = format!(

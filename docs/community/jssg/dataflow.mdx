@@ -817,8 +817,11 @@ no compiler process.
 - **Loading.** In workspace scope the Cargo workspace at the target is loaded with
   `cargo metadata --offline`. If Cargo cannot resolve the workspace, the engine reads local
   manifests so calls and references can still cross crates through unconditional, non-optional
-  path dependencies inside the workspace. This fallback does not resolve registry or Git
-  dependencies or select Cargo features. Without a `Cargo.toml`, each `.rs` file stands alone.
+  path dependencies inside the workspace. If the checkout's toolchain is unavailable, the
+  fallback can use Rust standard library sources (`rust-src`) from an installed toolchain
+  to resolve calls like `client.connect().await?` and `Builder::new()?.build()`. This fallback
+  does not resolve registry or Git dependencies or select Cargo features. Without a `Cargo.toml`,
+  each `.rs` file stands alone.
   Build scripts are not run and procedural macros (derives, attribute macros) are not expanded,
   so code they generate is not seen.
 - **Calls** resolve through `use`, by the receiver's type, and through qualified paths such

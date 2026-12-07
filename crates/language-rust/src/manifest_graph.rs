@@ -3,14 +3,14 @@
 //! Rust name resolution still happens in rust-analyzer, not by matching names.
 
 use cargo_toml::{Manifest, Product};
-use ra_ap_project_model::{ProjectJson, ProjectJsonData};
+use ra_ap_project_model::{ProjectJson, ProjectJsonData, Sysroot};
 use serde_json::{json, Value};
 use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::workspace::{abs, SKIPPED_DIRS};
 
-pub(crate) fn project(manifest: &Path) -> Option<ProjectJson> {
+pub(crate) fn project(manifest: &Path, sysroot: Option<&Sysroot>) -> Option<ProjectJson> {
     let start = manifest.parent()?.canonicalize().ok()?;
     let (root, workspace) = workspace_for(&start)?;
     let base = abs(&root)?;
@@ -140,7 +140,12 @@ pub(crate) fn project(manifest: &Path) -> Option<ProjectJson> {
     if crates.is_empty() {
         return None;
     }
-    let data: ProjectJsonData = serde_json::from_value(json!({"crates": crates})).ok()?;
+    let data: ProjectJsonData = serde_json::from_value(json!({
+        "crates": crates,
+        "sysroot": sysroot.and_then(Sysroot::root).map(|path| path.as_str()),
+        "sysroot_src": sysroot.and_then(Sysroot::rust_lib_src_root).map(|path| path.as_str()),
+    }))
+    .ok()?;
     Some(ProjectJson::new(None, &base, data))
 }
 
