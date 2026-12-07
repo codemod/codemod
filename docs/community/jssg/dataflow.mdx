@@ -217,6 +217,12 @@ That resolves a plain function, an arrow, an export used from another file, an o
 (`{ sign() {} }`, `JWT.sign = function ...`, `JWT["sign"] = ...`) and `class JWT { static sign() {} }`.
 `obj.m = fn` is a value of `m`, so `obj.m()` in another file is a call of `fn`.
 
+For a known JavaScript or TypeScript class instance, call resolution can also follow a
+literal `Object.defineProperty(this, "name", { value })` in the constructor, or the same
+definition in a local helper the constructor passes `this` to. It can follow a getter
+function in the descriptor, including a lazy getter that replaces itself with a data
+property and then returns it. Dynamic property names and unknown receivers do not match.
+
 In JavaScript and TypeScript, `const send = transmit.bind(receiver, prefix); send(body)` still
 calls `transmit`. `prefix` goes to the first parameter and `body` to the second. `receiver` is
 not a positional argument, and `.bind()` itself is not a call of `transmit`. A spread in the

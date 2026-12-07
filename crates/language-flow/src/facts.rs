@@ -271,6 +271,9 @@ pub struct FileFlow {
     /// Class node -> (field name, the field's node). The initializer flows
     /// into the field's node with a `store` edge.
     pub class_fields: FxHashMap<u32, Vec<(Name, u32)>>,
+    /// Class node -> (property name, possible value), for own instance
+    /// properties installed with a statically known descriptor.
+    pub class_descriptor_values: FxHashMap<u32, Vec<(Name, u32)>>,
     /// Class or object literal node -> declared members (not their values).
     pub member_declarations: FxHashMap<u32, Vec<MemberDecl>>,
     pub member_accesses: Vec<MemberAccess>,
@@ -438,6 +441,7 @@ impl FileFlow {
             + lists(&self.binding_stores)
             + lists(&self.class_methods)
             + lists(&self.class_fields)
+            + lists(&self.class_descriptor_values)
             + self.member_accesses.capacity() * size_of::<MemberAccess>()
             + map(self.member_declarations.capacity(), 32)
             + self

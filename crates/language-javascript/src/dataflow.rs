@@ -27,6 +27,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 
+mod property_descriptors;
+
 /// Array, Map and Set methods that change their receiver.
 const MUTATING_METHODS: &[&str] = &[
     "push",
@@ -279,6 +281,7 @@ pub(crate) fn facts_from_semantic(semantic: &Semantic<'_>, content: &str) -> Fil
     builder.collect_bindings();
     builder.collect_types();
     builder.collect_expressions();
+    builder.collect_property_descriptors();
     builder.collect_containers();
     builder.link_callback_returns();
     builder.finish()
