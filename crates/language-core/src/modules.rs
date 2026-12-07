@@ -41,6 +41,9 @@ pub enum ImportKind {
     /// A test-framework module reference: `jest.mock("m")`, `vi.mock`,
     /// `jest.requireActual`, `vi.importActual`, and their siblings.
     Mock,
+    /// `import("m")` in a type: `type T = import("m").Foo`,
+    /// `typeof import("m")`. Type-only: nothing of the module runs.
+    Type,
 }
 
 impl ImportKind {
@@ -52,6 +55,7 @@ impl ImportKind {
             ImportKind::Require => "require",
             ImportKind::Dynamic => "dynamic",
             ImportKind::Mock => "mock",
+            ImportKind::Type => "type",
         }
     }
 }

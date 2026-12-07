@@ -1277,6 +1277,9 @@ impl AccurateAnalyzer {
                             candidates.push((export.range, ImportKind::Export, module.clone()));
                         }
                     }
+                    for (range, module) in &symbols.type_imports {
+                        candidates.push((*range, ImportKind::Type, module.clone()));
+                    }
                 }
                 // `import "./x"`: no binding, so not in the facts.
                 for (range, module) in side_effect_imports(&content) {
@@ -3737,5 +3740,71 @@ console.log(x);
             .unparsed
             .iter()
             .any(|u| u.file_path.ends_with("lib.js")));
+    }
+
+    /// `imports` of a Next.js layout: a CSS module (the file, no symbols),
+    /// route directories with brackets (`[id]`, `[...x]`, `[[...slug]]`)
+    /// and type-position `import()`.
+    #[test]
+    fn imports_reach_css_modules_bracket_dirs_and_type_imports() {
+        let dir = TempDir::new().unwrap();
+        let write = |path: &str, text: &str| {
+            let path = dir.path().join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        write("app/page.module.css", ".box { color: red; }\n");
+        write(
+            "app/[[...slug]]/page.tsx",
+            "export default function Page() { return null; }\n",
+        );
+        write("app/[id]/view.ts", "export const view = 1;\n");
+        write("app/[...rest]/all.ts", "export const all = 1;\n");
+        write("app/types.ts", "export interface Foo { a: number }\n");
+        write("app/config.ts", "export const config = { a: 1 };\n");
+        write(
+            "app/layout.tsx",
+            concat!(
+                "import styles from \"./page.module.css\";\n",
+                "import Page from \"./[[...slug]]/page\";\n",
+                "import { view } from \"./[id]/view\";\n",
+                "export { all } from \"./[...rest]/all\";\n",
+                "type T = import(\"./types\").Foo;\n",
+                "type C = typeof import(\"./config\");\n",
+                "export const x: T | C | null = null;\n",
+                "export const L = () => <div className={styles.box}><Page />{view}</div>;\n",
+            ),
+        );
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        let root = analyzer.canonical_path(dir.path());
+        let mut found: Vec<(String, &str, String)> = analyzer
+            .imports(&dir.path().join("app/layout.tsx"))
+            .into_iter()
+            .map(|import| {
+                let target = import.target.strip_prefix(&root).unwrap();
+                (
+                    target.to_string_lossy().into_owned(),
+                    import.kind.as_str(),
+                    import.specifier,
+                )
+            })
+            .collect();
+        found.sort();
+        let want = |t: &str, k: &'static str, s: &str| (t.to_string(), k, s.to_string());
+        assert_eq!(
+            found,
+            [
+                want("app/[...rest]/all.ts", "export", "./[...rest]/all"),
+                want("app/[[...slug]]/page.tsx", "import", "./[[...slug]]/page"),
+                want("app/[id]/view.ts", "import", "./[id]/view"),
+                want("app/config.ts", "type", "./config"),
+                want("app/page.module.css", "import", "./page.module.css"),
+                want("app/types.ts", "type", "./types"),
+            ]
+        );
+        // The CSS module imports nothing, and layout.tsx imports it.
+        let css = dir.path().join("app/page.module.css");
+        assert!(analyzer.imports(&css).is_empty());
+        assert_eq!(analyzer.importers(&css).files.len(), 1);
     }
 }

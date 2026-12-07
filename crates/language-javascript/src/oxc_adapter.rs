@@ -9,8 +9,9 @@ use language_core::{ByteRange, SymbolKind};
 use oxc::allocator::Allocator;
 use oxc::ast::ast::{
     Declaration, ExportDefaultDeclarationKind, ExportNamedDeclaration, ImportDeclaration,
-    ImportDeclarationSpecifier, ModuleDeclaration,
+    ImportDeclarationSpecifier, ModuleDeclaration, TSLiteral, TSType,
 };
+use oxc::ast::AstKind;
 use oxc::parser::Parser;
 use oxc::semantic::{SemanticBuilder, SymbolFlags};
 use oxc::span::{GetSpan, SourceType, Span};
@@ -94,6 +95,20 @@ pub fn analyze(
                 symbol_id: symbol_id.index() as u32,
                 range: span_to_byte_range(ref_span),
             });
+        }
+    }
+
+    // `import("m")` in a type names a module without a binding or a value.
+    for node in semantic.nodes().iter() {
+        let AstKind::TSImportType(import) = node.kind() else {
+            continue;
+        };
+        if let TSType::TSLiteralType(literal) = &import.argument {
+            if let TSLiteral::StringLiteral(source) = &literal.literal {
+                file_symbols
+                    .type_imports
+                    .push((span_to_byte_range(import.span), source.value.to_string()));
+            }
         }
     }
 

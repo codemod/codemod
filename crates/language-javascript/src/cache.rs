@@ -82,6 +82,9 @@ pub struct FileSymbols {
     pub exports: Vec<ExportedSymbol>,
     /// All references in this file
     pub references: Vec<SymbolReference>,
+    /// Type-position `import("m")` (`type T = import("m").Foo`,
+    /// `typeof import("m")`): the `import(…)` type's range and "m".
+    pub type_imports: Vec<(ByteRange, String)>,
     /// Source content hash (for invalidation)
     pub content_hash: u64,
 }
