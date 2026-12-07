@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 
 import { current } from "./context.mts";
 import { createTasks } from "./orchestrator.mts";
+import { createRepo } from "./repo-core.mts";
 import type { Callback, Duration, Json, Runtime } from "./orchestrator.mts";
 
 export {
@@ -62,6 +63,13 @@ export function sleep(duration: Duration): Promise<Json> {
 export function waitForEvent(name: string, options?: { timeout?: Duration }): Promise<Json> {
   return body("waitForEvent()").waitForEvent(name, options);
 }
+
+/**
+ * Lookups over the target, each one step (`js/repo.ts` in the engine). Here
+ * their callbacks run in place: `grep`, `outline` and `def` by name work;
+ * the semantic lookups need the CLI, as `codemod/semantic` does.
+ */
+export const repo = createRepo({ step, forEachFile });
 
 /** @internal */
 export function __evaluate(kind: string, expression: string, scope: unknown): unknown {

@@ -14,6 +14,7 @@
       "codemod-internal:semver": ["./semver.ts"],
       "codemod-internal:dependencies": ["./dependencies.ts"],
       "codemod-internal:ask": ["./ask.ts"],
+      "codemod-internal:repo": ["./repo.ts"],
       "codemod/workflow": ["./workflow.ts"]
     },
     "noEmit": true,

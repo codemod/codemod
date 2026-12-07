@@ -179,6 +179,10 @@ pub(crate) fn isolate_modules() -> Vec<(String, String)> {
             "node:child_process".to_string(),
             crate::js::child_process_module().to_string(),
         ),
+        (
+            crate::repo::REPO_MODULE.to_string(),
+            crate::js::repo_module().to_string(),
+        ),
         (V1_MODULE.to_string(), crate::js::v1_module().to_string()),
         (
             V1_WORKFLOW_MODULE.to_string(),

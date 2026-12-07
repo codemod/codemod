@@ -16,6 +16,7 @@ import {
   step,
   waitForEvent,
   WorkflowFailure,
+  repo,
   type AstGrepFileMatches,
   type AstGrepHandler,
   type ShardResult,
@@ -478,4 +479,22 @@ export async function failing() {
   const error = new Error() as WorkflowFailure;
   expectType<Equal<typeof error.exitCode, number>>(true);
   return report;
+}
+
+export async function repoLookups() {
+  const hits = await repo.grep("TODO", { glob: "src/**", max: 50 });
+  expectType<Equal<(typeof hits)[number]["line"], number>>(true);
+  expectType<Equal<typeof hits.total, number>>(true);
+  const callers = await repo.callers("fetchUser", { exclude: "**/*.test.ts" });
+  expectType<Equal<(typeof callers)[number]["caller"], string | undefined>>(true);
+  expectType<Equal<typeof callers.meta.notes, readonly string[]>>(true);
+  const refs = await repo.refs("src/api.ts:3");
+  const defs = await repo.def("fetchUser");
+  const outline = await repo.outline("src/api.ts");
+  expectType<Equal<(typeof outline)[number]["depth"], number>>(true);
+  // @ts-expect-error a query is a string
+  await repo.refs(3);
+  // @ts-expect-error grep has no `language` option
+  await repo.grep("x", { language: "tsx" });
+  return { refs: refs.length, defs: defs.meta.total };
 }

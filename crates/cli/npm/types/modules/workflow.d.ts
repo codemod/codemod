@@ -1284,6 +1284,140 @@ declare module "codemod:workflow" {
 
   /** The run is paused at an approval. */
   export class AwaitingApprovalError extends Error {}
+
+  /** Files a `repo` lookup walks: globs relative to the target. */
+  export interface RepoScope {
+    /** Files to look in (default: every JS/TS/Python file; for `grep`, every file). */
+    readonly glob?: string | readonly string[];
+    /** More globs to leave out, besides `node_modules` and `.git`. */
+    readonly exclude?: string | readonly string[];
+  }
+
+  /** What `repo.grep` takes besides its pattern. */
+  export interface RepoGrepOptions extends RepoScope {
+    /** Treat the pattern as a regular expression (default: plain text). */
+    readonly regex?: boolean;
+    readonly ignoreCase?: boolean;
+    /** The most lines to return (default 200); `total` counts them all. */
+    readonly max?: number;
+  }
+
+  /** A line `repo.grep` matched. */
+  export interface RepoGrepMatch {
+    readonly path: string;
+    /** 1-based. */
+    readonly line: number;
+    /** The line, trimmed, at most 200 characters. */
+    readonly text: string;
+  }
+
+  /** What `repo.def`, `repo.refs` and `repo.callers` take besides the query. */
+  export interface RepoLookupOptions extends RepoScope {
+    /** The most rows to return (default 1000); `meta.total` counts them all. */
+    readonly max?: number;
+  }
+
+  /** A place `repo.def`, `repo.refs` or `repo.callers` found. */
+  export interface RepoLookupRow {
+    readonly path: string;
+    /** 1-based. */
+    readonly line: number;
+    /** 1-based. */
+    readonly col: number;
+    /** The line, trimmed. */
+    readonly text: string;
+    /**
+     * `repo.def`: the declaration's syntax kind by name (`function_declaration`,
+     * ...), or `same-file`, `other-file` or `import-binding` at a location.
+     * `repo.refs`/`repo.callers`: `definition`, `import`, `export`, `call`,
+     * `jsx`, `extends`, `type`, `decorator` or `ref`; `text` and `text-call`
+     * for whole-word text matches, when the analysis found none.
+     */
+    readonly kind: string;
+    /** The function a call is in (`Class.method`, or `<module>`). */
+    readonly caller?: string;
+    /** The local name of an aliased import (`import { x as alias }`). */
+    readonly alias?: string;
+    /** How a reference was reached, e.g. `alias y` for a use of a Python alias. */
+    readonly via?: string;
+    /** Which declaration (`path:line`) it refers to, when the name has several. */
+    readonly of?: string;
+    /** `repo.def` at a location: the name the definition is exported under. */
+    readonly exportName?: string | null;
+  }
+
+  /** How a `repo` lookup was answered. */
+  export interface RepoLookupMeta {
+    readonly query: string;
+    readonly by: "name" | "location";
+    /** The declarations looked up (by name), or the identifier at the location. */
+    readonly declarations: readonly JsonValue[];
+    /** Rows found, before `max`. */
+    readonly total: number;
+    /** How far the answer reaches, e.g. `cross-file (semantic)`. */
+    readonly scope: string;
+    /** What the answer may miss, and why. */
+    readonly notes: readonly string[];
+  }
+
+  /** One declaration in `repo.outline`. */
+  export interface RepoOutlineEntry {
+    readonly line: number;
+    /** 0 at the top level, 1 for a class member. */
+    readonly depth: number;
+    readonly kind: string;
+    readonly name: string;
+    /** The declaration's first line. */
+    readonly text: string;
+  }
+
+  /**
+   * Lookups over the target from the workflow body, each one step (recorded,
+   * replayed on resume, shown in the run's events). JavaScript, TypeScript and
+   * Python; `grep` reads any text file. Paths are relative to the target, and
+   * `node_modules` and `.git` are left out. A query is a name (`"fetchUser"`) or
+   * a place, `"src/app.ts:12"`, `"src/app.ts:12:8"` or `"src/app.ts:12:fetchUser"`.
+   *
+   * ```ts
+   * const sites = await repo.callers("fetchUser");
+   * const todos = await repo.grep("TODO", { glob: "src/**" });
+   * ```
+   *
+   * Call them from the workflow body, not inside a step or `forEachFile`
+   * callback. On the Node.js host `refs`, `callers` and `def` at a place need
+   * the codemod CLI, as `codemod/semantic` does.
+   */
+  export const repo: {
+    /**
+     * Where a name is declared (function, class, method, variable, interface,
+     * type, enum), by name: syntax only, every file. At a place it follows
+     * imports to the declaration (semantic).
+     */
+    def(
+      query: string,
+      options?: RepoLookupOptions,
+    ): Promise<RepoLookupRow[] & { readonly meta: RepoLookupMeta }>;
+    /**
+     * Every reference to a symbol across files (semantic: follows imports,
+     * aliases, re-exports and barrels; skips unrelated locals of the same name).
+     */
+    refs(
+      query: string,
+      options?: RepoLookupOptions,
+    ): Promise<RepoLookupRow[] & { readonly meta: RepoLookupMeta }>;
+    /** References in call position (`f()`, `obj.f()`, `new F()`, `<F />`), with the calling function. */
+    callers(
+      query: string,
+      options?: RepoLookupOptions,
+    ): Promise<RepoLookupRow[] & { readonly meta: RepoLookupMeta }>;
+    /** The declarations of one file, classes with their members. */
+    outline(path: string): Promise<RepoOutlineEntry[]>;
+    /** Matching lines across files, sorted by path and line. */
+    grep(
+      pattern: string,
+      options?: RepoGrepOptions,
+    ): Promise<RepoGrepMatch[] & { readonly total: number; readonly truncated: boolean }>;
+  };
 }
 
 /**

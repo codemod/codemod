@@ -35,6 +35,13 @@ writeIfChanged(
     readFileSync(here("../../../workflow/src/js/ask.ts"), "utf8"),
 );
 writeIfChanged(
+  here("../src/runtime/repo-core.mts"),
+  GENERATED.replace("orchestrator.ts", "repo.ts") +
+    readFileSync(here("../../../workflow/src/js/repo.ts"), "utf8")
+      .replace('from "codemod/ast-grep"', 'from "./ast-grep.mts"')
+      .replace('from "codemod/semantic"', 'from "./semantic.mts"'),
+);
+writeIfChanged(
   here("../src/runtime/orchestrator-version.mts"),
   `${GENERATED}/** Identifies the orchestrator source this package was built from. */\nexport const ORCHESTRATOR_VERSION = "${version}";\n`,
 );

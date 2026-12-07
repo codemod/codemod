@@ -1271,6 +1271,12 @@ pub fn build(file: &str, source: &str) -> Result<Built, BuildError> {
     let main =
         strip_types(file, &main, true).map_err(|message| error_at(file, source, 0, message))?;
 
+    // `repo` of `codemod/workflow` hands forEachFile built-in callbacks.
+    if crate::repo::may_use_repo(source) {
+        crate::repo::add_callbacks(&mut callbacks)
+            .map_err(|message| error_at(file, source, 0, message))?;
+    }
+
     Ok(Built {
         deprecated: deprecated_imports(source),
         main,

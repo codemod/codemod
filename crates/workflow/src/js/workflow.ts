@@ -5,6 +5,7 @@
 
 import { createRuntime } from "codemod-internal:orchestrator";
 import type { Outcome } from "codemod-internal:orchestrator";
+import { createRepo } from "codemod-internal:repo";
 
 export {
   AwaitingApprovalError,
@@ -84,3 +85,6 @@ export const {
   sleep,
   waitForEvent,
 } = runtime;
+
+/** Lookups over the target, each one step: `await repo.refs("fetchUser")`. */
+export const repo = createRepo({ step: runtime.step, forEachFile: runtime.forEachFile });

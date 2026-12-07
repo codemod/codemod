@@ -32,6 +32,7 @@ generated/
 /crates/cli/npm/src/runtime/orchestrator-version.mts
 /crates/cli/npm/src/runtime/jssg-compat.mts
 /crates/cli/npm/src/runtime/ask-core.mts
+/crates/cli/npm/src/runtime/repo-core.mts
 
 # Environment files
 **.env

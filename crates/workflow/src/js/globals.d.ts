@@ -94,3 +94,9 @@ declare module "codemod/ast-grep" {
   const sg: unknown;
   export default sg;
 }
+
+/** What `repo.ts` uses of `codemod/semantic` (crates/cli/npm/types/semantic.d.ts). */
+declare module "codemod/semantic" {
+  // eslint-disable-next-line typescript-eslint/no-explicit-any -- the symbol lookups
+  export function symbols(language: string): any;
+}

@@ -814,6 +814,7 @@ pub(crate) fn execute(built: &Built, run: Arc<RunContext>) -> Result<Ending, Run
         .with_module(AST_GREP_MODULE)
         .with_module(ORCHESTRATOR_MODULE)
         .with_module(SEMVER_MODULE)
+        .with_module(crate::repo::REPO_MODULE)
         .with_module(crate::tasks::isolate::ASK_MODULE);
     let mut builtin_sources = BuiltinLoader::default()
         .with_module(FLOW_MODULE, crate::js::workflow_module())
@@ -824,6 +825,7 @@ pub(crate) fn execute(built: &Built, run: Arc<RunContext>) -> Result<Ending, Run
         .with_module(crate::tasks::isolate::ASK_MODULE, crate::js::ask_module())
         .with_module(ORCHESTRATOR_MODULE, crate::js::orchestrator())
         .with_module(SEMVER_MODULE, crate::js::semver_module())
+        .with_module(crate::repo::REPO_MODULE, crate::js::repo_module())
         .with_module(PATH_SHIM_MODULE, include_str!("js/path.js"));
     // Steps of workflow.yaml that workflow.ts has no public function for:
     // only the translation of a workflow.yaml imports them.

@@ -42,3 +42,10 @@ export const codemod = bodyOnly("codemod");
 export const approval = bodyOnly("approval");
 export const choose = bodyOnly("choose");
 export const fail = bodyOnly("fail");
+export const repo = Object.freeze({
+  def: bodyOnly("repo.def"),
+  refs: bodyOnly("repo.refs"),
+  callers: bodyOnly("repo.callers"),
+  outline: bodyOnly("repo.outline"),
+  grep: bodyOnly("repo.grep"),
+});

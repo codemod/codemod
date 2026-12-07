@@ -32,6 +32,7 @@ pub mod interaction;
 mod js;
 pub mod params;
 pub mod redact;
+mod repo;
 mod run;
 mod tasks;
 mod write_gate;

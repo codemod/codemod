@@ -120,6 +120,12 @@ javascript! {
     pub(crate) fn v1_module = include_str!("js/v1.ts"), "v1.ts"
 }
 javascript! {
+    /// `codemod-internal:repo`, in the body and isolates: `repo` of
+    /// `codemod/workflow`, and the per-file functions its built-in
+    /// callbacks run (crates/workflow/src/repo.rs).
+    pub(crate) fn repo_module = include_str!("js/repo.ts"), "repo.ts"
+}
+javascript! {
     /// Replay-safe globals of the workflow body; a script, not a module.
     pub(crate) fn body_globals = include_str!("js/body_globals.ts"), "body_globals.ts"
 }
