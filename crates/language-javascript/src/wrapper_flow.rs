@@ -514,6 +514,173 @@ export function spread() { return unknown(404); }
 }
 
 #[test]
+fn calls_through_a_closed_local_entry_map_preserve_the_key_and_argument_positions() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.js");
+    let src = r#"
+function review(owner, input) { return input; }
+function decoy() {}
+const actions = { review, spare: decoy };
+const mapped = Object.fromEntries(Object.entries(actions).map(([k, f]) => [k, f.bind(null, 41)]));
+function handle(prefix, actions, input) { const { review: invoke } = actions; return invoke(input); }
+const run = handle.bind(null, 99, mapped);
+run("request");
+function literal({ review: cb }) { return cb(); }
+literal({ review: decoy });
+function unknown({ review: other }) { return other(); }
+unknown(Object.fromEntries(Object.entries({review, ...opaque}).map(([k, f]) => [k, f.bind(null, 42)])));
+function changed({ review: mutated }) { return mutated(); }
+const writable = { review };
+writable.review = decoy;
+changed(Object.fromEntries(Object.entries(writable).map(([k, f]) => [k, f.bind(null, 43)])));
+function rekeyed({ review: renamed }) { return renamed(); }
+rekeyed(Object.fromEntries(Object.entries({review}).map(([k, f]) => ["alias", f.bind(null, 44)])));
+"#;
+    fs::write(&path, src).unwrap();
+    let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+    let callers = |name| {
+        call_sites(
+            &analyzer
+                .call_graph(
+                    &path,
+                    src,
+                    text_range(src, name),
+                    CallGraphOptions {
+                        direction: CallGraphDirection::Callers,
+                        ..Default::default()
+                    },
+                )
+                .unwrap(),
+        )
+    };
+    assert_eq!(callers("review"), ["app.js:invoke(input)"]);
+    assert_eq!(callers("decoy"), ["app.js:cb()"]);
+    let owner = hops(&flow(
+        &analyzer,
+        &path,
+        src,
+        text_range(src, "owner"),
+        FlowDirection::Backward,
+        true,
+    ));
+    assert_eq!(
+        owner
+            .iter()
+            .filter_map(|h| h.index.map(|i| (i, h.text.as_str())))
+            .collect::<Vec<_>>(),
+        [(0, "41")]
+    );
+    let input = hops(&flow(
+        &analyzer,
+        &path,
+        src,
+        text_range(src, "input"),
+        FlowDirection::Backward,
+        true,
+    ));
+    assert_eq!(
+        input
+            .iter()
+            .filter_map(|h| h.index.map(|i| (i, h.text.as_str())))
+            .collect::<Vec<_>>(),
+        [(1, "input")]
+    );
+    let forwarded = hops(&flow(
+        &analyzer,
+        &path,
+        src,
+        text_range(src, r#""request""#),
+        FlowDirection::Forward,
+        true,
+    ));
+    assert_eq!(
+        forwarded
+            .iter()
+            .filter_map(|h| h.index.map(|i| (i, h.text.as_str())))
+            .collect::<Vec<_>>(),
+        [(2, "input")]
+    );
+}
+
+#[test]
+fn bound_this_projects_the_original_receiver_without_invoking_registration() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.js");
+    let src = r#"
+function make() { return class Job { constructor() {} issue() {} static validate() {} }; }
+class Service { #job; get Job() { this.#job ||= make(); return this.#job; } }
+class Decoy { issue() {} }
+const service = new Service(), decoy = { Job: Decoy };
+function fromContext(ctx) {
+    const task = new ctx.service.Job();
+    task.issue();
+    ctx.service.Job.validate();
+}
+fromContext({service});
+function opaqueContext(ctx) { new ctx.service.Job().issue(); }
+function render() { const { Job } = this; return new Job().issue("bound"); }
+const once = render.bind(service);
+const twice = once.bind(decoy);
+twice.call(decoy);
+function explicit() { const { Job } = this; return new Job().issue("explicit"); }
+explicit.call(decoy);
+function register() { const { Job } = this; return new Job().issue("registered"); }
+const held = register.bind(service);
+function construction() { const { Job } = this; return new Job().issue("constructed"); }
+const construct = construction.bind(service);
+new construct();
+"#;
+    fs::write(&path, src).unwrap();
+    let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+    let callers = |name: ByteRange| {
+        call_sites(
+            &analyzer
+                .call_graph(
+                    &path,
+                    src,
+                    name,
+                    CallGraphOptions {
+                        direction: CallGraphDirection::Callers,
+                        ..Default::default()
+                    },
+                )
+                .unwrap(),
+        )
+    };
+    assert_eq!(
+        callers(ident_ranges(src, "issue")[0]),
+        [r#"app.js:new Job().issue("bound")"#, "app.js:task.issue()"]
+    );
+    assert_eq!(
+        callers(ident_ranges(src, "issue")[1]),
+        [r#"app.js:new Job().issue("explicit")"#]
+    );
+    assert_eq!(
+        callers(text_range(src, "validate")),
+        ["app.js:ctx.service.Job.validate()"]
+    );
+    assert_eq!(callers(text_range(src, "register")), Vec::<String>::new());
+    let render = src.find("function render").unwrap();
+    let receiver = text_range(&src[render..], "this");
+    let backward = hops(&flow(
+        &analyzer,
+        &path,
+        src,
+        ByteRange::new(render as u32 + receiver.start, render as u32 + receiver.end),
+        FlowDirection::Backward,
+        true,
+    ));
+    assert_eq!(
+        backward
+            .iter()
+            .filter(|h| h.via == "receiver")
+            .map(|h| h.text.as_str())
+            .collect::<Vec<_>>(),
+        ["service"]
+    );
+}
+
+#[test]
 fn projects_only_the_selected_object_or_namespace_entry() {
     let dir = tempfile::tempdir().unwrap();
     let lib = dir.path().join("lib.js");

@@ -47,6 +47,44 @@ const walk = (reached) =>
     .map(([node, edge]) => nameOf(node) + ":" + edge.via + ":" + depthOf(reached, node))
     .sort();
 
+onFile("wrappers.js", () => {
+  test("a bound local entry only reaches the selected callable and positional inputs", (root) => {
+    const { callers, callees } = callGraph("javascript");
+    const call = find(root, "launch(message)");
+    const fn = find(root, "function fire($$$) { $$$ }");
+    equal((callees.get(call) ?? []).map((e) => e.node.equals(fn)), [true]);
+    equal((callers.get(fn) ?? []).map((e) => e.site.equals(call)), [true]);
+    const { returns } = dataflow("javascript");
+    for (const [parameter, index, text] of [
+      ["owner", 0, '"captured"'],
+      ["message", 1, "message"],
+    ]) {
+      const param = fn.field("parameters").children().find((n) => n.text() === parameter);
+      equal(
+        (returns.get(param) ?? []).filter((e) => e.crossing === "out")
+          .map((e) => [e.node.text(), e.index]),
+        [[text, index]],
+      );
+    }
+  });
+
+  test("binding this resolves a destructured class getter only on the known receiver", (root) => {
+    const { callees, callers } = callGraph("javascript");
+    const issue = root.root().findAll({ rule: { kind: "method_definition" } })
+      .find((n) => n.field("name")?.text() === "issue");
+    const call = find(root, 'new Job().issue("rendered")');
+    equal((callees.get(call) ?? []).map((e) => e.node.equals(issue)), [true]);
+    equal((callers.get(issue) ?? []).map((e) => e.site.equals(call)), [true]);
+    equal(callees.get(find(root, 'new ctx.service.Job().issue("unresolved")')) ?? [], []);
+    const capture = argOf(root, "render.bind(receiver)");
+    const { calls } = dataflow("javascript");
+    equal(
+      (calls.get(capture) ?? []).filter((e) => e.via === "receiver").map((e) => e.node.text()),
+      ["this"],
+    );
+  });
+});
+
 onFile("server.js", () => {
   const handler = (root) => root.root().find({ rule: { kind: "function_declaration" } });
   // query("select … " + id, limit): limit is assigned 10, then Number(req.query.limit).

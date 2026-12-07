@@ -229,6 +229,9 @@ In JavaScript and TypeScript, `const send = transmit.bind(receiver, prefix); sen
 calls `transmit`. `prefix` goes to the first parameter and `body` to the second. `receiver` is
 not a positional argument, and `.bind()` itself is not a call of `transmit`. A spread in the
 bound arguments can leave the call target known without a positional data-flow edge.
+When the bound function runs, an ordinary function's `this` can come from `receiver`,
+including through `const { method } = this`. A second bind cannot replace that receiver,
+and `new` does not use it.
 For a resolved `fn.call(receiver, first, second)`, the arguments after `receiver` flow to
 `fn`'s parameters. `fn.apply(receiver, [first, second])` does the same for a dense array
 literal with no spreads. What the call passes as `receiver` can flow to `this` in an ordinary
@@ -241,7 +244,8 @@ parameter such as `function run({ send: transmit })` can follow the `send` entry
 on other objects do not link. The lookup doesn't guess entries for dynamic maps, computed keys,
 or object spreads. It can also project through
 `Object.fromEntries(Object.entries(ns).map(([key, fn]) => [key, fn.bind(receiver, prefix)]))`
-when `ns` is a namespace import and the map preserves each key.
+when the map preserves each key and `ns` is a namespace import, a plain object literal,
+or a local object literal used only as the input to `Object.entries`.
 
 Crawled together, a value that goes into a function comes back out only to the call it went in by:
 with `const a = identity(req.body)` and `const b = identity("literal")` in two places, a crawl from

@@ -5,7 +5,8 @@
 //! import/re-export resolution that answers go-to-definition.
 
 use crate::facts::{
-    Accessor, CallFact, CalleeFact, DeclaredType, FileFlow, MemberAccess, Name, TypeName,
+    Accessor, BoundEntriesSource, CallFact, CalleeFact, DeclaredType, FileFlow, MemberAccess, Name,
+    TypeName,
 };
 use crate::inputs::{
     parameter_inputs, project_arguments, with_parameter_projection, without_parameter_inputs,
@@ -450,9 +451,43 @@ pub(crate) struct ArgumentSite {
     pub node: u32,
 }
 
-/// None for a bind with a spread: identity is known, positions are not.
-type BoundArgs = Option<Vec<ArgumentSite>>;
-type Invocation = (PathBuf, u32, CallEdgeKind, BoundArgs, ArgumentMode);
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) struct BoundCall {
+    /// None for a bind with a spread: identity is known, positions are not.
+    pub(crate) args: Option<Vec<ArgumentSite>>,
+    /// The receiver from the first bind, even if the function is bound again.
+    pub(crate) receiver: Option<ArgumentSite>,
+}
+
+impl Default for BoundCall {
+    fn default() -> Self {
+        Self {
+            args: Some(Vec::new()),
+            receiver: None,
+        }
+    }
+}
+
+impl BoundCall {
+    pub(crate) fn receiver_at(
+        &self,
+        path: &Path,
+        call: &CallFact,
+        mode: ArgumentMode,
+    ) -> Option<ArgumentSite> {
+        if call.is_new {
+            return None;
+        }
+        self.receiver.clone().or_else(|| {
+            Some(ArgumentSite {
+                path: path.to_path_buf(),
+                node: mode.receiver(call)?,
+            })
+        })
+    }
+}
+
+type Invocation = (PathBuf, u32, CallEdgeKind, BoundCall, ArgumentMode);
 
 /// Argument syntax is interpreted after resolving the target: an ordinary
 /// method named `apply` or `call` keeps its original positional arguments.
@@ -491,9 +526,9 @@ pub(crate) enum Origin {
     Namespace(PathBuf, String),
     /// A parameter with known incoming sites when a property is read on it.
     Parameter(PathBuf, Arc<FileFlow>, u32),
-    /// Entries of a namespace mapped to bound functions, projected by key.
-    BoundNamespace(PathBuf, Arc<FileFlow>, u32),
-    Bound(Box<Origin>, BoundArgs),
+    /// Entries of a namespace or object mapped to bound functions, projected by key.
+    BoundEntries(PathBuf, Arc<FileFlow>, u32),
+    Bound(Box<Origin>, BoundCall),
     /// A value of a declared type that is not a class (an interface, a type
     /// literal, a function type): index into `type_decls`.
     Type(PathBuf, Arc<FileFlow>, u32),
@@ -541,8 +576,8 @@ pub(crate) fn origins(
         }
         match node.kind {
             FlowNodeKind::Call => {
-                if flow.bound_namespaces.contains_key(&current) {
-                    out.push(Origin::BoundNamespace(
+                if flow.bound_entries.contains_key(&current) {
+                    out.push(Origin::BoundEntries(
                         path.to_path_buf(),
                         Arc::clone(flow),
                         current,
@@ -1490,12 +1525,22 @@ fn is_function(origin: &Origin) -> bool {
 }
 
 fn bind_origin(origin: Origin, path: &Path, call: &CallFact) -> Option<Origin> {
-    let (value, earlier) = match origin {
+    let (value, mut bound) = match origin {
         Origin::Bound(value, earlier) => (value, earlier),
-        origin if is_function(&origin) || is_class(&origin) => (Box::new(origin), Some(Vec::new())),
+        origin if is_function(&origin) || is_class(&origin) => (
+            Box::new(origin),
+            BoundCall {
+                receiver: ArgumentMode::Call.receiver(call).map(|node| ArgumentSite {
+                    path: path.to_path_buf(),
+                    node,
+                }),
+                ..BoundCall::default()
+            },
+        ),
         _ => return None,
     };
-    let bound = earlier
+    bound.args = bound
+        .args
         .filter(|_| call.arg_names.is_empty())
         .map(|mut args| {
             args.extend(call.args.iter().skip(1).map(|&node| ArgumentSite {
@@ -1650,18 +1695,27 @@ fn member_origins(
                 }
             }
         }),
-        Origin::BoundNamespace(path, flow, node) => {
-            let Some(map) = flow.bound_namespaces.get(node) else {
-                return;
-            };
-            let Some((target, range)) = host.resolve_import(path, &map.module, property) else {
+        Origin::BoundEntries(path, flow, node) => {
+            let Some(map) = flow.bound_entries.get(node) else {
                 return;
             };
             let Some(call) = flow.call_by_node.get(&map.bind) else {
                 return;
             };
             let mut found = Vec::new();
-            origins_at(host, &target, range, &mut seen.clone(), &mut found);
+            let mut seen = seen.clone();
+            match &map.source {
+                BoundEntriesSource::Namespace(module) => {
+                    if let Some((target, range)) = host.resolve_import(path, module, property) {
+                        origins_at(host, &target, range, &mut seen, &mut found);
+                    }
+                }
+                BoundEntriesSource::Object(object) => {
+                    if let Some(value) = object_entry(flow, *object, property) {
+                        origins(host, path, flow, value, &mut seen, &mut found);
+                    }
+                }
+            }
             out.extend(
                 found
                     .into_iter()
@@ -1768,6 +1822,14 @@ fn member_origins(
             }
         }
     }
+}
+
+pub(crate) fn object_entry(flow: &FileFlow, object: u32, property: &str) -> Option<u32> {
+    flow.object_members
+        .get(&object)?
+        .iter()
+        .rev()
+        .find_map(|(name, value)| (&**name == property).then_some(*value))
 }
 
 /// The unique declared member a property access points at. Unlike callee
@@ -1901,7 +1963,7 @@ pub(crate) fn member_owners(
             Origin::Namespace(_, _)
             | Origin::Signature { .. }
             | Origin::Parameter(..)
-            | Origin::BoundNamespace(..)
+            | Origin::BoundEntries(..)
             | Origin::Bound(..) => partial = true,
         }
     }
@@ -2215,7 +2277,7 @@ fn member_functions(
     host: &dyn FlowHost,
     origin: &Origin,
     property: &str,
-    out: &mut Vec<(PathBuf, u32, BoundArgs)>,
+    out: &mut Vec<(PathBuf, u32, BoundCall)>,
 ) {
     let mut found = Vec::new();
     member_origins(host, origin, property, &mut HashSet::new(), &mut found);
@@ -2227,11 +2289,11 @@ fn member_functions(
 fn invocation_functions(
     host: &dyn FlowHost,
     origin: &Origin,
-    out: &mut Vec<(PathBuf, u32, BoundArgs)>,
+    out: &mut Vec<(PathBuf, u32, BoundCall)>,
 ) {
     let args = match origin {
         Origin::Bound(_, args) => args.clone(),
-        _ => Some(Vec::new()),
+        _ => BoundCall::default(),
     };
     let mut functions = Vec::new();
     functions_of(host, origin, &mut functions);
@@ -2289,7 +2351,7 @@ pub(crate) fn invocations(
         resolved.dedup();
         return resolved
             .into_iter()
-            .map(|(p, f, via)| (p, f, via, Some(Vec::new()), ArgumentMode::Direct))
+            .map(|(p, f, via)| (p, f, via, BoundCall::default(), ArgumentMode::Direct))
             .collect();
     }
     let mut functions = Vec::new();
@@ -2381,15 +2443,16 @@ pub(crate) fn invocations(
                         let mut targets = Vec::new();
                         invocation_functions(host, origin, &mut targets);
                         let can_map = is_function(origin) && !matches!(origin, Origin::Bound(..));
-                        indirect.extend(targets.into_iter().map(|(p, f, args)| {
+                        indirect.extend(targets.into_iter().map(|(p, f, mut bound)| {
                             let (args, mode) = if !host.parameter_inputs() {
-                                (args, ArgumentMode::Direct)
+                                (bound, ArgumentMode::Direct)
                             } else if !can_map {
                                 // `.call` cannot override a bound receiver. Keep
                                 // existing graph targets without inventing flow.
-                                (None, ArgumentMode::Direct)
+                                bound.args = None;
+                                (bound, ArgumentMode::Direct)
                             } else {
-                                (args, mode)
+                                (bound, mode)
                             };
                             (p, f, CallEdgeKind::Method, args, mode)
                         }));
@@ -2410,7 +2473,7 @@ pub(crate) fn invocations(
                                 path,
                                 function,
                                 CallEdgeKind::Type,
-                                Some(Vec::new()),
+                                BoundCall::default(),
                                 ArgumentMode::Direct,
                             )
                         })
@@ -2440,7 +2503,7 @@ pub(crate) fn invocations(
                 functions.extend(
                     constructors
                         .into_iter()
-                        .map(|(p, f)| (p, f, Some(Vec::new()))),
+                        .map(|(p, f)| (p, f, BoundCall::default())),
                 );
             }
             CallEdgeKind::Constructor
@@ -2524,7 +2587,7 @@ fn callback_targets_local(
                     .get_or_insert_with(|| invocations(host, path, flow, call, true))
                     .iter()
                     .any(|(target_path, target, _, args, mode)| {
-                        args.as_ref().is_some_and(|args| {
+                        args.args.as_ref().is_some_and(|args| {
                             mode.args(flow, call).is_some_and(|actual| {
                                 actual.iter().enumerate().any(|(position, &node)| {
                                     node == argument
@@ -2568,7 +2631,7 @@ pub(crate) fn bind_invocations(
     path: &Path,
     flow: &Arc<FileFlow>,
     call: &CallFact,
-) -> Vec<(PathBuf, u32, BoundArgs)> {
+) -> Vec<(PathBuf, u32, BoundCall)> {
     let Some(object) = bind_receiver(host, flow, call) else {
         return Vec::new();
     };
@@ -3639,7 +3702,7 @@ type WalkAt = (usize, u32, CallContext);
 type StepRef = (usize, u32);
 /// A queued node: where, depth, and the step it was reached by.
 type Queued = (WalkAt, u32, Option<StepRef>);
-type WalkTarget = (usize, u32, BoundArgs, ArgumentMode);
+type WalkTarget = (usize, u32, BoundCall, ArgumentMode);
 /// A step to report: file, node, via, index, boundary, keep walking from
 /// it, and the call its function was entered through.
 type NextStep = (
@@ -3802,6 +3865,20 @@ impl<'h> Walk<'h> {
             })
             .collect()
     }
+
+    fn receivers(&self, file: usize, function: u32) -> Vec<u32> {
+        receiver_nodes(&self.files[file].flow, function)
+    }
+}
+
+pub(crate) fn receiver_nodes(flow: &FileFlow, function: u32) -> Vec<u32> {
+    let mut receivers: Vec<_> = flow
+        .explicit_this
+        .iter()
+        .filter_map(|(&node, &owner)| (owner == function).then_some(node))
+        .collect();
+    receivers.sort_unstable();
+    receivers
 }
 
 /// [`data_flow`] with `interprocedural: true`.
@@ -3919,12 +3996,9 @@ fn data_flow_interprocedural(
                         .filter(|(to_file, target, _, _)| *to_file == file && *target == function)
                         .filter_map(|(_, _, bound, mode)| {
                             let Some(position) = position else {
-                                return Some(ArgumentSite {
-                                    path: walk.files[site_file].path.clone(),
-                                    node: mode.receiver(call)?,
-                                });
+                                return bound.receiver_at(&walk.files[site_file].path, call, mode);
                             };
-                            let bound = bound?;
+                            let bound = bound.args?;
                             if let Some(input) = bound.get(position as usize) {
                                 return Some(input.clone());
                             }
@@ -4007,38 +4081,66 @@ fn data_flow_interprocedural(
                     let path = walk.files[file].path.clone();
                     let bindings = bind_invocations(host, &path, &flow, &flow.calls[call as usize]);
                     for (target, function, bound) in bindings {
-                        let (Some(bound), Some(target_file)) = (bound, walk.open(&target)) else {
+                        let Some(target_file) = walk.open(&target) else {
                             continue;
                         };
                         let source = ArgumentSite {
                             path: path.clone(),
                             node: current,
                         };
+                        let is_receiver = bound.receiver.as_ref() == Some(&source);
                         let positions: Vec<_> = bound
+                            .args
+                            .as_deref()
+                            .unwrap_or_default()
                             .iter()
                             .enumerate()
                             .filter_map(|(at, input)| (input == &source).then_some(at as u32))
                             .collect();
-                        if positions.is_empty() {
+                        if !is_receiver && positions.is_empty() {
                             continue;
                         }
                         let (sites, cut) = ascend(&mut walk, target_file, function, &context);
                         capped |= cut;
                         for ((site_file, call_node), _) in sites {
-                            if !walk.targets(site_file, call_node).iter().any(
-                                |(f, fun, args, _)| {
-                                    *f == target_file
-                                        && *fun == function
-                                        && args
-                                            .as_ref()
-                                            .is_some_and(|args| args.starts_with(&bound))
-                                },
-                            ) {
-                                continue;
-                            }
                             let Some(inner) = context.enter((site_file, call_node)) else {
                                 continue;
                             };
+                            let site_flow = Arc::clone(&walk.files[site_file].flow);
+                            let invocation =
+                                &site_flow.calls[site_flow.call_by_node[&call_node] as usize];
+                            let mut receiver_here = false;
+                            let mut args_here = false;
+                            for (f, fun, capture, _) in walk.targets(site_file, call_node) {
+                                if f != target_file || fun != function {
+                                    continue;
+                                }
+                                receiver_here |= is_receiver
+                                    && !invocation.is_new
+                                    && capture.receiver.as_ref() == Some(&source);
+                                args_here |= bound.args.as_ref().is_some_and(|prefix| {
+                                    capture
+                                        .args
+                                        .as_ref()
+                                        .is_some_and(|args| args.starts_with(prefix))
+                                });
+                            }
+                            if receiver_here {
+                                for node in walk.receivers(target_file, function) {
+                                    next.push((
+                                        target_file,
+                                        node,
+                                        FlowEdgeKind::Receiver,
+                                        None,
+                                        false,
+                                        true,
+                                        inner.clone(),
+                                    ));
+                                }
+                            }
+                            if !args_here {
+                                continue;
+                            }
                             for &position in &positions {
                                 for parameter in walk.parameters(target_file, function, position) {
                                     if !walk.files[target_file]
@@ -4073,16 +4175,7 @@ fn data_flow_interprocedural(
                         let call = &flow.calls[call as usize];
                         for (target_file, function, bound, mode) in targets {
                             if mode.receiver(call) == Some(current) {
-                                let mut receivers: Vec<_> = walk.files[target_file]
-                                    .flow
-                                    .explicit_this
-                                    .iter()
-                                    .filter_map(|(&node, &owner)| {
-                                        (owner == function).then_some(node)
-                                    })
-                                    .collect();
-                                receivers.sort_unstable();
-                                for node in receivers {
+                                for node in walk.receivers(target_file, function) {
                                     next.push((
                                         target_file,
                                         node,
@@ -4103,7 +4196,7 @@ fn data_flow_interprocedural(
                             else {
                                 continue;
                             };
-                            let Some(bound) = bound else { continue };
+                            let Some(bound) = bound.args else { continue };
                             let position = (position + bound.len()) as u32;
                             for parameter in walk.parameters(target_file, function, position) {
                                 if walk.files[target_file]
