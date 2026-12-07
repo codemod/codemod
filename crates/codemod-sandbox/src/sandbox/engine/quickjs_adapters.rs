@@ -56,7 +56,7 @@ impl CodemodModuleResolver {
     /// `codemod/ai`, where 2.1 has it, and as codemod 1.x's `codemod/llm`.
     /// Workflow steps provide their own `codemod/ai` ([`Self::providing`]).
     pub fn offering(llm: bool) -> Self {
-        let mut modules = vec!["ast-grep", "semantic", "runtime", "files"];
+        let mut modules = vec!["ast-grep", "ast-edit", "semantic", "runtime", "files"];
         if llm {
             modules.push("llm");
             modules.push("ai");
@@ -134,6 +134,7 @@ macro_rules! with_codemod_modules {
                 $crate::sandbox::engine::target_files::FilesModule,
             )
             .with_module("codemod/ast-grep", $crate::AstGrepModule)
+            .with_module("codemod/ast-edit", $crate::AstEditModule)
             .with_module("codemod/semantic", $crate::SemanticModule)
             .with_module(
                 "codemod/runtime",

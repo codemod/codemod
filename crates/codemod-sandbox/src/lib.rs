@@ -1,3 +1,5 @@
+#[cfg(feature = "native")]
+mod ast_edit;
 mod ast_grep;
 pub mod capabilities;
 /// The codemod runtime modules and how code names them.
@@ -8,6 +10,8 @@ mod plugins;
 pub mod sandbox;
 pub mod utils;
 
+#[cfg(feature = "native")]
+pub use ast_edit::AstEditModule;
 #[cfg(feature = "native")]
 pub use ast_grep::check::new_syntax_error;
 #[cfg(feature = "native")]

@@ -44,7 +44,8 @@ declare module "codemod:ast-grep" {
     replace(text: string | Built): Edit;
     /**
      * The node's text with `edits` applied. Two edits that overlap throw,
-     * except the same edit made twice. Skip matches inside
+     * except an edit inside a node a `codemod/ast-edit` template copied, which
+     * lands in the copy, and the same edit made twice. Skip matches inside
      * another match (`.inside()`), or pass `{ overlaps: "first-wins" }` to keep
      * the first of two edits that overlap, as before 2.1.
      */

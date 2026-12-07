@@ -195,6 +195,7 @@ function indexDocs(docsDir, repoRoot) {
 export function buildIndex({ typesDir, docsDir, guideDir, recipes, repoRoot }) {
   const entries = [];
   for (const file of walk(typesDir, ".d.ts")) {
+    if (file.includes(`${join("modules", "ast-edit")}/`)) continue; // per-language builders
     if (basename(file) === "langs.d.ts" || basename(file) === "protocol.d.ts") continue;
     entries.push(...indexDeclarations(file, readFileSync(file, "utf8")));
   }
