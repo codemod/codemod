@@ -110,6 +110,14 @@ jssg_test! {
 }
 
 jssg_test! {
+    name: receiver_type_gaps,
+    fixture: "typescript/receiver_type_gaps",
+    codemod: "ts_receiver_type_gaps.js",
+    targets: ["svc.ts", "repo.ts"],
+    scope: workspace,
+}
+
+jssg_test! {
     name: property_flow,
     fixture: "typescript/property_flow",
     codemod: "ts_property_flow.js",
