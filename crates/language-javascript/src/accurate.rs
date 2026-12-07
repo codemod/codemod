@@ -2566,17 +2566,21 @@ fn member_after(content: &str, end: u32) -> Option<(String, ByteRange)> {
         _ if dotted => {
             let start = at;
             let mut stop = start;
-            while stop < bytes.len()
-                && (bytes[stop].is_ascii_alphanumeric()
-                    || bytes[stop] == b'_'
-                    || bytes[stop] == b'$'
-                    || bytes[stop] >= 0x80)
-            {
-                stop += 1;
+            while stop < bytes.len() {
+                match bytes[stop] {
+                    b'_' | b'$' | 0x80.. => stop += 1,
+                    b if b.is_ascii_alphanumeric() => stop += 1,
+                    // `\u{e1}`: a unicode escape, braces and all.
+                    b'\\' if bytes[stop + 1..].starts_with(b"u{") => {
+                        stop += bytes[stop..].iter().position(|b| *b == b'}')? + 1;
+                    }
+                    b'\\' => stop += 1,
+                    _ => break,
+                }
             }
-            let name = content.get(start..stop)?;
-            (!name.is_empty())
-                .then(|| (name.to_string(), ByteRange::new(start as u32, stop as u32)))
+            let spelled = content.get(start..stop)?;
+            let name = unescape_identifier(spelled)?;
+            (!name.is_empty()).then(|| (name, ByteRange::new(start as u32, stop as u32)))
         }
         b'[' => {
             let open = skip_space(at + 1);
@@ -2591,6 +2595,31 @@ fn member_after(content: &str, end: u32) -> Option<(String, ByteRange)> {
         }
         _ => None,
     }
+}
+
+/// An identifier as spelled (`\u{e1}rea`, `área`) as the name it is
+/// (`área`). None for a backslash that is not a unicode escape.
+fn unescape_identifier(spelled: &str) -> Option<String> {
+    if !spelled.contains('\\') {
+        return Some(spelled.to_string());
+    }
+    let mut name = String::with_capacity(spelled.len());
+    let mut rest = spelled;
+    while let Some(at) = rest.find('\\') {
+        name.push_str(&rest[..at]);
+        let escape = rest[at..].strip_prefix("\\u")?;
+        let (hex, after) = match escape.strip_prefix('{') {
+            Some(braced) => {
+                let close = braced.find('}')?;
+                (&braced[..close], &braced[close + 1..])
+            }
+            None => (escape.get(..4)?, &escape[4..]),
+        };
+        name.push(char::from_u32(u32::from_str_radix(hex, 16).ok()?)?);
+        rest = after;
+    }
+    name.push_str(rest);
+    Some(name)
 }
 
 /// [`member_after`], with where the member expression ends: after the
@@ -3017,6 +3046,19 @@ fn relative_specifier(from_dir: &Path, target: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn member_names_spelled_with_unicode_escapes() {
+        assert_eq!(unescape_identifier("\\u{e1}rea").as_deref(), Some("área"));
+        assert_eq!(unescape_identifier("\\u00e1rea").as_deref(), Some("área"));
+        assert_eq!(unescape_identifier("área").as_deref(), Some("área"));
+        assert_eq!(unescape_identifier("a\\x41"), None);
+        let text = "ns.\\u{e1}rea()";
+        assert_eq!(
+            member_after(text, 2),
+            Some(("área".to_string(), ByteRange::new(3, 12)))
+        );
+    }
     use std::fs;
     use tempfile::TempDir;
 
