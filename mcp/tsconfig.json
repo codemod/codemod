@@ -1,0 +1,9 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "noEmit": true,
+    "target": "ES2022",
+    "skipLibCheck": true
+  },
+  "include": ["recipes/**/*.ts", "../crates/cli/npm/types/modules/*.d.ts"]
+}

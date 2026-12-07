@@ -4,12 +4,13 @@
 // --format jsonl --control stdio --no-interactive [--dry-run]`. With `--control stdio` every
 // side effect the run wants to take (shell, http, agent, approval, ...) arrives as a `question`
 // event, and this module answers it from the call's `allow` / `approve` arguments. Nothing is
-// approved by default, except the read-only git commands `repo.git.*` runs.
-import { execFileSync, spawn } from "node:child_process";
+// approved by default.
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { compose, needsExclude, needsGit } from "./compose.mjs";
+import { stripVTControlCharacters } from "node:util";
+import { compose } from "./compose.mjs";
 import { shapeResult } from "./results.mjs";
 import { wholeRunDiff } from "./rundiff.mjs";
 import { createSandbox } from "./sandbox.mjs";
@@ -17,62 +18,35 @@ import { createSandbox } from "./sandbox.mjs";
 /** Capabilities an `execute` call can grant. */
 export const CAPABILITIES = ["shell", "network", "ai"];
 
-
-// Commands `repo.git.status()` / `repo.git.diff()` run: read-only, so no shell grant needed.
-const READ_ONLY_GIT = [
-  /^git status --porcelain=v1 --branch$/,
-  /^git --no-pager diff --no-color --no-ext-diff( --cached)?( --stat)?( -- [\w./@+-]+( [\w./@+-]+)*)?$/,
-];
-
 function truncate(text, max) {
   if (text.length <= max) return text;
   return `${text.slice(0, max)}\n… [truncated ${text.length - max} chars]`;
-}
-
-function gitOut(cwd, args, max = 0) {
-  try {
-    const out = execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] });
-    return max && out.length > max ? { out: out.slice(0, max), truncated: true } : { out, truncated: false };
-  } catch {
-    return null;
-  }
-}
-
-// Globs of the target's git-ignored paths, for the repo.* helpers. 2.1's explicit globs and
-// files.list() walk ignored directories (codemod-app: 270k files under node_modules).
-const excludeCache = new Map();
-const GLOB_META = /[*?[\]{}()!]/;
-function excludeGlobs(target) {
-  const hit = excludeCache.get(target);
-  if (hit && Date.now() - hit.at < 15_000) return hit.globs;
-  const globs = ["**/node_modules/**", ".git/**"];
-  const r = gitOut(target, ["ls-files", "-z", "-o", "-i", "--exclude-standard", "--directory"]);
-  if (r) {
-    for (const entry of r.out.split("\0")) {
-      if (!entry || GLOB_META.test(entry) || entry.includes("node_modules")) continue;
-      globs.push(entry.endsWith("/") ? `${entry}**` : entry);
-      if (globs.length > 3000) break;
-    }
-  }
-  excludeCache.set(target, { at: Date.now(), globs });
-  return globs;
 }
 
 /**
  * @param {object} args  see server.mjs
  * @param {object} config  { cli, stateDir, exports }
  */
-export async function execute(args, config) {
+export async function execute(args, config, recipeSource) {
   const started = Date.now();
   const sandbox = args.sandbox === true;
   // Only apply runs are saved, so only they can be resumed. A sandbox run applies to its copy.
   const apply = args.apply === true || Boolean(args.resume);
-  if (sandbox && apply) return { status: "error", error: "sandbox and apply are exclusive: sandbox writes to a throwaway copy, apply to the target" };
+  if (sandbox && apply)
+    return {
+      status: "error",
+      error:
+        "sandbox and apply are exclusive: sandbox writes to a throwaway copy, apply to the target",
+    };
   const writes = apply || sandbox;
   const allow = new Set(args.allow ?? []);
   const approve = args.approve === true ? true : new Set(args.approve ?? []);
   const unknown = [...allow].filter((a) => !CAPABILITIES.includes(a));
-  if (unknown.length) return { status: "error", error: `unknown capability: ${unknown.join(", ")} (known: ${CAPABILITIES.join(", ")})` };
+  if (unknown.length)
+    return {
+      status: "error",
+      error: `unknown capability: ${unknown.join(", ")} (known: ${CAPABILITIES.join(", ")})`,
+    };
 
   const target = resolve(args.target ?? "");
   try {
@@ -108,7 +82,9 @@ export async function execute(args, config) {
     runTarget = box.tree;
     result.timing_ms.sandbox = box.info.ms;
     if (box.info.linked.length)
-      result.notices.push(`sandbox: ${box.info.linked.length} node_modules dirs are links to the target's (writes into them reach the real target)`);
+      result.notices.push(
+        `sandbox: ${box.info.linked.length} node_modules dirs are links to the target's (writes into them reach the real target)`,
+      );
   }
 
   let composed = null;
@@ -117,29 +93,26 @@ export async function execute(args, config) {
   if (args.resume) {
     cliArgs = ["workflow", "resume", "--id", args.resume];
   } else {
-    if (typeof args.code !== "string" || !args.code.trim()) return finish(result, box, { status: "error", error: "code is empty" });
-    let git = null;
-    if (!writes && needsGit(args.code)) {
-      const status = gitOut(target, ["status", "--porcelain=v1", "--branch"]);
-      const diff = gitOut(target, ["--no-pager", "diff", "--no-color", "--no-ext-diff"], 200_000);
-      git = status ? { status: status.out, diff: diff?.out ?? "", truncated: diff?.truncated ?? false } : null;
-      if (!status) result.notices.push("repo.git: the target is not a git repository");
-    }
-    composed = compose(args.code, {
-      exports: config.exports,
-      exclude: needsExclude(args.code) ? excludeGlobs(target) : [],
-      dryRun: !writes,
-      git,
-    });
+    if (typeof args.code !== "string" || !args.code.trim())
+      return finish(result, box, { status: "error", error: "code is empty" });
+    composed = compose(args.code, { exports: config.exports });
     result.notices.push(...composed.notes);
     const dir = join(config.stateDir, "runs", randomUUID());
     mkdirSync(dir, { recursive: true });
+    if (recipeSource) writeFileSync(join(dir, "semantic.ts"), recipeSource);
     workflowPath = join(dir, "workflow.ts");
     writeFileSync(workflowPath, composed.source);
     cliArgs = ["workflow", "run", "-w", workflowPath, "--target", runTarget];
     if (!writes) cliArgs.push("--dry-run");
   }
-  cliArgs.push("--format", "jsonl", "--control", "stdio", "--no-interactive", "--disable-analytics");
+  cliArgs.push(
+    "--format",
+    "jsonl",
+    "--control",
+    "stdio",
+    "--no-interactive",
+    "--disable-analytics",
+  );
   if (allow.has("ai")) cliArgs.push("--allow-ai");
 
   // The run, and the commands it runs, get the server's environment (PATH, HOME, ...).
@@ -161,7 +134,11 @@ export async function execute(args, config) {
     env.npm_config_offline = "true";
   }
 
-  const child = spawn(config.cli, cliArgs, { cwd: config.stateDir, env, stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn(config.cli, cliArgs, {
+    cwd: config.stateDir,
+    env,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
   let stderr = "";
   let buf = "";
   let finished = null;
@@ -176,10 +153,6 @@ export async function execute(args, config) {
     const id = q.id;
     const kind = id.split(":")[0];
     const approved = approve === true || approve.has(id);
-    if (kind === "shell") {
-      const command = q.approval?.command ?? q.message?.match(/^Run shell command: ([\s\S]*)\?$/)?.[1] ?? "";
-      if (READ_ONLY_GIT.some((re) => re.test(command))) return send({ command: "approve", question_id: id });
-    }
     const capFor = { shell: "shell", http: "network", "agent-run": "ai", agent: "ai" }[kind];
     if (capFor) {
       if (allow.has(capFor)) {
@@ -218,7 +191,11 @@ export async function execute(args, config) {
       return send({ command: "reject", question_id: id });
     }
     // capabilities:*, pull-request:*, anything new: not without an explicit grant.
-    result.refused = { question: id, what: q.message ?? null, fix: "not grantable through execute in this prototype" };
+    result.refused = {
+      question: id,
+      what: q.message ?? null,
+      fix: "not grantable through execute in this prototype",
+    };
     send({ command: "reject", question_id: id });
   };
 
@@ -239,8 +216,10 @@ export async function execute(args, config) {
         const label = labels.get(e.step) ?? e.step;
         const skipped = e.line.match(/^left out (\d+) files? that (?:is|are) not UTF-8 text/);
         if (skipped) break; // binary files a walk skipped: not news for an agent
-        if (/^skipped: shell commands do not run in a dry run/.test(e.line)) {
-          result.notices.push(`step '${label}' was skipped: commands do not run in a dry run (use sandbox: true, or apply: true, with allow: ["shell"])`);
+        if (e.line.startsWith("skipped: shell commands do not run in a dry run")) {
+          result.notices.push(
+            `step '${label}' was skipped: commands do not run in a dry run (use sandbox: true, or apply: true, with allow: ["shell"])`,
+          );
         } else logLines.push(`[${label}] ${e.line}`);
         break;
       }
@@ -259,12 +238,23 @@ export async function execute(args, config) {
       case "run_diff":
         {
           const t = e.diff.endsWith("\n") ? e.diff : `${e.diff}\n`;
-          result.diff.files.push({ path: e.path, additions: e.additions, deletions: e.deletions, diff: t });
+          result.diff.files.push({
+            path: e.path,
+            additions: e.additions,
+            deletions: e.deletions,
+            diff: t,
+          });
           result.diff.text += t;
         }
         break;
       case "step_diff":
-        stepDiffs.push({ path: e.path, diff: e.diff, additions: e.additions, deletions: e.deletions, step: labels.get(e.step) ?? e.step });
+        stepDiffs.push({
+          path: e.path,
+          diff: e.diff,
+          additions: e.additions,
+          deletions: e.deletions,
+          step: labels.get(e.step) ?? e.step,
+        });
         break;
       case "run_finished":
         finished = e;
@@ -300,13 +290,18 @@ export async function execute(args, config) {
     send({ command: "stop", mode: "cancel" });
     setTimeout(() => child.kill("SIGTERM"), 2000).unref();
   }, timeoutMs);
+  child.on("error", (error) => {
+    stderr += error.message;
+  });
   const exitCode = await new Promise((done) => child.on("close", (code) => done(code)));
   clearTimeout(timer);
 
   // Apply and sandbox runs report per-step diffs: merge them into one per file.
-  if (stepDiffs.length && !result.diff.files.length) result.diff = wholeRunDiff(runTarget, stepDiffs);
+  if (stepDiffs.length && !result.diff.files.length)
+    result.diff = wholeRunDiff(runTarget, stepDiffs);
 
-  if (composed && (args.emitWorkflow || (!finished && stderr))) result.workflow_ts = composed.source;
+  if (composed && (args.emitWorkflow || (!finished && stderr)))
+    result.workflow_ts = composed.source;
 
   if (finished) {
     result.output = finished.output;
@@ -337,12 +332,20 @@ export async function execute(args, config) {
           return line >= 1 ? `code:${line}:${c}` : all;
         });
     }
-    result.error = truncate(message.replace(/\u001b\[[0-9;]*m/g, ""), 4000);
+    result.error = truncate(stripVTControlCharacters(message), 4000);
   }
   // Kept whole here: shapeResult() summarizes what is over the response budget and keeps the
   // full result for paging.
   result.logs = logLines;
-  return finish(result, box, null, args.keepSandbox, started, config.stateDir);
+  // Intent recipes format and cap their own text rather than returning a paged JSON result.
+  return finish(
+    result,
+    box,
+    null,
+    args.keepSandbox,
+    started,
+    recipeSource ? null : config.stateDir,
+  );
 }
 
 function finish(result, box, override, keep, started, stateDir) {

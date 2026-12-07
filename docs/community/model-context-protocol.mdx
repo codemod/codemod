@@ -71,6 +71,14 @@ The Codemod MCP server provides these operational tools for AI assistants:
 - **`run_jssg_tests`** - Run tests for JSSG codemods with test cases
 - **`validate_codemod_package`** - Validate whether a codemod package is still a starter scaffold or incomplete
 
+### Semantic MCP prototype
+
+The source checkout also contains a standalone MCP prototype in `mcp/`. It is not installed by
+`codemod ai` and does not change `codemod mcp`. To try it, follow `mcp/README.md` in the checkout.
+Set `CODEMOD_MCP_PROFILE=primitives` for workflow-based semantic queries and edit previews, or
+`CODEMOD_MCP_PROFILE=intent` to also enable direct definition, reference, and call-chain queries.
+Restart your MCP client connection after changing profiles.
+
 ## Available resources
 
 The Codemod MCP server provides these guidance resources for AI assistants:
