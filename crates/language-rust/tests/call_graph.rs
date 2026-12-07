@@ -6,6 +6,87 @@ mod support;
 use support::{has, Project};
 
 #[test]
+fn explicit_rustc_supplies_sysroot_without_cargo_or_proxies() {
+    const CHILD: &str = "CODEMOD_TEST_RUSTC_WITHOUT_PROXIES";
+    if std::env::var_os(CHILD).is_none() {
+        use std::process::Command;
+
+        let compiler = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+        let output = Command::new(compiler)
+            .args(["--print", "sysroot"])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let sysroot = std::path::Path::new(std::str::from_utf8(&output.stdout).unwrap().trim());
+        let rustc = sysroot
+            .join("bin")
+            .join(format!("rustc{}", std::env::consts::EXE_SUFFIX));
+        let empty = tempfile::tempdir().unwrap();
+        // Isolate the environment from all of the other parallel tests.
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "explicit_rustc_supplies_sysroot_without_cargo_or_proxies",
+            ])
+            .env(CHILD, "1")
+            .env("PATH", empty.path())
+            .env("CARGO_HOME", empty.path())
+            .env("CARGO", empty.path().join("missing-cargo"))
+            .env("RUSTC", rustc)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+
+    let project = Project::new(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"source-only\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        ),
+        (
+            "src/lib.rs",
+            r#"
+use std::sync::Arc;
+struct Runner;
+impl Runner { fn execute(&self) {} }
+struct Decoy;
+impl Decoy { pub fn execute(&self) { let _ = 1; } }
+struct Owner { runner: Arc<Runner> }
+impl Owner {
+    fn get(&self) -> Result<&Arc<Runner>, ()> { Ok(&self.runner) }
+    fn entry(&self) -> Result<(), ()> {
+        self.get()?.execute();
+        self.runner.execute();
+        Ok(())
+    }
+}
+fn control(other: Arc<Decoy>) { other.execute(); }
+fn opaque(value: missing::Type) { value.execute(); }
+"#,
+        ),
+    ]);
+    let source = "src/lib.rs";
+    let declaration = "src/lib.rs:fn execute(&self) (method)";
+    for call in ["self.get()?.execute()", "self.runner.execute()"] {
+        assert_eq!(project.callees(source, call), [declaration], "{call}");
+    }
+    assert_eq!(
+        project.callers(source, "execute(&self)"),
+        ["src/lib.rs:fn entry(&self) -> Result<(), ()> (method)"; 2],
+    );
+    assert_eq!(
+        project.callees(source, "other.execute()"),
+        ["src/lib.rs:pub fn execute(&self) (method)"]
+    );
+    let opaque = project.callees(source, "value.execute()");
+    assert!(
+        opaque.iter().all(|target| target.ends_with("(unresolved)")),
+        "{opaque:?}"
+    );
+}
+
+#[test]
 fn fallible_calls_keep_their_targets_with_manifest_only_loading() {
     let project = Project::new(&[
         (

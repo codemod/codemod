@@ -82,6 +82,9 @@ fn installed_sysroot(root: &Path) -> Option<Sysroot> {
     // value's receiver type in `make()?.run()`. Prefer the project's sources;
     // if its toolchain is missing, try the invoking and then default toolchain.
     // Discover only installed sources, without asking rustup to install them.
+    // Like rust-analyzer's tool discovery, honor an explicit compiler even
+    // when there are no Rust toolchain proxies (or Cargo) on PATH.
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
     [
         Some(root.to_path_buf()),
         std::env::current_dir().ok(),
@@ -90,7 +93,7 @@ fn installed_sysroot(root: &Path) -> Option<Sysroot> {
     .into_iter()
     .flatten()
     .find_map(|dir| {
-        let output = Command::new("rustc")
+        let output = Command::new(&rustc)
             .args(["--print", "sysroot"])
             .env("RUSTUP_AUTO_INSTALL", "0")
             .current_dir(dir)
