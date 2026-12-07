@@ -9,6 +9,28 @@ use std::sync::Arc;
 /// A name in the facts: one shared copy per distinct name in a file.
 pub type Name = Arc<str>;
 
+/// One struct field, pinned to its declaration: the file it is written in
+/// and the range of its name. Two accesses with equal keys read and write
+/// the same slot. A field the builder could not pin (unresolved, or defined
+/// outside the workspace) is not recorded, so it gets no edge.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct FieldKey {
+    pub file: Arc<std::path::Path>,
+    pub range: ByteRange,
+}
+
+/// A read or store of a field [`FieldKey`].
+///
+/// A store is either the member written by `s.field = v` or the value of a
+/// struct literal field (`S { field: v }`, including `S { field }`). A read
+/// is any other `s.field`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldAccess {
+    pub key: FieldKey,
+    /// `s.field = v` or a struct-literal field, not a read.
+    pub store: bool,
+}
+
 /// A node of the value-flow graph.
 #[derive(Debug, Clone)]
 pub struct FlowNode {
@@ -176,6 +198,11 @@ pub struct FileFlow {
     /// A method's first parameter is the object it is called on (Python's
     /// `self`), so a method call's arguments start at its second parameter.
     pub bound_self: bool,
+    /// Reads and stores of a struct field the builder could pin to one
+    /// declaration. Empty unless the language records them (Rust). The
+    /// one-hop `calls` / `returns` answers link a store to the reads of the
+    /// same key. Indexed by flow node.
+    pub field_accesses: FxHashMap<u32, Vec<FieldAccess>>,
     /// Syntax the builder saw but does not model, by what it is. Values that
     /// pass through it are not connected to where they go. Used to measure
     /// coverage; queries do not read it.
@@ -260,6 +287,18 @@ impl FileFlow {
             + lists(&self.class_fields)
             + map(self.model_edges.capacity(), 8)
             + map(self.not_values.capacity(), 8)
+            + map(self.field_accesses.capacity(), 32)
+            + self
+                .field_accesses
+                .values()
+                .map(|list| {
+                    list.capacity() * size_of::<FieldAccess>()
+                        + list
+                            .iter()
+                            .map(|access| access.key.file.as_os_str().len())
+                            .sum::<usize>()
+                })
+                .sum::<usize>()
             + names.iter().map(|name| name.len() + 16).sum::<usize>()
     }
 

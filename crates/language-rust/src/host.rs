@@ -10,7 +10,7 @@ use language_core::{
     MutationsResult, SemanticError, SemanticResult, UnparsedFile,
 };
 use language_flow::query::{self, CallerIndexSlot, FlowHost, QueryKind};
-use language_flow::{CallFact, FileFlow};
+use language_flow::{CallFact, FieldIndexSlot, FileFlow};
 use parking_lot::RwLock;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -26,6 +26,7 @@ pub struct RsFlow {
     workspaces: RwLock<HashMap<PathBuf, Arc<Result<RaWorkspace, String>>>>,
     files: RwLock<HashMap<PathBuf, Arc<Built>>>,
     callers: CallerIndexSlot,
+    fields: FieldIndexSlot,
     entry_point_rules: RwLock<Vec<EntryPointRule>>,
 }
 
@@ -49,6 +50,7 @@ impl RsFlow {
             workspaces: RwLock::default(),
             files: RwLock::default(),
             callers: CallerIndexSlot::default(),
+            fields: FieldIndexSlot::default(),
             entry_point_rules: RwLock::default(),
         }
     }
@@ -57,6 +59,7 @@ impl RsFlow {
         self.workspaces.write().clear();
         self.files.write().clear();
         self.callers.clear();
+        self.fields.clear();
     }
 
     /// The rust-analyzer database that knows `path`.
@@ -117,10 +120,10 @@ impl RsFlow {
             return;
         }
         ws.set_text(&path, content);
-        // Facts hold call targets resolved across files: a change anywhere
-        // can move what other files call.
+        // Facts hold call targets and field declarations resolved across files.
         self.files.write().clear();
         self.callers.clear();
+        self.fields.clear();
     }
 
     fn built(&self, path: &Path) -> Option<Arc<Built>> {
@@ -261,6 +264,10 @@ impl FlowHost for RsFlow {
 
     fn caller_index(&self) -> Option<&CallerIndexSlot> {
         Some(&self.callers)
+    }
+
+    fn field_index(&self) -> Option<&FieldIndexSlot> {
+        self.root.as_ref().map(|_| &self.fields)
     }
 
     fn resolve_call(

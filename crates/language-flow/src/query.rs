@@ -59,6 +59,10 @@ pub trait FlowHost: Sync {
     /// Where the callers table is kept between queries. None rebuilds it on
     /// every callers query.
     fn caller_index(&self) -> Option<&CallerIndexSlot>;
+    /// Workspace field sites, for providers that resolve field declarations.
+    fn field_index(&self) -> Option<&crate::FieldIndexSlot> {
+        None
+    }
     /// The workspace functions `object.property(…)` may call according to
     /// the type of `object`, for a call the values did not resolve. Empty
     /// when no type source is available.

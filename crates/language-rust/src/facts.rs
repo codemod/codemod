@@ -8,8 +8,8 @@ use language_core::{
     ByteRange, CallEdgeKind, FlowEdgeKind, FlowNodeKind, MutationConfidence, MutationKind,
 };
 use language_flow::{
-    Adjacency, CallFact, CalleeFact, FileFlow, FlowNode, FunctionFact, ImportFact, MutationFact,
-    Name,
+    Adjacency, CallFact, CalleeFact, FieldAccess, FieldKey, FileFlow, FlowNode, FunctionFact,
+    ImportFact, MutationFact, Name,
 };
 use ra_ap_hir::{
     Access, AsAssocItem, AssocItem, AssocItemContainer, CallableKind, HasSource, ModuleDef,
@@ -675,6 +675,7 @@ impl<'a> Builder<'a> {
                     let object = self.expr(&object);
                     self.edge(object, node, FlowEdgeKind::Property);
                 }
+                self.record_field(field, node, false);
                 node
             }
             ast::Expr::IndexExpr(index) => {
@@ -701,17 +702,27 @@ impl<'a> Builder<'a> {
                             .field_name()
                             .map(|n| n.text().to_string())
                             .unwrap_or_default();
-                        let value = match field.expr() {
-                            Some(value) => self.expr(&value),
-                            None => continue,
+                        let value = if let Some(value) = field.expr() {
+                            self.expr(&value)
+                        } else {
+                            // `S { field }`: the local of that name, when it resolves.
+                            match self.shorthand_binding(&field) {
+                                Some(binding) => {
+                                    let value = self.node(field.syntax().text_range());
+                                    self.edge(binding, value, FlowEdgeKind::Read);
+                                    value
+                                }
+                                None => continue,
+                            }
                         };
                         self.edge(value, node, FlowEdgeKind::Capture);
-                        let key = self.intern(&key);
+                        let key_name = self.intern(&key);
                         self.flow
                             .object_members
                             .entry(node)
                             .or_default()
-                            .push((key, value));
+                            .push((key_name, value));
+                        self.record_literal_field(&field, value);
                     }
                     if let Some(spread) = list.spread() {
                         let spread = self.expr(&spread);
@@ -963,6 +974,7 @@ impl<'a> Builder<'a> {
                 if let Some(value) = value {
                     self.edge(value, target_node, FlowEdgeKind::Assign);
                 }
+                self.record_field(field, target_node, true);
             }
             ast::Expr::IndexExpr(index) => {
                 let target_node = self.node(target.syntax().text_range());
@@ -1006,6 +1018,71 @@ impl<'a> Builder<'a> {
                     self.edge(value, node, FlowEdgeKind::Assign);
                 }
             }
+        }
+    }
+
+    /// `s.field` / `self.field`, pinned to the field's declaration when
+    /// rust-analyzer resolves it to one workspace field. Unresolved, and
+    /// fields defined outside the workspace, are left unrecorded so a later
+    /// hop does not guess by name.
+    fn record_field(&mut self, field: &ast::FieldExpr, node: u32, store: bool) {
+        let Some(resolved) = self
+            .sema
+            .resolve_field(field)
+            .and_then(|found| found.left())
+        else {
+            return;
+        };
+        self.push_field(node, resolved, store);
+    }
+
+    /// `S { field: v }` and `S { field }`: the value is a store of that field.
+    fn record_literal_field(&mut self, field: &ast::RecordExprField, value: u32) {
+        let Some((resolved, _, _)) = self.sema.resolve_record_field(field) else {
+            return;
+        };
+        self.push_field(value, resolved, true);
+    }
+
+    /// The binding a shorthand struct field names (`S { field }`).
+    fn shorthand_binding(&self, field: &ast::RecordExprField) -> Option<u32> {
+        let (_, local, _) = self.sema.resolve_record_field(field)?;
+        let local = local?;
+        local.sources(self.db).iter().find_map(|source| {
+            let range = source.syntax().text_range();
+            self.bindings
+                .get(&(range.start().into(), range.end().into()))
+                .copied()
+        })
+    }
+
+    /// Where a named field is declared, when that declaration is in the
+    /// workspace. The range is the field's name, so two files agree on it.
+    fn field_key(&self, field: ra_ap_hir::Field) -> Option<FieldKey> {
+        let source = field.source(self.db)?;
+        let file = source.file_id.file_id()?.file_id(self.db);
+        let path = self.workspace.path(file)?;
+        if !self.workspace.is_local(&path) {
+            return None;
+        }
+        let range = match &source.value {
+            ra_ap_hir::FieldSource::Named(field) => field.name()?.syntax().text_range(),
+            ra_ap_hir::FieldSource::Pos(field) => field.syntax().text_range(),
+        };
+        Some(FieldKey {
+            file: Arc::from(path),
+            range: range_of(range),
+        })
+    }
+
+    fn push_field(&mut self, node: u32, field: ra_ap_hir::Field, store: bool) {
+        let Some(key) = self.field_key(field) else {
+            return;
+        };
+        let accesses = self.flow.field_accesses.entry(node).or_default();
+        let access = FieldAccess { key, store };
+        if !accesses.contains(&access) {
+            accesses.push(access);
         }
     }
 

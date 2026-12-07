@@ -4,9 +4,11 @@
 //! parser in them.
 
 pub mod facts;
+mod fields;
 pub mod once;
 pub mod query;
 pub mod summary;
 
 pub use facts::*;
+pub use fields::FieldIndexSlot;
 pub use query::{CallerIndex, CallerIndexSlot, FlowHost, QueryKind};

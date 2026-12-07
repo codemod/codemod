@@ -204,6 +204,19 @@ with `const a = identity(req.body)` and `const b = identity("literal")` in two p
 `req.body` reaches `a`, not `b`. Each function is read once, as a summary of which parameters it
 returns or keeps, so crossing a call stays cheap.
 
+### Through Rust struct fields
+
+Use `crawl([uses, calls], value)` to follow a value stored in a struct field to reads of that
+field, even in other functions, files, or closure bodies. Use `crawl([sources, returns], read)` to
+trace a field read back to its stores. These hops have `via: "property"` forward or `via: "store"`
+backward and no `crossing`.
+
+The analysis matches assignments (`slot.field = value`) and struct literal fields
+(`Slot { field: value }` or `Slot { field }`) to reads of the same field declaration. Different
+instances of the same struct share a slot; same-named fields on different structs and unresolved
+fields do not match. Struct destructuring and struct update syntax (`..other`) do not add these
+hops.
+
 ## Who calls this: `callGraph(lang).callers`
 
 One edge per call. `node` is the calling function (or the call, for module top-level code), `site`
