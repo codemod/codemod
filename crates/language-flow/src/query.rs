@@ -1005,10 +1005,20 @@ fn declared_targets(
 /// Calls whose returns are being followed nest at most this deep.
 const MAX_RETURN_DEPTH: usize = 8;
 
+type ReturnKey = (PathBuf, u32);
+
 thread_local! {
     /// The calls returned_origins is resolving, on this thread.
-    static RETURNS_IN_PROGRESS: std::cell::RefCell<Vec<(PathBuf, u32)>> =
+    static RETURNS_IN_PROGRESS: std::cell::RefCell<Vec<ReturnKey>> =
         const { std::cell::RefCell::new(Vec::new()) };
+    /// The targets of the calls returned_origins resolved in the walk under
+    /// way on this thread.
+    #[allow(clippy::type_complexity)]
+    static RETURN_TARGETS: std::cell::RefCell<HashMap<ReturnKey, Vec<(PathBuf, u32, CallEdgeKind)>>> =
+        std::cell::RefCell::new(HashMap::new());
+    /// The declared results also resolve the receiver in a fresh walk.
+    static RETURN_DECLARATIONS: std::cell::RefCell<HashMap<ReturnKey, Vec<Origin>>> =
+        std::cell::RefCell::new(HashMap::new());
 }
 
 /// The values a call may return: the return values of the workspace
@@ -1028,22 +1038,16 @@ fn returned_origins(
     if call.is_jsx {
         return;
     }
-    if call.is_new {
-        // `new C()` of a workspace class is handled where its members are
-        // looked up; a construct signature says what other `new`s make.
-        declared_results(host, path, flow, call, out);
-        return;
-    }
     // f.bind(…) is f, with some arguments filled in.
     if let CalleeFact::Member { object, property } = &call.callee {
-        if &**property == "bind" {
+        if !call.is_new && &**property == "bind" {
             origins(host, path, flow, *object, seen, out);
             return;
         }
     }
-    // Resolving the call starts a new walk (call_targets), which can come
-    // back here: f()() inside f, chains of factories. Each call is entered
-    // once per walk, and no deeper than MAX_RETURN_DEPTH.
+    // Resolving the call starts a fresh receiver walk, which can come back
+    // here through chains of factories or construct signatures. Don't
+    // reenter a call on the stack or go deeper than MAX_RETURN_DEPTH.
     let key = (path.to_path_buf(), call_node);
     let entered = RETURNS_IN_PROGRESS.with(|calls| {
         let mut calls = calls.borrow_mut();
@@ -1057,7 +1061,25 @@ fn returned_origins(
     if !entered {
         return;
     }
-    let targets = call_targets(host, path, flow, call);
+    // A call met again in the same walk is not resolved again: `q = q.where(…)`
+    // written n times makes each of those calls reach the n others, and
+    // resolving them anew every time is n^MAX_RETURN_DEPTH walks.
+    let targets = if call.is_new {
+        // `new C()` of a workspace class is handled where its members are
+        // looked up; a construct signature says what other `new`s make.
+        Vec::new()
+    } else {
+        let known = RETURN_TARGETS.with(|known| known.borrow().get(&key).cloned());
+        match known {
+            Some(targets) => targets,
+            None => {
+                let targets = call_targets(host, path, flow, call);
+                RETURN_TARGETS
+                    .with(|known| known.borrow_mut().insert(key.clone(), targets.clone()));
+                targets
+            }
+        }
+    };
     for (target_path, target, _) in targets {
         let Some(target_flow) = host.flow(&target_path) else {
             continue;
@@ -1077,10 +1099,28 @@ fn returned_origins(
             origins(host, &target_path, &target_flow, value, seen, out);
         }
     }
-    // What the callee is declared to return: a return type, a call
-    // signature, a method signature.
-    declared_results(host, path, flow, call, out);
-    RETURNS_IN_PROGRESS.with(|calls| calls.borrow_mut().retain(|k| k != &key));
+    // Resolve call and construct signatures under the same bound and
+    // memoization as value targets, or this route still repeats the walk.
+    let declared = RETURN_DECLARATIONS.with(|known| known.borrow().get(&key).cloned());
+    if let Some(declared) = declared {
+        out.extend(declared);
+    } else {
+        let mut declared = Vec::new();
+        declared_results(host, path, flow, call, &mut declared);
+        out.extend(declared.iter().cloned());
+        RETURN_DECLARATIONS.with(|known| known.borrow_mut().insert(key.clone(), declared));
+    }
+    let walk_done = RETURNS_IN_PROGRESS.with(|calls| {
+        let mut calls = calls.borrow_mut();
+        calls.retain(|k| k != &key);
+        calls.is_empty()
+    });
+    // What a call resolves to inside a walk depends on the calls that walk
+    // is in the middle of, so the targets are only kept for that walk.
+    if walk_done {
+        RETURN_TARGETS.with(|known| known.borrow_mut().clear());
+        RETURN_DECLARATIONS.with(|known| known.borrow_mut().clear());
+    }
 }
 
 /// What a CommonJS module exports: `module.exports` as a whole (name
