@@ -433,11 +433,13 @@ fn flow_bytes(flow: &crate::dataflow::FileFlow) -> Vec<(&'static str, usize)> {
     }
     let map = |cap: usize, entry: usize| cap * (entry + 1);
     let mut members = map(flow.object_members.capacity(), 32)
+        + map(flow.binding_stores.capacity(), 32)
         + map(flow.class_methods.capacity(), 32)
         + map(flow.class_fields.capacity(), 32);
     for list in flow
         .object_members
         .values()
+        .chain(flow.binding_stores.values())
         .chain(flow.class_methods.values())
         .chain(flow.class_fields.values())
     {

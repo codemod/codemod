@@ -1,0 +1,779 @@
+//! Local wrappers over a library call: a parameter that reaches the call
+//! inside the wrapper, and the argument at each call site of the wrapper.
+//!
+//! The shapes a repo's own crypto helper takes: a plain function, an arrow,
+//! an export used from another file, an object method (`{ sign() {} }`,
+//! `JWT.sign = function`), and a class static method.
+
+use crate::accurate::AccurateAnalyzer;
+use language_core::{
+    ByteRange, CallGraphDirection, CallGraphOptions, CallGraphResult, FlowDirection, FlowEdgeKind,
+    FlowNodeKind, FlowOptions, FlowResult,
+};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+struct Hop {
+    file: String,
+    text: String,
+    kind: String,
+    via: String,
+    index: Option<u32>,
+    crossing: Option<String>,
+}
+
+fn ident_ranges(source: &str, needle: &str) -> Vec<ByteRange> {
+    let bytes = source.as_bytes();
+    let mut out = Vec::new();
+    let mut start = 0;
+    while let Some(found) = source[start..].find(needle) {
+        let at = start + found;
+        let ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'$';
+        let before_ok = at == 0 || !ident(bytes[at - 1]);
+        let after = at + needle.len();
+        let after_ok = after >= source.len() || !ident(bytes[after]);
+        if before_ok && after_ok {
+            out.push(ByteRange::new(at as u32, after as u32));
+        }
+        start = after;
+    }
+    out
+}
+
+fn text_range(source: &str, needle: &str) -> ByteRange {
+    let start = source
+        .find(needle)
+        .unwrap_or_else(|| panic!("{needle} not in source")) as u32;
+    ByteRange::new(start, start + needle.len() as u32)
+}
+
+fn hops(result: &FlowResult) -> Vec<Hop> {
+    let mut out = Vec::new();
+    for file in &result.files {
+        let name = file
+            .file_path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .to_string();
+        for step in &file.steps {
+            let text = file
+                .content
+                .get(step.range.start as usize..step.range.end as usize)
+                .unwrap_or("?")
+                .to_string();
+            out.push(Hop {
+                file: name.clone(),
+                text,
+                kind: step.kind.as_str().to_string(),
+                via: step.via.as_str().to_string(),
+                index: step.index,
+                crossing: step.crossing.map(|c| format!("{c:?}").to_ascii_lowercase()),
+            });
+        }
+    }
+    out
+}
+
+fn describe(hops: &[Hop]) -> String {
+    hops.iter()
+        .map(|h| {
+            format!(
+                "{}:{} kind={} via={} idx={:?} cross={:?}",
+                h.file, h.text, h.kind, h.via, h.index, h.crossing
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn flow(
+    analyzer: &AccurateAnalyzer,
+    path: &Path,
+    content: &str,
+    range: ByteRange,
+    direction: FlowDirection,
+    call_steps: bool,
+) -> FlowResult {
+    analyzer
+        .data_flow(
+            path,
+            content,
+            range,
+            FlowOptions {
+                direction,
+                one_hop: true,
+                across_calls: !call_steps,
+                call_steps,
+                ..FlowOptions::default()
+            },
+        )
+        .unwrap_or_else(|e| panic!("data_flow: {e}"))
+}
+
+fn call_sites(result: &CallGraphResult) -> Vec<String> {
+    let mut out = Vec::new();
+    for file in &result.files {
+        for entry in &file.entries {
+            let Some((path, range)) = &entry.call_site else {
+                continue;
+            };
+            let Some(content) = result
+                .files
+                .iter()
+                .find(|f| &f.file_path == path)
+                .map(|f| f.content.as_str())
+            else {
+                continue;
+            };
+            let text = content
+                .get(range.start as usize..range.end as usize)
+                .unwrap_or("");
+            out.push(format!(
+                "{}:{text}",
+                path.file_name().unwrap().to_string_lossy()
+            ));
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Forward uses, a few hops, staying inside the function. True when a step's
+/// text contains `needle` (the library call the wrapper's parameter reaches).
+fn reaches_in_function(
+    analyzer: &AccurateAnalyzer,
+    path: &Path,
+    content: &str,
+    start: ByteRange,
+    needle: &str,
+) -> bool {
+    let mut queue = vec![start];
+    let mut seen = Vec::new();
+    for _ in 0..6 {
+        let mut next = Vec::new();
+        for range in queue {
+            if seen.contains(&(range.start, range.end)) {
+                continue;
+            }
+            seen.push((range.start, range.end));
+            let result = flow(
+                analyzer,
+                path,
+                content,
+                range,
+                FlowDirection::Forward,
+                false,
+            );
+            for file in &result.files {
+                for step in &file.steps {
+                    if step.crossing.is_some() {
+                        continue;
+                    }
+                    let text = file
+                        .content
+                        .get(step.range.start as usize..step.range.end as usize)
+                        .unwrap_or("");
+                    if text.contains(needle) {
+                        return true;
+                    }
+                    next.push(step.range);
+                }
+            }
+        }
+        queue = next;
+        if queue.is_empty() {
+            break;
+        }
+    }
+    false
+}
+
+struct Case {
+    /// File the wrapper is written in.
+    def_file: &'static str,
+    /// Identifier of the wrapper function (its declaration name).
+    fn_name: &'static str,
+    /// Parameter that should reach the library call. Second occurrence is the use.
+    param: &'static str,
+    /// Argument position of `param`.
+    index: u32,
+    /// Call-site arguments that should flow to `param` (and back).
+    call_keys: &'static [&'static str],
+    /// Text of the library call the parameter reaches.
+    sink: &'static str,
+}
+
+fn check(analyzer: &AccurateAnalyzer, root: &Path, case: &Case, failures: &mut Vec<String>) {
+    let def_path = root.join(case.def_file);
+    let def = fs::read_to_string(&def_path).unwrap();
+    let label = format!("{}:{}", case.def_file, case.fn_name);
+
+    let fn_ranges = ident_ranges(&def, case.fn_name);
+    assert!(!fn_ranges.is_empty(), "{label}: no {}", case.fn_name);
+    // The name can be a property key before it is the function (`prop: function prop`).
+    // Ask each occurrence until one is the function.
+    let mut callers = None;
+    let mut last_err = String::new();
+    for range in fn_ranges {
+        match analyzer.call_graph(
+            &def_path,
+            &def,
+            range,
+            CallGraphOptions {
+                direction: CallGraphDirection::Callers,
+                ..CallGraphOptions::default()
+            },
+        ) {
+            Ok(result) => {
+                callers = Some(result);
+                break;
+            }
+            Err(e) => last_err = e.to_string(),
+        }
+    }
+    let callers = callers.unwrap_or_else(|| panic!("{label} callers: {last_err}"));
+    let sites = call_sites(&callers);
+    for key in case.call_keys {
+        if !sites.iter().any(|s| s.contains(key)) {
+            failures.push(format!(
+                "{label}: callers missing {key}\n sites: {sites:#?}"
+            ));
+        }
+    }
+
+    let param_ranges = ident_ranges(&def, case.param);
+    if param_ranges.len() < 2 {
+        failures.push(format!(
+            "{label}: expected param and a use of {}, found {}",
+            case.param,
+            param_ranges.len()
+        ));
+        return;
+    }
+    let param = param_ranges[0];
+    let use_in_sink = param_ranges[1];
+
+    let back = hops(&flow(
+        analyzer,
+        &def_path,
+        &def,
+        use_in_sink,
+        FlowDirection::Backward,
+        false,
+    ));
+    if !back.iter().any(|h| {
+        h.kind == FlowNodeKind::Parameter.as_str()
+            && h.text == case.param
+            && h.index == Some(case.index)
+    }) {
+        failures.push(format!(
+            "{label}: sink use does not come from parameter {} (index {})\n{}",
+            case.param,
+            case.index,
+            describe(&back)
+        ));
+    }
+
+    let to_callers = hops(&flow(
+        analyzer,
+        &def_path,
+        &def,
+        param,
+        FlowDirection::Backward,
+        true,
+    ));
+    for key in case.call_keys {
+        if !to_callers.iter().any(|h| {
+            h.text == *key
+                && h.via == FlowEdgeKind::Parameter.as_str()
+                && h.crossing.as_deref() == Some("out")
+                && h.index == Some(case.index)
+        }) {
+            failures.push(format!(
+                "{label}: parameter does not reach call-site argument {key}\n{}",
+                describe(&to_callers)
+            ));
+        }
+    }
+
+    if !reaches_in_function(analyzer, &def_path, &def, param, case.sink) {
+        failures.push(format!(
+            "{label}: parameter {} does not reach {}",
+            case.param, case.sink
+        ));
+    }
+
+    for key in case.call_keys {
+        let (call_path, call_src) = file_with(root, key);
+        let arg = ident_ranges(&call_src, key)
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| panic!("{label}: no {key}"));
+        let into = hops(&flow(
+            analyzer,
+            &call_path,
+            &call_src,
+            arg,
+            FlowDirection::Forward,
+            true,
+        ));
+        if !into.iter().any(|h| {
+            h.text == case.param
+                && h.kind == FlowNodeKind::Parameter.as_str()
+                && h.via == FlowEdgeKind::Parameter.as_str()
+                && h.crossing.as_deref() == Some("into")
+                && h.index == Some(case.index)
+                && h.file == case.def_file
+        }) {
+            failures.push(format!(
+                "{label}: call-site argument {key} does not enter parameter {}\n{}",
+                case.param,
+                describe(&into)
+            ));
+        }
+        // A value from one call does not come out at another call's argument.
+        for other in case.call_keys {
+            if other != key && into.iter().any(|h| h.text == *other) {
+                failures.push(format!("{label}: forward from {key} also reached {other}"));
+            }
+        }
+    }
+}
+
+fn file_with(root: &Path, needle: &str) -> (PathBuf, String) {
+    for entry in fs::read_dir(root).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            continue;
+        }
+        let text = fs::read_to_string(&path).unwrap();
+        if text.contains(needle) {
+            return (path, text);
+        }
+    }
+    panic!("{needle} not in any fixture");
+}
+
+#[test]
+fn wrapper_params_reach_call_sites_and_the_sink() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let root = dir.path();
+    let write = |name: &str, text: &str| fs::write(root.join(name), text).unwrap();
+
+    // Same file: plain function, arrow, object method, property assignment,
+    // class static, and the jose chain (key and alg both flow).
+    write(
+        "local.js",
+        r#"
+function plainSign(payload, plainParam, plainAlgParam) {
+  return lib.sign(payload, plainParam, { algorithm: plainAlgParam });
+}
+plainSign(plainPayload, plainCallKey, plainCallAlg);
+plainSign(plainPayload2, plainCallKey2, plainCallAlg2);
+
+const arrowSign = (payload, arrowParam, alg) => lib.sign(payload, arrowParam, { algorithm: alg });
+arrowSign(arrowPayload, arrowCallKey, "HS256");
+
+const ObjectJWT = {
+  objectSign(payload, objectParam, alg) {
+    return lib.sign(payload, objectParam, { algorithm: alg });
+  },
+  propSign: function propSign(payload, propParam, alg) {
+    return lib.sign(payload, propParam, { algorithm: alg });
+  },
+};
+ObjectJWT.objectSign(objectPayload, objectCallKey, "HS256");
+ObjectJWT.propSign(propPayload, propCallKey, "HS256");
+
+const shorthandSign = function shorthandSign(payload, shortParam, alg) {
+  return lib.sign(payload, shortParam, { algorithm: alg });
+};
+const ShorthandJWT = { shorthandSign };
+ShorthandJWT.shorthandSign(shortPayload, shortCallKey, "HS256");
+
+const AssignedJWT = {};
+AssignedJWT.sign = function assignedSign(payload, assignedParam, alg) {
+  return lib.sign(payload, assignedParam, { algorithm: alg });
+};
+AssignedJWT.sign(assignedPayload, assignedCallKey, "HS256");
+AssignedJWT["sign"](assignedPayloadB, assignedCallKeyB, "HS256");
+
+let LateJWT;
+LateJWT.sign = function lateSign(payload, lateParam, alg) {
+  return lib.sign(payload, lateParam, { algorithm: alg });
+};
+LateJWT.sign(latePayload, lateCallKey, "HS256");
+
+class StaticJWT {
+  static staticSign(payload, staticParam, alg) {
+    return lib.sign(payload, staticParam, { algorithm: alg });
+  }
+  static fieldSign = function fieldSign(payload, fieldParam, alg) {
+    return lib.sign(payload, fieldParam, { algorithm: alg });
+  };
+}
+StaticJWT.staticSign(staticPayload, staticCallKey, "ES256");
+StaticJWT.fieldSign(fieldPayload, fieldCallKey, "ES256");
+
+function joseSign(payload, joseParam, joseAlgParam) {
+  return new SignJWT(payload).setProtectedHeader({ alg: joseAlgParam }).sign(joseParam);
+}
+joseSign(josePayload, joseCallKey, joseCallAlg);
+"#,
+    );
+
+    write(
+        "export-fn.js",
+        r#"
+export function exportSign(payload, exportParam, alg) {
+  return lib.sign(payload, exportParam, { algorithm: alg });
+}
+"#,
+    );
+    write(
+        "export-obj.js",
+        r#"
+export const ExportObject = {
+  objectSign(payload, exportObjParam, alg) {
+    return lib.sign(payload, exportObjParam, { algorithm: alg });
+  },
+};
+"#,
+    );
+    write(
+        "export-assign.js",
+        r#"
+export const ExportAssigned = {};
+ExportAssigned.sign = function exportAssignedSign(payload, exportAsgParam, alg) {
+  return lib.sign(payload, exportAsgParam, { algorithm: alg });
+};
+"#,
+    );
+    write(
+        "export-class.js",
+        r#"
+export class ExportClass {
+  static sign(payload, exportClsParam, alg) {
+    return lib.sign(payload, exportClsParam, { algorithm: alg });
+  }
+}
+"#,
+    );
+    write(
+        "app.js",
+        r#"
+import { exportSign } from "./export-fn.js";
+import { ExportObject } from "./export-obj.js";
+import { ExportAssigned } from "./export-assign.js";
+import { ExportClass } from "./export-class.js";
+exportSign(exportPayload, exportCallKey, "HS256");
+exportSign(exportPayload2, exportCallKey2, "HS256");
+ExportObject.objectSign(exportObjPayload, exportObjCallKey, "HS256");
+ExportAssigned.sign(exportAsgPayload, exportAsgCallKey, "HS256");
+ExportClass.sign(exportClsPayload, exportClsCallKey, "ES256");
+"#,
+    );
+
+    // CommonJS, the node-oidc-provider shape: a helper object, required elsewhere.
+    write(
+        "cjs-exports.js",
+        r#"
+function cjsExportSign(payload, cjsExportParam, alg) {
+  return lib.sign(payload, cjsExportParam, { algorithm: alg });
+}
+exports.sign = cjsExportSign;
+"#,
+    );
+    write(
+        "cjs-object.js",
+        r#"
+module.exports = {
+  sign(payload, cjsObjParam, alg) {
+    return lib.sign(payload, cjsObjParam, { algorithm: alg });
+  },
+};
+"#,
+    );
+    write(
+        "cjs-assign.js",
+        r#"
+const JWT = {};
+JWT.sign = function cjsAssignSign(payload, cjsAsgParam, alg) {
+  return lib.sign(payload, cjsAsgParam, { algorithm: alg });
+};
+module.exports = JWT;
+"#,
+    );
+    write(
+        "cjs-app.js",
+        r#"
+const Exported = require("./cjs-exports.js");
+const AsObject = require("./cjs-object.js");
+const Assigned = require("./cjs-assign.js");
+Exported.sign(cjsExportPayload, cjsExportCallKey, "HS256");
+AsObject.sign(cjsObjPayload, cjsObjCallKey, "HS256");
+Assigned.sign(cjsAsgPayload, cjsAsgCallKey, "HS256");
+"#,
+    );
+
+    // TypeScript: typed export, class static, arrow, property assignment.
+    write(
+        "ts-jwt.ts",
+        r#"
+export function tsSign(payload: string, tsParam: string, alg: string) {
+  return lib.sign(payload, tsParam, { algorithm: alg });
+}
+export const tsArrow = (payload: string, tsArrowParam: string, alg: string) =>
+  lib.sign(payload, tsArrowParam, { algorithm: alg });
+export class TsJWT {
+  static tsStaticSign(payload: string, tsClsParam: string, alg: string) {
+    return lib.sign(payload, tsClsParam, { algorithm: alg });
+  }
+}
+export const TsAssigned: Record<string, unknown> = {};
+TsAssigned.sign = function tsAssignedSign(payload: string, tsAsgParam: string, alg: string) {
+  return lib.sign(payload, tsAsgParam, { algorithm: alg });
+};
+"#,
+    );
+    write(
+        "ts-app.ts",
+        r#"
+import { tsSign, tsArrow, TsJWT, TsAssigned } from "./ts-jwt";
+tsSign(tsPayload, tsCallKey, "HS256");
+tsArrow(tsArrowPayload, tsArrowCallKey, "HS256");
+TsJWT.tsStaticSign(tsClsPayload, tsClsCallKey, "ES256");
+TsAssigned.sign(tsAsgPayload, tsAsgCallKey, "HS256");
+"#,
+    );
+
+    let analyzer = AccurateAnalyzer::new(root.to_path_buf());
+    let cases = [
+        Case {
+            def_file: "local.js",
+            fn_name: "plainSign",
+            param: "plainParam",
+            index: 1,
+            call_keys: &["plainCallKey", "plainCallKey2"],
+            sink: "lib.sign",
+        },
+        Case {
+            def_file: "local.js",
+            fn_name: "arrowSign",
+            param: "arrowParam",
+            index: 1,
+            call_keys: &["arrowCallKey"],
+            sink: "lib.sign",
+        },
+        Case {
+            def_file: "local.js",
+            fn_name: "objectSign",
+            param: "objectParam",
+            index: 1,
+            call_keys: &["objectCallKey"],
+            sink: "lib.sign",
+        },
+        Case {
+            def_file: "local.js",
+            fn_name: "propSign",
+            param: "propParam",
+            index: 1,
+            call_keys: &["propCallKey"],
+            sink: "lib.sign",
+        },
+        Case {
+            def_file: "local.js",
+            fn_name: "shorthandSign",
+            param: "shortParam",
+            index: 1,
+            call_keys: &["shortCallKey"],
+            sink: "lib.sign",
+        },
+        Case {
+            def_file: "local.js",
+            fn_name: "assignedSign",
+            param: "assignedParam",
+            index: 1,
+            call_keys: &["assignedCallKey", "assignedCallKeyB"],
+            sink: "lib.sign",
+        },
+        Case {
+            def_file: "local.js",
+            fn_name: "lateSign",
+            param: "lateParam",
+            index: 1,
+            call_keys: &["lateCallKey"],
+            sink: "lib.sign",
+        },
+        Case {
+            def_file: "local.js",
+            fn_name: "staticSign",
+            param: "staticParam",
+            index: 1,
+            call_keys: &["staticCallKey"],
+            sink: "lib.sign",
+        },
+        Case {
+            def_file: "local.js",
+            fn_name: "fieldSign",
+            param: "fieldParam",
+            index: 1,
+            call_keys: &["fieldCallKey"],
+            sink: "lib.sign",
+        },
+        Case {
+            def_file: "local.js",
+            fn_name: "joseSign",
+            param: "joseParam",
+            index: 1,
+            call_keys: &["joseCallKey"],
+            sink: ".sign(joseParam)",
+        },
+        Case {
+            def_file: "export-fn.js",
+            fn_name: "exportSign",
+            param: "exportParam",
+            index: 1,
+            call_keys: &["exportCallKey", "exportCallKey2"],
+            sink: "lib.sign",
+        },
+        Case {
+            def_file: "export-obj.js",
+            fn_name: "objectSign",
+            param: "exportObjParam",
+            index: 1,
+            call_keys: &["exportObjCallKey"],
+            sink: "lib.sign",
+        },
+        Case {
+            def_file: "export-assign.js",
+            fn_name: "exportAssignedSign",
+            param: "exportAsgParam",
+            index: 1,
+            call_keys: &["exportAsgCallKey"],
+            sink: "lib.sign",
+        },
+        Case {
+            def_file: "export-class.js",
+            fn_name: "sign",
+            param: "exportClsParam",
+            index: 1,
+            call_keys: &["exportClsCallKey"],
+            sink: "lib.sign",
+        },
+        Case {
+            def_file: "cjs-exports.js",
+            fn_name: "cjsExportSign",
+            param: "cjsExportParam",
+            index: 1,
+            call_keys: &["cjsExportCallKey"],
+            sink: "lib.sign",
+        },
+        Case {
+            def_file: "cjs-object.js",
+            fn_name: "sign",
+            param: "cjsObjParam",
+            index: 1,
+            call_keys: &["cjsObjCallKey"],
+            sink: "lib.sign",
+        },
+        Case {
+            def_file: "cjs-assign.js",
+            fn_name: "cjsAssignSign",
+            param: "cjsAsgParam",
+            index: 1,
+            call_keys: &["cjsAsgCallKey"],
+            sink: "lib.sign",
+        },
+        Case {
+            def_file: "ts-jwt.ts",
+            fn_name: "tsSign",
+            param: "tsParam",
+            index: 1,
+            call_keys: &["tsCallKey"],
+            sink: "lib.sign",
+        },
+        Case {
+            def_file: "ts-jwt.ts",
+            fn_name: "tsArrow",
+            param: "tsArrowParam",
+            index: 1,
+            call_keys: &["tsArrowCallKey"],
+            sink: "lib.sign",
+        },
+        Case {
+            def_file: "ts-jwt.ts",
+            fn_name: "tsStaticSign",
+            param: "tsClsParam",
+            index: 1,
+            call_keys: &["tsClsCallKey"],
+            sink: "lib.sign",
+        },
+        Case {
+            def_file: "ts-jwt.ts",
+            fn_name: "tsAssignedSign",
+            param: "tsAsgParam",
+            index: 1,
+            call_keys: &["tsAsgCallKey"],
+            sink: "lib.sign",
+        },
+    ];
+
+    let mut failures = Vec::new();
+    for case in &cases {
+        check(&analyzer, root, case, &mut failures);
+    }
+
+    // alg flows through the options object, not only as a direct argument.
+    let local = root.join("local.js");
+    let local_src = fs::read_to_string(&local).unwrap();
+    let alg = ident_ranges(&local_src, "plainAlgParam")[0];
+    let alg_callers = hops(&flow(
+        &analyzer,
+        &local,
+        &local_src,
+        alg,
+        FlowDirection::Backward,
+        true,
+    ));
+    for key in ["plainCallAlg", "plainCallAlg2"] {
+        if !alg_callers
+            .iter()
+            .any(|h| h.text == key && h.index == Some(2))
+        {
+            failures.push(format!(
+                "plainAlgParam does not reach {key}\n{}",
+                describe(&alg_callers)
+            ));
+        }
+    }
+    if !reaches_in_function(&analyzer, &local, &local_src, alg, "plainAlgParam") {
+        // The use is the same name; the sink object should contain it.
+        failures.push("plainAlgParam does not reach its use in the options object".into());
+    }
+
+    // A returned library call comes back only through the call that was entered.
+    let call = text_range(
+        &local_src,
+        "plainSign(plainPayload, plainCallKey, plainCallAlg)",
+    );
+    let returned = hops(&flow(
+        &analyzer,
+        &local,
+        &local_src,
+        call,
+        FlowDirection::Backward,
+        true,
+    ));
+    if !returned.iter().any(|h| {
+        h.text.contains("lib.sign") && h.via == "return" && h.crossing.as_deref() == Some("into")
+    }) {
+        failures.push(format!(
+            "plainSign's result does not come from its return\n{}",
+            describe(&returned)
+        ));
+    }
+
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}

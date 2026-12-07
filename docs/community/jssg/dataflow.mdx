@@ -199,6 +199,24 @@ const { uses, calls } = dataflow("typescript");
 const reached = await crawl([uses, calls], body);
 ```
 
+A function your repo wraps around a library call is the same hop. From the argument of the library
+call, `sources` and `returns` reach the wrapper's parameter and the argument at every call of the
+wrapper. The other way, `uses` and `calls` from a call-site argument reach that library call. The
+parameter's `index` is the argument position, so a caller can be reported from the sink alone:
+
+```ts
+const { sources, returns } = dataflow("typescript");
+// function sign(payload, key, alg) { return lib.sign(payload, key, { algorithm: alg }); }
+const key = root.find("lib.sign($P, $K, $O)").getMatch("K")!;
+const reached = await crawl([sources, returns], key);
+// kind "parameter": the wrapper params that flow into the sink (index is the position).
+// crossing "out": the argument at each call site, same index.
+```
+
+That resolves a plain function, an arrow, an export used from another file, an object method
+(`{ sign() {} }`, `JWT.sign = function ...`, `JWT["sign"] = ...`) and `class JWT { static sign() {} }`.
+`obj.m = fn` is a value of `m`, so `obj.m()` in another file is a call of `fn`.
+
 Crawled together, a value that goes into a function comes back out only to the call it went in by:
 with `const a = identity(req.body)` and `const b = identity("literal")` in two places, a crawl from
 `req.body` reaches `a`, not `b`. Each function is read once, as a summary of which parameters it
@@ -351,7 +369,9 @@ const component = callees.get(element)?.find((e) => e.via === "jsx")?.node;
 
 `via` says why the edge exists: `direct`, `method`, `constructor`, `jsx`, `callback` (the
 function is passed to code the analysis cannot see, `items.map(f)`, and is assumed to be called),
-or `type` (resolved by the receiver's type, see [Types](#types-the-typescript-7-checker)).
+or `type` (resolved by the receiver's type, see [Types](#types-the-typescript-7-checker)). A method
+call includes a function assigned to that property (`JWT.sign = function ...`) and a static method
+(`class JWT { static sign() {} }`), in this file or another.
 
 `this` in a method (and in an arrow inside it) is an instance of that class, so `this.Box` follows
 a getter the same way `new C().Box` does. A private field is one slot: `this.#box ||= make()` is a

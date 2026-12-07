@@ -163,6 +163,12 @@ pub struct FileFlow {
     pub imports: FxHashMap<u32, ImportFact>,
     /// Object literal node -> (property name, value node).
     pub object_members: FxHashMap<u32, Vec<(Name, u32)>>,
+    /// A binding `obj` -> `(name, value)` for each `obj.name = value`
+    /// (and `obj["name"] = value` when the key is a string). A later call
+    /// `obj.name()` may call that value. Not a member of an object literal
+    /// or a class: those live in [`Self::object_members`] and
+    /// [`Self::class_methods`].
+    pub binding_stores: FxHashMap<u32, Vec<(Name, u32)>>,
     /// Class node -> (method name, function).
     pub class_methods: FxHashMap<u32, Vec<(Name, u32)>>,
     /// Class node -> (field name, the field's node). The initializer flows
@@ -318,6 +324,7 @@ impl FileFlow {
                 .map(|(_, module)| module.capacity())
                 .sum::<usize>()
             + lists(&self.object_members)
+            + lists(&self.binding_stores)
             + lists(&self.class_methods)
             + lists(&self.class_fields)
             + self.member_accesses.capacity() * size_of::<MemberAccess>()

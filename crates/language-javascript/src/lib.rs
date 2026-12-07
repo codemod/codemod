@@ -55,6 +55,8 @@ mod provider;
 mod ts_api;
 mod vfs_fs;
 mod workspace_packages;
+#[cfg(test)]
+mod wrapper_flow;
 
 pub use accurate::WorkspaceWalker;
 pub use error::JsSemanticError;
