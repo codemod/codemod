@@ -974,6 +974,24 @@ impl<'s, 'a> Builder<'s, 'a> {
         }
     }
 
+    /// `obj.name = value` (the object is an identifier, not `a.b.name`):
+    /// remember the value on `obj`'s binding so `obj.name()` can find it.
+    /// A member of a member (`a.b.name = value`) is not `a.name`.
+    fn note_binding_store(&mut self, object: &Expression<'a>, name: &str, value: u32) {
+        let Expression::Identifier(ident) = object.get_inner_expression() else {
+            return;
+        };
+        let Some(binding) = self.binding_of(ident) else {
+            return;
+        };
+        let name = self.intern(name);
+        self.flow
+            .binding_stores
+            .entry(binding)
+            .or_default()
+            .push((name, value));
+    }
+
     /// Edges from a value into the targets of an assignment pattern:
     /// `[a, b] = v`, `({ p, q: r = 1, ...rest } = v)`, `[o.p] = v`.
     fn bind_target(&mut self, target: &AssignmentTarget<'a>, from: u32, kind: FlowEdgeKind) {
@@ -983,9 +1001,19 @@ impl<'s, 'a> Builder<'s, 'a> {
                     self.edge(from, binding, kind);
                 }
             }
-            AssignmentTarget::StaticMemberExpression(_)
-            | AssignmentTarget::ComputedMemberExpression(_)
-            | AssignmentTarget::PrivateFieldExpression(_) => {
+            AssignmentTarget::StaticMemberExpression(member) => {
+                let node = self.node(target.span());
+                self.edge(from, node, FlowEdgeKind::Store);
+                self.note_binding_store(&member.object, &member.property.name, from);
+            }
+            AssignmentTarget::ComputedMemberExpression(member) => {
+                let node = self.node(target.span());
+                self.edge(from, node, FlowEdgeKind::Store);
+                if let Some(name) = member.static_property_name() {
+                    self.note_binding_store(&member.object, &name, from);
+                }
+            }
+            AssignmentTarget::PrivateFieldExpression(_) => {
                 let node = self.node(target.span());
                 self.edge(from, node, FlowEdgeKind::Store);
             }
@@ -2340,6 +2368,20 @@ mod tests {
         // a, b, c, d, rest, and a again in the loop.
         assert_eq!(rebinds, 6);
         assert!(flow.skipped.is_empty(), "{:?}", flow.skipped);
+    }
+
+    #[test]
+    fn property_assignment_is_remembered_on_the_binding() {
+        let source = "const JWT = {};\nconst a = { b: {} };\nJWT.sign = function (payload, key) { return key; };\nJWT[\"verify\"] = verify;\na.b.sign = other;\n";
+        let flow = flow(source);
+        let jwt = binding(&flow, "JWT");
+        let names: Vec<&str> = flow.binding_stores[&jwt]
+            .iter()
+            .map(|(name, _)| &**name)
+            .collect();
+        assert_eq!(names, ["sign", "verify"]);
+        // `a.b.sign` is a store into b, not a method of a.
+        assert!(!flow.binding_stores.contains_key(&binding(&flow, "a")));
     }
 
     #[test]

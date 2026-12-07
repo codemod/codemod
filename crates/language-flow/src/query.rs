@@ -575,6 +575,13 @@ fn origins(
             for base in &bases {
                 member_origins(host, base, name, seen, out);
             }
+            // `const f = JWT.sign` after `JWT.sign = fn`, including when
+            // JWT is an import and the assignment is in this file: the
+            // value origins above are the imported object, which does not
+            // hold this file's assignment.
+            if let Some(binding) = binding_of_member_object(flow, object) {
+                append_stored(host, path, flow, binding, name, seen, out);
+            }
         }
         for &(source, edge) in &flow.in_edges[current as usize] {
             if matches!(
@@ -753,16 +760,20 @@ fn origins_at(
         origins(host, path, &flow, node, seen, out);
         return;
     }
+    // A typed binding's symbol span is `name: Type`, wider than the name
+    // the flow graph keeps. The name is the binding; the initializer sits
+    // outside that span, so it is reached by following the binding.
     let inside: Vec<(u32, ByteRange)> = flow
         .nodes
         .iter()
         .enumerate()
         .filter(|(_, n)| {
             n.range.is_within(&range)
-                && matches!(
-                    n.kind,
-                    FlowNodeKind::Function | FlowNodeKind::Class | FlowNodeKind::Object
-                )
+                && (n.binding
+                    || matches!(
+                        n.kind,
+                        FlowNodeKind::Function | FlowNodeKind::Class | FlowNodeKind::Object
+                    ))
         })
         .map(|(index, n)| (index as u32, n.range))
         .collect();
@@ -922,6 +933,76 @@ fn functions_of(host: &dyn FlowHost, origin: &Origin, out: &mut Vec<(PathBuf, u3
     }
 }
 
+/// Bindings this value was assigned to in this file (`const JWT = obj`,
+/// `const J = JWT`). A property stored on one of them is a property of the
+/// value.
+fn bindings_holding(flow: &FileFlow, start: u32) -> Vec<u32> {
+    let mut found = Vec::new();
+    let mut seen = HashSet::new();
+    let mut stack = vec![start];
+    while let Some(current) = stack.pop() {
+        if !seen.insert(current) {
+            continue;
+        }
+        if flow.nodes[current as usize].binding {
+            found.push(current);
+        }
+        for &(next, edge) in &flow.out_edges[current as usize] {
+            if matches!(
+                edge,
+                FlowEdgeKind::Assign | FlowEdgeKind::Read | FlowEdgeKind::Alias
+            ) {
+                stack.push(next);
+            }
+        }
+    }
+    found
+}
+
+/// The binding a member expression's object reads (`JWT` in `JWT.sign`,
+/// through `(JWT)` and `JWT!`).
+fn binding_of_member_object(flow: &FileFlow, object: u32) -> Option<u32> {
+    let mut current = object;
+    let mut seen = HashSet::new();
+    loop {
+        if !seen.insert(current) {
+            return None;
+        }
+        for &(source, edge) in &flow.in_edges[current as usize] {
+            if edge == FlowEdgeKind::Read && flow.nodes[source as usize].binding {
+                return Some(source);
+            }
+        }
+        current = flow.in_edges[current as usize]
+            .iter()
+            .find(|(_, edge)| *edge == FlowEdgeKind::Alias)
+            .map(|(source, _)| *source)?;
+    }
+}
+
+/// Values assigned to `binding.property` (`JWT.sign = fn`).
+fn append_stored(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    binding: u32,
+    property: &str,
+    seen: &mut HashSet<(PathBuf, u32)>,
+    out: &mut Vec<Origin>,
+) {
+    let Some(stores) = flow.binding_stores.get(&binding) else {
+        return;
+    };
+    let values: Vec<u32> = stores
+        .iter()
+        .filter(|(name, _)| &**name == property)
+        .map(|(_, value)| *value)
+        .collect();
+    for value in values {
+        origins(host, path, flow, value, seen, out);
+    }
+}
+
 /// The values origin.property may be: a namespace or module export, an
 /// object literal member, a class's method or static field, or the method
 /// of an instance made with `new`.
@@ -995,6 +1076,16 @@ fn member_origins(
             }
             _ => {}
         },
+    }
+    // `const JWT = {}; JWT.sign = fn` and `class JWT {}; JWT.sign = fn`:
+    // the function is not a member of the literal or the class. It is stored
+    // on a binding that holds this value.
+    if let Origin::Node(path, flow, node) = origin {
+        if !flow.binding_stores.is_empty() {
+            for binding in bindings_holding(flow, *node) {
+                append_stored(host, path, flow, binding, property, seen, out);
+            }
+        }
     }
 }
 
@@ -1471,6 +1562,24 @@ fn call_targets_with(
                 origins(host, path, flow, *object, &mut seen, &mut found);
                 for origin in &found {
                     member_functions(host, origin, property, &mut functions);
+                }
+                // `JWT.sign = fn; JWT.sign()` when JWT's value has no member
+                // of that name: an empty object, a class, or an import the
+                // assignment is local to. The binding holds the store.
+                if let Some(binding) = binding_of_member_object(flow, *object) {
+                    let mut stored = Vec::new();
+                    append_stored(
+                        host,
+                        path,
+                        flow,
+                        binding,
+                        property,
+                        &mut HashSet::new(),
+                        &mut stored,
+                    );
+                    for origin in &stored {
+                        functions_of(host, origin, &mut functions);
+                    }
                 }
                 // f.call(this, …), f.apply(this, args): f.
                 if functions.is_empty() && matches!(&**property, "call" | "apply") {
