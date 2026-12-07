@@ -9,6 +9,7 @@
 mod entry;
 mod facts;
 mod host;
+mod manifest_graph;
 mod modules;
 mod provider;
 mod symbols;

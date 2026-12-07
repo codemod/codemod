@@ -8,7 +8,8 @@ use ra_ap_ide_db::{base_db::SourceDatabase, RootDatabase};
 use ra_ap_load_cargo::{LoadCargoConfig, ProcMacroServerChoice};
 use ra_ap_paths::{AbsPathBuf, Utf8PathBuf};
 use ra_ap_project_model::{
-    CargoConfig, ManifestPath, ProjectManifest, ProjectWorkspace, RustLibSource,
+    CargoConfig, ManifestPath, ProjectManifest, ProjectWorkspace, ProjectWorkspaceKind,
+    RustLibSource,
 };
 use ra_ap_vfs::{Vfs, VfsPath};
 use rustc_hash::FxHashMap;
@@ -25,6 +26,8 @@ pub(crate) enum LoadedAs {
     Cargo,
     /// `cargo metadata --no-deps`: the workspace's own crates only.
     CargoNoDeps,
+    /// Crate roots and local path dependencies read from Cargo manifests.
+    Manifests,
     /// No Cargo project: each file on its own, with the standard library.
     Detached,
 }
@@ -45,11 +48,7 @@ fn cargo_config(no_deps: bool) -> CargoConfig {
         set_test: true,
         no_deps,
         // Never touch the network: dependencies come from the local cache.
-        metadata_extra_args: if no_deps {
-            Vec::new()
-        } else {
-            vec!["--offline".to_string()]
-        },
+        metadata_extra_args: vec!["--offline".to_string()],
         ..CargoConfig::default()
     }
 }
@@ -66,7 +65,7 @@ fn load_config() -> LoadCargoConfig {
     }
 }
 
-fn abs(path: &Path) -> Option<AbsPathBuf> {
+pub(crate) fn abs(path: &Path) -> Option<AbsPathBuf> {
     let utf8 = Utf8PathBuf::from_path_buf(path.to_path_buf()).ok()?;
     AbsPathBuf::try_from(utf8).ok()
 }
@@ -108,21 +107,56 @@ impl RaWorkspace {
             .ok_or_else(|| format!("{} is not an absolute UTF-8 path", root.display()))
             .and_then(|root| ProjectManifest::discover_single(&root).map_err(|e| e.to_string()));
         if let Ok(manifest) = manifest {
-            for (no_deps, loaded_as) in [(false, LoadedAs::Cargo), (true, LoadedAs::CargoNoDeps)] {
-                let config = cargo_config(no_deps);
-                match ProjectWorkspace::load(manifest.clone(), &config, &progress) {
-                    Ok(workspace) => {
-                        match ra_ap_load_cargo::load_workspace(
-                            workspace,
-                            &config.extra_env,
-                            &load_config(),
-                        ) {
-                            Ok((db, vfs, _)) => return Ok(Self::new(db, vfs, root, loaded_as)),
-                            Err(e) => log::debug!("rust-analyzer: loading {root:?} failed: {e}"),
+            let config = cargo_config(false);
+            match ProjectWorkspace::load(manifest.clone(), &config, &progress) {
+                Ok(mut workspace) => {
+                    let loaded_as = match &workspace.kind {
+                        // RA falls back internally to `--no-deps` when the offline
+                        // resolve fails. That metadata has no crate-to-crate edges.
+                        ProjectWorkspaceKind::Cargo {
+                            cargo,
+                            error: Some(_),
+                            ..
+                        } => {
+                            if let Some(project) = crate::manifest_graph::project(Path::new(
+                                cargo.manifest_path().as_str(),
+                            )) {
+                                workspace.kind = ProjectWorkspaceKind::Json(project);
+                                LoadedAs::Manifests
+                            } else {
+                                LoadedAs::CargoNoDeps
+                            }
                         }
+                        _ => LoadedAs::Cargo,
+                    };
+                    match ra_ap_load_cargo::load_workspace(
+                        workspace,
+                        &config.extra_env,
+                        &load_config(),
+                    ) {
+                        Ok((db, vfs, _)) => return Ok(Self::new(db, vfs, root, loaded_as)),
+                        Err(e) => log::debug!("rust-analyzer: loading {root:?} failed: {e}"),
                     }
-                    Err(e) => {
-                        log::debug!("rust-analyzer: cargo metadata for {root:?} failed: {e:#}")
+                }
+                Err(e) => log::debug!("rust-analyzer: cargo metadata for {root:?} failed: {e:#}"),
+            }
+            // No metadata at all, e.g. the pinned toolchain isn't installed or
+            // Cargo doesn't recognize an unstable manifest feature.
+            if let ProjectManifest::CargoToml(path) = manifest {
+                if let Some(project) = crate::manifest_graph::project(Path::new(path.as_str())) {
+                    let config = cargo_config(true);
+                    let workspace = ProjectWorkspace::load_inline(project, &config, &progress);
+                    match ra_ap_load_cargo::load_workspace(
+                        workspace,
+                        &config.extra_env,
+                        &load_config(),
+                    ) {
+                        Ok((db, vfs, _)) => {
+                            return Ok(Self::new(db, vfs, root, LoadedAs::Manifests))
+                        }
+                        Err(e) => {
+                            log::debug!("rust-analyzer: loading manifests for {root:?} failed: {e}")
+                        }
                     }
                 }
             }

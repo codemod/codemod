@@ -3839,6 +3839,8 @@ dependencies = [
 name = "language-rust"
 version = "2.0.0"
 dependencies = [
+ "cargo_toml",
+ "glob",
  "language-core",
  "language-flow",
  "log",
@@ -3854,6 +3856,7 @@ dependencies = [
  "rustc-hash 2.1.1",
  "salsa 0.28.2",
  "salsa-macro-rules 0.28.2",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.16",
  "vfs",

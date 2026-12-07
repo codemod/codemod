@@ -782,9 +782,12 @@ The same lookups work on `.rs` files, with `"rust"` as the language. Rust is ans
 no compiler process.
 
 - **Loading.** In workspace scope the Cargo workspace at the target is loaded with
-  `cargo metadata --offline`; if that fails, without dependencies; without a `Cargo.toml`, each
-  `.rs` file stands alone. Build scripts are not run and procedural macros (derives, attribute
-  macros) are not expanded, so code they generate is not seen.
+  `cargo metadata --offline`. If Cargo cannot resolve the workspace, the engine reads local
+  manifests so calls and references can still cross crates through unconditional, non-optional
+  path dependencies inside the workspace. This fallback does not resolve registry or Git
+  dependencies or select Cargo features. Without a `Cargo.toml`, each `.rs` file stands alone.
+  Build scripts are not run and procedural macros (derives, attribute macros) are not expanded,
+  so code they generate is not seen.
 - **Calls** resolve through `use`, by the receiver's type, and through qualified paths such
   as `<Card as Pay>::pay(...)`. When Rust analysis selects a concrete implementation, the call
   points to that implementation. When it only resolves the trait item (for example, `item.pay()`

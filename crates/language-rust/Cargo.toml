@@ -11,6 +11,9 @@ language-core = { workspace = true }
 language-flow = { workspace = true }
 thiserror = { workspace = true }
 log = { workspace = true }
+serde_json = { workspace = true }
+cargo_toml = "0.22"
+glob = "0.3"
 parking_lot = "0.12"
 rustc-hash = "2"
 vfs = { workspace = true }

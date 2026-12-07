@@ -6,6 +6,95 @@ mod support;
 use support::{has, Project};
 
 #[test]
+fn local_crate_edges_survive_incomplete_cargo_metadata() {
+    for cargo_features in ["", "cargo-features = [\"unknown-codemod-feature\"]\n"] {
+        let manifest = format!(
+            "{cargo_features}[workspace]\nmembers = [\"crates/*\"]\nresolver = \"2\"\n\
+             [workspace.package]\nedition = \"2024\"\n\
+             [workspace.dependencies]\nshared = {{ path = \"crates/helper\", package = \"local-helper\" }}\n"
+        );
+        let project = Project::new(&[
+            ("Cargo.toml", &manifest),
+            (
+                "crates/client/Cargo.toml",
+                "[package]\nname = \"client\"\nversion = \"0.1.0\"\nedition.workspace = true\n\
+                 [dependencies]\nshared.workspace = true\n\
+                 codemod-offline-fixture-unavailable = \"1\"\n",
+            ),
+            (
+                "crates/client/src/lib.rs",
+                "mod connection;\npub use connection::connect;",
+            ),
+            (
+                "crates/client/src/connection.rs",
+                "use shared::{Mode, configure};\n\
+                 pub async fn connect() { let _ = Box::new(configure(Mode).await); }\n",
+            ),
+            (
+                "crates/helper/Cargo.toml",
+                "[package]\nname = \"local-helper\"\nversion = \"0.1.0\"\nedition.workspace = true\n\
+                 [lib]\nname = \"direct_helper\"\n",
+            ),
+            (
+                "crates/helper/src/lib.rs",
+                "mod tls;\npub use crate::tls::{Mode, configure};",
+            ),
+            (
+                "crates/helper/src/tls/mod.rs",
+                "mod config;\npub use self::config::configure;\npub struct Mode;",
+            ),
+            (
+                "crates/helper/src/tls/config.rs",
+                "pub async fn configure(_: super::Mode) {}",
+            ),
+            (
+                "crates/direct/Cargo.toml",
+                "[package]\nname = \"direct\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+                 [dependencies]\nlocal-helper = { path = \"../helper\" }\n",
+            ),
+            (
+                "crates/direct/src/lib.rs",
+                "pub async fn direct() { direct_helper::configure(direct_helper::Mode).await; }",
+            ),
+            (
+                "crates/unrelated/Cargo.toml",
+                "[package]\nname = \"unrelated\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+                 [dependencies]\nshared = \"1\"\n",
+            ),
+            (
+                "crates/unrelated/src/lib.rs",
+                "pub async fn configure() {}\n\
+                 pub async fn local() { configure().await; }\n\
+                 pub async fn external() { shared::configure().await; }",
+            ),
+        ]);
+        let helper = "crates/helper/src/tls/config.rs";
+        let client = "crates/client/src/connection.rs";
+        let unrelated = "crates/unrelated/src/lib.rs";
+        assert_eq!(
+            project.definition(client, "configure#2"),
+            Some(format!("{helper}:configure"))
+        );
+        assert!(has(
+            &project.references(helper, "configure"),
+            &format!("{client}:configure")
+        ));
+        assert_eq!(
+            project.callers(helper, "configure"),
+            [
+                format!("{client}:pub async fn connect() (direct)"),
+                "crates/direct/src/lib.rs:pub async fn direct() (direct)".to_string(),
+            ]
+        );
+        assert_eq!(
+            project.callers(unrelated, "configure"),
+            [format!("{unrelated}:pub async fn local() (direct)")]
+        );
+        assert_eq!(project.definition(unrelated, "configure#3"), None);
+    }
+}
+
+#[test]
 fn an_external_trait_call_keeps_its_declaration_without_a_callee_edge() {
     use language_core::SemanticProvider;
     let shop = Project::with_root(
