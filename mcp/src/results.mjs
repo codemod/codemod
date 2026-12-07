@@ -95,7 +95,13 @@ function fitDiff(diff, budget) {
   }
   return {
     diff: { totals, files: stat, text },
-    cut: { files_total: files.length, stat_shown: stat.length, diffs_shown: whole, chars_total: totals.chars, chars_shown: text.length },
+    cut: {
+      files_total: files.length,
+      stat_shown: stat.length,
+      diffs_shown: whole,
+      chars_total: totals.chars,
+      chars_shown: text.length,
+    },
   };
 }
 
@@ -139,7 +145,8 @@ function save(stateDir, full) {
   return { id, path };
 }
 
-const publicDiff = (diff) => (diff ? { files: diff.files.map(({ diff: _, ...f }) => f), text: diff.text } : diff);
+const publicDiff = (diff) =>
+  diff ? { files: diff.files.map(({ diff: _, ...f }) => f), text: diff.text } : diff;
 
 /** The response for an execute result: whole when it fits, else summarized with a resultId. */
 export function shapeResult(result, stateDir) {
@@ -203,7 +210,17 @@ export function shapeResult(result, stateDir) {
     avail *= 0.75;
   }
   // Pathological: keep only the summary block.
-  return { status: result.status, run_id: result.run_id, error: result.error, resultId: saved.id, truncated: { budget_chars: BUDGET, full_result: saved.path, note: "the result is too large to summarize; page through it" } };
+  return {
+    status: result.status,
+    run_id: result.run_id,
+    error: result.error,
+    resultId: saved.id,
+    truncated: {
+      budget_chars: BUDGET,
+      full_result: saved.path,
+      note: "the result is too large to summarize; page through it",
+    },
+  };
 }
 
 /** execute({ resultId, part, path, offset, limit, charOffset }): one page of a saved result. */
@@ -214,7 +231,10 @@ export function pageResult(args, stateDir) {
   try {
     full = JSON.parse(readFileSync(join(stateDir, "results", `${id}.json`), "utf8"));
   } catch {
-    return { status: "error", error: `no saved result ${id} (results are kept for the last ${KEEP_RESULTS} large responses)` };
+    return {
+      status: "error",
+      error: `no saved result ${id} (results are kept for the last ${KEEP_RESULTS} large responses)`,
+    };
   }
   const part = args.part ?? "diff";
   const offset = Math.max(0, args.offset ?? 0);
@@ -231,7 +251,13 @@ export function pageResult(args, stateDir) {
     for (; i < files.length && items.length < limit; i++) {
       const f = files[i];
       const text = f.diff.slice(charOffset);
-      const item = { index: i, path: f.path, additions: f.additions, deletions: f.deletions, diff: text };
+      const item = {
+        index: i,
+        path: f.path,
+        additions: f.additions,
+        deletions: f.deletions,
+        diff: text,
+      };
       if (fits([...items, item], budget)) {
         items.push(item);
         charOffset = 0;
@@ -241,7 +267,12 @@ export function pageResult(args, stateDir) {
         // One file's diff is over the budget on its own: send part of it.
         const room = budget - size({ ...item, diff: "" }) - 200;
         const shown = Math.max(1, Math.floor(room));
-        items.push({ ...item, diff: text.slice(0, shown), diff_chars: f.diff.length, diff_from: charOffset });
+        items.push({
+          ...item,
+          diff: text.slice(0, shown),
+          diff_chars: f.diff.length,
+          diff_from: charOffset,
+        });
         next = { ...base, offset: i, charOffset: charOffset + shown };
       }
       break;
@@ -263,20 +294,35 @@ export function pageResult(args, stateDir) {
       }
       out.push(all[i]);
     }
-    return { ...base, total_lines: all.length, offset, lines: out, next: i < all.length ? { ...base, offset: i } : null };
+    return {
+      ...base,
+      total_lines: all.length,
+      offset,
+      lines: out,
+      next: i < all.length ? { ...base, offset: i } : null,
+    };
   }
 
   if (part === "output") {
     const path = args.path ?? [];
     let value = full.output;
     for (const key of path) {
-      if (value === null || typeof value !== "object" || !(key in value)) return { status: "error", error: `output has nothing at ${JSON.stringify(path)}` };
+      if (value === null || typeof value !== "object" || !(key in value))
+        return { status: "error", error: `output has nothing at ${JSON.stringify(path)}` };
       value = value[key];
     }
     if (typeof value === "string") {
       const piece = value.slice(offset, offset + Math.min(limit, budget - 200));
       const end = offset + piece.length;
-      return { ...base, path, kind: "string", total_chars: value.length, offset, value: piece, next: end < value.length ? { ...base, path, offset: end } : null };
+      return {
+        ...base,
+        path,
+        kind: "string",
+        total_chars: value.length,
+        offset,
+        value: piece,
+        next: end < value.length ? { ...base, path, offset: end } : null,
+      };
     }
     if (Array.isArray(value) || (value && typeof value === "object")) {
       const isArray = Array.isArray(value);
@@ -284,19 +330,33 @@ export function pageResult(args, stateDir) {
       const items = [];
       let i = offset;
       for (; i < keys.length && items.length < limit; i++) {
-        const entry = isArray ? { index: keys[i], value: value[keys[i]] } : { key: keys[i], value: value[keys[i]] };
+        const entry = isArray
+          ? { index: keys[i], value: value[keys[i]] }
+          : { key: keys[i], value: value[keys[i]] };
         if (fits([...items, entry], budget)) {
           items.push(entry);
           continue;
         }
         if (items.length === 0) {
           const cuts = [];
-          items.push({ ...entry, value: fit(entry.value, budget - 300, [...path, keys[i]], cuts), cut: cuts });
+          items.push({
+            ...entry,
+            value: fit(entry.value, budget - 300, [...path, keys[i]], cuts),
+            cut: cuts,
+          });
           i++;
         }
         break;
       }
-      return { ...base, path, kind: isArray ? "array" : "object", total: keys.length, offset, items, next: i < keys.length ? { ...base, path, offset: i } : null };
+      return {
+        ...base,
+        path,
+        kind: isArray ? "array" : "object",
+        total: keys.length,
+        offset,
+        items,
+        next: i < keys.length ? { ...base, path, offset: i } : null,
+      };
     }
     return { ...base, path, kind: typeof value, value, next: null };
   }
@@ -313,4 +373,3 @@ export function fitSearch(res) {
   }
   return out;
 }
-

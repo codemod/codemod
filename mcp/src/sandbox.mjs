@@ -20,13 +20,31 @@
 // Not a git repository: the whole directory is cloned (`cp -c -R`), node_modules included.
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, constants, copyFileSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  constants,
+  copyFileSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 
 const LINK = new Set(["node_modules", ".pnpm-store"]);
 const SKIP = new Set([".next", ".turbo", ".cache", ".swc", "target", "coverage", ".git"]);
 
-const git = (cwd, args) => execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] });
+const git = (cwd, args) =>
+  execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    maxBuffer: 256 * 1024 * 1024,
+    stdio: ["ignore", "pipe", "ignore"],
+  });
 
 function cloneFile(src, dst) {
   const st = lstatSync(src, { throwIfNoEntry: false });
@@ -59,14 +77,26 @@ export function createSandbox(target, stateDir) {
     info.mode = "copy";
     rmSync(tree, { recursive: true, force: true });
     cloneDir(target, tree);
-    return { root, tree, info: { ...info, ms: Date.now() - started }, cleanup: () => rmSync(root, { recursive: true, force: true }) };
+    return {
+      root,
+      tree,
+      info: { ...info, ms: Date.now() - started },
+      cleanup: () => rmSync(root, { recursive: true, force: true }),
+    };
   }
 
   for (const rel of git(target, ["ls-files", "-z", "-c", "-o", "--exclude-standard"]).split("\0")) {
     if (rel && cloneFile(join(target, rel), join(tree, rel))) info.files++;
   }
   const excludeLines = [];
-  for (const entry of git(target, ["ls-files", "-z", "-o", "-i", "--exclude-standard", "--directory"]).split("\0")) {
+  for (const entry of git(target, [
+    "ls-files",
+    "-z",
+    "-o",
+    "-i",
+    "--exclude-standard",
+    "--directory",
+  ]).split("\0")) {
     if (!entry) continue;
     const rel = entry.replace(/\/$/, "");
     const name = rel.split("/").pop();
@@ -91,10 +121,15 @@ export function createSandbox(target, stateDir) {
   if (statSync(dotGit).isDirectory()) {
     cloneDir(dotGit, join(tree, ".git"));
     mkdirSync(join(tree, ".git", "info"), { recursive: true });
-    appendFileSync(join(tree, ".git", "info", "exclude"), `\n# codemod MCP sandbox\n${excludeLines.join("\n")}\n`);
+    appendFileSync(
+      join(tree, ".git", "info", "exclude"),
+      `\n# codemod MCP sandbox\n${excludeLines.join("\n")}\n`,
+    );
   } else {
     // Linked worktree: `.git` is "gitdir: <main>/.git/worktrees/<name>".
-    const pointer = readFileSync(dotGit, "utf8").match(/^gitdir:\s*(.+)$/m)?.[1].trim();
+    const pointer = readFileSync(dotGit, "utf8")
+      .match(/^gitdir:\s*(.+)$/m)?.[1]
+      .trim();
     const wtDir = isAbsolute(pointer) ? pointer : resolve(target, pointer);
     const common = resolve(wtDir, readFileSync(join(wtDir, "commondir"), "utf8").trim());
     const sandboxGitDir = join(root, "gitdir");
