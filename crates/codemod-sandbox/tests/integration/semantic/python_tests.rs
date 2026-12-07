@@ -60,3 +60,11 @@ jssg_test! {
     scope: workspace,
     expected_dir: "python/django_flow_expected",
 }
+
+jssg_test! {
+    name: through_values,
+    fixture: "python/through_values",
+    codemod: "py_through_values.js",
+    targets: ["app.py"],
+    scope: workspace,
+}

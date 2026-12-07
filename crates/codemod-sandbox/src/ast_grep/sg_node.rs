@@ -1903,9 +1903,8 @@ impl<'js> SgNodeRjs<'js> {
                 if let Some(call_steps) = opts.get::<_, Option<bool>>("callSteps")? {
                     flow_options.call_steps = call_steps;
                 }
-                if let Some(through_calls) = opts.get::<_, Option<bool>>("throughCalls")? {
-                    flow_options.through_calls = through_calls;
-                }
+                flow_options.through_calls =
+                    through_calls(&ctx, opts.get::<_, Value>("throughCalls")?, method)?;
                 if let Some(interprocedural) = opts.get::<_, Option<bool>>("interprocedural")? {
                     flow_options.interprocedural = interprocedural;
                 }
@@ -2782,6 +2781,38 @@ fn whole_number<'js>(
             &format!("{method}(options): {key} must be a whole number of at least 1"),
         )),
     }
+}
+
+/// `throughCalls`: `true` (the default), `false` or `"values"`.
+#[cfg(feature = "native")]
+pub(crate) fn through_calls<'js>(
+    ctx: &Ctx<'js>,
+    value: Value<'js>,
+    method: &str,
+) -> Result<language_core::ThroughCalls> {
+    use language_core::ThroughCalls;
+    if value.is_undefined() || value.is_null() {
+        return Ok(ThroughCalls::All);
+    }
+    if let Some(follow) = value.as_bool() {
+        return Ok(if follow {
+            ThroughCalls::All
+        } else {
+            ThroughCalls::None
+        });
+    }
+    if value
+        .as_string()
+        .and_then(|s| s.to_string().ok())
+        .as_deref()
+        == Some("values")
+    {
+        return Ok(ThroughCalls::Values);
+    }
+    Err(Exception::throw_type(
+        ctx,
+        &format!("{method}(options): throughCalls must be true, false or \"values\""),
+    ))
 }
 
 /// `maxDepth`: a positive whole number, or absent.

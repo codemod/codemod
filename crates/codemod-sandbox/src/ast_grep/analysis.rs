@@ -155,6 +155,10 @@ pub struct Lookup<'js> {
     /// directory (canonical).
     #[qjs(skip_trace)]
     within: Option<std::path::PathBuf>,
+    /// `dataflow(lang, { throughCalls })`: which calls `sources` and `uses`
+    /// go through.
+    #[qjs(skip_trace)]
+    through_calls: language_core::ThroughCalls,
 }
 
 /// What a stored lookup's entries hold.
@@ -182,6 +186,7 @@ impl<'js> Lookup<'js> {
             index: HashMap::new(),
 
             within: None,
+            through_calls: language_core::ThroughCalls::All,
         }
     }
 
@@ -193,6 +198,7 @@ impl<'js> Lookup<'js> {
             index,
 
             within: None,
+            through_calls: language_core::ThroughCalls::All,
         }
     }
 
@@ -308,6 +314,11 @@ impl<'js> Lookup<'js> {
                 options.set("oneHop", true)?;
                 options.set("acrossCalls", !call_steps)?;
                 options.set("callSteps", call_steps)?;
+                match self.through_calls {
+                    language_core::ThroughCalls::All => {}
+                    language_core::ThroughCalls::None => options.set("throughCalls", false)?,
+                    language_core::ThroughCalls::Values => options.set("throughCalls", "values")?,
+                }
                 let options = Opt(Some(options.into_value()));
                 let found = if matches!(kind, Builtin::Sources | Builtin::Returns) {
                     renamed(
@@ -824,18 +835,54 @@ pub(crate) fn call_graph_rjs<'js>(ctx: Ctx<'js>, lang: String) -> Result<Object<
 /// `uses` stay in the function and use each called function's summary;
 /// `calls` (with `uses`) and `returns` (with `sources`) are the steps
 /// across calls, for `crawl([uses, calls], start)`.
-pub(crate) fn dataflow_rjs<'js>(ctx: Ctx<'js>, lang: String) -> Result<Object<'js>> {
+pub(crate) fn dataflow_rjs<'js>(
+    ctx: Ctx<'js>,
+    lang: String,
+    options: Opt<Value<'js>>,
+) -> Result<Object<'js>> {
     let family = family_of(&ctx, "dataflow", &lang)?;
-    pair(
-        &ctx,
-        family,
-        &[
-            ("sources", Builtin::Sources),
-            ("uses", Builtin::Uses),
-            ("calls", Builtin::Calls),
-            ("returns", Builtin::Returns),
-        ],
-    )
+    let through_calls = dataflow_through_calls(&ctx, options.0)?;
+    let object = Object::new(ctx.clone())?;
+    for (name, kind) in [
+        ("sources", Builtin::Sources),
+        ("uses", Builtin::Uses),
+        ("calls", Builtin::Calls),
+        ("returns", Builtin::Returns),
+    ] {
+        let mut lookup = Lookup::builtin(kind, family);
+        lookup.through_calls = through_calls;
+        object.set(name, Class::instance(ctx.clone(), lookup)?)?;
+    }
+    Ok(object)
+}
+
+/// `dataflow(lang, { throughCalls })`: `true` (the default), `false` or
+/// `"values"`.
+fn dataflow_through_calls<'js>(
+    ctx: &Ctx<'js>,
+    options: Option<Value<'js>>,
+) -> Result<language_core::ThroughCalls> {
+    let Some(options) = options.filter(|o| !o.is_undefined() && !o.is_null()) else {
+        return Ok(language_core::ThroughCalls::All);
+    };
+    let Some(options) = options.into_object() else {
+        return Err(Exception::throw_type(
+            ctx,
+            "dataflow(lang, { throughCalls }): options must be an object",
+        ));
+    };
+    for key in options.keys::<String>() {
+        let key = key?;
+        if key != "throughCalls" {
+            return Err(Exception::throw_type(
+                ctx,
+                &format!(
+                    "dataflow(lang, options): unknown option `{key}`; expected `throughCalls`"
+                ),
+            ));
+        }
+    }
+    super::sg_node::through_calls(ctx, options.get("throughCalls")?, "dataflow")
 }
 
 /// `symbols(lang)`: the `definition`, `references`, `imports` and

@@ -167,3 +167,11 @@ jssg_test! {
     targets: ["service.ts"],
     scope: ts7,
 }
+
+jssg_test! {
+    name: through_values,
+    fixture: "typescript/through_values",
+    codemod: "ts_through_values.js",
+    targets: ["app.ts"],
+    scope: workspace,
+}

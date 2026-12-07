@@ -31,6 +31,12 @@ export const receivers: SgNode[] = (uses.get(node) ?? [])
   .filter((edge) => edge.via === "argument")
   .map((edge) => edge.node);
 export const everyUse = crawl(uses, node);
+// Only through calls that pass the value on; `mutate` steps into containers.
+export const valueUses = crawl(dataflow("python", { throughCalls: "values" }).uses, node);
+export const noCalls = dataflow("typescript", { throughCalls: false }).sources;
+export const mutated: boolean = (uses.get(node) ?? []).some((edge) => edge.via === "mutate");
+// @ts-expect-error throughCalls is true, false or "values"
+dataflow("python", { throughCalls: "all" });
 void sources;
 
 // The call graph: resolved calls, with the call site.

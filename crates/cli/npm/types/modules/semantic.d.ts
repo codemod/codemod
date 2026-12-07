@@ -113,6 +113,30 @@ declare module "codemod:semantic" {
     crossing?: "into" | "out";
   }
 
+  /** Options for `dataflow(lang, options)`. @experimental */
+  export interface DataflowOptions {
+    /**
+     * Which calls a value goes through, from an argument or the receiver to
+     * the call's result:
+     * - `true` (default): every call a function summary does not rule out;
+     *   a call nothing is known about carries everything it is given.
+     * - `"values"`: only calls that pass the value on: string methods and
+     *   formatting (`.lower()`, `.strip()`, `", ".join(x)`, `"{}".format(x)`,
+     *   `.toLowerCase()`, `.trim()`), `str()` / `String()` / `repr()`,
+     *   container builders (`list()`, `dict()`, `Array.from`, `Object.assign`),
+     *   reads out of a container (`d.get(k, default)`, `m.get(k)`), and
+     *   workspace functions whose summary says the parameter comes back out
+     *   (`def clean(x): return x.strip()`). Not constructors (`new X(…)`,
+     *   `CustomerProfile(…)`) and not calls nothing is known about
+     *   (`Order.objects.create(…)`): those are reported, with `stop`, and
+     *   not walked past. A value added to a container by a method that
+     *   changes it (`items.append(x)`, `arr.push(x)`) goes on to the
+     *   container (`via: "mutate"`).
+     * - `false`: no call; a call the value reaches is reported with `stop`.
+     */
+    throughCalls?: boolean | "values";
+  }
+
   /**
    * `dataflow(lang)`: where a value comes from one hop back, and where it goes
    * one hop on. `sources` and `uses` stay in the function, except for
@@ -127,9 +151,15 @@ declare module "codemod:semantic" {
    * const reached = await crawl([uses, calls], node);
    * ```
    *
+   * `{ throughCalls }` picks the calls a value goes through, from an argument
+   * or the receiver to the call's result (see {@link DataflowOptions}).
+   *
    * @experimental
    */
-  export function dataflow(language: AnalysisLanguage): {
+  export function dataflow(
+    language: AnalysisLanguage,
+    options?: DataflowOptions,
+  ): {
     sources: Lookup<SgNode, SgNode, FlowMeta>;
     uses: Lookup<SgNode, SgNode, FlowMeta>;
     calls: Lookup<SgNode, SgNode, FlowMeta>;
@@ -594,6 +624,10 @@ declare module "codemod:semantic" {
    * - 'jsx-attribute' / 'jsx-child': the value is passed to a JSX element
    * - 'return': the value is returned from the function; forward answers stop here
    * - 'parameter' (`calls` and `returns`): an argument and the callee's parameter
+   * - 'mutate' (`throughCalls: "values"` only): added to a container by a
+   *   method that changes it (`items.append(x)`, `arr.push(x)`, `m.set(k, x)`):
+   *   forward, the value to the container's variable; backward, the variable
+   *   to the values added to it
    *
    * @experimental
    */
@@ -612,7 +646,8 @@ declare module "codemod:semantic" {
     | "jsx-child"
     | "return"
     | "parameter"
-    | "field";
+    | "field"
+    | "mutate";
 
   // ---- Call graph ---------------------------------------------------------
 

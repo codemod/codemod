@@ -125,7 +125,7 @@ Each edge has:
 | --- | --- |
 | `node` | The syntax node the edge reaches |
 | `kind` | `variable`, `parameter`, `import`, `reference`, `call`, `member`, `literal`, `global`, `this`, `function`, `class`, `object`, `array`, `jsx`, `jsx-attribute`, `expression` |
-| `via` | Why the edge exists: `assign`, `read`, `alias`, `property`, `element`, `argument`, `receiver`, `derive`, `capture`, `store`, `jsx-attribute`, `jsx-child`, `return` |
+| `via` | Why the edge exists: `assign`, `read`, `alias`, `property`, `element`, `argument`, `receiver`, `derive`, `capture`, `store`, `jsx-attribute`, `jsx-child`, `return`, `field`, and with [`throughCalls: "values"`](#only-calls-that-pass-the-value-on-throughcalls) `mutate` |
 | `name` | Always set for parameters, variables, imports, references, globals and calls (a call's name is the callee text, `"db.query"`); `null` when there is none |
 | `index` | The parameter's position; for `via: "argument"`, the argument's position |
 | `boundary` | The value comes from outside the analyzed code here: a parameter, an import, a global, `this`, or a call result |
@@ -234,6 +234,52 @@ Crawled together, a value that goes into a function comes back out only to the c
 with `const a = identity(req.body)` and `const b = identity("literal")` in two places, a crawl from
 `req.body` reaches `a`, not `b`. Each function is read once, as a summary of which parameters it
 returns or keeps, so crossing a call stays cheap.
+
+### Only calls that pass the value on: `throughCalls`
+
+By default a call to anything outside the workspace counts every argument, so a value passed to a
+constructor or an ORM call taints what it builds: from `profile.shipping_address` in
+`order = Order.objects.create(shipping_address=profile.shipping_address)`, a crawl reaches
+`order.total`. `dataflow(lang, { throughCalls })` picks the calls a value goes through:
+
+| `throughCalls` | Goes from an argument or the receiver to the call's result |
+| --- | --- |
+| `true` (default) | For every call a workspace function's summary does not rule out |
+| `"values"` | Only for calls that pass the value on (below). Others are reported with `stop` |
+| `false` | Never. A call the value reaches is reported with `stop` |
+
+With `"values"`, a value goes through:
+
+- String methods and formatting: `.lower()`, `.strip()`, `.replace()`, `", ".join(names)`,
+  `"{}".format(x)`, `.toLowerCase()`, `.trim()`, `.split()` and the like. f-strings, `%` and template
+  literals are not calls and always carry the value.
+- `str()`, `repr()`, `String()`, and container builders: `list()`, `dict()`, `tuple()`, `sorted()`,
+  `Array.from()`, `Object.assign()`, `JSON.stringify()`, `json.dumps()`.
+- Reads out of a container: `payload.get("query", "")`, `m.get(k)`, `.items()`, `.values()`. Not on
+  a module (`requests.get(url)`) or with keyword arguments (`Model.objects.get(pk=x)`).
+- Functions in the workspace whose result comes from the parameter: `def clean(x): return x.strip()`
+  passes its argument on, wherever it is defined.
+
+It does not go through a constructor (`new Order(…)`, `CustomerProfile(…)`) or a call nothing is
+known about (`Order.objects.create(…)`, `client.send(x)`).
+
+A value added to a container by a method that changes it goes on to the container, with
+`via: "mutate"`: `append`, `extend`, `insert`, `add`, `update`, `setdefault` in Python, `push`,
+`unshift`, `set`, `add`, `splice` in JavaScript, called on a variable. Backward, `sources` of the
+variable include the values added to it. Only `"values"` takes these steps.
+
+```ts
+import { crawl, dataflow } from "codemod/semantic";
+
+const { uses } = dataflow("python", { throughCalls: "values" });
+// prompt_messages.append({"role": "user", "content": query})
+// client.chat(prompt_messages)
+const reached = await crawl(uses, query);
+// reached includes prompt_messages (via: "mutate") and the call client.chat(prompt_messages)
+```
+
+The option applies to all four lookups of the object, so `dataflow("python", { throughCalls:
+"values" })` crawled with its own `calls` stays in the same mode.
 
 ## Who calls this: `callGraph(lang).callers`
 
@@ -796,7 +842,7 @@ it models and says where it stops. Build automatic rewrites only on complete ans
 | What it gives up | How you see it |
 | --- | --- |
 | Values from outside the module: parameters, imports, globals, `this` | `boundary: true` on the step |
-| Calls it cannot resolve (libraries, builtins, dynamic calls) | No `callees` edge. Flow treats the result as derived from the arguments, so taint is not lost |
+| Calls it cannot resolve (libraries, builtins, dynamic calls) | No `callees` edge. Flow treats the result as derived from the arguments, so taint is not lost; with `throughCalls: "values"`, only known value-passing builtins are |
 | Order of execution | Flow-insensitive: both values of a `let` assigned twice are sources. `mutations({ after })` uses text order plus "same loop" |
 | Heap: `o.p = x`, then `o.p` read elsewhere | Followed (`via: "field"`) only when the receiver is known to be the same object; otherwise `uses` reports the write (`via: "store"`, `stop`) and stops. Not instance-sensitive: two instances of one class share a field |
 | Closures: a callback that reads `x` | Not a flow edge. A mutation inside a nested function is `deferred` and always counts as "after" |
