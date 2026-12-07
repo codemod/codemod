@@ -6,6 +6,146 @@ mod support;
 use support::{has, Project};
 
 #[test]
+fn projected_alias_dispatch_uses_only_associated_type_bindings() {
+    let project = Project::new(&[
+        (
+            "src/lib.rs",
+            r#"
+mod api;
+mod first;
+mod second;
+mod unrelated;
+use api::{Environment, Family, Provider, Signer};
+
+type Projected<E> = <<<E as Environment>::Provider as Provider>::Family as Family>::Key;
+type Key<E> = Projected<E>;
+type Spare<E> = <<<E as Environment>::Provider as Provider>::Family as Family>::Spare;
+type Plain = unrelated::Plain;
+
+pub fn make<E: Environment>() -> Key<E> { Key::<E>::new() }
+pub fn typed<E: Environment>(key: &Key<E>) -> u32 { key.sign() }
+pub fn inferred<E: Environment>() -> u32 {
+    let key = Key::<E>::new();
+    key.sign()
+}
+pub fn plain(key: &Plain) -> u32 { key.sign() }
+pub fn spare<E: Environment>(other: &Spare<E>) -> u32 { other.sign() }
+pub fn specific(key: &Key<first::Environment>) -> u32 { key.sign() }
+pub fn inherent() -> Plain { Plain::new() }
+"#,
+        ),
+        (
+            "src/api.rs",
+            r#"
+pub trait Environment { type Provider: Provider; }
+pub trait Provider { type Family: Family; }
+pub trait Family { type Key: Signer; type Spare: Signer; }
+pub trait Signer: Sized {
+    fn new() -> Self;
+    fn sign(&self) -> u32;
+}
+"#,
+        ),
+        (
+            "src/first.rs",
+            r#"
+pub struct Key;
+impl crate::api::Signer for Key {
+    fn new() -> Self { Self }
+    fn sign(&self) -> u32 { 1 }
+}
+pub struct Family;
+impl crate::api::Family for Family {
+    type Key = Key;
+    type Spare = crate::unrelated::Unbound;
+}
+pub struct Provider;
+impl crate::api::Provider for Provider { type Family = Family; }
+pub struct Environment;
+impl crate::api::Environment for Environment { type Provider = Provider; }
+"#,
+        ),
+        (
+            "src/second.rs",
+            r#"
+pub struct Key;
+impl crate::api::Signer for Key {
+    fn new() -> Self { Self }
+    fn sign(&self) -> u32 { 2 }
+}
+pub struct Family;
+type LocalAlias = Key;
+impl crate::api::Family for Family {
+    type Key = LocalAlias;
+    type Spare = crate::unrelated::Unbound;
+}
+"#,
+        ),
+        (
+            "src/unrelated.rs",
+            r#"
+pub struct Unbound;
+impl crate::api::Signer for Unbound {
+    fn new() -> Self { Self }
+    fn sign(&self) -> u32 { 3 }
+}
+pub struct Plain;
+impl Plain {
+    pub fn new() -> Self { Self }
+    pub fn sign(&self) -> u32 { 4 }
+}
+"#,
+        ),
+    ]);
+
+    let file = "src/lib.rs";
+    assert_eq!(
+        project.callees(file, "Key::<E>::new()"),
+        [
+            "src/first.rs:fn new() -> Self (type)",
+            "src/second.rs:fn new() -> Self (type)",
+        ],
+    );
+    for call in ["key.sign()", "key.sign()#2"] {
+        assert_eq!(
+            project.callees(file, call),
+            [
+                "src/first.rs:fn sign(&self) -> u32 (type)",
+                "src/second.rs:fn sign(&self) -> u32 (type)",
+            ],
+        );
+        assert_eq!(
+            project.definition(file, call).as_deref(),
+            Some("src/api.rs:sign")
+        );
+    }
+    assert_eq!(
+        project.definition(file, "Key::<E>::new()").as_deref(),
+        Some("src/api.rs:new"),
+    );
+    assert_eq!(
+        project.callees(file, "key.sign()#3"),
+        ["src/unrelated.rs:pub fn sign(&self) -> u32 (method)"],
+    );
+    assert_eq!(
+        project.callees(file, "other.sign()"),
+        ["src/unrelated.rs:fn sign(&self) -> u32 (type)"],
+    );
+    assert_eq!(
+        project.callees(file, "key.sign()#4"),
+        ["src/first.rs:fn sign(&self) -> u32 (method)"],
+    );
+    assert_eq!(
+        project.callees(file, "Plain::new()"),
+        ["src/unrelated.rs:pub fn new() -> Self (direct)"],
+    );
+    assert!(has(
+        &project.references("src/api.rs", "sign"),
+        "src/lib.rs:sign"
+    ));
+}
+
+#[test]
 fn a_checkout_under_node_modules_keeps_its_rust_callers() {
     let project = Project::with_root(
         "node_modules/checkout",

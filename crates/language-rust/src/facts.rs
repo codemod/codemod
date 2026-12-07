@@ -3,7 +3,7 @@
 //! parameter, or pattern) that binds that `x`, and every call is resolved to
 //! the function it calls, so [`language_flow`]'s queries can walk them.
 
-use crate::workspace::RaWorkspace;
+use crate::{projections, workspace::RaWorkspace};
 use language_core::{
     ByteRange, CallEdgeKind, FlowEdgeKind, FlowNodeKind, FunctionRef, MutationConfidence,
     MutationKind,
@@ -1264,7 +1264,12 @@ impl<'a> Builder<'a> {
     /// The workspace functions `function` stands for when called: itself,
     /// and for an unresolved dispatch to a trait item, the corresponding
     /// methods in the workspace's impls of that trait.
-    fn targets_of(&self, function: ra_ap_hir::Function, via: CallEdgeKind) -> Vec<Target> {
+    fn targets_of(
+        &self,
+        function: ra_ap_hir::Function,
+        via: CallEdgeKind,
+        projection: Option<ra_ap_hir::TypeAlias>,
+    ) -> Vec<Target> {
         let mut targets = Vec::new();
         let container = function
             .as_assoc_item(self.db)
@@ -1276,7 +1281,20 @@ impl<'a> Builder<'a> {
         }
         if let Some(AssocItemContainer::Trait(tr)) = container {
             let name = function.name(self.db);
+            let bindings = projection.map(|alias| projections::bindings(self.db, alias));
             for implementation in ra_ap_hir::Impl::all_for_trait(self.db, tr) {
+                if implementation.is_negative(self.db) {
+                    continue;
+                }
+                if let Some(bindings) = &bindings {
+                    let self_ty = implementation.self_ty(self.db).instantiate_with_errors();
+                    if !bindings
+                        .iter()
+                        .any(|bound| bound.could_unify_with(self.db, &self_ty))
+                    {
+                        continue;
+                    }
+                }
                 for item in implementation.items(self.db) {
                     if let AssocItem::Function(f) = item {
                         if f.name(self.db) == name {
@@ -1385,7 +1403,22 @@ impl<'a> Builder<'a> {
                 } else {
                     CallEdgeKind::Direct
                 };
-                let targets = self.targets_of(function, via);
+                let projection = if function
+                    .as_assoc_item(self.db)
+                    .and_then(|item| item.container_trait(self.db))
+                    .is_some()
+                {
+                    match &callee_expr {
+                        ast::Expr::PathExpr(path) => path
+                            .path()
+                            .and_then(|path| projections::path_receiver(self.sema, &path))
+                            .and_then(|ty| projections::associated_type(self.db, &ty)),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                let targets = self.targets_of(function, via, projection);
                 if targets.is_empty() {
                     self.record_trait_declaration(function);
                 }
@@ -1481,7 +1514,12 @@ impl<'a> Builder<'a> {
             }
         }
         let targets = resolved.map(|function| {
-            let targets = self.targets_of(function, CallEdgeKind::Method);
+            let projection = function
+                .as_assoc_item(self.db)
+                .and_then(|item| item.container_trait(self.db))
+                .and_then(|_| self.sema.type_of_expr(&receiver))
+                .and_then(|info| projections::associated_type(self.db, &info.original));
+            let targets = self.targets_of(function, CallEdgeKind::Method, projection);
             if targets.is_empty() {
                 self.record_trait_declaration(function);
             }
