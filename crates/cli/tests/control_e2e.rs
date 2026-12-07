@@ -1056,9 +1056,17 @@ export default async function main() {
 }
 
 #[test]
-fn control_needs_jsonl() {
+fn control_implies_jsonl_and_refuses_other_formats() {
     let fixture = Fixture::new(TWO_APPROVALS);
     let output = fixture.run(&["--control", "stdio"]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.starts_with("{\"event\":\"hello\""),
+        "{}",
+        text(&output)
+    );
+
+    let output = fixture.run(&["--format", "text", "--control", "stdio"]);
     assert!(!output.status.success(), "{}", text(&output));
     assert!(
         text(&output).contains("--format jsonl"),
