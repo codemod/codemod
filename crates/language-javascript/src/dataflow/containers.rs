@@ -143,6 +143,54 @@ impl Registry {
 }
 
 impl<'s, 'a> Builder<'s, 'a> {
+    pub(super) fn computed_key(&self, member: &ComputedMemberExpression<'a>) -> Option<String> {
+        member
+            .static_property_name()
+            .map(|name| name.to_string())
+            .or_else(
+                || match self.registry_key(&member.expression, Container::Object)? {
+                    RegistryKey::String(name) => Some(name),
+                    _ => None,
+                },
+            )
+    }
+
+    // A primitive key does not change through an immutable lexical alias.
+    // Do not enumerate values for a parameter or an arbitrary expression.
+    fn registry_key(&self, expr: &Expression<'a>, kind: Container) -> Option<RegistryKey> {
+        let scoping = self.semantic.scoping();
+        let mut expr = expr;
+        for _ in 0..8 {
+            if let Some(key) = registry_key(expr, kind) {
+                return Some(key);
+            }
+            let Expression::Identifier(ident) = expr.get_inner_expression() else {
+                return None;
+            };
+            let symbol = scoping.get_reference(ident.reference_id()).symbol_id()?;
+            if !scoping
+                .symbol_flags(symbol)
+                .contains(super::SymbolFlags::ConstVariable)
+            {
+                return None;
+            }
+            let AstKind::VariableDeclarator(decl) = self
+                .semantic
+                .nodes()
+                .kind(scoping.symbol_declaration(symbol))
+            else {
+                return None;
+            };
+            if !matches!(&decl.id.kind, BindingPatternKind::BindingIdentifier(_))
+                || decl.span.end > ident.span.start
+            {
+                return None;
+            }
+            expr = decl.init.as_ref()?;
+        }
+        None
+    }
+
     pub(super) fn collect_containers(&mut self) {
         let nodes = self.semantic.nodes();
         let mut slots = FxHashMap::<Slot, Candidate>::default();
@@ -425,7 +473,7 @@ impl<'s, 'a> Builder<'s, 'a> {
                 Some(RegistryKey::String(m.property.name.to_string()))
             }
             AstKind::ComputedMemberExpression(m) if m.object.span() == receiver_span => {
-                registry_key(&m.expression, kind)
+                self.registry_key(&m.expression, kind)
             }
             _ => return false, // Rebinding, aliasing or passing the registry away.
         };
@@ -454,14 +502,17 @@ impl<'s, 'a> Builder<'s, 'a> {
                 }
                 match (method.as_str(), &call.arguments[..]) {
                     ("set", [key, value]) if value.as_expression().is_some() => {
-                        let key = key.as_expression().and_then(|key| registry_key(key, kind));
+                        let key = key
+                            .as_expression()
+                            .and_then(|key| self.registry_key(key, kind));
                         let unconditional = statement_in_block(site);
                         registry.write(call.span, key, self.node(value.span()), unconditional);
                         return true;
                     }
                     ("get", [key]) => (
                         site,
-                        key.as_expression().and_then(|key| registry_key(key, kind)),
+                        key.as_expression()
+                            .and_then(|key| self.registry_key(key, kind)),
                         None,
                     ),
                     ("has", [_]) => return true,

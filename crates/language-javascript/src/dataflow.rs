@@ -438,6 +438,7 @@ impl<'s, 'a> Builder<'s, 'a> {
         let mut flow = self.flow;
         flow.out_edges = Adjacency::from_lists(std::mem::take(&mut self.out_edges));
         flow.in_edges = Adjacency::from_lists(std::mem::take(&mut self.in_edges));
+        language_flow::aggregates::index(&mut flow);
         flow.index_spans();
         flow.nodes.shrink_to_fit();
         flow.functions.shrink_to_fit();
@@ -732,6 +733,29 @@ impl<'s, 'a> Builder<'s, 'a> {
             });
             let index = self.flow.functions.len() as u32;
             let flow_node = self.node(span);
+            let body = match node.kind() {
+                AstKind::Function(f) if !f.generator => f.body.as_deref(),
+                AstKind::ArrowFunctionExpression(f) => Some(&*f.body),
+                _ => None,
+            };
+            if let Some(body) = body {
+                let returned = match body.statements.as_slice() {
+                    [Statement::ReturnStatement(ret)] => ret.argument.as_ref(),
+                    [Statement::ExpressionStatement(stmt)] if matches!(node.kind(), AstKind::ArrowFunctionExpression(f) if f.expression) => {
+                        Some(&stmt.expression)
+                    }
+                    _ => None,
+                };
+                if let Some(returned) = returned {
+                    let value = self.node(returned.span());
+                    let r#async = match node.kind() {
+                        AstKind::Function(f) => f.r#async,
+                        AstKind::ArrowFunctionExpression(f) => f.r#async,
+                        _ => false,
+                    };
+                    self.flow.simple_returns.insert(flow_node, (value, r#async));
+                }
+            }
             let name = named.as_ref().map(|(name, _)| self.intern(name));
             self.flow.functions.push(FunctionFact {
                 range: range_of(span),
@@ -894,6 +918,13 @@ impl<'s, 'a> Builder<'s, 'a> {
             self.flow.nodes[binding as usize].index = index;
             self.flow.nodes[binding as usize].binding = true;
             self.binding_by_symbol[symbol.index()] = binding;
+            if scoping
+                .get_resolved_reference_ids(symbol)
+                .iter()
+                .any(|id| scoping.get_reference(*id).is_write())
+            {
+                self.flow.rebound_bindings.insert(binding);
+            }
             if rest {
                 self.flow.variadic.insert(binding, Variadic::Positional);
             }
@@ -1665,7 +1696,54 @@ impl<'s, 'a> Builder<'s, 'a> {
                 (FlowNodeKind::This, None)
             }
             AstKind::ArrayExpression(_) => (FlowNodeKind::Array, None),
-            AstKind::ObjectExpression(_) => (FlowNodeKind::Object, None),
+            AstKind::AwaitExpression(awaited) => {
+                if let Expression::CallExpression(call) = awaited.argument.get_inner_expression() {
+                    if let (
+                        Expression::StaticMemberExpression(callee),
+                        [Argument::ArrayExpression(array)],
+                    ) = (
+                        call.callee.get_inner_expression(),
+                        call.arguments.as_slice(),
+                    ) {
+                        if callee.property.name == "all"
+                            && self.is_global(callee.object.get_inner_expression(), "Promise")
+                            && !call.optional
+                        {
+                            let tuple = self.node(awaited.span);
+                            let mut elements = Vec::new();
+                            for element in &array.elements {
+                                if matches!(element, ArrayExpressionElement::SpreadElement(_)) {
+                                    break;
+                                }
+                                elements.push(element.as_expression().map(|e| self.node(e.span())));
+                            }
+                            self.flow.array_elements.insert(tuple, elements);
+                        }
+                    }
+                }
+                (FlowNodeKind::Expression, None)
+            }
+            AstKind::ObjectExpression(object) => {
+                if object
+                    .properties
+                    .iter()
+                    .any(|p| matches!(p, ObjectPropertyKind::SpreadProperty(_)))
+                {
+                    let parts = object
+                        .properties
+                        .iter()
+                        .map(|property| match property {
+                            ObjectPropertyKind::SpreadProperty(part) => {
+                                ObjectPart::Spread(self.node(part.argument.span()))
+                            }
+                            ObjectPropertyKind::ObjectProperty(part) => self.copy_property(part),
+                        })
+                        .collect();
+                    let object = self.node(object.span);
+                    self.flow.object_copies.insert(object, parts);
+                }
+                (FlowNodeKind::Object, None)
+            }
             AstKind::ObjectProperty(property) => (
                 FlowNodeKind::Expression,
                 property.key.static_name().map(|name| name.to_string()),
@@ -1673,10 +1751,9 @@ impl<'s, 'a> Builder<'s, 'a> {
             AstKind::StaticMemberExpression(member) => {
                 (FlowNodeKind::Member, Some(member.property.name.to_string()))
             }
-            AstKind::ComputedMemberExpression(member) => (
-                FlowNodeKind::Member,
-                member.static_property_name().map(|name| name.to_string()),
-            ),
+            AstKind::ComputedMemberExpression(member) => {
+                (FlowNodeKind::Member, self.computed_key(member))
+            }
             AstKind::PrivateFieldExpression(member) => (
                 FlowNodeKind::Member,
                 Some(private_name(member.field.name.as_str())),
@@ -1768,7 +1845,6 @@ impl<'s, 'a> Builder<'s, 'a> {
             | AstKind::LogicalExpression(_)
             | AstKind::ConditionalExpression(_)
             | AstKind::SequenceExpression(_)
-            | AstKind::AwaitExpression(_)
             | AstKind::YieldExpression(_)
             | AstKind::ChainExpression(_)
             | AstKind::ParenthesizedExpression(_)
@@ -1795,6 +1871,15 @@ impl<'s, 'a> Builder<'s, 'a> {
         })
     }
 
+    fn copy_property(&mut self, property: &ObjectProperty<'a>) -> ObjectPart {
+        match property.key.static_name() {
+            Some(name) if name != "__proto__" && property.kind == PropertyKind::Init => {
+                ObjectPart::Member(self.intern(&name), self.node(property.value.span()))
+            }
+            _ => ObjectPart::Unknown,
+        }
+    }
+
     fn record_call(
         &mut self,
         id: NodeId,
@@ -1805,6 +1890,22 @@ impl<'s, 'a> Builder<'s, 'a> {
     ) -> String {
         let call_node = self.node(span);
         if !is_new {
+            if let Expression::StaticMemberExpression(member) = callee.get_inner_expression() {
+                if member.property.name == "assign"
+                    && self.is_global(member.object.get_inner_expression(), "Object")
+                    && matches!(arguments.first().and_then(Argument::as_expression).map(Expression::get_inner_expression),
+                        Some(Expression::ObjectExpression(target)) if target.properties.is_empty())
+                {
+                    let parts = arguments[1..]
+                        .iter()
+                        .map(|arg| match arg.as_expression() {
+                            Some(value) => ObjectPart::Spread(self.node(value.span())),
+                            None => ObjectPart::Unknown,
+                        })
+                        .collect();
+                    self.flow.object_copies.insert(call_node, parts);
+                }
+            }
             if let Some((source, bind)) = self.bound_entry_map(callee, arguments) {
                 let source = match source {
                     EntryMapSource::Namespace(module) => BoundEntriesSource::Namespace(module),
@@ -1883,18 +1984,16 @@ impl<'s, 'a> Builder<'s, 'a> {
                 }
             }
             // `o["m"]()`: a method call with a known name.
-            Expression::ComputedMemberExpression(member)
-                if !is_new && member.static_property_name().is_some() =>
-            {
-                let object = self.node(member.object.span());
-                self.edge(object, call_node, FlowEdgeKind::Receiver);
-                let name = member
-                    .static_property_name()
-                    .map(|n| n.to_string())
-                    .unwrap_or_default();
-                CalleeFact::Member {
-                    object,
-                    property: self.intern(&name),
+            Expression::ComputedMemberExpression(member) if !is_new => {
+                if let Some(name) = self.computed_key(member) {
+                    let object = self.node(member.object.span());
+                    self.edge(object, call_node, FlowEdgeKind::Receiver);
+                    CalleeFact::Member {
+                        object,
+                        property: self.intern(&name),
+                    }
+                } else {
+                    CalleeFact::Node(self.node(member.span))
                 }
             }
             other => CalleeFact::Node(self.node(other.span())),
@@ -2302,7 +2401,14 @@ impl<'s, 'a> Builder<'s, 'a> {
             AstKind::ComputedMemberExpression(member) => {
                 if member.object.span() == span {
                     let whole = self.node(member.span);
-                    self.edge(index, whole, FlowEdgeKind::Element);
+                    let via = if self.computed_key(member)
+                        .is_some_and(|name| name.parse::<u32>().is_err())
+                    {
+                        FlowEdgeKind::Property
+                    } else {
+                        FlowEdgeKind::Element
+                    };
+                    self.edge(index, whole, via);
                 }
             }
             AstKind::SpreadElement(_)

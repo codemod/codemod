@@ -569,6 +569,10 @@ pub(crate) fn origins(
             stack.extend(value.iter().copied());
             continue;
         }
+        if flow.object_copies.contains_key(&current) || flow.array_elements.contains_key(&current) {
+            out.push(Origin::Node(path.to_path_buf(), Arc::clone(flow), current));
+            continue;
+        }
         let node = &flow.nodes[current as usize];
         if let Some(&(class, is_static)) = flow.class_receivers.get(&current) {
             out.push(if is_static {
@@ -666,7 +670,11 @@ pub(crate) fn origins(
             }
             _ => {}
         }
-        if node.kind == FlowNodeKind::Parameter && node.binding && host.parameter_inputs() {
+        if node.kind == FlowNodeKind::Parameter
+            && node.binding
+            && host.parameter_inputs()
+            && !flow.rebound_bindings.contains(&current)
+        {
             match flow.parameter_properties.get(&current) {
                 Some(Some(keys)) => with_parameter_projection(|| {
                     for input in parameter_inputs(host, path, flow, current) {
@@ -1625,11 +1633,31 @@ fn projected_origins(
 ) {
     let mut bases = Vec::new();
     origins(host, path, flow, node, seen, &mut bases);
-    for key in keys {
+    for (index, key) in keys.iter().enumerate() {
         let mut projected = Vec::new();
+        if index == 0 {
+            let argument = ArgumentSite {
+                path: path.to_path_buf(),
+                node,
+            };
+            if let Some(owner) = crate::inputs::ObjectOwner::from_argument(host, &argument) {
+                for store in crate::inputs::object_stores(host, &owner, key) {
+                    if let Some(store_flow) = host.flow(&store.path) {
+                        origins(
+                            host,
+                            &store.path,
+                            &store_flow,
+                            store.node,
+                            seen,
+                            &mut projected,
+                        );
+                    }
+                }
+            }
+        }
         for base in &bases {
             if let Origin::Node(_, flow, node) = base {
-                if flow.open_objects.contains(node) {
+                if flow.open_objects.contains(node) && !flow.object_copies.contains_key(node) {
                     continue;
                 }
             }
@@ -1784,6 +1812,12 @@ fn member_origins(
             } else {
                 commonjs_export(host, from, specifier, Some(property), seen, out);
             }
+        }
+        Origin::Node(path, flow, node) if flow.object_copies.contains_key(node) => {
+            if let Some(value) = crate::aggregates::copied_member(flow, *node, property) {
+                origins(host, path, flow, value, seen, out);
+            }
+            return;
         }
         Origin::Node(path, flow, node) => match flow.nodes[*node as usize].kind {
             FlowNodeKind::Object => {

@@ -3,6 +3,7 @@
 //! from its own parser and implements [`FlowHost`]; the queries here have no
 //! parser in them.
 
+pub mod aggregates;
 pub mod facts;
 mod fields;
 mod inputs;

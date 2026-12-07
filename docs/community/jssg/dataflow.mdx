@@ -241,8 +241,18 @@ call target and receiver known without positional edges. Ordinary methods named 
 
 If a call passes a known object literal or module namespace, a property read or object-pattern
 parameter such as `function run({ send: transmit })` can follow the `send` entry. Matching names
-on other objects do not link. The lookup doesn't guess entries for dynamic maps, computed keys,
-or object spreads. It can also project through
+on other objects do not link. If two resolved calls pass the same local object literal or its
+alias, a member stored through one parameter can reach a read through the other. This follows
+the object, not the parameter name. It doesn't infer shared arguments from opaque middleware
+registration or follow the original argument through a rebound parameter.
+
+For `const [first, second] = await Promise.all([loadFirst(), loadSecond()])`, the analysis can
+follow each known tuple position back to its producer. It can also follow fields copied into
+a new object by spread or `Object.assign({}, ...)`, including fields from a simple local
+factory result. Later fields take precedence. If a later source could overwrite a field and
+its value is unknown, the lookup doesn't resolve that field to the earlier value.
+
+The analysis can also project through
 `Object.fromEntries(Object.entries(ns).map(([key, fn]) => [key, fn.bind(receiver, prefix)]))`
 when the map preserves each key and `ns` is a namespace import, a plain object literal,
 or a local object literal used only as the input to `Object.entries`.
@@ -435,7 +445,8 @@ or a plain object used as a registry. For example, after `handlers.set("save", s
 functions stored with `.bind(...)` without treating the bind as an invocation.
 
 Unlike the key-insensitive [container data-flow hops](#through-container-elements), these call
-edges use a literal key and the last matching value written before the read in the same block.
+edges use a literal key (or a local `const` alias of one) and the last matching value written
+before the read in the same block.
 A missing key or a value that isn't a function doesn't give an edge. Unknown keys, conditional
 writes, escaped registries, and registrations spread across functions can leave the call unresolved.
 

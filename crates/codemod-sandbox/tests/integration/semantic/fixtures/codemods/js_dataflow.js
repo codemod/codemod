@@ -18,6 +18,110 @@ const argsOf = (root, pattern) =>
     .filter((n) => n.isNamed());
 const argOf = (root, pattern) => argsOf(root, pattern)[0];
 
+onFile("aggregates.js", () => {
+  const site = (root, name) => find(root, `$CALL("${name}")`);
+  test("a shared argument carries stores, but a different or rebound context does not", async (root) => {
+    const { callees, callers } = callGraph("javascript");
+    const methods = find(root, "class Printer { $$$ }").findAll({
+      rule: { kind: "method_definition" },
+    });
+    const expect = (name, target) => {
+      equal(
+        (callees.get(site(root, name)) ?? []).map((edge) => edge.node.equals(target)),
+        [true],
+      );
+      includes(
+        (callers.get(target) ?? []).map((edge) => edge.site.text()),
+        site(root, name).text(),
+      );
+    };
+    expect("shared", methods[0]);
+    expect("static", methods[1]);
+    const decoy = find(root, "class Preview { $$$ }").find({ rule: { kind: "method_definition" } });
+    expect("other-context", decoy);
+    for (const name of ["unknown", "rebound"]) {
+      equal(callees.get(site(root, name)) ?? [], [], name);
+    }
+    const store = find(root, "context.printer = new Printer()").field("right");
+    const shared = find(root, "request.printer.emit($$$)").field("function").field("object");
+    const { calls, returns, sources, uses } = dataflow("javascript");
+    equal((await crawl([uses, calls], store)).has(shared), true);
+    equal((await crawl([sources, returns], shared)).has(store), true);
+  });
+
+  test("only the selected registry function is called through a constant key", (root) => {
+    const { callees, callers } = callGraph("javascript");
+    for (const [name, pattern] of [
+      ["selected", "function launch() {}"],
+      ["object-selected", "function ignore() {}"],
+    ]) {
+      const fn = find(root, pattern);
+      equal(
+        (callees.get(site(root, name)) ?? []).map((edge) => edge.node.equals(fn)),
+        [true],
+      );
+      equal(
+        (callers.get(fn) ?? [])
+          .filter((edge) => edge.via !== "callback")
+          .map((edge) => edge.site.equals(site(root, name))),
+        [true],
+      );
+    }
+    for (const name of ["unknown-key", "unknown-registry"]) {
+      equal(callees.get(site(root, name)) ?? [], [], name);
+    }
+  });
+
+  test("an awaited tuple and ordered object copies carry only the selected member", async (root) => {
+    const { callees, callers } = callGraph("javascript");
+    const printer = find(root, "class Printer { $$$ }").find({
+      rule: { kind: "method_definition" },
+    });
+    const preview = find(root, "class Preview { $$$ }").find({
+      rule: { kind: "method_definition" },
+    });
+    for (const [name, fn] of [
+      ["tuple", printer],
+      ["assign", printer],
+      ["spread", printer],
+      ["assign-overwrite", preview],
+    ]) {
+      const call = site(root, name);
+      equal(
+        (callees.get(call) ?? []).map((edge) => edge.node.equals(fn)),
+        [true],
+        name,
+      );
+      includes(
+        (callers.get(fn) ?? []).map((edge) => edge.site.text()),
+        call.text(),
+      );
+    }
+    for (const name of ["overwritten", "unknown-spread", "other-all", "unawaited", "edited-copy"]) {
+      equal(callees.get(site(root, name)) ?? [], [], name);
+    }
+    const source = find(root, "return { device: new Printer() };").find("new Printer()");
+    const getReceiver = (name) => site(root, name).field("function").field("object");
+    const { calls, returns } = dataflow("javascript");
+    for (const name of ["assign", "spread"]) {
+      const member = getReceiver(name);
+      equal(
+        (returns.get(member) ?? []).map((edge) => edge.node.equals(source)),
+        [true],
+      );
+      equal(
+        (calls.get(source) ?? []).some((edge) => edge.node.equals(member)),
+        true,
+      );
+    }
+    const tuple = find(root, "const [, $RESULT] = await Promise.all($$$)").find("result");
+    equal(
+      (returns.get(tuple) ?? []).some((edge) => edge.node.text() === "make()"),
+      true,
+    );
+  });
+});
+
 // Each edge as kind:text, with ! for a boundary, sorted.
 const describe = (edges) =>
   edges.map((e) => e.kind + ":" + e.node.text() + (e.boundary ? "!" : "")).sort();

@@ -1104,7 +1104,19 @@ pub fn one_hop(
         let containers = flow
             .container_hops(start, backward)
             .map(|node| (path.clone(), Arc::clone(&flow), node));
-        for (site_path, site_flow, node) in sites.chain(fields).chain(containers) {
+        let aggregates: &[u32] = if backward {
+            flow.aggregate_sources
+                .get(&start)
+                .map_or(&[], std::slice::from_ref)
+        } else {
+            flow.aggregate_reads.get(&start).map_or(&[], Vec::as_slice)
+        };
+        let aggregate_sites = aggregates
+            .iter()
+            .map(|&node| (path.clone(), Arc::clone(&flow), node));
+        for (site_path, site_flow, node) in
+            sites.chain(fields).chain(containers).chain(aggregate_sites)
+        {
             if site_path == path && node == start {
                 continue;
             }
