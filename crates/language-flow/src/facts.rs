@@ -196,6 +196,10 @@ pub struct FileFlow {
     pub array_elements: FxHashMap<u32, Vec<Option<u32>>>,
     /// `import("m")` node -> "m".
     pub dynamic_imports: FxHashMap<u32, String>,
+    /// Type-position `import("m")` (`type X = import("m").Foo`): the type's
+    /// range and the specifier. Not a value, so it is not in
+    /// [`Self::dynamic_imports`].
+    pub type_imports: Vec<(ByteRange, String)>,
     /// Edges that come from a builtin method model (`.then(cb)`,
     /// `.map(cb)`, …) rather than from syntax: they go through a call, so
     /// `throughCalls: false` does not follow them.
@@ -307,6 +311,12 @@ impl FileFlow {
             + map(self.fn_by_node.capacity(), 8)
             + map(self.call_by_node.capacity(), 8)
             + map(self.imports.capacity(), 4 + size_of::<ImportFact>())
+            + self.type_imports.capacity() * size_of::<(ByteRange, String)>()
+            + self
+                .type_imports
+                .iter()
+                .map(|(_, module)| module.capacity())
+                .sum::<usize>()
             + lists(&self.object_members)
             + lists(&self.class_methods)
             + lists(&self.class_fields)

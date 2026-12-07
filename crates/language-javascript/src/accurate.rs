@@ -1265,6 +1265,11 @@ impl AccurateAnalyzer {
                         module.clone(),
                     ));
                 }
+                // `type X = import("m").Foo`: not a value, so not in the
+                // facts above. Same kind as a static import.
+                for (range, module) in &flow.type_imports {
+                    candidates.push((*range, ImportKind::Import, module.clone()));
+                }
                 for call in &flow.calls {
                     if !MOCK_CALLS.contains(&&*call.callee_text) {
                         continue;
@@ -4056,5 +4061,154 @@ export function fromNew(secret) {\n\
                 "{name} did not call {want}: {names:?}"
             );
         }
+    }
+
+    /// Next.js dynamic segments (`[id]`, `[[...slug]]`) and type-position
+    /// `import("m")` are module references. A file under a bracket dir must
+    /// show up as an importer and as an importee, and
+    /// `type X = import("./a").Foo` must resolve like a value import.
+    #[test]
+    fn imports_follow_bracket_paths_and_type_imports() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("app/[[...slug]]")).unwrap();
+        fs::create_dir_all(root.join("app/[id]")).unwrap();
+        fs::create_dir_all(root.join("lib")).unwrap();
+        fs::write(root.join("lib/util.ts"), "export const util = 1;\n").unwrap();
+        fs::write(
+            root.join("app/[[...slug]]/page.tsx"),
+            "import { util } from \"../../lib/util\";\nexport default function Page() { return util; }\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("app/[id]/page.tsx"),
+            "import { util } from \"../../lib/util\";\nexport default function IdPage() { return util; }\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("a.ts"),
+            "export type Foo = { n: number };\nexport const foo = 1;\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("typed.ts"),
+            "export type X = import(\"./a\").Foo;\nconst y: import(\"./a\").Foo = { n: 1 };\ntype Page = import(\"./app/[[...slug]]/page\").default;\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("consumer.ts"),
+            "import Page from \"./app/[[...slug]]/page\";\nimport IdPage from \"./app/[id]/page\";\nexport const pages = [Page, IdPage];\n",
+        )
+        .unwrap();
+
+        let analyzer = AccurateAnalyzer::new(root.to_path_buf());
+        let catchall = root.join("app/[[...slug]]/page.tsx");
+        let id_page = root.join("app/[id]/page.tsx");
+        let util = root.join("lib/util.ts");
+        let typed_path = root.join("typed.ts");
+        let consumer = root.join("consumer.ts");
+        let a = root.join("a.ts");
+
+        let resolved_util = analyzer.resolve_module_path(&catchall, "../../lib/util");
+        assert!(
+            resolved_util
+                .as_ref()
+                .is_some_and(|p| p.ends_with("lib/util.ts")),
+            "resolve from [[...slug]]: {resolved_util:?}"
+        );
+        let resolved_page = analyzer.resolve_module_path(&consumer, "./app/[[...slug]]/page");
+        assert!(
+            resolved_page
+                .as_ref()
+                .is_some_and(|p| p.ends_with("[[...slug]]/page.tsx")),
+            "resolve into [[...slug]]: {resolved_page:?}"
+        );
+        let resolved_id = analyzer.resolve_module_path(&consumer, "./app/[id]/page");
+        assert!(
+            resolved_id
+                .as_ref()
+                .is_some_and(|p| p.ends_with("[id]/page.tsx")),
+            "resolve into [id]: {resolved_id:?}"
+        );
+
+        let catchall_imports = analyzer.imports(&catchall);
+        assert!(
+            catchall_imports
+                .iter()
+                .any(|i| i.target.ends_with("lib/util.ts")),
+            "[[...slug]]/page.tsx imports: {catchall_imports:?}"
+        );
+        let id_imports = analyzer.imports(&id_page);
+        assert!(
+            id_imports.iter().any(|i| i.target.ends_with("lib/util.ts")),
+            "[id]/page.tsx imports: {id_imports:?}"
+        );
+
+        let util_importers = analyzer.importers(&util);
+        let importer_files: Vec<String> = util_importers
+            .files
+            .iter()
+            .map(|f| f.file_path.display().to_string())
+            .collect();
+        assert!(
+            importer_files.iter().any(|p| p.contains("[[...slug]]")),
+            "importers of util: {importer_files:?}"
+        );
+        assert!(
+            importer_files.iter().any(|p| p.contains("[id]")),
+            "importers of util missing [id]: {importer_files:?}"
+        );
+
+        let consumer_imports = analyzer.imports(&consumer);
+        assert!(
+            consumer_imports
+                .iter()
+                .any(|i| i.target.ends_with("[[...slug]]/page.tsx")),
+            "consumer imports: {consumer_imports:?}"
+        );
+        assert!(
+            consumer_imports
+                .iter()
+                .any(|i| i.target.ends_with("[id]/page.tsx")),
+            "consumer imports missing [id]: {consumer_imports:?}"
+        );
+
+        let typed_imports = analyzer.imports(&typed_path);
+        let type_hits: Vec<_> = typed_imports
+            .iter()
+            .filter(|i| i.specifier == "./a")
+            .collect();
+        assert_eq!(
+            type_hits.len(),
+            2,
+            "type-position import(): {typed_imports:?}"
+        );
+        assert!(
+            type_hits.iter().all(|i| {
+                i.kind == language_core::ImportKind::Import && i.target.ends_with("a.ts")
+            }),
+            "type-position import(): {typed_imports:?}"
+        );
+        assert!(
+            typed_imports.iter().any(|i| {
+                i.specifier == "./app/[[...slug]]/page"
+                    && i.kind == language_core::ImportKind::Import
+                    && i.target.ends_with("[[...slug]]/page.tsx")
+            }),
+            "type import of a bracket path: {typed_imports:?}"
+        );
+        let a_importers = analyzer.importers(&a);
+        assert!(
+            a_importers
+                .files
+                .iter()
+                .any(|f| f.file_path.ends_with("typed.ts")),
+            "importers of a.ts: {:?}",
+            a_importers
+                .files
+                .iter()
+                .map(|f| &f.file_path)
+                .collect::<Vec<_>>()
+        );
     }
 }
