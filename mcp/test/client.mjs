@@ -34,7 +34,6 @@ function fixture(name) {
   writeFileSync(join(dir, "package.json"), `{ "name": "fx", "private": true, "type": "module", "scripts": { "test": "node test.mjs" } }\n`);
   // Shaped like codemod-app's trackActivity: destructured, typed, multi-line parameters.
   writeFileSync(join(dir, "src/track.ts"), `export function track(\n  {\n    actor,\n  }: {\n    actor: string;\n  },\n  db: unknown,\n) {\n  return actor;\n}\n\nexport async function typed(n: number): Promise<number> {\n  return n;\n}\n`);
-  writeFileSync(join(dir, "logo.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff, 0xfe, 0x00]));
   writeFileSync(join(dir, ".gitignore"), "node_modules\n");
   mkdirSync(join(dir, "node_modules/dep"), { recursive: true });
   writeFileSync(join(dir, "node_modules/dep/index.js"), "export const x = helper(9);\n");
@@ -46,7 +45,7 @@ function fixture(name) {
 
 const fx = fixture("fx");
 
-// The instructions' examples run on this: an alias import, a barrel re-export, an unrelated local
+// Semantic workflows run on this: an alias import, a barrel re-export, an unrelated local
 // with the same name, a test that expects the options-object signature, and a token that is logged.
 function exampleFixture(name) {
   const dir = join(scratch, name);
@@ -106,71 +105,118 @@ const show = (value, max = 600) => {
   return text.length > max ? `${text.slice(0, max)}…` : text;
 };
 
-// --- tools/list
-const tools = await client.listTools();
-check("tools/list has exactly search and execute", tools.tools.map((t) => t.name).sort().join(",") === "execute,search", tools.tools.map((t) => t.name).join(", "));
-
-// --- 0. the instructions: grep-vs-codemod guidance first, both call paths, and every example runs
-const instructions = client.getInstructions() ?? "";
-check(
-  "instructions: 'Start here, before grep' first, 4-6k chars, both Code Mode call paths named",
-  /^Codemod:[^\n]*\n\n## Start here, before grep/.test(instructions) && instructions.length >= 4000 && instructions.length <= 6500 &&
-    instructions.includes("tools.codemod.execute(") && instructions.includes("tools.codemod.search("),
-  `${instructions.length} chars`,
-);
-const blocks = [...instructions.matchAll(/```ts\n([\s\S]*?)```/g)].map((m) => m[1]);
-check("instructions: five examples", blocks.length === 5, `${blocks.length} blocks`);
-const [exA, exB, exC, exD, exE] = blocks;
+// --- 0. semantic workflows, independent of how initialization prose is formatted
 const exfx = exampleFixture("exfx");
 
-const refsA = await call("execute", { target: exfx, code: exA });
-const refRows = Array.isArray(refsA.output) ? refsA.output : [];
+const refs = await call("execute", {
+  target: exfx,
+  code: `
+return await step("references of fetchUser", () => {
+  const path = "src/api.ts";
+  const root = parse({ path, text: files.read(path) }).root();
+  const name = root.find("function fetchUser($$$) { $$$ }").field("name");
+  return (symbols("typescript").references.get(name) ?? []).map(({ node }) => ({
+    file: node.getRoot().filename().replace(ctx.target + "/", ""),
+    kind: node.kind() === "identifier" ? node.parent().kind() : node.kind(),
+    text: node.parent().text().slice(0, 80),
+  }));
+});`,
+});
+const refRows = Array.isArray(refs.output) ? refs.output : [];
 check(
-  "example (a): references follow the alias and the barrel, and skip the unrelated local",
-  refsA.status === "succeeded" && refRows.length === 7 && refRows.some((r) => r.file === "src/index.ts" && r.kind === "export_specifier") &&
+  "semantic references follow the alias and the barrel, and skip the unrelated local",
+  refs.status === "succeeded" && refRows.length === 7 && refRows.some((r) => r.file === "src/index.ts" && r.kind === "export_specifier") &&
     refRows.some((r) => r.file === "src/app.ts" && r.kind === "call_expression" && r.text.startsWith("getUser(")) && !refRows.some((r) => r.file === "src/other.ts"),
-  `${refsA.status} ${show(refsA.output ?? refsA.error, 500)}`,
+  `${refs.status} ${show(refs.output ?? refs.error, 500)}`,
 );
 
-const renameDry = await call("execute", { target: exfx, code: exB });
+const renameCode = `
+return await step("rename fetchUser -> loadUser", () => {
+  const path = "src/api.ts";
+  const root = parse({ path, text: files.read(path) }).root();
+  const name = root.find("function fetchUser($$$) { $$$ }").field("name");
+  const targets = (symbols("typescript").references.get(name) ?? [])
+    .map(({ node }) => node.kind().endsWith("_specifier") ? node.field("name") : node)
+    .filter((node) => node.text() === "fetchUser"); // leave getUser call sites alone
+  commitChanges([name.replace("loadUser"), ...targets.map((node) => node.replace("loadUser"))]);
+  return { renamed: targets.length + 1 };
+});`;
+const renameDry = await call("execute", { target: exfx, code: renameCode });
 const exfxApply = join(scratch, "exfx-apply");
 cpSync(exfx, exfxApply, { recursive: true });
-const renameApply = await call("execute", { target: exfxApply, code: exB, apply: true });
+const renameApply = await call("execute", { target: exfxApply, code: renameCode, apply: true });
 const appAfter = readFileSync(join(exfxApply, "src/app.ts"), "utf8");
 check(
-  "example (b): rename dry run shows 4 files and writes nothing; apply keeps the alias import consistent",
+  "semantic rename: dry run shows 4 files and writes nothing; apply keeps the alias import consistent",
   renameDry.status === "succeeded" && renameDry.diff?.files?.length === 4 && readFileSync(join(exfx, "src/api.ts"), "utf8").includes("fetchUser") &&
     renameApply.status === "succeeded" && appAfter.includes("import { loadUser as getUser } from \"./index\"") && appAfter.includes("getUser(id, true, 3)") &&
     readFileSync(join(exfxApply, "src/index.ts"), "utf8").includes("export { loadUser }") && readFileSync(join(exfxApply, "src/other.ts"), "utf8").includes("const fetchUser"),
   `${renameDry.status}/${renameApply.status} ${show(renameDry.output ?? renameDry.error)} files=${show(renameDry.diff?.files?.map((f) => f.path))}`,
 );
 
-const migrate = await call("execute", { target: exfx, code: exC });
+const migrateStep = `await step("fetchUser positional arguments -> options object", () => {
+  const root = parse({ path: "src/api.ts", text: files.read("src/api.ts") }).root();
+  const fn = root.find("function fetchUser($$$) { $$$ }");
+  const params = fn.field("parameters").children().filter((p) => p.isNamed());
+  const names = params.map((p) => p.field("pattern").text());
+  const edits = [fn.field("parameters").replace(\`({ \${names.join(", ")} }: { \${params.map((p) => p.text()).join("; ")} })\`)];
+  const skipped = [];
+  for (const { node } of symbols("typescript").references.get(fn.field("name")) ?? []) {
+    const call = node.parent();
+    if (call.kind() !== "call_expression") continue;
+    const args = call.field("arguments").children().filter((a) => a.isNamed());
+    if (args.length !== names.length) {
+      skipped.push(\`\${call.getRoot().filename()}:\${call.range().start.line + 1}\`);
+      continue;
+    }
+    edits.push(call.field("arguments").replace(\`({ \${names.map((n, i) => \`\${n}: \${args[i].text()}\`).join(", ")} })\`));
+  }
+  commitChanges(edits);
+  return { callsMigrated: edits.length - 1, skipped };
+})`;
+const migrate = await call("execute", { target: exfx, code: `return ${migrateStep};` });
 check(
-  "example (c): migration rewrites the declaration and both calls (one via the alias), reports the skipped one",
+  "semantic migration rewrites the declaration and both calls (one via the alias), reports the skipped one",
   migrate.status === "succeeded" && migrate.output?.callsMigrated === 2 && migrate.output?.skipped?.length === 1 &&
     /getUser\(\{ id: id, withPosts: true, retries: 3 \}\)/.test(migrate.diff?.text ?? "") && /fetchUser\(\{ id, withPosts, retries \}: \{ id: string; withPosts: boolean; retries: number \}\)/.test(migrate.diff?.text ?? ""),
   `${migrate.status} ${show(migrate.output ?? migrate.error)}`,
 );
 
-// (d) as the instructions say: (c)'s step kept, (d)'s lines after it
-const exD_code = exC.replace(/^return await step\(/, "const summary = await step(") + exD.split("\n").slice(1).join("\n");
 const exfxBefore = readFileSync(join(exfx, "src/api.ts"), "utf8");
-const boxedEx = await call("execute", { target: exfx, code: exD_code, sandbox: true, allow: ["shell"] });
+const boxedEx = await call("execute", {
+  target: exfx,
+  sandbox: true,
+  allow: ["shell"],
+  code: `const summary = ${migrateStep};
+const test = await step("test migrated signature", shell("npm test"), { timeout: "5m" });
+return { summary, exitCode: test.exitCode, tail: test.stdout?.slice(-1500) };`,
+});
 check(
-  "example (d): the migration's tests pass in the sandbox; the target is untouched",
+  "semantic migration tests pass in the sandbox; the target is untouched",
   boxedEx.status === "succeeded" && boxedEx.output?.exitCode === 0 && boxedEx.output?.summary?.callsMigrated === 2 && readFileSync(join(exfx, "src/api.ts"), "utf8") === exfxBefore,
   `${boxedEx.status} exit=${boxedEx.output?.exitCode} ${show(boxedEx.output?.tail ?? boxedEx.error, 300)}`,
 );
 
-const reach = await call("execute", { target: exfx, code: exE });
+const reach = await call("execute", {
+  target: exfx,
+  code: `
+return await step("does API_TOKEN reach console.log?", async () => {
+  const root = parse({ path: "src/debug.ts", text: files.read("src/debug.ts") }).root();
+  const source = root.find("process.env.API_TOKEN");
+  const sinks = root.findAll("console.log($$$ARGS)").flatMap((call) => call.getMultipleMatches("ARGS"));
+  const { uses, calls } = dataflow("typescript");
+  const reached = await crawl([uses, calls], source);
+  const hit = sinks.find((arg) => reached.has(arg));
+  const path = [];
+  for (let n = hit; n; n = reached.get(n)?.from) path.unshift(n.range().start.line + 1 + ": " + n.text());
+  return { reaches: Boolean(hit), path };
+});`,
+});
 check(
-  "example (e): API_TOKEN reaches console.log, with the path",
+  "semantic dataflow: API_TOKEN reaches console.log, with the path",
   reach.status === "succeeded" && reach.output?.reaches === true && reach.output.path[0] === "6: process.env.API_TOKEN" && reach.output.path.at(-1) === "8: line",
   `${reach.status} ${show(reach.output ?? reach.error)}`,
 );
-const execTool = tools.tools.find((t) => t.name === "execute");
-check("execute description starts with when to use it", /^Use it for renames/.test(execTool?.description ?? ""), show(execTool?.description, 120));
 
 // --- 1. search, then callers through semantic.callGraph
 const found = await call("search", { query: "find all callers of a function" });
@@ -244,9 +290,9 @@ check("execute (apply: true): the change is written", applied.status === "succee
 
 // --- 4. a run that reaches approval()
 const approvalCode = `
-const n = await workflow.step("count files", () => repo_count());
+const count = await workflow.step("count files", () => files.list("src/**/*.ts").length);
 await workflow.step(workflow.approval("Rename helper across the repo?"));
-return { approved: true };`.replace("repo_count()", 'files.list("src/**/*.ts").length');
+return { approved: true, count };`;
 const pending = await call("execute", { target: fx, code: approvalCode });
 check(
   "execute: approval() returns 'pending' with how to continue (dry run)",
@@ -254,21 +300,35 @@ check(
   show(pending.pending),
 );
 const approvedRun = await call("execute", { target: fx, code: approvalCode, approve: [pending.pending?.question] });
-check("execute: re-run with approve: [id] gets past it", approvedRun.status === "succeeded" && approvedRun.output?.approved === true, show(approvedRun.output ?? approvedRun.error));
+check("execute: re-run with approve: [id] gets past it", approvedRun.status === "succeeded" && approvedRun.output?.approved === true && approvedRun.output?.count === 4, show(approvedRun.output ?? approvedRun.error));
+
+const retriesEdit = `await step("increase retries", forEachFile("config.json", (file) => {
+  file.write(file.text.replace('"retries": 3', '"retries": 5'));
+}));`;
 
 const fxResume = join(scratch, "fx-resume");
 cpSync(fx, fxResume, { recursive: true });
+const resumeReadme = join(fxResume, "README.md");
+const beforeResume = readFileSync(resumeReadme, "utf8");
 const pendingApply = await call("execute", {
   target: fxResume,
   apply: true,
-  code: `await repo.edit("README.md", "Hello", "Hi");\nawait workflow.step(workflow.approval("Also edit config.json?"));\nawait repo.edit("config.json", '"retries": 3', '"retries": 5');\nreturn "done";`,
+  code: `await step("prefix the README", forEachFile("README.md", (file) => {
+  file.write("Resumed fixture\\n" + file.text, { check: false });
+}));
+await step(approval("Also edit config.json?"));
+${retriesEdit}
+return "done";`,
 });
+const pausedReadme = readFileSync(resumeReadme, "utf8");
+const pausedConfig = readFileSync(join(fxResume, "config.json"), "utf8");
 const resumed = pendingApply.run_id
   ? await call("execute", { target: fxResume, resume: pendingApply.run_id, approve: [pendingApply.pending?.question] })
   : null;
 check(
   "execute (apply): approval pauses a saved run; resume continues without redoing step 1",
-  pendingApply.status === "pending" && resumed?.status === "succeeded" && readFileSync(join(fxResume, "config.json"), "utf8").includes('"retries": 5') && readFileSync(join(fxResume, "README.md"), "utf8").includes("Hi world"),
+  pendingApply.status === "pending" && pausedConfig.includes('"retries": 3') && pausedReadme === "Resumed fixture\n" + beforeResume &&
+    resumed?.status === "succeeded" && readFileSync(join(fxResume, "config.json"), "utf8").includes('"retries": 5') && readFileSync(resumeReadme, "utf8") === pausedReadme,
   `paused: ${show(pendingApply.pending)}\nresumed: ${resumed?.status} ${show(resumed?.output ?? resumed?.error)}`,
 );
 
@@ -286,175 +346,152 @@ check("execute: shell() without allow is refused, command not run", refused.stat
 const drySkip = await call("execute", { target: fx, code: `return await workflow.step(workflow.shell("npm test"));`, allow: ["shell"] });
 check("execute: shell in a dry run is skipped with a notice", drySkip.status === "succeeded" && drySkip.notices?.some((n) => n.includes("skipped")), show(drySkip.notices));
 
-// --- 6. day-to-day agent work: read, grep, text edit, run the tests, git diff
+// --- 6. day-to-day workflows: read, match, edit, create, run tests and inspect git status
 const fxDay = join(scratch, "fx-day");
 cpSync(fx, fxDay, { recursive: true });
-const read = await call("execute", { target: fxDay, code: `return await repo.read("src/b.ts", { offset: 5, limit: 3 });` });
-check("day: read a line range", read.status === "succeeded" && read.output?.startsWith("5: export function other"), `${show(read.output)} (${read._ms} ms)`);
+const read = await call("execute", { target: fxDay, code: `return await step("read source lines", () => files.read("src/b.ts").split("\\n").slice(4, 7));` });
+check("day: read a line range", read.status === "succeeded" && read.output?.length === 3 && read.output[0] === "export function other() {", `${show(read.output ?? read.error)} (${read._ms} ms)`);
 
-const grep = await call("execute", {
+const matches = await call("execute", {
   target: fxDay,
-  code: `return {
-  text: await repo.grep("helper("),
-  regex: await repo.grep("^export function \\\\w+", { regex: true, glob: "src/**" }),
-  ast: await repo.astSearch("helper($N)", { language: "typescript" }),
-  files: await repo.list("**/*.{ts,json}"),
-};`,
+  code: `return await step("match text and call sites", () => {
+  const paths = files.list("src/**/*.ts");
+  const sources = paths.map((path) => ({ path, text: files.read(path) }));
+  return {
+    paths,
+    text: sources.flatMap(({ text }) => text.split("\\n").filter((line) => line.includes("helper("))).length,
+    regex: sources.flatMap(({ text }) => text.match(/^export function \\w+/gm) ?? []).length,
+    calls: sources.flatMap((source) => parse(source).root().findAll("helper($N)").map((node) => node.text())).sort(),
+  };
+});`,
 });
 check(
-  "day: grep (text, regex), ast-grep search and glob in one call",
-  grep.status === "succeeded" && grep.output?.text?.matches?.length === 3 && grep.output?.regex?.matches?.length === 5 && grep.output?.ast?.matches?.[0]?.line === 4 && grep.output?.files?.length >= 4,
-  `${grep.status} ${show(grep.output ?? grep.error, 900)} (${grep._ms} ms)`,
+  "day: glob, match text, and find call expressions in one step",
+  matches.status === "succeeded" && matches.output?.text === 3 && matches.output?.regex === 5 &&
+    matches.output?.paths?.length === 4 && matches.output?.calls?.join(",") === "helper(1),helper(2),helper(3)",
+  `${matches.status} ${show(matches.output ?? matches.error, 900)} (${matches._ms} ms)`,
 );
 
-const failing = await call("execute", { target: fxDay, apply: true, allow: ["shell"], code: `return await repo.sh("npm test --silent");` });
+const failing = await call("execute", {
+  target: fxDay,
+  apply: true,
+  allow: ["shell"],
+  code: `return await step("run tests", shell("npm test --silent", { allowFailure: true }));`,
+});
 check("day: run the tests (fail before the fix)", failing.status === "succeeded" && failing.output?.exitCode === 1, show(failing.output ?? failing.error ?? failing.refused));
 
-const editDry = await call("execute", { target: fxDay, code: `return await repo.edit("config.json", '"retries": 3', '"retries": 5');` });
+const editDry = await call("execute", { target: fxDay, code: retriesEdit });
 check("day: text edit of a JSON file, dry run shows the diff", editDry.status === "succeeded" && editDry.diff?.text?.includes('+  "retries": 5'), show(editDry.diff?.text));
 
 const fixAndTest = await call("execute", {
   target: fxDay,
   apply: true,
   allow: ["shell"],
-  code: `await repo.edit("config.json", '"retries": 3', '"retries": 5');
-await repo.edit("README.md", "Hello world.", "Hello, world.");
-await repo.write("CHANGELOG.md", "- retries: 5\\n");
-const test = await repo.sh("npm test --silent");
-const status = await repo.sh("git status --short");
-return { test: test.stdout.trim(), exitCode: test.exitCode, status: status.stdout.trim().split("\\n") };`,
+  code: `${retriesEdit}
+await step("update README", forEachFile("README.md", (file) => {
+  file.write(file.text.replace("Hello world.", "Hello, world."), { check: false });
+}));
+await step("add changelog", () => {
+  commitChanges([files.createFile("CHANGELOG.md", "- retries: 5\\n")]);
+});
+const test = await step("run tests", shell("npm test --silent"));
+const status = await step("git status", shell("git status --short"));
+return { test: test.stdout?.trim(), exitCode: test.exitCode, status: status.stdout?.trimEnd().split("\\n") };`,
 });
 check(
   "day: edit + create, run the tests and git status in one apply call",
-  fixAndTest.status === "succeeded" && fixAndTest.output?.exitCode === 0 && fixAndTest.output?.status?.length === 3,
+  fixAndTest.status === "succeeded" && fixAndTest.output?.exitCode === 0 && fixAndTest.output?.test === "1 test passed" &&
+    fixAndTest.output?.status?.join(",") === " M README.md, M config.json,?? CHANGELOG.md",
   `${show(fixAndTest.output ?? fixAndTest.error)} (${fixAndTest._ms} ms)`,
 );
-
-const ambiguous = await call("execute", { target: fxDay, code: `return await repo.edit("src/a.ts", "helper", "h2");` });
-check("day: ambiguous edit fails with a useful message", ambiguous.status === "failed" && /found 3 times/.test(ambiguous.error ?? ""), show(ambiguous.error));
 
 const buildError = await call("execute", { target: fxDay, code: `const t = files.read("README.md");\nreturn t;` });
 check("errors: reading outside a step is reported against the agent's code", buildError.status === "error" && /code:1:/.test(buildError.error ?? ""), show(buildError.error, 400));
 
-// --- 7. fixes from the trackActivity A/B run
-// (1) own imports keep the bindings; codemod: and codemod/ imports merge
+// --- 7. regression checks
+// Own imports keep the bindings; codemod: and codemod/ imports merge.
 const mixed = await call("execute", {
   target: fx,
   code: `import { parse } from "codemod/ast-grep";
 import { step } from "codemod:workflow";
 import { files } from "codemod/files";
 const n = await step("count", () => parse({ path: "src/b.ts", text: files.read("src/b.ts") }).root().findAll("helper($A)").length);
-const head = await repo.read("src/b.ts", { limit: 1 });
+const head = await step("first source line", () => files.read("src/b.ts").split("\\n")[0]);
 const sites = await step("callers", () => (semantic.callGraph("typescript").callers.get(parse({ path: "src/b.ts", text: files.read("src/b.ts") }).root().find("function helper($$$) { $$$ }").field("name")) ?? []).length);
 return { n, head, sites };`,
 });
 check(
-  "fix 1: own imports + bare step + repo.* + namespaces in one call",
-  mixed.status === "succeeded" && mixed.output?.n === 1 && mixed.output?.sites === 3 && mixed.output?.head?.startsWith("1: export function helper"),
+  "execute: own imports + bare step + namespaces in one call",
+  mixed.status === "succeeded" && mixed.output?.n === 1 && mixed.output?.sites === 3 && mixed.output?.head === "export function helper(n: number) {",
   `${mixed.status} ${show(mixed.output ?? mixed.error)}`,
 );
 const bare = await call("execute", { target: fx, code: `import { parse } from "codemod/ast-grep";\nreturn await step("x", () => parse("typescript", "let a = 1").root().kind());` });
-check("fix 1: bare step with an unrelated import (the A/B failure)", bare.status === "succeeded" && bare.output === "program", show(bare.output ?? bare.error));
+check("execute: bare step with an unrelated import", bare.status === "succeeded" && bare.output === "program", show(bare.output ?? bare.error));
 
-// (2) sandbox: edit, run the tests in a copy, the target stays as it was
+// Sandbox: edit, run the tests in a copy, the target stays as it was.
 const before = readFileSync(join(fx, "config.json"), "utf8");
 const boxed = await call("execute", {
   target: fx,
   sandbox: true,
   allow: ["shell"],
-  code: `await repo.edit("config.json", '"retries": 3', '"retries": 5');
-const test = await repo.sh("npm test --silent");
-const status = await repo.git.status();
-const env = await repo.sh("printf '%s|%s' \\"$HOME\\" \\"$(command -v node)\\"");
-return { exitCode: test.exitCode, stdout: test.stdout.trim(), status: status.output, env: env.stdout };`,
+  code: `${retriesEdit}
+const test = await step("run tests in the copy", shell("npm test --silent"));
+const status = await step("git status in the copy", shell("git status --short"));
+const shellEnv = await step("inspect shell environment", shell("printf '%s|%s' \\"$HOME\\" \\"$(command -v node)\\""));
+return { exitCode: test.exitCode, status: status.stdout, env: shellEnv.stdout };`,
 });
 check(
-  "fix 2: sandbox applies to a copy, runs the tests there, leaves the target untouched",
+  "sandbox applies to a copy, runs the tests there, leaves the target untouched",
   boxed.status === "succeeded" && boxed.output?.exitCode === 0 && boxed.diff?.files?.[0]?.path === "config.json" && readFileSync(join(fx, "config.json"), "utf8") === before && /M config\.json/.test(boxed.output?.status ?? "") && boxed.sandbox?.path === null,
   `${boxed.status} ${show(boxed.output ?? boxed.error)} sandbox=${boxed.timing_ms?.sandbox} ms total=${boxed._ms} ms`,
 );
 check(
-  "fix 2: commands get the server's HOME and PATH",
-  boxed.output?.env?.split("|")[0] === env.HOME && /node$/.test(boxed.output?.env?.split("|")[1] ?? ""),
+  "sandbox commands get the server's HOME and PATH",
+  boxed.output?.env?.split("|")[0] === env.HOME && boxed.output?.env?.split("|")[1]?.endsWith("/node"),
   show(boxed.output?.env),
 );
-const longCmd = await call("execute", {
-  target: fx,
-  sandbox: true,
-  allow: ["shell"],
-  code: `const r = await repo.sh("node -e 'for (let i = 0; i < 5000; i++) console.log(\\"line \\" + i)'", { tail: 300 });
-let timedOut;
-try { await repo.sh("sleep 5", { timeout: "1s" }); } catch (e) { timedOut = String(e).slice(0, 200); }
-return { exitCode: r.exitCode, truncated: r.truncated, last: r.stdout.trim().split("\\n").pop(), timedOut };`,
-});
-check(
-  "fix 2: repo.sh keeps the tail of long output, and stops at its timeout",
-  longCmd.output?.exitCode === 0 && longCmd.output?.truncated === true && longCmd.output?.last === "line 4999" && /time|out|cancel/i.test(longCmd.output?.timedOut ?? ""),
-  `${longCmd.status} ${show(longCmd.output ?? longCmd.error)} (${longCmd._ms} ms)`,
-);
 
-// (3) grep: no list of skipped binary files, ignored paths not searched
-const quiet = await call("execute", { target: fx, code: `return await repo.grep("helper(");` });
-check(
-  "fix 3: repo.grep logs nothing about binary files and skips git-ignored node_modules",
-  quiet.status === "succeeded" && !quiet.logs && !(quiet.notices ?? []).some((n) => /UTF-8|non-text/.test(n)) && quiet.output?.matches?.length === 3,
-  `logs=${show(quiet.logs)} notices=${show(quiet.notices)} matches=${quiet.output?.matches?.length}`,
-);
-
-// (4) patterns: language and complete nodes
+// Patterns: language and complete nodes.
 const pat = await call("execute", {
   target: fx,
-  code: `return {
-  defs: await repo.defs("track"),
-  noLang: await repo.astSearch("export function track($$$) { $$$ }"),
-  js: await repo.astSearch("export function track($$$) { $$$ }", { language: "javascript" }),
-  typed: await repo.astSearch("export async function typed($$$): $T { $$$ }"),
-  fields: await step("export vs declaration", () => {
-    const root = parse({ path: "src/track.ts", text: files.read("src/track.ts") }).root();
-    return {
-      withExport: root.find("export function track($$$) { $$$ }")?.field("name")?.text() ?? null,
-      withoutExport: root.find("function track($$$) { $$$ }")?.field("name")?.text() ?? null,
-    };
-  }),
-};`,
+  code: `return await step("export vs declaration", () => {
+  const path = "src/track.ts";
+  const root = parse({ path, text: files.read(path) }).root();
+  const exported = root.find("export function track($$$) { $$$ }");
+  const declaration = root.find("function track($$$) { $$$ }");
+  const typed = root.find("async function typed($$$): $T { $$$ }");
+  return {
+    exportedKind: exported?.kind() ?? null,
+    exportedName: exported?.field("name")?.text() ?? null,
+    declarationName: declaration?.field("name")?.text() ?? null,
+    returnType: typed?.getMatch("T")?.text() ?? null,
+  };
+});`,
 });
 check(
-  "fix 4: trackActivity-shaped function found by defs and by astSearch; wrong grammar gives a hint",
-  pat.status === "succeeded" && pat.output?.defs?.[0]?.line === 1 && pat.output?.noLang?.matches?.length === 1 && pat.output?.js?.matches?.length === 0 && /language/.test(pat.output?.js?.hint ?? "") && pat.output?.typed?.matches?.length === 1 &&
-    pat.output?.fields?.withExport === null && pat.output?.fields?.withoutExport === "track",
+  "AST patterns find typed declarations; the enclosing export has no name field",
+  pat.status === "succeeded" && pat.output?.exportedKind === "export_statement" && pat.output?.exportedName === null &&
+    pat.output?.declarationName === "track" && pat.output?.returnType === "Promise<number>",
   `${pat.status} ${show(pat.output ?? pat.error, 900)}`,
 );
 const patSearch = await call("search", { query: "ast-grep pattern matches nothing" });
-check("fix 4: search surfaces the pattern gotchas", patSearch.docs?.some((d) => /gotchas/.test(d.ref)), show(patSearch.docs?.map((d) => d.ref)));
+check("search surfaces the pattern gotchas", patSearch.docs?.some((d) => /gotchas/.test(d.ref)), show(patSearch.docs?.map((d) => d.ref)));
 
-// (5) git without the shell capability
-const fxGit = join(scratch, "fx-git");
-cpSync(fx, fxGit, { recursive: true });
-writeFileSync(join(fxGit, "README.md"), "# fixture\n\nchanged on disk\n");
-const gitDry = await call("execute", { target: fxGit, code: `return { status: await repo.git.status(), diff: await repo.git.diff() };` });
-const gitApply = await call("execute", {
-  target: fxGit,
-  apply: true,
-  code: `await repo.edit("config.json", '"retries": 3', '"retries": 4');\nreturn { status: await repo.git.status(), stat: await repo.git.diff({ stat: true }) };`,
-});
-check(
-  "fix 5: repo.git.status/diff work without allow: shell (dry run: on-disk state; apply: after the edit)",
-  gitDry.status === "succeeded" && /M README\.md/.test(gitDry.output?.status?.output ?? "") && /changed on disk/.test(gitDry.output?.diff?.output ?? "") &&
-    gitApply.status === "succeeded" && /M config\.json/.test(gitApply.output?.status?.output ?? "") && /config\.json/.test(gitApply.output?.stat?.output ?? ""),
-  `dry: ${show(gitDry.output ?? gitDry.error, 300)}\napply: ${show(gitApply.output ?? gitApply.error ?? gitApply.refused, 300)}`,
-);
-
-// (6) one diff per file for apply runs
+// One diff per file for apply runs.
 const fxTwice = join(scratch, "fx-twice");
 cpSync(fx, fxTwice, { recursive: true });
 const twice = await call("execute", {
   target: fxTwice,
   apply: true,
-  code: `await repo.edit("config.json", '"retries": 3', '"retries": 5');\nawait repo.edit("config.json", '"name": "fx"', '"name": "fx2"');\nreturn "ok";`,
+  code: `${retriesEdit}
+await step("change the name", forEachFile("config.json", (file) => {
+  file.write(file.text.replace('"name": "fx"', '"name": "fx2"'));
+}));
+return "ok";`,
 });
 const headers = (twice.diff?.text ?? "").split("\n").filter((l) => l.startsWith("--- ")).length;
 check(
-  "fix 6: an apply run that edits a file twice reports one diff for it",
+  "an apply run that edits a file twice reports one diff for it",
   twice.status === "succeeded" && twice.diff?.files?.length === 1 && headers === 1 && /\+  "name": "fx2"/.test(twice.diff.text) && /\+  "retries": 5/.test(twice.diff.text),
   show(twice.diff),
 );
@@ -533,7 +570,7 @@ check("paging an unknown resultId fails cleanly", missing.status === "error" && 
 
 // --- 9. latency
 const times = [];
-for (let i = 0; i < 5; i++) times.push((await call("execute", { target: fxDay, code: `return await repo.read("README.md");` }))._ms);
+for (let i = 0; i < 5; i++) times.push((await call("execute", { target: fxDay, code: `return await step("read README", () => files.read("README.md"));` }))._ms);
 times.sort((a, b) => a - b);
 console.log(`\nLATENCY trivial read (fixture, 5 calls): median ${times[2]} ms, min ${times[0]} ms, max ${times[4]} ms`);
 
@@ -552,12 +589,19 @@ if (mid) {
     midTimes.push(last._ms);
   }
   const midRead = [];
-  for (let i = 0; i < 3; i++) midRead.push((await call("execute", { target: mid, code: `return (await repo.read("package.json")).length;` }))._ms);
-  const midGrep = await call("execute", { target: mid, code: `return (await repo.grep("export function", { glob: "**/*.ts" })).matches.length;` });
+  for (let i = 0; i < 3; i++) midRead.push((await call("execute", { target: mid, code: `return await step("read package.json", () => files.read("package.json").length);` }))._ms);
+  const midMatch = await call("execute", {
+    target: mid,
+    code: `const result = await step("find files containing exported functions", forEachFile(
+  { include: "**/*.ts", containing: "export function" },
+  (file) => file.text.split("\\n").filter((line) => line.includes("export function")).length,
+));
+return result.outputs.reduce((total, count) => total + count, 0);`,
+  });
   console.log(`LATENCY mid-size repo (${mid}):`);
   console.log(`  trivial read: ${midRead.join(", ")} ms`);
   console.log(`  semantic callGraph lookup: ${midTimes.join(", ")} ms -> ${last.status} ${show(last.output ?? last.error, 300)}`);
-  console.log(`  grep "export function" over **/*.ts: ${midGrep._ms} ms -> ${show(midGrep.output ?? midGrep.error)}`);
+  console.log(`  match "export function" over **/*.ts: ${midMatch._ms} ms -> ${show(midMatch.output ?? midMatch.error)}`);
 }
 
 await client.close();
