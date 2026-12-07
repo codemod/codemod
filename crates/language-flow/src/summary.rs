@@ -19,8 +19,8 @@
 use crate::facts::{CallFact, FileFlow, Name, Variadic};
 use crate::properties;
 use crate::query::{
-    bind_invocations, for_each_call_site, has_call_site, invocations, is_boundary, ArgumentSite,
-    FlowHost,
+    bind_invocations, for_each_call_site, has_call_site, invocations, is_boundary, ArgumentMode,
+    ArgumentSite, FlowHost,
 };
 use language_core::{
     ByteRange, CallEdgeKind, Crossing, FileFlowSteps, FlowDirection, FlowEdgeKind, FlowNodeKind,
@@ -141,6 +141,7 @@ pub(crate) struct Target {
     pub function: u32,
     pub via: CallEdgeKind,
     pub bound: Option<Vec<ArgumentSite>>,
+    pub mode: ArgumentMode,
 }
 
 /// Where an argument lands in a callee.
@@ -154,7 +155,7 @@ pub(crate) enum Lands {
 
 /// Where each argument of a call lands in one callee.
 pub(crate) struct Landing {
-    pub args: Vec<Lands>,
+    pub args: Vec<(u32, Lands)>,
     /// The parameter the call's receiver is (Python's `self`).
     pub receiver: Option<u32>,
 }
@@ -238,12 +239,12 @@ impl<'h> Summaries<'h> {
         }
         invocations(self.host, path, flow, call, true)
             .into_iter()
-            .filter(|(target, _, via, _)| {
+            .filter(|(target, _, via, _, _)| {
                 *via != CallEdgeKind::Callback
                     && (!self.single || target == path)
                     && !self.host.is_installed_file(target)
             })
-            .filter_map(|(target, function, via, bound)| {
+            .filter_map(|(target, function, via, bound, mode)| {
                 let flow = self.host.flow(&target)?;
                 Some(Target {
                     path: target,
@@ -251,6 +252,7 @@ impl<'h> Summaries<'h> {
                     function,
                     via,
                     bound,
+                    mode,
                 })
             })
             .collect()
@@ -319,7 +321,12 @@ impl<'h> Summaries<'h> {
     /// Where each argument of `call` lands in `target`. None when it can't
     /// be told (a spread or unpacked argument, a bound method called as a
     /// plain function).
-    pub(crate) fn landing(&mut self, call: &CallFact, target: &Target) -> Option<Landing> {
+    pub(crate) fn landing(
+        &mut self,
+        caller: &FileFlow,
+        call: &CallFact,
+        target: &Target,
+    ) -> Option<Landing> {
         let flow = &target.flow;
         let fact = flow.functions.get(target.function as usize)?;
         let method = flow.bound_self
@@ -346,9 +353,14 @@ impl<'h> Summaries<'h> {
                 .find(|p| flow.variadic.get(p) == Some(&kind))
                 .and_then(|p| flow.nodes[p as usize].index)
         };
-        let mut args = Vec::with_capacity(call.args.len());
-        for position in 0..call.args.len() {
-            let name: Option<&Name> = call.arg_names.get(position).and_then(Option::as_ref);
+        let actual = target.mode.args(caller, call)?;
+        let mut args = Vec::with_capacity(actual.len());
+        for (position, &argument) in actual.iter().enumerate() {
+            let name: Option<&Name> = if target.mode == ArgumentMode::Direct {
+                call.arg_names.get(position).and_then(Option::as_ref)
+            } else {
+                None
+            };
             let lands = match name.map(|n| &**n) {
                 None => {
                     let at = position as u32 + offset;
@@ -377,13 +389,13 @@ impl<'h> Summaries<'h> {
                     }
                 }
             };
-            args.push(lands);
+            args.push((argument, lands));
         }
         let receiver = (method && target.via != CallEdgeKind::Constructor).then_some(0);
         Some(Landing { args, receiver })
     }
 
-    /// What a call does with the value it gets at argument `position`
+    /// What a call does with the value it gets at an argument node
     /// (None: as the receiver): whether its result can carry it, and
     /// whether it is stored. Unknown callees carry everything.
     fn through_call(
@@ -391,7 +403,7 @@ impl<'h> Summaries<'h> {
         path: &Path,
         flow: &Arc<FileFlow>,
         call: &CallFact,
-        position: Option<usize>,
+        argument: Option<u32>,
     ) -> ParamFlow {
         // A call we can't see into may return the value and may keep it.
         let unknown = ParamFlow {
@@ -404,11 +416,20 @@ impl<'h> Summaries<'h> {
         }
         let mut found = ParamFlow::default();
         for target in &targets {
-            let Some(landing) = self.landing(call, target) else {
+            if argument.is_some() && argument == target.mode.receiver(call) {
+                return unknown;
+            }
+            let Some(landing) = self.landing(flow, call, target) else {
                 return unknown;
             };
-            let lands = match position {
-                Some(position) => landing.args.get(position).copied(),
+            let lands = match argument {
+                Some(arg) => Some(
+                    landing
+                        .args
+                        .iter()
+                        .find(|(node, _)| *node == arg)
+                        .map_or(Lands::Nowhere, |(_, lands)| *lands),
+                ),
                 None => landing.receiver.map(Lands::Param),
             };
             let Some(lands) = lands else {
@@ -531,23 +552,10 @@ impl<'h> Summaries<'h> {
                             continue;
                         };
                         let call = &flow.calls[call_index as usize];
-                        let positions: Vec<Option<usize>> = if edge == FlowEdgeKind::Receiver {
-                            vec![None]
-                        } else {
-                            call.args
-                                .iter()
-                                .enumerate()
-                                .filter(|(_, a)| **a == current)
-                                .map(|(p, _)| Some(p))
-                                .collect()
-                        };
-                        let mut carried = positions.is_empty();
-                        for position in positions {
-                            let flows = self.through_call(path, flow, call, position);
-                            carried |= flows.returns;
-                            found.stored |= flows.stored;
-                        }
-                        if carried {
+                        let argument = (edge == FlowEdgeKind::Argument).then_some(current);
+                        let flows = self.through_call(path, flow, call, argument);
+                        found.stored |= flows.stored;
+                        if flows.returns {
                             push(other, &mut stack);
                         }
                         // `out.push(value)`, `out.append(value)` on a method
@@ -711,12 +719,8 @@ pub fn one_hop(
             // Across calls, a call's result carries only what its callees'
             // summaries say comes back out.
             if let (true, Some(call), Some(summaries)) = (call_edge, call, summaries.as_mut()) {
-                let position = if edge == FlowEdgeKind::Receiver {
-                    None
-                } else {
-                    index.map(|i| i as usize)
-                };
-                let flows = summaries.through_call(&path, &flow, call, position);
+                let argument = (edge == FlowEdgeKind::Argument).then_some(argument);
+                let flows = summaries.through_call(&path, &flow, call, argument);
                 if !flows.returns {
                     if backward {
                         continue;
@@ -778,13 +782,40 @@ pub fn one_hop(
                     }
                 }
                 for target in summaries.targets(&path, &flow, call) {
-                    let Some(landing) = summaries.landing(call, &target) else {
+                    if edge == FlowEdgeKind::Argument && target.mode.receiver(call) == Some(start) {
+                        let file = open(&target.path, &target.flow);
+                        let mut receivers: Vec<_> = target
+                            .flow
+                            .explicit_this
+                            .iter()
+                            .filter_map(|(&node, &function)| {
+                                (function == target.function).then_some(node)
+                            })
+                            .collect();
+                        receivers.sort_unstable();
+                        for node in receivers {
+                            hops.push(Hop {
+                                file,
+                                node,
+                                via: FlowEdgeKind::Receiver,
+                                index: None,
+                                boundary: false,
+                                stop: false,
+                                crossing: Some(Crossing::Into),
+                            });
+                        }
+                    }
+                    let Some(landing) = summaries.landing(&flow, call, &target) else {
                         continue;
                     };
                     let lands: Vec<Lands> = if edge == FlowEdgeKind::Receiver {
                         landing.receiver.map(Lands::Param).into_iter().collect()
                     } else {
-                        positions.iter().map(|p| landing.args[*p]).collect()
+                        landing
+                            .args
+                            .iter()
+                            .filter_map(|&(node, lands)| (node == start).then_some(lands))
+                            .collect()
                     };
                     for lands in lands {
                         let Lands::Param(at) = lands else { continue };
@@ -903,6 +934,7 @@ pub fn one_hop(
                         function,
                         via,
                         bound: Some(Vec::new()),
+                        mode: ArgumentMode::Direct,
                     });
                     let resolved = if parameter_inputs {
                         summaries.targets(site_path, site_flow, call)
@@ -920,18 +952,17 @@ pub fn one_hop(
                         {
                             inputs.push(argument.clone());
                         }
-                        let Some(landing) = summaries.landing(call, &target) else {
+                        let Some(landing) = summaries.landing(site_flow, call, &target) else {
                             continue;
                         };
                         inputs.extend(
                             landing
                                 .args
                                 .iter()
-                                .enumerate()
-                                .filter(|(_, lands)| **lands == Lands::Param(position))
-                                .map(|(p, _)| ArgumentSite {
+                                .filter(|(_, lands)| *lands == Lands::Param(position))
+                                .map(|&(node, _)| ArgumentSite {
                                     path: site_path.to_path_buf(),
-                                    node: call.args[p],
+                                    node,
                                 }),
                         );
                         if landing.receiver == Some(position) {
@@ -961,6 +992,24 @@ pub fn one_hop(
                     stop: false,
                     crossing: Some(Crossing::Out),
                 });
+            }
+        }
+        if !skip_expansion {
+            if let Some(&function) = flow.explicit_this.get(&start) {
+                for input in crate::inputs::receiver_inputs(host, &path, function) {
+                    let Some(input_flow) = host.flow(&input.path) else {
+                        continue;
+                    };
+                    hops.push(Hop {
+                        file: open(&input.path, &input_flow),
+                        node: input.node,
+                        via: FlowEdgeKind::Receiver,
+                        index: None,
+                        boundary: is_boundary(input_flow.nodes[input.node as usize].kind),
+                        stop: false,
+                        crossing: Some(Crossing::Out),
+                    });
+                }
             }
         }
     }

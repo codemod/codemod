@@ -249,6 +249,10 @@ pub struct FileFlow {
     pub fn_by_node: FxHashMap<u32, u32>,
     pub calls: Vec<CallFact>,
     pub call_by_node: FxHashMap<u32, u32>,
+    /// Direct array literal elements in the argument list of a potential JS `.apply`.
+    pub apply_arguments: FxHashMap<ByteRange, Box<[u32]>>,
+    /// Dynamic `this` expression -> function supplying it (skipping arrows).
+    pub explicit_this: FxHashMap<u32, u32>,
     pub mutations: Vec<MutationFact>,
     pub imports: FxHashMap<u32, ImportFact>,
     /// Parameter bindings with an object pattern, by binding node.
@@ -271,9 +275,9 @@ pub struct FileFlow {
     /// Class node -> (field name, the field's node). The initializer flows
     /// into the field's node with a `store` edge.
     pub class_fields: FxHashMap<u32, Vec<(Name, u32)>>,
-    /// Class node -> (property name, possible value), for own instance
-    /// properties installed with a statically known descriptor.
-    pub class_descriptor_values: FxHashMap<u32, Vec<(Name, u32)>>,
+    /// Object literal or class node -> (property name, possible value) for
+    /// own properties installed with a statically known descriptor.
+    pub descriptor_values: FxHashMap<u32, Vec<(Name, u32)>>,
     /// Class or object literal node -> declared members (not their values).
     pub member_declarations: FxHashMap<u32, Vec<MemberDecl>>,
     pub member_accesses: Vec<MemberAccess>,
@@ -430,6 +434,13 @@ impl FileFlow {
             + self.mutations.capacity() * size_of::<MutationFact>()
             + map(self.fn_by_node.capacity(), 8)
             + map(self.call_by_node.capacity(), 8)
+            + map(self.apply_arguments.capacity(), 8 + size_of::<Box<[u32]>>())
+            + self
+                .apply_arguments
+                .values()
+                .map(|args| args.len() * 4)
+                .sum::<usize>()
+            + map(self.explicit_this.capacity(), 8)
             + map(self.imports.capacity(), 4 + size_of::<ImportFact>())
             + self.type_imports.capacity() * size_of::<(ByteRange, String)>()
             + self
@@ -441,7 +452,7 @@ impl FileFlow {
             + lists(&self.binding_stores)
             + lists(&self.class_methods)
             + lists(&self.class_fields)
-            + lists(&self.class_descriptor_values)
+            + lists(&self.descriptor_values)
             + self.member_accesses.capacity() * size_of::<MemberAccess>()
             + map(self.member_declarations.capacity(), 32)
             + self

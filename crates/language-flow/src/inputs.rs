@@ -69,8 +69,14 @@ pub(crate) fn with_parameter_projection(f: impl FnOnce()) {
 /// discover more inputs from the parameter-derived callees it enables.
 #[derive(Default)]
 struct IncomingIndex {
-    sites: FxHashMap<(PathBuf, u32), Vec<Vec<ArgumentSite>>>,
+    sites: FxHashMap<(PathBuf, u32), Vec<IncomingSite>>,
     contents: HashMap<PathBuf, Arc<str>>,
+}
+
+#[derive(PartialEq, Eq)]
+struct IncomingSite {
+    args: Vec<ArgumentSite>,
+    receiver: Option<ArgumentSite>,
 }
 
 impl IncomingIndex {
@@ -82,21 +88,39 @@ impl IncomingIndex {
             without_parameter_inputs(|| {
                 let mut found = Vec::new();
                 for call in &flow.calls {
-                    if call.is_jsx || !call.arg_names.is_empty() || call.args.is_empty() {
+                    if call.is_jsx || call.args.is_empty() {
                         continue;
                     }
-                    for (target, function, _, args) in invocations(host, path, &flow, call, false) {
-                        if let Some(mut args) = args {
-                            args.extend(call.args.iter().map(|&node| ArgumentSite {
-                                path: path.to_path_buf(),
-                                node,
-                            }));
-                            found.push(((target, function), args));
+                    let site = |node| ArgumentSite {
+                        path: path.to_path_buf(),
+                        node,
+                    };
+                    for (target, function, _, args, mode) in
+                        invocations(host, path, &flow, call, false)
+                    {
+                        let receiver = mode.receiver(call).map(site);
+                        let args = match (args, mode.args(&flow, call)) {
+                            (Some(mut bound), Some(actual)) if call.arg_names.is_empty() => {
+                                bound.extend(actual.iter().copied().map(site));
+                                bound
+                            }
+                            _ => Vec::new(),
+                        };
+                        if receiver.is_some() || !args.is_empty() {
+                            found.push(((target, function), IncomingSite { args, receiver }));
                         }
                     }
-                    for (target, function, args) in bind_invocations(host, path, &flow, call) {
-                        if let Some(args) = args.filter(|args| !args.is_empty()) {
-                            found.push(((target, function), args));
+                    if call.arg_names.is_empty() {
+                        for (target, function, args) in bind_invocations(host, path, &flow, call) {
+                            if let Some(args) = args.filter(|args| !args.is_empty()) {
+                                found.push((
+                                    (target, function),
+                                    IncomingSite {
+                                        args,
+                                        receiver: None,
+                                    },
+                                ));
+                            }
                         }
                     }
                 }
@@ -120,7 +144,7 @@ impl IncomingIndex {
         index
     }
 
-    fn from_sites(sites: impl IntoIterator<Item = ((PathBuf, u32), Vec<ArgumentSite>)>) -> Self {
+    fn from_sites(sites: impl IntoIterator<Item = ((PathBuf, u32), IncomingSite)>) -> Self {
         let mut index = Self::default();
         for (target, args) in sites {
             let sites = index.sites.entry(target).or_default();
@@ -143,7 +167,7 @@ impl IncomingIndex {
         host: &dyn FlowHost,
         path: &Path,
         function: u32,
-        position: u32,
+        position: Option<u32>,
     ) -> Vec<ArgumentSite> {
         let Some(sites) = self.sites.get(&(path.to_path_buf(), function)) else {
             return Vec::new();
@@ -154,7 +178,10 @@ impl IncomingIndex {
         distinct_arguments(
             sites
                 .iter()
-                .filter_map(|args| args.get(position as usize))
+                .filter_map(|site| match position {
+                    Some(position) => site.args.get(position as usize),
+                    None => site.receiver.as_ref(),
+                })
                 .filter(|site| self.unchanged(host, &site.path))
                 .cloned()
                 .collect(),
@@ -175,7 +202,26 @@ pub(crate) fn parameter_inputs(
     let (Some(function), Some(position)) = (parameter.function, parameter.index) else {
         return Vec::new();
     };
-    if host.single_file() {
+    incoming(host, path, function, Some(position))
+}
+
+pub(crate) fn receiver_inputs(
+    host: &dyn FlowHost,
+    path: &Path,
+    function: u32,
+) -> Vec<ArgumentSite> {
+    incoming(host, path, function, None)
+}
+
+fn incoming(
+    host: &dyn FlowHost,
+    path: &Path,
+    function: u32,
+    position: Option<u32>,
+) -> Vec<ArgumentSite> {
+    if PARAMETER_INPUTS_DISABLED.get() {
+        Vec::new()
+    } else if host.single_file() {
         IncomingIndex::build(host, Some(path)).arguments(host, path, function, position)
     } else if let Some(slot) = host.caller_index() {
         slot.inputs()
@@ -383,7 +429,7 @@ impl ProjectedReads {
                     let (Some(function), Some(position)) = (fact.function, fact.index) else {
                         continue;
                     };
-                    let args = inputs.arguments(host, path, function, position);
+                    let args = inputs.arguments(host, path, function, Some(position));
                     for source in project_sites(host, args, &keys) {
                         // Only store sites from the same content snapshot.
                         if inputs.unchanged(host, &source.path) {
