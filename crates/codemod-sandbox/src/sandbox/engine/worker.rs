@@ -28,7 +28,7 @@ use super::quickjs_adapters::{
     CompatGraphLoader, CompatGraphResolver, QuickJSLoader, QuickJSResolver,
 };
 use super::target_files::{CompatFsHost, TargetFiles, WorkflowFsResolver};
-use crate::ast_grep::{DefaultParseLanguage, ParseSemanticProvider};
+use crate::ast_grep::{sg_node::FlowHopCache, DefaultParseLanguage, ParseSemanticProvider};
 use crate::llm::{LlmRequestHandler, LlmRuntimeContext};
 use crate::sandbox::errors::{ExecutionError, RuntimeError};
 use crate::sandbox::resolvers::ModuleResolver;
@@ -277,6 +277,8 @@ impl Worker {
                 }
                 if let Some(provider) = &options.semantic_provider {
                     ctx.store_userdata(ParseSemanticProvider(Arc::clone(provider)))
+                        .map_err(|e| fail(format!("{e:?}")))?;
+                    ctx.store_userdata(FlowHopCache::default())
                         .map_err(|e| fail(format!("{e:?}")))?;
                 }
                 globals.attach(&ctx)?;

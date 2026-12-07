@@ -650,6 +650,11 @@ impl SgRootInner {
         method: &str,
     ) -> Option<String> {
         let snapshot = provider.snapshot_content(file_path)?;
+        self.snapshot_mismatch(&snapshot, method)
+    }
+
+    #[cfg(feature = "native")]
+    fn snapshot_mismatch(&self, snapshot: &str, method: &str) -> Option<String> {
         if *snapshot == *document_source(&self.grep) {
             return None;
         }
@@ -1695,31 +1700,6 @@ impl<'js> SgNodeRjs<'js> {
             .is_ok_and(|other| other.borrow().key() == self.key())
     }
 
-    /// Follow this node's value backward: what it is computed from.
-    ///
-    /// Returns an array of steps, nearest first. Each step has the `node` and
-    /// its `root`, the node's `kind`, the edge that reached it (`via`), and
-    /// `boundary: true` where the value comes from outside the module's own
-    /// code (a parameter, an import, a global, a call result).
-    ///
-    /// Empty when no semantic provider is configured.
-    /// Hidden from JavaScript: `dataflow(lang).sources` answers through it.
-    #[qjs(skip)]
-    pub fn flows_from(&self, ctx: Ctx<'js>, options: Opt<Value<'js>>) -> Result<Value<'js>> {
-        self.data_flow(ctx, options, true)
-    }
-
-    /// Follow this node's value forward: the bindings, calls, returns, property
-    /// writes and JSX attributes it reaches.
-    ///
-    /// Returns the same step objects as `flowsFrom()`. A step with
-    /// `via: "argument"` is a call that receives the value (`index` is the
-    /// argument position).
-    #[qjs(skip)]
-    pub fn flows_to(&self, ctx: Ctx<'js>, options: Opt<Value<'js>>) -> Result<Value<'js>> {
-        self.data_flow(ctx, options, false)
-    }
-
     /// Functions called from the function (or by the call) at this node.
     ///
     /// Returns an array of `{ node, root, name, resolved, via, depth, callSite }`.
@@ -1752,7 +1732,12 @@ impl<'js> SgNodeRjs<'js> {
         #[cfg(feature = "native")]
         {
             let result = rquickjs::Array::new(ctx.clone())?;
-            let (provider, file_path, range) = self
+            let SemanticQuery {
+                provider,
+                file_path,
+                range,
+                ..
+            } = self
                 .semantic_query("mutations")
                 .map_err(|message| Exception::throw_message(&ctx, &message))?;
 
@@ -1867,153 +1852,286 @@ impl<'js> SgNodeRjs<'js> {
     }
 }
 
-/// The data-flow and call-graph queries behind `flowsFrom()`, `flowsTo()`,
-/// `callees()` and `callers()`.
+/// Per-worker memo for one-hop flow in a workflow's read-only semantic
+/// snapshot. Keep native results, not JS objects that a caller can mutate.
+#[cfg(feature = "native")]
+#[derive(Default)]
+pub(crate) struct FlowHopCache(std::cell::RefCell<FlowHopCacheState>);
+
+#[cfg(feature = "native")]
+// SAFETY: The cache only owns native provider and result data, never JS values.
+unsafe impl<'js> JsLifetime<'js> for FlowHopCache {
+    type Changed<'to> = FlowHopCache;
+}
+
+#[cfg(feature = "native")]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct FlowHopKey {
+    path: std::path::PathBuf,
+    range: language_core::ByteRange,
+    backward: bool,
+    call_steps: bool,
+    skip_caller_steps: bool,
+}
+
+#[cfg(feature = "native")]
+struct SemanticQuery {
+    provider: Arc<dyn SemanticProvider>,
+    file_path: std::path::PathBuf,
+    range: language_core::ByteRange,
+    pinned: bool,
+}
+
+#[cfg(feature = "native")]
+#[derive(Default)]
+struct FlowHopCacheState {
+    provider: Option<Arc<dyn SemanticProvider>>,
+    entries: std::collections::HashMap<FlowHopKey, Arc<language_core::FlowResult>>,
+    weight: usize,
+}
+
+#[cfg(feature = "native")]
+impl FlowHopCache {
+    fn get(
+        &self,
+        key: &FlowHopKey,
+        provider: &Arc<dyn SemanticProvider>,
+    ) -> Option<Arc<language_core::FlowResult>> {
+        let state = self.0.borrow();
+        if state
+            .provider
+            .as_ref()
+            .is_some_and(|p| Arc::ptr_eq(p, provider))
+        {
+            state.entries.get(key).cloned()
+        } else {
+            None
+        }
+    }
+
+    fn insert(
+        &self,
+        key: FlowHopKey,
+        provider: &Arc<dyn SemanticProvider>,
+        flow: &Arc<language_core::FlowResult>,
+    ) {
+        // Bound both empty and high-fan-out answers. Source texts are
+        // shared with the provider and do not need to be copied per hop.
+        const MAX_WEIGHT: usize = 64_000;
+        let weight = 1 + flow.files.iter().map(|f| 1 + f.steps.len()).sum::<usize>();
+        if weight > MAX_WEIGHT / 16 {
+            return;
+        }
+        let mut state = self.0.borrow_mut();
+        if state.weight + weight > MAX_WEIGHT
+            || !state
+                .provider
+                .as_ref()
+                .is_some_and(|p| Arc::ptr_eq(p, provider))
+        {
+            state.entries.clear();
+            state.weight = 0;
+            state.provider = Some(Arc::clone(provider));
+        }
+        state.entries.insert(key, Arc::clone(flow));
+        state.weight += weight;
+    }
+}
+
+#[cfg(all(test, feature = "native"))]
+mod flow_hop_cache_tests {
+    use super::{FlowHopCache, SemanticProvider};
+    use language_core::{ByteRange, FlowResult, NoopSemanticProvider};
+    use std::sync::Arc;
+
+    #[test]
+    fn cached_hops_are_specific_to_the_provider_and_crossing_context() {
+        let cache = FlowHopCache::default();
+        let provider: Arc<dyn SemanticProvider> = Arc::new(NoopSemanticProvider::default());
+        let other: Arc<dyn SemanticProvider> = Arc::new(NoopSemanticProvider::default());
+        let flow = Arc::new(FlowResult::default());
+        let range = ByteRange::new(2, 8);
+        let key = super::FlowHopKey {
+            path: "a.js".into(),
+            range,
+            backward: true,
+            call_steps: true,
+            skip_caller_steps: false,
+        };
+        cache.insert(key.clone(), &provider, &flow);
+        assert!(Arc::ptr_eq(&cache.get(&key, &provider).unwrap(), &flow));
+        assert!(cache.get(&key, &other).is_none());
+        assert!(cache
+            .get(
+                &super::FlowHopKey {
+                    skip_caller_steps: true,
+                    ..key
+                },
+                &provider
+            )
+            .is_none());
+    }
+}
+
+/// The queries behind `dataflow`, `callees` and `callers`.
 impl<'js> SgNodeRjs<'js> {
-    fn data_flow(
+    #[cfg(feature = "native")]
+    pub(crate) fn flow_hop(
         &self,
         ctx: Ctx<'js>,
-        options: Opt<Value<'js>>,
         backward: bool,
+        call_steps: bool,
+        skip_caller_steps: bool,
     ) -> Result<Value<'js>> {
-        #[cfg(not(feature = "native"))]
-        {
-            let _ = options;
-            let method = if backward { "flowsFrom" } else { "flowsTo" };
-            return Err(Exception::throw_message(&ctx, &not_in_wasm(method)));
-        }
-        #[cfg(feature = "native")]
-        {
-            let result = rquickjs::Array::new(ctx.clone())?;
-            let (provider, file_path, range) = self
-                .semantic_query(if backward { "flowsFrom" } else { "flowsTo" })
-                .map_err(|message| Exception::throw_message(&ctx, &message))?;
+        let result = rquickjs::Array::new(ctx.clone())?;
+        let SemanticQuery {
+            provider,
+            file_path,
+            range,
+            pinned,
+        } = self
+            .semantic_query(if backward { "flowsFrom" } else { "flowsTo" })
+            .map_err(|message| Exception::throw_message(&ctx, &message))?;
 
-            let mut flow_options = language_core::FlowOptions {
-                direction: if backward {
-                    language_core::FlowDirection::Backward
-                } else {
-                    language_core::FlowDirection::Forward
-                },
-                ..Default::default()
-            };
-            let method = if backward { "flowsFrom" } else { "flowsTo" };
-            if let Some(opts) = query_options(
-                &ctx,
-                options,
-                method,
-                &[
-                    "throughCalls",
-                    "maxDepth",
-                    "stopAt",
-                    "interprocedural",
-                    "maxCallers",
-                    "oneHop",
-                    "acrossCalls",
-                    "callSteps",
-                ],
-            )? {
-                if let Some(one_hop) = opts.get::<_, Option<bool>>("oneHop")? {
-                    flow_options.one_hop = one_hop;
+        let flow_options = language_core::FlowOptions {
+            one_hop: true,
+            across_calls: !call_steps,
+            call_steps,
+            skip_caller_steps: call_steps && skip_caller_steps,
+            direction: if backward {
+                language_core::FlowDirection::Backward
+            } else {
+                language_core::FlowDirection::Forward
+            },
+            ..Default::default()
+        };
+        let method = if backward { "flowsFrom" } else { "flowsTo" };
+        // Opt-in, including for JSONL runs: the CLI logger owns routing.
+        const TIMING_TARGET: &str = "codemod::data_flow_timing";
+        let started = log::log_enabled!(target: TIMING_TARGET, log::Level::Trace)
+            .then(std::time::Instant::now);
+        // Only memoize after the provider verifies this root against
+        // its pinned text. In particular, an edited or out-of-scope
+        // root cannot use a previous answer for the same path.
+        let cache = if pinned {
+            ctx.userdata::<FlowHopCache>()
+        } else {
+            None
+        };
+        let key = cache.as_ref().map(|_| FlowHopKey {
+            path: file_path.clone(),
+            range,
+            backward,
+            call_steps,
+            skip_caller_steps: flow_options.skip_caller_steps,
+        });
+        let cached = cache
+            .as_deref()
+            .zip(key.as_ref())
+            .and_then(|(cache, key)| cache.get(key, &provider));
+        let cache_hit = cached.is_some();
+        let flow = if let Some(flow) = cached {
+            flow
+        } else {
+            match provider.get_data_flow(&file_path, range, flow_options) {
+                Ok(flow) => {
+                    let flow = Arc::new(flow);
+                    if let Some((cache, key)) = cache.as_deref().zip(key) {
+                        cache.insert(key, &provider, &flow);
+                    }
+                    flow
                 }
-                if let Some(across) = opts.get::<_, Option<bool>>("acrossCalls")? {
-                    flow_options.across_calls = across;
-                }
-                if let Some(call_steps) = opts.get::<_, Option<bool>>("callSteps")? {
-                    flow_options.call_steps = call_steps;
-                }
-                if let Some(through_calls) = opts.get::<_, Option<bool>>("throughCalls")? {
-                    flow_options.through_calls = through_calls;
-                }
-                if let Some(interprocedural) = opts.get::<_, Option<bool>>("interprocedural")? {
-                    flow_options.interprocedural = interprocedural;
-                }
-                flow_options.max_callers = whole_number(&ctx, &opts, method, "maxCallers")?;
-                flow_options.max_depth = max_depth(&ctx, &opts, method)?;
-                flow_options.stop_at = stop_at(
-                    &ctx,
-                    &opts,
-                    method,
-                    language_core::FlowEdgeKind::ALL,
-                    language_core::FlowEdgeKind::as_str,
-                )?;
-            }
-
-            let flow = match provider.get_data_flow(&file_path, range, flow_options) {
-                Ok(flow) => flow,
                 // An expression the analysis does not track (in a type
                 // position: `typeof import("./x")`, `x as T`'s type) has no
                 // flow: `[]`, not an error. Statements and declarations throw.
                 Err(language_core::SemanticError::NotApplicable { .. })
                     if is_expression_kind(&self.inner_node.kind()) =>
                 {
-                    language_core::FlowResult::default()
+                    Arc::new(language_core::FlowResult::default())
                 }
                 Err(e) => {
                     return Err(self.query_error(&ctx, method, "Failed to follow data flow", e))
                 }
+            }
+        };
+
+        drop(cache);
+        let engine_us = started.map(|start| start.elapsed().as_micros());
+        let mut roots = Vec::new();
+        let mut steps = Vec::new();
+        for (file_index, file) in flow.files.iter().enumerate() {
+            if file.steps.is_empty() {
+                continue;
+            }
+            let Some(root) = self.root_for(&mut roots, &file.file_path, &file.content) else {
+                continue;
             };
-
-            let mut roots = Vec::new();
-            let mut steps = Vec::new();
-            for (file_index, file) in flow.files.iter().enumerate() {
-                let Some(root) = self.root_for(&mut roots, &file.file_path, &file.content) else {
-                    continue;
-                };
-                for (step_index, step) in file.steps.iter().enumerate() {
-                    if let Some(node) = Self::node_in(&root, step.range) {
-                        steps.push(((file_index, step_index), step, node, Arc::clone(&root)));
-                    }
+            for (step_index, step) in file.steps.iter().enumerate() {
+                if let Some(node) = Self::node_in(&root, step.range) {
+                    steps.push(((file_index, step_index), step, node, Arc::clone(&root)));
                 }
             }
-            steps.sort_by_key(|(_, step, _, _)| step.depth);
-
-            // `from` points at another step object: make them all first.
-            let mut objects = std::collections::HashMap::new();
-            let mut links = Vec::new();
-            for (index, (at, step, node, root)) in steps.into_iter().enumerate() {
-                let object = rquickjs::Object::new(ctx.clone())?;
-                objects.insert(at, object.clone());
-                links.push((
-                    object.clone(),
-                    step.from.map(|from| {
-                        let file = step.from_file.map_or(at.0, |file| file as usize);
-                        (file, from as usize)
-                    }),
-                ));
-                object.set("node", node)?;
-                object.set(
-                    "root",
-                    SgRootRjs {
-                        inner: root,
-                        _phantom: PhantomData,
-                    },
-                )?;
-                object.set("kind", step.kind.as_str())?;
-                object.set("via", step.via.as_str())?;
-                object.set("name", or_null(&ctx, step.name.clone())?)?;
-                object.set("index", or_null(&ctx, step.index)?)?;
-                object.set("depth", step.depth)?;
-                object.set("boundary", step.boundary)?;
-                if step.stop {
-                    object.set("stop", true)?;
-                }
-                match step.crossing {
-                    Some(language_core::Crossing::Into) => object.set("crossing", "into")?,
-                    Some(language_core::Crossing::Out) => object.set("crossing", "out")?,
-                    None => {}
-                }
-                result.set(index, object)?;
-            }
-            for (object, from) in links {
-                match from.and_then(|at| objects.get(&at)) {
-                    Some(previous) => object.set("from", previous.clone())?,
-                    None => object.set("from", Value::new_null(ctx.clone()))?,
-                }
-            }
-            result.as_object().set("truncated", flow.truncated)?;
-            result.into_js(&ctx)
         }
+        steps.sort_by_key(|(_, step, _, _)| step.depth);
+
+        // `from` points at another step object: make them all first.
+        let mut objects = std::collections::HashMap::new();
+        let mut links = Vec::new();
+        for (index, (at, step, node, root)) in steps.into_iter().enumerate() {
+            let object = rquickjs::Object::new(ctx.clone())?;
+            objects.insert(at, object.clone());
+            links.push((
+                object.clone(),
+                step.from.map(|from| {
+                    let file = step.from_file.map_or(at.0, |file| file as usize);
+                    (file, from as usize)
+                }),
+            ));
+            object.set("node", node)?;
+            object.set(
+                "root",
+                SgRootRjs {
+                    inner: root,
+                    _phantom: PhantomData,
+                },
+            )?;
+            object.set("kind", step.kind.as_str())?;
+            object.set("via", step.via.as_str())?;
+            object.set("name", or_null(&ctx, step.name.clone())?)?;
+            object.set("index", or_null(&ctx, step.index)?)?;
+            object.set("depth", step.depth)?;
+            object.set("boundary", step.boundary)?;
+            if step.stop {
+                object.set("stop", true)?;
+            }
+            match step.crossing {
+                Some(language_core::Crossing::Into) => object.set("crossing", "into")?,
+                Some(language_core::Crossing::Out) => object.set("crossing", "out")?,
+                None => {}
+            }
+            result.set(index, object)?;
+        }
+        for (object, from) in links {
+            match from.and_then(|at| objects.get(&at)) {
+                Some(previous) => object.set("from", previous.clone())?,
+                None => object.set("from", Value::new_null(ctx.clone()))?,
+            }
+        }
+        result.as_object().set("truncated", flow.truncated)?;
+        if let (Some(start), Some(engine_us)) = (started, engine_us) {
+            log::trace!(
+                target: TIMING_TARGET,
+                "method={method} path={file_path:?} start={} end={} files={} steps={} engine_us={engine_us} total_us={} caller_steps={} call_steps={call_steps} origin={:?} cache_hit={cache_hit}",
+                range.start,
+                range.end,
+                flow.files.len(),
+                result.len(),
+                start.elapsed().as_micros(),
+                call_steps && !skip_caller_steps,
+                self.root.current_file_path,
+            );
+        }
+        result.into_js(&ctx)
     }
 
     fn call_graph(
@@ -2031,7 +2149,12 @@ impl<'js> SgNodeRjs<'js> {
         #[cfg(feature = "native")]
         {
             let result = rquickjs::Array::new(ctx.clone())?;
-            let (provider, file_path, range) = self
+            let SemanticQuery {
+                provider,
+                file_path,
+                range,
+                ..
+            } = self
                 .semantic_query(if callees { "callees" } else { "callers" })
                 .map_err(|message| Exception::throw_message(&ctx, &message))?;
 
@@ -2225,17 +2348,7 @@ impl<'js> SgNodeRjs<'js> {
     ///
     /// These queries throw rather than answer `[]`: an empty answer reads as
     /// "no callers" or "no sources", which a codemod may act on.
-    fn semantic_query(
-        &self,
-        method: &str,
-    ) -> std::result::Result<
-        (
-            Arc<dyn SemanticProvider>,
-            std::path::PathBuf,
-            language_core::ByteRange,
-        ),
-        String,
-    > {
+    fn semantic_query(&self, method: &str) -> std::result::Result<SemanticQuery, String> {
         let lang = get_language(&self.root.grep);
         let supported = matches!(
             lang,
@@ -2266,18 +2379,20 @@ impl<'js> SgNodeRjs<'js> {
             ));
         };
         let file_path = std::path::PathBuf::from(filename);
-        if let Some(message) = self
-            .root
-            .edited_in_this_step(&*provider, &file_path, method)
+        let snapshot = provider.snapshot_content(&file_path);
+        if let Some(message) = snapshot
+            .as_deref()
+            .and_then(|text| self.root.snapshot_mismatch(text, method))
         {
             return Err(message);
         }
         let range = self.inner_node.range();
-        Ok((
+        Ok(SemanticQuery {
             provider,
             file_path,
-            language_core::ByteRange::new(range.start as u32, range.end as u32),
-        ))
+            range: language_core::ByteRange::new(range.start as u32, range.end as u32),
+            pinned: snapshot.is_some(),
+        })
     }
 
     /// The root for a file a semantic answer points into: this node's root
@@ -2780,27 +2895,6 @@ fn query_options<'js>(
         }
     }
     Ok(Some(object))
-}
-
-/// A positive whole-number option, or absent.
-#[cfg(feature = "native")]
-fn whole_number<'js>(
-    ctx: &Ctx<'js>,
-    options: &rquickjs::Object<'js>,
-    method: &str,
-    key: &str,
-) -> Result<Option<u32>> {
-    let value: Value = options.get(key)?;
-    if value.is_undefined() || value.is_null() {
-        return Ok(None);
-    }
-    match value.as_number() {
-        Some(n) if n >= 1.0 && n.fract() == 0.0 && n <= u32::MAX as f64 => Ok(Some(n as u32)),
-        _ => Err(Exception::throw_range(
-            ctx,
-            &format!("{method}(options): {key} must be a whole number of at least 1"),
-        )),
-    }
 }
 
 /// `maxDepth`: a positive whole number, or absent.

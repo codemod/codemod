@@ -325,7 +325,7 @@ pub fn data_flow(
     FlowResult {
         files: vec![FileFlowSteps {
             file_path: path,
-            content: content.to_string(),
+            content,
             steps,
         }],
         truncated,
@@ -2961,46 +2961,52 @@ impl std::fmt::Debug for CallerIndexSlot {
     }
 }
 
-/// The calls of a function (in file scope, only those in its own file),
-/// as (calling file, call index, how). Callbacks are left out: the function
-/// is passed, not called, there.
-pub(crate) fn call_sites_of(
+/// Visit the direct call sites of a function, stopping when `visit` returns
+/// true. Callbacks pass the function as a value rather than calling it.
+fn visit_call_sites(
     host: &dyn FlowHost,
     path: &Path,
     function: u32,
-) -> Vec<(PathBuf, u32, CallEdgeKind)> {
+    mut visit: impl FnMut(&Path, &Arc<FileFlow>, u32, CallEdgeKind) -> bool,
+) -> bool {
     if host.single_file() {
         let Some(flow) = host.flow(path) else {
-            return Vec::new();
+            return false;
         };
-        let mut sites = Vec::new();
         for (call_index, call) in flow.calls.iter().enumerate() {
             if call.is_jsx {
                 continue;
             }
             for (target, f, via) in call_targets(host, path, &flow, call) {
                 if target == path && f == function && via != CallEdgeKind::Callback {
-                    sites.push((path.to_path_buf(), call_index as u32, via));
+                    if visit(path, &flow, call_index as u32, via) {
+                        return true;
+                    }
                     break;
                 }
             }
         }
-        return sites;
+        return false;
     }
     let index = match host.caller_index() {
         Some(slot) => slot.get_or_build(host),
         None => Arc::new(CallerIndex::build(host)),
     };
     let Some(key) = index.key_for(host, &(path.to_path_buf(), Some(function))) else {
-        return Vec::new();
+        return false;
     };
-    let mut sites = Vec::new();
+    let mut current_file = None;
+    let mut current_flow = None;
     for (file_id, call_index, via) in index.calls_to(host, &key) {
         if via == CallEdgeKind::Callback {
             continue;
         }
         let site = &index.paths[file_id as usize];
-        let Some(flow) = host.flow(site) else {
+        if current_file != Some(file_id) {
+            current_file = Some(file_id);
+            current_flow = host.flow(site);
+        }
+        let Some(flow) = &current_flow else {
             continue;
         };
         // The table is a snapshot: skip a call the file no longer has.
@@ -3012,9 +3018,27 @@ pub(crate) fn call_sites_of(
         if flow.calls.get(call_index as usize).map(|c| c.range) != expected {
             continue;
         }
-        sites.push((site.clone(), call_index, via));
+        if visit(site, flow, call_index, via) {
+            return true;
+        }
     }
-    sites
+    false
+}
+
+pub(crate) fn for_each_call_site(
+    host: &dyn FlowHost,
+    path: &Path,
+    function: u32,
+    mut visit: impl FnMut(&Path, &Arc<FileFlow>, u32, CallEdgeKind),
+) {
+    visit_call_sites(host, path, function, |site, flow, call, via| {
+        visit(site, flow, call, via);
+        false
+    });
+}
+
+pub(crate) fn has_call_site(host: &dyn FlowHost, path: &Path, function: u32) -> bool {
+    visit_call_sites(host, path, function, |_, _, _, _| true)
 }
 
 /// The function `key` stands for, as the callers walk reports it.
@@ -3599,7 +3623,7 @@ fn data_flow_interprocedural(
             .into_iter()
             .map(|f| FileFlowSteps {
                 file_path: f.path,
-                content: f.content.to_string(),
+                content: f.content,
                 steps: f.steps,
             })
             .collect(),

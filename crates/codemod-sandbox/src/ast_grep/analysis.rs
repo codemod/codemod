@@ -221,15 +221,16 @@ impl<'js> Lookup<'js> {
     /// The edges leaving `node`: an array (or the type, for `typeOf`), or
     /// undefined when there are none.
     fn edges(&self, ctx: &Ctx<'js>, node: &Value<'js>) -> Result<Value<'js>> {
-        Ok(self.edges_crossing(ctx, node)?.0)
+        Ok(self.edges_crossing(ctx, node, false)?.0)
     }
 
     fn edges_crossing(
         &self,
         ctx: &Ctx<'js>,
         node: &Value<'js>,
+        inside: bool,
     ) -> Result<(Value<'js>, Vec<Option<Crossing>>)> {
-        self.edges_with(ctx, node, false)
+        self.edges_with(ctx, node, false, inside)
     }
 
     /// [`Self::edges`], and for each edge whether it steps into a callee or
@@ -241,6 +242,7 @@ impl<'js> Lookup<'js> {
         ctx: &Ctx<'js>,
         node: &Value<'js>,
         partial: bool,
+        skip_caller_steps: bool,
     ) -> Result<(Value<'js>, Vec<Option<Crossing>>)> {
         let mut crossings = Vec::new();
         let Some((kind, family)) = self.builtin else {
@@ -304,21 +306,13 @@ impl<'js> Lookup<'js> {
                 // doesn't come back; `calls` and `returns` are the steps
                 // across calls alone.
                 let call_steps = matches!(kind, Builtin::Calls | Builtin::Returns);
-                let options = Object::new(ctx.clone())?;
-                options.set("oneHop", true)?;
-                options.set("acrossCalls", !call_steps)?;
-                options.set("callSteps", call_steps)?;
-                let options = Opt(Some(options.into_value()));
-                let found = if matches!(kind, Builtin::Sources | Builtin::Returns) {
-                    renamed(
-                        ctx,
-                        sg.flows_from(ctx.clone(), options),
-                        "flowsFrom()",
-                        kind,
-                    )?
-                } else {
-                    renamed(ctx, sg.flows_to(ctx.clone(), options), "flowsTo()", kind)?
-                };
+                let backward = matches!(kind, Builtin::Sources | Builtin::Returns);
+                let found = renamed(
+                    ctx,
+                    sg.flow_hop(ctx.clone(), backward, call_steps, skip_caller_steps),
+                    if backward { "flowsFrom()" } else { "flowsTo()" },
+                    kind,
+                )?;
                 for step in array_items(&found)? {
                     let step: Object = step.get()?;
                     let edge = Object::new(ctx.clone())?;
@@ -469,7 +463,7 @@ impl<'js> Lookup<'js> {
             }
             None => false,
         };
-        Ok(self.edges_with(&ctx, &node, partial)?.0)
+        Ok(self.edges_with(&ctx, &node, partial, false)?.0)
     }
 
     pub fn has(&self, ctx: Ctx<'js>, node: Value<'js>) -> Result<bool> {
@@ -1609,7 +1603,7 @@ fn crawl<'js>(
             continue;
         }
         for lookup in &walk {
-            let (edges, crossings) = lookup.edges_crossing(ctx, &node)?;
+            let (edges, crossings) = lookup.edges_crossing(ctx, &node, inside)?;
             for (at, edge) in array_items(&edges)?.into_iter().enumerate() {
                 let crossing = crossings.get(at).copied().flatten();
                 if inside && crossing == Some(Crossing::Out) {

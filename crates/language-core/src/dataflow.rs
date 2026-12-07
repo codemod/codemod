@@ -212,6 +212,9 @@ pub struct FlowOptions {
     /// out to callers, each with its [`crate::FlowStep::crossing`]. A walk
     /// adds these to the function's own steps. Default: false.
     pub call_steps: bool,
+    /// With `call_steps`: omit steps out to callers. A crawl that entered
+    /// through a call already follows the result back at that call site.
+    pub skip_caller_steps: bool,
 }
 
 /// Which way a step crosses a call.
@@ -238,6 +241,7 @@ impl Default for FlowOptions {
             one_hop: false,
             across_calls: false,
             call_steps: false,
+            skip_caller_steps: false,
         }
     }
 }
@@ -286,7 +290,7 @@ pub struct FlowStep {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileFlowSteps {
     pub file_path: PathBuf,
-    pub content: String,
+    pub content: std::sync::Arc<str>,
     pub steps: Vec<FlowStep>,
 }
 
