@@ -260,6 +260,14 @@ declare module "codemod:semantic" {
    * `get` gives `undefined`, so it rules nothing in or out.
    * `typeOf.get(node, { partial: true })` gives it as the checker wrote it.
    *
+   * Python: where ty has no type (the library is not installed, a stub says
+   * `Any`), the type is worked out from the code: what a workspace function
+   * returns, the element of an annotated list a loop walks, and well-known
+   * SQLAlchemy and Django ORM calls whose model class is in the call
+   * (`session.scalar(select(M))` is `"M"`, `M.objects.filter()` is
+   * `"QuerySet[M]"`). These are inferred, not checked; the string does not
+   * say which.
+   *
    * @experimental
    */
   export function types(language: AnalysisLanguage): {
