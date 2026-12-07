@@ -18,7 +18,10 @@
 
 use crate::facts::{CallFact, FileFlow, Name, Variadic};
 use crate::properties;
-use crate::query::{call_targets, for_each_call_site, has_call_site, is_boundary, FlowHost};
+use crate::query::{
+    bind_invocations, for_each_call_site, has_call_site, invocations, is_boundary, ArgumentSite,
+    FlowHost,
+};
 use language_core::{
     ByteRange, CallEdgeKind, Crossing, FileFlowSteps, FlowDirection, FlowEdgeKind, FlowNodeKind,
     FlowOptions, FlowResult, FlowStep, MutationKind,
@@ -137,6 +140,7 @@ pub(crate) struct Target {
     pub flow: Arc<FileFlow>,
     pub function: u32,
     pub via: CallEdgeKind,
+    pub bound: Option<Vec<ArgumentSite>>,
 }
 
 /// Where an argument lands in a callee.
@@ -232,20 +236,21 @@ impl<'h> Summaries<'h> {
         if call.is_jsx {
             return Vec::new();
         }
-        call_targets(self.host, path, flow, call)
+        invocations(self.host, path, flow, call, true)
             .into_iter()
-            .filter(|(target, _, via)| {
+            .filter(|(target, _, via, _)| {
                 *via != CallEdgeKind::Callback
                     && (!self.single || target == path)
                     && !self.host.is_installed_file(target)
             })
-            .filter_map(|(target, function, via)| {
+            .filter_map(|(target, function, via, bound)| {
                 let flow = self.host.flow(&target)?;
                 Some(Target {
                     path: target,
                     flow,
                     function,
                     via,
+                    bound,
                 })
             })
             .collect()
@@ -327,7 +332,7 @@ impl<'h> Summaries<'h> {
             (false, _) => 0,
             (true, CallEdgeKind::Method | CallEdgeKind::Type | CallEdgeKind::Constructor) => 1,
             (true, _) => return None,
-        };
+        } + target.bound.as_ref()?.len() as u32;
         let params = self.params(&target.path, flow, target.function);
         let param = |position: u32| {
             params.iter().copied().find(|&p| {
@@ -740,6 +745,38 @@ pub fn one_hop(
         }
         match (edge, call) {
             (FlowEdgeKind::Argument | FlowEdgeKind::Receiver, Some(call)) => {
+                if edge == FlowEdgeKind::Argument {
+                    for (target, function, bound) in bind_invocations(host, &path, &flow, call) {
+                        let (Some(bound), Some(target_flow)) = (bound, host.flow(&target)) else {
+                            continue;
+                        };
+                        if (host.single_file() && target != path) || host.is_installed_file(&target)
+                        {
+                            continue;
+                        }
+                        for (at, _) in bound.iter().enumerate().filter(|(_, arg)| {
+                            arg.path == path
+                                && arg.node == start
+                                && positions.iter().any(|p| *p != 0)
+                        }) {
+                            for param in summaries.params(&target, &target_flow, function) {
+                                if target_flow.nodes[param as usize].index == Some(at as u32)
+                                    && !target_flow.parameter_properties.contains_key(&param)
+                                {
+                                    hops.push(Hop {
+                                        file: open(&target, &target_flow),
+                                        node: param,
+                                        via: FlowEdgeKind::Parameter,
+                                        index: Some(at as u32),
+                                        boundary: false,
+                                        stop: false,
+                                        crossing: Some(Crossing::Into),
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
                 for target in summaries.targets(&path, &flow, call) {
                     let Some(landing) = summaries.landing(call, &target) else {
                         continue;
@@ -753,7 +790,9 @@ pub fn one_hop(
                         let Lands::Param(at) = lands else { continue };
                         let file = open(&target.path, &target.flow);
                         for param in summaries.params(&target.path, &target.flow, target.function) {
-                            if target.flow.nodes[param as usize].index == Some(at) {
+                            if target.flow.nodes[param as usize].index == Some(at)
+                                && !target.flow.parameter_properties.contains_key(&param)
+                            {
                                 hops.push(Hop {
                                     file,
                                     node: param,
@@ -841,6 +880,12 @@ pub fn one_hop(
             node.function,
             node.index,
         ) {
+            let parameter_inputs = host.parameter_inputs();
+            let mut inputs = if parameter_inputs {
+                crate::inputs::parameter_inputs(host, &path, &flow, start)
+            } else {
+                Vec::new()
+            };
             for_each_call_site(
                 host,
                 &path,
@@ -849,44 +894,74 @@ pub fn one_hop(
                     let Some(call) = site_flow.calls.get(call_index as usize) else {
                         return;
                     };
-                    let target = Target {
+                    // The reverse index supplies the direct target. Only hosts
+                    // that model bind captures need to recover invocation metadata.
+                    // No captures means a known empty prefix, not unknown arguments.
+                    let direct = (!parameter_inputs).then(|| Target {
                         path: path.clone(),
                         flow: Arc::clone(&flow),
                         function,
                         via,
+                        bound: Some(Vec::new()),
+                    });
+                    let resolved = if parameter_inputs {
+                        summaries.targets(site_path, site_flow, call)
+                    } else {
+                        Vec::new()
                     };
-                    let Some(landing) = summaries.landing(call, &target) else {
-                        return;
-                    };
-                    let mut arguments: Vec<(u32, Option<u32>)> = landing
-                        .args
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, lands)| **lands == Lands::Param(position))
-                        .map(|(p, _)| (call.args[p], Some(position)))
-                        .collect();
-                    if landing.receiver == Some(position) {
-                        if let crate::facts::CalleeFact::Member { object, .. } = &call.callee {
-                            arguments.push((*object, Some(position)));
+                    for target in direct.into_iter().chain(resolved) {
+                        if target.path != path || target.function != function {
+                            continue;
                         }
-                    }
-                    if arguments.is_empty() {
-                        return;
-                    }
-                    let file = open(site_path, site_flow);
-                    for (argument, index) in arguments {
-                        hops.push(Hop {
-                            file,
-                            node: argument,
-                            via: FlowEdgeKind::Parameter,
-                            index,
-                            boundary: is_boundary(site_flow.nodes[argument as usize].kind),
-                            stop: false,
-                            crossing: Some(Crossing::Out),
-                        });
+                        if let Some(argument) = target
+                            .bound
+                            .as_ref()
+                            .and_then(|args| args.get(position as usize))
+                        {
+                            inputs.push(argument.clone());
+                        }
+                        let Some(landing) = summaries.landing(call, &target) else {
+                            continue;
+                        };
+                        inputs.extend(
+                            landing
+                                .args
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, lands)| **lands == Lands::Param(position))
+                                .map(|(p, _)| ArgumentSite {
+                                    path: site_path.to_path_buf(),
+                                    node: call.args[p],
+                                }),
+                        );
+                        if landing.receiver == Some(position) {
+                            if let crate::facts::CalleeFact::Member { object, .. } = &call.callee {
+                                inputs.push(ArgumentSite {
+                                    path: site_path.to_path_buf(),
+                                    node: *object,
+                                });
+                            }
+                        }
                     }
                 },
             );
+            for input in crate::inputs::project_arguments(host, &flow, start, inputs) {
+                if host.single_file() && input.path != path {
+                    continue;
+                }
+                let Some(input_flow) = host.flow(&input.path) else {
+                    continue;
+                };
+                hops.push(Hop {
+                    file: open(&input.path, &input_flow),
+                    node: input.node,
+                    via: FlowEdgeKind::Parameter,
+                    index: Some(position),
+                    boundary: is_boundary(input_flow.nodes[input.node as usize].kind),
+                    stop: false,
+                    crossing: Some(Crossing::Out),
+                });
+            }
         }
     }
 
@@ -894,6 +969,35 @@ pub fn one_hop(
     // anywhere; a read back to the places that member is stored. Only for
     // a member the receiver pins down (see PROPERTY_FLOW.md and `fields`).
     if call_steps {
+        let (projections, crossing) = if backward {
+            (
+                crate::inputs::member_inputs(host, &path, &flow, start),
+                Crossing::Out,
+            )
+        } else {
+            (
+                crate::inputs::projected_reads(host, &path, &flow, start),
+                Crossing::Into,
+            )
+        };
+        for site in projections {
+            if host.single_file() && path != site.path {
+                continue;
+            }
+            let Some(site_flow) = host.flow(&site.path) else {
+                continue;
+            };
+            let target = &site_flow.nodes[site.node as usize];
+            hops.push(Hop {
+                file: open(&site.path, &site_flow),
+                node: site.node,
+                via: FlowEdgeKind::Property,
+                index: target.index,
+                boundary: backward && is_boundary(target.kind),
+                stop: false,
+                crossing: Some(crossing),
+            });
+        }
         let sites = if backward {
             properties::read_key(host, &path, &flow, start)
                 .map(|(key, name)| properties::stores_of(host, &path, &key, &name))

@@ -5,6 +5,7 @@
 
 pub mod facts;
 mod fields;
+mod inputs;
 pub mod once;
 mod properties;
 pub mod query;

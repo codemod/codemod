@@ -217,6 +217,18 @@ That resolves a plain function, an arrow, an export used from another file, an o
 (`{ sign() {} }`, `JWT.sign = function ...`, `JWT["sign"] = ...`) and `class JWT { static sign() {} }`.
 `obj.m = fn` is a value of `m`, so `obj.m()` in another file is a call of `fn`.
 
+In JavaScript and TypeScript, `const send = transmit.bind(receiver, prefix); send(body)` still
+calls `transmit`. `prefix` goes to the first parameter and `body` to the second. `receiver` is
+not a positional argument, and `.bind()` itself is not a call of `transmit`. A spread in the
+bound arguments can leave the call target known without a positional data-flow edge.
+
+If a call passes a known object literal or module namespace, a property read or object-pattern
+parameter such as `function run({ send: transmit })` can follow the `send` entry. Matching names
+on other objects do not link. The lookup doesn't guess entries for dynamic maps, computed keys,
+or object spreads. It can also project through
+`Object.fromEntries(Object.entries(ns).map(([key, fn]) => [key, fn.bind(receiver, prefix)]))`
+when `ns` is a namespace import and the map preserves each key.
+
 Crawled together, a value that goes into a function comes back out only to the call it went in by:
 with `const a = identity(req.body)` and `const b = identity("literal")` in two places, a crawl from
 `req.body` reaches `a`, not `b`. Each function is read once, as a summary of which parameters it

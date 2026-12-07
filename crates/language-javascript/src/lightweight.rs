@@ -404,6 +404,10 @@ impl LightweightAnalyzer {
 }
 
 impl FlowHost for LightweightAnalyzer {
+    fn parameter_inputs(&self) -> bool {
+        true
+    }
+
     fn canonical(&self, path: &Path) -> PathBuf {
         path.to_path_buf()
     }
