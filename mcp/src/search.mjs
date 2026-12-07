@@ -1,5 +1,5 @@
 // `search`: how the agent learns the APIs. Indexes the 2.1 type declarations
-// (crates/cli/npm/types/modules/*.d.ts), the `repo.*` helpers (src/repo.ts) and the
+// (crates/cli/npm/types/modules/*.d.ts), semantic recipes and the
 // community docs (docs/community/**/*.mdx). Plain term scoring with a few synonyms.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join, relative } from "node:path";
@@ -8,7 +8,9 @@ import { NAMESPACES } from "./compose.mjs";
 const NS_BY_MODULE = Object.fromEntries(Object.entries(NAMESPACES).map(([ns, mod]) => [mod, ns]));
 
 const STOP = new Set(
-  "a an the of to in on for and or with by from all every is are be how do i can what which that this it as at use using get find into my me".split(" "),
+  "a an the of to in on for and or with by from all every is are be how do i can what which that this it as at use using get find into my me".split(
+    " ",
+  ),
 );
 
 // query word -> extra terms
@@ -46,10 +48,10 @@ const SYNONYMS = {
   sandbox: ["sandbox", "sh"],
   before: ["sandbox"],
   try: ["sandbox"],
-  declared: ["defs", "definition", "symbols"],
-  defined: ["defs", "definition", "symbols"],
-  declaration: ["defs", "definition"],
-  definition: ["defs", "definition", "symbols"],
+  declared: ["definition", "symbols"],
+  defined: ["definition", "symbols"],
+  declaration: ["definition"],
+  definition: ["definition", "symbols"],
   pattern: ["astsearch", "astgrep", "rule", "gotchas"],
   match: ["astsearch", "pattern", "gotchas"],
   matches: ["astsearch", "pattern", "gotchas"],
@@ -104,11 +106,11 @@ function cleanDoc(jsdoc) {
     .trim();
 }
 
-/** Exported declarations, with their JSDoc, from one .d.ts or helper .ts file. */
-function indexDeclarations(file, text, fixedModule) {
+/** Exported declarations, with their JSDoc, from one .d.ts file. */
+function indexDeclarations(file, text) {
   const entries = [];
   const lines = text.split("\n");
-  let module = fixedModule;
+  let module;
   let doc = [];
   let inDoc = false;
   for (let i = 0; i < lines.length; i++) {
@@ -128,7 +130,9 @@ function indexDeclarations(file, text, fixedModule) {
       if (/\*\//.test(line)) inDoc = false;
       continue;
     }
-    const decl = line.match(/^\s*export\s+(?:declare\s+)?(?:async\s+)?(function|const|interface|type|class)\s+([A-Za-z_$][\w$]*)/);
+    const decl = line.match(
+      /^\s*export\s+(?:declare\s+)?(?:async\s+)?(function|const|interface|type|class)\s+([A-Za-z_$][\w$]*)/,
+    );
     if (decl && module) {
       const [, kind, name] = decl;
       // signature: up to the end of the declaration head; interfaces keep their members
@@ -145,14 +149,14 @@ function indexDeclarations(file, text, fixedModule) {
         if (depth <= 0 && /[;}]\s*$/.test(l)) break;
       }
       const docText = doc.length ? cleanDoc(doc.join("\n")) : "";
-      const ns = NS_BY_MODULE[module] ?? (module === "repo" ? "repo" : null);
+      const ns = NS_BY_MODULE[module];
       entries.push({
         type: "api",
         module,
         name,
         kind,
         ref: ns ? `${ns}.${name}` : `${module}#${name}`,
-        signature: kind === "function" && fixedModule === "repo" ? sig.join("\n").replace(/\{\s*$/, "").trim() : sig.join("\n"),
+        signature: sig.join("\n"),
         doc: docText,
         example: firstCodeBlock(docText),
         source: file,
@@ -188,14 +192,14 @@ function indexDocs(docsDir, repoRoot) {
   return entries;
 }
 
-export function buildIndex({ typesDir, docsDir, guideDir, helperFile, repoRoot }) {
+export function buildIndex({ typesDir, docsDir, guideDir, recipes, repoRoot }) {
   const entries = [];
   for (const file of walk(typesDir, ".d.ts")) {
     if (file.includes(`${join("modules", "ast-edit")}/`)) continue; // per-language builders
     if (basename(file) === "langs.d.ts" || basename(file) === "protocol.d.ts") continue;
-    entries.push(...indexDeclarations(file, readFileSync(file, "utf8"), null));
+    entries.push(...indexDeclarations(file, readFileSync(file, "utf8")));
   }
-  entries.push(...indexDeclarations(helperFile, readFileSync(helperFile, "utf8"), "repo"));
+  entries.push(...recipes);
   entries.push(...indexDocs(docsDir, repoRoot));
   // The MCP's own guide: recipes and gotchas, ranked above general docs.
   if (guideDir) for (const e of indexDocs(guideDir, repoRoot)) entries.push({ ...e, guide: true });
@@ -256,19 +260,28 @@ export function search(index, query, { limit = 8 } = {}) {
     .filter((r) => r.e.type === "api" && !seen.has(r.e.ref) && seen.add(r.e.ref))
     .slice(0, limit);
   const docs = ranked.filter((r) => r.e.type === "doc").slice(0, 3);
+  const recipes = ranked.filter((r) => r.e.type === "recipe").slice(0, 3);
   const example =
-    apis.find((r) => r.e.example)?.e.example ?? docs.find((r) => r.e.example)?.e.example ?? null;
+    recipes[0]?.e.example ??
+    apis.find((r) => r.e.example)?.e.example ??
+    docs.find((r) => r.e.example)?.e.example ??
+    null;
   return {
     query,
     results: apis.map(({ e, s }) => ({
       ref: e.ref,
-      import: e.module === "repo" ? "built into execute (MCP helper)" : `import { ${e.name} } from "${e.module}"`,
+      import: `import { ${e.name} } from "${e.module}"`,
       kind: e.kind,
       signature: short(e.signature, 1200),
       doc: short(e.doc?.replace(/```[\s\S]*?```/g, "").trim(), 700),
       score: Math.round(s),
     })),
-    docs: docs.map(({ e }) => ({ ref: e.ref, title: e.name, excerpt: short(e.doc.replace(/```[\s\S]*?```/g, "[code]"), 500) })),
+    docs: docs.map(({ e }) => ({
+      ref: e.ref,
+      title: e.name,
+      excerpt: short(e.doc.replace(/```[\s\S]*?```/g, "[code]"), 500),
+    })),
+    recipes: recipes.map(({ e }) => ({ ref: e.ref, summary: e.doc, code: e.example })),
     example: short(example, 1500),
   };
 }
