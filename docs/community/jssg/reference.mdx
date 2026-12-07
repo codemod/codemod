@@ -29,7 +29,6 @@ JSSG is a JavaScript runtime similar to Node.js with most Node globals/modules (
 
 Built-in codemod modules:
 - `codemod/ast-grep` — parsing, traversal, pattern matching
-- `codemod/ast-edit` — edits written as templates or built from a grammar (experimental)
 - `codemod/semantic` — the analyses: `symbols`, `dataflow`, `callGraph`, `types`, `entryPoints`, and `mutations(node)` (experimental; see [Data Flow and Call Graph](/community/jssg/dataflow))
 - `codemod/files` — reads of the target
 - `codemod/ai` — `generate`, engine-owned text generation for codemods that declare the `fetch` capability (experimental)
@@ -203,9 +202,8 @@ Calling `root.root().commitEdits(edits)` preserves the file's leading whitespace
 order mark (BOM). An empty edits array returns the original source unchanged. Calling
 `commitEdits` on a non-root node returns only that node's updated text.
 
-Two edits that overlap throw: each place takes one edit. The same edit made twice is not an overlap,
-and an edit inside a node that a [`codemod/ast-edit`](/community/jssg/ast-edit) template copied lands
-in the copy. Skip matches inside another match with `.inside()`, or pass `{ overlaps: "first-wins" }`
+Two edits that overlap throw: each place takes one edit. The same edit made twice is not an overlap.
+Skip matches inside another match with `.inside()`, or pass `{ overlaps: "first-wins" }`
 to keep the first of two edits that overlap.
 
 `root.write(text)`, `file.write(text)` in a workflow and the text a transform returns fail that file

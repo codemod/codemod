@@ -20,10 +20,6 @@
       "types": "./types/ai.d.ts",
       "default": "./runtime/ai.mjs"
     },
-    "./ast-edit": {
-      "types": "./types/ast-edit.d.ts",
-      "default": "./runtime/ast-edit.mjs"
-    },
     "./ast-grep": {
       "types": "./types/ast-grep.d.ts",
       "default": "./runtime/ast-grep.mjs"

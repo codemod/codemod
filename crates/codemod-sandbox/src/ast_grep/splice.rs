@@ -304,7 +304,7 @@ fn overlap_error(before: &SpliceEdit, edit: &SpliceEdit) -> String {
         )
     };
     format!(
-        "commitEdits: edits overlap at {}..{} ({}) and {}..{} ({}){origins}. Each place takes one edit: skip matches inside another match (find them with .inside()), or copy the inner node with a codemod/ast-edit template hole so the inner edit lands in the copy. If the first edit is always the one you want, pass {{ overlaps: \"first-wins\" }}",
+        "commitEdits: edits overlap at {}..{} ({}) and {}..{} ({}){origins}. Each place takes one edit: skip matches inside another match (find them with .inside()). If the first edit is always the one you want, pass {{ overlaps: \"first-wins\" }}",
         before.start,
         before.end,
         preview(&before.text),

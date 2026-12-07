@@ -17,7 +17,6 @@ export const NAMESPACES = {
   workflow: "codemod/workflow",
   semantic: "codemod/semantic",
   astGrep: "codemod/ast-grep",
-  astEdit: "codemod/ast-edit",
   files: "codemod/files",
   deps: "codemod/deps",
   ai: "codemod/ai",
