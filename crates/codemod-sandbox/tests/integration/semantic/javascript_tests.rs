@@ -12,7 +12,7 @@ jssg_test! {
     name: dataflow_and_call_graph,
     fixture: "javascript/dataflow",
     codemod: "js_dataflow.js",
-    targets: ["server.js", "cart.js", "view.jsx", "patterns.js", "wrappers.js", "aggregates.js"],
+    targets: ["server.js", "cart.js", "view.jsx", "patterns.js", "wrappers.js", "aggregates.js", "receivers.js"],
     scope: workspace,
 }
 

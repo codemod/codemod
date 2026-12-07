@@ -58,6 +58,72 @@ fn range_in(source: &str, context: &str, needle: &str) -> ByteRange {
 }
 
 #[test]
+fn receiver_reaches_callback_bound_by_a_concrete_registration_method() {
+    let dir = TempDir::new().unwrap();
+    let worker = r#"
+export function selected() { const { Task } = this; new Task().run("selected"); }
+export function ignored() { const { Task } = this; new Task().run("ignored"); }
+"#;
+    let registry = r#"
+import { install } from './setup.js';
+import { taskFactory } from './factory.js';
+export class Registry {
+    #handlers = new Map();
+    #Task;
+    constructor() { install.call(this); }
+    get Task() { this.#Task ||= taskFactory(); return this.#Task; }
+    add(name, callback) { this.#handlers.set(name, callback.bind(this)); }
+}
+new Registry();
+"#;
+    for (file, source) in [
+        ("worker.js", worker),
+        ("registry.js", registry),
+        (
+            "setup.js",
+            r#"
+import * as work from './worker.js';
+export function install() { this.add("only", work.selected); }
+const other = { add(name, callback) {} };
+install.call(other);
+other.add("ignored", work.ignored);
+"#,
+        ),
+        (
+            "factory.js",
+            "export function taskFactory() { return class Task { run() {} }; }",
+        ),
+    ] {
+        fs::write(dir.path().join(file), source).unwrap();
+    }
+    let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+    let targets = |call| {
+        analyzer
+            .call_graph(
+                &dir.path().join("worker.js"),
+                worker,
+                range_in(worker, call, call),
+                CallGraphOptions::default(),
+            )
+            .unwrap()
+            .files
+    };
+    let files = targets(r#"new Task().run("selected")"#);
+    assert_eq!(files.len(), 1);
+    assert!(files[0].file_path.ends_with("factory.js"), "{files:?}");
+    assert_eq!(files[0].entries.len(), 1);
+    assert!(files[0].entries[0].resolved);
+    let ignored = targets(r#"new Task().run("ignored")"#);
+    assert!(
+        ignored
+            .iter()
+            .flat_map(|file| &file.entries)
+            .all(|entry| !entry.resolved),
+        "{ignored:?}"
+    );
+}
+
+#[test]
 fn inherited_method_keeps_receiver_in_transitive_calls_and_returned_values() {
     let source = r#"
 class Base {

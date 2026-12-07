@@ -245,7 +245,10 @@ not a positional argument, and `.bind()` itself is not a call of `transmit`. A s
 bound arguments can leave the call target known without a positional data-flow edge.
 When the bound function runs, an ordinary function's `this` can come from `receiver`,
 including through `const { method } = this`. A second bind cannot replace that receiver,
-and `new` does not use it.
+and `new` does not use it. A resolved registration method can also supply the receiver
+when it binds a callback passed as an argument. This includes a method called on
+an explicit `this` supplied by a resolved `.call()`; it does not infer that a registry
+later invokes the callback.
 For a resolved `fn.call(receiver, first, second)`, the arguments after `receiver` flow to
 `fn`'s parameters. `fn.apply(receiver, [first, second])` does the same for a dense array
 literal with no spreads. What the call passes as `receiver` can flow to `this` in an ordinary

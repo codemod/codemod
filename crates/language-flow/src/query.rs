@@ -2777,7 +2777,60 @@ pub(crate) fn bind_invocations(
     targets
 }
 
-fn bind_receiver(host: &dyn FlowHost, flow: &FileFlow, call: &CallFact) -> Option<u32> {
+/// Resolve a member of a concrete receiver site without consulting the
+/// incoming index (which may be in the process of being built).
+pub(crate) fn receiver_member_invocations(
+    host: &dyn FlowHost,
+    receiver: &ArgumentSite,
+    property: &str,
+) -> Vec<(PathBuf, u32, BoundCall)> {
+    let Some(flow) = host.flow(&receiver.path) else {
+        return Vec::new();
+    };
+    let mut bases = Vec::new();
+    origins(
+        host,
+        &receiver.path,
+        &flow,
+        receiver.node,
+        &mut HashSet::new(),
+        &mut bases,
+    );
+    let mut targets = Vec::new();
+    for base in &bases {
+        member_functions(host, base, property, &mut targets);
+    }
+    targets
+}
+
+pub(crate) fn bind_argument_invocations(
+    host: &dyn FlowHost,
+    path: &Path,
+    call: &CallFact,
+    argument: &ArgumentSite,
+) -> Vec<(PathBuf, u32, BoundCall)> {
+    let Some(flow) = host.flow(&argument.path) else {
+        return Vec::new();
+    };
+    let mut values = Vec::new();
+    origins(
+        host,
+        &argument.path,
+        &flow,
+        argument.node,
+        &mut HashSet::new(),
+        &mut values,
+    );
+    let mut targets = Vec::new();
+    for value in values.into_iter().filter(is_function) {
+        if let Some(bound) = bind_origin(value, path, call) {
+            invocation_functions(host, &bound, &mut targets);
+        }
+    }
+    targets
+}
+
+pub(crate) fn bind_receiver(host: &dyn FlowHost, flow: &FileFlow, call: &CallFact) -> Option<u32> {
     if !host.parameter_inputs() || call.is_new || call.is_jsx {
         return None;
     }
