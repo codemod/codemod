@@ -6,6 +6,7 @@
 //! graph so the shared call-graph, dataflow and mutation queries work for
 //! Rust as they do for JavaScript and Python.
 
+mod cfg_views;
 mod entry;
 mod facts;
 mod host;

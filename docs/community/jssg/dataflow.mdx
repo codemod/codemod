@@ -830,9 +830,13 @@ no compiler process.
   the candidates are limited to types bound to that associated item by known implementations.
   This also works through nested projections on non-generic traits. A function passed as a
   value (`.map(parse)`) is a `callback` callee. Code in `std` and dependencies outside the
-  workspace is not followed. Calls and implementations behind inactive `#[cfg]` conditions
-  do not resolve. If a trait call has no workspace target, the call graph can still report
-  its `declaration`.
+  workspace is not followed. The call graph also includes candidates from local source
+  guarded by `#[cfg]`, including module files, without requiring those features in the
+  Cargo build. For example, two feature-selected aliases can contribute two possible
+  targets at the same call site. These are source-level candidates, not proof that a
+  combination of features or targets builds. This does not expand `cfg_attr` alternatives,
+  resolve missing optional dependencies, or enumerate the full build matrix.
+  If a trait call has no workspace target, the call graph can still report its `declaration`.
   Rust uses the crate graph to identify local code, even if your checkout is under a directory
   named `node_modules`.
 - **`types("rust").typeOf`** answers what rust-analyzer infers, with no extra setup:

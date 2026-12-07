@@ -6,6 +6,110 @@ mod support;
 use support::{has, Project};
 
 #[test]
+fn conditional_call_candidates_include_inactive_modules_and_impls() {
+    for prefix in ["", "cargo-features = [\"unknown-codemod-feature\"]\n"] {
+        let manifest = format!(
+            "{prefix}[package]\nname = \"cfg-test\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
+             [features]\nbackend = []\ncaller = []\n"
+        );
+        let project = Project::new(&[
+            ("Cargo.toml", &manifest),
+            (
+                "src/lib.rs",
+                r#"
+pub trait Environment { type Key: Signer; }
+pub trait Signer { fn sign(&self); }
+pub trait Unrelated { type Key: Signer; }
+type Projected<E> = <E as Environment>::Key;
+#[cfg(feature = "backend")]
+mod backend;
+#[cfg(feature = "caller")]
+mod caller;
+pub struct Common;
+impl Signer for Common { fn sign(&self) {} }
+pub struct Unbound;
+impl Signer for Unbound { fn sign(&self) {} }
+#[cfg(feature = "backend")]
+impl Unrelated for Common { type Key = Unbound; }
+pub fn common<E: Environment>(key: &Projected<E>) { key.sign() }
+"#,
+            ),
+            (
+                "src/backend.rs",
+                r#"
+pub struct Backend;
+impl crate::Signer for Backend { fn sign(&self) {} }
+#[cfg(feature = "backend")]
+impl crate::Environment for Backend { type Key = Backend; }
+"#,
+            ),
+            (
+                "src/caller.rs",
+                r#"
+use crate::{Environment, Projected, Signer};
+pub fn gated<E: Environment>(key: &Projected<E>) { key.sign() }
+"#,
+            ),
+        ]);
+        let expected = ["src/backend.rs:fn sign(&self) (type)"];
+        assert_eq!(project.callees("src/lib.rs", "key.sign()"), expected);
+        assert_eq!(project.callees("src/caller.rs", "key.sign()"), expected);
+        assert_eq!(
+            project.callers("src/backend.rs", "sign"),
+            [
+                "src/caller.rs:pub fn gated<E: Environment>(key: &Projected<E>) (type)",
+                "src/lib.rs:pub fn common<E: Environment>(key: &Projected<E>) (type)",
+            ],
+        );
+    }
+}
+
+#[test]
+fn conditional_aliases_keep_both_backends_at_shared_call_sites() {
+    let project = Project::new(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"cfg-test\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
+             [features]\nbackend = []\n",
+        ),
+        (
+            "src/lib.rs",
+            r#"
+mod a;
+mod b;
+#[cfg(feature = "backend")]
+type Key = a::Key;
+#[cfg(not(feature = "backend"))]
+type Key = b::Key;
+pub fn call() { Key::new().run(); }
+"#,
+        ),
+        (
+            "src/a.rs",
+            "pub struct Key; impl Key { pub fn new() -> Self { Self } pub fn run(&self) {} }",
+        ),
+        (
+            "src/b.rs",
+            "pub struct Key; impl Key { pub fn new() -> Self { Self } pub fn run(&self) {} }",
+        ),
+    ]);
+    assert_eq!(
+        project.callees("src/lib.rs", "Key::new()"),
+        [
+            "src/a.rs:pub fn new() -> Self (direct)",
+            "src/b.rs:pub fn new() -> Self (direct)",
+        ],
+    );
+    assert_eq!(
+        project.callees("src/lib.rs", "Key::new().run()"),
+        [
+            "src/a.rs:pub fn run(&self) (method)",
+            "src/b.rs:pub fn run(&self) (method)",
+        ],
+    );
+}
+
+#[test]
 fn projected_alias_dispatch_uses_only_associated_type_bindings() {
     let project = Project::new(&[
         (
