@@ -2,6 +2,7 @@
 //! (uses), through `let`s, patterns, fields, calls and macros.
 
 mod support;
+use language_core::FlowDirection;
 use support::{has, Project};
 
 #[test]
@@ -90,6 +91,107 @@ fn a_closure_parameter_comes_from_what_the_closure_is_called_with() {
         "pub fn f(seed: u32) -> u32 { let add = |n: u32| n + 1; add(seed) }\n",
     )]);
     assert!(has(&shop.sources("src/lib.rs", "n + 1"), "src/lib.rs:seed"));
+}
+
+#[test]
+fn a_field_stored_in_one_function_is_read_in_another() {
+    let shop = Project::new(&[(
+        "src/lib.rs",
+        "pub struct Vault { pub secret: String }\n\
+         pub fn put(slot: &mut Vault, incoming: String) { slot.secret = incoming; }\n\
+         pub fn get(held: &Vault) -> &str { &held.secret }\n\
+         impl Vault {\n\
+             pub fn stash(&mut self, secret: String) { self.secret = secret; }\n\
+         }\n",
+    )]);
+    // The value written (`incoming` on the right), and the member it is
+    // written to, both reach the read.
+    let from_value = shop.hops("src/lib.rs", "incoming#2", FlowDirection::Forward);
+    assert!(
+        has(&from_value, "src/lib.rs:held.secret via property"),
+        "{from_value:?}"
+    );
+    let from_slot = shop.hops("src/lib.rs", "slot.secret", FlowDirection::Forward);
+    assert!(
+        has(&from_slot, "src/lib.rs:held.secret via property"),
+        "{from_slot:?}"
+    );
+    let from_self = shop.hops("src/lib.rs", "self.secret", FlowDirection::Forward);
+    assert!(
+        has(&from_self, "src/lib.rs:held.secret via property"),
+        "{from_self:?}"
+    );
+    let back = shop.hops("src/lib.rs", "held.secret", FlowDirection::Backward);
+    assert!(has(&back, "src/lib.rs:slot.secret via store"), "{back:?}");
+    assert!(has(&back, "src/lib.rs:self.secret via store"), "{back:?}");
+}
+
+#[test]
+fn a_struct_literal_field_is_read_in_another_file() {
+    let shop = Project::new(&[
+        (
+            "src/lib.rs",
+            "mod vault;\npub fn show(v: &vault::Vault) -> &str { &v.secret }\n",
+        ),
+        (
+            "src/vault.rs",
+            "pub struct Vault { pub secret: String }\n\
+             pub fn load(secret: String) -> Vault { Vault { secret } }\n\
+             pub fn make(input: String) -> Vault { Vault { secret: input } }\n",
+        ),
+    ]);
+    for value in ["secret#3", "input#2"] {
+        let forward = shop.hops("src/vault.rs", value, FlowDirection::Forward);
+        assert!(
+            has(&forward, "src/lib.rs:v.secret via property"),
+            "{forward:?}"
+        );
+    }
+    let sources = shop.sources("src/vault.rs", "secret#3");
+    assert!(has(&sources, "src/vault.rs:secret"), "{sources:?}");
+    let back = shop.hops("src/lib.rs", "v.secret", FlowDirection::Backward);
+    assert!(has(&back, "src/vault.rs:secret via store"), "{back:?}");
+    assert!(has(&back, "src/vault.rs:input via store"), "{back:?}");
+}
+
+#[test]
+fn a_field_read_inside_a_closure_comes_from_the_store() {
+    let shop = Project::new(&[(
+        "src/lib.rs",
+        "pub struct Vault { pub secret: String }\n\
+         pub fn put(slot: &mut Vault, secret: String) { slot.secret = secret; }\n\
+         pub fn later(held: &Vault) -> String {\n\
+             let read = || held.secret.clone();\n\
+             read()\n\
+         }\n",
+    )]);
+    let back = shop.hops("src/lib.rs", "held.secret", FlowDirection::Backward);
+    assert!(has(&back, "src/lib.rs:slot.secret via store"), "{back:?}");
+    let uses = shop.uses("src/lib.rs", "held.secret");
+    assert!(has(&uses, "src/lib.rs:held.secret.clone"), "{uses:?}");
+    let sources = shop.sources("src/lib.rs", "held.secret.clone()");
+    assert!(has(&sources, "src/lib.rs:held.secret"), "{sources:?}");
+}
+
+#[test]
+fn the_same_field_name_on_another_struct_is_not_linked() {
+    let shop = Project::new(&[
+        (
+            "src/lib.rs",
+            "mod other;\npub struct Vault { pub secret: String }\n\
+             pub fn put(slot: &mut Vault, secret: String) { slot.secret = secret; }\n\
+             pub fn typo(slot: &Vault) -> i32 { slot.missing }\n",
+        ),
+        (
+            "src/other.rs",
+            "pub struct Drawer { pub secret: String }\n\
+             pub fn get(held: &Drawer) -> &str { &held.secret }\n",
+        ),
+    ]);
+    let back = shop.hops("src/other.rs", "held.secret", FlowDirection::Backward);
+    assert!(!has(&back, "slot.secret"), "{back:?}");
+    let missing = shop.hops("src/lib.rs", "slot.missing", FlowDirection::Backward);
+    assert!(missing.is_empty(), "{missing:?}");
 }
 
 #[test]

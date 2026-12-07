@@ -884,6 +884,30 @@ pub fn one_hop(
         }
     }
 
+    // Through the heap: a stored value to the reads of the same field,
+    // anywhere; a read back to the places that field is stored. Only for a
+    // field the builder pinned to one declaration (see `fields`). No
+    // crossing: the heap is not a call.
+    if call_steps {
+        let via = if backward {
+            FlowEdgeKind::Store
+        } else {
+            FlowEdgeKind::Property
+        };
+        for site in crate::fields::sites(host, &path, &flow, start, backward) {
+            let file = open(&site.path, &site.flow);
+            hops.push(Hop {
+                file,
+                node: site.node,
+                via,
+                index: None,
+                boundary: false,
+                stop: false,
+                crossing: None,
+            });
+        }
+    }
+
     // A parameter with callers in scope, or a call into the workspace, is
     // not where the value stops any more (for a walk that takes call steps).
     if let (true, Some(summaries)) = (call_steps, summaries.as_ref()) {

@@ -184,6 +184,37 @@ impl Project {
         self.flow(file, needle, FlowDirection::Forward)
     }
 
+    /// Field store/load edges from one-hop `calls` or `returns`, as `file:text via edge`.
+    pub fn hops(&self, file: &str, needle: &str, direction: FlowDirection) -> Vec<String> {
+        let options = FlowOptions {
+            direction,
+            one_hop: true,
+            call_steps: true,
+            ..Default::default()
+        };
+        let found = self
+            .provider
+            .get_data_flow(&self.path(file), self.range(file, needle), options)
+            .unwrap();
+        let mut out: Vec<String> = found
+            .files
+            .iter()
+            .flat_map(|f| {
+                f.steps
+                    .iter()
+                    .filter(|s| matches!(s.via.as_str(), "store" | "property"))
+                    .map(|s| {
+                        let node = self.describe(&f.file_path, &f.content, s.range);
+                        assert!(s.crossing.is_none(), "unexpected call crossing at {node}");
+                        format!("{node} via {}", s.via.as_str())
+                    })
+            })
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
     /// Every entry point in the workspace, as `kind label`.
     pub fn entry_points(&self) -> Vec<String> {
         let mut out: Vec<String> = self
