@@ -263,6 +263,25 @@ without a leading `_`. When two star imports bring in the same name, the later o
 Python. When a star import of a module outside the workspace comes after the others, the name
 could come from it, so the answer is whatever ty, Ruff's type checker, says.
 
+Python member lookups (`definition.get()` and `references.get()` on `x.find`) come from ty.
+Where ty has no answer, they follow the receiver's values and declared types instead: `self.repo`
+(ty types an unannotated `self` as unknown), `svc.client.send()` through typed or assigned
+attributes, a `@property` with a return annotation, `Optional[Repo]`, `Repo | None`,
+`typing.cast(Repo, x)`, an alias (`RepoT = Repo`, `TypeAlias`), the result of a function or
+method that declares `-> Repo` or returns only `Repo(…)` (`make_repo().find()`,
+`self.get_repo().find()`, `Repo.create().find()` with a `@classmethod` returning `cls()`,
+`-> Self` or `-> "Repo"`), `await` of an `async def … -> Repo`, a generic class's field
+(`box.v.find` with `box: Box[Repo]`, or `class RepoBox(Box[Repo])`), and a well-known ORM
+call's model: after `conversation = db.session.scalar(select(Conversation)…)`,
+`conversation.name` lands on `Conversation.name`, and references of `Conversation.name` include
+it, also when the ORM is not installed (see [Python](/community/jssg/dataflow#python)). A
+`Protocol` or `ABC` with exactly one concrete subclass in the workspace works like a
+TypeScript interface with one implementation: a lookup lands on the protocol's member, and
+references of either member include the other and its uses. References only gain uses ty leaves
+unresolved (or resolves to the same member). In this fallback, `Any`, a union of two classes,
+returns of two different classes, a type variable with no argument and a protocol with two
+subclasses give no answer rather than a guess.
+
 **Rust.** Use `symbols("rust")`. In workspace scope the Cargo workspace is loaded, so a name
 resolves across modules and crates (`use crate::tax::vat`, a dependency's item), and
 `references` includes the `use` items that import it. `resolveModule(file, "crate::tax")` gives the file

@@ -245,6 +245,13 @@ declare module "codemod:semantic" {
      * (`(await loadSvc()).run`). An interface receiver (`s: ISvc`) lands on
      * the interface's member. A union of two classes, returns of two
      * classes, `any` or a type parameter with no argument gives none.
+     * Python members come from ty; where it has none, the same declared
+     * types are followed (`self.repo.find`, a typed `@property`,
+     * `Optional[Svc]`, `typing.cast`, `Box[Svc]`, a classmethod returning
+     * `cls()` or `Self`, `await` of an `async def -> Svc`), and a
+     * well-known ORM call's model (`db.session.scalar(select(M))`). A
+     * `Protocol` or `ABC` with one concrete subclass is read like an
+     * interface with one implementation.
      *
      * @example
      * ```ts
@@ -271,6 +278,9 @@ declare module "codemod:semantic" {
      * interface member and the member of the one class that implements the
      * interface answer for each other (each other's uses, and the other
      * declaration); with several implementations each keeps its own.
+     * Python: ty's references, plus the uses ty leaves unresolved whose
+     * receiver is one class by those declared types; a `Protocol` or `ABC`
+     * member and its one concrete subclass's answer for each other.
      */
     references: Lookup<SgNode, SgNode>;
     /**

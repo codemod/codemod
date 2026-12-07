@@ -195,6 +195,9 @@ const reads = [...(await crawl(uses, value)).values()].filter((e) => e?.via === 
   Python's `self` counts the same way.
 - A receiver known to be an instance of the class: `new Svc()`, a variable holding one, a
   parameter or variable declared as `Svc` (`svc: Svc`), in any file.
+- A receiver whose declared type says it is one: a typed field or getter on the way
+  (`this.repo.items`, `svc.repo.items`), a call whose function declares or returns the class,
+  a generic field, and in Python an ORM call's model (see [Python](#python)).
 - A module-level binding or object literal, in its module or imported (`config.debug = flag` in
   one function, `config.debug` read in another).
 
@@ -765,6 +768,16 @@ The same methods and lookups work on `.py` files, with `"python"` as the languag
   `self.x = x` assigned in a method. `self.method()`, `super().method()` and `Class()` (its
   `__init__`) resolve too. `types("python").typeOf` answers the annotation as written, else
   what ty (Ruff's type checker) infers, else the type the code shows (see below).
+- Where the values say nothing, a receiver's declared type is followed through members, as in
+  TypeScript: `self.repo.find()`, a `@property` with a return annotation, `Optional[Repo]` and
+  `Repo | None`, `typing.cast(Repo, x)`, an alias (`RepoT = Repo`, `RepoT: TypeAlias = Repo`),
+  a method or classmethod returning `cls(…)`, `-> Self` or `-> "Repo"`, `await` of an
+  `async def … -> Repo`, and a generic class's field (`box.v.find()` with `box: Box[Repo]` and
+  `class Box(Generic[T]): v: T`, or `class RepoBox(Box[Repo])`). The model of a well-known ORM
+  call (below) types its result's members too: `conversation.rename()` after
+  `conversation = db.session.scalar(select(Conversation))`. These give callee edges and
+  `via: "field"` steps. With `types` imported, a method call ty resolves keeps ty's answer
+  (`via: "type"`); declared types answer only where ty has none.
 - Where ty has no type, usually because the library a value comes from is not installed, or
   only a stub that says `Any`, `typeOf` works the type out from the code:
   - a call of a workspace function: its return annotation, else the types of the values it
