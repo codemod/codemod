@@ -88,6 +88,7 @@ const PURE_METHODS: &[&str] = &[
 
 pub use language_flow::facts::*;
 
+mod containers;
 mod declared_types;
 
 /// How much memory, by [`FileFlow::bytes`], the facts cache keeps by default.
@@ -278,6 +279,7 @@ pub(crate) fn facts_from_semantic(semantic: &Semantic<'_>, content: &str) -> Fil
     builder.collect_bindings();
     builder.collect_types();
     builder.collect_expressions();
+    builder.collect_containers();
     builder.link_callback_returns();
     builder.finish()
 }

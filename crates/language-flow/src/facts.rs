@@ -31,6 +31,13 @@ pub struct FieldAccess {
     pub store: bool,
 }
 
+/// Element reads and stored values for one file-local container slot.
+#[derive(Debug)]
+pub struct ContainerSlot {
+    pub reads: Vec<u32>,
+    pub stores: Vec<u32>,
+}
+
 /// A node of the value-flow graph.
 #[derive(Debug, Clone)]
 pub struct FlowNode {
@@ -338,6 +345,10 @@ pub struct FileFlow {
     /// one-hop `calls` / `returns` answers link a store to the reads of the
     /// same key. Indexed by flow node.
     pub field_accesses: FxHashMap<u32, Vec<FieldAccess>>,
+    pub container_slots: Vec<ContainerSlot>,
+    /// Node -> (slot index, is a stored value). Kept separate from the
+    /// intraprocedural edges because a slot can be used in several functions.
+    pub container_sites: FxHashMap<u32, Vec<(u32, bool)>>,
     /// Syntax the builder saw but does not model, by what it is. Values that
     /// pass through it are not connected to where they go. Used to measure
     /// coverage; queries do not read it.
@@ -464,7 +475,41 @@ impl FileFlow {
                             .sum::<usize>()
                 })
                 .sum::<usize>()
+            + self.container_slots.capacity() * size_of::<ContainerSlot>()
+            + self
+                .container_slots
+                .iter()
+                .map(|slot| (slot.reads.capacity() + slot.stores.capacity()) * size_of::<u32>())
+                .sum::<usize>()
+            + map(self.container_sites.capacity(), 32)
+            + self
+                .container_sites
+                .values()
+                .map(|sites| sites.capacity() * size_of::<(u32, bool)>())
+                .sum::<usize>()
             + names.iter().map(|name| name.len() + 16).sum::<usize>()
+    }
+
+    /// From a stored value to element reads, or from a read to stored values.
+    pub(crate) fn container_hops(
+        &self,
+        node: u32,
+        backward: bool,
+    ) -> impl Iterator<Item = u32> + '_ {
+        self.container_sites
+            .get(&node)
+            .into_iter()
+            .flatten()
+            .filter(move |(_, store)| *store != backward)
+            .flat_map(move |(slot, _)| {
+                let slot = &self.container_slots[*slot as usize];
+                if backward {
+                    &slot.stores
+                } else {
+                    &slot.reads
+                }
+            })
+            .copied()
     }
 
     /// Sort the node ids by range, for [`FileFlow::exact`]. Call once all

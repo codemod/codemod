@@ -66,6 +66,23 @@ every place `.p` is set and what was stored there.
 
 With file scope (`single_file`) only the queried file's sites are scanned.
 
+## JavaScript container elements
+
+The same hops link stored values to reads of one container in a file. The
+JS builder pins fresh literals and global `Map`/`WeakMap`/`Set` allocations
+to lexical bindings or `this` slots (owning class, staticness, and name,
+including `#private` names). Constructor assignments and `||=` / `??=`
+can initialize an otherwise empty slot. Unsupported use of the container,
+such as passing it to another function, aliasing it, or replacing it,
+disables the slot. Built-in loads and stores are matched by container kind.
+Keys, order, and lifetime aren't modeled: each read may see any stored value.
+
+The builder indexes reads and stored values by slot, and nodes by their
+slot sites. A hop touches only the opposite list of the matching slot;
+it doesn't search the workspace or materialize every read/store pair.
+Elements carried through arbitrary methods, aliases, imports or parameter
+containers are not modeled.
+
 ## Python
 
 Python's builder records every `obj.attr` as a member access, and declares
@@ -96,6 +113,6 @@ no members, so every key is `Undeclared`:
 - Typed parameters of an interface or type-literal type (`p: { x: T }`,
   `p: IStore`): no owner, so no key; linking through structural types needs
   the type checker.
-- Computed keys (`o["p"]`, `o[k]`), private `#p` names, `Object.assign`,
-  spreads into objects, destructuring reads (`const { p } = o`).
+- Dynamic keys as specific property slots, `Object.assign`, spreads into
+  objects, destructuring reads (`const { p } = o`).
 - No index: each hop scans the workspace's accesses with the same name.
