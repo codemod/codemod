@@ -76,7 +76,9 @@ impl Ws {
         ))
     }
 
-    /// The references of the `nth` `name` in `file`, as `file:line`.
+    /// The references of the `nth` `name` in `file`, as `file:line`. Each
+    /// range covers the name as the file spells it: `name`, or `ａrea` for
+    /// `area` (the parser normalizes identifiers, NFKC).
     fn references(&self, file: &str, name: &str, nth: usize) -> Vec<String> {
         let found = self
             .provider
@@ -87,11 +89,16 @@ impl Ws {
             .iter()
             .flat_map(|file| {
                 file.locations.iter().map(|at| {
-                    let line = file.content.as_bytes()[..at.range.start as usize]
-                        .iter()
-                        .filter(|b| **b == b'\n')
-                        .count()
-                        + 1;
+                    let (start, end) = (at.range.start as usize, at.range.end as usize);
+                    let spelled = file.content.get(start..end).unwrap_or_else(|| {
+                        panic!("{start}..{end} in {}", file.file_path.display())
+                    });
+                    assert!(
+                        spelled == name || (name, spelled) == ("area", "\u{ff41}rea"),
+                        "{spelled:?} for {name} in {}",
+                        file.file_path.display()
+                    );
+                    let line = file.content[..start].matches('\n').count() + 1;
                     format!("{}:{line}", self.rel(&at.file_path))
                 })
             })

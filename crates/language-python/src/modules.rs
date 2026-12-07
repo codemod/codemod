@@ -516,7 +516,7 @@ where
                     if resolves_to_target(&joined) {
                         // `from pkg import m`: `m` is the module.
                         if let Some(node) = node {
-                            member_uses(&flow, node, name, &mut uses.ranges);
+                            member_uses(&flow, &content, node, name, &mut uses.ranges);
                         }
                     } else if imported == name
                         && self.resolve_kept(file, &joined).is_none()
@@ -539,7 +539,7 @@ where
                     let mut stack = vec![(node, specifier.clone(), 0)];
                     while let Some((at, specifier, depth)) = stack.pop() {
                         if resolves_to_target(&specifier) {
-                            member_uses(&flow, at, name, &mut uses.ranges);
+                            member_uses(&flow, &content, at, name, &mut uses.ranges);
                             continue;
                         }
                         if depth >= 4 {
@@ -1614,13 +1614,29 @@ fn members(flow: &FileFlow, node: u32) -> Vec<(u32, String)> {
 }
 
 /// The attribute names `name` read off `node`: the `x` of each `m.x`.
-fn member_uses(flow: &FileFlow, node: u32, name: &str, out: &mut Vec<ByteRange>) {
+fn member_uses(flow: &FileFlow, content: &str, node: u32, name: &str, out: &mut Vec<ByteRange>) {
     for (member, attribute) in members(flow, node) {
         if attribute == name {
             let whole = flow.nodes[member as usize].range;
-            out.push(ByteRange::new(whole.end - name.len() as u32, whole.end));
+            let start = attribute_start(content, whole.end as usize) as u32;
+            out.push(ByteRange::new(start, whole.end));
         }
     }
+}
+
+/// Where the attribute name that ends at `end` starts in `content`. Not
+/// `end - name.len()`: the parser normalizes identifiers (NFKC), so the
+/// name `area` may be spelled `ａrea`, with more bytes, in the text. The name
+/// is the run of identifier characters before `end`: ASCII letters, digits
+/// and `_`, and any non-ASCII character (what separates an attribute from
+/// its `.` is ASCII: whitespace, a line continuation or a comment's end).
+fn attribute_start(content: &str, end: usize) -> usize {
+    content[..end]
+        .char_indices()
+        .rev()
+        .take_while(|(_, c)| !c.is_ascii() || c.is_ascii_alphanumeric() || *c == '_')
+        .last()
+        .map_or(end, |(at, _)| at)
 }
 
 /// The attribute chain whose last name is at `range`: `["h", "get"]` for the
