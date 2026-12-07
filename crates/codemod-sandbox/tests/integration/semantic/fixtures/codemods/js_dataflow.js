@@ -560,9 +560,13 @@ onFile("patterns.js", () => {
     equal(callGraph("javascript").callees.get(dispatch), undefined);
   });
 
-  test("reading a field does not see its initializer: the trail ends at this", async (root) => {
+  test("reading a field sees its initializer and the stores in other methods", async (root) => {
     const found = describe(await sourcesOf(argOf(root, "emit(this.count)")));
     includes(found, "this:this!");
-    excludes(found, "literal:0");
+    includes(found, "member:count = 0");
+    includes(found, "literal:0");
+    // `this.count += this.#step` in another method, and what #step holds.
+    includes(found, "member:#step = config.step");
+    includes(found, "global:config!");
   });
 });

@@ -162,6 +162,12 @@ str_enum! {
         Return => "return",
         /// Across calls: an argument is the callee's parameter.
         Parameter => "parameter",
+        /// Across functions, through a property of one object: a read
+        /// `o.p` and a store `o.p = v` (or a class field's initializer, an
+        /// object literal's own property) in another function, when the
+        /// receiver is known to be the same object: `this` in one class, a
+        /// module-level binding or object, a receiver declared as the class.
+        Field => "field",
     }
 }
 

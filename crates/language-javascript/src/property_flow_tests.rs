@@ -1,0 +1,389 @@
+//! Property flow across functions (`via: "field"`): a read of `o.p` and the
+//! stores into `.p` of the same object in other functions.
+
+use crate::accurate::AccurateAnalyzer;
+use language_core::{ByteRange, FlowDirection, FlowEdgeKind, FlowOptions, FlowResult};
+use std::fs;
+use std::path::Path;
+use tempfile::TempDir;
+
+const SVC: &str = r#"import { Repo } from "./repo";
+
+export class Svc {
+  label = "default";
+  limit: number;
+  private repo: Repo;
+
+  constructor(repo: Repo) {
+    this.repo = repo;
+  }
+
+  setLimit(n: number) {
+    this.limit = n;
+  }
+
+  run() {
+    return this.repo.find(this.limit, this.label);
+  }
+
+  static count = 0;
+  static bump() { return Svc.count; }
+}
+
+export class Sub extends Svc {
+  peek() { return this.limit; }
+}
+
+export class Sibling {
+  limit = 99;
+  show() { return this.limit; }
+}
+"#;
+
+const CONFIG: &str = r#"export const config = { debug: false, level: 0 };
+
+export function enableDebug(flag: boolean) {
+  config.debug = flag;
+}
+
+export function isDebug() {
+  return config.debug;
+}
+
+export function readDebug() {
+  const { debug } = config;
+  return debug;
+}
+
+const a = { p: 1 };
+const b = { p: 2 };
+function writeA(v) { a.p = v; }
+function readB() { return b.p; }
+
+function make() { return { q: 0 }; }
+const m1 = make();
+const m2 = make();
+function writeM1(v) { m1.q = v; }
+function readM2() { return m2.q; }
+function readM1() { return m1.q; }
+"#;
+
+const OTHER: &str = r#"import { Svc } from "./svc";
+import { config } from "./config";
+
+export function inspect(svc: Svc) { return svc.limit; }
+export function anything(x: any) { return x.limit; }
+export function untyped(x) { return x.limit; }
+export function computed(svc: Svc, k: string) { return svc[k]; }
+export function level() { return config.level; }
+
+export function setup() {
+  const svc = new Svc(null);
+  svc.setLimit(5);
+  config.level = 3;
+}
+"#;
+
+const REPO: &str = "export class Repo { find(a, b) { return [a, b]; } }\n";
+
+fn workspace() -> TempDir {
+    let dir = TempDir::new().unwrap();
+    for (name, content) in [
+        ("svc.ts", SVC),
+        ("config.ts", CONFIG),
+        ("other.ts", OTHER),
+        ("repo.ts", REPO),
+    ] {
+        fs::write(dir.path().join(name), content).unwrap();
+    }
+    dir
+}
+
+fn content_of(file: &str) -> &'static str {
+    match file {
+        "svc.ts" => SVC,
+        "config.ts" => CONFIG,
+        "other.ts" => OTHER,
+        "repo.ts" => REPO,
+        _ => panic!("no file {file}"),
+    }
+}
+
+/// The range of `name` inside the one occurrence of `needle`.
+fn at(content: &str, needle: &str, name: &str) -> ByteRange {
+    assert_eq!(
+        content.matches(needle).count(),
+        1,
+        "`{needle}` should occur once"
+    );
+    let start = content.find(needle).unwrap() + needle.find(name).unwrap();
+    ByteRange::new(start as u32, (start + name.len()) as u32)
+}
+
+/// `file: text` of each step reached by `via`.
+fn steps_via(result: &FlowResult, via: FlowEdgeKind) -> Vec<String> {
+    let mut found: Vec<String> = result
+        .files
+        .iter()
+        .flat_map(|file| {
+            file.steps.iter().filter(move |s| s.via == via).map(|s| {
+                let start = s.range.start as usize;
+                format!(
+                    "{}:{}: {}",
+                    Path::new(&file.file_path)
+                        .file_name()
+                        .unwrap()
+                        .to_string_lossy(),
+                    file.content[..start].matches('\n').count() + 1,
+                    &file.content[start..s.range.end as usize]
+                )
+            })
+        })
+        .collect();
+    found.sort();
+    found.dedup();
+    found
+}
+
+fn flow(
+    analyzer: &AccurateAnalyzer,
+    dir: &TempDir,
+    file: &str,
+    range: ByteRange,
+    options: FlowOptions,
+) -> FlowResult {
+    let path = dir.path().join(file);
+    analyzer
+        .data_flow(&path, content_of(file), range, options)
+        .unwrap()
+}
+
+fn hop(direction: FlowDirection) -> FlowOptions {
+    FlowOptions {
+        direction,
+        one_hop: true,
+        across_calls: true,
+        ..Default::default()
+    }
+}
+
+fn sources(
+    analyzer: &AccurateAnalyzer,
+    dir: &TempDir,
+    file: &str,
+    range: ByteRange,
+) -> Vec<String> {
+    let result = flow(analyzer, dir, file, range, hop(FlowDirection::Backward));
+    steps_via(&result, FlowEdgeKind::Field)
+}
+
+fn uses(analyzer: &AccurateAnalyzer, dir: &TempDir, file: &str, range: ByteRange) -> Vec<String> {
+    let result = flow(analyzer, dir, file, range, hop(FlowDirection::Forward));
+    steps_via(&result, FlowEdgeKind::Field)
+}
+
+#[test]
+fn constructor_store_feeds_a_method_read() {
+    let dir = workspace();
+    let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+    let read = at(SVC, "this.repo.find", "this.repo");
+    assert_eq!(
+        sources(&analyzer, &dir, "svc.ts", read),
+        ["svc.ts:9: this.repo"]
+    );
+    // The step is the store in the constructor, and it goes on to the value.
+    let result = flow(
+        &analyzer,
+        &dir,
+        "svc.ts",
+        read,
+        FlowOptions {
+            direction: FlowDirection::Backward,
+            ..Default::default()
+        },
+    );
+    let stored = steps_via(&result, FlowEdgeKind::Store);
+    assert!(stored.contains(&"svc.ts:9: repo".to_string()), "{stored:?}");
+}
+
+#[test]
+fn field_initializer_is_a_store() {
+    let dir = workspace();
+    let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+    let read = at(SVC, "this.label);", "this.label");
+    assert_eq!(
+        sources(&analyzer, &dir, "svc.ts", read),
+        ["svc.ts:4: label = \"default\""]
+    );
+}
+
+#[test]
+fn setter_method_feeds_other_methods_subclasses_and_typed_receivers() {
+    let dir = workspace();
+    let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+    // Backward from the read in run(): the store in setLimit().
+    let read = at(SVC, "this.limit, this.label", "this.limit");
+    assert_eq!(
+        sources(&analyzer, &dir, "svc.ts", read),
+        ["svc.ts:13: this.limit"]
+    );
+    // Forward from the stored value: the store goes on (not a stop) ...
+    let n = at(SVC, "this.limit = n", "n");
+    let result = flow(&analyzer, &dir, "svc.ts", n, hop(FlowDirection::Forward));
+    let store = result.files[0]
+        .steps
+        .iter()
+        .find(|s| s.via == FlowEdgeKind::Store)
+        .expect("a store step");
+    assert!(!store.stop, "a store read elsewhere is not a stop");
+    // ... to the reads: this class's methods, a subclass, a receiver
+    // declared as the class. Not a sibling class, `any`, an untyped
+    // parameter or a computed key.
+    let target = at(SVC, "this.limit = n", "this.limit");
+    assert_eq!(
+        uses(&analyzer, &dir, "svc.ts", target),
+        [
+            "other.ts:4: svc.limit",
+            "svc.ts:17: this.limit",
+            "svc.ts:25: this.limit",
+        ]
+    );
+}
+
+#[test]
+fn typed_parameter_reads_the_class_stores() {
+    let dir = workspace();
+    let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+    let read = at(OTHER, "return svc.limit", "svc.limit");
+    assert_eq!(
+        sources(&analyzer, &dir, "other.ts", read),
+        ["svc.ts:13: this.limit"]
+    );
+}
+
+#[test]
+fn unknown_receivers_do_not_link() {
+    let dir = workspace();
+    let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+    for needle in ["x: any) { return x.limit", "x) { return x.limit"] {
+        let read = at(OTHER, needle, "x.limit");
+        assert!(
+            sources(&analyzer, &dir, "other.ts", read).is_empty(),
+            "{needle}"
+        );
+    }
+    let read = at(OTHER, "svc[k]", "svc[k]");
+    assert!(sources(&analyzer, &dir, "other.ts", read).is_empty());
+    // A sibling class's own field.
+    let read = at(SVC, "show() { return this.limit", "this.limit");
+    assert_eq!(
+        sources(&analyzer, &dir, "svc.ts", read),
+        ["svc.ts:29: limit = 99"]
+    );
+    // A static access is the class, not an instance.
+    let read = at(SVC, "Svc.count", "Svc.count");
+    assert!(sources(&analyzer, &dir, "svc.ts", read).is_empty());
+}
+
+#[test]
+fn module_level_config_object() {
+    let dir = workspace();
+    let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+    let read = at(CONFIG, "return config.debug", "config.debug");
+    assert_eq!(
+        sources(&analyzer, &dir, "config.ts", read),
+        ["config.ts:1: false", "config.ts:4: config.debug"]
+    );
+    let store = at(CONFIG, "config.debug = flag", "config.debug");
+    assert_eq!(
+        uses(&analyzer, &dir, "config.ts", store),
+        ["config.ts:12: debug", "config.ts:8: config.debug"]
+    );
+    // Imported and written in another file.
+    let read = at(OTHER, "return config.level", "config.level");
+    assert_eq!(
+        sources(&analyzer, &dir, "other.ts", read),
+        ["config.ts:1: 0", "other.ts:13: config.level"]
+    );
+}
+
+#[test]
+fn two_objects_do_not_link() {
+    let dir = workspace();
+    let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+    let read = at(CONFIG, "return b.p", "b.p");
+    assert_eq!(
+        sources(&analyzer, &dir, "config.ts", read),
+        ["config.ts:17: 2"]
+    );
+    // Two results of one factory are two objects; one binding is one.
+    let read = at(CONFIG, "return m2.q", "m2.q");
+    assert!(sources(&analyzer, &dir, "config.ts", read).is_empty());
+    let read = at(CONFIG, "return m1.q", "m1.q");
+    assert_eq!(
+        sources(&analyzer, &dir, "config.ts", read),
+        ["config.ts:24: m1.q"]
+    );
+}
+
+#[test]
+fn walks_follow_field_steps() {
+    let dir = workspace();
+    let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+    let read = at(SVC, "this.limit, this.label", "this.limit");
+    // In the file: the store, then the parameter that was stored.
+    let result = flow(
+        &analyzer,
+        &dir,
+        "svc.ts",
+        read,
+        FlowOptions {
+            direction: FlowDirection::Backward,
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        steps_via(&result, FlowEdgeKind::Field),
+        ["svc.ts:13: this.limit"]
+    );
+    assert!(steps_via(&result, FlowEdgeKind::Store).contains(&"svc.ts:13: n".to_string()));
+    // Across calls: on to the argument at the caller.
+    let result = flow(
+        &analyzer,
+        &dir,
+        "svc.ts",
+        read,
+        FlowOptions {
+            direction: FlowDirection::Backward,
+            interprocedural: true,
+            ..Default::default()
+        },
+    );
+    let assigned = steps_via(&result, FlowEdgeKind::Assign);
+    assert!(
+        assigned.contains(&"other.ts:12: 5".to_string()),
+        "{assigned:?}"
+    );
+    // Forward from the argument: into setLimit, stored, read in run().
+    let five = at(OTHER, "setLimit(5)", "5");
+    let result = flow(
+        &analyzer,
+        &dir,
+        "other.ts",
+        five,
+        FlowOptions {
+            direction: FlowDirection::Forward,
+            interprocedural: true,
+            ..Default::default()
+        },
+    );
+    let fields = steps_via(&result, FlowEdgeKind::Field);
+    assert!(
+        fields.contains(&"other.ts:4: svc.limit".to_string()),
+        "{fields:?}"
+    );
+    assert!(
+        fields.contains(&"svc.ts:17: this.limit".to_string()),
+        "{fields:?}"
+    );
+}

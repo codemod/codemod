@@ -1837,7 +1837,18 @@ impl<'s, 'a> Builder<'s, 'a> {
     fn class_field(&mut self, id: NodeId, property: &PropertyDefinition<'a>) -> u32 {
         let name = class_key(&property.key);
         let function = self.enclosing_fn(id);
-        let field = self.describe(property.span, FlowNodeKind::Member, name.clone(), function);
+        // The field's node is the definition without its `;`, the range
+        // the syntax tree has for it, so a step on it lands on the field.
+        let mut span = property.span;
+        if self
+            .semantic
+            .source_text()
+            .get(..span.end as usize)
+            .is_some_and(|before| before.ends_with(';'))
+        {
+            span.end -= 1;
+        }
+        let field = self.describe(span, FlowNodeKind::Member, name.clone(), function);
         let class_span = self
             .semantic
             .nodes()

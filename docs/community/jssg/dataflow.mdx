@@ -173,6 +173,37 @@ returns the value, so from there the crawl follows where the function itself goe
 value. To stop there, crawl once, then crawl again with the nodes the first crawl reached through
 `return` or `store` edges as `stopAt`.
 
+### Properties across functions: `via: "field"`
+
+A property written in one function and read in another is one hop apart when the analysis knows
+both go to the same object. `sources` of a read `o.p` include the stores `o.p = v` in other
+functions, and `uses` of such a store include the reads, each with `via: "field"`. A store that is
+read elsewhere is no longer a `stop`, so a crawl goes on from the value to the reads:
+
+```ts
+const { sources, uses } = dataflow("typescript");
+// Where is this attribute set? `this.limit = n` in setLimit(), `limit = 10` as a field.
+const setters = (sources.get(read) ?? []).filter((e) => e.via === "field");
+// Every read of a stored value, in any function.
+const reads = [...(await crawl(uses, value)).values()].filter((e) => e?.via === "field");
+```
+
+"The same object" is decided by the receiver:
+
+- `this` in one class: constructor stores feed method reads, a setter method feeds other methods.
+  A base class's stores reach its subclasses' reads and the other way round, not sibling classes.
+  Python's `self` counts the same way.
+- A receiver known to be an instance of the class: `new Svc()`, a variable holding one, a
+  parameter or variable declared as `Svc` (`svc: Svc`), in any file.
+- A module-level binding or object literal, in its module or imported (`config.debug = flag` in
+  one function, `config.debug` read in another).
+
+Field initializers (`count = 0`, Python class attributes) and an object literal's own properties
+(`{ debug: false }`) count as stores; `const { debug } = config` counts as a read of `config.debug`.
+When the receiver is unknown (a parameter with no type, `any`, a static access `Svc.x`, an object a
+factory makes on each call) or the key is computed (`o[k]`), nothing links. A store and a read in
+the same function do not link either: the function's own edges already order them.
+
 Does the value reach a node? Crawl and ask the result: `(await crawl(uses, body)).has(target)`.
 
 An argument edge has `stop: true` when the called function is in the workspace and neither returns
@@ -767,7 +798,7 @@ it models and says where it stops. Build automatic rewrites only on complete ans
 | Values from outside the module: parameters, imports, globals, `this` | `boundary: true` on the step |
 | Calls it cannot resolve (libraries, builtins, dynamic calls) | No `callees` edge. Flow treats the result as derived from the arguments, so taint is not lost |
 | Order of execution | Flow-insensitive: both values of a `let` assigned twice are sources. `mutations({ after })` uses text order plus "same loop" |
-| Heap: `o.p = x`, then `o.p` read elsewhere | `uses` reports the write (`via: "store"`) and stops |
+| Heap: `o.p = x`, then `o.p` read elsewhere | Followed (`via: "field"`) only when the receiver is known to be the same object; otherwise `uses` reports the write (`via: "store"`, `stop`) and stops. Not instance-sensitive: two instances of one class share a field |
 | Closures: a callback that reads `x` | Not a flow edge. A mutation inside a nested function is `deferred` and always counts as "after" |
 | Control dependence: `c ? a : b` | `a` and `b` are sources, `c` is not |
 | Whether an unknown method mutates | `confidence: "maybe"` |

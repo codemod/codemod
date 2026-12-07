@@ -17,6 +17,7 @@
 //! ([`Crossing::Out`]).
 
 use crate::facts::{CallFact, FileFlow, Name, Variadic};
+use crate::property::{self, Scope};
 use crate::query::{call_sites_of, call_targets, is_boundary, FlowHost};
 use language_core::{
     ByteRange, CallEdgeKind, Crossing, FileFlowSteps, FlowDirection, FlowEdgeKind, FlowNodeKind,
@@ -710,8 +711,14 @@ pub fn one_hop(
             positions.iter().map(|p| Some(*p as u32)).collect()
         };
         for index in indexes.into_iter().filter(|_| !call_steps) {
-            // Stored or returned: the value leaves this walk here.
-            let mut stop = !backward && matches!(edge, FlowEdgeKind::Return | FlowEdgeKind::Store);
+            // Stored or returned: the value leaves this walk here, unless
+            // the store is read in another function (`via: "field"` from
+            // the stored property).
+            let mut stop = !backward
+                && (edge == FlowEdgeKind::Return
+                    || (edge == FlowEdgeKind::Store
+                        && property::links(host, &path, &flow, other, false, Scope::Workspace)
+                            .is_empty()));
             // Across calls, a call's result carries only what its callees'
             // summaries say comes back out.
             if let (true, Some(call), Some(summaries)) = (call_edge, call, summaries.as_mut()) {
@@ -805,6 +812,25 @@ pub fn one_hop(
                 }
             }
             _ => {}
+        }
+    }
+
+    // A property read in another function: the stores into it (backward),
+    // or from a store, the reads of it (forward).
+    if !call_steps {
+        for (link_path, link_flow, link) in
+            property::links(host, &path, &flow, start, backward, Scope::Workspace)
+        {
+            let file = open(&link_path, &link_flow);
+            hops.push(Hop {
+                file,
+                node: link,
+                via: FlowEdgeKind::Field,
+                index: None,
+                boundary: false,
+                stop: false,
+                crossing: None,
+            });
         }
     }
 

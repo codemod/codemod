@@ -115,8 +115,10 @@ declare module "codemod:semantic" {
 
   /**
    * `dataflow(lang)`: where a value comes from one hop back, and where it goes
-   * one hop on. `sources` and `uses` stay in the function; `calls` (with
-   * `uses`) and `returns` (with `sources`) are the hops across calls:
+   * one hop on. `sources` and `uses` stay in the function, except for
+   * `via: "field"` hops between a property's stores and its reads in other
+   * functions; `calls` (with `uses`) and `returns` (with `sources`) are the
+   * hops across calls:
    *
    * ```ts
    * const { uses, calls } = dataflow("typescript");
@@ -580,9 +582,18 @@ declare module "codemod:semantic" {
    * - 'argument' / 'receiver': the value is passed to, or is the receiver of, a call
    * - 'derive': computed from the value (`x + 1`, a template literal, `await x`)
    * - 'capture': stored in a new object or array (`{ p: x }`, `[x]`)
-   * - 'store': written to a property (`o.p = x`); forward answers stop here
+   * - 'store': written to a property (`o.p = x`); forward answers stop here,
+   *   unless the property is read in another function ('field')
+   * - 'field': across functions, through one object's property: a read
+   *   `o.p` and the stores into it elsewhere (`o.p = v`, a field initializer,
+   *   an object literal's own property), when the receiver is known to be the
+   *   same object: `this` in one class (and its subclasses), a receiver
+   *   declared as the class (`x: Svc`), a module-level binding or object.
+   *   Unknown receivers (an untyped parameter, `any`) and computed keys
+   *   (`o[k]`) do not link
    * - 'jsx-attribute' / 'jsx-child': the value is passed to a JSX element
    * - 'return': the value is returned from the function; forward answers stop here
+   * - 'parameter' (`calls` and `returns`): an argument and the callee's parameter
    *
    * @experimental
    */
@@ -599,7 +610,9 @@ declare module "codemod:semantic" {
     | "store"
     | "jsx-attribute"
     | "jsx-child"
-    | "return";
+    | "return"
+    | "parameter"
+    | "field";
 
   // ---- Call graph ---------------------------------------------------------
 

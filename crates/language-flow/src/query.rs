@@ -6,6 +6,7 @@
 
 use crate::facts::{Accessor, CallFact, CalleeFact, ClassMemberFact, FileFlow, Name};
 use crate::once::BuildOnce;
+use crate::property::Scope;
 use language_core::{
     ByteRange, CallEdgeKind, CallGraphDirection, CallGraphEntry, CallGraphFile, CallGraphOptions,
     CallGraphResult, EntryPoint, FileFlowSteps, FlowDirection, FlowEdgeKind, FlowNodeKind,
@@ -220,12 +221,18 @@ pub fn data_flow(
         if options.max_depth.is_some_and(|max| depth >= max) {
             continue;
         }
-        let edges = if backward {
-            &flow.in_edges[current as usize]
+        let mut edges: Vec<(u32, FlowEdgeKind)> = if backward {
+            flow.in_edges[current as usize].to_vec()
         } else {
-            &flow.out_edges[current as usize]
+            flow.out_edges[current as usize].to_vec()
         };
-        for &(other, edge) in edges {
+        // The same property in other functions of this file.
+        edges.extend(
+            crate::property::links(host, &path, &flow, current, backward, Scope::File)
+                .into_iter()
+                .map(|(_, _, link)| (link, FlowEdgeKind::Field)),
+        );
+        for (other, edge) in edges {
             let call_edge = matches!(edge, FlowEdgeKind::Argument | FlowEdgeKind::Receiver);
             if backward && (edge == FlowEdgeKind::Return || (call_edge && !options.through_calls)) {
                 continue;
@@ -294,10 +301,21 @@ pub fn data_flow(
                 Some(steps.len() as u32 - 1)
             };
             // A returned or stored value leaves the function or goes into the
-            // heap: reported, not followed.
+            // heap: reported, not followed (a store goes on to the reads of
+            // the property in other functions, `field`).
             let stop = options.stop_at.contains(edge)
                 || (!backward
-                    && (matches!(edge, FlowEdgeKind::Return | FlowEdgeKind::Store)
+                    && (edge == FlowEdgeKind::Return
+                        || (edge == FlowEdgeKind::Store
+                            && crate::property::links(
+                                host,
+                                &path,
+                                &flow,
+                                other,
+                                false,
+                                Scope::File,
+                            )
+                            .is_empty())
                         || (call_edge && !options.through_calls)));
             if !stop && seen_nodes.insert(other) {
                 queue.push_back((other, depth + 1, this_step));
@@ -414,7 +432,7 @@ pub fn mutations(
 type FunctionKey = (PathBuf, Option<u32>);
 
 /// Where a callee expression's value comes from.
-enum Origin {
+pub(crate) enum Origin {
     /// A function, class, object literal or call result.
     Node(PathBuf, Arc<FileFlow>, u32),
     /// import * as ns from specifier, seen from a file.
@@ -423,7 +441,7 @@ enum Origin {
 
 /// Follow a value back to the functions, classes and objects it may be,
 /// through local aliases and imports.
-fn origins(
+pub(crate) fn origins(
     host: &dyn FlowHost,
     path: &Path,
     flow: &Arc<FileFlow>,
@@ -892,7 +910,7 @@ fn member_access_at(
 
 /// The bindings whose declared types name what `start` may hold
 /// (`other: Svc`), through local aliases.
-fn declared_type_names(flow: &FileFlow, start: u32) -> Vec<u32> {
+pub(crate) fn declared_type_names(flow: &FileFlow, start: u32) -> Vec<u32> {
     let mut seen = HashSet::new();
     let mut stack = vec![start];
     let mut found = Vec::new();
@@ -1180,11 +1198,11 @@ pub struct MemberReferences {
 }
 
 /// Classes deeper than this in an `extends` chain are not looked at.
-const MAX_CLASS_DEPTH: u32 = 16;
+pub(crate) const MAX_CLASS_DEPTH: u32 = 16;
 
 /// The classes a class extends (`class A extends B`), through local aliases
 /// and imports. Empty for `extends mixin(B)` and other expressions.
-fn parent_classes(
+pub(crate) fn parent_classes(
     host: &dyn FlowHost,
     path: &Path,
     flow: &Arc<FileFlow>,
@@ -2947,8 +2965,19 @@ fn data_flow_interprocedural(
             } else {
                 n.index
             };
+            // A store goes on only to the reads of the property elsewhere.
             let follow = !(!backward
-                && (edge == FlowEdgeKind::Store || (call_edge && !options.through_calls)));
+                && ((edge == FlowEdgeKind::Store
+                    && crate::property::links(
+                        host,
+                        &walk.files[file].path.clone(),
+                        &flow,
+                        other,
+                        false,
+                        Scope::Workspace,
+                    )
+                    .is_empty())
+                    || (call_edge && !options.through_calls)));
             next.push((
                 file,
                 other,
@@ -2958,6 +2987,37 @@ fn data_flow_interprocedural(
                 follow,
                 context.clone(),
             ));
+        }
+
+        // The same property in other functions: the stores a read sees, the
+        // reads a store reaches. Like leaving a function for its callers,
+        // this is not through a call, so it counts against the ascents.
+        let path_here = walk.files[file].path.clone();
+        let links =
+            crate::property::links(host, &path_here, &flow, current, backward, Scope::Workspace);
+        if !links.is_empty() {
+            if context.ascents >= MAX_ASCENTS {
+                capped = true;
+            } else {
+                let away = CallContext {
+                    stack: Vec::new(),
+                    ascents: context.ascents + 1,
+                };
+                for (link_path, _, link) in links {
+                    let Some(link_file) = walk.open(&link_path) else {
+                        continue;
+                    };
+                    next.push((
+                        link_file,
+                        link,
+                        FlowEdgeKind::Field,
+                        None,
+                        false,
+                        true,
+                        away.clone(),
+                    ));
+                }
+            }
         }
 
         for (to_file, to, via, index, boundary, follow, to_context) in next {

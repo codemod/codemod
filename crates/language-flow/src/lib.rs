@@ -5,6 +5,7 @@
 
 pub mod facts;
 pub mod once;
+pub mod property;
 pub mod query;
 pub mod summary;
 

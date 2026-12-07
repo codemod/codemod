@@ -94,6 +94,14 @@ jssg_test! {
 }
 
 jssg_test! {
+    name: property_flow,
+    fixture: "typescript/property_flow",
+    codemod: "ts_property_flow.js",
+    targets: ["svc.ts", "config.ts", "other.ts"],
+    scope: workspace,
+}
+
+jssg_test! {
     name: callees_through_returned_values,
     fixture: "typescript/returns",
     codemod: "ts_returns.js",
