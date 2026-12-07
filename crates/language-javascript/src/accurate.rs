@@ -3738,4 +3738,52 @@ console.log(x);
             .iter()
             .any(|u| u.file_path.ends_with("lib.js")));
     }
+
+    /// Getter returns a class cached on a private field. Call sites use the getter.
+    #[test]
+    fn a_getter_that_returns_a_cached_class_is_the_callee() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("prov.js");
+        let content = "\
+function make() {\n\
+  return class Box {\n\
+    sign(key) { return lib.sign(key); }\n\
+    static check(key) { return lib.verify(key); }\n\
+  };\n\
+}\n\
+class Provider {\n\
+  #Box;\n\
+  get Box() {\n\
+    this.#Box ||= make();\n\
+    return this.#Box;\n\
+  }\n\
+  mint(secret) {\n\
+    return new this.Box().sign(secret);\n\
+  }\n\
+  audit(secret) {\n\
+    return this.Box.check(secret);\n\
+  }\n\
+}\n\
+export function fromNew(secret) {\n\
+  const provider = new Provider();\n\
+  return new provider.Box().sign(secret);\n\
+}\n";
+        fs::write(&path, content).unwrap();
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        for (name, want) in [("fromNew", "sign"), ("mint", "sign"), ("audit", "check")] {
+            let callees = analyzer
+                .call_graph(
+                    &path,
+                    content,
+                    range_of(content, name),
+                    CallGraphOptions::default(),
+                )
+                .unwrap();
+            let names = entry_names(&callees);
+            assert!(
+                names.iter().any(|n| n == want),
+                "{name} did not call {want}: {names:?}"
+            );
+        }
+    }
 }

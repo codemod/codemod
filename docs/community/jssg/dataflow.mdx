@@ -305,6 +305,10 @@ const component = callees.get(element)?.find((e) => e.via === "jsx")?.node;
 function is passed to code the analysis cannot see, `items.map(f)`, and is assumed to be called),
 or `type` (resolved by the receiver's type, see [Types](#types-the-typescript-7-checker)).
 
+`this` in a method (and in an arrow inside it) is an instance of that class, so `this.Box` follows
+a getter the same way `new C().Box` does. A private field is one slot: `this.#box ||= make()` is a
+source of a later `this.#box`, including when a getter returns the field.
+
 ## Types: the TypeScript 7 checker
 
 Values alone can't resolve `repo.save()` when `repo` is a parameter, a context object or a call

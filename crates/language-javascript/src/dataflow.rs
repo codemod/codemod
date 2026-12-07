@@ -385,6 +385,10 @@ struct Builder<'s, 'a> {
 }
 
 /// A class member's name: `m`, or `#m` for a private member.
+fn private_name(name: &str) -> String {
+    format!("#{name}")
+}
+
 fn class_key(key: &PropertyKey<'_>) -> Option<String> {
     match key {
         PropertyKey::PrivateIdentifier(private) => Some(format!("#{}", private.name)),
@@ -1082,7 +1086,7 @@ impl<'s, 'a> Builder<'s, 'a> {
             }
             AssignmentTarget::PrivateFieldExpression(member) => {
                 let binding = self.root_binding(&member.object);
-                let name = Some(member.field.name.to_string());
+                let name = Some(private_name(member.field.name.as_str()));
                 self.mutation(
                     binding,
                     span,
@@ -1220,9 +1224,10 @@ impl<'s, 'a> Builder<'s, 'a> {
                 FlowNodeKind::Member,
                 member.static_property_name().map(|name| name.to_string()),
             ),
-            AstKind::PrivateFieldExpression(member) => {
-                (FlowNodeKind::Member, Some(member.field.name.to_string()))
-            }
+            AstKind::PrivateFieldExpression(member) => (
+                FlowNodeKind::Member,
+                Some(private_name(member.field.name.as_str())),
+            ),
             AstKind::CallExpression(call) => {
                 let callee = self.record_call(id, call.span, &call.callee, &call.arguments, false);
                 (FlowNodeKind::Call, Some(callee))
@@ -1409,7 +1414,7 @@ impl<'s, 'a> Builder<'s, 'a> {
                 self.edge(object, call_node, FlowEdgeKind::Receiver);
                 CalleeFact::Member {
                     object,
-                    property: self.intern(&format!("#{}", member.field.name)),
+                    property: self.intern(&private_name(member.field.name.as_str())),
                 }
             }
             // `o["m"]()`: a method call with a known name.
@@ -1546,7 +1551,7 @@ impl<'s, 'a> Builder<'s, 'a> {
             AssignmentTarget::PrivateFieldExpression(member) => (
                 self.root_binding(&member.object),
                 MutationKind::PropertyWrite,
-                Some(member.field.name.to_string()),
+                Some(private_name(member.field.name.as_str())),
             ),
             AssignmentTarget::ArrayAssignmentTarget(_)
             | AssignmentTarget::ObjectAssignmentTarget(_) => {
