@@ -8,7 +8,7 @@
 
 use crate::entry_points::BuiltinEntryPoints;
 use crate::flow::build_file_flow;
-use crate::ty::TySession;
+use crate::ty::{split_top, TySession};
 use language_core::{
     ByteRange, CallGraphOptions, CallGraphResult, EntryPoint, EntryPointRule, FileSnapshot,
     FlowEdgeKind, FlowNodeKind, FlowOptions, FlowResult, FunctionEntry, FunctionRef,
@@ -230,15 +230,31 @@ impl PyFlow {
         {
             return None;
         }
-        if let Some(found) = self.ty.as_ref().and_then(|ty| ty.type_at(&path, range)) {
-            return Some(found);
+        let from_ty = self.ty.as_ref().and_then(|ty| ty.type_at(&path, range));
+        // `Any` (a library's stub says so) says no more than Unknown, and an
+        // `Unknown` arm (`Unknown | None`) is a part ty could not work out:
+        // what the code shows fills those in.
+        let open = |found: &str| found == "Any" || split_top(found, " | ").contains(&"Unknown");
+        if let Some(found) = from_ty.as_ref().filter(|found| !open(found)) {
+            return Some(found.clone());
         }
-        let flow = self.flow(&path)?;
-        let node = flow.exact(range).or_else(|| flow.locate(range))?;
-        self.type_of_node(&path, &flow, node, 0)
+        let inferred = self.flow(&path).and_then(|flow| {
+            let node = flow.exact(range).or_else(|| flow.locate(range))?;
+            self.type_of_node(&path, &flow, node, 0)
+        });
+        match (from_ty, inferred) {
+            (Some(ty), Some(inferred)) if ty != "Any" => {
+                Some(crate::infer::fill_unknown(&ty, &inferred).unwrap_or(ty))
+            }
+            (ty, inferred) => inferred.or(ty),
+        }
     }
 
-    fn type_of_node(
+    /// The type the code shows for `node`: its annotation, a literal, a
+    /// workspace class, what a workspace function returns, an element of an
+    /// annotated collection, a well-known ORM call ([`crate::infer`]), or
+    /// what the binding it reads was assigned.
+    pub(crate) fn type_of_node(
         &self,
         path: &Path,
         flow: &Arc<FileFlow>,
@@ -274,6 +290,9 @@ impl PyFlow {
             }
             FlowNodeKind::Member => {
                 if let Some(found) = self.self_attribute_type(path, flow, node, depth) {
+                    return Some(found);
+                }
+                if let Some(found) = self.orm_type(path, flow, node) {
                     return Some(found);
                 }
             }
@@ -318,6 +337,11 @@ impl PyFlow {
                 });
             }
             FlowNodeKind::Call => {
+                // A well-known ORM call names its model: more than a
+                // library stub's `-> Any` or `-> T | None` says.
+                if let Some(found) = self.orm_type(path, flow, node) {
+                    return Some(found);
+                }
                 if let Some(call) = flow.call_by_node.get(&node) {
                     let call = &flow.calls[*call as usize];
                     for (target_path, target, via) in query::call_targets(self, path, flow, call) {
@@ -334,6 +358,13 @@ impl PyFlow {
                         }
                         if let Some(returns) = target_flow.declared_types.get(&function.node) {
                             return Some(returns.to_string());
+                        }
+                        if via != language_core::CallEdgeKind::Constructor {
+                            if let Some(returned) =
+                                self.returned_type(&target_path, &target_flow, target, depth)
+                            {
+                                return Some(returned);
+                            }
                         }
                     }
                     // A class with no `__init__` of its own.
@@ -352,6 +383,17 @@ impl PyFlow {
         for (source, edge) in &sources {
             if *edge == FlowEdgeKind::Read {
                 return self.type_of_node(path, flow, *source, depth + 1);
+            }
+        }
+        // `for x in xs` with `xs: list[Repo]`, `xs[0]`.
+        for (source, edge) in &sources {
+            if *edge == FlowEdgeKind::Element {
+                let element = self
+                    .type_of_node(path, flow, *source, depth + 1)
+                    .and_then(|collection| crate::infer::element_type(&collection));
+                if element.is_some() {
+                    return element;
+                }
             }
         }
         if fact.binding {
@@ -420,7 +462,12 @@ impl PyFlow {
     }
 
     /// The class a callee expression names, when it is a workspace class.
-    fn class_named(&self, path: &Path, flow: &Arc<FileFlow>, callee: u32) -> Option<String> {
+    pub(crate) fn class_named(
+        &self,
+        path: &Path,
+        flow: &Arc<FileFlow>,
+        callee: u32,
+    ) -> Option<String> {
         let found = self.type_of_node(path, flow, callee, 1)?;
         found
             .strip_prefix("type[")

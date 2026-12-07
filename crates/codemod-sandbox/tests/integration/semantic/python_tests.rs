@@ -60,3 +60,11 @@ jssg_test! {
     scope: workspace,
     expected_dir: "python/django_flow_expected",
 }
+
+jssg_test! {
+    name: orm_and_inferred_types,
+    fixture: "python/orm_types",
+    codemod: "py_orm_types.js",
+    targets: ["api/tasks/generate_conversation_summary_task.py", "shop/views.py"],
+    scope: workspace,
+}

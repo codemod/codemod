@@ -280,7 +280,7 @@ fn known(printed: &str) -> bool {
 }
 
 /// `printed` split at `separator` outside brackets and parentheses.
-fn split_top<'a>(printed: &'a str, separator: &str) -> Vec<&'a str> {
+pub(crate) fn split_top<'a>(printed: &'a str, separator: &str) -> Vec<&'a str> {
     let mut parts = Vec::new();
     let mut depth = 0i32;
     let mut start = 0;
