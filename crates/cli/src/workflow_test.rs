@@ -167,8 +167,7 @@ pub async fn run_callback_case(request: CallbackCaseRequest) -> Result<Value> {
         .collect();
     files.sort();
 
-    // As in `forEachFile`, lookups see the whole target; `semanticAnalysis`
-    // is accepted and ignored.
+    // As in `forEachFile`, lookups see the whole target.
     let semantic_provider: Arc<dyn SemanticProvider> =
         Arc::new(LazySemanticProvider::workspace_scope(target.clone()));
     for (_, file) in &files {

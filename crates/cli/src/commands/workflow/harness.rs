@@ -35,10 +35,6 @@ struct Spec {
     /// The language of the files the callback runs on.
     #[serde(default)]
     language: Option<String>,
-    /// Ignored, as `forEachFile`'s `semanticAnalysis` is; still accepted.
-    #[serde(default)]
-    #[allow(dead_code)]
-    semantic_analysis: Option<String>,
     #[serde(default)]
     workflow_name: Option<String>,
     /// The directory the run changes (the helpers make a copy first).
