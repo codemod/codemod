@@ -364,15 +364,11 @@ impl SemanticProvider for LazySemanticProvider {
         match self.get_or_init(Self::detect_language(target)) {
             Some(provider) => provider.importers(target),
             // A module no provider analyzes (a CSS module, JSON) is still
-            // imported by code: ask the provider already in use, or the
-            // JavaScript one (only JavaScript imports such files).
-            None => match self.inner.get() {
-                Some(Some(provider)) => provider.importers(target),
-                Some(None) => Ok(language_core::ImportersResult::default()),
-                None => match self.get_or_init("typescript") {
-                    Some(provider) => provider.importers(target),
-                    None => Ok(language_core::ImportersResult::default()),
-                },
+            // imported by code: ask the JavaScript provider (only JavaScript
+            // imports such files).
+            None => match self.get_or_init("typescript") {
+                Some(provider) => provider.importers(target),
+                None => Ok(language_core::ImportersResult::default()),
             },
         }
     }
