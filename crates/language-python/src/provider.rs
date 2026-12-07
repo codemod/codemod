@@ -3,9 +3,10 @@
 use crate::analyzer::{FileScopeAnalyzer, WorkspaceScopeAnalyzer};
 use crate::flow_host::PyFlow;
 use language_core::{
-    filesystem, ByteRange, CallGraphOptions, CallGraphResult, DefinitionOptions, DefinitionResult,
-    FileSnapshot, FlowOptions, FlowResult, MutationOptions, MutationsResult, ProviderMode,
-    ReferencesResult, SemanticProvider, SemanticResult,
+    filesystem, ByteRange, CallGraphOptions, CallGraphResult, DefinitionKind, DefinitionOptions,
+    DefinitionResult, FileReferences, FileSnapshot, FlowOptions, FlowResult, MutationOptions,
+    MutationsResult, ProviderMode, ReferencesResult, SemanticProvider, SemanticResult, SymbolKind,
+    SymbolLocation,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -256,6 +257,118 @@ impl RuffSemanticProvider {
         Some(past.unwrap_or(def))
     }
 
+    /// ty's references of the name at `range`, completed where the name is
+    /// bound at the top of a module. ty only sees imports whose module
+    /// resolves for it (not a package whose name another directory's
+    /// package also has) and does not follow `__all__` or the order of star
+    /// imports, so its answer is joined with its references from the
+    /// declaration and with the importers the provider's own module
+    /// resolution finds, and a star-imported use that lands elsewhere is
+    /// dropped.
+    fn with_importer_uses(
+        &self,
+        analyzer: &WorkspaceScopeAnalyzer,
+        file_path: &Path,
+        range: ByteRange,
+        mut found: ReferencesResult,
+    ) -> ReferencesResult {
+        let Ok(modules) = self.modules("references") else {
+            return found;
+        };
+        let file = file_path
+            .canonicalize()
+            .unwrap_or_else(|_| file_path.to_path_buf());
+        let declaration = self
+            .get_definition(&file, range, DefinitionOptions::default())
+            .ok()
+            .flatten()
+            .filter(|def| {
+                def.kind != DefinitionKind::Import && def.location.kind != SymbolKind::Namespace
+            })
+            .map(|def| {
+                (
+                    def.location.file_path,
+                    def.location.range,
+                    def.location.name,
+                )
+            })
+            .or_else(|| {
+                // Asked at the declaration itself.
+                let content = self.read_file(&file).ok()?;
+                let name = content.get(range.start as usize..range.end as usize)?;
+                Some((file.clone(), range, name.to_string()))
+            });
+        let Some((declared_in, declared_at, name)) = declaration else {
+            return found;
+        };
+        if !modules.is_top_level(&declared_in, &name, declared_at) {
+            return found;
+        }
+        let mut more: Vec<(PathBuf, ByteRange)> = Vec::new();
+        if declared_in != file || declared_at != range {
+            let from_declaration = self.read_file(&declared_in).ok().and_then(|content| {
+                analyzer
+                    .find_references(&declared_in, &content, declared_at)
+                    .ok()
+            });
+            for file in from_declaration.into_iter().flat_map(|r| r.files) {
+                for at in file.locations {
+                    more.push((file.file_path.clone(), at.range));
+                }
+            }
+            more.push((declared_in.clone(), declared_at));
+        }
+        more.extend(modules.importer_uses(&declared_in, &name));
+
+        // A use a star import brings in from elsewhere is not one.
+        let lands_here = |path: &Path, at: ByteRange| {
+            path == declared_in
+                || modules.follow_unbound(path, at).is_none_or(|lands| {
+                    lands.is_some_and(|def| {
+                        def.location.file_path == declared_in && def.location.range == declared_at
+                    })
+                })
+        };
+        for file in &mut found.files {
+            let path = file.file_path.clone();
+            file.locations.retain(|at| lands_here(&path, at.range));
+        }
+        found.files.retain(|file| !file.locations.is_empty());
+
+        for (path, at) in more {
+            if !lands_here(&path, at) {
+                continue;
+            }
+            let index = match found.files.iter().position(|f| f.file_path == path) {
+                Some(index) => index,
+                None => {
+                    let Ok(content) = self.read_file(&path) else {
+                        continue;
+                    };
+                    found.files.push(FileReferences::new(
+                        path.clone(),
+                        content.to_string(),
+                        Vec::new(),
+                    ));
+                    found.files.len() - 1
+                }
+            };
+            let entry = &mut found.files[index];
+            if entry.locations.iter().any(|known| known.range == at) {
+                continue;
+            }
+            let text = entry
+                .content
+                .get(at.start as usize..at.end as usize)
+                .unwrap_or("")
+                .to_string();
+            entry
+                .locations
+                .push(SymbolLocation::new(path, at, SymbolKind::Unknown, text));
+        }
+        found
+    }
+
     /// Get the virtual filesystem root used by this provider.
     pub fn fs_root(&self) -> &VfsPath {
         &self.fs_root
@@ -287,6 +400,26 @@ impl SemanticProvider for RuffSemanticProvider {
                 .map_err(Into::into),
             AnalyzerKind::WorkspaceScope(analyzer) => {
                 let found = analyzer.get_definition(file_path, &content, range, options)?;
+                if options.resolve_external {
+                    // A name brought in by `from m import *`: ty takes the
+                    // first star import that has it and ignores `__all__`,
+                    // and knows nothing when the module does not resolve
+                    // for it.
+                    if let Some(through_star) = self
+                        .modules("definition")
+                        .ok()
+                        .and_then(|modules| modules.follow_unbound(file_path, range))
+                    {
+                        return Ok(match through_star {
+                            Some(def) => Some(def),
+                            // No star import brings it in: a builtin stays
+                            // ty's answer, a workspace declaration does not.
+                            None => {
+                                found.filter(|def| !self.flow.in_workspace(&def.location.file_path))
+                            }
+                        });
+                    }
+                }
                 if found.is_none() && options.resolve_external {
                     // ty knows nothing here when the module an import names
                     // does not resolve for it: the import's own name, or a
@@ -315,9 +448,10 @@ impl SemanticProvider for RuffSemanticProvider {
             AnalyzerKind::FileScope(analyzer) => analyzer
                 .find_references(file_path, &content, range)
                 .map_err(Into::into),
-            AnalyzerKind::WorkspaceScope(analyzer) => analyzer
-                .find_references(file_path, &content, range)
-                .map_err(Into::into),
+            AnalyzerKind::WorkspaceScope(analyzer) => {
+                let found = analyzer.find_references(file_path, &content, range)?;
+                Ok(self.with_importer_uses(analyzer, file_path, range, found))
+            }
         }
     }
 

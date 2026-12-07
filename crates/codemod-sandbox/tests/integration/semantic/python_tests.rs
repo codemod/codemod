@@ -62,6 +62,19 @@ jssg_test! {
 }
 
 jssg_test! {
+    name: star_imports,
+    fixture: "python/star_imports",
+    codemod: "py_star_imports.js",
+    targets: [
+        "main.py",
+        "shapes/circle.py",
+        "services/b/app/views.py",
+        "services/b/app/db.py",
+    ],
+    scope: workspace,
+}
+
+jssg_test! {
     name: orm_and_inferred_types,
     fixture: "python/orm_types",
     codemod: "py_orm_types.js",

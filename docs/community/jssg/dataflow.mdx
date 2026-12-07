@@ -678,8 +678,10 @@ The same methods and lookups work on `.py` files, with `"python"` as the languag
 - Names are resolved with Python's scoping rules (module, function, class and comprehension
   scopes, `global`, `nonlocal`), not with a type checker.
 - Imports resolve to workspace files: `import a.b`, `from a import b`, relative imports
-  (`from .services import f`, `from . import services`) and re-exports from a package's
-  `__init__.py`. Installed packages are not looked into, so calls into them have no callee edge.
+  (`from .services import f`, `from . import services`), re-exports from a package's
+  `__init__.py`, and `from m import *` (the names in `m`'s literal `__all__`, else those without
+  a leading `_`; the later star import wins a name two bring in). Installed packages are not
+  looked into, so calls into them have no callee edge.
 - Method calls resolve by annotations. A call on an annotated receiver resolves to the class's
   method: with `repo: OrderRepository`, `repo.find()` is `OrderRepository.find`. The same goes
   for return annotations (`def get_repo() -> OrderRepository`), annotated class attributes and

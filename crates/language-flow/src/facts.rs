@@ -158,6 +158,13 @@ pub struct FileFlow {
     /// module's top-level names directly (Python). Empty for JavaScript,
     /// whose exports the host resolves itself.
     pub module_bindings: FxHashMap<Name, u32>,
+    /// Modules a Python `from m import *` at the top level brings names in
+    /// from, as written, in source order. Empty for other languages.
+    pub star_imports: Vec<String>,
+    /// The names a star import of this module brings in when the module
+    /// lists them (a literal Python `__all__`). None: its names without a
+    /// leading `_`.
+    pub star_exports: Option<Vec<Name>>,
     /// A binding, field or function node -> the node of its declared type
     /// (`repo: OrderRepository`, `def f() -> Repo`). Only call resolution
     /// reads it: `repo.find()` looks for `find` on what the type may be.

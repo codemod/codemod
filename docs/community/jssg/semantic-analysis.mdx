@@ -205,7 +205,18 @@ inside a re-export, it answers for the declaration being re-exported.
 </Note>
 
 **Python.** Use `symbols("python")`. Definitions and references work the same way, with the
-same edge shape. In workspace scope they resolve across modules.
+same edge shape. In workspace scope they resolve across modules. References of a name defined at
+the top of a module include its uses in every module that imports it: `from m import x as y`,
+`m.x` after `import m` or `import a.m as m`, re-exports from a package's `__init__.py`, and
+`from m import *`. Each import resolves from where the importing file sits, so two services
+that each have a top-level package `app` stay apart.
+
+A name brought in by `from m import *` lands where `m` (or a module it star-imports in turn)
+declares it. A star import brings in the names `m` lists in `__all__` when `__all__` is a
+literal list or tuple (extended with literal `+=`, `.extend()` or `.append()`), else its names
+without a leading `_`. When two star imports bring in the same name, the later one wins, as in
+Python. When a star import of a module outside the workspace comes after the others, the name
+could come from it, so the answer is whatever ty, Ruff's type checker, says.
 
 **Rust.** Use `symbols("rust")`. In workspace scope the Cargo workspace is loaded, so a name
 resolves across modules and crates (`use crate::tax::vat`, a dependency's item), and

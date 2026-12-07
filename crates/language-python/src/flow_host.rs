@@ -17,7 +17,7 @@ use language_core::{
 use language_flow::query::{self, CallerIndexSlot, FlowHost, QueryKind};
 use language_flow::{CallFact, CalleeFact, FileFlow};
 use parking_lot::RwLock;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -628,6 +628,69 @@ impl PyFlow {
         paths
     }
 
+    /// The module one of `from`'s star imports brings `name` in from: the
+    /// later star import first, as Python binds them. Err when it is not
+    /// known: a star import whose module is not a workspace file comes
+    /// before any that brings the name in.
+    pub(crate) fn star_provider(&self, from: &Path, name: &str) -> Result<Option<PathBuf>, ()> {
+        self.star_provider_in(from, name, &mut HashSet::new())
+    }
+
+    fn star_provider_in(
+        &self,
+        from: &Path,
+        name: &str,
+        seen: &mut HashSet<PathBuf>,
+    ) -> Result<Option<PathBuf>, ()> {
+        if !seen.insert(from.to_path_buf()) {
+            return Ok(None);
+        }
+        let Some(flow) = self.flow(from) else {
+            return Ok(None);
+        };
+        for specifier in flow.star_imports.iter().rev() {
+            let Some(target) = self.module_path(from, specifier) else {
+                return Err(());
+            };
+            let Some(target_flow) = self.flow(&target) else {
+                return Err(());
+            };
+            if !crate::modules::star_brings(target_flow.star_exports.as_deref(), name) {
+                continue;
+            }
+            if target_flow.module_bindings.contains_key(name)
+                || self
+                    .star_provider_in(&target, name, seen)
+                    .ok()
+                    .flatten()
+                    .is_some()
+            {
+                return Ok(Some(target));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Where `name`, brought into `from` by a star import, is bound: the
+    /// binding in the module that has it, through `__init__` star
+    /// re-exports.
+    fn star_binding(
+        &self,
+        from: &Path,
+        name: &str,
+        seen: &mut HashSet<PathBuf>,
+    ) -> Option<(PathBuf, ByteRange)> {
+        if !seen.insert(from.to_path_buf()) {
+            return None;
+        }
+        let target = self.star_provider(from, name).ok()??;
+        let flow = self.flow(&target)?;
+        match flow.module_bindings.get(name) {
+            Some(binding) => Some((target, flow.nodes[*binding as usize].range)),
+            None => self.star_binding(&target, name, seen),
+        }
+    }
+
     pub(crate) fn module_file(base: &Path, parts: &[&str]) -> Option<PathBuf> {
         let mut path = base.to_path_buf();
         for part in parts {
@@ -721,8 +784,15 @@ impl FlowHost for PyFlow {
     ) -> Option<(PathBuf, ByteRange)> {
         let target = self.module_path(from, specifier)?;
         let flow = self.flow(&target)?;
-        let binding = flow.module_bindings.get(export_name)?;
-        Some((target, flow.nodes[*binding as usize].range))
+        match flow.module_bindings.get(export_name) {
+            Some(binding) => Some((target, flow.nodes[*binding as usize].range)),
+            // `from pkg import f` where pkg's `__init__` star-imports f.
+            None => self.star_binding(&target, export_name, &mut HashSet::new()),
+        }
+    }
+
+    fn resolve_unbound(&self, from: &Path, name: &str) -> Option<(PathBuf, ByteRange)> {
+        self.star_binding(from, name, &mut HashSet::new())
     }
 
     fn module_path(&self, from: &Path, specifier: &str) -> Option<PathBuf> {

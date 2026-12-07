@@ -10,11 +10,12 @@
 
 use crate::flow_host::PyFlow;
 use language_core::{
-    ByteRange, DefinitionKind, DefinitionResult, Import, ImportKind, Importer, ImportersFile,
-    ImportersResult, SemanticError, SemanticResult, SpecifierOptions, SpecifierStyle, SymbolKind,
-    SymbolLocation, UnparsedFile,
+    ByteRange, DefinitionKind, DefinitionResult, FlowEdgeKind, FlowNodeKind, Import, ImportKind,
+    Importer, ImportersFile, ImportersResult, SemanticError, SemanticResult, SpecifierOptions,
+    SpecifierStyle, SymbolKind, SymbolLocation, UnparsedFile,
 };
 use language_flow::query::FlowHost;
+use language_flow::FileFlow;
 use parking_lot::RwLock;
 use rayon::prelude::*;
 use ruff_python_ast::visitor::{walk_expr, walk_stmt, Visitor};
@@ -162,14 +163,22 @@ where
                 return found;
             }
         }
-        // `from x import *` brings in x's public names.
-        if !name.starts_with('_') {
-            for star in &bindings.stars {
-                if let Some(next) = self.resolve_module(module, star) {
-                    if let Some(found) = self.export_in(&next, name, seen) {
-                        return Some(found);
-                    }
-                }
+        // `from x import *` brings in x's public names (its `__all__`), the
+        // later star import first. One whose module does not resolve may
+        // bring in anything: the ones before it are not asked.
+        for star in bindings.stars.iter().rev() {
+            let Some(next) = self.resolve_module(module, star) else {
+                break;
+            };
+            let brings = self
+                .flow
+                .flow(&next)
+                .is_none_or(|flow| star_brings(flow.star_exports.as_deref(), name));
+            if !brings {
+                continue;
+            }
+            if let Some(found) = self.export_in(&next, name, seen) {
+                return Some(found);
             }
         }
         // `from pkg import mod`: the submodule, when the package binds no `mod`.
@@ -283,6 +292,165 @@ where
         }
         let module = self.resolve_module(&file, &specifier)?;
         self.export_in(&module, member, &mut HashSet::new())
+    }
+
+    /// Where the name at `range` lands when no scope of `file` binds it
+    /// and the file has star imports: the declaration the later star import
+    /// that brings it in leads to, `Some(None)` when none brings it in.
+    /// None when this does not apply or is not known (a star import of a
+    /// module outside the workspace comes before any that brings it in).
+    pub(crate) fn follow_unbound(
+        &self,
+        file: &Path,
+        range: ByteRange,
+    ) -> Option<Option<DefinitionResult>> {
+        let file = self.flow.canonical(file);
+        let flow = self.flow.flow(&file)?;
+        if flow.star_imports.is_empty() {
+            return None;
+        }
+        let node = &flow.nodes[flow.exact(range)? as usize];
+        if node.kind != FlowNodeKind::Global {
+            return None;
+        }
+        let name = node.name.as_deref()?;
+        match self.flow.star_provider(&file, name).ok()? {
+            Some(module) => Some(self.export_in(&module, name, &mut HashSet::new())),
+            None => Some(None),
+        }
+    }
+
+    /// Whether `range` in `module` is where the module binds `name` at its
+    /// top level, as other modules import it.
+    pub(crate) fn is_top_level(&self, module: &Path, name: &str, range: ByteRange) -> bool {
+        let module = self.flow.canonical(module);
+        self.resolve_export(&module, name).is_some_and(|found| {
+            found.location.file_path == module && found.location.range == range
+        })
+    }
+
+    /// The places outside `module` that use `name`, bound at its top level,
+    /// through imports, found with the provider's own module resolution
+    /// (each importer's module resolves from where it sits): `from m import
+    /// x [as y]` and the uses of its binding, `m.x` after `import m [as
+    /// h]` or `from pkg import m`, and uses of `x` brought in by `from m
+    /// import *`. A module that re-exports the name (a package `__init__`,
+    /// a star import) passes it on to its own importers.
+    pub(crate) fn importer_uses(&self, module: &Path, name: &str) -> Vec<(PathBuf, ByteRange)> {
+        // Enough for long re-export chains; a real program has few hops.
+        const MAX_MODULES: usize = 256;
+        let index = self.index();
+        let module = self.flow.canonical(module);
+        let mut queue = vec![(module.clone(), name.to_string())];
+        let mut done: HashSet<(PathBuf, String)> = HashSet::new();
+        let mut out: Vec<(PathBuf, ByteRange)> = Vec::new();
+        while let Some((target, name)) = queue.pop() {
+            if done.len() >= MAX_MODULES || !done.insert((target.clone(), name.clone())) {
+                continue;
+            }
+            let mut importers: Vec<&PathBuf> = index
+                .by_target
+                .get(&target)
+                .into_iter()
+                .flatten()
+                .map(|(file, _)| file)
+                .collect();
+            importers.dedup();
+            for file in importers {
+                if *file == target || *file == module {
+                    continue;
+                }
+                let found = self.uses_in(file, &target, &name);
+                out.extend(found.ranges.into_iter().map(|range| (file.clone(), range)));
+                queue.extend(found.passed_on.into_iter().map(|name| (file.clone(), name)));
+            }
+        }
+        out.sort_by(|a, b| (&a.0, a.1.start, a.1.end).cmp(&(&b.0, b.1.start, b.1.end)));
+        out.dedup();
+        out
+    }
+
+    /// The uses of `name` of the module `target` in `file`, which imports it.
+    fn uses_in(&self, file: &Path, target: &Path, name: &str) -> Uses {
+        let mut uses = Uses::default();
+        let (Some(content), Some(flow)) = ((self.read)(file), self.flow.flow(file)) else {
+            return uses;
+        };
+        let Ok(parsed) = ruff_python_parser::parse_module(&content) else {
+            return uses;
+        };
+        let resolves_to_target =
+            |specifier: &str| self.resolve_module(file, specifier).as_deref() == Some(target);
+        let mut imports = ImportAliases::default();
+        imports.visit_body(&parsed.syntax().body);
+        for alias in &imports.0 {
+            let node = flow.exact(byte_range(alias.binding.range));
+            let module_level = node.is_some()
+                && flow.module_bindings.get(alias.binding.name.as_str()) == node.as_ref();
+            match &alias.binding.what {
+                What::From {
+                    module,
+                    name: imported,
+                } => {
+                    let joined = join_specifier(module, imported);
+                    if resolves_to_target(&joined) {
+                        // `from pkg import m`: `m` is the module.
+                        if let Some(node) = node {
+                            member_uses(&flow, node, name, &mut uses.ranges);
+                        }
+                    } else if imported == name
+                        && self.resolve_module(file, &joined).is_none()
+                        && resolves_to_target(module)
+                    {
+                        uses.ranges.push(byte_range(alias.name));
+                        uses.ranges.push(byte_range(alias.binding.range));
+                        if let Some(node) = node {
+                            reads(&flow, node, &mut uses.ranges);
+                        }
+                        if module_level {
+                            uses.passed_on.push(alias.binding.name.clone());
+                        }
+                    }
+                }
+                What::Module(specifier) => {
+                    let Some(node) = node else {
+                        continue;
+                    };
+                    let mut stack = vec![(node, specifier.clone(), 0)];
+                    while let Some((at, specifier, depth)) = stack.pop() {
+                        if resolves_to_target(&specifier) {
+                            member_uses(&flow, at, name, &mut uses.ranges);
+                            continue;
+                        }
+                        if depth >= 4 {
+                            continue;
+                        }
+                        for (member, attribute) in members(&flow, at) {
+                            stack.push((member, join_specifier(&specifier, &attribute), depth + 1));
+                        }
+                    }
+                }
+                What::Defined(_) => {}
+            }
+        }
+        if !flow.star_imports.is_empty()
+            && !flow.module_bindings.contains_key(name)
+            && self
+                .flow
+                .star_provider(file, name)
+                .ok()
+                .flatten()
+                .as_deref()
+                == Some(target)
+        {
+            for node in &flow.nodes {
+                if node.kind == FlowNodeKind::Global && node.name.as_deref() == Some(name) {
+                    uses.ranges.push(node.range);
+                }
+            }
+            uses.passed_on.push(name.to_string());
+        }
+        uses
     }
 
     /// A module as a definition: the whole file.
@@ -729,6 +897,125 @@ fn module_bindings(body: &[Stmt]) -> Bindings {
     out
 }
 
+/// A module's star imports (the modules of its top-level `from m import
+/// *`, in order) and the names a star import of it brings in when it lists
+/// them: a literal `__all__` list or tuple of strings, with literal
+/// `+=`, `.extend()` and `.append()`. None when `__all__` is missing or
+/// built some other way.
+pub(crate) fn star_facts(body: &[Stmt]) -> (Vec<String>, Option<Vec<String>>) {
+    let stars = module_bindings(body).stars;
+    let mut all = AllNames::Missing;
+    literal_all(body, &mut all);
+    let all = match all {
+        AllNames::Listed(names) => Some(names),
+        AllNames::Missing | AllNames::Dynamic => None,
+    };
+    (stars, all)
+}
+
+enum AllNames {
+    Missing,
+    Listed(Vec<String>),
+    Dynamic,
+}
+
+fn literal_all(body: &[Stmt], all: &mut AllNames) {
+    /// The strings of a list or tuple literal of strings.
+    fn strings(expr: &Expr) -> Option<Vec<String>> {
+        let elements = match expr {
+            Expr::List(list) => &list.elts,
+            Expr::Tuple(tuple) => &tuple.elts,
+            _ => return None,
+        };
+        elements
+            .iter()
+            .map(|element| match element {
+                Expr::StringLiteral(s) => Some(s.value.to_str().to_string()),
+                _ => None,
+            })
+            .collect()
+    }
+    fn is_all(expr: &Expr) -> bool {
+        matches!(expr, Expr::Name(name) if name.id.as_str() == "__all__")
+    }
+    let extend = |all: &mut AllNames, more: Option<Vec<String>>| {
+        *all = match (std::mem::replace(all, AllNames::Dynamic), more) {
+            (AllNames::Listed(mut names), Some(more)) => {
+                names.extend(more);
+                AllNames::Listed(names)
+            }
+            _ => AllNames::Dynamic,
+        };
+    };
+    for stmt in body {
+        match stmt {
+            Stmt::Assign(assign) if assign.targets.iter().any(is_all) => {
+                *all = match strings(&assign.value) {
+                    Some(names) if assign.targets.len() == 1 => AllNames::Listed(names),
+                    _ => AllNames::Dynamic,
+                };
+            }
+            Stmt::AnnAssign(assign) if is_all(&assign.target) => {
+                *all = match assign.value.as_deref().and_then(strings) {
+                    Some(names) => AllNames::Listed(names),
+                    None => AllNames::Dynamic,
+                };
+            }
+            Stmt::AugAssign(assign) if is_all(&assign.target) => {
+                let more = (assign.op == ast::Operator::Add)
+                    .then(|| strings(&assign.value))
+                    .flatten();
+                extend(all, more);
+            }
+            Stmt::Expr(expr) => {
+                let Expr::Call(call) = expr.value.as_ref() else {
+                    continue;
+                };
+                let Expr::Attribute(method) = call.func.as_ref() else {
+                    continue;
+                };
+                if !is_all(&method.value) {
+                    continue;
+                }
+                let args = &call.arguments.args;
+                let more = match (method.attr.as_str(), args.first()) {
+                    ("extend", Some(arg)) if args.len() == 1 => strings(arg),
+                    ("append", Some(Expr::StringLiteral(s))) if args.len() == 1 => {
+                        Some(vec![s.value.to_str().to_string()])
+                    }
+                    _ => None,
+                };
+                extend(all, more);
+            }
+            Stmt::If(if_stmt) => {
+                literal_all(&if_stmt.body, all);
+                for clause in &if_stmt.elif_else_clauses {
+                    literal_all(&clause.body, all);
+                }
+            }
+            Stmt::Try(try_stmt) => {
+                literal_all(&try_stmt.body, all);
+                for handler in &try_stmt.handlers {
+                    let ast::ExceptHandler::ExceptHandler(handler) = handler;
+                    literal_all(&handler.body, all);
+                }
+                literal_all(&try_stmt.orelse, all);
+                literal_all(&try_stmt.finalbody, all);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Whether a star import of a module with these `__all__` names (None: no
+/// literal `__all__`) brings in `name`.
+pub(crate) fn star_brings(all: Option<&[impl AsRef<str>]>, name: &str) -> bool {
+    match all {
+        Some(names) => names.iter().any(|listed| listed.as_ref() == name),
+        None => !name.starts_with('_'),
+    }
+}
+
 fn collect_bindings(body: &[Stmt], fallback: bool, out: &mut Bindings) {
     let bind = |out: &mut Bindings, name: &str, range: TextRange, what: What| {
         out.bindings.push(Binding {
@@ -1101,6 +1388,100 @@ impl<'a> Visitor<'a> for ImportBindings {
             return;
         }
         walk_stmt(self, stmt);
+    }
+}
+
+/// What [`Modules::uses_in`] finds in one importer.
+#[derive(Default)]
+struct Uses {
+    ranges: Vec<ByteRange>,
+    /// Names the importer binds at its top level to the used name, which
+    /// its own importers can import from it.
+    passed_on: Vec<String>,
+}
+
+/// One name an import statement binds, with the name it imports as
+/// written: `x` of `from m import x as y` (the bound name otherwise).
+struct ImportAlias {
+    binding: Binding,
+    name: TextRange,
+}
+
+/// Every import binding in a file, anywhere in it, in source order.
+#[derive(Default)]
+struct ImportAliases(Vec<ImportAlias>);
+
+impl<'a> Visitor<'a> for ImportAliases {
+    fn visit_stmt(&mut self, stmt: &'a Stmt) {
+        let names: Vec<TextRange> = match stmt {
+            Stmt::Import(import) => import.names.iter().map(|a| a.name.range).collect(),
+            Stmt::ImportFrom(import) => import
+                .names
+                .iter()
+                .filter(|alias| alias.name.as_str() != "*")
+                .map(|a| a.name.range)
+                .collect(),
+            _ => {
+                walk_stmt(self, stmt);
+                return;
+            }
+        };
+        let mut bound = Bindings::default();
+        collect_bindings(std::slice::from_ref(stmt), false, &mut bound);
+        if bound.bindings.len() == names.len() {
+            self.0.extend(
+                bound
+                    .bindings
+                    .into_iter()
+                    .zip(names)
+                    .map(|(binding, name)| ImportAlias { binding, name }),
+            );
+        }
+    }
+}
+
+/// Where the value of the binding `node` is read.
+fn reads(flow: &FileFlow, node: u32, out: &mut Vec<ByteRange>) {
+    for &(to, edge) in &flow.out_edges[node as usize] {
+        if edge == FlowEdgeKind::Read {
+            out.push(flow.nodes[to as usize].range);
+        }
+    }
+}
+
+/// The attributes read off `node` (a binding: off each read of it), with
+/// their names: `d.connect` for `d`.
+fn members(flow: &FileFlow, node: u32) -> Vec<(u32, String)> {
+    let bases: Vec<u32> = if flow.nodes[node as usize].binding {
+        flow.out_edges[node as usize]
+            .iter()
+            .filter(|(_, edge)| *edge == FlowEdgeKind::Read)
+            .map(|(to, _)| *to)
+            .collect()
+    } else {
+        vec![node]
+    };
+    let mut found = Vec::new();
+    for base in bases {
+        for &(member, edge) in &flow.out_edges[base as usize] {
+            let member_node = &flow.nodes[member as usize];
+            if edge == FlowEdgeKind::Property && member_node.kind == FlowNodeKind::Member {
+                if let Some(attribute) = member_node.name.as_deref() {
+                    found.push((member, attribute.to_string()));
+                }
+            }
+        }
+    }
+    found
+}
+
+/// The attribute names `name` read off `node`: the `x` of each `m.x`.
+fn member_uses(flow: &FileFlow, node: u32, name: &str, out: &mut Vec<ByteRange>) {
+    for (member, attribute) in members(flow, node) {
+        if attribute == name {
+            let whole = flow.nodes[member as usize].range;
+            out.push(ByteRange::new(whole.end - name.len() as u32, whole.end));
+        }
     }
 }
 
