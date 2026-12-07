@@ -457,6 +457,19 @@ fn origins(
                 out.push(Origin::Node(path.to_path_buf(), Arc::clone(flow), current));
                 continue;
             }
+            FlowNodeKind::This => {
+                // `this` in a method is an instance of that class (an arrow
+                // inside the method still sees it). A member read `this.Box`
+                // then resolves like `new C().Box`, including a getter.
+                if let Some(class_node) = flow.class_of(node.function) {
+                    out.push(Origin::Node(
+                        path.to_path_buf(),
+                        Arc::clone(flow),
+                        class_node,
+                    ));
+                }
+                continue;
+            }
             FlowNodeKind::Import => {
                 if let Some(import) = flow.imports.get(&current) {
                     if import.namespace {
@@ -719,6 +732,38 @@ fn method_of(flow: &FileFlow, class_node: u32, name: &str) -> Option<u32> {
 }
 
 /// The values stored in a class field by its initializer.
+/// Values assigned to `this.name` in a method of `class_node`.
+///
+/// The write is its own member node (`this.#box ||= make()`), not the field
+/// declaration, so a read of the same private (or instance) field does not
+/// see the store unless this is asked.
+fn this_member_stores(flow: &FileFlow, class_node: u32, property: &str) -> Vec<u32> {
+    let mut values = Vec::new();
+    for (index, node) in flow.nodes.iter().enumerate() {
+        if node.kind != FlowNodeKind::Member || node.name.as_deref() != Some(property) {
+            continue;
+        }
+        let Some(object) = flow.in_edges[index]
+            .iter()
+            .find(|(_, edge)| *edge == FlowEdgeKind::Property)
+            .map(|(source, _)| *source)
+        else {
+            continue;
+        };
+        let object = &flow.nodes[object as usize];
+        if object.kind != FlowNodeKind::This || flow.class_of(object.function) != Some(class_node) {
+            continue;
+        }
+        values.extend(
+            flow.in_edges[index]
+                .iter()
+                .filter(|(_, edge)| *edge == FlowEdgeKind::Store)
+                .map(|(value, _)| *value),
+        );
+    }
+    values
+}
+
 fn field_values(flow: &FileFlow, class_node: u32, name: &str) -> Vec<u32> {
     flow.class_fields
         .get(&class_node)
@@ -954,7 +999,10 @@ fn class_member_at(
         accessor_or_value(host, path, flow, fact.node, fact.accessor, seen, out);
         return;
     }
-    let fields = field_values(flow, class_node, property);
+    let mut fields = field_values(flow, class_node, property);
+    // `this.#box ||= make()` stores on the write, not on the field
+    // declaration. A later `this.#box` is that same slot.
+    fields.extend(this_member_stores(flow, class_node, property));
     if !fields.is_empty() {
         for value in fields {
             origins(host, path, flow, value, seen, out);
