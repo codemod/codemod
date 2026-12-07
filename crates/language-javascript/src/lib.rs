@@ -56,6 +56,8 @@ mod provider;
 #[cfg(test)]
 mod receiver_type_tests;
 #[cfg(test)]
+mod reexport_chain_tests;
+#[cfg(test)]
 mod through_values_tests;
 mod ts_api;
 mod vfs_fs;

@@ -216,7 +216,12 @@ declare module "codemod:semantic" {
   ): {
     /**
      * The declaration a name means, through imports (to the import binding
-     * when the module does not resolve). One edge: `node` is the
+     * when the module does not resolve). JS/TS follow any chain of
+     * re-exports (`export *`, `export { a as b } from`, default re-exports),
+     * `import { x as y }`, `const y = x`, and module namespaces (`x` in
+     * `ns.x`, `ns["x"]`, `ns.sub.x` through `import * as` / `export * as`).
+     * A name two `export *` forward differently, or a re-export cycle, stays
+     * on the import binding. One edge: `node` is the
      * declaration (the name, the declarator or the whole `export default`
      * statement), `nameNode` its name, `exportName` how its module exports it.
      * On the property of a call's result (`knex(t).whereRaw`,
@@ -247,7 +252,8 @@ declare module "codemod:semantic" {
     >;
     /**
      * Every use of the name, one edge per reference, across files in
-     * workspace scope. At a use (`add` in `add(1, 2)`), the uses of the
+     * workspace scope, through re-exports, `import { x as y }` and module
+     * namespaces (the uses of a `const y = x` alias are its own). At a use (`add` in `add(1, 2)`), the uses of the
      * declaration it names. On a class member (field, method, accessor or
      * constructor parameter property), its `this.x` uses in the class and
      * its subclasses and `s.x` where `s` is known to be an instance,

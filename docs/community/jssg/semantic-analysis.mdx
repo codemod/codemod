@@ -185,7 +185,15 @@ then left out). With `codemod jssg run`, lookups answer inside the one file unle
 **Re-exports.** In workspace scope, JS/TS definitions follow re-exports to the original
 declaration. An imported name, and the name inside a named re-export (`export { a } from "./a"`,
 `export { a as b } from "./a"`, `import { a } from "./a"; export { a }`), resolve to the
-declaration, passing through any `export *` on the way. Module specifiers resolve as the root
+declaration, passing through any `export *` on the way, over any number of barrels. Default
+re-exports (`export { default } from "./a"`, `export { default as Foo } from "./a"`,
+`import x from "./a"; export default x`) resolve the same way. A plain `const y = x` (or
+`const y = ns.x`) is followed to what it aliases; a `let` is not. Module namespaces resolve per
+member: on `x` in `ns.x` or `ns["x"]` after `import * as ns from "./a"`, through a re-exported
+namespace (`export * as ns from "./a"`, imported by name), and through nested ones
+(`lib.sub.x`), the edge lands on what the module exports as `x`. A name two `export *` forward
+to different declarations is ambiguous (TypeScript exports neither), so it has no declaration and
+the edge stays on the import; a re-export cycle ends the same way. Module specifiers resolve as the root
 tsconfig says (its `paths`), and through workspace packages linked in `node_modules`. A bare
 specifier that doesn't resolve that way is tried again with the tsconfig nearest the importing
 file. To resolve a specifier yourself, use `symbols(lang).resolveModule()` and
@@ -221,7 +229,8 @@ argument give no answer rather than a guess.
 
 In workspace scope, `references.get()` on an exported declaration also finds uses in files that
 import it through barrels, plus the source-side name of each named re-export (`a` in
-`export { a as b } from "./a"`). An `export *` is followed but has no edge of its own. On a name
+`export { a as b } from "./a"`), and `ns.a` / `ns.sub.a` uses through module namespaces. An
+`export *` is followed but has no edge of its own. On a name
 inside a re-export, it answers for the declaration being re-exported.
 
 <Note>

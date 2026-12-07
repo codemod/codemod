@@ -1,19 +1,22 @@
 //! OXC integration for parsing and semantic analysis.
 
 use crate::cache::{
-    hash_content, ExportedSymbol, FileSymbols, ImportedSymbol, Symbol, SymbolReference,
+    hash_content, Alias, ExportedSymbol, FileSymbols, ImportedSymbol, Symbol, SymbolReference,
 };
 use crate::dataflow::{facts_from_semantic, FileFlow};
 use crate::error::JsSemanticError;
 use language_core::{ByteRange, SymbolKind};
 use oxc::allocator::Allocator;
 use oxc::ast::ast::{
-    Declaration, ExportDefaultDeclarationKind, ExportNamedDeclaration, ImportDeclaration,
-    ImportDeclarationSpecifier, ModuleDeclaration,
+    BindingPatternKind, Declaration, ExportDefaultDeclarationKind, ExportNamedDeclaration,
+    Expression, ImportDeclaration, ImportDeclarationSpecifier, ModuleDeclaration,
+    VariableDeclarationKind,
 };
+use oxc::ast::AstKind;
 use oxc::parser::Parser;
 use oxc::semantic::{SemanticBuilder, SymbolFlags};
 use oxc::span::{GetSpan, SourceType, Span};
+use std::collections::HashSet;
 use std::path::Path;
 
 /// Parse a JavaScript/TypeScript file and extract semantic information.
@@ -97,6 +100,42 @@ pub fn analyze(
         }
     }
 
+    // Top-level bindings: what an export names, never a nested binding that
+    // happens to share the name.
+    let root_scope = scoping.root_scope_id();
+    let root: HashSet<u32> = scoping
+        .symbol_ids()
+        .filter(|id| scoping.symbol_scope_id(*id) == root_scope)
+        .map(|id| id.index() as u32)
+        .collect();
+
+    // `const y = x` / `const y = ns.x`: plain aliases of another name.
+    for node in semantic.nodes().iter() {
+        let AstKind::VariableDeclaration(declaration) = node.kind() else {
+            continue;
+        };
+        if declaration.kind != VariableDeclarationKind::Const {
+            continue;
+        }
+        for declarator in &declaration.declarations {
+            let BindingPatternKind::BindingIdentifier(id) = &declarator.id.kind else {
+                continue;
+            };
+            let Some(symbol_id) = id.symbol_id.get() else {
+                continue;
+            };
+            let target = match declarator.init.as_ref().map(|e| e.without_parentheses()) {
+                Some(Expression::Identifier(name)) => name.span,
+                Some(Expression::StaticMemberExpression(member)) => member.property.span,
+                _ => continue,
+            };
+            file_symbols.aliases.push(Alias {
+                symbol_id: symbol_id.index() as u32,
+                target: span_to_byte_range(target),
+            });
+        }
+    }
+
     // Extract imports and exports from the AST
     for stmt in &program.body {
         // Use as_module_declaration() to check if this is a module declaration
@@ -106,18 +145,14 @@ pub fn analyze(
                     extract_imports(import_decl, &mut file_symbols);
                 }
                 ModuleDeclaration::ExportNamedDeclaration(export_decl) => {
-                    extract_named_exports(export_decl, &mut file_symbols);
+                    extract_named_exports(export_decl, &mut file_symbols, &root);
                 }
                 ModuleDeclaration::ExportDefaultDeclaration(export_decl) => {
                     let range = span_to_byte_range(export_decl.span);
                     let local_symbol_id = match &export_decl.declaration {
                         ExportDefaultDeclarationKind::Identifier(id) => {
                             // Find the symbol ID for this identifier
-                            file_symbols
-                                .symbols
-                                .iter()
-                                .find(|s| s.name == id.name.as_str())
-                                .map(|s| s.symbol_id)
+                            root_binding(&file_symbols, &root, id.name.as_str())
                         }
                         // `export default function Name() {}` / `class Name {}`:
                         // the default export is that binding, so uses through
@@ -261,7 +296,11 @@ fn extract_imports(import_decl: &ImportDeclaration, file_symbols: &mut FileSymbo
 }
 
 /// Extract named export information.
-fn extract_named_exports(export_decl: &ExportNamedDeclaration, file_symbols: &mut FileSymbols) {
+fn extract_named_exports(
+    export_decl: &ExportNamedDeclaration,
+    file_symbols: &mut FileSymbols,
+    root: &HashSet<u32>,
+) {
     let range = span_to_byte_range(export_decl.span);
     let re_export_from = export_decl.source.as_ref().map(|s| s.value.to_string());
 
@@ -275,11 +314,7 @@ fn extract_named_exports(export_decl: &ExportNamedDeclaration, file_symbols: &mu
         let local_symbol_id = if re_export_from.is_some() {
             None
         } else {
-            file_symbols
-                .symbols
-                .iter()
-                .find(|s| s.name == local_name)
-                .map(|s| s.symbol_id)
+            root_binding(file_symbols, root, &local_name)
         };
 
         file_symbols.exports.push(ExportedSymbol {
@@ -301,11 +336,7 @@ fn extract_named_exports(export_decl: &ExportNamedDeclaration, file_symbols: &mu
                 for declarator in &var_decl.declarations {
                     if let Some(name) = declarator.id.get_identifier_name() {
                         let name_str = name.to_string();
-                        let local_symbol_id = file_symbols
-                            .symbols
-                            .iter()
-                            .find(|s| s.name == name_str)
-                            .map(|s| s.symbol_id);
+                        let local_symbol_id = root_binding(file_symbols, root, &name_str);
 
                         file_symbols.exports.push(ExportedSymbol {
                             name: name_str,
@@ -323,11 +354,7 @@ fn extract_named_exports(export_decl: &ExportNamedDeclaration, file_symbols: &mu
             Declaration::FunctionDeclaration(func_decl) => {
                 if let Some(id) = &func_decl.id {
                     let name = id.name.to_string();
-                    let local_symbol_id = file_symbols
-                        .symbols
-                        .iter()
-                        .find(|s| s.name == name)
-                        .map(|s| s.symbol_id);
+                    let local_symbol_id = root_binding(file_symbols, root, &name);
 
                     file_symbols.exports.push(ExportedSymbol {
                         name,
@@ -344,11 +371,7 @@ fn extract_named_exports(export_decl: &ExportNamedDeclaration, file_symbols: &mu
             Declaration::ClassDeclaration(class_decl) => {
                 if let Some(id) = &class_decl.id {
                     let name = id.name.to_string();
-                    let local_symbol_id = file_symbols
-                        .symbols
-                        .iter()
-                        .find(|s| s.name == name)
-                        .map(|s| s.symbol_id);
+                    let local_symbol_id = root_binding(file_symbols, root, &name);
 
                     file_symbols.exports.push(ExportedSymbol {
                         name,
@@ -364,11 +387,7 @@ fn extract_named_exports(export_decl: &ExportNamedDeclaration, file_symbols: &mu
             }
             Declaration::TSTypeAliasDeclaration(type_alias) => {
                 let name = type_alias.id.name.to_string();
-                let local_symbol_id = file_symbols
-                    .symbols
-                    .iter()
-                    .find(|s| s.name == name)
-                    .map(|s| s.symbol_id);
+                let local_symbol_id = root_binding(file_symbols, root, &name);
 
                 file_symbols.exports.push(ExportedSymbol {
                     name,
@@ -383,11 +402,7 @@ fn extract_named_exports(export_decl: &ExportNamedDeclaration, file_symbols: &mu
             }
             Declaration::TSInterfaceDeclaration(interface_decl) => {
                 let name = interface_decl.id.name.to_string();
-                let local_symbol_id = file_symbols
-                    .symbols
-                    .iter()
-                    .find(|s| s.name == name)
-                    .map(|s| s.symbol_id);
+                let local_symbol_id = root_binding(file_symbols, root, &name);
 
                 file_symbols.exports.push(ExportedSymbol {
                     name,
@@ -402,11 +417,7 @@ fn extract_named_exports(export_decl: &ExportNamedDeclaration, file_symbols: &mu
             }
             Declaration::TSEnumDeclaration(enum_decl) => {
                 let name = enum_decl.id.name.to_string();
-                let local_symbol_id = file_symbols
-                    .symbols
-                    .iter()
-                    .find(|s| s.name == name)
-                    .map(|s| s.symbol_id);
+                let local_symbol_id = root_binding(file_symbols, root, &name);
 
                 file_symbols.exports.push(ExportedSymbol {
                     name,
@@ -422,6 +433,15 @@ fn extract_named_exports(export_decl: &ExportNamedDeclaration, file_symbols: &mu
             _ => {}
         }
     }
+}
+
+/// The top-level binding named `name`.
+fn root_binding(file_symbols: &FileSymbols, root: &HashSet<u32>, name: &str) -> Option<u32> {
+    file_symbols
+        .symbols
+        .iter()
+        .find(|s| s.name == name && root.contains(&s.symbol_id))
+        .map(|s| s.symbol_id)
 }
 
 /// Find the symbol at a given byte range using the semantic model.

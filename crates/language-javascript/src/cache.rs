@@ -71,6 +71,15 @@ pub struct SymbolReference {
     pub range: ByteRange,
 }
 
+/// A `const` whose value is another name: `const y = x` or `const y = ns.x`.
+#[derive(Debug, Clone)]
+pub struct Alias {
+    /// The `const` binding.
+    pub symbol_id: u32,
+    /// The name its value reads: `x`, or the property `x` of `ns.x`.
+    pub target: ByteRange,
+}
+
 /// Cached symbols for a single file.
 #[derive(Debug, Clone, Default)]
 pub struct FileSymbols {
@@ -82,6 +91,8 @@ pub struct FileSymbols {
     pub exports: Vec<ExportedSymbol>,
     /// All references in this file
     pub references: Vec<SymbolReference>,
+    /// `const` bindings that alias another name
+    pub aliases: Vec<Alias>,
     /// Source content hash (for invalidation)
     pub content_hash: u64,
 }
@@ -116,6 +127,15 @@ impl FileSymbols {
             .iter()
             .filter(|s| s.range.start <= range.start && s.range.end >= range.end)
             .min_by_key(|s| s.range.len())
+    }
+
+    /// The name the `const` declared at `range` aliases, when it is one.
+    pub fn alias_target_of(&self, range: ByteRange) -> Option<ByteRange> {
+        let symbol = self.symbols.iter().find(|s| s.range == range)?;
+        self.aliases
+            .iter()
+            .find(|a| a.symbol_id == symbol.symbol_id)
+            .map(|a| a.target)
     }
 
     /// Find a symbol by its ID.

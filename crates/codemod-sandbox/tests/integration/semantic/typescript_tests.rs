@@ -183,3 +183,11 @@ jssg_test! {
     targets: ["app.ts"],
     scope: workspace,
 }
+
+jssg_test! {
+    name: reexport_chains,
+    fixture: "typescript/reexport_chains",
+    codemod: "ts_reexport_chains.js",
+    targets: ["src/app.ts", "src/lib/impl.ts"],
+    scope: workspace,
+}

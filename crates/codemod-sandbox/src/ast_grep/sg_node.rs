@@ -1443,7 +1443,10 @@ impl<'js> SgNodeRjs<'js> {
                 None => (true, false),
             };
 
-            let def_options = language_core::DefinitionOptions { resolve_external };
+            let def_options = language_core::DefinitionOptions {
+                resolve_external,
+                follow,
+            };
 
             let byte_range = self.inner_node.range();
             let range =

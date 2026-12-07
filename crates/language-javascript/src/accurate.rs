@@ -338,7 +338,7 @@ impl AccurateAnalyzer {
 
     /// The canonical form of a path (symlinks resolved), or the path itself
     /// when it cannot be canonicalized.
-    fn canonical_path(&self, path: &Path) -> PathBuf {
+    pub(crate) fn canonical_path(&self, path: &Path) -> PathBuf {
         if let Some(canonical) = self.canonical_paths.read().get(path) {
             return canonical.clone();
         }
@@ -668,7 +668,51 @@ impl AccurateAnalyzer {
     }
 
     /// Get the definition of a symbol at the given range.
+    ///
+    /// With `options.follow`, keeps going from a hop that is not the
+    /// original declaration: an import binding (to what it imports) and a
+    /// plain alias (`const y = x`, `const y = ns.x`) to what it aliases.
     pub fn get_definition(
+        &self,
+        file_path: &Path,
+        content: &str,
+        range: ByteRange,
+        options: DefinitionOptions,
+    ) -> SemanticResult<Option<DefinitionResult>> {
+        let mut found = self.definition_once(file_path, content, range, options)?;
+        if !options.follow {
+            return Ok(found);
+        }
+        let mut seen = HashSet::new();
+        while let Some(def) = &found {
+            if !seen.insert((def.location.file_path.clone(), def.location.range)) {
+                break; // an alias cycle
+            }
+            let next_range = if def.kind == DefinitionKind::Local
+                && def.location.kind == language_core::SymbolKind::Import
+            {
+                Some(def.location.range)
+            } else {
+                self.cache
+                    .get(&def.location.file_path)
+                    .and_then(|(symbols, _)| symbols.alias_target_of(def.location.range))
+            };
+            let Some(next_range) = next_range else {
+                break;
+            };
+            let next =
+                self.definition_once(&def.location.file_path, &def.content, next_range, options)?;
+            match next {
+                Some(next) if next.location != def.location || next.kind != def.kind => {
+                    found = Some(next)
+                }
+                _ => break,
+            }
+        }
+        Ok(found)
+    }
+
+    fn definition_once(
         &self,
         file_path: &Path,
         content: &str,
@@ -782,6 +826,18 @@ impl AccurateAnalyzer {
             )));
         }
 
+        // `ns.x`, `ns.sub.x` where `ns` is a module namespace (`import * as
+        // ns`, or a binding that re-exports one): what the module exports.
+        if options.resolve_external {
+            if let Some(target) =
+                self.namespace_member_target(&canonical, &file_symbols, content, range)
+            {
+                if let Some(def) = self.target_definition(target, DefinitionKind::External) {
+                    return Ok(Some(def));
+                }
+            }
+        }
+
         // `this.x`, `svc.x`, `super.x`: the class member the receiver's
         // class declares, or inherits.
         let member = flow_query::class_member_definition(self, &canonical, range)
@@ -882,6 +938,7 @@ impl AccurateAnalyzer {
                 self.index_workspace_files()?;
 
                 let mut memo: HashMap<(PathBuf, String), Option<ExportTarget>> = HashMap::new();
+                let mut ns_memo: HashMap<(PathBuf, String), Option<PathBuf>> = HashMap::new();
                 let lands_on_sym = |target: Option<ExportTarget>| {
                     matches!(
                         target,
@@ -907,9 +964,26 @@ impl AccurateAnalyzer {
                         else {
                             continue;
                         };
-                        // `import * as ns`: each `ns.name` / `ns["name"]`
-                        // whose export lands on this symbol.
-                        if import.is_namespace {
+                        // `import * as ns`, or an import of a name that is a
+                        // namespace (`export * as ns`): each `ns.name`,
+                        // `ns["name"]` or `ns.sub.name` whose export lands on
+                        // this symbol.
+                        let namespace = if import.is_namespace {
+                            Some(self.canonical_path(&module))
+                        } else {
+                            let key = (module.clone(), import_export_name(import).to_string());
+                            ns_memo
+                                .entry(key)
+                                .or_insert_with(|| {
+                                    self.resolve_namespace(
+                                        &module,
+                                        import_export_name(import),
+                                        &mut HashSet::new(),
+                                    )
+                                })
+                                .clone()
+                        };
+                        if let Some(namespace) = namespace {
                             let Some((_, other_content)) = self.cache.get(&cached_path) else {
                                 continue;
                             };
@@ -922,21 +996,38 @@ impl AccurateAnalyzer {
                                 continue;
                             };
                             for use_site in other_symbols.find_references_to(ns_symbol.symbol_id) {
-                                let Some((name, name_range)) =
-                                    member_after(&other_content, use_site.range.end)
-                                else {
-                                    continue;
-                                };
-                                if lands_on_sym(self.resolve_export_memo(&module, &name, &mut memo))
+                                let mut module = namespace.clone();
+                                let mut end = use_site.range.end;
+                                while let Some((name, name_range, expr_end)) =
+                                    member_step(&other_content, end)
                                 {
-                                    files_map.entry(cached_path.clone()).or_default().push(
-                                        SymbolLocation::new(
-                                            cached_path.clone(),
-                                            name_range,
-                                            sym.kind,
-                                            name,
-                                        ),
-                                    );
+                                    if lands_on_sym(
+                                        self.resolve_export_memo(&module, &name, &mut memo),
+                                    ) {
+                                        files_map.entry(cached_path.clone()).or_default().push(
+                                            SymbolLocation::new(
+                                                cached_path.clone(),
+                                                name_range,
+                                                sym.kind,
+                                                name,
+                                            ),
+                                        );
+                                        break;
+                                    }
+                                    let key = (module.clone(), name.clone());
+                                    let inner = ns_memo
+                                        .entry(key)
+                                        .or_insert_with(|| {
+                                            self.resolve_namespace(
+                                                &module,
+                                                &name,
+                                                &mut HashSet::new(),
+                                            )
+                                        })
+                                        .clone();
+                                    let Some(inner) = inner else { break };
+                                    module = inner;
+                                    end = expr_end;
                                 }
                             }
                             continue;
@@ -1600,21 +1691,163 @@ impl AccurateAnalyzer {
             return Some(self.follow_export(&path, &symbols, export, visited));
         }
 
-        // `export * from './x'` forwards every name except `default`.
-        if export_name != "default" {
-            for export in symbols.exports.iter().filter(|e| e.name == "*") {
-                let Some(source) = &export.re_export_from else {
-                    continue;
-                };
-                let Ok(target) = self.resolve_module(source, &path) else {
-                    continue;
-                };
-                if let Some(found) = self.resolve_export(&target, export_name, visited) {
-                    return Some(found);
-                }
+        // `export * from './x'` forwards every name except `default`. A name
+        // two of them forward to different bindings is ambiguous: TypeScript
+        // exports neither, so there is no answer.
+        if export_name == "default" {
+            return None;
+        }
+        let mut found: Option<ExportTarget> = None;
+        for export in symbols.exports.iter().filter(|e| e.name == "*") {
+            let Some(source) = &export.re_export_from else {
+                continue;
+            };
+            let Ok(target) = self.resolve_module(source, &path) else {
+                continue;
+            };
+            let Some(next) = self.resolve_export(&target, export_name, visited) else {
+                continue;
+            };
+            match &found {
+                None => found = Some(next),
+                Some(prev) if prev.same_binding(&next) => {}
+                Some(_) => return None,
             }
         }
+        found
+    }
 
+    /// The module `export_name` of the module at `module_path` is a
+    /// namespace of: `export * as name from './x'`, an exported
+    /// `import * as name`, or either forwarded by a re-export or `export *`.
+    /// None when the name is not a module namespace.
+    fn resolve_namespace(
+        &self,
+        module_path: &Path,
+        export_name: &str,
+        visited: &mut HashSet<(PathBuf, String)>,
+    ) -> Option<PathBuf> {
+        let path = self.canonical_path(module_path);
+        if !visited.insert((path.clone(), export_name.to_string())) {
+            return None;
+        }
+        let _ = self.ensure_indexed(&path);
+        let (symbols, _) = self.cache.get(&path)?;
+
+        if let Some(export) = symbols
+            .exports
+            .iter()
+            .find(|e| e.name == export_name && e.name != "*")
+        {
+            if let Some(source) = &export.re_export_from {
+                let target = self.resolve_module(source, &path).ok()?;
+                return match &export.local_name {
+                    // `export * as name from './x'`
+                    None => Some(self.canonical_path(&target)),
+                    // `export { ns as name } from './x'`
+                    Some(local) => self.resolve_namespace(&target, local, visited),
+                };
+            }
+            let symbol = export
+                .local_symbol_id
+                .and_then(|id| symbols.find_symbol_by_id(id))?;
+            return self.binding_namespace(&path, &symbols, symbol.symbol_id, visited);
+        }
+
+        if export_name == "default" {
+            return None;
+        }
+        let mut found: Option<PathBuf> = None;
+        for export in symbols.exports.iter().filter(|e| e.name == "*") {
+            let Some(source) = &export.re_export_from else {
+                continue;
+            };
+            let Ok(target) = self.resolve_module(source, &path) else {
+                continue;
+            };
+            let Some(next) = self.resolve_namespace(&target, export_name, visited) else {
+                continue;
+            };
+            match &found {
+                None => found = Some(next),
+                Some(prev) if *prev == next => {}
+                Some(_) => return None,
+            }
+        }
+        found
+    }
+
+    /// The module a binding of the file at `path` is a namespace of:
+    /// `import * as ns`, or an import of a name that is one.
+    fn binding_namespace(
+        &self,
+        path: &Path,
+        symbols: &FileSymbols,
+        symbol_id: u32,
+        visited: &mut HashSet<(PathBuf, String)>,
+    ) -> Option<PathBuf> {
+        let symbol = symbols.find_symbol_by_id(symbol_id)?;
+        let import = symbols.imports.iter().find(|i| {
+            i.local_name == symbol.name
+                && i.range.start <= symbol.range.start
+                && i.range.end >= symbol.range.end
+        })?;
+        let module = self.resolve_module(&import.module_specifier, path).ok()?;
+        if import.is_namespace {
+            return Some(self.canonical_path(&module));
+        }
+        self.resolve_namespace(&module, import_export_name(import), visited)
+    }
+
+    /// `ns.x` / `ns.sub.x` / `ns["x"]` where the name at `range` (or a
+    /// member expression ending in it) is read off a module namespace:
+    /// what that module exports under the name.
+    fn namespace_member_target(
+        &self,
+        path: &Path,
+        symbols: &FileSymbols,
+        content: &str,
+        range: ByteRange,
+    ) -> Option<ExportTarget> {
+        for reference in &symbols.references {
+            // The object starts the member expression at `range`, or ends
+            // before the name at `range`.
+            if reference.range.end > range.end
+                || (reference.range.end > range.start && reference.range.start < range.start)
+            {
+                continue;
+            }
+            // The member chain off this reference, up to the name at `range`.
+            let mut names = Vec::new();
+            let mut end = reference.range.end;
+            let reached = loop {
+                let Some((name, name_range, expr_end)) = member_step(content, end) else {
+                    break false;
+                };
+                if name_range.start >= range.end {
+                    break false;
+                }
+                names.push(name);
+                if name_range.end == range.end || expr_end == range.end {
+                    break true;
+                }
+                end = expr_end;
+            };
+            if !reached {
+                continue;
+            }
+            let mut visited = HashSet::new();
+            let Some(mut module) =
+                self.binding_namespace(path, symbols, reference.symbol_id, &mut visited)
+            else {
+                continue;
+            };
+            let (last, inner) = names.split_last()?;
+            for name in inner {
+                module = self.resolve_namespace(&module, name, &mut HashSet::new())?;
+            }
+            return self.resolve_export(&module, last, &mut HashSet::new());
+        }
         None
     }
 
@@ -2269,6 +2502,30 @@ enum ExportTarget {
     },
 }
 
+impl ExportTarget {
+    /// Whether two answers are the same binding (reached by two paths).
+    fn same_binding(&self, other: &ExportTarget) -> bool {
+        match (self, other) {
+            (
+                ExportTarget::Symbol { path, symbol },
+                ExportTarget::Symbol {
+                    path: other_path,
+                    symbol: other_symbol,
+                },
+            ) => path == other_path && symbol.symbol_id == other_symbol.symbol_id,
+            (
+                ExportTarget::Site { path, range, .. },
+                ExportTarget::Site {
+                    path: other_path,
+                    range: other_range,
+                    ..
+                },
+            ) => path == other_path && range == other_range,
+            _ => false,
+        }
+    }
+}
+
 /// The property read right after an expression that ends at `end`:
 /// `.name`, `?.name` or `["name"]`, with the property's range.
 fn member_after(content: &str, end: u32) -> Option<(String, ByteRange)> {
@@ -2319,6 +2576,20 @@ fn member_after(content: &str, end: u32) -> Option<(String, ByteRange)> {
         }
         _ => None,
     }
+}
+
+/// [`member_after`], with where the member expression ends: after the
+/// name, or after the `]` of `["name"]`.
+fn member_step(content: &str, end: u32) -> Option<(String, ByteRange, u32)> {
+    let (name, range) = member_after(content, end)?;
+    let expr_end = match content.as_bytes().get(range.end as usize) {
+        Some(b'"' | b'\'' | b'`') => {
+            let rest = content.get(range.end as usize..)?;
+            range.end + rest.find(']')? as u32 + 1
+        }
+        _ => range.end,
+    };
+    Some((name, range, expr_end))
 }
 
 /// The name an import binding asks its source module for.

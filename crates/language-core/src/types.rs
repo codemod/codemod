@@ -231,12 +231,19 @@ pub struct DefinitionOptions {
     /// If false, stop at the import statement.
     /// Default: true
     pub resolve_external: bool,
+    /// If true, keep going past local hops to the original declaration: a
+    /// use of an imported name past its import binding, and a plain alias
+    /// (`const y = x`, `const y = ns.x`) to what it aliases. Providers that
+    /// have no such hops ignore it.
+    /// Default: false
+    pub follow: bool,
 }
 
 impl Default for DefinitionOptions {
     fn default() -> Self {
         Self {
             resolve_external: true,
+            follow: false,
         }
     }
 }
@@ -244,16 +251,20 @@ impl Default for DefinitionOptions {
 impl DefinitionOptions {
     /// Create options that resolve external imports (default behavior).
     pub fn resolve() -> Self {
-        Self {
-            resolve_external: true,
-        }
+        Self::default()
     }
 
     /// Create options that stop at import statements.
     pub fn no_resolve() -> Self {
         Self {
             resolve_external: false,
+            follow: false,
         }
+    }
+
+    /// The same options, following local hops to the original declaration.
+    pub fn with_follow(self, follow: bool) -> Self {
+        Self { follow, ..self }
     }
 }
 
