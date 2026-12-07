@@ -108,6 +108,59 @@ pub struct ClassMemberFact {
     /// `Method` for methods, accessors and the constructor, `Property` for
     /// fields and parameter properties.
     pub kind: language_core::SymbolKind,
+    /// The declared type: a field's or parameter property's annotation, a
+    /// getter's return type. Member lookups read it to go on to the next
+    /// member (`this.repo.find`).
+    pub ty: Option<TypeRef>,
+}
+
+/// A declared type, as far as member lookups need it. Unions with
+/// `null`/`undefined` are recorded as the other member; any other union,
+/// and types that are not names or arrays, are [TypeRef::Unknown].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TypeRef {
+    /// A named type and its type arguments.
+    Named {
+        target: TypeTarget,
+        args: Vec<TypeRef>,
+    },
+    /// The type parameter at this position of the class, interface or alias
+    /// the type is written in (`T` of `class Box<T> { v: T }`).
+    Param(u32),
+    /// `T[]`, `Array<T>`, `ReadonlyArray<T>`.
+    Array(Box<TypeRef>),
+    /// Anything else: `any`, a union of two types, a function type.
+    Unknown,
+}
+
+/// What a named type names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TypeTarget {
+    /// A value binding: a class, or an import (which may name a type).
+    Binding(u32),
+    /// An interface or type alias declared in this file (index into
+    /// [FileFlow::type_decls]).
+    Decl(u32),
+}
+
+/// An interface or type alias.
+#[derive(Debug, Clone)]
+pub struct TypeDecl {
+    pub name: Name,
+    /// Where the name is written.
+    pub range: ByteRange,
+    pub kind: TypeDeclKind,
+}
+
+#[derive(Debug, Clone)]
+pub enum TypeDeclKind {
+    /// `interface I extends J { m(): void; p: Repo }`.
+    Interface {
+        members: Vec<ClassMemberFact>,
+        extends: Vec<TypeRef>,
+    },
+    /// `type R = Repo`.
+    Alias(TypeRef),
 }
 
 /// An import binding.
@@ -166,6 +219,14 @@ pub struct FileFlow {
     /// `other` -> `Svc`). Member lookups read it to find the class an
     /// annotated parameter or variable is an instance of; calls do not.
     pub type_names: FxHashMap<u32, u32>,
+    /// A binding -> its declared type (`repo: Repo | null`, `xs: Repo[]`,
+    /// `box: Box<Repo>`). Only member lookups read it, and only for a
+    /// receiver the values and [FileFlow::type_names] say nothing about.
+    pub binding_types: FxHashMap<u32, TypeRef>,
+    /// Interfaces and type aliases declared in the file.
+    pub type_decls: Vec<TypeDecl>,
+    /// Class node -> the types in its `implements` clause.
+    pub class_implements: FxHashMap<u32, Vec<TypeRef>>,
     /// Class node -> its `extends` expression's node.
     pub class_extends: FxHashMap<u32, u32>,
     /// `super` in `super(…)` and `super.m(…)`.
@@ -295,6 +356,20 @@ impl FileFlow {
                 .sum::<usize>()
             + map(self.this_class.capacity(), 8)
             + map(self.type_names.capacity(), 8)
+            + map(self.binding_types.capacity(), 4 + size_of::<TypeRef>())
+            + self.type_decls.capacity() * size_of::<TypeDecl>()
+            + self
+                .type_decls
+                .iter()
+                .map(|decl| match &decl.kind {
+                    TypeDeclKind::Interface { members, extends } => {
+                        members.capacity() * size_of::<ClassMemberFact>()
+                            + extends.capacity() * size_of::<TypeRef>()
+                    }
+                    TypeDeclKind::Alias(_) => 0,
+                })
+                .sum::<usize>()
+            + map(self.class_implements.capacity(), 32)
             + map(self.model_edges.capacity(), 8)
             + map(self.not_values.capacity(), 8)
             + names.iter().map(|name| name.len() + 16).sum::<usize>()

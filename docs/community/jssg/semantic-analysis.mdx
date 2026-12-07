@@ -207,6 +207,18 @@ declared `other: Svc`, or `new Sub().x`. `this` inside a nested `function` or an
 method isn't the instance, so those uses aren't counted. On such a use, `definition.get()` lands
 on the member, or on the inherited one a subclass's `this.x` means.
 
+**Declared types.** In TypeScript, a receiver's declared type is followed too, through members:
+`this.repo.find()` where `repo: Repo` is a field, a constructor parameter property or a getter's
+return type, and `svc.client.send()` through typed fields. A type can be nullable (`Repo | null`,
+optional `repo?: Repo`), a `type R = Repo` alias, a generic class's field (`box.v.find` with
+`box: Box<Repo>` and `class Box<T> { v: T }`), or an array (`xs[0].find`,
+`for (const r of xs) r.find()` with `xs: Repo[]`). These answer `definition.get()`,
+`references.get()`, `callGraph` callees and `via: "field"` data-flow steps. A receiver typed with
+an interface (`repo: IRepo`) lands on the interface's member; when exactly one class in the
+workspace `implements IRepo`, references of the interface's member include that class's member and
+its uses, and the other way round. A union of two classes, `any` and a type parameter with no
+argument give no answer rather than a guess.
+
 In workspace scope, `references.get()` on an exported declaration also finds uses in files that
 import it through barrels, plus the source-side name of each named re-export (`a` in
 `export { a as b } from "./a"`). An `export *` is followed but has no edge of its own. On a name

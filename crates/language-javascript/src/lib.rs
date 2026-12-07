@@ -54,6 +54,8 @@ mod oxc_adapter;
 mod property_flow_tests;
 mod provider;
 #[cfg(test)]
+mod receiver_type_tests;
+#[cfg(test)]
 mod through_values_tests;
 mod ts_api;
 mod vfs_fs;

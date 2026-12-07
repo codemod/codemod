@@ -4,9 +4,10 @@
 //! modules: an imported callee is resolved by the host, which is the same
 //! import/re-export resolution that answers go-to-definition.
 
-use crate::facts::{Accessor, CallFact, CalleeFact, ClassMemberFact, FileFlow, Name};
+use crate::facts::{Accessor, CallFact, CalleeFact, ClassMemberFact, FileFlow, Name, TypeDeclKind};
 use crate::once::BuildOnce;
 use crate::property::Scope;
+use crate::types;
 use language_core::{
     ByteRange, CallEdgeKind, CallGraphDirection, CallGraphEntry, CallGraphFile, CallGraphOptions,
     CallGraphResult, EntryPoint, FileFlowSteps, FlowDirection, FlowEdgeKind, FlowNodeKind,
@@ -884,12 +885,21 @@ pub fn member_of_call_result(
     }
 }
 
-/// A class member declaration a member access lands on.
+/// A class or interface member declaration a member access lands on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct DeclaredMember {
     path: PathBuf,
-    class: u32,
+    owner: MemberOwner,
     fact: ClassMemberFact,
+}
+
+/// What declares a member.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MemberOwner {
+    /// A class node.
+    Class(u32),
+    /// An interface (index into [FileFlow::type_decls]).
+    Interface(u32),
 }
 
 /// The member expression whose property is at `name_range` (`x` or `#x`
@@ -983,6 +993,23 @@ fn receiver_classes(
     for named in declared_type_names(flow, object) {
         origins(host, path, flow, named, &mut seen, &mut found);
     }
+    classes_of_origins(host, &found)
+}
+
+/// The classes a value may be an instance of (or be): a `new C()`, what
+/// holds one, the class itself.
+pub(crate) fn value_classes(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    node: u32,
+) -> Vec<(PathBuf, Arc<FileFlow>, u32)> {
+    let mut found = Vec::new();
+    origins(host, path, flow, node, &mut HashSet::new(), &mut found);
+    classes_of_origins(host, &found)
+}
+
+fn classes_of_origins(host: &dyn FlowHost, found: &[Origin]) -> Vec<(PathBuf, Arc<FileFlow>, u32)> {
     let mut classes: Vec<(PathBuf, Arc<FileFlow>, u32)> = Vec::new();
     let mut push = |found_path: &PathBuf, found_flow: &Arc<FileFlow>, class: u32| {
         if !classes
@@ -992,7 +1019,7 @@ fn receiver_classes(
             classes.push((found_path.clone(), Arc::clone(found_flow), class));
         }
     };
-    for origin in &found {
+    for origin in found {
         let Origin::Node(origin_path, origin_flow, node) = origin else {
             continue;
         };
@@ -1057,7 +1084,7 @@ fn declared_members(
         for fact in own {
             let declared = DeclaredMember {
                 path: path.to_path_buf(),
-                class,
+                owner: MemberOwner::Class(class),
                 fact: fact.clone(),
             };
             if !out.contains(&declared) {
@@ -1082,8 +1109,65 @@ fn declared_members(
     }
 }
 
+/// The declarations of `name` in an interface, else in the interfaces (or
+/// classes) it extends.
+fn interface_declared_members(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    decl: u32,
+    name: &str,
+    depth: u32,
+    out: &mut Vec<DeclaredMember>,
+) {
+    let TypeDeclKind::Interface { members, extends } = &flow.type_decls[decl as usize].kind else {
+        return;
+    };
+    let mut own = false;
+    for fact in members.iter().filter(|member| &*member.name == name) {
+        own = true;
+        let declared = DeclaredMember {
+            path: path.to_path_buf(),
+            owner: MemberOwner::Interface(decl),
+            fact: fact.clone(),
+        };
+        if !out.contains(&declared) {
+            out.push(declared);
+        }
+    }
+    if own || depth >= MAX_CLASS_DEPTH {
+        return;
+    }
+    for parent in extends {
+        match types::resolve(host, path, flow, parent, &[], 0) {
+            Some(types::Ty::Interface(p, f, d, _)) => {
+                interface_declared_members(host, &p, &f, d, name, depth + 1, out);
+            }
+            Some(types::Ty::Class(p, f, c, _)) => {
+                declared_members(host, &p, &f, c, name, depth + 1, out);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The declarations of `name` on a declared type.
+fn type_declared_members(host: &dyn FlowHost, ty: &types::Ty, name: &str) -> Vec<DeclaredMember> {
+    let mut out = Vec::new();
+    match ty {
+        types::Ty::Class(p, f, c, _) => declared_members(host, p, f, *c, name, 0, &mut out),
+        types::Ty::Interface(p, f, d, _) => {
+            interface_declared_members(host, p, f, *d, name, 0, &mut out);
+        }
+        types::Ty::Array(_) => {}
+    }
+    out
+}
+
 /// What a member access means: the class member declarations `name` has on
-/// the receiver's classes.
+/// the receiver's classes. When the values give no class, the receiver's
+/// declared type (`this.repo.find` with `repo: Repo`, `x: IRepo`,
+/// `box.v` with `box: Box<Repo>`): see [types::type_of].
 fn member_access_targets(
     host: &dyn FlowHost,
     path: &Path,
@@ -1093,7 +1177,13 @@ fn member_access_targets(
     name: &str,
 ) -> Vec<DeclaredMember> {
     let mut out = Vec::new();
-    for (class_path, class_flow, class) in receiver_classes(host, path, flow, member, object) {
+    let classes = receiver_classes(host, path, flow, member, object);
+    if classes.is_empty() {
+        if let Some(ty) = types::type_of(host, path, flow, object, 0) {
+            return type_declared_members(host, &ty, name);
+        }
+    }
+    for (class_path, class_flow, class) in classes {
         declared_members(host, &class_path, &class_flow, class, name, 0, &mut out);
     }
     out
@@ -1117,7 +1207,7 @@ pub fn class_member_definition(
     let first = targets.first()?;
     if targets
         .iter()
-        .any(|t| t.path != first.path || t.class != first.class)
+        .any(|t| t.path != first.path || t.owner != first.owner)
     {
         return None;
     }
@@ -1131,15 +1221,68 @@ pub fn class_member_definition(
     })
 }
 
-/// The member declared at `range` (its name, or inside it): the class and
-/// the declaration.
-fn class_member_declared_at(flow: &FileFlow, range: ByteRange) -> Option<(u32, ClassMemberFact)> {
-    flow.class_members.iter().find_map(|(class, members)| {
+/// The member declared at `range` (its name, or inside it): the class or
+/// interface, and the declaration.
+fn class_member_declared_at(
+    flow: &FileFlow,
+    range: ByteRange,
+) -> Option<(MemberOwner, ClassMemberFact)> {
+    let in_class = flow.class_members.iter().find_map(|(class, members)| {
         members
             .iter()
             .find(|member| range.is_within(&member.range))
-            .map(|member| (*class, member.clone()))
+            .map(|member| (MemberOwner::Class(*class), member.clone()))
+    });
+    in_class.or_else(|| {
+        flow.type_decls
+            .iter()
+            .enumerate()
+            .find_map(|(index, decl)| match &decl.kind {
+                TypeDeclKind::Interface { members, .. } => members
+                    .iter()
+                    .find(|member| range.is_within(&member.range))
+                    .map(|member| (MemberOwner::Interface(index as u32), member.clone())),
+                TypeDeclKind::Alias(_) => None,
+            })
     })
+}
+
+/// The members that answer for `target` too: for an interface's member,
+/// the member of the one class in the workspace that implements it; for a
+/// class's member, the member of each interface it implements that has no
+/// other implementation. Nothing when an interface has several.
+fn counterparts(host: &dyn FlowHost, target: &DeclaredMember) -> Vec<DeclaredMember> {
+    let mut out = Vec::new();
+    let name = &*target.fact.name;
+    match target.owner {
+        MemberOwner::Interface(decl) => {
+            if let [(p, f, c)] = types::implementers(host, &target.path, decl).as_slice() {
+                declared_members(host, p, f, *c, name, 0, &mut out);
+            }
+        }
+        MemberOwner::Class(class) => {
+            let Some(flow) = host.flow(&target.path) else {
+                return out;
+            };
+            for implemented in flow.class_implements.get(&class).into_iter().flatten() {
+                let Some(types::Ty::Interface(p, f, d, _)) =
+                    types::resolve(host, &target.path, &flow, implemented, &[], 0)
+                else {
+                    continue;
+                };
+                let implementers = types::implementers(host, &p, d);
+                let only_this = matches!(
+                    implementers.as_slice(),
+                    [(ip, _, ic)] if *ip == target.path && *ic == class
+                );
+                if only_this {
+                    interface_declared_members(host, &p, &f, d, name, 0, &mut out);
+                }
+            }
+        }
+    }
+    out.retain(|member| member != target);
+    out
 }
 
 /// Uses of the class member whose name is at `range` (a method, accessor,
@@ -1154,15 +1297,23 @@ pub fn class_member_references(
     range: ByteRange,
 ) -> Option<MemberReferences> {
     let flow = host.flow(path)?;
-    let (class, declared) = class_member_declared_at(&flow, range)?;
+    let (owner, declared) = class_member_declared_at(&flow, range)?;
     let target = DeclaredMember {
         path: path.to_path_buf(),
-        class,
+        owner,
         fact: declared.clone(),
     };
     let private = declared.name.starts_with('#');
     let bare = declared.name.trim_start_matches('#');
-    let mut found = Vec::new();
+    // An interface's member and its one implementation answer for each
+    // other: each other's uses, and the other declaration.
+    let others = counterparts(host, &target);
+    let mut found: Vec<(PathBuf, ByteRange)> = others
+        .iter()
+        .map(|other| (other.path.clone(), other.fact.range))
+        .collect();
+    let mut targets = others;
+    targets.push(target);
     for file in host.workspace_files() {
         let Some(content) = host.content(&file) else {
             continue;
@@ -1189,8 +1340,8 @@ pub fn class_member_references(
             if name != *declared.name {
                 continue;
             }
-            let targets = member_access_targets(host, &file, &file_flow, member, object, &name);
-            if targets.contains(&target) {
+            let lands_on = member_access_targets(host, &file, &file_flow, member, object, &name);
+            if lands_on.iter().any(|t| targets.contains(t)) {
                 // `#x` is one name in the syntax tree.
                 let start = if private { start - 1 } else { start };
                 let site = (file.clone(), ByteRange::new(start, end));
@@ -1527,6 +1678,27 @@ fn call_targets_with(
                 if functions.is_empty() && matches!(&**property, "call" | "apply") {
                     for origin in &found {
                         functions_of(host, origin, &mut functions);
+                    }
+                }
+                // `this.repo.find()` with `repo: Repo`, `svc.find()` with
+                // `svc: Svc | null`: the method of the declared class.
+                if functions.is_empty() && !call.is_jsx {
+                    if let Some(types::Ty::Class(p, f, class, _)) =
+                        types::type_of(host, path, flow, *object, 0)
+                    {
+                        let mut found = Vec::new();
+                        class_member(
+                            &p,
+                            &f,
+                            class,
+                            property,
+                            host,
+                            &mut HashSet::new(),
+                            &mut found,
+                        );
+                        for origin in &found {
+                            functions_of(host, origin, &mut functions);
+                        }
                     }
                 }
                 if typed && functions.is_empty() && !call.is_jsx {

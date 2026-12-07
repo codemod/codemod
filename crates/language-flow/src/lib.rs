@@ -8,6 +8,7 @@ pub mod once;
 pub mod property;
 pub mod query;
 pub mod summary;
+mod types;
 mod values;
 
 pub use facts::*;

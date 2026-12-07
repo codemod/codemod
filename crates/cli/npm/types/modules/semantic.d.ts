@@ -223,7 +223,13 @@ declare module "codemod:semantic" {
      * `new Model(d).save`), the member of what the call returns or builds,
      * when there is exactly one. On `this.x` in a class body, or `s.x` where
      * `s` holds a `new Svc()` or is declared `Svc`, the class member (or the
-     * inherited one it means).
+     * inherited one it means). TypeScript declared types go on through
+     * members: `this.repo.find` (`repo: Repo` a field, parameter property or
+     * getter), `Svc | null` and optional `s?: Svc`, a `type S = Svc` alias,
+     * `box.v` of `box: Box<Svc>` (`class Box<T> { v: T }`), `xs[0]` and
+     * `for (const s of xs)` with `xs: Svc[]`. An interface receiver
+     * (`s: ISvc`) lands on the interface's member. A union of two classes,
+     * `any` or a type parameter with no argument gives none.
      *
      * @example
      * ```ts
@@ -244,7 +250,11 @@ declare module "codemod:semantic" {
      * workspace scope. At a use (`add` in `add(1, 2)`), the uses of the
      * declaration it names. On a class member (field, method, accessor or
      * constructor parameter property), its `this.x` uses in the class and
-     * its subclasses and `s.x` where `s` is known to be an instance.
+     * its subclasses and `s.x` where `s` is known to be an instance,
+     * including through the declared types `definition` follows. An
+     * interface member and the member of the one class that implements the
+     * interface answer for each other (each other's uses, and the other
+     * declaration); with several implementations each keeps its own.
      */
     references: Lookup<SgNode, SgNode>;
     /**
@@ -618,7 +628,9 @@ declare module "codemod:semantic" {
    *   `o.p` and the stores into it elsewhere (`o.p = v`, a field initializer,
    *   an object literal's own property), when the receiver is known to be the
    *   same object: `this` in one class (and its subclasses), a receiver
-   *   declared as the class (`x: Svc`), a module-level binding or object.
+   *   declared as the class (`x: Svc`, `this.repo` with `repo: Repo`, and
+   *   the other declared types `symbols(lang).definition` follows), a
+   *   module-level binding or object.
    *   Unknown receivers (an untyped parameter, `any`) and computed keys
    *   (`o[k]`) do not link
    * - 'jsx-attribute' / 'jsx-child': the value is passed to a JSX element

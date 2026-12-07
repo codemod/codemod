@@ -94,6 +94,14 @@ jssg_test! {
 }
 
 jssg_test! {
+    name: receiver_types,
+    fixture: "typescript/receiver_types",
+    codemod: "ts_receiver_types.js",
+    targets: ["svc.ts", "repo.ts"],
+    scope: workspace,
+}
+
+jssg_test! {
     name: property_flow,
     fixture: "typescript/property_flow",
     codemod: "ts_property_flow.js",

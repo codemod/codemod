@@ -269,6 +269,7 @@ pub(crate) fn facts_from_semantic(semantic: &Semantic<'_>, content: &str) -> Fil
         in_edges: Vec::new(),
         by_span: FxHashMap::default(),
         names: FxHashSet::default(),
+        decl_by_symbol: FxHashMap::default(),
     };
     builder.collect_functions();
     builder.collect_bindings();
@@ -381,6 +382,9 @@ struct Builder<'s, 'a> {
     in_edges: Vec<Vec<(u32, FlowEdgeKind)>>,
     /// Node by range while building.
     by_span: FxHashMap<(u32, u32), u32>,
+    /// Interface or type alias symbol -> its index in
+    /// [`FileFlow::type_decls`].
+    decl_by_symbol: FxHashMap<u32, u32>,
     /// Names seen so far, so each distinct name is stored once.
     names: FxHashSet<Name>,
 }
@@ -1873,17 +1877,77 @@ impl<'s, 'a> Builder<'s, 'a> {
     /// bindings and expressions are known.
     fn collect_class_members(&mut self) {
         let nodes = self.semantic.nodes();
+        // Interfaces and aliases first: a type written anywhere may name one.
+        for node in nodes.iter() {
+            let ident = match node.kind() {
+                AstKind::TSInterfaceDeclaration(declaration) => &declaration.id,
+                AstKind::TSTypeAliasDeclaration(declaration) => &declaration.id,
+                _ => continue,
+            };
+            let symbol = ident.symbol_id().index() as u32;
+            if self.decl_by_symbol.contains_key(&symbol) {
+                continue;
+            }
+            let index = self.flow.type_decls.len() as u32;
+            self.decl_by_symbol.insert(symbol, index);
+            let name = self.intern(&ident.name);
+            self.flow.type_decls.push(TypeDecl {
+                name,
+                range: range_of(ident.span),
+                kind: TypeDeclKind::Alias(TypeRef::Unknown),
+            });
+        }
         for node in nodes.iter() {
             let id = node.id();
             match node.kind() {
+                AstKind::TSInterfaceDeclaration(declaration) => self.interface(declaration),
+                AstKind::TSTypeAliasDeclaration(declaration) => {
+                    let symbol = declaration.id.symbol_id().index() as u32;
+                    if let Some(&index) = self.decl_by_symbol.get(&symbol) {
+                        let ty =
+                            self.type_ref(&declaration.type_annotation, Some(declaration.span));
+                        self.flow.type_decls[index as usize].kind = TypeDeclKind::Alias(ty);
+                    }
+                }
+                AstKind::Class(class) => {
+                    let owner = Some(class.span);
+                    let implements: Vec<TypeRef> = class
+                        .implements
+                        .iter()
+                        .filter_map(|implemented| match &implemented.expression {
+                            TSTypeName::IdentifierReference(ident) => Some(self.named_type(
+                                ident,
+                                implemented.type_arguments.as_deref(),
+                                owner,
+                            )),
+                            _ => None,
+                        })
+                        .collect();
+                    if !implements.is_empty() {
+                        let class = self.node(class.span);
+                        self.flow.class_implements.insert(class, implements);
+                    }
+                }
                 AstKind::MethodDefinition(method) => {
-                    self.class_member(id, &method.key, language_core::SymbolKind::Method);
+                    let ty = if method.kind == MethodDefinitionKind::Get {
+                        let owner = self.enclosing_class(id);
+                        method
+                            .value
+                            .return_type
+                            .as_ref()
+                            .map(|annotation| self.type_ref(&annotation.type_annotation, owner))
+                    } else {
+                        None
+                    };
+                    self.class_member(id, &method.key, language_core::SymbolKind::Method, ty);
                 }
                 AstKind::PropertyDefinition(property) => {
-                    self.class_member(id, &property.key, language_core::SymbolKind::Property);
+                    let ty = self.annotation_in_class(id, property.type_annotation.as_deref());
+                    self.class_member(id, &property.key, language_core::SymbolKind::Property, ty);
                 }
                 AstKind::AccessorProperty(property) => {
-                    self.class_member(id, &property.key, language_core::SymbolKind::Property);
+                    let ty = self.annotation_in_class(id, property.type_annotation.as_deref());
+                    self.class_member(id, &property.key, language_core::SymbolKind::Property, ty);
                 }
                 AstKind::FormalParameter(parameter) => {
                     if let Some(ident) = parameter.pattern.get_binding_identifier() {
@@ -1891,7 +1955,11 @@ impl<'s, 'a> Builder<'s, 'a> {
                             || parameter.readonly
                             || parameter.r#override
                         {
-                            self.parameter_property(id, &ident.name, ident.span);
+                            let ty = self.annotation_in_class(
+                                id,
+                                parameter.pattern.type_annotation.as_deref(),
+                            );
+                            self.parameter_property(id, &ident.name, ident.span, ty);
                         }
                         self.type_name(ident.symbol_id(), &parameter.pattern);
                     }
@@ -1913,6 +1981,188 @@ impl<'s, 'a> Builder<'s, 'a> {
         }
     }
 
+    /// A member's annotation, whose type parameters are the class's.
+    fn annotation_in_class(
+        &mut self,
+        id: NodeId,
+        annotation: Option<&TSTypeAnnotation<'a>>,
+    ) -> Option<TypeRef> {
+        let annotation = annotation?;
+        let owner = self.enclosing_class(id);
+        Some(self.type_ref(&annotation.type_annotation, owner))
+    }
+
+    /// `interface I extends J { p: Repo; m(): void }`. Declarations of one
+    /// interface merge.
+    fn interface(&mut self, declaration: &TSInterfaceDeclaration<'a>) {
+        let symbol = declaration.id.symbol_id().index() as u32;
+        let Some(&index) = self.decl_by_symbol.get(&symbol) else {
+            return;
+        };
+        let owner = Some(declaration.span);
+        let (mut members, mut extends) = match std::mem::replace(
+            &mut self.flow.type_decls[index as usize].kind,
+            TypeDeclKind::Alias(TypeRef::Unknown),
+        ) {
+            TypeDeclKind::Interface { members, extends } => (members, extends),
+            TypeDeclKind::Alias(_) => (Vec::new(), Vec::new()),
+        };
+        for heritage in &declaration.extends {
+            if let Expression::Identifier(ident) = &heritage.expression {
+                extends.push(self.named_type(ident, heritage.type_arguments.as_deref(), owner));
+            }
+        }
+        for signature in &declaration.body.body {
+            let (key, computed, kind, ty) = match signature {
+                TSSignature::TSPropertySignature(property) => (
+                    &property.key,
+                    property.computed,
+                    language_core::SymbolKind::Property,
+                    property
+                        .type_annotation
+                        .as_ref()
+                        .map(|annotation| self.type_ref(&annotation.type_annotation, owner)),
+                ),
+                TSSignature::TSMethodSignature(method) => (
+                    &method.key,
+                    method.computed,
+                    language_core::SymbolKind::Method,
+                    if method.kind == TSMethodSignatureKind::Get {
+                        method
+                            .return_type
+                            .as_ref()
+                            .map(|annotation| self.type_ref(&annotation.type_annotation, owner))
+                    } else {
+                        None
+                    },
+                ),
+                _ => continue,
+            };
+            let Some(name) = (!computed).then(|| key.static_name()).flatten() else {
+                continue;
+            };
+            let name = self.intern(&name);
+            members.push(ClassMemberFact {
+                name,
+                range: range_of(key.span()),
+                kind,
+                ty,
+            });
+        }
+        self.flow.type_decls[index as usize].kind = TypeDeclKind::Interface { members, extends };
+    }
+
+    /// A type as member lookups see it (see [TypeRef]). `owner` is the
+    /// class, interface or alias whose type parameters may be named.
+    fn type_ref(&mut self, ty: &TSType<'a>, owner: Option<Span>) -> TypeRef {
+        match ty {
+            TSType::TSTypeReference(reference) => match &reference.type_name {
+                TSTypeName::IdentifierReference(ident) => {
+                    self.named_type(ident, reference.type_arguments.as_deref(), owner)
+                }
+                _ => TypeRef::Unknown,
+            },
+            TSType::TSArrayType(array) => {
+                TypeRef::Array(Box::new(self.type_ref(&array.element_type, owner)))
+            }
+            TSType::TSParenthesizedType(inner) => self.type_ref(&inner.type_annotation, owner),
+            TSType::TSTypeOperatorType(operator)
+                if operator.operator == TSTypeOperatorOperator::Readonly =>
+            {
+                self.type_ref(&operator.type_annotation, owner)
+            }
+            // `Repo | null | undefined`: Repo. Two other types: unknown.
+            TSType::TSUnionType(union) => {
+                let rest: Vec<&TSType<'a>> = union
+                    .types
+                    .iter()
+                    .filter(|member| {
+                        !matches!(
+                            member,
+                            TSType::TSNullKeyword(_)
+                                | TSType::TSUndefinedKeyword(_)
+                                | TSType::TSVoidKeyword(_)
+                        )
+                    })
+                    .collect();
+                match rest.as_slice() {
+                    [one] => self.type_ref(one, owner),
+                    _ => TypeRef::Unknown,
+                }
+            }
+            _ => TypeRef::Unknown,
+        }
+    }
+
+    fn named_type(
+        &mut self,
+        ident: &IdentifierReference<'a>,
+        arguments: Option<&TSTypeParameterInstantiation<'a>>,
+        owner: Option<Span>,
+    ) -> TypeRef {
+        let args: Vec<TypeRef> = arguments
+            .map(|arguments| {
+                arguments
+                    .params
+                    .iter()
+                    .map(|argument| self.type_ref(argument, owner))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let scoping = self.semantic.scoping();
+        let Some(symbol) = scoping.get_reference(ident.reference_id()).symbol_id() else {
+            // A global: only the array types mean something here.
+            return match (ident.name.as_str(), args.len()) {
+                ("Array" | "ReadonlyArray", 1) => TypeRef::Array(Box::new(
+                    args.into_iter().next().unwrap_or(TypeRef::Unknown),
+                )),
+                _ => TypeRef::Unknown,
+            };
+        };
+        if scoping
+            .symbol_flags(symbol)
+            .contains(SymbolFlags::TypeParameter)
+        {
+            return self.type_parameter(symbol, owner);
+        }
+        if let Some(&decl) = self.decl_by_symbol.get(&(symbol.index() as u32)) {
+            return TypeRef::Named {
+                target: TypeTarget::Decl(decl),
+                args,
+            };
+        }
+        match self.binding_for_symbol(symbol) {
+            Some(binding) => TypeRef::Named {
+                target: TypeTarget::Binding(binding),
+                args,
+            },
+            None => TypeRef::Unknown,
+        }
+    }
+
+    /// `T`: its position among `owner`'s type parameters. Unknown when it
+    /// is some other declaration's (a generic method's own `T`).
+    fn type_parameter(&self, symbol: SymbolId, owner: Option<Span>) -> TypeRef {
+        let Some(owner) = owner else {
+            return TypeRef::Unknown;
+        };
+        let nodes = self.semantic.nodes();
+        let declaration = self.semantic.scoping().symbol_declaration(symbol);
+        let list = nodes.parent_node(declaration);
+        let AstKind::TSTypeParameterDeclaration(parameters) = list.kind() else {
+            return TypeRef::Unknown;
+        };
+        if nodes.parent_node(list.id()).kind().span() != owner {
+            return TypeRef::Unknown;
+        }
+        let span = nodes.kind(declaration).span();
+        parameters
+            .params
+            .iter()
+            .position(|parameter| parameter.span == span)
+            .map_or(TypeRef::Unknown, |position| TypeRef::Param(position as u32))
+    }
+
     fn enclosing_class(&self, id: NodeId) -> Option<Span> {
         self.semantic
             .nodes()
@@ -1929,6 +2179,7 @@ impl<'s, 'a> Builder<'s, 'a> {
         name: &str,
         range: ByteRange,
         kind: language_core::SymbolKind,
+        ty: Option<TypeRef>,
     ) {
         let class = self.node(class_span);
         let name = self.intern(name);
@@ -1936,18 +2187,29 @@ impl<'s, 'a> Builder<'s, 'a> {
             .class_members
             .entry(class)
             .or_default()
-            .push(ClassMemberFact { name, range, kind });
+            .push(ClassMemberFact {
+                name,
+                range,
+                kind,
+                ty,
+            });
     }
 
-    fn class_member(&mut self, id: NodeId, key: &PropertyKey<'a>, kind: language_core::SymbolKind) {
+    fn class_member(
+        &mut self,
+        id: NodeId,
+        key: &PropertyKey<'a>,
+        kind: language_core::SymbolKind,
+        ty: Option<TypeRef>,
+    ) {
         let (Some(name), Some(class_span)) = (class_key(key), self.enclosing_class(id)) else {
             return;
         };
-        self.push_class_member(class_span, &name, range_of(key.span()), kind);
+        self.push_class_member(class_span, &name, range_of(key.span()), kind, ty);
     }
 
     /// `constructor(private repo: Repo)`: `repo` is a property too.
-    fn parameter_property(&mut self, id: NodeId, name: &str, span: Span) {
+    fn parameter_property(&mut self, id: NodeId, name: &str, span: Span, ty: Option<TypeRef>) {
         let nodes = self.semantic.nodes();
         let in_constructor = nodes
             .ancestors(id)
@@ -1971,24 +2233,30 @@ impl<'s, 'a> Builder<'s, 'a> {
                 name,
                 ByteRange::new(span.start, name_end),
                 language_core::SymbolKind::Property,
+                ty,
             );
         }
     }
 
-    /// `other: Svc`: record the binding `Svc` names.
+    /// `other: Svc`: record the binding `Svc` names, and the declared type.
     fn type_name(&mut self, symbol: SymbolId, pattern: &BindingPattern<'a>) {
         let Some(annotation) = &pattern.type_annotation else {
             return;
         };
+        let Some(binding) = self.binding_for_symbol(symbol) else {
+            return;
+        };
+        let ty = self.type_ref(&annotation.type_annotation, None);
+        if ty != TypeRef::Unknown {
+            self.flow.binding_types.insert(binding, ty);
+        }
         let TSType::TSTypeReference(reference) = &annotation.type_annotation else {
             return;
         };
         let TSTypeName::IdentifierReference(type_ident) = &reference.type_name else {
             return;
         };
-        if let (Some(binding), Some(named)) =
-            (self.binding_for_symbol(symbol), self.binding_of(type_ident))
-        {
+        if let Some(named) = self.binding_of(type_ident) {
             self.flow.type_names.insert(binding, named);
         }
     }

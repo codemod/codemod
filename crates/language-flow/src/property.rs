@@ -3,7 +3,10 @@
 //!
 //! "The same object" is decided by the receiver, never guessed:
 //! - `this` in a class body, a `new C()`, what holds one, or a binding
-//!   declared as `C` (`x: Svc`) is an instance of `C`. Stores and reads
+//!   declared as `C` (`x: Svc`, `x: Svc | null`, `type S = Svc`) is an
+//!   instance of `C`, and so is a member declared as `C` of one
+//!   (`this.repo` with `repo: Repo`, a generic `box.v` with
+//!   `box: Box<Repo>`) or an element of a `C[]`. Stores and reads
 //!   link along the `extends` chain: a store in a base class reaches reads in
 //!   its subclasses and the other way round, not across sibling classes.
 //!   Python's `self` (a method's first parameter) is the same.
@@ -361,6 +364,15 @@ fn receiver_owners(
     module_bindings(host, path, flow, object, &mut HashSet::new(), &mut bindings);
     for binding in bindings {
         push(&mut chains, vec![binding]);
+    }
+    // Nothing from the values: the receiver's declared class
+    // (`this.repo.items` with `repo: Repo`, `x: Repo | null`).
+    if chains.is_empty() && !is_static {
+        if let Some(crate::types::Ty::Class(class_path, class_flow, class, _)) =
+            crate::types::type_of(host, path, flow, object, 0)
+        {
+            chains.push(class_chain(host, &class_path, &class_flow, class));
+        }
     }
     chains
 }
