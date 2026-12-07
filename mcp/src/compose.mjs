@@ -11,7 +11,8 @@
 // - Bare names of the codemod modules (`step(...)`, `forEachFile(...)`, `parse(...)`) are imported
 //   when the code uses them without importing or declaring them.
 // - `repo.*` helpers (src/repo.ts) are inlined when used: helpers that call step() with a callback
-//   must live in the workflow file itself.
+//   must live in the workflow file itself. The lookups (grep, def, refs, callers, outline) are
+//   `repo` of codemod/workflow; the inlined wrappers add the git-ignored globs and the notices.
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
