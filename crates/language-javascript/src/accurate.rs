@@ -4339,4 +4339,39 @@ function other(o: any) { o.total; o.log(1); o.start; }
         // A parameter property is both the parameter and the field.
         assert_eq!(refs("start"), ["this.start", "this.start"]);
     }
+
+    /// `q = q.where(…)` written many times: each call's receiver may be the
+    /// result of every other one. Resolving them must not multiply (it was
+    /// n^8 walks: cal.com's bookings handler took minutes).
+    #[test]
+    fn callers_through_a_reassigned_query_builder() {
+        let dir = TempDir::new().unwrap();
+        let wheres = "  q = q.where(1);\n".repeat(30);
+        let source = format!(
+            "class Done {{ finish() {{}} }}\n\
+             class Query {{\n  where(x) {{ return this; }}\n  done() {{ return new Done(); }}\n}}\n\
+             export function build() {{\n  let q = new Query();\n{wheres}  const d = q.done();\n  d.finish();\n}}\n"
+        );
+        let path = dir.path().join("query.js");
+        fs::write(&path, &source).unwrap();
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        let callers = |name: &str| {
+            let result = analyzer
+                .call_graph(
+                    &path,
+                    &source,
+                    range_of(&source, name),
+                    CallGraphOptions {
+                        direction: language_core::CallGraphDirection::Callers,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            result.files.iter().map(|f| f.entries.len()).sum::<usize>()
+        };
+        assert_eq!(callers("where"), 30);
+        // q.done() still resolves through the chain, and so does what it returns.
+        assert_eq!(callers("done"), 1);
+        assert_eq!(callers("finish"), 1);
+    }
 }
