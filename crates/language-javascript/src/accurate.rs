@@ -476,11 +476,19 @@ impl AccurateAnalyzer {
 
         // Store in cache and mark as indexed before following imports, so
         // an import cycle (or another thread) finds this file done.
-        if let Some(flow) = flow {
+        let flow = flow.map(|flow| {
             self.flows
-                .insert(canonical.clone(), file_symbols.content_hash, flow);
-        }
+                .insert(canonical.clone(), file_symbols.content_hash, flow)
+        });
         self.cache.insert(canonical.clone(), file_symbols, content);
+        // The field links' index being built takes this file's lists now,
+        // while its facts are at hand.
+        if let Some(flow) = flow {
+            let properties = self.callers.properties();
+            if properties.collecting() {
+                properties.prime(&canonical, self.cache.content(&canonical), &flow);
+            }
+        }
         self.indexed_files.write().insert(canonical.clone());
         self.indexing_in_progress.write().remove(&canonical);
 

@@ -535,3 +535,103 @@ fn indexed_links_match_the_text_scan() {
         .collect();
     assert!(reads.contains(&"extra.ts".to_string()), "{reads:?}");
 }
+
+/// A subclass in another file, literals and a class that extends nothing
+/// with the same property names.
+const FAR: &str = r#"import { Svc } from "./svc";
+
+export class Far extends Svc {
+  look() { return this.limit; }
+}
+
+export class Plain {
+  limit = 7;
+  label: string;
+  show() { return this.limit + this.label; }
+  set(v: string) { this.label = v; }
+}
+
+export const local = { limit: 1, label: "x" };
+export function peek() { return local.limit; }
+export function make() { return { limit: 2 }.limit; }
+"#;
+
+/// A module with no imports.
+const LONE: &str =
+    "export const lone = { limit: 3 };\nexport function peekLone() { return lone.limit; }\n";
+
+#[test]
+fn primed_index_and_skipped_files_link_like_the_text_scan() {
+    let dir = workspace();
+    fs::write(dir.path().join("far.ts"), FAR).unwrap();
+    fs::write(dir.path().join("lone.ts"), LONE).unwrap();
+    let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+    let scan = NoIndex(&analyzer);
+    let found = |host: &dyn FlowHost, path: &Path, flow: &Arc<FileFlow>, node, backward| {
+        let mut found: Vec<(PathBuf, u32)> =
+            links(host, path, flow, node, backward, Scope::Workspace)
+                .into_iter()
+                .map(|(p, _, n)| (p, n))
+                .collect();
+        found.sort();
+        found
+    };
+    // The first query, from a file that imports nothing, builds the index
+    // while the rest of the workspace is parsed (its lists are primed).
+    let lone = analyzer.canonical(&dir.path().join("lone.ts"));
+    let lone_flow = analyzer.flow(&lone).unwrap();
+    let read = lone_flow
+        .nodes
+        .iter()
+        .rposition(|n| n.name.as_deref() == Some("limit"))
+        .unwrap() as u32;
+    let first = found(&analyzer, &lone, &lone_flow, read, true);
+    assert_eq!(first.len(), 1, "{first:?}");
+    let compare = |files: &[&str]| {
+        let mut linked: Vec<String> = Vec::new();
+        for file in files {
+            let path = analyzer.canonical(&dir.path().join(file));
+            let flow = analyzer.flow(&path).unwrap();
+            for node in 0..flow.nodes.len() as u32 {
+                for backward in [true, false] {
+                    // Twice: the second answer comes from the memo.
+                    for _ in 0..2 {
+                        let indexed = found(&analyzer, &path, &flow, node, backward);
+                        let scanned = found(&scan, &path, &flow, node, backward);
+                        assert_eq!(indexed, scanned, "{file} node {node} backward {backward}");
+                        for (p, _) in indexed {
+                            let to = p.file_name().unwrap().to_string_lossy().into_owned();
+                            linked.push(format!("{file}->{to}"));
+                        }
+                    }
+                }
+            }
+        }
+        linked
+    };
+    let files = [
+        "svc.ts",
+        "config.ts",
+        "other.ts",
+        "repo.ts",
+        "far.ts",
+        "lone.ts",
+    ];
+    let linked = compare(&files);
+    // A store in Svc reaches the subclass in far.ts; Plain and the
+    // literals there link among themselves.
+    assert!(linked.contains(&"svc.ts->far.ts".to_string()), "{linked:?}");
+    assert!(linked.contains(&"far.ts->far.ts".to_string()), "{linked:?}");
+
+    // An edit in the middle of the step: far.ts gets a subclass of Plain
+    // and a literal inside a function.
+    let edited = format!(
+        "{FAR}export class Near extends Plain {{ peek() {{ return this.limit; }} }}\n\
+         export function inner() {{ const o = {{ label: \"y\" }}; return o.label; }}\n"
+    );
+    fs::write(dir.path().join("far.ts"), &edited).unwrap();
+    analyzer
+        .process_file(&dir.path().join("far.ts"), &edited)
+        .unwrap();
+    compare(&files);
+}

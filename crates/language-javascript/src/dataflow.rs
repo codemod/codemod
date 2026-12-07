@@ -178,9 +178,10 @@ impl FlowCache {
             .is_some_and(|cached| cached.hash == content_hash)
     }
 
-    /// Keep facts built elsewhere (in the symbol pass's parse).
-    pub fn insert(&self, path: PathBuf, content_hash: u64, flow: FileFlow) {
-        self.keep(path, content_hash, Arc::new(flow));
+    /// Keep facts built elsewhere (in the symbol pass's parse); the facts
+    /// kept for that content.
+    pub fn insert(&self, path: PathBuf, content_hash: u64, flow: FileFlow) -> Arc<FileFlow> {
+        self.keep(path, content_hash, Arc::new(flow))
     }
 
     /// Store `flow` unless another thread stored facts for the same content
