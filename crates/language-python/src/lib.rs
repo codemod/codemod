@@ -43,6 +43,7 @@ mod entry_points;
 mod error;
 pub mod flow;
 mod flow_host;
+mod infer;
 mod modules;
 mod provider;
 mod ty;

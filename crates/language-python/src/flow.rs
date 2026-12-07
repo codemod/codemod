@@ -390,6 +390,9 @@ impl<'s> Builder<'s> {
     // ---- statements ----
 
     fn module(&mut self, body: &[Stmt]) {
+        let (stars, all) = crate::modules::star_facts(body);
+        self.flow.star_imports = stars;
+        self.flow.star_exports = all.map(|names| names.iter().map(|n| self.intern(n)).collect());
         self.push_scope(ScopeKind::Module, None, None);
         self.declare_block(body);
         self.statements(body);

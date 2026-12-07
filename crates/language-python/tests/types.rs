@@ -122,9 +122,10 @@ fn type_of_is_what_ty_infers() {
 }
 
 #[test]
-fn without_types_type_of_is_only_what_annotations_declare() {
+fn without_types_type_of_is_what_annotations_and_the_code_show() {
     let ws = Workspace::with_types(&[("repo.py", REPO), ("main.py", FIRST)], false);
-    assert_eq!(ws.type_of("main.py", "head"), None);
+    // An element of the annotated list.
+    assert_eq!(ws.type_of("main.py", "head").as_deref(), Some("Repo"));
     assert_eq!(
         ws.type_of("main.py", "repos").as_deref(),
         Some("list[Repo]")

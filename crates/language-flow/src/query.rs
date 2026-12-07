@@ -51,6 +51,12 @@ pub trait FlowHost: Sync {
     fn submodule(&self, _from: &Path, _specifier: &str, _name: &str) -> Option<String> {
         None
     }
+    /// Where a name the file `from` uses but does not bind is declared,
+    /// when one of its star imports (Python's `from m import *`) brings it
+    /// in: as for [`FlowHost::resolve_import`].
+    fn resolve_unbound(&self, _from: &Path, _name: &str) -> Option<(PathBuf, ByteRange)> {
+        None
+    }
     /// Every file a "who calls this" query has to look at.
     fn workspace_files(&self) -> Vec<PathBuf>;
     /// Why the module specifier (imported from the file from) could not be
@@ -512,6 +518,15 @@ pub(crate) fn origins(
                         // A CommonJS module imported with `import`.
                         let name = (import.name != "default").then_some(import.name.as_str());
                         commonjs_export(host, path, &import.module, name, seen, out);
+                    }
+                }
+                continue;
+            }
+            // A name no scope binds: what a star import brings in.
+            FlowNodeKind::Global if !flow.star_imports.is_empty() => {
+                if let Some(name) = node.name.as_deref() {
+                    if let Some((target, range)) = host.resolve_unbound(path, name) {
+                        origins_at(host, &target, range, seen, out);
                     }
                 }
                 continue;

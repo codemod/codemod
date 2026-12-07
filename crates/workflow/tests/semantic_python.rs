@@ -417,3 +417,70 @@ fn references_follow_an_import_alias() {
         "references of the alias should include the other importers: {refs:?}"
     );
 }
+
+/// An app whose packages sit under `api/`, not the workspace root, as when
+/// the app runs from `api/`: a blueprint assigned in a package
+/// `__init__.py`, and a module-level dict another package imports.
+fn api_app() -> Harness {
+    let h = Harness::new();
+    h.write("api/controllers/__init__.py", "");
+    h.write(
+        "api/controllers/console/__init__.py",
+        "from flask import Blueprint\n\nbp = Blueprint(\"console\", __name__)\n\nfrom . import leads\n",
+    );
+    h.write(
+        "api/controllers/console/leads.py",
+        "from controllers.console import bp\nfrom fields.conversation_fields import conversation_fields as fields\n\n@bp.route(\"/leads\")\ndef leads(conversation):\n    return marshal(conversation, fields)\n",
+    );
+    h.write("api/fields/__init__.py", "");
+    h.write(
+        "api/fields/conversation_fields.py",
+        "conversation_fields = {\n    \"id\": str,\n}\n",
+    );
+    h
+}
+
+#[test]
+fn definition_and_references_resolve_packages_under_a_subdirectory() {
+    let report = api_app().start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+function where(n) {
+  return `${n.getRoot().filename().split("/api/").pop()}:${n.range().start.line + 1}:${n.text()}`;
+}
+export default async function main() {
+  const defs = await step(forEachFile({ include: "api/controllers/console/leads.py" }, (file) => {
+    const { definition } = symbols("python");
+    const root = parse(file).root();
+    const use = root.find("bp.route").field("object");
+    const imported = root.find({ rule: { kind: "identifier", regex: "^bp$", inside: { kind: "import_from_statement", stopBy: "end" } } });
+    return [use, imported].map((n) => (definition.get(n) ?? []).map((e) => where(e.node)));
+  }));
+  const refs = await step(forEachFile({ include: "api/fields/conversation_fields.py" }, (file) => {
+    const { references } = symbols("python");
+    const name = parse(file).root().find({ rule: { kind: "identifier", regex: "^conversation_fields$" } });
+    return (references.get(name) ?? []).map((e) => where(e.node)).sort();
+  }));
+  return { defs: defs.outputs[0], refs: refs.outputs[0] };
+}
+"#,
+        Value::Null,
+    );
+    assert_eq!(
+        output(&report).unwrap(),
+        json!({
+            "defs": [
+                ["controllers/console/__init__.py:3:bp"],
+                ["controllers/console/__init__.py:3:bp"],
+            ],
+            "refs": [
+                "controllers/console/leads.py:2:conversation_fields",
+                "controllers/console/leads.py:2:fields",
+                "controllers/console/leads.py:6:fields",
+                "fields/conversation_fields.py:1:conversation_fields",
+            ],
+        })
+    );
+}

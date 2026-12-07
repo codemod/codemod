@@ -8,7 +8,7 @@
 
 use crate::entry_points::BuiltinEntryPoints;
 use crate::flow::build_file_flow;
-use crate::ty::TySession;
+use crate::ty::{split_top, TySession};
 use language_core::{
     ByteRange, CallGraphOptions, CallGraphResult, EntryPoint, EntryPointRule, FileSnapshot,
     FlowEdgeKind, FlowNodeKind, FlowOptions, FlowResult, FunctionEntry, FunctionRef,
@@ -17,12 +17,12 @@ use language_core::{
 use language_flow::query::{self, CallerIndexSlot, FlowHost, QueryKind};
 use language_flow::{CallFact, CalleeFact, FileFlow};
 use parking_lot::RwLock;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// Directories never searched for workspace files.
-const SKIPPED_DIRS: &[&str] = &[
+pub(crate) const SKIPPED_DIRS: &[&str] = &[
     ".git",
     ".hg",
     ".venv",
@@ -230,15 +230,31 @@ impl PyFlow {
         {
             return None;
         }
-        if let Some(found) = self.ty.as_ref().and_then(|ty| ty.type_at(&path, range)) {
-            return Some(found);
+        let from_ty = self.ty.as_ref().and_then(|ty| ty.type_at(&path, range));
+        // `Any` (a library's stub says so) says no more than Unknown, and an
+        // `Unknown` arm (`Unknown | None`) is a part ty could not work out:
+        // what the code shows fills those in.
+        let open = |found: &str| found == "Any" || split_top(found, " | ").contains(&"Unknown");
+        if let Some(found) = from_ty.as_ref().filter(|found| !open(found)) {
+            return Some(found.clone());
         }
-        let flow = self.flow(&path)?;
-        let node = flow.exact(range).or_else(|| flow.locate(range))?;
-        self.type_of_node(&path, &flow, node, 0)
+        let inferred = self.flow(&path).and_then(|flow| {
+            let node = flow.exact(range).or_else(|| flow.locate(range))?;
+            self.type_of_node(&path, &flow, node, 0)
+        });
+        match (from_ty, inferred) {
+            (Some(ty), Some(inferred)) if ty != "Any" => {
+                Some(crate::infer::fill_unknown(&ty, &inferred).unwrap_or(ty))
+            }
+            (ty, inferred) => inferred.or(ty),
+        }
     }
 
-    fn type_of_node(
+    /// The type the code shows for `node`: its annotation, a literal, a
+    /// workspace class, what a workspace function returns, an element of an
+    /// annotated collection, a well-known ORM call ([`crate::infer`]), or
+    /// what the binding it reads was assigned.
+    pub(crate) fn type_of_node(
         &self,
         path: &Path,
         flow: &Arc<FileFlow>,
@@ -274,6 +290,9 @@ impl PyFlow {
             }
             FlowNodeKind::Member => {
                 if let Some(found) = self.self_attribute_type(path, flow, node, depth) {
+                    return Some(found);
+                }
+                if let Some(found) = self.orm_type(path, flow, node) {
                     return Some(found);
                 }
             }
@@ -318,6 +337,11 @@ impl PyFlow {
                 });
             }
             FlowNodeKind::Call => {
+                // A well-known ORM call names its model: more than a
+                // library stub's `-> Any` or `-> T | None` says.
+                if let Some(found) = self.orm_type(path, flow, node) {
+                    return Some(found);
+                }
                 if let Some(call) = flow.call_by_node.get(&node) {
                     let call = &flow.calls[*call as usize];
                     for (target_path, target, via) in query::call_targets(self, path, flow, call) {
@@ -334,6 +358,13 @@ impl PyFlow {
                         }
                         if let Some(returns) = target_flow.declared_types.get(&function.node) {
                             return Some(returns.to_string());
+                        }
+                        if via != language_core::CallEdgeKind::Constructor {
+                            if let Some(returned) =
+                                self.returned_type(&target_path, &target_flow, target, depth)
+                            {
+                                return Some(returned);
+                            }
                         }
                     }
                     // A class with no `__init__` of its own.
@@ -352,6 +383,17 @@ impl PyFlow {
         for (source, edge) in &sources {
             if *edge == FlowEdgeKind::Read {
                 return self.type_of_node(path, flow, *source, depth + 1);
+            }
+        }
+        // `for x in xs` with `xs: list[Repo]`, `xs[0]`.
+        for (source, edge) in &sources {
+            if *edge == FlowEdgeKind::Element {
+                let element = self
+                    .type_of_node(path, flow, *source, depth + 1)
+                    .and_then(|collection| crate::infer::element_type(&collection));
+                if element.is_some() {
+                    return element;
+                }
             }
         }
         if fact.binding {
@@ -420,7 +462,12 @@ impl PyFlow {
     }
 
     /// The class a callee expression names, when it is a workspace class.
-    fn class_named(&self, path: &Path, flow: &Arc<FileFlow>, callee: u32) -> Option<String> {
+    pub(crate) fn class_named(
+        &self,
+        path: &Path,
+        flow: &Arc<FileFlow>,
+        callee: u32,
+    ) -> Option<String> {
         let found = self.type_of_node(path, flow, callee, 1)?;
         found
             .strip_prefix("type[")
@@ -581,6 +628,69 @@ impl PyFlow {
         paths
     }
 
+    /// The module one of `from`'s star imports brings `name` in from: the
+    /// later star import first, as Python binds them. Err when it is not
+    /// known: a star import whose module is not a workspace file comes
+    /// before any that brings the name in.
+    pub(crate) fn star_provider(&self, from: &Path, name: &str) -> Result<Option<PathBuf>, ()> {
+        self.star_provider_in(from, name, &mut HashSet::new())
+    }
+
+    fn star_provider_in(
+        &self,
+        from: &Path,
+        name: &str,
+        seen: &mut HashSet<PathBuf>,
+    ) -> Result<Option<PathBuf>, ()> {
+        if !seen.insert(from.to_path_buf()) {
+            return Ok(None);
+        }
+        let Some(flow) = self.flow(from) else {
+            return Ok(None);
+        };
+        for specifier in flow.star_imports.iter().rev() {
+            let Some(target) = self.module_path(from, specifier) else {
+                return Err(());
+            };
+            let Some(target_flow) = self.flow(&target) else {
+                return Err(());
+            };
+            if !crate::modules::star_brings(target_flow.star_exports.as_deref(), name) {
+                continue;
+            }
+            if target_flow.module_bindings.contains_key(name)
+                || self
+                    .star_provider_in(&target, name, seen)
+                    .ok()
+                    .flatten()
+                    .is_some()
+            {
+                return Ok(Some(target));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Where `name`, brought into `from` by a star import, is bound: the
+    /// binding in the module that has it, through `__init__` star
+    /// re-exports.
+    fn star_binding(
+        &self,
+        from: &Path,
+        name: &str,
+        seen: &mut HashSet<PathBuf>,
+    ) -> Option<(PathBuf, ByteRange)> {
+        if !seen.insert(from.to_path_buf()) {
+            return None;
+        }
+        let target = self.star_provider(from, name).ok()??;
+        let flow = self.flow(&target)?;
+        match flow.module_bindings.get(name) {
+            Some(binding) => Some((target, flow.nodes[*binding as usize].range)),
+            None => self.star_binding(&target, name, seen),
+        }
+    }
+
     pub(crate) fn module_file(base: &Path, parts: &[&str]) -> Option<PathBuf> {
         let mut path = base.to_path_buf();
         for part in parts {
@@ -674,8 +784,15 @@ impl FlowHost for PyFlow {
     ) -> Option<(PathBuf, ByteRange)> {
         let target = self.module_path(from, specifier)?;
         let flow = self.flow(&target)?;
-        let binding = flow.module_bindings.get(export_name)?;
-        Some((target, flow.nodes[*binding as usize].range))
+        match flow.module_bindings.get(export_name) {
+            Some(binding) => Some((target, flow.nodes[*binding as usize].range)),
+            // `from pkg import f` where pkg's `__init__` star-imports f.
+            None => self.star_binding(&target, export_name, &mut HashSet::new()),
+        }
+    }
+
+    fn resolve_unbound(&self, from: &Path, name: &str) -> Option<(PathBuf, ByteRange)> {
+        self.star_binding(from, name, &mut HashSet::new())
     }
 
     fn module_path(&self, from: &Path, specifier: &str) -> Option<PathBuf> {

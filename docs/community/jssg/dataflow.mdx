@@ -755,13 +755,46 @@ The same methods and lookups work on `.py` files, with `"python"` as the languag
 - Names are resolved with Python's scoping rules (module, function, class and comprehension
   scopes, `global`, `nonlocal`), not with a type checker.
 - Imports resolve to workspace files: `import a.b`, `from a import b`, relative imports
-  (`from .services import f`, `from . import services`) and re-exports from a package's
-  `__init__.py`. Installed packages are not looked into, so calls into them have no callee edge.
-- Types come from annotations only. A call on an annotated receiver resolves to the class's
+  (`from .services import f`, `from . import services`), re-exports from a package's
+  `__init__.py`, and `from m import *` (the names in `m`'s literal `__all__`, else those without
+  a leading `_`; the later star import wins a name two bring in). Installed packages are not
+  looked into, so calls into them have no callee edge.
+- Method calls resolve by annotations. A call on an annotated receiver resolves to the class's
   method: with `repo: OrderRepository`, `repo.find()` is `OrderRepository.find`. The same goes
   for return annotations (`def get_repo() -> OrderRepository`), annotated class attributes and
   `self.x = x` assigned in a method. `self.method()`, `super().method()` and `Class()` (its
-  `__init__`) resolve too. `types("python").typeOf` answers the annotation as written.
+  `__init__`) resolve too. `types("python").typeOf` answers the annotation as written, else
+  what ty (Ruff's type checker) infers, else the type the code shows (see below).
+- Where ty has no type, usually because the library a value comes from is not installed, or
+  only a stub that says `Any`, `typeOf` works the type out from the code:
+  - a call of a workspace function: its return annotation, else the types of the values it
+    returns (`Repo | None` when it can also `return` nothing). Not for generators or
+    `async def`.
+  - `x = Repo(…)`, `x = other`, and `self.x = param` read as `self.x`.
+  - `for x in xs` and `xs[0]` with `xs: list[Repo]` (also `Sequence`, `Iterable`, `set`,
+    `tuple[Repo, ...]`): `Repo`.
+  - well-known ORM calls whose model class is in the call, when that class is defined in the
+    workspace. Anything else stays unknown.
+
+  | Code | Type |
+  | --- | --- |
+  | `select(M)`, `.where(…)`, `.order_by(…)`, … | `Select[M]` |
+  | `session.scalar(select(M))`, `session.get(M, id)` | `M` |
+  | `session.scalars(select(M)).all()`, `session.execute(select(M)).scalars().all()` | `list[M]` |
+  | `session.scalars(…).first()` / `.one()`, `session.execute(…).scalar_one()` | `M` |
+  | `session.query(M).filter(…)` | `Query[M]` |
+  | `session.query(M).first()` / `.one()` / `.get(id)` | `M` |
+  | `session.query(M).all()` | `list[M]` |
+  | `M.objects.get(…)` / `.first()` / `.last()` / `.create(…)` | `M` |
+  | `M.objects.filter(…)` / `.exclude(…)` / `.all()` / `.order_by(…)` | `QuerySet[M]` |
+
+  A session is a value named like one (`db.session`, `session`, `self._session`) or annotated
+  `Session` / `AsyncSession`. `select` must be imported from `sqlalchemy` or `sqlmodel`.
+  `select(M.id)` (a column), `session.execute(select(M)).first()` (a row) and a model that is
+  not a workspace class have no type. These answers are inferred, not checked: `first()` and
+  `scalar()` give `M`, though they give `None` when no row matches. Where ty's answer has an
+  `Unknown` part (`Unknown | None` from a generic stub), the inferred type fills it in
+  (`Conversation | None`).
 - f-strings, `%` and `.format()` derive from their parts, so a request value is followed into
   `cursor.execute(f"…")` or SQLAlchemy's `text(f"…")`.
 - A decorator is a call of the decorator with the function: `@app.get("/")` and `@shared_task`
