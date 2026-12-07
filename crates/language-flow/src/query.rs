@@ -634,7 +634,8 @@ const MAX_RETURN_DEPTH: usize = 8;
 
 thread_local! {
     /// The calls returned_origins is resolving, on this thread.
-    static RETURNS_IN_PROGRESS: std::cell::RefCell<Vec<(PathBuf, u32)>> =
+    /// Each with the depth of its frame ([crate::walk::depth]).
+    static RETURNS_IN_PROGRESS: std::cell::RefCell<Vec<((PathBuf, u32), u32)>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -666,38 +667,45 @@ fn returned_origins(
     // back here: f()() inside f, chains of factories. Each call is entered
     // once per walk, and no deeper than MAX_RETURN_DEPTH.
     let key = (path.to_path_buf(), call_node);
-    let entered = RETURNS_IN_PROGRESS.with(|calls| {
-        let mut calls = calls.borrow_mut();
-        if calls.len() >= MAX_RETURN_DEPTH || calls.contains(&key) {
-            false
-        } else {
-            calls.push(key.clone());
+    let refused = RETURNS_IN_PROGRESS.with(|calls| {
+        let calls = calls.borrow();
+        if let Some((_, depth)) = calls.iter().find(|(k, _)| *k == key) {
+            crate::walk::cut_at(*depth);
             true
+        } else if calls.len() >= MAX_RETURN_DEPTH {
+            crate::walk::cut();
+            true
+        } else {
+            false
         }
     });
-    if !entered {
+    if refused {
         return;
     }
-    let targets = call_targets(host, path, flow, call);
-    for (target_path, target, _) in targets {
-        let Some(target_flow) = host.flow(&target_path) else {
-            continue;
-        };
-        let function_node = target_flow.functions[target as usize].node;
-        let mut returned: Vec<u32> = target_flow.in_edges[function_node as usize]
-            .iter()
-            .filter(|(_, edge)| *edge == FlowEdgeKind::Return)
-            .map(|(value, _)| *value)
-            .collect();
-        // `def get_repo() -> Repo`: what the declared return type may be.
-        if let Some(&declared) = target_flow.annotations.get(&function_node) {
-            returned.push(declared);
+    crate::walk::frame(|| {
+        RETURNS_IN_PROGRESS
+            .with(|calls| calls.borrow_mut().push((key.clone(), crate::walk::depth())));
+        let targets = call_targets(host, path, flow, call);
+        for (target_path, target, _) in targets {
+            let Some(target_flow) = host.flow(&target_path) else {
+                continue;
+            };
+            let function_node = target_flow.functions[target as usize].node;
+            let mut returned: Vec<u32> = target_flow.in_edges[function_node as usize]
+                .iter()
+                .filter(|(_, edge)| *edge == FlowEdgeKind::Return)
+                .map(|(value, _)| *value)
+                .collect();
+            // `def get_repo() -> Repo`: what the declared return type may be.
+            if let Some(&declared) = target_flow.annotations.get(&function_node) {
+                returned.push(declared);
+            }
+            for value in returned {
+                origins(host, &target_path, &target_flow, value, seen, out);
+            }
         }
-        for value in returned {
-            origins(host, &target_path, &target_flow, value, seen, out);
-        }
-    }
-    RETURNS_IN_PROGRESS.with(|calls| calls.borrow_mut().retain(|k| k != &key));
+        RETURNS_IN_PROGRESS.with(|calls| calls.borrow_mut().retain(|(k, _)| k != &key));
+    });
 }
 
 /// What a CommonJS module exports: `module.exports` as a whole (name

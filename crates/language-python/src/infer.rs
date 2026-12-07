@@ -13,14 +13,16 @@ use crate::flow_host::PyFlow;
 use crate::ty::split_top;
 use language_core::{FlowEdgeKind, FlowNodeKind};
 use language_flow::query::FlowHost;
+use language_flow::walk;
 use language_flow::{CallFact, CalleeFact, FileFlow};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 thread_local! {
-    /// The (file, node) ORM values being worked out on this thread.
-    static ORM_IN_PROGRESS: RefCell<Vec<(PathBuf, u32)>> = const { RefCell::new(Vec::new()) };
+    /// The (file, node) ORM values being worked out on this thread, each
+    /// with the depth of its frame ([walk::depth]).
+    static ORM_IN_PROGRESS: RefCell<Vec<((PathBuf, u32), u32)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// What an ORM value is, with its model class.
@@ -312,11 +314,12 @@ impl PyFlow {
         language_flow::query::class_value(self, path, flow, node)
     }
 
-    /// What the value at `node` is as an ORM value. Asking again for a
-    /// node already being worked out on this thread gives None: a value
-    /// built from itself in a loop (`session = session.get(…)`) goes round
-    /// through [`PyFlow::type_of_node`] (asked for the receiver's declared
-    /// type), which starts its own count, so `depth` alone does not end it.
+    /// What the value at `node` is as an ORM value. A node already being
+    /// worked out on this thread gives None: a value built from itself in
+    /// a loop (`session = session.get(…)`) comes back here through
+    /// [`PyFlow::type_of_node`] (asked for a receiver's declared type),
+    /// which starts its own count, so `depth` alone does not end it. Kept
+    /// for the rest of the walk ([`walk::kept`]).
     fn orm_value(
         &self,
         path: &Path,
@@ -325,28 +328,27 @@ impl PyFlow {
         depth: u32,
     ) -> Option<OrmValue> {
         if depth > 12 {
+            walk::cut();
             return None;
         }
         let key = (path.to_path_buf(), node);
-        let entered = ORM_IN_PROGRESS.with(|keys| {
-            let mut keys = keys.borrow_mut();
-            if keys.contains(&key) {
-                return false;
-            }
-            keys.push(key.clone());
-            true
-        });
-        if !entered {
+        let refused =
+            ORM_IN_PROGRESS.with(|keys| match keys.borrow().iter().find(|(k, _)| *k == key) {
+                Some((_, at)) => {
+                    walk::cut_at(*at);
+                    true
+                }
+                None => false,
+            });
+        if refused {
             return None;
         }
-        let found = self.orm_value_of(path, flow, node, depth);
-        ORM_IN_PROGRESS.with(|keys| {
-            let mut keys = keys.borrow_mut();
-            if let Some(at) = keys.iter().rposition(|k| *k == key) {
-                keys.remove(at);
-            }
-        });
-        found
+        walk::kept("orm value", path, node, || {
+            ORM_IN_PROGRESS.with(|keys| keys.borrow_mut().push((key.clone(), walk::depth())));
+            let found = self.orm_value_of(path, flow, node, depth);
+            ORM_IN_PROGRESS.with(|keys| keys.borrow_mut().retain(|(k, _)| *k != key));
+            found
+        })
     }
 
     fn orm_value_of(

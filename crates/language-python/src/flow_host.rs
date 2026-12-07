@@ -263,8 +263,23 @@ impl PyFlow {
         depth: u32,
     ) -> Option<String> {
         if depth > 8 {
+            language_flow::walk::cut();
             return None;
         }
+        // Kept for the rest of the walk: a chain of reassignments asks for
+        // each value's type once per way of reaching it.
+        language_flow::walk::kept("python type", path, node, || {
+            self.type_of_node_uncut(path, flow, node, depth)
+        })
+    }
+
+    fn type_of_node_uncut(
+        &self,
+        path: &Path,
+        flow: &Arc<FileFlow>,
+        node: u32,
+        depth: u32,
+    ) -> Option<String> {
         let content = self.content(path)?;
         let text = |range: ByteRange| content[range.start as usize..range.end as usize].to_string();
         if let Some(declared) = flow.declared_types.get(&node) {

@@ -12,10 +12,11 @@
 //! Only lookups that are unresolved by the values ask here, so answers that
 //! come from the values stay as they are.
 
-use crate::facts::{FileFlow, Name, TypeDeclKind, TypeRef, TypeTarget};
+use crate::facts::{CallFact, FileFlow, Name, TypeDeclKind, TypeRef, TypeTarget};
 use crate::query::{
     call_targets_untyped, origins, parent_classes, value_classes, FlowHost, Origin, MAX_CLASS_DEPTH,
 };
+use crate::walk;
 use language_core::{CallEdgeKind, FlowEdgeKind, FlowNodeKind};
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -79,31 +80,42 @@ fn awaited(ty: Ty) -> Ty {
     }
 }
 
+/// A call (true) or function (false) node whose result type is being worked out.
+type ResultKey = (PathBuf, u32, bool);
+
 thread_local! {
     /// The calls and functions whose result types are being worked out, on
     /// this thread: a call's type can need the call again (`a = b.m()`,
     /// `b = a.n()`, recursive functions).
-    static RESULTS_IN_PROGRESS: RefCell<Vec<(PathBuf, u32, bool)>> =
+    /// Each with the depth of its frame ([walk::depth]).
+    static RESULTS_IN_PROGRESS: RefCell<Vec<(ResultKey, u32)>> =
         const { RefCell::new(Vec::new()) };
 }
 
 /// Run `f` unless `key` is already being worked out, or too many are.
 fn once_on_stack<T>(key: (PathBuf, u32, bool), f: impl FnOnce() -> Option<T>) -> Option<T> {
-    let entered = RESULTS_IN_PROGRESS.with(|keys| {
-        let mut keys = keys.borrow_mut();
-        if keys.len() >= MAX_TYPE_DEPTH as usize || keys.contains(&key) {
-            false
-        } else {
-            keys.push(key.clone());
+    let refused = RESULTS_IN_PROGRESS.with(|keys| {
+        let keys = keys.borrow();
+        if let Some((_, depth)) = keys.iter().find(|(k, _)| *k == key) {
+            walk::cut_at(*depth);
             true
+        } else if keys.len() >= MAX_TYPE_DEPTH as usize {
+            walk::cut();
+            true
+        } else {
+            false
         }
     });
-    if !entered {
+    if refused {
         return None;
     }
-    let result = f();
-    RESULTS_IN_PROGRESS.with(|keys| keys.borrow_mut().retain(|k| k != &key));
-    result
+    walk::frame(|| {
+        RESULTS_IN_PROGRESS.with(|keys| keys.borrow_mut().push((key.clone(), walk::depth())));
+        let result = f();
+        RESULTS_IN_PROGRESS.with(|keys| keys.borrow_mut().retain(|(k, _)| k != &key));
+        result
+    })
+    .0
 }
 
 /// Where a named type is declared.
@@ -130,6 +142,7 @@ pub(crate) fn resolve(
     depth: u32,
 ) -> Option<Ty> {
     if depth > MAX_TYPE_DEPTH {
+        walk::cut();
         return None;
     }
     match ty {
@@ -174,6 +187,7 @@ fn locate(
     depth: u32,
 ) -> Option<Home> {
     if depth > MAX_TYPE_DEPTH {
+        walk::cut();
         return None;
     }
     if let Some(import) = flow.imports.get(&binding) {
@@ -210,6 +224,7 @@ fn locate(
 /// The type of member `name` (or `#name`) of a value of type `owner`.
 pub(crate) fn member_type(host: &dyn FlowHost, owner: &Ty, name: &str, depth: u32) -> Option<Ty> {
     if depth > MAX_TYPE_DEPTH {
+        walk::cut();
         return None;
     }
     match owner.for_member(name)? {
@@ -271,6 +286,7 @@ fn class_member_type(
         return single(found);
     }
     if depth >= MAX_CLASS_DEPTH.min(MAX_TYPE_DEPTH) {
+        walk::cut();
         return None;
     }
     // Inherited: `class RepoBox extends Box<Repo>` gives the parent its
@@ -301,6 +317,7 @@ fn static_member_type(
     depth: u32,
 ) -> Option<Ty> {
     if depth > MAX_TYPE_DEPTH {
+        walk::cut();
         return None;
     }
     let own: Vec<_> = flow
@@ -363,6 +380,7 @@ fn call_result(
     depth: u32,
 ) -> Option<Ty> {
     if depth > MAX_TYPE_DEPTH {
+        walk::cut();
         return None;
     }
     let call = &flow.calls[*flow.call_by_node.get(&node)? as usize];
@@ -375,7 +393,25 @@ fn call_result(
             _ => None,
         };
     }
-    once_on_stack((path.to_path_buf(), node, true), || {
+    // Kept for the rest of the walk: a chain of calls on values built by
+    // calls asks for each one's result once per way of reaching it.
+    walk::kept("call result", path, node, || {
+        once_on_stack((path.to_path_buf(), node, true), || {
+            call_result_of(host, path, flow, node, call, depth)
+        })
+    })
+}
+
+/// [call_result], worked out.
+fn call_result_of(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    node: u32,
+    call: &CallFact,
+    depth: u32,
+) -> Option<Ty> {
+    {
         let targets = call_targets_untyped(host, path, flow, call);
         if targets.is_empty() {
             // `Repo()` of a class with no constructor of its own (Python).
@@ -403,7 +439,7 @@ fn call_result(
             found.push(function_result(host, &target_path, function, depth + 1)?);
         }
         single(found)
-    })
+    }
 }
 
 /// What a function returns: its declared return type, else the one type
@@ -412,6 +448,7 @@ fn call_result(
 /// function. None for a generator, or when one return has no type.
 fn function_result(host: &dyn FlowHost, path: &Path, function: u32, depth: u32) -> Option<Ty> {
     if depth > MAX_TYPE_DEPTH {
+        walk::cut();
         return None;
     }
     let flow = host.flow(path)?;
@@ -503,6 +540,7 @@ pub(crate) fn type_of(
     depth: u32,
 ) -> Option<Ty> {
     if depth > MAX_TYPE_DEPTH {
+        walk::cut();
         return None;
     }
     let mut found: Vec<Ty> = Vec::new();

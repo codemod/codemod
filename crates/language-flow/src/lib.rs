@@ -10,6 +10,7 @@ pub mod query;
 pub mod summary;
 mod types;
 mod values;
+pub mod walk;
 
 pub use facts::*;
 pub use query::{CallerIndex, CallerIndexSlot, FlowHost, QueryKind};
