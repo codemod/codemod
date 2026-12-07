@@ -53,6 +53,7 @@ fn slot(flow: &FileFlow, node: u32, key: &str, awaited: bool, depth: u8) -> Slot
                 ObjectPart::Member(name, value) if &**name == key => Slot::Present(*value),
                 ObjectPart::Member(..) => Slot::Absent,
                 ObjectPart::Spread(source) => slot(flow, *source, key, false, depth - 1),
+                ObjectPart::Arguments(tuple) => arguments_slot(flow, *tuple, key, depth - 1),
                 ObjectPart::Unknown => Slot::Unknown,
             };
             if !matches!(found, Slot::Absent) {
@@ -100,6 +101,30 @@ fn slot(flow: &FileFlow, node: u32, key: &str, awaited: bool, depth: u8) -> Slot
             }
         }
     }
+}
+
+fn arguments_slot(flow: &FileFlow, tuple: u32, key: &str, depth: u8) -> Slot {
+    let Some(tuple) = local_value(flow, tuple, depth) else {
+        return Slot::Unknown;
+    };
+    if flow.nodes[tuple as usize].kind != FlowNodeKind::Expression
+        || flow.unstable_shapes.contains(&tuple)
+    {
+        return Slot::Unknown;
+    }
+    let Some(elements) = flow.array_elements.get(&tuple) else {
+        return Slot::Unknown;
+    };
+    for element in elements.iter().rev() {
+        let Some(value) = element else {
+            return Slot::Unknown;
+        };
+        let found = slot(flow, *value, key, true, depth - 1);
+        if !matches!(found, Slot::Absent) {
+            return found;
+        }
+    }
+    Slot::Absent
 }
 
 fn local_return(flow: &FileFlow, node: u32) -> Option<(u32, bool)> {
@@ -169,12 +194,22 @@ pub fn index(flow: &mut FileFlow) {
             let uncertain = match mutation.kind {
                 MutationKind::PropertyWrite | MutationKind::Update | MutationKind::Delete => true,
                 MutationKind::Escape => !copy_calls.contains(&mutation.range),
+                // A borrowed tuple can be reordered or extended by a method
+                // call, even when its binding isn't reassigned.
+                MutationKind::MethodCall => has_awaited_tuple,
                 _ => false,
             };
-            if uncertain {
-                if let Some(value) = local_value(flow, mutation.binding, MAX_DEPTH) {
-                    flow.unstable_shapes.insert(value);
-                }
+            if !uncertain {
+                continue;
+            }
+            let Some(value) = local_value(flow, mutation.binding, MAX_DEPTH) else {
+                continue;
+            };
+            if mutation.kind != MutationKind::MethodCall
+                || (flow.nodes[value as usize].kind == FlowNodeKind::Expression
+                    && flow.array_elements.contains_key(&value))
+            {
+                flow.unstable_shapes.insert(value);
             }
         }
     }

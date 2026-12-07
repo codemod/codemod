@@ -395,6 +395,8 @@ pub struct FileFlow {
 pub enum ObjectPart {
     Member(Name, u32),
     Spread(u32),
+    /// A tuple spread into the argument list, not into an object literal.
+    Arguments(u32),
     Unknown,
 }
 

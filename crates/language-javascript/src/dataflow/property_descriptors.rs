@@ -69,10 +69,24 @@ impl<'s, 'a> Builder<'s, 'a> {
                     _ => Vec::new(),
                 }
             };
+            let values = self.descriptor_values(&definition);
             if owners.is_empty() {
+                // A descriptor on a plain parameter is a store on the
+                // caller's object, not a property of all matching parameters.
+                // Reuse the shared-allocation index, and don't infer an
+                // effect from configurable descriptors on an unknown target.
+                if definition.getter
+                    && !definition.configurable
+                    && matches!(definition.target, Expression::Identifier(target)
+                        if self.binding_of(target).is_some_and(|binding|
+                            self.flow.nodes[binding as usize].kind == FlowNodeKind::Parameter))
+                {
+                    for value in values {
+                        self.note_binding_store(definition.target, definition.name, value);
+                    }
+                }
                 continue;
             }
-            let values = self.descriptor_values(&definition);
             let name = self.intern(definition.name);
             for owner in owners {
                 self.flow
@@ -164,10 +178,11 @@ impl<'s, 'a> Builder<'s, 'a> {
                     contents = Some((&property.value, name == "get"));
                 }
                 "configurable" => {
-                    configurable = matches!(
-                        property.value.get_inner_expression(),
-                        Expression::BooleanLiteral(value) if value.value
-                    );
+                    let Expression::BooleanLiteral(value) = property.value.get_inner_expression()
+                    else {
+                        return None;
+                    };
+                    configurable = value.value;
                 }
                 "enumerable" | "writable" | "set" => {}
                 _ => return None,
@@ -247,7 +262,9 @@ impl<'s, 'a> Builder<'s, 'a> {
                     .then(|| self.lazy_getter_value(getter.body.as_deref()?, definition.name))
                     .flatten(),
             ),
-            Expression::ArrowFunctionExpression(getter) if !getter.r#async => (getter.span, None),
+            Expression::ArrowFunctionExpression(getter) if !getter.r#async => {
+                (getter.span, self.lazy_local_getter_value(&getter.body))
+            }
             _ => return Vec::new(),
         };
         let node = self.node(span);
@@ -262,6 +279,56 @@ impl<'s, 'a> Builder<'s, 'a> {
             values.push(self.node(value));
         }
         values
+    }
+
+    /// A closed-over, initially empty cache with exactly one write:
+    /// `cache ??= build(); return cache`. Other initialization or rebinding
+    /// would make the returned value ambiguous.
+    fn lazy_local_getter_value(&self, body: &FunctionBody<'a>) -> Option<(Span, Span)> {
+        let [Statement::ExpressionStatement(store), Statement::ReturnStatement(ret)] =
+            body.statements.as_slice()
+        else {
+            return None;
+        };
+        let Expression::AssignmentExpression(store) = store.expression.get_inner_expression()
+        else {
+            return None;
+        };
+        if !matches!(
+            store.operator,
+            AssignmentOperator::LogicalNullish | AssignmentOperator::LogicalOr
+        ) {
+            return None;
+        }
+        let AssignmentTarget::AssignmentTargetIdentifier(target) = &store.left else {
+            return None;
+        };
+        let argument = ret.argument.as_ref()?;
+        let Expression::Identifier(read) = argument.get_inner_expression() else {
+            return None;
+        };
+        let scoping = self.semantic.scoping();
+        let symbol = scoping.get_reference(target.reference_id()).symbol_id()?;
+        if scoping.get_reference(read.reference_id()).symbol_id()? != symbol
+            || scoping
+                .get_resolved_references(symbol)
+                .filter(|reference| reference.is_write())
+                .count()
+                != 1
+        {
+            return None;
+        }
+        let AstKind::VariableDeclarator(decl) = self
+            .semantic
+            .nodes()
+            .kind(scoping.symbol_declaration(symbol))
+        else {
+            return None;
+        };
+        (decl.init.is_none()
+            && decl.span.end <= body.span.start
+            && decl.id.get_binding_identifier().is_some())
+        .then_some((argument.span(), store.right.span()))
     }
 
     /// A configurable getter can replace itself with a data property:
