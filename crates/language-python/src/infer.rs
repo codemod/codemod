@@ -14,8 +14,14 @@ use crate::ty::split_top;
 use language_core::{FlowEdgeKind, FlowNodeKind};
 use language_flow::query::FlowHost;
 use language_flow::{CallFact, CalleeFact, FileFlow};
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+thread_local! {
+    /// The (file, node) ORM values being worked out on this thread.
+    static ORM_IN_PROGRESS: RefCell<Vec<(PathBuf, u32)>> = const { RefCell::new(Vec::new()) };
+}
 
 /// What an ORM value is, with its model class.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -306,6 +312,11 @@ impl PyFlow {
         language_flow::query::class_value(self, path, flow, node)
     }
 
+    /// What the value at `node` is as an ORM value. Asking again for a
+    /// node already being worked out on this thread gives None: a value
+    /// built from itself in a loop (`session = session.get(…)`) goes round
+    /// through [`PyFlow::type_of_node`] (asked for the receiver's declared
+    /// type), which starts its own count, so `depth` alone does not end it.
     fn orm_value(
         &self,
         path: &Path,
@@ -316,6 +327,35 @@ impl PyFlow {
         if depth > 12 {
             return None;
         }
+        let key = (path.to_path_buf(), node);
+        let entered = ORM_IN_PROGRESS.with(|keys| {
+            let mut keys = keys.borrow_mut();
+            if keys.contains(&key) {
+                return false;
+            }
+            keys.push(key.clone());
+            true
+        });
+        if !entered {
+            return None;
+        }
+        let found = self.orm_value_of(path, flow, node, depth);
+        ORM_IN_PROGRESS.with(|keys| {
+            let mut keys = keys.borrow_mut();
+            if let Some(at) = keys.iter().rposition(|k| *k == key) {
+                keys.remove(at);
+            }
+        });
+        found
+    }
+
+    fn orm_value_of(
+        &self,
+        path: &Path,
+        flow: &Arc<FileFlow>,
+        node: u32,
+        depth: u32,
+    ) -> Option<OrmValue> {
         let fact = &flow.nodes[node as usize];
         match fact.kind {
             FlowNodeKind::Call => {

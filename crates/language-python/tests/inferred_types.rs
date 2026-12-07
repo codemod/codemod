@@ -586,3 +586,22 @@ fn a_function_that_also_returns_nothing_may_give_none() {
         Some("Repo | None")
     );
 }
+
+const LOOPED: &str = "\
+def walk(node, session):
+    while node:
+        node = node.parent()
+    for _ in range(3):
+        session = session.get(node)
+    return node, session
+";
+
+/// A value built from itself in a loop (`node = node.parent()`) has no
+/// type to find, and asking does not go round forever.
+#[test]
+fn a_value_built_from_itself_in_a_loop_ends() {
+    let files = [("walk.py", LOOPED)];
+    check(&files, "walk.py", "node = ", "node.parent()", None);
+    check(&files, "walk.py", "return", "node", None);
+    check(&files, "walk.py", "session = ", "session.get(node)", None);
+}
