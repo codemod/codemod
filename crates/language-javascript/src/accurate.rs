@@ -4138,6 +4138,128 @@ export function fromNew(secret) {\n\
         }
     }
 
+    #[test]
+    fn constructor_installed_descriptors_resolve_instance_receivers() {
+        let dir = TempDir::new().unwrap();
+        let content = r#"
+class Base { execute() { return 42; } }
+class Child extends Base {}
+class Other { execute() { return 99; } }
+function invoke(receiver) { return receiver.execute(); }
+function forward(receiver) { return invoke(receiver); }
+
+class Data {
+  constructor() { Object.defineProperty(this, "slot", { value: new Child() }); }
+}
+new Data().slot.execute();
+class Getter {
+  constructor() { Object.defineProperty(this, "slot", { get() { return new Child(); } }); }
+}
+new Getter().slot.execute();
+class Arrow {
+  constructor() { Object.defineProperty(this, "slot", { get: () => new Child() }); }
+}
+new Arrow().slot.execute();
+
+function install(unused, target) {
+  Object.defineProperty(target, "slot", {
+    configurable: true,
+    get() {
+      const slot = new Child();
+      Object.defineProperty(this, "slot", { value: slot });
+      return this.slot;
+    }
+  });
+}
+class Lazy { constructor() { install(null, this); } }
+new Lazy().slot.execute();
+forward(new Lazy().slot);
+
+class StaticOnly {}
+Object.defineProperty(StaticOnly, "slot", { value: new Child() });
+new StaticOnly().slot.execute();
+Lazy.slot.execute();
+class Unrelated { constructor() { install(this, {}); } }
+new Unrelated().slot.execute();
+class Dynamic {
+  constructor(name) { Object.defineProperty(this, name, { value: new Other() }); }
+}
+new Dynamic(configuredName).slot.execute();
+class Shadowed {
+  constructor(Object) { Object.defineProperty(this, "slot", { value: new Other() }); }
+}
+new Shadowed(customObject).slot.execute();
+class WrongReturn {
+  constructor() {
+    Object.defineProperty(this, "slot", {
+      configurable: true,
+      get() {
+        Object.defineProperty(this, "different", { value: new Other() });
+        return this.slot;
+      }
+    });
+  }
+}
+new WrongReturn().slot.execute();
+class NonConfigurable {
+  constructor() {
+    Object.defineProperty(this, "slot", {
+      get() {
+        Object.defineProperty(this, "slot", { value: new Other() });
+        return this.slot;
+      }
+    });
+  }
+}
+new NonConfigurable().slot.execute();
+"#;
+        for ext in ["js", "ts"] {
+            let path = dir.path().join(format!("descriptors.{ext}"));
+            fs::write(&path, content).unwrap();
+            let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+            for (call, expected) in [
+                ("new Data().slot.execute()", true),
+                ("new Getter().slot.execute()", true),
+                ("new Arrow().slot.execute()", true),
+                ("new Lazy().slot.execute()", true),
+                ("receiver.execute()", true),
+                ("new StaticOnly().slot.execute()", false),
+                ("Lazy.slot.execute()", false),
+                ("new Unrelated().slot.execute()", false),
+                ("new Dynamic(configuredName).slot.execute()", false),
+                ("new Shadowed(customObject).slot.execute()", false),
+                ("new WrongReturn().slot.execute()", false),
+                ("new NonConfigurable().slot.execute()", false),
+            ] {
+                let result = analyzer
+                    .call_graph(
+                        &path,
+                        content,
+                        range_of(content, call),
+                        CallGraphOptions::default(),
+                    )
+                    .unwrap();
+                let definitions: Vec<_> = result
+                    .files
+                    .iter()
+                    .flat_map(|file| &file.entries)
+                    .filter(|entry| entry.resolved)
+                    .map(|entry| &content[entry.range.start as usize..entry.range.end as usize])
+                    .collect();
+                assert_eq!(
+                    definitions,
+                    if expected {
+                        vec!["() { return 42; }"]
+                    } else {
+                        vec![]
+                    },
+                    "{ext}: {call}"
+                );
+            }
+            fs::remove_file(path).unwrap();
+        }
+    }
+
     /// Next.js dynamic segments (`[id]`, `[[...slug]]`) and type-position
     /// `import("m")` are module references. A file under a bracket dir must
     /// show up as an importer and as an importee, and

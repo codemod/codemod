@@ -1578,6 +1578,7 @@ fn member_origins(
     match origin {
         Origin::Instance(path, flow, class) => {
             let before = out.len();
+            descriptor_member(host, path, flow, *class, property, seen, out);
             class_member(path, flow, *class, property, host, seen, out);
             if out.len() == before {
                 class_signature(host, origin, path, flow, *class, property, 0, out);
@@ -1665,6 +1666,17 @@ fn member_origins(
                         if let Origin::Node(class_path, class_flow, class_node) = class {
                             if class_flow.nodes[*class_node as usize].kind == FlowNodeKind::Class {
                                 let before = out.len();
+                                if constructed.is_some_and(|call| call.is_new) {
+                                    descriptor_member(
+                                        host,
+                                        class_path,
+                                        class_flow,
+                                        *class_node,
+                                        property,
+                                        seen,
+                                        out,
+                                    );
+                                }
                                 class_member(
                                     class_path,
                                     class_flow,
@@ -2066,6 +2078,30 @@ fn accessor_or_value(
     }
 }
 
+/// Properties defined on this class's instances, not on the constructor.
+/// Also keep looking through ordinary members: the constructor may install
+/// a descriptor only on some paths.
+fn descriptor_member(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    class: u32,
+    property: &str,
+    seen: &mut HashSet<(PathBuf, u32)>,
+    out: &mut Vec<Origin>,
+) {
+    for (name, value) in flow
+        .class_descriptor_values
+        .get(&class)
+        .into_iter()
+        .flatten()
+    {
+        if &**name == property {
+            origins(host, path, flow, *value, seen, out);
+        }
+    }
+}
+
 /// A class's method, or the value of its field, else the nearest one up
 /// its `extends` chain.
 fn class_member(
@@ -2240,6 +2276,11 @@ pub(crate) fn invocations(
                             );
                         }
                     } else {
+                        if flow.class_receivers.get(object) == Some(&(class, false)) {
+                            descriptor_member(
+                                host, path, flow, class, property, &mut seen, &mut found,
+                            );
+                        }
                         class_member(path, flow, class, property, host, &mut seen, &mut found);
                     }
                 }
