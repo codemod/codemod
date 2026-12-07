@@ -401,6 +401,19 @@ fn range_of(span: Span) -> ByteRange {
     ByteRange::new(span.start, span.end)
 }
 
+/// The module a type-position `import("m")` names, when the argument is a
+/// string literal. A template or a computed argument is not a module.
+fn string_type_specifier(argument: &TSType<'_>) -> Option<String> {
+    let TSType::TSLiteralType(literal) = argument else {
+        return None;
+    };
+    let TSLiteral::StringLiteral(string) = &literal.literal else {
+        return None;
+    };
+    let module = string.value.to_string();
+    (!module.is_empty()).then_some(module)
+}
+
 impl<'s, 'a> Builder<'s, 'a> {
     /// The facts, in their compact form: edges in one array per direction,
     /// the range index as a sorted array, no spare capacity.
@@ -414,6 +427,7 @@ impl<'s, 'a> Builder<'s, 'a> {
         flow.calls.shrink_to_fit();
         flow.mutations.shrink_to_fit();
         flow.loops.shrink_to_fit();
+        flow.type_imports.shrink_to_fit();
         flow.fn_by_node.shrink_to_fit();
         flow.call_by_node.shrink_to_fit();
         flow.bytes = flow.estimate_bytes(&self.names);
@@ -1173,6 +1187,13 @@ impl<'s, 'a> Builder<'s, 'a> {
         for node in nodes.iter() {
             self.collect_members(node);
             let kind = node.kind();
+            // `type X = import("m").Foo` is a type, so it is not a value
+            // and `classify` drops it. It is still a module reference.
+            if let AstKind::TSImportType(import) = kind {
+                if let Some(module) = string_type_specifier(&import.argument) {
+                    self.flow.type_imports.push((range_of(import.span), module));
+                }
+            }
             match kind {
                 AstKind::ForStatement(_)
                 | AstKind::ForInStatement(_)

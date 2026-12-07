@@ -173,7 +173,8 @@ declare module "codemod:semantic" {
    * `imports` and `importers` are keyed by a file's root node
    * (`parse(file).root()`) and land on root nodes: the workspace modules a
    * file imports (installed packages left out), and the files that import
-   * it, statically, dynamically or in test mocks. Crawl `importers` for
+   * it, statically (including type-position `import("m")`), dynamically
+   * or in test mocks. Crawl `importers` for
    * every file that depends on a module, directly or not.
    *
    * `{ root }` narrows the answers to files under a directory of the target.
