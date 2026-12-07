@@ -196,6 +196,28 @@ fn references_of_a_name_reach_the_files_that_star_import_it() {
 }
 
 #[test]
+fn references_asked_again_give_the_same_answer_and_follow_an_edit() {
+    let ws = Ws::new(&shapes(), "shapes/circle.py");
+    let first = ws.references("shapes/circle.py", "area", 1);
+    assert_eq!(first, ["main.py:4", "shapes/circle.py:3"]);
+    // Asked again (the importer uses and import bindings kept): the same.
+    assert_eq!(ws.references("shapes/circle.py", "area", 1), first);
+    assert_eq!(
+        ws.references("shapes/circle.py", "perimeter", 0),
+        ["shapes/circle.py:6"]
+    );
+    // main.py uses area once more: the kept answers are dropped.
+    let main = ws.root.join("main.py");
+    let edited = "from shapes import *\n\ndef run():\n    area(2)\n    area(5)\n    side(3)\n";
+    std::fs::write(&main, edited).unwrap();
+    ws.provider.notify_file_processed(&main, edited).unwrap();
+    assert_eq!(
+        ws.references("shapes/circle.py", "area", 1),
+        ["main.py:4", "main.py:5", "shapes/circle.py:3"]
+    );
+}
+
+#[test]
 fn callees_and_callers_follow_a_star_import() {
     let ws = Ws::new(&shapes(), "main.py");
     assert_eq!(

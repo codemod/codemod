@@ -318,7 +318,7 @@ impl RuffSemanticProvider {
             }
             more.push((declared_in.clone(), declared_at));
         }
-        more.extend(modules.importer_uses(&declared_in, &name));
+        more.extend(modules.importer_uses(&declared_in, &name).iter().cloned());
 
         // A use a star import brings in from elsewhere is not one.
         let lands_here = |path: &Path, at: ByteRange| {

@@ -49,14 +49,31 @@ struct ImportersIndex {
     unparsed: Vec<UnparsedFile>,
 }
 
-/// The provider's module state: the importers table.
+/// What `importer_uses` found for a module's name.
+type ImporterUses = Arc<Vec<(PathBuf, ByteRange)>>;
+
+/// A file's import bindings and the content they were read from.
+type ReadAliases = (Arc<str>, Arc<ImportAliases>);
+
+/// The provider's module state: the importers table, and what references
+/// queries keep between calls: each file's import bindings (by the content
+/// they were read from) and the importer uses of each name asked about.
 #[derive(Default)]
 pub(crate) struct PyModules {
     importers: RwLock<Option<Arc<ImportersIndex>>>,
+    aliases: RwLock<HashMap<PathBuf, ReadAliases>>,
+    uses: RwLock<HashMap<(PathBuf, String), ImporterUses>>,
 }
 
 impl PyModules {
+    /// A file changed: uses found so far may be stale.
+    pub(crate) fn changed(&self) {
+        self.uses.write().clear();
+    }
+
     pub(crate) fn clear(&self) {
+        self.aliases.write().clear();
+        self.uses.write().clear();
         *self.importers.write() = None;
     }
 }
@@ -336,11 +353,26 @@ where
     /// h]` or `from pkg import m`, and uses of `x` brought in by `from m
     /// import *`. A module that re-exports the name (a package `__init__`,
     /// a star import) passes it on to its own importers.
-    pub(crate) fn importer_uses(&self, module: &Path, name: &str) -> Vec<(PathBuf, ByteRange)> {
+    pub(crate) fn importer_uses(&self, module: &Path, name: &str) -> ImporterUses {
+        let module = self.flow.canonical(module);
+        let key = (module, name.to_string());
+        if let Some(found) = self.flow.modules.uses.read().get(&key) {
+            return Arc::clone(found);
+        }
+        let found = Arc::new(self.find_importer_uses(&key.0, name));
+        self.flow
+            .modules
+            .uses
+            .write()
+            .insert(key, Arc::clone(&found));
+        found
+    }
+
+    fn find_importer_uses(&self, module: &Path, name: &str) -> Vec<(PathBuf, ByteRange)> {
         // Enough for long re-export chains; a real program has few hops.
         const MAX_MODULES: usize = 256;
         let index = self.index();
-        let module = self.flow.canonical(module);
+        let module = module.to_path_buf();
         let mut queue = vec![(module.clone(), name.to_string())];
         let mut done: HashSet<(PathBuf, String)> = HashSet::new();
         let mut out: Vec<(PathBuf, ByteRange)> = Vec::new();
@@ -370,19 +402,36 @@ where
         out
     }
 
+    /// Every import binding in `file` (at `content`), parsed once per
+    /// content. None when the file does not parse.
+    fn import_aliases(&self, file: &Path, content: &Arc<str>) -> Option<Arc<ImportAliases>> {
+        if let Some((read, aliases)) = self.flow.modules.aliases.read().get(file) {
+            if Arc::ptr_eq(read, content) || **read == **content {
+                return Some(Arc::clone(aliases));
+            }
+        }
+        let parsed = ruff_python_parser::parse_module(content).ok()?;
+        let mut imports = ImportAliases::default();
+        imports.visit_body(&parsed.syntax().body);
+        let imports = Arc::new(imports);
+        self.flow.modules.aliases.write().insert(
+            file.to_path_buf(),
+            (Arc::clone(content), Arc::clone(&imports)),
+        );
+        Some(imports)
+    }
+
     /// The uses of `name` of the module `target` in `file`, which imports it.
     fn uses_in(&self, file: &Path, target: &Path, name: &str) -> Uses {
         let mut uses = Uses::default();
         let (Some(content), Some(flow)) = ((self.read)(file), self.flow.flow(file)) else {
             return uses;
         };
-        let Ok(parsed) = ruff_python_parser::parse_module(&content) else {
+        let Some(imports) = self.import_aliases(file, &content) else {
             return uses;
         };
         let resolves_to_target =
             |specifier: &str| self.resolve_module(file, specifier).as_deref() == Some(target);
-        let mut imports = ImportAliases::default();
-        imports.visit_body(&parsed.syntax().body);
         for alias in &imports.0 {
             let node = flow.exact(byte_range(alias.binding.range));
             let module_level = node.is_some()

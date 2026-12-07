@@ -145,6 +145,7 @@ impl PyFlow {
         };
         self.files.write().insert(path, cached);
         self.callers.clear();
+        self.modules.changed();
         self.builtin.invalidate();
     }
 
