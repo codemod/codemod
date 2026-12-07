@@ -1,6 +1,6 @@
-mod builders;
 #[cfg(feature = "native")]
 pub(crate) mod analysis;
+mod builders;
 pub mod check;
 #[cfg(feature = "native")]
 pub mod commit;
