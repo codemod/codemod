@@ -1,11 +1,13 @@
 //! Bounded JavaScript argument and property projections. The input table is
-//! seeded from syntax-resolved calls and bind captures, without following
-//! parameters. This keeps caller discovery out of its own dependency graph.
+//! seeded from syntax-resolved calls and bind captures, then extended with
+//! two bounded relays. Caller discovery never depends on its own index.
 
-use crate::facts::{BoundEntriesSource, FileFlow, Name};
+use crate::aggregates::{local_value, MAX_DEPTH};
+use crate::facts::{BoundEntriesSource, CallFact, CalleeFact, FileFlow, Name};
 use crate::once::BuildOnce;
 use crate::query::{
-    bind_invocations, invocations, object_entry, origins, ArgumentSite, FlowHost, Origin,
+    bind_argument_invocations, bind_invocations, bind_receiver, invocations, object_entry, origins,
+    receiver_member_invocations, ArgumentMode, ArgumentSite, BoundCall, FlowHost, Origin,
     DEFAULT_MAX_CALLERS,
 };
 use language_core::{FlowEdgeKind, FlowNodeKind};
@@ -66,8 +68,8 @@ pub(crate) fn with_parameter_projection(f: impl FnOnce()) {
     f();
 }
 
-/// Initial, syntax-resolved invocations only. This intentionally does not
-/// discover more inputs from the parameter-derived callees it enables.
+/// The bounded input table, built without asking general parameter-derived
+/// call resolution to find more callers.
 #[derive(Default)]
 struct IncomingIndex {
     sites: FxHashMap<(PathBuf, u32), Vec<IncomingSite>>,
@@ -81,58 +83,114 @@ struct IncomingSite {
     receiver: Option<ArgumentSite>,
 }
 
+impl IncomingSite {
+    fn at(
+        path: &Path,
+        flow: &FileFlow,
+        call: &CallFact,
+        bound: BoundCall,
+        mode: ArgumentMode,
+    ) -> Option<Self> {
+        let receiver = bound.receiver_at(path, call, mode);
+        let args = match (bound.args, mode.args(flow, call)) {
+            (Some(mut bound), Some(actual)) if call.arg_names.is_empty() => {
+                bound.extend(actual.iter().map(|&node| ArgumentSite {
+                    path: path.to_path_buf(),
+                    node,
+                }));
+                bound
+            }
+            _ => Vec::new(),
+        };
+        (receiver.is_some() || !args.is_empty()).then_some(Self { args, receiver })
+    }
+}
+
+type Incoming = ((PathBuf, u32), IncomingSite);
+
+#[derive(Default)]
+struct DeferredInputs {
+    receiver_calls: Vec<(u32, u32)>,
+    parameter_binds: Vec<(u32, u32, u32)>,
+}
+
+fn bind_parameter(host: &dyn FlowHost, flow: &FileFlow, call: &CallFact) -> Option<(u32, u32)> {
+    let object = bind_receiver(host, flow, call)?;
+    // A parked bind is not evidence of an invocation or its receiver.
+    // An escaping bound callback may be invoked by the receiving code.
+    let call_node = flow.exact(call.range)?;
+    if !flow.out_edges[call_node as usize]
+        .iter()
+        .any(|(_, via)| *via == FlowEdgeKind::Argument)
+    {
+        return None;
+    }
+    let binding = local_value(flow, object, MAX_DEPTH)?;
+    let fact = &flow.nodes[binding as usize];
+    if fact.kind != FlowNodeKind::Parameter
+        || flow.parameter_properties.contains_key(&binding)
+        || flow.variadic.contains_key(&binding)
+    {
+        return None;
+    }
+    fact.function.zip(fact.index)
+}
+
 impl IncomingIndex {
     fn build(host: &dyn FlowHost, only: Option<&Path>) -> Self {
         let contribution = |path: &Path| {
             let Some(flow) = host.flow(path) else {
-                return (Vec::new(), false);
+                return (Vec::new(), false, DeferredInputs::default());
             };
+            let mut deferred = DeferredInputs::default();
             let calls = crate::query::receiver::lexical(|| {
                 without_parameter_inputs(|| {
                     let mut found = Vec::new();
-                    for call in &flow.calls {
+                    for (id, call) in flow.calls.iter().enumerate() {
                         if call.is_jsx {
                             continue;
                         }
-                        let site = |node| ArgumentSite {
-                            path: path.to_path_buf(),
-                            node,
-                        };
+                        if let CalleeFact::Member { object, property } = &call.callee {
+                            if let Some(owner) = flow
+                                .explicit_this
+                                .get(object)
+                                .filter(|_| !call.is_new && !property.starts_with('#'))
+                            {
+                                deferred.receiver_calls.push((id as u32, *owner));
+                            }
+                        }
                         for (target, function, _, bound, mode) in
                             invocations(host, path, &flow, call, false)
                         {
-                            let receiver = bound.receiver_at(path, call, mode);
-                            let args = match (bound.args, mode.args(&flow, call)) {
-                                (Some(mut bound), Some(actual)) if call.arg_names.is_empty() => {
-                                    bound.extend(actual.iter().copied().map(site));
-                                    bound
-                                }
-                                _ => Vec::new(),
-                            };
-                            if receiver.is_some() || !args.is_empty() {
-                                found.push(((target, function), IncomingSite { args, receiver }));
+                            if let Some(input) = IncomingSite::at(path, &flow, call, bound, mode) {
+                                found.push(((target, function), input));
                             }
                         }
                         if call.arg_names.is_empty() {
+                            if let Some((function, position)) = bind_parameter(host, &flow, call) {
+                                deferred
+                                    .parameter_binds
+                                    .push((id as u32, function, position));
+                            }
                             for (target, function, bound) in
                                 bind_invocations(host, path, &flow, call)
                             {
-                                if let Some(args) = bound.args.filter(|args| !args.is_empty()) {
-                                    found.push((
-                                        (target, function),
-                                        IncomingSite {
-                                            args,
-                                            receiver: None,
-                                        },
-                                    ));
-                                }
+                                Self::push_bind(
+                                    &mut found,
+                                    target,
+                                    function,
+                                    BoundCall {
+                                        receiver: None,
+                                        ..bound
+                                    },
+                                );
                             }
                         }
                     }
                     found
                 })
             });
-            (calls, !flow.binding_stores.is_empty())
+            (calls, !flow.binding_stores.is_empty(), deferred)
         };
         let mut files =
             only.map_or_else(|| host.workspace_files(), |path| vec![path.to_path_buf()]);
@@ -144,10 +202,14 @@ impl IncomingIndex {
             files.par_iter().map(|path| contribution(path)).collect()
         };
         let mut writers = Vec::new();
+        let mut deferred = Vec::new();
         let mut index = Self::from_sites(files.iter().zip(contributions).flat_map(
-            |(path, (calls, writes))| {
+            |(path, (calls, writes, inputs))| {
                 if writes {
                     writers.push(path.clone());
+                }
+                if !inputs.receiver_calls.is_empty() || !inputs.parameter_binds.is_empty() {
+                    deferred.push((path.clone(), inputs));
                 }
                 calls
             },
@@ -156,8 +218,76 @@ impl IncomingIndex {
             .into_iter()
             .filter_map(|path| Some((path.clone(), host.content(&path)?)))
             .collect();
+        index.index_deferred_inputs(host, &deferred);
         index.index_object_stores(host, &writers);
         index
+    }
+
+    /// One explicit receiver relay and then one callback bind. Each pass
+    /// uses only concrete sites from the preceding pass, not a recursive
+    /// caller search or a workspace fixed point.
+    fn index_deferred_inputs(
+        &mut self,
+        host: &dyn FlowHost,
+        deferred: &[(PathBuf, DeferredInputs)],
+    ) {
+        crate::query::receiver::lexical(|| {
+            without_parameter_inputs(|| {
+                let mut sites = Vec::new();
+                for (path, pending) in deferred {
+                    let Some(flow) = host.flow(path) else {
+                        continue;
+                    };
+                    for &(id, owner) in &pending.receiver_calls {
+                        let call = &flow.calls[id as usize];
+                        let CalleeFact::Member { property, .. } = &call.callee else {
+                            continue;
+                        };
+                        for receiver in self.arguments(host, path, owner, None) {
+                            for (target, function, bound) in
+                                receiver_member_invocations(host, &receiver, property)
+                            {
+                                if let Some(input) =
+                                    IncomingSite::at(path, &flow, call, bound, ArgumentMode::Direct)
+                                {
+                                    sites.push(((target, function), input));
+                                }
+                            }
+                        }
+                    }
+                }
+                self.extend_sites(sites.drain(..));
+                for (path, pending) in deferred {
+                    let Some(flow) = host.flow(path) else {
+                        continue;
+                    };
+                    for &(id, function, position) in &pending.parameter_binds {
+                        let call = &flow.calls[id as usize];
+                        for argument in self.arguments(host, path, function, Some(position)) {
+                            for (target, function, bound) in
+                                bind_argument_invocations(host, path, call, &argument)
+                            {
+                                Self::push_bind(&mut sites, target, function, bound);
+                            }
+                        }
+                    }
+                }
+                self.extend_sites(sites);
+            })
+        });
+    }
+
+    fn push_bind(sites: &mut Vec<Incoming>, path: PathBuf, function: u32, bound: BoundCall) {
+        let args = bound.args.unwrap_or_default();
+        if !args.is_empty() || bound.receiver.is_some() {
+            sites.push((
+                (path, function),
+                IncomingSite {
+                    args,
+                    receiver: bound.receiver,
+                },
+            ));
+        }
     }
 
     fn index_object_stores(&mut self, host: &dyn FlowHost, writers: &[PathBuf]) {
@@ -200,15 +330,19 @@ impl IncomingIndex {
         self.object_stores = stores;
     }
 
-    fn from_sites(sites: impl IntoIterator<Item = ((PathBuf, u32), IncomingSite)>) -> Self {
+    fn from_sites(sites: impl IntoIterator<Item = Incoming>) -> Self {
         let mut index = Self::default();
+        index.extend_sites(sites);
+        index
+    }
+
+    fn extend_sites(&mut self, sites: impl IntoIterator<Item = Incoming>) {
         for (target, args) in sites {
-            let sites = index.sites.entry(target).or_default();
+            let sites = self.sites.entry(target).or_default();
             if sites.len() <= DEFAULT_MAX_CALLERS as usize && !sites.contains(&args) {
                 sites.push(args);
             }
         }
-        index
     }
 
     fn unchanged(&self, host: &dyn FlowHost, path: &Path) -> bool {

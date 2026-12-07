@@ -191,6 +191,39 @@ const walk = (reached) =>
     .map(([node, edge]) => nameOf(node) + ":" + edge.via + ":" + depthOf(reached, node))
     .sort();
 
+onFile("receivers.js", () => {
+  test("escaping bound registry handlers retain exact receivers", (root) => {
+    const { callees } = callGraph("javascript");
+    const { definition } = symbols("javascript");
+    const method = (owner, name) =>
+      find(root, `class ${owner} { $$$ }`)
+        .findAll({ rule: { kind: "method_definition" } })
+        .find((node) => node.field("name")?.text() === name);
+    const at = (marker) => find(root, `$CALL("${marker}")`);
+
+    for (const [marker, expected] of [
+      ["registered", method("Work", "run")],
+      ["lookalike", method("Preview", "run")],
+    ]) {
+      const call = at(marker);
+      equal(
+        (callees.get(call) ?? []).map((e) => e.node.equals(expected)),
+        [true],
+        marker,
+      );
+      const name = call.field("function").field("property");
+      equal(
+        (definition.get(name) ?? []).map((e) => e.node.equals(expected.field("name"))),
+        [true],
+        marker,
+      );
+    }
+    for (const marker of ["unregistered", "parked"]) {
+      equal(callees.get(at(marker)) ?? [], [], marker);
+    }
+  });
+});
+
 onFile("wrappers.js", () => {
   test("a bound local entry only reaches the selected callable and positional inputs", (root) => {
     const { callers, callees } = callGraph("javascript");
