@@ -111,6 +111,77 @@ fn flow(
         .unwrap_or_else(|e| panic!("data_flow: {e}"))
 }
 
+#[test]
+fn caller_pruning_only_removes_steps_out_of_the_callee() {
+    use language_core::Crossing;
+
+    let dir = tempfile::tempdir().unwrap();
+    let library = "export function pass(value) { return value; }\n";
+    let client = "import { pass } from './library'; const a = pass('a'); const b = pass('b');";
+    let library_path = dir.path().join("library.js");
+    let client_path = dir.path().join("client.js");
+    fs::write(&library_path, library).unwrap();
+    fs::write(&client_path, client).unwrap();
+    let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+
+    for (path, source, range, direction, removed) in [
+        (
+            &library_path,
+            library,
+            ident_ranges(library, "value")[0],
+            FlowDirection::Backward,
+            2,
+        ),
+        (
+            &library_path,
+            library,
+            ident_ranges(library, "value")[1],
+            FlowDirection::Forward,
+            2,
+        ),
+        (
+            &client_path,
+            client,
+            text_range(client, "pass('a')"),
+            FlowDirection::Backward,
+            0,
+        ),
+    ] {
+        let options = FlowOptions {
+            direction,
+            one_hop: true,
+            call_steps: true,
+            ..FlowOptions::default()
+        };
+        let mut expected = analyzer.data_flow(path, source, range, options).unwrap();
+        let mut removed_steps = 0;
+        for file in &mut expected.files {
+            file.steps.retain(|step| {
+                let keep = step.crossing != Some(Crossing::Out);
+                removed_steps += usize::from(!keep);
+                keep
+            });
+        }
+        assert_eq!(removed_steps, removed);
+        let origin = path.canonicalize().unwrap();
+        expected
+            .files
+            .retain(|file| file.file_path == origin || !file.steps.is_empty());
+        let pruned = analyzer
+            .data_flow(
+                path,
+                source,
+                range,
+                FlowOptions {
+                    skip_caller_steps: true,
+                    ..options
+                },
+            )
+            .unwrap();
+        assert_eq!(pruned, expected);
+    }
+}
+
 fn call_sites(result: &CallGraphResult) -> Vec<String> {
     let mut out = Vec::new();
     for file in &result.files {

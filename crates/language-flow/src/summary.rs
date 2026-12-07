@@ -18,7 +18,7 @@
 
 use crate::facts::{CallFact, FileFlow, Name, Variadic};
 use crate::properties;
-use crate::query::{call_sites_of, call_targets, is_boundary, FlowHost};
+use crate::query::{call_targets, for_each_call_site, has_call_site, is_boundary, FlowHost};
 use language_core::{
     ByteRange, CallEdgeKind, Crossing, FileFlowSteps, FlowDirection, FlowEdgeKind, FlowNodeKind,
     FlowOptions, FlowResult, FlowStep, MutationKind,
@@ -651,16 +651,6 @@ pub fn one_hop(
         .call_by_node
         .get(&start)
         .map(|&c| &flow.calls[c as usize]);
-    let mut backward_targets: Vec<(Target, Option<Landing>)> = Vec::new();
-    if let (true, true, Some(call), Some(summaries)) =
-        (call_steps, backward, call_here, summaries.as_mut())
-    {
-        for target in summaries.targets(&path, &flow, call) {
-            let landing = summaries.landing(call, &target);
-            backward_targets.push((target, landing));
-        }
-    }
-
     let edges = if backward {
         &flow.in_edges[start as usize]
     } else {
@@ -782,28 +772,30 @@ pub fn one_hop(
                 let Some(&function) = flow.fn_by_node.get(&other) else {
                     continue;
                 };
-                for (site_path, call_index, _) in call_sites_of(host, &path, function) {
-                    let Some(site_flow) = host.flow(&site_path) else {
-                        continue;
-                    };
-                    let Some(site) = site_flow
-                        .calls
-                        .get(call_index as usize)
-                        .and_then(|call| site_flow.exact(call.range))
-                    else {
-                        continue;
-                    };
-                    let file = open(&site_path, &site_flow);
-                    hops.push(Hop {
-                        file,
-                        node: site,
-                        via: FlowEdgeKind::Return,
-                        index: None,
-                        boundary: false,
-                        stop: false,
-                        crossing: Some(Crossing::Out),
-                    });
-                }
+                for_each_call_site(
+                    host,
+                    &path,
+                    function,
+                    |site_path, site_flow, call_index, _| {
+                        let Some(site) = site_flow
+                            .calls
+                            .get(call_index as usize)
+                            .and_then(|call| site_flow.exact(call.range))
+                        else {
+                            return;
+                        };
+                        let file = open(site_path, site_flow);
+                        hops.push(Hop {
+                            file,
+                            node: site,
+                            via: FlowEdgeKind::Return,
+                            index: None,
+                            boundary: false,
+                            stop: false,
+                            crossing: Some(Crossing::Out),
+                        });
+                    },
+                );
             }
             _ => {}
         }
@@ -812,12 +804,14 @@ pub fn one_hop(
     // Backward across calls: a call's result to its callees' returned
     // values; a parameter to its callers' arguments.
     if let (true, true, Some(summaries)) = (call_steps, backward, summaries.as_mut()) {
+        let backward_targets =
+            call_here.map_or_else(Vec::new, |call| summaries.targets(&path, &flow, call));
         let constructor = call_here.is_some_and(|c| c.is_new)
             || backward_targets
                 .iter()
-                .any(|(t, _)| t.via == CallEdgeKind::Constructor);
+                .any(|t| t.via == CallEdgeKind::Constructor);
         if !constructor {
-            for (target, _) in &backward_targets {
+            for target in &backward_targets {
                 let function_node = target.flow.functions[target.function as usize].node;
                 let file = open(&target.path, &target.flow);
                 for &(value, edge) in &target.flow.in_edges[function_node as usize] {
@@ -835,53 +829,64 @@ pub fn one_hop(
                 }
             }
         }
-        if let (true, FlowNodeKind::Parameter, Some(function), Some(position)) =
-            (node.binding, node.kind, node.function, node.index)
-        {
-            for (site_path, call_index, via) in call_sites_of(host, &path, function) {
-                let Some(site_flow) = host.flow(&site_path) else {
-                    continue;
-                };
-                let Some(call) = site_flow.calls.get(call_index as usize) else {
-                    continue;
-                };
-                let target = Target {
-                    path: path.clone(),
-                    flow: Arc::clone(&flow),
-                    function,
-                    via,
-                };
-                let Some(landing) = summaries.landing(call, &target) else {
-                    continue;
-                };
-                let mut arguments: Vec<(u32, Option<u32>)> = landing
-                    .args
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, lands)| **lands == Lands::Param(position))
-                    .map(|(p, _)| (call.args[p], Some(position)))
-                    .collect();
-                if landing.receiver == Some(position) {
-                    if let crate::facts::CalleeFact::Member { object, .. } = &call.callee {
-                        arguments.push((*object, Some(position)));
+        // A parameter has no property read, but a provider can attach
+        // explicit field facts. When there are such facts, keep opening
+        // the call-site files in their original order; the heap hops use
+        // that order too.
+        let skip_expansion = options.skip_caller_steps && !flow.field_accesses.contains_key(&start);
+        if let (false, true, FlowNodeKind::Parameter, Some(function), Some(position)) = (
+            skip_expansion,
+            node.binding,
+            node.kind,
+            node.function,
+            node.index,
+        ) {
+            for_each_call_site(
+                host,
+                &path,
+                function,
+                |site_path, site_flow, call_index, via| {
+                    let Some(call) = site_flow.calls.get(call_index as usize) else {
+                        return;
+                    };
+                    let target = Target {
+                        path: path.clone(),
+                        flow: Arc::clone(&flow),
+                        function,
+                        via,
+                    };
+                    let Some(landing) = summaries.landing(call, &target) else {
+                        return;
+                    };
+                    let mut arguments: Vec<(u32, Option<u32>)> = landing
+                        .args
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, lands)| **lands == Lands::Param(position))
+                        .map(|(p, _)| (call.args[p], Some(position)))
+                        .collect();
+                    if landing.receiver == Some(position) {
+                        if let crate::facts::CalleeFact::Member { object, .. } = &call.callee {
+                            arguments.push((*object, Some(position)));
+                        }
                     }
-                }
-                if arguments.is_empty() {
-                    continue;
-                }
-                let file = open(&site_path, &site_flow);
-                for (argument, index) in arguments {
-                    hops.push(Hop {
-                        file,
-                        node: argument,
-                        via: FlowEdgeKind::Parameter,
-                        index,
-                        boundary: is_boundary(site_flow.nodes[argument as usize].kind),
-                        stop: false,
-                        crossing: Some(Crossing::Out),
-                    });
-                }
-            }
+                    if arguments.is_empty() {
+                        return;
+                    }
+                    let file = open(site_path, site_flow);
+                    for (argument, index) in arguments {
+                        hops.push(Hop {
+                            file,
+                            node: argument,
+                            via: FlowEdgeKind::Parameter,
+                            index,
+                            boundary: is_boundary(site_flow.nodes[argument as usize].kind),
+                            stop: false,
+                            crossing: Some(Crossing::Out),
+                        });
+                    }
+                },
+            );
         }
     }
 
@@ -933,16 +938,16 @@ pub fn one_hop(
     if let (true, Some(summaries)) = (call_steps, summaries.as_ref()) {
         for hop in hops.iter_mut().filter(|h| h.boundary) {
             let hop_flow = &files[hop.file].1;
-            let hop_path = files[hop.file].0.clone();
+            let hop_path = &files[hop.file].0;
             let n = &hop_flow.nodes[hop.node as usize];
             hop.boundary = match n.kind {
                 FlowNodeKind::Parameter => match (n.binding, n.function) {
-                    (true, Some(function)) => call_sites_of(host, &hop_path, function).is_empty(),
+                    (true, Some(function)) => !has_call_site(host, hop_path, function),
                     _ => true,
                 },
                 FlowNodeKind::Call => match hop_flow.call_by_node.get(&hop.node) {
                     Some(&c) => summaries
-                        .targets(&hop_path, hop_flow, &hop_flow.calls[c as usize])
+                        .targets(hop_path, hop_flow, &hop_flow.calls[c as usize])
                         .is_empty(),
                     None => true,
                 },
@@ -955,6 +960,11 @@ pub fn one_hop(
     let mut seen: FxHashSet<(usize, u32, FlowEdgeKind, Option<u32>)> = FxHashSet::default();
     for hop in hops {
         if !seen.insert((hop.file, hop.node, hop.via, hop.index)) {
+            continue;
+        }
+        // Leave forward return sites in the file ordering even when
+        // omitted: the same file might also have a later callee or heap hop.
+        if options.skip_caller_steps && hop.crossing == Some(Crossing::Out) {
             continue;
         }
         let n = &files[hop.file].1.nodes[hop.node as usize];
@@ -982,7 +992,7 @@ pub fn one_hop(
                 let content = host.content(&file_path)?;
                 Some(FileFlowSteps {
                     file_path,
-                    content: content.to_string(),
+                    content,
                     steps,
                 })
             })
