@@ -76,15 +76,19 @@ All notable changes to this project will be documented in this file.
 
 The 2.0 alphas are tagged `cli-2.0.0-alpha.N` and published to npm under the `alpha` tag. Each entry below is a summary; the full notes, with before/after code for every breaking change, are in the [workflow v2 changelog](https://docs.codemod.com/community/workflows/changelog). Upgrading from 1.x: see [Upgrade from 1.x](https://docs.codemod.com/community/workflows/upgrade-from-1x).
 
-## [Unreleased]
+## [2.2.0] - Unreleased
 
 - *(ast-grep)* **Breaking:** `commitEdits` throws when two edits overlap (the first no longer wins silently), and `file.write()`, `root.write()` and a transform's returned text fail that file when they add a syntax error. Skip matches inside another match (`.inside()`), use a `codemod/ast-edit` template hole, or pass `{ overlaps: "first-wins" }` / `{ check: false }` for the old behavior.
-- *(workflow)* `commitChanges(changes)` (experimental): edits in any file plus `createFile` / `moveFile` / `deleteFile` from `codemod/ast-edit`, all or nothing; every callback's commits merge at the end of the step, and a real clash fails both callbacks.
+- *(workflow)* `commitChanges(changes)` (experimental): edits in any file plus `createFile` / `moveFile` / `deleteFile` from `codemod/files`, all or nothing; every callback's commits merge at the end of the step, and a real clash fails both callbacks.
 - *(workflow)* **Breaking:** `forEachFile`'s `semanticAnalysis` (and YAML `semantic_analysis`) is ignored, with a warning: lookups always see the whole target, lazily. `root` is now `symbols(lang, { root })`, `entryPoints` rules are `entryPoints(lang, { rules })`, and importing `types` turns the TypeScript 7 checker on.
+- *(testing)* **Breaking:** `runCallback` no longer takes `semanticAnalysis`, which lookups ignored as they do `forEachFile`'s.
 - *(jssg)* `crawl()` throws past 10,000 steps, naming the limit and the start node; `maxSteps` raises the limit and `maxDepth` stops early. `typeOf` answers no type when part of the type is unknown (`Unknown`, `Any`); `typeOf.get(node, { partial: true })` returns it as is.
 - *(jssg)* Typed `crawl(callees)` and `callers` run about 2.5x faster: files a semantic answer points into are parsed once per run instead of once per call, and each crawl level's files open in the TypeScript checker together. Answers are unchanged.
 - *(jssg)* Rust semantic analysis (experimental) is open source: `callGraph`, `dataflow`, `symbols`, `types` and `entryPoints` answer `"rust"` through rust-analyzer in every CLI build, as JavaScript, TypeScript and Python do.
-- *(ast-edit)* New experimental `codemod/ast-edit`: templates and grammar builders for every engine language, nested edits that compose, list- and comment-aware `replace`/`remove`/`insertBefore`/`insertAfter`, and `ensureImport` for JavaScript, TypeScript, Python and Rust. `root.edited(edits)` reparses without touching `root`.
+- *(ast-edit)* New experimental `codemod/ast-edit`: templates for every engine language, taking nodes built with `root.builder` (2.1.0) wherever they take text, nested edits that compose, list- and comment-aware `replace`/`remove`/`insertBefore`/`insertAfter`, and `ensureImport` for JavaScript, TypeScript, Python and Rust. `root.edited(edits)` reparses without touching `root`.
+
+## [Unreleased]
+
 - *(workflow)* On Windows, a tagged `shell\`…\`` template with substitutions is refused before it runs: its quoting is POSIX-only in 2.0. A plain-string `shell(command)` still runs.
 - *(workflow)* Node.js built-in modules workflow code can't use (`node:http`, `node:net`, `node:worker_threads`, ...) are a build error, and fail the same way under `codemod/testing` on Node.js.
 - *(workflow)* `DECISION_*` settings without `DECISION_PROVIDER` apply only to the provider you chose, never to one a package or `ask()` call picks. `DECISION_MAX_CALLS` caps decision-model requests; nested codemods can call `ask()`.
