@@ -63,7 +63,6 @@ export async function callbackExamples(): Promise<void> {
     const run: CallbackRun = await runCallback("src/migrate.ts", {
       target: fixture.input,
       language: "typescript",
-      semanticAnalysis: "workspace",
       capabilities: ["fs"],
     });
     assertTree(run, fixture.expected);
@@ -71,6 +70,12 @@ export async function callbackExamples(): Promise<void> {
     const failed: string | undefined = run.failures[0]?.error;
     void [first, failed, run.diff()];
   }
+  // @ts-expect-error semanticAnalysis was removed: lookups always see the target
+  await runCallback("src/migrate.ts", {
+    target: {},
+    language: "typescript",
+    semanticAnalysis: "none",
+  });
   // @ts-expect-error language is required
   await runCallback("src/migrate.ts", { target: {} });
   // @ts-expect-error semantic analysis modes are named

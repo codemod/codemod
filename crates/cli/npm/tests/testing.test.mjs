@@ -1631,12 +1631,6 @@ export default (file: any) => {
   const target = { "a.ts": "const a = 1;\nconsole.log(a);\n" };
   const file = await runCallback(join(dir, "find.ts"), { target, language: "typescript" });
   assert.deepEqual(file.outputs, [{ file: "a.ts", data: 0 }]);
-  const none = await runCallback(join(dir, "find.ts"), {
-    target,
-    language: "typescript",
-    semanticAnalysis: "none",
-  });
-  assert.deepEqual(none.outputs, [{ file: "a.ts", data: null }]);
 });
 
 test("runCallback answers data-flow and call-graph queries", HOSTS.quickjs, async () => {
@@ -1672,15 +1666,6 @@ export default async (file: any) => {
       },
     },
   ]);
-
-  // Without semantic analysis the query says so instead of answering [].
-  const none = await runCallback(join(dir, "flow.ts"), {
-    target,
-    language: "typescript",
-    semanticAnalysis: "none",
-  });
-  assert.equal(none.status, "failed");
-  assert.match(none.error ?? "", /sources\.get\(node\) needs semantic analysis/);
 });
 
 test("node: data-flow and call-graph queries say they need the CLI", HOSTS.node, async () => {

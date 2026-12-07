@@ -243,11 +243,6 @@ export interface RunCallbackOptions {
   target: PathLike | FileTree;
   /** The language of the files, as `forEachFile`'s `language` (`"typescript"`). */
   language: string;
-  /**
-   * @deprecated Ignored, as `forEachFile`'s option is: lookups always see
-   * every file of the target.
-   */
-  semanticAnalysis?: "file" | "workspace" | "none";
   /** Capabilities granted on top of those codemod.yaml declares. */
   capabilities?: Capability[];
   /** Keep the temporary directory the run changed (`run.dir`). */
@@ -339,7 +334,6 @@ interface CallbackHarnessSpec {
   callback: string;
   target: string;
   language: string;
-  semanticAnalysis: string | undefined;
   capabilities: Capability[];
 }
 
@@ -439,7 +433,6 @@ export async function runCallback(
         callback: toPath(callback),
         target: dir,
         language: options.language,
-        semanticAnalysis: options.semanticAnalysis,
         capabilities: options.capabilities ?? [],
       },
       options.signal,
