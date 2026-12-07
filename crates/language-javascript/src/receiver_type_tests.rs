@@ -62,6 +62,7 @@ export class Client {
 export class Svc {
   client: Client;
   private backup?: Repo;
+  fresh = new Repo();
   constructor(private repo: Repo, client: Client) { this.client = client; }
   get store(): Repo { return this.repo; }
 
@@ -69,6 +70,7 @@ export class Svc {
     this.repo.find("a");
     this.store.find("b");
     this.backup?.find("c");
+    this.fresh.find("d");
   }
 
   reset() { this.repo.items = []; }
@@ -107,6 +109,7 @@ export function shapes(
   loose.find("11");
   xs[0].find("12");
   for (const r of ys) r.find("13");
+  xs.forEach((x) => x.find("14"));
 }
 "#;
 
@@ -237,9 +240,14 @@ const REPO_FIND: &str = "repo.ts: find(id: string) { return \"repo\"; } [find]";
 fn definition_follows_chained_members() {
     let dir = workspace();
     let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
-    // A constructor parameter property, a getter's return type and an
-    // optional field.
-    for needle in ["this.repo.find", "this.store.find", "this.backup?.find"] {
+    // A constructor parameter property, a getter's return type, an
+    // optional field and a field with no type holding a `new Repo()`.
+    for needle in [
+        "this.repo.find",
+        "this.store.find",
+        "this.backup?.find",
+        "this.fresh.find",
+    ] {
         assert_eq!(
             definition(&analyzer, &dir, needle).as_deref(),
             Some(REPO_FIND),
@@ -268,6 +276,7 @@ fn definition_follows_type_shapes() {
         "box.v.find",
         "xs[0].find",
         "ys) r.find",
+        "x.find",
     ] {
         assert_eq!(
             definition(&analyzer, &dir, needle).as_deref(),
@@ -332,8 +341,10 @@ fn references_of_a_method_include_typed_receivers() {
             "svc.ts: opt!.find(\"2b\"); [find]",
             "svc.ts: opt.find(\"2\"); [find]",
             "svc.ts: this.backup?.find(\"c\"); [find]",
+            "svc.ts: this.fresh.find(\"d\"); [find]",
             "svc.ts: this.repo.find(\"a\"); [find]",
             "svc.ts: this.store.find(\"b\"); [find]",
+            "svc.ts: xs.forEach((x) => x.find(\"14\")); [find]",
             "svc.ts: xs[0].find(\"12\"); [find]",
         ]
     );
@@ -410,6 +421,7 @@ fn callees_follow_declared_types() {
         callees(&analyzer, &dir, "run"),
         [
             "this.backup?.find(\"c\") -> find(id: string) { return \"repo\"; }",
+            "this.fresh.find(\"d\") -> find(id: string) { return \"repo\"; }",
             "this.repo.find(\"a\") -> find(id: string) { return \"repo\"; }",
             "this.store.find(\"b\") -> find(id: string) { return \"repo\"; }",
         ]
