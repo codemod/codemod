@@ -569,6 +569,33 @@ parse("tsx", text);                 // the original JSSG form
 
 `parse` returns the [ast-grep](/community/jssg) root. The language comes from the options, then the file, then the step's selector, then the file extension. Files you only rename are never parsed.
 
+## Looking things up with `repo`
+
+`repo` gives the workflow body quick answers about the target without writing a callback. Each call is one step: it is recorded, replayed on resume, and shown in the run's events.
+
+```ts
+import { repo } from "codemod/workflow";
+
+const todos = await repo.grep("TODO", { glob: "src/**" });          // [{ path, line, text }]
+const decls = await repo.def("fetchUser");                          // where it is declared
+const uses = await repo.refs("fetchUser");                          // every reference, across files
+const sites = await repo.callers("fetchUser");                      // call sites, with the calling function
+const shape = await repo.outline("src/api.ts");                     // declarations, classes with members
+const at = await repo.def("src/app.ts:12");                         // follow the name used on line 12
+```
+
+| Call | Answers with |
+|------|--------------|
+| `repo.grep(pattern, { glob?, exclude?, regex?, ignoreCase?, max? })` | Matching lines `{ path, line, text }`, sorted, at most `max` (200); `.total` counts them all. Plain text unless `regex: true`. |
+| `repo.def(query, options?)` | Declarations `{ path, line, col, kind, text }`. By name it reads syntax only; at a place it follows imports to the declaration. |
+| `repo.refs(query, options?)` | References `{ path, line, col, kind, text, alias?, caller? }`, through imports, aliases, re-exports and barrels. `kind` is `definition`, `import`, `export`, `call`, `jsx`, `extends`, `type`, `decorator` or `ref`. |
+| `repo.callers(query, options?)` | The references in call position (`f()`, `obj.f()`, `new F()`, `<F />`), each with `caller`, the function it is in. |
+| `repo.outline(path)` | `{ line, depth, kind, name, text }` for each top-level declaration and class member. |
+
+A query is a name (`"fetchUser"`) or a place: `"src/app.ts:12"`, `"src/app.ts:12:8"` (a column) or `"src/app.ts:12:fetchUser"`. `def`, `refs` and `callers` cover JavaScript, TypeScript and Python, and their results have a `.meta` with the `scope` of the answer and `notes` on what it may miss. When the analysis finds no reference to a declaration (a class member used as `this.x`, for example), `refs` and `callers` fall back to whole-word text matches, with `kind` `text` or `text-call`.
+
+Paths are relative to the target, and `node_modules` and `.git` are left out; `exclude` adds globs. Call `repo` from the workflow body, not inside a step or callback. On the [Node.js host](/community/workflows/node), `grep`, `outline` and `def` by name work; the semantic lookups need the codemod CLI, as `codemod/semantic` does.
+
 ## The workflow body
 
 The body is the code outside steps and callbacks. It runs again on every resume, and a step's saved result is reused only when the body calls that same step again, so the body has to come out the same each time:
