@@ -15,11 +15,9 @@ const file = (node) =>
     .replace(/^.*\/src\//, "");
 // The definition of the last identifier of the call `callee` in run().
 const definitionOf = (root, callee) => {
-  const call = root
-    .root()
-    .find({
-      rule: { kind: "call_expression", regex: "^" + callee.replace(/[.[\]]/g, "\\$&") + "\\(" },
-    });
+  const call = root.root().find({
+    rule: { kind: "call_expression", regex: "^" + callee.replace(/[.[\]]/g, "\\$&") + "\\(" },
+  });
   const name = call.field("function");
   const last = name.kind() === "member_expression" ? name.field("property") : name;
   const [def] = symbols("typescript").definition.get(last) ?? [];
