@@ -2,10 +2,11 @@
 //! seeded from syntax-resolved calls and bind captures, without following
 //! parameters. This keeps caller discovery out of its own dependency graph.
 
-use crate::facts::{FileFlow, Name};
+use crate::facts::{BoundEntriesSource, FileFlow, Name};
 use crate::once::BuildOnce;
 use crate::query::{
-    bind_invocations, invocations, origins, ArgumentSite, FlowHost, Origin, DEFAULT_MAX_CALLERS,
+    bind_invocations, invocations, object_entry, origins, ArgumentSite, FlowHost, Origin,
+    DEFAULT_MAX_CALLERS,
 };
 use language_core::{FlowEdgeKind, FlowNodeKind};
 use rayon::prelude::*;
@@ -88,18 +89,18 @@ impl IncomingIndex {
             without_parameter_inputs(|| {
                 let mut found = Vec::new();
                 for call in &flow.calls {
-                    if call.is_jsx || call.args.is_empty() {
+                    if call.is_jsx {
                         continue;
                     }
                     let site = |node| ArgumentSite {
                         path: path.to_path_buf(),
                         node,
                     };
-                    for (target, function, _, args, mode) in
+                    for (target, function, _, bound, mode) in
                         invocations(host, path, &flow, call, false)
                     {
-                        let receiver = mode.receiver(call).map(site);
-                        let args = match (args, mode.args(&flow, call)) {
+                        let receiver = bound.receiver_at(path, call, mode);
+                        let args = match (bound.args, mode.args(&flow, call)) {
                             (Some(mut bound), Some(actual)) if call.arg_names.is_empty() => {
                                 bound.extend(actual.iter().copied().map(site));
                                 bound
@@ -111,8 +112,8 @@ impl IncomingIndex {
                         }
                     }
                     if call.arg_names.is_empty() {
-                        for (target, function, args) in bind_invocations(host, path, &flow, call) {
-                            if let Some(args) = args.filter(|args| !args.is_empty()) {
+                        for (target, function, bound) in bind_invocations(host, path, &flow, call) {
+                            if let Some(args) = bound.args.filter(|args| !args.is_empty()) {
                                 found.push((
                                     (target, function),
                                     IncomingSite {
@@ -300,9 +301,17 @@ fn project_sites(
                             }
                         }
                     }
-                    Origin::BoundNamespace(path, flow, node) => {
-                        if let Some(map) = flow.bound_namespaces.get(&node) {
-                            if host.resolve_import(&path, &map.module, key).is_some() {
+                    Origin::BoundEntries(path, flow, node) => {
+                        if let Some(map) = flow.bound_entries.get(&node) {
+                            let present = match &map.source {
+                                BoundEntriesSource::Namespace(module) => {
+                                    host.resolve_import(&path, module, key).is_some()
+                                }
+                                BoundEntriesSource::Object(object) => {
+                                    object_entry(&flow, *object, key).is_some()
+                                }
+                            };
+                            if present {
                                 projected.push(ArgumentSite {
                                     path,
                                     node: map.bind,

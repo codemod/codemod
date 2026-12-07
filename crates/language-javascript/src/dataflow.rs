@@ -369,6 +369,11 @@ fn some(value: u32) -> Option<u32> {
     (value != NONE).then_some(value)
 }
 
+enum EntryMapSource {
+    Namespace(String),
+    Object(Span),
+}
+
 struct Builder<'s, 'a> {
     semantic: &'s Semantic<'a>,
     source: &'s str,
@@ -1793,11 +1798,15 @@ impl<'s, 'a> Builder<'s, 'a> {
     ) -> String {
         let call_node = self.node(span);
         if !is_new {
-            if let Some((module, bind)) = self.bound_namespace(callee, arguments) {
+            if let Some((source, bind)) = self.bound_entry_map(callee, arguments) {
+                let source = match source {
+                    EntryMapSource::Namespace(module) => BoundEntriesSource::Namespace(module),
+                    EntryMapSource::Object(span) => BoundEntriesSource::Object(self.node(span)),
+                };
                 let bind = self.node(bind);
                 self.flow
-                    .bound_namespaces
-                    .insert(call_node, BoundNamespace { module, bind });
+                    .bound_entries
+                    .insert(call_node, BoundEntries { source, bind });
             }
         }
         if self.is_global(callee, "require") && !is_new {
@@ -1963,14 +1972,14 @@ impl<'s, 'a> Builder<'s, 'a> {
         callee_text
     }
 
-    /// Recognize exactly a key-preserving transformation of a namespace.
+    /// Recognize a key-preserving transformation of a namespace or object.
     /// Check bindings, not spelling: shadowed Object or substituted keys
     /// and values are not the builtins and pair we model.
-    fn bound_namespace(
+    fn bound_entry_map(
         &self,
         callee: &Expression<'a>,
         arguments: &[Argument<'a>],
-    ) -> Option<(String, Span)> {
+    ) -> Option<(EntryMapSource, Span)> {
         fn member<'b, 'a>(expr: &'b Expression<'a>, property: &str) -> Option<&'b Expression<'a>> {
             let Expression::StaticMemberExpression(member) = expr.get_inner_expression() else {
                 return None;
@@ -1998,13 +2007,7 @@ impl<'s, 'a> Builder<'s, 'a> {
         {
             return None;
         }
-        let Expression::Identifier(ns) = only(&entries.arguments)? else {
-            return None;
-        };
-        let import = self.flow.imports.get(&self.binding_of(ns)?)?;
-        if !import.namespace {
-            return None;
-        }
+        let source = self.entry_map_source(only(&entries.arguments)?)?;
         let Expression::ArrowFunctionExpression(arrow) = only(&map.arguments)? else {
             return None;
         };
@@ -2056,7 +2059,70 @@ impl<'s, 'a> Builder<'s, 'a> {
         {
             return None;
         }
-        Some((import.module.clone(), bind.span))
+        Some((source, bind.span))
+    }
+
+    fn entry_map_source(&self, expr: &Expression<'a>) -> Option<EntryMapSource> {
+        let object = match expr {
+            Expression::Identifier(ident) => {
+                let binding = self.binding_of(ident)?;
+                if let Some(import) = self.flow.imports.get(&binding) {
+                    return import
+                        .namespace
+                        .then(|| EntryMapSource::Namespace(import.module.clone()));
+                }
+                let scoping = self.semantic.scoping();
+                let reference = ident.reference_id();
+                let symbol = scoping.get_reference(reference).symbol_id()?;
+                // A whole-object escape or property store could change which
+                // entries the builtin sees. Model a one-use local allocation,
+                // not a general object snapshot.
+                if scoping.get_resolved_reference_ids(symbol) != [reference] {
+                    return None;
+                }
+                let nodes = self.semantic.nodes();
+                let decl = scoping.symbol_declaration(symbol);
+                let AstKind::VariableDeclarator(var) = nodes.kind(decl) else {
+                    return None;
+                };
+                if !var
+                    .id
+                    .get_binding_identifier()
+                    .is_some_and(|id| id.symbol_id() == symbol)
+                    || nodes.ancestors(decl).any(|node| {
+                        matches!(
+                            node.kind(),
+                            AstKind::ExportNamedDeclaration(_)
+                                | AstKind::ExportDefaultDeclaration(_)
+                        )
+                    })
+                {
+                    return None;
+                }
+                var.init.as_ref()?.get_inner_expression()
+            }
+            other => other,
+        };
+        let Expression::ObjectExpression(object) = object else {
+            return None;
+        };
+        // Entries are own enumerable data properties. Do not guess through
+        // accessors, spreads, computed keys or a prototype initializer.
+        object
+            .properties
+            .iter()
+            .all(|property| {
+                let ObjectPropertyKind::ObjectProperty(property) = property else {
+                    return false;
+                };
+                !property.computed
+                    && property.kind == PropertyKind::Init
+                    && property
+                        .key
+                        .static_name()
+                        .is_some_and(|key| key != "__proto__")
+            })
+            .then_some(EntryMapSource::Object(object.span))
     }
 
     /// `<Component />` calls `Component`.

@@ -251,7 +251,7 @@ impl<'h> Summaries<'h> {
                     flow,
                     function,
                     via,
-                    bound,
+                    bound: bound.args,
                     mode,
                 })
             })
@@ -751,18 +751,46 @@ pub fn one_hop(
             (FlowEdgeKind::Argument | FlowEdgeKind::Receiver, Some(call)) => {
                 if edge == FlowEdgeKind::Argument {
                     for (target, function, bound) in bind_invocations(host, &path, &flow, call) {
-                        let (Some(bound), Some(target_flow)) = (bound, host.flow(&target)) else {
+                        let Some(target_flow) = host.flow(&target) else {
                             continue;
                         };
                         if (host.single_file() && target != path) || host.is_installed_file(&target)
                         {
                             continue;
                         }
-                        for (at, _) in bound.iter().enumerate().filter(|(_, arg)| {
-                            arg.path == path
-                                && arg.node == start
-                                && positions.iter().any(|p| *p != 0)
+                        if let Some(receiver) = bound.receiver.filter(|site| {
+                            site.path == path && site.node == start && positions.contains(&0)
                         }) {
+                            // A captured receiver only feeds `this` if a call
+                            // invokes this bound function (not just `bind`).
+                            let invoked = crate::inputs::receiver_inputs(host, &target, function)
+                                .contains(&receiver);
+                            if invoked {
+                                for node in crate::query::receiver_nodes(&target_flow, function) {
+                                    hops.push(Hop {
+                                        file: open(&target, &target_flow),
+                                        node,
+                                        via: FlowEdgeKind::Receiver,
+                                        index: None,
+                                        boundary: false,
+                                        stop: false,
+                                        crossing: Some(Crossing::Into),
+                                    });
+                                }
+                            }
+                        }
+                        for (at, _) in bound
+                            .args
+                            .as_deref()
+                            .unwrap_or_default()
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, arg)| {
+                                arg.path == path
+                                    && arg.node == start
+                                    && positions.iter().any(|p| *p != 0)
+                            })
+                        {
                             for param in summaries.params(&target, &target_flow, function) {
                                 if target_flow.nodes[param as usize].index == Some(at as u32)
                                     && !target_flow.parameter_properties.contains_key(&param)
@@ -784,16 +812,7 @@ pub fn one_hop(
                 for target in summaries.targets(&path, &flow, call) {
                     if edge == FlowEdgeKind::Argument && target.mode.receiver(call) == Some(start) {
                         let file = open(&target.path, &target.flow);
-                        let mut receivers: Vec<_> = target
-                            .flow
-                            .explicit_this
-                            .iter()
-                            .filter_map(|(&node, &function)| {
-                                (function == target.function).then_some(node)
-                            })
-                            .collect();
-                        receivers.sort_unstable();
-                        for node in receivers {
+                        for node in crate::query::receiver_nodes(&target.flow, target.function) {
                             hops.push(Hop {
                                 file,
                                 node,

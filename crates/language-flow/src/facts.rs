@@ -135,13 +135,19 @@ pub struct ImportFact {
     pub namespace: bool,
 }
 
-/// A key-preserving mapping of a module namespace's entries. Only the
-/// requested key is resolved; no enumeration or callback execution.
+/// A key-preserving mapping of a namespace or closed object's entries.
+/// Only the requested key is resolved; the callback is not executed.
 #[derive(Debug)]
-pub struct BoundNamespace {
-    pub module: String,
+pub struct BoundEntries {
+    pub source: BoundEntriesSource,
     /// Call node for the `.bind` expression inside the mapper.
     pub bind: u32,
+}
+
+#[derive(Debug)]
+pub enum BoundEntriesSource {
+    Namespace(String),
+    Object(u32),
 }
 
 /// A property or method declaration, distinct from the value it stores.
@@ -259,7 +265,7 @@ pub struct FileFlow {
     /// None means a projection we cannot follow (rest, computed, array).
     pub parameter_properties: FxHashMap<u32, Option<Box<[Name]>>>,
     /// `Object.fromEntries(Object.entries(ns).map(([k, v]) => [k, v.bind(...) ]))`.
-    pub bound_namespaces: FxHashMap<u32, BoundNamespace>,
+    pub bound_entries: FxHashMap<u32, BoundEntries>,
     /// Object literals containing a spread or unknown computed key.
     pub open_objects: FxHashSet<u32>,
     /// Object literal node -> (property name, value node).
