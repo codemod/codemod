@@ -2,9 +2,16 @@
 //! stores into `.p` of the same object in other functions.
 
 use crate::accurate::AccurateAnalyzer;
-use language_core::{ByteRange, FlowDirection, FlowEdgeKind, FlowOptions, FlowResult};
+use crate::dataflow::{CallFact, FileFlow};
+use crate::flow_query::{CallerIndexSlot, FlowHost};
+use language_core::{
+    ByteRange, CallEdgeKind, FlowDirection, FlowEdgeKind, FlowOptions, FlowResult, FunctionRef,
+    UnparsedFile,
+};
+use language_flow::property::{links, Scope};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use tempfile::TempDir;
 
 const SVC: &str = r#"import { Repo } from "./repo";
@@ -386,4 +393,145 @@ fn walks_follow_field_steps() {
         fields.contains(&"svc.ts:17: this.limit".to_string()),
         "{fields:?}"
     );
+}
+
+/// The analyzer without its tables: field links scan each file's text, as
+/// they did before the property index.
+struct NoIndex<'a>(&'a AccurateAnalyzer);
+
+impl FlowHost for NoIndex<'_> {
+    fn canonical(&self, path: &Path) -> PathBuf {
+        self.0.canonical(path)
+    }
+    fn flow(&self, path: &Path) -> Option<Arc<FileFlow>> {
+        self.0.flow(path)
+    }
+    fn content(&self, path: &Path) -> Option<Arc<str>> {
+        FlowHost::content(self.0, path)
+    }
+    fn resolve_import(
+        &self,
+        from: &Path,
+        specifier: &str,
+        name: &str,
+    ) -> Option<(PathBuf, ByteRange)> {
+        self.0.resolve_import(from, specifier, name)
+    }
+    fn module_path(&self, from: &Path, specifier: &str) -> Option<PathBuf> {
+        self.0.module_path(from, specifier)
+    }
+    fn submodule(&self, from: &Path, specifier: &str, name: &str) -> Option<String> {
+        self.0.submodule(from, specifier, name)
+    }
+    fn resolve_unbound(&self, from: &Path, name: &str) -> Option<(PathBuf, ByteRange)> {
+        self.0.resolve_unbound(from, name)
+    }
+    fn workspace_files(&self) -> Vec<PathBuf> {
+        self.0.workspace_files()
+    }
+    fn import_parse_error(&self, from: &Path, specifier: &str) -> Option<UnparsedFile> {
+        self.0.import_parse_error(from, specifier)
+    }
+    fn parse_failures(&self) -> Vec<UnparsedFile> {
+        self.0.parse_failures()
+    }
+    fn caller_index(&self) -> Option<&CallerIndexSlot> {
+        None
+    }
+    fn typed_method_targets(
+        &self,
+        path: &Path,
+        flow: &FileFlow,
+        call: &CallFact,
+    ) -> Vec<(PathBuf, u32)> {
+        self.0.typed_method_targets(path, flow, call)
+    }
+    fn typed_declaration(
+        &self,
+        path: &Path,
+        flow: &FileFlow,
+        call: &CallFact,
+    ) -> Option<FunctionRef> {
+        self.0.typed_declaration(path, flow, call)
+    }
+    fn resolve_call(
+        &self,
+        path: &Path,
+        flow: &FileFlow,
+        call: &CallFact,
+    ) -> Option<Vec<(PathBuf, u32, CallEdgeKind)>> {
+        self.0.resolve_call(path, flow, call)
+    }
+    fn single_file(&self) -> bool {
+        self.0.single_file()
+    }
+    fn relative_path(&self, path: &Path) -> String {
+        self.0.relative_path(path)
+    }
+}
+
+#[test]
+fn indexed_links_match_the_text_scan() {
+    let dir = workspace();
+    let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+    let scan = NoIndex(&analyzer);
+    let found = |host: &dyn FlowHost, path: &Path, flow: &Arc<FileFlow>, node, backward| {
+        links(host, path, flow, node, backward, Scope::Workspace)
+            .into_iter()
+            .map(|(p, _, n)| (p, n))
+            .collect::<Vec<_>>()
+    };
+    // `same_order`: before any file is added, the index lists files in the
+    // scan's order; a file added later goes last in the index, while the
+    // scan follows the analyzer's file table, whose order is a hash map's.
+    let compare = |files: &[&str], same_order: bool| {
+        let mut linked = 0;
+        for file in files {
+            let path = analyzer.canonical(&dir.path().join(file));
+            let flow = analyzer.flow(&path).unwrap();
+            for node in 0..flow.nodes.len() as u32 {
+                for backward in [true, false] {
+                    // Twice: the second answer comes from the memo.
+                    for _ in 0..2 {
+                        let mut indexed = found(&analyzer, &path, &flow, node, backward);
+                        let mut scanned = found(&scan, &path, &flow, node, backward);
+                        if !same_order {
+                            indexed.sort();
+                            scanned.sort();
+                        }
+                        assert_eq!(indexed, scanned, "{file} node {node} backward {backward}");
+                        linked += usize::from(!indexed.is_empty());
+                    }
+                }
+            }
+        }
+        linked
+    };
+    let linked = compare(&["svc.ts", "config.ts", "other.ts", "repo.ts"], true);
+    assert!(linked > 10, "only {linked} accesses linked");
+
+    // An edit and a new file in the middle of the step: the index follows.
+    let edited = format!("{OTHER}export function more(svc: Svc) {{ return svc.label; }}\n");
+    let extra = "import { Svc } from \"./svc\";\nexport const peek = (s: Svc) => s.limit;\n";
+    fs::write(dir.path().join("other.ts"), &edited).unwrap();
+    fs::write(dir.path().join("extra.ts"), extra).unwrap();
+    analyzer
+        .process_file(&dir.path().join("other.ts"), &edited)
+        .unwrap();
+    analyzer
+        .process_file(&dir.path().join("extra.ts"), extra)
+        .unwrap();
+    compare(&["svc.ts", "other.ts", "extra.ts"], false);
+    let svc = analyzer.canonical(&dir.path().join("svc.ts"));
+    let flow = analyzer.flow(&svc).unwrap();
+    let store = flow
+        .nodes
+        .iter()
+        .position(|n| n.name.as_deref() == Some("limit") && n.function.is_some())
+        .unwrap() as u32;
+    let reads: Vec<String> = found(&analyzer, &svc, &flow, store, false)
+        .into_iter()
+        .map(|(p, _)| p.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    assert!(reads.contains(&"extra.ts".to_string()), "{reads:?}");
 }

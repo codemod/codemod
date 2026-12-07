@@ -24,11 +24,14 @@
 //! inside a function already sees them in order.
 
 use crate::facts::{CalleeFact, FileFlow};
+use crate::once::BuildOnce;
 use crate::query::{
     declared_type_names, origins, parent_classes, FlowHost, Origin, MAX_CLASS_DEPTH,
 };
 use language_core::{FlowEdgeKind, FlowNodeKind};
-use std::collections::HashSet;
+use parking_lot::{Mutex, RwLock};
+use rayon::prelude::*;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -442,8 +445,13 @@ fn candidates(flow: &FileFlow, name: &str, store: bool) -> Vec<(u32, Access)> {
             }
         }
     }
+    accesses_named(flow, &nodes, name, store)
+}
+
+/// The accesses `.name` by role at `nodes`, in order.
+fn accesses_named(flow: &FileFlow, nodes: &[u32], name: &str, store: bool) -> Vec<(u32, Access)> {
     let mut found = Vec::new();
-    for index in nodes {
+    for &index in nodes {
         for access in accesses(flow, index) {
             if access.name == name && access.store == store {
                 found.push((index, access));
@@ -451,6 +459,332 @@ fn candidates(flow: &FileFlow, name: &str, store: bool) -> Vec<(u32, Access)> {
         }
     }
     found
+}
+
+/// The nodes [`candidates`] looks at, for every name at once: by bare
+/// name, (reads, stores), each list in the order `candidates` builds it.
+/// A binding with a `Property` edge in is a read candidate of each key it
+/// is read under (`candidates` takes it for any name, and `accesses` then
+/// keeps only those keys).
+fn candidate_nodes(flow: &FileFlow) -> HashMap<&str, (Vec<u32>, Vec<u32>)> {
+    let mut by_name: HashMap<&str, (Vec<u32>, Vec<u32>)> = HashMap::new();
+    for (index, n) in flow.nodes.iter().enumerate() {
+        let index = index as u32;
+        let member = match (n.kind, n.name.as_deref()) {
+            (FlowNodeKind::Member, Some(name)) => Some(bare(name)),
+            _ => None,
+        };
+        if let Some(name) = member {
+            let (reads, stores) = by_name.entry(name).or_default();
+            reads.push(index);
+            stores.push(index);
+        }
+        if n.binding {
+            for &(object, edge) in &flow.in_edges[index as usize] {
+                if edge != FlowEdgeKind::Property {
+                    continue;
+                }
+                // `found_with_read`: a member is read under its own name.
+                let key = match member {
+                    Some(name) => Some(name),
+                    None if n.kind == FlowNodeKind::Member => None,
+                    None => flow.property_keys.get(&(object, index)).map(|k| bare(k)),
+                };
+                if let Some(key) = key {
+                    let reads = &mut by_name.entry(key).or_default().0;
+                    if reads.last() != Some(&index) {
+                        reads.push(index);
+                    }
+                }
+            }
+        }
+    }
+    let fields = flow.class_fields.values().flatten();
+    for (member, value) in flow.object_members.values().flatten().chain(fields) {
+        let stores = &mut by_name.entry(bare(member)).or_default().1;
+        if !stores.contains(value) {
+            stores.push(*value);
+        }
+    }
+    by_name
+}
+
+/// The workspace files (other than `path`) whose text has `name`, in
+/// workspace order: where a link may land, without an index.
+fn scan_files(host: &dyn FlowHost, path: &Path, name: &str) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = Vec::new();
+    let mut seen: HashSet<PathBuf> = HashSet::from([path.to_path_buf()]);
+    for file in host.workspace_files() {
+        let file = host.canonical(&file);
+        if seen.contains(&file) {
+            continue;
+        }
+        if host
+            .content(&file)
+            .is_some_and(|content| content.contains(name))
+        {
+            seen.insert(file.clone());
+            files.push(file);
+        }
+    }
+    files
+}
+
+/// One file's candidate nodes for a name.
+struct FileNodes {
+    file: u32,
+    reads: Box<[u32]>,
+    stores: Box<[u32]>,
+}
+
+/// The workspace's property accesses by name: for each name, the files
+/// with an access under it (workspace order) and the nodes `candidates`
+/// would pick there. A file whose facts have no access named `p` gets no
+/// link for `.p`, so the files are the ones scanning each file's text for
+/// `p` finds that can link. Each file's lists hold for the content they
+/// were built from; facts are a pure function of the content, so they stay
+/// right as long as it does.
+#[derive(Default)]
+struct PropertyIndex {
+    paths: Vec<PathBuf>,
+    ids: HashMap<PathBuf, u32>,
+    contents: Vec<Option<Arc<str>>>,
+    by_name: HashMap<Box<str>, Vec<FileNodes>>,
+}
+
+type Lists = Vec<(Box<str>, Vec<u32>, Vec<u32>)>;
+
+/// A file's lists and the content they were built from; None without facts.
+type FileLists = Option<(Option<Arc<str>>, Lists)>;
+
+fn lists_of(host: &dyn FlowHost, file: &Path) -> FileLists {
+    let content = host.content(file);
+    let flow = host.flow(file)?;
+    let lists = candidate_nodes(&flow)
+        .into_iter()
+        .map(|(name, (reads, stores))| (Box::from(name), reads, stores))
+        .collect();
+    Some((content, lists))
+}
+
+impl PropertyIndex {
+    fn build(host: &dyn FlowHost) -> Self {
+        let mut seen = HashSet::new();
+        let files: Vec<PathBuf> = host
+            .workspace_files()
+            .into_iter()
+            .map(|file| host.canonical(&file))
+            .filter(|file| seen.insert(file.clone()))
+            .collect();
+        let per_file: Vec<(PathBuf, FileLists)> = files
+            .into_par_iter()
+            .map(|file| {
+                let lists = lists_of(host, &file);
+                (file, lists)
+            })
+            .collect();
+        let mut index = PropertyIndex::default();
+        for (file, lists) in per_file {
+            index.add(file, lists);
+        }
+        index
+    }
+
+    /// A file at the end of the order (a file with no facts is kept, so a
+    /// later change finds its place).
+    fn add(&mut self, file: PathBuf, lists: FileLists) {
+        let id = self.paths.len() as u32;
+        self.ids.insert(file.clone(), id);
+        self.paths.push(file);
+        let (content, lists) = lists.unwrap_or_default();
+        self.contents.push(content);
+        self.put(id, lists);
+    }
+
+    fn put(&mut self, id: u32, lists: Lists) {
+        for (name, reads, stores) in lists {
+            let entries = self.by_name.entry(name).or_default();
+            let at = entries.partition_point(|e| e.file < id);
+            entries.insert(
+                at,
+                FileNodes {
+                    file: id,
+                    reads: reads.into(),
+                    stores: stores.into(),
+                },
+            );
+        }
+    }
+
+    /// Bring a file whose content changed, or that is new, up to date.
+    fn refresh(&mut self, host: &dyn FlowHost, file: &Path) {
+        let lists = lists_of(host, file);
+        let Some(&id) = self.ids.get(file) else {
+            self.add(file.to_path_buf(), lists);
+            return;
+        };
+        for entries in self.by_name.values_mut() {
+            entries.retain(|e| e.file != id);
+        }
+        self.by_name.retain(|_, entries| !entries.is_empty());
+        let (content, lists) = lists.unwrap_or_default();
+        self.contents[id as usize] = content;
+        self.put(id, lists);
+    }
+
+    /// Whether `file`'s lists were built from its content now.
+    fn current(&self, host: &dyn FlowHost, id: u32) -> bool {
+        let built = &self.contents[id as usize];
+        let now = host.content(&self.paths[id as usize]);
+        match (built, &now) {
+            (Some(built), Some(now)) => Arc::ptr_eq(built, now) || **built == **now,
+            (None, None) => true,
+            _ => false,
+        }
+    }
+}
+
+/// How an access's owners are memoized: the file, the node, and the
+/// receiver.
+type OwnersKey = (PathBuf, u32, u8, u32);
+
+fn owners_key(path: &Path, node: u32, how: &Receiver) -> OwnersKey {
+    let (kind, at) = match *how {
+        Receiver::Object(object) => (0, object),
+        Receiver::Field(class) => (1, class),
+        Receiver::Literal(object) => (2, object),
+    };
+    (path.to_path_buf(), node, kind, at)
+}
+
+/// What field links keep between queries, with the callers table: the
+/// property index (built on the first workspace link query) and the owners
+/// of the accesses seen so far, both for the workspace as it is. A file
+/// whose content changes, or that appears, is noted with
+/// [`PropertySlot::changed`]: its index entry is brought up to date on the
+/// next query; on an edit the owners, which may depend on any file, are
+/// dropped.
+#[derive(Default)]
+pub struct PropertySlot {
+    index: BuildOnce<RwLock<PropertyIndex>>,
+    changed: Mutex<HashSet<PathBuf>>,
+    owners: RwLock<HashMap<OwnersKey, Arc<Chains>>>,
+}
+
+impl PropertySlot {
+    pub fn clear(&self) {
+        self.index.clear();
+        self.changed.lock().clear();
+        self.owners.write().clear();
+    }
+
+    /// `file`'s content changed (`edited`), or it was added to the
+    /// workspace. A file is added when something first needs it, so owners
+    /// found before did not depend on it; an edit may change any of them.
+    pub fn changed(&self, file: &Path, edited: bool) {
+        self.changed.lock().insert(file.to_path_buf());
+        if edited {
+            self.owners.write().clear();
+        }
+    }
+
+    fn index(&self, host: &dyn FlowHost) -> Arc<RwLock<PropertyIndex>> {
+        let index = self.index.get_or_build(|| {
+            // What changed so far, the build sees.
+            self.changed.lock().clear();
+            RwLock::new(PropertyIndex::build(host))
+        });
+        let changed = std::mem::take(&mut *self.changed.lock());
+        if !changed.is_empty() {
+            let mut index = index.write();
+            for file in changed {
+                index.refresh(host, &file);
+            }
+        }
+        index
+    }
+
+    fn owners(
+        &self,
+        host: &dyn FlowHost,
+        path: &Path,
+        flow: &Arc<FileFlow>,
+        node: u32,
+        access: &Access,
+    ) -> Arc<Chains> {
+        let key = owners_key(path, node, &access.how);
+        if let Some(chains) = self.owners.read().get(&key) {
+            return Arc::clone(chains);
+        }
+        let chains = Arc::new(owners(host, path, flow, node, access));
+        self.owners.write().insert(key, Arc::clone(&chains));
+        chains
+    }
+}
+
+/// The owners of an access, memoized when the host keeps a slot.
+fn owners_of(
+    host: &dyn FlowHost,
+    slot: Option<&PropertySlot>,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    node: u32,
+    access: &Access,
+) -> Arc<Chains> {
+    match slot {
+        Some(slot) => slot.owners(host, path, flow, node, access),
+        None => Arc::new(owners(host, path, flow, node, access)),
+    }
+}
+
+/// Where the accesses named `name` may be, by file: the queried file first,
+/// then the rest of the workspace (with `Scope::Workspace`), each with the
+/// candidate nodes when the index has them for its current content.
+fn files_for(
+    host: &dyn FlowHost,
+    slot: Option<&PropertySlot>,
+    path: &Path,
+    name: &str,
+    backward: bool,
+    scope: Scope,
+) -> Vec<(PathBuf, Option<Vec<u32>>)> {
+    let workspace = scope == Scope::Workspace && !host.single_file();
+    let Some(slot) = slot.filter(|_| workspace) else {
+        let mut files = vec![(path.to_path_buf(), None)];
+        if workspace {
+            files.extend(scan_files(host, path, name).into_iter().map(|f| (f, None)));
+        }
+        return files;
+    };
+    let index = slot.index(host);
+    let index = index.read();
+    let nodes = |e: &FileNodes| {
+        if !index.current(host, e.file) {
+            return None;
+        }
+        Some(if backward { &e.stores } else { &e.reads }.to_vec())
+    };
+    let entries = index.by_name.get(name).map(Vec::as_slice).unwrap_or(&[]);
+    let mut files = Vec::with_capacity(entries.len() + 1);
+    // The queried file: its own entry, or (no access under the name there,
+    // or not a workspace file) the scan of its facts.
+    let own = index.ids.get(path).copied();
+    let here = match own {
+        Some(id) => match entries.iter().find(|e| e.file == id) {
+            Some(e) => nodes(e),
+            None if index.current(host, id) => Some(Vec::new()),
+            None => None,
+        },
+        None => None,
+    };
+    files.push((path.to_path_buf(), here));
+    for e in entries {
+        if Some(e.file) == own {
+            continue;
+        }
+        files.push((index.paths[e.file as usize].clone(), nodes(e)));
+    }
+    files
 }
 
 /// The other side of the property accesses at `node`: backward, the stores
@@ -474,28 +808,14 @@ pub fn links(
     if mine.is_empty() {
         return out;
     }
+    let slot = host.caller_index().map(|slot| slot.properties());
     let function = flow.nodes[node as usize].function;
     for access in mine {
-        let chains = owners(host, path, flow, node, &access);
+        let chains = owners_of(host, slot, path, flow, node, &access);
         if chains.is_empty() {
             continue;
         }
-        let mut files = vec![path.to_path_buf()];
-        if scope == Scope::Workspace && !host.single_file() {
-            for file in host.workspace_files() {
-                let file = host.canonical(&file);
-                if files.contains(&file) {
-                    continue;
-                }
-                if host
-                    .content(&file)
-                    .is_some_and(|content| content.contains(access.name.as_str()))
-                {
-                    files.push(file);
-                }
-            }
-        }
-        for file in files {
+        for (file, nodes) in files_for(host, slot, path, &access.name, backward, scope) {
             let Some(file_flow) = (if file == path {
                 Some(Arc::clone(flow))
             } else {
@@ -503,14 +823,18 @@ pub fn links(
             }) else {
                 continue;
             };
-            for (other, other_access) in candidates(&file_flow, &access.name, backward) {
+            let found = match nodes {
+                Some(nodes) => accesses_named(&file_flow, &nodes, &access.name, backward),
+                None => candidates(&file_flow, &access.name, backward),
+            };
+            for (other, other_access) in found {
                 if file == path && file_flow.nodes[other as usize].function == function {
                     continue;
                 }
                 if out.iter().any(|(p, _, n)| *p == file && *n == other) {
                     continue;
                 }
-                let other_chains = owners(host, &file, &file_flow, other, &other_access);
+                let other_chains = owners_of(host, slot, &file, &file_flow, other, &other_access);
                 if same_object(&chains, &other_chains) {
                     out.push((file.clone(), Arc::clone(&file_flow), other));
                 }

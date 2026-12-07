@@ -654,6 +654,10 @@ impl AccurateAnalyzer {
         }
 
         let (file_symbols, flow) = analyze(file_path, content, with_flow)?;
+        // New content, or a file new to the workspace: the field links'
+        // index follows it.
+        let was_indexed = self.indexed_files.read().contains(&canonical);
+        self.callers.file_changed(&canonical, was_indexed);
         self.parse_errors.write().remove(&canonical);
         if let Some(flow) = flow {
             self.flows

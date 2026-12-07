@@ -2561,7 +2561,11 @@ pub(crate) fn installed(path: &Path) -> bool {
 /// Holds the [CallerIndex] between queries. Built once: threads that ask
 /// while it is being built wait for that build (see [`BuildOnce`]).
 #[derive(Default)]
-pub struct CallerIndexSlot(BuildOnce<CallerIndex>, crate::summary::SummaryCache);
+pub struct CallerIndexSlot(
+    BuildOnce<CallerIndex>,
+    crate::summary::SummaryCache,
+    crate::property::PropertySlot,
+);
 
 impl CallerIndexSlot {
     fn get_or_build(&self, host: &dyn FlowHost) -> Arc<CallerIndex> {
@@ -2571,6 +2575,20 @@ impl CallerIndexSlot {
     pub fn clear(&self) {
         self.0.clear();
         self.1.clear();
+        self.2.clear();
+    }
+
+    /// What `via: "field"` links keep between queries, cleared with the
+    /// table.
+    pub fn properties(&self) -> &crate::property::PropertySlot {
+        &self.2
+    }
+
+    /// `file`'s content changed (`edited`), or it is new to the workspace.
+    /// The callers table stays a snapshot; the field links' index follows
+    /// the change.
+    pub fn file_changed(&self, file: &Path, edited: bool) {
+        self.2.changed(file, edited);
     }
 
     /// Function summaries kept between queries, cleared with the table.
