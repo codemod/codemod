@@ -40,7 +40,10 @@ onFile("svc.ts", () => {
 
   test("the store goes on to the reads: this class, a receiver declared as the class", (root) => {
     const store = find(root, "this.limit = n").field("left");
-    equal(fields(uses.get(store)).sort(), ["other.ts:4:field:svc.limit", "svc.ts:10:field:this.limit"]);
+    equal(fields(uses.get(store)).sort(), [
+      "other.ts:4:field:svc.limit",
+      "svc.ts:10:field:this.limit",
+    ]);
     const n = find(root, "this.limit = n").field("right");
     const stored = describe(uses.get(n)).filter((e) => e.includes(":store:"));
     equal(stored, ["svc.ts:6:store:this.limit"], "a store read elsewhere is not a stop");
@@ -53,7 +56,9 @@ onFile("svc.ts", () => {
   });
 
   test("another class's field of the same name is not linked", (root) => {
-    equal(fields(sources.get(inMethod(root, "show", "this.limit"))), ["svc.ts:15:field:limit = 99"]);
+    equal(fields(sources.get(inMethod(root, "show", "this.limit"))), [
+      "svc.ts:15:field:limit = 99",
+    ]);
   });
 });
 

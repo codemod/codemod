@@ -48,7 +48,11 @@ test("new Class(x).method() is the class method", (root) => {
 test("a default-imported factory from another file", (root) => {
   equal(callees(root, 'knex("t").whereRaw(sql)'), ["whereRaw:method"]);
   equal(definition(root, 'knex("t").whereRaw(sql)'), ["knexish.ts whereRaw external"]);
-  equal(definition(root, "q.whereRaw(sql)"), ["knexish.ts whereRaw external"], "through a variable");
+  equal(
+    definition(root, "q.whereRaw(sql)"),
+    ["knexish.ts whereRaw external"],
+    "through a variable",
+  );
 });
 
 test("a return that cannot be determined stays unresolved", (root) => {
