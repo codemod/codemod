@@ -106,6 +106,7 @@
                   "community/jssg/security",
                   "community/jssg/semantic-analysis",
                   "community/jssg/dataflow",
+                  "community/jssg/ast-edit",
                   {
                     "group": "Utilities",
                     "root": "community/jssg/utils",

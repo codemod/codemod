@@ -117,9 +117,20 @@ fn ast_grep_import_hint(name: &str) -> Option<String> {
 /// `commitChanges()` takes.
 pub const FILES_MODULE: &str = "codemod/files";
 
+/// Exports that moved from `codemod/ast-edit` to `codemod/files` (in 2.1,
+/// before either was released there).
+const MOVED_TO_FILES: &[&str] = &["createFile", "moveFile", "deleteFile", "FileChange"];
+
 /// The build error for importing the void `createFile(path, text)` of
 /// `codemod/ast-grep` or `codemod/workflow`, which 2.1 replaced.
 const CREATE_FILE_MOVED: &str = "'createFile' moved to \"codemod/files\", where it makes a change for commitChanges(): import { createFile } from \"codemod/files\" and call commitChanges([createFile(path, text)]) (`codemod workflow upgrade` rewrites it)";
+
+/// Why `name` cannot be imported from `codemod/ast-edit`, when it moved.
+fn ast_edit_import_hint(name: &str) -> Option<String> {
+    MOVED_TO_FILES
+        .contains(&name)
+        .then(|| moved_message(name, FILES_MODULE))
+}
 
 /// Specifier of the AI module: `agent`, the coding-agent step, and `ask`
 /// with its question builders (`yesNo`, `choice`, `number`, `list`).
@@ -696,6 +707,11 @@ pub fn build(file: &str, source: &str) -> Result<Built, BuildError> {
                             }
                             if is_ast_grep_module(&module) {
                                 if let Some(hint) = ast_grep_import_hint(&imported) {
+                                    return Err(analysis.error(s.span.start, hint));
+                                }
+                            }
+                            if codemod_module(&module) == Some("ast-edit") {
+                                if let Some(hint) = ast_edit_import_hint(&imported) {
                                     return Err(analysis.error(s.span.start, hint));
                                 }
                             }
@@ -1935,6 +1951,9 @@ fn moved_import(path: &Path, text: &str) -> Option<String> {
         if codemod_module(module) == Some("ast-grep") && name != "jssgTransform" {
             // A helper may import `jssgTransform`: a 1.x transform `jssgFile` runs.
             return ast_grep_import_hint(name);
+        }
+        if codemod_module(module) == Some("ast-edit") {
+            return ast_edit_import_hint(name);
         }
         None
     };
