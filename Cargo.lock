@@ -1325,6 +1325,7 @@ dependencies = [
  "oxc_resolver",
  "regex",
  "rquickjs",
+ "semantic-factory",
  "serde",
  "serde-wasm-bindgen",
  "serde_json",

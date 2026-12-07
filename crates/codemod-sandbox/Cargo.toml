@@ -59,6 +59,7 @@ tree-sitter-loader = { workspace = true, optional = true }
 ast-grep-dynamic = { workspace = true, optional = true }
 
 [dev-dependencies]
+semantic-factory = { workspace = true }
 tempfile = { workspace = true }
 
 [features]
