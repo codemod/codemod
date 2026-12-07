@@ -754,6 +754,11 @@ Total: 6 usages across 3 files
 
 Find where external dependencies are imported when `node_modules` isn't available.
 
+For the workspace import graph, use `symbols("typescript").imports` and `.importers` on
+file roots. Type-position imports such as `import("./module").Thing` count as references
+to the module. CSS modules and JSON have no outgoing edges, but `.importers` can still
+find the JavaScript and TypeScript files that import them.
+
 **Source codebase:**
 
 <CodeGroup>
