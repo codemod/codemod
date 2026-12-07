@@ -221,7 +221,10 @@ same edge shape. In workspace scope they resolve across modules.
 
 **Rust.** Use `symbols("rust")`. In workspace scope the Cargo workspace is loaded, so a name
 resolves across modules and crates (`use crate::tax::vat`, a dependency's item), and
-`references` includes the `use` items that import it. `resolveModule(file, "crate::tax")` gives the file
+`references` includes the `use` items that import it. When you query a method call such as
+`key.sign(msg)`, the lookup uses `sign`, not `key`. A trait-dispatched call can resolve to the
+trait declaration; use `callGraph("rust")` to find possible implementation bodies.
+`resolveModule(file, "crate::tax")` gives the file
 of a module path, and `specifierFor(file, target)` the path back (`crate::tax`, or the crate's
 name from another crate). See [Rust](/community/jssg/dataflow#rust).
 

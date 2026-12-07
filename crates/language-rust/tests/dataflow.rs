@@ -195,6 +195,59 @@ fn the_same_field_name_on_another_struct_is_not_linked() {
 }
 
 #[test]
+fn trait_dispatch_carries_the_receiver_and_explicit_argument_into_the_impl() {
+    use language_core::{Crossing, FlowOptions, SemanticProvider};
+    let shop = Project::new(&[
+        (
+            "src/lib.rs",
+            "mod key;\n\
+             pub trait Signer { fn sign(&self, msg: u32) -> u32; }\n\
+             pub fn seal(key: &dyn Signer) -> u32 { key.sign(42) }\n",
+        ),
+        (
+            "src/key.rs",
+            "pub struct Key(u32);\n\
+             impl crate::Signer for Key { fn sign(&self, msg: u32) -> u32 { self.0 + msg } }\n",
+        ),
+    ]);
+    let inputs = shop.sources("src/key.rs", "self.0 + msg");
+    assert!(has(&inputs, "src/lib.rs:key"), "{inputs:?}");
+    assert!(has(&inputs, "src/lib.rs:42"), "{inputs:?}");
+    let uses = shop.uses("src/lib.rs", "42");
+    assert!(has(&uses, "src/key.rs:msg"), "{uses:?}");
+    let result = shop.sources("src/lib.rs", "key.sign(42)");
+    assert!(has(&result, "src/key.rs:self.0 + msg"), "{result:?}");
+
+    // The one-hop lookup used by dataflow("rust").calls maps both positions.
+    for (value, parameter, index) in [("key#3", "&self", 0), ("42", "msg", 1)] {
+        let flow = shop
+            .provider
+            .get_data_flow(
+                &shop.path("src/lib.rs"),
+                shop.range("src/lib.rs", value),
+                FlowOptions {
+                    direction: FlowDirection::Forward,
+                    one_hop: true,
+                    call_steps: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(
+            flow.files.iter().any(|file| {
+                file.file_path == shop.path("src/key.rs")
+                    && file.steps.iter().any(|step| {
+                        step.range == shop.range("src/key.rs", parameter)
+                            && step.index == Some(index)
+                            && step.crossing == Some(Crossing::Into)
+                    })
+            }),
+            "{value}: {flow:?}"
+        );
+    }
+}
+
+#[test]
 fn a_call_to_a_mut_self_method_mutates_the_receiver() {
     use language_core::SemanticProvider;
     let shop = Project::new(&[(

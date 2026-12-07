@@ -6,6 +6,72 @@ mod support;
 use support::{has, Project};
 
 #[test]
+fn an_external_trait_call_keeps_its_declaration_without_a_callee_edge() {
+    use language_core::SemanticProvider;
+    let shop = Project::with_root(
+        "app",
+        &[
+            (
+                "app/Cargo.toml",
+                "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
+             [dependencies]\nsignature = { path = \"../signature\" }\n",
+            ),
+            (
+                "signature/Cargo.toml",
+                "[package]\nname = \"signature\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+            ),
+            (
+                "signature/src/lib.rs",
+                "pub trait Signer { fn sign(&self, msg: u32) -> u32; }\n\
+             pub struct Key;\n\
+             impl Signer for Key { fn sign(&self, msg: u32) -> u32 { msg } }\n",
+            ),
+            (
+                "app/src/lib.rs",
+                "use signature::{Key, Signer};\n\
+             pub fn generic(key: &impl Signer) -> u32 { key.sign(42) }\n\
+             pub fn concrete(key: &Key) -> u32 { key.sign(43) }\n",
+            ),
+        ],
+    );
+    for (name, expression, declaration_text) in [
+        (
+            "generic",
+            "key.sign(42)",
+            "fn sign(&self, msg: u32) -> u32;",
+        ),
+        (
+            "concrete",
+            "key.sign(43)",
+            "fn sign(&self, msg: u32) -> u32 { msg }",
+        ),
+    ] {
+        let graph = shop
+            .provider
+            .get_call_graph(
+                &shop.path("src/lib.rs"),
+                shop.range("src/lib.rs", name),
+                Default::default(),
+            )
+            .unwrap();
+        let entries = &graph.files[0].entries;
+        assert_eq!(entries.len(), 1);
+        assert!(!entries[0].resolved);
+        let declaration = entries[0].declaration.as_ref().unwrap();
+        let dependency = "../signature/src/lib.rs";
+        assert_eq!(
+            declaration.file_path,
+            shop.path(dependency).canonicalize().unwrap()
+        );
+        assert_eq!(declaration.range, shop.range(dependency, declaration_text));
+        assert_eq!(
+            shop.definition("src/lib.rs", expression),
+            Some(format!("{}:sign", declaration.file_path.display()))
+        );
+    }
+}
+
+#[test]
 fn a_call_through_use_lands_in_the_other_file() {
     let shop = Project::new(&[
         (
@@ -109,4 +175,154 @@ fn a_constructor_is_not_a_call() {
         "pub struct Id(u32);\npub fn make() -> Option<Id> { Some(Id(1)) }\n",
     )]);
     assert!(shop.callees("src/lib.rs", "make").is_empty());
+}
+
+#[test]
+fn a_generic_trait_call_reaches_the_impl_and_the_impl_lists_the_call() {
+    let shop = Project::new(&[
+        (
+            "src/lib.rs",
+            "mod soft;\n\
+             pub trait Signer { fn sign(&self, msg: &[u8]) -> u32; }\n\
+             pub fn seal<T: Signer>(k: &T, msg: &[u8]) -> u32 { k.sign(msg) }\n",
+        ),
+        (
+            "src/soft.rs",
+            "pub struct Soft;\nimpl crate::Signer for Soft { fn sign(&self, msg: &[u8]) -> u32 { msg.len() as u32 } }\n",
+        ),
+    ]);
+    assert_eq!(
+        shop.callees("src/lib.rs", "seal"),
+        ["src/soft.rs:fn sign(&self, msg: &[u8]) -> u32 (type)"]
+    );
+    assert_eq!(
+        shop.callers("src/soft.rs", "fn sign"),
+        ["src/lib.rs:pub fn seal<T: Signer>(k: &T, msg: &[u8]) -> u32 (type)"]
+    );
+    // The method name is the trait item, not the impl.
+    assert_eq!(
+        shop.definition("src/lib.rs", "sign(msg)").as_deref(),
+        Some("src/lib.rs:sign")
+    );
+}
+
+#[test]
+fn a_generic_trait_function_call_reaches_the_impl() {
+    let shop = Project::new(&[
+        (
+            "src/lib.rs",
+            "mod soft;\n\
+             pub trait Signer { fn random(rng: &mut u8) -> Self; }\n\
+             pub fn make<T: Signer>(rng: &mut u8) -> T { T::random(rng) }\n",
+        ),
+        (
+            "src/soft.rs",
+            "pub struct Soft;\nimpl crate::Signer for Soft { fn random(_rng: &mut u8) -> Self { Soft } }\n",
+        ),
+    ]);
+    assert_eq!(
+        shop.callees("src/lib.rs", "make"),
+        ["src/soft.rs:fn random(_rng: &mut u8) -> Self (type)"]
+    );
+    assert_eq!(
+        shop.callers("src/soft.rs", "fn random"),
+        ["src/lib.rs:pub fn make<T: Signer>(rng: &mut u8) -> T (type)"]
+    );
+    assert_eq!(
+        shop.definition("src/lib.rs", "T::random(rng)").as_deref(),
+        Some("src/lib.rs:random")
+    );
+}
+
+#[test]
+fn a_concrete_qualified_trait_call_does_not_reach_other_impls() {
+    let shop = Project::new(&[
+        (
+            "src/lib.rs",
+            "mod one; mod two;\n\
+             pub trait Signer { fn sign(&self, msg: u32) -> u32; }\n\
+             pub fn seal(key: &one::Key) -> u32 { <one::Key as Signer>::sign(key, 0) }\n",
+        ),
+        (
+            "src/one.rs",
+            "pub struct Key; impl crate::Signer for Key { fn sign(&self, msg: u32) -> u32 { msg } }",
+        ),
+        (
+            "src/two.rs",
+            "pub struct Key; impl crate::Signer for Key { fn sign(&self, msg: u32) -> u32 { msg } }",
+        ),
+    ]);
+    assert_eq!(
+        shop.callees("src/lib.rs", "seal"),
+        ["src/one.rs:fn sign(&self, msg: u32) -> u32 (method)"]
+    );
+    assert_eq!(
+        shop.definition("src/lib.rs", "<one::Key as Signer>::sign(key, 0)")
+            .as_deref(),
+        Some("src/one.rs:sign")
+    );
+}
+
+#[test]
+fn a_call_on_an_associated_type_reaches_the_impl_named_by_that_alias() {
+    let shop = Project::new(&[
+        (
+            "src/lib.rs",
+            "mod soft;\n\
+             pub trait Signer { fn sign(&self, msg: &[u8]) -> u32; fn random(rng: &mut u8) -> Self; }\n\
+             pub trait Env { type Sk: Signer; }\n\
+             pub type Sk<E> = <E as Env>::Sk;\n\
+             pub fn seal<E: Env>(k: &Sk<E>, msg: &[u8]) -> u32 { k.sign(msg) }\n\
+             pub fn make<E: Env>(rng: &mut u8) -> Sk<E> { Sk::<E>::random(rng) }\n",
+        ),
+        (
+            "src/soft.rs",
+            "pub struct Soft;\n\
+             impl crate::Signer for Soft {\n\
+                 fn sign(&self, msg: &[u8]) -> u32 { msg.len() as u32 }\n\
+                 fn random(_rng: &mut u8) -> Self { Soft }\n\
+             }\n\
+             pub struct Hw;\n\
+             impl crate::Env for Hw { type Sk = Soft; }\n",
+        ),
+    ]);
+    assert_eq!(
+        shop.callees("src/lib.rs", "seal"),
+        ["src/soft.rs:fn sign(&self, msg: &[u8]) -> u32 (type)"]
+    );
+    assert_eq!(
+        shop.callees("src/lib.rs", "make"),
+        ["src/soft.rs:fn random(_rng: &mut u8) -> Self (type)"]
+    );
+}
+
+#[test]
+fn a_trait_impl_in_another_crate_of_the_workspace_is_a_callee() {
+    let shop = Project::new(&[
+        (
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"caller\", \"impls\"]\nresolver = \"2\"\n",
+        ),
+        (
+            "caller/Cargo.toml",
+            "[package]\nname = \"caller\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        ),
+        (
+            "caller/src/lib.rs",
+            "pub trait Signer { fn sign(&self, msg: &[u8]) -> u32; }\n\
+             pub fn seal<T: Signer>(k: &T, msg: &[u8]) -> u32 { k.sign(msg) }\n",
+        ),
+        (
+            "impls/Cargo.toml",
+            "[package]\nname = \"impls\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\ncaller = { path = \"../caller\" }\n",
+        ),
+        (
+            "impls/src/lib.rs",
+            "pub struct Hw;\nimpl caller::Signer for Hw { fn sign(&self, msg: &[u8]) -> u32 { msg.len() as u32 } }\n",
+        ),
+    ]);
+    assert_eq!(
+        shop.callees("caller/src/lib.rs", "seal"),
+        ["impls/src/lib.rs:fn sign(&self, msg: &[u8]) -> u32 (type)"]
+    );
 }

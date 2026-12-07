@@ -6,8 +6,8 @@ use crate::facts::{self, Built};
 use crate::workspace::{rust_files, RaWorkspace};
 use language_core::{
     ByteRange, CallEdgeKind, CallGraphDirection, CallGraphOptions, CallGraphResult, EntryPoint,
-    EntryPointRule, FlowOptions, FlowResult, FunctionEntry, FunctionEntryPoints, MutationOptions,
-    MutationsResult, SemanticError, SemanticResult, UnparsedFile,
+    EntryPointRule, FlowOptions, FlowResult, FunctionEntry, FunctionEntryPoints, FunctionRef,
+    MutationOptions, MutationsResult, SemanticError, SemanticResult, UnparsedFile,
 };
 use language_flow::query::{self, CallerIndexSlot, FlowHost, QueryKind};
 use language_flow::{CallFact, FieldIndexSlot, FileFlow};
@@ -290,6 +290,17 @@ impl FlowHost for RsFlow {
             }
         }
         Some(out)
+    }
+
+    fn typed_declaration(
+        &self,
+        path: &Path,
+        flow: &FileFlow,
+        call: &CallFact,
+    ) -> Option<FunctionRef> {
+        let node = flow.exact(call.range)?;
+        let index = *flow.call_by_node.get(&node)? as usize;
+        self.built(path)?.resolved.declarations.get(&index).cloned()
     }
 
     fn entry_points_of(&self, path: &Path, flow: &FileFlow, function: u32) -> Vec<EntryPoint> {

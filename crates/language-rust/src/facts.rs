@@ -5,7 +5,8 @@
 
 use crate::workspace::RaWorkspace;
 use language_core::{
-    ByteRange, CallEdgeKind, FlowEdgeKind, FlowNodeKind, MutationConfidence, MutationKind,
+    ByteRange, CallEdgeKind, FlowEdgeKind, FlowNodeKind, FunctionRef, MutationConfidence,
+    MutationKind,
 };
 use language_flow::{
     Adjacency, CallFact, CalleeFact, FieldAccess, FieldKey, FileFlow, FlowNode, FunctionFact,
@@ -34,6 +35,8 @@ pub(crate) struct Resolved {
     /// through a value (a closure in a local, a function pointer), which the
     /// value-flow queries follow instead.
     pub calls: Vec<Option<Vec<Target>>>,
+    /// Trait call sites without a local body to walk, by call index.
+    pub declarations: FxHashMap<usize, FunctionRef>,
     /// By function index: why something outside the workspace calls it.
     pub entry_points: FxHashMap<u32, Vec<language_core::EntryPoint>>,
 }
@@ -402,14 +405,18 @@ impl<'a> Builder<'a> {
     }
 
     fn parameters(&mut self, params: &ast::ParamList) {
-        if let Some(self_param) = params.self_param() {
+        let self_param = params.self_param();
+        let offset = u32::from(self_param.is_some());
+        if let Some(self_param) = self_param {
             let range = self_param.syntax().text_range();
             let binding = self.describe(range, FlowNodeKind::Parameter, Some("self"));
             self.flow.nodes[binding as usize].binding = true;
+            self.flow.nodes[binding as usize].index = Some(0);
             self.bindings
                 .insert((range.start().into(), range.end().into()), binding);
         }
         for (position, param) in params.params().enumerate() {
+            let position = position as u32 + offset;
             let Some(pat) = param.pat() else {
                 continue;
             };
@@ -417,7 +424,7 @@ impl<'a> Builder<'a> {
             let start = self.flow.nodes.len();
             if let ast::Pat::IdentPat(ident) = &pat {
                 let binding = self.ident_binding(ident, FlowNodeKind::Parameter);
-                self.flow.nodes[binding as usize].index = Some(position as u32);
+                self.flow.nodes[binding as usize].index = Some(position);
                 if let Some(declared) = &declared {
                     let declared = self.intern(declared);
                     self.flow.declared_types.insert(binding, declared);
@@ -428,7 +435,7 @@ impl<'a> Builder<'a> {
                 let range = pat.syntax().text_range();
                 let whole = self.describe(range, FlowNodeKind::Parameter, None);
                 self.flow.nodes[whole as usize].binding = true;
-                self.flow.nodes[whole as usize].index = Some(position as u32);
+                self.flow.nodes[whole as usize].index = Some(position);
                 self.bind_pattern_parts(&pat, whole);
             }
             let _ = start;
@@ -1220,35 +1227,54 @@ impl<'a> Builder<'a> {
 
     /// Where a function is written, when it is in the workspace.
     fn function_location(&self, function: ra_ap_hir::Function) -> Option<(PathBuf, ByteRange)> {
+        let (path, range) = self.function_source(function)?;
+        self.workspace.is_local(&path).then_some((path, range))
+    }
+
+    fn function_source(&self, function: ra_ap_hir::Function) -> Option<(PathBuf, ByteRange)> {
         let source = function.source(self.db)?;
         let file = source.file_id.file_id()?.file_id(self.db);
         let path = self.workspace.path(file)?;
-        if !self.workspace.is_local(&path) {
-            return None;
-        }
         Some((path, range_of(fn_range(&source.value))))
     }
 
+    /// When there's no body in the workspace, keep the resolved trait item
+    /// or impl as metadata without adding an edge out of the workspace.
+    fn record_trait_declaration(&mut self, function: ra_ap_hir::Function) {
+        let Some(assoc) = function.as_assoc_item(self.db) else {
+            return;
+        };
+        if let AssocItemContainer::Impl(implementation) = assoc.container(self.db) {
+            if implementation.trait_(self.db).is_none() {
+                return;
+            }
+        }
+        if let Some((file_path, range)) = self.function_source(function) {
+            self.resolved.declarations.insert(
+                self.resolved.calls.len(),
+                FunctionRef {
+                    file_path,
+                    range,
+                    name: Some(function.name(self.db).as_str().to_string()),
+                },
+            );
+        }
+    }
+
     /// The workspace functions `function` stands for when called: itself,
-    /// and for a trait method called on a generic or `dyn` receiver, the
-    /// methods of the same name in the workspace's impls of that trait.
+    /// and for an unresolved dispatch to a trait item, the corresponding
+    /// methods in the workspace's impls of that trait.
     fn targets_of(&self, function: ra_ap_hir::Function, via: CallEdgeKind) -> Vec<Target> {
         let mut targets = Vec::new();
-        let is_trait_method = matches!(
-            function
-                .as_assoc_item(self.db)
-                .map(|a| a.container(self.db)),
-            Some(AssocItemContainer::Trait(_))
-        );
-        if !is_trait_method || function.has_body(self.db) {
+        let container = function
+            .as_assoc_item(self.db)
+            .map(|a| a.container(self.db));
+        if !matches!(container, Some(AssocItemContainer::Trait(_))) || function.has_body(self.db) {
             if let Some((path, range)) = self.function_location(function) {
                 targets.push((path, range, via));
             }
         }
-        if let Some(AssocItemContainer::Trait(tr)) = function
-            .as_assoc_item(self.db)
-            .map(|a| a.container(self.db))
-        {
+        if let Some(AssocItemContainer::Trait(tr)) = container {
             let name = function.name(self.db);
             for implementation in ra_ap_hir::Impl::all_for_trait(self.db, tr) {
                 for item in implementation.items(self.db) {
@@ -1334,11 +1360,24 @@ impl<'a> Builder<'a> {
         let callee_text = self.text(callee_expr.syntax().text_range()).to_string();
         let callee = self.expr(&callee_expr);
         let args = self.arguments(call.arg_list(), node, range);
-        let (targets, via) = match self
-            .sema
-            .resolve_expr_as_callable(&callee_expr)
-            .map(|c| c.kind())
-        {
+        let callable = match &callee_expr {
+            // Path resolution applies the call's inferred substitutions to select
+            // a concrete trait impl. The callable type can still name the trait.
+            ast::Expr::PathExpr(path) => path
+                .path()
+                .and_then(|path| self.sema.resolve_path(&path))
+                .and_then(|res| match res {
+                    PathResolution::Def(ModuleDef::Function(f)) => Some(CallableKind::Function(f)),
+                    _ => None,
+                }),
+            _ => None,
+        }
+        .or_else(|| {
+            self.sema
+                .resolve_expr_as_callable(&callee_expr)
+                .map(|c| c.kind())
+        });
+        let (targets, via) = match callable {
             Some(CallableKind::Function(function)) => {
                 let via = if function.self_param(self.db).is_some() {
                     // `Type::method(x)`: a method called as a function.
@@ -1346,7 +1385,11 @@ impl<'a> Builder<'a> {
                 } else {
                     CallEdgeKind::Direct
                 };
-                (Some(self.targets_of(function, via)), via)
+                let targets = self.targets_of(function, via);
+                if targets.is_empty() {
+                    self.record_trait_declaration(function);
+                }
+                (Some(targets), via)
             }
             Some(CallableKind::TupleStruct(_) | CallableKind::TupleEnumVariant(_)) => {
                 (Some(Vec::new()), CallEdgeKind::Constructor)
@@ -1401,8 +1444,11 @@ impl<'a> Builder<'a> {
         );
         let member = self.describe(member_range, FlowNodeKind::Member, Some(&name));
         self.edge(object, member, FlowEdgeKind::Property);
-        self.edge(object, node, FlowEdgeKind::Receiver);
-        let args = self.arguments(call.arg_list(), node, range);
+        // Rust's receiver is the first parameter, just as in `Trait::method(x, ...)`.
+        // Record it in the same positional flow as the explicit inputs.
+        self.edge(object, node, FlowEdgeKind::Argument);
+        let mut args = vec![object];
+        args.extend(self.arguments(call.arg_list(), node, range));
         let resolved = self.sema.resolve_method_call(call);
         let binding = self.root_binding(&receiver);
         match resolved {
@@ -1434,7 +1480,13 @@ impl<'a> Builder<'a> {
                 );
             }
         }
-        let targets = resolved.map(|f| self.targets_of(f, CallEdgeKind::Method));
+        let targets = resolved.map(|function| {
+            let targets = self.targets_of(function, CallEdgeKind::Method);
+            if targets.is_empty() {
+                self.record_trait_declaration(function);
+            }
+            targets
+        });
         let callee_text = self.text(member_range).to_string();
         self.describe(range, FlowNodeKind::Call, Some(&callee_text));
         let property = self.intern(&name);

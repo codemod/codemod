@@ -785,11 +785,14 @@ no compiler process.
   `cargo metadata --offline`; if that fails, without dependencies; without a `Cargo.toml`, each
   `.rs` file stands alone. Build scripts are not run and procedural macros (derives, attribute
   macros) are not expanded, so code they generate is not seen.
-- **Calls** resolve the way the compiler would: paths through `use`, methods by the receiver's
-  type, `Type::new()` and trait methods. A call on a trait object or a generic (`item.price()`
-  with `item: &dyn Item`) has an edge to every impl in the workspace, with `via: "type"`. A
-  function passed as a value (`.map(parse)`) is a `callback` callee. Calls into `std` and
-  dependencies have no callee edge.
+- **Calls** resolve through `use`, by the receiver's type, and through qualified paths such
+  as `<Card as Pay>::pay(...)`. When Rust analysis selects a concrete implementation, the call
+  points to that implementation. When it only resolves the trait item (for example, `item.pay()`
+  with `item: &dyn Pay`, `&impl Pay`, or a type parameter bounded by `Pay`), the graph includes
+  possible implementations in the workspace, with `via: "type"`. These edges do not identify
+  which implementation runs. A function passed as a value (`.map(parse)`) is a `callback`
+  callee. Code in `std` and dependencies outside the workspace is not followed. If a trait
+  call has no workspace target, the call graph can still report its `declaration`.
 - **`types("rust").typeOf`** answers what rust-analyzer infers, with no extra setup:
   `Vec<String>`, `Option<&User>`, and for a function its signature. Importing `types` does not
   turn on the TypeScript checker for Rust.
@@ -800,8 +803,9 @@ no compiler process.
   `export` (a `pub` item of a library crate reachable through `pub mod`s, labeled with its path,
   `shop::tax::vat`). Declared rules match attributes as `decorators`.
 - **Flow** follows `let`, patterns (`let Some(x) = …`, struct and tuple patterns), `?`, closures and
-  returns. A tuple's positions are not told apart: in `let (a, b) = (x, y)`, `b`'s sources include
-  `x`.
+  returns. Across method calls, the receiver flows to `self` (parameter 0) and explicit arguments
+  flow to the following parameters, including at possible trait implementations. A tuple's
+  positions are not told apart: in `let (a, b) = (x, y)`, `b`'s sources include `x`.
 - **`mutations()`** knows that a method taking `&mut self` changes its receiver
   (`v.push(x)`, `method-call`, `likely`), and assignments through fields and indexes.
 - **Cost.** The first query in a step loads the workspace, the standard library included: about

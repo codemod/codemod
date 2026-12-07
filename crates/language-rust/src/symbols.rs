@@ -39,11 +39,16 @@ fn symbol_kind(kind: Option<ra_ap_ide::SymbolKind>) -> SymbolKind {
     }
 }
 
-/// The offset to ask about for a node's range: its first identifier, so
-/// `helper(1)`, `self.total` and `x` all ask about a name.
+/// A call-sized query asks about the callee, not the receiver or module.
+/// A query on the receiver or an argument still asks about that node.
 fn query_offset(root: &SyntaxNode, range: TextRange) -> TextSize {
-    let ident = root
-        .covering_element(range)
+    let covering = root.covering_element(range);
+    if let Some(node) = covering.as_node() {
+        if let Some(name) = callee_name(node, range) {
+            return name.syntax().text_range().start();
+        }
+    }
+    let ident = covering
         .into_node()
         .into_iter()
         .flat_map(|node| node.descendants_with_tokens().collect::<Vec<_>>())
@@ -55,6 +60,29 @@ fn query_offset(root: &SyntaxNode, range: TextRange) -> TextSize {
     ident
         .map(|t| t.text_range().start())
         .unwrap_or(range.start())
+}
+
+fn callee_name(node: &SyntaxNode, range: TextRange) -> Option<ast::NameRef> {
+    if let Some(call) = ast::MethodCallExpr::cast(node.clone()) {
+        let receiver = call.receiver()?;
+        let name = call.name_ref()?;
+        // Tree-sitter also exposes the receiver and member as a field expression.
+        return (range.start() == receiver.syntax().text_range().start()
+            && range.contains_range(name.syntax().text_range()))
+        .then_some(name);
+    }
+    let expr = if let Some(call) = ast::CallExpr::cast(node.clone()) {
+        call.expr()?
+    } else {
+        ast::Expr::cast(node.clone())?
+    };
+    let ast::Expr::PathExpr(path) = expr else {
+        return None;
+    };
+    let name = path.path()?.segment()?.name_ref()?;
+    range
+        .contains_range(name.syntax().text_range())
+        .then_some(name)
 }
 
 fn location(ws: &RaWorkspace, nav: &NavigationTarget) -> Option<(PathBuf, String, SymbolLocation)> {
@@ -163,9 +191,8 @@ pub(crate) fn references(ws: &RaWorkspace, path: &Path, range: ByteRange) -> Ref
     result
 }
 
-/// The type of the expression, pattern or name at `range`, as
-/// rust-analyzer infers it (`Vec<String>`, `Option<&User>`); for a
-/// function, its signature.
+/// The type of the expression, pattern, name or type at `range`, as
+/// rust-analyzer infers it; for a function, its signature.
 pub(crate) fn type_of(ws: &RaWorkspace, path: &Path, range: ByteRange) -> Option<String> {
     let file_id = ws.file_id(path)?;
     ws.with_db(|db| type_in(db, file_id, range))
@@ -232,5 +259,13 @@ fn type_in(db: &RootDatabase, file_id: ra_ap_ide::FileId, range: ByteRange) -> O
             }
         }
     }
-    None
+    let ty = covering.ancestors().find_map(|node| {
+        ast::Type::cast(node.clone())
+            .or_else(|| ast::TypeAlias::cast(node).and_then(|alias| alias.ty()))
+    })?;
+    Some(
+        sema.resolve_type(&ty)?
+            .display_truncated(db, None, target)
+            .to_string(),
+    )
 }
