@@ -210,6 +210,250 @@ fn call_sites(result: &CallGraphResult) -> Vec<String> {
     out
 }
 
+#[test]
+fn bound_arguments_keep_their_positions_across_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let lib = dir.path().join("lib.ts");
+    let app = dir.path().join("app.ts");
+    let def =
+        "export function target(first: number, second: number, third: number) { return third; }";
+    let src = r#"import { target } from "./lib";
+const partially = target.bind({ ignored: 0 }, 101);
+const ready = partially.bind(null, 202);
+export function run() { return ready(303); }
+const unknown = target.bind(null, ...dynamic);
+export function spread() { return unknown(404); }
+"#;
+    fs::write(&lib, def).unwrap();
+    fs::write(&app, src).unwrap();
+    let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+    let callers = analyzer
+        .call_graph(
+            &lib,
+            def,
+            text_range(def, "target"),
+            CallGraphOptions {
+                direction: CallGraphDirection::Callers,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        call_sites(&callers),
+        ["app.ts:ready(303)", "app.ts:unknown(404)"]
+    );
+    for (parameter, arg, position) in [
+        ("first", "101", 0),
+        ("second", "202", 1),
+        ("third", "303", 2),
+    ] {
+        let backward = hops(&flow(
+            &analyzer,
+            &lib,
+            def,
+            text_range(def, parameter),
+            FlowDirection::Backward,
+            true,
+        ));
+        let arguments: Vec<_> = backward
+            .iter()
+            .filter(|h| h.crossing.as_deref() == Some("out"))
+            .map(|h| h.text.as_str())
+            .collect();
+        assert_eq!(arguments, [arg], "{}", describe(&backward));
+        let forward = hops(&flow(
+            &analyzer,
+            &app,
+            src,
+            text_range(src, arg),
+            FlowDirection::Forward,
+            true,
+        ));
+        assert!(
+            forward.iter().any(|h| h.text == parameter
+                && h.index == Some(position)
+                && h.crossing.as_deref() == Some("into")),
+            "{}",
+            describe(&forward)
+        );
+        let legacy = hops(
+            &analyzer
+                .data_flow(
+                    &app,
+                    src,
+                    text_range(src, arg),
+                    FlowOptions {
+                        interprocedural: true,
+                        direction: FlowDirection::Forward,
+                        ..Default::default()
+                    },
+                )
+                .unwrap(),
+        );
+        assert!(
+            legacy
+                .iter()
+                .any(|h| h.text == parameter && h.index == Some(position)),
+            "{}",
+            describe(&legacy)
+        );
+    }
+    for arg in ["{ ignored: 0 }", "404"] {
+        let forward = hops(&flow(
+            &analyzer,
+            &app,
+            src,
+            text_range(src, arg),
+            FlowDirection::Forward,
+            true,
+        ));
+        assert!(forward.is_empty(), "{}", describe(&forward));
+    }
+}
+
+#[test]
+fn projects_only_the_selected_object_or_namespace_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let lib = dir.path().join("lib.js");
+    let grant = dir.path().join("grant.js");
+    let app = dir.path().join("app.js");
+    let def =
+        "export function chosen(ctx, message) { return message; }\nexport function spare() {}\n";
+    let grants = r#"export function grant(prefix, { chosen: invoke, spare }) { return invoke("mapped"); }
+export const literal = ({ inner: { chosen: useChosen } }) => useChosen("literal");
+export function namespace(bag) { return bag.chosen(null, "namespace"); }
+export function unmanaged({ chosen }) { return chosen("unbounded"); }
+export function shadowed({ chosen }) { return chosen("shadowed"); }
+export function rekeyed({ chosen }) { return chosen("rekeyed"); }
+export function open({ chosen }) { return chosen("open"); }
+"#;
+    let src = r#"import * as ns from "./lib.js";
+import { grant, literal, namespace, unmanaged, shadowed, rekeyed, open } from "./grant.js";
+const bag = Object.fromEntries(Object.entries(ns).map(([k, v]) => [k, v.bind(undefined, 42)]));
+const handler = grant.bind(undefined, "ignored", bag);
+// Registration is not a call of grant.
+registry.handler = handler;
+literal({ inner: { chosen: ns.chosen.bind(null, 43), spare: ns.spare } });
+namespace(ns);
+unmanaged(Object.fromEntries(Object.entries(unknown).map(([k, v]) => [k, v.bind(null, 44)])));
+function install(Object) {
+  shadowed(Object.fromEntries(Object.entries(ns).map(([k, v]) => [k, v.bind(null, 45)])));
+}
+rekeyed(Object.fromEntries(Object.entries(ns).map(([k, v]) => ["chosen", v.bind(null, 46)])));
+open({ chosen: ns.chosen, ...unknown });
+const unrelated = { chosen: ns.spare };
+unrelated.chosen();
+"#;
+    for (path, content) in [(&lib, def), (&grant, grants), (&app, src)] {
+        fs::write(path, content).unwrap();
+    }
+    let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+    let callers = |name| {
+        let result = analyzer
+            .call_graph(
+                &lib,
+                def,
+                text_range(def, name),
+                CallGraphOptions {
+                    direction: CallGraphDirection::Callers,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        call_sites(&result)
+    };
+    assert_eq!(
+        callers("chosen"),
+        [
+            r#"grant.js:bag.chosen(null, "namespace")"#,
+            r#"grant.js:invoke("mapped")"#,
+            r#"grant.js:useChosen("literal")"#,
+        ]
+    );
+    assert_eq!(callers("spare"), ["app.js:unrelated.chosen()"]);
+    let backward = hops(&flow(
+        &analyzer,
+        &grant,
+        grants,
+        text_range(grants, "useChosen"),
+        FlowDirection::Backward,
+        true,
+    ));
+    assert_eq!(
+        backward
+            .iter()
+            .filter(|h| h.crossing.is_some())
+            .map(|h| h.text.as_str())
+            .collect::<Vec<_>>(),
+        ["ns.chosen.bind(null, 43)"],
+        "{}",
+        describe(&backward)
+    );
+    let positional = hops(&flow(
+        &analyzer,
+        &lib,
+        def,
+        text_range(def, "message"),
+        FlowDirection::Backward,
+        true,
+    ));
+    assert!(
+        positional
+            .iter()
+            .any(|h| h.text == r#""mapped""# && h.crossing.is_some()),
+        "{}",
+        describe(&positional)
+    );
+    let callees = analyzer
+        .call_graph(
+            &grant,
+            grants,
+            text_range(grants, r#"invoke("mapped")"#),
+            CallGraphOptions::default(),
+        )
+        .unwrap();
+    assert!(
+        callees
+            .files
+            .iter()
+            .flat_map(|f| &f.entries)
+            .any(|e| e.resolved && e.name.as_deref() == Some("chosen")),
+        "{callees:?}"
+    );
+    let read = hops(&flow(
+        &analyzer,
+        &grant,
+        grants,
+        text_range(grants, "bag.chosen"),
+        FlowDirection::Backward,
+        true,
+    ));
+    assert!(
+        read.iter()
+            .any(|h| h.file == "lib.js" && h.text == "chosen" && h.via == "property"),
+        "{}",
+        describe(&read)
+    );
+    let entry = hops(&flow(
+        &analyzer,
+        &app,
+        src,
+        text_range(src, "ns.chosen.bind(null, 43)"),
+        FlowDirection::Forward,
+        true,
+    ));
+    assert!(
+        entry
+            .iter()
+            .any(|h| h.text == "useChosen" && h.via == "property")
+            && !entry
+                .iter()
+                .any(|h| h.text == "spare" || h.text == "bag.chosen"),
+        "{}",
+        describe(&entry)
+    );
+}
+
 /// Forward uses, a few hops, staying inside the function. True when a step's
 /// text contains `needle` (the library call the wrapper's parameter reaches).
 fn reaches_in_function(

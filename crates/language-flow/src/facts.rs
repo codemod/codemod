@@ -128,6 +128,15 @@ pub struct ImportFact {
     pub namespace: bool,
 }
 
+/// A key-preserving mapping of a module namespace's entries. Only the
+/// requested key is resolved; no enumeration or callback execution.
+#[derive(Debug)]
+pub struct BoundNamespace {
+    pub module: String,
+    /// Call node for the `.bind` expression inside the mapper.
+    pub bind: u32,
+}
+
 /// A property or method declaration, distinct from the value it stores.
 #[derive(Debug)]
 pub struct MemberDecl {
@@ -235,6 +244,13 @@ pub struct FileFlow {
     pub call_by_node: FxHashMap<u32, u32>,
     pub mutations: Vec<MutationFact>,
     pub imports: FxHashMap<u32, ImportFact>,
+    /// Parameter bindings with an object pattern, by binding node.
+    /// None means a projection we cannot follow (rest, computed, array).
+    pub parameter_properties: FxHashMap<u32, Option<Box<[Name]>>>,
+    /// `Object.fromEntries(Object.entries(ns).map(([k, v]) => [k, v.bind(...) ]))`.
+    pub bound_namespaces: FxHashMap<u32, BoundNamespace>,
+    /// Object literals containing a spread or unknown computed key.
+    pub open_objects: FxHashSet<u32>,
     /// Object literal node -> (property name, value node).
     pub object_members: FxHashMap<u32, Vec<(Name, u32)>>,
     /// A binding `obj` -> `(name, value)` for each `obj.name = value`

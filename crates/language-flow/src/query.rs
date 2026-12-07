@@ -7,6 +7,10 @@
 use crate::facts::{
     Accessor, CallFact, CalleeFact, DeclaredType, FileFlow, MemberAccess, Name, TypeName,
 };
+use crate::inputs::{
+    parameter_inputs, project_arguments, with_parameter_projection, without_parameter_inputs,
+    InputsSlot,
+};
 use crate::once::BuildOnce;
 use language_core::{
     ByteRange, CallEdgeKind, CallGraphDirection, CallGraphEntry, CallGraphFile, CallGraphOptions,
@@ -77,6 +81,10 @@ pub trait FlowHost: Sync {
     /// Where the callers table is kept between queries. None rebuilds it on
     /// every callers query.
     fn caller_index(&self) -> Option<&CallerIndexSlot>;
+    /// Whether the host models positional JavaScript parameter/property flow.
+    fn parameter_inputs(&self) -> bool {
+        false
+    }
     /// Workspace field sites, for providers that resolve field declarations.
     fn field_index(&self) -> Option<&crate::FieldIndexSlot> {
         None
@@ -435,15 +443,31 @@ pub fn mutations(
 /// A function: its file and index, or None for a module's top-level code.
 type FunctionKey = (PathBuf, Option<u32>);
 
+/// Actual syntax supplying one argument, possibly at an earlier `.bind`.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) struct ArgumentSite {
+    pub path: PathBuf,
+    pub node: u32,
+}
+
+/// None for a bind with a spread: identity is known, positions are not.
+type BoundArgs = Option<Vec<ArgumentSite>>;
+type Invocation = (PathBuf, u32, CallEdgeKind, BoundArgs);
+
 /// Where a callee expression's value comes from.
 #[derive(Clone)]
-enum Origin {
+pub(crate) enum Origin {
     /// A function, class, object literal or call result.
     Node(PathBuf, Arc<FileFlow>, u32),
     /// A class instance, as opposed to the constructor value.
     Instance(PathBuf, Arc<FileFlow>, u32),
     /// import * as ns from specifier, seen from a file.
     Namespace(PathBuf, String),
+    /// A parameter with known incoming sites when a property is read on it.
+    Parameter(PathBuf, Arc<FileFlow>, u32),
+    /// Entries of a namespace mapped to bound functions, projected by key.
+    BoundNamespace(PathBuf, Arc<FileFlow>, u32),
+    Bound(Box<Origin>, BoundArgs),
     /// A value of a declared type that is not a class (an interface, a type
     /// literal, a function type): index into `type_decls`.
     Type(PathBuf, Arc<FileFlow>, u32),
@@ -461,7 +485,7 @@ enum Origin {
 
 /// Follow a value back to the functions, classes and objects it may be,
 /// through local aliases and imports.
-fn origins(
+pub(crate) fn origins(
     host: &dyn FlowHost,
     path: &Path,
     flow: &Arc<FileFlow>,
@@ -485,6 +509,14 @@ fn origins(
         }
         match node.kind {
             FlowNodeKind::Call => {
+                if flow.bound_namespaces.contains_key(&current) {
+                    out.push(Origin::BoundNamespace(
+                        path.to_path_buf(),
+                        Arc::clone(flow),
+                        current,
+                    ));
+                    continue;
+                }
                 // require("./m") is the module's exports.
                 if let Some(specifier) = flow.requires.get(&current) {
                     out.push(Origin::Namespace(path.to_path_buf(), specifier.clone()));
@@ -552,6 +584,38 @@ fn origins(
                 continue;
             }
             _ => {}
+        }
+        if node.kind == FlowNodeKind::Parameter && node.binding && host.parameter_inputs() {
+            match flow.parameter_properties.get(&current) {
+                Some(Some(keys)) => with_parameter_projection(|| {
+                    for input in parameter_inputs(host, path, flow, current) {
+                        let Some(input_flow) = host.flow(&input.path) else {
+                            continue;
+                        };
+                        projected_origins(
+                            host,
+                            &input.path,
+                            &input_flow,
+                            input.node,
+                            keys,
+                            &mut seen.clone(),
+                            out,
+                        );
+                    }
+                }),
+                Some(None) => {}
+                None if !flow.variadic.contains_key(&current)
+                    && !flow.instance_types.contains_key(&current)
+                    && !flow.annotations.contains_key(&current) =>
+                {
+                    out.push(Origin::Parameter(
+                        path.to_path_buf(),
+                        Arc::clone(flow),
+                        current,
+                    ));
+                }
+                None => {}
+            }
         }
         // `repo: OrderRepository`: whatever the declared type may be.
         if let Some(&declared) = flow.annotations.get(&current) {
@@ -1043,10 +1107,18 @@ fn returned_origins(
     if call.is_jsx {
         return;
     }
-    // f.bind(…) is f, with some arguments filled in.
-    if let CalleeFact::Member { object, property } = &call.callee {
-        if !call.is_new && &**property == "bind" {
-            origins(host, path, flow, *object, seen, out);
+    // f.bind(…) retains the function and the argument sites. A method named
+    // bind on an ordinary object still goes through normal call resolution.
+    if let Some(object) = bind_receiver(host, flow, call) {
+        let mut found = Vec::new();
+        origins(host, path, flow, object, &mut seen.clone(), &mut found);
+        let before = out.len();
+        out.extend(
+            found
+                .into_iter()
+                .filter_map(|origin| bind_origin(origin, path, call)),
+        );
+        if out.len() != before {
             return;
         }
     }
@@ -1283,10 +1355,8 @@ pub fn functions_from(
     origins(host, path, flow, node, &mut HashSet::new(), &mut found);
     let mut functions = Vec::new();
     for origin in &found {
-        if let Origin::Node(_, origin_flow, origin_node) = origin {
-            if origin_flow.nodes[*origin_node as usize].kind == FlowNodeKind::Function {
-                functions_of(host, origin, &mut functions);
-            }
+        if is_function(origin) {
+            functions_of(host, origin, &mut functions);
         }
     }
     functions
@@ -1347,6 +1417,10 @@ fn constructor_of(
 
 /// The functions an origin stands for when it is called.
 fn functions_of(host: &dyn FlowHost, origin: &Origin, out: &mut Vec<(PathBuf, u32)>) {
+    if let Origin::Bound(origin, _) = origin {
+        functions_of(host, origin, out);
+        return;
+    }
     let Origin::Node(path, flow, node) = origin else {
         return;
     };
@@ -1359,6 +1433,66 @@ fn functions_of(host: &dyn FlowHost, origin: &Origin, out: &mut Vec<(PathBuf, u3
         FlowNodeKind::Class => constructor_of(host, path, flow, *node, 0, out),
         _ => {}
     }
+}
+
+fn is_function(origin: &Origin) -> bool {
+    match origin {
+        Origin::Bound(origin, _) => is_function(origin),
+        Origin::Node(_, flow, node) => flow.nodes[*node as usize].kind == FlowNodeKind::Function,
+        _ => false,
+    }
+}
+
+fn bind_origin(origin: Origin, path: &Path, call: &CallFact) -> Option<Origin> {
+    let (value, earlier) = match origin {
+        Origin::Bound(value, earlier) => (value, earlier),
+        origin if is_function(&origin) || is_class(&origin) => (Box::new(origin), Some(Vec::new())),
+        _ => return None,
+    };
+    let bound = earlier
+        .filter(|_| call.arg_names.is_empty())
+        .map(|mut args| {
+            args.extend(call.args.iter().skip(1).map(|&node| ArgumentSite {
+                path: path.to_path_buf(),
+                node,
+            }));
+            args
+        });
+    Some(Origin::Bound(value, bound))
+}
+
+fn is_class(origin: &Origin) -> bool {
+    match origin {
+        Origin::Bound(value, _) => is_class(value),
+        Origin::Node(_, flow, node) => flow.nodes[*node as usize].kind == FlowNodeKind::Class,
+        _ => false,
+    }
+}
+
+fn projected_origins(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    node: u32,
+    keys: &[Name],
+    seen: &mut HashSet<(PathBuf, u32)>,
+    out: &mut Vec<Origin>,
+) {
+    let mut bases = Vec::new();
+    origins(host, path, flow, node, seen, &mut bases);
+    for key in keys {
+        let mut projected = Vec::new();
+        for base in &bases {
+            if let Origin::Node(_, flow, node) = base {
+                if flow.open_objects.contains(node) {
+                    continue;
+                }
+            }
+            member_origins(host, base, key, seen, &mut projected);
+        }
+        bases = projected;
+    }
+    out.extend(bases);
 }
 
 /// Bindings this value was assigned to in this file (`const JWT = obj`,
@@ -1453,6 +1587,40 @@ fn member_origins(
             type_member(host, origin, path, flow, *decl, property, 0, out);
         }
         Origin::Signature { .. } => {}
+        Origin::Bound(_, _) => {}
+        Origin::Parameter(path, flow, node) => with_parameter_projection(|| {
+            for input in parameter_inputs(host, path, flow, *node) {
+                if let Some(input_flow) = host.flow(&input.path) {
+                    projected_origins(
+                        host,
+                        &input.path,
+                        &input_flow,
+                        input.node,
+                        &[Arc::from(property)],
+                        &mut seen.clone(),
+                        out,
+                    );
+                }
+            }
+        }),
+        Origin::BoundNamespace(path, flow, node) => {
+            let Some(map) = flow.bound_namespaces.get(node) else {
+                return;
+            };
+            let Some((target, range)) = host.resolve_import(path, &map.module, property) else {
+                return;
+            };
+            let Some(call) = flow.call_by_node.get(&map.bind) else {
+                return;
+            };
+            let mut found = Vec::new();
+            origins_at(host, &target, range, &mut seen.clone(), &mut found);
+            out.extend(
+                found
+                    .into_iter()
+                    .filter_map(|origin| bind_origin(origin, path, &flow.calls[*call as usize])),
+            );
+        }
         Origin::Namespace(from, specifier) => {
             if let Some((target, range)) = host.resolve_import(from, specifier, property) {
                 origins_at(host, &target, range, seen, out);
@@ -1467,7 +1635,7 @@ fn member_origins(
                 let member = flow
                     .object_members
                     .get(node)
-                    .and_then(|members| members.iter().find(|(name, _)| &**name == property));
+                    .and_then(|members| members.iter().rev().find(|(name, _)| &**name == property));
                 if let Some((_, value)) = member {
                     let accessor = flow
                         .fn_by_node
@@ -1670,7 +1838,12 @@ pub(crate) fn member_owners(
                 types.push((path, flow, decl));
                 partial = true;
             }
-            Origin::Namespace(_, _) | Origin::Signature { .. } => partial = true,
+            Origin::Parameter(_, flow, node) if flow.value_types.contains_key(&node) => {}
+            Origin::Namespace(_, _)
+            | Origin::Signature { .. }
+            | Origin::Parameter(..)
+            | Origin::BoundNamespace(..)
+            | Origin::Bound(..) => partial = true,
         }
     }
     Owners {
@@ -1965,13 +2138,31 @@ fn member_functions(
     host: &dyn FlowHost,
     origin: &Origin,
     property: &str,
-    out: &mut Vec<(PathBuf, u32)>,
+    out: &mut Vec<(PathBuf, u32, BoundArgs)>,
 ) {
     let mut found = Vec::new();
     member_origins(host, origin, property, &mut HashSet::new(), &mut found);
     for origin in &found {
-        functions_of(host, origin, out);
+        invocation_functions(host, origin, out);
     }
+}
+
+fn invocation_functions(
+    host: &dyn FlowHost,
+    origin: &Origin,
+    out: &mut Vec<(PathBuf, u32, BoundArgs)>,
+) {
+    let args = match origin {
+        Origin::Bound(_, args) => args.clone(),
+        _ => Some(Vec::new()),
+    };
+    let mut functions = Vec::new();
+    functions_of(host, origin, &mut functions);
+    out.extend(
+        functions
+            .into_iter()
+            .map(|(path, function)| (path, function, args.clone())),
+    );
 }
 
 /// The workspace functions a call may call, without asking the type
@@ -2002,9 +2193,27 @@ fn call_targets_with(
     call: &CallFact,
     typed: bool,
 ) -> Vec<(PathBuf, u32, CallEdgeKind)> {
+    let mut found = HashSet::new();
+    invocations(host, path, flow, call, typed)
+        .into_iter()
+        .map(|(path, function, via, _)| (path, function, via))
+        .filter(|target| found.insert(target.clone()))
+        .collect()
+}
+
+pub(crate) fn invocations(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    call: &CallFact,
+    typed: bool,
+) -> Vec<Invocation> {
     if let Some(mut resolved) = host.resolve_call(path, flow, call) {
         resolved.dedup();
-        return resolved;
+        return resolved
+            .into_iter()
+            .map(|(p, f, via)| (p, f, via, Some(Vec::new())))
+            .collect();
     }
     let mut functions = Vec::new();
     let mut seen = HashSet::new();
@@ -2035,13 +2244,22 @@ fn call_targets_with(
                     }
                 }
                 for origin in &found {
-                    functions_of(host, origin, &mut functions);
+                    invocation_functions(host, origin, &mut functions);
                 }
             } else {
                 let mut found = Vec::new();
                 origins(host, path, flow, *object, &mut seen, &mut found);
                 for origin in &found {
-                    member_functions(host, origin, property, &mut functions);
+                    if !matches!(origin, Origin::Parameter(..)) {
+                        member_functions(host, origin, property, &mut functions);
+                    }
+                }
+                if functions.is_empty() {
+                    for origin in &found {
+                        if matches!(origin, Origin::Parameter(..)) {
+                            member_functions(host, origin, property, &mut functions);
+                        }
+                    }
                 }
                 // `JWT.sign = fn; JWT.sign()` when JWT's value has no member
                 // of that name: an empty object, a class, or an import the
@@ -2058,13 +2276,20 @@ fn call_targets_with(
                         &mut stored,
                     );
                     for origin in &stored {
-                        functions_of(host, origin, &mut functions);
+                        invocation_functions(host, origin, &mut functions);
                     }
                 }
                 // f.call(this, …), f.apply(this, args): f.
                 if functions.is_empty() && matches!(&**property, "call" | "apply") {
                     for origin in &found {
-                        functions_of(host, origin, &mut functions);
+                        // Keep call graph identity; mapping `.call` or
+                        // `.apply` combined with `.bind` needs its own model.
+                        invocation_functions(host, origin, &mut functions);
+                    }
+                    if host.parameter_inputs() {
+                        for (_, _, args) in &mut functions {
+                            *args = None;
+                        }
                     }
                 }
                 if typed && functions.is_empty() && !call.is_jsx {
@@ -2072,7 +2297,9 @@ fn call_targets_with(
                     typed.dedup();
                     return typed
                         .into_iter()
-                        .map(|(path, function)| (path, function, CallEdgeKind::Type))
+                        .map(|(path, function)| {
+                            (path, function, CallEdgeKind::Type, Some(Vec::new()))
+                        })
                         .collect();
                 }
             }
@@ -2085,9 +2312,22 @@ fn call_targets_with(
         // super(...): the parent class's constructor.
         CalleeFact::Node(callee) if flow.super_nodes.contains(callee) => {
             if let Some(class) = flow.class_of(call.function) {
+                let mut constructors = Vec::new();
                 for (parent_path, parent_flow, parent) in parent_classes(host, path, flow, class) {
-                    constructor_of(host, &parent_path, &parent_flow, parent, 0, &mut functions);
+                    constructor_of(
+                        host,
+                        &parent_path,
+                        &parent_flow,
+                        parent,
+                        0,
+                        &mut constructors,
+                    );
                 }
+                functions.extend(
+                    constructors
+                        .into_iter()
+                        .map(|(p, f)| (p, f, Some(Vec::new()))),
+                );
             }
             CallEdgeKind::Constructor
         }
@@ -2095,11 +2335,9 @@ fn call_targets_with(
             let mut found = Vec::new();
             origins(host, path, flow, *callee, &mut seen, &mut found);
             for origin in &found {
-                functions_of(host, origin, &mut functions);
+                invocation_functions(host, origin, &mut functions);
             }
-            let class_call = found.iter().any(|origin| {
-                matches!(origin, Origin::Node(_, f, n) if f.nodes[*n as usize].kind == FlowNodeKind::Class)
-            });
+            let class_call = found.iter().any(is_class);
             if call.is_new || class_call {
                 CallEdgeKind::Constructor
             } else if call.is_jsx {
@@ -2109,10 +2347,11 @@ fn call_targets_with(
             }
         }
     };
-    functions.dedup();
+    let mut found = HashSet::new();
     functions
         .into_iter()
-        .map(|(path, function)| (path, function, via))
+        .filter(|target| found.insert(target.clone()))
+        .map(|(path, function, args)| (path, function, via, args))
         .collect()
 }
 
@@ -2130,23 +2369,55 @@ pub fn callback_targets(
     call: &CallFact,
     resolved: &[(PathBuf, u32, CallEdgeKind)],
 ) -> Vec<(PathBuf, u32, CallEdgeKind)> {
+    without_parameter_inputs(|| callback_targets_local(host, path, flow, call, resolved))
+}
+
+fn callback_targets_local(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    call: &CallFact,
+    resolved: &[(PathBuf, u32, CallEdgeKind)],
+) -> Vec<(PathBuf, u32, CallEdgeKind)> {
+    if !bind_invocations(host, path, flow, call).is_empty() {
+        return Vec::new();
+    }
     let mut functions = Vec::new();
     let mut seen = HashSet::new();
+    let mut positional = None;
     for (position, argument) in call.args.iter().enumerate() {
-        if !resolved.is_empty()
-            && !resolved.iter().any(|(target_path, target, _)| {
-                parameter_may_be_called(host, target_path, *target, position as u32)
-            })
-        {
-            continue;
-        }
         let mut found = Vec::new();
         origins(host, path, flow, *argument, &mut seen, &mut found);
+        if !found.iter().any(is_function) {
+            continue;
+        }
+        if !resolved.is_empty() {
+            let may_call = if host.parameter_inputs() {
+                positional
+                    .get_or_insert_with(|| invocations(host, path, flow, call, true))
+                    .iter()
+                    .any(|(target_path, target, _, args)| {
+                        args.as_ref().is_some_and(|args| {
+                            parameter_may_be_called(
+                                host,
+                                target_path,
+                                *target,
+                                (position + args.len()) as u32,
+                            )
+                        })
+                    })
+            } else {
+                resolved.iter().any(|(target_path, target, _)| {
+                    parameter_may_be_called(host, target_path, *target, position as u32)
+                })
+            };
+            if !may_call {
+                continue;
+            }
+        }
         for origin in &found {
-            if let Origin::Node(_, origin_flow, node) = origin {
-                if origin_flow.nodes[*node as usize].kind == FlowNodeKind::Function {
-                    functions_of(host, origin, &mut functions);
-                }
+            if is_function(origin) {
+                functions_of(host, origin, &mut functions);
             }
         }
     }
@@ -2154,6 +2425,43 @@ pub fn callback_targets(
         .into_iter()
         .map(|(path, function)| (path, function, CallEdgeKind::Callback))
         .collect()
+}
+
+/// Bind captures supply arguments, but do not invoke the function.
+pub(crate) fn bind_invocations(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    call: &CallFact,
+) -> Vec<(PathBuf, u32, BoundArgs)> {
+    let Some(object) = bind_receiver(host, flow, call) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    origins(host, path, flow, object, &mut HashSet::new(), &mut found);
+    let mut targets = Vec::new();
+    for origin in found {
+        if let Some(bound) = bind_origin(origin, path, call) {
+            invocation_functions(host, &bound, &mut targets);
+        }
+    }
+    targets
+}
+
+fn bind_receiver(host: &dyn FlowHost, flow: &FileFlow, call: &CallFact) -> Option<u32> {
+    if !host.parameter_inputs() || call.is_new || call.is_jsx {
+        return None;
+    }
+    let CalleeFact::Member { object, property } = &call.callee else {
+        return None;
+    };
+    (&**property == "bind"
+        && !binding_of_member_object(flow, *object).is_some_and(|binding| {
+            flow.binding_stores
+                .get(&binding)
+                .is_some_and(|stores| stores.iter().any(|(name, _)| &**name == "bind"))
+        }))
+    .then_some(*object)
 }
 
 /// Whether a function may call the value it gets as parameter `position`,
@@ -2935,16 +3243,31 @@ fn installed(path: &Path) -> bool {
 /// Holds the [CallerIndex] between queries. Built once: threads that ask
 /// while it is being built wait for that build (see [`BuildOnce`]).
 #[derive(Default)]
-pub struct CallerIndexSlot(BuildOnce<CallerIndex>, crate::summary::SummaryCache);
+pub struct CallerIndexSlot(
+    BuildOnce<CallerIndex>,
+    crate::summary::SummaryCache,
+    InputsSlot,
+);
 
 impl CallerIndexSlot {
     fn get_or_build(&self, host: &dyn FlowHost) -> Arc<CallerIndex> {
+        // Build on the caller's thread before entering the callers table's
+        // pool. Its workers may look up inputs, but must never wait for
+        // another build on that same pool.
+        if host.parameter_inputs() {
+            self.2.warm(host);
+        }
         self.0.get_or_build(|| CallerIndex::build(host))
     }
 
     pub fn clear(&self) {
         self.0.clear();
         self.1.clear();
+        self.2.clear();
+    }
+
+    pub(crate) fn inputs(&self) -> &InputsSlot {
+        &self.2
     }
 
     /// Function summaries kept between queries, cleared with the table.
@@ -3220,7 +3543,7 @@ impl<'h> Walk<'h> {
     }
 
     /// The workspace functions a call resolves to (not `new`, not JSX).
-    fn targets(&mut self, file: usize, call_node: u32) -> Vec<(usize, u32)> {
+    fn targets(&mut self, file: usize, call_node: u32) -> Vec<(usize, u32, BoundArgs)> {
         let flow = Arc::clone(&self.files[file].flow);
         let Some(&call) = flow.call_by_node.get(&call_node) else {
             return Vec::new();
@@ -3230,9 +3553,11 @@ impl<'h> Walk<'h> {
             return Vec::new();
         }
         let path = self.files[file].path.clone();
-        call_targets(self.host, &path, &flow, call)
+        invocations(self.host, &path, &flow, call, true)
             .into_iter()
-            .filter_map(|(target_path, function, _)| Some((self.open(&target_path)?, function)))
+            .filter_map(|(target_path, function, _, bound)| {
+                Some((self.open(&target_path)?, function, bound))
+            })
             .collect()
     }
 
@@ -3402,7 +3727,7 @@ fn data_flow_interprocedural(
         let resolved_call = node.kind == FlowNodeKind::Call && inner.is_some() && {
             let targets = walk.targets(file, current);
             if backward {
-                for &(target_file, function) in &targets {
+                for &(target_file, function, _) in &targets {
                     let target_flow = Arc::clone(&walk.files[target_file].flow);
                     let function_node = target_flow.functions[function as usize].node;
                     for &(value, edge) in &target_flow.in_edges[function_node as usize] {
@@ -3444,17 +3769,52 @@ fn data_flow_interprocedural(
                 for ((site_file, call_node), site_context) in sites {
                     let site_flow = Arc::clone(&walk.files[site_file].flow);
                     let call = &site_flow.calls[site_flow.call_by_node[&call_node] as usize];
-                    if let Some(&argument) = call.args.get(position as usize) {
-                        let n = &site_flow.nodes[argument as usize];
+                    let args: Vec<_> = walk
+                        .targets(site_file, call_node)
+                        .into_iter()
+                        .filter(|(to_file, target, _)| *to_file == file && *target == function)
+                        .filter_map(|(_, _, bound)| {
+                            let bound = bound?;
+                            if let Some(input) = bound.get(position as usize) {
+                                return Some(input.clone());
+                            }
+                            if !call.arg_names.is_empty() && host.parameter_inputs() {
+                                return None;
+                            }
+                            let argument = *call.args.get(position as usize - bound.len())?;
+                            Some(ArgumentSite {
+                                path: walk.files[site_file].path.clone(),
+                                node: argument,
+                            })
+                        })
+                        .collect();
+                    for input in project_arguments(host, &flow, current, args) {
+                        let Some(input_file) = walk.open(&input.path) else {
+                            continue;
+                        };
+                        let argument = input.node;
+                        let n = &walk.files[input_file].flow.nodes[argument as usize];
                         let boundary = is_boundary(n.kind);
+                        let input_context =
+                            if input_file == site_file && n.function == call.function {
+                                site_context.clone()
+                            } else {
+                                // A value captured by bind may have been
+                                // evaluated in a different function from
+                                // the invocation. Its caller is not ours.
+                                CallContext {
+                                    stack: Vec::new(),
+                                    ascents: site_context.ascents,
+                                }
+                            };
                         next.push((
-                            site_file,
+                            input_file,
                             argument,
                             FlowEdgeKind::Assign,
                             Some(position),
                             boundary,
                             true,
-                            site_context,
+                            input_context,
                         ));
                     }
                 }
@@ -3487,6 +3847,66 @@ fn data_flow_interprocedural(
                 }
             }
             if !backward && edge == FlowEdgeKind::Argument {
+                if let Some(&call) = flow.call_by_node.get(&other) {
+                    let path = walk.files[file].path.clone();
+                    let bindings = bind_invocations(host, &path, &flow, &flow.calls[call as usize]);
+                    for (target, function, bound) in bindings {
+                        let (Some(bound), Some(target_file)) = (bound, walk.open(&target)) else {
+                            continue;
+                        };
+                        let source = ArgumentSite {
+                            path: path.clone(),
+                            node: current,
+                        };
+                        let positions: Vec<_> = bound
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(at, input)| (input == &source).then_some(at as u32))
+                            .collect();
+                        if positions.is_empty() {
+                            continue;
+                        }
+                        let (sites, cut) = ascend(&mut walk, target_file, function, &context);
+                        capped |= cut;
+                        for ((site_file, call_node), _) in sites {
+                            if !walk
+                                .targets(site_file, call_node)
+                                .iter()
+                                .any(|(f, fun, args)| {
+                                    *f == target_file
+                                        && *fun == function
+                                        && args
+                                            .as_ref()
+                                            .is_some_and(|args| args.starts_with(&bound))
+                                })
+                            {
+                                continue;
+                            }
+                            let Some(inner) = context.enter((site_file, call_node)) else {
+                                continue;
+                            };
+                            for &position in &positions {
+                                for parameter in walk.parameters(target_file, function, position) {
+                                    if !walk.files[target_file]
+                                        .flow
+                                        .parameter_properties
+                                        .contains_key(&parameter)
+                                    {
+                                        next.push((
+                                            target_file,
+                                            parameter,
+                                            FlowEdgeKind::Assign,
+                                            Some(position),
+                                            false,
+                                            true,
+                                            inner.clone(),
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 let inner = context.enter((file, other));
                 let targets = if inner.is_some() {
                     walk.targets(file, other)
@@ -3501,15 +3921,29 @@ fn data_flow_interprocedural(
                             .iter()
                             .position(|a| *a == current)
                     });
-                    if let Some(position) = position {
-                        for (target_file, function) in targets {
-                            for parameter in walk.parameters(target_file, function, position as u32)
-                            {
+                    if let Some(position) = position.filter(|_| {
+                        !host.parameter_inputs()
+                            || flow
+                                .call_by_node
+                                .get(&other)
+                                .is_some_and(|c| flow.calls[*c as usize].arg_names.is_empty())
+                    }) {
+                        for (target_file, function, bound) in targets {
+                            let Some(bound) = bound else { continue };
+                            let position = (position + bound.len()) as u32;
+                            for parameter in walk.parameters(target_file, function, position) {
+                                if walk.files[target_file]
+                                    .flow
+                                    .parameter_properties
+                                    .contains_key(&parameter)
+                                {
+                                    continue;
+                                }
                                 next.push((
                                     target_file,
                                     parameter,
                                     FlowEdgeKind::Assign,
-                                    Some(position as u32),
+                                    Some(position),
                                     false,
                                     true,
                                     inner.clone(),

@@ -2091,6 +2091,10 @@ impl AccurateAnalyzer {
 }
 
 impl FlowHost for AccurateAnalyzer {
+    fn parameter_inputs(&self) -> bool {
+        true
+    }
+
     fn canonical(&self, path: &Path) -> PathBuf {
         self.canonical_path(path)
     }

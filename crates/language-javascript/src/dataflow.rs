@@ -981,6 +981,61 @@ impl<'s, 'a> Builder<'s, 'a> {
         }
     }
 
+    fn parameter_projection(
+        &mut self,
+        pattern: &BindingPattern<'a>,
+        keys: Option<&[Name]>,
+        position: u32,
+        function: Option<u32>,
+    ) {
+        match &pattern.kind {
+            BindingPatternKind::BindingIdentifier(ident) => {
+                if let Some(binding) = self.binding_for_symbol(ident.symbol_id()) {
+                    let fact = &mut self.flow.nodes[binding as usize];
+                    fact.kind = FlowNodeKind::Parameter;
+                    fact.index = Some(position);
+                    fact.function = function;
+                    self.flow
+                        .parameter_properties
+                        .insert(binding, keys.map(Box::from));
+                }
+            }
+            BindingPatternKind::ObjectPattern(object) => {
+                for property in &object.properties {
+                    let projected = keys.and_then(|keys| {
+                        let name = property.key.static_name()?;
+                        if property.computed {
+                            return None;
+                        }
+                        let mut next = keys.to_vec();
+                        next.push(self.intern(&name));
+                        Some(next)
+                    });
+                    self.parameter_projection(
+                        &property.value,
+                        projected.as_deref(),
+                        position,
+                        function,
+                    );
+                }
+                if let Some(rest) = &object.rest {
+                    self.parameter_projection(&rest.argument, None, position, function);
+                }
+            }
+            BindingPatternKind::ArrayPattern(array) => {
+                for pattern in array.elements.iter().flatten() {
+                    self.parameter_projection(pattern, None, position, function);
+                }
+                if let Some(rest) = &array.rest {
+                    self.parameter_projection(&rest.argument, None, position, function);
+                }
+            }
+            BindingPatternKind::AssignmentPattern(assignment) => {
+                self.parameter_projection(&assignment.left, keys, position, function);
+            }
+        }
+    }
+
     /// `obj.name = value` (the object is an identifier, not `a.b.name`):
     /// remember the value on `obj`'s binding so `obj.name()` can find it.
     /// A member of a member (`a.b.name = value`) is not `a.name`.
@@ -1348,6 +1403,26 @@ impl<'s, 'a> Builder<'s, 'a> {
             AstKind::FormalParameter(parameter) => {
                 self.record_binding_type(&parameter.pattern);
                 self.record_parameter_property(node.id(), parameter);
+                let mut pattern = &parameter.pattern;
+                while let BindingPatternKind::AssignmentPattern(assignment) = &pattern.kind {
+                    pattern = &assignment.left;
+                }
+                if !matches!(pattern.kind, BindingPatternKind::BindingIdentifier(_)) {
+                    if let AstKind::FormalParameters(parameters) = nodes.parent_kind(node.id()) {
+                        if let Some(position) = parameters
+                            .items
+                            .iter()
+                            .position(|p| p.span == parameter.span)
+                        {
+                            self.parameter_projection(
+                                pattern,
+                                Some(&[]),
+                                position as u32,
+                                self.enclosing_fn(node.id()),
+                            );
+                        }
+                    }
+                }
                 return;
             }
             AstKind::VariableDeclarator(variable) => {
@@ -1688,6 +1763,14 @@ impl<'s, 'a> Builder<'s, 'a> {
         is_new: bool,
     ) -> String {
         let call_node = self.node(span);
+        if !is_new {
+            if let Some((module, bind)) = self.bound_namespace(callee, arguments) {
+                let bind = self.node(bind);
+                self.flow
+                    .bound_namespaces
+                    .insert(call_node, BoundNamespace { module, bind });
+            }
+        }
         if self.is_global(callee, "require") && !is_new {
             let specifier = match arguments.first() {
                 Some(Argument::StringLiteral(literal)) => Some(literal.value.to_string()),
@@ -1825,6 +1908,102 @@ impl<'s, 'a> Builder<'s, 'a> {
             is_jsx: false,
         });
         callee_text
+    }
+
+    /// Recognize exactly a key-preserving transformation of a namespace.
+    /// Check bindings, not spelling: shadowed Object or substituted keys
+    /// and values are not the builtins and pair we model.
+    fn bound_namespace(
+        &self,
+        callee: &Expression<'a>,
+        arguments: &[Argument<'a>],
+    ) -> Option<(String, Span)> {
+        fn member<'b, 'a>(expr: &'b Expression<'a>, property: &str) -> Option<&'b Expression<'a>> {
+            let Expression::StaticMemberExpression(member) = expr.get_inner_expression() else {
+                return None;
+            };
+            (!member.optional && member.property.name == property).then_some(&member.object)
+        }
+        fn only<'b, 'a>(args: &'b [Argument<'a>]) -> Option<&'b Expression<'a>> {
+            let [arg] = args else { return None };
+            Some(arg.as_expression()?.get_inner_expression())
+        }
+        if !self.is_global(member(callee, "fromEntries")?, "Object") {
+            return None;
+        }
+        let Expression::CallExpression(map) = only(arguments)? else {
+            return None;
+        };
+        let Expression::CallExpression(entries) =
+            member(&map.callee, "map")?.get_inner_expression()
+        else {
+            return None;
+        };
+        if map.optional
+            || entries.optional
+            || !self.is_global(member(&entries.callee, "entries")?, "Object")
+        {
+            return None;
+        }
+        let Expression::Identifier(ns) = only(&entries.arguments)? else {
+            return None;
+        };
+        let import = self.flow.imports.get(&self.binding_of(ns)?)?;
+        if !import.namespace {
+            return None;
+        }
+        let Expression::ArrowFunctionExpression(arrow) = only(&map.arguments)? else {
+            return None;
+        };
+        let [param] = &arrow.params.items[..] else {
+            return None;
+        };
+        let BindingPatternKind::ArrayPattern(pair) = &param.pattern.kind else {
+            return None;
+        };
+        let [Some(key), Some(value)] = &pair.elements[..] else {
+            return None;
+        };
+        let (
+            BindingPatternKind::BindingIdentifier(key),
+            BindingPatternKind::BindingIdentifier(value),
+        ) = (&key.kind, &value.kind)
+        else {
+            return None;
+        };
+        let [Statement::ExpressionStatement(body)] = &arrow.body.statements[..] else {
+            return None;
+        };
+        let Expression::ArrayExpression(tuple) = body.expression.get_inner_expression() else {
+            return None;
+        };
+        let [key_expr, value_expr] = &tuple.elements[..] else {
+            return None;
+        };
+        let Expression::Identifier(key_expr) = key_expr.as_expression()?.get_inner_expression()
+        else {
+            return None;
+        };
+        let Expression::CallExpression(bind) = value_expr.as_expression()?.get_inner_expression()
+        else {
+            return None;
+        };
+        let Expression::Identifier(value_expr) =
+            member(&bind.callee, "bind")?.get_inner_expression()
+        else {
+            return None;
+        };
+        if !arrow.expression
+            || arrow.r#async
+            || bind.optional
+            || pair.rest.is_some()
+            || arrow.params.rest.is_some()
+            || self.binding_of(key_expr)? != self.binding_for_symbol(key.symbol_id())?
+            || self.binding_of(value_expr)? != self.binding_for_symbol(value.symbol_id())?
+        {
+            return None;
+        }
+        Some((import.module.clone(), bind.span))
     }
 
     /// `<Component />` calls `Component`.
@@ -2053,7 +2232,11 @@ impl<'s, 'a> Builder<'s, 'a> {
                             .entry(whole)
                             .or_default()
                             .push((name, value));
+                    } else {
+                        self.flow.open_objects.insert(whole);
                     }
+                } else if matches!(node.kind(), AstKind::SpreadElement(_)) {
+                    self.flow.open_objects.insert(whole);
                 }
             }
             AstKind::ReturnStatement(_) => self.link_return(id, index),
