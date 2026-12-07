@@ -46,8 +46,7 @@ async fn main() {
         Commands::Grammars => {
             let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
             let out = root.join("crates/codemod-sandbox/src/ast_edit/grammars");
-            let types = root.join("crates/cli/npm/types/modules/ast-edit");
-            if let Err(e) = grammars::generate(&out, &types) {
+            if let Err(e) = grammars::generate(&out) {
                 eprintln!("Error writing the grammar data: {e:#}");
                 std::process::exit(1);
             }

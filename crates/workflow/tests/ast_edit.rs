@@ -16,10 +16,10 @@ fn edit(path: &str, source: &str, body: &str) -> Result<String, String> {
             r#"
 import {{ step, forEachFile }} from "codemod/workflow";
 import {{ parse }} from "codemod/ast-grep";
-import {{ code, builders, replace, remove, insertBefore, insertAfter, ensureImport, freshName }} from "codemod/ast-edit";
+import {{ code, replace, remove, insertBefore, insertAfter, ensureImport, freshName }} from "codemod/ast-edit";
 export default async function main() {{
   const result = await step(forEachFile({{ include: "{path}" }}, (file) => {{
-    const root = parse(file).root();
+    const sg = parse(file), root = sg.root();
     const edits = (() => {{ {body} }})().filter(Boolean);
     file.write(root.commitEdits(edits));
   }}));
@@ -168,17 +168,36 @@ fn a_hole_filled_with_the_wrong_kind_throws_with_the_script_line() {
     );
 }
 
+/// Nodes come from `root.builder` (codemod/ast-grep); the edit helpers take
+/// them wherever they take text: as the value, in a template hole, in a list.
 #[test]
-fn builders_write_nodes_from_the_grammar() {
-    let out = edit(
+fn built_nodes_go_where_text_goes() {
+    let call = r#"sg.builder.callExpression({ function: "f", arguments: sg.builder.arguments(["a", "b"]) })"#;
+    let replaced = edit(
         "a.js",
         "old();\n",
-        r#"
-const b = builders("javascript");
-return [replace(root.find("old()"), b.call_expression({ function: "f", arguments: b.arguments({ children: ["a", "b"] }) }))];
-"#,
+        &format!(r#"return [replace(root.find("old()"), {call})];"#),
     );
-    assert_eq!(out.unwrap(), "f(a, b);\n");
+    assert_eq!(replaced.unwrap(), "f(a, b);\n");
+
+    let hole = edit(
+        "a.js",
+        "old();\n",
+        &format!(r#"return [replace(root.find("old()"), code("await $X", {{ X: {call} }}))];"#),
+    );
+    assert_eq!(hole.unwrap(), "await f(a, b);\n");
+
+    let inserted = edit(
+        "a.js",
+        "function g() {\n  old();\n}\n",
+        &format!(
+            r#"return [insertAfter(root.find("old()").parent(), sg.builder.expressionStatement([{call}]))];"#
+        ),
+    );
+    assert_eq!(
+        inserted.unwrap(),
+        "function g() {\n  old();\n  f(a, b);\n}\n"
+    );
 }
 
 /// `forEachFile` over `src/*.js` with `body`, which sees `file` and `root`.
