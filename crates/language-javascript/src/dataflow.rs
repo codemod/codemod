@@ -398,6 +398,26 @@ fn class_key(key: &PropertyKey<'_>) -> Option<String> {
     }
 }
 
+/// The keys a `Pick`/`Omit` names: a string literal type or a union of
+/// them. None for anything else (`keyof T`, a type parameter).
+fn literal_keys(ty: &TSType<'_>) -> Option<Vec<String>> {
+    match ty {
+        TSType::TSLiteralType(literal) => match &literal.literal {
+            TSLiteral::StringLiteral(key) => Some(vec![key.value.to_string()]),
+            _ => None,
+        },
+        TSType::TSParenthesizedType(inner) => literal_keys(&inner.type_annotation),
+        TSType::TSUnionType(union) => {
+            let mut keys = Vec::new();
+            for member in &union.types {
+                keys.extend(literal_keys(member)?);
+            }
+            Some(keys)
+        }
+        _ => None,
+    }
+}
+
 fn range_of(span: Span) -> ByteRange {
     ByteRange::new(span.start, span.end)
 }
@@ -1925,8 +1945,20 @@ impl<'s, 'a> Builder<'s, 'a> {
                         })
                         .collect();
                     if !implements.is_empty() {
-                        let class = self.node(class.span);
-                        self.flow.class_implements.insert(class, implements);
+                        let class_node = self.node(class.span);
+                        self.flow.class_implements.insert(class_node, implements);
+                    }
+                    // `extends Box<Repo>`: the parent's type arguments.
+                    if let (Some(_), Some(arguments)) =
+                        (&class.super_class, class.super_type_arguments.as_deref())
+                    {
+                        let args: Vec<TypeRef> = arguments
+                            .params
+                            .iter()
+                            .map(|argument| self.type_ref(argument, owner))
+                            .collect();
+                        let class_node = self.node(class.span);
+                        self.flow.class_extends_args.insert(class_node, args);
                     }
                 }
                 AstKind::MethodDefinition(method) => {
@@ -1940,15 +1972,45 @@ impl<'s, 'a> Builder<'s, 'a> {
                     } else {
                         None
                     };
-                    self.class_member(id, &method.key, language_core::SymbolKind::Method, ty);
+                    self.class_member(
+                        id,
+                        &method.key,
+                        language_core::SymbolKind::Method,
+                        ty,
+                        method.r#static,
+                    );
                 }
                 AstKind::PropertyDefinition(property) => {
                     let ty = self.annotation_in_class(id, property.type_annotation.as_deref());
-                    self.class_member(id, &property.key, language_core::SymbolKind::Property, ty);
+                    self.class_member(
+                        id,
+                        &property.key,
+                        language_core::SymbolKind::Property,
+                        ty,
+                        property.r#static,
+                    );
                 }
                 AstKind::AccessorProperty(property) => {
                     let ty = self.annotation_in_class(id, property.type_annotation.as_deref());
-                    self.class_member(id, &property.key, language_core::SymbolKind::Property, ty);
+                    self.class_member(
+                        id,
+                        &property.key,
+                        language_core::SymbolKind::Property,
+                        ty,
+                        property.r#static,
+                    );
+                }
+                AstKind::Function(function) if function.body.is_some() => {
+                    let returns = function.return_type.as_deref();
+                    self.function_return(id, returns, function.r#async, function.generator);
+                }
+                AstKind::ArrowFunctionExpression(arrow) => {
+                    let returns = arrow.return_type.as_deref();
+                    self.function_return(id, returns, arrow.r#async, false);
+                }
+                AstKind::AwaitExpression(expression) => {
+                    let node = self.node(expression.span);
+                    self.flow.awaits.insert(node);
                 }
                 AstKind::FormalParameter(parameter) => {
                     if let Some(ident) = parameter.pattern.get_binding_identifier() {
@@ -1979,6 +2041,34 @@ impl<'s, 'a> Builder<'s, 'a> {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// A function's declared return type (whose type parameters may be
+    /// its class's), and whether it is `async` or a generator.
+    fn function_return(
+        &mut self,
+        id: NodeId,
+        returns: Option<&TSTypeAnnotation<'a>>,
+        is_async: bool,
+        generator: bool,
+    ) {
+        let Some(function) = some(self.fn_by_ast[id.index()]) else {
+            return;
+        };
+        let declared = returns.map(|annotation| {
+            let owner = self.enclosing_class(id);
+            self.type_ref(&annotation.type_annotation, owner)
+        });
+        if declared.is_some() || is_async || generator {
+            self.flow.function_returns.insert(
+                function,
+                FunctionReturn {
+                    declared,
+                    is_async,
+                    generator,
+                },
+            );
         }
     }
 
@@ -2048,6 +2138,7 @@ impl<'s, 'a> Builder<'s, 'a> {
                 range: range_of(key.span()),
                 kind,
                 ty,
+                is_static: false,
             });
         }
         self.flow.type_decls[index as usize].kind = TypeDeclKind::Interface { members, extends };
@@ -2112,11 +2203,28 @@ impl<'s, 'a> Builder<'s, 'a> {
             .unwrap_or_default();
         let scoping = self.semantic.scoping();
         let Some(symbol) = scoping.get_reference(ident.reference_id()).symbol_id() else {
-            // A global: only the array types mean something here.
-            return match (ident.name.as_str(), args.len()) {
-                ("Array" | "ReadonlyArray", 1) => TypeRef::Array(Box::new(
-                    args.into_iter().next().unwrap_or(TypeRef::Unknown),
-                )),
+            // A global: the array and promise types, and the wrappers
+            // that keep the members of their argument.
+            let name = ident.name.as_str();
+            let count = args.len();
+            let first = args.into_iter().next().unwrap_or(TypeRef::Unknown);
+            return match (name, count) {
+                ("Array" | "ReadonlyArray", 1) => TypeRef::Array(Box::new(first)),
+                ("Promise" | "PromiseLike", 1) => TypeRef::Promise(Box::new(first)),
+                ("Readonly" | "Partial" | "Required" | "NonNullable", 1) => first,
+                ("Pick" | "Omit", 2) => {
+                    let keys = arguments
+                        .and_then(|arguments| arguments.params.get(1))
+                        .and_then(literal_keys);
+                    match keys {
+                        Some(keys) if first != TypeRef::Unknown => TypeRef::Keys {
+                            inner: Box::new(first),
+                            keys: keys.iter().map(|key| self.intern(key)).collect(),
+                            keep: name == "Pick",
+                        },
+                        _ => TypeRef::Unknown,
+                    }
+                }
                 _ => TypeRef::Unknown,
             };
         };
@@ -2181,6 +2289,7 @@ impl<'s, 'a> Builder<'s, 'a> {
         range: ByteRange,
         kind: language_core::SymbolKind,
         ty: Option<TypeRef>,
+        is_static: bool,
     ) {
         let class = self.node(class_span);
         let name = self.intern(name);
@@ -2193,6 +2302,7 @@ impl<'s, 'a> Builder<'s, 'a> {
                 range,
                 kind,
                 ty,
+                is_static,
             });
     }
 
@@ -2202,11 +2312,12 @@ impl<'s, 'a> Builder<'s, 'a> {
         key: &PropertyKey<'a>,
         kind: language_core::SymbolKind,
         ty: Option<TypeRef>,
+        is_static: bool,
     ) {
         let (Some(name), Some(class_span)) = (class_key(key), self.enclosing_class(id)) else {
             return;
         };
-        self.push_class_member(class_span, &name, range_of(key.span()), kind, ty);
+        self.push_class_member(class_span, &name, range_of(key.span()), kind, ty, is_static);
     }
 
     /// `constructor(private repo: Repo)`: `repo` is a property too.
@@ -2235,6 +2346,7 @@ impl<'s, 'a> Builder<'s, 'a> {
                 ByteRange::new(span.start, name_end),
                 language_core::SymbolKind::Property,
                 ty,
+                false,
             );
         }
     }

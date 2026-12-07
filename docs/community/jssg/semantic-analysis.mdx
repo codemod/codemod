@@ -220,12 +220,21 @@ on the member, or on the inherited one a subclass's `this.x` means.
 return type, and `svc.client.send()` through typed fields. A type can be nullable (`Repo | null`,
 optional `repo?: Repo`), a `type R = Repo` alias, a generic class's field (`box.v.find` with
 `box: Box<Repo>` and `class Box<T> { v: T }`), or an array (`xs[0].find`,
-`for (const r of xs) r.find()` with `xs: Repo[]`). These answer `definition.get()`,
+`for (const r of xs) r.find()` with `xs: Repo[]`). Generic arguments carry through `extends`
+(`class RepoBox extends Box<Repo> {}` gives `rb.v: Repo`, also over several levels), and
+`Readonly<Repo>`, `Partial<Repo>`, `Required<Repo>`, `NonNullable<Repo | null>` and a
+`Pick<Repo, "find">` or `Omit<Repo, "items">` that keeps the member are read as `Repo`. A call's
+result has a type when its function declares one (`getRepo(): Repo`, `static create(): Repo`) or
+every `return` gives the same class: `this.getRepo().find()`, `makeRepo().find()`,
+`Repo.create().find()`. A `static get instance(): Repo` types `Repo.instance`. `await` of a
+`Promise<Repo>` (declared, or an `async` function's returns) is a `Repo`:
+`(await this.loadRepo()).find()`, `const r = await loadRepo(); r.find()`. These answer `definition.get()`,
 `references.get()`, `callGraph` callees and `via: "field"` data-flow steps. A receiver typed with
 an interface (`repo: IRepo`) lands on the interface's member; when exactly one class in the
 workspace `implements IRepo`, references of the interface's member include that class's member and
-its uses, and the other way round. A union of two classes, `any` and a type parameter with no
-argument give no answer rather than a guess.
+its uses, and the other way round. A union of two classes, returns of two different classes,
+`any`, a `Pick` that leaves the member out and a type parameter with no argument give no answer
+rather than a guess.
 
 In workspace scope, `references.get()` on an exported declaration also finds uses in files that
 import it through barrels, plus the source-side name of each named re-export (`a` in

@@ -112,6 +112,8 @@ pub struct ClassMemberFact {
     /// getter's return type. Member lookups read it to go on to the next
     /// member (`this.repo.find`).
     pub ty: Option<TypeRef>,
+    /// `static`: a member of the class itself, not of its instances.
+    pub is_static: bool,
 }
 
 /// A declared type, as far as member lookups need it. Unions with
@@ -129,6 +131,15 @@ pub enum TypeRef {
     Param(u32),
     /// `T[]`, `Array<T>`, `ReadonlyArray<T>`.
     Array(Box<TypeRef>),
+    /// `Promise<T>`, `PromiseLike<T>`: what `await` gives is `T`.
+    Promise(Box<TypeRef>),
+    /// `Pick<T, "a" | "b">` (`keep`) and `Omit<T, "a">`: `T` with only
+    /// some of its members.
+    Keys {
+        inner: Box<TypeRef>,
+        keys: Vec<Name>,
+        keep: bool,
+    },
     /// Anything else: `any`, a union of two types, a function type.
     Unknown,
 }
@@ -161,6 +172,16 @@ pub enum TypeDeclKind {
     },
     /// `type R = Repo`.
     Alias(TypeRef),
+}
+
+/// What a function's result is, as written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FunctionReturn {
+    /// The return type annotation (`(): Repo`, `(): Promise<Repo>`).
+    pub declared: Option<TypeRef>,
+    pub is_async: bool,
+    /// A generator: its returned values are not its result.
+    pub generator: bool,
 }
 
 /// An import binding.
@@ -229,6 +250,16 @@ pub struct FileFlow {
     pub class_implements: FxHashMap<u32, Vec<TypeRef>>,
     /// Class node -> its `extends` expression's node.
     pub class_extends: FxHashMap<u32, u32>,
+    /// Class node -> the type arguments of its `extends` clause
+    /// (`extends Box<Repo>`), written in the class's own type parameters.
+    pub class_extends_args: FxHashMap<u32, Vec<TypeRef>>,
+    /// Function index -> what member lookups need of its result: a declared
+    /// return type, whether it is `async` or a generator. Functions with
+    /// none of these have no entry.
+    pub function_returns: FxHashMap<u32, FunctionReturn>,
+    /// `await x` expression nodes. The value comes in with a `derive`
+    /// edge; member lookups read it as what the promise resolves to.
+    pub awaits: FxHashSet<u32>,
     /// `super` in `super(…)` and `super.m(…)`.
     pub super_nodes: FxHashSet<u32>,
     /// The position of an `element` edge into a destructured binding:
@@ -377,6 +408,12 @@ impl FileFlow {
                 })
                 .sum::<usize>()
             + map(self.class_implements.capacity(), 32)
+            + map(self.class_extends_args.capacity(), 32)
+            + map(
+                self.function_returns.capacity(),
+                4 + size_of::<FunctionReturn>(),
+            )
+            + map(self.awaits.capacity(), 4)
             + map(self.model_edges.capacity(), 8)
             + map(self.not_values.capacity(), 8)
             + names.iter().map(|name| name.len() + 16).sum::<usize>()

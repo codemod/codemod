@@ -1,17 +1,23 @@
 //! Declared types, for member lookups the values say nothing about.
 //!
 //! `this.repo.find` where `repo: Repo` is a field, `box.v.find` where
-//! `box: Box<Repo>` and `class Box<T> { v: T }`, `xs[0].find` where
-//! `xs: Repo[]`: the type of the receiver comes from what is written, never
-//! guessed. A union of two types, `any`, a type parameter with no argument
-//! or a type that is not a name or an array has no answer.
+//! `box: Box<Repo>` and `class Box<T> { v: T }` (or a subclass of
+//! `Box<Repo>`), `xs[0].find` where `xs: Repo[]`, `Readonly<Repo>`,
+//! `this.getRepo().find` where `getRepo(): Repo` or every return is a
+//! `Repo`, `(await load()).find` where `load(): Promise<Repo>`: the type
+//! of the receiver comes from what is written, never guessed. A union of
+//! two types, `any`, a type parameter with no argument or a type that is
+//! not a name or an array has no answer.
 //!
 //! Only lookups that are unresolved by the values ask here, so answers that
 //! come from the values stay as they are.
 
-use crate::facts::{FileFlow, TypeDeclKind, TypeRef, TypeTarget};
-use crate::query::{origins, parent_classes, value_classes, FlowHost, Origin, MAX_CLASS_DEPTH};
-use language_core::{FlowEdgeKind, FlowNodeKind};
+use crate::facts::{FileFlow, Name, TypeDeclKind, TypeRef, TypeTarget};
+use crate::query::{
+    call_targets_untyped, origins, parent_classes, value_classes, FlowHost, Origin, MAX_CLASS_DEPTH,
+};
+use language_core::{CallEdgeKind, FlowEdgeKind, FlowNodeKind};
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -29,6 +35,10 @@ pub(crate) enum Ty {
     Interface(PathBuf, Arc<FileFlow>, u32, Vec<Option<Ty>>),
     /// An array of the type.
     Array(Box<Ty>),
+    /// A promise of the type.
+    Promise(Box<Ty>),
+    /// The type with only some of its members: `Pick` (`true`) or `Omit`.
+    Keys(Box<Ty>, Arc<[Name]>, bool),
 }
 
 impl PartialEq for Ty {
@@ -36,10 +46,64 @@ impl PartialEq for Ty {
         match (self, other) {
             (Ty::Class(p, _, c, a), Ty::Class(q, _, d, b))
             | (Ty::Interface(p, _, c, a), Ty::Interface(q, _, d, b)) => p == q && c == d && a == b,
-            (Ty::Array(a), Ty::Array(b)) => a == b,
+            (Ty::Array(a), Ty::Array(b)) | (Ty::Promise(a), Ty::Promise(b)) => a == b,
+            (Ty::Keys(a, x, k), Ty::Keys(b, y, l)) => a == b && x == y && k == l,
             _ => false,
         }
     }
+}
+
+impl Ty {
+    /// The type member `name` is looked up on: through `Pick` and `Omit`
+    /// when they keep `name`, None when they leave it out.
+    pub(crate) fn for_member(&self, name: &str) -> Option<&Ty> {
+        match self {
+            Ty::Keys(inner, keys, keep) => {
+                let listed = keys.iter().any(|key| &**key == name);
+                if listed == *keep {
+                    inner.for_member(name)
+                } else {
+                    None
+                }
+            }
+            other => Some(other),
+        }
+    }
+}
+
+/// What `await` of a value of the type gives.
+fn awaited(ty: Ty) -> Ty {
+    match ty {
+        Ty::Promise(inner) => *inner,
+        other => other,
+    }
+}
+
+thread_local! {
+    /// The calls and functions whose result types are being worked out, on
+    /// this thread: a call's type can need the call again (`a = b.m()`,
+    /// `b = a.n()`, recursive functions).
+    static RESULTS_IN_PROGRESS: RefCell<Vec<(PathBuf, u32, bool)>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+/// Run `f` unless `key` is already being worked out, or too many are.
+fn once_on_stack<T>(key: (PathBuf, u32, bool), f: impl FnOnce() -> Option<T>) -> Option<T> {
+    let entered = RESULTS_IN_PROGRESS.with(|keys| {
+        let mut keys = keys.borrow_mut();
+        if keys.len() >= MAX_TYPE_DEPTH as usize || keys.contains(&key) {
+            false
+        } else {
+            keys.push(key.clone());
+            true
+        }
+    });
+    if !entered {
+        return None;
+    }
+    let result = f();
+    RESULTS_IN_PROGRESS.with(|keys| keys.borrow_mut().retain(|k| k != &key));
+    result
 }
 
 /// Where a named type is declared.
@@ -73,6 +137,10 @@ pub(crate) fn resolve(
         TypeRef::Param(position) => env.get(*position as usize).cloned().flatten(),
         TypeRef::Array(element) => resolve(host, path, flow, element, env, depth + 1)
             .map(|element| Ty::Array(Box::new(element))),
+        TypeRef::Promise(inner) => resolve(host, path, flow, inner, env, depth + 1)
+            .map(|inner| Ty::Promise(Box::new(inner))),
+        TypeRef::Keys { inner, keys, keep } => resolve(host, path, flow, inner, env, depth + 1)
+            .map(|inner| Ty::Keys(Box::new(inner), keys.iter().cloned().collect(), *keep)),
         TypeRef::Named { target, args } => {
             let args: Vec<Option<Ty>> = args
                 .iter()
@@ -144,8 +212,8 @@ pub(crate) fn member_type(host: &dyn FlowHost, owner: &Ty, name: &str, depth: u3
     if depth > MAX_TYPE_DEPTH {
         return None;
     }
-    match owner {
-        Ty::Array(_) => None,
+    match owner.for_member(name)? {
+        Ty::Array(_) | Ty::Promise(_) | Ty::Keys(..) => None,
         Ty::Class(path, flow, class, args) => {
             class_member_type(host, path, flow, *class, args, name, depth).or_else(|| {
                 let private = format!("#{name}");
@@ -205,12 +273,160 @@ fn class_member_type(
     if depth >= MAX_CLASS_DEPTH.min(MAX_TYPE_DEPTH) {
         return None;
     }
-    // Inherited: the parent's type parameters are not known from here.
-    let found: Vec<Ty> = parent_classes(host, path, flow, class)
+    // Inherited: `class RepoBox extends Box<Repo>` gives the parent its
+    // type arguments, in terms of this class's own (`A<T> extends B<T>`).
+    let parents = parent_classes(host, path, flow, class);
+    let parent_args: Vec<Option<Ty>> = match (parents.len(), flow.class_extends_args.get(&class)) {
+        (1, Some(written)) => written
+            .iter()
+            .map(|ty| resolve(host, path, flow, ty, args, depth + 1))
+            .collect(),
+        _ => Vec::new(),
+    };
+    let found: Vec<Ty> = parents
         .into_iter()
-        .filter_map(|(p, f, c)| class_member_type(host, &p, &f, c, &[], name, depth + 1))
+        .filter_map(|(p, f, c)| class_member_type(host, &p, &f, c, &parent_args, name, depth + 1))
         .collect();
     single(found)
+}
+
+/// The declared type of static member `name` of a class (a `static get`
+/// or a typed `static` field), else of its parents.
+fn static_member_type(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    class: u32,
+    name: &str,
+    depth: u32,
+) -> Option<Ty> {
+    if depth > MAX_TYPE_DEPTH {
+        return None;
+    }
+    let own: Vec<_> = flow
+        .class_members
+        .get(&class)
+        .into_iter()
+        .flatten()
+        .filter(|member| member.is_static && &*member.name == name)
+        .collect();
+    if !own.is_empty() {
+        let declared: Vec<Ty> = own
+            .iter()
+            .filter_map(|member| member.ty.as_ref())
+            .filter_map(|ty| resolve(host, path, flow, ty, &[], depth + 1))
+            .collect();
+        return single(declared);
+    }
+    let found: Vec<Ty> = parent_classes(host, path, flow, class)
+        .into_iter()
+        .filter_map(|(p, f, c)| static_member_type(host, &p, &f, c, name, depth + 1))
+        .collect();
+    single(found)
+}
+
+/// The class a value is (the class itself, not an instance): `Repo` in
+/// `Repo.instance`, local or imported. None unless every origin is that
+/// one class.
+fn class_object(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    node: u32,
+) -> Option<(PathBuf, Arc<FileFlow>, u32)> {
+    let mut found = Vec::new();
+    origins(host, path, flow, node, &mut HashSet::new(), &mut found);
+    let mut class: Option<(PathBuf, Arc<FileFlow>, u32)> = None;
+    for origin in found {
+        let Origin::Node(p, f, n) = origin else {
+            return None;
+        };
+        if f.nodes[n as usize].kind != FlowNodeKind::Class {
+            return None;
+        }
+        match &class {
+            Some((q, _, m)) if *q != p || *m != n => return None,
+            Some(_) => {}
+            None => class = Some((p, f, n)),
+        }
+    }
+    class
+}
+
+/// The type of what a call gives: `new C()` is a `C`; a call of
+/// workspace functions is what they all return (see [function_result]).
+fn call_result(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    node: u32,
+    depth: u32,
+) -> Option<Ty> {
+    if depth > MAX_TYPE_DEPTH {
+        return None;
+    }
+    let call = &flow.calls[*flow.call_by_node.get(&node)? as usize];
+    if call.is_jsx {
+        return None;
+    }
+    if call.is_new {
+        return match value_classes(host, path, flow, node).as_slice() {
+            [(p, f, c)] => Some(Ty::Class(p.clone(), Arc::clone(f), *c, Vec::new())),
+            _ => None,
+        };
+    }
+    once_on_stack((path.to_path_buf(), node, true), || {
+        let targets = call_targets_untyped(host, path, flow, call);
+        if targets.is_empty() || targets.iter().any(|t| t.2 == CallEdgeKind::Constructor) {
+            return None;
+        }
+        let mut found = Vec::new();
+        for (target_path, function, _) in targets {
+            found.push(function_result(host, &target_path, function, depth + 1)?);
+        }
+        single(found)
+    })
+}
+
+/// What a function returns: its declared return type, else the one type
+/// every `return` gives (a `new C()`, a value of a declared type, the
+/// result of another such call). A promise of it for an `async`
+/// function. None for a generator, or when one return has no type.
+fn function_result(host: &dyn FlowHost, path: &Path, function: u32, depth: u32) -> Option<Ty> {
+    if depth > MAX_TYPE_DEPTH {
+        return None;
+    }
+    let flow = host.flow(path)?;
+    let info = flow.function_returns.get(&function);
+    if let Some(info) = info {
+        if info.generator {
+            return None;
+        }
+        if let Some(declared) = &info.declared {
+            return resolve(host, path, &flow, declared, &[], depth + 1);
+        }
+    }
+    let is_async = info.is_some_and(|info| info.is_async);
+    let node = flow.functions.get(function as usize)?.node;
+    once_on_stack((path.to_path_buf(), node, false), || {
+        let returned: Vec<u32> = flow.in_edges[node as usize]
+            .iter()
+            .filter(|(_, edge)| *edge == FlowEdgeKind::Return)
+            .map(|(value, _)| *value)
+            .collect();
+        let mut found = Vec::new();
+        for value in returned {
+            let ty = type_of(host, path, &flow, value, depth + 1)?;
+            // `return await load()` in an async function is the same promise.
+            found.push(if is_async { awaited(ty) } else { ty });
+        }
+        let ty = single(found)?;
+        Some(if is_async {
+            Ty::Promise(Box::new(ty))
+        } else {
+            ty
+        })
+    })
 }
 
 fn interface_member_type(
@@ -248,8 +464,10 @@ fn interface_member_type(
 /// The declared type of the value at `node`: a binding's annotation, the
 /// declared type of a member of a typed receiver (`this.repo`,
 /// `svc.client`, `box.v`), an element of a typed array (`xs[0]`,
-/// `for (const r of xs)`), through local aliases. `this` in a class body is
-/// an instance of the class. None when there is no one answer.
+/// `for (const r of xs)`), what a call returns (`this.getRepo()`,
+/// `Repo.create()`, `new Repo()`), what `await` of a promise gives,
+/// through local aliases. `this` in a class body is an instance of the
+/// class. None when there is no one answer.
 pub(crate) fn type_of(
     host: &dyn FlowHost,
     path: &Path,
@@ -286,6 +504,23 @@ pub(crate) fn type_of(
             }
             continue;
         }
+        if n.kind == FlowNodeKind::Call {
+            if let Some(ty) = call_result(host, path, flow, current, depth + 1) {
+                found.push(ty);
+            }
+            continue;
+        }
+        // `await x`: what x's promise resolves to.
+        if flow.awaits.contains(&current) {
+            for &(source, edge) in &flow.in_edges[current as usize] {
+                if edge == FlowEdgeKind::Derive {
+                    if let Some(ty) = type_of(host, path, flow, source, depth + 1) {
+                        found.push(awaited(ty));
+                    }
+                }
+            }
+            continue;
+        }
         for &(source, edge) in &flow.in_edges[current as usize] {
             match edge {
                 FlowEdgeKind::Read | FlowEdgeKind::Assign | FlowEdgeKind::Alias => {
@@ -302,6 +537,15 @@ pub(crate) fn type_of(
                     if let Some(owner) = type_of(host, path, flow, source, depth + 1) {
                         if let Some(ty) = member_type(host, &owner, &name, depth + 1) {
                             found.push(ty);
+                        }
+                    } else if n.kind == FlowNodeKind::Member {
+                        // `Repo.instance` with `static get instance(): Repo`.
+                        if let Some((p, f, class)) = class_object(host, path, flow, source) {
+                            if let Some(ty) =
+                                static_member_type(host, &p, &f, class, &name, depth + 1)
+                            {
+                                found.push(ty);
+                            }
                         }
                     }
                 }

@@ -54,6 +54,8 @@ mod oxc_adapter;
 mod property_flow_tests;
 mod provider;
 #[cfg(test)]
+mod receiver_type_gap_tests;
+#[cfg(test)]
 mod receiver_type_tests;
 #[cfg(test)]
 mod reexport_chain_tests;

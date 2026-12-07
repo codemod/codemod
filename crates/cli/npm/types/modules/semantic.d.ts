@@ -235,9 +235,16 @@ declare module "codemod:semantic" {
      * members: `this.repo.find` (`repo: Repo` a field, parameter property or
      * getter), `Svc | null` and optional `s?: Svc`, a `type S = Svc` alias,
      * `box.v` of `box: Box<Svc>` (`class Box<T> { v: T }`), `xs[0]` and
-     * `for (const s of xs)` with `xs: Svc[]`. An interface receiver
-     * (`s: ISvc`) lands on the interface's member. A union of two classes,
-     * `any` or a type parameter with no argument gives none.
+     * `for (const s of xs)` with `xs: Svc[]`, a subclass of `Box<Svc>`
+     * (`class SvcBox extends Box<Svc>`, also through `A<T> extends B<T>`),
+     * `Readonly`/`Partial`/`Required`/`NonNullable<Svc>` and a `Pick` or
+     * `Omit` that keeps the member, the result of a call
+     * (`this.getSvc().run`, `makeSvc().run`, `Svc.create().run`) whose
+     * function declares `Svc` or returns a `Svc` from every `return`, a
+     * `static get` typed `Svc`, and `await` of a `Promise<Svc>`
+     * (`(await loadSvc()).run`). An interface receiver (`s: ISvc`) lands on
+     * the interface's member. A union of two classes, returns of two
+     * classes, `any` or a type parameter with no argument gives none.
      *
      * @example
      * ```ts

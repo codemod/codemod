@@ -1169,12 +1169,12 @@ fn interface_declared_members(
 /// The declarations of `name` on a declared type.
 fn type_declared_members(host: &dyn FlowHost, ty: &types::Ty, name: &str) -> Vec<DeclaredMember> {
     let mut out = Vec::new();
-    match ty {
-        types::Ty::Class(p, f, c, _) => declared_members(host, p, f, *c, name, 0, &mut out),
-        types::Ty::Interface(p, f, d, _) => {
+    match ty.for_member(name) {
+        Some(types::Ty::Class(p, f, c, _)) => declared_members(host, p, f, *c, name, 0, &mut out),
+        Some(types::Ty::Interface(p, f, d, _)) => {
             interface_declared_members(host, p, f, *d, name, 0, &mut out);
         }
-        types::Ty::Array(_) => {}
+        _ => {}
     }
     out
 }
@@ -1191,17 +1191,30 @@ fn member_access_targets(
     object: u32,
     name: &str,
 ) -> Vec<DeclaredMember> {
+    member_access_targets_with(host, path, flow, member, object, name).0
+}
+
+/// [member_access_targets], and whether the answer came from the
+/// receiver's declared type rather than its values.
+fn member_access_targets_with(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    member: u32,
+    object: u32,
+    name: &str,
+) -> (Vec<DeclaredMember>, bool) {
     let mut out = Vec::new();
     let classes = receiver_classes(host, path, flow, member, object);
     if classes.is_empty() {
         if let Some(ty) = types::type_of(host, path, flow, object, 0) {
-            return type_declared_members(host, &ty, name);
+            return (type_declared_members(host, &ty, name), true);
         }
     }
     for (class_path, class_flow, class) in classes {
         declared_members(host, &class_path, &class_flow, class, name, 0, &mut out);
     }
-    out
+    (out, false)
 }
 
 /// The class member declaration the property at `name_range` means
@@ -1218,7 +1231,14 @@ pub fn class_member_definition(
     let flow = host.flow(path)?;
     let content = host.content(path)?;
     let (member, object, name) = member_access_at(&flow, &content, name_range)?;
-    let mut targets = member_access_targets(host, path, &flow, member, object, &name);
+    let (mut targets, typed) = member_access_targets_with(host, path, &flow, member, object, &name);
+    if typed && !targets.is_empty() {
+        // What the values of a call's result say comes first, as it did
+        // before declared types were read (`knex(t).whereRaw`).
+        if let Some(found) = member_of_call_result(host, path, name_range) {
+            return Some(found);
+        }
+    }
     let first = targets.first()?;
     if targets
         .iter()
@@ -1622,7 +1642,7 @@ fn member_functions(
 
 /// The workspace functions a call may call, without asking the type
 /// checker (the callers table, which asks lazily: see [CallerIndex]).
-fn call_targets_untyped(
+pub(crate) fn call_targets_untyped(
     host: &dyn FlowHost,
     path: &Path,
     flow: &Arc<FileFlow>,
@@ -1698,8 +1718,11 @@ fn call_targets_with(
                 // `this.repo.find()` with `repo: Repo`, `svc.find()` with
                 // `svc: Svc | null`: the method of the declared class.
                 if functions.is_empty() && !call.is_jsx {
-                    if let Some(types::Ty::Class(p, f, class, _)) =
-                        types::type_of(host, path, flow, *object, 0)
+                    let declared = types::type_of(host, path, flow, *object, 0);
+                    if let Some(types::Ty::Class(p, f, class, _)) = declared
+                        .as_ref()
+                        .and_then(|ty| ty.for_member(property))
+                        .cloned()
                     {
                         let mut found = Vec::new();
                         class_member(
