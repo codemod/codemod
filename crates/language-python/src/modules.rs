@@ -57,23 +57,38 @@ type ReadAliases = (Arc<str>, Arc<ImportAliases>);
 
 /// The provider's module state: the importers table, and what references
 /// queries keep between calls: each file's import bindings (by the content
-/// they were read from) and the importer uses of each name asked about.
+/// they were read from), the importer uses of each name asked about, and
+/// where the importers' imports resolve.
 #[derive(Default)]
 pub(crate) struct PyModules {
     importers: RwLock<Option<Arc<ImportersIndex>>>,
     aliases: RwLock<HashMap<PathBuf, ReadAliases>>,
     uses: RwLock<HashMap<(PathBuf, String), ImporterUses>>,
+    /// Where the importers' imports resolve, kept with `uses` (see
+    /// [`Modules::resolve_kept`]).
+    resolved: RwLock<Resolved>,
+}
+
+/// `resolve_module` answers by the importing file's directory (all it
+/// depends on): the canonical directory of each file asked from, and each
+/// (directory, specifier) answer.
+#[derive(Default)]
+struct Resolved {
+    dirs: HashMap<PathBuf, Option<PathBuf>>,
+    modules: HashMap<(PathBuf, String), Option<PathBuf>>,
 }
 
 impl PyModules {
     /// A file changed: uses found so far may be stale.
     pub(crate) fn changed(&self) {
         self.uses.write().clear();
+        *self.resolved.write() = Resolved::default();
     }
 
     pub(crate) fn clear(&self) {
         self.aliases.write().clear();
         self.uses.write().clear();
+        *self.resolved.write() = Resolved::default();
         *self.importers.write() = None;
     }
 }
@@ -143,6 +158,43 @@ where
             .iter()
             .find_map(|root| PyFlow::module_file(root, &parts))
             .map(|found| self.flow.canonical(&found))
+    }
+
+    /// [`Self::resolve_module`], kept until a file changes: for the
+    /// importers table and the importers' uses, which ask the same
+    /// questions from every file of a directory (a re-exported name visits
+    /// every importer of its package) and each takes file system lookups.
+    /// What a specifier resolves to depends only on the directory of the
+    /// (canonical) file it is written in.
+    fn resolve_kept(&self, from_file: &Path, specifier: &str) -> Option<PathBuf> {
+        let modules = &self.flow.modules;
+        let dir = modules.resolved.read().dirs.get(from_file).cloned();
+        let dir = match dir {
+            Some(dir) => dir,
+            None => {
+                let dir = self
+                    .flow
+                    .canonical(from_file)
+                    .parent()
+                    .map(Path::to_path_buf);
+                modules
+                    .resolved
+                    .write()
+                    .dirs
+                    .insert(from_file.to_path_buf(), dir.clone());
+                dir
+            }
+        };
+        let Some(dir) = dir else {
+            return self.resolve_module(from_file, specifier);
+        };
+        let key = (dir, specifier.to_string());
+        if let Some(found) = modules.resolved.read().modules.get(&key) {
+            return found.clone();
+        }
+        let found = self.resolve_module(from_file, specifier);
+        modules.resolved.write().modules.insert(key, found.clone());
+        found
     }
 
     /// Where `name` of the module at `module_path` lands: its definition,
@@ -424,14 +476,30 @@ where
     /// The uses of `name` of the module `target` in `file`, which imports it.
     fn uses_in(&self, file: &Path, target: &Path, name: &str) -> Uses {
         let mut uses = Uses::default();
-        let (Some(content), Some(flow)) = ((self.read)(file), self.flow.flow(file)) else {
+        let Some(content) = (self.read)(file) else {
             return uses;
         };
+        // Every use found below is spelled `name` in the file (an import of
+        // it, an attribute, a global), and so is every name passed on but
+        // through a star import. A file without that text and without a
+        // star import has none and is not parsed. Only for ASCII text: the
+        // parser normalizes other identifiers (NFKC).
+        let spelled = !content.is_ascii() || content.contains(name);
+        if !spelled && !may_import_star(&content) {
+            return uses;
+        }
+        let Some(flow) = self.flow.flow(file) else {
+            return uses;
+        };
+        if !spelled {
+            self.star_uses(file, target, name, &flow, &mut uses);
+            return uses;
+        }
         let Some(imports) = self.import_aliases(file, &content) else {
             return uses;
         };
         let resolves_to_target =
-            |specifier: &str| self.resolve_module(file, specifier).as_deref() == Some(target);
+            |specifier: &str| self.resolve_kept(file, specifier).as_deref() == Some(target);
         for alias in &imports.0 {
             let node = flow.exact(byte_range(alias.binding.range));
             let module_level = node.is_some()
@@ -448,7 +516,7 @@ where
                             member_uses(&flow, node, name, &mut uses.ranges);
                         }
                     } else if imported == name
-                        && self.resolve_module(file, &joined).is_none()
+                        && self.resolve_kept(file, &joined).is_none()
                         && resolves_to_target(module)
                     {
                         uses.ranges.push(byte_range(alias.name));
@@ -482,6 +550,13 @@ where
                 What::Defined(_) => {}
             }
         }
+        self.star_uses(file, target, name, &flow, &mut uses);
+        uses
+    }
+
+    /// `name` of `target` brought into `file` by a star import: its uses
+    /// there, and it is passed on to the file's importers.
+    fn star_uses(&self, file: &Path, target: &Path, name: &str, flow: &FileFlow, uses: &mut Uses) {
         if !flow.star_imports.is_empty()
             && !flow.module_bindings.contains_key(name)
             && self
@@ -499,7 +574,6 @@ where
             }
             uses.passed_on.push(name.to_string());
         }
-        uses
     }
 
     /// A module as a definition: the whole file.
@@ -722,7 +796,7 @@ where
         let mut memo: HashMap<String, Option<PathBuf>> = HashMap::new();
         let mut resolve = |specifier: &str| {
             memo.entry(specifier.to_string())
-                .or_insert_with(|| self.resolve_module(file, specifier))
+                .or_insert_with(|| self.resolve_kept(file, specifier))
                 .clone()
         };
         let mut refs: Vec<(PathBuf, Importer)> = collector
@@ -844,6 +918,18 @@ fn site_packages(root: &Path) -> Vec<PathBuf> {
         .into_iter()
         .map(|p| p.canonicalize().unwrap_or(p))
         .collect()
+}
+
+/// Whether `content` may have a `from m import *`: an `import` keyword,
+/// then only white space and line continuations, then `*`. Never false for
+/// a file that has one.
+fn may_import_star(content: &str) -> bool {
+    content.match_indices('*').any(|(at, _)| {
+        let before = content[..at].trim_end_matches(|c: char| c.is_whitespace() || c == '\\');
+        before.ends_with("import")
+            && !before[..before.len() - "import".len()]
+                .ends_with(|c: char| c.is_alphanumeric() || c == '_')
+    })
 }
 
 fn is_package_init(path: &Path) -> bool {
@@ -1568,5 +1654,31 @@ impl<'a> Visitor<'a> for MemberAt {
             }
         }
         walk_expr(self, expr);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::may_import_star;
+
+    #[test]
+    fn a_star_import_is_never_missed() {
+        for text in [
+            "from a import *\n",
+            "from .a import *",
+            "from a import\t*  # all\n",
+            "from a import \\\n    *\n",
+            "x = 1\nfrom a.b import *\n",
+        ] {
+            assert!(may_import_star(text), "{text:?}");
+        }
+        for text in [
+            "def f(*args, **kw):\n    return 2 * 3\n",
+            "from a import b  # *\n",
+            "reimport *x",
+            "x = 1\n",
+        ] {
+            assert!(!may_import_star(text), "{text:?}");
+        }
     }
 }

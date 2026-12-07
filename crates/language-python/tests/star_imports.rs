@@ -87,8 +87,9 @@ impl Ws {
             .iter()
             .flat_map(|file| {
                 file.locations.iter().map(|at| {
-                    let line = file.content[..at.range.start as usize]
-                        .matches('\n')
+                    let line = file.content.as_bytes()[..at.range.start as usize]
+                        .iter()
+                        .filter(|b| **b == b'\n')
                         .count()
                         + 1;
                     format!("{}:{line}", self.rel(&at.file_path))
@@ -214,6 +215,92 @@ fn references_asked_again_give_the_same_answer_and_follow_an_edit() {
     assert_eq!(
         ws.references("shapes/circle.py", "area", 1),
         ["main.py:4", "main.py:5", "shapes/circle.py:3"]
+    );
+}
+
+/// A package re-exports `area` by a star import without spelling it, its
+/// importers use it every way, and other importers do not use it at all
+/// (or spell it with an identifier the parser normalizes).
+fn kept() -> Vec<(&'static str, &'static str)> {
+    vec![
+        ("pkg/core.py", "def area(r):\n    return r\n\nVALUE = 1\n"),
+        ("pkg/__init__.py", "from .core import *\n"),
+        (
+            "app/use_star.py",
+            "from pkg import *\n\ndef run():\n    return area(1)\n",
+        ),
+        (
+            "app/use_attr.py",
+            "import pkg\n\ndef run():\n    return pkg.area(2)\n",
+        ),
+        (
+            "app/use_module.py",
+            "from pkg import core\n\ncore.area(4)\ncore.VALUE\n",
+        ),
+        (
+            "app/plain.py",
+            "from pkg.core import VALUE\n\nprint(VALUE)\n",
+        ),
+        (
+            "app/wide.py",
+            "import pkg\n\ndef run():\n    return pkg.\u{ff41}rea(3)\n",
+        ),
+        ("app/other.py", "import os\n\nprint(os.sep)\n"),
+    ]
+}
+
+/// The references asked for in [`kept`], as a fresh provider gives them.
+fn fresh_references(files: &[(&str, &str)], name: &str) -> Vec<String> {
+    Ws::new(files, "pkg/core.py").references("pkg/core.py", name, 0)
+}
+
+#[test]
+fn kept_resolutions_and_skipped_importers_give_the_fresh_answer() {
+    let mut files = kept();
+    let ws = Ws::new(&files, "pkg/core.py");
+    let area = [
+        "app/use_attr.py:4",
+        "app/use_module.py:3",
+        "app/use_star.py:4",
+        "app/wide.py:4",
+        "pkg/core.py:1",
+    ];
+    // Twice each, and in turn: the second answers come from kept
+    // resolutions and import bindings.
+    for _ in 0..2 {
+        let found = ws.references("pkg/core.py", "area", 0);
+        for expected in area {
+            assert!(
+                found.contains(&expected.to_string()),
+                "{expected}: {found:?}"
+            );
+        }
+        assert!(
+            !found.iter().any(|f| f.starts_with("app/plain.py")),
+            "{found:?}"
+        );
+        assert_eq!(found, fresh_references(&files, "area"));
+        let value = ws.references("pkg/core.py", "VALUE", 0);
+        assert!(value.contains(&"app/plain.py:3".to_string()), "{value:?}");
+        assert!(
+            value.contains(&"app/use_module.py:4".to_string()),
+            "{value:?}"
+        );
+        assert_eq!(value, fresh_references(&files, "VALUE"));
+    }
+    // plain.py starts using area in the middle of the step.
+    let plain = ws.root.join("app/plain.py");
+    let edited = "from pkg.core import VALUE, area\n\nprint(VALUE, area(5))\n";
+    std::fs::write(&plain, edited).unwrap();
+    ws.provider.notify_file_processed(&plain, edited).unwrap();
+    files.retain(|(path, _)| *path != "app/plain.py");
+    files.push(("app/plain.py", edited));
+    let found = ws.references("pkg/core.py", "area", 0);
+    assert!(found.contains(&"app/plain.py:3".to_string()), "{found:?}");
+    assert_eq!(found, fresh_references(&files, "area"));
+    assert_eq!(
+        ws.references("pkg/core.py", "VALUE", 0),
+        fresh_references(&files, "VALUE")
     );
 }
 
