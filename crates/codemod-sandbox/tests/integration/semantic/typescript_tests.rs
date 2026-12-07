@@ -30,6 +30,14 @@ jssg_test! {
 }
 
 jssg_test! {
+    name: import_graph,
+    fixture: "typescript/import_graph",
+    codemod: "ts_import_graph.js",
+    targets: ["app/layout.tsx"],
+    scope: workspace,
+}
+
+jssg_test! {
     name: definition_exports,
     fixture: "typescript/definition_exports",
     codemod: "ts_definition_exports.js",
