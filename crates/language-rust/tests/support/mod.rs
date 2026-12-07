@@ -20,15 +20,21 @@ impl Project {
     /// A crate named `shop` with these files (a `Cargo.toml` of your own
     /// replaces the default one).
     pub fn new(files: &[(&str, &str)]) -> Self {
+        Self::with_root("", files)
+    }
+
+    /// Analyze a subdirectory so fixtures can include sibling dependencies.
+    pub fn with_root(subdir: &str, files: &[(&str, &str)]) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
-        if !files.iter().any(|(path, _)| *path == "Cargo.toml") {
-            std::fs::write(root.join("Cargo.toml"), MANIFEST).unwrap();
-        }
+        let base = dir.path().canonicalize().unwrap();
+        let root = base.join(subdir);
         for (path, text) in files {
-            let path = root.join(path);
+            let path = base.join(path);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, text).unwrap();
+        }
+        if !root.join("Cargo.toml").exists() {
+            std::fs::write(root.join("Cargo.toml"), MANIFEST).unwrap();
         }
         let provider = RaSemanticProvider::workspace_scope(root.clone());
         Project {

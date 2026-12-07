@@ -2,7 +2,7 @@
 //! it is used, and what type rust-analyzer infers for a value.
 
 mod support;
-use support::Project;
+use support::{has, Project};
 
 #[test]
 fn a_name_imported_with_use_is_declared_in_its_module() {
@@ -86,6 +86,42 @@ fn a_method_call_has_the_type_it_returns() {
         shop.type_of("src/lib.rs", "xs.first()").as_deref(),
         Some("Option<&u32>")
     );
+}
+
+#[test]
+fn a_type_alias_reports_the_type_on_its_right_hand_side() {
+    let shop = Project::new(&[(
+        "src/lib.rs",
+        "pub struct TripleDh;\n pub type Ke = TripleDh;\n",
+    )]);
+    assert_eq!(
+        shop.type_of("src/lib.rs", "type Ke = TripleDh").as_deref(),
+        Some("TripleDh")
+    );
+}
+
+#[test]
+fn a_trait_call_span_selects_the_method_not_the_receiver() {
+    let shop = Project::new(&[(
+        "src/lib.rs",
+        "mod signing { pub trait Signer { fn sign(&self, msg: u8) -> u8; } }\n\
+         pub fn seal(key: &impl signing::Signer, msg: u8) -> u8 { key.sign(msg) }\n",
+    )]);
+    for query in ["key.sign(msg)", "key.sign", "sign(msg)"] {
+        assert_eq!(
+            shop.definition("src/lib.rs", query).as_deref(),
+            Some("src/lib.rs:sign"),
+            "{query}"
+        );
+    }
+    assert_eq!(
+        shop.definition("src/lib.rs", "key#2").as_deref(),
+        Some("src/lib.rs:key")
+    );
+    assert!(has(
+        &shop.references("src/lib.rs", "key.sign(msg)"),
+        ":sign"
+    ));
 }
 
 #[test]
