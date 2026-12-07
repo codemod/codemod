@@ -133,6 +133,204 @@ fn sites(items: &[(&str, &str)]) -> Vec<(String, String)> {
 }
 
 #[test]
+fn cache_stores_and_loads_link_in_both_directions() {
+    let dir = TempDir::new().unwrap();
+    let source = r#"
+const map = new Map<string, string>();
+function put(id: string, mapValue: string) { map.set(id, mapValue); }
+function get(id: string) { return map.get(id); }
+function local(id: string, indexed: string, pushed: string) {
+  const items: string[] = [];
+  items[id] = indexed;
+  items.push(pushed);
+  for (const entry of items) consume(entry);
+  return [items[id], items.find(x => x.length > 2)];
+}
+function object(id: string, objectValue: string) {
+  const cache = {};
+  cache[id] = objectValue;
+  return cache[id];
+}
+function set(value: string) {
+  const keys = new Set();
+  keys.add(value);
+  for (const each of keys.values()) consume(each);
+  for (const key of keys) consume(key);
+}
+class Resolver {
+  #keys = new Map();
+  add(id, privateValue) { this.#keys.set(id, privateValue); }
+  resolve(id) { return this.#keys.get(id); }
+}
+class Lazy {
+  #cache;
+  resolve(id, weakValue) {
+    this.#cache ||= new WeakMap();
+    if (!this.#cache.has(id)) this.#cache.set(id, weakValue);
+    return this.#cache.get(id);
+  }
+}
+class PublicField {
+  constructor() { this.cache = new Map(); }
+  add(id, publicValue) { this.cache.set(id, publicValue); }
+  resolve(id) { return this.cache.get(id); }
+}
+"#;
+    fs::write(dir.path().join("cache.ts"), source).unwrap();
+    let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+    let expect = |context, needle, direction, expected: &[&str]| {
+        assert_eq!(
+            hops(&analyzer, &dir, "cache.ts", context, needle, direction),
+            sites(
+                &expected
+                    .iter()
+                    .map(|text| ("cache.ts", *text))
+                    .collect::<Vec<_>>()
+            ),
+            "{context}: {needle}"
+        );
+    };
+    use FlowDirection::{Backward, Forward};
+    for (read, needle, expected) in [
+        ("return map.get(id)", "map.get(id)", &["mapValue"][..]),
+        ("return [items[id]", "items[id]", &["indexed", "pushed"][..]),
+        (
+            "items.find(x => x.length > 2)",
+            "items.find(x => x.length > 2)",
+            &["indexed", "pushed"][..],
+        ),
+        ("return cache[id]", "cache[id]", &["objectValue"][..]),
+        ("of keys.values()", "keys.values()", &["value"][..]),
+        ("of keys)", "keys", &["value"][..]),
+        ("of items)", "items", &["indexed", "pushed"][..]),
+        (
+            "return this.#keys.get(id)",
+            "this.#keys.get(id)",
+            &["privateValue"][..],
+        ),
+        (
+            "return this.#cache.get(id)",
+            "this.#cache.get(id)",
+            &["weakValue"][..],
+        ),
+        (
+            "return this.cache.get(id)",
+            "this.cache.get(id)",
+            &["publicValue"][..],
+        ),
+    ] {
+        expect(read, needle, Backward, expected);
+    }
+    expect(
+        "map.set(id, mapValue)",
+        "mapValue",
+        Forward,
+        &["map.get(id)"],
+    );
+    expect(
+        "items.push(pushed)",
+        "pushed",
+        Forward,
+        &["items", "items[id]", "items.find(x => x.length > 2)"],
+    );
+    expect(
+        "keys.add(value)",
+        "value",
+        Forward,
+        &["keys", "keys.values()"],
+    );
+    expect(
+        "cache[id] = objectValue",
+        "objectValue",
+        Forward,
+        &["cache[id]"],
+    );
+    expect(
+        "this.#keys.set(id, privateValue)",
+        "privateValue",
+        Forward,
+        &["this.#keys.get(id)"],
+    );
+}
+
+#[test]
+fn cache_flow_does_not_mix_slots_or_assume_opaque_containers() {
+    let dir = TempDir::new().unwrap();
+    let source = r#"
+const a = new Map();
+const b = new Map();
+a.set(id, onlyA);
+b.set(id, onlyB);
+consume(a.get(id), b.get(id));
+class First {
+  #keys = new Map();
+  add(id, firstValue) { this.#keys.set(id, firstValue); }
+  get(id) { return this.#keys.get(id); }
+}
+class Second {
+  #keys = new Map();
+  add(id, secondValue) { this.#keys.set(id, secondValue); }
+  load(id) { return this.#keys.get(id); }
+}
+const escaped = new Map();
+escaped.set(id, secret);
+opaque(escaped);
+consume(escaped.get(id));
+let rebound = new Map();
+rebound.set(id, old);
+rebound = new Map();
+consume(rebound.get(id));
+function shadow(Map) {
+  const fake = new Map();
+  fake.set(id, notAMap);
+  return fake.get(id);
+}
+"#;
+    fs::write(dir.path().join("cache.js"), source).unwrap();
+    let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+    for (context, needle, expected) in [
+        ("a.get(id)", "a.get(id)", Some("onlyA")),
+        ("b.get(id)", "b.get(id)", Some("onlyB")),
+        (
+            "get(id) { return this.#keys",
+            "this.#keys.get(id)",
+            Some("firstValue"),
+        ),
+        (
+            "load(id) { return this.#keys",
+            "this.#keys.get(id)",
+            Some("secondValue"),
+        ),
+        ("escaped.get(id)", "escaped.get(id)", None),
+        ("rebound.get(id)", "rebound.get(id)", None),
+        ("fake.get(id)", "fake.get(id)", None),
+    ] {
+        assert_eq!(
+            hops(
+                &analyzer,
+                &dir,
+                "cache.js",
+                context_for_cache_read(source, context, needle),
+                needle,
+                FlowDirection::Backward
+            ),
+            sites(
+                &expected
+                    .into_iter()
+                    .map(|text| ("cache.js", text))
+                    .collect::<Vec<_>>()
+            ),
+            "{context}"
+        );
+    }
+}
+
+fn context_for_cache_read<'a>(source: &'a str, prefix: &str, needle: &str) -> &'a str {
+    let suffix = &source[source.find(prefix).unwrap()..];
+    &suffix[..suffix.find(needle).unwrap() + needle.len()]
+}
+
+#[test]
 fn a_read_reaches_the_stores_of_the_same_member() {
     use FlowDirection::Backward;
     let (dir, analyzer) = workspace();

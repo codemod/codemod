@@ -1020,7 +1020,10 @@ pub fn one_hop(
         let fields = crate::fields::sites(host, &path, &flow, start, backward)
             .into_iter()
             .map(|site| (site.path, site.flow, site.node));
-        for (site_path, site_flow, node) in sites.chain(fields) {
+        let containers = flow
+            .container_hops(start, backward)
+            .map(|node| (path.clone(), Arc::clone(&flow), node));
+        for (site_path, site_flow, node) in sites.chain(fields).chain(containers) {
             if site_path == path && node == start {
                 continue;
             }
