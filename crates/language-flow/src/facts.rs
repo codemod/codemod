@@ -356,6 +356,12 @@ pub struct FileFlow {
     /// Node -> (slot index, is a stored value). Kept separate from the
     /// intraprocedural edges because a slot can be used in several functions.
     pub container_sites: FxHashMap<u32, Vec<(u32, bool)>>,
+    /// Exact local registry read -> reaching value, or None when the
+    /// registry may not supply one. Unlike container_sites this is keyed
+    /// and ordered, and may be used to resolve an invocation.
+    pub registry_reads: FxHashMap<u32, Option<u32>>,
+    /// Call site -> registry member read, for `registry[key](...)`.
+    pub registry_member_calls: FxHashMap<ByteRange, u32>,
     /// Syntax the builder saw but does not model, by what it is. Values that
     /// pass through it are not connected to where they go. Used to measure
     /// coverage; queries do not read it.
@@ -502,6 +508,14 @@ impl FileFlow {
                 .values()
                 .map(|sites| sites.capacity() * size_of::<(u32, bool)>())
                 .sum::<usize>()
+            + map(
+                self.registry_reads.capacity(),
+                size_of::<(u32, Option<u32>)>(),
+            )
+            + map(
+                self.registry_member_calls.capacity(),
+                size_of::<(ByteRange, u32)>(),
+            )
             + names.iter().map(|name| name.len() + 16).sum::<usize>()
     }
 

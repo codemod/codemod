@@ -524,6 +524,12 @@ pub(crate) fn origins(
         if !seen.insert((path.to_path_buf(), current)) {
             continue;
         }
+        if let Some(value) = flow.registry_reads.get(&current) {
+            // Don't fall back to unkeyed container hops or to earlier
+            // object property stores, even if this read has no value.
+            stack.extend(value.iter().copied());
+            continue;
+        }
         let node = &flow.nodes[current as usize];
         if let Some(&(class, is_static)) = flow.class_receivers.get(&current) {
             out.push(if is_static {
@@ -1083,7 +1089,11 @@ fn declared_targets(
     flow: &Arc<FileFlow>,
     call: &CallFact,
 ) -> Vec<(PathBuf, ByteRange, Option<Name>)> {
-    if call.is_jsx || call.is_new || !matches!(call.callee, CalleeFact::Member { .. }) {
+    if call.is_jsx
+        || call.is_new
+        || !matches!(call.callee, CalleeFact::Member { .. })
+        || flow.registry_member_calls.contains_key(&call.range)
+    {
         return Vec::new();
     }
     let mut callees = Vec::new();
@@ -2284,7 +2294,12 @@ pub(crate) fn invocations(
     }
     let mut functions = Vec::new();
     let mut seen = HashSet::new();
-    let via = match &call.callee {
+    let registry_member = flow
+        .registry_member_calls
+        .get(&call.range)
+        .copied()
+        .map(CalleeFact::Node);
+    let via = match registry_member.as_ref().unwrap_or(&call.callee) {
         CalleeFact::Member { object, property } => {
             let is_super = flow.super_nodes.contains(object);
             if is_super
@@ -2441,6 +2456,8 @@ pub(crate) fn invocations(
                 CallEdgeKind::Constructor
             } else if call.is_jsx {
                 CallEdgeKind::Jsx
+            } else if registry_member.is_some() {
+                CallEdgeKind::Method
             } else {
                 CallEdgeKind::Direct
             }
@@ -3334,7 +3351,10 @@ fn file_calls(
     let mut unresolved = Vec::new();
     for (call_index, call) in flow.calls.iter().enumerate() {
         let mut targets = call_targets_untyped(host, file, flow, call);
-        if targets.is_empty() && !call.is_jsx {
+        if targets.is_empty()
+            && !call.is_jsx
+            && !flow.registry_member_calls.contains_key(&call.range)
+        {
             if let CalleeFact::Member { property, .. } = &call.callee {
                 unresolved.push((property.clone(), call_index as u32));
             }

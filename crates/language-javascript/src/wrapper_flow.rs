@@ -7,8 +7,8 @@
 
 use crate::accurate::AccurateAnalyzer;
 use language_core::{
-    ByteRange, CallGraphDirection, CallGraphOptions, CallGraphResult, FlowDirection, FlowEdgeKind,
-    FlowNodeKind, FlowOptions, FlowResult,
+    ByteRange, CallEdgeKind, CallGraphDirection, CallGraphOptions, CallGraphResult, FlowDirection,
+    FlowEdgeKind, FlowNodeKind, FlowOptions, FlowResult,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -208,6 +208,208 @@ fn call_sites(result: &CallGraphResult) -> Vec<String> {
     }
     out.sort();
     out
+}
+
+#[test]
+fn calls_through_local_registries_follow_the_reaching_store() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("registry.js");
+    let src = r#"function handler(x) { return x; }
+function replacement(x) { return x; }
+const handlers = new Map();
+handlers.set("k", handler);
+const selected = handlers.get("k");
+selected(1);
+handler(1);
+handlers.get("k")(2);
+const wrong = handlers.get("other");
+wrong(3);
+const unknown = handlers.get(key);
+unknown(4);
+handlers.set("k", replacement);
+const replaced = handlers.get("k");
+replaced(5);
+handlers.set("k", 0);
+const disabled = handlers.get("k");
+disabled(6);
+handlers.set(9, handler);
+handlers.get("9")(7);
+handlers.get(9)(8);
+const ambiguous = new Map();
+ambiguous.set("k", handler);
+ambiguous.set(key, replacement);
+ambiguous.get("k")(9);
+
+const table = { k: handler };
+const fromTable = table.k;
+fromTable(10);
+table["other"] = replacement;
+const missing = table["missing"];
+missing(11);
+table["k"] = 0;
+const noLongerCallable = table.k;
+noLongerCallable(12);
+table.k(18);
+table.k = replacement;
+table["k"](13);
+
+function changed(condition) {
+    const map = new Map();
+    map.set("k", handler);
+    if (condition) map.set("k", replacement);
+    map.get("k")(14);
+}
+function cleared() {
+    const map = new Map();
+    map.set("k", handler);
+    map.get("k")(19);
+    map.clear();
+    map.get("k")(15);
+}
+function uninitialized() {
+    const map = new Map();
+    map.get("k")(16);
+    map.set("k", handler);
+}
+function alias() {
+    const map = new Map();
+    map.set("k", handler);
+    opaque(map);
+    map.get("k")(17);
+}
+"#;
+    fs::write(&path, src).unwrap();
+    let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+
+    for (site, target) in [
+        ("selected(1)", Some(("handler", CallEdgeKind::Direct))),
+        ("handler(1)", Some(("handler", CallEdgeKind::Direct))),
+        (
+            "handlers.get(\"k\")(2)",
+            Some(("handler", CallEdgeKind::Direct)),
+        ),
+        ("wrong(3)", None),
+        ("unknown(4)", None),
+        ("replaced(5)", Some(("replacement", CallEdgeKind::Direct))),
+        ("disabled(6)", None),
+        ("handlers.get(\"9\")(7)", None),
+        (
+            "handlers.get(9)(8)",
+            Some(("handler", CallEdgeKind::Direct)),
+        ),
+        ("ambiguous.get(\"k\")(9)", None),
+        ("fromTable(10)", Some(("handler", CallEdgeKind::Direct))),
+        ("missing(11)", None),
+        ("noLongerCallable(12)", None),
+        ("table.k(18)", None),
+        (
+            "table[\"k\"](13)",
+            Some(("replacement", CallEdgeKind::Method)),
+        ),
+        ("map.get(\"k\")(14)", None),
+        (
+            "map.get(\"k\")(19)",
+            Some(("handler", CallEdgeKind::Direct)),
+        ),
+        ("map.get(\"k\")(15)", None),
+        ("map.get(\"k\")(16)", None),
+        ("map.get(\"k\")(17)", None),
+    ] {
+        let graph = analyzer
+            .call_graph(
+                &path,
+                src,
+                text_range(src, site),
+                CallGraphOptions::default(),
+            )
+            .unwrap();
+        let targets: Vec<_> = graph
+            .files
+            .iter()
+            .flat_map(|file| &file.entries)
+            .filter(|entry| entry.resolved)
+            .map(|entry| (entry.name.as_deref().unwrap(), entry.via))
+            .collect();
+        assert_eq!(targets, target.into_iter().collect::<Vec<_>>(), "{site}");
+    }
+
+    let callers = analyzer
+        .call_graph(
+            &path,
+            src,
+            text_range(src, "handler"),
+            CallGraphOptions {
+                direction: CallGraphDirection::Callers,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let sites = call_sites(&callers);
+    assert!(sites.iter().any(|s| s == "registry.js:selected(1)"));
+    assert!(!sites.iter().any(|s| s == "registry.js:replaced(5)"));
+}
+
+#[test]
+fn calls_through_a_registry_keep_bound_arguments() {
+    let dir = tempfile::tempdir().unwrap();
+    let lib = dir.path().join("lib.ts");
+    let app = dir.path().join("app.ts");
+    let def = "export function target(first: number, second: number) { return second; }";
+    let src = r#"import { target } from "./lib";
+const handlers = new Map<string, (value: number) => number>();
+handlers.set("k", target.bind(undefined, 101));
+const ready = handlers.get("k")!;
+ready(202);
+"#;
+    fs::write(&lib, def).unwrap();
+    fs::write(&app, src).unwrap();
+    let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+    let callers = analyzer
+        .call_graph(
+            &lib,
+            def,
+            text_range(def, "target"),
+            CallGraphOptions {
+                direction: CallGraphDirection::Callers,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(call_sites(&callers)
+        .iter()
+        .any(|s| s == "app.ts:ready(202)"));
+    let returns = hops(&flow(
+        &analyzer,
+        &app,
+        src,
+        text_range(src, "ready(202)"),
+        FlowDirection::Backward,
+        true,
+    ));
+    assert!(
+        returns.iter().any(|h| h.file == "lib.ts"
+            && h.text == "second"
+            && h.crossing.as_deref() == Some("into")),
+        "{}",
+        describe(&returns)
+    );
+    for (arg, parameter, position) in [("101", "first", 0), ("202", "second", 1)] {
+        let actual = hops(&flow(
+            &analyzer,
+            &app,
+            src,
+            text_range(src, arg),
+            FlowDirection::Forward,
+            true,
+        ));
+        assert!(
+            actual.iter().any(|h| h.text == parameter
+                && h.index == Some(position)
+                && h.crossing.as_deref() == Some("into")),
+            "{}",
+            describe(&actual)
+        );
+    }
 }
 
 #[test]

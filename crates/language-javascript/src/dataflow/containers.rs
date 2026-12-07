@@ -1,7 +1,7 @@
 //! Key-insensitive flow within an identified container slot. Build the
 //! store/read lists once, not by scanning the workspace on each hop.
 
-use super::{Builder, ContainerSlot};
+use super::{range_of, Builder, ContainerSlot, FileFlow};
 use oxc::ast::{ast::*, AstKind};
 use oxc::semantic::NodeId;
 use oxc::span::{GetSpan, Span};
@@ -35,6 +35,107 @@ struct Candidate {
     escaped: bool,
     reads: Vec<u32>,
     stores: Vec<u32>,
+    registry: Option<Registry>,
+}
+
+/// The extra evidence needed to follow a container read into a call target.
+/// Track only fresh local bindings, not class slots or an aliased registry.
+struct Registry {
+    block: NodeId,
+    init_end: u32,
+    valid: bool,
+    has_write: bool,
+    events: Vec<(u32, RegistryEvent)>,
+}
+
+enum RegistryEvent {
+    Write(RegistryKey, u32),
+    Forget,
+    Read {
+        key: Option<RegistryKey>,
+        node: u32,
+        local: bool,
+        member_call: Option<Span>,
+    },
+}
+
+#[derive(PartialEq, Eq, Hash)]
+enum RegistryKey {
+    String(String),
+    Number(u64),
+    Boolean(bool),
+    Null,
+}
+
+fn registry_key(expr: &Expression<'_>, kind: Container) -> Option<RegistryKey> {
+    match expr.get_inner_expression() {
+        Expression::StringLiteral(literal) => Some(RegistryKey::String(literal.value.to_string())),
+        Expression::NumericLiteral(literal) if kind == Container::Map => {
+            Some(RegistryKey::Number(literal.value.to_bits()))
+        }
+        Expression::NumericLiteral(literal)
+            if literal.value.fract() == 0.0
+                && (0.0..=f64::from(u32::MAX)).contains(&literal.value) =>
+        {
+            Some(RegistryKey::String((literal.value as u32).to_string()))
+        }
+        Expression::BooleanLiteral(literal) if kind == Container::Map => {
+            Some(RegistryKey::Boolean(literal.value))
+        }
+        Expression::NullLiteral(_) if kind == Container::Map => Some(RegistryKey::Null),
+        _ => None,
+    }
+}
+
+impl Registry {
+    fn write(&mut self, span: Span, key: Option<RegistryKey>, value: u32, unconditional: bool) {
+        self.has_write = true;
+        if unconditional {
+            self.events.push((
+                span.end,
+                key.map_or(RegistryEvent::Forget, |key| {
+                    RegistryEvent::Write(key, value)
+                }),
+            ));
+        } else {
+            self.valid = false;
+        }
+    }
+
+    fn finish(mut self, flow: &mut FileFlow, kind: Container) {
+        // Leave ordinary object property resolution alone if this object
+        // was never populated as a registry.
+        if kind == Container::Object && !self.has_write {
+            return;
+        }
+        self.events.sort_unstable_by_key(|(at, event)| {
+            // If a write ends exactly where a read starts, apply it first.
+            (*at, matches!(event, RegistryEvent::Read { .. }))
+        });
+        let mut stored = FxHashMap::default();
+        for (_, event) in self.events {
+            match event {
+                RegistryEvent::Write(key, value) => {
+                    stored.insert(key, value);
+                }
+                RegistryEvent::Forget => stored.clear(),
+                RegistryEvent::Read {
+                    key,
+                    node,
+                    local,
+                    member_call,
+                } => {
+                    let value = key
+                        .filter(|_| self.valid && local)
+                        .and_then(|key| stored.get(&key).copied());
+                    flow.registry_reads.insert(node, value);
+                    if let Some(call) = member_call {
+                        flow.registry_member_calls.insert(range_of(call), node);
+                    }
+                }
+            }
+        }
+    }
 }
 
 impl<'s, 'a> Builder<'s, 'a> {
@@ -101,15 +202,24 @@ impl<'s, 'a> Builder<'s, 'a> {
             let Some(kind) = self.container_kind(init) else {
                 continue;
             };
+            let registry = if matches!(slot, Slot::Binding(_)) {
+                self.local_registry(node.id(), init)
+            } else {
+                None
+            };
             slots
                 .entry(slot)
-                .and_modify(|slot| slot.escaped = true)
+                .and_modify(|slot| {
+                    slot.escaped = true;
+                    slot.registry = None;
+                })
                 .or_insert(Candidate {
                     kind,
                     init_write,
                     escaped: false,
                     reads: Vec::new(),
                     stores: Vec::new(),
+                    registry,
                 });
         }
         if slots.is_empty() {
@@ -135,21 +245,22 @@ impl<'s, 'a> Builder<'s, 'a> {
                 continue;
             };
             let span = node.kind().span();
-            if candidate.escaped || candidate.init_write == Some(span) {
+            if candidate.init_write == Some(span)
+                || (candidate.escaped && candidate.registry.is_none())
+            {
                 continue;
             }
-            while matches!(
-                nodes.parent_kind(at),
-                AstKind::ParenthesizedExpression(_)
-                    | AstKind::TSAsExpression(_)
-                    | AstKind::TSNonNullExpression(_)
-                    | AstKind::TSSatisfiesExpression(_)
-                    | AstKind::TSTypeAssertion(_)
-            ) {
-                at = nodes.parent_id(at);
-            }
+            at = self.registry_outer_expression(at);
             let span = nodes.kind(at).span();
             let parent = nodes.parent_id(at);
+            if let Some(registry) = &mut candidate.registry {
+                if !self.registry_use(registry, candidate.kind, at) {
+                    registry.valid = false;
+                }
+            }
+            if candidate.escaped {
+                continue;
+            }
             let handled = match nodes.kind(parent) {
                 AstKind::ComputedMemberExpression(m)
                     if m.object.span() == span
@@ -190,6 +301,9 @@ impl<'s, 'a> Builder<'s, 'a> {
         }
 
         for mut slot in slots.into_values() {
+            if let Some(registry) = slot.registry.take() {
+                registry.finish(&mut self.flow, slot.kind);
+            }
             if slot.escaped || slot.reads.is_empty() || slot.stores.is_empty() {
                 continue;
             }
@@ -212,6 +326,197 @@ impl<'s, 'a> Builder<'s, 'a> {
                 stores: slot.stores,
             });
         }
+    }
+
+    fn local_registry(&mut self, declarator: NodeId, init: &Expression<'a>) -> Option<Registry> {
+        let nodes = self.semantic.nodes();
+        let decl = nodes.parent_id(declarator);
+        let block = nodes.parent_id(decl);
+        if !self.is_registry_block(block) {
+            return None;
+        }
+        let mut events = Vec::new();
+        match init.get_inner_expression() {
+            Expression::ObjectExpression(object) => {
+                for property in &object.properties {
+                    let ObjectPropertyKind::ObjectProperty(property) = property else {
+                        return None;
+                    };
+                    let key = property.key.static_name()?;
+                    if property.computed
+                        || property.kind != PropertyKind::Init
+                        || key == "__proto__"
+                    {
+                        return None;
+                    }
+                    events.push((
+                        property.span.end,
+                        RegistryEvent::Write(
+                            RegistryKey::String(key.to_string()),
+                            self.node(property.value.span()),
+                        ),
+                    ));
+                }
+            }
+            Expression::NewExpression(new)
+                if new.arguments.is_empty()
+                    && self.is_global(new.callee.get_inner_expression(), "Map") => {}
+            _ => return None,
+        }
+        Some(Registry {
+            block,
+            init_end: init.span().end,
+            valid: true,
+            has_write: false,
+            events,
+        })
+    }
+
+    fn is_registry_block(&self, node: NodeId) -> bool {
+        matches!(
+            self.semantic.nodes().kind(node),
+            AstKind::Program(_) | AstKind::FunctionBody(_) | AstKind::BlockStatement(_)
+        )
+    }
+
+    fn registry_outer_expression(&self, mut node: NodeId) -> NodeId {
+        let nodes = self.semantic.nodes();
+        while matches!(
+            nodes.parent_kind(node),
+            AstKind::ParenthesizedExpression(_)
+                | AstKind::TSAsExpression(_)
+                | AstKind::TSNonNullExpression(_)
+                | AstKind::TSSatisfiesExpression(_)
+                | AstKind::TSTypeAssertion(_)
+        ) {
+            node = nodes.parent_id(node);
+        }
+        node
+    }
+
+    fn registry_use(&mut self, registry: &mut Registry, kind: Container, receiver: NodeId) -> bool {
+        let nodes = self.semantic.nodes();
+        let receiver_span = nodes.kind(receiver).span();
+        let member = nodes.parent_id(receiver);
+        let key = match nodes.kind(member) {
+            AstKind::StaticMemberExpression(m) if m.object.span() == receiver_span => {
+                Some(RegistryKey::String(m.property.name.to_string()))
+            }
+            AstKind::ComputedMemberExpression(m) if m.object.span() == receiver_span => {
+                registry_key(&m.expression, kind)
+            }
+            _ => return false, // Rebinding, aliasing or passing the registry away.
+        };
+        let outer = self.registry_outer_expression(member);
+        let site = nodes.parent_id(outer);
+        let member_span = nodes.kind(member).span();
+        let outer_span = nodes.kind(outer).span();
+        let block = registry.block;
+        if receiver_span.start < registry.init_end {
+            registry.valid = false;
+        }
+        let statement_in_block = |id| {
+            let parent = nodes.parent_id(id);
+            matches!(nodes.kind(parent), AstKind::ExpressionStatement(_))
+                && nodes.parent_id(parent) == block
+        };
+        let (read, key, member_call) = match kind {
+            Container::Map => {
+                let (Some(RegistryKey::String(method)), AstKind::CallExpression(call)) =
+                    (key, nodes.kind(site))
+                else {
+                    return false;
+                };
+                if call.callee.span() != outer_span {
+                    return false;
+                }
+                match (method.as_str(), &call.arguments[..]) {
+                    ("set", [key, value]) if value.as_expression().is_some() => {
+                        let key = key.as_expression().and_then(|key| registry_key(key, kind));
+                        let unconditional = statement_in_block(site);
+                        registry.write(call.span, key, self.node(value.span()), unconditional);
+                        return true;
+                    }
+                    ("get", [key]) => (
+                        site,
+                        key.as_expression().and_then(|key| registry_key(key, kind)),
+                        None,
+                    ),
+                    ("has", [_]) => return true,
+                    ("clear", []) | ("delete", [_]) if statement_in_block(site) => {
+                        registry.events.push((call.span.end, RegistryEvent::Forget));
+                        return true;
+                    }
+                    _ => return false,
+                }
+            }
+            Container::Object => match nodes.kind(site) {
+                AstKind::AssignmentExpression(assign) if assign.left.span() == outer_span => {
+                    let ordinary_key =
+                        matches!(&key, Some(RegistryKey::String(name)) if name != "__proto__");
+                    let unconditional = ordinary_key
+                        && assign.operator == AssignmentOperator::Assign
+                        && statement_in_block(site);
+                    registry.write(
+                        assign.span,
+                        key,
+                        self.node(assign.right.span()),
+                        unconditional,
+                    );
+                    return true;
+                }
+                AstKind::CallExpression(call) if call.callee.span() == outer_span => {
+                    (member, key, Some(call.span))
+                }
+                _ => (member, key, None),
+            },
+            _ => return false,
+        };
+        let mut cursor = nodes.parent_id(read);
+        // Nested function/class bodies can execute at a different time.
+        while !self.is_registry_block(cursor) {
+            match nodes.kind(cursor) {
+                AstKind::ArrowFunctionExpression(_) | AstKind::Function(_) | AstKind::Class(_) => {
+                    break;
+                }
+                // A non-simple write is not a read (including a nested
+                // assignment target, `delete`, or an update).
+                AstKind::AssignmentExpression(a)
+                    if a.left.span().start <= member_span.start
+                        && member_span.end <= a.left.span().end =>
+                {
+                    registry.has_write = true;
+                    return false;
+                }
+                AstKind::UnaryExpression(u) if u.operator == UnaryOperator::Delete => {
+                    registry.has_write = true;
+                    return false;
+                }
+                AstKind::UpdateExpression(_)
+                | AstKind::ForInStatement(_)
+                | AstKind::ForOfStatement(_) => {
+                    registry.has_write = true;
+                    return false;
+                }
+                AstKind::TaggedTemplateExpression(_) => {
+                    return false;
+                }
+                _ => {}
+            }
+            cursor = nodes.parent_id(cursor);
+        }
+        let local = cursor == block;
+        let span = nodes.kind(read).span();
+        registry.events.push((
+            span.start,
+            RegistryEvent::Read {
+                key,
+                node: self.node(span),
+                local,
+                member_call,
+            },
+        ));
+        true
     }
 
     fn this_slot(

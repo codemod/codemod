@@ -418,6 +418,16 @@ call includes a function assigned to that property (`JWT.sign = function ...`) a
 a getter the same way `new C().Box` does. A private field is one slot: `this.#box ||= make()` is a
 source of a later `this.#box`, including when a getter returns the field.
 
+In JavaScript and TypeScript, `callGraph` can follow a function through a fresh local `Map`
+or a plain object used as a registry. For example, after `handlers.set("save", save)` on a
+`new Map()`, `const run = handlers.get("save"); run()` can resolve to `save`. It also follows
+functions stored with `.bind(...)` without treating the bind as an invocation.
+
+Unlike the key-insensitive [container data-flow hops](#through-container-elements), these call
+edges use a literal key and the last matching value written before the read in the same block.
+A missing key or a value that isn't a function doesn't give an edge. Unknown keys, conditional
+writes, escaped registries, and registrations spread across functions can leave the call unresolved.
+
 ## Types: the TypeScript 7 checker
 
 Values alone can't resolve `repo.save()` when `repo` is a parameter, a context object or a call
