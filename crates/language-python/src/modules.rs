@@ -440,11 +440,14 @@ where
                 .map(|(file, _)| file)
                 .collect();
             importers.dedup();
-            for file in importers {
-                if *file == target || *file == module {
-                    continue;
-                }
-                let found = self.uses_in(file, &target, &name);
+            importers.retain(|file| **file != target && **file != module);
+            // Each importer on its own (the first visit parses it), taken
+            // in order.
+            let found: Vec<Uses> = importers
+                .par_iter()
+                .map(|file| self.uses_in(file, &target, &name))
+                .collect();
+            for (file, found) in importers.into_iter().zip(found) {
                 out.extend(found.ranges.into_iter().map(|range| (file.clone(), range)));
                 queue.extend(found.passed_on.into_iter().map(|name| (file.clone(), name)));
             }
