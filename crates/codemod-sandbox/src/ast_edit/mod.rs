@@ -12,7 +12,6 @@ use crate::ast_grep::sg_node::SgNodeRjs;
 /// What the module exports; `ast_edit.ts` must export each of them.
 const EXPORTS: &[&str] = &[
     "code",
-    "builders",
     "replace",
     "remove",
     "insertBefore",
@@ -88,8 +87,7 @@ fn source() -> &'static str {
 }
 
 /// The grammar data of a built-in language, as JSON, or null for a language
-/// loaded at runtime: those get templates without the kind check, and no
-/// builders.
+/// loaded at runtime: those get templates without the kind check.
 fn grammar(language: String) -> Option<&'static str> {
     let name = match language.to_ascii_lowercase().as_str() {
         "bash" | "sh" => "bash",

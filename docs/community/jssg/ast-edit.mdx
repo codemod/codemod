@@ -1,6 +1,6 @@
 ---
 title: "ast-edit"
-description: "Write edits as templates or build nodes from a grammar, in any language the engine parses: nested edits compose, and the code stays valid where it goes."
+description: "Write edits as templates in any language the engine parses, with nodes from root.builder: nested edits compose, and the code stays valid where it goes."
 ---
 
 <Warning>
@@ -77,19 +77,26 @@ An edit that only partly overlaps another still throws, as in `commitEdits`.
 
 Run with `--verbose` to see each fix-up and the template line that caused it.
 
-## Builders
+## Built nodes
 
-`builders(lang)` writes nodes from the language's grammar, with the grammar's node and field names.
-In TypeScript each builder is typed: a call needs its `function`, and a node the language doesn't
-have is an error.
+Build nodes with [`root.builder`](/community/jssg/reference#building-nodes) from `codemod/ast-grep`;
+there is no second builder API here. A built node goes anywhere a string does: as the value of
+`replace`, `insertBefore` and `insertAfter`, in a template hole, or in a list.
 
 ```ts
-const b = builders("javascript");
-replace(node, b.call_expression({ function: "f", arguments: b.arguments({ children: ["a", "b"] }) }));
-// f(a, b)
+const sg = parse(file);
+const root = sg.root();
+const b = sg.builder;
+const call = b.callExpression({ function: "f", arguments: b.arguments(["a", "b"]) });
+
+replace(node, call);                          // f(a, b)
+replace(node, code("await $X", { X: call })); // await f(a, b)
+insertAfter(statement, b.expressionStatement([call]));
 ```
 
-A builder takes the node's fields, `children` for its children without a field, or its text.
+A built node is printed in the file's style when it is made; `replace` and the inserts then
+re-indent it to its line and fix it up like any other value. Its kind is checked against the hole it
+fills, as a matched node's is. A node from `b.raw(text)` has no kind and is checked like text.
 
 ## Imports
 

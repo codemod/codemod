@@ -1,26 +1,25 @@
-// `codemod/ast-edit`: builders are typed from each grammar, and everything
-// makes plain edits for `commitEdits`.
+// `codemod/ast-edit`: templates and edit helpers make plain edits for
+// `commitEdits`; nodes built with `root.builder` go wherever text does.
 import { parse, type Edit } from "codemod/ast-grep";
-import { builders, code, ensureImport, remove, replace } from "codemod/ast-edit";
+import { code, ensureImport, insertAfter, remove, replace } from "codemod/ast-edit";
 
-const root = parse("javascript", "ReactDOM.render(<App />, el);").root();
+const sg = parse("javascript", "ReactDOM.render(<App />, el);");
+const root = sg.root();
 const call = root.find("ReactDOM.render($APP, $EL)")!;
 const { name, edit } = ensureImport(root, { from: "react-dom/client", name: "createRoot" });
 const edits: Edit[] = [replace(call, code(`${name}($EL).render($APP)`)), remove(call)];
 if (edit) edits.push(edit);
 root.commitEdits(edits);
 
-const b = builders("javascript");
-replace(
-  call,
-  b.call_expression({ function: "f", arguments: b.arguments({ children: ["a", call] }) }),
-);
-// @ts-expect-error: a call needs its function.
-b.call_expression({ arguments: "()" });
-// @ts-expect-error: JavaScript has no such node.
-b.match_arm({});
-// A language loaded at runtime gets untyped builders.
-builders("my-dsl").anything?.({ x: "y" });
+const b = sg.builder;
+const built = b.callExpression({ function: "f", arguments: b.arguments(["a"]) });
+replace(call, built);
+replace(call, code("await $X", { X: built }));
+replace(call, [built, b.raw("g()")]);
+insertAfter(call, built);
+// @ts-expect-error: builders(lang) is gone; use root.builder.
+import type { builders as gone } from "codemod/ast-edit";
+export type Gone = typeof gone;
 
 // `commitChanges()` takes edits in any file and whole-file changes.
 import { commitChanges } from "codemod/workflow";

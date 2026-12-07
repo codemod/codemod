@@ -13,7 +13,6 @@
     "crates/codemod-sandbox/src/ast_grep/builders/tables/**",
     "schemas/*.json",
     "crates/codemod-sandbox/src/ast_edit/grammars/*.json",
-    "crates/cli/npm/types/modules/ast-edit/*.d.ts",
     "crates/codemod-sandbox/tests/integration/semantic/fixtures/javascript/codemods/*/expected/**"
   ]
 }

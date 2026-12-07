@@ -1,37 +1,11 @@
 // oxlint-disable triple-slash-reference
 /// <reference path="ast-grep.d.ts" />
-/// <reference path="ast-edit/bash.d.ts" />
-/// <reference path="ast-edit/c.d.ts" />
-/// <reference path="ast-edit/cpp.d.ts" />
-/// <reference path="ast-edit/csharp.d.ts" />
-/// <reference path="ast-edit/css.d.ts" />
-/// <reference path="ast-edit/dart.d.ts" />
-/// <reference path="ast-edit/elixir.d.ts" />
-/// <reference path="ast-edit/go.d.ts" />
-/// <reference path="ast-edit/haskell.d.ts" />
-/// <reference path="ast-edit/hcl.d.ts" />
-/// <reference path="ast-edit/html.d.ts" />
-/// <reference path="ast-edit/java.d.ts" />
-/// <reference path="ast-edit/javascript.d.ts" />
-/// <reference path="ast-edit/json.d.ts" />
-/// <reference path="ast-edit/kotlin.d.ts" />
-/// <reference path="ast-edit/lua.d.ts" />
-/// <reference path="ast-edit/nix.d.ts" />
-/// <reference path="ast-edit/php.d.ts" />
-/// <reference path="ast-edit/python.d.ts" />
-/// <reference path="ast-edit/ruby.d.ts" />
-/// <reference path="ast-edit/rust.d.ts" />
-/// <reference path="ast-edit/scala.d.ts" />
-/// <reference path="ast-edit/solidity.d.ts" />
-/// <reference path="ast-edit/swift.d.ts" />
-/// <reference path="ast-edit/tsx.d.ts" />
-/// <reference path="ast-edit/typescript.d.ts" />
-/// <reference path="ast-edit/yaml.d.ts" />
 
 /**
- * Edits written as templates or built from a grammar, for any language the
- * engine parses. Everything here makes plain `Edit` objects: commit them
- * with `root.commitEdits(edits)` as usual.
+ * Edits written as templates, for any language the engine parses.
+ * Everything here makes plain `Edit` objects: commit them with
+ * `root.commitEdits(edits)` as usual. To build nodes, use `root.builder`
+ * from `codemod/ast-grep`: a built node goes wherever a string does here.
  *
  * ```ts
  * import { parse } from "codemod/ast-grep";
@@ -55,14 +29,17 @@
  * @experimental
  */
 declare module "codemod:ast-edit" {
-  import type { Edit, SgNode } from "codemod:ast-grep";
+  import type { Built, Edit, SgNode } from "codemod:ast-grep";
 
-  /** What fills a hole or replaces a node: a node, a template, text, or a list of them. */
-  export type Value = SgNode | Code | string | null | undefined | readonly Value[];
+  /**
+   * What fills a hole or replaces a node: a node, a node `root.builder` made,
+   * a template, text, or a list of them.
+   */
+  export type Value = SgNode | Built | Code | string | null | undefined | readonly Value[];
 
-  /** A template or a built node; it becomes text when an edit is made from it. */
+  /** A template; it becomes text when an edit is made from it. */
   export interface Code {
-    readonly template: string | null;
+    readonly template: string;
   }
 
   /**
@@ -74,29 +51,12 @@ declare module "codemod:ast-edit" {
    * ```ts
    * replace(call, code("createRoot($EL).render($APP)"));
    * replace(node, code("$X * 2", { X: other }));
+   * // a built node fills a hole like text does
+   * replace(node, code("await $X", { X: root.builder.callExpression({ function: "load", arguments: [] }) }));
    * ```
    */
   export function code(template: string, values?: Record<string, Value>): Code;
   export function code(template: TemplateStringsArray, ...values: Value[]): Code;
-
-  /**
-   * Builders for `lang`'s nodes, named and typed as in its grammar: each
-   * takes the node's fields (and `children`, its children without a field),
-   * or its text.
-   *
-   * @example
-   * ```ts
-   * const b = builders("javascript");
-   * replace(call, b.call_expression({ function: "f", arguments: b.arguments({ children: ["a", "b"] }) }));
-   * ```
-   */
-  export function builders<L extends keyof BuilderMap>(lang: L): BuilderMap[L];
-  export function builders(
-    lang: string,
-  ): Record<string, (input: string | Record<string, Value>) => Code>;
-
-  /** One entry for each built-in language, from `types/modules/ast-edit/*.d.ts`. */
-  export interface BuilderMap {}
 
   export interface ReplaceOptions {
     /**

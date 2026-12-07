@@ -73,23 +73,30 @@ const BRACE_LANGUAGES = new Set([
 ]);
 const JS_LANGUAGES = new Set(["javascript", "typescript", "tsx"]);
 
-/** A template or a built node, written out once the place it goes is known. */
+/** A template, written out once the place it goes is known. */
 class Code {
-  template: string | null;
+  template: string;
   values: Record<string, Value>;
   origin: string;
-  build: { lang: string; kind: string; input: any } | null;
-  constructor(
-    template: string | null,
-    values: Record<string, Value>,
-    origin: string,
-    build: { lang: string; kind: string; input: any } | null = null,
-  ) {
+  constructor(template: string, values: Record<string, Value>, origin: string) {
     this.template = template;
     this.values = values;
     this.origin = origin;
-    this.build = build;
   }
+}
+
+/**
+ * A node `root.builder` made (`Built` in codemod/ast-grep): it has a kind and
+ * text but no place in a tree. Nodes of a tree have `range()`.
+ */
+function isBuilt(value: unknown): value is { kind(): string; text(): string } {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as { kind?: unknown }).kind === "function" &&
+    typeof (value as { text?: unknown }).text === "function" &&
+    typeof (value as { range?: unknown }).range !== "function"
+  );
 }
 
 class AstEditError extends Error {
@@ -333,6 +340,9 @@ export function install(native: Native) {
     if (value instanceof Code) return renderCode(lang, value, env);
     if (typeof value === "string") return { text: value, holes: [], kind: null };
     if (value == null) return { text: "", holes: [], kind: null };
+    // Built by `root.builder`: printed in the file's style already, at column 0.
+    // A raw() node has no kind (it fits anywhere), so it is checked like text.
+    if (isBuilt(value)) return { text: value.text(), holes: [], kind: value.kind() || null };
     if (Array.isArray(value)) {
       const parts = value.map((item) => renderValue(lang, item, env));
       return joinRendered(parts, "\n");
@@ -380,8 +390,7 @@ export function install(native: Native) {
   }
 
   function renderCode(lang: string, code: Code, env: Node | null): Rendered {
-    if (code.build) return renderBuild(lang, code);
-    const template = dedentTemplate(code.template!);
+    const template = dedentTemplate(code.template);
     const grammar = grammarOf(lang);
 
     // Where each metavariable sits, from the template with placeholders.
@@ -574,262 +583,6 @@ export function install(native: Native) {
       if (rule && JSON.stringify(rule).includes('"value":","')) return ", ";
     }
     return ", ";
-  }
-
-  // --------------------------------------------------------------- builders
-
-  function renderBuild(lang: string, code: Code): Rendered {
-    const { kind, input } = code.build!;
-    const grammar = grammarOf(lang);
-    if (!grammar)
-      throw new AstEditError(`no builders for ${lang}: it has no grammar data`, code.origin);
-    if (typeof input === "string") return { text: input, holes: [], kind };
-    const rule = grammar.rules[kind];
-    if (!rule) throw new AstEditError(`${lang} has no node kind ${kind}`, code.origin);
-    const fields: Record<string, Value[]> = {};
-    for (const [name, value] of Object.entries(input ?? {})) {
-      if (name === "children") continue;
-      fields[name] = Array.isArray(value) ? value : [value];
-    }
-    const children: Value[] = Array.isArray(input?.children) ? input.children : [];
-    const builder = new RuleWriter(lang, grammar, fields, children);
-    const out = builder.write(rule);
-    const left = builder.leftovers(out?.state);
-    if (!out || left.length) {
-      throw new AstEditError(
-        `can't write ${kind} from ${Object.keys(input ?? {}).join(", ") || "nothing"}${left.length ? `: ${left.join(", ")} not used` : ""}`,
-        code.origin,
-      );
-    }
-    const parts: Rendered[] = out.pieces.map((piece) =>
-      piece.value === undefined
-        ? { text: piece.text, holes: [], kind: null }
-        : renderValue(lang, piece.value, null),
-    );
-    let text = "";
-    const holes: Hole[] = [];
-    parts.forEach((part, i) => {
-      if (i && needsSpace(out.pieces[i - 1], out.pieces[i], text, part.text)) text += " ";
-      for (const hole of part.holes) holes.push({ ...hole, at: hole.at + text.length });
-      text += part.text;
-    });
-    return { text, holes, kind };
-  }
-
-  interface Piece {
-    text: string;
-    value?: Value;
-    literal: boolean;
-    immediate?: boolean;
-    first?: boolean;
-  }
-
-  interface WriteState {
-    fields: Record<string, number>;
-    child: number;
-  }
-
-  class RuleWriter {
-    lang: string;
-    grammar: Grammar;
-    fields: Record<string, Value[]>;
-    children: Value[];
-    constructor(
-      lang: string,
-      grammar: Grammar,
-      fields: Record<string, Value[]>,
-      children: Value[],
-    ) {
-      this.lang = lang;
-      this.grammar = grammar;
-      this.fields = fields;
-      this.children = children;
-    }
-
-    write(rule: Rule): { pieces: Piece[]; state: WriteState } | null {
-      return this.rule(rule, { fields: {}, child: 0 }, 0);
-    }
-
-    leftovers(state: WriteState | undefined): string[] {
-      const left: string[] = [];
-      for (const [name, values] of Object.entries(this.fields)) {
-        if ((state?.fields[name] ?? 0) < values.length) left.push(name);
-      }
-      if ((state?.child ?? 0) < this.children.length) left.push("children");
-      return left;
-    }
-
-    used(state: WriteState): number {
-      return Object.values(state.fields).reduce((sum, n) => sum + n, 0) + state.child;
-    }
-
-    kindOf(value: Value): string | null {
-      if (value instanceof Code) return value.build?.kind ?? null;
-      if (value && typeof value === "object" && !Array.isArray(value)) return value.kind();
-      return null;
-    }
-
-    accepts(symbol: string, value: Value): boolean {
-      const kind = this.kindOf(value);
-      if (!kind) return true;
-      return kind === symbol || expand(this.lang, this.grammar, [symbol]).has(kind);
-    }
-
-    rule(
-      rule: Rule,
-      state: WriteState,
-      depth: number,
-    ): { pieces: Piece[]; state: WriteState } | null {
-      if (depth > 60) return null;
-      switch (rule.type) {
-        case "BLANK":
-          return { pieces: [], state };
-        case "STRING":
-          return { pieces: [{ text: rule.value, literal: true }], state };
-        case "PATTERN":
-          return null;
-        case "TOKEN":
-        case "IMMEDIATE_TOKEN": {
-          if (rule.content.type !== "STRING") return null;
-          return {
-            pieces: [
-              {
-                text: rule.content.value,
-                literal: true,
-                immediate: rule.type === "IMMEDIATE_TOKEN",
-              },
-            ],
-            state,
-          };
-        }
-        case "SEQ": {
-          let pieces: Piece[] = [];
-          let current = state;
-          for (const member of rule.members) {
-            const out = this.rule(member, current, depth + 1);
-            if (!out) return null;
-            pieces = pieces.concat(out.pieces);
-            current = out.state;
-          }
-          return { pieces, state: current };
-        }
-        case "CHOICE": {
-          let best: { pieces: Piece[]; state: WriteState } | null = null;
-          for (const member of rule.members) {
-            const out = this.rule(member, state, depth + 1);
-            if (out && (!best || this.used(out.state) > this.used(best.state))) best = out;
-          }
-          return best;
-        }
-        case "REPEAT":
-        case "REPEAT1": {
-          let pieces: Piece[] = [];
-          let current = state;
-          let times = 0;
-          for (;;) {
-            const out = this.rule(rule.content, current, depth + 1);
-            if (!out || this.used(out.state) === this.used(current)) break;
-            pieces = pieces.concat(out.pieces);
-            current = out.state;
-            times++;
-          }
-          if (rule.type === "REPEAT1" && times === 0) return null;
-          return { pieces, state: current };
-        }
-        case "FIELD": {
-          const values = this.fields[rule.name] ?? [];
-          const at = state.fields[rule.name] ?? 0;
-          if (at >= values.length) return null;
-          const value = values[at];
-          const next = { ...state, fields: { ...state.fields, [rule.name]: at + 1 } };
-          if (typeof value === "string" && onlyTokens(rule.content)) {
-            return tokens(rule.content).includes(value)
-              ? { pieces: [{ text: value, literal: true }], state: next }
-              : null;
-          }
-          return { pieces: [{ text: "", value, literal: false }], state: next };
-        }
-        case "ALIAS": {
-          if (rule.named) return this.symbol(rule.value, state, depth, rule.content);
-          return this.rule(rule.content, state, depth + 1);
-        }
-        case "SYMBOL":
-          return this.symbol(rule.name, state, depth, null);
-        default:
-          return null;
-      }
-    }
-
-    symbol(
-      name: string,
-      state: WriteState,
-      depth: number,
-      aliased: Rule | null,
-    ): { pieces: Piece[]; state: WriteState } | null {
-      if (this.grammar.externals.includes(name)) {
-        if (name === "_newline" || name === "_line_break")
-          return { pieces: [{ text: "\n", literal: true }], state };
-        return null;
-      }
-      const hidden = name.startsWith("_") || this.grammar.inline.includes(name);
-      if (hidden && !this.grammar.supertypes[name]) {
-        const rule = aliased ?? this.grammar.rules[name];
-        return rule ? this.rule(rule, state, depth + 1) : null;
-      }
-      const value = this.children[state.child];
-      if (state.child < this.children.length && this.accepts(name, value)) {
-        return {
-          pieces: [{ text: "", value, literal: false }],
-          state: { ...state, child: state.child + 1 },
-        };
-      }
-      return null;
-    }
-  }
-
-  function onlyTokens(rule: Rule): boolean {
-    if (rule.type === "STRING") return true;
-    if (rule.type === "CHOICE" || rule.type === "SEQ") return rule.members.every(onlyTokens);
-    if (rule.type === "TOKEN" || rule.type === "IMMEDIATE_TOKEN" || rule.type === "ALIAS")
-      return onlyTokens(rule.content);
-    return false;
-  }
-
-  function tokens(rule: Rule): string[] {
-    if (rule.type === "STRING") return [rule.value];
-    if (rule.members) return rule.members.flatMap(tokens);
-    if (rule.content) return tokens(rule.content);
-    return [];
-  }
-
-  const WORD = /[A-Za-z0-9_$]/;
-  const OPEN = new Set(["(", "[", "{", ".", "?.", "::", "@", "#"]);
-  const CLOSE = new Set([")", "]", ",", ";", ".", "?.", "::", ":"]);
-
-  function needsSpace(before: Piece, after: Piece, text: string, next: string): boolean {
-    if (!text || !next) return false;
-    if (after.immediate) return false;
-    const a = text[text.length - 1];
-    const b = next[0];
-    if (/\s/.test(a) || /\s/.test(b)) return false;
-    if (WORD.test(a) && WORD.test(b)) return true;
-    if (after.literal && CLOSE.has(after.text)) return false;
-    if (before.literal && OPEN.has(before.text)) return before.text === "{";
-    if (after.literal && after.text === "(") return before.literal && WORD.test(a);
-    if (after.literal && after.text === "[") return false;
-    if (after.literal && after.text === "{") return true;
-    if (before.literal && (before.text === "," || before.text === ";" || before.text === ":"))
-      return true;
-    if (after.literal && after.text === "}") return true;
-    if (
-      before.literal &&
-      !WORD.test(before.text[0] ?? "") &&
-      before.text.length &&
-      !OPEN.has(before.text)
-    )
-      return true;
-    if (after.literal && !WORD.test(after.text[0] ?? "")) return true;
-    return false;
   }
 
   // ----------------------------------------------------------------- edits
@@ -1289,20 +1042,6 @@ export function install(native: Native) {
     return new Code(text, values, origin);
   }
 
-  function builders(lang: string) {
-    const normalized = lang.toLowerCase();
-    return new Proxy(
-      {},
-      {
-        get(_target, kind) {
-          if (typeof kind !== "string") return undefined;
-          return (input: any) =>
-            new Code(null, {}, callerOrigin(), { lang: normalized, kind, input });
-        },
-      },
-    );
-  }
-
   // ---------------------------------------------------------- import helpers
 
   const pendingImports = new Map<
@@ -1609,7 +1348,6 @@ export function install(native: Native) {
 
   return {
     code,
-    builders,
     replace,
     remove,
     insertBefore: (node: Node, value: Value) => insertNear(node, value, "before"),
