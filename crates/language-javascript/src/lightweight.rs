@@ -157,6 +157,21 @@ impl LightweightAnalyzer {
             )));
         }
 
+        // `make().method`, `new C().method`: the member of what the call
+        // returns or constructs, in this file (imports do not resolve here).
+        if let Some(member) = flow_query::member_of_call_result(self, file_path, range) {
+            return Ok(Some(DefinitionResult::new(
+                SymbolLocation::new(
+                    member.path,
+                    member.range,
+                    member.kind,
+                    member.name.unwrap_or_default(),
+                ),
+                content.to_string(),
+                DefinitionKind::Local,
+            )));
+        }
+
         Ok(None)
     }
 
@@ -451,6 +466,30 @@ const y = x + 2;
         let result = analyzer.process_file(Path::new("test.ts"), content);
         assert!(result.is_ok());
         assert!(analyzer.cache.contains(Path::new("test.ts")));
+    }
+
+    #[test]
+    fn definition_of_a_member_of_a_calls_result_in_the_same_file() {
+        let analyzer = LightweightAnalyzer::new();
+        let content = "class Model {\n  save() { return 1; }\n}\nfunction make() {\n  return { go() {} };\n}\nnew Model().save();\nmake().go();\nmake().nope();\n";
+        let path = Path::new("test.ts");
+        analyzer.process_file(path, content).unwrap();
+        let name_at = |needle: &str, name: &str| {
+            let at = content.find(needle).unwrap() + needle.len() - name.len();
+            let def = analyzer
+                .get_definition(
+                    path,
+                    content,
+                    ByteRange::new(at as u32, (at + name.len()) as u32),
+                    DefinitionOptions::default(),
+                )
+                .unwrap()?;
+            let range = def.location.range;
+            Some(content[range.start as usize..range.end as usize].to_string())
+        };
+        assert_eq!(name_at("new Model().save", "save"), Some("save".into()));
+        assert_eq!(name_at("make().go", "go"), Some("go".into()));
+        assert_eq!(name_at("make().nope", "nope"), None);
     }
 
     #[test]

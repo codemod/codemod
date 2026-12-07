@@ -187,6 +187,9 @@ declare module "codemod:semantic" {
      * when the module does not resolve). One edge: `node` is the
      * declaration (the name, the declarator or the whole `export default`
      * statement), `nameNode` its name, `exportName` how its module exports it.
+     * On the property of a call's result (`knex(t).whereRaw`,
+     * `new Model(d).save`), the member of what the call returns or builds,
+     * when there is exactly one.
      *
      * @example
      * ```ts

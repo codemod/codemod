@@ -78,6 +78,14 @@ jssg_test! {
 }
 
 jssg_test! {
+    name: members_of_a_calls_result,
+    fixture: "typescript/call_result_members",
+    codemod: "ts_call_result_members.js",
+    targets: ["src/app.ts"],
+    scope: workspace,
+}
+
+jssg_test! {
     name: callees_through_returned_values,
     fixture: "typescript/returns",
     codemod: "ts_returns.js",

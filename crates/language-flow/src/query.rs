@@ -755,6 +755,97 @@ pub fn functions_from(
     functions
 }
 
+/// A declaration [member_of_call_result] lands on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemberDeclaration {
+    pub path: PathBuf,
+    /// The name as written in the declaration (the method key, the
+    /// property, the function's name), else the whole value.
+    pub range: ByteRange,
+    pub name: Option<String>,
+    pub kind: language_core::SymbolKind,
+}
+
+/// The declaration `name_range` (the property in `f().name`,
+/// `new C().name`, or `x.name` where `x` holds what a call returns) means:
+/// the member of what the callee returns or constructs. One declaration,
+/// or None when there is none or several: nothing is guessed.
+pub fn member_of_call_result(
+    host: &dyn FlowHost,
+    path: &Path,
+    name_range: ByteRange,
+) -> Option<MemberDeclaration> {
+    let flow = host.flow(path)?;
+    let content = host.content(path)?;
+    let name = content.get(name_range.start as usize..name_range.end as usize)?;
+    // The member expression ends with its property.
+    let member = (0..flow.nodes.len() as u32).find(|&index| {
+        let node = &flow.nodes[index as usize];
+        node.kind == FlowNodeKind::Member
+            && node.range.end == name_range.end
+            && node.range.start < name_range.start
+            && node.name.as_deref() == Some(name)
+    })?;
+    let object = flow.in_edges[member as usize]
+        .iter()
+        .find(|(_, edge)| *edge == FlowEdgeKind::Property)
+        .map(|(object, _)| *object)?;
+    // Only a call's result: other members keep their answer.
+    let mut bases = Vec::new();
+    origins(host, path, &flow, object, &mut HashSet::new(), &mut bases);
+    let from_call = bases.iter().any(|base| {
+        matches!(base, Origin::Node(_, f, n) if f.nodes[*n as usize].kind == FlowNodeKind::Call)
+    });
+    if !from_call {
+        return None;
+    }
+    let mut found = Vec::new();
+    let mut seen = HashSet::new();
+    for base in &bases {
+        member_origins(host, base, name, &mut seen, &mut found);
+    }
+    let mut declarations: Vec<MemberDeclaration> = Vec::new();
+    for origin in &found {
+        let Origin::Node(origin_path, origin_flow, node) = origin else {
+            continue;
+        };
+        let fact = &origin_flow.nodes[*node as usize];
+        let declaration = match fact.kind {
+            FlowNodeKind::Function => {
+                let function = origin_flow
+                    .fn_by_node
+                    .get(node)
+                    .map(|f| &origin_flow.functions[*f as usize]);
+                let kind = if function.is_some_and(|f| f.class_node.is_some()) {
+                    language_core::SymbolKind::Method
+                } else {
+                    language_core::SymbolKind::Function
+                };
+                MemberDeclaration {
+                    path: origin_path.clone(),
+                    range: function.and_then(|f| f.name_range).unwrap_or(fact.range),
+                    name: function.and_then(|f| f.name.as_deref()).map(str::to_string),
+                    kind,
+                }
+            }
+            FlowNodeKind::Class => MemberDeclaration {
+                path: origin_path.clone(),
+                range: fact.range,
+                name: fact.name.as_deref().map(str::to_string),
+                kind: language_core::SymbolKind::Class,
+            },
+            _ => continue,
+        };
+        if !declarations.contains(&declaration) {
+            declarations.push(declaration);
+        }
+    }
+    match declarations.len() {
+        1 => declarations.pop(),
+        _ => None,
+    }
+}
+
 /// Classes deeper than this in an `extends` chain are not looked at.
 const MAX_CLASS_DEPTH: u32 = 16;
 

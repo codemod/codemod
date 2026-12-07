@@ -782,6 +782,32 @@ impl AccurateAnalyzer {
             )));
         }
 
+        // `knex(t).whereRaw`, `new Model(d).save`: the member of what the
+        // call returns or constructs.
+        if let Some(member) = flow_query::member_of_call_result(self, &canonical, range) {
+            let kind = if member.path == canonical {
+                DefinitionKind::Local
+            } else {
+                DefinitionKind::External
+            };
+            let (_, member_content) =
+                self.cache
+                    .get(&member.path)
+                    .ok_or_else(|| JsSemanticError::FileNotCached {
+                        path: member.path.clone(),
+                    })?;
+            return Ok(Some(DefinitionResult::new(
+                SymbolLocation::new(
+                    member.path,
+                    member.range,
+                    member.kind,
+                    member.name.unwrap_or_default(),
+                ),
+                member_content.to_string(),
+                kind,
+            )));
+        }
+
         Ok(None)
     }
 
@@ -2873,6 +2899,100 @@ console.log(x);
             assert!(!def.content.is_empty());
             assert_eq!(def.kind, DefinitionKind::External);
         }
+    }
+
+    /// The definition of `name` in the first `<call>.<name>` of app.ts:
+    /// (file name, the text it lands on, kind).
+    fn call_result_member(
+        files: &[(&str, &str)],
+        call: &str,
+        name: &str,
+    ) -> Option<(String, String, DefinitionKind)> {
+        let workspace = TempDir::new().unwrap();
+        for (path, content) in files {
+            fs::write(workspace.path().join(path), content).unwrap();
+        }
+        let analyzer = AccurateAnalyzer::new(workspace.path().to_path_buf());
+        let app = workspace.path().join("app.ts");
+        let content = fs::read_to_string(&app).unwrap();
+        let at = content.find(&format!("{call}.{name}")).unwrap() + call.len() + 1;
+        let def = analyzer
+            .get_definition(
+                &app,
+                &content,
+                ByteRange::new(at as u32, (at + name.len()) as u32),
+                DefinitionOptions::default(),
+            )
+            .unwrap()?;
+        let range = def.location.range;
+        let text = def.content[range.start as usize..range.end as usize].to_string();
+        let file = def.location.file_path.file_name()?.to_string_lossy().into();
+        Some((file, text, def.kind))
+    }
+
+    #[test]
+    fn definition_of_a_method_on_an_object_a_factory_returns() {
+        let app = "function store() {\n  return { get(k: string) { return k; }, put: (k: string) => k };\n}\nstore().get(\"a\");\nstore().put(\"b\");\n";
+        assert_eq!(
+            call_result_member(&[("app.ts", app)], "store()", "get"),
+            Some(("app.ts".into(), "get".into(), DefinitionKind::Local))
+        );
+        assert_eq!(
+            call_result_member(&[("app.ts", app)], "store()", "put"),
+            Some(("app.ts".into(), "put".into(), DefinitionKind::Local))
+        );
+    }
+
+    #[test]
+    fn definition_of_a_method_on_a_new_instance() {
+        let app = "class Model {\n  constructor(d: object) {}\n  save() { return 1; }\n}\nnew Model({}).save();\n";
+        assert_eq!(
+            call_result_member(&[("app.ts", app)], "new Model({})", "save"),
+            Some(("app.ts".into(), "save".into(), DefinitionKind::Local))
+        );
+    }
+
+    #[test]
+    fn definition_of_a_method_on_what_a_default_imported_factory_returns() {
+        let knex = "class Builder {\n  whereRaw(sql: string) { return this; }\n}\nexport default function knex(t: string) {\n  return new Builder();\n}\n";
+        let app = "import knex from \"./knex\";\nknex(\"t\").whereRaw(\"1\");\nconst q = knex(\"u\");\nq.whereRaw(\"2\");\n";
+        let files = [("knex.ts", knex), ("app.ts", app)];
+        let expected = Some((
+            "knex.ts".into(),
+            "whereRaw".into(),
+            DefinitionKind::External,
+        ));
+        assert_eq!(
+            call_result_member(&files, "knex(\"t\")", "whereRaw"),
+            expected
+        );
+        assert_eq!(call_result_member(&files, "q", "whereRaw"), expected);
+    }
+
+    #[test]
+    fn definition_of_a_member_stays_unresolved_when_the_return_is_unknown() {
+        // A parameter's property, a call of an unknown global, and a
+        // member that is not on the returned object: nothing is guessed.
+        let app = "function opaque(x: any) {\n  return x.client;\n}\nfunction store() {\n  return { get() {} };\n}\nopaque(1).query();\nfetchIt().then();\nstore().missing();\n";
+        assert_eq!(
+            call_result_member(&[("app.ts", app)], "opaque(1)", "query"),
+            None
+        );
+        assert_eq!(
+            call_result_member(&[("app.ts", app)], "fetchIt()", "then"),
+            None
+        );
+        assert_eq!(
+            call_result_member(&[("app.ts", app)], "store()", "missing"),
+            None
+        );
+    }
+
+    #[test]
+    fn definition_of_a_member_of_a_plain_object_is_unchanged() {
+        // Only members of a call's result take the new path.
+        let app = "const o = { m() {} };\no.m();\n";
+        assert_eq!(call_result_member(&[("app.ts", app)], "o", "m"), None);
     }
 
     #[test]

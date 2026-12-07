@@ -192,6 +192,13 @@ file. To resolve a specifier yourself, use `symbols(lang).resolveModule()` and
 `symbols(lang).specifierFor()` (see
 [Data Flow and Call Graph](/community/jssg/dataflow)).
 
+**Members of a call's result.** On the property in `knex("t").whereRaw(sql)`,
+`new Model(d).save()`, or `q.whereRaw(sql)` after `const q = knex("t")`, JS/TS `definition.get()`
+follows the call to what the called function returns (a returned object literal or class
+instance, through imports in workspace scope) or the class `new` builds, and lands on that
+member's declaration. When the return can't be worked out, or could be more than one declaration,
+there is no edge.
+
 In workspace scope, `references.get()` on an exported declaration also finds uses in files that
 import it through barrels, plus the source-side name of each named re-export (`a` in
 `export { a as b } from "./a"`). An `export *` is followed but has no edge of its own. On a name
