@@ -14,7 +14,7 @@ use crate::ty::split_top;
 use language_core::{FlowEdgeKind, FlowNodeKind};
 use language_flow::query::FlowHost;
 use language_flow::{CallFact, CalleeFact, FileFlow};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// What an ORM value is, with its model class.
@@ -215,6 +215,8 @@ const ITERABLES: &[&str] = &[
 struct OrmValue {
     kind: Orm,
     model: String,
+    /// Where the model class is declared: (file, class node).
+    class: Option<(PathBuf, u32)>,
 }
 
 impl OrmValue {
@@ -286,6 +288,24 @@ impl PyFlow {
         self.orm_value(path, flow, node, 0)?.printed()
     }
 
+    /// The model class an instance of which the ORM call at `node` gives
+    /// (`session.get(Order, id)`, `….scalars().first()`): (file, class
+    /// node). None for anything but one model instance.
+    pub(crate) fn orm_model_class(
+        &self,
+        path: &Path,
+        flow: &Arc<FileFlow>,
+        node: u32,
+    ) -> Option<(PathBuf, u32)> {
+        let value = self.orm_value(path, flow, node, 0)?;
+        (value.kind == Orm::Model).then_some(value.class).flatten()
+    }
+
+    /// Where the class the value at `node` names is declared.
+    fn class_at(&self, path: &Path, flow: &Arc<FileFlow>, node: u32) -> Option<(PathBuf, u32)> {
+        language_flow::query::class_value(self, path, flow, node)
+    }
+
     fn orm_value(
         &self,
         path: &Path,
@@ -312,6 +332,7 @@ impl PyFlow {
                 return Some(OrmValue {
                     kind: Orm::Manager,
                     model,
+                    class: self.class_at(path, flow, object),
                 });
             }
             _ => {}
@@ -349,6 +370,7 @@ impl PyFlow {
             self.is_session(path, flow, object).then(|| OrmValue {
                 kind: Orm::Session,
                 model: String::new(),
+                class: None,
             })
         })?;
         let (_, _, gives) = ORM_CALLS
@@ -365,16 +387,22 @@ impl PyFlow {
             Gives::To(kind) => Some(OrmValue {
                 kind,
                 model: receiver.model,
+                class: receiver.class,
             }),
-            Gives::ModelArgument(kind) => Some(OrmValue {
-                kind,
-                model: self.class_named(path, flow, first()?)?,
-            }),
+            Gives::ModelArgument(kind) => {
+                let model = first()?;
+                Some(OrmValue {
+                    kind,
+                    model: self.class_named(path, flow, model)?,
+                    class: self.class_at(path, flow, model),
+                })
+            }
             Gives::SelectArgument(kind) => {
                 let select = self.orm_value(path, flow, first()?, depth + 1)?;
                 (select.kind == Orm::Select).then_some(OrmValue {
                     kind,
                     model: select.model,
+                    class: select.class,
                 })
             }
         }
@@ -391,6 +419,7 @@ impl PyFlow {
         Some(OrmValue {
             kind: Orm::Select,
             model: self.class_named(path, flow, *model)?,
+            class: self.class_at(path, flow, *model),
         })
     }
 

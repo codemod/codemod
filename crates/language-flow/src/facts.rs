@@ -241,7 +241,8 @@ pub struct FileFlow {
     /// annotated parameter or variable is an instance of; calls do not.
     pub type_names: FxHashMap<u32, u32>,
     /// A binding -> its declared type (`repo: Repo | null`, `xs: Repo[]`,
-    /// `box: Box<Repo>`). Only member lookups read it, and only for a
+    /// `box: Box<Repo>`), or a call's declared result (Python's
+    /// `typing.cast(Repo, x)`). Only member lookups read it, and only for a
     /// receiver the values and [FileFlow::type_names] say nothing about.
     pub binding_types: FxHashMap<u32, TypeRef>,
     /// Interfaces and type aliases declared in the file.
@@ -250,6 +251,11 @@ pub struct FileFlow {
     pub class_implements: FxHashMap<u32, Vec<TypeRef>>,
     /// Class node -> its `extends` expression's node.
     pub class_extends: FxHashMap<u32, u32>,
+    /// Classes that only describe what their subclasses implement: a
+    /// Python `Protocol` or `ABC`. With one concrete subclass in the
+    /// workspace, its members answer for theirs (as an interface's one
+    /// implementation does).
+    pub abstract_classes: FxHashSet<u32>,
     /// Class node -> the type arguments of its `extends` clause
     /// (`extends Box<Repo>`), written in the class's own type parameters.
     pub class_extends_args: FxHashMap<u32, Vec<TypeRef>>,
@@ -414,6 +420,7 @@ impl FileFlow {
                 4 + size_of::<FunctionReturn>(),
             )
             + map(self.awaits.capacity(), 4)
+            + map(self.abstract_classes.capacity(), 4)
             + map(self.model_edges.capacity(), 8)
             + map(self.not_values.capacity(), 8)
             + names.iter().map(|name| name.len() + 16).sum::<usize>()

@@ -9,8 +9,8 @@
 
 use language_core::{ByteRange, FlowEdgeKind, FlowNodeKind, MutationConfidence, MutationKind};
 use language_flow::{
-    Adjacency, CallFact, CalleeFact, FileFlow, FlowNode, FunctionFact, ImportFact, MutationFact,
-    Name, Variadic,
+    Adjacency, CallFact, CalleeFact, ClassMemberFact, FileFlow, FlowNode, FunctionFact,
+    FunctionReturn, ImportFact, MutationFact, Name, TypeRef, TypeTarget, Variadic,
 };
 use ruff_python_ast::visitor::source_order::{self, SourceOrderVisitor, TraversalSignal};
 use ruff_python_ast::{self as ast, AnyNodeRef, Expr, Stmt};
@@ -147,8 +147,14 @@ struct Builder<'s> {
     by_span: FxHashMap<(u32, u32), u32>,
     names: FxHashSet<Name>,
     scopes: Vec<Scope>,
-    /// `self` and `cls` parameters: their reads are `this`.
-    self_bindings: FxHashSet<u32>,
+    /// `self` and `cls` parameters, with their class: their reads are
+    /// `this`.
+    self_bindings: FxHashMap<u32, u32>,
+    /// The type parameters of the classes being visited, innermost last:
+    /// `T` of `class Box(Generic[T])` or `class Box[T]`.
+    type_params: Vec<Vec<String>>,
+    /// Functions with a `yield` of their own: generators.
+    generators: FxHashSet<u32>,
     /// The statement being visited runs once, in order, in a function body.
     straight_line: bool,
     /// The assignment being bound replaces the name's value from here on.
@@ -168,7 +174,9 @@ impl<'s> Builder<'s> {
             by_span: FxHashMap::default(),
             names: FxHashSet::default(),
             scopes: Vec::new(),
-            self_bindings: FxHashSet::default(),
+            self_bindings: FxHashMap::default(),
+            type_params: Vec::new(),
+            generators: FxHashSet::default(),
             straight_line: false,
             rebinding: false,
         }
@@ -510,15 +518,48 @@ impl<'s> Builder<'s> {
             Stmt::AnnAssign(assign) => {
                 let declared = self.annotation(&assign.annotation);
                 let text = self.text(assign.annotation.range());
+                let ty = self.type_ref(&assign.annotation);
+                let alias = {
+                    let head = text.rsplit('.').next().unwrap_or(text);
+                    head == "TypeAlias"
+                };
                 match &*assign.target {
                     Expr::Name(name) => {
                         if let Some(binding) = self.resolve(name.id.as_str()) {
                             self.declare_type(binding, declared, text);
+                            // `RepoT: TypeAlias = Repo` names a type; it is
+                            // not an instance of one.
+                            if !alias {
+                                self.flow.binding_types.entry(binding).or_insert(ty.clone());
+                            }
+                        }
+                        if let Some(class) = self.class_scope() {
+                            self.class_member(
+                                class,
+                                name.id.as_str(),
+                                name.range,
+                                language_core::SymbolKind::Property,
+                                (!alias).then_some(ty),
+                            );
                         }
                     }
                     Expr::Attribute(attribute) => {
                         let target = self.attribute_target(attribute);
                         self.declare_type(target, declared, text);
+                        let class = self.in_edges[target as usize]
+                            .iter()
+                            .find(|(_, edge)| *edge == FlowEdgeKind::Property)
+                            .and_then(|(object, _)| self.flow.this_class.get(object))
+                            .copied();
+                        if let Some(class) = class {
+                            self.class_member(
+                                class,
+                                attribute.attr.as_str(),
+                                attribute.attr.range,
+                                language_core::SymbolKind::Property,
+                                Some(ty),
+                            );
+                        }
                     }
                     _ => {}
                 }
@@ -624,6 +665,11 @@ impl<'s> Builder<'s> {
     /// forward reference to a name in scope.
     fn annotation(&mut self, annotation: &Expr) -> Option<u32> {
         match annotation {
+            // `-> Self`: an instance of the class it is written in.
+            Expr::Name(name) if name.id.as_str() == "Self" && self.self_class().is_some() => {
+                self.expr(annotation);
+                self.self_class()
+            }
             Expr::Name(_) | Expr::Attribute(_) => Some(self.expr(annotation)),
             Expr::StringLiteral(literal) => {
                 let text = literal.value.to_str();
@@ -660,6 +706,184 @@ impl<'s> Builder<'s> {
         }
     }
 
+    /// The class `Self` means here: the class whose body or method this is.
+    fn self_class(&self) -> Option<u32> {
+        self.class_scope()
+            .or_else(|| self.flow.class_of(self.function()))
+    }
+
+    /// A declared type as member lookups read it: a class with its type
+    /// arguments (`Box[Repo]`), a type parameter of the class it is written
+    /// in, a list or tuple of a type, an awaitable. `Optional[X]` and
+    /// `X | None` are `X`; any other union, `Any`, a builtin or a name
+    /// that is not bound here is unknown.
+    fn type_ref(&self, annotation: &Expr) -> TypeRef {
+        self.type_ref_in(annotation, 0)
+    }
+
+    fn type_ref_in(&self, annotation: &Expr, depth: u32) -> TypeRef {
+        if depth > 8 {
+            return TypeRef::Unknown;
+        }
+        let named = |name: &str| -> TypeRef {
+            if name == "Self" {
+                if let Some(class) = self.self_class() {
+                    return TypeRef::Named {
+                        target: TypeTarget::Binding(class),
+                        args: Vec::new(),
+                    };
+                }
+            }
+            if let Some(position) = self
+                .type_params
+                .last()
+                .and_then(|params| params.iter().position(|param| param == name))
+            {
+                return TypeRef::Param(position as u32);
+            }
+            match self.resolve(name) {
+                Some(binding) => TypeRef::Named {
+                    target: TypeTarget::Binding(binding),
+                    args: Vec::new(),
+                },
+                None => TypeRef::Unknown,
+            }
+        };
+        match annotation {
+            Expr::Name(name) => named(name.id.as_str()),
+            // A forward reference: the type written in the string.
+            Expr::StringLiteral(literal) => {
+                let text = literal.value.to_str();
+                match ruff_python_parser::parse_expression(text) {
+                    Ok(parsed) => self.type_ref_in(parsed.expr(), depth + 1),
+                    Err(_) => TypeRef::Unknown,
+                }
+            }
+            Expr::BinOp(binop) if matches!(binop.op, ast::Operator::BitOr) => {
+                let arms = [&*binop.left, &*binop.right];
+                self.one_arm(&arms, depth)
+            }
+            Expr::Subscript(subscript) => {
+                let outer = self.text(subscript.value.range());
+                let head = outer.rsplit('.').next().unwrap_or(outer);
+                let args: Vec<&Expr> = match &*subscript.slice {
+                    Expr::Tuple(tuple) => tuple.elts.iter().collect(),
+                    other => vec![other],
+                };
+                match head {
+                    "Optional" | "Annotated" | "ClassVar" | "Final" | "Required"
+                    | "NotRequired" | "ReadOnly" => args
+                        .first()
+                        .map_or(TypeRef::Unknown, |inner| self.type_ref_in(inner, depth + 1)),
+                    "Union" => self.one_arm(&args, depth),
+                    // Collections are not followed here: what a loop over
+                    // one gives is the type inference's (and ty's) question.
+                    "list" | "List" | "Sequence" | "MutableSequence" | "Iterable" | "Iterator"
+                    | "Collection" | "set" | "Set" | "frozenset" | "FrozenSet" | "AbstractSet"
+                    | "MutableSet" | "tuple" | "Tuple" | "dict" | "Dict" | "Mapping" | "type"
+                    | "Type" => TypeRef::Unknown,
+                    "Awaitable" => match args.as_slice() {
+                        [inner] => TypeRef::Promise(Box::new(self.type_ref_in(inner, depth + 1))),
+                        _ => TypeRef::Unknown,
+                    },
+                    "Coroutine" => match args.as_slice() {
+                        [_, _, inner] => {
+                            TypeRef::Promise(Box::new(self.type_ref_in(inner, depth + 1)))
+                        }
+                        _ => TypeRef::Unknown,
+                    },
+                    _ => match &*subscript.value {
+                        // `Box[Repo]`: a generic class with its arguments.
+                        Expr::Name(name) => match named(name.id.as_str()) {
+                            TypeRef::Named { target, .. } => TypeRef::Named {
+                                target,
+                                args: args
+                                    .iter()
+                                    .map(|arg| self.type_ref_in(arg, depth + 1))
+                                    .collect(),
+                            },
+                            _ => TypeRef::Unknown,
+                        },
+                        _ => TypeRef::Unknown,
+                    },
+                }
+            }
+            _ => TypeRef::Unknown,
+        }
+    }
+
+    /// The one arm of a union that is not `None`; unknown when there are
+    /// several.
+    fn one_arm(&self, arms: &[&Expr], depth: u32) -> TypeRef {
+        let mut flat = Vec::new();
+        let mut stack: Vec<&Expr> = arms.iter().rev().copied().collect();
+        while let Some(arm) = stack.pop() {
+            match arm {
+                Expr::BinOp(binop) if matches!(binop.op, ast::Operator::BitOr) => {
+                    stack.push(&binop.right);
+                    stack.push(&binop.left);
+                }
+                Expr::NoneLiteral(_) => {}
+                Expr::Name(name) if name.id.as_str() == "None" => {}
+                other => flat.push(other),
+            }
+        }
+        match flat.as_slice() {
+            [one] => self.type_ref_in(one, depth + 1),
+            _ => TypeRef::Unknown,
+        }
+    }
+
+    /// Whether `callee` is `typing.cast` (`cast` imported from `typing` or
+    /// `typing_extensions`, or read off either module).
+    fn is_typing_cast(&self, callee: &Expr) -> bool {
+        const TYPING: &[&str] = &["typing", "typing_extensions"];
+        let binding = match callee {
+            Expr::Name(name) if name.id.as_str() == "cast" => self.resolve("cast"),
+            Expr::Attribute(attribute) if attribute.attr.as_str() == "cast" => {
+                match &*attribute.value {
+                    Expr::Name(module) => self.resolve(module.id.as_str()),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        binding
+            .and_then(|binding| self.flow.imports.get(&binding))
+            .is_some_and(|import| {
+                TYPING.contains(&import.module.as_str())
+                    && (import.namespace || import.name == "cast")
+            })
+    }
+
+    /// Record a member a class declares: a method, a class attribute, or an
+    /// attribute a method assigns through `self`.
+    fn class_member(
+        &mut self,
+        class: u32,
+        name: &str,
+        range: TextRange,
+        kind: language_core::SymbolKind,
+        ty: Option<TypeRef>,
+    ) {
+        let name = self.intern(name);
+        let range = range_of(range);
+        let members = self.flow.class_members.entry(class).or_default();
+        if let Some(known) = members.iter_mut().find(|member| member.range == range) {
+            if known.ty.is_none() {
+                known.ty = ty;
+            }
+            return;
+        }
+        members.push(ClassMemberFact {
+            name,
+            range,
+            kind,
+            ty,
+            is_static: false,
+        });
+    }
+
     /// The node for `obj.attr` as an assignment target, with `obj` linked to
     /// it. Assigning `self.attr` in a method makes `attr` a field of the class.
     fn attribute_target(&mut self, attribute: &ast::ExprAttribute) -> u32 {
@@ -671,12 +895,22 @@ impl<'s> Builder<'s> {
         );
         self.edge(object, target, FlowEdgeKind::Property);
         if self.flow.nodes[object as usize].kind == FlowNodeKind::This {
+            let class = self.flow.this_class.get(&object).copied();
             if let Some(class_node) = self.flow.class_of(self.function()) {
                 let name = self.intern(attribute.attr.as_str());
                 let fields = self.flow.class_fields.entry(class_node).or_default();
                 if !fields.iter().any(|(_, node)| *node == target) {
                     fields.push((name, target));
                 }
+            }
+            if let Some(class) = class {
+                self.class_member(
+                    class,
+                    attribute.attr.as_str(),
+                    attribute.attr.range,
+                    language_core::SymbolKind::Property,
+                    None,
+                );
             }
         }
         target
@@ -690,7 +924,14 @@ impl<'s> Builder<'s> {
                     return;
                 };
                 // A class attribute's value is stored in the class.
-                let kind = if self.class_scope().is_some() {
+                let kind = if let Some(class) = self.class_scope() {
+                    self.class_member(
+                        class,
+                        name.id.as_str(),
+                        name.range,
+                        language_core::SymbolKind::Property,
+                        None,
+                    );
                     FlowEdgeKind::Store
                 } else {
                     kind
@@ -868,6 +1109,20 @@ impl<'s> Builder<'s> {
                     .entry(class_node)
                     .or_default()
                     .push((interned, index));
+                // A property's getter declares the type reading it gives.
+                let ty = match (accessor, &function.returns) {
+                    (Some(language_flow::Accessor::Get), Some(returns)) => {
+                        Some(self.type_ref(returns))
+                    }
+                    _ => None,
+                };
+                self.class_member(
+                    class_node,
+                    name,
+                    function.name.range,
+                    language_core::SymbolKind::Method,
+                    ty,
+                );
             }
             None => {
                 if let Some(binding) = self.resolve(name) {
@@ -919,6 +1174,11 @@ impl<'s> Builder<'s> {
             let text = self.text(returns.range());
             self.declare_type(node, declared, text);
         }
+        let declared_return = function.returns.as_deref().map(|r| self.type_ref(r));
+        let parameter_types: Vec<Option<TypeRef>> = parameters
+            .iter()
+            .map(|(parameter, _)| parameter.annotation.as_deref().map(|a| self.type_ref(a)))
+            .collect();
 
         self.push_scope(ScopeKind::Function, Some(index), None);
         for (position, ((parameter, _), (default, declared))) in
@@ -938,10 +1198,13 @@ impl<'s> Builder<'s> {
             if let Some((declared, text)) = declared {
                 self.declare_type(binding, declared, text);
             }
+            if let Some(Some(ty)) = parameter_types.get(position) {
+                self.flow.binding_types.entry(binding).or_insert(ty.clone());
+            }
             // `self` (or `cls`): the instance of the class.
             if position == 0 && !is_static {
                 if let Some(class_node) = class_node {
-                    self.self_bindings.insert(binding);
+                    self.self_bindings.insert(binding, class_node);
                     self.flow.annotations.entry(binding).or_insert(class_node);
                 }
             }
@@ -955,6 +1218,17 @@ impl<'s> Builder<'s> {
         }
         self.straight_line = false;
         self.scopes.pop();
+        let generator = self.generators.contains(&index);
+        if declared_return.is_some() || function.is_async || generator {
+            self.flow.function_returns.insert(
+                index,
+                FunctionReturn {
+                    declared: declared_return,
+                    is_async: function.is_async,
+                    generator,
+                },
+            );
+        }
     }
 
     fn class_def(&mut self, class: &ast::StmtClassDef) {
@@ -970,13 +1244,68 @@ impl<'s> Builder<'s> {
         for decorator in &class.decorator_list {
             self.expr(&decorator.expression);
         }
+        // Type parameters: `class Box[T]`, `class Box(Generic[T])`.
+        let mut params: Vec<String> = class
+            .type_params
+            .iter()
+            .flat_map(|params| params.type_params.iter())
+            .map(|param| param.name().to_string())
+            .collect();
         if let Some(arguments) = &class.arguments {
             let mut first = true;
             for base in arguments.args.iter() {
                 let base_node = self.expr(base);
+                let head = |expr: &Expr| {
+                    let text = self.text(expr.range());
+                    text.rsplit('.').next().unwrap_or(text).to_string()
+                };
+                let (base_head, written) = match base {
+                    Expr::Subscript(subscript) => {
+                        let args: Vec<&Expr> = match &*subscript.slice {
+                            Expr::Tuple(tuple) => tuple.elts.iter().collect(),
+                            other => vec![other],
+                        };
+                        (head(&subscript.value), Some((subscript, args)))
+                    }
+                    other => (head(other), None),
+                };
+                if matches!(base_head.as_str(), "Protocol" | "ABC") {
+                    self.flow.abstract_classes.insert(node);
+                }
+                if matches!(base_head.as_str(), "Generic" | "Protocol") {
+                    if let Some((_, args)) = &written {
+                        for arg in args {
+                            if let Expr::Name(name) = arg {
+                                if !params.iter().any(|p| p == name.id.as_str()) {
+                                    params.push(name.id.to_string());
+                                }
+                            }
+                        }
+                    }
+                    // `Generic[T]` declares type parameters; it is not
+                    // the parent followed.
+                    if base_head == "Generic" {
+                        continue;
+                    }
+                }
                 // Multiple inheritance: the first base is the one followed.
                 if first {
-                    self.flow.class_extends.insert(node, base_node);
+                    match &written {
+                        // `class RepoBox(Box[Repo])`: the class `Box`, with
+                        // its type arguments.
+                        Some((subscript, args)) if base_head != "Protocol" => {
+                            let parent = self.node(subscript.value.range());
+                            self.flow.class_extends.insert(node, parent);
+                            // Written in the class's own type parameters.
+                            self.type_params.push(params.clone());
+                            let args = args.iter().map(|arg| self.type_ref(arg)).collect();
+                            self.type_params.pop();
+                            self.flow.class_extends_args.insert(node, args);
+                        }
+                        _ => {
+                            self.flow.class_extends.insert(node, base_node);
+                        }
+                    }
                     first = false;
                 }
             }
@@ -985,14 +1314,22 @@ impl<'s> Builder<'s> {
                     self.flow
                         .not_values
                         .insert((name.range.start().to_u32(), name.range.end().to_u32()));
+                    if name.as_str() == "metaclass" {
+                        let text = self.text(keyword.value.range());
+                        if text.rsplit('.').next() == Some("ABCMeta") {
+                            self.flow.abstract_classes.insert(node);
+                        }
+                    }
                 }
                 self.expr(&keyword.value);
             }
         }
         let function = self.function();
         self.push_scope(ScopeKind::Class, function, Some(node));
+        self.type_params.push(params);
         self.declare_block(&class.body);
         self.statements(&class.body);
+        self.type_params.pop();
         self.scopes.pop();
     }
 
@@ -1006,12 +1343,19 @@ impl<'s> Builder<'s> {
                 match self.resolve(name.id.as_str()) {
                     Some(binding) if binding != index => {
                         self.edge(binding, index, FlowEdgeKind::Read);
-                        let kind = if self.self_bindings.contains(&binding) {
+                        let class = self.self_bindings.get(&binding).copied();
+                        let kind = if class.is_some() {
                             FlowNodeKind::This
                         } else {
                             FlowNodeKind::Reference
                         };
-                        self.describe(range, kind, Some(name.id.as_str()))
+                        let read = self.describe(range, kind, Some(name.id.as_str()));
+                        if let Some(class) = class {
+                            if self.flow.nodes[read as usize].kind == FlowNodeKind::This {
+                                self.flow.this_class.insert(read, class);
+                            }
+                        }
+                        read
                     }
                     Some(binding) => binding,
                     None => self.describe(range, FlowNodeKind::Global, Some(name.id.as_str())),
@@ -1105,10 +1449,14 @@ impl<'s> Builder<'s> {
                 let value = self.expr(&await_expr.value);
                 let index = self.describe(range, FlowNodeKind::Expression, None);
                 self.edge(value, index, FlowEdgeKind::Derive);
+                self.flow.awaits.insert(index);
                 index
             }
             Expr::Yield(yield_expr) => {
                 let index = self.describe(range, FlowNodeKind::Expression, None);
+                if let Some(function) = self.function() {
+                    self.generators.insert(function);
+                }
                 if let Some(value) = &yield_expr.value {
                     let value = self.expr(value);
                     self.edge(value, index, FlowEdgeKind::Derive);
@@ -1117,6 +1465,9 @@ impl<'s> Builder<'s> {
                 index
             }
             Expr::YieldFrom(yield_from) => {
+                if let Some(function) = self.function() {
+                    self.generators.insert(function);
+                }
                 let value = self.expr(&yield_from.value);
                 let index = self.describe(range, FlowNodeKind::Expression, None);
                 self.edge(value, index, FlowEdgeKind::Derive);
@@ -1550,6 +1901,14 @@ impl<'s> Builder<'s> {
         }
 
         self.describe(range, FlowNodeKind::Call, Some(callee_text));
+        // `typing.cast(Repo, x)`: a `Repo`, whatever x is. Declared for
+        // member lookups only (the values still say what x is).
+        if self.is_typing_cast(&call.func) {
+            if let Some(declared) = call.arguments.args.first() {
+                let ty = self.type_ref(declared);
+                self.flow.binding_types.entry(call_node).or_insert(ty);
+            }
+        }
         let callee_text = self.intern(callee_text);
         let function = self.function();
         self.flow

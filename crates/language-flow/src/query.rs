@@ -100,6 +100,25 @@ pub trait FlowHost: Sync {
     ) -> Option<Vec<(PathBuf, u32, CallEdgeKind)>> {
         None
     }
+    /// Whether [`FlowHost::typed_method_targets`] answers a method call the
+    /// values leave unresolved before the receiver's declared type does:
+    /// a type checker's answer stays what it was, and declared types only
+    /// fill in where it has none. Default: declared types first.
+    fn checker_first(&self) -> bool {
+        false
+    }
+    /// The class (file, class node) instances of which the call at `node`
+    /// gives, when the host knows it from more than the values and declared
+    /// types: Python's well-known ORM calls (`session.get(Order, id)`).
+    /// Only asked for a call that resolves to no workspace function.
+    fn call_result_class(
+        &self,
+        _path: &Path,
+        _flow: &Arc<FileFlow>,
+        _node: u32,
+    ) -> Option<(PathBuf, u32)> {
+        None
+    }
     /// Why the function at index `function` of `path` is called from outside
     /// the workspace's code: its package exports it, or a rule on the
     /// selector declares it. Empty without either.
@@ -1024,6 +1043,33 @@ pub(crate) fn value_classes(
     classes_of_origins(host, &found)
 }
 
+/// The one class the value at `node` is (the class itself, here or through
+/// an import), as (file, class node). None when it may be anything else.
+pub fn class_value(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    node: u32,
+) -> Option<(PathBuf, u32)> {
+    let mut found = Vec::new();
+    origins(host, path, flow, node, &mut HashSet::new(), &mut found);
+    let mut class = None;
+    for origin in found {
+        let Origin::Node(p, f, n) = origin else {
+            return None;
+        };
+        if f.nodes[n as usize].kind != FlowNodeKind::Class {
+            return None;
+        }
+        match &class {
+            Some((q, m)) if *q != p || *m != n => return None,
+            Some(_) => {}
+            None => class = Some((p, n)),
+        }
+    }
+    class
+}
+
 fn classes_of_origins(host: &dyn FlowHost, found: &[Origin]) -> Vec<(PathBuf, Arc<FileFlow>, u32)> {
     let mut classes: Vec<(PathBuf, Arc<FileFlow>, u32)> = Vec::new();
     let mut push = |found_path: &PathBuf, found_flow: &Arc<FileFlow>, class: u32| {
@@ -1299,6 +1345,25 @@ fn counterparts(host: &dyn FlowHost, target: &DeclaredMember) -> Vec<DeclaredMem
             let Some(flow) = host.flow(&target.path) else {
                 return out;
             };
+            // A Python protocol or abstract class with one concrete
+            // subclass answers like an interface with one implementation.
+            if flow.abstract_classes.contains(&class) {
+                if let [(p, f, c)] = concrete_subclasses(host, &target.path, class).as_slice() {
+                    declared_members(host, p, f, *c, name, 0, &mut out);
+                }
+            }
+            for (p, f, parent) in parent_classes(host, &target.path, &flow, class) {
+                if !f.abstract_classes.contains(&parent) {
+                    continue;
+                }
+                let only_this = matches!(
+                    concrete_subclasses(host, &p, parent).as_slice(),
+                    [(sp, _, sc)] if *sp == target.path && *sc == class
+                );
+                if only_this {
+                    declared_members(host, &p, &f, parent, name, 0, &mut out);
+                }
+            }
             for implemented in flow.class_implements.get(&class).into_iter().flatten() {
                 let Some(types::Ty::Interface(p, f, d, _)) =
                     types::resolve(host, &target.path, &flow, implemented, &[], 0)
@@ -1318,6 +1383,56 @@ fn counterparts(host: &dyn FlowHost, target: &DeclaredMember) -> Vec<DeclaredMem
     }
     out.retain(|member| member != target);
     out
+}
+
+/// The classes in the workspace that extend the class `class` of `path`
+/// directly and are not abstract themselves.
+fn concrete_subclasses(
+    host: &dyn FlowHost,
+    path: &Path,
+    class: u32,
+) -> Vec<(PathBuf, Arc<FileFlow>, u32)> {
+    let Some(flow) = host.flow(path) else {
+        return Vec::new();
+    };
+    let Some(name) = flow.nodes[class as usize].name.clone() else {
+        return Vec::new();
+    };
+    let mut files = vec![path.to_path_buf()];
+    if !host.single_file() {
+        for file in host.workspace_files() {
+            let file = host.canonical(&file);
+            if !files.contains(&file) {
+                files.push(file);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    for file in files {
+        if !host
+            .content(&file)
+            .is_some_and(|content| content.contains(&*name))
+        {
+            continue;
+        }
+        let Some(file_flow) = host.flow(&file) else {
+            continue;
+        };
+        let mut classes: Vec<u32> = file_flow.class_extends.keys().copied().collect();
+        classes.sort_unstable();
+        for sub in classes {
+            if file_flow.abstract_classes.contains(&sub) {
+                continue;
+            }
+            let extends_it = parent_classes(host, &file, &file_flow, sub)
+                .iter()
+                .any(|(p, _, c)| p == path && *c == class);
+            if extends_it {
+                found.push((file.clone(), Arc::clone(&file_flow), sub));
+            }
+        }
+    }
+    found
 }
 
 /// Uses of the class member whose name is at `range` (a method, accessor,
@@ -1715,6 +1830,18 @@ fn call_targets_with(
                         functions_of(host, origin, &mut functions);
                     }
                 }
+                // A type checker that comes first answers before declared
+                // types: its answers stay as they were.
+                if typed && functions.is_empty() && !call.is_jsx && host.checker_first() {
+                    let mut typed = host.typed_method_targets(path, flow, call);
+                    typed.dedup();
+                    if !typed.is_empty() {
+                        return typed
+                            .into_iter()
+                            .map(|(path, function)| (path, function, CallEdgeKind::Type))
+                            .collect();
+                    }
+                }
                 // `this.repo.find()` with `repo: Repo`, `svc.find()` with
                 // `svc: Svc | null`: the method of the declared class.
                 if functions.is_empty() && !call.is_jsx {
@@ -1739,7 +1866,7 @@ fn call_targets_with(
                         }
                     }
                 }
-                if typed && functions.is_empty() && !call.is_jsx {
+                if typed && functions.is_empty() && !call.is_jsx && !host.checker_first() {
                     let mut typed = host.typed_method_targets(path, flow, call);
                     typed.dedup();
                     return typed

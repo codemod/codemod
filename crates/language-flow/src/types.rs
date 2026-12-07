@@ -377,8 +377,26 @@ fn call_result(
     }
     once_on_stack((path.to_path_buf(), node, true), || {
         let targets = call_targets_untyped(host, path, flow, call);
-        if targets.is_empty() || targets.iter().any(|t| t.2 == CallEdgeKind::Constructor) {
-            return None;
+        if targets.is_empty() {
+            // `Repo()` of a class with no constructor of its own (Python).
+            if let [(p, f, c)] = value_classes(host, path, flow, node).as_slice() {
+                return Some(Ty::Class(p.clone(), Arc::clone(f), *c, Vec::new()));
+            }
+            // What the host knows the call gives (Python's ORM calls).
+            let (p, class) = host.call_result_class(path, flow, node)?;
+            let f = host.flow(&p)?;
+            return (f.nodes.get(class as usize)?.kind == FlowNodeKind::Class)
+                .then_some(Ty::Class(p, f, class, Vec::new()));
+        }
+        if targets.iter().any(|t| t.2 == CallEdgeKind::Constructor) {
+            // `Repo()` where calling a class makes an instance (Python).
+            if !targets.iter().all(|t| t.2 == CallEdgeKind::Constructor) {
+                return None;
+            }
+            return match value_classes(host, path, flow, node).as_slice() {
+                [(p, f, c)] => Some(Ty::Class(p.clone(), Arc::clone(f), *c, Vec::new())),
+                _ => None,
+            };
         }
         let mut found = Vec::new();
         for (target_path, function, _) in targets {
@@ -403,7 +421,16 @@ fn function_result(host: &dyn FlowHost, path: &Path, function: u32, depth: u32) 
             return None;
         }
         if let Some(declared) = &info.declared {
-            return resolve(host, path, &flow, declared, &[], depth + 1);
+            let ty = resolve(host, path, &flow, declared, &[], depth + 1)?;
+            // Python's `async def f() -> Repo`: the call gives a coroutine
+            // of it (TypeScript writes the promise itself).
+            return Some(match ty {
+                Ty::Promise(_) => ty,
+                ty if info.is_async && !matches!(declared, TypeRef::Promise(_)) => {
+                    Ty::Promise(Box::new(ty))
+                }
+                ty => ty,
+            });
         }
     }
     let is_async = info.is_some_and(|info| info.is_async);

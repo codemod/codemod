@@ -8,6 +8,7 @@ use language_core::{
     MutationsResult, ProviderMode, ReferencesResult, SemanticProvider, SemanticResult, SymbolKind,
     SymbolLocation,
 };
+use language_flow::query as flow_query;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use vfs::VfsPath;
@@ -369,6 +370,132 @@ impl RuffSemanticProvider {
         found
     }
 
+    /// The class member a member access ty leaves unresolved means, by the
+    /// receiver's values and declared types (`self.repo.find` where ty
+    /// types `self` as Unknown, `make_repo().find`, an ORM result's
+    /// `conversation.name`): see `language_flow::query`. One declaration,
+    /// or None.
+    fn member_definition(&self, file_path: &Path, range: ByteRange) -> Option<DefinitionResult> {
+        let file = file_path
+            .canonicalize()
+            .unwrap_or_else(|_| file_path.to_path_buf());
+        let member = flow_query::class_member_definition(&self.flow, &file, range)
+            .or_else(|| flow_query::member_of_call_result(&self.flow, &file, range))?;
+        let content = self.read_file(&member.path).ok()?;
+        let kind = if member.path == file {
+            DefinitionKind::Local
+        } else {
+            DefinitionKind::External
+        };
+        Some(DefinitionResult::new(
+            SymbolLocation::new(
+                member.path,
+                member.range,
+                member.kind,
+                member.name.unwrap_or_default(),
+            ),
+            content.to_string(),
+            kind,
+        ))
+    }
+
+    /// ty's references of a class member, joined with the uses the
+    /// receiver's values and declared types find (`language_flow::query`'s
+    /// class member references): uses ty leaves unresolved whose receiver
+    /// gives this one declaration, and, for a protocol or abstract class
+    /// with one concrete subclass, the other's declaration and the uses
+    /// that land on it. A use ty resolves to something else, or whose
+    /// receiver may be two classes, is not added. Asked at a use ty leaves unresolved, the
+    /// declaration [`Self::member_definition`] finds answers.
+    fn with_member_uses(
+        &self,
+        analyzer: &WorkspaceScopeAnalyzer,
+        file_path: &Path,
+        range: ByteRange,
+        mut found: ReferencesResult,
+    ) -> ReferencesResult {
+        let file = file_path
+            .canonicalize()
+            .unwrap_or_else(|_| file_path.to_path_buf());
+        let ty_definition = |path: &Path, at: ByteRange| {
+            let content = self.read_file(path).ok()?;
+            analyzer
+                .get_definition(path, &content, at, DefinitionOptions::default())
+                .ok()
+                .flatten()
+        };
+        let mut declaration = None;
+        let members = match flow_query::class_member_references(&self.flow, &file, range) {
+            Some(members) => members,
+            None => {
+                if ty_definition(&file, range).is_some() {
+                    return found;
+                }
+                let Some(def) = self.member_definition(&file, range) else {
+                    return found;
+                };
+                let (path, at) = (def.location.file_path, def.location.range);
+                let Some(members) = flow_query::class_member_references(&self.flow, &path, at)
+                else {
+                    return found;
+                };
+                declaration = Some((path, at));
+                members
+            }
+        };
+        let mut allowed: Vec<(PathBuf, ByteRange)> = members.uses.clone();
+        allowed.push(declaration.clone().unwrap_or_else(|| (file.clone(), range)));
+        let lands_on_allowed = |def: &DefinitionResult| {
+            allowed.iter().any(|(path, at)| {
+                *path == def.location.file_path
+                    && (def.location.range.is_within(at) || at.is_within(&def.location.range))
+            })
+        };
+        let mut more: Vec<(PathBuf, ByteRange)> = declaration.into_iter().collect();
+        for (path, at) in &members.uses {
+            let known = found
+                .files
+                .iter()
+                .any(|f| f.file_path == *path && f.locations.iter().any(|l| l.range == *at));
+            if known {
+                continue;
+            }
+            // ty's answer, else the one declaration the receiver gives (a
+            // receiver that may be two classes gives none).
+            let lands = ty_definition(path, *at).or_else(|| self.member_definition(path, *at));
+            if lands.is_some_and(|def| lands_on_allowed(&def)) {
+                more.push((path.clone(), *at));
+            }
+        }
+        for (path, at) in more {
+            let index = match found.files.iter().position(|f| f.file_path == path) {
+                Some(index) => index,
+                None => {
+                    let Ok(content) = self.read_file(&path) else {
+                        continue;
+                    };
+                    found.files.push(FileReferences::new(
+                        path.clone(),
+                        content.to_string(),
+                        Vec::new(),
+                    ));
+                    found.files.len() - 1
+                }
+            };
+            let entry = &mut found.files[index];
+            if entry.locations.iter().any(|known| known.range == at) {
+                continue;
+            }
+            entry.locations.push(SymbolLocation::new(
+                path,
+                at,
+                members.kind,
+                members.name.clone(),
+            ));
+        }
+        found
+    }
+
     /// Get the virtual filesystem root used by this provider.
     pub fn fs_root(&self) -> &VfsPath {
         &self.fs_root
@@ -426,11 +553,15 @@ impl SemanticProvider for RuffSemanticProvider {
                     // member of an imported module (`h.get` after
                     // `import a.b as h`).
                     let modules = self.modules("definition").ok();
-                    return Ok(modules.and_then(|modules| {
+                    let through_modules = modules.and_then(|modules| {
                         modules
                             .follow_import(file_path, range)
                             .or_else(|| modules.follow_member(file_path, range))
-                    }));
+                    });
+                    return Ok(through_modules.or_else(|| self.member_definition(file_path, range)));
+                }
+                if found.is_none() {
+                    return Ok(self.member_definition(file_path, range));
                 }
                 Ok(self.past_import(found, options))
             }
@@ -450,7 +581,8 @@ impl SemanticProvider for RuffSemanticProvider {
                 .map_err(Into::into),
             AnalyzerKind::WorkspaceScope(analyzer) => {
                 let found = analyzer.find_references(file_path, &content, range)?;
-                Ok(self.with_importer_uses(analyzer, file_path, range, found))
+                let found = self.with_importer_uses(analyzer, file_path, range, found);
+                Ok(self.with_member_uses(analyzer, file_path, range, found))
             }
         }
     }

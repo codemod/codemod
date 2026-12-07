@@ -942,6 +942,24 @@ impl FlowHost for PyFlow {
         })
     }
 
+    /// ty, when it is on, answers a method call before declared types do,
+    /// so its answers stay as they were.
+    fn checker_first(&self) -> bool {
+        self.ty.is_some()
+    }
+
+    /// A well-known ORM call's model instance (`db.session.scalar(select(M))`,
+    /// `M.objects.get(…)`): ty has nothing for it when the ORM is not
+    /// installed.
+    fn call_result_class(
+        &self,
+        path: &Path,
+        flow: &Arc<FileFlow>,
+        node: u32,
+    ) -> Option<(PathBuf, u32)> {
+        self.orm_model_class(path, flow, node)
+    }
+
     /// Built-in entry points, then the selector's rules (a top-level
     /// function counts as exported under its name).
     fn entry_points_of(&self, path: &Path, flow: &FileFlow, function: u32) -> Vec<EntryPoint> {
