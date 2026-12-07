@@ -100,6 +100,20 @@ A root parsed from text the step produced (`parse({ path, text: edited })` after
 match what the answers describe, so a query on it throws `… changed in this step`, instead of
 pointing at the wrong code.
 
+### Resolve an inherited method at a particular call
+
+In JavaScript and TypeScript, pass `{ from: call }` to `callees.get`, `definition.get`, or
+`returns.get` to query inside the instance method invoked by that call. For example, if
+`new Child().run()` uses `Base.run`, ask `callees.get(innerCall, { from: childRunCall })` for
+`this.make()` inside `Base.run`. The lookup can select `Child.make`, and follow what it returns
+when resolving a member of `this.make()`'s result.
+
+Use the actual call expression, not the method declaration. The receiver must be traceable to a
+single `new` expression, directly or through a local binding. Without that evidence, the lookup
+uses the normal context-free analysis. An override on one subclass does not apply to calls on
+another subclass, or to the method body queried on its own. This option doesn't supply definitions
+for external APIs whose source or declarations aren't available.
+
 ## Where does a value come from: `dataflow(lang).sources`
 
 `sources.get(node)` is one hop back: the values this one is computed from. `crawl()` follows the

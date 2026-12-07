@@ -293,7 +293,9 @@ impl<'h> Summaries<'h> {
         self.active.insert(key.clone());
         self.reading
             .push(FxHashMap::from_iter([(key.0.clone(), content)]));
-        let summary = Arc::new(self.compute(path, &flow, function));
+        let summary = Arc::new(crate::query::receiver::lexical(|| {
+            self.compute(path, &flow, function)
+        }));
         let read: Read = self.reading.pop().unwrap_or_default().into_iter().collect();
         self.active.remove(&key);
         self.note_read(&read);

@@ -33,6 +33,14 @@ jssg_test! {
 }
 
 jssg_test! {
+    name: inherited_method_receiver_context,
+    fixture: "javascript/virtual_receiver",
+    codemod: "js_virtual_receiver.js",
+    targets: ["main.js"],
+    scope: workspace,
+}
+
+jssg_test! {
     name: commonjs,
     fixture: "javascript/commonjs",
     codemod: "js_commonjs.js",

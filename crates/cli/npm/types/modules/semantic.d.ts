@@ -81,10 +81,18 @@ declare module "codemod:semantic" {
     site: SgNode;
   }
 
+  /** JavaScript/TypeScript: resolve inside the instance method invoked by `from`. @experimental */
+  export interface CallSiteLookup<Meta> extends Lookup<SgNode, SgNode, Meta> {
+    get(
+      node: SgNode | NodeKey,
+      options?: { from: SgNode | NodeKey },
+    ): ReadonlyArray<Edge<SgNode, Meta>> | undefined;
+  }
+
   /** `callGraph(lang)`: who calls a function, and whom it calls (resolved calls only). @experimental */
   export function callGraph(language: AnalysisLanguage): {
     callers: Lookup<SgNode, SgNode, SiteMeta & { via: CallEdgeKind }>;
-    callees: Lookup<SgNode, SgNode, SiteMeta & { via: CallEdgeKind }>;
+    callees: CallSiteLookup<SiteMeta & { via: CallEdgeKind }>;
   };
 
   /**
@@ -135,7 +143,7 @@ declare module "codemod:semantic" {
     sources: Lookup<SgNode, SgNode, FlowMeta>;
     uses: Lookup<SgNode, SgNode, FlowMeta>;
     calls: Lookup<SgNode, SgNode, FlowMeta>;
-    returns: Lookup<SgNode, SgNode, FlowMeta>;
+    returns: CallSiteLookup<FlowMeta>;
   };
 
   /**
@@ -202,11 +210,11 @@ declare module "codemod:semantic" {
      * def?.node.getRoot().filename(); // ".../modal.tsx"
      * ```
      */
-    definition: Lookup<
-      SgNode,
-      SgNode,
-      { nameNode: SgNode | null; kind: DefinitionKind; exportName: string | null }
-    >;
+    definition: CallSiteLookup<{
+      nameNode: SgNode | null;
+      kind: DefinitionKind;
+      exportName: string | null;
+    }>;
     /**
      * Every use of the name, one edge per reference, across files in
      * workspace scope. At a use (`add` in `add(1, 2)`), the uses of the

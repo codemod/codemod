@@ -230,7 +230,7 @@ impl<'js> Lookup<'js> {
         node: &Value<'js>,
         inside: bool,
     ) -> Result<(Value<'js>, Vec<Option<Crossing>>)> {
-        self.edges_with(ctx, node, false, inside)
+        self.edges_with(ctx, node, false, inside, false)
     }
 
     /// [`Self::edges`], and for each edge whether it steps into a callee or
@@ -243,6 +243,7 @@ impl<'js> Lookup<'js> {
         node: &Value<'js>,
         partial: bool,
         skip_caller_steps: bool,
+        contextual: bool,
     ) -> Result<(Value<'js>, Vec<Option<Crossing>>)> {
         let mut crossings = Vec::new();
         let Some((kind, family)) = self.builtin else {
@@ -309,7 +310,13 @@ impl<'js> Lookup<'js> {
                 let backward = matches!(kind, Builtin::Sources | Builtin::Returns);
                 let found = renamed(
                     ctx,
-                    sg.flow_hop(ctx.clone(), backward, call_steps, skip_caller_steps),
+                    sg.flow_hop(
+                        ctx.clone(),
+                        backward,
+                        call_steps,
+                        skip_caller_steps,
+                        contextual,
+                    ),
                     if backward { "flowsFrom()" } else { "flowsTo()" },
                     kind,
                 )?;
@@ -452,18 +459,49 @@ impl<'js> Lookup<'js> {
         options: Opt<Value<'js>>,
     ) -> Result<Value<'js>> {
         let partial = match options.0.and_then(|o| o.into_object()) {
+            #[cfg(feature = "native")]
+            Some(options)
+                if matches!(
+                    self.builtin,
+                    Some((
+                        Builtin::Callees | Builtin::Returns | Builtin::Definition,
+                        Family::JavaScript
+                    ))
+                ) =>
+            {
+                for key in options.keys::<String>() {
+                    let key = key?;
+                    if key != "from" {
+                        return Err(Exception::throw_type(
+                            &ctx,
+                            &format!("get(node, options): unknown option `{key}`; expected `from`",),
+                        ));
+                    }
+                }
+                let from: Value = options.get("from")?;
+                if !from.is_undefined() {
+                    let site = as_node(&ctx, &from, "get(node, { from })")?;
+                    let node_handle = as_node(&ctx, &node, "get(node, { from })")?;
+                    return node_handle
+                        .borrow()
+                        .with_call_site(&ctx, &site.borrow(), || {
+                            Ok(self.edges_with(&ctx, &node, false, false, true)?.0)
+                        });
+                }
+                false
+            }
             Some(options) => {
                 if !matches!(self.builtin, Some((Builtin::TypeOf, _))) {
                     return Err(Exception::throw_type(
                         &ctx,
-                        "get(node, options): only typeOf.get takes options ({ partial: true })",
+                        "get(node, options): expected typeOf.get(node, { partial }) or a JavaScript callees, returns or definition lookup with { from }",
                     ));
                 }
                 options.get::<_, Option<bool>>("partial")?.unwrap_or(false)
             }
             None => false,
         };
-        Ok(self.edges_with(&ctx, &node, partial, false)?.0)
+        Ok(self.edges_with(&ctx, &node, partial, false, false)?.0)
     }
 
     pub fn has(&self, ctx: Ctx<'js>, node: Value<'js>) -> Result<bool> {

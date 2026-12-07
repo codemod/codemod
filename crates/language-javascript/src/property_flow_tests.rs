@@ -3,7 +3,7 @@
 //! the same member, across functions and files, and never by name alone.
 
 use crate::accurate::AccurateAnalyzer;
-use language_core::{ByteRange, FlowDirection, FlowEdgeKind, FlowOptions};
+use language_core::{ByteRange, CallGraphOptions, FlowDirection, FlowEdgeKind, FlowOptions};
 use std::fs;
 use tempfile::TempDir;
 
@@ -55,6 +55,66 @@ fn workspace() -> (TempDir, AccurateAnalyzer) {
 fn range_in(source: &str, context: &str, needle: &str) -> ByteRange {
     let at = source.find(context).expect(context) + context.find(needle).expect(needle);
     ByteRange::new(at as u32, (at + needle.len()) as u32)
+}
+
+#[test]
+fn inherited_method_keeps_receiver_in_transitive_calls_and_returned_values() {
+    let source = r#"
+class Base {
+  make() { throw Error(); }
+  forward() { return this.make(); }
+  run() { return this.forward().export(); }
+}
+class Real extends Base { make() { return createPublicKey(); } }
+class Local extends Base { make() { return { export() { return 1; } }; } }
+class KeyObject { export() { return 2; } }
+function createPublicKey() { return new KeyObject(); }
+new Real().run();
+new Local().run();
+new Real().forward().export();
+"#;
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("keys.js");
+    fs::write(&path, source).unwrap();
+    let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+    let targets = |call: &str, transitive| {
+        analyzer
+            .call_graph(
+                &path,
+                source,
+                range_in(source, call, call),
+                CallGraphOptions {
+                    transitive,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .files
+            .into_iter()
+            .flat_map(|file| file.entries)
+            .filter(|entry| entry.resolved)
+            .map(|entry| &source[entry.range.start as usize..entry.range.end as usize])
+            .collect::<Vec<_>>()
+    };
+    let real = targets("new Real().run()", true);
+    assert!(
+        real.iter().any(|t| t.contains("return createPublicKey()")),
+        "{real:?}"
+    );
+    assert!(real.iter().any(|t| t.contains("return 2;")), "{real:?}");
+    assert!(!real.iter().any(|t| t.contains("return 1;")), "{real:?}");
+    let local = targets("new Local().run()", true);
+    assert!(local.iter().any(|t| t.contains("return 1;")), "{local:?}");
+    assert!(
+        !local
+            .iter()
+            .any(|t| t.contains("return 2;") || t.contains("createPublicKey")),
+        "{local:?}"
+    );
+    assert!(targets("new Real().forward().export()", false)
+        .iter()
+        .any(|t| t.contains("return 2;")));
+    assert!(targets("this.forward().export()", false).is_empty());
 }
 
 fn ask(

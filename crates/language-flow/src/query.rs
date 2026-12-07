@@ -13,6 +13,7 @@ use crate::inputs::{
     InputsSlot,
 };
 use crate::once::BuildOnce;
+pub(crate) mod receiver;
 use language_core::{
     ByteRange, CallEdgeKind, CallGraphDirection, CallGraphEntry, CallGraphFile, CallGraphOptions,
     CallGraphResult, EntryPoint, FileFlowSteps, FlowDirection, FlowEdgeKind, FlowNodeKind,
@@ -21,6 +22,8 @@ use language_core::{
 };
 use parking_lot::RwLock;
 use rayon::prelude::*;
+pub use receiver::at_call_site;
+use receiver::{dynamic_this, ReceiverContext};
 use rustc_hash::FxHashMap;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -229,6 +232,7 @@ pub fn data_flow(
     range: ByteRange,
     options: FlowOptions,
 ) -> FlowResult {
+    let _receiver = ReceiverContext::for_query(host, path, range).map(ReceiverContext::enter);
     if options.one_hop {
         return crate::summary::one_hop(host, path, range, options);
     }
@@ -575,11 +579,15 @@ pub(crate) fn origins(
         }
         let node = &flow.nodes[current as usize];
         if let Some(&(class, is_static)) = flow.class_receivers.get(&current) {
-            out.push(if is_static {
-                Origin::Node(path.to_path_buf(), Arc::clone(flow), class)
-            } else {
-                Origin::Instance(path.to_path_buf(), Arc::clone(flow), class)
-            });
+            out.push(
+                if let Some((path, flow, class)) = dynamic_this(host, path, flow, current) {
+                    Origin::Instance(path, flow, class)
+                } else if is_static {
+                    Origin::Node(path.to_path_buf(), Arc::clone(flow), class)
+                } else {
+                    Origin::Instance(path.to_path_buf(), Arc::clone(flow), class)
+                },
+            );
             continue;
         }
         match node.kind {
@@ -775,6 +783,8 @@ pub(crate) fn origins(
             let mut bases = Vec::new();
             if flow.iterated_object_values.contains_key(&object) {
                 iterated_origins(host, path, flow, object, seen, &mut bases);
+            } else if name.starts_with('#') {
+                receiver::lexical(|| origins(host, path, flow, object, seen, &mut bases));
             } else {
                 origins(host, path, flow, object, seen, &mut bases);
             }
@@ -1213,7 +1223,7 @@ fn declared_targets(
 /// Calls whose returns are being followed nest at most this deep.
 const MAX_RETURN_DEPTH: usize = 8;
 
-type ReturnKey = (PathBuf, u32);
+type ReturnKey = (PathBuf, u32, Option<ReceiverContext>);
 
 thread_local! {
     /// The calls returned_origins is resolving, on this thread.
@@ -1221,8 +1231,7 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
     /// The targets of the calls returned_origins resolved in the walk under
     /// way on this thread.
-    #[allow(clippy::type_complexity)]
-    static RETURN_TARGETS: std::cell::RefCell<HashMap<ReturnKey, Vec<(PathBuf, u32, CallEdgeKind)>>> =
+    static RETURN_TARGETS: std::cell::RefCell<HashMap<ReturnKey, Vec<Invocation>>> =
         std::cell::RefCell::new(HashMap::new());
     /// The declared results also resolve the receiver in a fresh walk.
     static RETURN_DECLARATIONS: std::cell::RefCell<HashMap<ReturnKey, Vec<Origin>>> =
@@ -1264,7 +1273,11 @@ fn returned_origins(
     // Resolving the call starts a fresh receiver walk, which can come back
     // here through chains of factories or construct signatures. Don't
     // reenter a call on the stack or go deeper than MAX_RETURN_DEPTH.
-    let key = (path.to_path_buf(), call_node);
+    let key = (
+        path.to_path_buf(),
+        call_node,
+        ReceiverContext::current(path, call.function),
+    );
     let entered = RETURNS_IN_PROGRESS.with(|calls| {
         let mut calls = calls.borrow_mut();
         if calls.len() >= MAX_RETURN_DEPTH || calls.contains(&key) {
@@ -1289,18 +1302,22 @@ fn returned_origins(
         match known {
             Some(targets) => targets,
             None => {
-                let targets = call_targets(host, path, flow, call);
+                let targets = invocations(host, path, flow, call, true);
                 RETURN_TARGETS
                     .with(|known| known.borrow_mut().insert(key.clone(), targets.clone()));
                 targets
             }
         }
     };
-    for (target_path, target, _) in targets {
-        let Some(target_flow) = host.flow(&target_path) else {
+    for invocation in targets {
+        let (target_path, target, _, _, _) = &invocation;
+        let Some(target_flow) = host.flow(target_path) else {
             continue;
         };
-        let function_node = target_flow.functions[target as usize].node;
+        let _receiver =
+            ReceiverContext::of_invocation(host, path, flow, call, &target_flow, &invocation)
+                .map(ReceiverContext::enter);
+        let function_node = target_flow.functions[*target as usize].node;
         let mut returned: Vec<u32> = target_flow.in_edges[function_node as usize]
             .iter()
             .filter(|(_, edge)| *edge == FlowEdgeKind::Return)
@@ -1310,9 +1327,9 @@ fn returned_origins(
         if let Some(&declared) = target_flow.annotations.get(&function_node) {
             returned.push(declared);
         }
-        instance_origins(host, &target_path, &target_flow, function_node, seen, out);
+        instance_origins(host, target_path, &target_flow, function_node, seen, out);
         for value in returned {
-            origins(host, &target_path, &target_flow, value, seen, out);
+            origins(host, target_path, &target_flow, value, seen, out);
         }
     }
     // Resolve call and construct signatures under the same bound and
@@ -1929,7 +1946,13 @@ pub fn member_definition(
     flow: &Arc<FileFlow>,
     access: &MemberAccess,
 ) -> Option<SymbolLocation> {
-    let owners = member_owners(host, path, flow, access.receiver);
+    let _receiver =
+        ReceiverContext::for_query(host, path, access.range).map(ReceiverContext::enter);
+    let owners = if access.name.starts_with('#') {
+        receiver::lexical(|| member_owners(host, path, flow, access.receiver))
+    } else {
+        member_owners(host, path, flow, access.receiver)
+    };
     let mut found = declarations_on(host, &owners.owners, &access.name);
     for (path, flow, decl) in owners.types {
         type_definition(host, &path, &flow, decl, &access.name, 0, &mut found);
@@ -2112,9 +2135,14 @@ pub(crate) fn member_key(
     receiver: u32,
     name: &Name,
 ) -> Option<MemberKey> {
+    let owners = || member_owners(host, path, flow, receiver);
     let Owners {
         owners, partial, ..
-    } = member_owners(host, path, flow, receiver);
+    } = if name.starts_with('#') {
+        receiver::lexical(owners)
+    } else {
+        owners()
+    };
     if partial || owners.is_empty() {
         return None;
     }
@@ -2474,6 +2502,17 @@ pub(crate) fn invocations(
                                 &mut found,
                             );
                         }
+                    } else if let Some((p, f, c)) = (!property.starts_with('#'))
+                        .then(|| dynamic_this(host, path, flow, *object))
+                        .flatten()
+                    {
+                        member_origins(
+                            host,
+                            &Origin::Instance(p, f, c),
+                            property,
+                            &mut seen,
+                            &mut found,
+                        );
                     } else {
                         if flow.class_receivers.get(object) == Some(&(class, false)) {
                             descriptor_member(
@@ -2551,7 +2590,11 @@ pub(crate) fn invocations(
                         return indirect;
                     }
                 }
-                if typed && functions.is_empty() && !call.is_jsx {
+                if typed
+                    && functions.is_empty()
+                    && !call.is_jsx
+                    && !ReceiverContext::applies(path, call.function)
+                {
                     let mut typed = host.typed_method_targets(path, flow, call);
                     typed.dedup();
                     return typed
@@ -2981,6 +3024,7 @@ pub fn call_graph(
     options: CallGraphOptions,
 ) -> CallGraphResult {
     let path = host.canonical(path);
+    let _receiver = ReceiverContext::for_query(host, &path, range).map(ReceiverContext::enter);
     match options.direction {
         CallGraphDirection::Callees => {
             // The whole module: the calls made while it is evaluated.
@@ -3144,18 +3188,19 @@ fn callees(
 ) -> CallGraphResult {
     let mut entries = Entries::default();
     let mut truncated = false;
-    let mut visited: HashSet<FunctionKey> = if first.is_some() {
+    let mut visited: HashSet<_> = if first.is_some() {
         HashSet::new()
     } else {
-        start.iter().cloned().collect()
+        start.iter().cloned().map(|key| (key, None)).collect()
     };
     // One entry per call site and callee (as callers() answers per call).
     let mut reported: HashSet<(FunctionKey, PathBuf, u32)> = HashSet::new();
     let mut files_seen: HashSet<PathBuf> = HashSet::new();
     let mut unparsed: Vec<UnparsedFile> = Vec::new();
-    let mut queue: VecDeque<(FunctionKey, u32)> = start.into_iter().map(|key| (key, 0)).collect();
+    let mut queue: VecDeque<_> = start.into_iter().map(|key| (key, 0, None)).collect();
 
-    'walk: while let Some(((path, function), depth)) = queue.pop_front() {
+    'walk: while let Some(((path, function), depth, receiver)) = queue.pop_front() {
+        let _receiver = receiver.map(ReceiverContext::enter);
         if options.max_depth.is_some_and(|max| depth >= max) {
             continue;
         }
@@ -3185,7 +3230,11 @@ fn callees(
             if call.function != function || !wanted {
                 continue;
             }
-            let mut targets = call_targets(host, &path, &flow, call);
+            let invocations = invocations(host, &path, &flow, call, true);
+            let mut targets: Vec<_> = invocations
+                .iter()
+                .map(|(p, f, via, _, _)| (p.clone(), *f, *via))
+                .collect();
             // No workspace function: a declaration it lands on (a `.d.ts`
             // method, a `declare function`), where the walk stops.
             let declared = if targets.is_empty() {
@@ -3218,7 +3267,11 @@ fn callees(
                     depth: depth + 1,
                     call_site: Some((path.clone(), call.range)),
                     callee: None,
-                    declaration: host.typed_declaration(&path, &flow, call),
+                    declaration: if ReceiverContext::applies(&path, call.function) {
+                        None
+                    } else {
+                        host.typed_declaration(&path, &flow, call)
+                    },
                 };
                 if !entries.push(&path, unresolved) {
                     truncated = true;
@@ -3235,12 +3288,36 @@ fn callees(
                 } else {
                     (PathBuf::new(), 0)
                 };
-                if !reported.insert((key.clone(), site.0, site.1)) {
-                    continue;
-                }
                 let Some(target_flow) = host.flow(&target_path) else {
                     continue;
                 };
+                if options.transitive && !options.stop_at.contains(via) {
+                    let receiver = invocations
+                        .iter()
+                        .find(|(p, f, kind, _, _)| {
+                            p == &target_path && *f == target && *kind == via
+                        })
+                        .and_then(|invocation| {
+                            ReceiverContext::of_invocation(
+                                host,
+                                &path,
+                                &flow,
+                                call,
+                                &target_flow,
+                                invocation,
+                            )
+                        });
+                    if visited.insert((key.clone(), receiver.clone())) {
+                        if visited.len() > RESULT_LIMIT {
+                            truncated = true;
+                            break 'walk;
+                        }
+                        queue.push_back((key.clone(), depth + 1, receiver));
+                    }
+                }
+                if !reported.insert((key, site.0, site.1)) {
+                    continue;
+                }
                 let fact = &target_flow.functions[target as usize];
                 let entry = CallGraphEntry {
                     range: fact.range,
@@ -3255,12 +3332,6 @@ fn callees(
                 if !entries.push(&target_path, entry) {
                     truncated = true;
                     break 'walk;
-                }
-                if options.transitive
-                    && !options.stop_at.contains(via)
-                    && visited.insert(key.clone())
-                {
-                    queue.push_back((key, depth + 1));
                 }
             }
         }
@@ -3331,7 +3402,7 @@ impl CallerIndex {
                 let (Some(flow), Some(content)) = (host.flow(&file), host.content(&file)) else {
                     return None;
                 };
-                let (calls, unresolved) = file_calls(host, &file, &flow);
+                let (calls, unresolved) = receiver::lexical(|| file_calls(host, &file, &flow));
                 let sites = FileSites::of(&flow);
                 Some((file, sites, content, calls, unresolved))
             })

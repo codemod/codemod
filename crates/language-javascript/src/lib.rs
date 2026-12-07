@@ -60,6 +60,7 @@ mod wrapper_flow;
 
 pub use accurate::WorkspaceWalker;
 pub use error::JsSemanticError;
+pub use language_flow::query::at_call_site;
 pub use provider::OxcSemanticProvider;
 
 // Re-export core types for convenience

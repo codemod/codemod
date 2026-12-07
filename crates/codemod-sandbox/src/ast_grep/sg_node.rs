@@ -1982,6 +1982,7 @@ impl<'js> SgNodeRjs<'js> {
         backward: bool,
         call_steps: bool,
         skip_caller_steps: bool,
+        contextual: bool,
     ) -> Result<Value<'js>> {
         let result = rquickjs::Array::new(ctx.clone())?;
         let SemanticQuery {
@@ -2013,7 +2014,7 @@ impl<'js> SgNodeRjs<'js> {
         // Only memoize after the provider verifies this root against
         // its pinned text. In particular, an edited or out-of-scope
         // root cannot use a previous answer for the same path.
-        let cache = if pinned {
+        let cache = if pinned && !contextual {
             ctx.userdata::<FlowHopCache>()
         } else {
             None
@@ -2333,6 +2334,27 @@ impl<'js> SgNodeRjs<'js> {
 
 #[cfg(feature = "native")]
 impl<'js> SgNodeRjs<'js> {
+    pub(crate) fn with_call_site<T>(
+        &self,
+        ctx: &Ctx<'js>,
+        site: &Self,
+        query: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        let queried = self
+            .semantic_query("get(node, { from })")
+            .map_err(|err| Exception::throw_type(ctx, &err))?;
+        let site = site
+            .semantic_query("get(node, { from })")
+            .map_err(|err| Exception::throw_type(ctx, &err))?;
+        if !Arc::ptr_eq(&queried.provider, &site.provider) {
+            return Err(Exception::throw_type(
+                ctx,
+                "get(node, { from }): the node and call must share one semantic workspace",
+            ));
+        }
+        language_javascript::at_call_site(site.file_path, site.range, query)
+    }
+
     /// The object `definition()` returns. See [`definition_value`].
     fn definition_object(
         &self,
