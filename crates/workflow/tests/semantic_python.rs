@@ -112,6 +112,112 @@ export default async function main() {
     );
 }
 
+/// A Python package and TypeScript files under `py` and `ts`; the workspace
+/// index opens them in path order, so the names pick which language the
+/// step's provider meets first.
+fn mixed(py: &str, ts: &str) -> Harness {
+    let h = Harness::new();
+    h.write(&format!("{py}/__init__.py"), "");
+    h.write(
+        &format!("{py}/db.py"),
+        "def connect(url: str) -> str:\n    return url\n",
+    );
+    h.write(
+        &format!("{py}/orders.py"),
+        &format!("from {py}.db import connect\n\nhandle = connect(\"x\")\nlabel = handle\n"),
+    );
+    h.write(
+        &format!("{ts}/db.ts"),
+        "export function connect(url: string): string {\n  return url;\n}\n",
+    );
+    h.write(
+        &format!("{ts}/orders.ts"),
+        "import { connect } from \"./db\";\n\nconst handle = connect(\"x\");\nconst label = handle;\n",
+    );
+    h
+}
+
+/// Every analysis for both languages in one step: each file's lookups go
+/// to its own language's provider.
+const MIXED: &str = r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols, dataflow, types, crawl } from "codemod/semantic";
+const where = (n) => `${n.getRoot().filename().split("/").pop()}:${n.range().start.line}`;
+export default async function main() {
+  const found = await step(forEachFile({ include: ["*/orders.py", "*/orders.ts"] }, async (file) => {
+    const analyses = {
+      python: { ...symbols("python"), ...dataflow("python"), ...types("python") },
+      typescript: { ...symbols("typescript"), ...dataflow("typescript"), ...types("typescript") },
+    };
+    const lang = file.path.endsWith(".py") ? "python" : "typescript";
+    const { definition, references, imports, uses, sources, typeOf } = analyses[lang];
+    const root = parse(file).root();
+    const call = root.find("connect($$$)");
+    const [def] = definition.get(call.field("function")) ?? [];
+    const refs = (references.get(def.nameNode ?? def.node) ?? []).map((e) => where(e.node)).sort();
+    const imported = (imports.get(root) ?? []).map((e) => e.node.getRoot().filename().split("/").pop());
+    const [kind, left, right] = lang === "python" ? ["assignment", "left", "right"] : ["variable_declarator", "name", "value"];
+    const bound = (name) => root.find({ rule: { kind, has: { field: left, regex: `^${name}$` } } });
+    const handle = bound("handle").field(left);
+    const used = (uses.get(handle) ?? []).map((e) => e.node.text());
+    const reached = [...(await crawl(sources, [bound("label").field(right)])).keys()].map((n) => n.text());
+    const label = bound("label").field(left);
+    return {
+      lang,
+      definition: `${where(def.node)} ${def.kind}`,
+      references: refs,
+      imports: imported,
+      uses: used,
+      reaches: reached.sort(),
+      type: typeOf.get(label) ?? null,
+    };
+  }));
+  return [...found.outputs].sort((a, b) => a.lang.localeCompare(b.lang));
+}
+"#;
+
+fn check_mixed(h: Harness) {
+    let report = h.start(MIXED, Value::Null);
+    let out = output(&report).unwrap();
+    let checker = std::env::var("CODEMOD_TS_API").is_ok_and(|v| !v.is_empty() && v != "off");
+    let mut expected = json!([
+        {
+            "lang": "python",
+            "definition": "db.py:0 external",
+            "references": ["db.py:0", "orders.py:0", "orders.py:2"],
+            "imports": ["db.py"],
+            "uses": ["handle"],
+            "reaches": ["\"x\"", "connect(\"x\")", "handle", "handle"],
+            "type": "str",
+        },
+        {
+            "lang": "typescript",
+            "definition": "db.ts:0 external",
+            "references": ["orders.ts:0", "orders.ts:2"],
+            "imports": ["db.ts"],
+            "uses": ["handle"],
+            "reaches": ["\"x\"", "connect(\"x\")", "handle", "handle"],
+            "type": "string",
+        }
+    ]);
+    if !checker {
+        // TypeScript types need the TypeScript 7 checker.
+        expected[1]["type"] = out[1]["type"].clone();
+    }
+    assert_eq!(out, expected);
+}
+
+#[test]
+fn one_step_with_every_analysis_for_python_then_typescript() {
+    check_mixed(mixed("shop", "web"));
+}
+
+#[test]
+fn one_step_with_every_analysis_for_typescript_then_python() {
+    check_mixed(mixed("shop", "client"));
+}
+
 fn layers() -> Harness {
     let h = Harness::new();
     h.write("app/__init__.py", "");
