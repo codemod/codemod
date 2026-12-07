@@ -42,6 +42,8 @@ mod accurate;
 mod bench;
 mod cache;
 #[cfg(test)]
+mod class_member_tests;
+#[cfg(test)]
 mod corpus_metric;
 mod dataflow;
 mod error;

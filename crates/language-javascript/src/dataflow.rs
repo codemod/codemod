@@ -273,6 +273,7 @@ pub(crate) fn facts_from_semantic(semantic: &Semantic<'_>, content: &str) -> Fil
     builder.collect_functions();
     builder.collect_bindings();
     builder.collect_expressions();
+    builder.collect_class_members();
     builder.link_callback_returns();
     builder.finish()
 }
@@ -1854,6 +1855,164 @@ impl<'s, 'a> Builder<'s, 'a> {
             }
         }
         field
+    }
+
+    /// Class member declarations, the class each `this` is an instance of,
+    /// and the class a binding's declared type names. Runs after the
+    /// bindings and expressions are known.
+    fn collect_class_members(&mut self) {
+        let nodes = self.semantic.nodes();
+        for node in nodes.iter() {
+            let id = node.id();
+            match node.kind() {
+                AstKind::MethodDefinition(method) => {
+                    self.class_member(id, &method.key, language_core::SymbolKind::Method);
+                }
+                AstKind::PropertyDefinition(property) => {
+                    self.class_member(id, &property.key, language_core::SymbolKind::Property);
+                }
+                AstKind::AccessorProperty(property) => {
+                    self.class_member(id, &property.key, language_core::SymbolKind::Property);
+                }
+                AstKind::FormalParameter(parameter) => {
+                    if let Some(ident) = parameter.pattern.get_binding_identifier() {
+                        if parameter.accessibility.is_some()
+                            || parameter.readonly
+                            || parameter.r#override
+                        {
+                            self.parameter_property(id, &ident.name, ident.span);
+                        }
+                        self.type_name(ident.symbol_id(), &parameter.pattern);
+                    }
+                }
+                AstKind::VariableDeclarator(declarator) => {
+                    if let Some(ident) = declarator.id.get_binding_identifier() {
+                        self.type_name(ident.symbol_id(), &declarator.id);
+                    }
+                }
+                AstKind::ThisExpression(this) => {
+                    if let Some(class_span) = self.class_of_this(id) {
+                        let this = self.node(this.span);
+                        let class = self.node(class_span);
+                        self.flow.this_class.insert(this, class);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn enclosing_class(&self, id: NodeId) -> Option<Span> {
+        self.semantic
+            .nodes()
+            .ancestors(id)
+            .find_map(|a| match a.kind() {
+                AstKind::Class(class) => Some(class.span),
+                _ => None,
+            })
+    }
+
+    fn push_class_member(
+        &mut self,
+        class_span: Span,
+        name: &str,
+        range: ByteRange,
+        kind: language_core::SymbolKind,
+    ) {
+        let class = self.node(class_span);
+        let name = self.intern(name);
+        self.flow
+            .class_members
+            .entry(class)
+            .or_default()
+            .push(ClassMemberFact { name, range, kind });
+    }
+
+    fn class_member(&mut self, id: NodeId, key: &PropertyKey<'a>, kind: language_core::SymbolKind) {
+        let (Some(name), Some(class_span)) = (class_key(key), self.enclosing_class(id)) else {
+            return;
+        };
+        self.push_class_member(class_span, &name, range_of(key.span()), kind);
+    }
+
+    /// `constructor(private repo: Repo)`: `repo` is a property too.
+    fn parameter_property(&mut self, id: NodeId, name: &str, span: Span) {
+        let nodes = self.semantic.nodes();
+        let in_constructor = nodes
+            .ancestors(id)
+            .find_map(|a| match a.kind() {
+                AstKind::Function(_) => Some(matches!(
+                    nodes.parent_kind(a.id()),
+                    AstKind::MethodDefinition(method)
+                        if method.kind == MethodDefinitionKind::Constructor
+                )),
+                _ => None,
+            })
+            .unwrap_or(false);
+        if !in_constructor {
+            return;
+        }
+        if let Some(class_span) = self.enclosing_class(id) {
+            // The binding's span can take in its type annotation.
+            let name_end = (span.start + name.len() as u32).min(span.end);
+            self.push_class_member(
+                class_span,
+                name,
+                ByteRange::new(span.start, name_end),
+                language_core::SymbolKind::Property,
+            );
+        }
+    }
+
+    /// `other: Svc`: record the binding `Svc` names.
+    fn type_name(&mut self, symbol: SymbolId, pattern: &BindingPattern<'a>) {
+        let Some(annotation) = &pattern.type_annotation else {
+            return;
+        };
+        let TSType::TSTypeReference(reference) = &annotation.type_annotation else {
+            return;
+        };
+        let TSTypeName::IdentifierReference(type_ident) = &reference.type_name else {
+            return;
+        };
+        if let (Some(binding), Some(named)) =
+            (self.binding_for_symbol(symbol), self.binding_of(type_ident))
+        {
+            self.flow.type_names.insert(binding, named);
+        }
+    }
+
+    /// The class a `this` is an instance of: the class around the method,
+    /// accessor, field initializer or static block it is in, looking
+    /// through arrow functions. None in a plain `function`, an object
+    /// literal's method, or outside any class.
+    fn class_of_this(&self, id: NodeId) -> Option<Span> {
+        let nodes = self.semantic.nodes();
+        let mut owned = false;
+        for ancestor in nodes.ancestors(id).filter(|a| a.id() != id) {
+            match ancestor.kind() {
+                AstKind::ArrowFunctionExpression(_) => {}
+                AstKind::Function(_) => {
+                    if owned {
+                        continue;
+                    }
+                    if matches!(
+                        nodes.parent_kind(ancestor.id()),
+                        AstKind::MethodDefinition(_)
+                    ) {
+                        owned = true;
+                    } else {
+                        return None;
+                    }
+                }
+                AstKind::PropertyDefinition(_)
+                | AstKind::AccessorProperty(_)
+                | AstKind::StaticBlock(_) => owned = true,
+                AstKind::Class(class) => return owned.then_some(class.span),
+                _ => {}
+            }
+        }
+        None
     }
 
     fn link_return(&mut self, from: NodeId, index: u32) {

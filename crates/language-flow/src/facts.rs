@@ -97,6 +97,19 @@ pub struct MutationFact {
     pub function: Option<u32>,
 }
 
+/// A member a class declares.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClassMemberFact {
+    /// `m`, or `#m` for a private member.
+    pub name: Name,
+    /// Where the name is written: the key, or the parameter's name for
+    /// `constructor(private repo: Repo)`.
+    pub range: ByteRange,
+    /// `Method` for methods, accessors and the constructor, `Property` for
+    /// fields and parameter properties.
+    pub kind: language_core::SymbolKind,
+}
+
 /// An import binding.
 #[derive(Debug, Clone)]
 pub struct ImportFact {
@@ -137,6 +150,22 @@ pub struct FileFlow {
     /// The key of a `property` edge into a destructured binding:
     /// `const { f: g } = o` gives (o, g) -> "f".
     pub property_keys: FxHashMap<(u32, u32), String>,
+    /// Class node -> the members it declares: methods, accessors, fields
+    /// (with or without a value) and constructor parameter properties, each
+    /// with where its name is written. References and definition of a
+    /// member read these; [`FileFlow::class_methods`] and
+    /// [`FileFlow::class_fields`] are what calls and values go through.
+    pub class_members: FxHashMap<u32, Vec<ClassMemberFact>>,
+    /// A `this` node -> the class whose instance it is. Only `this` that
+    /// lexically belongs to a class body is here: inside a method, an
+    /// accessor, a field initializer or a static block, and arrow functions
+    /// within them. Not inside a nested `function` or an object literal's
+    /// method, whose `this` is their own.
+    pub this_class: FxHashMap<u32, u32>,
+    /// A binding -> the binding its declared type names (`other: Svc` gives
+    /// `other` -> `Svc`). Member lookups read it to find the class an
+    /// annotated parameter or variable is an instance of; calls do not.
+    pub type_names: FxHashMap<u32, u32>,
     /// Class node -> its `extends` expression's node.
     pub class_extends: FxHashMap<u32, u32>,
     /// `super` in `super(…)` and `super.m(…)`.
@@ -258,6 +287,14 @@ impl FileFlow {
             + lists(&self.object_members)
             + lists(&self.class_methods)
             + lists(&self.class_fields)
+            + map(self.class_members.capacity(), 32)
+            + self
+                .class_members
+                .values()
+                .map(|list| list.capacity() * size_of::<ClassMemberFact>())
+                .sum::<usize>()
+            + map(self.this_class.capacity(), 8)
+            + map(self.type_names.capacity(), 8)
             + map(self.model_edges.capacity(), 8)
             + map(self.not_values.capacity(), 8)
             + names.iter().map(|name| name.len() + 16).sum::<usize>()

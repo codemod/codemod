@@ -86,6 +86,14 @@ jssg_test! {
 }
 
 jssg_test! {
+    name: class_members,
+    fixture: "typescript/class_members",
+    codemod: "ts_class_members.js",
+    targets: ["svc.ts", "other.ts"],
+    scope: workspace,
+}
+
+jssg_test! {
     name: callees_through_returned_values,
     fixture: "typescript/returns",
     codemod: "ts_returns.js",

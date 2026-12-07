@@ -782,9 +782,13 @@ impl AccurateAnalyzer {
             )));
         }
 
-        // `knex(t).whereRaw`, `new Model(d).save`: the member of what the
-        // call returns or constructs.
-        if let Some(member) = flow_query::member_of_call_result(self, &canonical, range) {
+        // `this.x`, `svc.x`, `super.x`: the class member the receiver's
+        // class declares, or inherits.
+        let member = flow_query::class_member_definition(self, &canonical, range)
+            // `knex(t).whereRaw`, `new Model(d).save`: the member of what the
+            // call returns or constructs.
+            .or_else(|| flow_query::member_of_call_result(self, &canonical, range));
+        if let Some(member) = member {
             let kind = if member.path == canonical {
                 DefinitionKind::Local
             } else {
@@ -997,6 +1001,23 @@ impl AccurateAnalyzer {
                         }
                     }
                 }
+            }
+        }
+
+        // A class member's name (a parameter property is also a parameter):
+        // `this.x` in the class and its subclasses, and `recv.x` where the
+        // receiver is known to be an instance.
+        if let Some(members) = flow_query::class_member_references(self, &canonical, range) {
+            for (path, use_range) in members.uses {
+                files_map
+                    .entry(path.clone())
+                    .or_default()
+                    .push(SymbolLocation::new(
+                        path,
+                        use_range,
+                        members.kind,
+                        members.name.clone(),
+                    ));
             }
         }
 

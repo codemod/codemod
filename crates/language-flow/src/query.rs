@@ -4,7 +4,7 @@
 //! modules: an imported callee is resolved by the host, which is the same
 //! import/re-export resolution that answers go-to-definition.
 
-use crate::facts::{Accessor, CallFact, CalleeFact, FileFlow, Name};
+use crate::facts::{Accessor, CallFact, CalleeFact, ClassMemberFact, FileFlow, Name};
 use crate::once::BuildOnce;
 use language_core::{
     ByteRange, CallEdgeKind, CallGraphDirection, CallGraphEntry, CallGraphFile, CallGraphOptions,
@@ -844,6 +844,339 @@ pub fn member_of_call_result(
         1 => declarations.pop(),
         _ => None,
     }
+}
+
+/// A class member declaration a member access lands on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DeclaredMember {
+    path: PathBuf,
+    class: u32,
+    fact: ClassMemberFact,
+}
+
+/// The member expression whose property is at `name_range` (`x` or `#x`
+/// in `this.x`, `svc.x`, `this.#x`): its node, its object's node, and the
+/// name as the class declares it (`#x` for a private member).
+fn member_access_at(
+    flow: &FileFlow,
+    content: &str,
+    name_range: ByteRange,
+) -> Option<(u32, u32, String)> {
+    let (start, end) = (name_range.start as usize, name_range.end as usize);
+    let text = content.get(start..end)?;
+    let (bare, private) = match text.strip_prefix('#') {
+        Some(bare) => (bare, true),
+        None => (text, content.get(..start)?.ends_with('#')),
+    };
+    if bare.is_empty() {
+        return None;
+    }
+    let member = flow.nodes.iter().position(|node| {
+        node.kind == FlowNodeKind::Member
+            && node.range.end == name_range.end
+            && node.range.start < name_range.start
+            && node.name.as_deref() == Some(bare)
+    })? as u32;
+    // `a.x`, `a.#x`; not `a["x"]`, whose object comes in as an element.
+    let object = flow.in_edges[member as usize]
+        .iter()
+        .find(|(_, edge)| *edge == FlowEdgeKind::Property)
+        .map(|(object, _)| *object)?;
+    let name = if private {
+        format!("#{bare}")
+    } else {
+        bare.to_string()
+    };
+    Some((member, object, name))
+}
+
+/// The bindings whose declared types name what `start` may hold
+/// (`other: Svc`), through local aliases.
+fn declared_type_names(flow: &FileFlow, start: u32) -> Vec<u32> {
+    let mut seen = HashSet::new();
+    let mut stack = vec![start];
+    let mut found = Vec::new();
+    while let Some(current) = stack.pop() {
+        if !seen.insert(current) {
+            continue;
+        }
+        if let Some(&named) = flow.type_names.get(&current) {
+            found.push(named);
+        }
+        for &(source, edge) in &flow.in_edges[current as usize] {
+            if matches!(
+                edge,
+                FlowEdgeKind::Read | FlowEdgeKind::Assign | FlowEdgeKind::Alias
+            ) {
+                stack.push(source);
+            }
+        }
+    }
+    found
+}
+
+/// The classes the object of a member access is an instance of (or is,
+/// for a static access): `this` in a class body, `super`, a `new C()`,
+/// what holds one, a parameter or variable declared as `C`, the class
+/// itself.
+fn receiver_classes(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    member: u32,
+    object: u32,
+) -> Vec<(PathBuf, Arc<FileFlow>, u32)> {
+    if flow.nodes[object as usize].kind == FlowNodeKind::This {
+        return flow
+            .this_class
+            .get(&object)
+            .map(|class| vec![(path.to_path_buf(), Arc::clone(flow), *class)])
+            .unwrap_or_default();
+    }
+    if flow.super_nodes.contains(&object) {
+        return match flow.class_of(flow.nodes[member as usize].function) {
+            Some(class) => parent_classes(host, path, flow, class),
+            None => Vec::new(),
+        };
+    }
+    let mut seen = HashSet::new();
+    let mut found = Vec::new();
+    origins(host, path, flow, object, &mut seen, &mut found);
+    for named in declared_type_names(flow, object) {
+        origins(host, path, flow, named, &mut seen, &mut found);
+    }
+    let mut classes: Vec<(PathBuf, Arc<FileFlow>, u32)> = Vec::new();
+    let mut push = |found_path: &PathBuf, found_flow: &Arc<FileFlow>, class: u32| {
+        if !classes
+            .iter()
+            .any(|(p, _, c)| p == found_path && *c == class)
+        {
+            classes.push((found_path.clone(), Arc::clone(found_flow), class));
+        }
+    };
+    for origin in &found {
+        let Origin::Node(origin_path, origin_flow, node) = origin else {
+            continue;
+        };
+        match origin_flow.nodes[*node as usize].kind {
+            FlowNodeKind::Class => push(origin_path, origin_flow, *node),
+            // `new C()`, or `C()` where calling a class makes an instance.
+            FlowNodeKind::Call => {
+                let callee = origin_flow
+                    .call_by_node
+                    .get(node)
+                    .map(|call| &origin_flow.calls[*call as usize])
+                    .filter(|call| !call.is_jsx)
+                    .and_then(|call| match call.callee {
+                        CalleeFact::Node(callee) => Some(callee),
+                        CalleeFact::Member { .. } => None,
+                    });
+                let Some(callee) = callee else {
+                    continue;
+                };
+                let mut callee_origins = Vec::new();
+                origins(
+                    host,
+                    origin_path,
+                    origin_flow,
+                    callee,
+                    &mut HashSet::new(),
+                    &mut callee_origins,
+                );
+                for class in &callee_origins {
+                    if let Origin::Node(class_path, class_flow, class_node) = class {
+                        if class_flow.nodes[*class_node as usize].kind == FlowNodeKind::Class {
+                            push(class_path, class_flow, *class_node);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    classes
+}
+
+/// The declarations of `name` in a class, else in the nearest class up its
+/// `extends` chain that declares it.
+fn declared_members(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    class: u32,
+    name: &str,
+    depth: u32,
+    out: &mut Vec<DeclaredMember>,
+) {
+    let own: Vec<&ClassMemberFact> = flow
+        .class_members
+        .get(&class)
+        .into_iter()
+        .flatten()
+        .filter(|member| &*member.name == name)
+        .collect();
+    if !own.is_empty() {
+        for fact in own {
+            let declared = DeclaredMember {
+                path: path.to_path_buf(),
+                class,
+                fact: fact.clone(),
+            };
+            if !out.contains(&declared) {
+                out.push(declared);
+            }
+        }
+        return;
+    }
+    if depth >= MAX_CLASS_DEPTH {
+        return;
+    }
+    for (parent_path, parent_flow, parent) in parent_classes(host, path, flow, class) {
+        declared_members(
+            host,
+            &parent_path,
+            &parent_flow,
+            parent,
+            name,
+            depth + 1,
+            out,
+        );
+    }
+}
+
+/// What a member access means: the class member declarations `name` has on
+/// the receiver's classes.
+fn member_access_targets(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    member: u32,
+    object: u32,
+    name: &str,
+) -> Vec<DeclaredMember> {
+    let mut out = Vec::new();
+    for (class_path, class_flow, class) in receiver_classes(host, path, flow, member, object) {
+        declared_members(host, &class_path, &class_flow, class, name, 0, &mut out);
+    }
+    out
+}
+
+/// The class member declaration the property at `name_range` means
+/// (`this.x`, `svc.x` where `svc` holds a `new Svc()` or is declared
+/// `Svc`, `super.x`): the member of the receiver's class, or of the
+/// nearest class up its `extends` chain that declares it. For a getter and
+/// setter pair, the first in the source. None when the receiver's class is
+/// not known, or it could be more than one class.
+pub fn class_member_definition(
+    host: &dyn FlowHost,
+    path: &Path,
+    name_range: ByteRange,
+) -> Option<MemberDeclaration> {
+    let flow = host.flow(path)?;
+    let content = host.content(path)?;
+    let (member, object, name) = member_access_at(&flow, &content, name_range)?;
+    let mut targets = member_access_targets(host, path, &flow, member, object, &name);
+    let first = targets.first()?;
+    if targets
+        .iter()
+        .any(|t| t.path != first.path || t.class != first.class)
+    {
+        return None;
+    }
+    targets.sort_by_key(|t| t.fact.range.start);
+    let target = targets.swap_remove(0);
+    Some(MemberDeclaration {
+        path: target.path,
+        range: target.fact.range,
+        name: Some(target.fact.name.to_string()),
+        kind: target.fact.kind,
+    })
+}
+
+/// The member declared at `range` (its name, or inside it): the class and
+/// the declaration.
+fn class_member_declared_at(flow: &FileFlow, range: ByteRange) -> Option<(u32, ClassMemberFact)> {
+    flow.class_members.iter().find_map(|(class, members)| {
+        members
+            .iter()
+            .find(|member| range.is_within(&member.range))
+            .map(|member| (*class, member.clone()))
+    })
+}
+
+/// Uses of the class member whose name is at `range` (a method, accessor,
+/// field or constructor parameter property): every `this.x` in the class
+/// and its subclasses, and `recv.x` anywhere in the workspace where the
+/// receiver is known to be the class or a subclass (see
+/// [class_member_definition]). Each use is the property name's range.
+/// None when `range` is not on a class member's name.
+pub fn class_member_references(
+    host: &dyn FlowHost,
+    path: &Path,
+    range: ByteRange,
+) -> Option<MemberReferences> {
+    let flow = host.flow(path)?;
+    let (class, declared) = class_member_declared_at(&flow, range)?;
+    let target = DeclaredMember {
+        path: path.to_path_buf(),
+        class,
+        fact: declared.clone(),
+    };
+    let private = declared.name.starts_with('#');
+    let bare = declared.name.trim_start_matches('#');
+    let mut found = Vec::new();
+    for file in host.workspace_files() {
+        let Some(content) = host.content(&file) else {
+            continue;
+        };
+        if !content.contains(bare) {
+            continue;
+        }
+        let Some(file_flow) = host.flow(&file) else {
+            continue;
+        };
+        for node in &file_flow.nodes {
+            if node.kind != FlowNodeKind::Member || node.name.as_deref() != Some(bare) {
+                continue;
+            }
+            let end = node.range.end;
+            let Some(start) = end.checked_sub(bare.len() as u32) else {
+                continue;
+            };
+            let name_range = ByteRange::new(start, end);
+            let Some((member, object, name)) = member_access_at(&file_flow, &content, name_range)
+            else {
+                continue;
+            };
+            if name != *declared.name {
+                continue;
+            }
+            let targets = member_access_targets(host, &file, &file_flow, member, object, &name);
+            if targets.contains(&target) {
+                // `#x` is one name in the syntax tree.
+                let start = if private { start - 1 } else { start };
+                let site = (file.clone(), ByteRange::new(start, end));
+                if !found.contains(&site) {
+                    found.push(site);
+                }
+            }
+        }
+    }
+    Some(MemberReferences {
+        name: declared.name.to_string(),
+        kind: declared.kind,
+        uses: found,
+    })
+}
+
+/// The uses [class_member_references] finds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemberReferences {
+    /// The member's name as declared (`#x` for a private member).
+    pub name: String,
+    pub kind: language_core::SymbolKind,
+    /// (file, the property name's range) for each use.
+    pub uses: Vec<(PathBuf, ByteRange)>,
 }
 
 /// Classes deeper than this in an `extends` chain are not looked at.

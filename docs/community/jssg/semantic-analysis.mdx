@@ -199,6 +199,14 @@ instance, through imports in workspace scope) or the class `new` builds, and lan
 member's declaration. When the return can't be worked out, or could be more than one declaration,
 there is no edge.
 
+**Class members.** On a JS/TS class field, method, getter or setter, or constructor parameter
+property (`constructor(private repo: Repo)`), `references.get()` finds its `this.x` uses in the
+class (methods, accessors, field initializers and arrow functions in them) and in subclasses that
+inherit it, plus `s.x` where `s` is known to be an instance: `const s = new Svc()`, a parameter
+declared `other: Svc`, or `new Sub().x`. `this` inside a nested `function` or an object literal's
+method isn't the instance, so those uses aren't counted. On such a use, `definition.get()` lands
+on the member, or on the inherited one a subclass's `this.x` means.
+
 In workspace scope, `references.get()` on an exported declaration also finds uses in files that
 import it through barrels, plus the source-side name of each named re-export (`a` in
 `export { a as b } from "./a"`). An `export *` is followed but has no edge of its own. On a name

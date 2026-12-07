@@ -189,7 +189,9 @@ declare module "codemod:semantic" {
      * statement), `nameNode` its name, `exportName` how its module exports it.
      * On the property of a call's result (`knex(t).whereRaw`,
      * `new Model(d).save`), the member of what the call returns or builds,
-     * when there is exactly one.
+     * when there is exactly one. On `this.x` in a class body, or `s.x` where
+     * `s` holds a `new Svc()` or is declared `Svc`, the class member (or the
+     * inherited one it means).
      *
      * @example
      * ```ts
@@ -208,7 +210,9 @@ declare module "codemod:semantic" {
     /**
      * Every use of the name, one edge per reference, across files in
      * workspace scope. At a use (`add` in `add(1, 2)`), the uses of the
-     * declaration it names.
+     * declaration it names. On a class member (field, method, accessor or
+     * constructor parameter property), its `this.x` uses in the class and
+     * its subclasses and `s.x` where `s` is known to be an instance.
      */
     references: Lookup<SgNode, SgNode>;
     /**

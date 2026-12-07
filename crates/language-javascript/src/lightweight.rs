@@ -157,9 +157,13 @@ impl LightweightAnalyzer {
             )));
         }
 
-        // `make().method`, `new C().method`: the member of what the call
-        // returns or constructs, in this file (imports do not resolve here).
-        if let Some(member) = flow_query::member_of_call_result(self, file_path, range) {
+        // `this.x`, `svc.x`: the class member the receiver's class declares
+        // or inherits; `make().method`, `new C().method`: the member of what
+        // the call returns or constructs. In this file (imports do not
+        // resolve here).
+        let member = flow_query::class_member_definition(self, file_path, range)
+            .or_else(|| flow_query::member_of_call_result(self, file_path, range));
+        if let Some(member) = member {
             return Ok(Some(DefinitionResult::new(
                 SymbolLocation::new(
                     member.path,
@@ -248,6 +252,22 @@ impl LightweightAnalyzer {
                         }
                     }
                 }
+            }
+        }
+
+        // A class member's name: `this.x` and `recv.x` uses in the files
+        // processed so far.
+        if let Some(members) = flow_query::class_member_references(self, file_path, range) {
+            for (path, use_range) in members.uses {
+                files_map
+                    .entry(path.clone())
+                    .or_default()
+                    .push(SymbolLocation::new(
+                        path,
+                        use_range,
+                        members.kind,
+                        members.name.clone(),
+                    ));
             }
         }
 
