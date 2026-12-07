@@ -70,10 +70,10 @@ export async function callbackExamples(): Promise<void> {
     const failed: string | undefined = run.failures[0]?.error;
     void [first, failed, run.diff()];
   }
-  // @ts-expect-error semanticAnalysis was removed: lookups always see the target
   await runCallback("src/migrate.ts", {
     target: {},
     language: "typescript",
+    // @ts-expect-error semanticAnalysis was removed: lookups always see the target
     semanticAnalysis: "none",
   });
   // @ts-expect-error language is required
