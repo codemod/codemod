@@ -111,7 +111,51 @@ pub(crate) struct Built {
 }
 
 /// Facts for `path` (a file rust-analyzer knows).
-pub(crate) fn build(workspace: &RaWorkspace, path: &Path) -> Option<Built> {
+pub(crate) fn build(workspace: &RaWorkspace, path: &Path, root: &Path) -> Option<Built> {
+    let mut built = build_view(workspace, path)?;
+    let views = workspace.conditional_views(root);
+    if !views.is_empty() && !built.flow.calls.is_empty() {
+        let indices: FxHashMap<_, _> = built
+            .flow
+            .calls
+            .iter()
+            .enumerate()
+            .map(|(index, call)| (call.range, index))
+            .collect();
+        for view in views.iter() {
+            if let Some(other) = build_view(view, path) {
+                built.merge_calls(&indices, other);
+            }
+        }
+    }
+    Some(built)
+}
+
+impl Built {
+    fn merge_calls(&mut self, indices: &FxHashMap<ByteRange, usize>, other: Self) {
+        for (index, targets) in other.resolved.calls.into_iter().enumerate() {
+            let Some(&original) = indices.get(&other.flow.calls[index].range) else {
+                continue;
+            };
+            if let Some(targets) = targets.filter(|targets| !targets.is_empty()) {
+                let all = self.resolved.calls[original].get_or_insert_with(Vec::new);
+                for target in targets {
+                    if !all.iter().any(|old| old.0 == target.0 && old.1 == target.1) {
+                        all.push(target);
+                    }
+                }
+            }
+            if let Some(declaration) = other.resolved.declarations.get(&index) {
+                self.resolved
+                    .declarations
+                    .entry(original)
+                    .or_insert_with(|| declaration.clone());
+            }
+        }
+    }
+}
+
+fn build_view(workspace: &RaWorkspace, path: &Path) -> Option<Built> {
     let file_id = workspace.file_id(path)?;
     workspace.with_db(|db| build_in(db, workspace, file_id, path))
 }

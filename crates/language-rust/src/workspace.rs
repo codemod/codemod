@@ -2,6 +2,7 @@
 //! project (or, without one, from the `.rs` files as standalone files), with
 //! file texts kept in step with what the codemod sees.
 
+use crate::cfg_views::ConditionalFile;
 use parking_lot::{Mutex, RwLock};
 use ra_ap_ide::{AnalysisHost, FileId};
 use ra_ap_ide_db::{base_db::SourceDatabase, RootDatabase};
@@ -39,6 +40,10 @@ pub(crate) struct RaWorkspace {
     by_id: RwLock<FxHashMap<FileId, PathBuf>>,
     /// The files of the workspace's own crates (not dependencies, not std).
     local: RwLock<Vec<PathBuf>>,
+    project: Option<(ProjectWorkspace, LoadedAs)>,
+    conditional: Mutex<Option<Arc<Vec<Self>>>>,
+    /// Working texts, to replay into a newly constructed conditional view.
+    updates: RwLock<FxHashMap<PathBuf, Arc<str>>>,
 }
 
 fn cargo_config(no_deps: bool) -> CargoConfig {
@@ -129,12 +134,8 @@ impl RaWorkspace {
                         }
                         _ => LoadedAs::Cargo,
                     };
-                    match ra_ap_load_cargo::load_workspace(
-                        workspace,
-                        &config.extra_env,
-                        &load_config(),
-                    ) {
-                        Ok((db, vfs, _)) => return Ok(Self::new(db, vfs, root, loaded_as)),
+                    match Self::load_project(workspace, root, loaded_as) {
+                        Ok(workspace) => return Ok(workspace),
                         Err(e) => log::debug!("rust-analyzer: loading {root:?} failed: {e}"),
                     }
                 }
@@ -146,14 +147,8 @@ impl RaWorkspace {
                 if let Some(project) = crate::manifest_graph::project(Path::new(path.as_str())) {
                     let config = cargo_config(true);
                     let workspace = ProjectWorkspace::load_inline(project, &config, &progress);
-                    match ra_ap_load_cargo::load_workspace(
-                        workspace,
-                        &config.extra_env,
-                        &load_config(),
-                    ) {
-                        Ok((db, vfs, _)) => {
-                            return Ok(Self::new(db, vfs, root, LoadedAs::Manifests))
-                        }
+                    match Self::load_project(workspace, root, LoadedAs::Manifests) {
+                        Ok(workspace) => return Ok(workspace),
                         Err(e) => {
                             log::debug!("rust-analyzer: loading manifests for {root:?} failed: {e}")
                         }
@@ -178,10 +173,23 @@ impl RaWorkspace {
             return Err(format!("no Rust files to analyze under {}", root.display()));
         };
         // One detached workspace holds all the files.
-        let (db, vfs, _) =
-            ra_ap_load_cargo::load_workspace(first, &config.extra_env, &load_config())
-                .map_err(|e| e.to_string())?;
-        Ok(Self::new(db, vfs, root, LoadedAs::Detached))
+        Self::load_project(first, root, LoadedAs::Detached)
+    }
+
+    fn load_project(
+        project: ProjectWorkspace,
+        root: &Path,
+        loaded_as: LoadedAs,
+    ) -> Result<Self, String> {
+        let (db, vfs, _) = ra_ap_load_cargo::load_workspace(
+            project.clone(),
+            &FxHashMap::default(),
+            &load_config(),
+        )
+        .map_err(|e| e.to_string())?;
+        let mut workspace = Self::new(db, vfs, root, loaded_as);
+        workspace.project = Some((project, loaded_as));
+        Ok(workspace)
     }
 
     fn new(db: RootDatabase, vfs: Vfs, root: &Path, loaded_as: LoadedAs) -> Self {
@@ -210,7 +218,68 @@ impl RaWorkspace {
             paths: RwLock::new(paths),
             by_id: RwLock::new(by_id),
             local: RwLock::new(local),
+            project: None,
+            conditional: Mutex::new(None),
+            updates: RwLock::default(),
         }
+    }
+
+    /// Additional name-resolution views, built once per input version without
+    /// running Cargo again or changing the checkout or its original symbols.
+    pub(crate) fn conditional_views(&self, root: &Path) -> Arc<Vec<Self>> {
+        let mut cached = self.conditional.lock();
+        Arc::clone(cached.get_or_insert_with(|| Arc::new(self.load_conditional_views(root))))
+    }
+
+    fn load_conditional_views(&self, root: &Path) -> Vec<Self> {
+        let Some((project, loaded_as)) = &self.project else {
+            return Vec::new();
+        };
+        let files: Vec<_> = self
+            .local_files()
+            .into_iter()
+            .filter_map(|path| {
+                // Use the original bytes for each view, including pending edits.
+                ConditionalFile::parse(&self.text(&path)?).map(|file| (path, file))
+            })
+            .collect();
+        let count = files
+            .iter()
+            .map(|(_, file)| file.view_count())
+            .max()
+            .unwrap_or(0);
+        let updates = self.updates.read();
+        (0..count)
+            .filter_map(|index| {
+                let (db, vfs, _) = match ra_ap_load_cargo::load_workspace(
+                    project.clone(),
+                    &FxHashMap::default(),
+                    &load_config(),
+                ) {
+                    Ok(loaded) => loaded,
+                    Err(e) => {
+                        log::debug!(
+                            "rust-analyzer: loading conditional view of {root:?} failed: {e}"
+                        );
+                        return None;
+                    }
+                };
+                let view = Self::new(db, vfs, root, *loaded_as);
+                let mut change = ra_ap_hir::ChangeWithProcMacros::default();
+                for (path, text) in updates.iter() {
+                    if let Some(id) = view.file_id(path) {
+                        change.change_file(id, Some(text.to_string()));
+                    }
+                }
+                for (path, file) in &files {
+                    if let Some(id) = view.file_id(path) {
+                        change.change_file(id, Some(file.view(index)));
+                    }
+                }
+                view.host.lock().apply_change(change);
+                Some(view)
+            })
+            .collect()
     }
 
     /// A database to query, for this thread.
@@ -276,6 +345,7 @@ impl RaWorkspace {
     /// Make rust-analyzer see `text` for `path` (the file as the step
     /// started, which in a dry run differs from the disk).
     pub(crate) fn set_text(&self, path: &Path, text: &str) {
+        let mut conditional = self.conditional.lock();
         let Some(file_id) = self.file_id(path) else {
             return;
         };
@@ -285,6 +355,10 @@ impl RaWorkspace {
         let mut change = ra_ap_hir::ChangeWithProcMacros::default();
         change.change_file(file_id, Some(text.to_string()));
         self.host.lock().apply_change(change);
+        self.updates
+            .write()
+            .insert(path.to_path_buf(), Arc::from(text));
+        *conditional = None;
     }
 
     /// The `VfsPath` of a path, for messages.

@@ -132,7 +132,11 @@ impl RsFlow {
         }
         let workspace = self.workspace(path).ok()?;
         let ws = workspace.as_ref().as_ref().ok()?;
-        let built = Arc::new(facts::build(ws, path)?);
+        let root = self
+            .root
+            .as_deref()
+            .unwrap_or_else(|| path.parent().unwrap_or(path));
+        let built = Arc::new(facts::build(ws, path, root)?);
         self.files
             .write()
             .entry(path.to_path_buf())
