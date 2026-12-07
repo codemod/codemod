@@ -96,8 +96,14 @@ pub async fn run_callback_file(request: CallbackFileRequest) -> Result<CallbackF
         default_language: language.clone(),
         semantic_provider,
         // The file's text as the callback found it, for `commitChanges()`.
+        // The file may not be on disk, so nothing canonicalizes the path a
+        // commit asks for: match it under the target as given and as resolved
+        // (`/var` is `/private/var` on macOS).
         pending_files: Some({
-            let file = [target.join(&path), dunce::simplified(&target).join(&path)];
+            let mut file = vec![target.join(&path), dunce::simplified(&target).join(&path)];
+            if let Ok(resolved) = dunce::canonicalize(&target) {
+                file.push(resolved.join(&path));
+            }
             let base = text.clone();
             PendingFiles::with_base(move |asked| {
                 file.iter()
