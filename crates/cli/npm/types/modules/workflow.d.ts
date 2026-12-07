@@ -1161,8 +1161,8 @@ declare module "codemod:workflow" {
   }
 
   /**
-   * Keeps edits in any file of the target (from `node.replace()`,
-   * `codemod/ast-edit`, or a lookup's nodes) and whole-file changes
+   * Keeps edits in any file of the target (from `node.replace()`
+   * or a lookup's nodes) and whole-file changes
    * (`createFile`, `moveFile`, `deleteFile` from `codemod/files`) for the
    * end of the step. A commit is all or nothing: an overlap, a new syntax
    * error, an edit to a file it deletes, a missing file or a path outside the
@@ -1209,8 +1209,8 @@ declare module "codemod:workflow" {
   ): void;
 
   /**
-   * What `commitChanges()` takes: an `Edit` from `codemod/ast-grep` or
-   * `codemod/ast-edit`, or a `FileChange` from `createFile`, `moveFile` or
+   * What `commitChanges()` takes: an `Edit` from `codemod/ast-grep`, or a
+   * `FileChange` from `createFile`, `moveFile` or
    * `deleteFile` in `codemod/files`.
    *
    * @experimental

@@ -344,22 +344,20 @@ check(
   `${show(imported.output ?? imported.error)}`,
 );
 
-// --- 2. dry run with an astEdit change returns a diff and writes nothing
-const astEditCode = `
+// --- 2. dry run with an edit returns a diff and writes nothing
+const editCode = `
 return await workflow.step("console.log -> logger.info", workflow.forEachFile("src/**/*.ts", (file) => {
   const root = astGrep.parse(file).root();
   const calls = root.findAll({ rule: { pattern: "console.log($$$ARGS)" } });
   if (!calls.length) return;
-  const { name, edit } = astEdit.ensureImport(root, { from: "./logger", name: "logger" });
-  const edits = calls.map((call) => astEdit.replace(call, astEdit.code(name + ".info($$$ARGS)")));
-  if (edit) edits.push(edit);
+  const edits = calls.map((call) => call.replace("logger.info" + call.field("arguments").text()));
   file.write(root.commitEdits(edits));
   return { path: file.path, calls: calls.length };
 }));`;
-const dry = await call("execute", { target: fx, code: astEditCode });
+const dry = await call("execute", { target: fx, code: editCode });
 const onDisk = readFileSync(join(fx, "src/log.ts"), "utf8");
 check(
-  "execute (dry run): astEdit change returns a diff, writes nothing",
+  "execute (dry run): an edit returns a diff, writes nothing",
   dry.status === "succeeded" &&
     dry.diff?.files?.some((f) => f.path === "src/log.ts") &&
     onDisk.includes("console.log") &&
@@ -370,7 +368,7 @@ check(
 // --- 3. the same with apply: true on a scratch copy
 const fxApply = join(scratch, "fx-apply");
 cpSync(fx, fxApply, { recursive: true });
-const applied = await call("execute", { target: fxApply, code: astEditCode, apply: true });
+const applied = await call("execute", { target: fxApply, code: editCode, apply: true });
 const after = readFileSync(join(fxApply, "src/log.ts"), "utf8");
 check(
   "execute (apply: true): the change is written",

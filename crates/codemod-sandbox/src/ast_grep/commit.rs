@@ -242,7 +242,7 @@ fn read_request<'js>(
             None => {
                 let edit = JsEdit::from_js(ctx, item.clone()).map_err(|_| {
                     format!(
-                        "item {index} is not an edit (node.replace(), codemod/ast-edit) or a file change (createFile, moveFile, deleteFile from codemod/files)"
+                        "item {index} is not an edit (node.replace()) or a file change (createFile, moveFile, deleteFile from codemod/files)"
                     )
                 })?;
                 let Some(file) = edit.file().map(str::to_string) else {
