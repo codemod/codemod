@@ -605,3 +605,29 @@ fn a_value_built_from_itself_in_a_loop_ends() {
     check(&files, "walk.py", "return", "node", None);
     check(&files, "walk.py", "session = ", "session.get(node)", None);
 }
+
+// django/forms/forms.py's `BaseForm.get_initial_for_field`, cut down.
+const CALLED_ITSELF: &str = "\
+def initial(value):
+    if callable(value):
+        value = value()
+        value = value.replace(microsecond=0)
+    return value
+";
+
+/// A value called and then built from its own result on a branch: the
+/// call's type asks for the class its callee names, which reads the value
+/// again. Overflowed the stack before (callers of any function in django).
+#[test]
+fn a_value_called_and_built_from_itself_ends() {
+    let files = [("forms.py", CALLED_ITSELF)];
+    check(&files, "forms.py", "value = ", "value()", None);
+    check(
+        &files,
+        "forms.py",
+        "value = value.",
+        "value.replace(microsecond=0)",
+        None,
+    );
+    check(&files, "forms.py", "return", "value", None);
+}
