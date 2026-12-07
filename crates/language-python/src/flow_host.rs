@@ -70,6 +70,29 @@ pub struct PyFlow {
     builtin: BuiltinEntryPoints,
     /// `[tool.pytest.ini_options] pythonpath`, read once per step.
     pytest_paths: RwLock<Option<Vec<PathBuf>>>,
+    /// The workspace's Python files as last listed (see
+    /// [`PyFlow::workspace_files`]).
+    listing: RwLock<Option<Arc<Listing>>>,
+}
+
+/// The workspace's Python files, with each directory walked and its
+/// modification time then: while no directory's time has changed, no file
+/// was added, removed or renamed, and the files are the same.
+struct Listing {
+    dirs: Vec<(PathBuf, Option<std::time::SystemTime>)>,
+    files: Vec<PathBuf>,
+}
+
+impl Listing {
+    fn current(&self) -> bool {
+        self.dirs
+            .iter()
+            .all(|(dir, modified)| modified_time(dir) == *modified)
+    }
+}
+
+fn modified_time(dir: &Path) -> Option<std::time::SystemTime> {
+    std::fs::symlink_metadata(dir).ok()?.modified().ok()
 }
 
 impl std::fmt::Debug for PyFlow {
@@ -93,6 +116,7 @@ impl PyFlow {
             modules: Default::default(),
             builtin: BuiltinEntryPoints::default(),
             pytest_paths: RwLock::default(),
+            listing: RwLock::default(),
         }
     }
 
@@ -124,6 +148,7 @@ impl PyFlow {
         self.modules.clear();
         self.builtin.clear();
         *self.pytest_paths.write() = None;
+        *self.listing.write() = None;
     }
 
     /// Use `content` for `path` from now on (the file as the codemod sees it).
@@ -843,13 +868,26 @@ impl FlowHost for PyFlow {
         self.module_path(from, &joined).map(|_| joined)
     }
 
+    /// Every `.py` file under the root (skipping [`SKIPPED_DIRS`] and
+    /// hidden directories), canonical and sorted. Walking the tree and
+    /// resolving each file takes a few hundred thousand file system calls on
+    /// a large workspace, and many queries ask: the listing is kept while no
+    /// directory walked has changed.
     fn workspace_files(&self) -> Vec<PathBuf> {
         let Some(root) = &self.root else {
             return self.files.read().keys().cloned().collect();
         };
+        let kept = self.listing.read().clone();
+        if let Some(listing) = kept.filter(|listing| listing.current()) {
+            return listing.files.clone();
+        }
         let mut found = Vec::new();
+        let mut dirs = Vec::new();
         let mut stack = vec![root.clone()];
         while let Some(dir) = stack.pop() {
+            // Read before the entries: a change while they are read shows
+            // next time.
+            dirs.push((dir.clone(), modified_time(&dir)));
             let Ok(entries) = std::fs::read_dir(&dir) else {
                 continue;
             };
@@ -870,6 +908,10 @@ impl FlowHost for PyFlow {
             }
         }
         found.sort();
+        *self.listing.write() = Some(Arc::new(Listing {
+            dirs,
+            files: found.clone(),
+        }));
         found
     }
 
@@ -1017,5 +1059,43 @@ impl FlowHost for PyFlow {
             None => path,
         };
         relative.to_string_lossy().replace('\\', "/")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn listed(flow: &PyFlow, root: &Path) -> Vec<String> {
+        flow.workspace_files()
+            .iter()
+            .map(|file| file.strip_prefix(root).unwrap().display().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn the_kept_listing_follows_files_added_and_removed() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::create_dir_all(root.join("pkg/sub")).unwrap();
+        std::fs::write(root.join("a.py"), "").unwrap();
+        std::fs::write(root.join("pkg/sub/b.py"), "").unwrap();
+        let flow = PyFlow::new(Some(root.clone()));
+        assert_eq!(listed(&flow, &root), ["a.py", "pkg/sub/b.py"]);
+        // Asked again with nothing changed: the same.
+        assert_eq!(listed(&flow, &root), ["a.py", "pkg/sub/b.py"]);
+        std::fs::write(root.join("pkg/sub/c.py"), "").unwrap();
+        assert_eq!(
+            listed(&flow, &root),
+            ["a.py", "pkg/sub/b.py", "pkg/sub/c.py"]
+        );
+        std::fs::remove_file(root.join("a.py")).unwrap();
+        assert_eq!(listed(&flow, &root), ["pkg/sub/b.py", "pkg/sub/c.py"]);
+        std::fs::create_dir_all(root.join("pkg/new")).unwrap();
+        std::fs::write(root.join("pkg/new/d.py"), "").unwrap();
+        assert_eq!(
+            listed(&flow, &root),
+            ["pkg/new/d.py", "pkg/sub/b.py", "pkg/sub/c.py"]
+        );
     }
 }
