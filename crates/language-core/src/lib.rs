@@ -17,7 +17,7 @@ pub use dataflow::{
     CallEdgeKind, CallGraphDirection, CallGraphEntry, CallGraphFile, CallGraphOptions,
     CallGraphResult, Crossing, FileFlowSteps, FlowDirection, FlowEdgeKind, FlowNodeKind,
     FlowOptions, FlowResult, FlowStep, FunctionRef, KindSet, Mutation, MutationConfidence,
-    MutationKind, MutationOptions, MutationsResult, UnparsedFile,
+    MutationKind, MutationOptions, MutationsResult, ThroughCalls, UnparsedFile,
 };
 pub use entry_points::{
     declared_entry_points, glob_matches, EntryPoint, EntryPointRule, FunctionEntry,

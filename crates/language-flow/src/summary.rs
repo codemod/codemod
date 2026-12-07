@@ -21,7 +21,7 @@ use crate::property::{self, Scope};
 use crate::query::{call_sites_of, call_targets, is_boundary, FlowHost};
 use language_core::{
     ByteRange, CallEdgeKind, Crossing, FileFlowSteps, FlowDirection, FlowEdgeKind, FlowNodeKind,
-    FlowOptions, FlowResult, FlowStep, MutationKind,
+    FlowOptions, FlowResult, FlowStep, MutationKind, ThroughCalls,
 };
 use parking_lot::RwLock;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -381,7 +381,7 @@ impl<'h> Summaries<'h> {
     /// What a call does with the value it gets at argument `position`
     /// (None: as the receiver): whether its result can carry it, and
     /// whether it is stored. Unknown callees carry everything.
-    fn through_call(
+    pub(crate) fn through_call(
         &mut self,
         path: &Path,
         flow: &Arc<FileFlow>,
@@ -643,7 +643,9 @@ pub fn one_hop(
     };
     let mut hops: Vec<Hop> = Vec::new();
     let call_steps = options.call_steps;
-    let mut summaries = (options.across_calls || call_steps).then(|| Summaries::new(host));
+    let values_mode = options.through_calls == ThroughCalls::Values;
+    let mut summaries =
+        (options.across_calls || call_steps || values_mode).then(|| Summaries::new(host));
     let node = flow.nodes[start as usize].clone();
 
     // The call at the queried node, with its targets (backward only).
@@ -668,10 +670,11 @@ pub fn one_hop(
     };
     for &(other, edge) in edges {
         let call_edge = matches!(edge, FlowEdgeKind::Argument | FlowEdgeKind::Receiver);
-        if backward && (edge == FlowEdgeKind::Return || (call_edge && !options.through_calls)) {
+        if backward && (edge == FlowEdgeKind::Return || (call_edge && options.through_calls.none()))
+        {
             continue;
         }
-        if !options.through_calls {
+        if options.through_calls.none() {
             let pair = if backward {
                 (other, start)
             } else {
@@ -716,19 +719,26 @@ pub fn one_hop(
             // the stored property).
             let mut stop = !backward
                 && (edge == FlowEdgeKind::Return
+                    || (call_edge && options.through_calls.none())
                     || (edge == FlowEdgeKind::Store
                         && property::links(host, &path, &flow, other, false, Scope::Workspace)
                             .is_empty()));
             // Across calls, a call's result carries only what its callees'
-            // summaries say comes back out.
+            // summaries say comes back out. With `throughCalls: "values"`,
+            // only what a call passes on (a constructor or an unknown call
+            // does not).
             if let (true, Some(call), Some(summaries)) = (call_edge, call, summaries.as_mut()) {
                 let position = if edge == FlowEdgeKind::Receiver {
                     None
                 } else {
                     index.map(|i| i as usize)
                 };
-                let flows = summaries.through_call(&path, &flow, call, position);
-                if !flows.returns {
+                let returns = if values_mode {
+                    crate::values::passes_value(summaries, &path, &flow, call, position)
+                } else {
+                    summaries.through_call(&path, &flow, call, position).returns
+                };
+                if !returns {
                     if backward {
                         continue;
                     }
@@ -812,6 +822,22 @@ pub fn one_hop(
                 }
             }
             _ => {}
+        }
+    }
+
+    // Added to a container (`items.append(x)`): forward to the container,
+    // backward from it to the values added.
+    if values_mode && !call_steps {
+        for link in crate::values::mutate_links(&flow, start, backward) {
+            hops.push(Hop {
+                file: 0,
+                node: link,
+                via: FlowEdgeKind::Mutate,
+                index: None,
+                boundary: backward && is_boundary(flow.nodes[link as usize].kind),
+                stop: false,
+                crossing: None,
+            });
         }
     }
 

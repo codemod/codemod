@@ -53,6 +53,8 @@ mod oxc_adapter;
 #[cfg(test)]
 mod property_flow_tests;
 mod provider;
+#[cfg(test)]
+mod through_values_tests;
 mod ts_api;
 mod vfs_fs;
 mod workspace_packages;

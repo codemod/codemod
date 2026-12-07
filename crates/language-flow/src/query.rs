@@ -11,7 +11,7 @@ use language_core::{
     ByteRange, CallEdgeKind, CallGraphDirection, CallGraphEntry, CallGraphFile, CallGraphOptions,
     CallGraphResult, EntryPoint, FileFlowSteps, FlowDirection, FlowEdgeKind, FlowNodeKind,
     FlowOptions, FlowResult, FlowStep, FunctionRef, Mutation, MutationKind, MutationOptions,
-    MutationsResult, SemanticError, UnparsedFile,
+    MutationsResult, SemanticError, ThroughCalls, UnparsedFile,
 };
 use parking_lot::RwLock;
 use rayon::prelude::*;
@@ -216,6 +216,8 @@ pub fn data_flow(
     // Each step's index, so a node reached later can point back at it.
     let mut seen_steps: HashMap<(u32, FlowEdgeKind, Option<u32>), u32> = HashMap::new();
     let mut queue = VecDeque::from([(start, 0u32, None::<u32>)]);
+    let values_mode = options.through_calls == ThroughCalls::Values;
+    let mut summaries = crate::summary::Summaries::new(host);
 
     while let Some((current, depth, reached_by)) = queue.pop_front() {
         if options.max_depth.is_some_and(|max| depth >= max) {
@@ -232,13 +234,31 @@ pub fn data_flow(
                 .into_iter()
                 .map(|(_, _, link)| (link, FlowEdgeKind::Field)),
         );
+        if values_mode {
+            edges.extend(
+                crate::values::mutate_links(&flow, current, backward)
+                    .into_iter()
+                    .map(|link| (link, FlowEdgeKind::Mutate)),
+            );
+        }
         for (other, edge) in edges {
             let call_edge = matches!(edge, FlowEdgeKind::Argument | FlowEdgeKind::Receiver);
-            if backward && (edge == FlowEdgeKind::Return || (call_edge && !options.through_calls)) {
+            let blocked = call_edge
+                && crate::values::call_blocked(
+                    options.through_calls,
+                    &mut summaries,
+                    &path,
+                    &flow,
+                    current,
+                    other,
+                    edge,
+                    backward,
+                );
+            if backward && (edge == FlowEdgeKind::Return || blocked) {
                 continue;
             }
             // A builtin model's edge goes through a call (`p.then(cb)`).
-            if !options.through_calls {
+            if options.through_calls.none() {
                 let pair = if backward {
                     (other, current)
                 } else {
@@ -316,7 +336,7 @@ pub fn data_flow(
                                 Scope::File,
                             )
                             .is_empty())
-                        || (call_edge && !options.through_calls)));
+                        || blocked));
             if !stop && seen_nodes.insert(other) {
                 queue.push_back((other, depth + 1, this_step));
             }
@@ -2761,6 +2781,8 @@ fn data_flow_interprocedural(
         return FlowResult::default();
     };
     let backward = walk.backward;
+    let values_mode = options.through_calls == ThroughCalls::Values;
+    let mut summaries = crate::summary::Summaries::new(host);
     let mut seen: HashSet<WalkAt> = HashSet::from([(file, start, CallContext::default())]);
     let mut queue: VecDeque<Queued> =
         VecDeque::from([((file, start, CallContext::default()), 0, None)]);
@@ -2856,22 +2878,41 @@ fn data_flow_interprocedural(
             }
         }
 
-        let edges: Vec<(u32, FlowEdgeKind)> = if backward {
+        let mut edges: Vec<(u32, FlowEdgeKind)> = if backward {
             flow.in_edges[current as usize].to_vec()
         } else {
             flow.out_edges[current as usize].to_vec()
         };
+        if values_mode {
+            edges.extend(
+                crate::values::mutate_links(&flow, current, backward)
+                    .into_iter()
+                    .map(|link| (link, FlowEdgeKind::Mutate)),
+            );
+        }
+        let path_here = walk.files[file].path.clone();
         for (other, edge) in edges {
             let call_edge = matches!(edge, FlowEdgeKind::Argument | FlowEdgeKind::Receiver);
-            if backward && (edge == FlowEdgeKind::Return || (call_edge && !options.through_calls)) {
-                continue;
-            }
             // The callee is known: its returns stand for "derived from the
             // arguments".
             if backward && call_edge && resolved_call {
                 continue;
             }
-            if !options.through_calls {
+            let blocked = call_edge
+                && crate::values::call_blocked(
+                    options.through_calls,
+                    &mut summaries,
+                    &path_here,
+                    &flow,
+                    current,
+                    other,
+                    edge,
+                    backward,
+                );
+            if backward && (edge == FlowEdgeKind::Return || blocked) {
+                continue;
+            }
+            if options.through_calls.none() {
                 let pair = if backward {
                     (other, current)
                 } else {
@@ -2977,7 +3018,7 @@ fn data_flow_interprocedural(
                         Scope::Workspace,
                     )
                     .is_empty())
-                    || (call_edge && !options.through_calls)));
+                    || blocked));
             next.push((
                 file,
                 other,
@@ -2992,7 +3033,6 @@ fn data_flow_interprocedural(
         // The same property in other functions: the stores a read sees, the
         // reads a store reaches. Like leaving a function for its callers,
         // this is not through a call, so it counts against the ascents.
-        let path_here = walk.files[file].path.clone();
         let links =
             crate::property::links(host, &path_here, &flow, current, backward, Scope::Workspace);
         if !links.is_empty() {

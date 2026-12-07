@@ -168,6 +168,38 @@ str_enum! {
         /// receiver is known to be the same object: `this` in one class, a
         /// module-level binding or object, a receiver declared as the class.
         Field => "field",
+        /// Added to a container by a method that changes it in place
+        /// (`list.append(x)`, `arr.push(x)`, `d.update(x)`): the step is the
+        /// container's variable (backward: the added value). Only with
+        /// `throughCalls: "values"`.
+        Mutate => "mutate",
+    }
+}
+
+/// Which calls a data-flow query goes through: from an argument or the
+/// receiver to the call's result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum ThroughCalls {
+    /// Every call: its result is derived from its arguments and receiver
+    /// (the conservative answer for a call with no summary).
+    #[default]
+    All,
+    /// Only calls that pass the value on: string methods and formatting,
+    /// `str()` / `String()`, container builders (`list()`, `Array.from`),
+    /// and workspace functions whose result comes from the parameter (their
+    /// summary says so). Not constructors (`new X(…)`, a class called) and
+    /// not calls nothing is known about. A value added to a container by a
+    /// method that changes it (`list.append(x)`) goes on to the container
+    /// (`via: "mutate"`).
+    Values,
+    /// No call.
+    None,
+}
+
+impl ThroughCalls {
+    /// Whether no call is followed.
+    pub fn none(self) -> bool {
+        self == ThroughCalls::None
     }
 }
 
@@ -185,9 +217,9 @@ pub enum FlowDirection {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FlowOptions {
     pub direction: FlowDirection,
-    /// Treat the result of a call as derived from its arguments and receiver.
-    /// This is the conservative answer for calls with no summary. Default: true.
-    pub through_calls: bool,
+    /// Which calls a value goes through, to the call's result. Default:
+    /// [`ThroughCalls::All`].
+    pub through_calls: ThroughCalls,
     /// Stop after this many edges.
     pub max_depth: Option<u32>,
     /// Report a step reached by one of these edges, but do not walk past it
@@ -236,7 +268,7 @@ impl Default for FlowOptions {
     fn default() -> Self {
         Self {
             direction: FlowDirection::Backward,
-            through_calls: true,
+            through_calls: ThroughCalls::All,
             max_depth: None,
             stop_at: KindSet::default(),
             interprocedural: false,
