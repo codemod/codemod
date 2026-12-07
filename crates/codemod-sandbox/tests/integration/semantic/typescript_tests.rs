@@ -199,3 +199,14 @@ jssg_test! {
     targets: ["src/app.ts", "src/lib/impl.ts"],
     scope: workspace,
 }
+
+// Ranges after emoji, CJK, combining marks, full-width names and unicode
+// escapes: UTF-8 byte offsets on char boundaries that slice back to the
+// node's text.
+jssg_test! {
+    name: non_ascii_ranges,
+    fixture: "typescript/non_ascii",
+    codemod: "ts_non_ascii.js",
+    targets: ["lib.ts", "main.ts"],
+    scope: workspace,
+}

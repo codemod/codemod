@@ -89,3 +89,14 @@ jssg_test! {
     targets: ["api/tasks/generate_conversation_summary_task.py", "shop/views.py"],
     scope: workspace,
 }
+
+// Ranges after emoji, CJK, combining marks and full-width names: UTF-8
+// byte offsets on char boundaries that slice back to the node's text. The
+// provider a workflow step gets, so ty answers typeOf.
+jssg_test! {
+    name: non_ascii_ranges,
+    fixture: "python/non_ascii",
+    codemod: "py_non_ascii.js",
+    targets: ["pkg/core.py", "app/main.py"],
+    scope: mixed,
+}

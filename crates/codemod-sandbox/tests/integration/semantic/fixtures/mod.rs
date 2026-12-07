@@ -187,14 +187,17 @@ pub fn language_of(target: &str) -> CodemodLang {
     CodemodLang::Static(lang)
 }
 
-/// The codemod and `spec.js` it imports, in a directory of their own, so
-/// the workspace under analysis holds only the fixture's files.
+/// The codemod and the helpers it imports (`spec.js`, `ranges.js`), in a
+/// directory of their own, so the workspace under analysis holds only the
+/// fixture's files.
 fn codemod_dir(codemod_name: &str) -> (TempDir, PathBuf) {
     let dir = TempDir::new().expect("Failed to create codemod directory");
     let path = dir.path().join("codemod.js");
     fs::write(&path, load_codemod(codemod_name)).expect("Failed to write codemod");
-    fs::write(dir.path().join("spec.js"), load_codemod("spec.js"))
-        .expect("Failed to write spec.js");
+    for helper in ["spec.js", "ranges.js"] {
+        fs::write(dir.path().join(helper), load_codemod(helper))
+            .unwrap_or_else(|e| panic!("Failed to write {helper}: {e}"));
+    }
     (dir, path)
 }
 
