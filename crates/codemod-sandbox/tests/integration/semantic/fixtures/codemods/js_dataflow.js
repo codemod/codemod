@@ -120,6 +120,46 @@ onFile("aggregates.js", () => {
       true,
     );
   });
+
+  test("owned descriptors and awaited argument spreads resolve the selected driver", async (root) => {
+    const { callees, callers } = callGraph("javascript");
+    const driver = find(root, "return class Driver { $$$ };").findAll({
+      rule: { kind: "method_definition" },
+    });
+    const decoy = find(root, "class Preview { $$$ }").find({ rule: { kind: "method_definition" } });
+    for (const [name, expected] of [
+      ["lazy-descriptor", driver[0]],
+      ["lazy-static", driver[1]],
+      ["descriptor-decoy", decoy],
+      ["array-assign", driver[0]],
+      ["array-overwrite", decoy],
+    ]) {
+      const call = site(root, name);
+      equal(
+        (callees.get(call) ?? []).map((edge) => edge.node.equals(expected)),
+        [true],
+        name,
+      );
+      includes(
+        (callers.get(expected) ?? []).map((edge) => edge.site.text()),
+        call.text(),
+      );
+    }
+    for (const name of [
+      "descriptor-rebound",
+      "descriptor-shadow",
+      "array-unknown",
+      "array-mutated",
+      "array-shadow",
+    ]) {
+      equal(callees.get(site(root, name)) ?? [], [], name);
+    }
+    const source = find(root, "const device = new engine.Driver();").find("new engine.Driver()");
+    const member = site(root, "array-assign").field("function").field("object");
+    const { uses, calls, sources, returns } = dataflow("javascript");
+    equal((await crawl([uses, calls], source)).has(member), true);
+    equal((await crawl([sources, returns], member)).has(source), true);
+  });
 });
 
 // Each edge as kind:text, with ! for a boundary, sorted.

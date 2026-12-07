@@ -740,7 +740,15 @@ impl<'s, 'a> Builder<'s, 'a> {
             };
             if let Some(body) = body {
                 let returned = match body.statements.as_slice() {
-                    [Statement::ReturnStatement(ret)] => ret.argument.as_ref(),
+                    [prefix @ .., Statement::ReturnStatement(ret)]
+                        if prefix.iter().all(|stmt| {
+                            matches!(stmt, Statement::VariableDeclaration(decl)
+                                if matches!(decl.kind, VariableDeclarationKind::Var |
+                                    VariableDeclarationKind::Let | VariableDeclarationKind::Const))
+                        }) =>
+                    {
+                        ret.argument.as_ref()
+                    }
                     [Statement::ExpressionStatement(stmt)] if matches!(node.kind(), AstKind::ArrowFunctionExpression(f) if f.expression) => {
                         Some(&stmt.expression)
                     }
@@ -1701,6 +1709,8 @@ impl<'s, 'a> Builder<'s, 'a> {
                             let mut elements = Vec::new();
                             for element in &array.elements {
                                 if matches!(element, ArrayExpressionElement::SpreadElement(_)) {
+                                    // Known prefix, but not a complete tuple.
+                                    elements.push(None);
                                     break;
                                 }
                                 elements.push(element.as_expression().map(|e| self.node(e.span())));
@@ -1886,9 +1896,13 @@ impl<'s, 'a> Builder<'s, 'a> {
                 {
                     let parts = arguments[1..]
                         .iter()
-                        .map(|arg| match arg.as_expression() {
-                            Some(value) => ObjectPart::Spread(self.node(value.span())),
-                            None => ObjectPart::Unknown,
+                        .map(|arg| match arg {
+                            Argument::SpreadElement(spread) => {
+                                ObjectPart::Arguments(self.node(spread.argument.span()))
+                            }
+                            value => value.as_expression().map_or(ObjectPart::Unknown, |value| {
+                                ObjectPart::Spread(self.node(value.span()))
+                            }),
                         })
                         .collect();
                     self.flow.object_copies.insert(call_node, parts);

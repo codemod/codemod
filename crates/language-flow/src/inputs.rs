@@ -582,6 +582,10 @@ pub(crate) fn projected_reads(
     if !host.parameter_inputs()
         || !(fact.binding
             || fact.kind == FlowNodeKind::Function
+            || flow
+                .binding_stores
+                .values()
+                .any(|stores| stores.iter().any(|(_, stored)| *stored == node))
             || flow.out_edges[node as usize].iter().any(|(other, via)| {
                 *via == FlowEdgeKind::Store
                     || flow.object_members.contains_key(other)
