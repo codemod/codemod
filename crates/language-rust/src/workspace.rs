@@ -10,11 +10,12 @@ use ra_ap_load_cargo::{LoadCargoConfig, ProcMacroServerChoice};
 use ra_ap_paths::{AbsPathBuf, Utf8PathBuf};
 use ra_ap_project_model::{
     CargoConfig, ManifestPath, ProjectManifest, ProjectWorkspace, ProjectWorkspaceKind,
-    RustLibSource,
+    RustLibSource, Sysroot,
 };
 use ra_ap_vfs::{Vfs, VfsPath};
 use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::Arc;
 
 /// Directories never searched for workspace files.
@@ -75,6 +76,35 @@ pub(crate) fn abs(path: &Path) -> Option<AbsPathBuf> {
     AbsPathBuf::try_from(utf8).ok()
 }
 
+fn installed_sysroot(root: &Path) -> Option<Sysroot> {
+    // `load_inline` does not discover a sysroot. Without core's lang items
+    // rust-analyzer can lose both the call inside `.await?` and the successful
+    // value's receiver type in `make()?.run()`. Prefer the project's sources;
+    // if its toolchain is missing, try the invoking and then default toolchain.
+    // Discover only installed sources, without asking rustup to install them.
+    [
+        Some(root.to_path_buf()),
+        std::env::current_dir().ok(),
+        Some(std::env::temp_dir()),
+    ]
+    .into_iter()
+    .flatten()
+    .find_map(|dir| {
+        let output = Command::new("rustc")
+            .args(["--print", "sysroot"])
+            .env("RUSTUP_AUTO_INSTALL", "0")
+            .current_dir(dir)
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let path = Path::new(std::str::from_utf8(&output.stdout).ok()?.trim());
+        let sysroot = Sysroot::discover_rust_lib_src_dir(abs(path)?);
+        sysroot.rust_lib_src_root().is_some().then_some(sysroot)
+    })
+}
+
 /// The `.rs` files under `root`, skipping `target/` and hidden directories.
 pub(crate) fn rust_files(root: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
@@ -123,9 +153,10 @@ impl RaWorkspace {
                             error: Some(_),
                             ..
                         } => {
-                            if let Some(project) = crate::manifest_graph::project(Path::new(
-                                cargo.manifest_path().as_str(),
-                            )) {
+                            if let Some(project) = crate::manifest_graph::project(
+                                Path::new(cargo.manifest_path().as_str()),
+                                None,
+                            ) {
                                 workspace.kind = ProjectWorkspaceKind::Json(project);
                                 LoadedAs::Manifests
                             } else {
@@ -144,8 +175,13 @@ impl RaWorkspace {
             // No metadata at all, e.g. the pinned toolchain isn't installed or
             // Cargo doesn't recognize an unstable manifest feature.
             if let ProjectManifest::CargoToml(path) = manifest {
-                if let Some(project) = crate::manifest_graph::project(Path::new(path.as_str())) {
-                    let config = cargo_config(true);
+                let sysroot = installed_sysroot(path.parent().as_ref());
+                if let Some(project) =
+                    crate::manifest_graph::project(Path::new(path.as_str()), sysroot.as_ref())
+                {
+                    // The only Cargo metadata load in this JSON path is for
+                    // the sysroot itself. Keep its crate dependencies so the
+                    // standard prelude can resolve `Result` and `Option`.
                     let workspace = ProjectWorkspace::load_inline(project, &config, &progress);
                     match Self::load_project(workspace, root, LoadedAs::Manifests) {
                         Ok(workspace) => return Ok(workspace),
