@@ -272,6 +272,17 @@ pub struct FileFlow {
     pub iterated_object_values: FxHashMap<u32, u32>,
     /// Object literals containing a spread or unknown computed key.
     pub open_objects: FxHashSet<u32>,
+    /// Ordered members of object spreads and fresh `Object.assign` results.
+    pub object_copies: FxHashMap<u32, Vec<ObjectPart>>,
+    /// Local copy sources that may have been modified after creation.
+    pub unstable_shapes: FxHashSet<u32>,
+    /// Reverse/forward local projection hops over known copied/awaited fields.
+    pub aggregate_sources: FxHashMap<u32, u32>,
+    pub aggregate_reads: FxHashMap<u32, Vec<u32>>,
+    /// Simple local functions with a single, unconditional return expression.
+    pub simple_returns: FxHashMap<u32, (u32, bool)>,
+    /// Bindings with a syntactic reassignment (including compound writes).
+    pub rebound_bindings: FxHashSet<u32>,
     /// Object literal node -> (property name, value node).
     pub object_members: FxHashMap<u32, Vec<(Name, u32)>>,
     /// A binding `obj` -> `(name, value)` for each `obj.name = value`
@@ -380,6 +391,13 @@ pub struct FileFlow {
     pub bytes: usize,
 }
 
+#[derive(Debug)]
+pub enum ObjectPart {
+    Member(Name, u32),
+    Spread(u32),
+    Unknown,
+}
+
 impl FileFlow {
     /// Whether `range` is a name that is not a value (see `not_values`).
     pub fn is_not_value(&self, range: ByteRange) -> bool {
@@ -465,6 +483,25 @@ impl FileFlow {
                 .map(|(_, module)| module.capacity())
                 .sum::<usize>()
             + lists(&self.object_members)
+            + map(
+                self.object_copies.capacity(),
+                size_of::<(u32, Vec<ObjectPart>)>(),
+            )
+            + self
+                .object_copies
+                .values()
+                .map(|parts| parts.capacity() * size_of::<ObjectPart>())
+                .sum::<usize>()
+            + map(self.aggregate_sources.capacity(), 8)
+            + map(self.unstable_shapes.capacity(), 4)
+            + map(self.aggregate_reads.capacity(), 32)
+            + self
+                .aggregate_reads
+                .values()
+                .map(|reads| reads.capacity() * 4)
+                .sum::<usize>()
+            + map(self.simple_returns.capacity(), 12)
+            + map(self.rebound_bindings.capacity(), 4)
             + lists(&self.binding_stores)
             + map(self.namespace_reexports.capacity(), 32)
             + map(self.iterated_object_values.capacity(), 8)
