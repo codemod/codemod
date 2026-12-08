@@ -1330,6 +1330,48 @@ npx codemod@next search [OPTIONS] [QUERY]
   ```
 </Accordion>
 
+### `codemod proxy`
+
+<Experimental />
+
+Run a tool such as `grep`, `rg`, `ast-grep`, `cat` or `ls` on public GitHub repositories under `~/cgcode/github.com/<owner>/<repo>`, without cloning them. The proxy fetches what the tool is about to read from the Codemod Grep index, then runs the tool. Needs version 2.1.2 or later. See [Search GitHub without cloning](/community/proxy).
+
+```bash
+npx codemod proxy <COMMAND>...
+```
+
+<ResponseField name="<COMMAND>..." type="string">
+  The tool to run, with its own arguments, such as `grep -rn TODO ~/cgcode/github.com/honojs/hono`. Its output and exit code are the tool's own.
+</ResponseField>
+
+<ResponseField name="--hook <HARNESS>" type="string">
+  Answer a coding agent's tool hook instead of running a tool. Possible values: `claude` (also Codex), `cursor`, `gemini`, `opencode`. The [cgcode plugin](https://github.com/codemod/codemod/tree/main/plugins/cgcode) sets this up for you.
+</ResponseField>
+
+<ResponseField name="CODEMOD_REPOS_DIR" type="environment variable">
+  The folder to use instead of `~/cgcode`.
+</ResponseField>
+
+<Accordion title="Examples">
+  List a repository:
+
+  ```bash
+  npx codemod proxy ls ~/cgcode/github.com/honojs/hono
+  ```
+
+  Search one repository:
+
+  ```bash
+  npx codemod proxy grep -rn "createMiddleware" ~/cgcode/github.com/honojs/hono/src
+  ```
+
+  Search every indexed repository:
+
+  ```bash
+  npx codemod proxy rg -l "fetchEventSource\(" ~/cgcode/github.com
+  ```
+</Accordion>
+
 ### `codemod cache`
 
 Manage the local package cache for Codemod packages.

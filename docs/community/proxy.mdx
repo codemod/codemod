@@ -11,31 +11,48 @@ import Experimental from "/snippets/experimental.mdx";
 
 `~/cgcode/github.com/<owner>/<repo>` looks like a folder of clones of public GitHub repositories, but
 it starts empty. When a tool is about to read a path there, `codemod proxy` fetches exactly what that
-tool needs from the Codemod Grep index, then runs the real tool. Your tools work as usual, on code you
-never cloned:
+tool needs from the Codemod Grep index, then runs the real tool.
 
-```bash
-codemod proxy rg -n "createMiddleware" ~/cgcode/github.com/honojs/hono/src
-codemod proxy cat ~/cgcode/github.com/expressjs/express/lib/router/index.js
-codemod proxy ls ~/cgcode/github.com/tokio-rs
-```
+So you, and your coding agent, keep using the commands you already know (`grep`, `rg`, `ast-grep`,
+`cat`, `ls`, `find`) on code you never cloned. An agent needs no MCP server and no new tools, and its
+context holds only the output of the commands it chose to run.
 
-## How it works
+## Quick start
 
 <Steps>
-  <Step title="The index picks the files">
-    For a search, Codemod Grep returns the files that can match your pattern. For `ls`, `find` and
-    globs, it returns names. For `cat`, it returns the files themselves.
+  <Step title="Install the Codemod CLI">
+    ```bash
+    curl -fsSL https://codemod.com/install.sh | sh
+    ```
+
+    See [Install and update the CLI](/community/install) for Windows and other options. To try it
+    without installing, write `npx codemod` wherever this page says `codemod`. You need version 2.1.2
+    or later: check with `codemod --version`.
   </Step>
-  <Step title="The proxy writes them">
-    Those files are written under `~/cgcode`, read-only. Listed files stay empty until something reads
-    them.
+  <Step title="List a repository">
+    ```bash
+    codemod proxy ls ~/cgcode/github.com/honojs/hono
+    ```
+
+    The folder was empty a moment ago. The proxy fetched the listing, then ran `ls`.
   </Step>
-  <Step title="Your tool runs">
-    The proxy then runs your command unchanged, so its output, flags and exit code are the tool's own.
-    Commands that don't touch `~/cgcode` run as they would without the proxy and send nothing.
+  <Step title="Search it">
+    ```bash
+    codemod proxy grep -rn "createMiddleware" ~/cgcode/github.com/honojs/hono/src
+    ```
+
+    Only the files that can match are fetched. As always with `grep`, searching a directory needs
+    `-r`.
+  </Step>
+  <Step title="Read a file">
+    ```bash
+    codemod proxy cat ~/cgcode/github.com/honojs/hono/src/helper/factory/index.ts
+    ```
   </Step>
 </Steps>
+
+Use whichever tools you have. `grep`, `cat`, `ls` and `find` come with macOS and Linux; `rg` and
+`ast-grep` work too if they are installed, and neither is required.
 
 ## Use it with your coding agent
 
@@ -65,20 +82,62 @@ refused, and a skill tells the agent the folder is there.
   </Tab>
 </Tabs>
 
-Every agent needs the `codemod` CLI on your `PATH`. Then ask questions such as "How does hono
-implement `createMiddleware`?" and watch the agent read the source directly.
+The plugin runs `codemod` from your `PATH`, so install the CLI with the
+[install script](/community/install), which keeps it up to date, rather than through `npx`. Restart
+the agent, then ask a question such as "How does hono implement `createMiddleware`?" and watch it
+read the source directly.
 
-## Search everything at once
+## Use it yourself
 
-A search of the whole folder searches the whole index, without filling your disk:
+Put `codemod proxy` in front of a command that reads `~/cgcode`:
+
+```bash
+codemod proxy rg -n "createMiddleware" ~/cgcode/github.com/honojs/hono/src
+codemod proxy ast-grep run -l ts -p 'createMiddleware($$$)' ~/cgcode/github.com/honojs/hono
+codemod proxy find ~/cgcode/github.com/honojs/hono/src/helper -name '*.ts'
+```
+
+What the proxy fetches depends on the tool:
+
+| Command | Fetched |
+| --- | --- |
+| `grep -r`, `rg`, `ast-grep run` | The files the index says can match the pattern |
+| `ls`, `find`, `tree` | Names only; files stay empty until something reads them |
+| `cat`, `head` and any other command | The files it names |
+
+Commands that don't touch `~/cgcode` run as they would without the proxy and send nothing.
+
+### Search every repository at once
+
+Search the host folder to search the whole index, without filling your disk:
 
 ```bash
 codemod proxy rg -l "fetchEventSource\(" ~/cgcode/github.com
 ```
 
 Matches print as the index finds them, usually within a few seconds, and fetching stops as soon as
-nothing reads the output, as with `| head`. A search like this stops after about 2,000 matching
-files or 60 seconds and says so. Start broad, then narrow to the repositories that matter.
+nothing reads the output, as with `| head`. A search like this stops after about 2,000 matching files
+or 60 seconds and says so. Start broad, then narrow to the repositories that matter.
+
+`ls ~/cgcode/github.com` shows only the owners of the highest-ranked repositories, because the index
+holds too many to list. Name any owner or repository to reach it.
+
+## How it works
+
+<Steps>
+  <Step title="The index picks the files">
+    For a search, Codemod Grep returns the files that can match your pattern. For `ls`, `find` and
+    globs, it returns names. For `cat`, it returns the files themselves.
+  </Step>
+  <Step title="The proxy writes them">
+    Those files are written under `~/cgcode`, read-only. Listed files stay empty until something reads
+    them.
+  </Step>
+  <Step title="Your tool runs">
+    The proxy runs your command unchanged, so its output, flags and exit code are the tool's own. A
+    search runs on each page of files as it arrives.
+  </Step>
+</Steps>
 
 ## What to expect
 
