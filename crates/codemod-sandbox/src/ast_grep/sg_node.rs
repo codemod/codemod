@@ -3038,6 +3038,11 @@ mod moved_ranges_tests {
 /// again, large library `.d.ts` files among them. A copy shares the parsed
 /// tree, so every answer still gets roots of its own. A hit must have the
 /// same text, so a file that changed is parsed again.
+///
+/// The budget counts what a kept parse holds: its text and its tree. A
+/// tree-sitter tree takes far more memory than its text (vscode's
+/// TypeScript: 1.07 GB of trees for 43 MB of text), so counting the text
+/// alone let the cache keep most of a gigabyte between answers.
 #[cfg(feature = "native")]
 mod parses {
     use super::{AstGrep, Lang, TSDoc};
@@ -3045,8 +3050,18 @@ mod parses {
     use std::path::{Path, PathBuf};
     use std::sync::{LazyLock, Mutex};
 
-    /// Source bytes kept; least recently used files go first.
-    const BUDGET: usize = 32 << 20;
+    /// Memory kept (text and tree, see [`held`]); least recently used files
+    /// go first.
+    const BUDGET: usize = 256 << 20;
+
+    /// Tree bytes per source byte, measured on TypeScript (vscode/src: the
+    /// trees of 635 files, 43 MB of text, took 1.07 GB).
+    const TREE_PER_TEXT_BYTE: usize = 25;
+
+    /// What a parse of `text_len` bytes of text holds: the text and its tree.
+    fn held(text_len: usize) -> usize {
+        text_len * (TREE_PER_TEXT_BYTE + 1)
+    }
 
     #[derive(Default)]
     struct Parses {
@@ -3071,28 +3086,71 @@ mod parses {
             }
         }
         let grep = AstGrep::new(content, lang);
-        if content.len() > BUDGET / 4 {
-            return grep;
-        }
-        let mut parses = lock();
-        let now = parses.clock;
-        if let Some((old, _)) = parses.files.insert(path.to_path_buf(), (grep.clone(), now)) {
-            parses.bytes -= old.get_text().len();
-        }
-        parses.bytes += content.len();
-        while parses.bytes > BUDGET {
-            let Some(oldest) = parses
-                .files
-                .iter()
-                .min_by_key(|(_, (_, used))| *used)
-                .map(|(path, _)| path.clone())
-            else {
-                break;
-            };
-            if let Some((old, _)) = parses.files.remove(&oldest) {
-                parses.bytes -= old.get_text().len();
+        lock().keep(path, &grep, BUDGET);
+        grep
+    }
+
+    impl Parses {
+        /// Keep `grep` for `path`, then drop the least recently used parses
+        /// until what is kept fits `budget`. A parse over a quarter of the
+        /// budget is not kept.
+        fn keep(&mut self, path: &Path, grep: &AstGrep<TSDoc>, budget: usize) {
+            let size = held(grep.get_text().len());
+            if size > budget / 4 {
+                return;
+            }
+            let now = self.clock;
+            if let Some((old, _)) = self.files.insert(path.to_path_buf(), (grep.clone(), now)) {
+                self.bytes -= held(old.get_text().len());
+            }
+            self.bytes += size;
+            while self.bytes > budget {
+                let Some(oldest) = self
+                    .files
+                    .iter()
+                    .min_by_key(|(_, (_, used))| *used)
+                    .map(|(path, _)| path.clone())
+                else {
+                    break;
+                };
+                if let Some((old, _)) = self.files.remove(&oldest) {
+                    self.bytes -= held(old.get_text().len());
+                }
             }
         }
-        grep
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::str::FromStr;
+
+        fn ts(text: &str) -> AstGrep<TSDoc> {
+            AstGrep::new(text, Lang::from_str("typescript").unwrap())
+        }
+
+        /// The budget holds trees, not just text: a budget that would keep
+        /// ten 1 KB files by their text keeps fewer, and the oldest go first.
+        #[test]
+        fn the_budget_counts_each_parse_with_its_tree() {
+            let text = format!("export const a = [{}];\n", "1, ".repeat(330));
+            let size = held(text.len());
+            assert!(size > text.len() * 20, "{size} for {} bytes", text.len());
+            let mut parses = Parses::default();
+            let budget = size * 4;
+            for i in 0..10u64 {
+                parses.clock = i;
+                parses.keep(Path::new(&format!("f{i}.ts")), &ts(&text), budget);
+                assert!(parses.bytes <= budget);
+            }
+            let mut kept: Vec<_> = parses.files.keys().cloned().collect();
+            kept.sort();
+            let newest: Vec<PathBuf> = (6..10).map(|i| PathBuf::from(format!("f{i}.ts"))).collect();
+            assert_eq!(kept, newest);
+            assert_eq!(parses.bytes, size * 4);
+            // Too large for a quarter of the budget: not kept.
+            parses.keep(Path::new("big.ts"), &ts(&text.repeat(2)), budget);
+            assert!(!parses.files.contains_key(Path::new("big.ts")));
+        }
     }
 }
