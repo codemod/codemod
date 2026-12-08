@@ -22,11 +22,87 @@ use ruff_text_size::{Ranged, TextRange, TextSize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use ty_ide::{goto_definition, goto_references};
+use ty_ide::{goto_definition, goto_references, NavigationTarget};
 
 /// Convert ruff's TextRange to our ByteRange.
 fn text_range_to_byte_range(range: ruff_text_size::TextRange) -> ByteRange {
     ByteRange::new(range.start().to_u32(), range.end().to_u32())
+}
+
+/// The definitions ty finds at `offset`, in an order that does not depend
+/// on the database. ty sorts them by `File`, a salsa id handed out in the
+/// order files are first touched, so on a step's shared database the order
+/// depends on which questions ran first, on which thread: a constructor call
+/// is both its class and the `__init__` it inherits from another file, and
+/// either could come first. The target spelled like the name asked about
+/// comes first (the class, as ty orders them within one file), then by path
+/// and position.
+fn definition_targets(
+    db: &PythonSemanticDb,
+    file: File,
+    offset: TextSize,
+) -> Option<Vec<NavigationTarget>> {
+    let found = goto_definition(db, file, offset)?;
+    let asked_text = source_text(db, file);
+    let asked = asked_text
+        .as_str()
+        .get(found.range.range().start().to_usize()..found.range.range().end().to_usize());
+    let mut keyed: Vec<_> = found
+        .value
+        .into_iter()
+        .map(|target| {
+            let text = source_text(db, target.file());
+            let focus = target.focus_range();
+            let named = asked.is_some()
+                && text
+                    .as_str()
+                    .get(focus.start().to_usize()..focus.end().to_usize())
+                    == asked;
+            let path = target.file().path(db).as_str().to_string();
+            ((!named, path, focus.start()), target)
+        })
+        .collect();
+    keyed.sort_by(|a, b| a.0.cmp(&b.0));
+    Some(keyed.into_iter().map(|(_, target)| target).collect())
+}
+
+/// References grouped by file, files in path order (a map's order would
+/// vary between runs).
+fn by_file(
+    db: &PythonSemanticDb,
+    found: impl IntoIterator<Item = (File, TextRange)>,
+) -> ReferencesResult {
+    let mut files: Vec<(PathBuf, Vec<SymbolLocation>)> = Vec::new();
+    let mut index: HashMap<PathBuf, usize> = HashMap::new();
+    for (ref_file, ref_range) in found {
+        let ref_path = PathBuf::from(ref_file.path(db).as_str());
+        let ref_range = text_range_to_byte_range(ref_range);
+        let name = source_text(db, ref_file)
+            .as_str()
+            .get(ref_range.start as usize..ref_range.end as usize)
+            .unwrap_or("")
+            .to_string();
+        let location = SymbolLocation::new(ref_path.clone(), ref_range, SymbolKind::Unknown, name);
+        match index.get(&ref_path) {
+            Some(&at) => files[at].1.push(location),
+            None => {
+                index.insert(ref_path.clone(), files.len());
+                files.push((ref_path, vec![location]));
+            }
+        }
+    }
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut result = ReferencesResult::new();
+    for (file_path, locations) in files {
+        let file_content = db
+            .get_file(&file_path)
+            .map(|f| source_text(db, f).to_string())
+            .unwrap_or_default();
+        result
+            .files
+            .push(FileReferences::new(file_path, file_content, locations));
+    }
+    result
 }
 
 /// File-scope analyzer using ty_ide.
@@ -138,42 +214,10 @@ impl FileScopeAnalyzer {
         let offset = TextSize::from(range.start);
         let refs = goto_references(&db, file, offset, true); // include declaration
 
-        let mut result = ReferencesResult::new();
-
-        if let Some(reference_list) = refs {
-            // group references by file
-            let mut file_refs: HashMap<PathBuf, Vec<SymbolLocation>> = HashMap::new();
-
-            for ref_target in reference_list {
-                let ref_path = PathBuf::from(ref_target.file().path(&db).as_str());
-                let ref_range = text_range_to_byte_range(ref_target.range());
-
-                // get content for name extraction
-                let ref_content = source_text(&db, ref_target.file()).to_string();
-                let name = ref_content
-                    .get(ref_range.start as usize..ref_range.end as usize)
-                    .unwrap_or("")
-                    .to_string();
-
-                let location =
-                    SymbolLocation::new(ref_path.clone(), ref_range, SymbolKind::Unknown, name);
-
-                file_refs.entry(ref_path).or_default().push(location);
-            }
-
-            // convert to FileReferences
-            for (file_path, locations) in file_refs {
-                let file_for_content = db.get_file(&file_path);
-                let file_content = file_for_content
-                    .map(|f| source_text(&db, f).to_string())
-                    .unwrap_or_default();
-                result
-                    .files
-                    .push(FileReferences::new(file_path, file_content, locations));
-            }
-        }
-
-        Ok(result)
+        Ok(match refs {
+            Some(list) => by_file(&db, list.iter().map(|r| (r.file(), r.range()))),
+            None => ReferencesResult::new(),
+        })
     }
 
     /// Get cache stats (always empty since we don't cache).
@@ -319,10 +363,10 @@ impl WorkspaceScopeAnalyzer {
             })?;
 
         let offset = TextSize::from(range.start);
-        let result = goto_definition(&db, file, offset);
+        let result = definition_targets(&db, file, offset);
 
-        if let Some(ranged_targets) = result {
-            if let Some(target) = ranged_targets.value.into_iter().next() {
+        if let Some(targets) = result {
+            if let Some(target) = targets.into_iter().next() {
                 let target_path = target.file().path(&db);
                 let target_content = source_text(&db, target.file()).to_string();
                 let focus_range = text_range_to_byte_range(target.focus_range());
@@ -371,41 +415,24 @@ impl WorkspaceScopeAnalyzer {
             })?;
 
         let offset = TextSize::from(range.start);
-        let refs = references_through_aliases(&db, file, offset);
+        // ty matches uses against the first of its definitions there, in an
+        // order that depends on the database (see [definition_targets]).
+        // When they are in several files and the one asked about is in this
+        // file (`Local(…)` with an `__init__` inherited from elsewhere), ask
+        // at that declaration instead, which has just the one. One in
+        // another file is not asked at: a name imported here is its import
+        // to ty, not that declaration.
+        let at = definition_targets(&db, file, offset)
+            .filter(|targets| targets.iter().any(|t| t.file() != targets[0].file()))
+            .and_then(|targets| targets.into_iter().next())
+            .filter(|first| first.file() == file)
+            .map_or(offset, |first| first.focus_range().start());
+        let refs = references_through_aliases(&db, file, at);
 
-        let mut result = ReferencesResult::new();
-
-        if let Some(reference_list) = refs {
-            let mut file_refs: HashMap<PathBuf, Vec<SymbolLocation>> = HashMap::new();
-
-            for (ref_file, ref_range) in reference_list {
-                let ref_path = PathBuf::from(ref_file.path(&db).as_str());
-                let ref_range = text_range_to_byte_range(ref_range);
-
-                let ref_content = source_text(&db, ref_file).to_string();
-                let name = ref_content
-                    .get(ref_range.start as usize..ref_range.end as usize)
-                    .unwrap_or("")
-                    .to_string();
-
-                let location =
-                    SymbolLocation::new(ref_path.clone(), ref_range, SymbolKind::Unknown, name);
-
-                file_refs.entry(ref_path).or_default().push(location);
-            }
-
-            for (file_path, locations) in file_refs {
-                let file_for_content = db.get_file(&file_path);
-                let file_content = file_for_content
-                    .map(|f| source_text(&db, f).to_string())
-                    .unwrap_or_default();
-                result
-                    .files
-                    .push(FileReferences::new(file_path, file_content, locations));
-            }
-        }
-
-        Ok(result)
+        Ok(match refs {
+            Some(list) => by_file(&db, list),
+            None => ReferencesResult::new(),
+        })
     }
 
     /// Get cache stats.
