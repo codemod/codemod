@@ -4,6 +4,7 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
@@ -108,7 +109,8 @@ impl Mirror {
     }
 }
 
-/// Joins a path that came from the backend, refusing any that would leave `base`.
+/// Joins a path that came from the backend, refusing any that would leave `base`, by its text or
+/// through a symbolic link below `base`.
 fn safe_join(base: &Path, relative: &str) -> Result<PathBuf> {
     let mut path = base.to_path_buf();
     for part in relative.split('/').filter(|part| !part.is_empty()) {
@@ -116,8 +118,97 @@ fn safe_join(base: &Path, relative: &str) -> Result<PathBuf> {
             bail!("refusing path {relative:?} from the index");
         }
         path.push(part);
+        if path
+            .symlink_metadata()
+            .is_ok_and(|metadata| metadata.file_type().is_symlink())
+        {
+            bail!(
+                "{} is a symbolic link; codemod proxy writes only to files and directories it made",
+                path.display()
+            );
+        }
     }
     Ok(path)
+}
+
+/// Whether the proxy may replace or delete the file at `path`. Every file the proxy writes is a
+/// read-only regular file, so a writable file or a link is someone else's.
+fn ours(path: &Path) -> bool {
+    path.symlink_metadata()
+        .is_ok_and(|metadata| metadata.file_type().is_file() && metadata.permissions().readonly())
+}
+
+/// The first file below `directory` that the proxy did not write, if there is one.
+fn foreign_file(directory: &Path) -> Result<Option<PathBuf>> {
+    let mut pending = vec![directory.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        for entry in fs::read_dir(&directory)? {
+            let path = entry?.path();
+            let kind = path.symlink_metadata()?.file_type();
+            if kind.is_dir() {
+                pending.push(path);
+            } else if !ours(&path) {
+                return Ok(Some(path));
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn foreign(directory: &Path, slug: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "{} holds files codemod proxy did not write; move it elsewhere to read {slug} here",
+        directory.display()
+    )
+}
+
+/// How long to wait for another proxy that is filling the same repository.
+const LOCK_WAIT: Duration = Duration::from_secs(120);
+
+/// Holds the repository's lock file until the last holder drops it, so that two proxies never
+/// write one checkout at once. A process may open one checkout more than once, and shares the lock
+/// it already holds. Waits with a timeout rather than blocking, so that two proxies that each hold
+/// one repository and want the other's cannot wait forever.
+fn lock(path: &Path) -> Result<Arc<fs::File>> {
+    static HELD: Mutex<BTreeMap<PathBuf, Weak<fs::File>>> = Mutex::new(BTreeMap::new());
+    let mut held = HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(file) = held.get(path).and_then(Weak::upgrade) {
+        return Ok(file);
+    }
+    let file = Arc::new(acquire(path)?);
+    held.retain(|_, file| file.strong_count() > 0);
+    held.insert(path.to_path_buf(), Arc::downgrade(&file));
+    Ok(file)
+}
+
+// std's file locks are newer than the workspace's declared `rust-version`; the workspace builds
+// with the toolchain `rust-toolchain.toml` pins.
+#[allow(clippy::incompatible_msrv)]
+fn acquire(path: &Path) -> Result<fs::File> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)
+        .with_context(|| format!("cannot open {}", path.display()))?;
+    let started = Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(fs::TryLockError::WouldBlock) if started.elapsed() < LOCK_WAIT => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(fs::TryLockError::WouldBlock) => {
+                bail!("another codemod proxy is still filling this repository")
+            }
+            Err(fs::TryLockError::Error(error)) => {
+                return Err(error).with_context(|| format!("cannot lock {}", path.display()))
+            }
+        }
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -142,6 +233,7 @@ struct Checkout<'a> {
     directory: PathBuf,
     manifest_path: PathBuf,
     manifest: Manifest,
+    _lock: Arc<fs::File>,
 }
 
 impl<'a> Checkout<'a> {
@@ -149,22 +241,24 @@ impl<'a> Checkout<'a> {
         let relative = format!("{}/{}", backend.host(), repository.slug);
         let directory = safe_join(&mirror.root, &relative)?;
         let manifest_path = safe_join(&mirror.state, &format!("{relative}.json"))?;
+        let lock = lock(&manifest_path.with_extension("lock"))?;
         let recorded: Option<Manifest> = fs::read(&manifest_path)
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok());
         // A directory the proxy has no record of, or a clone, may hold someone's work.
         let occupied = directory.is_dir() && fs::read_dir(&directory)?.next().is_some();
         if occupied && (recorded.is_none() || directory.join(".git").exists()) {
-            bail!(
-                "{} holds files codemod proxy did not write; move it elsewhere to read {} here",
-                directory.display(),
-                repository.slug
-            );
+            return Err(foreign(&directory, &repository.slug));
         }
         let mut manifest = recorded.unwrap_or_default();
-        if manifest.commit != repository.commit || !directory.is_dir() {
-            // Files of another commit would be searched as if they were current.
+        let fresh = manifest.commit != repository.commit || !directory.is_dir();
+        if fresh {
+            // Files of another commit would be searched as if they were current. A record does
+            // not prove that what is there now is the proxy's, so look before deleting.
             if directory.exists() {
+                if foreign_file(&directory)?.is_some() {
+                    return Err(foreign(&directory, &repository.slug));
+                }
                 fs::remove_dir_all(&directory)
                     .with_context(|| format!("cannot clear {}", directory.display()))?;
             }
@@ -180,13 +274,20 @@ impl<'a> Checkout<'a> {
         manifest
             .listed
             .retain(|listed, _| directory.join(listed).is_dir());
-        Ok(Self {
+        let checkout = Self {
             backend,
             repository,
             directory,
             manifest_path,
             manifest,
-        })
+            _lock: lock,
+        };
+        // Recorded before anything is written, so that a fill that fails halfway leaves a
+        // directory the proxy still knows as its own.
+        if fresh {
+            checkout.save()?;
+        }
+        Ok(checkout)
     }
 
     /// Forgets the listings that cover `directory`. Returns whether there were any.
@@ -250,7 +351,11 @@ impl<'a> Checkout<'a> {
 
     fn write(&mut self, path: &str, bytes: &[u8]) -> Result<()> {
         if !self.manifest.real.contains(path) {
-            write_read_only(&safe_join(&self.directory, path)?, bytes)?;
+            let target = safe_join(&self.directory, path)?;
+            if target.symlink_metadata().is_ok() && !ours(&target) {
+                return Err(foreign(&self.directory, &self.repository.slug));
+            }
+            write_read_only(&target, bytes)?;
             self.manifest.real.insert(path.to_owned());
         }
         Ok(())
@@ -1111,6 +1216,58 @@ mod tests {
             assert!(result.is_err(), "{existing}");
             assert_eq!(fs::read_to_string(&own).unwrap(), "mine\n");
         }
+    }
+
+    #[test]
+    fn files_put_where_a_mirrored_repository_was_are_left_alone() {
+        let fixture = Fixture::new();
+        fixture.run(
+            &Index::new(&[("acme/web", "c1", WEB)]),
+            "cat",
+            "code/github.com/acme/web/README.md",
+        );
+        let web = fixture.mirror.root.join("github.com/acme/web");
+        make_writable(&web);
+        fs::remove_dir_all(&web).unwrap();
+        fs::create_dir_all(&web).unwrap();
+        fs::write(web.join("notes.txt"), "mine\n").unwrap();
+
+        let result = fixture.try_run(
+            &Index::new(&[("acme/web", "c2", WEB)]),
+            "rg",
+            "alpha code/github.com/acme/web",
+            &Limits::default(),
+        );
+
+        assert!(result.is_err());
+        assert_eq!(fs::read_to_string(web.join("notes.txt")).unwrap(), "mine\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symbolic_link_inside_a_repository_is_never_written_through() {
+        let fixture = Fixture::new();
+        let index = Index::new(&[("acme/web", "c1", WEB)]);
+        fixture.run(&index, "ls", "code/github.com/acme/web");
+        let elsewhere = fixture.directory.path().join("work");
+        fs::create_dir_all(&elsewhere).unwrap();
+        fs::write(elsewhere.join("a.ts"), "mine\n").unwrap();
+        let src = fixture.mirror.root.join("github.com/acme/web/src");
+        fs::remove_dir_all(&src).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &src).unwrap();
+
+        let result = fixture.try_run(
+            &index,
+            "cat",
+            "code/github.com/acme/web/src/a.ts",
+            &Limits::default(),
+        );
+
+        assert!(result.is_err());
+        assert_eq!(
+            fs::read_to_string(elsewhere.join("a.ts")).unwrap(),
+            "mine\n"
+        );
     }
 
     #[test]

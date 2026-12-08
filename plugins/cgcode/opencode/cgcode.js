@@ -12,6 +12,7 @@ function ask(call) {
     child.stdout.on("data", (chunk) => (stdout += chunk))
     // A missing or older codemod must not stop OpenCode's own tools.
     child.on("error", () => resolve({}))
+    child.stdin.on("error", () => resolve({}))
     child.on("close", (code) => {
       try {
         resolve(code === 0 && stdout.trim() ? JSON.parse(stdout) : {})

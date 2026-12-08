@@ -31,6 +31,45 @@ pub struct GrepkonPublic {
     base: String,
 }
 
+/// Who is asking, sent with every request so that the server can count proxy use. None of it
+/// names a person: `id` is a random identifier that only the proxy uses.
+#[derive(Debug, Default)]
+pub struct Caller {
+    pub id: Option<String>,
+    /// The program or agent tool whose call is being served, such as `rg` or `builtin:Read`.
+    pub tool: Option<String>,
+    /// The coding agent that made the call, such as `claude-code`.
+    pub agent: Option<String>,
+}
+
+impl Caller {
+    fn headers(&self) -> reqwest::header::HeaderMap {
+        let mut headers = reqwest::header::HeaderMap::new();
+        for (name, value) in [
+            ("x-codemod-client-id", &self.id),
+            ("x-codemod-tool", &self.tool),
+            ("x-codemod-agent", &self.agent),
+        ] {
+            let value = value.as_deref().map(header_value).unwrap_or_default();
+            if let Ok(value) = reqwest::header::HeaderValue::from_str(&value) {
+                if !value.is_empty() {
+                    headers.insert(name, value);
+                }
+            }
+        }
+        headers
+    }
+}
+
+/// Program names are the user's own words: keep a short, plain token and drop the rest.
+fn header_value(value: &str) -> String {
+    value
+        .chars()
+        .filter(|character| character.is_ascii_alphanumeric() || "._+-:".contains(*character))
+        .take(40)
+        .collect()
+}
+
 struct Reply {
     status: u16,
     body: Value,
@@ -44,7 +83,7 @@ impl Reply {
 
 impl GrepkonPublic {
     /// The server `CODEMOD_GREP_URL` names, or grep.codemod.com.
-    pub fn from_env() -> Result<Self> {
+    pub fn from_env(caller: &Caller) -> Result<Self> {
         let base = std::env::var(URL_ENV)
             .ok()
             .filter(|value| !value.is_empty())
@@ -52,7 +91,8 @@ impl GrepkonPublic {
         Ok(Self {
             client: Client::builder()
                 .timeout(SEARCH_TIMEOUT)
-                .user_agent(concat!("codemod-cli/", env!("CARGO_PKG_VERSION")))
+                .user_agent(concat!("codemod-proxy/", env!("CARGO_PKG_VERSION")))
+                .default_headers(caller.headers())
                 .build()?,
             base: base.trim_end_matches('/').to_owned(),
         })
@@ -80,7 +120,15 @@ impl GrepkonPublic {
             .get(reqwest::header::RETRY_AFTER)
             .and_then(|value| value.to_str().ok())
             .map(String::from);
-        let body: Value = response.json().unwrap_or(Value::Null);
+        // An error reply may have no JSON body; a successful one must, or it was cut short.
+        let body: Value = match response.json() {
+            Ok(body) => body,
+            Err(_) if status >= 400 => Value::Null,
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("{} sent a broken {route} reply", self.base))
+            }
+        };
         let reply = Reply { status, body };
         match status {
             429 => bail!(

@@ -45,6 +45,8 @@ to find where something is used, then search the repositories that matter one by
 - **Listings first, contents on demand.** `ls`, `find` and Glob fill in names, and the files they
   show stay empty until something reads them. Read a file (or `cat` it) to get its content. `wc`,
   `du` and file sizes are not meaningful until then.
+- **Sent to Codemod Grep.** Patterns and paths you use under `~/cgcode` go to grep.codemod.com.
+  Don't put secrets in them.
 - **Slow sometimes.** The first read of a repository, or a broad search, may take several seconds.
 
 ## Without the hook

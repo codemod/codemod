@@ -68,7 +68,14 @@ impl GrepkonLocal {
             .lines()
             .find_map(|line| line.strip_prefix("HTTP ")?.split(' ').next()?.parse().ok())
             .ok_or_else(|| anyhow!("grepkon_local {endpoint} failed: {}", stderr.trim()))?;
-        let body = serde_json::from_slice(&output.stdout).unwrap_or(Value::Null);
+        let body = match serde_json::from_slice(&output.stdout) {
+            Ok(body) => body,
+            Err(_) if status >= 400 => Value::Null,
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("grepkon_local {endpoint} sent broken JSON"))
+            }
+        };
         Ok(Reply { status, body })
     }
 

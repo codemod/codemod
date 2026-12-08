@@ -1223,6 +1223,7 @@ name = "codemod-grep-proxy"
 version = "2.1.0"
 dependencies = [
  "anyhow",
+ "glob",
  "regex",
  "reqwest 0.12.23",
  "serde",

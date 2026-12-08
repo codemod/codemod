@@ -124,7 +124,12 @@ fn or_current_directory(operands: Vec<String>) -> Vec<String> {
     }
 }
 
+/// The patterns in a pattern file. A relative path is the tool's to resolve, from a directory
+/// that may not be this process's, so it reads as unknown and every file is fetched.
 fn pattern_file(path: &str) -> Option<Vec<String>> {
+    if !std::path::Path::new(path).is_absolute() {
+        return None;
+    }
     Some(
         std::fs::read_to_string(path)
             .ok()?
@@ -260,11 +265,27 @@ fn grep(name: &str, args: &[String]) -> Invocation {
     }
 }
 
+/// ripgrep reads more arguments from the file `RIPGREP_CONFIG_PATH` names, before its own.
+fn with_ripgrep_config(args: &[String]) -> Vec<String> {
+    let configured = std::env::var_os("RIPGREP_CONFIG_PATH")
+        .filter(|_| !args.iter().any(|arg| arg == "--no-config"))
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .unwrap_or_default();
+    configured
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(String::from)
+        .chain(args.iter().cloned())
+        .collect()
+}
+
 fn ripgrep(args: &[String]) -> Invocation {
+    let args = &with_ripgrep_config(args);
     let mut syntax = Syntax::Rust;
     let (mut patterns, mut explicit) = (Vec::new(), false);
     let (mut ignore_case, mut everything, mut files) = (false, false, false);
-    let mut dotall = false;
+    let (mut dotall, mut crlf) = (false, false);
     let mut positionals = Vec::new();
     let long_values = [
         "regexp",
@@ -337,8 +358,13 @@ fn ripgrep(args: &[String]) -> Invocation {
                 ("fixed-strings", _) => syntax = Syntax::Fixed,
                 ("ignore-case" | "smart-case", _) => ignore_case = true,
                 ("case-sensitive", _) => ignore_case = false,
-                ("invert-match" | "files-without-match" | "pre", _) => everything = true,
+                // Reports that name files without a match need every file.
+                ("invert-match" | "files-without-match" | "pre" | "include-zero", _) => {
+                    everything = true
+                }
                 ("multiline-dotall", _) => dotall = true,
+                ("crlf", _) => crlf = true,
+                ("no-crlf", _) => crlf = false,
                 ("files", _) => files = true,
                 _ => {}
             },
@@ -363,6 +389,13 @@ fn ripgrep(args: &[String]) -> Invocation {
         patterns = patterns
             .into_iter()
             .map(|pattern| format!("(?s:{pattern})"))
+            .collect();
+    }
+    // With --crlf, `$` also matches before `\r\n`, as it does in the regex's CRLF mode.
+    if crlf && syntax == Syntax::Rust {
+        patterns = patterns
+            .into_iter()
+            .map(|pattern| format!("(?R:{pattern})"))
             .collect();
     }
     Invocation {
@@ -486,6 +519,29 @@ mod tests {
 
     fn regex(pattern: &str) -> Need {
         Need::Search(Query::Regex(pattern.into()))
+    }
+
+    #[test]
+    fn ripgrep_reports_of_zero_counts_need_every_file() {
+        assert_eq!(
+            run("rg", "-c --include-zero foo src").need,
+            Need::Everything
+        );
+    }
+
+    #[test]
+    fn ripgrep_crlf_mode_lets_line_ends_match_before_a_carriage_return() {
+        let Need::Search(Query::Regex(candidate)) = run("rg", "--crlf foo$ src").need else {
+            panic!("expected a search");
+        };
+        assert!(regex::Regex::new(&candidate)
+            .unwrap()
+            .is_match("foo\r\nbar"));
+    }
+
+    #[test]
+    fn a_relative_pattern_file_needs_every_file() {
+        assert_eq!(run("grep", "-r -f patterns.txt src").need, Need::Everything);
     }
 
     #[test]

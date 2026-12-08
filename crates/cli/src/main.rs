@@ -505,7 +505,7 @@ async fn run_cli() -> Result<()> {
     }
     // The proxied tool owns the terminal and its exit code, so nothing else may print or wait.
     if let Some(Commands::Proxy(args)) = &cli.command {
-        return commands::proxy::handler(args);
+        return commands::proxy::handler(args, invocation_opt_out);
     }
     if !matches!(&cli.command, Some(Commands::Mcp(_)))
         && !matches!(

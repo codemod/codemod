@@ -5,9 +5,9 @@ use std::process::Command as Process;
 use anyhow::{anyhow, Context, Result};
 use clap::{Args, ValueEnum};
 use codemod_grep_proxy::grepkon_local::GrepkonLocal;
-use codemod_grep_proxy::grepkon_public::GrepkonPublic;
-use codemod_grep_proxy::hook::{decide, Verdict};
-use codemod_grep_proxy::{parse, prepare, Backend, Invocation, Limits, Mirror};
+use codemod_grep_proxy::grepkon_public::{Caller, GrepkonPublic};
+use codemod_grep_proxy::hook::{decide, expand_globs, Fill, Verdict};
+use codemod_grep_proxy::{parse, prepare, Backend, Limits, Mirror};
 use serde_json::{json, Value};
 
 const MIRROR_ENV: &str = "CODEMOD_REPOS_DIR";
@@ -49,13 +49,22 @@ enum Harness {
     Opencode,
 }
 
-pub fn handler(args: &Command) -> Result<()> {
+/// `opt_out` is the CLI's telemetry opt-out for this invocation; the saved one is read here.
+pub fn handler(args: &Command, opt_out: bool) -> Result<()> {
+    let id = client_id(opt_out);
     if let Some(harness) = args.hook {
-        return hook(harness);
+        return hook(harness, id);
     }
     let (tool, tool_args) = args.command.split_first().context("no tool to run")?;
-    let invocation = parse(tool, tool_args);
-    let filled = off_runtime(|| fill(&[(std::env::current_dir()?, invocation)]));
+    let request = Fill {
+        cwd: std::env::current_dir()?,
+        tool: tool.rsplit('/').next().unwrap_or(tool).into(),
+        invocation: parse(tool, tool_args),
+        globs: Vec::new(),
+    };
+    // Claude Code marks the shells it runs.
+    let agent = (std::env::var("CLAUDECODE").as_deref() == Ok("1")).then_some("claude-code");
+    let filled = off_runtime(|| fill(vec![request], id.as_deref(), agent));
     match filled {
         Ok(notes) => notes
             .iter()
@@ -80,24 +89,69 @@ fn off_runtime<T: Send>(work: impl FnOnce() -> Result<T> + Send) -> Result<T> {
 
 fn mirror() -> Result<(Mirror, PathBuf)> {
     let root = match std::env::var_os(MIRROR_ENV).filter(|value| !value.is_empty()) {
-        Some(root) => PathBuf::from(root),
+        Some(root) => normalize(&std::env::current_dir()?.join(root)),
         None => home()?.join(DEFAULT_MIRROR),
     };
     Ok((Mirror::new(root.clone(), state_directory(&root)?), root))
+}
+
+/// The path without `.` and `..`, as the paths the mirror compares it with are.
+fn normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// A random identifier that only the proxy sends, so that the server can tell how many people use
+/// it without learning who they are. None when telemetry is off.
+fn client_id(opt_out: bool) -> Option<String> {
+    let config = dirs::config_dir()?.join("codemod");
+    if opt_out || config.join("telemetry_disabled").exists() {
+        return None;
+    }
+    let path = config.join("proxy_id");
+    if let Ok(id) = std::fs::read_to_string(&path) {
+        return Some(id.trim().to_string()).filter(|id| !id.is_empty());
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    std::fs::create_dir_all(&config).ok()?;
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+    {
+        Ok(mut file) => {
+            use std::io::Write;
+            file.write_all(id.as_bytes()).ok()?;
+            Some(id)
+        }
+        // Another invocation wrote it first.
+        Err(_) => std::fs::read_to_string(&path)
+            .ok()
+            .map(|id| id.trim().to_string()),
+    }
 }
 
 fn home() -> Result<PathBuf> {
     dirs::home_dir().context("cannot find the home directory")
 }
 
-/// Fills the mirror for each invocation that reads below it, and returns the notes for the user.
-fn fill(invocations: &[(PathBuf, Invocation)]) -> Result<Vec<String>> {
+/// Fills the mirror for each request that reads below it, in order, and returns the notes for the
+/// user.
+fn fill(requests: Vec<Fill>, id: Option<&str>, agent: Option<&str>) -> Result<Vec<String>> {
     let (mirror, root) = mirror()?;
-    let invocations: Vec<_> = invocations
+    if !requests
         .iter()
-        .filter(|(cwd, invocation)| mirror.covers(cwd, invocation))
-        .collect();
-    if invocations.is_empty() {
+        .any(|request| mirror.covers(&request.cwd, &request.invocation))
+    {
         return Ok(Vec::new());
     }
     std::fs::create_dir_all(&root).with_context(|| {
@@ -106,18 +160,28 @@ fn fill(invocations: &[(PathBuf, Invocation)]) -> Result<Vec<String>> {
             root.display()
         )
     })?;
-    // A local Grepkon, when one is named, for development; otherwise the public index.
-    let backend: Box<dyn Backend> = match GrepkonLocal::from_env() {
-        Some(local) => Box::new(local),
-        None => Box::new(GrepkonPublic::from_env()?),
-    };
     let mut notes = Vec::new();
-    for (cwd, invocation) in invocations {
+    for mut request in requests {
+        // A wildcard's directory was listed by an earlier request, so its matches are on disk.
+        expand_globs(&mut request);
+        if !mirror.covers(&request.cwd, &request.invocation) {
+            continue;
+        }
+        // A local Grepkon, when one is named, for development; otherwise the public index.
+        let backend: Box<dyn Backend> = match GrepkonLocal::from_env() {
+            Some(local) => Box::new(local),
+            None => Box::new(GrepkonPublic::from_env(&Caller {
+                id: id.map(String::from),
+                // With telemetry off, `id` is None and only the user agent is sent.
+                tool: id.map(|_| request.tool.clone()),
+                agent: id.and(agent).map(String::from),
+            })?),
+        };
         let outcome = prepare(
             &mirror,
             backend.as_ref(),
-            invocation,
-            cwd,
+            &request.invocation,
+            &request.cwd,
             &Limits::default(),
         )?;
         notes.extend(outcome.notes);
@@ -140,7 +204,7 @@ fn state_directory(root: &Path) -> Result<PathBuf> {
 
 /// A hook must never stop the agent's own work: whatever goes wrong here, the tool call goes on
 /// as if there were no hook, and the reason is reported where the harness shows it.
-fn hook(harness: Harness) -> Result<()> {
+fn hook(harness: Harness, id: Option<String>) -> Result<()> {
     let mut stdin = String::new();
     std::io::stdin().read_to_string(&mut stdin)?;
     let event: Value = match serde_json::from_str(&stdin) {
@@ -166,15 +230,13 @@ fn hook(harness: Harness) -> Result<()> {
         Verdict::Pass => allow(harness, &[]),
         Verdict::Deny(reason) => deny(harness, &reason),
         Verdict::Fill(fills) => {
-            let invocations: Vec<_> = fills
-                .into_iter()
-                .map(|fill| (fill.cwd, fill.invocation))
-                .collect();
-            let notes = off_runtime(|| fill(&invocations)).unwrap_or_else(|error| {
-                vec![format!(
-                    "could not fetch the files this reads from Codemod Grep: {error:#}"
-                )]
-            });
+            let agent = agent(harness, &event);
+            let notes =
+                off_runtime(|| fill(fills, id.as_deref(), Some(agent))).unwrap_or_else(|error| {
+                    vec![format!(
+                        "could not fetch the files this reads from Codemod Grep: {error:#}"
+                    )]
+                });
             allow(harness, &notes)
         }
     };
@@ -182,6 +244,17 @@ fn hook(harness: Harness) -> Result<()> {
         println!("{answer}");
     }
     Ok(())
+}
+
+/// The coding agent that sent the call. Codex sends Claude Code's format, with a turn id.
+fn agent(harness: Harness, event: &Value) -> &'static str {
+    match harness {
+        Harness::Claude if event.get("turn_id").is_some() => "codex",
+        Harness::Claude => "claude-code",
+        Harness::Cursor => "cursor",
+        Harness::Gemini => "gemini-cli",
+        Harness::Opencode => "opencode",
+    }
 }
 
 /// The tool's name and input, in the names that [`decide`] reads.

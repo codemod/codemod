@@ -23,7 +23,7 @@ pub fn candidate_regex(patterns: &[String], syntax: Syntax, ignore_case: bool) -
     let alternatives = patterns
         .iter()
         .map(|pattern| match syntax {
-            Syntax::Rust => Some(pattern.clone()),
+            Syntax::Rust => rust(pattern),
             Syntax::Fixed => Some(regex::escape(pattern)),
             Syntax::Extended => posix(pattern, false),
             Syntax::Basic => posix(pattern, true),
@@ -44,6 +44,27 @@ pub fn candidate_regex(patterns: &[String], syntax: Syntax, ignore_case: bool) -
     (candidate.len() <= MAX_LENGTH && Regex::new(&candidate).is_ok()).then_some(candidate)
 }
 
+/// The tools match each line on its own, so text anchors are line anchors. A pattern that turns
+/// off line mode itself cannot be read that way.
+fn rust(pattern: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut chars = pattern.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => match chars.next()? {
+                'A' => out.push('^'),
+                'z' | 'Z' => out.push('$'),
+                next => {
+                    out.push('\\');
+                    out.push(next);
+                }
+            },
+            _ => out.push(c),
+        }
+    }
+    (!out.contains("(?-")).then_some(out)
+}
+
 fn posix(pattern: &str, basic: bool) -> Option<String> {
     let chars: Vec<char> = pattern.chars().collect();
     let mut out = String::new();
@@ -56,12 +77,23 @@ fn posix(pattern: &str, basic: bool) -> Option<String> {
         match c {
             '\\' => {
                 let next = *chars.get(i + 1)?;
-                if basic && matches!(next, '(' | ')' | '{' | '}' | '|' | '+' | '?') {
-                    out.push(next);
-                    at_start = matches!(next, '(' | '|');
-                } else {
-                    out.push('\\');
-                    out.push(next);
+                match next {
+                    '(' | ')' | '{' | '}' | '|' | '+' | '?' if basic => {
+                        out.push(next);
+                        at_start = matches!(next, '(' | '|');
+                    }
+                    // GNU's word and space classes and word boundaries.
+                    'w' | 'W' | 's' | 'S' | 'b' | 'B' => {
+                        out.push('\\');
+                        out.push(next);
+                    }
+                    '<' | '>' => out.push_str("\\b"),
+                    '`' => out.push('^'),
+                    '\'' => out.push('$'),
+                    // A back-reference has no counterpart in the index's regexes.
+                    '1'..='9' => return None,
+                    // Any other escaped character stands for itself: `\d` is `d`, not a digit.
+                    other => out.push_str(&regex::escape(&other.to_string())),
                 }
                 i += 2;
                 continue;
@@ -139,6 +171,23 @@ mod tests {
 
     fn one(pattern: &str, syntax: Syntax) -> Option<String> {
         candidate_regex(&[pattern.to_owned()], syntax, false)
+    }
+
+    #[test]
+    fn an_escaped_letter_in_a_posix_regex_is_that_letter() {
+        let regex = Regex::new(&one(r"a\d\tb", Syntax::Basic).unwrap()).unwrap();
+        assert!(regex.is_match("adtb"));
+        assert!(!regex.is_match("a1\tb"));
+        let regex = Regex::new(&one(r"\<word\>", Syntax::Extended).unwrap()).unwrap();
+        assert!(regex.is_match("a word here"));
+        assert_eq!(one(r"\(a\)\1", Syntax::Basic), None);
+    }
+
+    #[test]
+    fn text_anchors_match_at_any_line() {
+        let regex = Regex::new(&one(r"\Abar\z", Syntax::Rust).unwrap()).unwrap();
+        assert!(regex.is_match("foo\nbar\nbaz"));
+        assert_eq!(one("(?-m)^a", Syntax::Rust), None);
     }
 
     #[test]
