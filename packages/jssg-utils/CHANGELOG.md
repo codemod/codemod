@@ -1,5 +1,11 @@
 # @jssg/utils
 
+## 0.1.0
+
+### Minor Changes
+
+- 652c16d: Import types from the `codemod` package (`codemod/main`, `codemod/langs/*`) instead of `@codemod.com/jssg-types`. `codemod` is an optional peer dependency: projects that use these utils already depend on the `codemod` CLI, which brings the types.
+
 ## 0.0.11
 
 ### Patch Changes
