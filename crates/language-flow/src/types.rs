@@ -90,6 +90,12 @@ thread_local! {
     /// Each with the depth of its frame ([walk::depth]).
     static RESULTS_IN_PROGRESS: RefCell<Vec<(ResultKey, u32)>> =
         const { RefCell::new(Vec::new()) };
+    /// The values whose types [type_of] is working out, on this thread: a
+    /// value's type can need the value again (`b = b.inner`, a top-level
+    /// `var` whose reads reach all its bindings).
+    /// Each with the depth of its frame ([walk::depth]).
+    static TYPES_IN_PROGRESS: RefCell<Vec<((PathBuf, u32), u32)>> =
+        const { RefCell::new(Vec::new()) };
 }
 
 /// Run `f` unless `key` is already being worked out, or too many are.
@@ -543,6 +549,40 @@ pub(crate) fn type_of(
         walk::cut();
         return None;
     }
+    // A value whose type is already being worked out ends the walk there:
+    // `depth` alone ends it only MAX_TYPE_DEPTH times round the cycle,
+    // where nothing is kept, so the walk branches at every binding each
+    // time round (`B = B.B || B; B = B.run()` of a top-level `var`, then
+    // calls on `B`: seconds per call).
+    let key = (path.to_path_buf(), node);
+    let refused =
+        TYPES_IN_PROGRESS.with(|keys| match keys.borrow().iter().find(|(k, _)| *k == key) {
+            Some((_, at)) => {
+                walk::cut_at(*at);
+                true
+            }
+            None => false,
+        });
+    if refused {
+        return None;
+    }
+    walk::frame(|| {
+        TYPES_IN_PROGRESS.with(|keys| keys.borrow_mut().push((key.clone(), walk::depth())));
+        let found = type_of_uncut(host, path, flow, node, depth);
+        TYPES_IN_PROGRESS.with(|keys| keys.borrow_mut().retain(|(k, _)| *k != key));
+        found
+    })
+    .0
+}
+
+/// [type_of], worked out.
+fn type_of_uncut(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    node: u32,
+    depth: u32,
+) -> Option<Ty> {
     let mut found: Vec<Ty> = Vec::new();
     let mut seen = HashSet::new();
     let mut stack = vec![node];
