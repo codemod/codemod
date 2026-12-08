@@ -2,7 +2,8 @@
 # Makes a published stable codemod release the latest on npm and on GitHub,
 # together. npm's `latest` is what `npm install -g codemod` installs; GitHub's
 # latest release is what script installs and `codemod self-update` install.
-# Cargo Release never moves either; run this after the soak (RELEASING.md).
+# Cargo Release moves both when it publishes a stable release; this is for
+# putting them back in step by hand, such as after a rollback (RELEASING.md).
 #
 #   promote-cli.sh <version>
 #

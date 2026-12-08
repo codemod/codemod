@@ -75,11 +75,11 @@ pub(crate) fn update_hint(owner: Owner) -> String {
     match owner {
         Owner::Script => "Run `codemod self-update`.".to_string(),
         Owner::Npx => "This codemod runs through npx, which runs the version you ask for: \
-             `npx codemod@next`."
+             `npx codemod@<version>`."
             .to_string(),
         Owner::NodePackage => format!(
             "{exe} was installed by a Node.js package manager. Update it with \
-             `npm install -g codemod@next` (or your package manager's equivalent), \
+             `npm install -g codemod` (or your package manager's equivalent), \
              or switch to the script install: `{INSTALL_COMMAND}`."
         ),
         Owner::Homebrew => {

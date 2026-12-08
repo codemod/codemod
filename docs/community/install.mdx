@@ -52,7 +52,7 @@ Set `CODEMOD_HOME` to install somewhere other than `~/.codemod`.
 
 ### Which version
 
-The script installs the latest stable release: the same version `npm install -g codemod` installs. New releases become the latest after a soak period; prereleases never do. To try a newer or older release, install it with `--version`.
+The script installs the latest stable release: the same version `npm install -g codemod` installs. Every stable release becomes the latest when it is published; prereleases never do. To try a newer or older release, install it with `--version`.
 
 ## Update
 
@@ -85,8 +85,8 @@ codemod self-update --rollback         # go back to the version the last update 
 
 | Installed with | Update with |
 |---|---|
-| npm, pnpm, Yarn or Bun | `npm install -g codemod@next` (or your package manager's equivalent) |
-| `npx` | `npx codemod@next` runs the version you ask for |
+| npm, pnpm, Yarn or Bun | `npm install -g codemod` (or your package manager's equivalent) |
+| `npx` | `npx codemod@<version>` runs the version you ask for |
 | Homebrew | `brew upgrade codemod` |
 | cargo | `cargo install --locked --git https://github.com/codemod/codemod codemod` |
 

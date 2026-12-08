@@ -11,13 +11,13 @@ on:
         required: true
         type: string
       dist-tag:
-        description: "npm tag: next for stable 2.x, alpha for prereleases, v1 for 1.18.x patches. Never latest: promote with npm dist-tag after the soak"
+        description: "npm tag: latest for stable 2.x (an older 2.x lands on maintenance-<major>.<minor>), alpha for prereleases, v1 for 1.18.x patches"
         required: true
         type: choice
         default: alpha
         options:
           - alpha
-          - next
+          - latest
           - v1
 
 permissions:
@@ -36,10 +36,15 @@ jobs:
       - uses: actions/checkout@v6
         with:
           sparse-checkout: .github/scripts
-      # Routes: stable 2.x to next, prereleases to alpha, 1.18.x patches to
-      # v1; anything else fails here, before a build or publish. Never latest.
+      # Routes: stable 2.x to latest (or maintenance-<major>.<minor> when older
+      # than the current latest), prereleases to alpha, 1.18.x patches to v1;
+      # anything else fails here, before a build or publish.
       - name: Check release routing
         run: bash .github/scripts/release-route.test.sh
+      - name: Read npm's latest tag
+        run: |
+          latest="$(npm view codemod dist-tags.latest)"
+          echo "NPM_LATEST=$latest" >> "$GITHUB_ENV"
       - id: release
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -373,9 +378,7 @@ jobs:
       - name: Build install assets
         run: bash .github/scripts/cli-release-assets.sh "$VERSION" artifacts install-assets
 
-      # Never GitHub's latest here, like npm's latest: script installs follow
-      # GitHub's latest, and both move together after the soak
-      # (.github/scripts/promote-cli.sh).
+      # GitHub's latest moves with npm's latest: script installs follow it.
       - name: Create Release
         id: create_release
         uses: softprops/action-gh-release@v3
@@ -384,7 +387,7 @@ jobs:
           tag_name: codemod-cli@${{ needs.release_metadata.outputs.version }}
           target_commitish: ${{ github.sha }}
           prerelease: ${{ needs.release_metadata.outputs.npm_tag == 'alpha' }}
-          make_latest: false
+          make_latest: ${{ needs.release_metadata.outputs.npm_tag == 'latest' }}
           files: |
             artifacts/x86_64-unknown-linux-gnu/*
             artifacts/x86_64-unknown-linux-musl/*

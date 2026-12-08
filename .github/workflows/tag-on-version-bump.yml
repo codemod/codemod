@@ -40,6 +40,8 @@ jobs:
             exit 1
           fi
           # Refuse, before tagging, a version Cargo Release would not route.
+          NPM_LATEST="$(npm view codemod dist-tags.latest)"
+          export NPM_LATEST
           bash .github/scripts/release-route.sh tag "codemod-cli@$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 

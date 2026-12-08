@@ -16,17 +16,22 @@ the same tag, which it decides from the version (`.github/scripts/release-route.
 
 | Version | npm tag |
 |---|---|
-| 2.x or later, stable (`2.0.0`, `2.0.1`, `2.1.0`) | `next` |
+| 2.x or later, stable (`2.1.1`, `2.2.0`, `3.0.0`) | `latest` |
+| 2.x or later, stable, older than the current `latest` (`2.0.9` after `2.1.0`) | `maintenance-<major>.<minor>` |
 | 2.x or later, prerelease (`2.0.0-rc.1`, `2.1.0-alpha.1`) | `alpha` |
 | 1.18.x patch (`1.18.8`) | `v1` |
 | 1.18.x prerelease | `alpha` |
 
-Cargo Release never publishes under `latest`: every stable release, patches
-included, goes to `next` first and is promoted with `npm dist-tag` after its soak.
-Any other version, or a dispatch whose `dist-tag` is not the route's, fails before
-anything is built or published. A tag push (`codemod-cli@<version>`, which Tag on
+A stable 2.x release becomes `latest` on npm and the latest release on GitHub as
+soon as it is published, so npm and script installs get it together. The
+workflow reads npm's current `latest` first, so `latest` never moves backwards:
+an older 2.x patch goes to its `maintenance-<major>.<minor>` tag. Prereleases and
+1.x never become `latest`. `next` is no longer published to and stays on the
+version it points to. Any other version, or a dispatch whose `dist-tag` is not
+the route's, fails before anything is built or published. A tag push (`codemod-cli@<version>`, which Tag on
 Version Bump creates from a merged bump PR) routes the same way. Check a version's
-route locally with `bash .github/scripts/release-route.sh tag codemod-cli@<version>`.
+route locally with
+`NPM_LATEST="$(npm view codemod dist-tags.latest)" bash .github/scripts/release-route.sh tag codemod-cli@<version>`.
 
 The platform packages are:
 
@@ -40,7 +45,7 @@ The platform packages are:
 
 The wrapper pins its optional platform dependencies to exact versions. Promotion,
 rollback, and the initial `v1` tag change **only the wrapper tag**. Leave the
-platform tags alone: a wrapper installed via `latest`, `next`, `alpha`, or `v1`
+platform tags alone: a wrapper installed via `latest`, `alpha`, or `v1`
 fetches its platform package by version, not tag.
 
 ## Publish an alpha
@@ -59,13 +64,31 @@ test "$(npm view codemod dist-tags.alpha)" = "$version" &&
   gh workflow run release-smoke.yml --ref "$ref" -f version="$version"
 ```
 
+## Publish a stable release
+
+A stable release publishes straight to npm's `latest` and becomes GitHub's
+latest release. Check that repository health and docs validation pass first.
+Merging a version bump PR does this through its `codemod-cli@<version>` tag; to
+dispatch instead:
+
+```bash
+version=2.1.1
+gh workflow run cargo-release.yml --ref "$ref" -f version="$version" -f dist-tag=latest
+```
+
+Afterwards, check that `npm view codemod dist-tags.latest` and
+`gh api repos/codemod/codemod/releases/latest --jq .tag_name` both show it, and
+smoke-test it with `release-smoke.yml` as for an alpha.
+
 ## Publish 2.0.0 to `next`
+
+This section and the soak, `v1` and promotion sections below record the 2.0.0
+launch, when 2.0.0 went to `next` before `latest`; `next` is no longer
+published to.
 
 Before starting, record the currently shipped 1.18.x `latest` in the release
 tracking issue as the rollback version. Check that repository health and docs
-validation pass and review the upgrade notes. Cargo Release refuses `latest`.
-A later stable 2.x release (`2.0.1`) is published the same way, under `next`,
-and gets its own soak before `latest` moves to it.
+validation pass and review the upgrade notes.
 
 ```bash
 npm view codemod dist-tags
@@ -145,10 +168,10 @@ Once the soak is complete and `v1` is verified, move the wrapper tag. Do not reb
 or republish. Keep `next` on 2.0.0. Record the promotion date and the end of the
 three-month security window.
 
-Every stable release is promoted the same way, after its soak: `promote-cli.sh`
-moves npm's `latest` and GitHub's latest release together, so npm and script
-installs get the same version (see [Script installs](#script-installs)). It
-refuses prereleases.
+Later stable releases need no promotion: Cargo Release publishes them to
+`latest` and marks their GitHub release latest. `promote-cli.sh` moves npm's
+`latest` and GitHub's latest release together by hand, for putting them back in
+step (see [Script installs](#script-installs)). It refuses prereleases.
 
 ```bash
 bash .github/scripts/promote-cli.sh 2.0.0
@@ -201,11 +224,11 @@ A dispatch creates the release too (a prerelease for `alpha`), with a
 `codemod-cli@<version>` tag on the dispatched commit.
 
 Script installs follow the release GitHub marks as latest
-(`releases/latest/download/manifest.json`). Cargo Release never marks a
-release as latest, as it never publishes to npm's `latest`: a stable release
-reaches both only when `promote-cli.sh` promotes it after the soak, and a
-prerelease never does. Don't tick "Set as latest" when editing a release on
-GitHub; promote with the script instead.
+(`releases/latest/download/manifest.json`). Cargo Release marks a release latest
+exactly when it publishes it to npm's `latest`, so the two stay in step, and a
+prerelease or maintenance release never becomes latest. If they drift (another
+workflow's GitHub release took the latest flag, or after a rollback), put them
+back with `bash .github/scripts/promote-cli.sh <version>`.
 
 `promote-cli.sh` refuses a release without `manifest.json`: such a release
 predates `codemod self-update`, and script installs of it could never update.
