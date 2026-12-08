@@ -1329,10 +1329,117 @@ fn body_code(
         Some(Expression::ClassExpression(class)) => inert(class),
         _ => false,
     };
+    // Module-level functions that only keep a function argument for later:
+    // for each, which parameters are used only inside a function expression
+    // it returns (`perFile(compute)` returning `(node) => … compute(…) …`).
+    // Calling such a function runs none of that argument.
+    let symbol_at = |span: Span| {
+        analysis
+            .references
+            .iter()
+            .find(|r| r.span == span)
+            .and_then(|r| r.symbol)
+    };
+    let mut deferring: HashMap<SymbolId, Vec<bool>> = HashMap::new();
+    let mut note_function = |function: &oxc::ast::ast::Function<'_>| {
+        let (Some(id), Some(body)) = (&function.id, &function.body) else {
+            return;
+        };
+        let returned: Vec<Span> = body
+            .statements
+            .iter()
+            .filter_map(|statement| match statement {
+                Statement::ReturnStatement(ret) => ret.argument.as_ref(),
+                _ => None,
+            })
+            .map(Expression::get_inner_expression)
+            .filter(|e| {
+                matches!(
+                    e,
+                    Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)
+                )
+            })
+            .map(GetSpan::span)
+            .collect();
+        let params: Vec<bool> = function
+            .params
+            .items
+            .iter()
+            .map(|param| {
+                let Some(binding) = param.pattern.get_binding_identifier() else {
+                    return false;
+                };
+                let symbol = binding.symbol_id();
+                analysis
+                    .references
+                    .iter()
+                    .filter(|r| r.symbol == Some(symbol))
+                    .all(|r| {
+                        !r.write
+                            && returned
+                                .iter()
+                                .any(|f| f.start <= r.span.start && r.span.end <= f.end)
+                    })
+            })
+            .collect();
+        if params.iter().any(|deferred| *deferred) {
+            deferring.insert(id.symbol_id(), params);
+        }
+    };
+    for statement in &program.body {
+        match statement {
+            Statement::FunctionDeclaration(function) => note_function(function),
+            Statement::ExportNamedDeclaration(export) => {
+                if let Some(Declaration::FunctionDeclaration(function)) = &export.declaration {
+                    note_function(function)
+                }
+            }
+            _ => {}
+        }
+    }
+    // `const x = f(fn, …)` where `f` keeps every function argument for
+    // later: the call and its other arguments run when the module loads;
+    // the functions it is given run when `x` is called, so they are body
+    // code only if the body reaches `x` (and then the whole declarator is).
+    let deferred_call = |init: Option<&Expression<'_>>| -> Option<Vec<Span>> {
+        let Some(Expression::CallExpression(call)) = init.map(Expression::get_inner_expression)
+        else {
+            return None;
+        };
+        let Expression::Identifier(callee) = call.callee.get_inner_expression() else {
+            return None;
+        };
+        let params = deferring.get(&symbol_at(callee.span)?)?;
+        let mut runs = vec![callee.span];
+        let mut defers = false;
+        for (index, argument) in call.arguments.iter().enumerate() {
+            match argument
+                .as_expression()
+                .map(Expression::get_inner_expression)
+            {
+                Some(
+                    Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_),
+                ) => {
+                    if !params.get(index).copied().unwrap_or(false) {
+                        return None;
+                    }
+                    defers = true;
+                }
+                _ => runs.push(argument.span()),
+            }
+        }
+        defers.then_some(runs)
+    };
     let variables = |declaration: &VariableDeclaration<'_>, spans: &mut Vec<Span>| {
         for declarator in &declaration.declarations {
-            if !lazy_init(declarator.init.as_ref()) {
-                spans.push(declarator.span);
+            if lazy_init(declarator.init.as_ref()) {
+                continue;
+            }
+            // A destructuring pattern's defaults run at load: keep those whole.
+            let plain = declarator.id.get_binding_identifier().is_some();
+            match deferred_call(declarator.init.as_ref()).filter(|_| plain) {
+                Some(runs) => spans.extend(runs),
+                None => spans.push(declarator.span),
             }
         }
     };
