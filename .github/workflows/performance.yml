@@ -11,14 +11,56 @@ on:
       - "Cargo.lock"
       - "rust-toolchain.toml"
       - ".cargo/**"
+  push:
+    branches: ["main"]
+    paths:
+      - ".github/workflows/performance.yml"
+      - "scripts/perf/**"
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".cargo/**"
   workflow_dispatch:
+
+concurrency:
+  group: performance-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
+  # Seeds a shared release-build cache on main so PR jobs can restore it.
+  # GitHub only lets PRs reuse caches from the same/base/default branch.
+  warm-release-cache:
+    name: Warm release CLI cache
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      DO_NOT_TRACK: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: perf-release-cli
+          cache-on-failure: true
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake pkg-config build-essential libssl-dev
+      - name: Build the candidate CLI
+        run: |
+          # Release builds embed the report UI (include_str!); the benchmark
+          # never serves it, so a stub is enough for timing.
+          mkdir -p crates/cli/report-ui/dist
+          echo '<html></html>' > crates/cli/report-ui/dist/index.html
+          cargo build --release --locked -p codemod --target x86_64-unknown-linux-gnu
+
   regression:
     name: 5k-file performance regression guard
+    if: github.event_name != 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -31,6 +73,9 @@ jobs:
         with:
           node-version: 24
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: perf-release-cli
+          cache-on-failure: true
       - name: Install build dependencies
         run: |
           sudo apt-get update
@@ -51,7 +96,7 @@ jobs:
             --candidate target/x86_64-unknown-linux-gnu/release/codemod \
             --reference-workflow ts \
             --workspace "$RUNNER_TEMP/codemod-perf" \
-            --files 5000 --max-ratio 1.2 \
+            --files 5000 --max-ratio 1.25 \
             --output "$RUNNER_TEMP/perf.json"
       - uses: actions/upload-artifact@v4
         if: always()

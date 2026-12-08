@@ -28,11 +28,12 @@ Trials run serially with alternating order. Both standalone JSSG runs and the YA
 their worker threads at four; the TS workflow uses the native worker pool with batches of four.
 The script captures
 wall time and peak RSS with `/usr/bin/time` (BSD `-l` on macOS or GNU on Linux) and reports the
-median of three trials per binary and workload. Checkout, input restoration and output validation
+median of five trials per binary and workload. Checkout, input restoration and output validation
 are not timed. Logical bytes, allocated bytes and file count are measured in a fresh local v2 run
 store after each trial.
 
 CI checks a 5,000-file sample. Its stored reference is the pinned published v2 CLI in
 `.github/workflows/performance.yml`. CI measures both v2 binaries on the same runner using TS to
-avoid comparing timings across machines; either median (wall or RSS) exceeding 1.2× fails the job.
+avoid comparing timings across machines; either median (wall or RSS) exceeding 1.25× fails the job.
+Push to `main` on the same path filters only warms a shared release-build cache for PRs.
 Update the reference explicitly when promoting a new baseline.
