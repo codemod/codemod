@@ -105,6 +105,81 @@ class Importer {
     .unwrap();
 }
 
+/// What `codemod publish` makes of a package whose model keeps a per-file
+/// memo at module level: `perFile(compute)` only returns a function that
+/// calls `compute`, so building the memo reads no file; only steps call it.
+#[test]
+fn a_module_level_memo_of_a_function_only_steps_call_may_use_step_only_modules() {
+    build(
+        "workflow.ts",
+        r#"
+import { files } from "codemod/files";
+import { step } from "codemod/workflow";
+function perFile(compute: (path: string) => string[]) {
+  const cache = new Map<string, string[]>();
+  return (path: string) => {
+    if (!cache.has(path)) cache.set(path, compute(path));
+    return cache.get(path)!;
+  };
+}
+function manifestOf(path: string) { return files.read(path).split("\n"); }
+const linesOf = perFile((path) => manifestOf(path));
+const TABLE = "dependencies";
+export default async function main() {
+  await step("use", () => linesOf("Cargo.toml").filter((line) => line !== TABLE));
+}
+"#,
+    )
+    .unwrap();
+}
+
+/// The body calling the memo runs the function it was given.
+#[test]
+fn a_module_level_memo_the_body_calls_cannot_use_step_only_modules() {
+    let error = build_error(
+        r#"
+import { files } from "codemod/files";
+import { step } from "codemod/workflow";
+function perFile(compute: (path: string) => string) {
+  return (path: string) => compute(path);
+}
+const read = perFile((path) => files.read(path));
+export default async function main() {
+  const text = read("a");
+  await step("use", () => text.length);
+}
+"#,
+    );
+    assert!(
+        error.contains("uses 'files' from 'codemod/files' outside a step"),
+        "{error}"
+    );
+}
+
+/// A function that calls its argument right away runs it at load.
+#[test]
+fn a_module_level_call_that_runs_its_function_argument_cannot_use_step_only_modules() {
+    let error = build_error(
+        r#"
+import { files } from "codemod/files";
+import { step } from "codemod/workflow";
+function once(make: () => string) {
+  const value = make();
+  return () => value;
+}
+const config = once(() => files.read("config.json"));
+export default async function main() {
+  await step("use", () => config().length);
+}
+"#,
+    );
+    assert!(
+        error.contains("uses 'files' from 'codemod/files' outside a step"),
+        "{error}"
+    );
+    assert!(error.starts_with("workflow.ts:8:"), "{error}");
+}
+
 #[test]
 fn assigning_to_an_outside_variable_is_a_build_error() {
     let error = build_error(
