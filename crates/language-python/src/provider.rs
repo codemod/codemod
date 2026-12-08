@@ -159,6 +159,18 @@ impl RuffSemanticProvider {
         }
     }
 
+    /// A file of ty's bundled typeshed stubs (`stdlib/builtins.pyi`), where
+    /// the definition of a builtin or a standard library name lands. No
+    /// analysis covers it, so a query about one of its nodes (the next step
+    /// of a crawl over `definition`, the declaration a builtin's use asks
+    /// `references` from) has no answer, rather than failing to read it.
+    fn vendored_stub(file_path: &Path) -> bool {
+        file_path.is_relative()
+            && file_path.to_str().is_some_and(|path| {
+                ty_vendored::file_system().exists(ruff_db::vendored::VendoredPath::new(path))
+            })
+    }
+
     /// The text queries about `file_path` read: pinned on first read, so
     /// a step's answers never see what the step writes.
     fn read_file(&self, file_path: &Path) -> SemanticResult<std::sync::Arc<str>> {
@@ -518,6 +530,9 @@ impl SemanticProvider for RuffSemanticProvider {
         range: ByteRange,
         options: DefinitionOptions,
     ) -> SemanticResult<Option<DefinitionResult>> {
+        if Self::vendored_stub(file_path) {
+            return Ok(None);
+        }
         // We need the file content for analysis
         let content = self.read_file(file_path)?;
 
@@ -573,6 +588,9 @@ impl SemanticProvider for RuffSemanticProvider {
         file_path: &Path,
         range: ByteRange,
     ) -> SemanticResult<ReferencesResult> {
+        if Self::vendored_stub(file_path) {
+            return Ok(ReferencesResult::new());
+        }
         let content = self.read_file(file_path)?;
 
         match &self.analyzer {
@@ -590,6 +608,9 @@ impl SemanticProvider for RuffSemanticProvider {
     /// The type ty infers (with types on), else the declared one, from
     /// annotations and literals.
     fn get_type(&self, file_path: &Path, range: ByteRange) -> SemanticResult<Option<String>> {
+        if Self::vendored_stub(file_path) {
+            return Ok(None);
+        }
         let content = self.read_file(file_path)?;
         Ok(self.flow.type_of(file_path, &content, range))
     }
@@ -600,6 +621,9 @@ impl SemanticProvider for RuffSemanticProvider {
         range: ByteRange,
         options: FlowOptions,
     ) -> SemanticResult<FlowResult> {
+        if Self::vendored_stub(file_path) {
+            return Ok(FlowResult::default());
+        }
         let content = self.read_file(file_path)?;
         self.flow.data_flow(file_path, &content, range, options)
     }
@@ -610,6 +634,9 @@ impl SemanticProvider for RuffSemanticProvider {
         range: ByteRange,
         options: CallGraphOptions,
     ) -> SemanticResult<CallGraphResult> {
+        if Self::vendored_stub(file_path) {
+            return Ok(CallGraphResult::default());
+        }
         let content = self.read_file(file_path)?;
         self.flow.call_graph(file_path, &content, range, options)
     }
@@ -623,6 +650,9 @@ impl SemanticProvider for RuffSemanticProvider {
         file_path: &Path,
         range: ByteRange,
     ) -> SemanticResult<Vec<language_core::EntryPoint>> {
+        if Self::vendored_stub(file_path) {
+            return Ok(Vec::new());
+        }
         let content = self.read_file(file_path)?;
         self.flow.entry_points(file_path, &content, range)
     }
@@ -640,6 +670,9 @@ impl SemanticProvider for RuffSemanticProvider {
         range: ByteRange,
         options: MutationOptions,
     ) -> SemanticResult<MutationsResult> {
+        if Self::vendored_stub(file_path) {
+            return Ok(MutationsResult::default());
+        }
         let content = self.read_file(file_path)?;
         self.flow.mutations(file_path, &content, range, options)
     }

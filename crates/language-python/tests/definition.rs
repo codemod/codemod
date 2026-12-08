@@ -244,3 +244,40 @@ fn an_import_name_ty_does_not_resolve_lands_through_the_package_init() {
         Some("services/b/app/db.py:1 external connect")
     );
 }
+
+/// A builtin's definition is in ty's bundled typeshed stubs
+/// (`stdlib/builtins.pyi`). Asking about that node again (the next step of
+/// a crawl over `definition`, or `references` of a builtin's use, which asks
+/// from its declaration) has no answer; it failed to read the stub before.
+#[test]
+fn a_question_about_a_bundled_stub_has_no_answer() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let text = "def name(value):\n    return isinstance(value, str)\n";
+    let path = root.join("app.py");
+    std::fs::write(&path, text).unwrap();
+    let provider = RuffSemanticProvider::workspace_scope(root.clone());
+    provider.notify_file_processed(&path, text).unwrap();
+    let start = text.find("str").unwrap() as u32;
+    let found = provider
+        .get_definition(
+            &path,
+            ByteRange::new(start, start + 3),
+            DefinitionOptions::default(),
+        )
+        .unwrap()
+        .expect("str is defined in the bundled stubs");
+    let stub = found.location.file_path.clone();
+    assert_eq!(stub.to_str(), Some("stdlib/builtins.pyi"));
+    let range = found.location.range;
+    assert!(provider
+        .get_definition(&stub, range, DefinitionOptions::default())
+        .unwrap()
+        .is_none());
+    assert!(provider
+        .find_references(&stub, range)
+        .unwrap()
+        .files
+        .is_empty());
+    assert!(provider.get_type(&stub, range).unwrap().is_none());
+}
