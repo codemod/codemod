@@ -1,0 +1,101 @@
+---
+title: "Search GitHub without cloning"
+sidebarTitle: "Codemod proxy"
+description: "Run grep, rg, ast-grep, cat and ls on public GitHub repositories under ~/cgcode, fetched on demand from the Codemod Grep index."
+tag: "Experimental"
+---
+
+import Experimental from "/snippets/experimental.mdx";
+
+<Experimental />
+
+`~/cgcode/github.com/<owner>/<repo>` looks like a folder of clones of public GitHub repositories, but
+it starts empty. When a tool is about to read a path there, `codemod proxy` fetches exactly what that
+tool needs from the Codemod Grep index, then runs the real tool. Your tools work as usual, on code you
+never cloned:
+
+```bash
+codemod proxy rg -n "createMiddleware" ~/cgcode/github.com/honojs/hono/src
+codemod proxy cat ~/cgcode/github.com/expressjs/express/lib/router/index.js
+codemod proxy ls ~/cgcode/github.com/tokio-rs
+```
+
+## How it works
+
+<Steps>
+  <Step title="The index picks the files">
+    For a search, Codemod Grep returns the files that can match your pattern. For `ls`, `find` and
+    globs, it returns names. For `cat`, it returns the files themselves.
+  </Step>
+  <Step title="The proxy writes them">
+    Those files are written under `~/cgcode`, read-only. Listed files stay empty until something reads
+    them.
+  </Step>
+  <Step title="Your tool runs">
+    The proxy then runs your command unchanged, so its output, flags and exit code are the tool's own.
+    Commands that don't touch `~/cgcode` run as they would without the proxy and send nothing.
+  </Step>
+</Steps>
+
+## Use it with your coding agent
+
+Install the cgcode plugin and your agent's own tools work on `~/cgcode` without the `codemod proxy`
+prefix: its shell commands, and its built-in read, search and glob tools. Edits under `~/cgcode` are
+refused, and a skill tells the agent the folder is there.
+
+<Tabs>
+  <Tab title="Claude Code">
+    ```bash
+    claude plugin marketplace add codemod/codemod
+    claude plugin install cgcode@codemod
+    ```
+  </Tab>
+  <Tab title="Codex">
+    ```bash
+    codex plugin marketplace add codemod/codemod
+    codex plugin add cgcode@codemod
+    ```
+
+    Then open `/hooks` in Codex and approve the cgcode hook. Codex runs a new hook only after you
+    trust it.
+  </Tab>
+  <Tab title="Gemini CLI, Cursor, OpenCode">
+    Follow the steps in the
+    [plugin's README](https://github.com/codemod/codemod/tree/main/plugins/cgcode).
+  </Tab>
+</Tabs>
+
+Every agent needs the `codemod` CLI on your `PATH`. Then ask questions such as "How does hono
+implement `createMiddleware`?" and watch the agent read the source directly.
+
+## Search everything at once
+
+A search of the whole folder searches the whole index, without filling your disk:
+
+```bash
+codemod proxy rg -l "fetchEventSource\(" ~/cgcode/github.com
+```
+
+A search like this stops after about 2,000 matching files or 60 seconds and says so. Start broad,
+then narrow to the repositories that matter.
+
+## What to expect
+
+- **Read-only.** Copy a file elsewhere to change it.
+- **One commit.** Each repository is at the commit that was indexed, and has no `.git` directory.
+- **Indexed files only.** Hidden paths, such as `.github/`, and binary or very large files are not in
+  the index.
+- **Your own folder.** Set `CODEMOD_REPOS_DIR` to use a folder other than `~/cgcode`. The proxy never
+  deletes files it did not write.
+
+## What is sent
+
+When a command reads `~/cgcode`, its pattern and paths go to `grep.codemod.com`. Each request also
+carries the proxy's version, the name of the tool (such as `rg`), the coding agent if there is one,
+and a random identifier that only the proxy uses. Nothing identifies you or your account. Run
+`codemod telemetry off` and requests carry only the proxy's version.
+
+<Card title="Search your organization's code" icon="building" href="https://codemod.com/contact">
+  Your org has many repos and needs fast structural code search across them? This feature works in our
+  enterprise index. We're SOC 2 compliant. Contact us.
+</Card>
