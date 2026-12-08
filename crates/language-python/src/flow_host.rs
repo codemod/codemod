@@ -17,18 +17,16 @@ use language_core::{
 use language_flow::query::{self, CallerIndexSlot, FlowHost, QueryKind};
 use language_flow::{CallFact, CalleeFact, FileFlow};
 use parking_lot::RwLock;
-use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-thread_local! {
-    /// The (file, node) values whose types [`PyFlow::type_of_node`] is
-    /// working out on this thread, each with the depth of its frame
-    /// ([`language_flow::walk::depth`]).
-    static TYPES_IN_PROGRESS: RefCell<Vec<((PathBuf, u32), u32)>> =
-        const { RefCell::new(Vec::new()) };
-}
+/// The (file, node) values whose types [`PyFlow::type_of_node`] is working
+/// out on this thread.
+static TYPES: language_flow::walk::Stack = language_flow::walk::Stack {
+    name: "python type",
+    limit: None,
+};
 
 /// Directories never searched for workspace files.
 pub(crate) const SKIPPED_DIRS: &[&str] = &[
@@ -149,6 +147,11 @@ impl PyFlow {
             _ => None,
         };
         self
+    }
+
+    /// The walks' answers kept for the step ([`language_flow::walk::memo`]).
+    pub(crate) fn walks(&self) -> &language_flow::walk::WalkMemo {
+        self.callers.walks()
     }
 
     pub fn clear(&self) {
@@ -305,28 +308,20 @@ impl PyFlow {
         // count (`value = value()`, then `value = value.replace()` on a
         // branch: the call's type asks for the class its callee names,
         // which reads `value` again).
-        let key = (path.to_path_buf(), node);
-        let refused =
-            TYPES_IN_PROGRESS.with(|keys| match keys.borrow().iter().find(|(k, _)| *k == key) {
-                Some((_, at)) => {
-                    language_flow::walk::cut_at(*at);
-                    true
-                }
-                None => false,
-            });
-        if refused {
-            return None;
-        }
-        // Kept for the rest of the walk: a chain of reassignments asks for
-        // each value's type once per way of reaching it.
-        language_flow::walk::kept("python type", path, node, || {
-            TYPES_IN_PROGRESS.with(|keys| {
-                keys.borrow_mut()
-                    .push((key.clone(), language_flow::walk::depth()))
-            });
-            let found = self.type_of_node_uncut(path, flow, node, depth);
-            TYPES_IN_PROGRESS.with(|keys| keys.borrow_mut().retain(|(k, _)| *k != key));
-            found
+        let key = language_flow::walk::check(&TYPES, path, node, 0)?;
+        // Memoized: a chain of reassignments asks for each value's type
+        // once per way of reaching it.
+        let query = language_flow::walk::Query {
+            kind: "python type",
+            path,
+            node,
+            extra: 0,
+            depth,
+        };
+        let shared = self.callers.walks();
+        language_flow::walk::memo(query, Some(shared), || {
+            let _entered = key.enter();
+            self.type_of_node_uncut(path, flow, node, depth)
         })
     }
 

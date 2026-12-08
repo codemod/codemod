@@ -17,7 +17,6 @@ use language_core::{
 use parking_lot::RwLock;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
-use std::cell::Cell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -633,12 +632,11 @@ pub(crate) fn origins(
 /// Calls whose returns are being followed nest at most this deep.
 const MAX_RETURN_DEPTH: usize = 8;
 
-thread_local! {
-    /// The calls returned_origins is resolving, on this thread.
-    /// Each with the depth of its frame ([crate::walk::depth]).
-    static RETURNS_IN_PROGRESS: std::cell::RefCell<Vec<((PathBuf, u32), u32)>> =
-        const { std::cell::RefCell::new(Vec::new()) };
-}
+/// The calls returned_origins is resolving, on this thread.
+static RETURNS: crate::walk::Stack = crate::walk::Stack {
+    name: "returns",
+    limit: Some(MAX_RETURN_DEPTH),
+};
 
 /// The values a call may return: the return values of the workspace
 /// functions it calls (`const [s, setS] = createSignal()`).
@@ -667,46 +665,29 @@ fn returned_origins(
     // Resolving the call starts a new walk (call_targets), which can come
     // back here: f()() inside f, chains of factories. Each call is entered
     // once per walk, and no deeper than MAX_RETURN_DEPTH.
-    let key = (path.to_path_buf(), call_node);
-    let refused = RETURNS_IN_PROGRESS.with(|calls| {
-        let calls = calls.borrow();
-        if let Some((_, depth)) = calls.iter().find(|(k, _)| *k == key) {
-            crate::walk::cut_at(*depth);
-            true
-        } else if calls.len() >= MAX_RETURN_DEPTH {
-            crate::walk::cut();
-            true
-        } else {
-            false
-        }
-    });
-    if refused {
+    let Some(key) = crate::walk::check(&RETURNS, path, call_node, 0) else {
         return;
-    }
-    crate::walk::frame(|| {
-        RETURNS_IN_PROGRESS
-            .with(|calls| calls.borrow_mut().push((key.clone(), crate::walk::depth())));
-        let targets = call_targets(host, path, flow, call);
-        for (target_path, target, _) in targets {
-            let Some(target_flow) = host.flow(&target_path) else {
-                continue;
-            };
-            let function_node = target_flow.functions[target as usize].node;
-            let mut returned: Vec<u32> = target_flow.in_edges[function_node as usize]
-                .iter()
-                .filter(|(_, edge)| *edge == FlowEdgeKind::Return)
-                .map(|(value, _)| *value)
-                .collect();
-            // `def get_repo() -> Repo`: what the declared return type may be.
-            if let Some(&declared) = target_flow.annotations.get(&function_node) {
-                returned.push(declared);
-            }
-            for value in returned {
-                origins(host, &target_path, &target_flow, value, seen, out);
-            }
+    };
+    let _entered = key.enter();
+    let targets = call_targets(host, path, flow, call);
+    for (target_path, target, _) in targets {
+        let Some(target_flow) = host.flow(&target_path) else {
+            continue;
+        };
+        let function_node = target_flow.functions[target as usize].node;
+        let mut returned: Vec<u32> = target_flow.in_edges[function_node as usize]
+            .iter()
+            .filter(|(_, edge)| *edge == FlowEdgeKind::Return)
+            .map(|(value, _)| *value)
+            .collect();
+        // `def get_repo() -> Repo`: what the declared return type may be.
+        if let Some(&declared) = target_flow.annotations.get(&function_node) {
+            returned.push(declared);
         }
-        RETURNS_IN_PROGRESS.with(|calls| calls.borrow_mut().retain(|(k, _)| k != &key));
-    });
+        for value in returned {
+            origins(host, &target_path, &target_flow, value, seen, out);
+        }
+    }
 }
 
 /// What a CommonJS module exports: `module.exports` as a whole (name
@@ -1798,24 +1779,11 @@ fn declared_method_targets(
     functions
 }
 
-thread_local! {
-    /// Set while the callers table resolves a file's calls: method calls
-    /// follow values only, not the receiver's declared type (see
-    /// [file_calls]).
-    static VALUES_ONLY: Cell<bool> = const { Cell::new(false) };
-}
-
-/// Runs `work` with [VALUES_ONLY] set to `on`, restoring it after, even
-/// by a panic.
+/// Runs `work` with method calls following values only (`on`), not the
+/// receiver's declared type, restoring the setting after: the callers
+/// table resolves a file's calls so (see [file_calls]).
 pub(crate) fn with_values_only<T>(on: bool, work: impl FnOnce() -> T) -> T {
-    struct Restore(bool);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            VALUES_ONLY.with(|cell| cell.set(self.0));
-        }
-    }
-    let _restore = Restore(VALUES_ONLY.with(|cell| cell.replace(on)));
-    work()
+    crate::walk::with_values_only(on, work)
 }
 
 /// The workspace functions a call may call, without asking the type
@@ -1850,6 +1818,43 @@ fn call_targets_with(
         resolved.dedup();
         return resolved;
     }
+    // Memoized ([crate::walk::memo]): a call's result asks for its
+    // targets, and a chain of calls on values built by calls asks for each
+    // call's once per way of reaching it.
+    let Some(index) = call_index(flow, call) else {
+        return call_targets_of(host, path, flow, call, typed);
+    };
+    let query = crate::walk::Query {
+        kind: "call targets",
+        path,
+        node: index,
+        extra: typed as u64,
+        depth: 0,
+    };
+    let shared = host.caller_index().map(CallerIndexSlot::walks);
+    crate::walk::memo(query, shared, || {
+        call_targets_of(host, path, flow, call, typed)
+    })
+}
+
+/// Where `call` is in `flow.calls`, if it is one of them.
+fn call_index(flow: &FileFlow, call: &CallFact) -> Option<u32> {
+    let size = std::mem::size_of::<CallFact>();
+    let start = flow.calls.as_ptr() as usize;
+    let at = call as *const CallFact as usize;
+    let offset = at.checked_sub(start)?;
+    let index = offset / size;
+    (offset % size == 0 && index < flow.calls.len()).then_some(index as u32)
+}
+
+/// [call_targets_with], worked out.
+fn call_targets_of(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    call: &CallFact,
+    typed: bool,
+) -> Vec<(PathBuf, u32, CallEdgeKind)> {
     let mut functions = Vec::new();
     let mut seen = HashSet::new();
     let via = match &call.callee {
@@ -1907,7 +1912,7 @@ fn call_targets_with(
                 }
                 // `this.repo.find()` with `repo: Repo`, `svc.find()` with
                 // `svc: Svc | null`: the method of the declared class.
-                if functions.is_empty() && !call.is_jsx && !VALUES_ONLY.with(Cell::get) {
+                if functions.is_empty() && !call.is_jsx && !crate::walk::values_only() {
                     functions = declared_method_targets(host, path, flow, *object, property);
                 }
                 if typed && functions.is_empty() && !call.is_jsx && !host.checker_first() {
@@ -2817,6 +2822,7 @@ pub struct CallerIndexSlot(
     BuildOnce<CallerIndex>,
     crate::summary::SummaryCache,
     crate::property::PropertySlot,
+    crate::walk::WalkMemo,
 );
 
 impl CallerIndexSlot {
@@ -2828,6 +2834,14 @@ impl CallerIndexSlot {
         self.0.clear();
         self.1.clear();
         self.2.clear();
+        self.3.clear();
+    }
+
+    /// The walks' answers that depend on nothing around them, kept for
+    /// the step ([crate::walk::memo]), cleared with the table and on an
+    /// edit.
+    pub fn walks(&self) -> &crate::walk::WalkMemo {
+        &self.3
     }
 
     /// What `via: "field"` links keep between queries, cleared with the
@@ -2841,6 +2855,9 @@ impl CallerIndexSlot {
     /// the change.
     pub fn file_changed(&self, file: &Path, edited: bool) {
         self.2.changed(file, edited);
+        if edited {
+            self.3.clear();
+        }
     }
 
     /// Function summaries kept between queries, cleared with the table.

@@ -18,7 +18,6 @@ use crate::query::{
 };
 use crate::walk;
 use language_core::{CallEdgeKind, FlowEdgeKind, FlowNodeKind};
-use std::cell::RefCell;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -27,7 +26,7 @@ use std::sync::Arc;
 const MAX_TYPE_DEPTH: u32 = 8;
 
 /// A resolved type.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(crate) enum Ty {
     /// An instance of a class (its node), with its type arguments.
     Class(PathBuf, Arc<FileFlow>, u32, Vec<Option<Ty>>),
@@ -50,6 +49,22 @@ impl PartialEq for Ty {
             (Ty::Array(a), Ty::Array(b)) | (Ty::Promise(a), Ty::Promise(b)) => a == b,
             (Ty::Keys(a, x, k), Ty::Keys(b, y, l)) => a == b && x == y && k == l,
             _ => false,
+        }
+    }
+}
+
+impl std::fmt::Debug for Ty {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Ty::Class(path, _, node, args) => {
+                write!(f, "Class({}:{node}, {args:?})", path.display())
+            }
+            Ty::Interface(path, _, decl, args) => {
+                write!(f, "Interface({}:{decl}, {args:?})", path.display())
+            }
+            Ty::Array(inner) => write!(f, "Array({inner:?})"),
+            Ty::Promise(inner) => write!(f, "Promise({inner:?})"),
+            Ty::Keys(inner, keys, keep) => write!(f, "Keys({inner:?}, {keys:?}, {keep})"),
         }
     }
 }
@@ -80,48 +95,48 @@ fn awaited(ty: Ty) -> Ty {
     }
 }
 
-/// A call (true) or function (false) node whose result type is being worked out.
-type ResultKey = (PathBuf, u32, bool);
+/// The calls and functions whose result types are being worked out, on
+/// this thread: a call's type can need the call again (`a = b.m()`,
+/// `b = a.n()`, recursive functions). A call is keyed with sub 1, a
+/// function's node with sub 0.
+static RESULTS: walk::Stack = walk::Stack {
+    name: "result type",
+    limit: Some(MAX_TYPE_DEPTH as usize),
+};
 
-thread_local! {
-    /// The calls and functions whose result types are being worked out, on
-    /// this thread: a call's type can need the call again (`a = b.m()`,
-    /// `b = a.n()`, recursive functions).
-    /// Each with the depth of its frame ([walk::depth]).
-    static RESULTS_IN_PROGRESS: RefCell<Vec<(ResultKey, u32)>> =
-        const { RefCell::new(Vec::new()) };
-    /// The values whose types [type_of] is working out, on this thread: a
-    /// value's type can need the value again (`b = b.inner`, a top-level
-    /// `var` whose reads reach all its bindings).
-    /// Each with the depth of its frame ([walk::depth]).
-    static TYPES_IN_PROGRESS: RefCell<Vec<((PathBuf, u32), u32)>> =
-        const { RefCell::new(Vec::new()) };
-}
+/// The values whose types [type_of] is working out, on this thread: a
+/// value's type can need the value again (`b = b.inner`, a top-level `var`
+/// whose reads reach all its bindings).
+static TYPES: walk::Stack = walk::Stack {
+    name: "type",
+    limit: None,
+};
 
-/// Run `f` unless `key` is already being worked out, or too many are.
-fn once_on_stack<T>(key: (PathBuf, u32, bool), f: impl FnOnce() -> Option<T>) -> Option<T> {
-    let refused = RESULTS_IN_PROGRESS.with(|keys| {
-        let keys = keys.borrow();
-        if let Some((_, depth)) = keys.iter().find(|(k, _)| *k == key) {
-            walk::cut_at(*depth);
-            true
-        } else if keys.len() >= MAX_TYPE_DEPTH as usize {
-            walk::cut();
-            true
-        } else {
-            false
-        }
-    });
-    if refused {
-        return None;
-    }
-    walk::frame(|| {
-        RESULTS_IN_PROGRESS.with(|keys| keys.borrow_mut().push((key.clone(), walk::depth())));
-        let result = f();
-        RESULTS_IN_PROGRESS.with(|keys| keys.borrow_mut().retain(|(k, _)| k != &key));
-        result
+/// Run `f` unless the call (`call`) or function node is already being
+/// worked out, or too many are; its answer memoized as `kind` at `depth`.
+fn once_on_stack<T>(
+    kind: &'static str,
+    path: &Path,
+    node: u32,
+    call: bool,
+    depth: u32,
+    f: impl Fn() -> Option<T>,
+) -> Option<T>
+where
+    T: Clone + PartialEq + std::fmt::Debug + Send + Sync + 'static,
+{
+    let key = walk::check(&RESULTS, path, node, call as u32)?;
+    let query = walk::Query {
+        kind,
+        path,
+        node,
+        extra: 0,
+        depth,
+    };
+    walk::memo(query, None, || {
+        let _entered = key.enter();
+        f()
     })
-    .0
 }
 
 /// Where a named type is declared.
@@ -399,12 +414,10 @@ fn call_result(
             _ => None,
         };
     }
-    // Kept for the rest of the walk: a chain of calls on values built by
-    // calls asks for each one's result once per way of reaching it.
-    walk::kept("call result", path, node, || {
-        once_on_stack((path.to_path_buf(), node, true), || {
-            call_result_of(host, path, flow, node, call, depth)
-        })
+    // Memoized: a chain of calls on values built by calls asks for each
+    // one's result once per way of reaching it.
+    once_on_stack("call result", path, node, true, depth, || {
+        call_result_of(host, path, flow, node, call, depth)
     })
 }
 
@@ -478,7 +491,7 @@ fn function_result(host: &dyn FlowHost, path: &Path, function: u32, depth: u32) 
     }
     let is_async = info.is_some_and(|info| info.is_async);
     let node = flow.functions.get(function as usize)?.node;
-    once_on_stack((path.to_path_buf(), node, false), || {
+    once_on_stack("function result", path, node, false, depth, || {
         let returned: Vec<u32> = flow.in_edges[node as usize]
             .iter()
             .filter(|(_, edge)| *edge == FlowEdgeKind::Return)
@@ -550,29 +563,22 @@ pub(crate) fn type_of(
         return None;
     }
     // A value whose type is already being worked out ends the walk there:
-    // `depth` alone ends it only MAX_TYPE_DEPTH times round the cycle,
-    // where nothing is kept, so the walk branches at every binding each
-    // time round (`B = B.B || B; B = B.run()` of a top-level `var`, then
-    // calls on `B`: seconds per call).
-    let key = (path.to_path_buf(), node);
-    let refused =
-        TYPES_IN_PROGRESS.with(|keys| match keys.borrow().iter().find(|(k, _)| *k == key) {
-            Some((_, at)) => {
-                walk::cut_at(*at);
-                true
-            }
-            None => false,
-        });
-    if refused {
-        return None;
-    }
-    walk::frame(|| {
-        TYPES_IN_PROGRESS.with(|keys| keys.borrow_mut().push((key.clone(), walk::depth())));
-        let found = type_of_uncut(host, path, flow, node, depth);
-        TYPES_IN_PROGRESS.with(|keys| keys.borrow_mut().retain(|(k, _)| *k != key));
-        found
+    // `depth` alone ends it only MAX_TYPE_DEPTH times round the cycle, so
+    // the walk would branch at every binding each time round
+    // (`B = B.B || B; B = B.run()` of a top-level `var`, then calls on
+    // `B`). Memoized ([walk::memo]).
+    let key = walk::check(&TYPES, path, node, 0)?;
+    let query = walk::Query {
+        kind: "type",
+        path,
+        node,
+        extra: 0,
+        depth,
+    };
+    walk::memo(query, None, || {
+        let _entered = key.enter();
+        type_of_uncut(host, path, flow, node, depth)
     })
-    .0
 }
 
 /// [type_of], worked out.

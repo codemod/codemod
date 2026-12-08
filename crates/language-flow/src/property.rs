@@ -800,26 +800,13 @@ impl PropertyIndex {
     }
 }
 
-/// How an access's owners are memoized: the file, the node, and the
-/// receiver.
-type OwnersKey = (PathBuf, u32, u8, u32);
-
-fn owners_key(path: &Path, node: u32, how: &Receiver) -> OwnersKey {
-    let (kind, at) = match *how {
-        Receiver::Object(object) => (0, object),
-        Receiver::Field(class) => (1, class),
-        Receiver::Literal(object) => (2, object),
-    };
-    (path.to_path_buf(), node, kind, at)
-}
-
 /// What field links keep between queries, with the callers table: the
-/// property index (built on the first workspace link query) and the owners
-/// of the accesses seen so far, both for the workspace as it is. A file
-/// whose content changes, or that appears, is noted with
-/// [`PropertySlot::changed`]: its index entry is brought up to date on the
-/// next query; on an edit the owners, which may depend on any file, are
-/// dropped.
+/// property index (built on the first workspace link query), for the
+/// workspace as it is. A file whose content changes, or that appears, is
+/// noted with [`PropertySlot::changed`]: its index entry is brought up to
+/// date on the next query. The owners of the accesses seen so far are kept
+/// with the walks' answers ([`crate::walk::WalkMemo`]), which an edit
+/// drops.
 ///
 /// While the index is built, a host that parses the workspace for it can
 /// hand each file's lists over from the facts it just built
@@ -829,7 +816,6 @@ fn owners_key(path: &Path, node: u32, how: &Receiver) -> OwnersKey {
 pub struct PropertySlot {
     index: BuildOnce<RwLock<PropertyIndex>>,
     changed: Mutex<HashSet<PathBuf>>,
-    owners: RwLock<HashMap<OwnersKey, Arc<Chains>>>,
     collecting: AtomicBool,
     primed: Mutex<HashMap<PathBuf, BuiltLists>>,
 }
@@ -838,7 +824,6 @@ impl PropertySlot {
     pub fn clear(&self) {
         self.index.clear();
         self.changed.lock().clear();
-        self.owners.write().clear();
     }
 
     /// Whether the index is being built and takes [`PropertySlot::prime`].
@@ -861,11 +846,8 @@ impl PropertySlot {
     /// `file`'s content changed (`edited`), or it was added to the
     /// workspace. A file is added when something first needs it, so owners
     /// found before did not depend on it; an edit may change any of them.
-    pub fn changed(&self, file: &Path, edited: bool) {
+    pub fn changed(&self, file: &Path, _edited: bool) {
         self.changed.lock().insert(file.to_path_buf());
-        if edited {
-            self.owners.write().clear();
-        }
     }
 
     fn index(&self, host: &dyn FlowHost) -> Arc<RwLock<PropertyIndex>> {
@@ -893,38 +875,34 @@ impl PropertySlot {
         }
         index
     }
-
-    fn owners(
-        &self,
-        host: &dyn FlowHost,
-        path: &Path,
-        flow: &Arc<FileFlow>,
-        node: u32,
-        access: &Access,
-    ) -> Arc<Chains> {
-        let key = owners_key(path, node, &access.how);
-        if let Some(chains) = self.owners.read().get(&key) {
-            return Arc::clone(chains);
-        }
-        let chains = Arc::new(owners(host, path, flow, node, access));
-        self.owners.write().insert(key, Arc::clone(&chains));
-        chains
-    }
 }
 
-/// The owners of an access, memoized when the host keeps a slot.
+/// The owners of an access, memoized ([`crate::walk::memo`]): links ask
+/// for the owners of every access named like the one asked about, query
+/// after query.
 fn owners_of(
     host: &dyn FlowHost,
-    slot: Option<&PropertySlot>,
     path: &Path,
     flow: &Arc<FileFlow>,
     node: u32,
     access: &Access,
 ) -> Arc<Chains> {
-    match slot {
-        Some(slot) => slot.owners(host, path, flow, node, access),
-        None => Arc::new(owners(host, path, flow, node, access)),
-    }
+    let (kind, at) = match access.how {
+        Receiver::Object(object) => (0u64, object),
+        Receiver::Field(class) => (1, class),
+        Receiver::Literal(object) => (2, object),
+    };
+    let query = crate::walk::Query {
+        kind: "owners",
+        path,
+        node,
+        extra: (kind << 32) | at as u64,
+        depth: 0,
+    };
+    let shared = host.caller_index().map(|slot| slot.walks());
+    crate::walk::memo(query, shared, || {
+        Arc::new(owners(host, path, flow, node, access))
+    })
 }
 
 /// Where the accesses named `name` may be, by file: the queried file first,
@@ -1006,7 +984,7 @@ pub fn links(
     let slot = host.caller_index().map(|slot| slot.properties());
     let function = flow.nodes[node as usize].function;
     for access in mine {
-        let chains = owners_of(host, slot, path, flow, node, &access);
+        let chains = owners_of(host, path, flow, node, &access);
         if chains.is_empty() {
             continue;
         }
@@ -1045,7 +1023,7 @@ pub fn links(
                 if out.iter().any(|(p, _, n)| *p == file && *n == other) {
                     continue;
                 }
-                let other_chains = owners_of(host, slot, &file, &file_flow, other, &other_access);
+                let other_chains = owners_of(host, &file, &file_flow, other, &other_access);
                 if same_object(&chains, &other_chains) {
                     out.push((file.clone(), Arc::clone(&file_flow), other));
                 }

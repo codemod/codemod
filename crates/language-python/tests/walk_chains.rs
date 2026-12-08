@@ -84,6 +84,9 @@ fn a_member_read_through_a_chain_of_reassignments_on_branches_is_found_quickly()
         // The declaration and the store through `self` (the chain's end
         // has no one class: `qs` may be any of its bindings).
         assert_eq!(found, vec![(2, 4), (store, 20)], "types {types}");
-        assert!(took < Duration::from_secs(10), "types {types}: {took:?}");
+        // CODEMOD_WALK_MEMO=check works every answer out afresh too.
+        if language_flow::walk::mode() != language_flow::walk::Mode::Check {
+            assert!(took < Duration::from_secs(10), "types {types}: {took:?}");
+        }
     }
 }
