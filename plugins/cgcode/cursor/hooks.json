@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "hooks": {
+    "preToolUse": [
+      {
+        "matcher": "Shell|Read|Grep|Write|Delete",
+        "command": "codemod proxy --hook cursor 2>/dev/null || echo '{\"permission\":\"allow\"}'",
+        "timeout": 120
+      }
+    ]
+  }
+}

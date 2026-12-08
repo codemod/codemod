@@ -1,0 +1,5 @@
+{
+  "name": "cgcode",
+  "version": "0.1.0",
+  "description": "Read and search public GitHub repositories under ~/cgcode without cloning them: your agent's own tools fetch files from Codemod Grep on demand."
+}

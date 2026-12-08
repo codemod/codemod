@@ -1,0 +1,21 @@
+[package]
+name = "codemod-grep-proxy"
+edition = "2021"
+authors.workspace = true
+description = "Runs local search tools against repositories indexed by Codemod Grep"
+documentation.workspace = true
+repository.workspace = true
+license.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+glob = "0.3"
+regex.workspace = true
+reqwest = { workspace = true, features = ["blocking"] }
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

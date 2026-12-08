@@ -1,0 +1,14 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "codemod",
+  "description": "Codemod plugins for coding agents",
+  "owner": { "name": "Codemod", "url": "https://codemod.com" },
+  "plugins": [
+    {
+      "name": "cgcode",
+      "description": "Read and search public GitHub repositories under ~/cgcode without cloning them",
+      "source": "./plugins/cgcode",
+      "category": "development"
+    }
+  ]
+}

@@ -14,6 +14,7 @@ pub mod manifest;
 pub mod mcp;
 pub mod output;
 pub mod package_skill;
+pub mod proxy;
 pub mod publish;
 pub mod run;
 mod run_telemetry;
