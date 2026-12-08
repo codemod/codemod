@@ -48,7 +48,7 @@ A few 1.x features run differently. The full list is in [What behaves differentl
 | `--allow-fetch` | Deprecated. Callbacks can't make network requests in 2.0; use an `http()` step. The flag is accepted and does nothing. |
 | Running a package with the 1.x binary | Use `codemod run --v1 <package>` or `CODEMOD_V1=on` to opt in to the deprecated fallback. Default package runs use the 2.0 engine. |
 
-New in 2.0: `workflow status --format json`, `workflow list --format json`, `workflow inspect`, `workflow attach`, `workflow send`, `workflow upgrade`, `--approve` on `workflow run`, `--control stdio`, and `--managed-git` for git steps. See the [CLI reference](/community/cli#codemod-workflow).
+New in 2.0: `workflow status --format json`, `workflow list --format json`, `workflow inspect`, `workflow attach`, `workflow send`, `workflow upgrade`, `--approve` on `workflow run`, `--control stdio`, and `--managed-git` for git steps. See the [CLI reference](/community/cli/reference#codemod-workflow).
 
 ### Exit codes
 
@@ -73,7 +73,7 @@ See [Exit codes](/community/workflows/exit-codes) for the details.
 
 ### Telemetry
 
-The CLI sends anonymous usage data, as 1.x did. Turn it off with `--disable-analytics`, `DISABLE_ANALYTICS=1`, or `DO_NOT_TRACK=1`. See [Telemetry](/community/cli#telemetry).
+The CLI sends anonymous usage data, as 1.x did. Turn it off with `--disable-analytics`, `DISABLE_ANALYTICS=1`, or `DO_NOT_TRACK=1`. See [Telemetry](/community/cli/telemetry).
 
 ## If you write codemods
 

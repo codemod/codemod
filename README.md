@@ -56,7 +56,7 @@ npx codemod@next @codemod/my-codemod
 
 In an interactive terminal, bare `npx codemod@next` opens a launcher for creating a package or running one from the registry. In non-interactive contexts, it prints next steps and exits with status `1`.
 
-See the full [CLI reference](https://docs.codemod.com/community/cli) for every command and option.
+See the full [CLI reference](https://docs.codemod.com/community/cli/reference) for every command and option.
 
 ## Codemod Platform
 

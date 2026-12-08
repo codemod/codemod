@@ -1,0 +1,49 @@
+---
+title: "Update the CLI"
+sidebarTitle: "Update"
+description: "Keep the Codemod CLI current with automatic updates, or update it with codemod self-update."
+---
+
+Script installs keep themselves current. You can also update by hand with `codemod self-update`, pin or roll back a version, or upgrade a package-manager install. New installs: [Install the CLI](/community/cli/install).
+
+## Automatically
+
+Once a day, a `codemod` command starts an update check in the background and carries on without waiting. If a newer stable release is out, it is downloaded, verified and swapped in, and your next command runs it. Agent hooks that call `codemod` trigger the check too, so the CLI stays current even if you only use it through an agent.
+
+Updates are skipped:
+
+- when the `CI` environment variable is set,
+- when `CODEMOD_NO_AUTO_UPDATE=1` is set,
+- after `--version` pinned a version, or after a rollback, until you run `codemod self-update`,
+- for any `codemod` the install script did not install (see [other installs](#other-installs)).
+
+If your version is older than the oldest version a release still supports, an interactive command updates first and then runs.
+
+## By hand
+
+```bash
+codemod self-update                    # update to the latest release
+codemod self-update --version 2.1.2    # install an exact version and pause automatic updates
+codemod self-update --rollback         # go back to the version the last update replaced
+```
+
+`codemod self-update` keeps the binary it replaces as `~/.codemod/bin/codemod.old`, which is what `--rollback` restores. A rollback pauses automatic updates; a plain `codemod self-update` resumes them.
+
+## Other installs
+
+`codemod self-update` and automatic updates only replace a binary the install script installed: `~/.codemod/install.json` must say so, and the running `codemod` must be the one in `~/.codemod/bin`. A `codemod` installed any other way belongs to the tool that installed it, so the CLI prints that tool's update command instead:
+
+| Installed with | Update with |
+|---|---|
+| npm, pnpm, Yarn or Bun | `npm install -g codemod` (or your package manager's equivalent) |
+| `npx` | `npx codemod@<version>` runs the version you ask for |
+| Homebrew | `brew upgrade codemod` |
+| cargo | `cargo install --locked --git https://github.com/codemod/codemod codemod` |
+
+If you have both an npm install and a script install, the one that comes first on your `PATH` runs. The install script warns when another `codemod` comes before `~/.codemod/bin`.
+
+## What update checks send
+
+An update check downloads the latest release's manifest and, when there is an update, the new binary, both from GitHub releases. The requests carry a `User-Agent` with the CLI version and platform, such as `codemod/2.1.0 (aarch64-apple-darwin)`, and nothing else: no account, machine or telemetry identifiers.
+
+To check a download yourself, each release lists the SHA-256 of every binary in its `SHA256SUMS` asset.

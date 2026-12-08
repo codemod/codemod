@@ -29,16 +29,25 @@
         "groups": [
           {
             "group": "First steps",
-            "pages": ["introduction"]
+            "pages": [
+              "introduction"
+            ]
           },
           {
             "group": "Community",
             "pages": [
               "community/oss-quickstart",
-              "community/install",
-              "community/cli",
+              {
+                "group": "CLI",
+                "root": "community/cli",
+                "pages": [
+                  "community/cli/install",
+                  "community/cli/update",
+                  "community/cli/telemetry",
+                  "community/cli/reference"
+                ]
+              },
               "community/api-stability",
-              "community/package-structure",
               {
                 "group": "Workflows",
                 "root": "community/workflows",
@@ -143,7 +152,9 @@
           },
           {
             "group": "Other Resources",
-            "pages": ["changelog"]
+            "pages": [
+              "changelog"
+            ]
           }
         ]
       },
@@ -154,7 +165,9 @@
         "groups": [
           {
             "group": "Guides & Examples",
-            "pages": ["guides/introduction"]
+            "pages": [
+              "guides/introduction"
+            ]
           },
           {
             "group": "Migrations",
@@ -233,11 +246,11 @@
     },
     {
       "source": "/package-structure",
-      "destination": "/community/package-structure"
+      "destination": "/community/workflows"
     },
     {
       "source": "/package-structure.md",
-      "destination": "/community/package-structure.md"
+      "destination": "/community/workflows.md"
     },
     {
       "source": "/publishing",
@@ -580,8 +593,16 @@
       "destination": "/enterprise/integrations/jira"
     },
     {
+      "source": "/community/install",
+      "destination": "/community/cli/install"
+    },
+    {
+      "source": "/community/install.md",
+      "destination": "/community/cli/install.md"
+    },
+    {
       "source": "/cli/cli-reference",
-      "destination": "/community/cli"
+      "destination": "/community/cli/reference"
     },
     {
       "source": "/cli/packages/quickstart",
@@ -593,7 +614,7 @@
     },
     {
       "source": "/cli/packages/package-structure",
-      "destination": "/community/package-structure"
+      "destination": "/community/workflows"
     },
     {
       "source": "/workflows/quickstart",
@@ -625,7 +646,7 @@
     },
     {
       "source": "/cli/workflows/package-structure",
-      "destination": "/community/package-structure"
+      "destination": "/community/workflows"
     },
     {
       "source": "/cli/workflows/building-workflows",
@@ -641,11 +662,11 @@
     },
     {
       "source": "/deploying-codemods/cli",
-      "destination": "/community/cli"
+      "destination": "/community/cli/reference"
     },
     {
       "source": "/building-codemods/package-requirements",
-      "destination": "/community/package-structure"
+      "destination": "/community/workflows"
     },
     {
       "source": "/building-codemods/codemod2",
@@ -666,10 +687,23 @@
     {
       "source": "/quickstart-oss",
       "destination": "/community/oss"
+    },
+    {
+      "source": "/community/package-structure",
+      "destination": "/community/workflows"
+    },
+    {
+      "source": "/community/package-structure.md",
+      "destination": "/community/workflows.md"
     }
   ],
   "contextual": {
-    "options": ["copy", "view", "chatgpt", "claude"]
+    "options": [
+      "copy",
+      "view",
+      "chatgpt",
+      "claude"
+    ]
   },
   "integrations": {
     "ga4": {

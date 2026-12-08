@@ -1,12 +1,12 @@
 ---
 title: "Workflow Reference"
-sidebarTitle: "Reference"
+sidebarTitle: "Authoring API"
 description: "The workflow.ts API: steps, per-file callbacks, tasks, and resuming runs."
 ---
 
 import Experimental from "/snippets/experimental.mdx";
 
-A workflow is a TypeScript file, `workflow.ts`, whose default export runs **steps**. This page documents everything you can import from `codemod/workflow`, `codemod/git`, `codemod/deps` and `codemod/ai`, and what else a workflow can import.
+A workflow is a TypeScript file, `workflow.ts`, whose default export runs **steps**. This page is the **TypeScript authoring API**: everything you can import from `codemod/workflow`, `codemod/git`, `codemod/deps` and `codemod/ai`, and what else a workflow can import. For `codemod workflow` commands, flags, resume/status, and exit codes, see the [CLI command reference](/community/cli/reference#codemod-workflow).
 
 ## Complete example
 
@@ -58,7 +58,7 @@ A workflow file contains three kinds of code, each with its own rules:
 
 - **Steps are durable.** Each step's result is saved as soon as the step finishes. If a run fails or is canceled, `codemod workflow resume` replays the finished steps from their saved results and continues from the step that failed.
 - **A step starts when you call `step()`.** `await` waits for it. `Promise.all([step(a), step(b)])` runs two steps at the same time. Git steps are the exception: see [Git steps](#git-steps).
-- **Each step is identified by its label and content.** On resume, a step reuses its saved result when a step with the same label and the same content (the task, its options and the outside values it uses) already finished in this run. Other steps normally run again, but a side-effecting step whose outcome was not saved [needs a rerun or skip decision](/community/cli#workflow-resume). Steps with the same label and content take the saved results in the order they are called.
+- **Each step is identified by its label and content.** On resume, a step reuses its saved result when a step with the same label and the same content (the task, its options and the outside values it uses) already finished in this run. Other steps normally run again, but a side-effecting step whose outcome was not saved [needs a rerun or skip decision](/community/cli/reference#workflow-resume). Steps with the same label and content take the saved results in the order they are called.
 
 ## `step(label?, task, options?)`
 
@@ -162,7 +162,7 @@ An `astGrep` step also rejects a `basePath` that resolves outside the target.
 - The callback may be async: `async (file) => { ... }`.
 - Return a value to collect it; returned values become `result.outputs`, in path order. Return nothing to collect nothing.
 - A callback that throws fails only that file; the error appears in `result.failures`, and the file and its error are logged under the step.
-- When some files fail, the step finishes as **partial**: the other files' changes are applied, the run goes on, and the step's status says how many failed (`1 of 12 files failed`). A resume keeps its result instead of running it again. A run with a partial step exits with code 2 when it finishes (see [exit codes](/community/cli#exit-codes)); a `codemod(...)` step is partial when files failed in the codemod it ran.
+- When some files fail, the step finishes as **partial**: the other files' changes are applied, the run goes on, and the step's status says how many failed (`1 of 12 files failed`). A resume keeps its result instead of running it again. A run with a partial step exits with code 2 when it finishes (see [exit codes](/community/cli/reference#exit-codes)); a `codemod(...)` step is partial when files failed in the codemod it ran.
 - When the callback fails on every file it ran on, the step fails, with the first file's error.
 - To count what a callback found, return it: outputs are values, so add them up after the step, or give a [reducer](#reducing-outputs) that adds them up as files finish.
 
@@ -554,7 +554,7 @@ export default async function main() {
 }
 ```
 
-`fail(message, { output?, exitCode? })` ends the run as `failed`, with `message` as its error and `output` kept as its output, everywhere the return value goes. The CLI exits with `exitCode`: 2 by default (the code for "finished, with failures"), or any integer from 1 to 125. It throws a `WorkflowFailure`; like `step()`, it cannot be used inside a step or callback. A run that only reads, like this one, is not stopped by uncommitted changes in the target (see `--allow-dirty` in the [CLI reference](/community/cli#codemod-workflow)).
+`fail(message, { output?, exitCode? })` ends the run as `failed`, with `message` as its error and `output` kept as its output, everywhere the return value goes. The CLI exits with `exitCode`: 2 by default (the code for "finished, with failures"), or any integer from 1 to 125. It throws a `WorkflowFailure`; like `step()`, it cannot be used inside a step or callback. A run that only reads, like this one, is not stopped by uncommitted changes in the target (see `--allow-dirty` in the [CLI reference](/community/cli/reference#codemod-workflow)).
 
 ## Tasks
 
@@ -1083,7 +1083,7 @@ Only those values are left out. A credential in a parameter that isn't marked se
 `await step(approval("Ship it?"))` asks before continuing.
 
 - In the launcher, `y` approves, `n` rejects, and `l` stops the run there to resume later. A plain interactive terminal offers the same: **Approve**, **Reject**, or **Decide later**, which is the default. A question still open when the run is canceled from elsewhere (`workflow cancel` in another terminal) closes, unanswered.
-- With `--no-interactive`, the run stops at the approval, waiting, and exits with code 3 (see [exit codes](/community/cli#exit-codes)), so a CI job does not pass with the run half done. Continue it with `codemod workflow resume --id <run-id> --approve <question-id>` to give that approval only (the run stops at the next one), or `--approve` alone to give it and every later one. Pass `--approve` to `workflow run` to approve everything up front.
+- With `--no-interactive`, the run stops at the approval, waiting, and exits with code 3 (see [exit codes](/community/cli/reference#exit-codes)), so a CI job does not pass with the run half done. Continue it with `codemod workflow resume --id <run-id> --approve <question-id>` to give that approval only (the run stops at the next one), or `--approve` alone to give it and every later one. Pass `--approve` to `workflow run` to approve everything up front.
 - A dry run is not saved, so it cannot wait: one that reaches an approval stops, exits with code 1 and says to pass `--approve`.
 - With [`--control stdio`](/community/workflows/control), the run asks the program driving it and waits for the answer, dry runs included.
 
@@ -1138,17 +1138,7 @@ npx codemod@next workflow send ci-finished --id <run-id> --data '{"passed": true
 
 ## Runs
 
-Every run is saved, with each step's result, so you can inspect and resume it:
-
-```bash
-npx codemod@next workflow list
-npx codemod@next workflow status --id <run-id>
-npx codemod@next workflow resume --id <run-id>
-npx codemod@next workflow cancel --id <run-id>
-npx codemod@next workflow send <event> --id <run-id>
-```
-
-Runs are stored under your data directory (`~/Library/Application Support/codemod/runs` on macOS). Set `CODEMOD_RUN_STORE_DIR` to store them elsewhere, or `CODEMOD_RUN_STORE=memory` to keep nothing. A dry run is never saved.
+Every run is durable: each step's result is saved so you can inspect and resume it. A dry run is never saved. Commands, flags, run store paths, and exit codes live in the [CLI command reference](/community/cli/reference#codemod-workflow) (and [Exit codes](/community/workflows/exit-codes) for scripts).
 
 - **One run per repository at a time.** A run can't start on a target another run is working on.
 - **Each run records the CLI version that started it.** Resume with the same version when you can: a newer CLI can build a callback differently, and resume refuses if those finished steps no longer match. Use `--force` to run them again.

@@ -98,7 +98,7 @@ A **codemod package** is a directory containing:
 
 Packages can be as simple as a single transformation or as complex as multi-step migration workflows combining TypeScript transforms, shell commands, approvals, and AI-assisted steps. Packages with a 1.x `workflow.yaml` still run, and `npx codemod@next workflow upgrade` converts them to `workflow.ts`.
 
-[Learn more about codemod packages →](https://docs.codemod.com/community/package-structure)
+[Learn more about codemod packages →](https://docs.codemod.com/community/workflows#package-structure)
 
 ### jssg (JavaScript ast-grep)
 
@@ -198,7 +198,7 @@ export default async function main() {
 | `npx codemod@next cache clear [package]` | Clear cache for package or all |
 | `npx codemod@next cache prune` | Remove old or unused cache entries |
 
-**For detailed options and examples, see the [full CLI reference →](https://docs.codemod.com/community/cli)**
+**For detailed options and examples, see the [full CLI reference →](https://docs.codemod.com/community/cli/reference)**
 
 ## TypeScript types
 
@@ -279,8 +279,8 @@ For teams coordinating migrations across multiple repositories:
 
 ### Documentation
 - **[Full Documentation](https://docs.codemod.com)** – Comprehensive guides and tutorials
-- **[CLI Reference](https://docs.codemod.com/community/cli)** – Detailed command documentation
-- **[Codemod Packages](https://docs.codemod.com/community/package-structure)** – Learn more about codemod packages and workflows
+- **[CLI Reference](https://docs.codemod.com/community/cli/reference)** – Detailed command documentation
+- **[Codemod Packages](https://docs.codemod.com/community/workflows#package-structure)** – Learn more about codemod packages and workflows
 - **[jssg Documentation](https://docs.codemod.com/community/jssg)** – JavaScript ast-grep reference
 
 ### Get Help
