@@ -11,16 +11,16 @@ Every harness needs the `codemod` CLI on `PATH`. Without it, or with a version t
 ## Claude Code
 
 ```bash
-claude plugin marketplace add codemod-com/codemod
+claude plugin marketplace add codemod/codemod
 claude plugin install cgcode@codemod
 ```
 
-Or, inside Claude Code: `/plugin install cgcode --marketplace codemod-com/codemod`.
+Or, inside Claude Code: `/plugin install cgcode --marketplace codemod/codemod`.
 
 ## Codex
 
 ```bash
-codex plugin marketplace add codemod-com/codemod
+codex plugin marketplace add codemod/codemod
 codex plugin add cgcode@codemod
 ```
 
