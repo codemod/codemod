@@ -29,6 +29,8 @@ const READ_TIMEOUT: Duration = Duration::from_secs(5);
 pub struct GrepkonPublic {
     client: Client,
     base: String,
+    /// Asks the server to end each search page sooner than its own budget.
+    page_budget: Option<Duration>,
 }
 
 /// Who is asking, sent with every request so that the server can count proxy use. None of it
@@ -95,7 +97,15 @@ impl GrepkonPublic {
                 .default_headers(caller.headers())
                 .build()?,
             base: base.trim_end_matches('/').to_owned(),
+            page_budget: None,
         })
+    }
+
+    /// Search pages that end after `budget` with what was found so far, so that a slow search
+    /// shows its first files sooner. The search goes on from the page's cursor.
+    pub fn with_page_budget(mut self, budget: Duration) -> Self {
+        self.page_budget = Some(budget);
+        self
     }
 
     fn send(&self, route: &str, request: RequestBuilder) -> Result<Reply> {
@@ -188,17 +198,32 @@ impl Backend for GrepkonPublic {
     }
 
     fn repositories(&self, owner: Option<&str>) -> Result<Named> {
-        let Some(owner) = owner else {
-            return Ok(Named {
-                slugs: Vec::new(),
-                more: true,
-            });
-        };
         let url = format!("{}/api/v1/repositories", self.base);
-        let query = [
-            ("query", format!("{owner}/")),
-            ("limit", CATALOG_PAGE.to_string()),
-        ];
+        let mut query = vec![("limit", CATALOG_PAGE.to_string())];
+        // Without a query the catalog names its highest-ranked repositories.
+        let Some(owner) = owner else {
+            let request = self.client.get(url).timeout(READ_TIMEOUT).query(&query);
+            let reply = self.send("repositories", request)?;
+            if reply.status != 200 {
+                return Err(self.failure("repositories", &reply));
+            }
+            let slugs = reply.body["repositories"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|repository| {
+                    Some(format!(
+                        "{}/{}",
+                        repository["owner"].as_str()?,
+                        repository["name"].as_str()?
+                    ))
+                })
+                .collect();
+            // The public index holds far more than one page.
+            return Ok(Named { slugs, more: true });
+        };
+        query.push(("query", format!("{owner}/")));
         let request = self.client.get(url).timeout(READ_TIMEOUT).query(&query);
         let reply = self.send("repositories", request)?;
         if reply.status != 200 {
@@ -271,6 +296,9 @@ impl Backend for GrepkonPublic {
         });
         if !directory.is_empty() {
             body["path"] = json!({ "kind": "prefix", "value": format!("{directory}/") });
+        }
+        if let Some(budget) = self.page_budget {
+            body["budget_ms"] = json!(budget.as_millis());
         }
         let reply = self.post("files", &body)?;
         match (reply.status, reply.code()) {
