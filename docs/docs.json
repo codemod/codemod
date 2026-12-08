@@ -35,6 +35,7 @@
             "group": "Community",
             "pages": [
               "community/oss-quickstart",
+              "community/install",
               "community/cli",
               "community/api-stability",
               "community/package-structure",

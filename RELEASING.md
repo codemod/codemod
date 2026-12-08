@@ -151,6 +151,13 @@ test "$(npm view codemod dist-tags.latest)" = 2.0.0
 npx --yes --prefer-online codemod@latest --version
 ```
 
+Then move the script installs' `stable` channel to the same version (see
+[Script installs](#script-installs)):
+
+```bash
+gh workflow run cli-promote.yml --ref main -f version=2.0.0 -f channel=stable
+```
+
 ## Roll back
 
 Set `rollback` to the validated 1.18.x version recorded in the release issue.
@@ -163,6 +170,10 @@ rollback='1.18.VALIDATED_PATCH'
   test "$(npm view codemod dist-tags.latest)" = "$rollback" &&
   npx --yes --prefer-online codemod@latest --version
 ```
+
+Script installs that already updated stay on the newer version: a channel
+never moves an install backwards. Fix forward with a new release, and point
+`stable` at it once it has soaked.
 
 Leave `v1` and `next` as-is, and announce the rollback. It affects future
 installs via `latest`; existing installs, locks, and explicit pins do not change.
@@ -177,3 +188,42 @@ install; it does not remove versions or the `v1` tag.
 ```bash
 npm deprecate 'codemod@1.x' 'Codemod 1.x reached end of support on <YYYY-MM-DD> and no longer receives security fixes. Upgrade to Codemod 2.0 or later: npm install -g codemod@latest.'
 ```
+
+## Script installs
+
+`install.sh` and `install.ps1` (`crates/cli/install/`) install from GitHub
+releases into `~/.codemod/bin`, and `codemod self-update` keeps those installs
+current. For every release, Cargo Release attaches to `codemod-cli@<version>`:
+
+- `codemod-<platform>.gz`: each binary, gzipped, which installs download
+- `SHA256SUMS`: checksums of the raw and gzipped binaries
+- `manifest.json`: version, minimum version, and the URL and SHA-256 of each
+  target's download (`.github/scripts/cli-release-assets.sh`)
+
+A dispatch creates the release too (a prerelease for `alpha`), with a
+`codemod-cli@<version>` tag on the dispatched commit. The release is never
+marked GitHub's latest at publication.
+
+Installs read a channel from the `codemod-cli-channels` release, which holds a
+copy of a release's manifest per channel. Once npm has the release, Cargo
+Release points `next` (stable releases) or `alpha` (prereleases) at it, like
+the npm tags. `stable` moves only with npm's `latest`, by running Promote CLI
+Channel after the soak. That workflow also marks the release as GitHub's
+latest and publishes `install.sh` and `install.ps1` next to the channel files,
+where `https://codemod.com/install.sh` and `/install.ps1` serve them from. To
+ship an installer fix without a release, run it again for the current stable
+version.
+
+```bash
+gh workflow run cli-promote.yml --ref main -f version=2.1.0 -f channel=stable
+```
+
+A release published before script installs existed gets its gzipped binaries,
+`SHA256SUMS` and `manifest.json` the first time it is promoted.
+
+`.github/cli-minimum-version` is the oldest version a release still supports.
+A script install below it updates in the foreground before its next
+interactive command, instead of waiting for the background update. Raise it
+only for a fix every install needs, such as a security fix.
+
+`SHA256SUMS` is not signed yet; see the TODO in `cli-release-assets.sh`.

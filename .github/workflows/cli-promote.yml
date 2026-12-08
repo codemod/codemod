@@ -1,0 +1,43 @@
+name: Promote CLI Channel
+
+# Points a script-install channel (`stable`, `next` or `alpha`) at a
+# published codemod-cli@<version> release. Run it for `stable` when npm's
+# latest moves to the same version after the soak (RELEASING.md). A release
+# published before script installs existed gets its manifest here first.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Published version (e.g., 2.1.0)"
+        required: true
+        type: string
+      channel:
+        description: "Channel to point at it"
+        required: true
+        type: choice
+        default: stable
+        options:
+          - stable
+          - next
+          - alpha
+
+permissions:
+  contents: write
+
+jobs:
+  promote:
+    name: Point ${{ inputs.channel }} at ${{ inputs.version }}
+    environment: production
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: |
+            .github
+            crates/cli/install
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+          CHANNEL: ${{ inputs.channel }}
+        run: bash .github/scripts/cli-channel.sh "$VERSION" "$CHANNEL"

@@ -23,6 +23,7 @@ mod person_telemetry;
 mod pro_dry_run;
 mod progress_bar;
 mod report_server;
+mod self_update;
 mod suitability;
 mod user_settings;
 mod utils;
@@ -112,6 +113,9 @@ enum Commands {
 
     /// Start MCP (Model Context Protocol) server (experimental)
     Mcp(commands::mcp::Command),
+
+    /// Update a codemod installed by the install script
+    SelfUpdate(commands::self_update::Command),
 }
 
 #[derive(Args, Debug)]
@@ -210,6 +214,7 @@ fn is_package_name(arg: &str) -> bool {
         "cache",
         "ai",
         "mcp",
+        "self-update",
     ];
 
     !known_commands.contains(&arg)
@@ -499,6 +504,11 @@ async fn run_cli() -> Result<()> {
     if let Some(Commands::Telemetry(args)) = &cli.command {
         return commands::telemetry::handler(args, invocation_opt_out);
     }
+    // Before telemetry: updating sends nothing but the release download requests.
+    if let Some(Commands::SelfUpdate(args)) = &cli.command {
+        return commands::self_update::handler(args).await;
+    }
+    self_update::auto::before_command(utils::interactive::is_interactive(false)).await;
     if !matches!(&cli.command, Some(Commands::Mcp(_)))
         && !matches!(
             &cli.command,
@@ -657,6 +667,7 @@ async fn dispatch_command(cli: &Cli, telemetry_sender: TelemetrySenderMutex) -> 
             commands::whoami::handler(args).await?;
         }
         Some(Commands::Telemetry(_)) => unreachable!("handled before initializing telemetry"),
+        Some(Commands::SelfUpdate(_)) => unreachable!("handled before initializing telemetry"),
         Some(Commands::Publish(args)) => {
             commands::publish::handler(args, telemetry_sender.clone()).await?;
         }

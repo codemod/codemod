@@ -347,31 +347,54 @@ jobs:
 
   create_release:
     name: Create Release
-    needs: [build, changelog]
+    needs: [release_metadata, build, changelog]
     runs-on: ubuntu-22.04
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    # A dispatch has no changelog job; it still gets a release, which script
+    # installs and `codemod self-update` download from.
+    if: >-
+      !cancelled() && needs.build.result == 'success' &&
+      (needs.changelog.result == 'success' || (github.event_name == 'workflow_dispatch' && needs.changelog.result == 'skipped'))
     permissions:
       contents: write
+    env:
+      VERSION: ${{ needs.release_metadata.outputs.version }}
+      NPM_TAG: ${{ needs.release_metadata.outputs.npm_tag }}
     steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: |
+            .github
+            crates/cli/install
+
       - name: Download artifacts
         uses: actions/download-artifact@v8
+        with:
+          path: artifacts
 
+      # Gzipped binaries, SHA256SUMS and manifest.json, for script installs.
+      - name: Build install assets
+        run: bash .github/scripts/cli-release-assets.sh "$VERSION" artifacts install-assets
+
+      # Not GitHub's latest yet: cli-promote.yml marks it when the stable
+      # channel moves to it, after the soak.
       - name: Create Release
         id: create_release
         uses: softprops/action-gh-release@v3
         with:
           body: ${{ needs.changelog.outputs.changelog }}
-          tag_name: ${{ github.ref_name }}
+          tag_name: codemod-cli@${{ needs.release_metadata.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          prerelease: ${{ needs.release_metadata.outputs.npm_tag == 'alpha' }}
+          make_latest: false
           files: |
-            x86_64-unknown-linux-gnu/*
-            x86_64-unknown-linux-musl/*
-            aarch64-apple-darwin/*
-            x86_64-apple-darwin/*
-            x86_64-pc-windows-msvc/*
-            i686-pc-windows-msvc/*
-            aarch64-pc-windows-msvc/*
-            aarch64-unknown-linux-gnu/*
-            aarch64-unknown-linux-musl/*
+            artifacts/x86_64-unknown-linux-gnu/*
+            artifacts/x86_64-unknown-linux-musl/*
+            artifacts/aarch64-apple-darwin/*
+            artifacts/x86_64-apple-darwin/*
+            artifacts/x86_64-pc-windows-msvc/*
+            artifacts/aarch64-unknown-linux-gnu/*
+            artifacts/aarch64-unknown-linux-musl/*
+            install-assets/*
           generate_release_notes: true
 
   release_npm:
@@ -493,3 +516,26 @@ jobs:
         run: |
           cd crates/cli/npm
           npm publish --tag "$NPM_TAG" --provenance
+
+  # After npm has the release, so both install paths offer the same version.
+  # Stable releases go to the `next` channel and prereleases to `alpha`, as
+  # on npm; `stable` moves with npm's latest, by cli-promote.yml.
+  script_channel:
+    name: Update script-install channel
+    needs: [release_metadata, create_release, release_npm]
+    if: needs.release_metadata.outputs.npm_tag == 'next' || needs.release_metadata.outputs.npm_tag == 'alpha'
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: |
+            .github
+            crates/cli/install
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.release_metadata.outputs.version }}
+          NPM_TAG: ${{ needs.release_metadata.outputs.npm_tag }}
+        run: bash .github/scripts/cli-channel.sh "$VERSION" "$NPM_TAG"
