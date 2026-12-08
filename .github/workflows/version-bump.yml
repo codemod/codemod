@@ -39,6 +39,9 @@ jobs:
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: version-bump
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Update Cargo.lock
         run: cargo check
