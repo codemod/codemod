@@ -22,10 +22,16 @@ const PUBLIC_DOCS_TIMEOUT_SECS: u64 = 10;
 const PUBLIC_DOCS_INITIAL_WAIT_MILLIS: u64 = 1000;
 
 const LOCAL_DOCS_README: &str = include_str!(concat!(env!("OUT_DIR"), "/docs/README.md"));
-const LOCAL_CLI_DOC: &str =
-    include_str!(concat!(env!("OUT_DIR"), "/docs/community/cli/reference.mdx"));
-const LOCAL_CLI_TELEMETRY_DOC: &str =
-    include_str!(concat!(env!("OUT_DIR"), "/docs/community/cli/telemetry.mdx"));
+const LOCAL_CLI_DOC: &str = include_str!(concat!(
+    env!("OUT_DIR"),
+    "/docs/community/cli/reference.mdx"
+));
+const LOCAL_CLI_INSTALL_DOC: &str =
+    include_str!(concat!(env!("OUT_DIR"), "/docs/community/cli/install.mdx"));
+const LOCAL_CLI_TELEMETRY_DOC: &str = include_str!(concat!(
+    env!("OUT_DIR"),
+    "/docs/community/cli/telemetry.mdx"
+));
 const LOCAL_MODEL_CONTEXT_PROTOCOL_DOC: &str = include_str!(concat!(
     env!("OUT_DIR"),
     "/docs/community/model-context-protocol.mdx"
@@ -99,6 +105,7 @@ const LOCAL_JSSG_SEMANTIC_ANALYSIS_DOC: &str = include_str!(concat!(
 ));
 
 const CLI_DOC_URL: &str = "https://docs.codemod.com/community/cli/reference.md";
+const CLI_INSTALL_DOC_URL: &str = "https://docs.codemod.com/community/cli/install.md";
 const CLI_TELEMETRY_DOC_URL: &str = "https://docs.codemod.com/community/cli/telemetry.md";
 const OSS_QUICKSTART_DOC_URL: &str = "https://docs.codemod.com/community/oss-quickstart.md";
 const WORKFLOW_INTRODUCTION_DOC_URL: &str = "https://docs.codemod.com/community/workflows.md";
@@ -926,6 +933,10 @@ fn local_codemod_cli_docs_bundle() -> &'static str {
                         content: LOCAL_CLI_DOC,
                     },
                     LocalDocSource {
+                        path: "docs/community/cli/install.mdx",
+                        content: LOCAL_CLI_INSTALL_DOC,
+                    },
+                    LocalDocSource {
                         path: "docs/community/cli/telemetry.mdx",
                         content: LOCAL_CLI_TELEMETRY_DOC,
                     },
@@ -972,6 +983,10 @@ fn local_codemod_troubleshooting_docs_bundle() -> &'static str {
                         content: LOCAL_CLI_DOC,
                     },
                     LocalDocSource {
+                        path: "docs/community/cli/telemetry.mdx",
+                        content: LOCAL_CLI_TELEMETRY_DOC,
+                    },
+                    LocalDocSource {
                         path: "docs/community/oss-quickstart.mdx",
                         content: LOCAL_OSS_QUICKSTART_DOC,
                     },
@@ -994,6 +1009,10 @@ fn local_codemod_creation_docs_bundle() -> &'static str {
                     LocalDocSource {
                         path: "docs/community/cli/reference.mdx",
                         content: LOCAL_CLI_DOC,
+                    },
+                    LocalDocSource {
+                        path: "docs/community/cli/install.mdx",
+                        content: LOCAL_CLI_INSTALL_DOC,
                     },
                     LocalDocSource {
                         path: "docs/community/cli/telemetry.mdx",
@@ -1419,6 +1438,7 @@ impl CodemodMcpServer {
                             "Canonical Codemod CLI and Workflow Documentation",
                             &[
                                 CLI_DOC_URL,
+                                CLI_INSTALL_DOC_URL,
                                 CLI_TELEMETRY_DOC_URL,
                                 WORKFLOW_INTRODUCTION_DOC_URL,
                                 WORKFLOW_REFERENCE_DOC_URL,
@@ -1464,6 +1484,7 @@ impl CodemodMcpServer {
                             &[
                                 OSS_QUICKSTART_DOC_URL,
                                 CLI_DOC_URL,
+                                CLI_INSTALL_DOC_URL,
                                 CLI_TELEMETRY_DOC_URL,
                                 WORKFLOW_INTRODUCTION_DOC_URL,
                                 WORKFLOW_REFERENCE_DOC_URL,
@@ -1860,7 +1881,10 @@ mod tests {
             "These instructions are bundled from this release's local `docs/` directory."
         ));
         assert!(content.contains("<!-- Local source: docs/community/cli/reference.mdx -->"));
+        assert!(content.contains("<!-- Local source: docs/community/cli/install.mdx -->"));
+        assert!(content.contains("<!-- Local source: docs/community/cli/telemetry.mdx -->"));
         assert!(content.contains("### `codemod ai`"));
+        assert!(content.contains("curl -fsSL https://codemod.com/install.sh | sh"));
     }
 
     #[tokio::test]
@@ -2073,11 +2097,15 @@ mod tests {
             .expect("expected runtime text content")
             .text
             .contains("Canonical JSSG Runtime Capabilities Documentation"));
-        assert!(troubleshooting.content[0]
+        let troubleshooting_text = troubleshooting.content[0]
             .as_text()
             .expect("expected troubleshooting text content")
             .text
-            .contains("Troubleshooting"));
+            .clone();
+        assert!(troubleshooting_text.contains("Troubleshooting"));
+        assert!(troubleshooting_text.contains("codemod telemetry off"));
+        assert!(troubleshooting_text
+            .contains("<!-- Local source: docs/community/cli/telemetry.mdx -->"));
         assert!(creation.content[0]
             .as_text()
             .expect("expected creation text content")

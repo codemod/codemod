@@ -5,6 +5,7 @@ use std::path::PathBuf;
 const DOCS: &[&str] = &[
     "README.md",
     "community/cli/reference.mdx",
+    "community/cli/install.mdx",
     "community/cli/telemetry.mdx",
     "community/model-context-protocol.mdx",
     "community/oss.mdx",
