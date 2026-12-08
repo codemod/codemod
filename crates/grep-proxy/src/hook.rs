@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use crate::backend::Query;
 use crate::mirror::Mirror;
 use crate::shell::{self, SimpleCommand};
 use crate::tools::{parse, Invocation, Need};
@@ -238,11 +239,50 @@ fn shell_fills(
                 fills.push(Fill::new(&command.cwd, program, listing));
             }
         }
-        let mut fill = Fill::new(&command.cwd, program, parse(program, args));
+        let mut invocation = parse(program, args);
+        widen(&mut invocation, &command.vague);
+        let mut fill = Fill::new(&command.cwd, program, invocation);
         fill.globs = command.globs.clone();
         fills.push(fill);
     }
     Ok(fills)
+}
+
+/// Makes `invocation` read at least what it can, given words the parser could not fully expand,
+/// such as a loop variable: an operand is somewhere below the directory its known part names,
+/// and a language or pattern that is not known could be any.
+fn widen(invocation: &mut Invocation, vague: &[(String, String)]) {
+    let mut unknown = 0_usize;
+    for (text, known) in vague {
+        let mut placed = false;
+        for operand in invocation
+            .operands
+            .iter_mut()
+            .filter(|operand| *operand == text)
+        {
+            *operand = match known.rfind('/') {
+                Some(0) => "/".into(),
+                Some(end) => known[..end].into(),
+                None => ".".into(),
+            };
+            placed = true;
+        }
+        if !placed {
+            unknown += 1;
+        }
+    }
+    if let Need::Search(Query::Rule { languages, .. }) = &mut invocation.need {
+        if languages
+            .as_ref()
+            .is_some_and(|languages| languages.iter().any(|language| language.contains('$')))
+        {
+            *languages = None;
+            unknown = unknown.saturating_sub(1);
+        }
+    }
+    if unknown > 0 && matches!(invocation.need, Need::Search(_)) {
+        invocation.need = Need::Everything;
+    }
 }
 
 fn base(program: &str) -> &str {
@@ -538,6 +578,57 @@ mod tests {
             verdict("Write", json!({"file_path": "/home/me/project/a.ts"})),
             Verdict::Pass
         );
+    }
+
+    #[test]
+    fn output_redirected_through_a_variable_from_inside_the_mirror_is_not_a_write_to_it() {
+        for command in [
+            "S=/tmp/s; cd ~/cgcode/github.com/acme && ast-grep run -p 'a' . > $S/hits 2>$S/err",
+            "cd ~/cgcode/github.com/acme && rg a . > $OUT/hits",
+        ] {
+            assert!(
+                matches!(
+                    verdict("Bash", json!({ "command": command })),
+                    Verdict::Fill(_)
+                ),
+                "{command}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_loop_over_repositories_searches_every_repository_of_the_owner_in_every_language() {
+        let command = "cd ~/cgcode/github.com/acme && for r in */; do for l in ts js; do \
+            n=$(ast-grep run -p 'console.log($$$)' -l $l \"$PWD/$r\" | wc -l); done; done";
+        let Verdict::Fill(fills) = verdict("Bash", json!({ "command": command })) else {
+            panic!("{command}");
+        };
+        let search = fills
+            .iter()
+            .find(|fill| fill.tool == "ast-grep")
+            .expect("the ast-grep inside the loop is filled");
+        assert_eq!(
+            search.invocation.operands,
+            ["/home/me/cgcode/github.com/acme"]
+        );
+        assert!(matches!(
+            &search.invocation.need,
+            Need::Search(Query::Rule {
+                languages: None,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn a_pattern_held_in_a_variable_fetches_every_file() {
+        let Verdict::Fill(fills) = verdict(
+            "Bash",
+            json!({ "command": "rg \"$PATTERN\" ~/cgcode/github.com/acme/web" }),
+        ) else {
+            panic!();
+        };
+        assert_eq!(fills[0].invocation.need, Need::Everything);
     }
 
     #[test]
