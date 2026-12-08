@@ -295,6 +295,40 @@ fn receiver_owners(
     if flow.super_nodes.contains(&object) {
         return chains;
     }
+    // Method calls inside follow values only, not their receiver's declared
+    // type (as the callers table does; see query::file_calls). Links ask
+    // for the owners of every access named like the one asked about, in
+    // the workspace, and there a call's result asks for its targets, a
+    // method call the values leave unresolved asks for its receiver's
+    // type, which asks for call results again, each walk afresh: on a value
+    // rebuilt from calls on itself on branches (cal.com's slots.ts,
+    // `t = t.set(…).set(…)`, `t = t.tz(…)` in a loop) one link took
+    // minutes. Annotations are still followed.
+    crate::query::with_values_only(true, || {
+        let (is_static, mut chains) = value_owners(host, path, flow, object, at_function);
+        // Nothing from the values: the receiver's declared class
+        // (`this.repo.items` with `repo: Repo`, `x: Repo | null`).
+        if chains.is_empty() && !is_static {
+            if let Some(crate::types::Ty::Class(class_path, class_flow, class, _)) =
+                crate::types::type_of(host, path, flow, object, 0)
+            {
+                chains.push(class_chain(host, &class_path, &class_flow, class));
+            }
+        }
+        chains
+    })
+}
+
+/// What [receiver_owners] finds from the values the object may be, and
+/// whether it is a class itself (`C.x`).
+fn value_owners(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    object: u32,
+    at_function: Option<u32>,
+) -> (bool, Chains) {
+    let mut chains: Chains = Vec::new();
     let push = |chains: &mut Chains, chain: Vec<Owner>| {
         if !chains.contains(&chain) {
             chains.push(chain);
@@ -370,16 +404,7 @@ fn receiver_owners(
     for binding in bindings {
         push(&mut chains, vec![binding]);
     }
-    // Nothing from the values: the receiver's declared class
-    // (`this.repo.items` with `repo: Repo`, `x: Repo | null`).
-    if chains.is_empty() && !is_static {
-        if let Some(crate::types::Ty::Class(class_path, class_flow, class, _)) =
-            crate::types::type_of(host, path, flow, object, 0)
-        {
-            chains.push(class_chain(host, &class_path, &class_flow, class));
-        }
-    }
-    chains
+    (is_static, chains)
 }
 
 /// The owners of an access.

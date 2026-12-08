@@ -1807,7 +1807,7 @@ thread_local! {
 
 /// Runs `work` with [VALUES_ONLY] set to `on`, restoring it after, even
 /// by a panic.
-fn with_values_only<T>(on: bool, work: impl FnOnce() -> T) -> T {
+pub(crate) fn with_values_only<T>(on: bool, work: impl FnOnce() -> T) -> T {
     struct Restore(bool);
     impl Drop for Restore {
         fn drop(&mut self) {
