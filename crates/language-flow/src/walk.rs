@@ -16,20 +16,25 @@
 //! An answer is a function of its arguments and of what the guards saw
 //! while it was worked out. [`memo`] keeps each answer with exactly that:
 //!
-//! - the keys it was refused because they were on the stack from outside
-//!   (its *cuts*);
-//! - the keys it found off the stack, and entered (its *entered* set): a
-//!   key that is on the stack now would be refused where it was entered;
+//! - the keys it *checked*: the ones it was refused because they were on
+//!   the stack from outside (its *cuts*), and the ones it found off the
+//!   stack and entered;
 //! - whether a limit stopped it anywhere (*truncated*), its depth argument,
 //!   and how full each limited stack was from outside.
 //!
-//! A kept answer is given again only when working it out anew would make
-//! every one of those checks the same way: every cut key is on the stack,
-//! no entered key is, and either the depth and the limited stacks' fill
-//! are what they were, or nothing was truncated and there is at least as
-//! much room as there was (a depth or fill no larger: every limit check
-//! passed and still passes). The answer is then the one the walk gives,
-//! by construction, not an approximation of it.
+//! A kept answer is given again only where working it out anew would make
+//! every one of those checks the same way: the keys on the stack among the
+//! ones it checked are exactly its cuts, and either the depth and the
+//! limited stacks' fill are what they were, or nothing was truncated and
+//! there is at least as much room as there was (a depth or fill no larger:
+//! every limit check passed and still passes). The answer is then the one
+//! the walk gives, by construction, not an approximation of it. A walk
+//! inside a cycle depends on which of the cycle's keys are in progress, so
+//! the memo takes it from once per way of reaching each key to once per
+//! set of keys in progress that it checks.
+//!
+//! Each key's answers are grouped by the keys they checked, and found in a
+//! group by those of them on the stack now (their cuts, if one is given).
 //!
 //! An answer worked out with every guard stack empty depends on none of
 //! that: it is given again whenever the stacks are empty, and, when the
@@ -100,25 +105,106 @@ type Id = u32;
 type LocalKey = (&'static str, u32, u32, u64, bool);
 type SharedKey = (&'static str, PathBuf, u32, u64, bool);
 
-/// What an answer depends on, besides its key.
-struct Deps {
-    /// The answer's depth argument.
+/// About how many bytes of answers one thread keeps during one outermost
+/// walk; past it, answers are worked out and not kept.
+const MAX_KEPT_BYTES: usize = 128 << 20;
+
+/// Most answers kept for one key in a [`WalkMemo`].
+const MAX_SHARED: usize = 16;
+
+/// A key's part in the hash of a set of keys (order does not matter).
+fn mix(id: Id) -> u64 {
+    let mut x = (id as u64).wrapping_add(0x9e37_79b9_7f4a_7c15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^ (x >> 31)
+}
+
+/// A set of interned keys.
+#[derive(Default, Clone, PartialEq, Eq)]
+struct Bits(Vec<u64>);
+
+impl Bits {
+    fn insert(&mut self, id: Id) {
+        let (word, bit) = (id as usize / 64, id % 64);
+        if self.0.len() <= word {
+            self.0.resize(word + 1, 0);
+        }
+        self.0[word] |= 1 << bit;
+    }
+
+    fn remove(&mut self, id: Id) {
+        let (word, bit) = (id as usize / 64, id % 64);
+        if let Some(w) = self.0.get_mut(word) {
+            *w &= !(1 << bit);
+        }
+    }
+
+    fn contains(&self, id: Id) -> bool {
+        let (word, bit) = (id as usize / 64, id % 64);
+        self.0.get(word).is_some_and(|w| w & (1 << bit) != 0)
+    }
+
+    fn union(&mut self, other: &Bits) {
+        if self.0.len() < other.0.len() {
+            self.0.resize(other.0.len(), 0);
+        }
+        for (mine, theirs) in self.0.iter_mut().zip(&other.0) {
+            *mine |= theirs;
+        }
+    }
+
+    /// Without its trailing empty words, to keep or compare.
+    fn shrunk(mut self) -> Bits {
+        while self.0.last() == Some(&0) {
+            self.0.pop();
+        }
+        self.0.shrink_to_fit();
+        self
+    }
+}
+
+/// A kept answer.
+struct Entry {
+    /// Its depth argument.
     depth: u32,
     truncated: bool,
-    /// None: worked out with every guard stack empty.
-    context: Option<Context>,
-}
-
-struct Context {
     /// How full each limited stack was from outside (nonzero only).
     fill: Vec<(&'static str, usize)>,
-    cuts: Vec<Id>,
-    entered: FxHashSet<Id>,
+    /// Its cuts, sorted (none for an answer worked out at the top).
+    cuts: Box<[Id]>,
+    value: Box<dyn Any>,
 }
 
-struct Entry {
-    deps: Deps,
-    value: Box<dyn Any>,
+impl Entry {
+    /// Whether the room the walk has now is the room it had: see the
+    /// module docs.
+    fn fits(&self, depth: u32, fill: &[(&'static str, usize)]) -> bool {
+        if self.truncated {
+            return depth == self.depth && fill == self.fill.as_slice();
+        }
+        depth <= self.depth
+            && fill.iter().all(|(name, count)| {
+                self.fill
+                    .iter()
+                    .find(|(kept, _)| kept == name)
+                    .is_some_and(|(_, kept)| count <= kept)
+            })
+    }
+}
+
+/// A key's answers that checked the same keys, by the hash of their cuts.
+struct Group {
+    checked: Bits,
+    by_cuts: FxHashMap<u64, Vec<Entry>>,
+}
+
+/// A key's kept answers.
+#[derive(Default)]
+struct Kept {
+    /// Worked out with every guard stack empty.
+    top: Vec<Entry>,
+    groups: Vec<Group>,
 }
 
 /// What a frame being worked out has seen so far.
@@ -127,7 +213,7 @@ struct Rec {
     base: usize,
     truncated: bool,
     cuts: FxHashSet<Id>,
-    entered: FxHashSet<Id>,
+    entered: Bits,
 }
 
 #[derive(Default)]
@@ -144,7 +230,9 @@ struct State {
     /// Over zero while an answer is worked out afresh for [`Mode::Check`]:
     /// nothing is kept or recorded.
     fresh: u32,
-    memo: FxHashMap<LocalKey, Vec<Entry>>,
+    memo: FxHashMap<LocalKey, Kept>,
+    /// About how many bytes `memo` holds.
+    kept: usize,
 }
 
 impl State {
@@ -173,92 +261,168 @@ impl State {
     fn settle(&mut self, keys: bool) {
         if self.stack.is_empty() && self.frames.is_empty() {
             self.memo.clear();
+            self.kept = 0;
             if keys {
                 self.ids.clear();
                 self.paths.clear();
             }
         }
     }
-}
 
-fn limited_fill(fill: &FxHashMap<&'static str, usize>) -> Vec<(&'static str, usize)> {
-    let mut fill: Vec<_> = fill
-        .iter()
-        .filter(|(_, &count)| count > 0)
-        .map(|(&name, &count)| (name, count))
-        .collect();
-    fill.sort_unstable();
-    fill
-}
+    /// The limited stacks' fill, nonzero only, sorted.
+    fn limited_fill(&self) -> Vec<(&'static str, usize)> {
+        let mut fill: Vec<_> = self
+            .fill
+            .iter()
+            .filter(|(_, &count)| count > 0)
+            .map(|(&name, &count)| (name, count))
+            .collect();
+        fill.sort_unstable();
+        fill
+    }
 
-/// Adds what a frame (or a kept answer) depends on to the frame now being
-/// worked out: its cuts of keys outside that frame too, and what it
-/// entered.
-fn merge(
-    frames: &mut [Rec],
-    on_stack: &FxHashMap<Id, usize>,
-    truncated: bool,
-    cuts: &[Id],
-    entered: &FxHashSet<Id>,
-) {
-    let Some(top) = frames.last_mut() else {
-        return;
-    };
-    top.truncated |= truncated;
-    if top.base == 0 {
-        return;
+    /// Adds what a frame, or a kept answer given now, depends on to the
+    /// frame being worked out: its truncation, its cuts of keys outside
+    /// that frame, and the keys it entered (`checked` less its cuts).
+    fn merge(&mut self, truncated: bool, cuts: &[Id], checked: &Bits) {
+        let Some(top) = self.frames.last_mut() else {
+            return;
+        };
+        top.truncated |= truncated;
+        if top.base == 0 {
+            return;
+        }
+        let base = top.base;
+        top.entered.union(checked);
+        for &id in cuts {
+            match self.on_stack.get(&id) {
+                // Outside the frame: a cut of the frame too. It was on the
+                // stack all through the frame, so nothing in it entered it.
+                Some(&at) if at < base => {
+                    top.cuts.insert(id);
+                    top.entered.remove(id);
+                }
+                // Entered inside the frame: it stays entered.
+                _ => {}
+            }
+        }
     }
-    let base = top.base;
-    top.cuts.extend(
-        cuts.iter()
-            .copied()
-            .filter(|id| on_stack.get(id).is_some_and(|&at| at < base)),
-    );
-    top.entered.extend(entered.iter().copied());
-}
 
-/// Whether working the answer out now would make every check it made the
-/// same way (see the module docs).
-fn valid(
-    stack: &[Id],
-    on_stack: &FxHashMap<Id, usize>,
-    fill: &FxHashMap<&'static str, usize>,
-    deps: &Deps,
-    depth: u32,
-) -> bool {
-    let room = depth == deps.depth || (!deps.truncated && depth <= deps.depth);
-    if !room {
-        return false;
-    }
-    let Some(context) = &deps.context else {
-        return stack.is_empty();
-    };
-    if stack.is_empty() {
-        return false;
-    }
-    let fill = limited_fill(fill);
-    let fill_ok = if deps.truncated {
-        fill == context.fill
-    } else {
-        fill.iter().all(|(name, count)| {
-            context
-                .fill
+    /// The kept answer for `key` that working it out now would give, if
+    /// there is one: its group's checked keys (to merge) and the entry.
+    fn find(&self, key: &LocalKey, depth: u32) -> Option<(&Bits, &Entry)> {
+        static NONE: OnceLock<Bits> = OnceLock::new();
+        let kept = self.memo.get(key)?;
+        let fill = self.limited_fill();
+        if self.stack.is_empty() {
+            let entry = kept.top.iter().find(|entry| entry.fits(depth, &fill))?;
+            return Some((NONE.get_or_init(Bits::default), entry));
+        }
+        let mut here = Vec::new();
+        for group in &kept.groups {
+            here.clear();
+            here.extend(
+                self.stack
+                    .iter()
+                    .copied()
+                    .filter(|&id| group.checked.contains(id)),
+            );
+            here.sort_unstable();
+            let hash = here.iter().fold(0, |hash, &id| hash ^ mix(id));
+            let Some(entries) = group.by_cuts.get(&hash) else {
+                continue;
+            };
+            let found = entries
                 .iter()
-                .find(|(kept, _)| kept == name)
-                .is_some_and(|(_, kept)| count <= kept)
-        })
-    };
-    fill_ok
-        && context.cuts.iter().all(|id| on_stack.contains_key(id))
-        && stack.iter().all(|id| !context.entered.contains(id))
+                .find(|entry| *entry.cuts == *here && entry.fits(depth, &fill));
+            if let Some(entry) = found {
+                return Some((&group.checked, entry));
+            }
+        }
+        None
+    }
+
+    /// Keeps an answer worked out as `rec`, `size` bytes.
+    fn keep(&mut self, key: LocalKey, depth: u32, rec: Rec, value: Box<dyn Any>, size: usize) {
+        if self.kept >= MAX_KEPT_BYTES {
+            return;
+        }
+        let fill = self.limited_fill();
+        self.kept += std::mem::size_of::<Entry>()
+            + size
+            + fill.len() * std::mem::size_of::<(&str, usize)>()
+            + rec.cuts.len() * std::mem::size_of::<Id>();
+        let kept = self.memo.entry(key).or_default();
+        if rec.base == 0 {
+            kept.top.push(Entry {
+                depth,
+                truncated: rec.truncated,
+                fill,
+                cuts: Box::new([]),
+                value,
+            });
+            return;
+        }
+        let mut cuts: Vec<Id> = rec.cuts.into_iter().collect();
+        cuts.sort_unstable();
+        let mut checked = rec.entered;
+        for &id in &cuts {
+            checked.insert(id);
+        }
+        let checked = checked.shrunk();
+        let hash = cuts.iter().fold(0, |hash, &id| hash ^ mix(id));
+        let at = match kept.groups.iter().position(|g| g.checked == checked) {
+            Some(at) => at,
+            None => {
+                self.kept += std::mem::size_of::<Group>() + checked.0.len() * 8 + 64;
+                kept.groups.push(Group {
+                    checked,
+                    by_cuts: FxHashMap::default(),
+                });
+                kept.groups.len() - 1
+            }
+        };
+        kept.groups[at]
+            .by_cuts
+            .entry(hash)
+            .or_default()
+            .push(Entry {
+                depth,
+                truncated: rec.truncated,
+                fill,
+                cuts: cuts.into(),
+                value,
+            });
+    }
 }
 
 thread_local! {
+    static STATS: RefCell<FxHashMap<(&'static str, &'static str), u64>> =
+        RefCell::new(FxHashMap::default());
     static STATE: RefCell<State> = RefCell::new(State::default());
     static MODE_OVERRIDE: Cell<Option<Mode>> = const { Cell::new(None) };
     /// Set while method calls follow values only (see
     /// `query::with_values_only`). Part of every memo key.
     static VALUES_ONLY: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Counts of what the memo did on this thread, by answer kind: (kind,
+/// what) -> count, what being "hit", "shared hit" or "miss".
+pub fn stats() -> Vec<((&'static str, &'static str), u64)> {
+    STATS.with(|stats| {
+        let mut all: Vec<_> = stats.borrow().iter().map(|(k, v)| (*k, *v)).collect();
+        all.sort_unstable();
+        all
+    })
+}
+
+/// Clears [`stats`] on this thread.
+pub fn clear_stats() {
+    STATS.with(|stats| stats.borrow_mut().clear());
+}
+
+fn count(kind: &'static str, what: &'static str) {
+    STATS.with(|stats| *stats.borrow_mut().entry((kind, what)).or_insert(0) += 1);
 }
 
 /// Whether method calls follow values only on this thread.
@@ -426,22 +590,19 @@ impl WalkMemo {
     fn put<T: Send + Sync + 'static>(&self, key: SharedKey, depth: u32, truncated: bool, value: T) {
         let mut entries = self.entries.write();
         let list = entries.entry(key).or_default();
-        if list.len() < MAX_ENTRIES {
+        if list.len() < MAX_SHARED {
             list.push((depth, truncated, Arc::new(value)));
         }
     }
 }
-
-/// Most answers kept for one key.
-const MAX_ENTRIES: usize = 128;
 
 /// What a memoized answer is of.
 pub struct Query<'a> {
     pub kind: &'static str,
     pub path: &'a Path,
     pub node: u32,
-    /// Anything else the answer is a function of (flags, a name's hash
-    /// is not enough: use only exact values).
+    /// Anything else the answer is a function of (flags; exact values
+    /// only).
     pub extra: u64,
     /// The walk's depth argument, if it stops at a depth (0 if not).
     pub depth: u32,
@@ -509,37 +670,15 @@ where
     });
     // Kept on this thread.
     let hit = STATE.with(|state| {
-        let mut guard = state.borrow_mut();
-        let state = &mut *guard;
-        let entry = state.memo.get(&local_key)?.iter().find(|entry| {
-            valid(
-                &state.stack,
-                &state.on_stack,
-                &state.fill,
-                &entry.deps,
-                query.depth,
-            )
-        })?;
+        let mut state = state.borrow_mut();
+        let (checked, entry) = state.find(&local_key, query.depth)?;
         let value = entry.value.downcast_ref::<T>()?.clone();
-        match &entry.deps.context {
-            Some(context) => merge(
-                &mut state.frames,
-                &state.on_stack,
-                entry.deps.truncated,
-                &context.cuts,
-                &context.entered,
-            ),
-            None => merge(
-                &mut state.frames,
-                &state.on_stack,
-                entry.deps.truncated,
-                &[],
-                &FxHashSet::default(),
-            ),
-        }
+        let (truncated, cuts, checked) = (entry.truncated, entry.cuts.clone(), checked.clone());
+        state.merge(truncated, &cuts, &checked);
         Some(value)
     });
     if let Some(value) = hit {
+        count(query.kind, "hit");
         return value;
     }
     let shared_key = || {
@@ -555,21 +694,13 @@ where
         if let Some((value, truncated)) =
             shared.and_then(|shared| shared.get::<T>(&shared_key(), query.depth))
         {
-            STATE.with(|state| {
-                let mut guard = state.borrow_mut();
-                let state = &mut *guard;
-                merge(
-                    &mut state.frames,
-                    &state.on_stack,
-                    truncated,
-                    &[],
-                    &FxHashSet::default(),
-                );
-            });
+            count(query.kind, "shared hit");
+            STATE.with(|state| state.borrow_mut().merge(truncated, &[], &Bits::default()));
             return value;
         }
     }
     // Worked out, as a frame of its own.
+    count(query.kind, "miss");
     STATE.with(|state| {
         let mut state = state.borrow_mut();
         let base = state.stack.len();
@@ -577,7 +708,7 @@ where
             base,
             truncated: false,
             cuts: FxHashSet::default(),
-            entered: FxHashSet::default(),
+            entered: Bits::default(),
         });
     });
     struct Close;
@@ -595,47 +726,18 @@ where
     let value = work();
     std::mem::forget(close);
     STATE.with(|state| {
-        let mut guard = state.borrow_mut();
-        let state = &mut *guard;
+        let mut state = state.borrow_mut();
         let rec = state.frames.pop().expect("the frame");
-        let context = (rec.base > 0).then(|| Context {
-            fill: limited_fill(&state.fill),
-            cuts: rec.cuts.into_iter().collect(),
-            entered: rec.entered,
-        });
         if top {
             if let Some(shared) = shared {
                 shared.put(shared_key(), query.depth, rec.truncated, value.clone());
             }
         }
         // The frame's dependencies are its parent's too.
-        match &context {
-            Some(context) => merge(
-                &mut state.frames,
-                &state.on_stack,
-                rec.truncated,
-                &context.cuts,
-                &context.entered,
-            ),
-            None => merge(
-                &mut state.frames,
-                &state.on_stack,
-                rec.truncated,
-                &[],
-                &FxHashSet::default(),
-            ),
-        }
-        let list = state.memo.entry(local_key).or_default();
-        if list.len() < MAX_ENTRIES {
-            list.push(Entry {
-                deps: Deps {
-                    depth: query.depth,
-                    truncated: rec.truncated,
-                    context,
-                },
-                value: Box::new(value.clone()),
-            });
-        }
+        let cuts: Vec<Id> = rec.cuts.iter().copied().collect();
+        state.merge(rec.truncated, &cuts, &rec.entered);
+        let size = std::mem::size_of::<T>();
+        state.keep(local_key, query.depth, rec, Box::new(value.clone()), size);
         state.settle(false);
     });
     value
@@ -684,14 +786,34 @@ mod tests {
         })
     }
 
+    /// A walk over a graph where node n reaches the nodes after it, and
+    /// the last one the first: one cycle.
+    fn ring(node: u32, nodes: u32, skip: u32) -> Option<u32> {
+        guarded(&A, Path::new("r.py"), node, 0, || {
+            Some(memo(q(100 + node, 0), None, || {
+                let mut total = node + 1;
+                let next = (node + 1) % nodes;
+                total += ring(next, nodes, skip).unwrap_or(0);
+                if node.is_multiple_of(skip) {
+                    total += ring((node + 2) % nodes, nodes, skip).unwrap_or(0);
+                }
+                total
+            }))
+        })
+    }
+
     #[test]
     fn a_kept_answer_is_given_only_where_the_same_cuts_happen() {
         with_mode(Mode::Check, || {
             // Check mode compares every answer with one worked out afresh.
             for nodes in 1..6 {
-                CALLS.with(|c| c.set(0));
                 let found = (0..nodes).map(|n| reach(n, nodes)).collect::<Vec<_>>();
                 assert!(found.iter().all(Option::is_some));
+                for skip in 1..4 {
+                    for start in 0..nodes {
+                        assert!(ring(start, nodes, skip).is_some());
+                    }
+                }
             }
         });
         assert_eq!(MISMATCHES.load(Ordering::Relaxed), 0);
@@ -737,9 +859,30 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_cut_at_a_key_not_on_the_stack_now_is_not_given() {
+        with_mode(Mode::On, || {
+            let path = Path::new("c.py");
+            // x reads y; with y on the stack, x is cut there.
+            let y = || guarded(&A, path, 2, 0, || Some(2));
+            let x = || {
+                guarded(&A, path, 1, 0, || {
+                    memo(q(1, 0), None, || Some(y().unwrap_or(0) + 1))
+                })
+            };
+            guarded(&A, path, 9, 0, || {
+                guarded(&A, path, 2, 0, || {
+                    assert_eq!(x(), Some(1));
+                    Some(())
+                });
+                assert_eq!(x(), Some(3));
+                Some(())
+            });
+        });
+    }
+
+    #[test]
     fn a_truncated_answer_needs_the_same_room() {
         with_mode(Mode::Check, || {
-            let path = Path::new("a.py");
             // Each level enters the limited stack; at depth 2 it is full.
             fn levels(path: &'static Path, node: u32) -> u32 {
                 match check(&L, path, node, 0) {
@@ -760,8 +903,9 @@ mod tests {
                     }
                 }
             }
-            let _ = path;
             let p: &'static Path = Path::new("l.py");
+            let key = check(&A, p, 50, 0).unwrap();
+            let _outer = key.enter();
             assert_eq!(levels(p, 0), 2);
             // From one level down, the same node gives less.
             let key = check(&L, p, 100, 0).unwrap();

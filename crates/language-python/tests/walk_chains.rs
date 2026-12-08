@@ -1,9 +1,9 @@
 //! A value built through a chain of reassignments on branches (`qs =
 //! qs.filter(…)`, `if …: qs = qs.only(…)`), then read through an ORM
 //! result's members (django's `refresh_from_db`): each call's result and
-//! each value's type is worked out once per walk where the answer does not
-//! depend on what is in progress around it, not once per way of reaching
-//! it. Before, references of `State.db` here took ~15 s (release) and
+//! each value's type is worked out once per set of values in progress
+//! that the answer depends on ([`language_flow::walk::memo`]), not once per
+//! way of reaching it. Before, references of `State.db` here took ~15 s (release) and
 //! django's own took ~28 s.
 
 use language_core::{ByteRange, SemanticProvider};
