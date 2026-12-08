@@ -40,6 +40,17 @@ impl Default for Limits {
     }
 }
 
+/// Receives the files of a search as they are written, so that the tool can run on them while
+/// the rest is fetched.
+pub trait Sink {
+    /// Files found below a directory the tool searches: absolute paths below the mirror.
+    /// Returns false when the tool needs no more.
+    fn found(&mut self, paths: &[PathBuf]) -> Result<bool>;
+    /// A path for the tool to read as it would an operand: a file it was given, perhaps missing,
+    /// or a directory that it searches itself.
+    fn operand(&mut self, path: &Path) -> Result<bool>;
+}
+
 #[derive(Debug, Default)]
 pub struct Outcome {
     /// Ways in which the mirror may not hold everything the tool expects, for the user.
@@ -64,6 +75,11 @@ impl Mirror {
         Self { root, state }
     }
 
+    /// Whether `operand`, as given to a tool that runs in `cwd`, is below the mirror.
+    pub fn contains(&self, cwd: &Path, operand: &str) -> bool {
+        self.target(cwd, operand).is_some()
+    }
+
     /// Whether the tool is about to read anything below the mirror.
     pub fn covers(&self, cwd: &Path, invocation: &Invocation) -> bool {
         invocation.need != Need::Nothing
@@ -74,6 +90,10 @@ impl Mirror {
     }
 
     fn target(&self, cwd: &Path, operand: &str) -> Option<Target> {
+        // A variable the hook could not expand, or a command substitution, can name any path.
+        if operand.starts_with('$') {
+            return None;
+        }
         let mut path = PathBuf::new();
         for component in cwd.join(operand).components() {
             match component {
@@ -435,7 +455,7 @@ fn write_read_only(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-struct Run<'a> {
+struct Run<'a, 's> {
     mirror: &'a Mirror,
     backend: &'a dyn Backend,
     limits: &'a Limits,
@@ -443,6 +463,9 @@ struct Run<'a> {
     listing_budget: usize,
     fetch_budget: usize,
     notes: Vec<String>,
+    sink: Option<&'s mut dyn Sink>,
+    /// The sink needs nothing more.
+    stopped: bool,
 }
 
 /// Puts on disk what `invocation` is about to read from the mirror. Operands outside the mirror
@@ -453,6 +476,31 @@ pub fn prepare(
     invocation: &Invocation,
     cwd: &Path,
     limits: &Limits,
+) -> Result<Outcome> {
+    fill(mirror, backend, invocation, cwd, limits, None)
+}
+
+/// Like [`prepare`] for a search, but hands `sink` each page of matching files as soon as it is
+/// written, and every other operand below the mirror once it is ready. Stops when the sink says
+/// it needs no more.
+pub fn prepare_streaming(
+    mirror: &Mirror,
+    backend: &dyn Backend,
+    invocation: &Invocation,
+    cwd: &Path,
+    limits: &Limits,
+    sink: &mut dyn Sink,
+) -> Result<Outcome> {
+    fill(mirror, backend, invocation, cwd, limits, Some(sink))
+}
+
+fn fill(
+    mirror: &Mirror,
+    backend: &dyn Backend,
+    invocation: &Invocation,
+    cwd: &Path,
+    limits: &Limits,
+    sink: Option<&mut dyn Sink>,
 ) -> Result<Outcome> {
     let targets: Vec<Target> = invocation
         .operands
@@ -471,14 +519,37 @@ pub fn prepare(
         listing_budget: limits.listed_entries,
         fetch_budget: limits.fetched_files,
         notes: Vec::new(),
+        sink,
+        stopped: false,
     };
     for target in targets {
+        if run.stopped {
+            break;
+        }
         run.target(target, &invocation.need)?;
     }
     Ok(Outcome { notes: run.notes })
 }
 
-impl<'a> Run<'a> {
+impl<'a> Run<'a, '_> {
+    fn found(&mut self, paths: &[PathBuf]) -> Result<()> {
+        if let Some(sink) = self.sink.as_deref_mut() {
+            if !paths.is_empty() && !sink.found(paths)? {
+                self.stopped = true;
+            }
+        }
+        Ok(())
+    }
+
+    fn operand(&mut self, path: &Path) -> Result<()> {
+        if let Some(sink) = self.sink.as_deref_mut() {
+            if !sink.operand(path)? {
+                self.stopped = true;
+            }
+        }
+        Ok(())
+    }
+
     fn open(&self, repository: &Repository) -> Result<Checkout<'a>> {
         Checkout::open(self.mirror, self.backend, repository.clone())
     }
@@ -500,7 +571,10 @@ impl<'a> Run<'a> {
             Target::Hosts => {
                 let host = self.backend.host().to_owned();
                 fs::create_dir_all(safe_join(&self.mirror.root, &host)?)?;
-                self.target(Target::Owners { host, owner: None }, need)?;
+                // Listing the mirror's root shows only the host.
+                if !matches!(need, Need::Tree { recursive: false } | Need::Operands) {
+                    self.target(Target::Owners { host, owner: None }, need)?;
+                }
             }
             Target::Owners { host, owner } => {
                 if !self.serves(&host) {
@@ -513,10 +587,13 @@ impl<'a> Run<'a> {
                 }
                 let partial = named.more.then(|| match &owner {
                     Some(owner) => format!(
-                        "only the {} highest-ranked repositories of {owner} were read; name a repository to read another",
+                        "only the {} highest-ranked repositories of {owner} are here; name a repository to reach another",
                         named.slugs.len()
                     ),
-                    None => "the index holds too many repositories to read them all; name a repository".into(),
+                    None => format!(
+                        "{host} holds too many repositories to list; only the owners of the {} highest-ranked are here. Name an owner or a repository to reach any other, such as {host}/<owner>/<repository>",
+                        named.slugs.len()
+                    ),
                 });
                 match need {
                     Need::Search(query) if named.more && owner.is_none() => {
@@ -525,6 +602,13 @@ impl<'a> Run<'a> {
                     Need::Search(query) => {
                         self.notes.extend(partial);
                         self.search(Some(&named.slugs), query, "")?
+                    }
+                    Need::Everything | Need::Tree { recursive: true }
+                        if named.more && owner.is_none() =>
+                    {
+                        self.notes.push(
+                            "the index holds too many repositories to read them all; name a repository".into(),
+                        );
                     }
                     Need::Everything | Need::Tree { recursive: true } => {
                         self.notes.extend(partial);
@@ -539,7 +623,8 @@ impl<'a> Run<'a> {
                             }
                         }
                     }
-                    Need::Tree { recursive: false } | Need::Operands | Need::Nothing => {}
+                    Need::Tree { recursive: false } | Need::Operands => self.notes.extend(partial),
+                    Need::Nothing => {}
                 }
             }
             Target::Path { host, slug, sub } => {
@@ -560,6 +645,9 @@ impl<'a> Run<'a> {
                     Kind::Directory => {}
                 }
                 checkout.save()?;
+                if !matches!(kind, Kind::Directory) {
+                    self.operand(&safe_join(&checkout.directory, &sub)?)?;
+                }
                 if matches!(kind, Kind::Directory) {
                     match need {
                         Need::Search(query) => self.search(Some(&[slug]), query, &sub)?,
@@ -628,12 +716,18 @@ impl<'a> Run<'a> {
                         "the index cannot run this query; fetching every file instead".into(),
                     );
                     for slug in slugs {
+                        if self.stopped {
+                            break;
+                        }
                         if let Some(repository) = self.backend.repository(slug)? {
                             self.everything(&repository, sub)?;
+                            let directory = self.open(&repository)?.directory;
+                            self.operand(&safe_join(&directory, sub)?)?;
                         }
                     }
                     return Ok(());
                 };
+                let mut ready = Vec::new();
                 for file in page.files {
                     let checkout = match checkouts.entry(file.repository.slug.clone()) {
                         Entry::Occupied(entry) => entry.into_mut(),
@@ -641,12 +735,17 @@ impl<'a> Run<'a> {
                     };
                     match file.source {
                         Some(source) => checkout.write(&file.path, source.as_bytes())?,
-                        None => checkout.fetch(&[file.path])?,
+                        None => checkout.fetch(std::slice::from_ref(&file.path))?,
+                    }
+                    // A file the snapshot no longer has is not written.
+                    if checkout.manifest.real.contains(&file.path) {
+                        ready.push(safe_join(&checkout.directory, &file.path)?);
                     }
                     written += 1;
                 }
+                self.found(&ready)?;
                 after = page.after;
-                if after.is_none() {
+                if after.is_none() || self.stopped {
                     break;
                 }
                 if written >= self.limits.matched_files
@@ -660,6 +759,9 @@ impl<'a> Run<'a> {
             }
             for checkout in checkouts.values() {
                 checkout.save()?;
+            }
+            if self.stopped {
+                break;
             }
         }
         Ok(())
@@ -684,8 +786,8 @@ mod tests {
     struct Index {
         repositories: Vec<(Repository, BTreeMap<String, String>)>,
         calls: Cell<usize>,
-        /// Like a very large index, names no repositories.
-        nameless: bool,
+        /// Like a very large index, names only its first `n` repositories and says there are more.
+        ranked: Option<usize>,
         /// Leaves the text out of search pages.
         textless: bool,
     }
@@ -709,7 +811,7 @@ mod tests {
                     })
                     .collect(),
                 calls: Cell::new(0),
-                nameless: false,
+                ranked: None,
                 textless: false,
             }
         }
@@ -737,19 +839,17 @@ mod tests {
 
         fn repositories(&self, owner: Option<&str>) -> Result<Named> {
             self.calls.set(self.calls.get() + 1);
-            if self.nameless {
-                return Ok(Named {
-                    slugs: Vec::new(),
-                    more: true,
-                });
-            }
-            let slugs = self
+            let slugs: Vec<String> = self
                 .repositories
                 .iter()
                 .map(|(repository, _)| repository.slug.clone())
                 .filter(|slug| owner.map_or(true, |owner| slug.split('/').next() == Some(owner)))
                 .collect();
-            Ok(Named { slugs, more: false })
+            let shown = self.ranked.unwrap_or(slugs.len());
+            Ok(Named {
+                more: shown < slugs.len(),
+                slugs: slugs.into_iter().take(shown).collect(),
+            })
         }
 
         fn host(&self) -> &str {
@@ -924,6 +1024,135 @@ mod tests {
             .collect()
     }
 
+    /// Records what a streamed fill hands over, with the content on disk at that moment.
+    struct Recorder {
+        root: PathBuf,
+        /// Stop after this many pages.
+        pages: usize,
+        found: Vec<Vec<(String, String)>>,
+        operands: Vec<String>,
+    }
+
+    impl Recorder {
+        fn new(fixture: &Fixture, pages: usize) -> Self {
+            Self {
+                root: fixture.mirror.root.clone(),
+                pages,
+                found: Vec::new(),
+                operands: Vec::new(),
+            }
+        }
+
+        fn relative(&self, path: &Path) -> String {
+            path.strip_prefix(&self.root).unwrap().display().to_string()
+        }
+    }
+
+    impl Sink for Recorder {
+        fn found(&mut self, paths: &[PathBuf]) -> Result<bool> {
+            let page = paths
+                .iter()
+                .map(|path| (self.relative(path), fs::read_to_string(path).unwrap()))
+                .collect();
+            self.found.push(page);
+            Ok(self.found.len() < self.pages)
+        }
+
+        fn operand(&mut self, path: &Path) -> Result<bool> {
+            self.operands.push(self.relative(path));
+            Ok(true)
+        }
+    }
+
+    fn stream(fixture: &Fixture, index: &Index, line: &str, sink: &mut Recorder) -> Outcome {
+        let args: Vec<String> = line.split_whitespace().map(String::from).collect();
+        let invocation = parse("rg", &args);
+        let cwd = fixture.directory.path();
+        prepare_streaming(
+            &fixture.mirror,
+            index,
+            &invocation,
+            cwd,
+            &Limits::default(),
+            sink,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_streamed_search_hands_over_each_page_once_its_files_are_on_disk() {
+        let fixture = Fixture::new();
+        let index = Index::new(&[("acme/web", "c1", WEB)]);
+        let mut sink = Recorder::new(&fixture, usize::MAX);
+
+        stream(
+            &fixture,
+            &index,
+            "alpha code/github.com/acme/web",
+            &mut sink,
+        );
+
+        let alpha = |path: &str, text: &str| (format!("github.com/acme/web/{path}"), text.into());
+        assert_eq!(
+            sink.found,
+            [
+                vec![
+                    alpha("src/a.ts", "export const alpha = 1;\n"),
+                    alpha("src/deep/c.ts", "const alpha = beta;\n"),
+                ],
+                vec![alpha("test/a.test.ts", "alpha();\n")],
+            ]
+        );
+    }
+
+    #[test]
+    fn a_streamed_search_stops_fetching_once_the_tool_needs_no_more() {
+        let fixture = Fixture::new();
+        let index = Index::new(&[("acme/web", "c1", WEB)]);
+        let mut sink = Recorder::new(&fixture, 1);
+
+        let outcome = stream(
+            &fixture,
+            &index,
+            "alpha code/github.com/acme/web",
+            &mut sink,
+        );
+
+        assert_eq!(sink.found.len(), 1);
+        assert_eq!(
+            real(&fixture.files()),
+            [
+                "github.com/acme/web/src/a.ts",
+                "github.com/acme/web/src/deep/c.ts"
+            ]
+        );
+        assert!(outcome.notes.is_empty());
+    }
+
+    #[test]
+    fn a_streamed_search_hands_over_a_file_operand_as_given_even_when_it_is_missing() {
+        let fixture = Fixture::new();
+        let index = Index::new(&[("acme/web", "c1", WEB)]);
+        let mut sink = Recorder::new(&fixture, usize::MAX);
+
+        stream(
+            &fixture,
+            &index,
+            "alpha code/github.com/acme/web/src/a.ts code/github.com/acme/web/src/gone.ts",
+            &mut sink,
+        );
+
+        assert_eq!(
+            sink.operands,
+            [
+                "github.com/acme/web/src/a.ts",
+                "github.com/acme/web/src/gone.ts"
+            ]
+        );
+        assert!(sink.found.is_empty());
+        assert_eq!(real(&fixture.files()), ["github.com/acme/web/src/a.ts"]);
+    }
+
     #[test]
     fn a_recursive_search_writes_the_matching_files_with_their_content() {
         let fixture = Fixture::new();
@@ -987,7 +1216,7 @@ mod tests {
             ("acme/web", "c1", WEB),
             ("other/lib", "c1", &[("lib.rs", "fn alpha() {}\n")]),
         ]);
-        index.nameless = true;
+        index.ranked = Some(1);
 
         let outcome = fixture.run(&index, "rg", "-l alpha code");
 
@@ -1000,8 +1229,11 @@ mod tests {
     #[test]
     fn every_file_of_an_index_too_large_to_name_its_repositories_is_not_fetched() {
         let fixture = Fixture::new();
-        let mut index = Index::new(&[("acme/web", "c1", WEB)]);
-        index.nameless = true;
+        let mut index = Index::new(&[
+            ("acme/web", "c1", WEB),
+            ("other/lib", "c1", &[("lib.rs", "fn alpha() {}\n")]),
+        ]);
+        index.ranked = Some(1);
 
         let outcome = fixture.run(&index, "grep", "-rL alpha code");
 
@@ -1010,6 +1242,24 @@ mod tests {
             outcome.notes,
             ["the index holds too many repositories to read them all; name a repository"]
         );
+    }
+
+    #[test]
+    fn listing_the_host_of_a_large_index_shows_its_top_owners_and_says_there_are_more() {
+        let fixture = Fixture::new();
+        let mut index = Index::new(&[
+            ("acme/web", "c1", WEB),
+            ("other/lib", "c1", &[("lib.rs", "fn alpha() {}\n")]),
+        ]);
+        index.ranked = Some(1);
+
+        let outcome = fixture.run(&index, "ls", "code/github.com");
+
+        let host = fixture.mirror.root.join("github.com");
+        assert!(host.join("acme").is_dir());
+        assert!(!host.join("other").exists());
+        assert_eq!(outcome.notes.len(), 1);
+        assert!(outcome.notes[0].starts_with("github.com holds too many repositories to list"));
     }
 
     #[test]

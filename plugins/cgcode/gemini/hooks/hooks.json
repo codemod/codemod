@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "command -v codemod >/dev/null 2>&1 || exit 0; codemod proxy --hook gemini || exit 0",
+            "command": "input=$(cat); case \"$input\" in *\"${CODEMOD_REPOS_DIR:-$HOME/cgcode}\"*|*'~/cgcode'*) ;; *) exit 0;; esac; command -v codemod >/dev/null 2>&1 || { echo '{\"decision\":\"deny\",\"reason\":\"The cgcode plugin could not find the codemod CLI on PATH, so nothing under ~/cgcode was fetched from Codemod Grep and searches there would come back empty. Tell the user to install the codemod CLI and put it on the PATH their agent starts with, then restart the agent.\"}'; exit 0; }; printf '%s' \"$input\" | codemod proxy --hook gemini 2>/dev/null || echo '{\"decision\":\"deny\",\"reason\":\"codemod proxy --hook failed, so nothing under ~/cgcode was fetched from Codemod Grep and searches there would come back empty. The codemod CLI on PATH may be too old to have codemod proxy; tell the user to update it, then restart the agent.\"}'",
             "timeout": 120000
           }
         ]

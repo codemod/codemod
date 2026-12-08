@@ -2,7 +2,10 @@
 //! paths. It does not run or rewrite anything, so a construct it misreads only means a file is not
 //! fetched ahead of time.
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 /// A simple command with its words expanded as far as can be done without running anything, and
 /// the directory it runs in.
@@ -16,12 +19,17 @@ pub struct SimpleCommand {
     pub reads: Vec<String>,
     /// Files the command's output is redirected to (`> file`, `>> file`).
     pub writes: Vec<String>,
+    /// The words that hold a variable or command substitution the parser could not expand, each
+    /// with the part before it, which is all that is known of the word.
+    pub vague: Vec<(String, String)>,
 }
 
 #[derive(Debug, PartialEq)]
 struct Word {
     text: String,
     glob: bool,
+    /// The text before the first expansion the parser could not read.
+    known: Option<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -36,22 +44,40 @@ enum Token {
     /// A subshell starts: a `cd` inside it ends with it.
     Open,
     Close,
+    /// `$(...)` or backticks: commands of their own, in the directory the word is read in.
+    Substitution(Vec<Token>),
 }
 
-/// The simple commands of `script`, run in `cwd`, with `~` and `$HOME` read as `home`.
+/// Stands for `$PWD` until the directory the command runs in is known.
+const PWD: &str = "\u{1}";
+
+/// The simple commands of `script`, run in `cwd`, with `~` and `$HOME` read as `home`, and
+/// variables the script assigns on their own (`DIR=/x;`, `export DIR=/x`) read as their values.
 pub fn commands(script: &str, cwd: &Path, home: &Path) -> Vec<SimpleCommand> {
+    let values = HashMap::from([
+        ("HOME".to_owned(), home.to_string_lossy().into_owned()),
+        ("PWD".to_owned(), PWD.to_owned()),
+    ]);
     let mut out = Vec::new();
-    let mut cwd = cwd.to_path_buf();
+    collect(lex(script, values), cwd.to_path_buf(), home, &mut out);
+    out
+}
+
+fn collect(tokens: Vec<Token>, mut cwd: PathBuf, home: &Path, out: &mut Vec<SimpleCommand>) {
     let mut outer = Vec::new();
     let mut current = SimpleCommand::default();
-    for token in lex(script, home).into_iter().chain([Token::Break]) {
+    for token in tokens.into_iter().chain([Token::Break]) {
         match token {
             Token::Word(word) => {
                 if word.glob {
                     current.globs.push(word.text.clone());
                 }
+                if let Some(known) = word.known {
+                    current.vague.push((word.text.clone(), known));
+                }
                 current.words.push(word.text);
             }
+            Token::Substitution(inner) => collect(inner, cwd.clone(), home, out),
             Token::Redirect { input, target } => match input {
                 true => current.reads.push(target),
                 false => current.writes.push(target),
@@ -64,6 +90,16 @@ pub fn commands(script: &str, cwd: &Path, home: &Path) -> Vec<SimpleCommand> {
                     [cd, dir, ..] if cd == "cd" && dir != "-" => cwd = cwd.join(dir),
                     [] if command.reads.is_empty() && command.writes.is_empty() => {}
                     _ => {
+                        let here = cwd.to_string_lossy();
+                        let place = |text: &mut String| *text = text.replace(PWD, &here);
+                        command.words.iter_mut().for_each(place);
+                        command.globs.iter_mut().for_each(place);
+                        command.reads.iter_mut().for_each(place);
+                        command.writes.iter_mut().for_each(place);
+                        for (text, known) in &mut command.vague {
+                            place(text);
+                            place(known);
+                        }
                         command.cwd = cwd.clone();
                         out.push(command);
                     }
@@ -76,22 +112,37 @@ pub fn commands(script: &str, cwd: &Path, home: &Path) -> Vec<SimpleCommand> {
             }
         }
     }
-    out
 }
 
-/// Drops what runs before the command proper: variable assignments and wrappers such as `env`.
+/// Drops what runs before the command proper: variable assignments, wrappers such as `env`, and
+/// the keywords that start a command inside `if`, `while` or `for`. The heads of `for` and `case`
+/// run nothing.
 fn unwrap(mut words: Vec<String>) -> Vec<String> {
     loop {
         let Some(first) = words.first() else {
             return words;
         };
-        let assignment = first
-            .split_once('=')
-            .is_some_and(|(name, _)| !name.is_empty() && name.chars().all(is_name_char));
-        if assignment
+        if matches!(first.as_str(), "for" | "select" | "case" | "function") {
+            return Vec::new();
+        }
+        if assignment(first).is_some()
             || matches!(
                 first.as_str(),
-                "command" | "env" | "exec" | "nohup" | "time" | "sudo"
+                "command"
+                    | "env"
+                    | "exec"
+                    | "export"
+                    | "nohup"
+                    | "time"
+                    | "sudo"
+                    | "do"
+                    | "then"
+                    | "else"
+                    | "elif"
+                    | "if"
+                    | "while"
+                    | "until"
+                    | "!"
             )
         {
             words.remove(0);
@@ -112,7 +163,15 @@ struct Pending {
     text: String,
     started: bool,
     glob: bool,
+    known: Option<String>,
     redirect: Option<bool>,
+}
+
+impl Pending {
+    /// Marks the word as holding something the parser cannot expand, from here on.
+    fn vague(&mut self) {
+        self.known.get_or_insert_with(|| self.text.clone());
+    }
 }
 
 impl Pending {
@@ -127,17 +186,61 @@ impl Pending {
                 None => Token::Word(Word {
                     text,
                     glob: self.glob,
+                    known: self.known.take(),
                 }),
             });
         }
         self.text.clear();
         self.started = false;
         self.glob = false;
+        self.known = None;
     }
 }
 
-fn lex(script: &str, home: &Path) -> Vec<Token> {
-    let home = home.to_string_lossy();
+/// Variables assigned by a command that is only assignments, which later commands can expand.
+struct Variables {
+    values: HashMap<String, String>,
+    /// Where the current command's tokens start.
+    start: usize,
+}
+
+impl Variables {
+    /// Ends the current command, keeping its assignments if it is nothing else.
+    fn settle(&mut self, tokens: &mut Vec<Token>, token: Token) {
+        let mut assignments = Vec::new();
+        let mut other = false;
+        for (index, token) in tokens[self.start..].iter().enumerate() {
+            match token {
+                Token::Word(word) if index == 0 && word.text == "export" => {}
+                Token::Word(word) => match assignment(&word.text) {
+                    Some(pair) => assignments.push((pair, word.known.is_some())),
+                    None => other = true,
+                },
+                _ => other = true,
+            }
+        }
+        if !other {
+            for ((name, value), vague) in assignments {
+                if vague {
+                    self.values.remove(name);
+                } else {
+                    self.values.insert(name.to_owned(), value.to_owned());
+                }
+            }
+        }
+        tokens.push(token);
+        self.start = tokens.len();
+    }
+}
+
+fn assignment(word: &str) -> Option<(&str, &str)> {
+    word.split_once('=')
+        .filter(|(name, _)| !name.is_empty() && name.chars().all(is_name_char))
+}
+
+fn lex(script: &str, values: HashMap<String, String>) -> Vec<Token> {
+    let home = values.get("HOME").cloned().unwrap_or_default();
+    let mut variables = Variables { values, start: 0 };
     let mut tokens = Vec::new();
     let mut chars = script.chars().peekable();
     let mut word = Pending::default();
@@ -172,7 +275,18 @@ fn lex(script: &str, home: &Path) -> Vec<Token> {
                             }
                             None => {}
                         },
-                        '$' => expand_variable(&mut chars, &mut word.text, &home),
+                        '$' if chars.peek() == Some(&'(') => {
+                            word.vague();
+                            let inner = substitution(&mut chars);
+                            tokens.push(Token::Substitution(lex(&inner, variables.values.clone())));
+                            word.text.push_str("$(...)");
+                        }
+                        '$' => {
+                            let known = word.text.clone();
+                            if !expand_variable(&mut chars, &mut word.text, &variables.values) {
+                                word.known.get_or_insert(known);
+                            }
+                        }
                         other => word.text.push(other),
                     }
                 }
@@ -180,23 +294,28 @@ fn lex(script: &str, home: &Path) -> Vec<Token> {
             }
             '$' => {
                 if chars.peek() == Some(&'(') {
-                    skip_substitution(&mut chars);
+                    word.vague();
+                    let inner = substitution(&mut chars);
+                    tokens.push(Token::Substitution(lex(&inner, variables.values.clone())));
                     word.text.push_str("$(...)");
                 } else {
-                    expand_variable(&mut chars, &mut word.text, &home);
+                    let known = word.text.clone();
+                    if !expand_variable(&mut chars, &mut word.text, &variables.values) {
+                        word.known.get_or_insert(known);
+                    }
                 }
                 word.started = true;
             }
             '`' => {
-                for quoted in chars.by_ref() {
-                    if quoted == '`' {
-                        break;
-                    }
-                }
+                word.vague();
+                let inner: String = chars.by_ref().take_while(|&quoted| quoted != '`').collect();
+                tokens.push(Token::Substitution(lex(&inner, variables.values.clone())));
                 word.text.push_str("$(...)");
                 word.started = true;
             }
-            '~' if !word.started
+            // The shell also expands `~` at the start of an assignment's value.
+            '~' if (!word.started
+                || assignment(&word.text).is_some_and(|(_, value)| value.is_empty()))
                 && matches!(chars.peek(), None | Some('/' | ' ' | ';' | '|' | '&')) =>
             {
                 word.text.push_str(&home);
@@ -209,7 +328,7 @@ fn lex(script: &str, home: &Path) -> Vec<Token> {
                     }
                 }
                 word.finish(&mut tokens);
-                tokens.push(Token::Break);
+                variables.settle(&mut tokens, Token::Break);
             }
             '>' | '<' => {
                 // `2>` and `2>&1`: a number right before the operator names a file descriptor.
@@ -224,7 +343,7 @@ fn lex(script: &str, home: &Path) -> Vec<Token> {
                 }
                 if character == '<' && chars.peek() == Some(&'<') {
                     // A here-document: its body is not commands, and is hard to find, so stop.
-                    tokens.push(Token::Break);
+                    variables.settle(&mut tokens, Token::Break);
                     return tokens;
                 }
                 // `<>` opens the file for writing too.
@@ -262,16 +381,19 @@ fn lex(script: &str, home: &Path) -> Vec<Token> {
                 while matches!(chars.peek(), Some('|' | '&' | ';')) {
                     chars.next();
                 }
-                tokens.push(Token::Break);
+                variables.settle(&mut tokens, Token::Break);
             }
             ')' => {
                 word.finish(&mut tokens);
-                tokens.push(Token::Close);
+                variables.settle(&mut tokens, Token::Close);
             }
-            '(' | '{' | '}' if !word.started => tokens.push(match character {
-                '(' => Token::Open,
-                _ => Token::Break,
-            }),
+            '(' | '{' | '}' if !word.started => variables.settle(
+                &mut tokens,
+                match character {
+                    '(' => Token::Open,
+                    _ => Token::Break,
+                },
+            ),
             other => {
                 word.glob |= matches!(other, '*' | '?' | '[');
                 word.text.push(other);
@@ -283,13 +405,13 @@ fn lex(script: &str, home: &Path) -> Vec<Token> {
     tokens
 }
 
-/// Reads `$HOME` or `${HOME}` as the home directory; any other variable stays as written, so that
-/// the word it is in is not taken for a real path.
+/// Reads `$NAME` or `${NAME}` as its known value. Any other variable stays as written and is
+/// reported as unknown; a `$` that starts no name is a plain `$`.
 fn expand_variable(
     chars: &mut std::iter::Peekable<std::str::Chars>,
     word: &mut String,
-    home: &str,
-) {
+    values: &HashMap<String, String>,
+) -> bool {
     let braced = chars.peek() == Some(&'{');
     if braced {
         chars.next();
@@ -306,28 +428,35 @@ fn expand_variable(
         name.push(next);
         chars.next();
     }
-    if name == "HOME" {
-        word.push_str(home);
-    } else {
-        word.push('$');
-        word.push_str(&name);
+    if let Some(value) = values.get(&name) {
+        word.push_str(value);
+        return true;
     }
+    word.push('$');
+    word.push_str(&name);
+    name.is_empty()
 }
 
-fn skip_substitution(chars: &mut std::iter::Peekable<std::str::Chars>) {
+/// The script inside `$(...)`, with the `$(` already read up to the `(`.
+fn substitution(chars: &mut std::iter::Peekable<std::str::Chars>) -> String {
     let mut depth = 0;
+    let mut inner = String::new();
     for character in chars.by_ref() {
         match character {
             '(' => depth += 1,
             ')' => {
                 depth -= 1;
                 if depth == 0 {
-                    return;
+                    break;
                 }
             }
             _ => {}
         }
+        if depth > 0 && !(depth == 1 && character == '(' && inner.is_empty()) {
+            inner.push(character);
+        }
     }
+    inner
 }
 
 #[cfg(test)]
@@ -388,10 +517,53 @@ mod tests {
     }
 
     #[test]
-    fn comments_substitutions_and_here_documents_are_not_commands() {
+    fn variables_a_command_only_assigns_are_expanded_later() {
+        let commands = parsed(
+            "S=/tmp/s; export D=~/cgcode; mkdir -p $S; X=1 rg a \"$D/x\" > $S/hits 2>${S}/err; echo $X",
+        );
+        assert_eq!(commands[0].words, ["mkdir", "-p", "/tmp/s"]);
+        assert_eq!(commands[1].words, ["rg", "a", "/home/me/cgcode/x"]);
+        assert_eq!(commands[1].writes, ["/tmp/s/hits", "/tmp/s/err"]);
+        assert_eq!(commands[2].words, ["echo", "$X"]);
+    }
+
+    #[test]
+    fn comments_and_here_documents_are_not_commands_but_substitutions_are() {
         assert_eq!(
             words("grep x $(find . -name y) # rg z\ncat <<EOF\nrg not-a-command\nEOF"),
-            [vec!["grep", "x", "$(...)"], vec!["cat"]]
+            [
+                vec!["find", ".", "-name", "y"],
+                vec!["grep", "x", "$(...)"],
+                vec!["cat"]
+            ]
         );
+    }
+
+    #[test]
+    fn commands_in_loops_and_substitutions_run_where_the_loop_does() {
+        let commands = parsed(
+            "cd /m/vercel && for r in */; do n=$(ast-grep run -p 'a($$$)' -l $l \"$PWD/$r\" | wc -l); done",
+        );
+        assert_eq!(
+            commands[0].words,
+            [
+                "ast-grep",
+                "run",
+                "-p",
+                "a($$$)",
+                "-l",
+                "$l",
+                "/m/vercel/$r"
+            ]
+        );
+        assert_eq!(commands[0].cwd, Path::new("/m/vercel"));
+        assert_eq!(
+            commands[0].vague,
+            [
+                ("$l".to_owned(), String::new()),
+                ("/m/vercel/$r".to_owned(), "/m/vercel/".to_owned())
+            ]
+        );
+        assert_eq!(commands[1].words, ["wc", "-l"]);
     }
 }

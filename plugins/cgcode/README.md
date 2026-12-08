@@ -5,8 +5,10 @@ Lets coding agents read and search public GitHub repositories under
 each shell command, file read and search, fetches from Codemod Grep what that call reads, and
 refuses edits under `~/cgcode`. The `cgcode` skill tells the agent the folder is there.
 
-Every harness needs the `codemod` CLI on `PATH`. Without it, or with a version that has no
-`--hook`, the hooks do nothing and the agent's tools run as usual.
+Every harness needs the `codemod` CLI on the `PATH` the agent starts with. The hooks start it only
+for calls that name `~/cgcode`. If it is missing, or too old to have `codemod proxy`, those calls
+are refused with a message saying so, instead of running on empty folders. Every other call runs
+as usual.
 
 ## Claude Code
 

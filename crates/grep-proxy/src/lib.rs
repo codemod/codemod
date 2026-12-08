@@ -12,8 +12,10 @@ pub mod hook;
 mod mirror;
 mod pattern;
 mod shell;
+mod stream;
 mod tools;
 
 pub use backend::{Backend, Query};
-pub use mirror::{prepare, Limits, Mirror, Outcome};
-pub use tools::{parse, Invocation, Need};
+pub use mirror::{prepare, prepare_streaming, Limits, Mirror, Outcome, Sink};
+pub use stream::Streamer;
+pub use tools::{parse, stream, Filter, Invocation, Need, Stream};

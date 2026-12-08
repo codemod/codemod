@@ -76,8 +76,9 @@ A search of the whole folder searches the whole index, without filling your disk
 codemod proxy rg -l "fetchEventSource\(" ~/cgcode/github.com
 ```
 
-A search like this stops after about 2,000 matching files or 60 seconds and says so. Start broad,
-then narrow to the repositories that matter.
+Matches print as the index finds them, usually within a few seconds, and fetching stops as soon as
+nothing reads the output, as with `| head`. A search like this stops after about 2,000 matching
+files or 60 seconds and says so. Start broad, then narrow to the repositories that matter.
 
 ## What to expect
 

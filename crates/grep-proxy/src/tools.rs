@@ -63,6 +63,92 @@ pub fn parse(tool: &str, args: &[String]) -> Invocation {
     }
 }
 
+/// The options of each tool that take a value, long and short.
+const GREP_LONG: &[&str] = &[
+    "regexp",
+    "file",
+    "after-context",
+    "before-context",
+    "max-count",
+    "label",
+    "binary-files",
+    "devices",
+    "directories",
+    "include",
+    "exclude",
+    "exclude-from",
+    "exclude-dir",
+    "include-dir",
+    "group-separator",
+];
+const GREP_SHORT: &str = "efABCmdD";
+const RG_LONG: &[&str] = &[
+    "regexp",
+    "file",
+    "glob",
+    "iglob",
+    "type",
+    "type-not",
+    "type-add",
+    "type-clear",
+    "after-context",
+    "before-context",
+    "context",
+    "max-count",
+    "max-columns",
+    "threads",
+    "max-depth",
+    "maxdepth",
+    "encoding",
+    "replace",
+    "color",
+    "colors",
+    "sort",
+    "sortr",
+    "pre",
+    "pre-glob",
+    "engine",
+    "context-separator",
+    "field-context-separator",
+    "field-match-separator",
+    "path-separator",
+    "max-filesize",
+    "dfa-size-limit",
+    "regex-size-limit",
+    "ignore-file",
+    "hostname-bin",
+    "hyperlink-format",
+    "generate",
+];
+const RG_SHORT: &str = "efgtTABCmMjdEr";
+const SG_LONG: &[&str] = &[
+    "pattern",
+    "lang",
+    "rewrite",
+    "selector",
+    "strictness",
+    "globs",
+    "threads",
+    "after",
+    "before",
+    "context",
+    "color",
+    "inspect",
+    "no-ignore",
+    "rule",
+    "config",
+    "inline-rules",
+    "filter",
+    "format",
+    "report-style",
+    "error",
+    "warning",
+    "info",
+    "hint",
+    "off",
+];
+const SG_SHORT: &str = "plrjABCc";
+
 enum Arg {
     Short(char, Option<String>),
     Long(String, Option<String>),
@@ -72,36 +158,48 @@ enum Arg {
 /// Splits a command line into options and positionals. `short_values` and `long_values` name the
 /// options that take a value, so that the value is not read as a positional.
 fn scan(args: &[String], short_values: &str, long_values: &[&str]) -> Vec<Arg> {
+    scan_indexed(args, short_values, long_values)
+        .into_iter()
+        .map(|(_, arg)| arg)
+        .collect()
+}
+
+/// [`scan`], with the index in `args` where each option or positional starts.
+fn scan_indexed(args: &[String], short_values: &str, long_values: &[&str]) -> Vec<(usize, Arg)> {
     let mut out = Vec::new();
-    let mut args = args.iter();
-    while let Some(arg) = args.next() {
+    let mut args = args.iter().enumerate();
+    while let Some((at, arg)) = args.next() {
         if arg == "--" {
-            out.extend(args.by_ref().cloned().map(Arg::Positional));
+            out.extend(
+                args.by_ref()
+                    .map(|(at, arg)| (at, Arg::Positional(arg.clone()))),
+            );
         } else if let Some(long) = arg.strip_prefix("--") {
-            match long.split_once('=') {
-                Some((name, value)) => out.push(Arg::Long(name.into(), Some(value.into()))),
+            let option = match long.split_once('=') {
+                Some((name, value)) => Arg::Long(name.into(), Some(value.into())),
                 None if long_values.contains(&long) => {
-                    out.push(Arg::Long(long.into(), args.next().cloned()))
+                    Arg::Long(long.into(), args.next().map(|(_, value)| value.clone()))
                 }
-                None => out.push(Arg::Long(long.into(), None)),
-            }
+                None => Arg::Long(long.into(), None),
+            };
+            out.push((at, option));
         } else if arg.len() > 1 && arg.starts_with('-') {
             let cluster = &arg[1..];
             for (index, flag) in cluster.char_indices() {
                 if short_values.contains(flag) {
                     let attached = &cluster[index + flag.len_utf8()..];
                     let value = if attached.is_empty() {
-                        args.next().cloned()
+                        args.next().map(|(_, value)| value.clone())
                     } else {
                         Some(attached.to_owned())
                     };
-                    out.push(Arg::Short(flag, value));
+                    out.push((at, Arg::Short(flag, value)));
                     break;
                 }
-                out.push(Arg::Short(flag, None));
+                out.push((at, Arg::Short(flag, None)));
             }
         } else {
-            out.push(Arg::Positional(arg.clone()));
+            out.push((at, Arg::Positional(arg.clone())));
         }
     }
     out
@@ -172,24 +270,7 @@ fn grep(name: &str, args: &[String]) -> Invocation {
     // Options that print something for files without a match need every file.
     let (mut ignore_case, mut everything) = (false, false);
     let mut paths = Vec::new();
-    let long_values = [
-        "regexp",
-        "file",
-        "after-context",
-        "before-context",
-        "max-count",
-        "label",
-        "binary-files",
-        "devices",
-        "directories",
-        "include",
-        "exclude",
-        "exclude-from",
-        "exclude-dir",
-        "include-dir",
-        "group-separator",
-    ];
-    for arg in scan(args, "efABCmdD", &long_values) {
+    for arg in scan(args, GREP_SHORT, GREP_LONG) {
         match arg {
             Arg::Short('e', Some(value)) => {
                 // grep reads a newline in a pattern as a separator between patterns.
@@ -287,45 +368,7 @@ fn ripgrep(args: &[String]) -> Invocation {
     let (mut ignore_case, mut everything, mut files) = (false, false, false);
     let (mut dotall, mut crlf) = (false, false);
     let mut positionals = Vec::new();
-    let long_values = [
-        "regexp",
-        "file",
-        "glob",
-        "iglob",
-        "type",
-        "type-not",
-        "type-add",
-        "type-clear",
-        "after-context",
-        "before-context",
-        "context",
-        "max-count",
-        "max-columns",
-        "threads",
-        "max-depth",
-        "maxdepth",
-        "encoding",
-        "replace",
-        "color",
-        "colors",
-        "sort",
-        "sortr",
-        "pre",
-        "pre-glob",
-        "engine",
-        "context-separator",
-        "field-context-separator",
-        "field-match-separator",
-        "path-separator",
-        "max-filesize",
-        "dfa-size-limit",
-        "regex-size-limit",
-        "ignore-file",
-        "hostname-bin",
-        "hyperlink-format",
-        "generate",
-    ];
-    for arg in scan(args, "efgtTABCmMjdEr", &long_values) {
+    for arg in scan(args, RG_SHORT, RG_LONG) {
         match arg {
             Arg::Short('e', Some(value)) => {
                 patterns.push(value);
@@ -411,33 +454,7 @@ fn ast_grep(args: &[String]) -> Invocation {
         }
         _ => ("run", args),
     };
-    let long_values = [
-        "pattern",
-        "lang",
-        "rewrite",
-        "selector",
-        "strictness",
-        "globs",
-        "threads",
-        "after",
-        "before",
-        "context",
-        "color",
-        "inspect",
-        "no-ignore",
-        "rule",
-        "config",
-        "inline-rules",
-        "filter",
-        "format",
-        "report-style",
-        "error",
-        "warning",
-        "info",
-        "hint",
-        "off",
-    ];
-    let scanned = scan(args, "plrjABCc", &long_values);
+    let scanned = scan(args, SG_SHORT, SG_LONG);
     match command {
         "run" => {}
         // A rule file can ask for anything, so every file is fetched.
@@ -487,6 +504,162 @@ fn ast_grep(args: &[String]) -> Invocation {
         }),
         operands: or_current_directory(paths),
     }
+}
+
+/// How a search tool can run on part of what it searches at a time, so that its output starts
+/// before every file is fetched and stops the fetching when nobody reads it any more.
+#[derive(Debug, PartialEq)]
+pub struct Stream {
+    /// Where the operands are in the tool's arguments; none when it searches the current
+    /// directory.
+    pub positions: Vec<usize>,
+    /// Put before the tool's own arguments, so that every line names its file, as it does for
+    /// files found below a directory.
+    pub prefix: Vec<String>,
+    /// The files found below a directory that the tool would search. Named on its command line
+    /// instead, it searches each of them.
+    pub filter: Filter,
+    /// The tool stops at its first match.
+    pub quiet: bool,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Filter {
+    All,
+    /// Files with no part of their path, below the directory, starting with `.`.
+    Visible,
+    /// Those that `rg --files` with these options lists.
+    Ripgrep(Vec<String>),
+}
+
+/// `None` when the tool's output depends on seeing every file at once, such as sorted output or
+/// totals, or when the proxy cannot tell which of the files below a directory it would search.
+pub fn stream(tool: &str, args: &[String]) -> Option<Stream> {
+    match tool.rsplit('/').next().unwrap_or(tool) {
+        "grep" | "egrep" | "fgrep" | "rgrep" => grep_stream(args),
+        "rg" | "ripgrep" => ripgrep_stream(args),
+        "ast-grep" | "sg" => ast_grep_stream(args),
+        _ => None,
+    }
+}
+
+fn grep_stream(args: &[String]) -> Option<Stream> {
+    let (mut explicit, mut quiet) = (false, false);
+    let mut positions = Vec::new();
+    for (at, arg) in scan_indexed(args, GREP_SHORT, GREP_LONG) {
+        match arg {
+            Arg::Short('e' | 'f', _) => explicit = true,
+            Arg::Short('q', _) => quiet = true,
+            Arg::Long(name, _) => match name.as_str() {
+                "regexp" | "file" => explicit = true,
+                "quiet" | "silent" => quiet = true,
+                // These skip directories while grep walks, never a file it is given.
+                "exclude-dir" | "include-dir" => return None,
+                _ => {}
+            },
+            Arg::Positional(_) => positions.push(at),
+            Arg::Short(..) => {}
+        }
+    }
+    if !explicit && !positions.is_empty() {
+        positions.remove(0);
+    }
+    Some(Stream {
+        positions,
+        prefix: vec!["-H".into()],
+        filter: Filter::All,
+        quiet,
+    })
+}
+
+fn ripgrep_stream(args: &[String]) -> Option<Stream> {
+    let configured = with_ripgrep_config(args);
+    let offset = configured.len() - args.len();
+    let (mut explicit, mut quiet) = (false, false);
+    let (mut positions, mut filters) = (Vec::new(), Vec::new());
+    for (at, arg) in scan_indexed(&configured, RG_SHORT, RG_LONG) {
+        match arg {
+            Arg::Short('e' | 'f', _) => explicit = true,
+            Arg::Short('q', _) => quiet = true,
+            Arg::Short(flag @ ('g' | 't' | 'T' | 'd'), Some(value)) => {
+                filters.extend([format!("-{flag}"), value]);
+            }
+            Arg::Short(flag @ ('.' | 'u' | 'L'), None) => filters.push(format!("-{flag}")),
+            Arg::Long(name, value) => match (name.as_str(), value) {
+                ("regexp" | "file", _) => explicit = true,
+                ("quiet", _) => quiet = true,
+                ("sort" | "sortr" | "json" | "stats", _) => return None,
+                (
+                    "glob" | "iglob" | "type" | "type-not" | "type-add" | "type-clear"
+                    | "max-depth" | "maxdepth" | "ignore-file",
+                    Some(value),
+                ) => filters.extend([format!("--{name}"), value]),
+                (
+                    "hidden"
+                    | "no-hidden"
+                    | "glob-case-insensitive"
+                    | "no-glob-case-insensitive"
+                    | "follow"
+                    | "no-follow"
+                    | "unrestricted",
+                    None,
+                ) => filters.push(format!("--{name}")),
+                (other, None) if other.starts_with("no-ignore") => {
+                    filters.push(format!("--{name}"))
+                }
+                _ => {}
+            },
+            Arg::Positional(_) => positions.push(at),
+            Arg::Short(..) => {}
+        }
+    }
+    if !explicit && !positions.is_empty() {
+        positions.remove(0);
+    }
+    Some(Stream {
+        // A configuration file holds options, not paths.
+        positions: positions
+            .into_iter()
+            .filter_map(|at| at.checked_sub(offset))
+            .collect(),
+        prefix: vec!["--with-filename".into()],
+        filter: Filter::Ripgrep(filters),
+        quiet,
+    })
+}
+
+fn ast_grep_stream(args: &[String]) -> Option<Stream> {
+    let (skipped, args) = match args.first().map(String::as_str) {
+        Some("run") => (1, &args[1..]),
+        Some("scan" | "test" | "new" | "lsp" | "completions" | "help") => return None,
+        _ => (0, args),
+    };
+    let mut positions = Vec::new();
+    let mut visible = true;
+    for (at, arg) in scan_indexed(args, SG_SHORT, SG_LONG) {
+        match arg {
+            Arg::Short('i' | 'U', _) => return None,
+            Arg::Long(name, value) => match (name.as_str(), value.as_deref()) {
+                ("json", Some("stream")) => {}
+                // One JSON document for every match, edits, or input from stdin.
+                ("json" | "interactive" | "update-all" | "globs" | "stdin", _) => return None,
+                ("no-ignore", Some("hidden")) => visible = false,
+                _ => {}
+            },
+            Arg::Positional(_) => positions.push(at + skipped),
+            Arg::Short(..) => {}
+        }
+    }
+    Some(Stream {
+        positions,
+        prefix: Vec::new(),
+        filter: if visible {
+            Filter::Visible
+        } else {
+            Filter::All
+        },
+        quiet: false,
+    })
 }
 
 fn grepkon_language(language: &str) -> String {
@@ -649,5 +822,44 @@ mod tests {
     fn a_tool_asked_for_its_version_needs_nothing() {
         assert_eq!(run("rg", "--version").need, Need::Nothing);
         assert_eq!(run("grep", "--help").need, Need::Nothing);
+    }
+    #[test]
+    fn a_stream_drops_the_operands_and_keeps_the_pattern_and_the_options_that_pick_files() {
+        let args: Vec<String> = "-n -t ts -g !*.d.ts createMiddleware /m/a /m/b"
+            .split(' ')
+            .map(String::from)
+            .collect();
+        assert_eq!(
+            stream("rg", &args),
+            Some(Stream {
+                positions: vec![6, 7],
+                prefix: vec!["--with-filename".into()],
+                filter: Filter::Ripgrep(["-t", "ts", "-g", "!*.d.ts"].map(String::from).to_vec()),
+                quiet: false,
+            })
+        );
+    }
+
+    #[test]
+    fn output_that_needs_every_file_at_once_is_not_streamed() {
+        for (tool, line) in [
+            ("rg", "--sort path foo /m"),
+            ("rg", "--json foo /m"),
+            ("grep", "-r --exclude-dir=test foo /m"),
+            ("ast-grep", "run -p foo() --json /m"),
+            ("ast-grep", "scan /m"),
+        ] {
+            let args: Vec<String> = line.split(' ').map(String::from).collect();
+            assert_eq!(stream(tool, &args), None, "{tool} {line}");
+        }
+    }
+
+    #[test]
+    fn a_grep_pattern_given_with_e_leaves_every_positional_an_operand() {
+        let args: Vec<String> = "-rn -e foo /m/a /m/b"
+            .split(' ')
+            .map(String::from)
+            .collect();
+        assert_eq!(stream("grep", &args).unwrap().positions, vec![3, 4]);
     }
 }

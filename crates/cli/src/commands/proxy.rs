@@ -7,7 +7,9 @@ use clap::{Args, ValueEnum};
 use codemod_grep_proxy::grepkon_local::GrepkonLocal;
 use codemod_grep_proxy::grepkon_public::{Caller, GrepkonPublic};
 use codemod_grep_proxy::hook::{decide, expand_globs, Fill, Verdict};
-use codemod_grep_proxy::{parse, prepare, Backend, Limits, Mirror};
+use codemod_grep_proxy::{
+    parse, prepare, prepare_streaming, stream, Backend, Limits, Mirror, Need, Stream, Streamer,
+};
 use serde_json::{json, Value};
 
 const MIRROR_ENV: &str = "CODEMOD_REPOS_DIR";
@@ -16,6 +18,9 @@ const DEFAULT_MIRROR: &str = "cgcode";
 /// grep and ripgrep exit with 1 for "no match", so trouble must not.
 const EXIT_TROUBLE: i32 = 2;
 const EXIT_NOT_FOUND: i32 = 127;
+/// A streamed search asks for pages this long, so that its first files show soon even when the
+/// index takes many seconds to find them all.
+const STREAM_PAGE: std::time::Duration = std::time::Duration::from_secs(2);
 
 #[derive(Args, Debug)]
 pub struct Command {
@@ -64,6 +69,29 @@ pub fn handler(args: &Command, opt_out: bool) -> Result<()> {
     };
     // Claude Code marks the shells it runs.
     let agent = (std::env::var("CLAUDECODE").as_deref() == Ok("1")).then_some("claude-code");
+    if let Some(stream) = matches!(request.invocation.need, Need::Search(_))
+        .then(|| stream(tool, tool_args))
+        .flatten()
+    {
+        let (mirror, _) = mirror()?;
+        if mirror.covers(&request.cwd, &request.invocation) {
+            let code = off_runtime(|| {
+                streamed(
+                    &mirror,
+                    &request,
+                    tool,
+                    tool_args,
+                    stream,
+                    id.as_deref(),
+                    agent,
+                )
+            });
+            std::process::exit(code.unwrap_or_else(|error| {
+                eprintln!("codemod proxy: {error:#}");
+                EXIT_TROUBLE
+            }));
+        }
+    }
     let filled = off_runtime(|| fill(vec![request], id.as_deref(), agent));
     match filled {
         Ok(notes) => notes
@@ -167,16 +195,7 @@ fn fill(requests: Vec<Fill>, id: Option<&str>, agent: Option<&str>) -> Result<Ve
         if !mirror.covers(&request.cwd, &request.invocation) {
             continue;
         }
-        // A local Grepkon, when one is named, for development; otherwise the public index.
-        let backend: Box<dyn Backend> = match GrepkonLocal::from_env() {
-            Some(local) => Box::new(local),
-            None => Box::new(GrepkonPublic::from_env(&Caller {
-                id: id.map(String::from),
-                // With telemetry off, `id` is None and only the user agent is sent.
-                tool: id.map(|_| request.tool.clone()),
-                agent: id.and(agent).map(String::from),
-            })?),
-        };
+        let backend = backend(&request.tool, id, agent, None)?;
         let outcome = prepare(
             &mirror,
             backend.as_ref(),
@@ -187,6 +206,78 @@ fn fill(requests: Vec<Fill>, id: Option<&str>, agent: Option<&str>) -> Result<Ve
         notes.extend(outcome.notes);
     }
     Ok(notes)
+}
+
+/// A local Grepkon, when one is named, for development; otherwise the public index.
+fn backend(
+    tool: &str,
+    id: Option<&str>,
+    agent: Option<&str>,
+    page_budget: Option<std::time::Duration>,
+) -> Result<Box<dyn Backend>> {
+    if let Some(local) = GrepkonLocal::from_env() {
+        return Ok(Box::new(local));
+    }
+    let public = GrepkonPublic::from_env(&Caller {
+        id: id.map(String::from),
+        // With telemetry off, `id` is None and only the user agent is sent.
+        tool: id.map(|_| tool.to_owned()),
+        agent: id.and(agent).map(String::from),
+    })?;
+    Ok(Box::new(match page_budget {
+        Some(budget) => public.with_page_budget(budget),
+        None => public,
+    }))
+}
+
+/// Runs a search tool on each page of matching files as it arrives, as the tool prints matches
+/// while it walks a directory, and returns its exit code. Stops fetching once nobody reads the
+/// output.
+fn streamed(
+    mirror: &Mirror,
+    request: &Fill,
+    tool: &str,
+    args: &[String],
+    stream: Stream,
+    id: Option<&str>,
+    agent: Option<&str>,
+) -> Result<i32> {
+    let mut streamer = Streamer::new(tool, args, stream, &request.cwd);
+    let outside: Vec<String> = request
+        .invocation
+        .operands
+        .iter()
+        .filter(|operand| !mirror.contains(&request.cwd, operand))
+        .cloned()
+        .collect();
+    let filled = streamer.run(outside).and_then(|more| {
+        if !more {
+            return Ok(Vec::new());
+        }
+        let backend = backend(&request.tool, id, agent, Some(STREAM_PAGE))?;
+        let outcome = prepare_streaming(
+            mirror,
+            backend.as_ref(),
+            &request.invocation,
+            &request.cwd,
+            &Limits::default(),
+            &mut streamer,
+        )?;
+        Ok(outcome.notes)
+    });
+    let code = streamer.finish()?;
+    match filled {
+        Ok(notes) => {
+            for note in notes {
+                eprintln!("codemod proxy: {note}");
+            }
+            Ok(code)
+        }
+        Err(error) => {
+            eprintln!("codemod proxy: {error:#}");
+            Ok(EXIT_TROUBLE)
+        }
+    }
 }
 
 /// Where the proxy records what the mirror at `root` holds: in the user's cache, one directory
