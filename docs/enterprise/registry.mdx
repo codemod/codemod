@@ -5,7 +5,7 @@ icon: 'globe'
 description: 'Find, run, and publish codemod packages with explicit discovery and access settings.'
 ---
 
-The **Codemod Registry** is a centralized repository for discovering, consuming, and distributing [Codemod packages](/community/workflows#package-structure). It enables the community to share reusable code transformation tools and allows organizations to maintain private codemods for their internal use. It provides:
+The **Codemod Registry** is a centralized repository for discovering, consuming, and distributing [Codemod packages](/community/workflows/package). It enables the community to share reusable code transformation tools and allows organizations to maintain private codemods for their internal use. It provides:
 
 - **Package discovery** – Search and browse codemods by language, framework, category, and keywords
 - **Version management** – Semantic versioning with support for version pinning
@@ -160,7 +160,7 @@ registry:
   Non-public visibility alone does not keep a public-access package confidential. Use `access: private` for proprietary transforms, and verify the intended users or CI keys can access the published package before sharing its identifier with your team.
 </Warning>
 
-Learn more about [configuring packages](/community/workflows#package-metadata-codemod-yaml).
+Learn more about [configuring packages](/community/workflows/package#package-metadata-codemodyaml).
 
 ## Using Packages in Workflows
 
@@ -240,7 +240,7 @@ For individual developers or one-off codemods, unscoped package names are usuall
     Complete command reference for registry operations.
   </Card>
   
-  <Card title="Package Structure" icon="folder-tree" href="/community/workflows#package-structure">
+  <Card title="Package Structure" icon="folder-tree" href="/community/workflows/package">
     Learn how to create and configure Codemod packages.
   </Card>
 </CardGroup>

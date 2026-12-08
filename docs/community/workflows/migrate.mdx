@@ -4,9 +4,9 @@ sidebarTitle: "Migrate from YAML"
 description: "workflow.yaml codemods keep running unchanged. Convert one to workflow.ts with a single command when you want to."
 ---
 
-Codemods written as `workflow.yaml` keep working: the CLI translates them into the equivalent [`workflow.ts`](/community/workflows/reference) when they run. You don't need to change anything to keep using or publishing them.
+Codemods written as `workflow.yaml` keep working: the CLI translates them into the equivalent [`workflow.ts`](/community/workflows/reference) when they run. That on-the-fly upgrade stays supported in 2.x. You don't need to change anything to keep using or publishing them. The TypeScript the translator emits is not a stable API — depend on your `workflow.yaml`, or on a `workflow.ts` you own after `workflow upgrade`. Translation helpers other than [`codemod/compat`](#1x-compatibility-apis) are internal.
 
-For everything else that changed since 1.x (commands, flags, exit codes, metrics, callbacks), see [Upgrade from 1.x](/community/workflows/upgrade-from-1x). To try a conversion end to end, follow [Upgrade a 1.x package](/community/workflows/tutorials/upgrade-a-1x-package).
+For everything else that changed since 1.x (commands, flags, exit codes, metrics, callbacks), see [1.x → 2.0 changes](/community/workflows/upgrade-from-1x). To try a conversion end to end, follow [Hands-on: upgrade a package](/community/workflows/tutorials/upgrade-a-1x-package).
 
 Convert a codemod to `workflow.ts` when you want what TypeScript workflows add: inline `forEachFile` callbacks, ordinary control flow instead of `depends_on` and `if:`, step results you can use in later steps, and [tests that run the whole workflow](/community/workflows/testing).
 

@@ -3,7 +3,7 @@ title: "Exit codes"
 description: "What each exit code of codemod workflow run, workflow resume and codemod <package> means, and how to read the run's result in a script."
 ---
 
-`codemod workflow run`, `codemod workflow resume` and `codemod <package>` exit with a code that says how the run ended. Use it in CI and scripts; for the details, read the run with `codemod workflow status --id <id> --format json`.
+`codemod workflow run`, `codemod workflow resume` and `codemod <package>` exit with a code that says how the run ended. Exit codes `0`, `1`, `2`, and `3`, including `fail({ exitCode })`, are stable in 2.x. Use them in CI and scripts; for the details, read the run with `codemod workflow status --id <id> --format json`.
 
 | Code | Run status | Meaning | What to do |
 | --- | --- | --- | --- |

@@ -6,7 +6,7 @@ description: "Run a workflow from a TUI, an agent or a script: read its events a
 
 import Experimental from "/snippets/experimental.mdx";
 
-A program that runs codemod for someone (a terminal UI, a coding agent, a CI wrapper) starts it as a child process with `--format jsonl --control stdio`. The run prints one JSON object per line on stdout, and reads commands, one JSON object per line, on stdin. When the workflow asks something (an `approval(...)` step, a shell command, a coding agent to pick), the run waits for the answer instead of exiting.
+A program that runs codemod for someone (a terminal UI, a coding agent, a CI wrapper) starts it as a child process with `--format jsonl --control stdio`. The run prints one JSON object per line on stdout, and reads commands, one JSON object per line, on stdin. When the workflow asks something (an `approval(...)` step, a shell command, a coding agent to pick), the run waits for the answer instead of exiting. `--control stdio` and the `codemod/protocol` v1 JSONL shapes are stable in 2.x.
 
 ```bash
 npx codemod@next workflow run -w workflow.ts --target . --format jsonl --control stdio

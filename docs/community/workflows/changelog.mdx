@@ -1,12 +1,22 @@
 ---
 title: "Codemod CLI 2.0 changelog"
-sidebarTitle: "Changelog"
+sidebarTitle: "CLI 2.0 changelog"
 description: "What changed in Codemod CLI 2.0, release by release: breaking changes with before and after code, new features, and fixes."
 ---
 
 Codemod CLI 2.0 runs workflows written in TypeScript (`workflow.ts`), and `workflow.yaml` still runs by being translated into the same TypeScript. Each entry lists what you need to change in a `workflow.ts`.
 
-2.0.0 is the first stable release. From 2.0.0 on, [Codemod API stability](/community/api-stability) says what can change between 2.x releases. The entries below it are the 2.0 prereleases, kept for anyone updating a workflow written against one.
+2.0.0 is the first stable release. From 2.0.0 on, documented APIs fall into three tiers:
+
+| Tier | Compatibility |
+| --- | --- |
+| Stable | No breaking changes in 2.x. A deprecation warns for at least one minor release before removal in 3.0 or later. |
+| Experimental | May break in a minor release, never in a patch. Breaking changes are noted in this changelog. Pin an exact Codemod version if you rely on these APIs. |
+| Internal | No compatibility promise. Do not depend on these APIs directly. |
+
+Look for `@experimental` in TypeScript, an **Experimental** badge or callout in the docs, and `(experimental)` in CLI help. Documented APIs without that marker are stable in 2.x. The first time a CLI run uses an experimental API, it emits a notice on stderr in text mode or an `experimental` event on the [JSONL event stream](/community/workflows/control).
+
+The entries below 2.0.0 are the 2.0 prereleases, kept for anyone updating a workflow written against one.
 
 <Note>
 Codemod 2.0 is published on npm under the `next` tag, and `latest` is still 1.x. Run it with `npx codemod@next`, or pin a version:
@@ -90,7 +100,7 @@ The first stable 2.0 release. These are the changes since 2.0.0-alpha.11.
             path: ./agents/skill/my-skill/SKILL.md
   ```
 
-  Point `workflow` in `codemod.yaml` at it, or list it as a second entry under `workflows` next to your `workflow.ts`. See [Package skills](/community/workflows#package-skills).
+  Point `workflow` in `codemod.yaml` at it, or list it as a second entry under `workflows` next to your `workflow.ts`. See [Package skills](/community/workflows/package#package-skills).
 
 - **Node.js built-in modules a workflow can't use are a build error.** Workflow code gets the pure built-ins; steps and callbacks also get `crypto`, `os`, `perf_hooks`, `tty`, `module` and `console`. Importing any other `node:` module (`node:http`, `node:https`, `node:net`, `node:worker_threads`, `node:stream`, ...) fails the build with a hint pointing at `http()`, `sleep()` or `shell()`. Before, the build allowed some of them in steps and callbacks while the CLI failed to load them, and `codemod/testing` on Node.js let them run, so a workflow could pass its tests and fail in the CLI. On Node.js, `import()` of one fails the same way.
 - **A plain terminal asks manual approvals as the launcher does:** Decide later (the default), Approve or Reject. Before, "No" meant "decide later" in a terminal and "reject" in the launcher.

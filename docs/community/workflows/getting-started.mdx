@@ -1,6 +1,6 @@
 ---
 title: "Build a complete workflow"
-sidebarTitle: "Full walkthrough"
+sidebarTitle: "Complete walkthrough"
 description: "Apply ast-grep rules, edit files with a per-file callback, run a shell command, ask for approval, and test the workflow."
 ---
 
@@ -238,7 +238,7 @@ Commit the changes and run the workflow again. It stops early with `No util.isAr
 
 ## 5. Test the workflow
 
-`codemod/testing` runs the whole workflow on fixture files and compares what it leaves. Add a `package.json` and install `codemod`, and keep `node_modules` out of Git:
+`codemod/testing` runs the whole workflow on fixture files and compares what it leaves. Add a `package.json` with a `test` script, install `codemod`, and keep `node_modules` out of Git:
 
 ```json package.json
 {
@@ -255,7 +255,7 @@ npm install --save-dev codemod@next
 echo node_modules > .gitignore
 ```
 
-A fixture is a directory with an `input` and an `expected` tree. Copy the two files from [Set up a test project](#set-up-a-test-project) into `tests/fixtures/util-is/input/src/`, unchanged. Then create the test:
+Copy the files from [Set up a test project](#set-up-a-test-project) into `tests/fixtures/util-is/input/src/`, unchanged. Then add a test that points at this walkthrough's root-level `workflow.ts`:
 
 ```ts tests/workflow.test.ts
 import { test } from "node:test";
@@ -269,33 +269,15 @@ for (const fixture of fixtures(new URL("./fixtures", import.meta.url))) {
     assertTree(run, fixture.expected);
   });
 }
-
-test("leaves files without util.is* calls alone", async () => {
-  const run = await runWorkflow(workflow, {
-    target: { "src/a.ts": "export const a = 1;\n" },
-  });
-  assertTree(run, { "src/a.ts": "export const a = 1;\n" });
-});
 ```
 
-`runWorkflow` copies the input to a temporary directory and runs the workflow there, approvals given. Shell steps run for real in that copy. The second test passes files inline instead of a fixture.
-
-There's no `expected` tree yet, so let the first run write it, then check it:
+There's no `expected` tree yet, so let the first run write it:
 
 ```bash
 CODEMOD_UPDATE_FIXTURES=1 npm test
-cat tests/fixtures/util-is/expected/src/format.ts
 ```
 
-`format.ts` should read:
-
-```ts
-export function join(parts: unknown) {
-  return Array.isArray(parts) ? parts.join(", ") : String(parts);
-}
-```
-
-From now on, `npm test` fails with a diff when the workflow's output changes. See [Testing workflows](/community/workflows/testing) for more.
+After that, `npm test` fails with a diff when the workflow's output changes. See [Testing workflows](/community/workflows/testing) for inline targets and more helpers.
 
 ## Next steps
 

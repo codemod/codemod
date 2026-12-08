@@ -111,7 +111,7 @@ enum Commands {
     /// Install and manage Codemod AI integrations (experimental)
     Ai(commands::ai::Command),
 
-    /// Start MCP (Model Context Protocol) server (experimental)
+    /// Start MCP (Model Context Protocol) server
     Mcp(commands::mcp::Command),
 
     /// Update a codemod installed by the install script
