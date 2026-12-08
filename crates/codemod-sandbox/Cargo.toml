@@ -57,6 +57,7 @@ language-python = { workspace = true, optional = true }
 language-rust = { workspace = true, optional = true }
 tree-sitter-loader = { workspace = true, optional = true }
 ast-grep-dynamic = { workspace = true, optional = true }
+tree-sitter = { version = "0.26", optional = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
@@ -93,6 +94,7 @@ native = [
   "language-rust",
   "tree-sitter-loader",
   "ast-grep-dynamic",
+  "tree-sitter",
   "vfs",
 ]
 jssg-in-memory = ["native"]

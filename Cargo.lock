@@ -1351,6 +1351,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.16",
  "tokio",
+ "tree-sitter",
  "tree-sitter-loader",
  "vfs",
  "wasm-bindgen",

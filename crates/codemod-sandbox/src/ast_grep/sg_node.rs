@@ -46,6 +46,9 @@ use CodemodLang as Lang;
 type TSDoc = TSStrDoc<SupportLang>;
 #[cfg(feature = "native")]
 type TSDoc = TSStrDoc<CodemodLang>;
+/// A parsed native document, as `commitEdits` primes the syntax check with it.
+#[cfg(feature = "native")]
+pub(crate) type NativeRoot = AstGrep<TSDoc>;
 #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
 type TSDoc = WasmDoc;
 
@@ -1348,9 +1351,16 @@ impl<'js> SgNodeRjs<'js> {
                  commit edits on the tree whose nodes made them",
             ));
         }
-        let edits = edits.into_iter().map(JsEdit::into_splice).collect();
+        let edits: Vec<_> = edits.into_iter().map(JsEdit::into_splice).collect();
+        // The check of a root's output reparses only what these edits changed.
+        #[cfg(feature = "native")]
+        let primed = is_root.then(|| edits.clone());
         let spliced = crate::ast_grep::splice::splice(&old_content, offset, edits, overlaps)
             .map_err(|message| Exception::throw_message(&ctx, &message))?;
+        #[cfg(feature = "native")]
+        if let Some(edits) = primed {
+            crate::ast_grep::check::prime(&spliced.text, &self.root.grep, edits, overlaps);
+        }
         if is_root {
             crate::ast_grep::check::remember(&spliced.text, spliced.origins);
         }
