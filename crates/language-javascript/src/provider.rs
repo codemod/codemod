@@ -441,10 +441,17 @@ impl SemanticProvider for OxcSemanticProvider {
     }
 
     fn notify_file_processed(&self, file_path: &Path, content: &str) -> SemanticResult<()> {
-        self.snapshot.pin(file_path, content);
         match &self.analyzer {
-            AnalyzerKind::FileScope(analyzer) => analyzer.process_file(file_path, content),
-            AnalyzerKind::WorkspaceScope(analyzer) => analyzer.process_file(file_path, content),
+            AnalyzerKind::FileScope(analyzer) => {
+                self.snapshot.pin(file_path, content);
+                analyzer.process_file(file_path, content)
+            }
+            AnalyzerKind::WorkspaceScope(analyzer) => {
+                // One copy of the text for the snapshot and the analyzer.
+                let text = analyzer.shared_text(file_path, content);
+                self.snapshot.pin(file_path, std::sync::Arc::clone(&text));
+                analyzer.process_text(file_path, text)
+            }
         }
     }
 

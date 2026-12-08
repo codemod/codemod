@@ -97,7 +97,7 @@ pub(crate) struct Related {
 pub(crate) struct FileTexts(parking_lot::RwLock<HashMap<PathBuf, Arc<str>>>);
 
 impl FileTexts {
-    pub(crate) fn set(&self, path: &Path, text: &str) {
+    pub(crate) fn set(&self, path: &Path, text: impl Into<Arc<str>>) {
         self.0.write().insert(path.to_path_buf(), text.into());
     }
 

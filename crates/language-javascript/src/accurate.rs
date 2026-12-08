@@ -640,9 +640,27 @@ impl AccurateAnalyzer {
     /// notification is authoritative" contract for callers that
     /// legitimately hand new content in (e.g. editor-driven LSP use).
     pub fn process_file(&self, file_path: &Path, content: &str) -> SemanticResult<()> {
+        self.process_text(file_path, self.shared_text(file_path, content))
+    }
+
+    /// [`Self::process_file`] for a text the caller keeps too (see
+    /// [`Self::shared_text`]): the analyzer keeps the same copy.
+    pub fn process_text(&self, file_path: &Path, text: Arc<str>) -> SemanticResult<()> {
         self.type_texts
-            .set(&self.canonical_path(file_path), content);
-        self.process_file_with(file_path, content, false)
+            .set(&self.canonical_path(file_path), Arc::clone(&text));
+        self.process_file_with_text(file_path, &text, false, Some(text.clone()))
+    }
+
+    /// `content` as one shared copy: the analyzer's own when it already
+    /// holds that text for the file, so the snapshot, the type checker's
+    /// texts and the symbol cache keep one copy of each file between them
+    /// (a workspace's text is hundreds of MB: vscode/src is 270 MB).
+    pub fn shared_text(&self, file_path: &Path, content: &str) -> Arc<str> {
+        let canonical = self.canonical_path(file_path);
+        match self.cache.content(&canonical) {
+            Some(text) if *text == *content => text,
+            _ => content.into(),
+        }
     }
 
     /// [`Self::process_file`] for a data-flow or call-graph query: new
@@ -652,6 +670,18 @@ impl AccurateAnalyzer {
         file_path: &Path,
         content: &str,
         with_flow: bool,
+    ) -> SemanticResult<()> {
+        self.process_file_with_text(file_path, content, with_flow, None)
+    }
+
+    /// [`Self::process_file_with`]; the cache keeps `text` (`content`
+    /// shared) when given, else a copy of `content`.
+    fn process_file_with_text(
+        &self,
+        file_path: &Path,
+        content: &str,
+        with_flow: bool,
+        text: Option<Arc<str>>,
     ) -> SemanticResult<()> {
         let canonical = self.canonical_path(file_path);
 
@@ -671,8 +701,8 @@ impl AccurateAnalyzer {
             self.flows
                 .insert(canonical.clone(), file_symbols.content_hash, flow);
         }
-        self.cache
-            .insert(canonical.clone(), file_symbols, content.to_string());
+        let text = text.unwrap_or_else(|| content.into());
+        self.cache.insert(canonical.clone(), file_symbols, text);
         self.indexed_files.write().insert(canonical);
         // New content may move exports.
         self.import_targets.write().clear();

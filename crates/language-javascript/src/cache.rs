@@ -237,7 +237,7 @@ impl SymbolCache {
     }
 
     /// Insert or update cached symbols and content for a file.
-    pub fn insert(&self, path: PathBuf, symbols: FileSymbols, content: String) {
+    pub fn insert(&self, path: PathBuf, symbols: FileSymbols, content: impl Into<Arc<str>>) {
         self.files.write().insert(
             path,
             CacheEntry {
