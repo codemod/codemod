@@ -1133,6 +1133,7 @@ dependencies = [
  "rmcp 0.8.3",
  "rolldown",
  "rustls 0.21.12",
+ "self-replace",
  "semantic-factory",
  "semver",
  "serde",
@@ -8090,6 +8091,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5b55fb86dfd3a2f5f76ea78310a88f96c4ea21a3031f8d212443d56123fd0521"
 dependencies = [
  "libc",
+ "windows-sys 0.61.0",
+]
+
+[[package]]
+name = "self-replace"
+version = "1.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "609c5606d9d357b26e4ee1a7a01beac396628d0fa01ebbade2a09cefb88e65af"
+dependencies = [
+ "fastrand",
+ "tempfile",
  "windows-sys 0.61.0",
 ]
 

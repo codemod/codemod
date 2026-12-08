@@ -90,6 +90,9 @@ arboard = "3.4"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+[target.'cfg(windows)'.dependencies]
+self-replace = "1.5"
+
 [dev-dependencies]
 portable-pty = "0.9"
 vt100 = "0.16"

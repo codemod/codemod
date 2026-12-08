@@ -11,13 +11,13 @@ on:
         required: true
         type: string
       dist-tag:
-        description: "npm tag: next for stable 2.x, alpha for prereleases, v1 for 1.18.x patches. Never latest: promote with npm dist-tag after the soak"
+        description: "npm tag: latest for stable 2.x (an older 2.x lands on maintenance-<major>.<minor>), alpha for prereleases, v1 for 1.18.x patches"
         required: true
         type: choice
         default: alpha
         options:
           - alpha
-          - next
+          - latest
           - v1
 
 permissions:
@@ -36,10 +36,15 @@ jobs:
       - uses: actions/checkout@v6
         with:
           sparse-checkout: .github/scripts
-      # Routes: stable 2.x to next, prereleases to alpha, 1.18.x patches to
-      # v1; anything else fails here, before a build or publish. Never latest.
+      # Routes: stable 2.x to latest (or maintenance-<major>.<minor> when older
+      # than the current latest), prereleases to alpha, 1.18.x patches to v1;
+      # anything else fails here, before a build or publish.
       - name: Check release routing
         run: bash .github/scripts/release-route.test.sh
+      - name: Read npm's latest tag
+        run: |
+          latest="$(npm view codemod dist-tags.latest)"
+          echo "NPM_LATEST=$latest" >> "$GITHUB_ENV"
       - id: release
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -347,31 +352,51 @@ jobs:
 
   create_release:
     name: Create Release
-    needs: [build, changelog]
+    needs: [release_metadata, build, changelog]
     runs-on: ubuntu-22.04
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    # A dispatch has no changelog job; it still gets a release, which script
+    # installs and `codemod self-update` download from.
+    if: >-
+      !cancelled() && needs.build.result == 'success' &&
+      (needs.changelog.result == 'success' || (github.event_name == 'workflow_dispatch' && needs.changelog.result == 'skipped'))
     permissions:
       contents: write
+    env:
+      VERSION: ${{ needs.release_metadata.outputs.version }}
+      NPM_TAG: ${{ needs.release_metadata.outputs.npm_tag }}
     steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: .github
+
       - name: Download artifacts
         uses: actions/download-artifact@v8
+        with:
+          path: artifacts
 
+      # Gzipped binaries, SHA256SUMS and manifest.json, for script installs.
+      - name: Build install assets
+        run: bash .github/scripts/cli-release-assets.sh "$VERSION" artifacts install-assets
+
+      # GitHub's latest moves with npm's latest: script installs follow it.
       - name: Create Release
         id: create_release
         uses: softprops/action-gh-release@v3
         with:
           body: ${{ needs.changelog.outputs.changelog }}
-          tag_name: ${{ github.ref_name }}
+          tag_name: codemod-cli@${{ needs.release_metadata.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          prerelease: ${{ needs.release_metadata.outputs.npm_tag == 'alpha' }}
+          make_latest: ${{ needs.release_metadata.outputs.npm_tag == 'latest' }}
           files: |
-            x86_64-unknown-linux-gnu/*
-            x86_64-unknown-linux-musl/*
-            aarch64-apple-darwin/*
-            x86_64-apple-darwin/*
-            x86_64-pc-windows-msvc/*
-            i686-pc-windows-msvc/*
-            aarch64-pc-windows-msvc/*
-            aarch64-unknown-linux-gnu/*
-            aarch64-unknown-linux-musl/*
+            artifacts/x86_64-unknown-linux-gnu/*
+            artifacts/x86_64-unknown-linux-musl/*
+            artifacts/aarch64-apple-darwin/*
+            artifacts/x86_64-apple-darwin/*
+            artifacts/x86_64-pc-windows-msvc/*
+            artifacts/aarch64-unknown-linux-gnu/*
+            artifacts/aarch64-unknown-linux-musl/*
+            install-assets/*
           generate_release_notes: true
 
   release_npm:
