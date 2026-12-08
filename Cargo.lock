@@ -1095,6 +1095,7 @@ dependencies = [
  "clap",
  "codemod-agents",
  "codemod-deps",
+ "codemod-grep-proxy",
  "codemod-llrt-capabilities",
  "codemod-mcp",
  "codemod-sandbox",
@@ -1216,6 +1217,19 @@ dependencies = [
  "tempfile",
  "tokio",
  "toml",
+]
+
+[[package]]
+name = "codemod-grep-proxy"
+version = "2.1.0"
+dependencies = [
+ "anyhow",
+ "glob",
+ "regex",
+ "reqwest 0.12.23",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

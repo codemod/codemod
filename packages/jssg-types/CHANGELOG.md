@@ -1,5 +1,17 @@
 # @codemod.com/jssg-types
 
+## 1.7.0
+
+### Minor Changes
+
+- 652c16d: Mirrors `codemod:ai`, the experimental AI module of workflows: `agent` (no longer on `codemod:workflow`), and `ask` with its question builders `yesNo`, `choice`, `number` and `list`. `codemod:workflow` no longer declares `installSkill`: skill packages keep the `install-skill` step of workflow.yaml.
+- 652c16d: Mirrors `codemod/compat` as `@codemod.com/jssg-types/compat`: `jssgFile` and `jssgWouldChange`, which upgraded workflows use to run codemod 1.x jssg transforms. The `codemod` package declares 1.x's `jssgTransform` only in `codemod/compat` now; this package keeps declaring it on `codemod:ast-grep` for existing transforms.
+- 652c16d: The type declarations now ship with the `codemod` package, the CLI itself (`npm install codemod`, then `"types": ["codemod"]`, or import from `codemod/main` and `codemod/langs/*`), so they are versioned with the CLI. This package mirrors them, so existing imports keep working.
+
+  New in the declarations: types for authoring `workflow.ts`: `step` (including async function steps), `forEachFile` (async callbacks, optional selector, `concurrency`, `metrics` in the result), the tasks (`jssg`, `shell`, `shard`, `astGrep`, `codemod`, `approval`, `branch`, `commit`, `pullRequest`) and `WorkflowContext`. Step results are typed and read-only, and values that are not JSON (a `Set`, a `Map`, a `Date`, a function) are type errors where a step result or callback return value must be JSON.
+
+  `parse` in `codemod/ast-grep` also accepts a file (`parse(file)`, `parse(file, { language })`) and text with options (`parse(text, { language })`), next to the existing `parse(lang, text)`. `MetricAtom` is now declared correctly inside the `codemod/metrics` module.
+
 ## 1.6.3
 
 ### Patch Changes

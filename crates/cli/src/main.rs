@@ -116,6 +116,10 @@ enum Commands {
 
     /// Update a codemod installed by the install script
     SelfUpdate(commands::self_update::Command),
+
+    /// Run a search tool on repositories indexed by Codemod Grep (experimental)
+    #[command(hide = true)]
+    Proxy(commands::proxy::Command),
 }
 
 #[derive(Args, Debug)]
@@ -508,7 +512,14 @@ async fn run_cli() -> Result<()> {
     if let Some(Commands::SelfUpdate(args)) = &cli.command {
         return commands::self_update::handler(args).await;
     }
-    self_update::auto::before_command(self_update::auto::attended()).await;
+    // Agent hooks run `codemod proxy`, so it starts the daily background check
+    // too, but never a foreground update: the proxied tool owns the terminal.
+    let proxied = matches!(&cli.command, Some(Commands::Proxy(_)));
+    self_update::auto::before_command(!proxied && self_update::auto::attended()).await;
+    // The proxied tool owns the terminal and its exit code, so nothing else may print or wait.
+    if let Some(Commands::Proxy(args)) = &cli.command {
+        return commands::proxy::handler(args, invocation_opt_out);
+    }
     if !matches!(&cli.command, Some(Commands::Mcp(_)))
         && !matches!(
             &cli.command,
@@ -692,6 +703,7 @@ async fn dispatch_command(cli: &Cli, telemetry_sender: TelemetrySenderMutex) -> 
         Some(Commands::Mcp(args)) => {
             args.run().await?;
         }
+        Some(Commands::Proxy(_)) => unreachable!("handled before initializing telemetry"),
         None => {
             // Try to parse as implicit run command
             if !handle_implicit_run_command(cli.trailing_args.clone(), telemetry_sender.clone())
