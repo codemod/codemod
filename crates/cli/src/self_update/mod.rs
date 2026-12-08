@@ -6,10 +6,11 @@
 //! Homebrew and cargo own the binaries they installed (see [`ownership`]).
 //!
 //! Releases are GitHub release assets. Each `codemod-cli@<version>` release
-//! carries a `manifest.json` describing itself, and the `codemod-cli-channels`
-//! release holds one copy per channel (`stable.json`, `next.json`,
-//! `alpha.json`), replaced as releases are published and promoted. Asset
-//! downloads are not subject to the GitHub API rate limit.
+//! carries a `manifest.json` describing itself. Installs follow the release
+//! GitHub marks as latest, which moves only together with npm's `latest`
+//! (`.github/scripts/promote-cli.sh`), so they get the same version as
+//! `npm install -g codemod`. Asset downloads are not subject to the GitHub
+//! API rate limit.
 
 pub(crate) mod auto;
 pub(crate) mod ownership;
@@ -27,32 +28,9 @@ use std::time::Duration;
 
 use crate::CLI_VERSION;
 
-const DEFAULT_RELEASES_URL: &str = "https://github.com/codemod/codemod/releases/download";
-const CHANNELS_TAG: &str = "codemod-cli-channels";
+const DEFAULT_RELEASES_URL: &str = "https://github.com/codemod/codemod/releases";
 pub(crate) const INSTALL_COMMAND: &str = "curl -fsSL https://codemod.com/install.sh | sh";
 const HEALTH_CHECK_TIMEOUT: Duration = Duration::from_secs(30);
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum Channel {
-    /// Releases promoted after their soak (npm `latest`)
-    #[default]
-    Stable,
-    /// Every stable release, as soon as it is published (npm `next`)
-    Next,
-    /// Prereleases (npm `alpha`)
-    Alpha,
-}
-
-impl Channel {
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Channel::Stable => "stable",
-            Channel::Next => "next",
-            Channel::Alpha => "alpha",
-        }
-    }
-}
 
 /// Where a script install lives: `$CODEMOD_HOME`, or `~/.codemod`.
 #[derive(Clone, Debug)]
@@ -98,8 +76,6 @@ impl InstallPaths {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Receipt {
     pub method: String,
-    #[serde(default)]
-    pub channel: Channel,
     /// False after `install.sh --version X`: a pinned install updates only
     /// when asked to.
     #[serde(default = "default_true")]
@@ -181,13 +157,14 @@ pub(crate) fn current_version() -> Version {
 
 #[derive(Clone, Debug)]
 pub(crate) enum ManifestRef {
-    Channel(Channel),
+    /// The release GitHub marks as latest.
+    Latest,
     Version(Version),
 }
 
 impl ManifestRef {
-    /// `$CODEMOD_RELEASES_URL` replaces the GitHub releases download URL, to
-    /// test against a local server.
+    /// `$CODEMOD_RELEASES_URL` replaces https://github.com/codemod/codemod/releases,
+    /// to test against a local server.
     fn url(&self) -> String {
         let base = std::env::var("CODEMOD_RELEASES_URL")
             .ok()
@@ -195,11 +172,9 @@ impl ManifestRef {
             .unwrap_or_else(|| DEFAULT_RELEASES_URL.to_string());
         let base = base.trim_end_matches('/');
         match self {
-            ManifestRef::Channel(channel) => {
-                format!("{base}/{CHANNELS_TAG}/{}.json", channel.as_str())
-            }
+            ManifestRef::Latest => format!("{base}/latest/download/manifest.json"),
             ManifestRef::Version(version) => {
-                format!("{base}/codemod-cli%40{version}/manifest.json")
+                format!("{base}/download/codemod-cli%40{version}/manifest.json")
             }
         }
     }
@@ -303,12 +278,11 @@ pub(crate) async fn rollback(paths: &InstallPaths) -> Result<Version> {
     Ok(version)
 }
 
-/// Records what is installed now, a channel switch (`self-update --channel
-/// next`), and whether the install follows its channel: `--version X` and
-/// `--rollback` pause automatic updates, a plain `self-update` resumes them.
+/// Records what is installed now, and whether the install follows the
+/// latest release: `--version X` and `--rollback` pause automatic updates, a
+/// plain `self-update` resumes them.
 pub(crate) fn update_receipt(
     paths: &InstallPaths,
-    channel: Option<Channel>,
     auto_update: bool,
     installed: &Version,
 ) -> Result<()> {
@@ -316,7 +290,6 @@ pub(crate) fn update_receipt(
     let Some(mut receipt) = Receipt::read(&path) else {
         return Ok(());
     };
-    receipt.channel = channel.unwrap_or(receipt.channel);
     receipt.auto_update = auto_update;
     receipt
         .other
@@ -525,8 +498,8 @@ mod tests {
     #[test]
     fn manifest_urls_follow_the_release_layout() {
         assert_eq!(
-            ManifestRef::Channel(Channel::Next).url(),
-            "https://github.com/codemod/codemod/releases/download/codemod-cli-channels/next.json"
+            ManifestRef::Latest.url(),
+            "https://github.com/codemod/codemod/releases/latest/download/manifest.json"
         );
         assert_eq!(
             ManifestRef::Version(Version::new(2, 1, 0)).url(),
@@ -537,10 +510,8 @@ mod tests {
     #[test]
     fn receipt_keeps_fields_it_does_not_know() {
         let receipt: Receipt =
-            serde_json::from_str(r#"{"method":"script","channel":"next","installed_at":"x"}"#)
-                .unwrap();
+            serde_json::from_str(r#"{"method":"script","installed_at":"x"}"#).unwrap();
         assert!(receipt.is_script());
-        assert_eq!(receipt.channel, Channel::Next);
         assert!(receipt.auto_update);
         let written = serde_json::to_value(&receipt).unwrap();
         assert_eq!(written["installed_at"], "x");

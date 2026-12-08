@@ -508,7 +508,7 @@ async fn run_cli() -> Result<()> {
     if let Some(Commands::SelfUpdate(args)) = &cli.command {
         return commands::self_update::handler(args).await;
     }
-    self_update::auto::before_command(utils::interactive::is_interactive(false)).await;
+    self_update::auto::before_command(self_update::auto::attended()).await;
     if !matches!(&cli.command, Some(Commands::Mcp(_)))
         && !matches!(
             &cli.command,

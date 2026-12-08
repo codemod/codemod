@@ -145,17 +145,14 @@ Once the soak is complete and `v1` is verified, move the wrapper tag. Do not reb
 or republish. Keep `next` on 2.0.0. Record the promotion date and the end of the
 three-month security window.
 
+Every stable release is promoted the same way, after its soak: `promote-cli.sh`
+moves npm's `latest` and GitHub's latest release together, so npm and script
+installs get the same version (see [Script installs](#script-installs)). It
+refuses prereleases.
+
 ```bash
-npm dist-tag add codemod@2.0.0 latest
-test "$(npm view codemod dist-tags.latest)" = 2.0.0
+bash .github/scripts/promote-cli.sh 2.0.0
 npx --yes --prefer-online codemod@latest --version
-```
-
-Then move the script installs' `stable` channel to the same version (see
-[Script installs](#script-installs)):
-
-```bash
-gh workflow run cli-promote.yml --ref main -f version=2.0.0 -f channel=stable
 ```
 
 ## Roll back
@@ -171,9 +168,9 @@ rollback='1.18.VALIDATED_PATCH'
   npx --yes --prefer-online codemod@latest --version
 ```
 
-Script installs that already updated stay on the newer version: a channel
-never moves an install backwards. Fix forward with a new release, and point
-`stable` at it once it has soaked.
+Script installs that already updated stay on the newer version: they never
+move backwards. Fix forward with a new release and promote it once it has
+soaked.
 
 Leave `v1` and `next` as-is, and announce the rollback. It affects future
 installs via `latest`; existing installs, locks, and explicit pins do not change.
@@ -201,25 +198,23 @@ current. For every release, Cargo Release attaches to `codemod-cli@<version>`:
   target's download (`.github/scripts/cli-release-assets.sh`)
 
 A dispatch creates the release too (a prerelease for `alpha`), with a
-`codemod-cli@<version>` tag on the dispatched commit. The release is never
-marked GitHub's latest at publication.
+`codemod-cli@<version>` tag on the dispatched commit.
 
-Installs read a channel from the `codemod-cli-channels` release, which holds a
-copy of a release's manifest per channel. Once npm has the release, Cargo
-Release points `next` (stable releases) or `alpha` (prereleases) at it, like
-the npm tags. `stable` moves only with npm's `latest`, by running Promote CLI
-Channel after the soak. That workflow also marks the release as GitHub's
-latest and publishes `install.sh` and `install.ps1` next to the channel files,
-where `https://codemod.com/install.sh` and `/install.ps1` serve them from. To
-ship an installer fix without a release, run it again for the current stable
-version.
+Script installs follow the release GitHub marks as latest
+(`releases/latest/download/manifest.json`). Cargo Release never marks a
+release as latest, as it never publishes to npm's `latest`: a stable release
+reaches both only when `promote-cli.sh` promotes it after the soak, and a
+prerelease never does. Don't tick "Set as latest" when editing a release on
+GitHub; promote with the script instead.
 
-```bash
-gh workflow run cli-promote.yml --ref main -f version=2.1.0 -f channel=stable
-```
+`promote-cli.sh` refuses a release without `manifest.json`: such a release
+predates `codemod self-update`, and script installs of it could never update.
+Until the first release with the updater is promoted, GitHub's latest release
+has no manifest and the install script fails with a clear error.
 
-A release published before script installs existed gets its gzipped binaries,
-`SHA256SUMS` and `manifest.json` the first time it is promoted.
+The installers are served from codemod.com by the website in `codemod-app`
+(`apps/website/public/`), as copies of `crates/cli/install/`. Change them here
+first, then copy them there.
 
 `.github/cli-minimum-version` is the oldest version a release still supports.
 A script install below it updates in the foreground before its next

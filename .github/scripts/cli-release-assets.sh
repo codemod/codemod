@@ -10,7 +10,7 @@
 #
 # <binaries-dir> is searched recursively, so it can be the download-artifact
 # directory. URLs point at the `codemod-cli@<version>` GitHub release;
-# CODEMOD_RELEASES_URL replaces https://github.com/codemod/codemod/releases/download
+# CODEMOD_RELEASES_URL replaces https://github.com/codemod/codemod/releases
 # to test against a local server. The minimum version comes from
 # .github/cli-minimum-version unless MINIMUM_VERSION is set.
 #
@@ -34,8 +34,8 @@ out="$3"
 minimum="${MINIMUM_VERSION:-$(tr -d '[:space:]' < "$(dirname "$0")/../cli-minimum-version")}"
 [[ "$minimum" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || fail "Not a minimum version: $minimum"
 
-releases="${CODEMOD_RELEASES_URL:-https://github.com/codemod/codemod/releases/download}"
-base="${releases%/}/codemod-cli%40$version"
+releases="${CODEMOD_RELEASES_URL:-https://github.com/codemod/codemod/releases}"
+base="${releases%/}/download/codemod-cli%40$version"
 
 # Release binary name -> target triple, as the CLI names its own target.
 assets=(

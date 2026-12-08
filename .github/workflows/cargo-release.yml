@@ -362,9 +362,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          sparse-checkout: |
-            .github
-            crates/cli/install
+          sparse-checkout: .github
 
       - name: Download artifacts
         uses: actions/download-artifact@v8
@@ -375,8 +373,9 @@ jobs:
       - name: Build install assets
         run: bash .github/scripts/cli-release-assets.sh "$VERSION" artifacts install-assets
 
-      # Not GitHub's latest yet: cli-promote.yml marks it when the stable
-      # channel moves to it, after the soak.
+      # Never GitHub's latest here, like npm's latest: script installs follow
+      # GitHub's latest, and both move together after the soak
+      # (.github/scripts/promote-cli.sh).
       - name: Create Release
         id: create_release
         uses: softprops/action-gh-release@v3
@@ -516,26 +515,3 @@ jobs:
         run: |
           cd crates/cli/npm
           npm publish --tag "$NPM_TAG" --provenance
-
-  # After npm has the release, so both install paths offer the same version.
-  # Stable releases go to the `next` channel and prereleases to `alpha`, as
-  # on npm; `stable` moves with npm's latest, by cli-promote.yml.
-  script_channel:
-    name: Update script-install channel
-    needs: [release_metadata, create_release, release_npm]
-    if: needs.release_metadata.outputs.npm_tag == 'next' || needs.release_metadata.outputs.npm_tag == 'alpha'
-    runs-on: ubuntu-22.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          sparse-checkout: |
-            .github
-            crates/cli/install
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          VERSION: ${{ needs.release_metadata.outputs.version }}
-          NPM_TAG: ${{ needs.release_metadata.outputs.npm_tag }}
-        run: bash .github/scripts/cli-channel.sh "$VERSION" "$NPM_TAG"

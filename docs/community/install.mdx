@@ -35,9 +35,6 @@ No step needs `sudo`: everything lives in a directory you own.
 Pass options after `sh -s --`:
 
 ```bash
-# Follow the next channel instead of stable
-curl -fsSL https://codemod.com/install.sh | sh -s -- --channel next
-
 # Install one exact version, without automatic updates
 curl -fsSL https://codemod.com/install.sh | sh -s -- --version 2.1.0
 
@@ -48,24 +45,20 @@ curl -fsSL https://codemod.com/install.sh | sh -s -- --no-modify-path
 On Windows, run the script as a script block to pass options:
 
 ```powershell
-& ([scriptblock]::Create((irm https://codemod.com/install.ps1))) -Channel next
+& ([scriptblock]::Create((irm https://codemod.com/install.ps1))) -Version 2.1.0
 ```
 
 Set `CODEMOD_HOME` to install somewhere other than `~/.codemod`.
 
-### Channels
+### Which version
 
-| Channel | Gets | npm tag |
-|---|---|---|
-| `stable` (default) | Releases that have finished their soak period | `latest` |
-| `next` | Every stable release, as soon as it is published | `next` |
-| `alpha` | Prereleases | `alpha` |
+The script installs the latest stable release: the same version `npm install -g codemod` installs. New releases become the latest after a soak period; prereleases never do. To try a newer or older release, install it with `--version`.
 
 ## Update
 
 ### Automatically
 
-Once a day, a `codemod` command starts an update check in the background and carries on without waiting. If a newer version is out on your channel, it is downloaded, verified and swapped in, and your next command runs it. Agent hooks that call `codemod` trigger the check too, so the CLI stays current even if you only use it through an agent.
+Once a day, a `codemod` command starts an update check in the background and carries on without waiting. If a newer stable release is out, it is downloaded, verified and swapped in, and your next command runs it. Agent hooks that call `codemod` trigger the check too, so the CLI stays current even if you only use it through an agent.
 
 Updates are skipped:
 
@@ -79,8 +72,7 @@ If your version is older than the oldest version a release still supports, an in
 ### By hand
 
 ```bash
-codemod self-update                    # update to the newest version on your channel
-codemod self-update --channel next     # switch channels, and update
+codemod self-update                    # update to the latest release
 codemod self-update --version 2.1.0    # install an exact version and pause automatic updates
 codemod self-update --rollback         # go back to the version the last update replaced
 ```
@@ -102,7 +94,7 @@ If you have both an npm install and a script install, the one that comes first o
 
 ## What update checks send
 
-An update check downloads the channel's release manifest and, when there is an update, the new binary, both from GitHub releases. The requests carry a `User-Agent` with the CLI version and platform, such as `codemod/2.1.0 (aarch64-apple-darwin)`, and nothing else: no account, machine or telemetry identifiers.
+An update check downloads the latest release's manifest and, when there is an update, the new binary, both from GitHub releases. The requests carry a `User-Agent` with the CLI version and platform, such as `codemod/2.1.0 (aarch64-apple-darwin)`, and nothing else: no account, machine or telemetry identifiers.
 
 To check a download yourself, each release lists the SHA-256 of every binary in its `SHA256SUMS` asset.
 

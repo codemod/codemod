@@ -2,18 +2,18 @@
 # and the daily background update can replace it.
 #
 #   irm https://codemod.com/install.ps1 | iex
-#   & ([scriptblock]::Create((irm https://codemod.com/install.ps1))) -Channel next
 #   & ([scriptblock]::Create((irm https://codemod.com/install.ps1))) -Version 2.1.0
+#
+# It installs the release GitHub marks as latest, the same version as npm's
+# `latest`.
 #
 # Environment:
 #   CODEMOD_HOME            install root (default ~\.codemod)
 #   CODEMOD_NO_MODIFY_PATH  set to 1 to leave the user PATH alone
-#   CODEMOD_RELEASES_URL    replaces https://github.com/codemod/codemod/releases/download
+#   CODEMOD_RELEASES_URL    replaces https://github.com/codemod/codemod/releases
 #                           (for testing against a local server)
 
 param(
-  [ValidateSet('stable', 'next', 'alpha')]
-  [string]$Channel = 'stable',
   [string]$Version = '',
   [switch]$NoModifyPath
 )
@@ -36,15 +36,15 @@ function Install-Codemod {
   }
   $target = 'x86_64-pc-windows-msvc'
 
-  $releases = if ($env:CODEMOD_RELEASES_URL) { $env:CODEMOD_RELEASES_URL } else { 'https://github.com/codemod/codemod/releases/download' }
+  $releases = if ($env:CODEMOD_RELEASES_URL) { $env:CODEMOD_RELEASES_URL } else { 'https://github.com/codemod/codemod/releases' }
   $releases = $releases.TrimEnd('/')
   $pinned = $Version -ne ''
   if ($pinned) {
     $Version = $Version.TrimStart('v')
     if ($Version -notmatch '^\d+\.\d+\.\d+') { throw "Not a version: $Version" }
-    $manifestUrl = "$releases/codemod-cli%40$Version/manifest.json"
+    $manifestUrl = "$releases/download/codemod-cli%40$Version/manifest.json"
   } else {
-    $manifestUrl = "$releases/codemod-cli-channels/$Channel.json"
+    $manifestUrl = "$releases/latest/download/manifest.json"
   }
 
   $manifest = Invoke-RestMethod -Uri $manifestUrl -UseBasicParsing
@@ -84,10 +84,27 @@ function Install-Codemod {
       Move-Item -Path $download -Destination $binary
     }
 
-    $env:CODEMOD_NO_AUTO_UPDATE = '1'
-    $reported = (& $binary --version | Out-String).Trim()
-    Remove-Item Env:\CODEMOD_NO_AUTO_UPDATE
-    if ($LASTEXITCODE -ne 0) { throw "The downloaded codemod does not run on this machine: $reported" }
+    # CODEMOD_NO_AUTO_UPDATE goes to the check alone: `irm | iex` runs in the
+    # caller's session, whose environment stays as it was.
+    $check = New-Object Diagnostics.ProcessStartInfo
+    $check.FileName = $binary
+    $check.Arguments = '--version'
+    $check.UseShellExecute = $false
+    $check.RedirectStandardOutput = $true
+    $check.RedirectStandardError = $true
+    $check.EnvironmentVariables['CODEMOD_NO_AUTO_UPDATE'] = '1'
+    try {
+      $process = [Diagnostics.Process]::Start($check)
+    } catch {
+      throw "The downloaded codemod does not run on this machine: $_"
+    }
+    $stdout = $process.StandardOutput.ReadToEndAsync()
+    $stderr = $process.StandardError.ReadToEnd()
+    $process.WaitForExit()
+    $reported = $stdout.Result.Trim()
+    if ($process.ExitCode -ne 0) {
+      throw "The downloaded codemod does not run on this machine: $reported $stderr"
+    }
     if ($reported -notlike "*$releaseVersion*") {
       throw "The downloaded binary reports '$reported', not $releaseVersion."
     }
@@ -110,7 +127,6 @@ function Install-Codemod {
 
   $receipt = [ordered]@{
     method       = 'script'
-    channel      = $Channel
     auto_update  = -not $pinned
     version      = $releaseVersion
     target       = $target
@@ -135,7 +151,7 @@ function Install-Codemod {
   if ($pinned) {
     Write-Step 'automatic updates are off for this pinned version; run `codemod self-update` to resume them'
   } else {
-    Write-Step "codemod updates itself on the $Channel channel (set CODEMOD_NO_AUTO_UPDATE=1 to stop)"
+    Write-Step 'codemod updates itself to each new release (set CODEMOD_NO_AUTO_UPDATE=1 to stop)'
   }
 }
 

@@ -3,13 +3,15 @@
 # and the daily background update can replace it without sudo.
 #
 #   curl -fsSL https://codemod.com/install.sh | sh
-#   curl -fsSL https://codemod.com/install.sh | sh -s -- --channel next
 #   curl -fsSL https://codemod.com/install.sh | sh -s -- --version 2.1.0
+#
+# It installs the release GitHub marks as latest, the same version as npm's
+# `latest`.
 #
 # Environment:
 #   CODEMOD_HOME            install root (default ~/.codemod)
 #   CODEMOD_NO_MODIFY_PATH  set to 1 to leave shell startup files alone
-#   CODEMOD_RELEASES_URL    replaces https://github.com/codemod/codemod/releases/download
+#   CODEMOD_RELEASES_URL    replaces https://github.com/codemod/codemod/releases
 #                           (for testing against a local server)
 #
 # Everything is inside main(), which runs on the last line, so a download cut
@@ -17,7 +19,7 @@
 
 set -eu
 
-GITHUB_RELEASES="https://github.com/codemod/codemod/releases/download"
+GITHUB_RELEASES="https://github.com/codemod/codemod/releases"
 # The gnu builds come from Ubuntu 22.04. Older glibc gets the static musl build.
 MIN_GLIBC_MAJOR=2
 MIN_GLIBC_MINOR=35
@@ -35,10 +37,10 @@ usage() {
   cat <<'EOF'
 Install the codemod CLI.
 
-Usage: install.sh [--channel stable|next|alpha] [--version VERSION] [--no-modify-path]
+Usage: install.sh [--version VERSION] [--no-modify-path]
 
-  --channel CHANNEL   release channel to install and follow (default: stable)
-  --version VERSION   install this exact version; automatic updates stay off
+  --version VERSION   install this exact version instead of the latest release;
+                      automatic updates stay off
                       until you run `codemod self-update`
   --no-modify-path    do not add ~/.codemod/bin to PATH in shell startup files
 EOF
@@ -131,15 +133,14 @@ manifest_target() {
   printf '%s' "$2" | sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*{\([^}]*\)}.*/\1/p"
 }
 
-# The line that puts the bin directory on PATH, written with $HOME when the
-# install is in the default place so the startup file stays portable.
-path_entry() {
-  if [ "$1" = "$HOME/.codemod/bin" ]; then
-    # shellcheck disable=SC2016
-    echo '$HOME/.codemod/bin'
-  else
-    echo "$1"
-  fi
+# $1 as one single-quoted word, for POSIX shells and for fish, so a custom
+# install path is written to startup files as data, never as code.
+sh_quote() {
+  printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
+fish_quote() {
+  printf "'%s'" "$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e "s/'/\\\\'/g")"
 }
 
 add_line_once() {
@@ -156,42 +157,40 @@ add_line_once() {
 
 modify_path() {
   bin_dir=$1
-  entry=$(path_entry "$bin_dir")
-  posix_line="export PATH=\"$entry:\$PATH\""
+  if [ "$bin_dir" = "$HOME/.codemod/bin" ]; then
+    # The default location, written with $HOME so the line stays portable.
+    # shellcheck disable=SC2016
+    sh_word='"$HOME/.codemod/bin"'
+    fish_word=$sh_word
+  else
+    sh_word=$(sh_quote "$bin_dir")
+    fish_word=$(fish_quote "$bin_dir")
+  fi
+  posix_line="export PATH=$sh_word:\"\$PATH\""
   case "$(basename "${SHELL:-sh}")" in
-    zsh) add_line_once "${ZDOTDIR:-$HOME}/.zshrc" "$entry" "$posix_line" ;;
+    zsh) add_line_once "${ZDOTDIR:-$HOME}/.zshrc" "$sh_word" "$posix_line" ;;
     bash)
-      add_line_once "$HOME/.bashrc" "$entry" "$posix_line"
+      add_line_once "$HOME/.bashrc" "$sh_word" "$posix_line"
       # macOS terminals start login shells, which read .bash_profile.
       if [ "$(uname -s)" = Darwin ] || [ -f "$HOME/.bash_profile" ]; then
-        add_line_once "$HOME/.bash_profile" "$entry" "$posix_line"
+        add_line_once "$HOME/.bash_profile" "$sh_word" "$posix_line"
       fi
       ;;
     fish)
-      add_line_once "${XDG_CONFIG_HOME:-$HOME/.config}/fish/conf.d/codemod.fish" "$entry" \
-        "contains \"$entry\" \$PATH; or set -gx PATH \"$entry\" \$PATH"
+      add_line_once "${XDG_CONFIG_HOME:-$HOME/.config}/fish/conf.d/codemod.fish" "$fish_word" \
+        "contains $fish_word \$PATH; or set -gx PATH $fish_word \$PATH"
       ;;
-    *) add_line_once "$HOME/.profile" "$entry" "$posix_line" ;;
+    *) add_line_once "$HOME/.profile" "$sh_word" "$posix_line" ;;
   esac
 }
 
 main() {
-  channel=stable
   version=
   modify_path=1
   [ "${CODEMOD_NO_MODIFY_PATH:-}" = 1 ] && modify_path=0
 
   while [ $# -gt 0 ]; do
     case "$1" in
-      --channel)
-        [ $# -ge 2 ] || fail "--channel needs a value"
-        channel=$2
-        shift 2
-        ;;
-      --channel=*)
-        channel=${1#--channel=}
-        shift
-        ;;
       --version)
         [ $# -ge 2 ] || fail "--version needs a value"
         version=${2#v}
@@ -214,10 +213,6 @@ main() {
     esac
   done
 
-  case "$channel" in
-    stable | next | alpha) ;;
-    *) fail "unknown channel $channel: use stable, next or alpha" ;;
-  esac
   case "$version" in
     "" | [0-9]*.[0-9]*.[0-9]*) ;;
     *) fail "not a version: $version" ;;
@@ -227,10 +222,10 @@ main() {
   releases=${CODEMOD_RELEASES_URL:-$GITHUB_RELEASES}
   releases=${releases%/}
   if [ -n "$version" ]; then
-    manifest_url="$releases/codemod-cli%40$version/manifest.json"
+    manifest_url="$releases/download/codemod-cli%40$version/manifest.json"
     auto_update=false
   else
-    manifest_url="$releases/codemod-cli-channels/$channel.json"
+    manifest_url="$releases/latest/download/manifest.json"
     auto_update=true
   fi
 
@@ -283,7 +278,6 @@ main() {
   cat > "$codemod_home/install.json.$$" <<EOF
 {
   "method": "script",
-  "channel": "$channel",
   "auto_update": $auto_update,
   "version": "$release_version",
   "target": "$target",
@@ -305,11 +299,11 @@ EOF
       fi
       ;;
     *)
-      say "to use it in this shell, run: export PATH=\"$bin_dir:\$PATH\""
+      say "to use it in this shell, run: export PATH=$(sh_quote "$bin_dir"):\"\$PATH\""
       ;;
   esac
   if [ "$auto_update" = true ]; then
-    say "codemod updates itself on the $channel channel (set CODEMOD_NO_AUTO_UPDATE=1 to stop)"
+    say "codemod updates itself to each new release (set CODEMOD_NO_AUTO_UPDATE=1 to stop)"
   else
     say "automatic updates are off for this pinned version; run \`codemod self-update\` to resume them"
   fi

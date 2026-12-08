@@ -22,8 +22,10 @@ use super::{
 use crate::utils::interactive::in_ci;
 
 pub(crate) const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
-/// A background update holding the lock longer than this has died.
+/// An update holding the lock longer than this has died.
 const LOCK_STALE_AFTER: Duration = Duration::from_secs(15 * 60);
+/// How long `codemod self-update` waits for a running update to finish.
+pub(crate) const LOCK_WAIT: Duration = Duration::from_secs(5 * 60);
 
 /// `<cache dir>/codemod/self-update.json`: when a check last started and
 /// what the manifest said then.
@@ -128,8 +130,36 @@ pub(crate) fn decide(inputs: &Inputs) -> Action {
     }
 }
 
+/// Whether someone is at the terminal waiting on this command, so it may
+/// update in the foreground: terminals on every stream, no CI, and nothing
+/// on the command line asking for an unattended run.
+pub(crate) fn attended() -> bool {
+    use std::io::IsTerminal;
+    crate::utils::interactive::is_interactive(false)
+        && std::io::stdout().is_terminal()
+        && !unattended_invocation(std::env::args().skip(1))
+}
+
+/// `--no-interactive`, machine-readable output (`--format json`, `jsonl`)
+/// or a control channel (`--control`), anywhere on the command line: implicit
+/// package runs (`codemod @org/pkg --no-interactive`) are not parsed yet when
+/// this is decided.
+fn unattended_invocation(args: impl IntoIterator<Item = String>) -> bool {
+    let args: Vec<String> = args.into_iter().collect();
+    args.iter().enumerate().any(|(i, arg)| match arg.as_str() {
+        "--no-interactive" | "--control" => true,
+        "--format" => args.get(i + 1).is_some_and(|format| format != "text"),
+        _ => {
+            arg.starts_with("--control=")
+                || arg
+                    .strip_prefix("--format=")
+                    .is_some_and(|format| format != "text")
+        }
+    })
+}
+
 /// Runs before every command but `self-update`. Never fails the command.
-pub(crate) async fn before_command(interactive: bool) {
+pub(crate) async fn before_command(attended: bool) {
     let ci = std::env::var("CI").ok();
     let no_auto_update = std::env::var("CODEMOD_NO_AUTO_UPDATE").ok();
     // The cheap checks first: most runs stop at the missing receipt.
@@ -155,7 +185,7 @@ pub(crate) async fn before_command(interactive: bool) {
         state: &state,
         now: now(),
         current: &current,
-        interactive,
+        interactive: attended,
     });
     match action {
         Action::Nothing => {}
@@ -170,7 +200,7 @@ pub(crate) async fn before_command(interactive: bool) {
                 log::debug!("Could not start a background update: {error}");
             }
         }
-        Action::Foreground => update_in_foreground(&paths, &receipt, &dir, &state).await,
+        Action::Foreground => update_in_foreground(&paths, &dir, &state).await,
     }
 }
 
@@ -199,7 +229,7 @@ fn spawn_background(exe: &Path) -> std::io::Result<()> {
     command.spawn().map(drop)
 }
 
-async fn update_in_foreground(paths: &InstallPaths, receipt: &Receipt, dir: &Path, state: &State) {
+async fn update_in_foreground(paths: &InstallPaths, dir: &Path, state: &State) {
     let current = current_version();
     let minimum = state
         .minimum_version
@@ -210,17 +240,22 @@ async fn update_in_foreground(paths: &InstallPaths, receipt: &Receipt, dir: &Pat
         "codemod {current} is older than the oldest supported version, {minimum}. Updating first…"
     );
     let progress = |message: &str| eprintln!("{message}");
+    // A background update already running will do the same; let it.
+    let Some(lock) = Lock::acquire(dir) else {
+        return;
+    };
     let result = async {
-        let manifest =
-            fetch_manifest(&http_client()?, &ManifestRef::Channel(receipt.channel)).await?;
+        let manifest = fetch_manifest(&http_client()?, &ManifestRef::Latest).await?;
         record_manifest(dir, &manifest);
         let outcome = install(paths, &manifest, false, &progress).await?;
         if let UpdateOutcome::Updated { to, .. } = &outcome {
-            update_receipt(paths, None, true, to)?;
+            update_receipt(paths, true, to)?;
         }
         anyhow::Ok(outcome)
     }
     .await;
+    // Released before the re-exec, which never returns to drop it.
+    drop(lock);
     match result {
         Ok(UpdateOutcome::Updated { to, .. }) => {
             eprintln!("Updated codemod to {to}.");
@@ -272,19 +307,20 @@ pub(crate) async fn run_background() -> Result<()> {
     if ownership::detect_current(&paths) != Owner::Script {
         return Ok(());
     }
-    let Some(receipt) = Receipt::read(&paths.receipt()) else {
-        return Ok(());
-    };
     let Some(_lock) = Lock::acquire(&dir) else {
         return Ok(());
     };
+    // Checked under the lock: a `--version` pin or `--rollback` that finished
+    // since this update was started turned automatic updates off.
+    if !Receipt::read(&paths.receipt()).is_some_and(|receipt| receipt.auto_update) {
+        return Ok(());
+    }
     let result = async {
-        let manifest =
-            fetch_manifest(&http_client()?, &ManifestRef::Channel(receipt.channel)).await?;
+        let manifest = fetch_manifest(&http_client()?, &ManifestRef::Latest).await?;
         record_manifest(&dir, &manifest);
         let outcome = install(&paths, &manifest, false, &|_| {}).await?;
         if let UpdateOutcome::Updated { to, .. } = &outcome {
-            update_receipt(&paths, None, true, to)?;
+            update_receipt(&paths, true, to)?;
         }
         anyhow::Ok(outcome)
     }
@@ -301,11 +337,12 @@ pub(crate) async fn run_background() -> Result<()> {
     Ok(())
 }
 
-/// One background update at a time.
-struct Lock(PathBuf);
+/// One update or rollback at a time, automatic or not, so neither undoes the
+/// other's swap or receipt.
+pub(crate) struct Lock(PathBuf);
 
 impl Lock {
-    fn acquire(dir: &Path) -> Option<Self> {
+    pub(crate) fn acquire(dir: &Path) -> Option<Self> {
         let path = dir.join("self-update.lock");
         fs::create_dir_all(dir).ok()?;
         for _ in 0..2 {
@@ -332,6 +369,22 @@ impl Lock {
             }
         }
         None
+    }
+}
+
+impl Lock {
+    /// Waits up to `timeout` for a running update to finish.
+    pub(crate) async fn wait(dir: &Path, timeout: Duration) -> Option<Self> {
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            if let Some(lock) = Self::acquire(dir) {
+                return Some(lock);
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return None;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
     }
 }
 
@@ -365,7 +418,6 @@ mod tests {
     fn script_receipt(auto_update: bool) -> Receipt {
         serde_json::from_value(serde_json::json!({
             "method": "script",
-            "channel": "stable",
             "auto_update": auto_update,
         }))
         .unwrap()
@@ -503,7 +555,52 @@ mod tests {
     }
 
     #[test]
-    fn only_one_background_update_holds_the_lock() {
+    fn unattended_flags_rule_out_a_foreground_update() {
+        let unattended =
+            |args: &[&str]| unattended_invocation(args.iter().map(|arg| arg.to_string()));
+        for args in [
+            &["workflow", "run", "--no-interactive"][..],
+            &["@org/pkg", "--no-interactive"],
+            &["workflow", "run", "--format", "jsonl"],
+            &["workflow", "status", "--format=json"],
+            &["workflow", "run", "--control"],
+        ] {
+            assert!(unattended(args), "{args:?}");
+        }
+        for args in [
+            &["workflow", "run"][..],
+            &["search", "react", "--format", "text"],
+        ] {
+            assert!(!unattended(args), "{args:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_manual_update_waits_for_a_running_update_to_finish() {
+        let dir = tempfile::tempdir().unwrap();
+        let background = Lock::acquire(dir.path()).unwrap();
+        let finished = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            drop(background);
+        });
+
+        assert!(Lock::wait(dir.path(), Duration::from_secs(5))
+            .await
+            .is_some());
+        finished.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_manual_update_gives_up_on_a_lock_that_stays_held() {
+        let dir = tempfile::tempdir().unwrap();
+        let _background = Lock::acquire(dir.path()).unwrap();
+        assert!(Lock::wait(dir.path(), Duration::from_millis(300))
+            .await
+            .is_none());
+    }
+
+    #[test]
+    fn only_one_update_holds_the_lock() {
         let dir = tempfile::tempdir().unwrap();
         let first = Lock::acquire(dir.path());
         assert!(first.is_some());
