@@ -21,6 +21,7 @@ members = [
     "crates/deps",
     "crates/node",
     "crates/agents",
+    "crates/grep-proxy",
 ]
 resolver = "2"
 
@@ -47,6 +48,7 @@ butterflow-runners = { path = "crates/runners" }
 codemod-sandbox = { path = "crates/codemod-sandbox" }
 codemod-workflow = { path = "crates/workflow" }
 codemod-agents = { path = "crates/agents" }
+codemod-grep-proxy = { path = "crates/grep-proxy" }
 codemod-telemetry = { path = "crates/telemetry" }
 codemod-mcp = { path = "crates/mcp" }
 testing-utils = { path = "crates/testing-utils" }

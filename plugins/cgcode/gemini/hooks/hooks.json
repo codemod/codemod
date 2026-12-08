@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "BeforeTool": [
+      {
+        "matcher": "run_shell_command|read_file|read_many_files|glob|grep_search|search_file_content|list_directory|write_file|replace",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v codemod >/dev/null 2>&1 || exit 0; codemod proxy --hook gemini || exit 0",
+            "timeout": 120000
+          }
+        ]
+      }
+    ]
+  }
+}

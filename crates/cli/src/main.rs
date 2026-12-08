@@ -112,6 +112,10 @@ enum Commands {
 
     /// Start MCP (Model Context Protocol) server (experimental)
     Mcp(commands::mcp::Command),
+
+    /// Run a search tool on repositories indexed by Codemod Grep (experimental)
+    #[command(hide = true)]
+    Proxy(commands::proxy::Command),
 }
 
 #[derive(Args, Debug)]
@@ -499,6 +503,10 @@ async fn run_cli() -> Result<()> {
     if let Some(Commands::Telemetry(args)) = &cli.command {
         return commands::telemetry::handler(args, invocation_opt_out);
     }
+    // The proxied tool owns the terminal and its exit code, so nothing else may print or wait.
+    if let Some(Commands::Proxy(args)) = &cli.command {
+        return commands::proxy::handler(args, invocation_opt_out);
+    }
     if !matches!(&cli.command, Some(Commands::Mcp(_)))
         && !matches!(
             &cli.command,
@@ -681,6 +689,7 @@ async fn dispatch_command(cli: &Cli, telemetry_sender: TelemetrySenderMutex) -> 
         Some(Commands::Mcp(args)) => {
             args.run().await?;
         }
+        Some(Commands::Proxy(_)) => unreachable!("handled before initializing telemetry"),
         None => {
             // Try to parse as implicit run command
             if !handle_implicit_run_command(cli.trailing_args.clone(), telemetry_sender.clone())

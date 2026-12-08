@@ -99,6 +99,7 @@
                 ]
               },
               "community/model-context-protocol",
+              "community/proxy",
               "community/publishing",
               "community/oss"
             ]

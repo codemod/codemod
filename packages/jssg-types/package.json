@@ -1,6 +1,6 @@
 {
   "name": "@codemod.com/jssg-types",
-  "version": "1.6.3",
+  "version": "1.7.0",
   "private": false,
   "description": "Type declarations for codemod (JSSG transforms and workflow.ts). Mirrors the types that ship with the `codemod` package; new projects can depend on `codemod` instead.",
   "keywords": [
