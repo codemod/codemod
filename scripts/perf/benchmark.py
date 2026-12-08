@@ -19,7 +19,7 @@ HERE = Path(__file__).resolve().parent
 CORPUS_URL = "https://github.com/tc39/test262.git"
 CORPUS_COMMIT = "4db99ac4dc8924279ae07ed3246385924e878519"
 CORPUS_REF = "refs/heads/corpus"
-TRIALS = 3
+TRIALS = 5
 WORKLOADS = ("jssg", "workflow")
 TAKEAWAY_METRICS = ("wall_seconds", "peak_rss_bytes")
 
