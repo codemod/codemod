@@ -22,7 +22,16 @@ const PUBLIC_DOCS_TIMEOUT_SECS: u64 = 10;
 const PUBLIC_DOCS_INITIAL_WAIT_MILLIS: u64 = 1000;
 
 const LOCAL_DOCS_README: &str = include_str!(concat!(env!("OUT_DIR"), "/docs/README.md"));
-const LOCAL_CLI_DOC: &str = include_str!(concat!(env!("OUT_DIR"), "/docs/community/cli.mdx"));
+const LOCAL_CLI_DOC: &str = include_str!(concat!(
+    env!("OUT_DIR"),
+    "/docs/community/cli/reference.mdx"
+));
+const LOCAL_CLI_INSTALL_DOC: &str =
+    include_str!(concat!(env!("OUT_DIR"), "/docs/community/cli/install.mdx"));
+const LOCAL_CLI_TELEMETRY_DOC: &str = include_str!(concat!(
+    env!("OUT_DIR"),
+    "/docs/community/cli/telemetry.mdx"
+));
 const LOCAL_MODEL_CONTEXT_PROTOCOL_DOC: &str = include_str!(concat!(
     env!("OUT_DIR"),
     "/docs/community/model-context-protocol.mdx"
@@ -31,10 +40,6 @@ const LOCAL_OSS_DOC: &str = include_str!(concat!(env!("OUT_DIR"), "/docs/communi
 const LOCAL_OSS_QUICKSTART_DOC: &str = include_str!(concat!(
     env!("OUT_DIR"),
     "/docs/community/oss-quickstart.mdx"
-));
-const LOCAL_PACKAGE_STRUCTURE_DOC: &str = include_str!(concat!(
-    env!("OUT_DIR"),
-    "/docs/community/package-structure.mdx"
 ));
 const LOCAL_WORKFLOW_REFERENCE_DOC: &str = include_str!(concat!(
     env!("OUT_DIR"),
@@ -99,9 +104,11 @@ const LOCAL_JSSG_SEMANTIC_ANALYSIS_DOC: &str = include_str!(concat!(
     "/docs/community/jssg/semantic-analysis.mdx"
 ));
 
-const CLI_DOC_URL: &str = "https://docs.codemod.com/community/cli.md";
+const CLI_DOC_URL: &str = "https://docs.codemod.com/community/cli/reference.md";
+const CLI_INSTALL_DOC_URL: &str = "https://docs.codemod.com/community/cli/install.md";
+const CLI_TELEMETRY_DOC_URL: &str = "https://docs.codemod.com/community/cli/telemetry.md";
 const OSS_QUICKSTART_DOC_URL: &str = "https://docs.codemod.com/community/oss-quickstart.md";
-const PACKAGE_STRUCTURE_DOC_URL: &str = "https://docs.codemod.com/community/package-structure.md";
+const WORKFLOW_INTRODUCTION_DOC_URL: &str = "https://docs.codemod.com/community/workflows.md";
 const WORKFLOW_REFERENCE_DOC_URL: &str =
     "https://docs.codemod.com/community/workflows/reference.md";
 const SHARDING_DOC_URL: &str = "https://docs.codemod.com/community/workflows/sharding.md";
@@ -388,7 +395,9 @@ fn resource_infos() -> &'static [CliResourceInfo] {
         CliResourceInfo {
             uri: "codemod-cli://instructions",
             name: "codemod-cli-instructions",
-            description: Some("Docs-backed CLI, package, and workflow guidance"),
+            description: Some(
+                "Docs for running Codemod packages: CLI commands and flags (workflow run/resume/status), plus linked package and workflow docs. Prefer for invoke, resume, status, and flag questions.",
+            ),
             mime_type: "text/markdown",
         },
         CliResourceInfo {
@@ -408,7 +417,9 @@ fn resource_infos() -> &'static [CliResourceInfo] {
         CliResourceInfo {
             uri: "codemod-creation-workflow://instructions",
             name: "codemod-creation-workflow-instructions",
-            description: Some("Docs-backed codemod creation guidance"),
+            description: Some(
+                "Docs for authoring Codemod packages: workflow.ts API (steps, callbacks, tasks), init/validate/test, and package layout. Prefer when writing or editing workflow steps and callbacks.",
+            ),
             mime_type: "text/markdown",
         },
         CliResourceInfo {
@@ -918,12 +929,20 @@ fn local_codemod_cli_docs_bundle() -> &'static str {
                 "Canonical Codemod CLI and Workflow Documentation",
                 &[
                     LocalDocSource {
-                        path: "docs/community/cli.mdx",
+                        path: "docs/community/cli/reference.mdx",
                         content: LOCAL_CLI_DOC,
                     },
                     LocalDocSource {
-                        path: "docs/community/package-structure.mdx",
-                        content: LOCAL_PACKAGE_STRUCTURE_DOC,
+                        path: "docs/community/cli/install.mdx",
+                        content: LOCAL_CLI_INSTALL_DOC,
+                    },
+                    LocalDocSource {
+                        path: "docs/community/cli/telemetry.mdx",
+                        content: LOCAL_CLI_TELEMETRY_DOC,
+                    },
+                    LocalDocSource {
+                        path: "docs/community/workflows.mdx",
+                        content: LOCAL_WORKFLOW_INTRODUCTION_DOC,
                     },
                     LocalDocSource {
                         path: "docs/community/workflows/reference.mdx",
@@ -960,8 +979,12 @@ fn local_codemod_troubleshooting_docs_bundle() -> &'static str {
                         content: LOCAL_MODEL_CONTEXT_PROTOCOL_DOC,
                     },
                     LocalDocSource {
-                        path: "docs/community/cli.mdx",
+                        path: "docs/community/cli/reference.mdx",
                         content: LOCAL_CLI_DOC,
+                    },
+                    LocalDocSource {
+                        path: "docs/community/cli/telemetry.mdx",
+                        content: LOCAL_CLI_TELEMETRY_DOC,
                     },
                     LocalDocSource {
                         path: "docs/community/oss-quickstart.mdx",
@@ -984,12 +1007,20 @@ fn local_codemod_creation_docs_bundle() -> &'static str {
                         content: LOCAL_OSS_QUICKSTART_DOC,
                     },
                     LocalDocSource {
-                        path: "docs/community/cli.mdx",
+                        path: "docs/community/cli/reference.mdx",
                         content: LOCAL_CLI_DOC,
                     },
                     LocalDocSource {
-                        path: "docs/community/package-structure.mdx",
-                        content: LOCAL_PACKAGE_STRUCTURE_DOC,
+                        path: "docs/community/cli/install.mdx",
+                        content: LOCAL_CLI_INSTALL_DOC,
+                    },
+                    LocalDocSource {
+                        path: "docs/community/cli/telemetry.mdx",
+                        content: LOCAL_CLI_TELEMETRY_DOC,
+                    },
+                    LocalDocSource {
+                        path: "docs/community/workflows.mdx",
+                        content: LOCAL_WORKFLOW_INTRODUCTION_DOC,
                     },
                     LocalDocSource {
                         path: "docs/community/workflows/reference.mdx",
@@ -1026,10 +1057,6 @@ fn local_codemod_maintainer_monorepo_docs_bundle() -> &'static str {
                     LocalDocSource {
                         path: "docs/community/workflows/reference.mdx",
                         content: LOCAL_WORKFLOW_REFERENCE_DOC,
-                    },
-                    LocalDocSource {
-                        path: "docs/community/package-structure.mdx",
-                        content: LOCAL_PACKAGE_STRUCTURE_DOC,
                     },
                 ],
             )
@@ -1411,7 +1438,9 @@ impl CodemodMcpServer {
                             "Canonical Codemod CLI and Workflow Documentation",
                             &[
                                 CLI_DOC_URL,
-                                PACKAGE_STRUCTURE_DOC_URL,
+                                CLI_INSTALL_DOC_URL,
+                                CLI_TELEMETRY_DOC_URL,
+                                WORKFLOW_INTRODUCTION_DOC_URL,
                                 WORKFLOW_REFERENCE_DOC_URL,
                             ],
                             fallback,
@@ -1455,7 +1484,9 @@ impl CodemodMcpServer {
                             &[
                                 OSS_QUICKSTART_DOC_URL,
                                 CLI_DOC_URL,
-                                PACKAGE_STRUCTURE_DOC_URL,
+                                CLI_INSTALL_DOC_URL,
+                                CLI_TELEMETRY_DOC_URL,
+                                WORKFLOW_INTRODUCTION_DOC_URL,
                                 WORKFLOW_REFERENCE_DOC_URL,
                                 JSSG_TESTING_DOC_URL,
                             ],
@@ -1849,8 +1880,11 @@ mod tests {
         assert!(content.contains(
             "These instructions are bundled from this release's local `docs/` directory."
         ));
-        assert!(content.contains("<!-- Local source: docs/community/cli.mdx -->"));
-        assert!(content.contains("CLI Command Reference"));
+        assert!(content.contains("<!-- Local source: docs/community/cli/reference.mdx -->"));
+        assert!(content.contains("<!-- Local source: docs/community/cli/install.mdx -->"));
+        assert!(content.contains("<!-- Local source: docs/community/cli/telemetry.mdx -->"));
+        assert!(content.contains("### `codemod ai`"));
+        assert!(content.contains("curl -fsSL https://codemod.com/install.sh | sh"));
     }
 
     #[tokio::test]
@@ -2063,11 +2097,15 @@ mod tests {
             .expect("expected runtime text content")
             .text
             .contains("Canonical JSSG Runtime Capabilities Documentation"));
-        assert!(troubleshooting.content[0]
+        let troubleshooting_text = troubleshooting.content[0]
             .as_text()
             .expect("expected troubleshooting text content")
             .text
-            .contains("Troubleshooting"));
+            .clone();
+        assert!(troubleshooting_text.contains("Troubleshooting"));
+        assert!(troubleshooting_text.contains("codemod telemetry off"));
+        assert!(troubleshooting_text
+            .contains("<!-- Local source: docs/community/cli/telemetry.mdx -->"));
         assert!(creation.content[0]
             .as_text()
             .expect("expected creation text content")

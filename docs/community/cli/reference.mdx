@@ -1,0 +1,1338 @@
+---
+title: "CLI command reference"
+sidebarTitle: "Command reference"
+description: "Commands and options for the Codemod CLI: agents, workflows, JSSG, init, publish, search, and cache."
+---
+
+import Experimental from "/snippets/experimental.mdx";
+
+Codemod CLI is accessible using the `npx codemod@next` command. Prefer `codemod workflow run` for packages and multi-step migrations; use `codemod jssg run` / `jssg test` while iterating on a single transform.
+
+This page is the **CLI command and flag reference**. For the `workflow.ts` authoring API (`step`, `forEachFile`, tasks, approvals in code), see the [Workflow Reference](/community/workflows/reference).
+
+The following commands and options are available:
+
+### `codemod ai`
+
+<Experimental />
+
+<Info>
+  In an interactive terminal, bare `npx codemod@next` opens a launcher that asks whether to create a package or run one from the registry. In non-interactive contexts, the CLI prints next steps and exits with status `1`.
+</Info>
+
+Manage Master Codemod Skill (MCS) lifecycle for supported harnesses.
+
+**`ai`**
+
+Install the `codemod` MCS skill package, configure Codemod MCP, and install the universal `/codemod` entrypoint where the harness supports it.
+
+```bash
+npx codemod@next ai [--harness <claude|goose|opencode|cursor|codex|auto>] [--project|--user] [--force] [--no-interactive] [--update-policy <manual|notify|auto-safe>] [--update-source <local|registry|URL>] [--require-signed-manifest|--allow-unsigned-manifest] [--format <logs|table|json|yaml>]
+```
+
+Interactive prompts are enabled by default in TTY sessions. Use `--no-interactive` to skip prompts and use flags/defaults directly.
+
+With `--harness auto` (the default), install first checks whether it is running inside a coding agent (Claude Code, Codex, Cursor, OpenCode, Goose or Antigravity) and sets up that agent. Otherwise it looks for an agent folder or config file in the project, such as `.claude`, `.cursor`, `.codex` or `opencode.json`, and prefers Claude Code when it finds several. If it finds neither, it sets up Claude Code and warns, so pass `--harness` to choose another agent. The output says which agent was set up and why, marks files that a re-run left unchanged as up to date, and ends with numbered next steps for that agent, such as approving the MCP server in Claude Code or trusting the folder in Codex.
+
+Along with skill files, install writes or updates a Codemod MCP server entry. Project installs (`--project`) write a portable launcher pinned to the CLI version that ran the install, so the config can be committed and used on other machines and checkouts:
+
+```json
+{
+  "mcpServers": {
+    "codemod": {
+      "command": "npx",
+      "args": ["-y", "codemod@<installing CLI version>", "mcp"]
+    }
+  }
+}
+```
+
+User installs (`--user`) stay on the current machine, so they launch the installed `codemod` executable directly. If the CLI itself was run through `npx`, its cached executable is temporary, so user installs fall back to `codemod` on `PATH` (outside the npx cache) or the same pinned `npx` launcher. Re-running `ai --project` repairs one known broken entry without `--force`: a project entry whose command is an absolute path to an executable inside npm's npx cache (`_npx`), which earlier releases wrote. Every other existing `codemod` entry is kept and reported as a conflict, including absolute paths outside the npx cache, older pinned `codemod@<version>` launchers, and all user-scope entries. Re-run with `--force` to replace it.
+
+Prerequisites for project installs:
+- The project MCP launcher needs Node.js and npm (`npx`) on every machine that uses the committed config. The first launch of a pinned version downloads it from the npm registry unless it is already in the npm cache.
+- If npm is not available, use `--user` with an installed `codemod` executable instead.
+- The Claude periodic update hook runs a POSIX shell script. Claude Code runs hook commands with `sh` on macOS and Linux and with Git Bash on Windows, so Windows machines need Git for Windows; the hook does not run under PowerShell.
+
+For Opencode, install writes `opencode.json` using the Opencode-specific `mcp` schema instead of `mcpServers`.
+
+MCP config paths by harness and scope:
+- `claude`: `./.mcp.json` (project), `~/.claude.json` (user, the same file `claude mcp add -s user` writes; other keys in it are kept)
+- `goose`: `./.goose/mcp.json` (project), `~/.config/goose/mcp.json` (user)
+- `opencode`: `./opencode.json` (project), `~/.config/opencode/opencode.json` (user)
+- `cursor`: `./.cursor/mcp.json` (project), `~/.cursor/mcp.json` (user)
+- `codex` (CLI + macOS app): `./.codex/config.toml` (project), `~/.codex/config.toml` (user) under `[mcp_servers.codemod]`
+
+If a conflicting Codemod MCP entry already exists, re-run with `--force` to overwrite it. For Opencode, Codemod leaves any legacy `./.opencode/mcp.json` or `~/.opencode/mcp.json` file in place to avoid deleting unrelated MCP servers.
+
+`ai` also upserts a managed Codemod discovery section in harness discovery guides (project root for `--project`, home directory for `--user`) without duplicating entries:
+- `claude`: `CLAUDE.md`
+- `goose`: `AGENTS.md` and `.goosehints`
+- `cursor`: `AGENTS.md`
+- `opencode`: `AGENTS.md`
+- `codex`: `AGENTS.md`
+`ai` also installs `/codemod` where the harness has a native command or workflow file surface:
+- `claude`: `./.claude/commands/codemod.md` (project), `~/.claude/commands/codemod.md` (user)
+- `goose`: `~/.config/goose/recipes/codemod.yaml` + `~/.config/goose/config.yaml` registration (user only)
+- `opencode`: `./.opencode/commands/codemod.md` (project), `~/.config/opencode/commands/codemod.md` (user)
+- `cursor`: `./.cursor/commands/codemod.md` (project), `~/.cursor/commands/codemod.md` (user)
+The installed `/codemod` command routes by intent:
+- create, scaffold, or refine codemods -> codemod authoring flow
+- search, run, or apply existing codemods -> registry discovery and execution flow
+
+The generated Codemod skill package includes these authored files:
+- `SKILL.md`: the main skill instructions and Codemod-specific authoring and execution defaults
+- `agents/openai.yaml`: the Codemod agent interface definition used by compatible harnesses
+- `commands/codemod.md`: the `/codemod` command routing rules for harnesses with a native command surface
+
+The installed skill also points users to CLI fallbacks when MCP is unavailable or blocked. The main user-reproducible commands are:
+- `npx codemod@next ai docs`: list docs resources exposed through the CLI
+- `npx codemod@next ai docs <resource-id>`: read a specific docs resource such as `codemod-cli`, `codemod-creation-workflow`, or `codemod-troubleshooting`
+- `npx codemod@next ai dump-ast <file>` or `npx codemod@next ai dump-ast --`: inspect AST shape for a file or stdin
+- `npx codemod@next ai node-types <language>`: inspect tree-sitter node kinds for a language
+- `npx codemod@next ai call validate_codemod_package --input '{"package_path":"."}'`: validate whether a codemod package still contains starter scaffold markers or other package-surface issues
+- `npx codemod@next ai feedback --category <category> --message <message>`: submit short anonymous platform feedback after consent is recorded
+
+`ai` also wires a periodic, cooldown-protected update check trigger:
+- `claude`: `hooks.SessionStart` command in `./.claude/settings.json` (project) or `~/.claude/settings.json` (user). The project hook runs `"$CLAUDE_PROJECT_DIR"/.claude/codemod/periodic-update/check-updates.sh`, so it keeps working after the project is cloned or moved. Re-running `ai` replaces a project hook that an earlier install wrote with an absolute runner path, including one written from a different checkout.
+  Only unmodified generated hooks with an unambiguous absolute runner command are migrated automatically. Commands containing whitespace (including old unquoted paths with spaces), quoting, arguments or shell syntax are preserved, as are hooks with custom matchers, timeouts or other fields. Review and remove obsolete preserved hooks manually when moving a checkout; install adds the portable hook without deleting those commands.
+- `cursor`: `hooks.afterAgentResponse` command in `./.cursor/hooks.json` (project) or `~/.cursor/hooks.json` (user)
+- `opencode`: plugin `codemod-periodic-update.js` in `./.opencode/plugins/` (project) or `~/.config/opencode/plugins/` (user), listening to `session.idle`
+- `goose`: managed `codemod-periodic-update` block in `./.goosehints` (project) or `~/.config/goose/.goosehints` (user) as fallback guidance
+- `codex`: `notify = ["sh", "<runner>"]` in `./.codex/config.toml` (project) or `~/.codex/config.toml` (user)
+Managed update policy is install-flag driven and shared by install-time reconciliation and periodic checks:
+- `--update-policy <manual|notify|auto-safe>` (default: `auto-safe`)
+- `--update-source <local|registry|URL>` (default: `registry`)
+- `--require-signed-manifest` or `--allow-unsigned-manifest` (optional override)
+  `--update-source` only accepts `local`, `registry`, or an absolute `http(s)` URL (legacy `registry:`/`url:` aliases are rejected).
+Project periodic runners use the same pinned `npx -y codemod@<installing CLI version>` launcher as project MCP, even when another global CLI version is installed. User runners retain their local executable/PATH fallback. Periodic runs enforce signed manifest verification via `--require-signed-manifest` in the generated runner command.
+After install, restart or reload your harness session so newly installed skills and command entrypoints are picked up.
+
+**`ai feedback`**
+
+Submit short anonymous platform feedback for Codemod AI, MCP, JSSG, workflows, docs, CLI, registry, or related surfaces. The command records anonymous feedback consent in the user-wide Codemod config, including the timestamp at which this OS user allowed feedback submission.
+
+```bash
+npx codemod@next ai feedback --category <category> --message <message>
+```
+
+Recommended categories are `jssg`, `workflow`, `ai-docs`, `mcp`, `cli`, `registry`, `package-validation`, and `other`.
+
+Examples:
+
+```bash
+npx codemod@next ai feedback --category jssg --message "I wish JSSG had clearer examples for multi-file transforms."
+npx codemod@next ai feedback --category ai-docs --message "The docs resource for runtime capabilities should explain which Node APIs are unavailable."
+```
+
+Feedback is anonymous. Do not include source code, secrets, auth tokens, private repository paths, user identity, or long transcripts in the message.
+
+**`ai update`**
+
+Run managed update reconciliation/apply through CLI (same policy engine used by periodic hooks).
+
+```bash
+npx codemod@next ai update [--harness <claude|goose|opencode|cursor|codex|auto>] [--project|--user] [--force] [--no-interactive] [--update-policy <manual|notify|auto-safe>] [--update-source <local|registry|URL>] [--require-signed-manifest|--allow-unsigned-manifest] [--format <logs|table|json|yaml>]
+```
+
+If managed install state is missing, `ai update` automatically falls back to an install flow and then applies update reconciliation.
+
+`ai` performs internal skill validation checks during install flow.
+
+**`ai list`**
+
+List installed Codemod skills for a harness.
+
+```bash
+npx codemod@next ai list [--harness <claude|goose|opencode|cursor|codex|auto>] [--format <logs|table|json|yaml>]
+```
+
+Use this command to inspect which Codemod-managed skills are already installed for a given harness before running `codemod ai` again or troubleshooting harness setup.
+
+**`ai dump-ast`**
+
+Dump AST nodes for a source file or stdin using the same parser surface exposed through Codemod MCP.
+
+```bash
+npx codemod@next ai dump-ast [FILE] [--language <language>] [--json]
+```
+
+- Omit `FILE` or pass `-` to read from stdin.
+- If you do not pass `--language`, the CLI infers it from the file extension when possible and otherwise defaults to `tsx` for stdin.
+
+```bash
+# Parse a file and print AST text
+npx codemod@next ai dump-ast ./src/component.tsx
+
+# Parse stdin as TypeScript and emit JSON
+cat ./src/index.ts | npx codemod@next ai dump-ast - --language typescript --json
+```
+
+**`ai node-types`**
+
+Print tree-sitter node types for a supported language.
+
+```bash
+npx codemod@next ai node-types <language> [--json]
+```
+
+```bash
+npx codemod@next ai node-types tsx
+npx codemod@next ai node-types python --json
+```
+
+**`ai docs`**
+
+List, read, or search Codemod AI documentation resources from the CLI.
+
+```bash
+npx codemod@next ai docs [query...] [--json]
+```
+
+- Run without a query to list available docs-backed resources.
+- Pass a resource name or URI to read it.
+- Pass a search phrase to search across available resources.
+
+```bash
+# List available docs resources
+npx codemod@next ai docs
+
+# Read one resource by name
+npx codemod@next ai docs codemod-cli-instructions
+
+# Search across docs-backed resources
+npx codemod@next ai docs semantic analysis
+```
+
+**`ai tools` and `ai tool`**
+
+Inspect MCP-equivalent tools exposed by the CLI.
+
+```bash
+npx codemod@next ai tools [--json]
+npx codemod@next ai tool <name> [--json]
+```
+
+- `ai tools` lists available tool names and descriptions.
+- `ai tool <name>` prints metadata and the JSON input schema for a single tool.
+
+**`ai call`**
+
+Call an MCP-equivalent tool directly from the CLI with JSON input.
+
+```bash
+npx codemod@next ai call <name> [--input <JSON|@path|- >]
+```
+
+- Omit `--input` to pass an empty object (`{}`).
+- Use `--input @request.json` to load input from a file.
+- Use `--input -` to read JSON input from stdin.
+
+```bash
+npx codemod@next ai call dump_ast --input '{"language":"tsx","source":"const x = 1;"}'
+```
+
+**`ai resources` and `ai resource`**
+
+Inspect and read MCP-equivalent resources exposed by the CLI.
+
+```bash
+npx codemod@next ai resources [--json]
+npx codemod@next ai resource <uri-or-name> [--json]
+```
+
+- `ai resources` lists the available resource names and URIs.
+- `ai resource` reads one resource by URI or resource name.
+
+### Package skill install (prompted from package run)
+
+<Experimental />
+
+Install a package skill from registry metadata into harness skill paths.
+The installer copies the authored skill directory recursively from the package (`agents/skill/<skill-name>/`), including any additional files you add (for example extra `.md` references).
+This flow also updates managed Codemod discovery hints in harness discovery guides (`CLAUDE.md` for Claude, `AGENTS.md` and `.goosehints` for Goose, `AGENTS.md` for Cursor/OpenCode/Codex) without duplication, then prompts you to restart/reload the harness session.
+
+```bash
+npx codemod@next <package-id>
+```
+
+In interactive TTY sessions, `npx codemod@next <package-id>` prompts for harness/scope/overwrite when installable skill behavior is available.
+
+<Info>
+  Behavior-aware package runtime:
+
+  - **Workflow-only package**: `npx codemod@next <package-id>` runs the workflow behavior.
+  - **Skill-only package**: `npx codemod@next <package-id>` does not run a no-op workflow. It returns install guidance and, in interactive terminals, can prompt to install the skill.
+  - **Workflow + skill package**: `npx codemod@next <package-id>` runs workflow behavior and can optionally prompt to install skill behavior after run completion.
+  - **Multi-workflow package**: when the package's `codemod.yaml` declares multiple workflows under `workflows:`, the default workflow runs unless you pass `--workflow <name>`. In an interactive terminal with no flag, the CLI shows a picker.
+</Info>
+
+**AI-native error codes**
+
+| Code | Exit | Meaning |
+| --- | --- | --- |
+| `E_SKILL_PACKAGE_NOT_FOUND` | `27` | Unknown package id / unresolved package version |
+| `E_SKILL_PACKAGE_INSTALL_FAILED` | `28` | Registry resolution, metadata parse, or install write failure |
+
+Example machine-readable failure (`--format json`):
+
+```json
+{
+  "ok": false,
+  "code": "E_SKILL_PACKAGE_NOT_FOUND",
+  "exit_code": 27,
+  "message": "Unknown skill package id: jest-to-vitestx",
+  "hint": "Run `codemod search <migration> --format json` to locate a valid package id."
+}
+```
+
+### `codemod proxy`
+
+<Experimental />
+
+Run a tool such as `grep`, `rg`, `ast-grep`, `cat` or `ls` on public GitHub repositories under `~/cgcode/github.com/<owner>/<repo>`, without cloning them. The proxy fetches what the tool is about to read from the Codemod Grep index, then runs the tool. Needs version 2.1.2 or later. See [Search GitHub without cloning](/community/proxy).
+
+```bash
+npx codemod proxy <COMMAND>...
+```
+
+<ResponseField name="<COMMAND>..." type="string">
+  The tool to run, with its own arguments, such as `grep -rn TODO ~/cgcode/github.com/honojs/hono`. Its output and exit code are the tool's own.
+</ResponseField>
+
+<ResponseField name="--hook <HARNESS>" type="string">
+  Answer a coding agent's tool hook instead of running a tool. Possible values: `claude` (also Codex), `cursor`, `gemini`, `opencode`. The hook blocks recognized edits under the mirror; unrecognized tool calls can still pass through, so it is not a full filesystem sandbox. The [cgcode plugin](https://github.com/codemod/codemod/tree/main/plugins/cgcode) sets this up for you.
+</ResponseField>
+
+<ResponseField name="CODEMOD_REPOS_DIR" type="environment variable">
+  The folder to use instead of `~/cgcode`.
+</ResponseField>
+
+<Accordion title="Examples">
+  List a repository:
+
+  ```bash
+  npx codemod proxy ls ~/cgcode/github.com/honojs/hono
+  ```
+
+  Search one repository:
+
+  ```bash
+  npx codemod proxy grep -rn "createMiddleware" ~/cgcode/github.com/honojs/hono/src
+  ```
+
+  Search every indexed repository:
+
+  ```bash
+  npx codemod proxy rg -l "fetchEventSource\(" ~/cgcode/github.com
+  ```
+</Accordion>
+
+### `codemod workflow`
+
+Manage and execute [Codemod packages](/community/workflows#package-structure).
+
+A Codemod package is a directory containing `workflow.ts` (or a legacy `workflow.yaml`) and transformation scripts. Workflows run durable steps using different engines (jssg, YAML ast-grep, shell commands, AI agents, etc.); every step is recorded so a run can be resumed.
+
+**When to use**:
+- ✅ Production codemods with multiple steps
+- ✅ Parameterized transformations
+- ✅ Multi-repo orchestration
+- ✅ Resuming long migrations
+
+**Learn more**: [Workflow Reference](/community/workflows/reference) (authoring API). Approvals and trust rules: [Approvals](/community/workflows/reference#approvals).
+
+Saved runs live under your data directory (`~/Library/Application Support/codemod/runs` on macOS). Set `CODEMOD_RUN_STORE_DIR` to store them elsewhere, or `CODEMOD_RUN_STORE=memory` to keep nothing. Dry runs are never saved.
+
+**`workflow run`**
+
+Run a complete Codemod package.
+
+- Use `npx codemod@next workflow run -w <path>` for local Codemod packages and directories
+- Use `npx codemod@next <package-name>` to run packages directly from the [Codemod Registry](https://app.codemod.com/registry)
+
+<CodeGroup>
+
+```bash Running a local workflow
+npx codemod@next workflow run -w <workflow.ts|workflow.yaml|directory>
+```
+
+```bash Running a workflow from Codemod Registry
+npx codemod@next <package-name>
+```
+
+</CodeGroup>
+
+A registry run (`npx codemod@next <package-name>`, or `npx codemod@next run <package-name>`) takes the same run flags as `workflow run`: `--target`, `--param`, `--dry-run`, `--approve`, `--managed-git`, `--allow-dirty`, `--allow-ai`, `--no-interactive`, `--install-skill`, `--agent`, `--model` and `--format`. It picks one of the package's workflows with `--workflow <NAME>` instead of `--workflow-name`.
+
+Package runs use the 2.0 engine by default. `codemod run --v1 <package>` (or `CODEMOD_V1=on`) is a deprecated [opt-in fallback to codemod 1.18.7](/community/workflows/migrate#running-a-package-with-codemod-1x) for eligible 1.x YAML packages.
+
+<ResponseField name="-w, --workflow <PATH>" type="string" required>
+  Path to a workflow file or a package directory. In a directory, the workflow declared in `codemod.yaml` runs, otherwise `workflow.ts`, otherwise `workflow.yaml`.
+</ResponseField>
+
+<ResponseField name="--dry-run" type="boolean">
+  Run every step without changing files. Later steps see what earlier steps would have changed, and the run ends by printing the diff of all of it (`run_diff` events with `--format jsonl`). Shell commands, HTTP requests (unless the step sets `dryRun: "perform"`), agents and skill installs are skipped, and the run is not saved.
+</ResponseField>
+
+<ResponseField name="--allow-dirty" type="boolean">
+  Let the run change a target that has uncommitted changes, or that is not in a git repository. Without it, the run checks just before it first changes the target: before a step writes, renames or deletes a file, and before a `shell` or `agent` step, a `workflow.yaml` `install-skill` step, or a git step with `--managed-git`. An interactive run asks; an unattended one fails that step and writes nothing. A run that only reads (a check or a report) is never stopped by uncommitted changes. Dry runs are not checked. `workflow resume` checks only a run that stopped before it first wrote (the changes a run made itself don't count); `workflow resume --allow-dirty` skips that.
+</ResponseField>
+
+<ResponseField name="--approve" type="boolean">
+  Give every approval the workflow asks for: `approval(...)` steps and manual nodes in `workflow.yaml`, and the steps that run or send something (shell commands, coding agents, HTTP requests, pull requests). Give only some kinds with `--approve=shell,http` (written with `=`; the kinds are `shell`, `agent`, `http`, `pull-request` and `approval`). Without it, an unattended run pauses at the first `approval(...)` and continues with `workflow resume --approve`. Trust rules for local vs registry packages, question ids, and reject vs pause: [Approvals](/community/workflows/reference#approvals).
+
+  ```bash
+  npx codemod@next workflow run -w ./my-codemod --approve --no-interactive
+  npx codemod@next @org/my-package@1.2.0 --approve --no-interactive
+  ```
+</ResponseField>
+
+<ResponseField name="--allow-ai" type="boolean">
+  <Experimental />
+
+  Let `ask()` from [`codemod/ai`](/community/workflows/reference#asking-about-files-with-ask) send files to the decision model, wherever each call is sent (System One unless configured otherwise). Without it, the first `ask()` call that runs asks you, naming the provider, host and model it would send files to, and asks again for each other destination a call resolves to. The launcher asks on its run screen. An unattended run fails at that call instead, before anything is sent, naming the destination and this flag. A workflow whose `ask()` never runs (a parameter turns it off) needs neither the flag nor a key. The provider's key comes from the environment (`TYPESAFE_API_KEY`, `OPENAI_API_KEY`); an interactive run without one asks for a key to use for that run only. `workflow resume` asks again.
+</ResponseField>
+
+<ResponseField name="--agent <ID>" type="string">
+  <Experimental />
+
+  The coding agent `agent(...)` steps use (`claude-code`, `codex`, ...). Defaults to the one saved in the launcher; without either, an interactive run asks when a step needs one.
+</ResponseField>
+
+<ResponseField name="--model <PROVIDER/MODEL>" type="string">
+  <Experimental />
+
+  The decision model `ask()` uses, e.g. `openai/gpt-6-luna`; a bare model name is System One's (`systemone/jev-latest`). It comes before the model saved in the launcher (`"decisionModel"` in the CLI's `config.json`) and the `DECISION_PROVIDER` / `DECISION_MODEL` variables; a `decision_model` in the package's `codemod.yaml`, or a model named in the `ask()` call, still comes first.
+</ResponseField>
+
+**The launcher (opt-in)**
+
+<Experimental />
+
+By default a run in a terminal prints plain lines and asks with plain prompts. With `CODEMOD_LAUNCHER=1`, `workflow run`, `codemod <package>` and `workflow resume` open a full-screen terminal UI instead. A new run starts on a setup screen (target, dry run, params, coding agent, decision model; your agent and model are saved for next time); then the screen shows the run's steps, logs and diffs, with approvals answered in place (`y` approves, `n` rejects, which ends the run, and `l` stops it there to resume later). After a dry run, `a` runs it for real. Even with `CODEMOD_LAUNCHER=1` it does not open with `--no-interactive`, `--format jsonl`, in CI, or when input or output is piped; those runs print the plain output.
+
+A run is unattended when you pass `--no-interactive`, when there is no terminal to ask on (input piped in), and when the `CI` environment variable is set (to anything but empty, `0` or `false`). When the CLI does ask, pressing Enter answers no: every question is about running or publishing something. See [Running in CI and from agents](/community/workflows/ci-and-agents).
+
+<ResponseField name="--managed-git" type="boolean">
+  <Experimental />
+
+  Let `branch`, `commit` and `pullRequest` steps (or `branch_name`, `commit` and `pull_request` in `workflow.yaml`) change the repository. Without it, those steps are recorded as skipped.
+</ResponseField>
+
+<ResponseField name="--format <text|jsonl>" type="string">
+  `jsonl` prints one JSON object per engine event (`run_started`, `step_started`, `step_progress`, `step_log`, `step_retrying`, `step_finished`, `run_finished`, ...) on stdout. `run_finished` has the run's `status`, its `error`, `failed_files` (how many files failed in all), and `partial_steps`: each step some files failed in, with its `position`, `label`, `failed_files` and `files` (how many it ran on).
+
+  If a `forEachFile` callback or a legacy `js-ast-grep` transform module cannot load, the step fails and its selected files count as failed. Syntax errors in target files are different: JSSG runs on the recovered syntax tree and logs a count in text output and in a JSONL `step_log` event without failing those files.
+
+  It also has `output`, what the workflow returned (or gave [`fail()`](/community/workflows/reference#failing-a-run-with-a-report)), dry runs included, and `steps`: every recorded step with its `position`, `label`, `status` and `result`. An `output` over 1 MiB as JSON is `null`, with `output_omitted: { bytes, limit }`; step results share another 1 MiB, and one that does not fit is `null` with `result_omitted`. A saved run has all of it in `workflow status --id <ID> --format json`.
+
+  ```json
+  {"event":"run_finished","run_id":"…","status":"failed","error":"1 check failed","failed_files":0,"partial_steps":[],
+   "output":{"checks":[{"id":"no-var","status":"fail"}]},
+   "steps":[{"position":0,"label":"Find var","status":"succeeded","result":{"outputs":["src/a.ts"]}}],"seq":5,"ts":"…"}
+  ```
+
+  Every event has `seq`, which counts up through the whole run, also across `workflow resume`, and `ts`. Step events carry `step`, the step's key (its position, or `"3/0"` for step 0 of the codemod that step 3 runs), and `parent` (`"3"` there, else `null`); `step_started` and `step_finished` also carry the step's `kind` (`forEachFile`, `approval`, `shell`, ...). `run_started` echoes the run's `target`, `params`, `dry_run` and `settings`. `run_log` (the workflow body's `console` output) has the `step` of the nested codemod it came from, or `null`. A real run reports each file a step changes as a `step_diff` event (`path`, `diff`, `additions`, `deletions`; a diff over 256 KiB is left out, with `diff_omitted`); a dry run reports `run_diff` at the end instead. The TypeScript types are in `codemod/protocol`; see [Drive codemod from a program](/community/workflows/control).
+
+  In text format, a run that returned something ends with `Output: <JSON>`, cut at 200 characters.
+
+  Experimental API notices go to stderr in text mode and appear as `experimental` events with an `api` field in JSONL mode. They are not part of `output`.
+</ResponseField>
+
+<ResponseField name="--control stdio" type="string">
+  Let another program drive the run: it reads the events on stdout and writes commands on stdin (`approve`, `reject`, `answer`, `stop`), one JSON object per line. The first line is a `hello` with the run's id. At an approval or an agent question the run waits for an answer instead of exiting, and a dry run waits too. Closing stdin pauses the run. Needs `--format jsonl`. See [Drive codemod from a program](/community/workflows/control).
+
+  ```bash
+  npx codemod@next workflow run -w workflow.ts --format jsonl --control stdio
+  ```
+</ResponseField>
+
+<ResponseField name="-t, --target <PATH>" type="string">
+  Target directory to run the workflow on.
+  
+  ```bash
+  # Specify a target directory
+  npx codemod@next workflow run -w ./my-codemod -t /abs/path/to/repo
+
+  # Specify a target directory
+  npx codemod@next @codemod/my-test-pkg -t /abs/path/to/repo
+  ```
+</ResponseField>
+
+<ResponseField name="--param <KEY=VALUE>" type="string">
+  Pass key=value pairs to your workflow. Parameters reach the workflow as `params` (and the jssg transforms of a `workflow.yaml` as `options.params`). See [Parameters](/community/workflows/reference#parameters).
+
+  A value that parses as JSON arrives as that value (`strict=true` is `true`, `level=4` is `4`), and anything else as text. A parameter your workflow's `Params` type declares as `string` (or as string literals) always arrives as text: `version=4` is `"4"`.
+
+  ```bash
+  # Single parameter:
+  npx codemod@next workflow run -w workflow.ts --param format=cjs
+  
+  # Multiple parameters:
+  npx codemod@next workflow run -w workflow.ts --param format=cjs --param strict=true
+  ```
+</ResponseField>
+
+<ResponseField name="--install-skill" type="boolean">
+  **Experimental.** In non-interactive runs, execute a `workflow.yaml`'s `install-skill` steps instead of skipping them.
+
+  ```bash
+  npx codemod@next workflow run -w workflow.yaml --no-interactive --install-skill
+  npx codemod@next <package-name> --no-interactive --install-skill
+  ```
+</ResponseField>
+
+<ResponseField name="--workflow-name <NAME>" type="string">
+  When the package directory's `codemod.yaml` declares multiple workflows under `workflows:`, pick which variant to run.
+
+  Without this flag, the entry marked `default: true` runs (or the first entry if none is flagged). When stdin/stdout are interactive and no flag is given, the CLI shows a picker.
+
+  ```bash
+  # Run a named workflow defined in the package's codemod.yaml
+  npx codemod@next workflow run -w ./my-codemod --workflow-name sharded
+  ```
+
+  Errors out if the name doesn't match any declared workflow, or if the source path is a workflow file (rather than a package directory) — in that case the file IS the workflow.
+</ResponseField>
+
+<ResponseField name="--llm-usage-output <PATH>" type="string">
+  Write provider-reported nested LLM usage for the current package run to a JSON file.
+
+  This output is only populated for LLM requests made by nested codemods during `npx codemod@next <package-name>` or other package-run flows. The file contains aggregated request counts by provider, model, outcome, and token-usage bucket, and it does not include prompts, API keys, or other request payload data.
+
+  ```bash
+  # Capture nested LLM usage while running a registry package
+  npx codemod@next @org/my-package --llm-usage-output ./artifacts/llm-usage.json
+
+  # Capture nested LLM usage for a local package run
+  npx codemod@next workflow run -w ./my-codemod --llm-usage-output ./artifacts/llm-usage.json
+  ```
+
+  The CLI creates parent directories as needed and overwrites the file with the current run's data.
+</ResponseField>
+
+#### Exit codes
+
+`workflow run`, `workflow resume` and `codemod <package>` exit with:
+
+| Code | Meaning |
+| ---- | ------- |
+| `0` | The run finished. |
+| `1` | The run failed, was paused (Ctrl-C), canceled, or rejected at an approval. Also: a dry run reached an approval nobody could answer (a dry run is not saved, so it cannot wait; pass `--approve`, or drive it with `--control stdio`). |
+| `2` | The run finished, but some files failed. The other files' changes were written (in a dry run, nothing was), and the output ends with how many failed. A resumed run counts the files that failed in steps it reused. Also: the workflow called [`fail()`](/community/workflows/reference#failing-a-run-with-a-report) (the run is `failed`, and keeps its output). |
+| `3` | The run needs input. It stopped at an unanswered approval (resume with `--approve <QUESTION_ID>`), or a resume needs a decision about a step that may already have run (use `--rerun-step <STEP_ID>` or `--skip-step <STEP_ID>`). |
+| other | The workflow called `fail(message, { exitCode })` with that code (1 to 125). A workflow that passes `3` exits like a waiting run: check `workflow status` to tell them apart. |
+
+See [Exit codes](/community/workflows/exit-codes) for how to read them in a script.
+
+#### `workflow resume`
+
+Continue a run that failed, was paused (Ctrl-C) or interrupted, or is waiting for approval. A run that was canceled or rejected is over: resuming it takes `--force`. Steps that already finished are not run again: their recorded results are reused, in the order the steps finished the first time. If you changed the workflow, steps you left alone keep their results wherever they now are in the file; a step you added or changed runs, also when it had finished before.
+
+The run continues with what it was started with: `--managed-git` and `--agent` carry over (a new `--agent` or `--model` wins), and flags you pass add to them. A run that another process is still executing cannot be resumed; wait for it or cancel it. One run at a time changes a repository: while a run executes (started or resumed), another run on the same repository (or the same directory, outside a git repository) fails at once, naming the running run and how to `workflow attach` to it or `workflow cancel` it. A run whose process was killed holds nothing: its lock goes with the process. A run started with `runWorkflow` in Node.js is resumed there, not here.
+
+Each run records the codemod version that ran it (`codemodVersion` in `workflow status --format json`). Function and `forEachFile` steps are matched by a hash of the code the CLI builds from them, which another version may build differently. When you resume a run another version made and some finished steps no longer match, `workflow resume` refuses and names the version and the steps: resume it with that version (`npx codemod@<version> workflow resume --id <ID>`), or pass `--force` to run those steps again.
+
+```bash
+npx codemod@next workflow resume --id <ID> [--approve [<QUESTION_ID>]] [--force] [--rerun-step <STEP_ID>] [--skip-step <STEP_ID>] [--param <KEY=VALUE>]
+```
+
+If the process stopped before saving the outcome of a shell, agent, git, pull request, HTTP, or nested codemod step, the step shows as `started`. Check what it already did before you resume. In a terminal, choose **Rerun** or **Skip**; in CI or with `--no-interactive`, the CLI exits `3` and prints the step's ID and the two flags. `--approve` and `--force` do not make this decision for you.
+
+- `--rerun-step <STEP_ID>` runs the step again. It can repeat changes or send the same request twice.
+- `--skip-step <STEP_ID>` does not run the step again or undo what it did. The step returns `null`, so the workflow must be able to continue without its result.
+
+Use the step's numeric position from `workflow status`. Repeat the flags to make a choice for each interrupted step.
+
+<ResponseField name="-i, --id <ID>" type="string" required>
+  Run ID, from `workflow list` or the end of a failed run's output.
+</ResponseField>
+
+<ResponseField name="--approve [QUESTION_ID]" type="string">
+  Without an id: give the approval the run is waiting for, and any later ones. `--trigger-all` is accepted as an alias. With an id, give only that approval; the run stops again at the next one. Question ids (`approval:<step>`, `shell:<step>`, …) and how to find them: [Approvals](/community/workflows/reference#approvals). A waiting run also shows the id in its last lines, as `question` in `workflow status`, and in `run_finished` with `--format jsonl`. Repeat `--approve` to give several.
+
+  ```bash
+  npx codemod@next workflow resume --id <ID> --approve approval:3 --no-interactive
+  ```
+</ResponseField>
+
+<ResponseField name="--param <KEY=VALUE>" type="string">
+  Give a [secret parameter](/community/workflows/reference#secret-parameters) again: a run doesn't store parameters marked secret, so a resume needs them. Other parameters keep the values the run started with. Repeat for more.
+</ResponseField>
+
+<ResponseField name="--force" type="boolean">
+  Continue a run that was canceled or rejected. Steps that finished keep their results; the step that was rejected asks again. Also continues a run another codemod version made whose finished function steps no longer match: those run again.
+</ResponseField>
+
+<ResponseField name="--allow-dirty" type="boolean">
+  For a run that stopped before it first wrote (for example at the check for uncommitted changes): write even if the target has uncommitted changes. A run that already wrote is not checked again.
+</ResponseField>
+
+<ResponseField name="--install-skill" type="boolean">
+  **Experimental.** In non-interactive resumes, execute pending `install-skill` steps.
+
+  ```bash
+  npx codemod@next workflow resume --id <ID> --approve --no-interactive --install-skill
+  ```
+</ResponseField>
+
+The run remembers its workflow file, target and parameters, so `-w` and `-t` are not needed.
+
+**`workflow validate`**
+
+Validate a workflow file.
+
+```bash
+npx codemod@next workflow validate -w <workflow.ts|workflow.yaml|directory>
+```
+
+`workflow validate` is capability-aware for codemod packages:
+
+- **Workflow-only** package: validates workflow behavior.
+- **Skill-only** package: validates workflow `install-skill` behavior plus authored skill layout (`agents/skill/<skill-name>/...`).
+- **Workflow + skill** package: validates both executable workflow and authored skill behavior.
+
+<ResponseField name="-w, --workflow <FILE>" type="string" required>
+  Path to workflow file or codemod package directory.
+</ResponseField>
+
+For `workflow.ts`, validation builds the workflow: it parses it and checks the `forEachFile` callback rules, reporting errors with file, line and column.
+
+For `workflow.yaml`:
+
+| Check                       | Ensures                                          |
+| --------------------------- | ------------------------------------------------ |
+| Parsing                     | The YAML matches the workflow spec               |
+| Unique IDs                  | Node and template IDs are unique                 |
+| Dependency validation       | Every `depends_on` exists and there are no cycles |
+| Template references         | All `template:` IDs exist                        |
+| Matrix validation           | Every matrix has `values` or `from_state`        |
+| Translation                 | The workflow translates to TypeScript that builds |
+
+It also lists features the translation drops (for example `state.schema`), refuses features 2.0 does not support yet (`runtime: docker`), and suggests `workflow upgrade`.
+
+<Info>
+  Why validate?
+
+  Validation catches issues before execution, saving time and preventing runtime errors.
+</Info>
+
+<Accordion title="Validation vs. Logical Correctness">
+  `workflow validate` checks that your workflow is well formed, but it cannot verify:
+
+  - **Logical correctness**: Whether your workflow does what you intend
+  - **Runtime behavior**: How your workflow behaves with real data
+  - **Dependencies**: Whether external files/scripts exist
+  - **State consistency**: Whether state updates are logically sound
+</Accordion>
+
+**`workflow upgrade`**
+
+Convert `workflow.yaml` files to `workflow.ts`.
+
+```bash
+npx codemod@next workflow upgrade [PATH] [--keep-yaml] [--dry-run] [--format jsonl]
+```
+
+In a package directory (the current directory by default), every YAML workflow declared in `codemod.yaml` (or a bare `workflow.yaml`) is converted to a `.ts` file next to it, `codemod.yaml` is updated to point at it, and the YAML file is removed. Features the conversion drops are listed as warnings and marked in the generated file with `// codemod upgrade:` comments.
+
+Run it in a directory that holds several packages, such as a monorepo of recipes, and every package below it is upgraded. Directories that start with `.`, `node_modules`, `target` and `dist` are skipped. Every package is checked before anything is written: if one can't be upgraded, the command lists each problem, writes nothing and exits with code `2`. Workflow files that are symbolic links are refused, and so are two workflows whose `.ts` files would differ only in letter case. Each transform the new `workflow.ts` imports is loaded once before anything is written; a package whose transform would not load stays on YAML, with the transform and the import named. The generated file starts with `` // Generated from workflow.yaml by `codemod workflow upgrade`. ``: while it does, its transforms keep 1.x `fs` reads.
+
+```bash
+npx codemod@next workflow upgrade .        # every package under the current directory
+```
+
+Transform files and their tests are not changed: `codemod jssg test` keeps working on them as before. To run fixtures through the whole workflow, add a [test file](/community/workflows/testing). The generated `workflow.ts` references the `codemod/workflow` types, so `tsc` checks it in any project that depends on `codemod`. If the nearest `package.json` does not, `upgrade` suggests adding it.
+
+<ResponseField name="--keep-yaml" type="boolean">
+  Keep the YAML files.
+</ResponseField>
+
+<ResponseField name="--dry-run" type="boolean">
+  Show the changes as a diff, without writing them.
+</ResponseField>
+
+<ResponseField name="--format" type="string">
+  `text` (default) or `jsonl`: the run's events, one JSON object per line, ending with `run_finished`, whose `output.upgraded` lists each package and file converted.
+</ResponseField>
+
+
+<ResponseField name="--allow-fs, --allow-fetch, --allow-child-process" type="boolean">
+  Deprecated, and do nothing: workflow callbacks no longer get capabilities. They are accepted with a warning. Declare network requests as `http()` steps and commands as `shell()` steps; callbacks read the target without a flag. See [Callbacks are pure](/community/workflows/reference#callbacks-are-pure).
+</ResponseField>
+
+<ResponseField name="--no-approve" type="boolean">
+  Leave manual approvals unanswered. A run that reaches one waits, and its fixture fails.
+</ResponseField>
+
+**`workflow status`**
+
+Show a run and each of its recorded steps.
+
+A run is `running`, `awaiting-approval`, `paused` (stopped with Ctrl-C or `stop`), `succeeded`, `failed`, `canceled` or `rejected`. `workflow resume` continues the first ones and a failed run; `canceled` and `rejected` are over (`--force` continues them anyway). A run shown as `interrupted` was still running when its process was killed: resume or cancel it.
+
+A step is `started`, `skipped`, `succeeded`, `partial`, `failed`, `canceled`, `awaiting-approval`, `rejected` or `waiting`. A `started` step needs a rerun or skip decision before resume; `canceled` and `awaiting-approval` steps run again when the run is resumed.
+
+```bash
+npx codemod@next workflow status -i <ID>
+npx codemod@next workflow status -i <ID> --format json
+```
+
+<ResponseField name="-i, --id <ID>" type="string" required>
+  Workflow run ID.
+</ResponseField>
+
+<ResponseField name="--format <text|json>" type="string">
+  `json` prints the run as one JSON object: `id`, `name`, `workflow`, `target`, `params`, `status`, `startedAt`, `endedAt`, `durationMs`, `awaiting` and `question` (what the approval it waits for asks, and its id), `error`, `output` (what the workflow returned or gave `fail()`), `exitCode` (from `fail()`, else `null`), `codemodVersion` (the version that last ran it, or `null` if the run didn't record one), `failedFiles`, and `steps`, each with `position`, `label`, `kind`, `status`, `error`, `result`, `finishedAt`, `durationMs`, `attempts` (how many times it ran, `1` unless it was retried) and `files` (`{ failed, total }` for a step that works on files: `forEachFile`, `astGrep`, a nested `codemod`; `null` for other steps).
+</ResponseField>
+
+**`workflow list`**
+
+List workflow runs. A run this version cannot read (a newer codemod wrote it) is listed as `unreadable (made by codemod <version>)`; use that version to see or resume it.
+
+```bash
+npx codemod@next workflow list [-l <LIMIT>] [--format json]
+```
+
+<ResponseField name="-l, --limit <LIMIT>" type="number">
+  Number of workflow runs to show. (default: 10)
+</ResponseField>
+
+<ResponseField name="--format <text|json>" type="string">
+  `json` prints an array of runs, most recent first, each as `workflow status --format json` shows it without `steps`. An unreadable run has only `id`, `status` (`"unreadable"`), `startedAt`, `codemodVersion` and `error`.
+</ResponseField>
+
+**`workflow cancel`**
+
+Cancel a workflow run. A run in progress, in this or another terminal, stops the step it is on (a shell command and what it started are terminated) and writes nothing more. Any other unfinished run (failed, paused, waiting for approval, or interrupted) is marked canceled. A canceled run is over: `workflow resume` refuses it unless you pass `--force`. To stop a run you mean to continue, press Ctrl-C instead: the run is `paused`.
+
+```bash
+npx codemod@next workflow cancel -i <ID>
+```
+
+<ResponseField name="-i, --id <ID>" type="string" required>
+  Workflow run ID.
+</ResponseField>
+
+**`workflow attach`**
+
+<Experimental />
+
+Print a run's events as `--format jsonl` does: a `hello` line, every event the run has had so far, then, while the run is executing (in another terminal or process), its events as they come. It ends when the run stops executing. Every run keeps its events in the run store (dry runs excepted), so this works for runs started in any format, finished ones included. It only watches: answering a run's questions takes its control channel, or `workflow resume`.
+
+```bash
+npx codemod@next workflow attach -i <ID> [--from-seq <SEQ>]
+```
+
+<ResponseField name="-i, --id <ID>" type="string" required>
+  Workflow run ID.
+</ResponseField>
+
+<ResponseField name="--from-seq <SEQ>" type="number">
+  Leave out the events numbered below `SEQ`: the ones you already have.
+</ResponseField>
+
+**`workflow inspect`**
+
+<Experimental />
+
+Describe a workflow without running it: what a setup form needs.
+
+```bash
+npx codemod@next workflow inspect -w <workflow.ts|workflow.yaml|directory> [--format json]
+```
+
+`json` prints `workflow`, `language`, `params` (each declared param's `name`, `type` as written, `optional`, `description` from its doc comment, and `default` from an `@default` tag), `modules` (what it imports), `capabilities` (always empty: callbacks get none), `requestedCapabilities` (what its `codemod.yaml` asks for, which is ignored), `uses` (whether it has `http`, `approval`, `agent`, `shell`, `git`, `codemod`, `install_skill` (a `workflow.yaml`'s `install-skill` steps), `wait` calls, and `ask`: whether it may call `ask` from `codemod/ai`, the check `--allow-ai` is for; `assess` is the same value, kept for programs that read it) and `steps`: each `step(...)` call in the source, with its `label` when it is a string and its `kind`. A step in a loop is listed once. If `inspect` can't tell which task the step will run from its source, its `kind` is `"dynamic"`; `inspect` does not evaluate the workflow to find out.
+
+**`workflow send`**
+
+<Experimental />
+
+Send an event to a workflow run. A [`waitForEvent`](/community/workflows/reference#waiting) step waiting for it continues with the event's data. If no step waits for it yet, or the run is not running, the event is kept until a step takes it, and `send` says so. A run that has succeeded, or was canceled or rejected, takes no more events.
+
+Events do not give approvals: `send` to a run that waits for an approval (and has no step waiting for that event) fails, and names the `workflow resume --approve <QUESTION_ID>` that gives it.
+
+```bash
+npx codemod@next workflow send <EVENT> -i <ID> [--data <JSON>]
+```
+
+<ResponseField name="EVENT" type="string" required>
+  The event's name, as the workflow's `waitForEvent(name)` has it: letters, digits, `.`, `_` or `-`.
+</ResponseField>
+
+<ResponseField name="-i, --id <ID>" type="string" required>
+  Workflow run ID.
+</ResponseField>
+
+<ResponseField name="--data <JSON>" type="string">
+  What the waiting step resolves to, as JSON. (default: `null`)
+</ResponseField>
+
+### `codemod jssg`
+
+Run [jssg (JS ast-grep)](/community/jssg) transforms directly without a workflow.
+
+jssg is the **primary transformation engine** for Codemod. These commands let you test jssg transforms quickly during development.
+
+**When to use**:
+- ✅ Quick testing of a single transform
+- ✅ Iterating on pattern matching
+- ✅ Development and debugging
+
+**When NOT to use**:
+- ❌ Multi-step transformations → use `codemod workflow`
+- ❌ Production deployments → use `codemod workflow` for orchestration
+
+Single transforms can receive parameters through repeated `--param KEY=VALUE` options.
+
+<Tip>
+  For production, run the change from a workflow as a `forEachFile` callback, inline or imported from its file. See [Workflow Reference: Imported callbacks](/community/workflows/reference#imported-callbacks).
+</Tip>
+
+**Learn more**: [jssg documentation](/community/jssg)
+
+<Steps>
+  <Step title="Write your codemod">
+    Create a JS/TS file that exports your codemod logic.
+  </Step>
+  <Step title="Run your codemod">
+    ```bash
+    npx codemod@next jssg run my-codemod.js --target ./src --language javascript
+    ```
+  </Step>
+  <Step title="Test your codemod">
+    Organize your tests as follows:
+
+    <Tree>
+      <Tree.Folder name="tests" defaultOpen>
+        <Tree.Folder name="simple-transform" defaultOpen>
+          <Tree.File name="input.js" />
+          <Tree.File name="expected.js" />
+        </Tree.Folder>
+        <Tree.Folder name="multi-file-case" defaultOpen>
+          <Tree.Folder name="input" defaultOpen>
+            <Tree.File name="file1.js" />
+            <Tree.File name="file2.js" />
+          </Tree.Folder>
+          <Tree.Folder name="expected" defaultOpen>
+            <Tree.File name="file1.js" />
+            <Tree.File name="file2.js" />
+          </Tree.Folder>
+        </Tree.Folder>
+      </Tree.Folder>
+    </Tree>
+
+    Use the `input/` + `expected/` layout when the codemod creates or deletes files. The runner compares the whole directory snapshot but still reports results per file.
+
+    Then run:
+
+    ```bash
+    npx codemod@next jssg test my-codemod.js --language javascript
+    ```
+  </Step>
+</Steps>
+
+**`jssg run`**
+
+Run a JS ast-grep (jssg) codemod.
+
+```bash
+npx codemod@next jssg run <codemod_file> --language <LANG> [--target <PATH>] [options]
+```
+
+<ResponseField name="codemod_file" type="string" required>
+  Path to the JS ast-grep (jssg) codemod file (JS/TS).
+</ResponseField>
+
+<ResponseField name="-t, --target <PATH>" type="string">
+  Target path to apply the codemod to (default: current directory).
+</ResponseField>
+
+<ResponseField name="--language <LANG>" type="string" required>
+  Target language (e.g., `javascript`, `typescript`, `python`, `java`, `cpp`, `php`, `kotlin`, `json`, `yaml`, `xml`, `toml`, etc.).
+</ResponseField>
+
+<ResponseField name="--param KEY=VALUE" type="string">
+  Pass a transform parameter. Repeat for multiple parameters. For file selection with `include`/`exclude` globs, use `forEachFile` in a workflow, whose `files` option takes them.
+</ResponseField>
+
+<ResponseField name="--max-threads <N>" type="number">
+  Maximum number of concurrent threads to use.
+</ResponseField>
+
+<ResponseField name="--dry-run" type="boolean">
+  Preview transform changes. This does not undo network requests or subprocess side effects when those capabilities are explicitly granted; see [Security & Capabilities](/community/jssg/security).
+</ResponseField>
+
+**`jssg test`**
+
+Test a JS ast-grep(jssg) codemod using before/after fixtures. Supports both single-file `input.*`/`expected.*` cases and directory snapshot fixtures using `input/` + `expected/`.
+
+```bash
+npx codemod@next jssg test <codemod_file> [test_directory] [options]
+```
+
+<ResponseField name="codemod_file" type="string" required>
+  Path to the JS ast-grep (jssg) codemod file, which is a JS/TS file.
+</ResponseField>
+
+<ResponseField name="--language" type="string" required>
+  Target language (e.g., `javascript`, `typescript`, `python`, `java`, `cpp`, `php`, `kotlin`, `json`, `yaml`, `xml`, `toml`, etc.).
+</ResponseField>
+
+<ResponseField name="test_directory" type="string">
+  Optional positional parent directory containing your test case subdirectories (default: `"tests"`). For example: `npx codemod@next jssg test ./transform.ts ./tests --language tsx`. Do not pass a specific test case subdirectory — use `--filter` instead.
+</ResponseField>
+
+<ResponseField name="--callback" type="boolean">
+  The file is a `forEachFile` callback (its default export is `(file) => ...`), not a transform. It runs on each input as a `forEachFile` step runs it; what it returns is snapshotted in `data.json`. See [Test a forEachFile callback](/community/jssg/testing#test-a-foreachfile-callback).
+</ResponseField>
+
+<ResponseField name="--filter" type="string">
+  A pattern to run only tests whose names match the filter. Single-file fixtures use the test case directory name. Directory snapshot fixtures are still reported per file, using names like `<fixture>_<relative-path>`.
+</ResponseField>
+
+<ResponseField name="--reporter" type="string">
+  The output format for test results. Can be `console`, `json`, or `terse`.
+</ResponseField>
+
+<ResponseField name="--verbose" type="boolean">
+  Show detailed output, including diffs for failed tests.
+</ResponseField>
+
+<ResponseField name="--context-lines" type="number">
+  The number of context lines to show in diffs (default: 3).
+</ResponseField>
+
+<ResponseField name="--ignore-whitespace" type="boolean">
+  Ignore whitespace differences when comparing test outputs (only applies to strict mode).
+</ResponseField>
+
+<ResponseField name="--strictness <LEVEL>" type="string">
+  Comparison strictness level (default: `strict`):
+  - `strict` - Exact string equality
+  - `cst` - Compare Concrete Syntax Trees (includes all tokens, preserves ordering)
+  - `ast` - Compare Abstract Syntax Trees (ignores formatting, preserves ordering)
+  - `loose` - Loose AST comparison (ignores formatting and ordering of unordered nodes like object properties, imports)
+
+  Supported languages: JavaScript, TypeScript, Python, Go, Rust, JSON.
+</ResponseField>
+
+<ResponseField name="--timeout" type="number">
+  Test timeout in seconds (default: 30).
+</ResponseField>
+
+<ResponseField name="--max-threads" type="number">
+  Maximum number of concurrent threads to use for running tests.
+</ResponseField>
+
+<ResponseField name="--sequential" type="boolean">
+  Run tests sequentially instead of in parallel.
+</ResponseField>
+
+<ResponseField name="--fail-fast" type="boolean">
+  Stop the test run on the first failure.
+</ResponseField>
+
+<ResponseField name="--update-snapshots, -u" type="boolean">
+  Create or update the `expected` files with the output of the codemod. For directory snapshot fixtures, this also creates missing expected files and removes stale ones. (`-u` is a shorthand for `--update-snapshots`)
+</ResponseField>
+
+<ResponseField name="--expect-errors" type="string">
+  A comma-separated list of test patterns that are expected to fail.
+</ResponseField>
+
+<ResponseField name="--watch" type="boolean">
+  Enable watch mode to automatically re-run tests when files change.
+</ResponseField>
+
+<AccordionGroup>
+  <Accordion title="When should I define a workflow instead?">
+    - When you need to chain multiple codemods or scripts.
+    - When you want manual review, approval steps, or CI/CD integration.
+    - When you want to use engines other than ast-grep (e.g., jscodeshift, YAML, or custom scripts).
+  </Accordion>
+  <Accordion title="Why ast-grep?">
+    ast-grep is extremely fast and robust for syntax-aware code transformations. We made it first-class in the CLI for the most common use case, but you can still use any engine via workflows.
+
+    jssg replicates the ast-grep NAPI, but with a few key differences:
+
+    - It's built into the CLI, so you can run it directly without needing to install it separately.
+    - It's built for speed and simplicity, making ast-grep codemods a first-class experience.
+  </Accordion>
+</AccordionGroup>
+
+---
+
+### `codemod init`
+
+Initialize a new Codemod package project.
+
+```bash
+npx codemod@next init [PATH] [options]
+```
+
+In interactive mode, `codemod init` prompts you to choose between a `jssg codemod`, `multi-step workflow`, or `agent skill codemod`. Without a terminal to ask on, or in CI, it behaves as `--no-interactive`: the values come from flags.
+
+An `ast-grep-js` or `hybrid` package keeps its workflow in `src/workflow.ts`, with its transform there as a [`forEachFile`](/community/workflows/reference#foreachfileselector-callback) callback that parses each file with `parse(file, { language })` and rewrites it. A `hybrid` package also has shell scripts in `src/scripts/`, which the workflow runs as ``shell`${import.meta.dirname}/scripts/setup.sh` ``, and ast-grep rules in `src/rules/`. Its tests are in `tests/workflow.test.ts`, which runs the workflow on each fixture in `tests/fixtures` with `node:test`; the `test` script runs them.
+
+You'll also be prompted to create a GitHub Actions publishing workflow. This generates `.github/workflows/publish.yml`:
+
+- **Single codemod repo**: Triggers on `v*` tags (e.g., `v1.0.0`)
+- **Monorepo**: Triggers on `*@v*` tags (e.g., `my-codemod@v1.0.0`) and extracts the codemod name
+
+Both workflows use [trusted publishers](/community/publishing#trusted-publishers) with OIDC for secure, passwordless publishing.
+
+[See the publishing guide](/community/publishing#complete-github-actions-workflow) for detailed workflow examples.
+
+<ResponseField name="[PATH]" type="string">
+  Project directory name.
+</ResponseField>
+
+<ResponseField name="--name <NAME>" type="string">
+  Project name (defaults to directory name).
+
+  Required in `--no-interactive` mode when the project name cannot be derived from `[PATH]` (for example, when `[PATH]` is `.`, `..`, or another path without a final directory component).
+</ResponseField>
+
+<ResponseField name="--project-type <PROJECT_TYPE>" type="string">
+  Workflow project type: `ast-grep-js` or `hybrid`.
+  Mutually exclusive with `--skill`.
+  
+  Required in `--no-interactive` mode for workflow packages.
+
+  <Accordion title="More package types (advanced)">
+    - `shell`: Shell script-based codemods
+    - `ast-grep-yaml`: YAML-based ast-grep codemods
+  </Accordion>
+</ResponseField>
+
+<ResponseField name="--skill" type="boolean">
+  **Experimental.** Scaffold a skill-only package with a workflow-first template (`workflow.yaml` with an `install-skill` step) and authored files under `agents/skill/<skill-name>/`.
+
+  The generated `SKILL.md` uses the authored package skill markers:
+  - `codemod-compatibility: skill-package-v1`
+  - `codemod-skill-version: 0.1.0`
+  
+  Mutually exclusive with `--project-type`.
+</ResponseField>
+
+<ResponseField name="--package-manager <PACKAGE_MANAGER>" type="string">
+  Package manager.
+  
+  Required in `--no-interactive` mode for `ast-grep-js`, `hybrid`, and `--workspace`.
+</ResponseField>
+
+<ResponseField name="--language <LANGUAGE>" type="string">
+  Target language.
+
+  Required in `--no-interactive` mode.
+</ResponseField>
+
+<ResponseField name="--description <DESCRIPTION>" type="string">
+  Project description.
+  
+  Required in `--no-interactive` mode.
+</ResponseField>
+
+<ResponseField name="--author <AUTHOR>" type="string">
+  Author name and email.
+  
+  Required in `--no-interactive` mode.
+</ResponseField>
+
+<ResponseField name="--license <LICENSE>" type="string">
+  License.
+  
+  Required in `--no-interactive` mode.
+</ResponseField>
+
+<ResponseField name="--git-repository-url <URL>" type="string">
+  Git repository URL stored as `repository` in `codemod.yaml`.
+</ResponseField>
+
+<ResponseField name="--private" type="boolean">
+  Make package private.
+</ResponseField>
+
+<ResponseField name="--force" type="boolean">
+  Overwrite existing files.
+</ResponseField>
+
+<ResponseField name="--no-interactive" type="boolean">
+  Use defaults without prompts.
+  In this mode, pass the values that would normally come from prompts.
+</ResponseField>
+
+### `codemod login`
+
+Login to a registry.
+
+```bash
+npx codemod@next login [--api-key <API_KEY>] [--registry <REGISTRY>] [--scope <SCOPE>] [--format json]
+```
+
+<ResponseField name="--api-key <API_KEY>" type="string">
+  Authenticate using an API key. Skips the browser login & is ideal for CI.
+</ResponseField>
+
+In CI or without an interactive terminal, `login` uses existing valid credentials or requires
+`--api-key`. If neither is available, it exits `1` without opening a browser.
+
+<ResponseField name="--registry <REGISTRY>" type="string">
+  Registry URL.
+</ResponseField>
+
+<ResponseField name="--scope <SCOPE>" type="string">
+  Organization or user scope for publishing.
+</ResponseField>
+
+<ResponseField name="--format json" type="string">
+  Print one JSON object with `registry`, `logged_in`, and `user` to stdout. If you need an API
+  key to proceed, `logged_in` is `false` and `user` is `null`. Credentials are not printed.
+</ResponseField>
+
+<Tip>
+  Need a key? Generate one in the Codemod app [here ->](https://app.codemod.com/api-keys).
+</Tip>
+
+### `codemod logout`
+
+Logout from a registry.
+
+```bash
+npx codemod@next logout [--registry <REGISTRY>] [--all]
+```
+
+<ResponseField name="--registry <REGISTRY>" type="string">
+  Registry URL to logout from.
+</ResponseField>
+
+<ResponseField name="--all" type="boolean">
+  Logout from all registries.
+</ResponseField>
+
+### `codemod whoami`
+
+Show current authentication status.
+
+```bash
+npx codemod@next whoami [--registry <REGISTRY>] [--detailed] [--format json]
+```
+
+<ResponseField name="--registry <REGISTRY>" type="string">
+  Registry URL to check.
+</ResponseField>
+
+<ResponseField name="--detailed" type="boolean">
+  Show detailed information including token scopes.
+</ResponseField>
+
+<ResponseField name="--format json" type="string">
+  Print `registry`, `logged_in`, and `user`. When signed out, `logged_in` is `false`, `user`
+  is `null`, and the exit code is `1`. With `--detailed`, a signed-in result also includes
+  `token` metadata, never access or refresh token values.
+</ResponseField>
+
+### `codemod publish`
+
+Publish a Codemod package to a registry.
+
+```bash
+npx codemod@next publish [PATH] [--format json]
+```
+
+What `.gitignore` files in the package ignore is not published, nested ones included, and neither are `node_modules` and `.git` directories at any depth. A `workflow.ts`, and each callback and shard function it imports from its own file, is bundled with what it imports from npm packages; the modules the CLI provides (`codemod/workflow`, `codemod/ast-grep`, `fs`, ...) stay imports, and so do the workflow's imports of its callbacks, which the modules the build extracts import. YAML files it imports (ast-grep rules) are published as they are, and stay imports. A workflow that names a file by path where a callback or rules go does not build, so it does not publish: see [Imported callbacks](/community/workflows/reference#imported-callbacks).
+
+<ResponseField name="[PATH]" type="string">
+  Path to codemod directory (defaults to current directory).
+</ResponseField>
+
+<ResponseField name="--format json" type="string">
+  Print one JSON object with `success`, `registry`, `tag`, and `package` after a successful
+  upload. On failure, read stderr and check the nonzero exit code.
+</ResponseField>
+
+<Info>
+  Package metadata (name, version, access level, etc.) is read from `codemod.yaml`. See [Package Structure](/community/workflows#package-metadata-codemod-yaml) for configuration options.
+</Info>
+
+<Card title="Publishing Guide" icon="upload" href="/community/publishing">
+  Learn about all publishing methods including API keys, trusted publishers (OIDC), and CI/CD setup.
+</Card>
+
+### `codemod unpublish`
+
+Remove a package or selected version from the registry.
+
+```bash
+npx codemod@next unpublish <PACKAGE> [options]
+```
+
+<ResponseField name="<PACKAGE>" type="string" required>
+  Package name (e.g., `@org/my-codemod` or `my-codemod`).
+</ResponseField>
+
+<ResponseField name="--version <VERSION>" type="string">
+  Specific semver to unpublish. Requires confirmation.
+</ResponseField>
+
+<ResponseField name="--force" type="boolean">
+  Unpublish **all** versions (irreversible). Confirmation required.
+</ResponseField>
+
+<ResponseField name="--registry <REGISTRY>" type="string">
+  Target registry URL.
+</ResponseField>
+
+<ResponseField name="--dry-run" type="boolean">
+  Show what would be removed without actually unpublishing.
+</ResponseField>
+
+<ResponseField name="--yes, -y" type="boolean">
+  Unpublish without asking for confirmation. Without a terminal to ask on (in CI, or with input piped in), `unpublish` refuses to run unless you pass it.
+</ResponseField>
+
+<Tip>
+  In a terminal, the CLI asks for confirmation when `--version` or `--force` is used, unless you pass `--yes`.
+</Tip>
+
+<Accordion title="Examples">
+  ```bash
+  # Preview removal of a single version
+  npx codemod@next unpublish my-codemod --version 0.1.0 --dry-run
+  
+  # Remove a single version (will prompt)
+  npx codemod@next unpublish my-codemod --version 0.1.0
+  
+  # Remove all versions (will prompt)
+  npx codemod@next unpublish my-codemod --force
+
+  # Remove a single version from a script or CI job (no prompt)
+  npx codemod@next unpublish my-codemod --version 0.1.0 --yes
+  
+  # Unpublish from a custom registry
+  npx codemod@next unpublish my-codemod --force --registry https://registry.example.com
+  ```
+</Accordion>
+
+### `codemod search`
+
+Search for packages in the registry.
+
+```bash
+npx codemod@next search [OPTIONS] [QUERY]
+```
+
+<ResponseField name="[QUERY]" type="string">
+  Search query
+</ResponseField>
+
+<ResponseField name="--language <LANGUAGE>" type="string">
+  Filter by programming language
+</ResponseField>
+
+<ResponseField name="--framework <FRAMEWORK>" type="string">
+  Filter by framework
+</ResponseField>
+
+<ResponseField name="--category <CATEGORY>" type="string">
+  Filter by category
+</ResponseField>
+
+<ResponseField name="--size <SIZE>" type="number">
+  Number of results to return (default: 20)
+</ResponseField>
+
+<ResponseField name="--from <FROM>" type="number">
+  Pagination offset (default: 0)
+</ResponseField>
+
+<ResponseField name="--scope <SCOPE>" type="string">
+  Filter by organization scope
+</ResponseField>
+
+<ResponseField name="--registry <REGISTRY>" type="string">
+  Registry URL
+</ResponseField>
+
+<ResponseField name="--format <FORMAT>" type="string">
+  Output format (default: table). Possible values: table, json, yaml
+</ResponseField>
+
+<Accordion title="Examples">
+  Search for codemods related to React:
+
+  ```bash
+  npx codemod@next search react
+  ```
+
+  Filter by language and category:
+
+  ```bash
+  npx codemod@next search --language typescript --category migration
+  ```
+
+  Get results in JSON format:
+
+  ```bash
+  npx codemod@next search --format json next
+  ```
+</Accordion>
+
+### `codemod cache`
+
+Manage the local package cache for Codemod packages.
+
+**`cache info`**
+
+Show cache information and statistics.
+
+```bash
+npx codemod@next cache info
+```
+
+**`cache list`**
+
+List cached packages.
+
+```bash
+npx codemod@next cache list [--detailed]
+```
+
+<ResponseField name="--detailed" type="boolean">
+  Show package details.
+</ResponseField>
+
+**`cache clear`**
+
+Clear cache for a specific package, or all packages.
+
+```bash
+npx codemod@next cache clear [PACKAGE] [--all]
+```
+
+<ResponseField name="[PACKAGE]" type="string">
+  Package name (e.g., `@org/package` or `package`).
+</ResponseField>
+
+<ResponseField name="--all" type="boolean">
+  Clear all cached packages.
+</ResponseField>
+
+**`cache prune`**
+
+Prune old or unused cache entries.
+
+```bash
+npx codemod@next cache prune [--max-age <MAX_AGE>] [--dry-run]
+```
+
+<ResponseField name="--max-age <MAX_AGE>" type="number">
+  Maximum age in days to keep (default: 30).
+</ResponseField>
+
+<ResponseField name="--dry-run" type="boolean">
+  Dry run - show what would be removed.
+</ResponseField>

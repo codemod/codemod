@@ -90,7 +90,7 @@ The first stable 2.0 release. These are the changes since 2.0.0-alpha.11.
             path: ./agents/skill/my-skill/SKILL.md
   ```
 
-  Point `workflow` in `codemod.yaml` at it, or list it as a second entry under `workflows` next to your `workflow.ts`. See [Package skills](/community/package-structure#package-skills).
+  Point `workflow` in `codemod.yaml` at it, or list it as a second entry under `workflows` next to your `workflow.ts`. See [Package skills](/community/workflows#package-skills).
 
 - **Node.js built-in modules a workflow can't use are a build error.** Workflow code gets the pure built-ins; steps and callbacks also get `crypto`, `os`, `perf_hooks`, `tty`, `module` and `console`. Importing any other `node:` module (`node:http`, `node:https`, `node:net`, `node:worker_threads`, `node:stream`, ...) fails the build with a hint pointing at `http()`, `sleep()` or `shell()`. Before, the build allowed some of them in steps and callbacks while the CLI failed to load them, and `codemod/testing` on Node.js let them run, so a workflow could pass its tests and fail in the CLI. On Node.js, `import()` of one fails the same way.
 - **A plain terminal asks manual approvals as the launcher does:** Decide later (the default), Approve or Reject. Before, "No" meant "decide later" in a terminal and "reject" in the launcher.
@@ -207,7 +207,7 @@ npx codemod@2.0.0-alpha.11 --version   # codemod 2.0.0-alpha.11
 <Update label="2.0.0-alpha.10" description="November 26, 2026">
 **Breaking changes**
 
-- **A run waiting for an approval exits `3`**. Before, `workflow run --no-interactive` (and `workflow resume`, `codemod <package>`) exited `0` when the run stopped at an approval, so a CI job passed with the migration half done. Now it exits `3`, apart from `1` (failed) and `2` (failed files, `fail()`), and ends with the command that continues it. See [exit codes](/community/cli#exit-codes).
+- **A run waiting for an approval exits `3`**. Before, `workflow run --no-interactive` (and `workflow resume`, `codemod <package>`) exited `0` when the run stopped at an approval, so a CI job passed with the migration half done. Now it exits `3`, apart from `1` (failed) and `2` (failed files, `fail()`), and ends with the command that continues it. See [exit codes](/community/cli/reference#exit-codes).
 
   ```
   Waiting for approval: Go on?

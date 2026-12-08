@@ -15,6 +15,18 @@ Docs are Mintlify MDX. Follow the existing navigation in `docs/docs.json` and th
   to its frontmatter so the sidebar shows the badge. Don't decide what is experimental in a docs change.
 - Verify code snippets against current CLI names and package paths.
 
+## Community docs ownership (CLI vs Workflow)
+
+Keep these references MECE. Cross-link; do not copy full prose into both pages.
+
+| Page | Owns |
+|------|------|
+| `community/cli/reference` | CLI commands and flags (`codemod workflow run/resume/…`), launcher, brief exit codes |
+| `community/workflows/reference` | `workflow.ts` authoring API (`codemod/workflow`, `codemod/git`, `codemod/ai`, …) |
+| `community/workflows/exit-codes` | Script-oriented exit-code detail |
+
+Bridging behavior (approval trust model, resume rematch *why*) has one prose home—usually Workflow reference for author semantics, CLI for flag signatures—and a short pointer from the other. Do not reintroduce full flag catalogs in Workflow reference or full API dumps in CLI reference.
+
 ## Mintlify vs Wish skill-docs (MECE)
 
 This tree is **human product documentation** only.

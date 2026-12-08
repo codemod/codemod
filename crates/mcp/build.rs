@@ -4,11 +4,12 @@ use std::path::PathBuf;
 
 const DOCS: &[&str] = &[
     "README.md",
-    "community/cli.mdx",
+    "community/cli/reference.mdx",
+    "community/cli/install.mdx",
+    "community/cli/telemetry.mdx",
     "community/model-context-protocol.mdx",
     "community/oss.mdx",
     "community/oss-quickstart.mdx",
-    "community/package-structure.mdx",
     "community/workflows.mdx",
     "community/workflows/reference.mdx",
     "community/workflows/sharding.mdx",
