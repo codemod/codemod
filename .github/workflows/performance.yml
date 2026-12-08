@@ -75,6 +75,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: perf-release-cli
+          # Only the main warm job writes; PR saves create duplicates that
+          # crowd out Windows caches under the repo limit.
+          save-if: false
           cache-on-failure: true
       - name: Install build dependencies
         run: |

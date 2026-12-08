@@ -67,6 +67,9 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rust-lint
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo clippy --tests --no-deps -- -D warnings
 
   rust-format:
@@ -88,6 +91,9 @@ jobs:
         with:
           components: rustfmt
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rust-format
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --check
 
   js-lint:
@@ -188,6 +194,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         id: toolchain
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rust-test
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Run tests
         run: cargo test
       - name: Check schema generation

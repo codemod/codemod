@@ -47,8 +47,14 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
+      # Seeded on main; PRs restore from base/default and must not write
+      # PR-scoped caches (those thrash the 10GB repo limit and evict Windows).
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-jssg
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
 
       - name: Run Windows CLI bundling tests
         shell: pwsh

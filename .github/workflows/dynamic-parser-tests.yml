@@ -45,6 +45,10 @@ jobs:
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dynamic-parser
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
 
       - name: Run dynamic parser tests
         run: cargo test -p tree-sitter-loader -- --ignored --nocapture
