@@ -25,12 +25,11 @@ npx codemod@next @org/my-package --target . --no-interactive
 
 What changes without a person:
 
-- **Approvals don't block.** A run that reaches an `approval(...)` step stops there, saves itself and exits. The exit code is `3`. Pass `--approve` to give every approval up front.
-- **Your own workflow runs its steps; a registry package's need `--approve`.** `shell(...)`, `agent(...)`, `http(...)` and `pullRequest(...)` steps ask a person first. With nobody to ask, a workflow file or local directory you run yourself (`workflow run -w <file>`, `codemod run ./dir`) is trusted and goes ahead. A package from the registry is not: the step fails, naming itself and the flag. That also holds for a registry package your own workflow nests with `codemod(...)`. Read what the package runs (`codemod workflow inspect`, or its source), then pass `--approve`, or only the kinds it needs, such as `--approve=shell,http`: its commands run with the job's permissions and environment, secrets included.
+- **Approvals don't block.** A run that reaches an `approval(...)` step stops there, saves itself and exits with code `3`. Pass `--approve` (or `--approve=shell,http`, …) up front. Trust rules for your own workflow vs a registry package, question ids, and reject vs pause live under [Approvals](/community/workflows/reference#approvals).
 - **A target with uncommitted changes fails the run at its first write**, before anything is written. Commit first, or pass `--allow-dirty`. A run that only reads isn't stopped.
 - **Capabilities are not granted.** A step that needs one the run wasn't given fails. Grant them with `--allow-fs` or `--allow-child-process`, or in the package's `codemod.yaml`.
 
-Check the result with the [exit code](/community/workflows/exit-codes): `0` finished, `1` failed or stopped, `2` finished with failed files or `fail()`, `3` waiting at an approval.
+Check the result with the [exit code](/community/workflows/exit-codes).
 
 ### A GitHub Actions job
 

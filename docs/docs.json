@@ -47,7 +47,6 @@
                   "community/cli/reference"
                 ]
               },
-              "community/api-stability",
               {
                 "group": "Workflows",
                 "root": "community/workflows",
@@ -58,24 +57,45 @@
                       "community/workflows/tutorials/first-workflow",
                       "community/workflows/getting-started",
                       "community/workflows/tutorials/approvals-and-ci",
-                      "community/workflows/tutorials/upgrade-a-1x-package",
-                      "community/workflows/tutorials/semantic-rename",
-                      "community/workflows/tutorials/reports"
+                      "community/workflows/tutorials/reports",
+                      "community/workflows/tutorials/semantic-rename"
                     ]
                   },
-                  "community/workflows/reference",
-                  "community/workflows/testing",
-                  "community/workflows/ci-and-agents",
-                  "community/workflows/exit-codes",
-                  "community/workflows/node",
-                  "community/workflows/control",
-                  "community/workflows/upgrade-from-1x",
-                  "community/workflows/migrate",
-                  "community/workflows/ai-harness-rig",
-                  "community/workflows/sharding",
-                  "community/workflows/dependencies",
-                  "community/workflows/yaml",
-                  "community/workflows/changelog"
+                  {
+                    "group": "Authoring",
+                    "pages": [
+                      "community/workflows/reference",
+                      "community/workflows/testing",
+                      "community/workflows/package"
+                    ]
+                  },
+                  {
+                    "group": "Running and automation",
+                    "pages": [
+                      "community/workflows/ci-and-agents",
+                      "community/workflows/exit-codes",
+                      "community/workflows/control"
+                    ]
+                  },
+                  {
+                    "group": "Migration and legacy",
+                    "pages": [
+                      "community/workflows/upgrade-from-1x",
+                      "community/workflows/migrate",
+                      "community/workflows/tutorials/upgrade-a-1x-package",
+                      "community/workflows/yaml",
+                      "community/workflows/changelog"
+                    ]
+                  },
+                  {
+                    "group": "Advanced",
+                    "pages": [
+                      "community/workflows/sharding",
+                      "community/workflows/dependencies",
+                      "community/workflows/node",
+                      "community/workflows/ai-harness-rig"
+                    ]
+                  }
                 ]
               },
               {
@@ -246,11 +266,11 @@
     },
     {
       "source": "/package-structure",
-      "destination": "/community/workflows"
+      "destination": "/community/workflows/package"
     },
     {
       "source": "/package-structure.md",
-      "destination": "/community/workflows.md"
+      "destination": "/community/workflows/package"
     },
     {
       "source": "/publishing",
@@ -614,7 +634,7 @@
     },
     {
       "source": "/cli/packages/package-structure",
-      "destination": "/community/workflows"
+      "destination": "/community/workflows/package"
     },
     {
       "source": "/workflows/quickstart",
@@ -646,7 +666,7 @@
     },
     {
       "source": "/cli/workflows/package-structure",
-      "destination": "/community/workflows"
+      "destination": "/community/workflows/package"
     },
     {
       "source": "/cli/workflows/building-workflows",
@@ -666,7 +686,7 @@
     },
     {
       "source": "/building-codemods/package-requirements",
-      "destination": "/community/workflows"
+      "destination": "/community/workflows/package"
     },
     {
       "source": "/building-codemods/codemod2",
@@ -690,11 +710,11 @@
     },
     {
       "source": "/community/package-structure",
-      "destination": "/community/workflows"
+      "destination": "/community/workflows/package"
     },
     {
       "source": "/community/package-structure.md",
-      "destination": "/community/workflows.md"
+      "destination": "/community/workflows/package"
     }
   ],
   "contextual": {

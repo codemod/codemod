@@ -330,7 +330,7 @@ npx codemod proxy <COMMAND>...
 
 ### `codemod workflow`
 
-Manage and execute [Codemod packages](/community/workflows#package-structure).
+Manage and execute [Codemod packages](/community/workflows/package).
 
 A Codemod package is a directory containing `workflow.ts` (or a legacy `workflow.yaml`) and transformation scripts. Workflows run durable steps using different engines (jssg, YAML ast-grep, shell commands, AI agents, etc.); every step is recorded so a run can be resumed.
 
@@ -342,7 +342,7 @@ A Codemod package is a directory containing `workflow.ts` (or a legacy `workflow
 
 **Learn more**: [Workflow Reference](/community/workflows/reference) (authoring API). Approvals and trust rules: [Approvals](/community/workflows/reference#approvals).
 
-Saved runs live under your data directory (`~/Library/Application Support/codemod/runs` on macOS). Set `CODEMOD_RUN_STORE_DIR` to store them elsewhere, or `CODEMOD_RUN_STORE=memory` to keep nothing. Dry runs are never saved.
+Saved runs live under your data directory (`~/Library/Application Support/codemod/runs` on macOS). Set `CODEMOD_RUN_STORE_DIR` to store them elsewhere, or `CODEMOD_RUN_STORE=memory` to keep nothing. Dry runs are never saved. The layout of those files is internal: Codemod can read the store across releases in the same major version, but depend on the CLI and its JSON output rather than reading the files directly.
 
 **`workflow run`**
 
@@ -514,17 +514,7 @@ A run is unattended when you pass `--no-interactive`, when there is no terminal 
 
 #### Exit codes
 
-`workflow run`, `workflow resume` and `codemod <package>` exit with:
-
-| Code | Meaning |
-| ---- | ------- |
-| `0` | The run finished. |
-| `1` | The run failed, was paused (Ctrl-C), canceled, or rejected at an approval. Also: a dry run reached an approval nobody could answer (a dry run is not saved, so it cannot wait; pass `--approve`, or drive it with `--control stdio`). |
-| `2` | The run finished, but some files failed. The other files' changes were written (in a dry run, nothing was), and the output ends with how many failed. A resumed run counts the files that failed in steps it reused. Also: the workflow called [`fail()`](/community/workflows/reference#failing-a-run-with-a-report) (the run is `failed`, and keeps its output). |
-| `3` | The run needs input. It stopped at an unanswered approval (resume with `--approve <QUESTION_ID>`), or a resume needs a decision about a step that may already have run (use `--rerun-step <STEP_ID>` or `--skip-step <STEP_ID>`). |
-| other | The workflow called `fail(message, { exitCode })` with that code (1 to 125). A workflow that passes `3` exits like a waiting run: check `workflow status` to tell them apart. |
-
-See [Exit codes](/community/workflows/exit-codes) for how to read them in a script.
+`workflow run`, `workflow resume` and `codemod <package>` exit `0` (finished), `1` (failed / paused / canceled / rejected), `2` (finished with failures or `fail()`), or `3` (needs input). See [Exit codes](/community/workflows/exit-codes) for the full table and how to read them in a script.
 
 #### `workflow resume`
 
@@ -1155,7 +1145,7 @@ What `.gitignore` files in the package ignore is not published, nested ones incl
 </ResponseField>
 
 <Info>
-  Package metadata (name, version, access level, etc.) is read from `codemod.yaml`. See [Package Structure](/community/workflows#package-metadata-codemod-yaml) for configuration options.
+  Package metadata (name, version, access level, etc.) is read from `codemod.yaml`. See [Package Structure](/community/workflows/package#package-metadata-codemodyaml-codemod-yaml) for configuration options.
 </Info>
 
 <Card title="Publishing Guide" icon="upload" href="/community/publishing">
