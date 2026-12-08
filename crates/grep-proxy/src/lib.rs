@@ -8,8 +8,10 @@
 pub mod backend;
 pub mod grepkon_local;
 pub mod grepkon_public;
+pub mod hook;
 mod mirror;
 mod pattern;
+mod shell;
 mod tools;
 
 pub use backend::{Backend, Query};

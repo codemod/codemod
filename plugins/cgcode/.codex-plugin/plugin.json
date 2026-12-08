@@ -1,0 +1,25 @@
+{
+  "name": "cgcode",
+  "version": "0.1.0",
+  "description": "Read and search public GitHub repositories under ~/cgcode without cloning them: your agent's own tools fetch files from Codemod Grep on demand.",
+  "author": { "name": "Codemod", "url": "https://codemod.com" },
+  "homepage": "https://codemod.com",
+  "repository": "https://github.com/codemod-com/codemod",
+  "license": "Apache-2.0",
+  "keywords": ["code-search", "grep", "ripgrep", "ast-grep", "github"],
+  "skills": "./skills/",
+  "hooks": "./hooks/hooks.json",
+  "interface": {
+    "displayName": "cgcode",
+    "shortDescription": "Public GitHub code under ~/cgcode, fetched on demand",
+    "longDescription": "Search and read public GitHub repositories indexed by Codemod Grep with rg, grep, ast-grep, cat and ls under ~/cgcode/github.com/<owner>/<repo>, without cloning. A hook fetches what each command reads and keeps the folder read-only.",
+    "developerName": "Codemod",
+    "category": "Developer Tools",
+    "capabilities": ["Instructions", "Lifecycle hooks"],
+    "websiteURL": "https://codemod.com",
+    "defaultPrompt": [
+      "How does honojs/hono implement createMiddleware?",
+      "Find projects on GitHub that call fetchEventSource."
+    ]
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Read|Grep|Glob|Edit|Write|MultiEdit|NotebookEdit|apply_patch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v codemod >/dev/null 2>&1 || exit 0; codemod proxy --hook claude || exit 0",
+            "timeout": 120,
+            "statusMessage": "Fetching from Codemod Grep..."
+          }
+        ]
+      }
+    ]
+  }
+}

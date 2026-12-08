@@ -1,0 +1,10 @@
+{
+  "name": "cgcode",
+  "version": "0.1.0",
+  "description": "Read and search public GitHub repositories under ~/cgcode without cloning them: your agent's own tools fetch files from Codemod Grep on demand.",
+  "author": { "name": "Codemod", "url": "https://codemod.com" },
+  "homepage": "https://codemod.com",
+  "repository": "https://github.com/codemod-com/codemod",
+  "license": "Apache-2.0",
+  "keywords": ["code-search", "grep", "ripgrep", "ast-grep", "github"]
+}
