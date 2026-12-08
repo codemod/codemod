@@ -11,6 +11,7 @@ const DOCS: &[&str] = &[
     "community/oss.mdx",
     "community/oss-quickstart.mdx",
     "community/workflows.mdx",
+    "community/workflows/package.mdx",
     "community/workflows/reference.mdx",
     "community/workflows/sharding.mdx",
     "community/workflows/yaml.mdx",

@@ -238,14 +238,46 @@ Commit the changes and run the workflow again. It stops early with `No util.isAr
 
 ## 5. Test the workflow
 
-Add a `package.json`, install `codemod`, and keep fixtures under `tests/fixtures/` with `input` and `expected` trees (copy the files from [Set up a test project](#set-up-a-test-project) into `tests/fixtures/util-is/input/src/`).
+`codemod/testing` runs the whole workflow on fixture files and compares what it leaves. Add a `package.json` with a `test` script, install `codemod`, and keep `node_modules` out of Git:
+
+```json package.json
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test \"tests/**/*.test.ts\""
+  }
+}
+```
 
 ```bash
 npm install --save-dev codemod@next
+echo node_modules > .gitignore
+```
+
+Copy the files from [Set up a test project](#set-up-a-test-project) into `tests/fixtures/util-is/input/src/`, unchanged. Then add a test that points at this walkthrough's root-level `workflow.ts`:
+
+```ts tests/workflow.test.ts
+import { test } from "node:test";
+import { assertTree, fixtures, runWorkflow } from "codemod/testing";
+
+const workflow = new URL("../workflow.ts", import.meta.url);
+
+for (const fixture of fixtures(new URL("./fixtures", import.meta.url))) {
+  test(fixture.name, async () => {
+    const run = await runWorkflow(workflow, { target: fixture.input });
+    assertTree(run, fixture.expected);
+  });
+}
+```
+
+There's no `expected` tree yet, so let the first run write it:
+
+```bash
 CODEMOD_UPDATE_FIXTURES=1 npm test
 ```
 
-`codemod/testing`'s `runWorkflow` runs the whole workflow on each fixture (approvals given; shell steps run for real in a copy). The first run can write the `expected` tree; after that, `npm test` fails with a diff when the output changes. See [Testing workflows](/community/workflows/testing) for the test file shape, inline targets, and more helpers.
+After that, `npm test` fails with a diff when the workflow's output changes. See [Testing workflows](/community/workflows/testing) for inline targets and more helpers.
 
 ## Next steps
 

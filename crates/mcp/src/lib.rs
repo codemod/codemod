@@ -47,6 +47,10 @@ const LOCAL_WORKFLOW_REFERENCE_DOC: &str = include_str!(concat!(
 ));
 const LOCAL_WORKFLOW_INTRODUCTION_DOC: &str =
     include_str!(concat!(env!("OUT_DIR"), "/docs/community/workflows.mdx"));
+const LOCAL_WORKFLOW_PACKAGE_DOC: &str = include_str!(concat!(
+    env!("OUT_DIR"),
+    "/docs/community/workflows/package.mdx"
+));
 const LOCAL_SHARDING_DOC: &str = include_str!(concat!(
     env!("OUT_DIR"),
     "/docs/community/workflows/sharding.mdx"
@@ -109,6 +113,7 @@ const CLI_INSTALL_DOC_URL: &str = "https://docs.codemod.com/community/cli/instal
 const CLI_TELEMETRY_DOC_URL: &str = "https://docs.codemod.com/community/cli/telemetry.md";
 const OSS_QUICKSTART_DOC_URL: &str = "https://docs.codemod.com/community/oss-quickstart.md";
 const WORKFLOW_INTRODUCTION_DOC_URL: &str = "https://docs.codemod.com/community/workflows.md";
+const WORKFLOW_PACKAGE_DOC_URL: &str = "https://docs.codemod.com/community/workflows/package.md";
 const WORKFLOW_REFERENCE_DOC_URL: &str =
     "https://docs.codemod.com/community/workflows/reference.md";
 const SHARDING_DOC_URL: &str = "https://docs.codemod.com/community/workflows/sharding.md";
@@ -945,6 +950,10 @@ fn local_codemod_cli_docs_bundle() -> &'static str {
                         content: LOCAL_WORKFLOW_INTRODUCTION_DOC,
                     },
                     LocalDocSource {
+                        path: "docs/community/workflows/package.mdx",
+                        content: LOCAL_WORKFLOW_PACKAGE_DOC,
+                    },
+                    LocalDocSource {
                         path: "docs/community/workflows/reference.mdx",
                         content: LOCAL_WORKFLOW_REFERENCE_DOC,
                     },
@@ -1023,6 +1032,10 @@ fn local_codemod_creation_docs_bundle() -> &'static str {
                         content: LOCAL_WORKFLOW_INTRODUCTION_DOC,
                     },
                     LocalDocSource {
+                        path: "docs/community/workflows/package.mdx",
+                        content: LOCAL_WORKFLOW_PACKAGE_DOC,
+                    },
+                    LocalDocSource {
                         path: "docs/community/workflows/reference.mdx",
                         content: LOCAL_WORKFLOW_REFERENCE_DOC,
                     },
@@ -1053,6 +1066,10 @@ fn local_codemod_maintainer_monorepo_docs_bundle() -> &'static str {
                     LocalDocSource {
                         path: "docs/community/workflows.mdx",
                         content: LOCAL_WORKFLOW_INTRODUCTION_DOC,
+                    },
+                    LocalDocSource {
+                        path: "docs/community/workflows/package.mdx",
+                        content: LOCAL_WORKFLOW_PACKAGE_DOC,
                     },
                     LocalDocSource {
                         path: "docs/community/workflows/reference.mdx",
@@ -1441,6 +1458,7 @@ impl CodemodMcpServer {
                                 CLI_INSTALL_DOC_URL,
                                 CLI_TELEMETRY_DOC_URL,
                                 WORKFLOW_INTRODUCTION_DOC_URL,
+                                WORKFLOW_PACKAGE_DOC_URL,
                                 WORKFLOW_REFERENCE_DOC_URL,
                             ],
                             fallback,
@@ -1487,6 +1505,7 @@ impl CodemodMcpServer {
                                 CLI_INSTALL_DOC_URL,
                                 CLI_TELEMETRY_DOC_URL,
                                 WORKFLOW_INTRODUCTION_DOC_URL,
+                                WORKFLOW_PACKAGE_DOC_URL,
                                 WORKFLOW_REFERENCE_DOC_URL,
                                 JSSG_TESTING_DOC_URL,
                             ],
@@ -1883,8 +1902,10 @@ mod tests {
         assert!(content.contains("<!-- Local source: docs/community/cli/reference.mdx -->"));
         assert!(content.contains("<!-- Local source: docs/community/cli/install.mdx -->"));
         assert!(content.contains("<!-- Local source: docs/community/cli/telemetry.mdx -->"));
+        assert!(content.contains("<!-- Local source: docs/community/workflows/package.mdx -->"));
         assert!(content.contains("### `codemod ai`"));
         assert!(content.contains("curl -fsSL https://codemod.com/install.sh | sh"));
+        assert!(content.contains("codemod.yaml"));
     }
 
     #[tokio::test]

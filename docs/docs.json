@@ -270,7 +270,7 @@
     },
     {
       "source": "/package-structure.md",
-      "destination": "/community/workflows/package"
+      "destination": "/community/workflows/package.md"
     },
     {
       "source": "/publishing",
@@ -714,7 +714,15 @@
     },
     {
       "source": "/community/package-structure.md",
-      "destination": "/community/workflows/package"
+      "destination": "/community/workflows/package.md"
+    },
+    {
+      "source": "/community/api-stability",
+      "destination": "/community/workflows/changelog"
+    },
+    {
+      "source": "/community/api-stability.md",
+      "destination": "/community/workflows/changelog.md"
     }
   ],
   "contextual": {
