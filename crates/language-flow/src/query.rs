@@ -17,6 +17,7 @@ use language_core::{
 use parking_lot::RwLock;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -1763,6 +1764,60 @@ fn member_functions(
     }
 }
 
+/// The method `object.property(…)` calls by the object's declared type
+/// (`this.repo.find()` with `repo: Repo`), for a call the values leave
+/// unresolved.
+fn declared_method_targets(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    object: u32,
+    property: &str,
+) -> Vec<(PathBuf, u32)> {
+    let mut functions = Vec::new();
+    let declared = types::type_of(host, path, flow, object, 0);
+    if let Some(types::Ty::Class(p, f, class, _)) = declared
+        .as_ref()
+        .and_then(|ty| ty.for_member(property))
+        .cloned()
+    {
+        let mut found = Vec::new();
+        class_member(
+            &p,
+            &f,
+            class,
+            property,
+            host,
+            &mut HashSet::new(),
+            &mut found,
+        );
+        for origin in &found {
+            functions_of(host, origin, &mut functions);
+        }
+    }
+    functions
+}
+
+thread_local! {
+    /// Set while the callers table resolves a file's calls: method calls
+    /// follow values only, not the receiver's declared type (see
+    /// [file_calls]).
+    static VALUES_ONLY: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Runs `work` with [VALUES_ONLY] set to `on`, restoring it after, even
+/// by a panic.
+fn with_values_only<T>(on: bool, work: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            VALUES_ONLY.with(|cell| cell.set(self.0));
+        }
+    }
+    let _restore = Restore(VALUES_ONLY.with(|cell| cell.replace(on)));
+    work()
+}
+
 /// The workspace functions a call may call, without asking the type
 /// checker (the callers table, which asks lazily: see [CallerIndex]).
 pub(crate) fn call_targets_untyped(
@@ -1852,27 +1907,8 @@ fn call_targets_with(
                 }
                 // `this.repo.find()` with `repo: Repo`, `svc.find()` with
                 // `svc: Svc | null`: the method of the declared class.
-                if functions.is_empty() && !call.is_jsx {
-                    let declared = types::type_of(host, path, flow, *object, 0);
-                    if let Some(types::Ty::Class(p, f, class, _)) = declared
-                        .as_ref()
-                        .and_then(|ty| ty.for_member(property))
-                        .cloned()
-                    {
-                        let mut found = Vec::new();
-                        class_member(
-                            &p,
-                            &f,
-                            class,
-                            property,
-                            host,
-                            &mut HashSet::new(),
-                            &mut found,
-                        );
-                        for origin in &found {
-                            functions_of(host, origin, &mut functions);
-                        }
-                    }
+                if functions.is_empty() && !call.is_jsx && !VALUES_ONLY.with(Cell::get) {
+                    functions = declared_method_targets(host, path, flow, *object, property);
                 }
                 if typed && functions.is_empty() && !call.is_jsx && !host.checker_first() {
                     let mut typed = host.typed_method_targets(path, flow, call);
@@ -2611,6 +2647,30 @@ impl CallerIndex {
             let Some(call) = flow.calls.get(*call_index as usize).filter(|_| unchanged) else {
                 continue;
             };
+            // The receiver's declared type first, as call_targets follows
+            // it (file_calls left it for now).
+            if let CalleeFact::Member { object, property } = &call.callee {
+                let on_class = flow.super_nodes.contains(object)
+                    || flow.nodes[*object as usize].kind == FlowNodeKind::This;
+                let declared = if on_class {
+                    Vec::new()
+                } else {
+                    // The walks inside follow declared types again, as
+                    // call_targets does.
+                    with_values_only(false, || {
+                        declared_method_targets(host, path, &flow, *object, property)
+                    })
+                };
+                if !declared.is_empty() {
+                    for (target_path, target) in declared {
+                        found.push((
+                            (target_path, Some(target)),
+                            (*file_id, *call_index, CallEdgeKind::Method),
+                        ));
+                    }
+                    continue;
+                }
+            }
             for (target_path, target) in host.typed_method_targets(path, &flow, call) {
                 found.push((
                     (target_path, Some(target)),
@@ -2691,13 +2751,47 @@ fn file_calls(
     let mut calls = Vec::new();
     let mut unresolved = Vec::new();
     for (call_index, call) in flow.calls.iter().enumerate() {
-        let mut targets = call_targets_untyped(host, file, flow, call);
+        // Values only: a receiver's declared type is followed when a
+        // callers query asks about the method's name (see
+        // [CallerIndex::resolve_typed]), not for every call here. Working
+        // out a type asks for call targets, which ask for types again, and
+        // each walk starts afresh: on a value reassigned from calls on
+        // itself (`B = B.run()` on branches) that takes minutes per file.
+        let mut targets = with_values_only(true, || call_targets_untyped(host, file, flow, call));
+        let mut callbacks = None;
+        let member = match &call.callee {
+            CalleeFact::Member { object, property } if targets.is_empty() => {
+                Some((*object, property))
+            }
+            _ => None,
+        };
+        if let Some((object, property)) = member {
+            // Which functions passed in are called back depends on the
+            // targets (see [callback_targets]): those need the declared
+            // type now, worked out from values inside.
+            let passed = with_values_only(true, || callback_targets(host, file, flow, call, &[]));
+            let on_class = flow.super_nodes.contains(&object)
+                || flow.nodes[object as usize].kind == FlowNodeKind::This;
+            if !passed.is_empty() && !on_class && !call.is_jsx {
+                targets = with_values_only(true, || {
+                    declared_method_targets(host, file, flow, object, property)
+                })
+                .into_iter()
+                .map(|(path, function)| (path, function, CallEdgeKind::Method))
+                .collect();
+            }
+            if targets.is_empty() {
+                callbacks = Some(passed);
+            }
+        }
         if targets.is_empty() && !call.is_jsx {
             if let CalleeFact::Member { property, .. } = &call.callee {
                 unresolved.push((property.clone(), call_index as u32));
             }
         }
-        let callbacks = callback_targets(host, file, flow, call, &targets);
+        let callbacks = callbacks.unwrap_or_else(|| {
+            with_values_only(true, || callback_targets(host, file, flow, call, &targets))
+        });
         targets.extend(callbacks);
         for (target_path, target, via) in targets {
             calls.push(((target_path, Some(target)), call_index as u32, via));
