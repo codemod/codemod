@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [codemod-cli@2.1.0] - 2026-12-06
+
+### 🚀 Features
+
+- *(jssg)* Add root.builder, node builders that print in the file's style (#2536)
+
+### 🐛 Bug Fixes
+
+- *(cli)* Treat declining the skill overwrite prompt as a choice, not an error (#2534)
+- *(release)* Let changesets validate with codemod ignored (#2539)
+
+### ⚙️ Miscellaneous Tasks
+
+- Run on GitHub-hosted runners (#2535)
+- *(bump)* Bump codemod crates version to v2.1.0 (#2538)
 ## [codemod-cli@2.0.0] - 2026-12-01
 
 ### 🚀 Features
