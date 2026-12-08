@@ -12,10 +12,11 @@ use serde::{Deserialize, Serialize};
 use crate::backend::{Backend, Query, Repository};
 use crate::tools::{Invocation, Need};
 
-/// A directory laid out as `<owner>/<repository>/<path>`, filled on demand and read-only.
+/// A directory laid out as `<host>/<owner>/<repository>/<path>`, filled on demand and
+/// read-only.
 pub struct Mirror {
     root: PathBuf,
-    /// Kept beside the mirror, not inside it, so that searches of the mirror never read it.
+    /// Kept outside the mirror, so that searches of the mirror never read it.
     state: PathBuf,
 }
 
@@ -45,21 +46,20 @@ pub struct Outcome {
 }
 
 enum Target {
-    /// The mirror root, or one owner's directory.
-    Owners(Option<String>),
+    /// The mirror root.
+    Hosts,
+    /// A host's directory, or one owner's directory below it.
+    Owners { host: String, owner: Option<String> },
     Path {
+        host: String,
         slug: String,
         sub: String,
     },
 }
 
 impl Mirror {
-    pub fn new(root: PathBuf) -> Self {
-        let name = root
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let state = root.with_file_name(format!(".{name}-state"));
+    /// The mirror at `root`, with what it holds recorded below `state`.
+    pub fn new(root: PathBuf, state: PathBuf) -> Self {
         Self { root, state }
     }
 
@@ -90,9 +90,17 @@ impl Mirror {
             .map(|component| component.as_os_str().to_str())
             .collect::<Option<Vec<_>>>()?;
         Some(match parts.as_slice() {
-            [] => Target::Owners(None),
-            [owner] => Target::Owners(Some((*owner).to_owned())),
-            [owner, name, sub @ ..] => Target::Path {
+            [] => Target::Hosts,
+            [host] => Target::Owners {
+                host: (*host).to_owned(),
+                owner: None,
+            },
+            [host, owner] => Target::Owners {
+                host: (*host).to_owned(),
+                owner: Some((*owner).to_owned()),
+            },
+            [host, owner, name, sub @ ..] => Target::Path {
+                host: (*host).to_owned(),
                 slug: format!("{owner}/{name}"),
                 sub: sub.join("/"),
             },
@@ -138,13 +146,23 @@ struct Checkout<'a> {
 
 impl<'a> Checkout<'a> {
     fn open(mirror: &Mirror, backend: &'a dyn Backend, repository: Repository) -> Result<Self> {
-        let directory = safe_join(&mirror.root, &repository.slug)?;
-        let manifest_path = safe_join(&mirror.state, &format!("{}.json", repository.slug))?;
-        let mut manifest: Manifest = fs::read(&manifest_path)
+        let relative = format!("{}/{}", backend.host(), repository.slug);
+        let directory = safe_join(&mirror.root, &relative)?;
+        let manifest_path = safe_join(&mirror.state, &format!("{relative}.json"))?;
+        let recorded: Option<Manifest> = fs::read(&manifest_path)
             .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
-        if manifest.commit != repository.commit {
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        // A directory the proxy has no record of, or a clone, may hold someone's work.
+        let occupied = directory.is_dir() && fs::read_dir(&directory)?.next().is_some();
+        if occupied && (recorded.is_none() || directory.join(".git").exists()) {
+            bail!(
+                "{} holds files codemod proxy did not write; move it elsewhere to read {} here",
+                directory.display(),
+                repository.slug
+            );
+        }
+        let mut manifest = recorded.unwrap_or_default();
+        if manifest.commit != repository.commit || !directory.is_dir() {
             // Files of another commit would be searched as if they were current.
             if directory.exists() {
                 fs::remove_dir_all(&directory)
@@ -156,6 +174,12 @@ impl<'a> Checkout<'a> {
             };
         }
         fs::create_dir_all(&directory)?;
+        // The record outlives the mirror, which anyone may delete from: trust only what is
+        // still on disk.
+        manifest.real.retain(|path| directory.join(path).is_file());
+        manifest
+            .listed
+            .retain(|listed, _| directory.join(listed).is_dir());
         Ok(Self {
             backend,
             repository,
@@ -163,6 +187,16 @@ impl<'a> Checkout<'a> {
             manifest_path,
             manifest,
         })
+    }
+
+    /// Forgets the listings that cover `directory`. Returns whether there were any.
+    fn forget_listings(&mut self, directory: &str) -> bool {
+        let before = self.manifest.listed.len();
+        self.manifest.listed.retain(|listed, deep| {
+            let below = listed.is_empty() || directory.starts_with(&format!("{listed}/"));
+            !(listed == directory || (*deep && below))
+        });
+        self.manifest.listed.len() != before
     }
 
     fn save(&self) -> Result<()> {
@@ -244,6 +278,10 @@ impl<'a> Checkout<'a> {
         let parent = sub.rsplit_once('/').map_or("", |(parent, _)| parent);
         self.list(parent, false, budget)?;
         let path = safe_join(&self.directory, sub)?;
+        // Missing from a directory listed earlier: perhaps deleted since, so list it again.
+        if !path.exists() && self.forget_listings(parent) {
+            self.list(parent, false, budget)?;
+        }
         Ok(if path.is_dir() {
             Kind::Directory
         } else if path.is_file() {
@@ -340,13 +378,33 @@ impl<'a> Run<'a> {
         Checkout::open(self.mirror, self.backend, repository.clone())
     }
 
+    /// Whether the index holds `host`'s repositories, noting it when it does not.
+    fn serves(&mut self, host: &str) -> bool {
+        let served = host == self.backend.host();
+        if !served {
+            self.notes.push(format!(
+                "{host} is not indexed; only {} is",
+                self.backend.host()
+            ));
+        }
+        served
+    }
+
     fn target(&mut self, target: Target, need: &Need) -> Result<()> {
         match target {
-            Target::Owners(owner) => {
+            Target::Hosts => {
+                let host = self.backend.host().to_owned();
+                fs::create_dir_all(safe_join(&self.mirror.root, &host)?)?;
+                self.target(Target::Owners { host, owner: None }, need)?;
+            }
+            Target::Owners { host, owner } => {
+                if !self.serves(&host) {
+                    return Ok(());
+                }
                 let named = self.backend.repositories(owner.as_deref())?;
                 // Every named repository gets its directory, so listing the mirror shows them.
                 for slug in &named.slugs {
-                    fs::create_dir_all(safe_join(&self.mirror.root, slug)?)?;
+                    fs::create_dir_all(safe_join(&self.mirror.root, &format!("{host}/{slug}"))?)?;
                 }
                 let partial = named.more.then(|| match &owner {
                     Some(owner) => format!(
@@ -379,7 +437,10 @@ impl<'a> Run<'a> {
                     Need::Tree { recursive: false } | Need::Operands | Need::Nothing => {}
                 }
             }
-            Target::Path { slug, sub } => {
+            Target::Path { host, slug, sub } => {
+                if !self.serves(&host) {
+                    return Ok(());
+                }
                 let Some(repository) = self.backend.repository(&slug)? else {
                     self.notes
                         .push(format!("{slug} is not an indexed repository"));
@@ -586,6 +647,10 @@ mod tests {
             Ok(Named { slugs, more: false })
         }
 
+        fn host(&self) -> &str {
+            "github.com"
+        }
+
         fn scope_limit(&self) -> usize {
             2
         }
@@ -691,7 +756,10 @@ mod tests {
     impl Fixture {
         fn new() -> Self {
             let directory = tempfile::tempdir().unwrap();
-            let mirror = Mirror::new(directory.path().join("repos"));
+            let mirror = Mirror::new(
+                directory.path().join("code"),
+                directory.path().join("state"),
+            );
             Self { directory, mirror }
         }
 
@@ -700,6 +768,16 @@ mod tests {
         }
 
         fn run_with(&self, index: &Index, tool: &str, line: &str, limits: &Limits) -> Outcome {
+            self.try_run(index, tool, line, limits).unwrap()
+        }
+
+        fn try_run(
+            &self,
+            index: &Index,
+            tool: &str,
+            line: &str,
+            limits: &Limits,
+        ) -> Result<Outcome> {
             let args: Vec<String> = line.split_whitespace().map(String::from).collect();
             let invocation = parse(tool, &args);
             prepare(
@@ -709,7 +787,6 @@ mod tests {
                 self.directory.path(),
                 limits,
             )
-            .unwrap()
         }
 
         /// Every file below the mirror with its content, by path relative to the mirror.
@@ -747,18 +824,21 @@ mod tests {
         let fixture = Fixture::new();
         let index = Index::new(&[("acme/web", "c1", WEB)]);
 
-        let outcome = fixture.run(&index, "rg", "alpha repos/acme/web");
+        let outcome = fixture.run(&index, "rg", "alpha code/github.com/acme/web");
 
         let files = fixture.files();
         assert_eq!(
             real(&files),
             [
-                "acme/web/src/a.ts",
-                "acme/web/src/deep/c.ts",
-                "acme/web/test/a.test.ts"
+                "github.com/acme/web/src/a.ts",
+                "github.com/acme/web/src/deep/c.ts",
+                "github.com/acme/web/test/a.test.ts"
             ]
         );
-        assert_eq!(files["acme/web/src/a.ts"], "export const alpha = 1;\n");
+        assert_eq!(
+            files["github.com/acme/web/src/a.ts"],
+            "export const alpha = 1;\n"
+        );
         assert!(outcome.notes.is_empty());
     }
 
@@ -767,11 +847,14 @@ mod tests {
         let fixture = Fixture::new();
         let index = Index::new(&[("acme/web", "c1", WEB)]);
 
-        fixture.run(&index, "grep", "-rn alpha repos/acme/web/src");
+        fixture.run(&index, "grep", "-rn alpha code/github.com/acme/web/src");
 
         assert_eq!(
             real(&fixture.files()),
-            ["acme/web/src/a.ts", "acme/web/src/deep/c.ts"]
+            [
+                "github.com/acme/web/src/a.ts",
+                "github.com/acme/web/src/deep/c.ts"
+            ]
         );
     }
 
@@ -784,12 +867,12 @@ mod tests {
             ("other/lib", "c1", &[("lib.rs", "fn alpha() {}\n")]),
         ]);
 
-        fixture.run(&index, "rg", "-l alpha repos");
+        fixture.run(&index, "rg", "-l alpha code");
 
         let files = fixture.files();
-        assert!(files.contains_key("acme/api/main.go"));
-        assert!(files.contains_key("other/lib/lib.rs"));
-        assert!(files.contains_key("acme/web/src/a.ts"));
+        assert!(files.contains_key("github.com/acme/api/main.go"));
+        assert!(files.contains_key("github.com/other/lib/lib.rs"));
+        assert!(files.contains_key("github.com/acme/web/src/a.ts"));
     }
 
     #[test]
@@ -801,11 +884,11 @@ mod tests {
         ]);
         index.nameless = true;
 
-        let outcome = fixture.run(&index, "rg", "-l alpha repos");
+        let outcome = fixture.run(&index, "rg", "-l alpha code");
 
         let files = fixture.files();
-        assert!(files.contains_key("acme/web/src/a.ts"));
-        assert!(files.contains_key("other/lib/lib.rs"));
+        assert!(files.contains_key("github.com/acme/web/src/a.ts"));
+        assert!(files.contains_key("github.com/other/lib/lib.rs"));
         assert!(outcome.notes.is_empty());
     }
 
@@ -815,7 +898,7 @@ mod tests {
         let mut index = Index::new(&[("acme/web", "c1", WEB)]);
         index.nameless = true;
 
-        let outcome = fixture.run(&index, "grep", "-rL alpha repos");
+        let outcome = fixture.run(&index, "grep", "-rL alpha code");
 
         assert!(fixture.files().is_empty());
         assert_eq!(
@@ -830,11 +913,17 @@ mod tests {
         let mut index = Index::new(&[("acme/web", "c1", WEB)]);
         index.textless = true;
 
-        fixture.run(&index, "rg", "alpha repos/acme/web/src");
+        fixture.run(&index, "rg", "alpha code/github.com/acme/web/src");
 
         let files = fixture.files();
-        assert_eq!(files["acme/web/src/a.ts"], "export const alpha = 1;\n");
-        assert_eq!(files["acme/web/src/deep/c.ts"], "const alpha = beta;\n");
+        assert_eq!(
+            files["github.com/acme/web/src/a.ts"],
+            "export const alpha = 1;\n"
+        );
+        assert_eq!(
+            files["github.com/acme/web/src/deep/c.ts"],
+            "const alpha = beta;\n"
+        );
     }
 
     #[test]
@@ -842,11 +931,14 @@ mod tests {
         let fixture = Fixture::new();
         let index = Index::new(&[("acme/web", "c1", WEB)]);
 
-        fixture.run(&index, "cat", "repos/acme/web/src/b.ts");
+        fixture.run(&index, "cat", "code/github.com/acme/web/src/b.ts");
 
         let files = fixture.files();
-        assert_eq!(files["acme/web/src/b.ts"], "export const beta = 2;\n");
-        assert_eq!(files["acme/web/src/a.ts"], "");
+        assert_eq!(
+            files["github.com/acme/web/src/b.ts"],
+            "export const beta = 2;\n"
+        );
+        assert_eq!(files["github.com/acme/web/src/a.ts"], "");
     }
 
     #[test]
@@ -854,11 +946,14 @@ mod tests {
         let fixture = Fixture::new();
         let index = Index::new(&[("acme/web", "c1", WEB)]);
 
-        fixture.run(&index, "ls", "-la repos/acme/web");
+        fixture.run(&index, "ls", "-la code/github.com/acme/web");
 
         let files = fixture.files();
-        assert_eq!(files.keys().collect::<Vec<_>>(), ["acme/web/README.md"]);
-        assert!(fixture.mirror.root.join("acme/web/src").is_dir());
+        assert_eq!(
+            files.keys().collect::<Vec<_>>(),
+            ["github.com/acme/web/README.md"]
+        );
+        assert!(fixture.mirror.root.join("github.com/acme/web/src").is_dir());
         assert!(real(&files).is_empty());
     }
 
@@ -868,7 +963,7 @@ mod tests {
         fixture.run(
             &Index::new(&[("acme/web", "c1", WEB)]),
             "rg",
-            "alpha repos/acme/web",
+            "alpha code/github.com/acme/web",
         );
 
         let moved = Index::new(&[(
@@ -876,9 +971,9 @@ mod tests {
             "c2",
             &[("src/b.ts", "export const alpha = 3;\n")],
         )]);
-        fixture.run(&moved, "rg", "alpha repos/acme/web");
+        fixture.run(&moved, "rg", "alpha code/github.com/acme/web");
 
-        assert_eq!(real(&fixture.files()), ["acme/web/src/b.ts"]);
+        assert_eq!(real(&fixture.files()), ["github.com/acme/web/src/b.ts"]);
     }
 
     #[test]
@@ -886,7 +981,7 @@ mod tests {
         let fixture = Fixture::new();
         let index = Index::new(&[("acme/web", "c1", WEB)]);
 
-        fixture.run(&index, "grep", "-rL alpha repos/acme/web");
+        fixture.run(&index, "grep", "-rL alpha code/github.com/acme/web");
 
         assert_eq!(real(&fixture.files()).len(), WEB.len());
     }
@@ -900,7 +995,7 @@ mod tests {
             ..Limits::default()
         };
 
-        let outcome = fixture.run_with(&index, "rg", "alpha repos/acme/web", &limits);
+        let outcome = fixture.run_with(&index, "rg", "alpha code/github.com/acme/web", &limits);
 
         assert_eq!(real(&fixture.files()).len(), 2);
         assert_eq!(
@@ -925,9 +1020,97 @@ mod tests {
         let fixture = Fixture::new();
         let index = Index::new(&[("acme/web", "c1", WEB)]);
 
-        let outcome = fixture.run(&index, "rg", "alpha repos/acme/nope");
+        let outcome = fixture.run(&index, "rg", "alpha code/github.com/acme/nope");
 
         assert_eq!(outcome.notes, ["acme/nope is not an indexed repository"]);
+    }
+
+    #[test]
+    fn a_host_the_index_does_not_hold_is_reported() {
+        let fixture = Fixture::new();
+        let index = Index::new(&[("acme/web", "c1", WEB)]);
+
+        let outcome = fixture.run(&index, "rg", "alpha code/gitlab.com/acme/web");
+
+        assert_eq!(
+            outcome.notes,
+            ["gitlab.com is not indexed; only github.com is"]
+        );
+        assert!(fixture.files().is_empty());
+    }
+
+    #[test]
+    fn files_deleted_from_the_mirror_are_fetched_again() {
+        let fixture = Fixture::new();
+        let index = Index::new(&[("acme/web", "c1", WEB)]);
+        fixture.run(&index, "rg", "alpha code/github.com/acme/web");
+        let repository = fixture.mirror.root.join("github.com/acme/web");
+        make_writable(&repository);
+        fs::remove_dir_all(&repository).unwrap();
+
+        fixture.run(&index, "rg", "alpha code/github.com/acme/web");
+
+        assert_eq!(
+            fixture.files()["github.com/acme/web/src/a.ts"],
+            "export const alpha = 1;\n"
+        );
+    }
+
+    #[test]
+    fn a_directory_deleted_from_a_listed_tree_is_listed_again() {
+        let fixture = Fixture::new();
+        let index = Index::new(&[("acme/web", "c1", WEB)]);
+        fixture.run(&index, "find", "code/github.com/acme/web");
+        let src = fixture.mirror.root.join("github.com/acme/web/src");
+        make_writable(&src);
+        fs::remove_dir_all(&src).unwrap();
+
+        fixture.run(&index, "cat", "code/github.com/acme/web/src/b.ts");
+
+        assert_eq!(
+            fixture.files()["github.com/acme/web/src/b.ts"],
+            "export const beta = 2;\n"
+        );
+    }
+
+    /// Mirrored files are read-only; a test deleting them first makes them writable.
+    fn make_writable(path: &Path) {
+        for entry in fs::read_dir(path).unwrap() {
+            let entry = entry.unwrap().path();
+            if entry.is_dir() {
+                make_writable(&entry);
+            } else {
+                let mut permissions = fs::metadata(&entry).unwrap().permissions();
+                #[allow(clippy::permissions_set_readonly_false)]
+                permissions.set_readonly(false);
+                fs::set_permissions(&entry, permissions).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn a_directory_the_proxy_did_not_write_is_left_alone() {
+        for existing in ["notes.txt", ".git/HEAD"] {
+            let fixture = Fixture::new();
+            let index = Index::new(&[("acme/web", "c1", WEB)]);
+            let own = fixture
+                .mirror
+                .root
+                .join("github.com/acme/web")
+                .join(existing);
+            fs::create_dir_all(own.parent().unwrap()).unwrap();
+            fs::write(&own, "mine\n").unwrap();
+
+            let result = fixture.try_run(
+                &index,
+                "rg",
+                "alpha code/github.com/acme/web",
+                &Limits::default(),
+            );
+
+            assert!(result.is_err(), "{existing}");
+            assert_eq!(fs::read_to_string(&own).unwrap(), "mine\n");
+        }
     }
 
     #[test]
@@ -935,9 +1118,10 @@ mod tests {
         let fixture = Fixture::new();
         let index = Index::new(&[("acme/web", "c1", WEB)]);
 
-        fixture.run(&index, "cat", "repos/acme/web/README.md");
+        fixture.run(&index, "cat", "code/github.com/acme/web/README.md");
 
-        let metadata = fs::metadata(fixture.mirror.root.join("acme/web/README.md")).unwrap();
+        let metadata =
+            fs::metadata(fixture.mirror.root.join("github.com/acme/web/README.md")).unwrap();
         assert!(metadata.permissions().readonly());
     }
 }

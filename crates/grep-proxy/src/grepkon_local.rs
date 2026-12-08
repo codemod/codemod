@@ -195,6 +195,10 @@ impl GrepkonLocal {
 }
 
 impl Backend for GrepkonLocal {
+    fn host(&self) -> &str {
+        "grepkon.local"
+    }
+
     fn repository(&self, slug: &str) -> Result<Option<Repository>> {
         Ok(self.snapshots()?.iter().find(|r| r.slug == slug).cloned())
     }

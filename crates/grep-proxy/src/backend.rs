@@ -54,6 +54,10 @@ pub struct ListPage {
 }
 
 pub trait Backend {
+    /// Where the indexed repositories are hosted, such as `github.com`: their directory below
+    /// the mirror.
+    fn host(&self) -> &str;
+
     /// The repository `slug` (`owner/name`) names, if it is indexed.
     fn repository(&self, slug: &str) -> Result<Option<Repository>>;
 

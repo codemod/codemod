@@ -19,6 +19,12 @@ const SCOPE_LIMIT: usize = 100;
 const CATALOG_PAGE: usize = 20;
 const LIST_PAGE: usize = 1_000;
 const READ_BATCH: usize = 100;
+/// Every request only reads, so one that stalls or meets an unavailable server is sent again.
+const ATTEMPTS: u32 = 4;
+/// Longer than the server's search budget, so that only a stalled search times out.
+const SEARCH_TIMEOUT: Duration = Duration::from_secs(15);
+/// Listings and reads take well under a second, so a stalled one is abandoned sooner.
+const READ_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub struct GrepkonPublic {
     client: Client,
@@ -45,7 +51,7 @@ impl GrepkonPublic {
             .unwrap_or_else(|| DEFAULT_URL.into());
         Ok(Self {
             client: Client::builder()
-                .timeout(Duration::from_secs(30))
+                .timeout(SEARCH_TIMEOUT)
                 .user_agent(concat!("codemod-cli/", env!("CARGO_PKG_VERSION")))
                 .build()?,
             base: base.trim_end_matches('/').to_owned(),
@@ -53,9 +59,21 @@ impl GrepkonPublic {
     }
 
     fn send(&self, route: &str, request: RequestBuilder) -> Result<Reply> {
-        let response = request
-            .send()
-            .with_context(|| format!("cannot reach {}", self.base))?;
+        let mut attempt = 1;
+        let response = loop {
+            let retry = request.try_clone().context("request cannot be repeated")?;
+            match retry.send() {
+                Ok(response)
+                    if attempt < ATTEMPTS && matches!(response.status().as_u16(), 502..=504) => {}
+                Ok(response) => break response,
+                Err(error) if attempt < ATTEMPTS && (error.is_timeout() || error.is_connect()) => {}
+                Err(error) => {
+                    return Err(error).with_context(|| format!("cannot reach {}", self.base))
+                }
+            }
+            std::thread::sleep(Duration::from_millis(250 * u64::from(attempt)));
+            attempt += 1;
+        };
         let status = response.status().as_u16();
         let retry_after = response
             .headers()
@@ -80,7 +98,12 @@ impl GrepkonPublic {
 
     fn post(&self, route: &str, body: &Value) -> Result<Reply> {
         let url = format!("{}/api/v1/{route}", self.base);
-        self.send(route, self.client.post(url).json(body))
+        let timeout = if route == "files" {
+            SEARCH_TIMEOUT
+        } else {
+            READ_TIMEOUT
+        };
+        self.send(route, self.client.post(url).timeout(timeout).json(body))
     }
 
     fn failure(&self, route: &str, reply: &Reply) -> anyhow::Error {
@@ -96,6 +119,10 @@ impl GrepkonPublic {
 }
 
 impl Backend for GrepkonPublic {
+    fn host(&self) -> &str {
+        "github.com"
+    }
+
     fn repository(&self, slug: &str) -> Result<Option<Repository>> {
         let reply = self.post("ls", &json!({ "repository": slug, "limit": 1 }))?;
         match (reply.status, reply.code()) {
@@ -124,7 +151,8 @@ impl Backend for GrepkonPublic {
             ("query", format!("{owner}/")),
             ("limit", CATALOG_PAGE.to_string()),
         ];
-        let reply = self.send("repositories", self.client.get(url).query(&query))?;
+        let request = self.client.get(url).timeout(READ_TIMEOUT).query(&query);
+        let reply = self.send("repositories", request)?;
         if reply.status != 200 {
             return Err(self.failure("repositories", &reply));
         }
