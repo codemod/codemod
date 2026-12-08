@@ -271,9 +271,13 @@ impl LightweightAnalyzer {
             }
         }
 
-        // Convert to ReferencesResult
+        // Convert to ReferencesResult, files in path order (the map's order
+        // varies between runs).
+        let mut files: Vec<(std::path::PathBuf, Vec<SymbolLocation>)> =
+            files_map.into_iter().collect();
+        files.sort_by(|a, b| a.0.cmp(&b.0));
         let mut result = ReferencesResult::new();
-        for (path, locations) in files_map {
+        for (path, locations) in files {
             // Get content for each file
             let file_content = if path == file_path {
                 content.to_string()
