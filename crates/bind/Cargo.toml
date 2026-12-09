@@ -1,0 +1,27 @@
+[package]
+name = "codemod-bind"
+description = "One binding interface for the JavaScript engines Codemod runs Rust in: write a class or function once, export it to QuickJS and Node-API"
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[features]
+default = []
+# The engine behind the CLI, jssg and the WASM sandbox (rquickjs).
+quickjs = ["dep:rquickjs"]
+# Node.js and Bun, through Node-API (the `codemod.node` addon).
+napi = ["dep:napi"]
+
+[dependencies]
+codemod-bind-macros = { path = "../bind-macros" }
+serde_json = { workspace = true }
+rquickjs = { version = "0.11", default-features = false, features = ["classes", "properties"], optional = true }
+napi = { version = "3", default-features = false, features = ["napi8", "dyn-symbols"], optional = true }
+
+[dev-dependencies]
+# The tests drive bound classes through QuickJS.
+codemod-bind = { path = ".", features = ["quickjs"] }
+rquickjs = { version = "0.11", default-features = false, features = ["classes", "properties"] }

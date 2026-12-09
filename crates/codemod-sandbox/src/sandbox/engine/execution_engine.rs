@@ -7,7 +7,7 @@ use super::quickjs_adapters::{QuickJSLoader, QuickJSResolver};
 use super::transform_helpers::{
     build_transform_options, process_transform_result, ModificationCheck,
 };
-use crate::ast_grep::sg_node::{SgNodeRjs, SgRootRjs};
+use crate::ast_grep::sg_node::{SgNode, SgRoot};
 use crate::llm::{LlmRequestHandler, LlmRuntimeContext};
 use crate::sandbox::errors::ExecutionError;
 use crate::sandbox::resolvers::ModuleResolver;
@@ -26,7 +26,6 @@ use rquickjs::{async_with, AsyncContext, AsyncRuntime, Ctx, Object, Type, Value}
 use rquickjs::{CatchResultExt, Function, Module};
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
-use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -418,7 +417,7 @@ where
         },
     })?;
 
-    // Create AstGrep instance for the SgRootRjs
+    // Create AstGrep instance for the SgRoot
     let ast_grep = AstGrep::new(options.content, options.language);
     let canonical_target_directory = options
         .target_directory
@@ -668,7 +667,7 @@ where
                 .to_string();
             let target_directory = canonical_target_directory.clone();
             let parsed_content =
-                SgRootRjs::try_new_with_semantic(
+                SgRoot::try_new_with_semantic(
                     ast_grep,
                     Some(file_path_str.clone()),
                     options.semantic_provider.clone(),
@@ -684,12 +683,8 @@ where
             let sg_root_inner = Arc::clone(&parsed_content.inner);
 
             // Calculate matches inside the JS context
-            let matches: Option<Vec<SgNodeRjs<'_>>> = if let Some(selector_config) = &options.selector_config {
-                let root_node = parsed_content.root(ctx.clone()).map_err(|e| ExecutionError::Runtime {
-                    source: crate::sandbox::errors::RuntimeError::InitializationFailed {
-                        message: e.to_string(),
-                    },
-                })?;
+            let matches: Option<Vec<SgNode>> = if let Some(selector_config) = &options.selector_config {
+                let root_node = parsed_content.root();
                 let ast_matches: Vec<_> = root_node.inner_node.dfs()
                     .filter_map(|node| selector_config.matcher.match_node(node))
                     .collect();
@@ -698,10 +693,9 @@ where
                     return Ok(CodemodOutput { primary: ExecutionResult::Skipped, secondary: vec![], data: None, recovered_syntax: false });
                 }
 
-                Some(ast_matches.into_iter().map(|node_match| SgNodeRjs {
+                Some(ast_matches.into_iter().map(|node_match| SgNode {
                     root: Arc::clone(&parsed_content.inner),
                     inner_node: node_match,
-                    _phantom: PhantomData,
                 }).collect())
             } else {
                 None

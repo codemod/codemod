@@ -40,12 +40,12 @@ use crate::{
 use rquickjs::module::{Declarations, Exports, ModuleDef};
 use rquickjs::{
     prelude::{Func, Opt},
-    Class, Ctx, Exception, Function, Object, Result, Value,
+    Ctx, Exception, Function, Object, Result, Value,
 };
 #[cfg(feature = "native")]
 use std::{str::FromStr, sync::Arc};
 
-use sg_node::{SgNodeRjs, SgRootRjs};
+pub use sg_node::{SgNode, SgRoot};
 
 pub(crate) mod scanner;
 pub(crate) mod serde;
@@ -64,8 +64,8 @@ pub struct AstGrepModule;
 
 impl ModuleDef for AstGrepModule {
     fn declare(declare: &Declarations) -> Result<()> {
-        declare.declare(stringify!(SgRootRjs))?;
-        declare.declare(stringify!(SgNodeRjs))?;
+        declare.declare("SgRoot")?;
+        declare.declare("SgNode")?;
         declare.declare("parse")?;
         declare.declare("parseAsync")?;
         declare.declare("kind")?;
@@ -79,11 +79,15 @@ impl ModuleDef for AstGrepModule {
 
     fn evaluate<'js>(ctx: &Ctx<'js>, exports: &Exports<'js>) -> Result<()> {
         let default = Object::new(ctx.clone())?;
-        Class::<SgRootRjs>::define(&default)?;
-        Class::<SgNodeRjs>::define(&default)?;
+        codemod_bind::quickjs::define::<SgRoot>(&default)?;
+        codemod_bind::quickjs::define::<SgNode>(&default)?;
         default.set("parse", Func::from(parse_rjs))?;
         default.set("parseAsync", Func::from(parse_async_rjs))?;
-        default.set("kind", Func::from(kind_rjs))?;
+        #[cfg(feature = "native")]
+        let kind_function = codemod_bind::quickjs::function::<kind>(ctx)?;
+        #[cfg(not(feature = "native"))]
+        let kind_function = Function::new(ctx.clone(), kind_rjs)?.with_name("kind")?;
+        default.set("kind", kind_function.clone())?;
         #[cfg(feature = "native")]
         {
             default.set("parseFile", Func::from(parse_file_rjs))?;
@@ -94,7 +98,7 @@ impl ModuleDef for AstGrepModule {
         exports.export("default", default)?;
         exports.export("parse", Func::from(parse_rjs))?;
         exports.export("parseAsync", Func::from(parse_async_rjs))?;
-        exports.export("kind", Func::from(kind_rjs))?;
+        exports.export("kind", kind_function)?;
         Ok(())
     }
 }
@@ -253,11 +257,7 @@ fn absolute_filename(_ctx: &Ctx<'_>, path: String) -> String {
     path
 }
 
-fn parse_with<'js>(
-    ctx: Ctx<'js>,
-    source: Value<'js>,
-    second: Opt<Value<'js>>,
-) -> Result<SgRootRjs<'js>> {
+fn parse_with<'js>(ctx: Ctx<'js>, source: Value<'js>, second: Opt<Value<'js>>) -> Result<SgRoot> {
     let request = parse_request(&ctx, source, second.0)?;
     #[cfg(feature = "native")]
     let target_directory = request.filename.as_ref().and_then(|_| {
@@ -281,7 +281,7 @@ fn parse_with<'js>(
             )
         })?;
         let grep = ast_grep_core::AstGrep::new(request.text, language);
-        return SgRootRjs::try_new_with_semantic(
+        return SgRoot::try_new_with_semantic(
             grep,
             request.filename,
             Some(provider),
@@ -290,7 +290,7 @@ fn parse_with<'js>(
         )
         .map_err(|e| Exception::throw_message(&ctx, &format!("Failed to parse: {e}")));
     }
-    SgRootRjs::try_new(
+    SgRoot::try_new(
         request.language,
         request.text,
         request.filename,
@@ -303,7 +303,7 @@ pub(crate) fn parse_rjs<'js>(
     ctx: Ctx<'js>,
     source: Value<'js>,
     second: Opt<Value<'js>>,
-) -> Result<SgRootRjs<'js>> {
+) -> Result<SgRoot> {
     parse_with(ctx, source, second)
 }
 
@@ -311,7 +311,7 @@ fn parse_async_rjs<'js>(
     ctx: Ctx<'js>,
     source: Value<'js>,
     second: Opt<Value<'js>>,
-) -> Result<SgRootRjs<'js>> {
+) -> Result<SgRoot> {
     #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
     {
         if !wasm_lang::WasmLang::is_parser_initialized() {
@@ -324,7 +324,7 @@ fn parse_async_rjs<'js>(
 }
 
 #[cfg(feature = "native")]
-fn parse_file_rjs(ctx: Ctx<'_>, lang: String, file_path: String) -> Result<SgRootRjs<'_>> {
+fn parse_file_rjs(ctx: Ctx<'_>, lang: String, file_path: String) -> Result<SgRoot> {
     use crate::sandbox::engine::{
         target_files::{TargetFiles, WorkflowBody},
         CallbackIsolate,
@@ -346,7 +346,7 @@ fn parse_file_rjs(ctx: Ctx<'_>, lang: String, file_path: String) -> Result<SgRoo
         std::fs::read_to_string(&file_path)
             .map_err(|e| Exception::throw_message(&ctx, &format!("Failed to read file: {e}")))?
     };
-    SgRootRjs::try_new(lang, file_content, Some(file_path), None)
+    SgRoot::try_new(lang, file_content, Some(file_path), None)
         .map_err(|e| Exception::throw_message(&ctx, &format!("Failed to parse: {e}")))
 }
 
@@ -381,18 +381,16 @@ fn kind_rjs(ctx: Ctx<'_>, lang: String, kind_name: String) -> Result<u16> {
     Ok(kind)
 }
 
+/// `kind(language, kindName)`: the numeric id of a named node kind, for
+/// `{ kind: id }` matchers. Bound for QuickJS here and Node.js in the addon.
 #[cfg(feature = "native")]
-fn kind_rjs(ctx: Ctx<'_>, lang: String, kind_name: String) -> Result<u16> {
-    use std::str::FromStr;
-
-    let lang = CodemodLang::from_str(&lang)
-        .map_err(|e| Exception::throw_message(&ctx, &format!("Language error: {e}")))?;
-
-    let kind = lang
+#[codemod_bind::function(name = "kind")]
+pub fn kind(language: String, kind_name: String) -> codemod_bind::Result<u16> {
+    let lang = CodemodLang::from_str(&language)
+        .map_err(|e| codemod_bind::Error::new(format!("Language error: {e}")))?;
+    Ok(lang
         .get_ts_language()
-        .id_for_node_kind(&kind_name, /* named */ true);
-
-    Ok(kind)
+        .id_for_node_kind(&kind_name, /* named */ true))
 }
 
 /// Execute a transform function on a file, writing back the result.
@@ -473,7 +471,7 @@ fn jssg_transform_rjs<'js>(
         .userdata::<crate::sandbox::engine::execution_engine::TargetDirectory>()
         .map(|guard| guard.0.clone());
 
-    let sg_root = SgRootRjs::try_new(
+    let sg_root = SgRoot::try_new(
         language,
         content.clone(),
         Some(path_to_file.clone()),

@@ -11,11 +11,9 @@
 
 use std::sync::OnceLock;
 
-use rquickjs::{
-    class::Class, object::Property, Ctx, Exception, Function, Module, Object, Result, Value,
-};
+use rquickjs::{object::Property, Ctx, Exception, Function, Module, Object, Result, Value};
 
-use super::sg_node::SgRootRjs;
+use super::sg_node::SgRoot;
 
 const BUILDERS_TS: &str = include_str!("builders.ts");
 
@@ -85,16 +83,15 @@ fn builders_js() -> &'static str {
 
 /// `parse(language, text)` for the builders' own checks: a plain root, with
 /// no file, target or semantic provider.
-fn parse_text<'js>(ctx: Ctx<'js>, language: String, text: String) -> Result<SgRootRjs<'js>> {
-    SgRootRjs::try_new(language, text, None, None)
+fn parse_text<'js>(ctx: Ctx<'js>, language: String, text: String) -> Result<SgRoot> {
+    SgRoot::try_new(language, text, None, None)
         .map_err(|e| Exception::throw_message(&ctx, &format!("Failed to parse: {e}")))
 }
 
 /// The function behind `root.builder` in this context, loading the
 /// builders the first time.
 fn root_builder<'js>(ctx: &Ctx<'js>) -> Result<Function<'js>> {
-    let prototype: Object<'js> = Class::<SgRootRjs>::prototype(ctx)?
-        .ok_or_else(|| Exception::throw_message(ctx, "SgRoot has no prototype"))?;
+    let prototype: Object<'js> = codemod_bind::quickjs::prototype::<SgRoot>(ctx)?;
     if let Some(existing) = prototype.get::<_, Option<Function>>(ROOT_BUILDER_KEY)? {
         return Ok(existing);
     }
