@@ -1,0 +1,97 @@
+---
+title: "Call graph"
+description: "Ask who calls a function and what it calls with callGraph(lang), including callbacks and higher-order calls, in JSSG codemods."
+---
+
+Who calls this function, and what does it call? `callGraph(lang)` answers with one edge per call, across files.
+
+## Who calls this: `callGraph(lang).callers`
+
+One edge per call. `node` is the calling function (or the call, for module top-level code), `site`
+is the call to edit, and `via` says why the edge exists. Callers in other files need workspace
+analysis, which importing `callGraph` turns on.
+
+```ts
+// loadConfig() becomes async: await every call and make every caller async, across files.
+// A function handed to unknown code (names.map(getSetting)) gets a TODO and is not followed.
+const { callers } = callGraph("typescript");
+const reached = await crawl(callers, loadConfig);
+for (const [fn, edge] of reached) {
+  if (!edge) continue; // loadConfig itself
+  if (edge.via === "callback") {
+    // TODO: the function passed at edge.site is async now
+    continue;
+  }
+  // await edge.site; make fn async (crawl reaches each function once)
+}
+```
+
+<Warning>
+  **No callers does not mean unused.** `callers` holds call sites in the workspace, nothing else.
+  A function its package exports, or a route handler, is called from outside: see
+  [`entryPoints(lang)`](/community/jssg/semantic/entry-points#called-from-outside-entrypoints-lang). Getters and setters run on property
+  reads and writes (`obj.value`), which are not calls, so they have no callers either. A function
+  stored as a value (`{ round: fn }`, `export default fn`) or called dynamically has no callers the
+  graph can see. Before deleting, also check that `symbols(lang).references` finds nothing but
+  the declaration.
+</Warning>
+
+## What does this call: `callGraph(lang).callees`
+
+The answer depends on the node you ask:
+
+| Node | `callees.get(node)` answers |
+| --- | --- |
+| The program, `root.root()` | Calls made while the module is evaluated (top-level code) |
+| A call or a JSX element | What that call calls: for `<Modal />`, the `Modal` component |
+| A function or its name | The calls written in its body |
+| Any other code (a statement, a block) | The calls written inside it |
+
+Each edge is a function the call graph resolved (`node`, possibly in another file), with the call
+that reaches it (`site`). Calls it could not resolve (a library, a builtin, a dynamic call) have no
+edge.
+
+```ts
+const component = callees.get(element)?.find((e) => e.via === "jsx")?.node;
+```
+
+`via` says why the edge exists: `direct`, `method`, `constructor`, `jsx`, `callback` (the
+function is passed to code the analysis cannot see, `items.map(f)`, and is assumed to be called),
+or `type` (resolved by the receiver's type, see [Types](/community/jssg/semantic/types#the-typescript-7-checker)). A method
+call includes a function assigned to that property (`JWT.sign = function ...`) and a static method
+(`class JWT { static sign() {} }`), in this file or another.
+
+`this` in a method (and in an arrow inside it) is an instance of that class, so `this.Box` follows
+a getter the same way `new C().Box` does. A private field is one slot: `this.#box ||= make()` is a
+source of a later `this.#box`, including when a getter returns the field.
+
+### Callbacks and higher-order calls
+
+A function passed to code the analysis can't see (`items.map(f)`) is assumed to be called: its edge has `via: "callback"`, and can be a false edge. Calls through `.bind()`, `.call()` and `.apply()` are covered under [Across calls](/community/jssg/semantic/data-flow#across-calls-calls-and-returns).
+
+In JavaScript and TypeScript, `callGraph` can follow a function through a fresh local `Map`
+or a plain object used as a registry. For example, after `handlers.set("save", save)` on a
+`new Map()`, `const run = handlers.get("save"); run()` can resolve to `save`. It also follows
+functions stored with `.bind(...)` without treating the bind as an invocation.
+
+Unlike the key-insensitive [container data-flow hops](/community/jssg/semantic/data-flow#through-container-elements), these call
+edges use a literal key (or a local `const` alias of one) and the last matching value written
+before the read in the same block.
+A missing key or a value that isn't a function doesn't give an edge. Unknown keys, conditional
+writes, escaped registries, and registrations spread across functions can leave the call unresolved.
+
+## Cookbook
+
+### Make a function async, and every caller
+
+```ts
+const { callers } = callGraph("typescript");
+const reached = await crawl(callers, loadConfig);
+for (const fn of reached.keys()) {
+  for (const edge of callers.get(fn) ?? []) {
+    if (edge.via === "callback") continue; // names.map(getSetting): add a TODO at edge.site instead
+    // edit: `await ${edge.site.text()}` in edge.site.getRoot()
+  }
+  // make fn async (crawl reaches each function once); a callback edge's function is not followed
+}
+```

@@ -705,6 +705,38 @@ nodes:
     );
 }
 
+/// Lookups see the whole target in 2.1, so `semantic_analysis` leaves the
+/// translation; only a `root`, which narrowed them, is worth a note.
+#[test]
+fn semantic_analysis_is_dropped_and_a_root_is_noted() {
+    let result = translated(
+        r#"
+version: "1"
+nodes:
+  - id: scan
+    name: Scan
+    steps:
+      - name: Collect
+        js-ast-grep:
+          js_file: scripts/collect.ts
+          semantic_analysis:
+            mode: workspace
+            root: packages/app
+"#,
+    );
+    assert!(
+        !result.source.contains("semanticAnalysis"),
+        "{}",
+        result.source
+    );
+    assert_eq!(
+        result.warnings,
+        [
+            r#"`semantic_analysis.root: packages/app` is gone: lookups see the whole target. Narrow them in the transform with `symbols(lang, { root: "packages/app" })`."#
+        ]
+    );
+}
+
 #[test]
 fn a_workflow_with_one_step_and_no_state_reads_stays_plain() {
     let source = source_of(

@@ -39,10 +39,18 @@
 
 mod analyzer;
 mod db;
+mod entry_points;
 mod error;
+pub mod flow;
+mod flow_host;
+mod modules;
+#[cfg(test)]
+mod property_flow_tests;
 mod provider;
+mod ty;
 
 pub use error::PySemanticError;
+pub use flow_host::PyFlow;
 pub use provider::RuffSemanticProvider;
 
 // Re-export core types for convenience

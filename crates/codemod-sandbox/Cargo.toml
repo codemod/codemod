@@ -5,6 +5,7 @@ edition = "2021"
 
 [dependencies]
 dunce = "1"
+log = { workspace = true }
 rquickjs = { version = "0.11", default-features = false, optional = true }
 thiserror = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
@@ -53,8 +54,10 @@ codemod-llrt-capabilities = { workspace = true, optional = true, features = ["na
 language-core = { workspace = true, optional = true }
 language-javascript = { workspace = true, optional = true }
 language-python = { workspace = true, optional = true }
+language-rust = { workspace = true, optional = true }
 tree-sitter-loader = { workspace = true, optional = true }
 ast-grep-dynamic = { workspace = true, optional = true }
+tree-sitter = { version = "0.26", optional = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
@@ -88,8 +91,10 @@ native = [
   "language-core",
   "language-javascript",
   "language-python",
+  "language-rust",
   "tree-sitter-loader",
   "ast-grep-dynamic",
+  "tree-sitter",
   "vfs",
 ]
 jssg-in-memory = ["native"]

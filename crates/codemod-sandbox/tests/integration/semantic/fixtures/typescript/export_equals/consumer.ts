@@ -1,0 +1,10 @@
+import origin = require("./barrel-eq");
+import originFrom from "./barrel-eq";
+import { origin as clashing } from "./clash";
+import star from "./star-only";
+import { origin as viaStar } from "./star-only";
+origin();
+originFrom();
+clashing();
+star();
+viaStar();

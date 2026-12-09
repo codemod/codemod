@@ -1,0 +1,1004 @@
+---
+title: "Symbols"
+description: "Find symbol definitions and references across your codebase, through imports, re-exports and aliases, in JSSG codemods."
+---
+
+Where is this name defined, and who uses it? `symbols(lang)` answers through imports, re-exports and aliases, across files.
+
+## API Reference
+
+### `symbols(lang).definition` and `symbols(lang).references`
+
+Import `symbols` from `"codemod/semantic"` (`"codemod:semantic"` works too) and call it with
+the language you work on. It returns lookups: read-only maps from a node to its edges. See
+[Joins and lookups](/community/jssg/semantic/joins) for
+lookups in general.
+
+```ts
+import { symbols } from "codemod:semantic";
+
+const { definition, references } = symbols("typescript");
+
+const [def] = definition.get(node) ?? [];
+const refs = references.get(def?.nameNode ?? node) ?? [];
+```
+
+<ParamField path="lang" type='"typescript" | "tsx" | "javascript" | "jsx" | "python" | "rust"'>
+  The language of the nodes you will ask about. A lookup throws a `TypeError` when the node's
+  language family doesn't match.
+</ParamField>
+
+<ParamField path="definition.get(node)" type="DefinitionEdge[] | undefined">
+  The declaration of the symbol at `node`, as an array with at most one edge. `undefined` when
+  there is no definition.
+</ParamField>
+
+<ParamField path="references.get(node)" type="ReferenceEdge[] | undefined">
+  Every reference to the symbol at `node`, one edge per reference. The edges are not grouped by
+  file.
+</ParamField>
+
+For JavaScript and TypeScript, you can pass a dot access such as `q.whereRaw` or its property
+name to `definition.get()`. It resolves the member when analysis can identify one declaration
+for the receiver, for example from `new Query()`, a function that returns that instance, or a
+simple class annotation like `q: Query`. `references.get()` on a class member name finds accesses
+such as `this.value` in the class and its subclasses, and `q.value` on known instances. This also
+covers private members (`this.#value`), `accessor` fields and TypeScript parameter properties
+(`constructor(private value: number)`). A getter and setter pair, or a method's overloads, count
+as one member. A member overridden in a subclass is a separate declaration. An access whose
+receiver can't be resolved, such as `x.value` on an `any`, is never matched by name.
+
+Without `types`, a member of a call's result is also found from what the callee is declared to
+return: a return type, a callable interface, a method returning `this`, or a `declare class`.
+Imports read a package's `.d.ts` (its `types` entry, or `index.d.ts` beside `index.js`). So
+`knex(config)("users").whereRaw(sql)` and `new Model(doc).save()` resolve to the `whereRaw` and
+`save` declarations, and `callGraph` gives an edge to that signature, where a walk stops since it
+has no body. A return type of `any`, a type parameter, or overloads that disagree give nothing.
+
+```ts
+interface DefinitionEdge<M> {
+  /** The AST node at the declaration */
+  node: SgNode<M>;
+  /** The declared name inside `node`, or null for an anonymous declaration */
+  nameNode: SgNode<M> | null;
+  /** 'local', 'import' or 'external' */
+  kind: "local" | "import" | "external";
+  /** How the declaration is exported from its module ("default" or the name), or null */
+  exportName: string | null;
+}
+
+interface ReferenceEdge<M> {
+  /** The AST node of one reference */
+  node: SgNode<M>;
+}
+```
+
+<ResponseField name="node" type="SgNode">
+  The node the edge lands on. Its file is `node.getRoot()`, an `SgRoot` with `filename()`,
+  `relativeFilename()` and `write(text)`.
+</ResponseField>
+
+<ResponseField name="nameNode" type="SgNode | null">
+  Definition edges only. The declared name, ready to pass to `references.get()`.
+</ResponseField>
+
+<ResponseField name="kind" type='"local" | "import" | "external"'>
+  Definition edges only. Where the declaration was found.
+</ResponseField>
+
+<ResponseField name="exportName" type="string | null">
+  Definition edges only. How a codemod must import the declaration.
+</ResponseField>
+
+**Ask on a name node.** Pass an identifier, such as a declarator's `field("name")` or a use of the
+name. Asking on a whole statement gives no edges.
+
+**Definition always follows imports.** A use of an imported name (`Modal` in `<Modal />`) resolves
+through its import binding to the declaration in one call. There is no option to stop at the
+import. The edge's `node` can be the name, a whole declarator (`LIMIT: number = 10`) or a whole
+`export default function Modal() {}` statement. `nameNode` is always the name, and `exportName`
+says how a codemod must import it:
+
+```ts
+// import { Modal, formatValue } from "./components" (a barrel)
+const [def] = definition.get(use) ?? [];
+def.node.getRoot().filename(); // ".../modal.tsx"
+def.exportName; // "default": import Modal from "./modal"
+def.nameNode?.text(); // "Modal"
+// For `function format() {}; export { format as formatValue }`:
+// exportName "formatValue", nameNode.text() "format"
+```
+
+**Definition kinds:**
+
+- `'local'`: the declaration is in the same file (local variable, function, class, etc.).
+- `'import'`: the import couldn't be followed (for example, an installed package). The edge lands
+  on the import binding in this file (the import specifier, or the default or namespace name). Asking on the imported name itself
+  gives the same edge. In file scope, imports are not followed into other files, so an import of
+  another workspace file also gives `kind: 'import'`.
+- `'external'`: the declaration is in a different file in the workspace.
+
+**`definition.get()` and `references.get()` return `undefined` when:**
+
+- Semantic analysis is off for a `codemod jssg run` or `codemod jssg test`
+- No symbol is found at this node (for example, you asked on a whole statement)
+
+**Scope.** In a workflow, `symbols(lang)` sees the whole target: definitions and references
+across files. `symbols(lang, { root: "packages/app" })` answers only for nodes in files under that
+directory of the target (the analysis still sees everything, so a definition outside it is found,
+then left out). With `codemod jssg run`, lookups answer inside the one file unless you pass
+`--semantic-workspace <dir>`.
+
+**Re-exports.** In workspace scope, JS/TS definitions follow re-exports to the original
+declaration. An imported name, and the name inside a named re-export (`export { a } from "./a"`,
+`export { a as b } from "./a"`, `import { a } from "./a"; export { a }`), resolve to the
+declaration, passing through any `export *` on the way. TypeScript's `export = x` and
+`import x = require("./m")` resolve the same way, and a default import of a module with
+`export =` and no default export binds that. When the chain can't name one declaration, the
+definition is empty rather than a guess: the module doesn't export the name, a default import
+of a module that only has `export *` (which doesn't forward `default`), a named import of an
+`export =` module, or two `export *` that lead to two different declarations. Module specifiers resolve as the root
+tsconfig says (its `paths`), and through workspace packages linked in `node_modules`. A bare
+specifier that doesn't resolve that way is tried again with the tsconfig nearest the importing
+file. To resolve a specifier yourself, use `symbols(lang).resolveModule()` and
+`symbols(lang).specifierFor()` (see
+[Rewrite imports](#rewrite-imports-module-resolution)).
+
+In workspace scope, `references.get()` on an exported declaration also finds uses in files that
+import it through barrels, plus the source-side name of each named re-export (`a` in
+`export { a as b } from "./a"`). An `export *` is followed but has no edge of its own. On a name
+inside a re-export, it answers for the declaration being re-exported.
+
+<Note>
+  When a symbol comes from an import that can't be followed (for example,
+  `import x from "some-external-module"`), `definition.get()` returns one edge with
+  `kind: 'import'` that points at the import binding in this file. You can still trace the
+  symbol back to where it was imported.
+</Note>
+
+**Python.** Use `symbols("python")`. Definitions and references work the same way, with the
+same edge shape. In workspace scope they resolve across modules.
+
+**Rust.** Use `symbols("rust")`. In workspace scope the Cargo workspace is loaded, so a name
+resolves across modules and crates (`use crate::tax::vat`, a dependency's item), and
+`references` includes the `use` items that import it. When you query a method call such as
+`key.sign(msg)`, the lookup uses `sign`, not `key`. A trait-dispatched call can resolve to the
+trait declaration, including when the receiver's type is an alias for an associated type.
+Use `callGraph("rust")` to find possible implementation bodies, including candidates
+behind `#[cfg]` in local source. Symbol and type lookups use the loaded configuration.
+`resolveModule(file, "crate::tax")` gives the file
+of a module path, and `specifierFor(file, target)` the path back (`crate::tax`, or the crate's
+name from another crate). See [Rust](/community/jssg/semantic/overview#rust).
+
+**Grouping by file.** References come as one flat list. To group them, key on the file:
+
+```ts
+const byFile = new Map(); // filename -> { file, nodes }
+for (const edge of refs) {
+  const file = edge.node.getRoot();
+  const entry = byFile.get(file.filename()) ?? { file, nodes: [] };
+  entry.nodes.push(edge.node);
+  byFile.set(file.filename(), entry);
+}
+```
+
+**Listing.** Lookups are answered node by node. `size`, `keys()` and `for...of` throw on a
+built-in lookup. Ask `get(node)` instead.
+
+### Migrating from `definition()` and `references()`
+
+The SgNode methods `definition(options?)` and `references()` are removed. Use the lookups from
+`symbols(lang)` instead.
+
+- `def.root` is gone. Use `def.node.getRoot()`.
+- `{ follow: true }` is now the only behavior. `resolveExternal` is gone.
+- `def === null` becomes `!def`.
+- References are flat edges, not `{ root, nodes }` groups. Use `edge.node.getRoot()` for the file.
+
+<CodeGroup>
+```ts Before
+const def = use.definition({ follow: true });
+def?.root.write(newText);
+
+for (const file of name.references()) {
+  for (const n of file.nodes) {
+    edits.push(n.replace("newName"));
+  }
+}
+```
+
+```ts After
+import { symbols } from "codemod:semantic";
+
+const { definition, references } = symbols("typescript");
+
+const [def] = definition.get(use) ?? [];
+def?.node.getRoot().write(newText);
+
+for (const { node: n } of references.get(name) ?? []) {
+  edits.push(n.replace("newName"));
+}
+```
+</CodeGroup>
+
+### `root.write(content)`
+
+Write content to another file. Use it on an `SgRoot` from `def.node.getRoot()` or from a reference's
+`edge.node.getRoot()`. This method allows cross-file editing within a single codemod execution.
+
+<ParamField path="write(content)" type="void">
+  Writes the provided content to the file and updates the semantic provider's
+  cache.
+</ParamField>
+
+```ts
+// Rename a declaration in the file that holds it
+const { definition } = symbols("typescript");
+const [def] = definition.get(node) ?? [];
+const defFile = def?.node.getRoot();
+if (def?.nameNode && defFile.filename() !== root.filename()) {
+  const edits = [def.nameNode.replace("newName")];
+  const newContent = defFile.root().commitEdits(edits);
+  defFile.write(newContent);
+}
+```
+
+**Throws an error when:**
+
+- Called on the current file being processed (use `return` instead)
+- The file has no path
+- The write operation fails
+
+<Warning>
+  You cannot call `write()` on the current file. For the current file, return
+  the modified content from `transform()` instead.
+</Warning>
+
+`root.write()` is for jssg transforms (`codemod jssg run`, or a `workflow.yaml` step). In a `workflow.ts` `forEachFile` callback it throws: each file changes itself with `file.write(text)`.
+
+## Rewrite imports: module resolution
+
+In workspace scope, from `codemod/semantic`. `file` is a path (absolute, or relative to the target),
+a workflow file, an SgRoot, or a node in one; `root` is an SgRoot or a node in one:
+
+| Call | Answer |
+| --- | --- |
+| `symbols(lang).resolveModule(file, "@/ui")` | The file an import in `file` resolves to (tsconfig `paths` with `extends`, workspace packages, index files), or `null` |
+| `resolveExport(root, "@/ui", "Modal")` | What the export lands on through barrels and `export *`: `{ node, root, kind, exportName, nameNode }`, with `exportName` `"default"` or the name |
+| `symbols(lang).specifierFor(file, modal.root, { like: "@/ui" })` | A specifier `file` can import the target with, in the style of `like` (relative or alias, `.js` or not), checked by resolving it: `"@/ui/modal"` |
+| `publicSpecifiers(root)` | The specifiers other packages import this file with: its package name when it is the entry (`main`, or `exports["."]`), and `exports` subpaths. Empty for private files |
+| `hasTopLevelEffects(root)` | Whether importing the module runs code: a top-level call, an `import "./x"` side-effect import, or a top-level write to an object member |
+
+`specifierFor` keeps to a workspace package's public API: for a file in another package it only
+offers that package's name and its `exports` subpaths (without `exports`, only the name), never a
+relative path or alias into its files. When none reaches the file, it answers `null`, and a
+debarrel rewrite keeps the original import.
+
+```ts
+// A barrel can go only when skipping it skips no side effects and no other package imports it.
+const keep = hasTopLevelEffects(barrel) || publicSpecifiers(barrel).length > 0;
+```
+
+`symbols(lang).definition` goes from a use of an imported name to its declaration in one call.
+`@jssg/utils` builds a debarrel rewrite on these:
+[`importFromDeclarations`](/community/jssg/utils/javascript#importfromdeclarations).
+
+## Examples
+
+### Renaming a Utility Function Across Files (TypeScript)
+
+This example renames `formatDate` to `formatDateTime` across a multi-file TypeScript project.
+
+**Source codebase:**
+
+<CodeGroup>
+```typescript src/utils/date.ts
+export function formatDate(date: Date): string {
+  return date.toISOString().split('T')[0];
+}
+
+export function parseDate(str: string): Date {
+  return new Date(str);
+}
+```
+
+```typescript src/components/EventCard.tsx
+import { formatDate } from "../utils/date";
+
+interface Event {
+  title: string;
+  date: Date;
+}
+
+export function EventCard({ title, date }: Event) {
+  return (
+    <div className="event-card">
+      <h3>{title}</h3>
+      <span>{formatDate(date)}</span>
+    </div>
+  );
+}
+```
+
+```typescript src/pages/Dashboard.tsx
+import { formatDate } from "../utils/date";
+
+export function Dashboard({ events }) {
+  return (
+    <div>
+      <h1>Upcoming Events</h1>
+      {events.map((event) => (
+        <p key={event.id}>
+          {event.name} - {formatDate(event.scheduledAt)}
+        </p>
+      ))}
+    </div>
+  );
+}
+```
+
+</CodeGroup>
+
+**Workflow:**
+
+<CodeGroup>
+```typescript scripts/rename-format-date.ts
+import { symbols } from "codemod:semantic";
+
+export default function transform(root) {
+  const rootNode = root.root();
+  const currentFile = root.filename();
+  const { references } = symbols("typescript");
+
+  // Find the function declaration we want to rename
+  const funcDeclName = rootNode.find({
+    rule: {
+      pattern: "formatDate",
+      inside: {
+        pattern: "export function formatDate($$$PARAMS) { $$$BODY }",
+        stopBy: {
+          kind: "export_statement",
+        },
+      },
+    },
+  });
+
+  if (!funcDeclName) return null;
+
+  // Find all references across the workspace, grouped by file
+  const editsByFile = new Map(); // filename -> { file, edits }
+  for (const { node } of references.get(funcDeclName) ?? []) {
+    const file = node.getRoot();
+    const entry = editsByFile.get(file.filename()) ?? { file, edits: [] };
+    entry.edits.push(node.replace("formatDateTime"));
+    editsByFile.set(file.filename(), entry);
+  }
+
+  // Write changes to other files
+  for (const [filename, { file, edits }] of editsByFile) {
+    if (filename === currentFile) continue;
+    file.write(file.root().commitEdits(edits));
+  }
+
+  return rootNode.commitEdits(editsByFile.get(currentFile)?.edits ?? []);
+}
+
+export default async function main() {
+  await step(
+    "Rename formatDate",
+    forEachFile(
+      { include: "**/*.{ts,tsx}", language: "tsx" },
+      (file) => {
+        const root = parse(file).root();
+        const edits = root
+          .findAll({ rule: { kind: "identifier", regex: "^formatDate$" } })
+          .filter(isDateUtil)
+          .map((node) => node.replace("formatDateTime"));
+        if (edits.length > 0) file.write(root.commitEdits(edits));
+      },
+    ),
+  );
+}
+```
+
+</CodeGroup>
+
+**Run the workflow:**
+
+```bash
+npx codemod@next workflow run -w /path/to/codemod/workflow.ts -t ./src
+```
+
+**Result:**
+
+<CodeGroup>
+```typescript src/utils/date.ts
+export function formatDateTime(date: Date): string {
+  return date.toISOString().split('T')[0];
+}
+
+export function parseDate(str: string): Date {
+  return new Date(str);
+}
+```
+
+```tsx src/components/EventCard.tsx
+import { formatDateTime } from "../utils/date";
+
+interface Event {
+  title: string;
+  date: Date;
+}
+
+export function EventCard({ title, date }: Event) {
+  return (
+    <div className="event-card">
+      <h3>{title}</h3>
+      <span>{formatDateTime(date)}</span>
+    </div>
+  );
+}
+```
+
+```tsx src/pages/Dashboard.tsx
+import { formatDateTime } from "../utils/date";
+
+export function Dashboard({ events }) {
+  return (
+    <div>
+      <h1>Upcoming Events</h1>
+      {events.map((event) => (
+        <p key={event.id}>
+          {event.name} - {formatDateTime(event.scheduledAt)}
+        </p>
+      ))}
+    </div>
+  );
+}
+```
+
+</CodeGroup>
+
+### Finding Usages of a Python Class
+
+Analyze how a class is used across a Python project without making changes.
+
+**Source codebase:**
+
+<CodeGroup>
+```python models/user.py
+class User:
+    def __init__(self, name: str, email: str):
+        self.name = name
+        self.email = email
+    
+    def display_name(self) -> str:
+        return f"{self.name} <{self.email}>"
+```
+
+```python services/auth.py
+from models.user import User
+
+def authenticate(username: str, password: str) -> User | None:
+    # Verify credentials
+    if verify_password(username, password):
+        return User(name=username, email=f"{username}@example.com")
+    return None
+
+def create_guest() -> User:
+    return User(name="Guest", email="guest@example.com")
+```
+
+```python api/routes.py
+from models.user import User
+from services.auth import authenticate
+
+def get_current_user(request) -> User:
+    user = authenticate(request.username, request.password)
+    if not user:
+        raise AuthError("Invalid credentials")
+    return user
+```
+
+</CodeGroup>
+
+**Codemod and workflow:**
+
+<CodeGroup>
+```typescript scripts/analyze-user-class.ts
+import { symbols } from "codemod:semantic";
+
+export default function transform(root) {
+  const rootNode = root.root();
+  const { references } = symbols("python");
+
+  // Find the User class definition
+  const classDefName = rootNode.find({
+    rule: { pattern: "User", inside: { pattern: "class User: $$$BODY" } },
+  });
+
+  if (!classDefName) return null;
+
+  const refs = references.get(classDefName) ?? [];
+
+  // Group the flat list of edges by file
+  const nodesByFile = new Map(); // filename -> nodes
+  for (const { node } of refs) {
+    const filename = node.getRoot().filename();
+    nodesByFile.set(filename, [...(nodesByFile.get(filename) ?? []), node]);
+  }
+
+  // Log usage analysis
+  console.log("=== User class usage analysis ===\n");
+
+  for (const [filename, nodes] of nodesByFile) {
+    console.log(`📄 ${filename}:`);
+    for (const node of nodes) {
+      const line = node.range().start.line + 1;
+      const context = node.parent()?.text().slice(0, 50) || node.text();
+      console.log(`   Line ${line}: ${context}...`);
+    }
+    console.log("");
+  }
+
+  console.log(`Total: ${refs.length} usages across ${nodesByFile.size} files`);
+
+  return null; // Analysis only, no changes
+}
+
+```
+
+```ts workflow.ts
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import analyzeUserClass from "./scripts/analyze-user-class.ts";
+
+export default async function main() {
+  await step(
+    "Analyze user class",
+    forEachFile({ language: "python" }, (file) => {
+      analyzeUserClass(parse(file));
+    }),
+  );
+}
+```
+
+</CodeGroup>
+
+**Run the workflow:**
+
+```bash
+npx codemod@next workflow run -w /path/to/codemod/workflow.ts -t ./
+```
+
+**Output:**
+
+```
+=== User class usage analysis ===
+
+📄 models/user.py:
+   Line 1: class User:...
+
+📄 services/auth.py:
+   Line 1: from models.user import User...
+   Line 6: return User(name=username, email=f"{userna...
+   Line 10: return User(name="Guest", email="guest@exa...
+
+📄 api/routes.py:
+   Line 1: from models.user import User...
+   Line 4: def get_current_user(request) -> User:...
+
+Total: 6 usages across 3 files
+```
+
+### Tracing External Module Imports
+
+Find where external dependencies are imported when `node_modules` isn't available.
+
+For the workspace import graph, use `symbols("typescript").imports` and `.importers` on
+file roots. Type-position imports such as `import("./module").Thing` count as references
+to the module. CSS modules and JSON have no outgoing edges, but `.importers` can still
+find the JavaScript and TypeScript files that import them.
+
+**Source codebase:**
+
+<CodeGroup>
+```typescript src/api/client.ts
+import axios from 'axios';
+import { z } from 'zod';
+
+const UserSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+});
+
+export async function fetchUser(id: string) {
+  const response = await axios.get(`/api/users/${id}`);
+  return UserSchema.parse(response.data);
+}
+```
+
+```typescript src/hooks/useUser.ts
+import { useQuery } from "@tanstack/react-query";
+import { fetchUser } from "../api/client";
+
+export function useUser(userId: string) {
+  return useQuery({
+    queryKey: ["user", userId],
+    queryFn: () => fetchUser(userId),
+  });
+}
+```
+
+</CodeGroup>
+
+**Codemod and workflow:**
+
+<CodeGroup>
+```typescript scripts/trace-external-imports.ts
+import { symbols } from "codemod:semantic";
+
+export default function transform(root) {
+  const rootNode = root.root();
+  const { definition } = symbols("typescript");
+
+  // Identifiers that might be external imports
+  const identifiers = ["axios", "z", "useQuery"];
+
+  for (const name of identifiers) {
+    // The first identifier with this name (the one in the import, if any)
+    const node = rootNode.find({ rule: { kind: "identifier", regex: `^${name}$` } });
+    if (!node) continue;
+
+    const [def] = definition.get(node) ?? [];
+    if (!def) continue;
+
+    if (def.kind === "import") {
+      // External module: couldn't follow it, so the edge is the import binding
+      const statement = def.node.ancestors().find((a) => a.kind() === "import_statement");
+      console.log(`${name}: External import`);
+      console.log(`  Import statement: ${statement?.text() ?? def.node.text()}`);
+    } else if (def.kind === "local") {
+      console.log(`${name}: Defined locally at line ${def.node.range().start.line + 1}`);
+    } else if (def.kind === "external") {
+      console.log(`${name}: Defined in ${def.node.getRoot().filename()}`);
+    }
+  }
+
+  return null;
+}
+
+```
+
+```ts workflow.ts
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import traceImports from "./scripts/trace-external-imports.ts";
+
+export default async function main() {
+  await step(
+    "Trace imports",
+    forEachFile({ language: "typescript" }, (file) => {
+      traceImports(parse(file));
+    }),
+  );
+}
+```
+
+</CodeGroup>
+
+**Run the workflow:**
+
+```bash
+npx codemod@next workflow run -w /path/to/codemod/workflow.ts -t ./src
+```
+
+**Output:**
+
+```
+axios: External import
+  Import statement: import axios from 'axios'
+z: External import
+  Import statement: import { z } from 'zod'
+useQuery: External import
+  Import statement: import { useQuery } from '@tanstack/react-query'
+```
+
+<Note>
+  When a symbol comes from an import that can't be followed (e.g., `import x from "some-external-module"`),
+  `definition.get()` returns one edge with `kind: 'import'` on the import binding in this file.
+  Walk up from `def.node` to the import statement to see the module it came from. This also
+  works in file scope, where imports are not followed into other files.
+</Note>
+
+### Cross-File Editing with Definition Lookup
+
+Rename a constant and update all files that import it, from the one file that declares it. This example uses `root.write()`, which works in a jssg transform run by `codemod jssg run` or a `workflow.yaml` step. In a `workflow.ts`, each file edits itself instead: see [Rename a function across a barrel](/community/workflows/tutorials/semantic-rename).
+
+**Source codebase:**
+
+<CodeGroup>
+```typescript src/constants.ts
+export const API_BASE_URL = "https://api.example.com";
+export const API_TIMEOUT = 5000;
+export const MAX_RETRIES = 3;
+```
+
+```typescript src/api/client.ts
+import { API_BASE_URL, API_TIMEOUT } from "../constants";
+
+export const client = {
+  baseURL: API_BASE_URL,
+  timeout: API_TIMEOUT,
+};
+```
+
+```typescript src/config/index.ts
+import { API_BASE_URL } from "../constants";
+
+export const config = {
+  apiUrl: API_BASE_URL,
+  debug: process.env.NODE_ENV === "development",
+};
+```
+
+</CodeGroup>
+
+**Codemod:**
+
+<CodeGroup>
+```typescript scripts/rename-constant.ts
+import { symbols } from "codemod:semantic";
+
+export default function transform(root) {
+  const rootNode = root.root();
+  const currentFile = root.filename();
+  const { references } = symbols("typescript");
+
+  // Find the constant declaration
+  const constDeclName = rootNode.find({
+    rule: {
+      pattern: "API_BASE_URL",
+      inside: {
+        pattern: "export const API_BASE_URL = $VALUE",
+        stopBy: {
+          kind: "export_statement",
+        },
+      },
+    },
+  });
+
+  if (!constDeclName) return null;
+
+  // Find all references to API_BASE_URL, grouped by file
+  const editsByFile = new Map(); // filename -> { file, edits }
+  for (const { node } of references.get(constDeclName) ?? []) {
+    const file = node.getRoot();
+    const entry = editsByFile.get(file.filename()) ?? { file, edits: [] };
+    entry.edits.push(node.replace("API_ENDPOINT"));
+    editsByFile.set(file.filename(), entry);
+  }
+
+  for (const [filename, { file, edits }] of editsByFile) {
+    if (filename === currentFile) continue;
+    file.write(file.root().commitEdits(edits));
+  }
+
+  return rootNode.commitEdits(editsByFile.get(currentFile)?.edits ?? []);
+}
+
+```
+
+</CodeGroup>
+
+**Run it** with workspace-wide semantic analysis:
+
+```bash
+npx codemod@next jssg run scripts/rename-constant.ts ./src --language typescript --semantic-workspace ./src
+```
+
+**Result:**
+
+<CodeGroup>
+```typescript src/constants.ts
+export const API_ENDPOINT = "https://api.example.com";
+export const API_TIMEOUT = 5000;
+export const MAX_RETRIES = 3;
+```
+
+```typescript src/api/client.ts
+import { API_ENDPOINT, API_TIMEOUT } from "../constants";
+
+export const client = {
+  baseURL: API_ENDPOINT,
+  timeout: API_TIMEOUT,
+};
+```
+
+```typescript src/config/index.ts
+import { API_ENDPOINT } from "../constants";
+
+export const config = {
+  apiUrl: API_ENDPOINT,
+  debug: process.env.NODE_ENV === "development",
+};
+```
+
+</CodeGroup>
+
+<Warning>
+  You cannot call `write()` on the current file being processed. For the current
+  file, return the modified content from `transform()` instead. This ensures the
+  engine properly tracks and applies changes.
+</Warning>
+
+<Note>
+  When you call `write()` on an `SgRoot` from `def.node.getRoot()` or a reference's
+  `edge.node.getRoot()`, the semantic provider's cache is automatically updated. This
+  ensures subsequent semantic queries reflect the changes.
+</Note>
+
+## Cookbook
+
+### Import from declarations instead of a barrel
+
+```ts
+import { importFromDeclarations } from "@jssg/utils/javascript/modules";
+
+const statements = root.root().findAll({
+  rule: { any: [{ kind: "import_statement" }, { kind: "export_statement", has: { field: "source", kind: "string" } }] },
+});
+const edits = statements.map((s) => importFromDeclarations(root, s)).filter(Boolean);
+// import { Button, Modal } from "@/ui"  ->  import { Button } from "@/ui/button"; import Modal from "@/ui/modal"
+```
+
+Then, on the barrel itself, decide whether it can go: it has no code of its own, no
+`hasTopLevelEffects(root)`, no `publicSpecifiers(root)`, and every import of it can be pointed at
+the declarations (no namespace import, no `require`, no dynamic import whose members are unknown). Run a type check after the codemod and restore any barrel named in a new error.
+
+### Follow the barrel in test mocks
+
+```ts
+import { declarationTargets, retargetImport, retargetMock } from "@jssg/utils/javascript/modules";
+
+const targets = declarationTargets(root, statement);
+const edit = retargetImport(statement, (b) => targets.get(b.local) ?? null);
+const modules = [...new Set([...targets.values()].map((t) => t.from))];
+for (const mock of root.root().findAll("jest.mock($SOURCE, $$$)")) {
+  if (mock.getMatch("SOURCE")!.text().slice(1, -1) !== source) continue;
+  const mockEdit = retargetMock(mock, modules); // adds jest.mock("./components/Button"), or repoints a factory
+}
+```
+
+### Type-check gate
+
+A codemod that removes or moves files (a barrel set aside as `index.barrel.bak.ts`) should prove
+the project still type-checks, and undo the changes that broke it. The checker runs in workflow
+`shell` steps; [`@jssg/utils/javascript/typecheck`](/community/jssg/utils/javascript#type-check-gate)
+maps its errors back to the changes:
+
+```ts workflow.ts
+import { step, forEachFile, shell, fail } from "codemod/workflow";
+import { parseTypeErrors, newTypeErrors, typeErrorCauses } from "@jssg/utils/javascript/typecheck";
+import debarrel from "./scripts/debarrel.ts"; // a forEachFile callback: rewrites imports, file.rename()s barrels
+
+export default async function main() {
+  const tsc = () => shell("npx tsc --noEmit -p . --pretty false", { allowFailure: true });
+  const before = parseTypeErrors((await step("Type check (before)", tsc())).stdout);
+
+  await step(
+    "Debarrel",
+    forEachFile({ include: "src/**/*.{ts,tsx}", language: "tsx" }, debarrel),
+  );
+
+  // The barrels the codemod set aside.
+  const { stdout } = await step("Removed barrels", shell("git ls-files --others --exclude-standard -- '*.barrel.bak.*'"));
+  const removed = stdout.split("\n").filter(Boolean)
+    .map((bak) => ({ from: bak.replace(".barrel.bak", ""), to: null, bak }));
+
+  const after = parseTypeErrors((await step("Type check (after)", tsc())).stdout);
+  const causes = typeErrorCauses(newTypeErrors(before, after), removed);
+
+  // Put back each barrel a new error points at, then check once more.
+  const restore = removed.filter((change) => causes.has(change));
+  if (restore.length > 0) {
+    for (const change of restore) await step(`Restore ${change.from}`, shell`mv ${change.bak} ${change.from}`);
+    const again = newTypeErrors(before, parseTypeErrors((await step("Type check (again)", tsc())).stdout));
+    if (again.length > 0) fail(`${again.length} new type errors after restoring ${restore.length} barrels`);
+  }
+  if (causes.has(null)) fail(`${causes.get(null)!.length} new type errors not caused by a removed barrel: review the edits`);
+}
+```
+
+A restored barrel's consumers stay rewritten: the barrel comes back for whatever still needed it
+(an import the codemod could not see, such as a non-TypeScript consumer or a generated file). The
+step names say which barrels were restored.
+
+## Best Practices
+
+<AccordionGroup>
+<Accordion title="Narrow lookups with a root instead of filtering by hand">
+In a monorepo, `symbols(lang, { root })` keeps answers to one package while the analysis still follows imports out of it.
+
+```ts
+const { references } = symbols("typescript", { root: "packages/app" });
+```
+
+</Accordion>
+
+<Accordion title="Handle undefined/empty results gracefully">
+Lookups may return `undefined` or an empty list for various reasons. Always check return values:
+
+```ts
+const { definition, references } = symbols("typescript");
+
+const [def] = definition.get(node) ?? [];
+if (!def) {
+  // No definition: not a name node, unresolved, or semantic analysis is off
+  return null;
+}
+
+const refs = references.get(def.nameNode ?? node) ?? [];
+if (refs.length === 0) {
+  // No references found
+  return null;
+}
+```
+
+</Accordion>
+
+<Accordion title="Check file ownership before editing">
+When processing references across files, verify you're editing the correct file:
+
+```ts
+for (const { node } of refs) {
+  // Only edit the current file
+  if (node.getRoot().filename() === root.filename()) {
+    edits.push(node.replace("newText"));
+  }
+}
+```
+
+</Accordion>
+</AccordionGroup>
+
+## Troubleshooting
+
+<AccordionGroup>
+<Accordion title="Lookups return undefined/empty">
+**Possible causes:**
+- The node is not a name. Ask on an identifier (for example a declarator's `field("name")`), not on a whole statement
+- With `codemod jssg run`, the symbol is in another file and you didn't pass `--semantic-workspace <dir>`
+- `symbols(lang, { root })` leaves out the file the node is in
+- The language isn't supported (only JavaScript/TypeScript, Python and Rust)
+- The symbol couldn't be resolved (external library, syntax error)
+
+**Debug steps:**
+
+```ts
+const { definition } = symbols("typescript");
+const [def] = definition.get(node) ?? [];
+console.log("Definition:", def);
+console.log("Node text:", node.text());
+console.log("Node kind:", node.kind()); // expect "identifier" or another name kind
+```
+
+If a lookup throws a `TypeError`, the node's language family doesn't match the language you passed
+to `symbols()`.
+
+</Accordion>
+
+<Accordion title="Cross-file references not found">
+**Possible causes:**
+- A `root` passed to `symbols(lang, { root })` leaves the other file out
+- The file is outside the target, or ignored by `.gitignore`
+- Import resolution failed (check `symbols(lang).resolveModule(file, specifier)`)
+
+</Accordion>
+
+<Accordion title="Performance issues with large workspaces">
+**Tips:**
+- Lookups are built the first time a step asks, so a step that never asks pays nothing
+- Consider running workflows on subsets of your codebase by targeting specific directories
+</Accordion>
+</AccordionGroup>

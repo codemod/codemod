@@ -2,7 +2,6 @@
 title: "Testing workflows"
 sidebarTitle: "Testing"
 description: "Test what a package does: run the whole workflow on fixtures from a test file, and compare the files it leaves."
-tag: "Experimental"
 ---
 
 import Experimental from "/snippets/experimental.mdx";
@@ -205,7 +204,7 @@ test("counts what it rewrote", async () => {
 });
 ```
 
-It runs with the codemod CLI, in the engine's runtime, so `definition()` and `references()` work as they do in a run. Its options are `target`, `language` (required), `semanticAnalysis` (`"file"`, the default, `"workspace"` or `"none"`), `capabilities`, `keep` and `signal`. The run it returns is a run without steps, plus `outputs` (what the callback returned, `{ file, data }` by path) and `failures` (`{ path, error }`); it fails when the callback failed on any file.
+It runs with the codemod CLI, in the engine's runtime, so `definition()` and `references()` work as they do in a run. Its options are `target`, `language` (required), `capabilities`, `keep` and `signal`. The run it returns is a run without steps, plus `outputs` (what the callback returned, `{ file, data }` by path) and `failures` (`{ path, error }`); it fails when the callback failed on any file.
 
 The same fixtures run from the command line with [`codemod jssg test --callback`](/community/jssg/testing#test-a-foreachfile-callback).
 

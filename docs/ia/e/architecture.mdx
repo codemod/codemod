@@ -1,0 +1,21 @@
+---
+title: "Architecture"
+description: "How Codemod's layers fit together: the engine, workflows, agents, and the platform."
+---
+
+Codemod is built in layers. Each tab in these docs covers one layer, from the transform engine at the bottom to the hosted platform at the top.
+
+<CardGroup cols={2}>
+  <Card title="Engine" icon="gear" href="/community/jssg">
+    JSSG: read and edit syntax trees, run semantic analysis, and use shared utilities inside a sandbox.
+  </Card>
+  <Card title="Workflows" icon="diagram-project" href="/community/workflows">
+    workflow.ts: chain transforms, scripts, agents, and approvals into resumable runs, then package and publish them.
+  </Card>
+  <Card title="Agents" icon="robot" href="/ia/e/agents">
+    MCP servers and agent tooling that let coding agents build, run, and query codemods.
+  </Card>
+  <Card title="Platform" icon="building" href="/enterprise/quickstart">
+    Hosted Grep, Insights, Campaigns, Automations, Studio, and the Registry for teams.
+  </Card>
+</CardGroup>

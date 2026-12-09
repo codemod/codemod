@@ -1,0 +1,336 @@
+---
+title: "Data flow"
+description: "Ask where a value comes from and where it goes with dataflow(lang) and crawl(), across calls and properties, and whether a variable changes, in JSSG codemods."
+---
+
+Where did this value come from, and where does it go? `dataflow(lang)` gives one hop at a time; `crawl()` follows the hops, across calls and through properties when you add `calls` and `returns`.
+
+## Where does a value come from: `dataflow(lang).sources`
+
+`sources.get(node)` is one hop back: the values this one is computed from. `crawl()` follows the
+hops to where they start:
+
+```ts
+import { crawl, dataflow } from "codemod/semantic";
+
+const { sources } = dataflow("typescript");
+// db.query("select ... " + id) where the text depends on the request:
+// rewrite to a parameterized query.
+for (const call of root.root().findAll({ rule: { pattern: "$DB.query($SQL)" } })) {
+  const sql = call.getMatch("SQL")!;
+  const origins = await crawl(sources, sql);
+  if (![...origins.values()].some((e) => e?.kind === "parameter" && e.name === "req")) continue;
+  // ...
+}
+```
+
+Each edge has:
+
+| Field | Meaning |
+| --- | --- |
+| `node` | The syntax node the edge reaches |
+| `kind` | `variable`, `parameter`, `import`, `reference`, `call`, `member`, `literal`, `global`, `this`, `function`, `class`, `object`, `array`, `jsx`, `jsx-attribute`, `expression` |
+| `via` | Why the edge exists: `assign`, `read`, `alias`, `property`, `element`, `argument`, `receiver`, `derive`, `capture`, `store`, `jsx-attribute`, `jsx-child`, `return` |
+| `name` | Always set for parameters, variables, imports, references, globals and calls (a call's name is the callee text, `"db.query"`); `null` when there is none |
+| `index` | The parameter's position; for `via: "argument"`, the argument's position |
+| `boundary` | The value comes from outside the analyzed code here: a parameter, an import, a global, `this`, or a call result |
+
+A call's result counts as derived from the arguments the called function returns, and from its
+receiver, so a crawl goes on into them. For a function in the workspace, an argument it neither
+returns nor keeps is left out (`f(1, user)` where `f` returns its first parameter comes from `1`
+only); a call to anything else counts every argument. The hops stay inside one function: a
+parameter is where they stop (`boundary: true`). To go on across calls, crawl
+[`returns`](/community/jssg/semantic/data-flow#across-calls-calls-and-returns) as well.
+
+In a crawl's result, each edge also has `from`, the node it was reached from, so the path back is
+a walk over `from`:
+
+```ts
+// The value a variable was initialized with: an `assign` edge from the variable.
+const init = [...origins].find(([, e]) => e?.via === "assign" && origins.get(e.from)?.kind === "variable")?.[0];
+```
+
+## Where does a value go: `dataflow(lang).uses`
+
+`uses.get(node)` is one hop forward, with the same `kind`, `via`, `name`, `index` and `boundary`
+fields. An edge with `via: "argument"` is a call that receives the value; a `return` or `store`
+(`o.p = x`) edge is where the value leaves the function or goes into the heap. `crawl()` follows
+the hops:
+
+```ts
+import { crawl, dataflow } from "codemod/semantic";
+
+const { uses } = dataflow("typescript");
+// Every call that receives a value derived from req.body
+const calls = [];
+for (const body of root.root().findAll({ rule: { pattern: "req.body" } })) {
+  for (const edge of (await crawl(uses, body)).values()) {
+    if (edge?.via === "argument") calls.push(edge.node);
+  }
+}
+
+// Where is this string used first? One hop: a JSX attribute or child.
+const sinks = (uses.get(literal) ?? []).filter((e) => e.via === "jsx-attribute" || e.via === "jsx-child");
+```
+
+A `return` or `store` edge from `uses` has `stop: true`: a crawl keeps the edge and goes no further
+from it, because the next node is the function or the object, not the value. To follow a returned
+value out to the function's calls, or a stored value to the reads of the same property, crawl
+[`calls`](/community/jssg/semantic/data-flow#across-calls-calls-and-returns) as well.
+
+Does the value reach a node? Crawl and ask the result: `(await crawl(uses, body)).has(target)`.
+
+An argument edge has `stop: true` when the called function is in the workspace and neither returns
+nor keeps that argument (`audit(user)` where `audit` only logs it). The call's result doesn't carry
+the value, so a crawl keeps the edge and goes no further from it.
+
+## Across calls: `calls` and `returns`
+
+`sources` and `uses` stay inside one function. `dataflow(lang).calls` and `dataflow(lang).returns`
+are the hops across calls, for a crawl to add:
+
+| Lookup | From | To | `crossing` |
+| --- | --- | --- | --- |
+| `calls` (with `uses`) | An argument | The called function's parameter | `"into"` |
+| `calls` (with `uses`) | A returned value | The calls of the function | `"out"` |
+| `returns` (with `sources`) | A call | The values the called function returns | `"into"` |
+| `returns` (with `sources`) | A parameter | The arguments at every call of the function | `"out"` |
+
+```ts
+import { crawl, dataflow } from "codemod/semantic";
+
+const { uses, calls } = dataflow("typescript");
+// Where req.body goes, into the functions it is passed to.
+const reached = await crawl([uses, calls], body);
+```
+
+A function your repo wraps around a library call is the same hop. From the argument of the library
+call, `sources` and `returns` reach the wrapper's parameter and the argument at every call of the
+wrapper. The other way, `uses` and `calls` from a call-site argument reach that library call. The
+parameter's `index` is the argument position, so a caller can be reported from the sink alone:
+
+```ts
+const { sources, returns } = dataflow("typescript");
+// function sign(payload, key, alg) { return lib.sign(payload, key, { algorithm: alg }); }
+const key = root.find("lib.sign($P, $K, $O)").getMatch("K")!;
+const reached = await crawl([sources, returns], key);
+// kind "parameter": the wrapper params that flow into the sink (index is the position).
+// crossing "out": the argument at each call site, same index.
+```
+
+That resolves a plain function, an arrow, an export used from another file, an object method
+(`{ sign() {} }`, `JWT.sign = function ...`, `JWT["sign"] = ...`) and `class JWT { static sign() {} }`.
+`obj.m = fn` is a value of `m`, so `obj.m()` in another file is a call of `fn`.
+
+For a known JavaScript or TypeScript class instance, call resolution can also follow a
+literal `Object.defineProperty(this, "name", { value })` in the constructor, or the same
+definition in a local helper the constructor passes `this` to. It can follow a getter
+function in the descriptor, including a lazy getter that replaces itself with a data
+property and then returns it. Dynamic property names and unknown receivers do not match.
+Literal descriptors can also supply values or getter results for an object literal reached
+through an unreassigned local binding or alias.
+
+In JavaScript and TypeScript, `const send = transmit.bind(receiver, prefix); send(body)` still
+calls `transmit`. `prefix` goes to the first parameter and `body` to the second. `receiver` is
+not a positional argument, and `.bind()` itself is not a call of `transmit`. A spread in the
+bound arguments can leave the call target known without a positional data-flow edge.
+When the bound function runs, an ordinary function's `this` can come from `receiver`,
+including through `const { method } = this`. A second bind cannot replace that receiver,
+and `new` does not use it. A resolved registration method can also supply the receiver
+when it binds a callback passed as an argument. This includes a method called on
+an explicit `this` supplied by a resolved `.call()`; it does not infer that a registry
+later invokes the callback.
+For a resolved `fn.call(receiver, first, second)`, the arguments after `receiver` flow to
+`fn`'s parameters. `fn.apply(receiver, [first, second])` does the same for a dense array
+literal with no spreads. What the call passes as `receiver` can flow to `this` in an ordinary
+function; an arrow retains its lexical `this`. An unknown argument list can still leave the
+call target and receiver known without positional edges. Ordinary methods named `call` or
+`apply` keep their own argument positions.
+
+If a call passes a known object literal or module namespace, a property read or object-pattern
+parameter such as `function run({ send: transmit })` can follow the `send` entry. Matching names
+on other objects do not link. If two resolved calls pass the same local object literal or its
+alias, a member stored through one parameter can reach a read through the other. This includes a
+literal, non-configurable `Object.defineProperty` descriptor with a getter that returns its
+cached value. This follows the object, not the parameter name. It doesn't infer shared arguments
+from opaque middleware registration or follow the original argument through a rebound parameter.
+
+For `const [first, second] = await Promise.all([loadFirst(), loadSecond()])`, the analysis can
+follow each known tuple position back to its producer. It can also follow fields copied into
+a new object by spread or `Object.assign({}, ...)`, including when a complete tuple from an
+awaited `Promise.all` is spread into `Object.assign`. Local async producers with an unconditional
+return can supply the copied fields. Later fields take precedence. If a later source could
+overwrite a field and its value is unknown, the lookup doesn't resolve that field to the earlier
+value.
+
+The analysis can also project through
+`Object.fromEntries(Object.entries(ns).map(([key, fn]) => [key, fn.bind(receiver, prefix)]))`
+when the map preserves each key and `ns` is a namespace import, a plain object literal,
+or a local object literal used only as the input to `Object.entries`.
+When you iterate `Object.values(ns)` in a `for…of` loop, a destructured member can
+resolve to the corresponding explicit exports, including `export * as group` namespaces.
+Binding a function found this way supplies the bound arguments, but isn't itself an invocation.
+
+Crawled together, a value that goes into a function comes back out only to the call it went in by:
+with `const a = identity(req.body)` and `const b = identity("literal")` in two places, a crawl from
+`req.body` reaches `a`, not `b`. Each function is read once, as a summary of which parameters it
+returns or keeps, so crossing a call stays cheap.
+
+### Through Rust struct fields
+
+Use `crawl([uses, calls], value)` to follow a value stored in a struct field to reads of that
+field, even in other functions, files, or closure bodies. Use `crawl([sources, returns], read)` to
+trace a field read back to its stores. These hops have `via: "property"` forward or `via: "store"`
+backward and no `crossing`.
+
+The analysis matches assignments (`slot.field = value`) and struct literal fields
+(`Slot { field: value }` or `Slot { field }`) to reads of the same field declaration. Different
+instances of the same struct share a slot; same-named fields on different structs and unresolved
+fields do not match. Struct destructuring and struct update syntax (`..other`) do not add these
+hops.
+
+### Through properties
+
+`calls` and `returns` also link a property's stores to its reads, in other functions and files
+(JavaScript, TypeScript and Python):
+
+| Lookup | From | To | `via` |
+| --- | --- | --- | --- |
+| `calls` (with `uses`) | A value stored in `o.p` (or the store itself) | Every read of the same `p` | `property` |
+| `returns` (with `sources`) | A read `o.p` | Every place the same `p` is set | `store` |
+
+A place `p` is set is `o.p = v`, a class field initializer (`p = []`), an object literal property
+(`{ p: v }`) or a constructor parameter property (`constructor(private p: T)`). These edges have no
+`crossing`.
+
+For a fresh local JavaScript object, when the analyzer can pin a keyed read to one earlier
+write, it uses that write rather than all stores. In `result.job = result.job.finish()`,
+for example, the receiver on the right can come from the previous `result.job` assignment.
+
+```ts
+const { sources, returns } = dataflow("typescript");
+// Where is this.label set, and from what? Back to the callers' arguments.
+const origins = await crawl([sources, returns], read);
+```
+
+Two accesses are "the same `p`" only when both receivers are known: `this` in a class's methods,
+a variable holding an object literal, a class or `new C()`, or a parameter or field typed with a
+class (`store: Store`), through imports. A read is linked when `p` has one declaration on what the
+receiver is (or, declared nowhere, the receiver is one class or object). A receiver that may be
+something else (`any`, an untyped parameter, an unresolved call, one of two classes), a getter or
+setter, or a method gets no edge: another class's `label`, or `x.label` on an unknown `x`, is never
+linked by name.
+
+In Python, an attribute is set by `obj.p = v` (`self.p = v` in any method) or a class attribute
+(`p = 0` in the class body), and the receiver is known when it is `self` in a method, a
+constructor call (`Store()`, also returned from a function), or a parameter or variable annotated
+with a class (`store: Store`). Python declares no attributes, so a read is linked to the stores on
+the nearest class up the bases that sets `p`: `self.label` in a subclass reads what the base
+class's `__init__` stored. A name that is a method there gets no edge.
+
+### Through container elements
+
+In JavaScript and TypeScript, the same crawls can follow `Map` and `WeakMap` values
+from `set` to `get`, `Set` values from `add` to `for…of`, array values from `push`
+or indexed assignment to an index, `find`, or `for…of`, and object values from
+bracket assignment to bracket reads. These are possible flows: the lookup
+matches the container, not the key or index.
+
+The container must be identifiable within the file, such as a local or
+module-level binding initialized with `new Map()`, or a `this` field holding
+such a container. `this` fields are matched by owning class (not each individual
+instance). Separate bindings and same-named fields on unrelated classes don't
+match. Aliasing the container, passing it to an unmodeled operation, or replacing
+it can prevent these hops.
+
+## Follow edges: `crawl()`
+
+`crawl(lookups, start, { stopAt })` walks one or more lookups from the start nodes, breadth first,
+each node once, and maps each node it reached to the edge that reached it first (with `from`, the
+node it came from). Start nodes map to `null`. It reaches a `stopAt` node but does not walk past it.
+
+```ts
+// Everything a page can run, through tRPC and plain calls
+const reached = await crawl([procedures, callees], Profile);
+for (const [node, edge] of reached) {
+  console.log(edge ? `${edge.from.text()} -> ${node.text()} (${edge.via})` : `start: ${node.text()}`);
+}
+```
+
+A function with callers can still be dead. To check, crawl from the entry points:
+
+```ts
+const live = await crawl(callees, entryPoints("typescript"));
+const dead = exported.filter((fn) => !live.has(fn));
+```
+
+`crawl()` takes lookups only. To crawl edges you hold in a `Map`, make it one with
+`lookup([...map].flatMap(([from, tos]) => tos.map((to) => [from, to])))`.
+
+A crawl walks from at most 10,000 nodes. Past that it throws, naming the limit and the start it was
+crawling from: a real trace stays far below it, so reaching it usually means a lookup that fans out
+without end. `{ maxSteps }` raises the limit. `{ maxDepth }` stops on purpose at that many edges
+from the start and returns what it reached:
+
+```ts
+const near = await crawl(callees, handler, { maxDepth: 2 }); // the handler, what it calls, and what those call
+```
+
+## Is it changed: `mutations(node)`
+
+Places that change the variable at the node, or the object it holds: reassignments, `++`, property
+writes, `delete`, method calls, and calls it is passed to. Changes through another variable holding
+the same value come back with `viaAlias: true`; changes inside a nested function with
+`deferred: true`. `confidence` is `definite` (a write in the syntax), `likely` (a method known to
+mutate, like `push`) or `maybe` (a call with no summary).
+
+```ts
+// moment's d.add(...) mutates d. With the result unused, rewrite to d = d.add(...);
+// flag changes through aliases or callbacks for review.
+for (const m of mutations(due)) {
+  if (m.kind !== "method-call" || !MUTATORS.includes(m.name!)) continue;
+  if (m.viaAlias || m.deferred) {
+    // TODO comment: cannot rewrite in place
+  }
+}
+// Is `items` changed after audit()? `after` takes a node of the same file.
+const changed = mutations(items, { after: auditCall }).some((m) => m.confidence !== "maybe");
+```
+
+## Cookbook
+
+Short recipes taken from codemods built on these queries. Each one rewrites only when the answer
+is complete, and flags the rest.
+
+### Is this SQL built from request data?
+
+```ts
+// db.query("select ... " + id) -> db.query("select ... ?", [id])
+for (const call of root.root().findAll({ rule: { pattern: "$DB.query($SQL)" } })) {
+  const sql = call.getMatch("SQL")!;
+  const origins = await crawl(dataflow("typescript").sources, sql);
+  if (![...origins.values()].some((e) => e?.kind === "parameter" && e.name === "req")) continue;
+  // The text is built in the argument, or in the variable passed: its initializer.
+  const init = [...origins].find(([, e]) => e?.via === "assign" && origins.get(e.from)?.kind === "variable");
+  const built = sql.is("identifier") ? init?.[0] : sql;
+  // ...split `built` into text and parameters, then edit `built` and the call's arguments
+}
+```
+
+### Is this string shown to the user?
+
+```ts
+// Where is the literal used? One hop of uses at a time.
+const { uses } = dataflow("typescript");
+for (const edge of uses.get(literal) ?? []) {
+  if (edge.via === "jsx-child") return "visible"; // text of an element
+  if (edge.via === "argument" && edge.kind === "call") {
+    if (/^(toast|alert)\b/.test(edge.name)) return "visible";
+    if (/^(console|analytics)\./.test(edge.name)) return "hidden";
+  }
+  if (edge.via === "return") {
+    // follow the function's callers: callGraph("typescript").callers.get(fn)
+  }
+}
+// A prop of a component: callees.get(element)?.find((e) => e.via === "jsx") is the component.
+```

@@ -1,11 +1,14 @@
 //! Main Ruff semantic provider implementation for Python.
 
 use crate::analyzer::{FileScopeAnalyzer, WorkspaceScopeAnalyzer};
+use crate::flow_host::PyFlow;
 use language_core::{
-    filesystem, ByteRange, DefinitionOptions, DefinitionResult, ProviderMode, ReferencesResult,
-    SemanticProvider, SemanticResult,
+    filesystem, ByteRange, CallGraphOptions, CallGraphResult, DefinitionOptions, DefinitionResult,
+    FileSnapshot, FlowOptions, FlowResult, MutationOptions, MutationsResult, ProviderMode,
+    ReferencesResult, SemanticProvider, SemanticResult,
 };
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use vfs::VfsPath;
 
 /// Inner analyzer type for the provider.
@@ -36,6 +39,10 @@ pub struct RuffSemanticProvider {
     /// Physical root path for converting absolute paths to relative paths.
     /// Only used when fs_root is PhysicalFS.
     physical_root: Option<PathBuf>,
+    /// Value flow, mutations, the call graph and annotation types.
+    flow: PyFlow,
+    /// File texts as they were when the step started.
+    snapshot: Arc<FileSnapshot>,
 }
 
 impl RuffSemanticProvider {
@@ -54,6 +61,8 @@ impl RuffSemanticProvider {
             analyzer: AnalyzerKind::FileScope(FileScopeAnalyzer::new()),
             fs_root: filesystem::physical_path(&cwd),
             physical_root: Some(cwd),
+            snapshot: Arc::default(),
+            flow: PyFlow::new(None),
         }
     }
 
@@ -71,6 +80,8 @@ impl RuffSemanticProvider {
             analyzer: AnalyzerKind::FileScope(FileScopeAnalyzer::new()),
             fs_root,
             physical_root: None, // MemoryFS or other VFS - paths are virtual
+            snapshot: Arc::default(),
+            flow: PyFlow::new(None),
         }
     }
 
@@ -88,12 +99,16 @@ impl RuffSemanticProvider {
             .canonicalize()
             .unwrap_or_else(|_| workspace_root.clone());
         let fs_root = filesystem::physical_path(&canonical_root);
+        let snapshot = Arc::new(FileSnapshot::new());
         Self {
-            analyzer: AnalyzerKind::WorkspaceScope(WorkspaceScopeAnalyzer::new(
+            analyzer: AnalyzerKind::WorkspaceScope(WorkspaceScopeAnalyzer::over_snapshot(
                 canonical_root.clone(),
+                Arc::clone(&snapshot),
             )),
             fs_root,
-            physical_root: Some(canonical_root),
+            physical_root: Some(canonical_root.clone()),
+            flow: PyFlow::with_snapshot(canonical_root, Arc::clone(&snapshot)),
+            snapshot,
         }
     }
 
@@ -105,14 +120,28 @@ impl RuffSemanticProvider {
     /// * `fs_root` - The virtual filesystem root to use for file operations
     pub fn workspace_scope_with_fs(workspace_root: PathBuf, fs_root: VfsPath) -> Self {
         Self {
-            analyzer: AnalyzerKind::WorkspaceScope(WorkspaceScopeAnalyzer::new(workspace_root)),
+            analyzer: AnalyzerKind::WorkspaceScope(WorkspaceScopeAnalyzer::new(
+                workspace_root.clone(),
+            )),
             fs_root,
             physical_root: None, // Custom VFS - paths handled by VFS implementation
+            snapshot: Arc::default(),
+            flow: PyFlow::new(Some(workspace_root)),
         }
+    }
+
+    /// Turn on types from ty, Ruff's type checker (workspace scope on the
+    /// real file system): `get_type` infers, and method calls the values
+    /// leave unresolved resolve by the receiver's type. A step turns them on
+    /// by importing `types("python")`.
+    pub fn with_types(mut self, on: bool) -> Self {
+        self.flow = self.flow.with_types(on);
+        self
     }
 
     /// Clear all cached data.
     pub fn clear_cache(&self) {
+        self.flow.clear();
         match &self.analyzer {
             AnalyzerKind::FileScope(analyzer) => analyzer.clear_cache(),
             AnalyzerKind::WorkspaceScope(analyzer) => analyzer.clear(),
@@ -128,8 +157,15 @@ impl RuffSemanticProvider {
         }
     }
 
+    /// The text queries about `file_path` read: pinned on first read, so
+    /// a step's answers never see what the step writes.
+    fn read_file(&self, file_path: &Path) -> SemanticResult<std::sync::Arc<str>> {
+        self.snapshot
+            .get_or_read(file_path, || self.read_disk(file_path))
+    }
+
     /// Read file content using the virtual filesystem.
-    fn read_file(&self, file_path: &Path) -> SemanticResult<String> {
+    fn read_disk(&self, file_path: &Path) -> SemanticResult<String> {
         // Canonicalize the file path to handle symlinks (e.g., /var -> /private/var on macOS)
         let canonical_file = file_path
             .canonicalize()
@@ -184,6 +220,42 @@ impl RuffSemanticProvider {
         })
     }
 
+    /// Module queries (see [`crate::modules`]), reading through the snapshot.
+    fn modules(
+        &self,
+        operation: &str,
+    ) -> SemanticResult<
+        crate::modules::Modules<'_, impl Fn(&Path) -> Option<std::sync::Arc<str>> + Sync + '_>,
+    > {
+        crate::modules::Modules::new(
+            &self.flow,
+            |path: &Path| self.read_file(path).ok(),
+            operation,
+        )
+    }
+
+    /// ty's answer, or, when it lands on an import binding (ty only sees
+    /// the files the run told the provider about, so a module outside them
+    /// does not resolve), where that import leads in the workspace: `y`'s
+    /// declaration in `x` for `from x import y`, through re-exports. An
+    /// import whose module is not in the workspace stays the import, as
+    /// an `import` definition.
+    fn past_import(
+        &self,
+        found: Option<DefinitionResult>,
+        options: DefinitionOptions,
+    ) -> Option<DefinitionResult> {
+        let def = found?;
+        if !options.resolve_external {
+            return Some(def);
+        }
+        let past = self
+            .modules("definition")
+            .ok()
+            .and_then(|modules| modules.follow_import(&def.location.file_path, def.location.range));
+        Some(past.unwrap_or(def))
+    }
+
     /// Get the virtual filesystem root used by this provider.
     pub fn fs_root(&self) -> &VfsPath {
         &self.fs_root
@@ -213,9 +285,10 @@ impl SemanticProvider for RuffSemanticProvider {
             AnalyzerKind::FileScope(analyzer) => analyzer
                 .get_definition(file_path, &content, range, options)
                 .map_err(Into::into),
-            AnalyzerKind::WorkspaceScope(analyzer) => analyzer
-                .get_definition(file_path, &content, range, options)
-                .map_err(Into::into),
+            AnalyzerKind::WorkspaceScope(analyzer) => {
+                let found = analyzer.get_definition(file_path, &content, range, options)?;
+                Ok(self.past_import(found, options))
+            }
         }
     }
 
@@ -236,13 +309,109 @@ impl SemanticProvider for RuffSemanticProvider {
         }
     }
 
-    fn get_type(&self, _file_path: &Path, _range: ByteRange) -> SemanticResult<Option<String>> {
-        // Type inference is available through ty_ide but not exposed yet
-        // Could be added in the future using ty_ide::hover
-        Ok(None)
+    /// The type ty infers (with types on), else the declared one, from
+    /// annotations and literals.
+    fn get_type(&self, file_path: &Path, range: ByteRange) -> SemanticResult<Option<String>> {
+        let content = self.read_file(file_path)?;
+        Ok(self.flow.type_of(file_path, &content, range))
+    }
+
+    fn get_data_flow(
+        &self,
+        file_path: &Path,
+        range: ByteRange,
+        options: FlowOptions,
+    ) -> SemanticResult<FlowResult> {
+        let content = self.read_file(file_path)?;
+        self.flow.data_flow(file_path, &content, range, options)
+    }
+
+    fn get_call_graph(
+        &self,
+        file_path: &Path,
+        range: ByteRange,
+        options: CallGraphOptions,
+    ) -> SemanticResult<CallGraphResult> {
+        let content = self.read_file(file_path)?;
+        self.flow.call_graph(file_path, &content, range, options)
+    }
+
+    fn set_entry_point_rules(&self, rules: Vec<language_core::EntryPointRule>) {
+        self.flow.set_entry_point_rules(rules);
+    }
+
+    fn get_entry_points(
+        &self,
+        file_path: &Path,
+        range: ByteRange,
+    ) -> SemanticResult<Vec<language_core::EntryPoint>> {
+        let content = self.read_file(file_path)?;
+        self.flow.entry_points(file_path, &content, range)
+    }
+
+    fn list_entry_points(
+        &self,
+        _language: &str,
+    ) -> SemanticResult<Vec<language_core::FunctionEntryPoints>> {
+        Ok(self.flow.all_entry_points())
+    }
+
+    fn get_mutations(
+        &self,
+        file_path: &Path,
+        range: ByteRange,
+        options: MutationOptions,
+    ) -> SemanticResult<MutationsResult> {
+        let content = self.read_file(file_path)?;
+        self.flow.mutations(file_path, &content, range, options)
+    }
+
+    fn resolve_module(&self, from_file: &Path, specifier: &str) -> SemanticResult<Option<PathBuf>> {
+        Ok(self
+            .modules("resolveModule")?
+            .resolve_module(from_file, specifier))
+    }
+
+    fn resolve_export(
+        &self,
+        module_path: &Path,
+        export_name: &str,
+    ) -> SemanticResult<Option<DefinitionResult>> {
+        Ok(self
+            .modules("resolveExport")?
+            .resolve_export(module_path, export_name))
+    }
+
+    fn specifier_for(
+        &self,
+        from_file: &Path,
+        target: &Path,
+        options: &language_core::SpecifierOptions,
+    ) -> SemanticResult<Option<String>> {
+        Ok(self
+            .modules("specifierFor")?
+            .specifier_for(from_file, target, options))
+    }
+
+    fn importers(&self, target: &Path) -> SemanticResult<language_core::ImportersResult> {
+        Ok(self.modules("importers")?.importers(target))
+    }
+
+    fn imports(&self, file: &Path) -> SemanticResult<Vec<language_core::Import>> {
+        Ok(self.modules("imports")?.imports(file))
+    }
+
+    fn public_specifiers(&self, file: &Path) -> SemanticResult<Vec<String>> {
+        Ok(self.modules("publicSpecifiers")?.public_specifiers(file))
+    }
+
+    fn snapshot_content(&self, file_path: &Path) -> Option<std::sync::Arc<str>> {
+        self.read_file(file_path).ok()
     }
 
     fn notify_file_processed(&self, file_path: &Path, content: &str) -> SemanticResult<()> {
+        self.snapshot.pin(file_path, content);
+        self.flow.update(file_path, content);
         match &self.analyzer {
             AnalyzerKind::FileScope(analyzer) => analyzer
                 .process_file(file_path, content)
@@ -279,9 +448,10 @@ impl RuffSemanticProvider {
             AnalyzerKind::FileScope(analyzer) => analyzer
                 .get_definition(file_path, content, range, options)
                 .map_err(Into::into),
-            AnalyzerKind::WorkspaceScope(analyzer) => analyzer
-                .get_definition(file_path, content, range, options)
-                .map_err(Into::into),
+            AnalyzerKind::WorkspaceScope(analyzer) => {
+                let found = analyzer.get_definition(file_path, content, range, options)?;
+                Ok(self.past_import(found, options))
+            }
         }
     }
 
@@ -476,7 +646,7 @@ mod tests {
         let file_path = PathBuf::from("test.py");
         let read_result = provider.read_file(&file_path);
         assert!(read_result.is_ok());
-        assert_eq!(read_result.unwrap(), content);
+        assert_eq!(&*read_result.unwrap(), content);
     }
 
     #[test]
@@ -505,6 +675,6 @@ mod tests {
         let file_path = PathBuf::from("src/models/user.py");
         let read_result = provider.read_file(&file_path);
         assert!(read_result.is_ok());
-        assert_eq!(read_result.unwrap(), content);
+        assert_eq!(&*read_result.unwrap(), content);
     }
 }

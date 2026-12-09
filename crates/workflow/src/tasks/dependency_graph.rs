@@ -96,9 +96,12 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> Result<TaskOutcome,
             run.await.catch(&ctx).map_err(|e| e.to_string())
         })
         .await;
-        let (failure, changes) = side_effects(sandbox);
+        let (failure, changes, committed) = side_effects(sandbox);
         // Clears timers the code left running, so the runtime can be freed.
         worker.shutdown(isolate::SHUTDOWN_GRACE).await;
+        if !committed.is_empty() {
+            return Err(super::function::NO_COMMIT.to_string());
+        }
         Ok::<_, String>((json?, failure, changes))
     })?;
 

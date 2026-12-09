@@ -17,6 +17,20 @@ function bodyOnly(name: string): () => never {
   };
 }
 
+type CommitOptions = { overlaps?: "error" | "first-wins"; check?: boolean };
+
+/**
+ * Edits in any file and whole-file changes, checked together and kept for
+ * the end of the step: all of them, or (when this throws) none.
+ */
+export function commitChanges(changes: readonly unknown[], options?: CommitOptions): void {
+  (
+    globalThis as unknown as {
+      __codemodCommit: (changes: readonly unknown[], options?: CommitOptions) => void;
+    }
+  ).__codemodCommit(changes, options);
+}
+
 export const step = bodyOnly("step");
 export const sleep = bodyOnly("sleep");
 export const waitForEvent = bodyOnly("waitForEvent");
@@ -26,4 +40,5 @@ export const http = bodyOnly("http");
 export const shard = bodyOnly("shard");
 export const codemod = bodyOnly("codemod");
 export const approval = bodyOnly("approval");
+export const choose = bodyOnly("choose");
 export const fail = bodyOnly("fail");
