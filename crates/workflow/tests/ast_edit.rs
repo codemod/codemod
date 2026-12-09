@@ -78,6 +78,55 @@ fn an_existing_import_is_reused() {
     );
 }
 
+/// `import type` is erased: the runtime use gets an import of its own, and
+/// its name is not merged into the type-only braces.
+#[test]
+fn a_type_only_import_is_neither_reused_nor_merged_into() {
+    let out = edit(
+        "app.tsx",
+        "import type { createRoot } from \"react-dom/client\";\nReactDOM.render(<App />, el);\n",
+        REACT_DOM,
+    );
+    assert_eq!(
+        out.unwrap(),
+        "import type { createRoot } from \"react-dom/client\";\nimport { createRoot as createRoot2 } from \"react-dom/client\";\ncreateRoot2(el).render(<App />);\n"
+    );
+    let out = edit(
+        "app.ts",
+        "import type { Root } from \"react-dom/client\";\nrun();\n",
+        r#"
+const { name, edit } = ensureImport(root, { from: "react-dom/client", name: "createRoot" });
+return [edit, replace(root.find("run()"), `${name}()`)];
+"#,
+    );
+    assert_eq!(
+        out.unwrap(),
+        "import type { Root } from \"react-dom/client\";\nimport { createRoot } from \"react-dom/client\";\ncreateRoot();\n"
+    );
+}
+
+/// Asking twice for a module's default (or namespace) import binds it once.
+#[test]
+fn a_default_import_asked_for_twice_is_one_binding() {
+    let out = edit(
+        "a.js",
+        "one();\ntwo();\n",
+        r#"
+const a = ensureImport(root, { from: "pkg", default: "Widget" });
+const b = ensureImport(root, { from: "pkg", default: "Widget" });
+const n = ensureImport(root, { from: "ns", namespace: "ns" });
+const m = ensureImport(root, { from: "ns", namespace: "ns" });
+return [a.edit, b.edit, n.edit, m.edit,
+  replace(root.find("one()"), `${a.name}(${n.name})`),
+  replace(root.find("two()"), `${b.name}(${m.name})`)];
+"#,
+    );
+    assert_eq!(
+        out.unwrap(),
+        "import Widget from \"pkg\";\nimport * as ns from \"ns\";\nWidget(ns);\nWidget(ns);\n"
+    );
+}
+
 #[test]
 fn an_edit_inside_a_moved_node_lands_where_the_node_went() {
     let out = edit(
