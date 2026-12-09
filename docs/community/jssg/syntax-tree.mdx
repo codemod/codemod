@@ -77,7 +77,7 @@ The root object provides access to the parsed file:
 <ParamField path="relativeFilename()" type="string">Get the file path relative to the target directory when available.</ParamField>
 <ParamField path="source()" type="string">Get the full source code of the file.</ParamField>
 <ParamField path="builder" type="Builders">Node builders for the file's language that print in the file's style. See [Building Nodes](#building-nodes). Every language built into the CLI.</ParamField>
-<ParamField path="write(content)" type="void">Write content to this file. Only valid for files obtained via `definition()` or `references()` — cannot be called on the current file being processed.</ParamField>
+<ParamField path="write(content)" type="void">Write content to this file. Only valid for files reached through `symbols(lang).definition` or `.references` (`edge.node.getRoot()`) — cannot be called on the current file being processed.</ParamField>
 <ParamField path="rename(newPath)" type="void">Rename the current file to a new path. If relative, resolved against the file's parent directory. Can only be called once per file. See [File Renaming](#file-renaming) for details.</ParamField>
 
 ```ts
@@ -213,16 +213,17 @@ to keep the first of two edits that overlap.
 when the text has more syntax errors than the file had, naming where the new error is. Pass
 `{ check: false }` to `write` to write it anyway. Files of no known language aren't checked.
 
-### Semantic Analysis Methods
+### Semantic Analysis
 
-<Experimental />
+SgNode has no `definition()` or `references()` method in 2.x. Use the lookups from `symbols(lang)` in `codemod/semantic`, covered in [Symbols](/community/jssg/semantic/symbols):
 
-<Info>
-Semantic analysis is only supported for **JavaScript/TypeScript** (using oxc) and **Python** (using ruff). For other languages, these methods return null or empty arrays. See [Semantic Analysis](/community/jssg/semantic/overview) for details.
-</Info>
+```ts
+import { symbols } from "codemod/semantic";
 
-<ParamField path="definition()" type="DefinitionResult | null">Get the definition for the symbol at this node's position. Returns an object with `node` (the definition SgNode) and `root` (the SgRoot for the file containing the definition), or null if not found.</ParamField>
-<ParamField path="references()" type="Array<FileReferences>">Find all references to the symbol at this node's position. Returns an array of objects, each with `root` (SgRoot for the file) and `nodes` (array of reference SgNodes).</ParamField>
+const { definition, references } = symbols("typescript");
+const [def] = definition.get(node) ?? [];
+const uses = references.get(def?.nameNode ?? node) ?? [];
+```
 
 ## Pattern Matching
 
