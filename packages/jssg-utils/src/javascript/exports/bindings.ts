@@ -3,6 +3,7 @@ import type TS from "codemod/langs/typescript";
 import type TSX from "codemod/langs/tsx";
 import type { Edit, SgNode } from "codemod/main";
 
+import { sameNode } from "../same-node";
 import { semantic } from "../semantic";
 
 type Language = JS | TS | TSX;
@@ -154,10 +155,10 @@ export function importBindingOf<T extends Language>(node: SgNode<T>): ImportBind
     if (!local) continue;
     const binding = bindingInStatement(statement, name);
     if (!binding) continue;
-    if (local.equals(current)) return binding;
+    if (sameNode(local, current)) return binding;
     const used = safeDefinition(current);
     const imported = safeDefinition(local);
-    if (used && imported && used.node.equals(imported.node)) return binding;
+    if (used && imported && sameNode(used.node, imported.node)) return binding;
     return null;
   }
   return null;
