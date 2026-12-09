@@ -45,6 +45,13 @@ pub struct Edit {
     pub inserted_text: String,
 }
 
+/// `commitEdits(edits, options)`: `overlaps` is `"error"` (the default) or
+/// `"first-wins"`.
+#[napi(object)]
+pub struct CommitOptions {
+    pub overlaps: Option<String>,
+}
+
 /// Parse `source` as `language`. `filename` is what `root.filename()`
 /// returns; `relativeFilename` what `root.relativeFilename()` returns.
 #[napi]
@@ -418,8 +425,34 @@ impl SgNode {
         })
     }
 
+    /// The file with `edits` applied, parsed again: a new root's root node.
+    /// This root stays as it was.
     #[napi]
-    pub fn commit_edits(&self, edits: Vec<Edit>) -> Result<String> {
+    pub fn edited(&self, edits: Vec<Edit>, options: Option<CommitOptions>) -> Result<SgNode> {
+        if self.node.parent().is_some() {
+            return Err(Error::from_reason(
+                "edited() is a method of the root node: root.edited(edits)",
+            ));
+        }
+        let text = self.commit_edits(edits, options)?;
+        let lang = *self.root.grep.lang();
+        let inner = Arc::new(RootInner {
+            grep: AstGrep::new(text, lang),
+            filename: self.root.filename.clone(),
+            relative_filename: self.root.relative_filename.clone(),
+        });
+        let root = inner.grep.root().into();
+        Ok(SgNode::new(&inner, root))
+    }
+
+    /// `JSON.stringify(node)`: its key, as on the CLI.
+    #[napi(js_name = "toJSON")]
+    pub fn to_json(&self) -> String {
+        self.key()
+    }
+
+    #[napi]
+    pub fn commit_edits(&self, edits: Vec<Edit>, options: Option<CommitOptions>) -> Result<String> {
         // On the root, splice into the whole document: the root node's text
         // leaves out leading whitespace and a BOM.
         let is_root = self.node.parent().is_none();
@@ -438,7 +471,9 @@ impl SgNode {
                 )
             })
             .collect();
-        codemod_sandbox::matchers::splice_edits(&old, offset, edits).map_err(Error::from_reason)
+        let overlaps = options.and_then(|options| options.overlaps);
+        codemod_sandbox::matchers::splice_edits_with(&old, offset, edits, overlaps.as_deref())
+            .map_err(Error::from_reason)
     }
 
     #[napi]

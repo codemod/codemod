@@ -3159,6 +3159,27 @@ pub fn splice_edits(
     offset: usize,
     edits: Vec<(usize, usize, String)>,
 ) -> std::result::Result<String, String> {
+    splice_edits_with(old, offset, edits, None)
+}
+
+/// [`splice_edits`] with `commitEdits`'s `overlaps` option: `"error"` (the
+/// default) or `"first-wins"`, which keeps the first of two edits that
+/// overlap and drops the other.
+pub fn splice_edits_with(
+    old: &str,
+    offset: usize,
+    edits: Vec<(usize, usize, String)>,
+    overlaps: Option<&str>,
+) -> std::result::Result<String, String> {
+    let overlaps = match overlaps {
+        None | Some("error") => crate::ast_grep::splice::Overlaps::Error,
+        Some("first-wins") => crate::ast_grep::splice::Overlaps::FirstWins,
+        Some(other) => {
+            return Err(format!(
+                "commitEdits: overlaps is \"error\" or \"first-wins\", not {other:?}"
+            ))
+        }
+    };
     let edits = edits
         .into_iter()
         .map(|(start, end, text)| crate::ast_grep::splice::SpliceEdit {
@@ -3169,8 +3190,7 @@ pub fn splice_edits(
             origin: None,
         })
         .collect();
-    crate::ast_grep::splice::splice(old, offset, edits, crate::ast_grep::splice::Overlaps::Error)
-        .map(|spliced| spliced.text)
+    crate::ast_grep::splice::splice(old, offset, edits, overlaps).map(|spliced| spliced.text)
 }
 
 #[cfg(test)]
