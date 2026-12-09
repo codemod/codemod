@@ -144,7 +144,10 @@ declare module "codemod:ast-edit" {
    * Python and Rust. Returns the local name to use and the edit to commit
    * (null when the file already imports it). A new import takes a fresh name
    * when the file uses the name already, and imports asked for in one file
-   * merge into one statement per module.
+   * merge into one statement per module. An import (or one of its names)
+   * passed to `remove()` first is not reused, and the names it bound are
+   * free: `remove(oldImport)` then `ensureImport(root, { from: "new", name })`
+   * keeps `name`, and the file's uses of it now mean the new import.
    *
    * @throws for a language other than those.
    */

@@ -100,6 +100,10 @@ already). JavaScript, TypeScript, Python and Rust.
 - A new import takes a fresh name when the file uses the name already: `createRoot as createRoot2`.
 - Imports asked for in one file merge into one statement per module:
   `use std::collections::{HashMap, HashSet};`.
+- An import you passed to `remove()` first isn't reused, and the names it bound are free again.
+  To move `render` from `react-dom` to `react-dom/client`, `remove()` the old specifier, then
+  `ensureImport(root, { from: "react-dom/client", name: "render" })` returns `render`, not
+  `render2`, and the file's calls to `render` now mean the new import.
 
 `freshName(node, name)` gives `name`, or `name2`, `name3`... whichever the file doesn't use yet.
 

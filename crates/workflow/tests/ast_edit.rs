@@ -152,6 +152,86 @@ return [a.edit, b.edit];
 }
 
 #[test]
+fn an_import_removed_first_frees_its_name_for_the_new_import() {
+    let out = edit(
+        "app.jsx",
+        "import { a, render } from \"react-dom\";\nrender(<App />, el);\n",
+        r#"
+const old = root.findAll({ rule: { kind: "import_specifier" } }).find((s) => s.text() === "render");
+const gone = remove(old);
+const { name, edit } = ensureImport(root, { from: "react-dom/client", name: "render" });
+return [gone, edit, replace(root.find("render($APP, $EL)"), code(`${name}($EL, $APP)`))];
+"#,
+    );
+    assert_eq!(
+        out.unwrap(),
+        "import { a } from \"react-dom\";\nimport { render } from \"react-dom/client\";\nrender(el, <App />);\n"
+    );
+}
+
+#[test]
+fn an_import_removed_first_is_not_reused() {
+    let out = edit(
+        "app.jsx",
+        "import ReactDOM from \"react-dom\";\nReactDOM.render(<App />, el);\n",
+        r#"
+const gone = remove(root.find({ rule: { kind: "import_statement" } }));
+const { name, edit } = ensureImport(root, { from: "react-dom", default: "ReactDOM" });
+if (name !== "ReactDOM" || !edit) throw new Error(`got ${name}, ${edit}`);
+return [gone, edit];
+"#,
+    );
+    assert_eq!(
+        out.unwrap(),
+        "import ReactDOM from \"react-dom\";\nReactDOM.render(<App />, el);\n"
+    );
+}
+
+#[test]
+fn a_name_another_import_still_binds_stays_taken() {
+    let out = edit(
+        "a.js",
+        "import { x } from \"old\";\nimport { y } from \"other\";\nx(); y();\n",
+        r#"
+const gone = remove(root.find({ rule: { kind: "import_statement" } }));
+return [gone, ensureImport(root, { from: "new", name: "x" }).edit, ensureImport(root, { from: "new", name: "y" }).edit];
+"#,
+    );
+    assert_eq!(
+        out.unwrap(),
+        "import { y } from \"other\";\nimport { x, y as y2 } from \"new\";\nx(); y();\n"
+    );
+}
+
+#[test]
+fn python_and_rust_imports_removed_first_free_their_names() {
+    let python = edit(
+        "a.py",
+        "import os\nfrom old import thing\n\nthing()\n",
+        r#"
+const gone = remove(root.find({ rule: { kind: "import_from_statement" } }));
+return [gone, ensureImport(root, { from: "new", name: "thing" }).edit];
+"#,
+    );
+    assert_eq!(
+        python.unwrap(),
+        "import os\nfrom new import thing\n\nthing()\n"
+    );
+    let rust = edit(
+        "a.rs",
+        "use old::Thing;\n\nfn main() {\n    Thing::new();\n}\n",
+        r#"
+const gone = remove(root.find({ rule: { kind: "use_declaration" } }));
+return [gone, ensureImport(root, { from: "new", name: "Thing" }).edit];
+"#,
+    );
+    assert_eq!(
+        rust.unwrap(),
+        "use new::Thing;\n\nfn main() {\n    Thing::new();\n}\n"
+    );
+}
+
+#[test]
 fn a_hole_filled_with_the_wrong_kind_throws_with_the_script_line() {
     let error = edit(
         "a.js",

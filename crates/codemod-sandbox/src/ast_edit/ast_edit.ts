@@ -1166,6 +1166,14 @@ export function install(native: Native) {
         }
       }
     }
+    const key = rootKey(node);
+    if (!pendingRemovals.has(key)) pendingRemovals.set(key, []);
+    pendingRemovals.get(key)!.push({
+      start: node.range().start.index,
+      end: node.range().end.index,
+      editStart: start,
+      editEnd: end,
+    });
     return makeEdit(node, start, end, { text: inserted, holes: [], kind: null }, origin);
   }
 
@@ -1310,8 +1318,113 @@ export function install(native: Native) {
     Map<string, { names: { name: string; local: string }[]; edit: any; render: () => string }>
   >();
 
+  /**
+   * What `remove()` was asked to drop, per tree. An import going away isn't
+   * reused by `ensureImport`, and the names it bound are free again, so
+   * `remove(oldImport)` then `ensureImport(...)` for the same name keeps it.
+   */
+  const pendingRemovals = new Map<
+    string,
+    { start: number; end: number; editStart: number; editEnd: number }[]
+  >();
+
   function rootKey(node: Node): string {
     return `${node.getRoot().filename()}\0${native.rootId(node)}`;
+  }
+
+  function isRemoved(node: Node): boolean {
+    const removed = pendingRemovals.get(rootKey(node));
+    if (!removed?.length) return false;
+    const { start, end } = node.range();
+    return removed.some((range) => range.start <= start.index && end.index <= range.end);
+  }
+
+  /** `at`, or the start of a removal's edit it falls inside, so the two edits don't overlap. */
+  function besideRemovals(node: Node, at: number): number {
+    for (const range of pendingRemovals.get(rootKey(node)) ?? [])
+      if (range.editStart < at && at < range.editEnd) return range.editStart;
+    return at;
+  }
+
+  /** The nodes naming what an import statement binds in the file. */
+  function importBindings(lang: string, statement: Node): Node[] {
+    const out: Node[] = [];
+    if (JS_LANGUAGES.has(lang)) {
+      const clause = statement.children().find((child: Node) => child.kind() === "import_clause");
+      if (!clause) return out;
+      for (const child of clause.children()) if (child.kind() === "identifier") out.push(child);
+      const ns = clause.find({ rule: { kind: "namespace_import" } });
+      const nsName = ns?.find({ rule: { kind: "identifier" } });
+      if (nsName) out.push(nsName);
+      for (const spec of clause.findAll({ rule: { kind: "import_specifier" } })) {
+        const name = spec.field("alias") ?? spec.field("name");
+        if (name) out.push(name);
+      }
+    } else if (lang === "python") {
+      for (const name of statement.fieldChildren("name")) {
+        if (name.kind() === "aliased_import") {
+          const alias = name.field("alias");
+          if (alias) out.push(alias);
+        } else if (statement.kind() === "import_from_statement") {
+          out.push(name);
+        } else {
+          // `import a.b` binds `a`.
+          const first = name.children().find((child: Node) => child.kind() === "identifier");
+          if (first) out.push(first);
+        }
+      }
+    } else if (lang === "rust") {
+      for (const found of descendants(statement)) {
+        const parent = found.parent();
+        if (found.kind() === "use_as_clause") {
+          const alias = found.field("alias");
+          if (alias) out.push(alias);
+        } else if (parent && /^(use_declaration|use_list|scoped_use_list)$/.test(parent.kind())) {
+          if (found.kind() === "identifier") out.push(found);
+          else if (found.kind() === "scoped_identifier") {
+            const name = found.field("name");
+            if (name) out.push(name);
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  function importStatements(lang: string, root: Node): Node[] {
+    const kinds = JS_LANGUAGES.has(lang)
+      ? ["import_statement"]
+      : lang === "python"
+        ? ["import_statement", "import_from_statement"]
+        : lang === "rust"
+          ? ["use_declaration"]
+          : [];
+    return kinds.flatMap((kind) => root.findAll({ rule: { kind } }));
+  }
+
+  /**
+   * Names only removed imports bind: free again, and the file's uses of
+   * them meant the removed import, so they don't hold the name.
+   */
+  function freedNames(node: Node): Set<string> {
+    const lang = languageOf(node);
+    const root = node.getRoot().root();
+    const freed = new Set<string>();
+    const kept = new Set<string>();
+    if (!pendingRemovals.get(rootKey(node))?.length) return freed;
+    for (const statement of importStatements(lang, root))
+      for (const name of importBindings(lang, statement))
+        (isRemoved(name) ? freed : kept).add(name.text());
+    for (const name of kept) freed.delete(name);
+    return freed;
+  }
+
+  /** Whether `node` names what its parent declares (`const x`, `def x`, `(x) =>`). */
+  function isDeclaration(node: Node): boolean {
+    const parent = node.parent();
+    if (!parent) return false;
+    if (/parameter|pattern/.test(parent.kind())) return true;
+    return ["name", "pattern", "left"].some((field) => parent.field(field)?.equals(node));
   }
 
   /** Names declared or used anywhere in the file, which a new binding must not take. */
@@ -1326,7 +1439,12 @@ export function install(native: Native) {
       "property_identifier",
       "shorthand_property_identifier_pattern",
     ]);
-    for (const found of descendants(root)) if (kinds.has(found.kind())) names.add(found.text());
+    const freed = freedNames(node);
+    for (const found of descendants(root)) {
+      if (!kinds.has(found.kind()) || isRemoved(found)) continue;
+      if (freed.has(found.text()) && !isDeclaration(found)) continue;
+      names.add(found.text());
+    }
     const pending = pendingImports.get(rootKey(node));
     for (const plan of pending?.values() ?? [])
       for (const name of plan.names) names.add(name.local);
@@ -1367,19 +1485,20 @@ export function install(native: Native) {
     for (const statement of root.findAll({ rule: { kind: "import_statement" } })) {
       const source = statement.field("source");
       if (!source || source.text().slice(1, -1) !== request.from) continue;
+      if (isRemoved(statement)) continue;
       const clause = statement.children().find((child: Node) => child.kind() === "import_clause");
       if (!clause) continue;
       if (request.default) {
         const id = clause.children().find((child: Node) => child.kind() === "identifier");
-        if (id) return id.text();
+        if (id && !isRemoved(id)) return id.text();
       }
       if (request.namespace) {
         const ns = clause.find({ rule: { kind: "namespace_import" } });
-        if (ns) return ns.find({ rule: { kind: "identifier" } })?.text() ?? null;
+        if (ns && !isRemoved(ns)) return ns.find({ rule: { kind: "identifier" } })?.text() ?? null;
       }
       if (request.name) {
         for (const spec of clause.findAll({ rule: { kind: "import_specifier" } })) {
-          if (spec.text().startsWith("type ")) continue;
+          if (spec.text().startsWith("type ") || isRemoved(spec)) continue;
           const imported = spec.field("name")?.text();
           if (imported === request.name) return spec.field("alias")?.text() ?? imported;
         }
@@ -1409,6 +1528,7 @@ export function install(native: Native) {
       const source = imp.field("source");
       return (
         request.name &&
+        !isRemoved(imp) &&
         source?.text().slice(1, -1) === request.from &&
         imp.find({ rule: { kind: "named_imports" } })
       );
@@ -1422,7 +1542,9 @@ export function install(native: Native) {
       // Merge into the module's existing `{ ... }`.
       const named = statement.find({ rule: { kind: "named_imports" } });
       const close = named.children().find((child: Node) => child.text() === "}");
-      const specs = named.findAll({ rule: { kind: "import_specifier" } });
+      const specs = named
+        .findAll({ rule: { kind: "import_specifier" } })
+        .filter((spec: Node) => !isRemoved(spec));
       const lastSpec = specs[specs.length - 1];
       const at = lastSpec ? lastSpec.range().end.index : close.range().start.index;
       render = () => (lastSpec ? ", " : " ") + specifiers() + (lastSpec ? "" : " ");
@@ -1437,9 +1559,13 @@ export function install(native: Native) {
         },
       };
     } else {
-      const imports = root.findAll({ rule: { kind: "import_statement" } });
+      const imports = root
+        .findAll({ rule: { kind: "import_statement" } })
+        .filter((imp: Node) => !isRemoved(imp));
       const lastImport = imports[imports.length - 1];
-      const at = lastImport ? lastImport.range().end.index : firstCodeIndex(root);
+      const at = lastImport
+        ? lastImport.range().end.index
+        : besideRemovals(node, firstCodeIndex(root));
       const clause = () =>
         request.name
           ? `{ ${specifiers()} }`
@@ -1485,8 +1611,9 @@ export function install(native: Native) {
     const module = request.from;
     const wanted = request.name ?? request.namespace ?? request.default!;
     for (const statement of root.findAll({ rule: { kind: "import_from_statement" } })) {
-      if (statement.field("module_name")?.text() !== module) continue;
+      if (statement.field("module_name")?.text() !== module || isRemoved(statement)) continue;
       for (const name of statement.fieldChildren("name")) {
+        if (isRemoved(name)) continue;
         if (name.kind() === "aliased_import" && name.field("name")?.text() === wanted)
           return { name: name.field("alias").text(), edit: null };
         if (name.text() === wanted) return { name: wanted, edit: null };
@@ -1495,6 +1622,7 @@ export function install(native: Native) {
     if (!request.name) {
       for (const statement of root.findAll({ rule: { kind: "import_statement" } })) {
         for (const name of statement.fieldChildren("name")) {
+          if (isRemoved(name)) continue;
           if (name.kind() === "aliased_import" && name.field("name")?.text() === module)
             return { name: name.field("alias").text(), edit: null };
           if (name.text() === module) return { name: module, edit: null };
@@ -1513,9 +1641,13 @@ export function install(native: Native) {
     }
     const names = [{ name: wanted, local }];
     const as = (name: string, local: string) => (name === local ? name : `${name} as ${local}`);
-    const imports = root.children().filter((child: Node) => /import/.test(child.kind()));
+    const imports = root
+      .children()
+      .filter((child: Node) => /import/.test(child.kind()) && !isRemoved(child));
     const lastImport = imports[imports.length - 1];
-    const at = lastImport ? lastImport.range().end.index : pythonCodeStart(root);
+    const at = lastImport
+      ? lastImport.range().end.index
+      : besideRemovals(node, pythonCodeStart(root));
     const render = () => {
       const line = request.name
         ? `from ${module} import ${names.map(({ name, local }) => as(name, local)).join(", ")}`
@@ -1551,6 +1683,7 @@ export function install(native: Native) {
     const path = request.name ? `${request.from}::${request.name}` : request.from;
     const wanted = request.name ?? request.from.split("::").pop()!;
     for (const decl of root.findAll({ rule: { kind: "use_declaration" } })) {
+      if (isRemoved(decl)) continue;
       const text = decl.text().replace(/\s+/g, "");
       if (text === `use${path};`) return { name: wanted, edit: null };
       const alias = new RegExp(`^use${path.replace(/[$()*+.?[\\\]^{|}]/g, "\\$&")}as(\\w+);$`).exec(
@@ -1576,9 +1709,9 @@ export function install(native: Native) {
     const names = [{ name: wanted, local }];
     const uses = root
       .findAll({ rule: { kind: "use_declaration" } })
-      .filter((decl: Node) => decl.parent()?.equals(root));
+      .filter((decl: Node) => decl.parent()?.equals(root) && !isRemoved(decl));
     const lastUse = uses[uses.length - 1];
-    const at = lastUse ? lastUse.range().end.index : rustCodeStart(root);
+    const at = lastUse ? lastUse.range().end.index : besideRemovals(node, rustCodeStart(root));
     const item = ({ name, local }: { name: string; local: string }) =>
       name === local ? name : `${name} as ${local}`;
     const render = () => {
