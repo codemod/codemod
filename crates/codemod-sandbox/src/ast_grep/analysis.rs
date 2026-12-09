@@ -31,8 +31,8 @@ use rquickjs::{
 };
 
 use super::sg_node::{
-    file_of_value, parse_node_key, resolve_module_from, root_for_path, root_for_text,
-    specifier_from, SgNodeRjs, SgRootInner,
+    file_of_value, parse_node_key, resolve_module_from, root_for_text, specifier_from, SgNodeRjs,
+    SgRootInner,
 };
 use super::utils::{convert_matcher, JsMatcherRjs};
 use super::{DefaultParseLanguage, ParseSemanticProvider};
@@ -1199,11 +1199,20 @@ pub(crate) fn entry_points_rjs<'js>(
         let root = match roots.iter().find(|(path, _)| *path == function.file_path) {
             Some((_, root)) => Arc::clone(root),
             None => {
-                let Some(root) = root_for_path(
-                    Some(Arc::clone(&provider)),
-                    &function.file_path,
-                    target.as_deref(),
-                ) else {
+                // The text the analysis found these ranges in, so each range
+                // is the function it names.
+                let text = provider
+                    .snapshot_content(&function.file_path)
+                    .map(|text| text.to_string())
+                    .or_else(|| step_text(&ctx, &function.file_path));
+                let Some(root) = text.and_then(|text| {
+                    root_for_text(
+                        Some(Arc::clone(&provider)),
+                        &function.file_path,
+                        text,
+                        target.as_deref(),
+                    )
+                }) else {
                     continue;
                 };
                 roots.push((function.file_path.clone(), Arc::clone(&root)));
@@ -1874,6 +1883,31 @@ fn workspace_sources(root: &std::path::Path, family: Family) -> Vec<std::path::P
     files
 }
 
+/// The target's source files as the step started: those on disk and, in a
+/// dry run, those earlier steps created.
+fn step_sources(ctx: &Ctx<'_>, root: &std::path::Path, family: Family) -> Vec<std::path::PathBuf> {
+    let mut files = workspace_sources(root, family);
+    let created = ctx
+        .userdata::<JssgFileChanges>()
+        .and_then(|changes| changes.pending.clone())
+        .map(|pending| pending.new_paths())
+        .unwrap_or_default();
+    let extensions = source_extensions(family);
+    for path in created {
+        let wanted = path.starts_with(root)
+            && !path.components().any(|c| c.as_os_str() == "node_modules")
+            && path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| extensions.contains(&e));
+        if wanted && !files.contains(&path) {
+            files.push(path);
+        }
+    }
+    files.sort();
+    files
+}
+
 /// How `join` decides two captures name the same thing.
 enum By<'js> {
     /// Both resolve: the same declaration. Either does not: the same text.
@@ -1981,8 +2015,12 @@ pub(crate) fn join_rjs<'js>(ctx: Ctx<'js>, spec: Object<'js>) -> Result<Lookup<'
     let mut targets: HashMap<String, Vec<(SgNodeRjs<'js>, SgNodeRjs<'js>)>> = HashMap::new();
     let mut ends_in_order: Vec<(SgNodeRjs<'js>, SgNodeRjs<'js>)> = Vec::new();
     let mut matchers: HashMap<String, (JsMatcherRjs, JsMatcherRjs)> = HashMap::new();
-    for path in workspace_sources(&target, family) {
-        let Some(root) = root_for_path(provider.clone(), &path, Some(&target)) else {
+    for path in step_sources(&ctx, &target, family) {
+        // The file as the step started: in a dry run, as earlier steps left
+        // it. A file an earlier step deleted doesn't read.
+        let Some(root) = step_text(&ctx, &path)
+            .and_then(|text| root_for_text(provider.clone(), &path, text, Some(&target)))
+        else {
             continue;
         };
         let lang = *root.grep.lang();
