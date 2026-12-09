@@ -901,6 +901,11 @@ declare module "codemod:ast-edit" {
         "argument": Value;
         "operator": Value;
       }): Code;
+      "using_declaration"(input: string | {
+        /** variable_declarator */
+        "children"?: Value[];
+        "kind": Value[];
+      }): Code;
       "variable_declaration"(input: string | {
         /** variable_declarator */
         "children"?: Value[];

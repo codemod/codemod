@@ -1,0 +1,150 @@
+diff --git a/common/define-grammar.js b/common/define-grammar.js
+index efb0b76..80b5e07 100644
+--- a/common/define-grammar.js
++++ b/common/define-grammar.js
+@@ -75,6 +75,11 @@ module.exports = function defineGrammar(dialect) {
+       [$.call_expression, $.instantiation_expression, $.binary_expression, $.unary_expression],
+       [$.call_expression, $.instantiation_expression, $.binary_expression, $.update_expression],
+       [$.call_expression, $.instantiation_expression, $.binary_expression, $.await_expression],
++      // codemod patch: `f<T>(x)` as a generic call or as `expression < T > (x)`.
++      [$.expression, $.call_expression],
++      // codemod patch: `new C<T>(x)` against `new (C<T>(x))`; the dynamic
++      // precedence on new_expression picks the first.
++      [$.call_expression, $.new_expression],
+ 
+       // This appears to be necessary to parse a parenthesized class expression
+       [$.class],
+@@ -176,6 +181,14 @@ module.exports = function defineGrammar(dialect) {
+           field('type_arguments', optional($.type_arguments)),
+           field('arguments', $.arguments),
+         )),
++        // codemod patch: type arguments bind to a primary expression, so
++        // `await f<T>(x)`, `!f<T>(x)` and `a + f<T>(x)` call `f`. The dynamic
++        // precedence beats the `(await f)<T>(x)` reading the conflicts allow.
++        prec.dynamic(1, seq(
++          field('function', $.primary_expression),
++          field('type_arguments', $.type_arguments),
++          field('arguments', $.arguments),
++        )),
+         prec('template_call', seq(
+           field('function', choice($.primary_expression, $.new_expression)),
+           field('arguments', $.template_string),
+@@ -188,15 +201,23 @@ module.exports = function defineGrammar(dialect) {
+         )),
+       ),
+ 
+-      new_expression: $ => prec.right('new', seq(
+-        'new',
+-        field('constructor', $.primary_expression),
+-        field('type_arguments', optional($.type_arguments)),
+-        field('arguments', optional($.arguments)),
+-      )),
++      new_expression: $ => choice(
++        prec.right('new', seq(
++          'new',
++          field('constructor', $.primary_expression),
++          field('arguments', optional($.arguments)),
++        )),
++        // codemod patch: `new C<T>()` passes the type arguments to `new`; it
++        // must outweigh the generic call reading `(new C)<T>()`.
++        prec.right('new', prec.dynamic(2, seq(
++          'new',
++          field('constructor', $.primary_expression),
++          field('type_arguments', $.type_arguments),
++          field('arguments', optional($.arguments)),
++        ))),
++      ),
+ 
+       assignment_expression: $ => prec.right('assign', seq(
+-        optional('using'),
+         field('left', choice($.parenthesized_expression, $._lhs_expression)),
+         '=',
+         field('right', $.expression),
+@@ -326,6 +347,15 @@ module.exports = function defineGrammar(dialect) {
+           optional($._from_clause),
+           $._semicolon,
+         ),
++        // codemod patch (from upstream PR #360): `export type * from 'm'` and
++        // `export type * as ns from 'm'`.
++        seq(
++          'export',
++          'type',
++          choice('*', $.namespace_export),
++          $._from_clause,
++          $._semicolon,
++        ),
+         seq('export', '=', $.expression, $._semicolon),
+         seq('export', 'as', 'namespace', $.identifier, $._semicolon),
+       ),
+@@ -467,6 +497,7 @@ module.exports = function defineGrammar(dialect) {
+ 
+       declaration: ($, previous) => choice(
+         previous,
++        $.using_declaration,
+         $.function_signature,
+         $.abstract_class_declaration,
+         $.module,
+@@ -1073,7 +1104,63 @@ module.exports = function defineGrammar(dialect) {
+ 
+       _type_identifier: $ => alias($.identifier, $.type_identifier),
+ 
++      // codemod patch (shape from upstream PR #357 / tree-sitter-javascript
++      // 0.25): explicit resource management.
++      using_declaration: $ => seq(
++        field('kind', choice('using', seq('await', 'using'))),
++        commaSep1(alias($._using_declarator, $.variable_declarator)),
++        $._semicolon,
++      ),
++
++      // A using binding is a plain name with an initializer: `using [a] = x`
++      // indexes a variable named `using`.
++      _using_declarator: $ => seq(
++        field('name', $.identifier),
++        field('type', optional($.type_annotation)),
++        $._initializer,
++      ),
++
++      // codemod patch: `for (using x of xs)` and `for (await using x of xs)`.
++      _for_header: $ => seq(
++        '(',
++        choice(
++          field('left', choice(
++            $._lhs_expression,
++            $.parenthesized_expression,
++          )),
++          seq(
++            field('kind', 'var'),
++            field('left', choice(
++              $.identifier,
++              $._destructuring_pattern,
++            )),
++            optional($._initializer),
++          ),
++          seq(
++            field('kind', choice('let', 'const')),
++            field('left', choice(
++              $.identifier,
++              $._destructuring_pattern,
++            )),
++            optional($._automatic_semicolon),
++          ),
++          seq(
++            // `kind` stays one token in a for header, as for `let`.
++            optional('await'),
++            field('kind', 'using'),
++            field('left', $.identifier),
++            optional($._automatic_semicolon),
++          ),
++        ),
++        field('operator', choice('in', 'of')),
++        field('right', $._expressions),
++        ')',
++      ),
++
+       _reserved_identifier: (_, previous) => choice(
++        // codemod patch: `using` stays an identifier outside a declaration,
++        // e.g. `function using() {}` and `using(x)`.
++        'using',
+         'declare',
+         'namespace',
+         'type',

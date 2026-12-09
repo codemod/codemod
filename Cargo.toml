@@ -28,6 +28,7 @@ resolver = "2"
 
 exclude = [
   "submodules/rolldown/crates/rolldown",
+  "vendor/tree-sitter-typescript",
 ]
 
 [workspace.package]
@@ -123,6 +124,8 @@ wasm-bindgen-futures = { git = "https://github.com/mohebifar/wasm-bindgen.git", 
 js-sys = { git = "https://github.com/mohebifar/wasm-bindgen.git", branch = "wasi-v0.2.126" }
 
 [patch.crates-io]
+# TypeScript/TSX grammars with codemod fixes; see vendor/tree-sitter-typescript/README.md.
+tree-sitter-typescript = { path = "vendor/tree-sitter-typescript" }
 wasm-bindgen = { git = "https://github.com/mohebifar/wasm-bindgen.git", branch = "wasi-v0.2.126" }
 wasm-bindgen-futures = { git = "https://github.com/mohebifar/wasm-bindgen.git", branch = "wasi-v0.2.126" }
 wasm-bindgen-macro = { git = "https://github.com/mohebifar/wasm-bindgen.git", branch = "wasi-v0.2.126" }
