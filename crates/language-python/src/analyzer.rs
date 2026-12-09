@@ -12,6 +12,7 @@ use language_core::{
     ReferencesResult, SymbolKind, SymbolLocation,
 };
 use parking_lot::{Mutex, RwLock};
+use rayon::prelude::*;
 use ruff_db::files::File;
 use ruff_db::parsed::parsed_module;
 use ruff_db::source::source_text;
@@ -241,8 +242,97 @@ pub struct WorkspaceScopeAnalyzer {
     file_contents: RwLock<HashMap<PathBuf, String>>,
     /// The step's file texts, on a real file system.
     snapshot: Option<Arc<FileSnapshot>>,
-    /// Built on first use; dropped when a text it may have read changes.
-    db: Mutex<Option<Box<PythonSemanticDb>>>,
+    /// Built on first use; dropped when a text it may have read changes,
+    /// with the ty answers kept for it.
+    db: Mutex<Option<(Box<PythonSemanticDb>, Arc<TyMemo>)>>,
+}
+
+/// ty's answers on one database, kept as long as it is: what ty says
+/// depends only on the database, which is never changed (a text change
+/// drops it and builds another). A references query follows import
+/// aliases (see [`references_through_aliases`]), and a hot aliased name
+/// (`_` for `gettext_lazy`) asks at the alias in each of hundreds of files
+/// that import it, each a search of every file; the provider asks again
+/// from the declaration, and the next query about the name again.
+#[derive(Default)]
+struct TyMemo {
+    references: RwLock<HashMap<(File, TextSize), Option<TyReferences>>>,
+    aliases: RwLock<HashMap<File, ImportAliasPairs>>,
+}
+
+/// ty's references at one place: each one's file and range.
+type TyReferences = Arc<[(File, TextRange)]>;
+
+/// A file's `from m import x as y`: (`x`, `y`) each.
+type ImportAliasPairs = Arc<[(TextRange, TextRange)]>;
+
+impl TyMemo {
+    /// ty's references at `offset` in `file` (the declaration included).
+    fn references(
+        &self,
+        db: &PythonSemanticDb,
+        file: File,
+        offset: TextSize,
+    ) -> Option<TyReferences> {
+        if let Some(found) = self.references.read().get(&(file, offset)) {
+            return found.clone();
+        }
+        let found = ty_references(db, file, offset);
+        self.references
+            .write()
+            .entry((file, offset))
+            .or_insert(found)
+            .clone()
+    }
+
+    /// Asks ty about each of `asks` not known yet, on the rayon pool, so
+    /// a walk that then asks them one by one finds them kept. The answers
+    /// are the ones asking one by one gives: each depends only on the
+    /// database.
+    fn prefetch(&self, db: &PythonSemanticDb, asks: Vec<(File, TextSize)>) {
+        let asks: Vec<(File, TextSize)> = {
+            let known = self.references.read();
+            let mut seen = HashSet::new();
+            asks.into_iter()
+                .filter(|ask| !known.contains_key(ask) && seen.insert(*ask))
+                .collect()
+        };
+        if asks.len() < 2 {
+            return;
+        }
+        // A database handle is not shared between threads: each takes a
+        // clone (sharing its caches).
+        let shared = Mutex::new(db.clone());
+        let found: Vec<_> = asks
+            .into_par_iter()
+            .map_init(
+                || shared.lock().clone(),
+                |db, (file, offset)| ((file, offset), ty_references(db, file, offset)),
+            )
+            .collect();
+        let mut known = self.references.write();
+        for (ask, answer) in found {
+            known.entry(ask).or_insert(answer);
+        }
+    }
+
+    /// Each `from m import x as y` in `file` ([`import_aliases`]).
+    fn aliases(&self, db: &PythonSemanticDb, file: File) -> ImportAliasPairs {
+        if let Some(found) = self.aliases.read().get(&file) {
+            return Arc::clone(found);
+        }
+        let found: ImportAliasPairs = import_aliases(db, file).into();
+        Arc::clone(self.aliases.write().entry(file).or_insert(found))
+    }
+}
+
+/// ty's references at `offset` in `file`, the declaration included.
+fn ty_references(db: &PythonSemanticDb, file: File, offset: TextSize) -> Option<TyReferences> {
+    goto_references(db, file, offset, true).map(|list| {
+        list.into_iter()
+            .map(|target| (target.file(), target.range()))
+            .collect()
+    })
 }
 
 impl WorkspaceScopeAnalyzer {
@@ -306,7 +396,11 @@ impl WorkspaceScopeAnalyzer {
 
     /// The step's database, with `path` at `content` (the text the question
     /// is about).
-    fn db_for(&self, path: &Path, content: &str) -> PySemanticResult<PythonSemanticDb> {
+    fn db_for(
+        &self,
+        path: &Path,
+        content: &str,
+    ) -> PySemanticResult<(PythonSemanticDb, Arc<TyMemo>)> {
         let current = match &self.snapshot {
             Some(snapshot) => snapshot
                 .get_or_read(path, || std::fs::read_to_string(path))
@@ -322,8 +416,8 @@ impl WorkspaceScopeAnalyzer {
             self.see(path.to_path_buf(), content);
         }
         let mut slot = self.db.lock();
-        if let Some(db) = slot.as_deref() {
-            return Ok(db.clone());
+        if let Some((db, memo)) = slot.as_ref() {
+            return Ok(((**db).clone(), Arc::clone(memo)));
         }
         let db = match &self.snapshot {
             Some(snapshot) => {
@@ -338,8 +432,9 @@ impl WorkspaceScopeAnalyzer {
             None => create_db_with_files(&self.workspace_root, &self.file_contents.read()),
         }
         .map_err(|e| PySemanticError::Other(e.to_string()))?;
-        *slot = Some(Box::new(db.clone()));
-        Ok(db)
+        let memo = Arc::new(TyMemo::default());
+        *slot = Some((Box::new(db.clone()), Arc::clone(&memo)));
+        Ok((db, memo))
     }
 
     /// Get definition for a symbol at the given range.
@@ -354,7 +449,7 @@ impl WorkspaceScopeAnalyzer {
         let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
 
         // add current file to contents
-        let db = self.db_for(&canonical, content)?;
+        let (db, _) = self.db_for(&canonical, content)?;
 
         let file = db
             .get_file(&canonical)
@@ -406,7 +501,7 @@ impl WorkspaceScopeAnalyzer {
         // Canonicalize the path to handle symlinks (e.g., /var -> /private/var on macOS)
         let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
 
-        let db = self.db_for(&canonical, content)?;
+        let (db, memo) = self.db_for(&canonical, content)?;
 
         let file = db
             .get_file(&canonical)
@@ -427,7 +522,7 @@ impl WorkspaceScopeAnalyzer {
             .and_then(|targets| targets.into_iter().next())
             .filter(|first| first.file() == file)
             .map_or(offset, |first| first.focus_range().start());
-        let refs = references_through_aliases(&db, file, at);
+        let refs = references_through_aliases(&db, &memo, file, at);
 
         Ok(match refs {
             Some(list) => by_file(&db, list),
@@ -458,12 +553,13 @@ impl std::fmt::Debug for WorkspaceScopeAnalyzer {
 /// own references stop at the alias, in both directions.
 fn references_through_aliases(
     db: &PythonSemanticDb,
+    memo: &TyMemo,
     file: File,
     offset: TextSize,
 ) -> Option<Vec<(File, TextRange)>> {
     // Enough for chains of re-imports under new names; a real program has few.
     const MAX_QUERIES: usize = 64;
-    let mut aliases: HashMap<File, Vec<(TextRange, TextRange)>> = HashMap::new();
+    let parallel = rayon::current_num_threads() > 1;
     let mut asked: HashSet<(File, TextSize)> = HashSet::new();
     let mut queue = vec![(file, offset)];
     let mut seen: HashSet<(File, TextRange)> = HashSet::new();
@@ -473,19 +569,33 @@ fn references_through_aliases(
         if asked.len() >= MAX_QUERIES || !asked.insert((at_file, at)) {
             continue;
         }
-        let Some(list) = goto_references(db, at_file, at, true) else {
+        if parallel && !queue.is_empty() {
+            // The questions this walk may ask next, asked together (only
+            // as many as it may still ask): ty searches every file for
+            // each.
+            let budget = MAX_QUERIES - asked.len();
+            let next: Vec<(File, TextSize)> = std::iter::once((at_file, at))
+                .chain(
+                    queue
+                        .iter()
+                        .rev()
+                        .filter(|ask| !asked.contains(*ask))
+                        .copied(),
+                )
+                .take(budget + 1)
+                .collect();
+            memo.prefetch(db, next);
+        }
+        let Some(list) = memo.references(db, at_file, at) else {
             continue;
         };
         any = true;
-        for target in list {
-            let (ref_file, ref_range) = (target.file(), target.range());
+        for &(ref_file, ref_range) in list.iter() {
             if !seen.insert((ref_file, ref_range)) {
                 continue;
             }
             found.push((ref_file, ref_range));
-            let pairs = aliases
-                .entry(ref_file)
-                .or_insert_with(|| import_aliases(db, ref_file));
+            let pairs = memo.aliases(db, ref_file);
             for &(name, asname) in pairs.iter() {
                 if name == ref_range {
                     queue.push((ref_file, asname.start()));
