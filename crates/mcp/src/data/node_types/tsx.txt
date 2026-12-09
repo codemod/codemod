@@ -116,6 +116,7 @@ index_signature: name=identifier?, index_type=type?, type=adding_type_annotation
 namespace_import: children=identifier
 return_statement: children=expression, sequence_expression?
 lexical_declaration: children=variable_declarator*
+using_declaration: children=variable_declarator*
 jsx_element: close_tag=jsx_closing_element, open_tag=jsx_opening_element, children=html_character_reference, jsx_element, jsx_expression, jsx_self_closing_element, jsx_text*?
 switch_case: body=statement*?, value=expression,sequence_expression
 enum_declaration: name=identifier, body=enum_body

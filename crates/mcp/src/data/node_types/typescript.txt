@@ -134,6 +134,7 @@ class_declaration: type_parameters=type_parameters?, body=class_body, decorator=
 omitting_type_annotation: children=type
 union_type: children=type*
 lexical_declaration: children=variable_declarator*
+using_declaration: children=variable_declarator*
 spread_element: children=expression
 adding_type_annotation: children=type
 import_statement: source=string?, children=import_attribute, import_clause, import_require_clause*?

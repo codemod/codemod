@@ -112,6 +112,18 @@ impl Lang {
         }
     }
 
+    /// The node types of a grammar the workspace vendors with patches
+    /// (`[patch.crates-io]`), which the release at `node_types_url` lacks.
+    pub fn vendored_node_types(&self) -> Option<&'static str> {
+        match self {
+            Lang::TypeScript => {
+                Some("vendor/tree-sitter-typescript/typescript/src/node-types.json")
+            }
+            Lang::Tsx => Some("vendor/tree-sitter-typescript/tsx/src/node-types.json"),
+            _ => None,
+        }
+    }
+
     pub fn all() -> Vec<Lang> {
         vec![
             Lang::JavaScript,
@@ -218,8 +230,13 @@ pub async fn compress_tree_sitter_grammar() -> Result<()> {
     for lang in Lang::all() {
         println!("Processing {}...", lang.as_str());
 
-        let response = client.get(lang.node_types_url()).send().await?;
-        let node_types_json = response.text().await?;
+        let node_types_json = match lang.vendored_node_types() {
+            Some(path) => fs::read_to_string(path)?,
+            None => {
+                let response = client.get(lang.node_types_url()).send().await?;
+                response.text().await?
+            }
+        };
         let node_types: Vec<NodeType> = serde_json::from_str(&node_types_json)?;
 
         let node_definitions = process_node_types(node_types);
