@@ -59,6 +59,11 @@ export function experimental(api: string): void {
   context.getStore()?.run.experimental(api);
 }
 
+/** Note the first use of a deprecated API in the run, as the CLI does. */
+export function deprecated(api: string): void {
+  context.getStore()?.run.deprecated?.(api);
+}
+
 /** The run the calling code belongs to; throws outside a run. */
 export function current(what: string): RunScope {
   const store = context.getStore();

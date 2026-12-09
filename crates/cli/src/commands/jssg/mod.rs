@@ -24,6 +24,7 @@ struct BufferedRuntimeEvents {
     order: Vec<String>,
     entries: HashMap<String, Vec<String>>,
     experimental: Vec<&'static str>,
+    deprecated: Vec<&'static str>,
 }
 
 #[derive(Clone)]
@@ -64,6 +65,12 @@ impl RuntimeEventOutput {
                     eprintln!("{}", crate::experimental_notice(api));
                 }
             }
+            for api in events.deprecated.drain(..) {
+                let hint = codemod_sandbox::sandbox::runtime_module::deprecation_hint(api);
+                if let (true, Some(instead)) = (seen.insert(api), hint) {
+                    eprintln!("{}", crate::deprecated_notice(api, instead));
+                }
+            }
         }
         for (title, lines) in buffer.drain() {
             self.write("");
@@ -98,6 +105,14 @@ impl RuntimeEventBuffer {
                 if let Ok(mut buffer) = entries.lock() {
                     if !buffer.experimental.contains(&api) {
                         buffer.experimental.push(api);
+                    }
+                }
+                return;
+            }
+            if let RuntimeEventKind::Deprecated(api) = event.kind {
+                if let Ok(mut buffer) = entries.lock() {
+                    if !buffer.deprecated.contains(&api) {
+                        buffer.deprecated.push(api);
                     }
                 }
                 return;
@@ -158,7 +173,9 @@ fn format_runtime_event_log(event: &RuntimeEvent) -> Option<String> {
     let prefix = match event.kind {
         RuntimeEventKind::Progress => "[progress]",
         RuntimeEventKind::Warn => "[warn]",
-        RuntimeEventKind::SetCurrentUnit | RuntimeEventKind::Experimental(_) => return None,
+        RuntimeEventKind::SetCurrentUnit
+        | RuntimeEventKind::Experimental(_)
+        | RuntimeEventKind::Deprecated(_) => return None,
     };
 
     let mut message = format!("{prefix} {}", event.message);

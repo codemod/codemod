@@ -36,7 +36,13 @@ pub(crate) struct Reduce {
 
 /// One output to fold: the file's path and what its callback returned, as JSON.
 pub(crate) type Entry = (String, String);
-pub(crate) type Reduction = (Value, Vec<JssgFileChange>);
+/// The folded value, the files the reducer's 1.x transforms changed, and
+/// what it committed.
+pub(crate) type Reduction = (
+    Value,
+    Vec<JssgFileChange>,
+    Vec<codemod_sandbox::commit::Committed>,
+);
 
 /// What the reducer's thread needs, taken from the task before it starts.
 pub(crate) struct Fold {
@@ -90,7 +96,7 @@ impl Fold {
             initial,
             workflow_path,
         } = self;
-        let (json, created) = block_on(async move {
+        let (json, created, committed) = block_on(async move {
             let sandbox = isolate::start(options, registry, None).await?;
             let json = async_with!(sandbox.context => |ctx| {
                 let run = async {
@@ -114,16 +120,18 @@ impl Fold {
             })
             .await;
             // A `failStep` the reducer caught still fails the step.
-            let failure = sandbox.take_side_effects().failure;
+            let effects = sandbox.take_side_effects();
+            let failure = effects.failure;
             let created = super::function::created_files(&sandbox);
+            let committed = effects.committed;
             sandbox.shutdown(SHUTDOWN_GRACE).await;
             if let Some(failure) = failure {
                 return Err(format!("the reducer failed: {}", failure.message));
             }
-            Ok((json?, created))
+            Ok((json?, created, committed))
         })?;
         let value = serde_json::from_str(&json).map_err(|e| e.to_string())?;
-        Ok((value, created))
+        Ok((value, created, committed))
     }
 }
 

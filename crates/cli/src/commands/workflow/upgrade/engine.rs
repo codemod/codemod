@@ -117,9 +117,10 @@ fn print_outcome(ending: &Ending, target: &Path, dry_run: bool) {
     match ending {
         Ending::Succeeded(output) => {
             let upgraded = output["upgraded"].as_array().cloned().unwrap_or_default();
-            if upgraded.is_empty() {
+            let modules = output["modules"].as_array().cloned().unwrap_or_default();
+            if upgraded.is_empty() && modules.is_empty() {
                 println!(
-                    "Nothing to upgrade: no workflow.yaml found in {}",
+                    "Nothing to upgrade: no workflow.yaml, and no imports of codemod modules that moved, in {}",
                     target.display()
                 );
                 return;
@@ -127,7 +128,8 @@ fn print_outcome(ending: &Ending, target: &Path, dry_run: bool) {
             for package in &upgraded {
                 print_package(package, upgraded.len() > 1);
             }
-            if dry_run {
+            print_modules(&modules);
+            if dry_run || upgraded.is_empty() {
                 return;
             }
             let validate = if upgraded.len() == 1 {
@@ -194,6 +196,22 @@ fn print_package(package: &Value, named: bool) {
     }
     if package["manifest"].as_bool() == Some(true) {
         println!("{} updated codemod.yaml", style("✓").green());
+    }
+}
+
+/// The files whose imports moved to 2.1's module layout, and what a person
+/// still has to look at.
+fn print_modules(modules: &[Value]) {
+    for file in modules {
+        println!(
+            "{} {}: {}",
+            style("✓").green(),
+            file["path"].as_str().unwrap_or_default(),
+            strings(&file["changes"]).join("; ")
+        );
+        for todo in strings(&file["todos"]) {
+            println!("  {} TODO: {todo}", style("!").yellow());
+        }
     }
 }
 

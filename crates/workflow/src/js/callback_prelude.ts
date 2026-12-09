@@ -90,14 +90,16 @@ export async function __runGraph(): Promise<string> {
 
 /**
  * Class instances with `toJSON` (`codemod/deps` packages, declarations,
- * edit results, nodes and edges) into plain values, as JSON.stringify would
- * make them.
+ * edit results, graph nodes and edges, syntax nodes as their keys, and
+ * lookups as their edges with nodes as keys) into plain values, as
+ * JSON.stringify would make them.
  */
 function __plain(value: unknown): unknown {
-  if (value && typeof value === "object") {
+  // A Date stays a Date, so the JSON check can say what to do with it.
+  if (value && typeof value === "object" && !(value instanceof Date)) {
     const prototype = Object.getPrototypeOf(value);
     if ("toJSON" in value && typeof value.toJSON === "function" && prototype !== Object.prototype) {
-      return value.toJSON();
+      return __plain(value.toJSON());
     }
     if (Array.isArray(value)) return value.map(__plain);
     if (prototype === Object.prototype) {

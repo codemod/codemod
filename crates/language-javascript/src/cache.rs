@@ -4,6 +4,12 @@ use language_core::{ByteRange, SymbolKind};
 use parking_lot::RwLock;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// The export name TypeScript gives `export = x`: what
+/// `import x = require("m")` binds, and what a default import binds when the
+/// module has no default export.
+pub const EXPORT_EQUALS: &str = "export=";
 
 /// Information about a symbol defined in a file.
 #[derive(Debug, Clone)]
@@ -16,9 +22,6 @@ pub struct Symbol {
     pub range: ByteRange,
     /// Unique symbol ID (from oxc)
     pub symbol_id: u32,
-    /// Scope ID this symbol belongs to
-    #[allow(dead_code)]
-    pub scope_id: u32,
 }
 
 /// Information about an imported symbol.
@@ -71,9 +74,6 @@ pub struct SymbolReference {
     pub symbol_id: u32,
     /// Byte range of the reference
     pub range: ByteRange,
-    /// Whether this is a write reference
-    #[allow(dead_code)]
-    pub is_write: bool,
 }
 
 /// Cached symbols for a single file.
@@ -88,7 +88,6 @@ pub struct FileSymbols {
     /// All references in this file
     pub references: Vec<SymbolReference>,
     /// Source content hash (for invalidation)
-    #[allow(dead_code)]
     pub content_hash: u64,
 }
 
@@ -97,6 +96,22 @@ impl FileSymbols {
     #[allow(dead_code)]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The name the declaration at `range` is exported under from this file
+    /// (`"default"` for the default export), or None when it is not exported.
+    /// Re-exports of other modules are not counted.
+    pub fn export_name_at(&self, range: ByteRange) -> Option<String> {
+        let symbol = self.symbols.iter().find(|s| s.range == range)?;
+        let export = self
+            .exports
+            .iter()
+            .find(|e| e.re_export_from.is_none() && e.local_symbol_id == Some(symbol.symbol_id))?;
+        Some(if export.is_default {
+            "default".to_string()
+        } else {
+            export.name.clone()
+        })
     }
 
     /// Find a symbol by its byte range.
@@ -150,8 +165,8 @@ impl FileSymbols {
 /// Cached entry containing both symbols and source content.
 #[derive(Debug, Clone)]
 struct CacheEntry {
-    symbols: FileSymbols,
-    content: String,
+    symbols: Arc<FileSymbols>,
+    content: Arc<str>,
 }
 
 /// Thread-safe symbol cache for multiple files.
@@ -168,18 +183,33 @@ impl SymbolCache {
     }
 
     /// Get cached symbols and content for a file.
-    pub fn get(&self, path: &Path) -> Option<(FileSymbols, String)> {
+    pub fn get(&self, path: &Path) -> Option<(Arc<FileSymbols>, Arc<str>)> {
         self.files
             .read()
             .get(path)
-            .map(|e| (e.symbols.clone(), e.content.clone()))
+            .map(|e| (Arc::clone(&e.symbols), Arc::clone(&e.content)))
+    }
+
+    /// Content hash of a cached file, without cloning its symbols.
+    /// [`FileSymbols::export_name_at`] for a cached file, without cloning it.
+    pub fn export_name_at(&self, path: &Path, range: ByteRange) -> Option<String> {
+        self.files.read().get(path)?.symbols.export_name_at(range)
+    }
+
+    pub fn content_hash(&self, path: &Path) -> Option<u64> {
+        self.files.read().get(path).map(|e| e.symbols.content_hash)
+    }
+
+    /// Content of a cached file.
+    pub fn content(&self, path: &Path) -> Option<Arc<str>> {
+        self.files.read().get(path).map(|e| Arc::clone(&e.content))
     }
 
     pub fn content_matches(&self, path: &Path, candidate: &str) -> bool {
         self.files
             .read()
             .get(path)
-            .map(|e| e.content == candidate)
+            .map(|e| &*e.content == candidate)
             .unwrap_or(false)
     }
 
@@ -190,14 +220,18 @@ impl SymbolCache {
 
     /// Insert or update cached symbols and content for a file.
     pub fn insert(&self, path: PathBuf, symbols: FileSymbols, content: String) {
-        self.files
-            .write()
-            .insert(path, CacheEntry { symbols, content });
+        self.files.write().insert(
+            path,
+            CacheEntry {
+                symbols: Arc::new(symbols),
+                content: content.into(),
+            },
+        );
     }
 
     /// Remove a file from the cache.
     #[allow(dead_code)]
-    pub fn remove(&self, path: &Path) -> Option<(FileSymbols, String)> {
+    pub fn remove(&self, path: &Path) -> Option<(Arc<FileSymbols>, Arc<str>)> {
         self.files
             .write()
             .remove(path)
@@ -253,7 +287,6 @@ mod tests {
                 kind: SymbolKind::Function,
                 range: ByteRange::new(0, 10),
                 symbol_id: 1,
-                scope_id: 0,
             }],
             ..Default::default()
         };
@@ -264,7 +297,7 @@ mod tests {
         let (retrieved, content) = cache.get(&path).unwrap();
         assert_eq!(retrieved.symbols.len(), 1);
         assert_eq!(retrieved.symbols[0].name, "foo");
-        assert_eq!(content, "function foo() {}");
+        assert_eq!(&*content, "function foo() {}");
     }
 
     #[test]
@@ -276,14 +309,12 @@ mod tests {
                     kind: SymbolKind::Function,
                     range: ByteRange::new(0, 100),
                     symbol_id: 1,
-                    scope_id: 0,
                 },
                 Symbol {
                     name: "inner".to_string(),
                     kind: SymbolKind::Variable,
                     range: ByteRange::new(20, 40),
                     symbol_id: 2,
-                    scope_id: 1,
                 },
             ],
             ..Default::default()

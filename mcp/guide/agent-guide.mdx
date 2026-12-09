@@ -1,0 +1,11 @@
+---
+title: Codemod runtime guide
+---
+
+## ast-grep pattern gotchas: language and complete nodes
+
+Use `parse({ path, text: files.read(path) })` inside a step. The path selects the grammar and lets semantic analysis locate the file in the target. Patterns match complete syntax nodes. For example, `function load($$$) { $$$ }` matches the function declaration; including `export` in the pattern matches the wrapper instead. Inspect `kind()` and `field("name")` before passing a node to a semantic lookup.
+
+## Rename a symbol across files
+
+Resolve the declaration and use `symbols(lang).references.get(nameNode)`; this follows imports and re-exports. Inspect the returned nodes before replacing them. A local alias can keep its name while the imported name changes. Stage the AST edits together with `commitChanges(edits)` and review the entire dry-run diff before applying.

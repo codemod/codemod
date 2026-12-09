@@ -46,9 +46,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use butterflow_models::node::NodeType;
-use butterflow_models::step::{
-    SemanticAnalysisConfig, SemanticAnalysisMode, ShardMethod, StepAction, UseJSAstGrep,
-};
+use butterflow_models::step::{SemanticAnalysisConfig, ShardMethod, StepAction, UseJSAstGrep};
 use butterflow_models::trigger::TriggerType;
 use butterflow_models::{Node, Step, Workflow};
 use serde_json::Value;
@@ -560,9 +558,7 @@ impl Generator {
                 // Exact files, as globs.
                 "include" | "files" => selector.push(("include", value)),
                 // The adapter parses with the selector's language.
-                "exclude" | "semanticAnalysis" | "capabilities" | "language" => {
-                    selector.push((key, value))
-                }
+                "exclude" | "capabilities" | "language" => selector.push((key, value)),
                 "basePath" | "dryRun" | "params" | "matrix" => options.push((key, value)),
                 // Workers run files in parallel already.
                 _ => {}
@@ -769,10 +765,7 @@ impl Generator {
                     }
                 };
                 // `as const` keeps capabilities and languages their literal types.
-                let constant = if text.contains("capabilities:")
-                    || text.contains("semanticAnalysis:")
-                    || !text.contains("include:")
-                {
+                let constant = if text.contains("capabilities:") || !text.contains("include:") {
                     " as const"
                 } else {
                     ""
@@ -1406,8 +1399,8 @@ impl Generator {
                         step.name
                     )));
                 }
-                // Which files, in which language, with which semantic analysis
-                // and capabilities, is the selector's part; the rest the callback's.
+                // Which files, in which language, with which capabilities, is
+                // the selector's part; the rest the callback's.
                 let (selector, mut options) = self.jssg_selector(js, scope);
                 if self.v1_state {
                     options.push(("v1State", "state".into()));
@@ -1610,24 +1603,15 @@ impl Generator {
                 .unwrap_or_default();
             fields.push(("capabilities", string_list(&capabilities)));
         }
-        if let Some(semantic) = &js.semantic_analysis {
-            let mode = |mode: &SemanticAnalysisMode| match mode {
-                SemanticAnalysisMode::File => "file",
-                SemanticAnalysisMode::Workspace => "workspace",
-            };
-            fields.push((
-                "semanticAnalysis",
-                match semantic {
-                    SemanticAnalysisConfig::Mode(m) => js_string(mode(m)),
-                    SemanticAnalysisConfig::Detailed(detail) => {
-                        let mut parts = vec![("mode", js_string(mode(&detail.mode)))];
-                        if let Some(root) = &detail.root {
-                            parts.push(("root", js_string(root)));
-                        }
-                        object(&parts)
-                    }
-                },
-            ));
+        // Lookups see the whole target in 2.1: only a root narrowed them,
+        // and that now lives in the transform.
+        if let Some(SemanticAnalysisConfig::Detailed(detail)) = &js.semantic_analysis {
+            if let Some(root) = &detail.root {
+                self.warnings.push(format!(
+                    "`semantic_analysis.root: {root}` is gone: lookups see the whole target. \
+                     Narrow them in the transform with `symbols(lang, {{ root: {root:?} }})`."
+                ));
+            }
         }
         if let Some(threads) = js.max_threads {
             fields.push(("threads", threads.to_string()));

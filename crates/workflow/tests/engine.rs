@@ -20,6 +20,166 @@ fn build_error(source: &str) -> String {
 
 // ---------------------------------------------------------------- build ----
 
+/// A module-level helper the body itself calls runs in the body: its use of
+/// a step-only module is reported where the helper uses it.
+#[test]
+fn a_helper_the_body_calls_cannot_use_step_only_modules() {
+    let error = build_error(
+        r#"
+import { files } from "codemod/files";
+import { step } from "codemod/workflow";
+export default async function main() {
+  const x = readIt("a");
+  await step("use", () => readIt("b"));
+}
+function readIt(path: string) {
+  return files.read(path);
+}
+"#,
+    );
+    assert!(
+        error.contains("uses 'files' from 'codemod/files' outside a step"),
+        "{error}"
+    );
+    assert!(error.starts_with("workflow.ts:9:"), "{error}");
+}
+
+#[test]
+fn a_module_level_value_that_uses_a_step_only_module_is_a_build_error() {
+    let error = build_error(
+        r#"
+import { files } from "codemod/files";
+import { step } from "codemod/workflow";
+const data = files.read("x");
+export default async function main() {
+  await step("use", () => data.length);
+}
+"#,
+    );
+    assert!(
+        error.contains("uses 'files' from 'codemod/files' outside a step"),
+        "{error}"
+    );
+    assert!(error.starts_with("workflow.ts:4:"), "{error}");
+}
+
+/// A class whose declaration runs code (here `extends` and a static field)
+/// is the body's.
+#[test]
+fn a_class_that_runs_code_when_declared_cannot_use_step_only_modules() {
+    let error = build_error(
+        r#"
+import { replace } from "codemod/ast-edit";
+import { step } from "codemod/workflow";
+class Edits extends Array { static first = replace; }
+export default async function main() {
+  await step("use", () => new Edits().length);
+}
+"#,
+    );
+    assert!(
+        error.contains("uses 'replace' from 'codemod/ast-edit' outside a step"),
+        "{error}"
+    );
+}
+
+#[test]
+fn helpers_and_classes_only_steps_reach_may_use_step_only_modules() {
+    build(
+        "workflow.ts",
+        r#"
+import { ensureImport } from "codemod/ast-edit";
+import { parse } from "codemod/ast-grep";
+import { step } from "codemod/workflow";
+export default async function main() {
+  await step("use", () => outer("a.ts"));
+}
+function outer(path: string) { return middle(path); }
+const middle = (path: string) => inner(path);
+function inner(path: string) { return new Importer().add(path); }
+class Importer {
+  add(path: string) { return ensureImport(parse({ path, text: "" }).root(), { from: "x", name: "y" }); }
+}
+"#,
+    )
+    .unwrap();
+}
+
+/// What `codemod publish` makes of a package whose model keeps a per-file
+/// memo at module level: `perFile(compute)` only returns a function that
+/// calls `compute`, so building the memo reads no file; only steps call it.
+#[test]
+fn a_module_level_memo_of_a_function_only_steps_call_may_use_step_only_modules() {
+    build(
+        "workflow.ts",
+        r#"
+import { files } from "codemod/files";
+import { step } from "codemod/workflow";
+function perFile(compute: (path: string) => string[]) {
+  const cache = new Map<string, string[]>();
+  return (path: string) => {
+    if (!cache.has(path)) cache.set(path, compute(path));
+    return cache.get(path)!;
+  };
+}
+function manifestOf(path: string) { return files.read(path).split("\n"); }
+const linesOf = perFile((path) => manifestOf(path));
+const TABLE = "dependencies";
+export default async function main() {
+  await step("use", () => linesOf("Cargo.toml").filter((line) => line !== TABLE));
+}
+"#,
+    )
+    .unwrap();
+}
+
+/// The body calling the memo runs the function it was given.
+#[test]
+fn a_module_level_memo_the_body_calls_cannot_use_step_only_modules() {
+    let error = build_error(
+        r#"
+import { files } from "codemod/files";
+import { step } from "codemod/workflow";
+function perFile(compute: (path: string) => string) {
+  return (path: string) => compute(path);
+}
+const read = perFile((path) => files.read(path));
+export default async function main() {
+  const text = read("a");
+  await step("use", () => text.length);
+}
+"#,
+    );
+    assert!(
+        error.contains("uses 'files' from 'codemod/files' outside a step"),
+        "{error}"
+    );
+}
+
+/// A function that calls its argument right away runs it at load.
+#[test]
+fn a_module_level_call_that_runs_its_function_argument_cannot_use_step_only_modules() {
+    let error = build_error(
+        r#"
+import { files } from "codemod/files";
+import { step } from "codemod/workflow";
+function once(make: () => string) {
+  const value = make();
+  return () => value;
+}
+const config = once(() => files.read("config.json"));
+export default async function main() {
+  await step("use", () => config().length);
+}
+"#,
+    );
+    assert!(
+        error.contains("uses 'files' from 'codemod/files' outside a step"),
+        "{error}"
+    );
+    assert!(error.starts_with("workflow.ts:8:"), "{error}");
+}
+
 #[test]
 fn assigning_to_an_outside_variable_is_a_build_error() {
     let error = build_error(

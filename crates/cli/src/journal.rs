@@ -74,13 +74,17 @@ fn resume_point(store: &dyn RunStore, run_id: &str) -> State {
         .map_or(0, |seq| seq + 1);
     let experimental = lines
         .iter()
-        .filter(|line| line.contains("\"event\":\"experimental\""))
+        .filter(|line| {
+            line.contains("\"event\":\"experimental\"") || line.contains("\"event\":\"deprecated\"")
+        })
         .filter_map(|line| {
             let event = serde_json::from_str::<Value>(line).ok()?;
-            if event.get("event")?.as_str()? != "experimental" {
-                return None;
+            let api = event.get("api")?.as_str()?;
+            match event.get("event")?.as_str()? {
+                "experimental" => Some(api.to_owned()),
+                "deprecated" => Some(format!("deprecated:{api}")),
+                _ => None,
             }
-            Some(event.get("api")?.as_str()?.to_owned())
         })
         .collect();
     State {
@@ -108,8 +112,13 @@ impl EventSink for Recorder {
         // Held while passing the event on, so events come out in `seq`
         // order even when several worker threads report at once.
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if let Event::Experimental { api } = &event {
-            if !state.experimental.insert(api.clone()) {
+        let notice = match &event {
+            Event::Experimental { api } => Some(api.clone()),
+            Event::Deprecated { api, .. } => Some(format!("deprecated:{api}")),
+            _ => None,
+        };
+        if let Some(key) = notice {
+            if !state.experimental.insert(key) {
                 return;
             }
         }
@@ -219,6 +228,34 @@ mod tests {
         assert_eq!(events[0]["api"], "http()");
         assert_eq!(events[1]["api"], "sleep()");
         assert_eq!(events[1]["seq"], 1);
+    }
+
+    #[test]
+    fn deprecation_notices_are_once_per_api_even_across_resume() {
+        let store: Arc<dyn RunStore> = Arc::new(MemoryStore::default());
+        run(store.as_ref(), "a");
+        let kept = Arc::new(Kept::default());
+        let notice = |api: &str| Event::Deprecated {
+            api: api.into(),
+            instead: "x".into(),
+        };
+        let first = Recorder::new(Arc::clone(&store), Some("a".into()), kept.clone());
+        first.emit(notice("files.create"));
+        first.emit(notice("files.create"));
+        // An experimental notice of the same name is another notice.
+        first.emit(Event::Experimental {
+            api: "files.create".into(),
+        });
+        let second = Recorder::new(store, Some("a".into()), kept.clone());
+        second.emit(notice("files.create"));
+        second.emit(notice("codemod/main"));
+        let events = kept.0.lock().unwrap();
+        assert_eq!(events.len(), 3);
+        assert_eq!(events[0]["event"], "deprecated");
+        assert_eq!(events[0]["api"], "files.create");
+        assert_eq!(events[0]["instead"], "x");
+        assert_eq!(events[1]["event"], "experimental");
+        assert_eq!(events[2]["api"], "codemod/main");
     }
 
     #[test]
