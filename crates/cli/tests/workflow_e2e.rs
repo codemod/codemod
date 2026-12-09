@@ -431,11 +431,17 @@ export default async function workflow() {
     const node = root.root();
     const meta: FlowMeta[] = [];
     void [meta, kind, moveFile, symbols];
+    const store = makeStore();
+    store.mutations();
     if (node.mutations({ after: node }).length > 0 && root.hasTopLevelEffects()) {
       files.create("made.txt", "x");
       createFile("other.txt", root.resolveExport("./a", "a")?.exportName ?? "");
     }
   }));
+}
+
+function makeStore() {
+  return { mutations: () => [] };
 }
 "#,
     );
@@ -457,17 +463,29 @@ export default async function workflow() {
     const node = root.root();
     const meta: FlowMeta[] = [];
     void [meta, kind, moveFile, symbols];
+    const store = makeStore();
+    store.mutations();
     if (mutations(node, { after: node }).length > 0 && hasTopLevelEffects(root)) {
       commitChanges([createFile("made.txt", "x")]);
       commitChanges([createFile("other.txt", resolveExport(root, "./a", "a")?.exportName ?? "")]);
     }
   }));
 }
+
+function makeStore() {
+  return { mutations: () => [] };
+}
 "#,
         "{}",
         text(&output)
     );
     assert!(text(&output).contains("TODO"), "{}", text(&output));
+    // Another object's mutations() is not a node's: left, with a TODO.
+    assert!(
+        text(&output).contains("left store.mutations() as it is"),
+        "{}",
+        text(&output)
+    );
 
     let package = fixture.package.path().to_str().unwrap();
     let output = fixture.codemod(&["workflow", "validate", "-w", package]);

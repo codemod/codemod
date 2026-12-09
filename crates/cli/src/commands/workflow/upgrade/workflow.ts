@@ -327,6 +327,33 @@ function printImport(entry: CodemodImport): string {
 
 const REMOVED = "__codemod_upgrade_removed_import__";
 
+/** Calls that make or walk Codemod nodes: `parse(file)`, `root.root()`, `node.find(...)`. */
+const NODE_CALL =
+  /(?:^|[^\w$.])parse\s*(?:<[^>]*>)?\(|\.(?:root|find|findAll|field|parent|getRoot|getMatch|getMultipleMatches|children|ancestors|next|prev|nodeByKey)\(/;
+
+/**
+ * Whether `object` is a Codemod node or root, as far as the file shows: an
+ * expression that makes or walks nodes, a variable initialised with one, or a
+ * parameter typed `SgNode` or `SgRoot`.
+ */
+function codemodNode(root: SgNode, object: SgNode): boolean {
+  if (NODE_CALL.test(object.text())) return true;
+  if (object.kind() !== "identifier") return false;
+  const name = object.text();
+  for (const declarator of root.findAll({ rule: { kind: "variable_declarator" } })) {
+    if (declarator.field("name")?.text() !== name) continue;
+    const value = declarator.field("value");
+    if (value && NODE_CALL.test(value.text())) return true;
+  }
+  for (const kind of ["required_parameter", "optional_parameter"]) {
+    for (const parameter of root.findAll({ rule: { kind } })) {
+      if (parameter.field("pattern")?.text() !== name) continue;
+      if (/\bSg(?:Node|Root)\b/.test(parameter.field("type")?.text() ?? "")) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Move a file's imports of the codemod modules to 2.1's layout, and rewrite
  * the calls that changed with them. `write` gets the new text; returns what
@@ -381,6 +408,10 @@ function moduleLayout(
   }
 
   // node.mutations(o) -> mutations(node, o); files.create(p, t) -> commitChanges([createFile(p, t)]).
+  // Only a receiver that is a Codemod node or root is rewritten: other code
+  // can have its own `mutations()` (`store.mutations()`). Anything else is
+  // left as it is, with a TODO.
+  const ambiguous = new Set<string>();
   for (let pass = 0; pass < 20; pass++) {
     const root = parse(language, current).root();
     const edits = [];
@@ -392,7 +423,11 @@ function moduleLayout(
       const args = call.field("arguments");
       if (!object || !args || object.kind() === "this") continue;
       const inner = args.text().slice(1, -1).trim();
-      if (NODE_QUERIES.includes(property)) {
+      if (NODE_QUERIES.includes(property) && !codemodNode(root, object)) {
+        ambiguous.add(
+          `${path}: left ${object.text()}.${property}() as it is: if ${object.text()} is a Codemod node or root, write ${property}(${object.text()}${inner ? ", ..." : ""}) with ${property} from codemod/semantic`,
+        );
+      } else if (NODE_QUERIES.includes(property)) {
         edits.push(call.replace(`${property}(${object.text()}${inner ? `, ${inner}` : ""})`));
         needed.semantic.add(property);
       } else if (filesLocal && property === "create" && object.text() === filesLocal) {
@@ -404,6 +439,7 @@ function moduleLayout(
     if (edits.length === 0) break;
     current = root.commitEdits(edits, { overlaps: "first-wins" });
   }
+  todos.push(...ambiguous);
   for (const name of needed.semantic) changes.push(`.${name}() -> ${name}() from codemod/semantic`);
   if (needed.createFile)
     changes.push(`files.create(path, text) -> ${commitLocal}([createFile(path, text)])`);
