@@ -69,7 +69,7 @@ The first argument is a workflow file or a package directory. In a package direc
 
 ## Import workflows yourself
 
-Workflows import `codemod/workflow`, `codemod/ast-grep`, `codemod/runtime` and `codemod/llm`. These are exports of the `codemod` package, so Node.js, Bun, Vite and Vitest resolve them like any other import, once the package is installed:
+Workflows import `codemod/workflow`, `codemod/ast-grep`, `codemod/semantic`, `codemod/files`, `codemod/ai`, `codemod/runtime` and the other `codemod/*` modules. These are exports of the `codemod` package, so Node.js, Bun, Vite and Vitest resolve them like any other import, once the package is installed:
 
 ```ts
 const workflow = await import("./workflow.ts");
@@ -104,9 +104,9 @@ A workflow file is checked as the CLI checks it before it runs: a callback that 
 On the Node.js host:
 
 - **[Pure callbacks](/community/workflows/reference#callbacks-are-pure) are checked as in the CLI.** While the workflow's code runs, in the body or a callback, `fetch`, `XMLHttpRequest`, `WebSocket`, timers (also from `node:timers`), `child_process`, `fs` writes (`writeFile`, `mkdir`, `rm`, `rename`, `open` for writing, …) and setting `process.env` throw the CLI's errors, and so does importing a built-in module the CLI gives no workflow code (`node:http`, `node:net`, `node:worker_threads`, …), statically or with `import()`. Callbacks see an empty `process.env` but keep `process.cwd()` and `process.argv`. Reading files is not limited to the target here. Code outside the run, such as your test, is not affected. These checks are not a sandbox: references to host APIs saved before `codemod/host` loaded can escape them.
-- **Semantic analysis** (`semanticAnalysis`) is not available to callbacks on this host: `definition()` and `references()` find nothing. Run the workflow with the CLI for it.
+- **Semantic analysis** is not available to callbacks on this host: the analyses and queries of `codemod/semantic` throw, saying so. Run the workflow with the CLI for it, or test it with `{ host: "quickjs" }`.
 - **The workflow body's clock and randomness are replayed, as in the CLI.** In the body, `Date`, `performance.now()`, `Math.random()` and the global `crypto.getRandomValues()` and `crypto.randomUUID()` start from the run's start time and seed, and give the same answers when the run resumes; in callbacks they are real. `node:crypto` imported in the body is not seeded.
-- **`codemod/llm`** is not available yet.
+- **`generate()` from `codemod/ai`** is not available yet.
 - **`codemod(...)` steps** run local packages only; run workflows that use registry packages with the CLI.
 - **`definition()` and `references()`** find nothing in roots that `forEachFile` callbacks parse, as in the CLI.
 - **Callbacks run one at a time**, in this process. The CLI runs `forEachFile` callbacks on several threads, so a callback that relies on running after another file's callback works here and not there; return values instead.

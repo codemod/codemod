@@ -437,7 +437,7 @@ A run is unattended when you pass `--no-interactive`, when there is no terminal 
 
   In text format, a run that returned something ends with `Output: <JSON>`, cut at 200 characters.
 
-  Experimental API notices go to stderr in text mode and appear as `experimental` events with an `api` field in JSONL mode. They are not part of `output`.
+  Experimental API notices go to stderr in text mode and appear as `experimental` events with an `api` field in JSONL mode. Deprecated API notices do the same, as `deprecated` events with `api` and `instead`. They are not part of `output`.
 </ResponseField>
 
 <ResponseField name="--control stdio" type="string">

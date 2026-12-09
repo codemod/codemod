@@ -5,6 +5,8 @@ import { parse } from "codemod/ast-grep";
 import {
   agent,
   ask,
+  generate,
+  type LlmResponse,
   choice,
   list,
   number,
@@ -113,3 +115,11 @@ export default async function main() {
   // @ts-expect-error a question is built with yesNo, choice, number or list
   void ask("a.ts", { questions: { ok: "Is it fine?" } });
 }
+
+// `generate`, which was `codemod/llm`, is part of `codemod/ai`.
+export const generated: Promise<LlmResponse> = generate({ prompt: "Name this function" });
+// @ts-expect-error a request needs a prompt.
+void generate({ systemPrompt: "x" });
+// Codemod 1.x transforms still get `codemod:llm` (deprecated).
+import { generate as legacyGenerate } from "codemod:llm";
+export const legacy: Promise<LlmResponse> = legacyGenerate({ prompt: "x" });

@@ -86,7 +86,7 @@ export default function transform(root: any) {
 import { useMetricAtom } from "codemod:metrics";
 export default function transform(root: any) {
   const total = useMetricAtom("seen").getEntries().length;
-  return `files seen earlier in this step: ${total}\n`;
+  return `// files seen earlier in this step: ${total}\n`;
 }
 "#,
     );
@@ -112,7 +112,10 @@ nodes:
     let out = output(&report).unwrap();
     assert_eq!(out["metrics"]["seen"].as_array().unwrap().len(), 5);
     // Each step counts on its own, as each run of a 1.x transform did.
-    assert_eq!(h.read("src/zz.ts"), "files seen earlier in this step: 0\n");
+    assert_eq!(
+        h.read("src/zz.ts"),
+        "// files seen earlier in this step: 0\n"
+    );
 }
 
 /// 1.x state: files of one step share it (with `acquireLock`), later steps

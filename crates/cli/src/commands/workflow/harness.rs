@@ -35,9 +35,6 @@ struct Spec {
     /// The language of the files the callback runs on.
     #[serde(default)]
     language: Option<String>,
-    /// For a callback: `"file"` (the default), `"workspace"` or `"none"`.
-    #[serde(default)]
-    semantic_analysis: Option<String>,
     #[serde(default)]
     workflow_name: Option<String>,
     /// The directory the run changes (the helpers make a copy first).
@@ -76,7 +73,6 @@ pub async fn handler(_args: &Command) -> Result<()> {
             callback,
             target: spec.target,
             language,
-            semantic_analysis: spec.semantic_analysis,
         })
         .await?;
         println!("{result}");

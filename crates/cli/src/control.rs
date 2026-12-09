@@ -759,6 +759,10 @@ mod protocol_samples {
             Event::Experimental {
                 api: "http()".into(),
             },
+            Event::Deprecated {
+                api: "files.create".into(),
+                instead: "commitChanges([createFile(path, text)])".into(),
+            },
             Event::StepStarted {
                 at: StepAt::top(0),
                 label: "Replace".into(),
@@ -907,6 +911,7 @@ mod protocol_samples {
         for event in &events {
             match event {
                 Event::Experimental { .. }
+                | Event::Deprecated { .. }
                 | Event::RunStarted { .. }
                 | Event::StepStarted { .. }
                 | Event::StepReplayed { .. }

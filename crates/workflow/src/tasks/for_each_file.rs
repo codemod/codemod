@@ -20,6 +20,7 @@ use butterflow_core::execution::{self, language_globs};
 use butterflow_core::jssg_runner::{JssgFileChange, SemanticMode};
 use butterflow_state::run_store::FileCount;
 use codemod_deps::Registry;
+use codemod_sandbox::commit::Committed;
 use codemod_sandbox::sandbox::engine::{
     ExecutionResult, FileChange, JssgTransformGate, ModifiedResult, PendingFiles, TakenFile,
 };
@@ -31,6 +32,7 @@ use serde_json::{json, Value};
 
 use super::changes::{self, Change, PlannedChange};
 use super::isolate::{self, module_name, StepIsolates};
+use super::merge;
 use super::overlay::Overlay;
 use super::reduce::{self, FinishOnDrop, Fold, InOrder, Reduce, Reduction};
 use super::v1_host::{self, V1Host};
@@ -39,8 +41,10 @@ use crate::run::RunContext;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct Selector {
+    /// The globs to pick files by. `None`: the language's files; an empty
+    /// list picks none.
     #[serde(default)]
-    pub include: Vec<String>,
+    pub include: Option<Vec<String>>,
     #[serde(default)]
     pub exclude: Vec<String>,
     pub language: Option<String>,
@@ -48,8 +52,8 @@ pub struct Selector {
     /// Files each worker keeps in flight; more than one only helps callbacks
     /// that wait (network, `codemod/llm`).
     pub concurrency: Option<usize>,
-    /// `"file"` (the default), `"workspace"` or `"none"`: what `definition()`
-    /// and `references()` on roots `parse(file)` makes can find.
+    /// Gone in 2.1: lookups always see the workspace. Accepted, ignored,
+    /// and warned about with where each setting moved.
     #[serde(rename = "semanticAnalysis")]
     pub semantic_analysis: Option<Value>,
     /// Capabilities the callback needs besides the run's (`fs`, `fetch`,
@@ -80,6 +84,14 @@ pub(crate) struct FileOutcome {
     pub has_output: bool,
     #[serde(default)]
     pub recovered_syntax: bool,
+    /// What `commitChanges()` kept while the callback ran (with `batch`, while
+    /// its batch ran).
+    #[serde(skip)]
+    pub committed: Vec<Committed>,
+    /// With `concurrency`, the batch whose callbacks share one `committed`:
+    /// they merge, and fail, together.
+    #[serde(skip)]
+    pub batch: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -125,9 +137,21 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
     // Files the callback ran on, for the run summary's unmodified count.
     let mut ran: Vec<String> = Vec::new();
     let mut not_text: Vec<String> = Vec::new();
-    let mut outputs = Vec::new();
     let mut failures: Vec<(String, String)> = Vec::new();
     let mut planned = Vec::new();
+    // What each callback (or batch) committed, merged below; and its files,
+    // with their outputs.
+    let mut units: Vec<merge::Unit> = Vec::new();
+    // Each callback's change to its own file, by unit. Only those that a
+    // commit also touches go through the merge: the rest would come out as
+    // they went in, after holding a second copy of every rewritten file.
+    let mut own: Vec<(usize, PlannedChange)> = Vec::new();
+    let mut unit_files: Vec<Vec<usize>> = Vec::new();
+    let mut batches: std::collections::HashMap<usize, usize> = Default::default();
+    let mut entries: Vec<(String, Option<Value>)> = Vec::new();
+    // Where `file.rename` moves each file: two to one path fail the whole
+    // step, as they did before `commitChanges()`.
+    let mut renamed_to: std::collections::HashMap<String, String> = Default::default();
     for (Selected { path, .. }, outcome) in files.into_iter().zip(outcomes) {
         let outcome = outcome.unwrap_or_else(|| Err("the file was not processed".to_string()));
         if matches!(outcome, Ok(Done::Skipped)) {
@@ -143,20 +167,48 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
             Err(error) => failures.push((path, error)),
             Ok(Done::Ran { outcome, original }) => {
                 recovered += usize::from(outcome.recovered_syntax);
-                if outcome.has_output {
-                    outputs.push(outcome.output);
-                }
                 // A file the callback left alone is not part of the commit, so
                 // steps over other files may change it meanwhile.
                 ran.push(path.clone());
-                let Some(original) = original else {
-                    continue;
+                let plan = match original {
+                    None => None,
+                    Some(original) => match fold(path.clone(), original, outcome.effects) {
+                        Ok(Some(plan)) => {
+                            if let Change::Move { to, .. } = &plan.change {
+                                if let Some(other) = renamed_to.insert(to.clone(), path.clone()) {
+                                    return Err(format!(
+                                        "conflicting changes: '{other}' and '{path}' are both renamed to '{to}'"
+                                    )
+                                    .into());
+                                }
+                            }
+                            Some(plan)
+                        }
+                        Ok(None) => None,
+                        Err(error) => {
+                            failures.push((path, error));
+                            continue;
+                        }
+                    },
                 };
-                match fold(path.clone(), original, outcome.effects) {
-                    Ok(Some(plan)) => planned.push(plan),
-                    Ok(None) => {}
-                    Err(error) => failures.push((path, error)),
-                }
+                let mut new_unit = |label: String| {
+                    units.push(merge::Unit {
+                        label,
+                        changes: Vec::new(),
+                    });
+                    unit_files.push(Vec::new());
+                    units.len() - 1
+                };
+                let unit = match outcome.batch {
+                    Some(batch) => *batches
+                        .entry(batch)
+                        .or_insert_with(|| new_unit(format!("the batch of callbacks with {path}"))),
+                    None => new_unit(format!("the callback for {path}")),
+                };
+                units[unit].changes.extend(outcome.committed);
+                own.extend(plan.map(|plan| (unit, plan)));
+                unit_files[unit].push(entries.len());
+                entries.push((path, outcome.has_output.then_some(outcome.output)));
             }
         }
     }
@@ -167,12 +219,66 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
     // A reducer that failed fails the step before anything is written; the
     // files left when it stopped are not failures of their own.
     let reduced = reduced.transpose()?;
-    let reduced = if let Some((value, created)) = reduced {
+    let reducer = reduced.as_ref().map(|_| units.len());
+    let reduced = if let Some((value, created, committed)) = reduced {
         planned.extend(changes::plan(task, &created)?);
+        units.push(merge::Unit {
+            label: "the reducer".to_string(),
+            changes: committed,
+        });
         Some(value)
     } else {
         None
     };
+    let committed_paths: std::collections::HashSet<String> = units
+        .iter()
+        .flat_map(|unit| &unit.changes)
+        .flat_map(|change| {
+            let to = match change {
+                Committed::Move { to, .. } => Some(to.clone()),
+                _ => None,
+            };
+            std::iter::once(change.path().to_string()).chain(to)
+        })
+        .collect();
+    let mut alone = Vec::new();
+    for (unit, plan) in own {
+        let moved_to = match &plan.change {
+            Change::Move { to, .. } => Some(to.as_str()),
+            _ => None,
+        };
+        if committed_paths.contains(&plan.path)
+            || moved_to.is_some_and(|to| committed_paths.contains(to))
+        {
+            units[unit].changes.extend(merge::own_file(plan));
+        } else {
+            alone.push((unit, plan));
+        }
+    }
+    let merged = merge::merge(&units, &merge::step_start(task));
+    let mut failed_entries = std::collections::HashSet::new();
+    for (&unit, error) in &merged.failed {
+        if Some(unit) == reducer {
+            return Err(format!("the reducer's commit failed: {error}").into());
+        }
+        for &entry in &unit_files[unit] {
+            failed_entries.insert(entry);
+            failures.push((entries[entry].0.clone(), error.clone()));
+        }
+    }
+    planned.extend(merged.planned);
+    planned.extend(
+        alone
+            .into_iter()
+            .filter(|(unit, _)| !merged.failed.contains_key(unit))
+            .map(|(_, plan)| plan),
+    );
+    let outputs: Vec<Value> = entries
+        .into_iter()
+        .enumerate()
+        .filter(|(entry, _)| !failed_entries.contains(entry))
+        .filter_map(|(_, (_, output))| output)
+        .collect();
     if recovered > 0 {
         task.log(format!(
             "{recovered} files had syntax errors; transformed with error recovery"
@@ -255,6 +361,38 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
     Ok(TaskOutcome::new(result).with_failures(failed, total))
 }
 
+/// Give a batch's callbacks what they committed: one callback gets its
+/// own. Several (with `concurrency`) can't be told apart, so they share it,
+/// and a callback of theirs that failed keeps any of it from the others.
+fn attach_commits(
+    outcomes: &mut [Result<FileOutcome, String>],
+    committed: Vec<Committed>,
+    batch: usize,
+) {
+    if committed.is_empty() {
+        return;
+    }
+    match outcomes {
+        [Ok(outcome)] => outcome.committed = committed,
+        [Err(_)] => {}
+        batch_outcomes if batch_outcomes.iter().any(Result::is_err) => {
+            for outcome in batch_outcomes.iter_mut().filter(|o| o.is_ok()) {
+                *outcome = Err(BATCH_COMMIT.to_string());
+            }
+        }
+        batch_outcomes => {
+            for outcome in batch_outcomes.iter_mut().flatten() {
+                outcome.batch = Some(batch);
+            }
+            if let Some(Ok(first)) = batch_outcomes.first_mut() {
+                first.committed = committed;
+            }
+        }
+    }
+}
+
+const BATCH_COMMIT: &str = "a callback in the batch failed; with `concurrency`, the batch's commitChanges() calls are kept together or not at all, so none were kept";
+
 fn hard_file_failure(message: String, total: usize) -> TaskError {
     TaskError::FailedFiles {
         message: if total > 0 {
@@ -330,10 +468,12 @@ fn run_callback(
 
     let mut isolates = StepIsolates::new(task)?;
     isolate::ignore_capabilities(task, &selector.capabilities)?;
-    let mode = isolate::semantic_mode(task, selector.semantic_analysis.as_ref())?;
-    // Only a workspace-wide provider needs the files up front.
+    isolate::warn_semantic_analysis(task, selector.semantic_analysis.as_ref());
+    let mode = isolate::semantic_mode_for(task, module)?;
+    // Code that asks about the workspace gets the step's files up front;
+    // anything else reads them only if a lookup asks.
     let paths: Vec<_> = match mode {
-        SemanticMode::Workspace(_) => files
+        SemanticMode::Workspace(..) if !isolate::imported_analyses(module).is_empty() => files
             .iter()
             .map(|selected| {
                 selected
@@ -346,6 +486,36 @@ fn run_callback(
     };
     isolates.semantic_provider =
         butterflow_core::jssg_runner::semantic_provider(&mode, &paths, &task.run.target);
+    // A dry run: answers describe what earlier steps left, not the disk (a
+    // removed file has no references left in it). The workspace index takes
+    // every changed file; a file-scope provider only reads the files this
+    // call visits.
+    if let (Some(provider), Some(overlay)) = (&isolates.semantic_provider, &run.overlay) {
+        let visited: std::collections::HashSet<_> = match mode {
+            SemanticMode::File => files
+                .iter()
+                .map(|selected| {
+                    selected
+                        .file
+                        .canonicalize()
+                        .unwrap_or_else(|_| selected.file.clone())
+                })
+                .collect(),
+            _ => Default::default(),
+        };
+        for (path, text) in overlay.snapshot() {
+            let seed = match mode {
+                SemanticMode::Workspace(..) => true,
+                SemanticMode::File => {
+                    visited.contains(&path.canonicalize().unwrap_or_else(|_| path.clone()))
+                }
+                SemanticMode::None => false,
+            };
+            if seed {
+                let _ = provider.notify_file_processed(&path, text.as_deref().unwrap_or(""));
+            }
+        }
+    }
     let name = module_name(task, callback);
     let v1_host = isolates.v1.then(V1Host::new);
     let next = AtomicUsize::new(0);
@@ -505,7 +675,12 @@ pub(crate) fn select_paths(
     run: &RunContext,
     mut selector: Selector,
 ) -> Result<(Selector, Vec<Selected>), String> {
-    let default_languages = if selector.include.is_empty() && selector.language.is_none() {
+    // `include: []` (often a list an earlier step worked out, and empty)
+    // picks no file, not every file of the language.
+    if selector.include.as_ref().is_some_and(Vec::is_empty) {
+        return Ok((selector, Vec::new()));
+    }
+    let default_languages = if selector.include.is_none() && selector.language.is_none() {
         let languages = package_languages(&run.package_dir)?;
         if languages.is_empty() {
             return Err("forEachFile needs a selector here: give it one (a glob, or { language }), or list the package's languages under `targets.languages` in codemod.yaml".to_string());
@@ -522,7 +697,11 @@ pub(crate) fn select_paths(
     // the ones they would have renamed into place are there.
     if let Some(overlay) = &run.overlay {
         paths.retain(|selected| !overlay.is_gone(&selected.path));
-        let include = include_globs(&selector, &default_languages)?;
+        let include = literal_paths(
+            &run.target,
+            Some(overlay),
+            include_globs(&selector, &default_languages)?,
+        );
         for path in overlay.created(&include, &selector.exclude)? {
             paths.push(Selected {
                 file: changes::under(&run.target, &path),
@@ -608,7 +787,7 @@ pub(crate) fn select(
     selector: &Selector,
     default_languages: &[String],
 ) -> Result<Vec<Selected>, String> {
-    let include = include_globs(selector, default_languages)?;
+    let include = literal_paths(target, None, include_globs(selector, default_languages)?);
     execution::select_files(target, &include, &selector.exclude)?
         .into_iter()
         .map(|file| {
@@ -618,6 +797,30 @@ pub(crate) fn select(
                 .to_string_lossy()
                 .replace('\\', "/");
             Ok(Selected { path, file })
+        })
+        .collect()
+}
+
+/// An include pattern that names an existing file as written (Next.js
+/// `app/[id]/route.ts`) selects that file: its glob characters are escaped.
+fn literal_paths(target: &Path, overlay: Option<&Overlay>, globs: Vec<String>) -> Vec<String> {
+    globs
+        .into_iter()
+        .map(|glob| {
+            let special = glob.contains(['[', ']', '{', '}', '*', '?']);
+            let exists = match overlay {
+                Some(overlay) => overlay.exists(&glob),
+                None => target.join(&glob).is_file(),
+            };
+            if !special || !exists {
+                return glob;
+            }
+            glob.chars()
+                .map(|c| match c {
+                    '[' | ']' | '{' | '}' | '*' | '?' => format!("[{c}]"),
+                    c => c.to_string(),
+                })
+                .collect()
         })
         .collect()
 }
@@ -634,8 +837,12 @@ pub(crate) fn include_globs(
     selector: &Selector,
     default_languages: &[String],
 ) -> Result<Vec<String>, String> {
-    if !selector.include.is_empty() {
-        return Ok(selector.include.clone());
+    if let Some(include) = selector
+        .include
+        .as_ref()
+        .filter(|include| !include.is_empty())
+    {
+        return Ok(include.clone());
     }
     let languages: Vec<&str> = match selector.language.as_deref() {
         Some(language) => vec![language],
@@ -867,6 +1074,7 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                         .map_err(|e| e.to_string())
                         .and_then(|json| serde_json::from_str(&json).map_err(|e| e.to_string()));
                     let effects = sandbox.take_side_effects();
+                    let committed = effects.committed;
                     let compat = {
                         let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
                         slot.current = None;
@@ -957,6 +1165,7 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                             transaction.finish(error.is_none());
                         }
                     }
+                    attach_commits(&mut outcomes, committed, indices[0]);
                     break outcomes;
                 };
                 for ((index, outcome), text) in indices.iter().zip(outcomes).zip(texts) {
