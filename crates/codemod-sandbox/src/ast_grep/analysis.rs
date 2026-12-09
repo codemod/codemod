@@ -339,6 +339,10 @@ impl<'js> Lookup<'js> {
                     if step.get::<_, Option<bool>>("stop")? == Some(true) {
                         edge.set("stop", true)?;
                     }
+                    let statement = step.get::<_, Value>("statement")?;
+                    if !statement.is_undefined() {
+                        edge.set("statement", statement)?;
+                    }
                     let crossing = step.get::<_, Option<String>>("crossing")?;
                     if let Some(crossing) = crossing.as_deref() {
                         edge.set("crossing", crossing)?;

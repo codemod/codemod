@@ -100,6 +100,13 @@ declare module "codemod:semantic" {
    * edge and goes no further.
    * `crossing` (`calls` and `returns` only): `"into"` a called function, or
    * `"out"` of a function to its callers.
+   * `statement` (`via: "return"`, `"assign"`, `"store"`): the statement that
+   * returns or assigns the value, when it is written in one: the `return`
+   * statement (one of several), the assignment (`x = v`, `x += v`,
+   * `o.p = v`, `const x = v`). `node` stays what it was: the function for a
+   * return, the name for a variable. A variable assigned in several places
+   * is one `variable` edge (no `statement`); the values assigned to it are
+   * its own `sources`, one `assign` edge each, each with its assignment.
    *
    * @experimental
    */
@@ -111,6 +118,7 @@ declare module "codemod:semantic" {
     boundary: boolean;
     stop?: true;
     crossing?: "into" | "out";
+    statement?: SgNode;
   }
 
   /** Options for `dataflow(lang, options)`. @experimental */
@@ -708,10 +716,26 @@ declare module "codemod:semantic" {
    * - 'type': `x.m()` resolved by the type of `x` (TypeScript checker), when
    *   the values alone did not resolve it. For an interface member: the
    *   class members that implement it. Experimental.
+   * - 'queue': the call queues the function to run later, not during the
+   *   call: Celery's `task.delay(x)`, `task.apply_async(...)`, `task.s(x)`,
+   *   `task.si(x)`, `task.signature(...)`; FastAPI / Starlette
+   *   `background_tasks.add_task(fn, x)`; `setTimeout(fn)`, `setInterval`,
+   *   `setImmediate`, `queueMicrotask`, `requestAnimationFrame`,
+   *   `process.nextTick`. The arguments still flow into the function's
+   *   parameters; the call's result is not what it returns. `crawl` follows
+   *   these edges like any other: filter on `via` for "what runs during
+   *   this call".
    *
    * @experimental
    */
-  export type CallEdgeKind = "direct" | "method" | "constructor" | "callback" | "jsx" | "type";
+  export type CallEdgeKind =
+    | "direct"
+    | "method"
+    | "constructor"
+    | "callback"
+    | "jsx"
+    | "type"
+    | "queue";
 
   // ---- Mutations ----------------------------------------------------------
 

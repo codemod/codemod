@@ -499,6 +499,33 @@ impl<'s, 'a> Builder<'s, 'a> {
     }
 
     /// True when `expr` is the free name `name` (no local binding).
+    /// A global that queues the function it gets first to run later, and
+    /// how many of its arguments come before the ones that function is
+    /// called with: `setTimeout(fn, ms, ...args)`, `setInterval`,
+    /// `setImmediate(fn, ...args)`, `queueMicrotask(fn)`,
+    /// `requestAnimationFrame(fn)`, `process.nextTick(fn, ...args)`.
+    fn queued_skip(&self, callee: &Expression<'a>, is_new: bool) -> Option<usize> {
+        if is_new {
+            return None;
+        }
+        match callee.get_inner_expression() {
+            Expression::Identifier(ident) if self.binding_of(ident).is_none() => {
+                match ident.name.as_str() {
+                    "setTimeout" | "setInterval" => Some(2),
+                    "setImmediate" | "queueMicrotask" | "requestAnimationFrame" => Some(1),
+                    _ => None,
+                }
+            }
+            Expression::StaticMemberExpression(member)
+                if member.property.name == "nextTick"
+                    && self.is_global(&member.object, "process") =>
+            {
+                Some(1)
+            }
+            _ => None,
+        }
+    }
+
     fn is_global(&self, expr: &Expression<'a>, name: &str) -> bool {
         matches!(expr.get_inner_expression(), Expression::Identifier(ident)
             if ident.name == name && self.binding_of(ident).is_none())
@@ -1401,7 +1428,7 @@ impl<'s, 'a> Builder<'s, 'a> {
             }
             _ => {}
         }
-        let callee_fact = match callee.get_inner_expression() {
+        let mut callee_fact = match callee.get_inner_expression() {
             Expression::StaticMemberExpression(member) if !is_new => {
                 let object = self.node(member.object.span());
                 self.edge(object, call_node, FlowEdgeKind::Receiver);
@@ -1460,7 +1487,7 @@ impl<'s, 'a> Builder<'s, 'a> {
         let spread = arguments
             .iter()
             .any(|argument| matches!(argument, Argument::SpreadElement(_)));
-        let arg_names: Box<[Option<Name>]> = if spread {
+        let mut arg_names: Box<[Option<Name>]> = if spread {
             arguments
                 .iter()
                 .map(|argument| {
@@ -1494,7 +1521,24 @@ impl<'s, 'a> Builder<'s, 'a> {
 
         let function = self.enclosing_fn(id);
         let callee_text = self.text(callee.span());
-        let callee_name = self.intern(&callee_text);
+        let mut callee_name = self.intern(&callee_text);
+        // `setTimeout(fn, ms, x)`: a call of fn with x, later.
+        let queued = match (self.queued_skip(callee, is_new), arguments.first()) {
+            (Some(skip), Some(first)) if !matches!(first, Argument::SpreadElement(_)) => {
+                callee_fact = CalleeFact::Node(args[0]);
+                args = args.get(skip..).map(<[u32]>::to_vec).unwrap_or_default();
+                if !arg_names.is_empty() {
+                    arg_names = arg_names
+                        .get(skip..)
+                        .map(<[_]>::to_vec)
+                        .unwrap_or_default()
+                        .into();
+                }
+                callee_name = self.intern(&self.text(first.span()));
+                true
+            }
+            _ => false,
+        };
         self.flow
             .call_by_node
             .insert(call_node, self.flow.calls.len() as u32);
@@ -1507,6 +1551,7 @@ impl<'s, 'a> Builder<'s, 'a> {
             arg_names,
             is_new,
             is_jsx: false,
+            is_queued: queued,
         });
         callee_text
     }
@@ -1551,6 +1596,7 @@ impl<'s, 'a> Builder<'s, 'a> {
             arg_names: Box::default(),
             is_new: false,
             is_jsx: true,
+            is_queued: false,
         });
     }
 
@@ -1603,6 +1649,7 @@ impl<'s, 'a> Builder<'s, 'a> {
         match parent.kind() {
             AstKind::VariableDeclarator(declarator) => {
                 if declarator.init.as_ref().is_some_and(|i| i.span() == span) {
+                    self.statement_for(index, declarator.span);
                     self.bind_pattern(&declarator.id, index, FlowEdgeKind::Assign);
                 }
             }
@@ -1617,6 +1664,7 @@ impl<'s, 'a> Builder<'s, 'a> {
                 }
                 let whole = self.node(assignment.span);
                 self.edge(index, whole, FlowEdgeKind::Alias);
+                self.statement_for(index, assignment.span);
                 self.bind_target(&assignment.left, index, FlowEdgeKind::Assign);
                 if assignment.operator == AssignmentOperator::Assign {
                     if let Some(export) = self.commonjs_export(&assignment.left) {
@@ -1740,7 +1788,10 @@ impl<'s, 'a> Builder<'s, 'a> {
                     }
                 }
             }
-            AstKind::ReturnStatement(_) => self.link_return(id, index),
+            AstKind::ReturnStatement(statement) => {
+                self.statement_for(index, statement.span);
+                self.link_return(id, index);
+            }
             AstKind::ExpressionStatement(_) => {
                 // `(x) => x + 1`: the body expression is the return value.
                 let statement = parent.id();
@@ -2405,6 +2456,15 @@ impl<'s, 'a> Builder<'s, 'a> {
             }
         }
         None
+    }
+
+    /// `statement` returns or assigns the value `index` (see
+    /// [FileFlow::statements]).
+    fn statement_for(&mut self, index: u32, statement: Span) {
+        self.flow
+            .statements
+            .entry(index)
+            .or_insert_with(|| range_of(statement));
     }
 
     fn link_return(&mut self, from: NodeId, index: u32) {

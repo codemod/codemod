@@ -1965,6 +1965,8 @@ impl<'js> SgNodeRjs<'js> {
                     }),
                 ));
                 object.set("node", node)?;
+                // The `return` statement or assignment behind the step.
+                let statement = step.statement.and_then(|range| Self::node_in(&root, range));
                 object.set(
                     "root",
                     SgRootRjs {
@@ -1985,6 +1987,9 @@ impl<'js> SgNodeRjs<'js> {
                     Some(language_core::Crossing::Into) => object.set("crossing", "into")?,
                     Some(language_core::Crossing::Out) => object.set("crossing", "out")?,
                     None => {}
+                }
+                if let Some(statement) = statement {
+                    object.set("statement", statement)?;
                 }
                 result.set(index, object)?;
             }

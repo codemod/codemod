@@ -418,6 +418,10 @@ impl PyFlow {
                 if let Some(call) = flow.call_by_node.get(&node) {
                     let call = &flow.calls[*call as usize];
                     for (target_path, target, via) in query::call_targets(self, path, flow, call) {
+                        // `task.delay(x)`: not what task returns.
+                        if via == language_core::CallEdgeKind::Queue {
+                            continue;
+                        }
                         let target_flow = self.flow(&target_path)?;
                         let function = &target_flow.functions[target as usize];
                         // `Repo()`: an instance of the class.

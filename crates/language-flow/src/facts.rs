@@ -83,6 +83,12 @@ pub struct CallFact {
     pub arg_names: Box<[Option<Name>]>,
     pub is_new: bool,
     pub is_jsx: bool,
+    /// The call queues its callee to run later (`task.delay(x)`,
+    /// `background_tasks.add_task(fn, x)`, `setTimeout(fn)`): the callee
+    /// is the queued function and `args` are what it is called with. Its
+    /// targets are reached `via: "queue"`, and the call's result is not
+    /// what they return.
+    pub is_queued: bool,
 }
 
 /// A place that changes a binding or the value it holds.
@@ -280,6 +286,12 @@ pub struct FileFlow {
     /// `.map(cb)`, …) rather than from syntax: they go through a call, so
     /// `throughCalls: false` does not follow them.
     pub model_edges: FxHashSet<(u32, u32)>,
+    /// A returned or assigned value's node -> the statement that returns
+    /// or assigns it: the `return` statement, the assignment (`x = v`,
+    /// `x += v`, `o.p = v`, a declarator `const x = v`). Data-flow steps
+    /// reached by a `return`, `assign` or `store` edge through the value
+    /// report it as their `statement`.
+    pub statements: FxHashMap<u32, ByteRange>,
     pub loops: Vec<ByteRange>,
     /// Module-level bindings by name, for languages whose imports name a
     /// module's top-level names directly (Python). Empty for JavaScript,
@@ -319,6 +331,25 @@ pub struct FileFlow {
 }
 
 impl FileFlow {
+    /// The statement behind a step that `via` reached `node` from `from`
+    /// (in this file): for a `return`, `assign` or `store` edge, the
+    /// statement that returns or assigns the value. Backward the step is
+    /// the value; forward the value is the step it came from.
+    pub fn statement_of(
+        &self,
+        node: u32,
+        from: Option<u32>,
+        via: language_core::FlowEdgeKind,
+        backward: bool,
+    ) -> Option<ByteRange> {
+        use language_core::FlowEdgeKind::{Assign, Return, Store};
+        if !matches!(via, Return | Assign | Store) {
+            return None;
+        }
+        let value = if backward { Some(node) } else { from };
+        self.statements.get(&value?).copied()
+    }
+
     /// Whether `range` is a name that is not a value (see `not_values`).
     pub fn is_not_value(&self, range: ByteRange) -> bool {
         self.not_values.contains(&(range.start, range.end))

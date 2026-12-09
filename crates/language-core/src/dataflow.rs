@@ -318,6 +318,13 @@ pub struct FlowStep {
     /// by, which the call's own step already covers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crossing: Option<Crossing>,
+    /// For a step reached by a `return`, `assign` or `store` edge: the
+    /// statement that returns or assigns the value, when the value is
+    /// written in one (the `return` statement, the assignment `x = v` or
+    /// `x += v`, the declarator `const x = v`). `range` stays the step's
+    /// node (the function for a return, the name for a variable).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub statement: Option<ByteRange>,
 }
 
 /// Steps in one file, with its content so callers can build a syntax tree.
@@ -376,6 +383,15 @@ str_enum! {
         /// declared or inferred type of `x` (TypeScript checker). For an
         /// interface or abstract member: the members that implement it.
         Type => "type",
+        /// The function is queued to run later, not during the call:
+        /// Celery's `task.delay(x)`, `task.apply_async(...)`, `task.s(x)`,
+        /// `task.si(x)`, `task.signature(...)`; FastAPI / Starlette
+        /// `background_tasks.add_task(fn, x)`; JavaScript `setTimeout(fn)`,
+        /// `setInterval(fn)`, `setImmediate(fn)`, `queueMicrotask(fn)`,
+        /// `requestAnimationFrame(fn)`, `process.nextTick(fn)`. The
+        /// arguments still flow into the function's parameters, but the
+        /// call's result is not what the function returns.
+        Queue => "queue",
     }
 }
 

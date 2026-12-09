@@ -129,6 +129,20 @@ Each edge has:
 | `name` | Always set for parameters, variables, imports, references, globals and calls (a call's name is the callee text, `"db.query"`); `null` when there is none |
 | `index` | The parameter's position; for `via: "argument"`, the argument's position |
 | `boundary` | The value comes from outside the analyzed code here: a parameter, an import, a global, `this`, or a call result |
+| `statement` | For `via: "return"`, `"assign"` and `"store"`: the statement that returns or assigns the value, when it is written in one. The `return` statement (one of several), the assignment (`x = v`, `x += v`, `o.p = v`, `const x = v`). `node` stays the function for a return and the name for a variable |
+
+A variable assigned in several places is one `variable` edge, with no `statement`. The values
+assigned to it are its own sources: one `assign` edge per value, each with its assignment.
+
+```ts
+// if pg: sql = f"..." else: sql = f"..."; sql += " LIMIT 10"; return sql
+const [variable] = sources.get(sqlInReturn); // kind: "variable", the name
+for (const edge of sources.get(variable.node) ?? []) {
+  if (edge.via === "assign") edge.statement; // each assignment, the += too
+}
+// Which return statement returns this value
+const ret = uses.get(value)?.find((e) => e.via === "return")?.statement;
+```
 
 A call's result counts as derived from the arguments the called function returns, and from its
 receiver, so a crawl goes on into them. For a function in the workspace, an argument it neither
@@ -383,7 +397,27 @@ const component = callees.get(element)?.find((e) => e.via === "jsx")?.node;
 
 `via` says why the edge exists: `direct`, `method`, `constructor`, `jsx`, `callback` (the
 function is passed to code the analysis cannot see, `items.map(f)`, and is assumed to be called),
-or `type` (resolved by the receiver's type, see [Types](#types-the-typescript-7-checker)).
+`type` (resolved by the receiver's type, see [Types](#types-the-typescript-7-checker)), or
+`queue`.
+
+`queue` is a call that queues the function to run later instead of running it: Celery's
+`task.delay(x)`, `task.apply_async((x,), {...})`, `task.s(x)`, `task.si(x)` and
+`task.signature(...)` (so a `chain`, `group` or `chord` of signatures too), FastAPI / Starlette
+`background_tasks.add_task(fn, x)`, and `setTimeout(fn)`, `setInterval`, `setImmediate`,
+`queueMicrotask`, `requestAnimationFrame` and `process.nextTick`. The edge goes to the queued
+function (`fn`, not `add_task`), and `callers` of it include the call with the same `via`. Its
+arguments still flow into the function's parameters (`apply_async`'s `args` tuple and `kwargs`
+dict included), but the call's result is not what the function returns. `crawl` follows `queue`
+edges like the others; to ask what runs during a call (blocking work in an `async` route), walk
+the callees without them:
+
+```ts
+// What runs while the route handles the request: not what it queues.
+const during = new Set([route]);
+for (const fn of during) {
+  for (const edge of callees.get(fn) ?? []) if (edge.via !== "queue") during.add(edge.node);
+}
+```
 
 ## Types: the TypeScript 7 checker
 
@@ -811,7 +845,10 @@ The same methods and lookups work on `.py` files, with `"python"` as the languag
 - f-strings, `%` and `.format()` derive from their parts, so a request value is followed into
   `cursor.execute(f"…")` or SQLAlchemy's `text(f"…")`.
 - A decorator is a call of the decorator with the function: `@app.get("/")` and `@shared_task`
-  show up as `callback` callers. `task.delay(…)` and `task.apply_async(…)` call the task.
+  show up as `callback` callers. `task.delay(…)`, `task.apply_async(…)`, `task.s(…)`,
+  `task.si(…)`, `task.signature(…)` and `background_tasks.add_task(fn, …)` queue the task:
+  `via: "queue"`, with the arguments flowing into its parameters. `task.apply(…)` runs it in
+  place and stays `direct`.
 - `mutations()` knows the list, dict and set methods that change their receiver (`append`,
   `update`, …), and `setattr`/`delattr`.
 
@@ -895,6 +932,7 @@ it models and says where it stops. Build automatic rewrites only on complete ans
 | Control dependence: `c ? a : b` | `a` and `b` are sources, `c` is not |
 | Whether an unknown method mutates | `confidence: "maybe"` |
 | Callbacks handed to unknown code | Assumed called: `via: "callback"`. Can be a false edge |
+| Work queued for later (Celery tasks, background tasks, timers) | Kept as call edges with `via: "queue"`: they run, just not during the call |
 | Namespace members (`ns.fn` stored or passed as a value) | `symbols(lang).references` finds `ns.fn` uses through `import * as ns`; check it alongside `callers` before deleting |
 | Files that do not parse | Their calls are not in the call graph; asking about one throws |
 | Edits during a run | Every answer describes the workspace when the step started: a step sees earlier steps' edits, never its own. A query on a root parsed from text the step produced throws |

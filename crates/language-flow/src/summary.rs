@@ -413,6 +413,14 @@ impl<'h> Summaries<'h> {
             let Lands::Param(at) = lands else {
                 continue;
             };
+            // `task.delay(x)`: task keeps x for later; the result is a
+            // handle on the queued run. `task.s(x)` is a signature that
+            // holds x.
+            if target.via == CallEdgeKind::Queue {
+                found.stored = true;
+                found.returns |= matches!(call.callee, crate::facts::CalleeFact::Member { .. });
+                continue;
+            }
             let Some(summary) = self.of(&target.path, target.function) else {
                 return unknown;
             };
@@ -798,7 +806,11 @@ pub fn one_hop(
                 let Some(&function) = flow.fn_by_node.get(&other) else {
                     continue;
                 };
-                for (site_path, call_index, _) in call_sites_of(host, &path, function) {
+                for (site_path, call_index, via) in call_sites_of(host, &path, function) {
+                    // `task.delay(x)` does not get what task returns.
+                    if via == CallEdgeKind::Queue {
+                        continue;
+                    }
                     let Some(site_flow) = host.flow(&site_path) else {
                         continue;
                     };
@@ -868,7 +880,10 @@ pub fn one_hop(
                 .iter()
                 .any(|(t, _)| t.via == CallEdgeKind::Constructor);
         if !constructor {
-            for (target, _) in &backward_targets {
+            for (target, _) in backward_targets
+                .iter()
+                .filter(|(t, _)| t.via != CallEdgeKind::Queue)
+            {
                 let function_node = target.flow.functions[target.function as usize].node;
                 let file = open(&target.path, &target.flow);
                 for &(value, edge) in &target.flow.in_edges[function_node as usize] {
@@ -965,7 +980,14 @@ pub fn one_hop(
         if !seen.insert((hop.file, hop.node, hop.via, hop.index)) {
             continue;
         }
-        let n = &files[hop.file].1.nodes[hop.node as usize];
+        let hop_flow = &files[hop.file].1;
+        let n = &hop_flow.nodes[hop.node as usize];
+        let statement = hop_flow.statement_of(
+            hop.node,
+            (hop.file == 0 && hop.crossing.is_none()).then_some(start),
+            hop.via,
+            backward,
+        );
         steps[hop.file].push(FlowStep {
             range: n.range,
             kind: n.kind,
@@ -978,6 +1000,7 @@ pub fn one_hop(
             from_file: None,
             stop: hop.stop,
             crossing: hop.crossing,
+            statement,
         });
     }
     FlowResult {

@@ -371,6 +371,7 @@ pub fn data_flow(
                     from_file: None,
                     stop: false,
                     crossing: None,
+                    statement: flow.statement_of(other, Some(current), edge, backward),
                 });
                 Some(steps.len() as u32 - 1)
             };
@@ -698,7 +699,11 @@ fn returned_origins(
     };
     let _entered = key.enter();
     let targets = call_targets(host, path, flow, call);
-    for (target_path, target, _) in targets {
+    // A queued function's result is not the call's (`task.delay(x)`).
+    for (target_path, target, _) in targets
+        .into_iter()
+        .filter(|(_, _, via)| *via != CallEdgeKind::Queue)
+    {
         let Some(target_flow) = host.flow(&target_path) else {
             continue;
         };
@@ -1913,6 +1918,23 @@ fn call_targets_of(
             } else {
                 let mut found = Vec::new();
                 origins(host, path, flow, *object, &mut seen, &mut found);
+                // `task.s(x)`, `task.signature(...)`: task, queued.
+                // A function, not a class's constructor (`Repo.s(x)`).
+                if call.is_queued {
+                    for origin in &found {
+                        if matches!(origin, Origin::Node(_, f, n) if f.nodes[*n as usize].kind == FlowNodeKind::Function)
+                        {
+                            functions_of(host, origin, &mut functions);
+                        }
+                    }
+                    if !functions.is_empty() {
+                        functions.dedup();
+                        return functions
+                            .into_iter()
+                            .map(|(path, function)| (path, function, CallEdgeKind::Queue))
+                            .collect();
+                    }
+                }
                 for origin in &found {
                     member_functions(host, origin, property, &mut functions);
                 }
@@ -1972,7 +1994,9 @@ fn call_targets_of(
             let class_call = found.iter().any(|origin| {
                 matches!(origin, Origin::Node(_, f, n) if f.nodes[*n as usize].kind == FlowNodeKind::Class)
             });
-            if call.is_new || class_call {
+            if call.is_queued {
+                CallEdgeKind::Queue
+            } else if call.is_new || class_call {
                 CallEdgeKind::Constructor
             } else if call.is_jsx {
                 CallEdgeKind::Jsx
@@ -2075,6 +2099,7 @@ fn unresolved_kind(call: &CallFact) -> CallEdgeKind {
     match &call.callee {
         CalleeFact::Member { .. } if call.is_jsx => CallEdgeKind::Jsx,
         CalleeFact::Member { .. } => CallEdgeKind::Method,
+        CalleeFact::Node(_) if call.is_queued => CallEdgeKind::Queue,
         CalleeFact::Node(_) if call.is_new => CallEdgeKind::Constructor,
         CalleeFact::Node(_) if call.is_jsx => CallEdgeKind::Jsx,
         CalleeFact::Node(_) => CallEdgeKind::Direct,
@@ -3133,7 +3158,9 @@ impl<'h> Walk<'h> {
     }
 
     /// The workspace functions a call resolves to (not `new`, not JSX).
-    fn targets(&mut self, file: usize, call_node: u32) -> Vec<(usize, u32)> {
+    /// `queued`: also functions the call only queues (`task.delay(x)`),
+    /// which get its arguments but do not make its result.
+    fn targets(&mut self, file: usize, call_node: u32, queued: bool) -> Vec<(usize, u32)> {
         let flow = Arc::clone(&self.files[file].flow);
         let Some(&call) = flow.call_by_node.get(&call_node) else {
             return Vec::new();
@@ -3145,13 +3172,16 @@ impl<'h> Walk<'h> {
         let path = self.files[file].path.clone();
         call_targets(self.host, &path, &flow, call)
             .into_iter()
+            .filter(|(_, _, via)| queued || *via != CallEdgeKind::Queue)
             .filter_map(|(target_path, function, _)| Some((self.open(&target_path)?, function)))
             .collect()
     }
 
     /// Call sites of a function, from the workspace callers table: (file,
-    /// call node), for calls that pass arguments positionally.
-    fn call_sites(&mut self, file: usize, function: u32) -> Vec<(usize, u32)> {
+    /// call node), for calls that pass arguments positionally. `queued`:
+    /// also calls that only queue it (they pass it arguments but do not
+    /// get what it returns).
+    fn call_sites(&mut self, file: usize, function: u32, queued: bool) -> Vec<(usize, u32)> {
         let index = match &self.callers {
             Some(index) => Arc::clone(index),
             None => {
@@ -3169,7 +3199,9 @@ impl<'h> Walk<'h> {
         };
         let mut sites = Vec::new();
         for (file_id, call_index, via) in index.calls_to(self.host, &key).iter() {
-            if matches!(via, CallEdgeKind::Callback) {
+            if matches!(via, CallEdgeKind::Callback)
+                || (!queued && matches!(via, CallEdgeKind::Queue))
+            {
                 continue;
             }
             let path = index.paths[*file_id as usize].clone();
@@ -3206,6 +3238,7 @@ impl<'h> Walk<'h> {
         depth: u32,
         from: Option<(usize, u32)>,
         boundary: bool,
+        statement: Option<ByteRange>,
     ) -> Option<(usize, u32)> {
         if let Some(&existing) = self.files[file].step_at.get(&(node, via, index)) {
             return Some((file, existing));
@@ -3230,6 +3263,7 @@ impl<'h> Walk<'h> {
                 .and_then(|(from_file, _)| (from_file != file).then_some(from_file as u32)),
             stop: false,
             crossing: None,
+            statement,
         };
         target.steps.push(step);
         let at = target.steps.len() as u32 - 1;
@@ -3287,20 +3321,21 @@ fn data_flow_interprocedural(
 
     // Leaving a function not entered through a call: where to, within the caps.
     // Returns the call sites with their context, and whether a cap cut them.
-    let ascend = |walk: &mut Walk, file: usize, function: u32, context: &CallContext| {
-        if context.ascents >= MAX_ASCENTS {
-            return (Vec::new(), true);
-        }
-        let mut sites = walk.call_sites(file, function);
-        let cut = sites.len() > max_callers;
-        sites.truncate(max_callers);
-        let up = CallContext {
-            stack: Vec::new(),
-            ascents: context.ascents + 1,
+    let ascend =
+        |walk: &mut Walk, file: usize, function: u32, context: &CallContext, queued: bool| {
+            if context.ascents >= MAX_ASCENTS {
+                return (Vec::new(), true);
+            }
+            let mut sites = walk.call_sites(file, function, queued);
+            let cut = sites.len() > max_callers;
+            sites.truncate(max_callers);
+            let up = CallContext {
+                stack: Vec::new(),
+                ascents: context.ascents + 1,
+            };
+            let sites: Vec<_> = sites.into_iter().map(|site| (site, up.clone())).collect();
+            (sites, cut)
         };
-        let sites: Vec<_> = sites.into_iter().map(|site| (site, up.clone())).collect();
-        (sites, cut)
-    };
 
     while let Some(((file, current, context), depth, reached_by)) = queue.pop_front() {
         if walk.truncated || options.max_depth.is_some_and(|max| depth >= max) {
@@ -3315,7 +3350,7 @@ fn data_flow_interprocedural(
         // (while the call stack has room; past that, the call is unknown).
         let inner = context.enter((file, current));
         let resolved_call = node.kind == FlowNodeKind::Call && inner.is_some() && {
-            let targets = walk.targets(file, current);
+            let targets = walk.targets(file, current, false);
             if backward {
                 for &(target_file, function) in &targets {
                     let target_flow = Arc::clone(&walk.files[target_file].flow);
@@ -3351,7 +3386,7 @@ fn data_flow_interprocedural(
                         },
                     )],
                     None => {
-                        let (sites, cut) = ascend(&mut walk, file, function, &context);
+                        let (sites, cut) = ascend(&mut walk, file, function, &context, true);
                         capped |= cut;
                         sites
                     }
@@ -3423,7 +3458,7 @@ fn data_flow_interprocedural(
             if !backward && edge == FlowEdgeKind::Argument {
                 let inner = context.enter((file, other));
                 let targets = if inner.is_some() {
-                    walk.targets(file, other)
+                    walk.targets(file, other, true)
                 } else {
                     Vec::new()
                 };
@@ -3469,12 +3504,22 @@ fn data_flow_interprocedural(
                         },
                     )],
                     None => {
-                        let (sites, cut) = ascend(&mut walk, file, function, &context);
+                        let (sites, cut) = ascend(&mut walk, file, function, &context, false);
                         capped |= cut;
                         sites
                     }
                 };
                 for ((site_file, call_node), site_context) in sites {
+                    // Entered through `task.delay(x)`: what the task
+                    // returns does not come back out of that call.
+                    let site_flow = &walk.files[site_file].flow;
+                    if site_flow
+                        .call_by_node
+                        .get(&call_node)
+                        .is_some_and(|&c| site_flow.calls[c as usize].is_queued)
+                    {
+                        continue;
+                    }
                     next.push((
                         site_file,
                         call_node,
@@ -3564,14 +3609,14 @@ fn data_flow_interprocedural(
             let boundary = boundary && {
                 let kind = walk.files[to_file].flow.nodes[to as usize].kind;
                 match kind {
-                    FlowNodeKind::Call => walk.targets(to_file, to).is_empty(),
+                    FlowNodeKind::Call => walk.targets(to_file, to, false).is_empty(),
                     FlowNodeKind::Parameter => {
                         let n = walk.files[to_file].flow.nodes[to as usize].clone();
                         match (n.function, n.binding) {
                             (Some(function), true) => {
                                 to_context.stack.is_empty()
                                     && (to_context.ascents >= MAX_ASCENTS
-                                        || walk.call_sites(to_file, function).is_empty())
+                                        || walk.call_sites(to_file, function, true).is_empty())
                             }
                             _ => true,
                         }
@@ -3579,8 +3624,22 @@ fn data_flow_interprocedural(
                     _ => true,
                 }
             };
-            let Some(step) = walk.push(to_file, to, via, index, depth + 1, reached_by, boundary)
-            else {
+            let statement = walk.files[to_file].flow.statement_of(
+                to,
+                (to_file == file).then_some(current),
+                via,
+                backward,
+            );
+            let Some(step) = walk.push(
+                to_file,
+                to,
+                via,
+                index,
+                depth + 1,
+                reached_by,
+                boundary,
+                statement,
+            ) else {
                 break;
             };
             let stop = !follow || options.stop_at.contains(via);

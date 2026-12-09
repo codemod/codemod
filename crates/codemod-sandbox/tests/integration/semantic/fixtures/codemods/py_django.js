@@ -86,8 +86,8 @@ onFile("shop/api.py", () => {
     ]);
   });
 
-  test("task.delay(...) calls the Celery task", (root) => {
-    equal(callees(def(root, "respond")), ["notify@tasks.py:direct"]);
+  test("task.delay(...) queues the Celery task", (root) => {
+    equal(callees(def(root, "respond")), ["notify@tasks.py:queue"]);
   });
 
   test("the request flows into a method call as an argument", async (root) => {

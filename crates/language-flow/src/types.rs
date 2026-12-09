@@ -443,6 +443,10 @@ fn call_result_of(
             return (f.nodes.get(class as usize)?.kind == FlowNodeKind::Class)
                 .then_some(Ty::Class(p, f, class, Vec::new()));
         }
+        // `task.delay(x)`: a handle on the queued run, not what task returns.
+        if targets.iter().any(|t| t.2 == CallEdgeKind::Queue) {
+            return None;
+        }
         if targets.iter().any(|t| t.2 == CallEdgeKind::Constructor) {
             // `Repo()` where calling a class makes an instance (Python).
             if !targets.iter().all(|t| t.2 == CallEdgeKind::Constructor) {

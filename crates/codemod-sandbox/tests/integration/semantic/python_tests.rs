@@ -110,3 +110,13 @@ jssg_test! {
     targets: ["pkg/core.py", "app/main.py"],
     scope: mixed,
 }
+
+// Celery / FastAPI queued calls (via "queue") and the statement behind a
+// return or assign edge.
+jssg_test! {
+    name: queued_calls_and_statements,
+    fixture: "python/queued_calls",
+    codemod: "py_queued_calls.js",
+    targets: ["routes.py"],
+    scope: workspace,
+}

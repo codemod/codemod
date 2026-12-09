@@ -1211,6 +1211,7 @@ impl<'a> Builder<'a> {
             args: args.into_boxed_slice(),
             is_new: false,
             is_jsx: false,
+            is_queued: false,
         });
         self.resolved.calls.push(targets);
     }

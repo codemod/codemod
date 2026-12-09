@@ -95,8 +95,39 @@ const PURE_METHODS: &[&str] = &[
     "json",
 ];
 
-/// Celery task methods that run the task itself: `task.delay(x)` calls task.
-const TASK_CALLS: &[&str] = &["delay", "apply_async", "apply"];
+/// Celery task methods that run the task itself, here and now:
+/// `task.apply(x)` calls task.
+const TASK_CALLS: &[&str] = &["apply"];
+
+/// How a call that queues a function hands over its arguments.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Queued {
+    /// `task.delay(x)`, `task.s(x)`, `task.si(x)`: the call's own arguments.
+    Direct,
+    /// `task.apply_async((x,), {"y": 1}, countdown=3)`,
+    /// `task.signature(args=(x,), kwargs={...})`: a tuple of positional
+    /// arguments and a dict of keyword arguments. The other keywords are
+    /// options of the queue.
+    Packed,
+    /// `background_tasks.add_task(fn, x)`: the first argument is the
+    /// function, the rest are its arguments.
+    First,
+}
+
+/// Methods that queue a function to run later (Celery, FastAPI /
+/// Starlette background tasks), and how each passes the arguments.
+fn queued_method(name: &str) -> Option<Queued> {
+    match name {
+        "delay" | "s" | "si" => Some(Queued::Direct),
+        "apply_async" | "signature" => Some(Queued::Packed),
+        "add_task" => Some(Queued::First),
+        _ => None,
+    }
+}
+
+/// A queued call's arguments for the function it queues, and how each is
+/// passed (see [CallFact::arg_names]).
+type QueuedArgs = (Vec<u32>, Box<[Option<Name>]>);
 
 /// Parse a module and collect its value-flow facts.
 pub fn build_file_flow(content: &str) -> Result<FileFlow, String> {
@@ -248,6 +279,14 @@ impl<'s> Builder<'s> {
         }
         self.out_edges[from as usize].push((to, kind));
         self.in_edges[to as usize].push((from, kind));
+    }
+
+    /// `statement` returns or assigns `value` (see [FileFlow::statements]).
+    fn statement_for(&mut self, value: u32, statement: TextRange) {
+        self.flow
+            .statements
+            .entry(value)
+            .or_insert_with(|| range_of(statement));
     }
 
     fn skip(&mut self, what: &str) {
@@ -421,6 +460,7 @@ impl<'s> Builder<'s> {
             Stmt::Return(ret) => {
                 if let Some(value) = &ret.value {
                     let value = self.expr(value);
+                    self.statement_for(value, ret.range);
                     self.returned(value);
                 }
             }
@@ -467,6 +507,7 @@ impl<'s> Builder<'s> {
             }
             Stmt::Assign(assign) => {
                 let value = self.expr(&assign.value);
+                self.statement_for(value, assign.range);
                 self.rebinding = straight_line;
                 for target in &assign.targets {
                     self.bind_target(target, value, FlowEdgeKind::Assign, assign.range);
@@ -475,6 +516,7 @@ impl<'s> Builder<'s> {
             }
             Stmt::AugAssign(assign) => {
                 let value = self.expr(&assign.value);
+                self.statement_for(value, assign.range);
                 let current = self.expr(&assign.target);
                 match &*assign.target {
                     Expr::Name(name) => {
@@ -565,6 +607,7 @@ impl<'s> Builder<'s> {
                 }
                 if let Some(value) = &assign.value {
                     let value = self.expr(value);
+                    self.statement_for(value, assign.range);
                     self.bind_target(&assign.target, value, FlowEdgeKind::Assign, assign.range);
                 }
             }
@@ -1151,6 +1194,7 @@ impl<'s> Builder<'s> {
                 arg_names: Box::default(),
                 is_new: false,
                 is_jsx: false,
+                is_queued: false,
             });
         }
         if !decorator_names.is_empty() {
@@ -1772,7 +1816,13 @@ impl<'s> Builder<'s> {
         let range = call.range;
         let call_node = self.node(range);
         let callee_text = self.text(call.func.range());
-        let callee = match &*call.func {
+        // The call's own name for its node; the callee's for the call fact.
+        let mut fact_text = callee_text;
+        let queued = match &*call.func {
+            Expr::Attribute(attribute) => queued_method(attribute.attr.as_str()),
+            _ => None,
+        };
+        let mut callee = match &*call.func {
             Expr::Attribute(attribute) => {
                 let object = self.expr(&attribute.value);
                 let member = self.describe(
@@ -1783,7 +1833,10 @@ impl<'s> Builder<'s> {
                 self.edge(object, member, FlowEdgeKind::Property);
                 self.edge(object, call_node, FlowEdgeKind::Receiver);
                 let name = attribute.attr.as_str();
-                if !PURE_METHODS.contains(&name) && !TASK_CALLS.contains(&name) {
+                if !PURE_METHODS.contains(&name)
+                    && !TASK_CALLS.contains(&name)
+                    && !matches!(name, "delay" | "apply_async")
+                {
                     let confidence = if MUTATING_METHODS.contains(&name) {
                         MutationConfidence::Likely
                     } else {
@@ -1804,8 +1857,9 @@ impl<'s> Builder<'s> {
                         self.flow.super_nodes.insert(object);
                     }
                 }
-                if TASK_CALLS.contains(&name) {
-                    // `send_email.delay(x)` runs send_email.
+                if TASK_CALLS.contains(&name) || matches!(name, "delay" | "apply_async") {
+                    // `send_email.apply(x)` runs send_email;
+                    // `send_email.delay(x)` queues it.
                     CalleeFact::Node(object)
                 } else {
                     CalleeFact::Member {
@@ -1860,7 +1914,7 @@ impl<'s> Builder<'s> {
             .iter()
             .any(|a| matches!(a, Expr::Starred(_)))
             || !call.arguments.keywords.is_empty();
-        let arg_names: Box<[Option<Name>]> = if named {
+        let mut arg_names: Box<[Option<Name>]> = if named {
             let positional = call.arguments.args.iter().map(|a| match a {
                 Expr::Starred(_) => Some("*"),
                 _ => None,
@@ -1900,6 +1954,16 @@ impl<'s> Builder<'s> {
             }
         }
 
+        if let Some(queued) = queued {
+            if let Some(found) = self.queued_args(call, call_node, queued, &mut callee) {
+                (args, arg_names) = found;
+                // `add_task(send_email, x)`: the call is of send_email.
+                if let (Queued::First, Some(first)) = (queued, call.arguments.args.first()) {
+                    fact_text = self.text(first.range());
+                }
+            }
+        }
+
         self.describe(range, FlowNodeKind::Call, Some(callee_text));
         // `typing.cast(Repo, x)`: a `Repo`, whatever x is. Declared for
         // member lookups only (the values still say what x is).
@@ -1909,7 +1973,7 @@ impl<'s> Builder<'s> {
                 self.flow.binding_types.entry(call_node).or_insert(ty);
             }
         }
-        let callee_text = self.intern(callee_text);
+        let callee_text = self.intern(fact_text);
         let function = self.function();
         self.flow
             .call_by_node
@@ -1923,8 +1987,102 @@ impl<'s> Builder<'s> {
             arg_names,
             is_new: false,
             is_jsx: false,
+            is_queued: queued.is_some(),
         });
         call_node
+    }
+
+    /// The arguments a queued function is called with, for a call that
+    /// queues it (see [Queued]). `add_task(fn, ...)` also makes `fn` the
+    /// callee. None leaves the call's own arguments.
+    fn queued_args(
+        &mut self,
+        call: &ast::ExprCall,
+        call_node: u32,
+        queued: Queued,
+        callee: &mut CalleeFact,
+    ) -> Option<QueuedArgs> {
+        let positional = &call.arguments.args;
+        let keywords = &call.arguments.keywords;
+        let mut args = Vec::new();
+        let mut names: Vec<Option<String>> = Vec::new();
+        match queued {
+            Queued::Direct => return None,
+            Queued::First => {
+                let first = positional.first()?;
+                if matches!(first, Expr::Starred(_)) {
+                    return None;
+                }
+                *callee = CalleeFact::Node(self.node(first.range()));
+                for argument in &positional[1..] {
+                    args.push(self.node(argument.range()));
+                    names.push(matches!(argument, Expr::Starred(_)).then(|| "*".to_string()));
+                }
+                for keyword in keywords.iter() {
+                    args.push(self.node(keyword.value.range()));
+                    names.push(Some(
+                        keyword
+                            .arg
+                            .as_ref()
+                            .map_or("**", |n| n.as_str())
+                            .to_string(),
+                    ));
+                }
+            }
+            Queued::Packed => {
+                let keyword = |name: &str| {
+                    keywords
+                        .iter()
+                        .find(|k| k.arg.as_ref().is_some_and(|a| a.as_str() == name))
+                        .map(|k| &k.value)
+                };
+                let packed_args = positional.first().or_else(|| keyword("args"));
+                let packed_kwargs = positional.get(1).or_else(|| keyword("kwargs"));
+                match packed_args {
+                    Some(Expr::Tuple(ast::ExprTuple { elts, .. }))
+                    | Some(Expr::List(ast::ExprList { elts, .. })) => {
+                        for element in elts {
+                            args.push(self.node(element.range()));
+                            names
+                                .push(matches!(element, Expr::Starred(_)).then(|| "*".to_string()));
+                        }
+                    }
+                    Some(Expr::NoneLiteral(_)) | None => {}
+                    // `apply_async(args)`: where each one lands is unknown.
+                    Some(other) => {
+                        args.push(self.node(other.range()));
+                        names.push(Some("*".to_string()));
+                    }
+                }
+                match packed_kwargs {
+                    Some(Expr::Dict(dict)) => {
+                        for item in &dict.items {
+                            let key = item.key.as_ref().and_then(string_key);
+                            args.push(self.node(item.value.range()));
+                            names.push(Some(key.unwrap_or_else(|| "**".to_string())));
+                        }
+                    }
+                    Some(Expr::NoneLiteral(_)) | None => {}
+                    Some(other) => {
+                        args.push(self.node(other.range()));
+                        names.push(Some("**".to_string()));
+                    }
+                }
+            }
+        }
+        // A packed value is an argument of the queued call too.
+        for &value in &args {
+            self.edge(value, call_node, FlowEdgeKind::Argument);
+        }
+        let names: Box<[Option<Name>]> = if names.iter().all(Option::is_none) {
+            Box::default()
+        } else {
+            names
+                .into_iter()
+                .map(|name| name.map(|name| self.intern(&name)))
+                .collect()
+        };
+        Some((args, names))
     }
 }
 
