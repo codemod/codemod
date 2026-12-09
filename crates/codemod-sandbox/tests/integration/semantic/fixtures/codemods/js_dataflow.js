@@ -513,6 +513,16 @@ onFile("server.js", () => {
     equal(root.nodeByKey(key), null);
   });
 
+  test("a key naming a file outside the target is refused, not read", async (root) => {
+    const parts = find(root, "res.json(user)").key().split(":");
+    const kind = parts.pop();
+    const range = parts.pop();
+    const { callees } = callGraph("javascript");
+    for (const file of ["../server.js", "/etc/hosts", `${parts.join(":")}/../../server.js`]) {
+      await throws(() => callees.get(`${file}:${range}:${kind}`), "the file is outside the target");
+    }
+  });
+
   test("nodeByKey rejects a string that is not a key", async (root) => {
     await throws(() => root.nodeByKey("not a key"), "is not a node.key()");
   });
