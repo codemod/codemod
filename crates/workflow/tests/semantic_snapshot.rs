@@ -184,3 +184,100 @@ export default async function main() {
     );
     assert_eq!(output(&h.dry_run(workflow)).unwrap(), json!(["string"]));
 }
+
+/// A chain of React-style callers: api.ts <- hooks.ts <- LogsPage.tsx /
+/// ChatPanel.tsx <- ChatPage.tsx.
+fn caller_chain() -> Harness {
+    let h = Harness::new();
+    h.write(
+        "src/api.ts",
+        "export async function fetchConversations() {\n  return [{ title: \"a\" }];\n}\n",
+    );
+    h.write(
+        "src/hooks.ts",
+        "import { fetchConversations } from \"./api\";\nexport function useConversations() {\n  const title = \"t\";\n  return fetchConversations();\n}\nexport function useConversationDetail(id: string) {\n  const title = id;\n  return fetchConversations();\n}\n",
+    );
+    h.write(
+        "src/LogsPage.tsx",
+        "import { useConversations } from \"./hooks\";\nexport function LogsPage() {\n  const title = \"logs\";\n  const items = useConversations();\n  return <div title={title}>{String(items)}</div>;\n}\n",
+    );
+    h.write(
+        "src/ChatPanel.tsx",
+        "import { useConversations } from \"./hooks\";\nexport function ChatPanel() {\n  const title = \"chat\";\n  const items = useConversations();\n  return <div title={title}>{String(items)}</div>;\n}\n",
+    );
+    h.write(
+        "src/ChatPage.tsx",
+        "import { ChatPanel } from \"./ChatPanel\";\nexport function ChatPage() {\n  return <ChatPanel />;\n}\n",
+    );
+    h
+}
+
+/// Step 1 renames `title` in every file of the chain (the offsets after it
+/// move); step 2 crawls fetchConversations' callers four deep.
+const CRAWL_CALLERS_AFTER_AN_EDIT: &str = r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { callGraph, crawl } from "codemod/semantic";
+export default async function main() {
+  await step("Rename", forEachFile({ include: ["src/**/*.ts", "src/**/*.tsx"] }, (file) => {
+    if (file.text.includes("title")) file.write(file.text.replaceAll("title", "conversationTitle"));
+  }));
+  const found = await step("Callers", forEachFile({ include: ["src/**/*.ts", "src/**/*.tsx"] }, async (file) => {
+    if (!file.path.endsWith("api.ts")) return null;
+    const fn = parse(file).root().find({ rule: { kind: "function_declaration" } });
+    const reached = await crawl(callGraph("typescript").callers, [fn], { maxDepth: 4 });
+    return [...reached.keys()].map((node) => node.field("name")?.text() ?? node.kind()).sort();
+  }));
+  if (found.failures.length) throw new Error(found.failures[0].error);
+  return found.outputs.filter(Boolean);
+}
+"#;
+
+const CHAIN: [&str; 6] = [
+    "ChatPage",
+    "ChatPanel",
+    "LogsPage",
+    "fetchConversations",
+    "useConversationDetail",
+    "useConversations",
+];
+
+#[test]
+fn a_crawl_of_callers_after_an_edit_is_the_same_in_a_real_and_a_dry_run() {
+    for workflow in crawl_workflows(CRAWL_CALLERS_AFTER_AN_EDIT.to_string()) {
+        let real = output(&caller_chain().start(&workflow, Value::Null));
+        let dry = output(&caller_chain().dry_run(&workflow));
+        assert_eq!(real.unwrap(), json!([CHAIN]), "real run of {workflow}");
+        assert_eq!(dry.unwrap(), json!([CHAIN]), "dry run of {workflow}");
+    }
+}
+
+/// The crawl step over every file (each one handed to the index up front),
+/// and over api.ts alone (the others read when the crawl reaches them).
+fn crawl_workflows(workflow: String) -> [String; 2] {
+    let alone = workflow.replacen(
+        r#"forEachFile({ include: ["src/**/*.ts", "src/**/*.tsx"] }, async"#,
+        r#"forEachFile({ include: "src/api.ts" }, async"#,
+        1,
+    );
+    assert_ne!(alone, workflow);
+    [workflow, alone]
+}
+
+/// The same with the checker on (importing `types` turns it on). Needs a
+/// checker (`CODEMOD_TS_API`, set in CI).
+#[test]
+fn a_crawl_of_callers_with_types_after_an_edit_is_the_same_in_a_real_and_a_dry_run() {
+    if !std::env::var("CODEMOD_TS_API").is_ok_and(|v| !v.is_empty() && v != "off") {
+        return;
+    }
+    let workflow = CRAWL_CALLERS_AFTER_AN_EDIT
+        .replace("{ callGraph, crawl }", "{ callGraph, crawl, types }")
+        .replace("if (!file.path", "void types;\n    if (!file.path");
+    for workflow in crawl_workflows(workflow) {
+        let real = output(&caller_chain().start(&workflow, Value::Null));
+        let dry = output(&caller_chain().dry_run(&workflow));
+        assert_eq!(real.unwrap(), json!([CHAIN]), "real run of {workflow}");
+        assert_eq!(dry.unwrap(), json!([CHAIN]), "dry run of {workflow}");
+    }
+}
