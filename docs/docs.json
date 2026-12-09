@@ -104,8 +104,14 @@
                 "pages": [
                   "community/jssg/reference",
                   "community/jssg/security",
-                  "community/jssg/semantic-analysis",
-                  "community/jssg/dataflow",
+                  {
+                    "group": "Semantic Analysis",
+                    "tag": "Experimental",
+                    "pages": [
+                      "community/jssg/semantic-analysis",
+                      "community/jssg/dataflow"
+                    ]
+                  },
                   "community/jssg/ast-edit",
                   {
                     "group": "Utilities",
