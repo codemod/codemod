@@ -460,11 +460,24 @@ impl RunView {
     /// it any more. Another question, or the question whether to stop,
     /// stays.
     pub fn withdraw_approval(&mut self) {
+        // Questions are asked one at a time, so the one on the screen (an
+        // approval, or a `choose(...)` step's list) is the one withdrawn. The
+        // agent picker is never withdrawn.
+        let withdrawn = |modal: &Modal| {
+            matches!(
+                modal,
+                Modal::Approval { .. }
+                    | Modal::Agent {
+                        question: Some(_),
+                        ..
+                    }
+            )
+        };
         match self.modal.take() {
-            Some(Modal::Approval { .. }) => {}
+            Some(modal) if withdrawn(&modal) => {}
             Some(Modal::ConfirmStop {
                 pending: Some(pending),
-            }) if matches!(*pending, Modal::Approval { .. }) => {
+            }) if withdrawn(&pending) => {
                 self.modal = Some(Modal::ConfirmStop { pending: None });
             }
             other => self.modal = other,
@@ -696,6 +709,12 @@ mod tests {
         view.ask_agent(Vec::new(), reply);
         view.withdraw_approval();
         assert!(matches!(view.modal, Some(Modal::Agent { .. })));
+
+        // A choose(...) step's list is withdrawn like an approval.
+        let (reply, _answer) = channel();
+        view.ask_choice("Which one?".into(), vec!["a".into()], reply);
+        view.withdraw_approval();
+        assert!(view.modal.is_none());
     }
 
     #[test]
