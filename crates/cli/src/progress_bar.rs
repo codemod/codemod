@@ -6,13 +6,18 @@ use std::time::Instant;
 
 /// Truncate filename to a fixed width, keeping the end characters which are usually most relevant
 fn truncate_filename(filename: &str, max_width: usize) -> String {
-    if filename.len() <= max_width {
+    let char_count = filename.chars().count();
+    if char_count <= max_width {
         // Pad with spaces to maintain consistent width
         format!("{filename:<max_width$}")
     } else {
-        // Show "..." + last (max_width - 3) characters
+        // Show "..." + last (max_width - 3) characters, counted as chars so a
+        // multibyte character is never split
         let suffix_len = max_width.saturating_sub(3);
-        let suffix = &filename[filename.len().saturating_sub(suffix_len)..];
+        let suffix: String = filename
+            .chars()
+            .skip(char_count.saturating_sub(suffix_len))
+            .collect();
         let truncated = format!("...{suffix}");
         format!("{truncated:<max_width$}")
     }
@@ -206,4 +211,33 @@ pub fn create_multi_progress_reporter() -> (ProgressReporter, Instant) {
     }));
 
     (reporter, started)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::truncate_filename;
+
+    #[test]
+    fn truncate_filename_pads_short_names() {
+        assert_eq!(truncate_filename("a.ts", 6), "a.ts  ");
+    }
+
+    #[test]
+    fn truncate_filename_keeps_the_tail_of_long_ascii_names() {
+        assert_eq!(truncate_filename("abcdefghij.ts", 8), "...ij.ts");
+    }
+
+    #[test]
+    fn truncate_filename_does_not_split_multibyte_characters() {
+        // 'ø' is two bytes, so the byte offset of the tail lands inside one.
+        let name = "øøøøøøøøøx.ts";
+        let out = truncate_filename(name, 8);
+        assert_eq!(out, "...øx.ts");
+        assert_eq!(out.chars().count(), 8);
+    }
+
+    #[test]
+    fn truncate_filename_pads_short_multibyte_names_by_characters() {
+        assert_eq!(truncate_filename("øø.ts", 8), "øø.ts   ");
+    }
 }
