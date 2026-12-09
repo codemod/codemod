@@ -653,14 +653,14 @@ fn owner_path(owner: &Owner) -> &Path {
 fn scan_files(host: &dyn FlowHost, path: &Path, name: &str) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = Vec::new();
     let mut seen: HashSet<PathBuf> = HashSet::from([path.to_path_buf()]);
+    let finder = memchr::memmem::Finder::new(name);
     for file in host.workspace_files() {
         let file = host.canonical(&file);
         if seen.contains(&file) {
             continue;
         }
-        if host
-            .content(&file)
-            .is_some_and(|content| content.contains(name))
+        if crate::query::content_with(host, &file, |text| crate::query::has(&finder, text))
+            .is_some()
         {
             seen.insert(file.clone());
             files.push(file);

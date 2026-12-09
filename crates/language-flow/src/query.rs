@@ -21,6 +21,26 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+/// `file`'s text ([`FlowHost::content`]) when `keep` holds for it. The
+/// text is checked first ([`FlowHost::text`]), so a scan of the workspace
+/// builds facts only for the files it keeps.
+/// Whether `text` has `finder`'s needle: [`str::contains`], faster on a
+/// scan of every file of the workspace.
+pub(crate) fn has(finder: &memchr::memmem::Finder<'_>, text: &str) -> bool {
+    finder.find(text.as_bytes()).is_some()
+}
+
+pub(crate) fn content_with(
+    host: &dyn FlowHost,
+    file: &Path,
+    keep: impl Fn(&str) -> bool,
+) -> Option<Arc<str>> {
+    if !host.text(file).is_some_and(|text| keep(&text)) {
+        return None;
+    }
+    host.content(file).filter(|content| keep(content))
+}
+
 /// Most steps or call-graph entries one query returns.
 const RESULT_LIMIT: usize = 50_000;
 
@@ -31,6 +51,14 @@ pub trait FlowHost: Sync {
     /// Facts for a file, built on first use.
     fn flow(&self, path: &Path) -> Option<Arc<FileFlow>>;
     fn content(&self, path: &Path) -> Option<Arc<str>>;
+    /// A file's text, for a scan that skips files without a name: where
+    /// [`FlowHost::content`] has a text, the same one (None only where it
+    /// has none). A host may answer without building the file's facts,
+    /// which a scan of the workspace then builds only for the files it
+    /// keeps.
+    fn text(&self, path: &Path) -> Option<Arc<str>> {
+        self.content(path)
+    }
     /// Where the export export_name of the module specifier (imported
     /// from the file from) is declared: the declaring file and the range of
     /// the declaration's name, or of the export site when it has no name.
@@ -1398,11 +1426,9 @@ fn concrete_subclasses(
         }
     }
     let mut found = Vec::new();
+    let finder = memchr::memmem::Finder::new(&*name);
     for file in files {
-        if !host
-            .content(&file)
-            .is_some_and(|content| content.contains(&*name))
-        {
+        if content_with(host, &file, |text| has(&finder, text)).is_none() {
             continue;
         }
         let Some(file_flow) = host.flow(&file) else {
@@ -1454,13 +1480,11 @@ pub fn class_member_references(
         .collect();
     let mut targets = others;
     targets.push(target);
+    let finder = memchr::memmem::Finder::new(bare);
     for file in host.workspace_files() {
-        let Some(content) = host.content(&file) else {
+        let Some(content) = content_with(host, &file, |text| has(&finder, text)) else {
             continue;
         };
-        if !content.contains(bare) {
-            continue;
-        }
         let Some(file_flow) = host.flow(&file) else {
             continue;
         };

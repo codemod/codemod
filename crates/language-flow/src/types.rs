@@ -695,9 +695,10 @@ pub(crate) fn implementers(
     }
     let mut found = Vec::new();
     for file in files {
-        if !host
-            .content(&file)
-            .is_some_and(|content| content.contains("implements") && content.contains(&*name))
+        if crate::query::content_with(host, &file, |text| {
+            text.contains("implements") && text.contains(&*name)
+        })
+        .is_none()
         {
             continue;
         }

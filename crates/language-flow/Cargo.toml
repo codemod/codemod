@@ -6,6 +6,7 @@ description = "Language-neutral value-flow facts and the flow, mutation and call
 
 [dependencies]
 language-core = { workspace = true }
+memchr = "2"
 parking_lot = "0.12"
 rayon = "1.10"
 rustc-hash = "2"

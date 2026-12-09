@@ -3767,6 +3767,7 @@ name = "language-flow"
 version = "2.0.0"
 dependencies = [
  "language-core",
+ "memchr",
  "parking_lot",
  "rayon",
  "rustc-hash 2.1.1",

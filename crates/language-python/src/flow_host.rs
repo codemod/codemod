@@ -63,6 +63,8 @@ pub struct PyFlow {
     /// The workspace root. None in file scope: only files seen are known.
     root: Option<PathBuf>,
     files: RwLock<HashMap<PathBuf, Cached>>,
+    /// Texts read for [`FlowHost::text`] whose facts were not needed.
+    texts: RwLock<HashMap<PathBuf, Arc<str>>>,
     callers: CallerIndexSlot,
     /// The rules given to `entryPoints(lang, { rules })`.
     entry_point_rules: RwLock<Vec<EntryPointRule>>,
@@ -116,6 +118,7 @@ impl PyFlow {
         PyFlow {
             root,
             files: RwLock::default(),
+            texts: RwLock::default(),
             callers: CallerIndexSlot::default(),
             entry_point_rules: RwLock::default(),
             snapshot: None,
@@ -156,6 +159,7 @@ impl PyFlow {
 
     pub fn clear(&self) {
         self.files.write().clear();
+        self.texts.write().clear();
         self.callers.clear();
         self.modules.clear();
         self.builtin.clear();
@@ -180,6 +184,7 @@ impl PyFlow {
             },
             Err(message) => Cached::Failed { message },
         };
+        self.texts.write().remove(&path);
         self.files.write().insert(path, cached);
         self.callers.clear();
         self.modules.changed();
@@ -857,6 +862,27 @@ impl FlowHost for PyFlow {
             Cached::Parsed { content, .. } => Some(Arc::clone(content)),
             Cached::Failed { .. } => None,
         }
+    }
+
+    /// The text [`FlowHost::content`] has, read through the snapshot
+    /// without building facts.
+    fn text(&self, path: &Path) -> Option<Arc<str>> {
+        if let Some(Cached::Parsed { content, .. }) = self.files.read().get(path) {
+            return Some(Arc::clone(content));
+        }
+        let Some(snapshot) = &self.snapshot else {
+            return self.content(path);
+        };
+        if let Some(text) = self.texts.read().get(path) {
+            return Some(Arc::clone(text));
+        }
+        let text = snapshot
+            .get_or_read(path, || std::fs::read_to_string(path))
+            .ok()?;
+        self.texts
+            .write()
+            .insert(path.to_path_buf(), Arc::clone(&text));
+        Some(text)
     }
 
     fn resolve_import(
