@@ -235,6 +235,30 @@ fn a_django_view_function_is_an_http_entry_point_under_the_including_route() {
 }
 
 #[test]
+fn a_django_urlconf_included_at_two_prefixes_routes_under_both() {
+    let found = entry_points(
+        &[
+            ("site/__init__.py", ""),
+            DJANGO_ROOT,
+            (
+                "site/urls.py",
+                "from django.urls import include, path\n\nurlpatterns = [\n    path(\"api/\", include(\"shop.urls\")),\n    path(\"v1/\", include(\"shop.urls\")),\n]\n",
+            ),
+            ("shop/__init__.py", ""),
+            (
+                "shop/urls.py",
+                "from django.urls import include, path\nfrom . import views\n\nurlpatterns = [path(\"orders/\", views.order), path(\"again/\", include(\"shop.urls\"))]\n",
+            ),
+            ("shop/views.py", "def order(request):\n    pass\n"),
+        ],
+        "shop/views.py",
+        "order",
+    );
+    // Both mounts; the URLconf that includes itself stops at the cycle.
+    assert_eq!(found, ["http path api/orders/", "http path v1/orders/"]);
+}
+
+#[test]
 fn a_regex_route_is_shown_without_its_anchors() {
     let found = entry_points(
         &[
