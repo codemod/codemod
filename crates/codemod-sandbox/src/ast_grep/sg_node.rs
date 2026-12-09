@@ -2694,20 +2694,10 @@ impl SgNodeRjs<'_> {
     }
 }
 
-/// A root for a file the analyses read from disk, with the step's semantic
-/// analysis, so its nodes answer `callers()`, `callees()` and the rest.
-#[cfg(feature = "native")]
-pub(crate) fn root_for_path(
-    provider: Option<Arc<dyn SemanticProvider>>,
-    file_path: &std::path::Path,
-    target_directory: Option<&std::path::Path>,
-) -> Option<Arc<SgRootInner>> {
-    let content = std::fs::read_to_string(file_path).ok()?;
-    root_for_text(provider, file_path, content, target_directory)
-}
-
-/// [`root_for_path`], for the file's text as the caller has it (in a dry
-/// run, as earlier steps left it).
+/// A root for a file the analyses answer about, with the step's semantic
+/// analysis, so its nodes answer `callers()`, `callees()` and the rest:
+/// `content` is the file's text as the caller has it (in a dry run, as
+/// earlier steps left it).
 #[cfg(feature = "native")]
 pub(crate) fn root_for_text(
     provider: Option<Arc<dyn SemanticProvider>>,

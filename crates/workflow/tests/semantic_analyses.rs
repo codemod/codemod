@@ -549,6 +549,50 @@ export default async function main() {
     assert!(h.read("src/a.ts").starts_with("import"));
 }
 
+/// In a dry run, join() answers for the files as earlier steps left them (a
+/// file a step created is joined), and an entry point in a file a step
+/// edited is the function itself, parsed from the text its range came from.
+#[test]
+fn in_a_dry_run_join_and_entry_points_see_files_as_earlier_steps_left_them() {
+    let h = Harness::new();
+    h.write(
+        "packages/ui/package.json",
+        r#"{ "name": "@acme/ui", "exports": { ".": "./src/index.ts" } }"#,
+    );
+    h.write(
+        "packages/ui/src/index.ts",
+        "export function Button() { return 1; }\n",
+    );
+    let report = h.dry_run(
+        r#"
+import { commitChanges, step, forEachFile } from "codemod/workflow";
+import { createFile } from "codemod/files";
+import { entryPoints, join } from "codemod/semantic";
+export default async function main() {
+  await step(forEachFile({ include: "packages/ui/src/index.ts" }, (file) => {
+    file.write(`// a comment that moves every range\n${file.text}`);
+  }));
+  await step(() => commitChanges([createFile("packages/ui/src/extra.ts", "export function Extra() { return 2; }\n")]));
+  return await step(() => {
+    const exported = join({
+      language: "typescript",
+      from: { find: "export function $F() { $$$ }", on: "$F" },
+      to: { find: "function $F() { $$$ }", on: "$F" },
+      by: "text",
+    });
+    const joined = [...exported.keys()].map((node) => node.text().match(/function (\w+)/)[1]).sort();
+    const entries = [...entryPoints("typescript").keys()].map((node) => node.text().split("{")[0].trim());
+    return { joined, entries };
+  });
+}
+"#,
+    );
+    assert_eq!(
+        output(&report).unwrap(),
+        json!({ "joined": ["Button", "Extra"], "entries": ["function Button()"] })
+    );
+}
+
 #[test]
 fn crawling_importers_finds_every_file_that_depends_on_a_module() {
     let h = harness();
