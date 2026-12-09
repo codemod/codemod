@@ -21,144 +21,218 @@
     "drilldown": true
   },
   "navigation": {
-    "dropdowns": [
+    "tabs": [
       {
-        "dropdown": "Getting Started",
-        "icon": "book",
-        "description": "Get started with Codemod",
+        "tab": "Use codemods",
+        "icon": "play",
         "groups": [
           {
-            "group": "First steps",
+            "group": "Start here",
             "pages": [
-              "introduction"
+              "introduction",
+              "ia/b/use-codemods"
             ]
           },
           {
-            "group": "Community",
+            "group": "Run a codemod",
             "pages": [
-              "community/oss-quickstart",
               {
-                "group": "CLI",
+                "group": "Install the CLI",
                 "root": "community/cli",
                 "pages": [
                   "community/cli/install",
                   "community/cli/update",
-                  "community/cli/telemetry",
-                  "community/cli/reference"
+                  "community/cli/telemetry"
                 ]
               },
+              "enterprise/registry"
+            ]
+          },
+          {
+            "group": "Migration guides",
+            "pages": [
+              "guides/introduction",
+              "guides/migrations/react-18-19",
+              "guides/migrations/nuxt-3-4",
+              "guides/migrations/zod-3-4",
+              "guides/migrations/msw-v1-v2",
+              "guides/migrations/pnpm-catalog",
+              "guides/external-links/radix-reka",
+              "guides/external-links/fastify-v3-v4",
+              "guides/external-links/meteor-v2-v3",
+              "guides/external-links/valibot"
+            ]
+          },
+          {
+            "group": "CI and scripts",
+            "pages": [
+              "community/workflows/ci-and-agents",
+              "community/workflows/exit-codes"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Write codemods",
+        "icon": "code",
+        "groups": [
+          {
+            "group": "Get started",
+            "pages": [
+              "ia/b/write-codemods",
+              "community/oss-quickstart"
+            ]
+          },
+          {
+            "group": "Tutorials",
+            "pages": [
+              "community/workflows/tutorials/first-workflow",
+              "community/workflows/getting-started",
+              "community/workflows/tutorials/approvals-and-ci",
+              "community/workflows/tutorials/reports"
+            ]
+          },
+          {
+            "group": "Workflows",
+            "root": "community/workflows",
+            "pages": [
+              "community/workflows/reference",
+              "community/workflows/package",
               {
-                "group": "Workflows",
-                "root": "community/workflows",
+                "group": "Testing, scale and hosts",
+                "tag": "Experimental",
                 "pages": [
-                  {
-                    "group": "Tutorials",
-                    "pages": [
-                      "community/workflows/tutorials/first-workflow",
-                      "community/workflows/getting-started",
-                      "community/workflows/tutorials/approvals-and-ci",
-                      "community/workflows/tutorials/reports",
-                      "community/workflows/tutorials/semantic-rename"
-                    ]
-                  },
-                  {
-                    "group": "Authoring",
-                    "pages": [
-                      "community/workflows/reference",
-                      "community/workflows/testing",
-                      "community/workflows/package"
-                    ]
-                  },
-                  {
-                    "group": "Running and automation",
-                    "pages": [
-                      "community/workflows/ci-and-agents",
-                      "community/workflows/exit-codes",
-                      "community/workflows/control"
-                    ]
-                  },
-                  {
-                    "group": "Migration and legacy",
-                    "pages": [
-                      "community/workflows/upgrade-from-1x",
-                      "community/workflows/migrate",
-                      "community/workflows/tutorials/upgrade-a-1x-package",
-                      "community/workflows/yaml",
-                      "community/workflows/changelog"
-                    ]
-                  },
-                  {
-                    "group": "Advanced",
-                    "pages": [
-                      "community/workflows/sharding",
-                      "community/workflows/dependencies",
-                      "community/workflows/node",
-                      "community/workflows/ai-harness-rig"
-                    ]
-                  }
+                  "community/workflows/testing",
+                  "community/workflows/sharding",
+                  "community/workflows/dependencies",
+                  "community/workflows/node"
                 ]
-              },
+              }
+            ]
+          },
+          {
+            "group": "JSSG transforms",
+            "root": "community/jssg",
+            "pages": [
+              "community/jssg/syntax-tree",
+              "community/jssg/structured-editing",
+              "community/jssg/security",
+              "community/jssg/testing",
+              "community/jssg/metrics",
               {
-                "group": "JSSG",
-                "root": "community/jssg",
+                "group": "Advanced Topics",
+                "root": "community/jssg/advanced",
                 "pages": [
-                  "community/jssg/api-reference",
-                  "community/jssg/syntax-tree",
-                  "community/jssg/security",
-                  {
-                    "group": "Semantic Analysis",
-                    "tag": "Experimental",
-                    "pages": [
-                      "community/jssg/semantic/overview",
-                      "community/jssg/semantic/symbols",
-                      "community/jssg/semantic/types",
-                      "community/jssg/semantic/data-flow",
-                      "community/jssg/semantic/call-graph",
-                      "community/jssg/semantic/entry-points",
-                      "community/jssg/semantic/joins"
-                    ]
-                  },
-                  "community/jssg/structured-editing",
-                  {
-                    "group": "Utilities",
-                    "root": "community/jssg/utils",
-                    "pages": [
-                      "community/jssg/utils/core",
-                      "community/jssg/utils/javascript",
-                      "community/jssg/utils/java",
-                      "community/jssg/utils/xml"
-                    ]
-                  },
-                  "community/jssg/testing",
-                  "community/jssg/metrics",
-                  {
-                    "group": "Advanced Topics",
-                    "root": "community/jssg/advanced",
-                    "pages": [
-                      "community/jssg/advanced/transforms",
-                      "community/jssg/advanced/workflow",
-                      "community/jssg/advanced/multi-file",
-                      "community/jssg/advanced/performance"
-                    ]
-                  }
+                  "community/jssg/advanced/transforms",
+                  "community/jssg/advanced/workflow",
+                  "community/jssg/advanced/multi-file",
+                  "community/jssg/advanced/performance"
                 ]
-              },
-              "community/model-context-protocol",
-              "community/proxy",
+              }
+            ]
+          },
+          {
+            "group": "Semantic Analysis",
+            "tag": "Experimental",
+            "pages": [
+              "community/jssg/semantic/overview",
+              "community/jssg/semantic/symbols",
+              "community/jssg/semantic/types",
+              "community/jssg/semantic/data-flow",
+              "community/jssg/semantic/call-graph",
+              "community/jssg/semantic/entry-points",
+              "community/jssg/semantic/joins",
+              "community/workflows/tutorials/semantic-rename"
+            ]
+          },
+          {
+            "group": "Utilities",
+            "root": "community/jssg/utils",
+            "pages": [
+              "community/jssg/utils/core",
+              "community/jssg/utils/javascript",
+              "community/jssg/utils/java",
+              "community/jssg/utils/xml"
+            ]
+          },
+          {
+            "group": "Publish",
+            "pages": [
               "community/publishing",
               "community/oss"
             ]
           },
           {
-            "group": "Enterprise",
+            "group": "Upgrade from 1.x",
+            "pages": [
+              "community/workflows/upgrade-from-1x",
+              "community/workflows/migrate",
+              "community/workflows/tutorials/upgrade-a-1x-package"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Codemod for AI",
+        "icon": "robot",
+        "groups": [
+          {
+            "group": "Overview",
+            "pages": [
+              "ia/b/codemod-for-ai"
+            ]
+          },
+          {
+            "group": "MCP",
+            "pages": [
+              {
+                "group": "Open-source MCP",
+                "pages": [
+                  "community/model-context-protocol"
+                ]
+              },
+              {
+                "group": "Platform MCP",
+                "pages": [
+                  "enterprise/codemod-mcp"
+                ]
+              }
+            ]
+          },
+          {
+            "group": "Agent workflows",
+            "pages": [
+              "community/workflows/control"
+            ]
+          },
+          {
+            "group": "Experimental",
+            "tag": "Experimental",
+            "pages": [
+              "community/workflows/ai-harness-rig",
+              "community/proxy"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Enterprise",
+        "icon": "building",
+        "groups": [
+          {
+            "group": "Get started",
             "pages": [
               "enterprise/quickstart",
-              "enterprise/codemod-agent",
+              "enterprise/codemod-agent"
+            ]
+          },
+          {
+            "group": "Platform",
+            "pages": [
               "enterprise/grep",
-              "enterprise/codemod-mcp",
               {
-                "icon": "chart-simple",
                 "group": "Insights",
+                "icon": "chart-simple",
                 "root": "enterprise/insights",
                 "pages": [
                   "enterprise/insights/jssg-queries",
@@ -170,52 +244,64 @@
               },
               "enterprise/campaigns",
               "enterprise/automations",
-              "enterprise/network-access",
-              "enterprise/codemod-studio",
-              "enterprise/registry",
-              {
-                "icon": "plug",
-                "group": "Integrations",
-                "pages": [
-                  "enterprise/integrations/github",
-                  "enterprise/integrations/gitlab",
-                  "enterprise/integrations/jira",
-                  "enterprise/saml"
-                ]
-              }
+              "enterprise/codemod-studio"
             ]
           },
           {
-            "group": "Other Resources",
+            "group": "Integrations",
             "pages": [
-              "changelog"
+              "enterprise/integrations/github",
+              "enterprise/integrations/gitlab",
+              "enterprise/integrations/jira"
+            ]
+          },
+          {
+            "group": "Administration",
+            "pages": [
+              "enterprise/saml",
+              "enterprise/network-access"
             ]
           }
         ]
       },
       {
-        "dropdown": "Guides",
-        "icon": "chalkboard",
-        "description": "Learn more with hands-on guides.",
+        "tab": "Reference",
+        "icon": "book",
         "groups": [
           {
-            "group": "Guides & Examples",
+            "group": "Overview",
             "pages": [
-              "guides/introduction"
+              "ia/b/reference"
             ]
           },
           {
-            "group": "Migrations",
+            "group": "CLI",
             "pages": [
-              "guides/migrations/react-18-19",
-              "guides/migrations/nuxt-3-4",
-              "guides/migrations/zod-3-4",
-              "guides/migrations/msw-v1-v2",
-              "guides/migrations/pnpm-catalog",
-              "guides/external-links/radix-reka",
-              "guides/external-links/fastify-v3-v4",
-              "guides/external-links/meteor-v2-v3",
-              "guides/external-links/valibot"
+              "community/cli/reference"
+            ]
+          },
+          {
+            "group": "APIs",
+            "pages": [
+              "community/jssg/api-reference"
+            ]
+          },
+          {
+            "group": "Configuration",
+            "pages": [
+              "community/workflows/yaml"
+            ]
+          },
+          {
+            "group": "Changelog",
+            "pages": [
+              {
+                "group": "Product updates",
+                "root": "changelog",
+                "pages": [
+                  "community/workflows/changelog"
+                ]
+              }
             ]
           }
         ]
