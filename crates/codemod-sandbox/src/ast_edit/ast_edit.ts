@@ -1102,8 +1102,18 @@ export function install(native: Native) {
     );
   }
 
+  /**
+   * `import type { A } from "m"` (or a default or namespace import of types):
+   * TypeScript erases it, so it gives the code nothing at run time. `import
+   * type from "m"` is a default import named `type`.
+   */
+  function typeOnlyImport(statement: Node): boolean {
+    return /^import\s+type\s+(?!from\b)/.test(statement.text());
+  }
+
   function existingJsImport(root: Node, request: ImportRequest): string | null {
     for (const statement of root.findAll({ rule: { kind: "import_statement" } })) {
+      if (typeOnlyImport(statement)) continue;
       const source = statement.field("source");
       if (!source || source.text().slice(1, -1) !== request.from) continue;
       const clause = statement.children().find((child: Node) => child.kind() === "import_clause");
@@ -1132,22 +1142,29 @@ export function install(native: Native) {
     const existing = existingJsImport(root, request);
     if (existing) return { name: existing, edit: null };
     const wanted = request.name ?? request.default ?? request.namespace!;
-    const local = freshName(node, wanted);
     const key = rootKey(node);
     if (!pendingImports.has(key)) pendingImports.set(key, new Map());
     const pending = pendingImports.get(key)!;
     const planKey = `${request.from}\0${request.name ? "named" : request.default ? "default" : "namespace"}`;
     const plan = pending.get(planKey);
     if (plan) {
+      // A module has one default and one namespace binding, and a name
+      // asked for twice is imported once: reuse what the import will bind.
+      const same = request.name ? plan.names.find((n) => n.name === wanted) : plan.names[0];
+      if (same) return { name: same.local, edit: null };
+      const local = freshName(node, wanted);
       plan.names.push({ name: wanted, local });
       return { name: local, edit: null };
     }
+    const local = freshName(node, wanted);
     const quote = /from\s+(['"])/.exec(root.text())?.[1] ?? '"';
     const semi = usesSemicolons(node) ? ";" : "";
+    // A runtime name never goes into `import type { ... }`.
     const statement = root.findAll({ rule: { kind: "import_statement" } }).find((imp: Node) => {
       const source = imp.field("source");
       return (
         request.name &&
+        !typeOnlyImport(imp) &&
         source?.text().slice(1, -1) === request.from &&
         imp.find({ rule: { kind: "named_imports" } })
       );
