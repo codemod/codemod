@@ -747,6 +747,16 @@ impl Nodes {
         let Some((file, start, end, kind)) = parse_node_key(key) else {
             return Err(not_a_key(ctx, key, what));
         };
+        // A key names a file of the target: one outside it (by `..`, an
+        // absolute path or a link) is never read.
+        if let Some(target) = target_directory(ctx) {
+            if !inside_target(std::path::Path::new(file), &target) {
+                return Err(Exception::throw_type(
+                    ctx,
+                    &format!("{what}: no node for \"{key}\": the file is outside the target"),
+                ));
+            }
+        }
         let root = self
             .roots
             .entry(file.to_string())
@@ -1222,6 +1232,38 @@ pub(crate) fn entry_points_rjs<'js>(
     }
     freeze_all(&ctx, &entries)?;
     Ok(Lookup::stored(entries, index, Shape::Reasons))
+}
+
+/// Whether `path` (relative paths are the target's) is a file of `target`,
+/// links resolved: no `..`, and the longest part of it that exists, made
+/// canonical, is inside the canonical target. A file a dry run created
+/// doesn't exist yet; its directory does.
+pub(crate) fn inside_target(path: &std::path::Path, target: &std::path::Path) -> bool {
+    use std::path::Component;
+    let path = if path.is_relative() {
+        target.join(path)
+    } else {
+        path.to_path_buf()
+    };
+    if path.components().any(|c| matches!(c, Component::ParentDir)) {
+        return false;
+    }
+    let Ok(target) = std::fs::canonicalize(target) else {
+        return false;
+    };
+    let mut existing = path.as_path();
+    let mut rest = Vec::new();
+    loop {
+        if let Ok(canonical) = std::fs::canonicalize(existing) {
+            let full = rest.iter().rev().fold(canonical, |p, part| p.join(part));
+            return full.starts_with(&target);
+        }
+        let (Some(parent), Some(name)) = (existing.parent(), existing.file_name()) else {
+            return false;
+        };
+        rest.push(name.to_os_string());
+        existing = parent;
+    }
 }
 
 fn target_directory(ctx: &Ctx<'_>) -> Option<std::path::PathBuf> {
@@ -2059,4 +2101,43 @@ pub(crate) fn join_rjs<'js>(ctx: Ctx<'js>, spec: Object<'js>) -> Result<Lookup<'
     }
     freeze_all(&ctx, &entries)?;
     Ok(Lookup::stored(entries, index, Shape::Edges))
+}
+
+#[cfg(test)]
+mod containment_tests {
+    use super::inside_target;
+    use std::path::Path;
+
+    #[test]
+    fn a_key_s_file_must_be_inside_the_target() {
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("repo");
+        std::fs::create_dir_all(target.join("src")).unwrap();
+        std::fs::write(target.join("src/a.ts"), "a").unwrap();
+        std::fs::write(root.path().join("secret.txt"), "s").unwrap();
+
+        // Inside: existing, relative, and a file a dry run created.
+        assert!(inside_target(&target.join("src/a.ts"), &target));
+        assert!(inside_target(Path::new("src/a.ts"), &target));
+        assert!(inside_target(&target.join("src/new.ts"), &target));
+        // Outside: a sibling, `..`, and a directory that only shares a prefix.
+        assert!(!inside_target(&root.path().join("secret.txt"), &target));
+        assert!(!inside_target(
+            &target.join("src").join("..").join("..").join("secret.txt"),
+            &target
+        ));
+        assert!(!inside_target(&Path::new("..").join("secret.txt"), &target));
+        std::fs::create_dir_all(root.path().join("repo-other")).unwrap();
+        assert!(!inside_target(
+            &root.path().join("repo-other").join("x.ts"),
+            &target
+        ));
+        // A link inside the target that points out of it.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.path().join("secret.txt"), target.join("link.ts"))
+                .unwrap();
+            assert!(!inside_target(&target.join("link.ts"), &target));
+        }
+    }
 }
