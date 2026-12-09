@@ -56,7 +56,9 @@ pub(super) fn run(build: &mut Build) {
         urls.urlconf(build, &root, "");
     }
     for (path, summary) in build.all() {
-        if summary.scopes[0].names.contains_key(table::URLPATTERNS) {
+        if summary.scopes[0].names.contains_key(table::URLPATTERNS)
+            && !urls.reached_modules.contains(&path)
+        {
             urls.urlconf(build, &path, "");
         }
     }
@@ -73,7 +75,13 @@ pub(super) fn run(build: &mut Build) {
 struct Urls {
     routers: Vec<Val>,
     registrations: Vec<(Val, PathBuf, usize, Ex)>,
+    /// URLconfs reached at all, from the root or an include.
     reached_modules: HashSet<PathBuf>,
+    /// URLconfs visited under each mount prefix: one included at `api/` and
+    /// at `v1/` is visited for both.
+    visited: HashSet<(PathBuf, String)>,
+    /// URLconfs being visited, so an include cycle stops.
+    visiting: HashSet<PathBuf>,
     reached_routers: HashSet<Val>,
     /// View classes and function views given a route.
     routed: HashSet<(PathBuf, usize)>,
@@ -81,14 +89,21 @@ struct Urls {
 
 impl Urls {
     fn urlconf(&mut self, build: &mut Build, module: &Path, prefix: &str) {
-        if !self.reached_modules.insert(module.to_path_buf()) {
+        if self.visiting.contains(module)
+            || !self
+                .visited
+                .insert((module.to_path_buf(), prefix.to_string()))
+        {
             return;
         }
+        self.reached_modules.insert(module.to_path_buf());
         let Some(summary) = build.summary(module) else {
             return;
         };
         if let Some(Binding::Value(patterns)) = summary.scopes[0].names.get(table::URLPATTERNS) {
+            self.visiting.insert(module.to_path_buf());
             self.patterns(build, module, 0, patterns, prefix, 0);
+            self.visiting.remove(module);
         }
     }
 
