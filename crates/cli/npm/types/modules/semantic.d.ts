@@ -1,7 +1,7 @@
 /**
  * Semantic analysis over the target: what a name refers to, where a value
  * flows, who calls a function, what changes a variable. Every answer is a
- * "may" answer: see https://docs.codemod.com/community/jssg/dataflow.
+ * "may" answer: see https://docs.codemod.com/community/jssg/semantic/overview#soundness-what-may-means.
  *
  * ```ts
  * import { parse } from "codemod/ast-grep";

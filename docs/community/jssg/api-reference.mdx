@@ -1,0 +1,141 @@
+---
+title: "API Reference"
+description: "Every module a codemod can import, with its import path, its exports and the page that documents it."
+---
+
+Every module a codemod can import. The `codemod/*` modules ship in the `codemod` npm package (the older `codemod:*` spelling names the same modules); `@jssg/utils` is a separate package.
+
+## Syntax tree
+
+Parse files, find nodes, match patterns and make edits: the ast-grep `SgNode` / `SgRoot` API. [Syntax Tree API](/community/jssg/syntax-tree).
+
+```ts
+import { parse } from "codemod/ast-grep";
+import type TSX from "codemod/ast-grep/langs/tsx"; // per-language node types
+```
+
+- **Functions and classes:** `parse`, `parseAsync`, `astGrep`, `SgNode`, `SgRoot`
+- **Types:** `Codemod`, `Transform`, `TransformOptions`, `TransformResult`, `TransformData`, `GetSelector`, `GetSelectorOptions`, `Edit`, `WriteOptions`, `Position`, `Range`, `ParseSource`, `ParseOptions`, `RuleConfig`, `CompleteRuleConfig`, `Rule`, `Relation`, `FindConfig`, `FileOption`, `PatternObject`, `PatternStyle`, `Strictness`, `NthChild`, `NthChildObject`, `Severity`, `Built`, `Builders`, `UntypedBuilders`, `BuilderChild`, `BuilderExtras`, `BuilderInput`, `BuilderStyle`, `TypesMap`, `NodeType`, `NodeBasicInfo`, `NodeFieldInfo`, `Kinds`, `NamedKinds`, `RootKind`, `ChildKinds`, `NamedChildKinds`, `FieldNames`, `ExtractField`, `TypesInField`
+
+## Semantic analysis
+
+Ask where a name is declared and used, where a value flows, who calls a function and what a framework calls. [Semantic analysis](/community/jssg/semantic/overview).
+
+```ts
+import { symbols, types, dataflow, callGraph, entryPoints, join, lookup, crawl } from "codemod/semantic";
+```
+
+- **Functions:** [`symbols`](/community/jssg/semantic/symbols), [`types`](/community/jssg/semantic/types), [`dataflow`](/community/jssg/semantic/data-flow), [`crawl`](/community/jssg/semantic/data-flow#follow-edges-crawl), [`mutations`](/community/jssg/semantic/data-flow#is-it-changed-mutations-node), [`callGraph`](/community/jssg/semantic/call-graph), [`entryPoints`](/community/jssg/semantic/entry-points), [`join`](/community/jssg/semantic/joins), [`lookup`](/community/jssg/semantic/joins), [`resolveExport`, `publicSpecifiers`, `hasTopLevelEffects`](/community/jssg/semantic/symbols#rewrite-imports-module-resolution)
+- **Types:** `AnalysisLanguage`, `Edge`, `Lookup`, `LookupJSON`, `LookupRow`, `NodeKey`, `SiteMeta`, `CallSiteLookup`, `CallEdgeKind`, `FlowMeta`, `FlowNodeKind`, `FlowEdgeKind`, `SymbolsOptions`, `DefinitionKind`, `DefinitionResult`, `SpecifierOptions`, `ModuleFile`, `ModuleMeta`, `ModuleRefKind`, `TypeOfLookup`, `EntryPoint`, `EntryPoints`, `EntryPointsJSON`, `EntryPointRule`, `EntryPointsOptions`, `JoinSide`, `Reached`, `ReachedMap`, `ReachedJSON`, `CrawlOptions`, `Mutation`, `MutationKind`, `MutationConfidence`, `MutationOptions`
+
+## Structured editing
+
+Write edits as templates that stay valid where they go, and add imports. [Structured Editing](/community/jssg/structured-editing).
+
+```ts
+import { code, replace, remove, insertBefore, insertAfter, ensureImport, freshName } from "codemod/ast-edit";
+```
+
+- **Functions:** `code`, `replace`, `remove`, `insertBefore`, `insertAfter`, `ensureImport`, `freshName`
+- **Types:** `Code`, `Value`, `ReplaceOptions`, `ImportRequest`
+
+## Utilities
+
+Reusable helpers for imports, bindings, style and edits, per language. [Utilities](/community/jssg/utils).
+
+```ts
+import { addImport } from "@jssg/utils/javascript/imports";
+```
+
+- **`@jssg/utils/core/*`:** `edits` (`planEdit`, `planInsert`, `groupByFile`, `applyEdits`), `nodes` (`enclosingFunction`, `enclosingClass`, `enclosingStatement`, `enclosingLoop`). [Core](/community/jssg/utils/core)
+- **`@jssg/utils/javascript/*`:** `imports` (`getImport`, `getAllImports`, `listImports`, `addImport`, `removeImport`, `updateImport`, `stringToExactRegexString`), `bindings` (`importBindingOf`, `resolveDefinition`, `resolvesToFactory`, `renameReferences`), `modules` (`importedBindings`, `retargetImport`, `declarationTargets`, `importFromDeclarations`, `retargetMock`), `style` (`getLineIndent`, `indentText`, `getFileStyle`), `typecheck` (`parseTypeErrors`, `newTypeErrors`, `typeErrorCauses`). [JavaScript and TypeScript](/community/jssg/utils/javascript)
+- **`@jssg/utils/java/*`:** `imports` (`collectImports`, `isTypeImported`, `hasConflictingSimpleImport`, `cleanupImports`, `createImportCleanupEdits`, `parseImportDeclaration`, `getImportPath`, `simpleName`, `referencesIdentifier`), `types` (`isTypeShadowed`, `isKnownType`, `replaceTypeIdentifierSafely`, `baseTypeName`, `replaceBaseTypeName`), `scope` (`findVisibleDeclarationBeforeUsage`, `findEnclosingNode`, `findDirectChild`, `findTypeNode`), `method-invocations` (`getMethodInvocationParts`, `getReceiverIdentifier`), `anonymous-classes` (`getAnonymousClassMethod`, `getAnonymousClassMethods`, `getSingleParameterName`, `getMethodBodyContent`, `renameIdentifiersInNode`). [Java](/community/jssg/utils/java)
+- **`@jssg/utils/xml/*`:** `elements` (`elementByTagRule`, `findElementsByTag`, `findElementByTag`, `findElementByKind`, `getAttributeValue`, `hasTag`, `getLineIndent`). [XML](/community/jssg/utils/xml)
+
+## Workflow and steps
+
+Steps, file callbacks, shell, HTTP, approvals and failures in a `workflow.ts`. [Workflow reference](/community/workflows/reference).
+
+```ts
+import { step, forEachFile, shell } from "codemod/workflow";
+```
+
+- **Functions and classes:** `step`, `forEachFile`, `commitChanges`, `shell`, `http`, `shard`, `codemod`, `approval`, `choose`, `sleep`, `waitForEvent`, `fail`, `WorkflowFailure`, `StepError`, `CanceledError`, `AwaitingApprovalError`
+- **Types:** `Task`, `StepOptions`, `StepValue`, `Duration`, `WorkflowContext`, `WorkflowFile`, `FileSelector`, `SelectorLanguage`, `ForEachFileOptions`, `ForEachFileResult`, `FileCallback`, `CallbackReturn`, `FileReducer`, `ReducedResult`, `ReducerReturn`, `FileChanges`, `FileFailure`, `CommitChange`, `CommitOptions`, `FailOptions`, `Globs`, `Capability`, `Checked`, `Frozen`, `JsonValue`, `JsonCompatible`, `NotJson`, `Skippable`, `SemanticAnalysis`, `EntryPointRule`, `ShellOptions`, `ShellResult`, `ShellTask`, `ShellValue`, `HttpOptions`, `HttpRequest`, `HttpResponse`, `HttpTask`, `HttpHeaderValue`, `ShardOptions`, `ShardMethod`, `ShardFunction`, `ShardInput`, `ShardResult`, `AstGrepHandler`, `AstGrepSelector`, `AstGrepOptions`, `AstGrepRule`, `AstGrepRules`, `AstGrepRuleMatcher`, `AstGrepRelation`, `AstGrepTransformation`, `AstGrepResult`, `AstGrepResultOf`, `AstGrepReducedResult`, `AstGrepFindingsResult`, `AstGrepFindings`, `AstGrepFinding`, `AstGrepFileMatches`, `AstGrepRuleCounts`, `AstGrepByFile`
+
+### Files
+
+Read the target, and create, move or delete files. [Target files](/community/workflows/reference#target-files).
+
+```ts
+import { files, createFile, moveFile, deleteFile } from "codemod/files";
+```
+
+- **Functions:** `files`, `createFile`, `moveFile`, `deleteFile`
+- **Types:** `Files`, `FileChange`
+
+### Git
+
+Branches, commits and pull requests as steps. [Git steps](/community/workflows/reference#git-steps).
+
+```ts
+import { branch, commit, pullRequest } from "codemod/git";
+```
+
+- **Functions:** `branch`, `commit`, `pullRequest`
+- **Types:** `PullRequestOptions`
+
+### AI
+
+Ask questions about files, run coding agents and generate text. [Asking about files](/community/workflows/reference#asking-about-files-with-ask), [Coding agents](/community/workflows/reference#coding-agents).
+
+```ts
+import { ask, agent, generate } from "codemod/ai";
+```
+
+- **Functions:** `ask`, `yesNo`, `choice`, `number`, `list`, `agent`, `generate`
+- **Types:** `Question`, `Questions`, `YesNoQuestion`, `ChoiceQuestion`, `NumberQuestion`, `ListQuestion`, `Answer`, `Detail`, `AskOptions`, `AskContext`, `AskResult`, `AskUsage`, `AgentOptions`, `AgentResult`, `AgentUsage`, `CodingAgent`, `LlmRequest`, `LlmResponse`
+
+### Dependencies
+
+Read and edit package manifests and lockfiles, and query the registry. [Dependencies](/community/workflows/dependencies).
+
+```ts
+import { dependencies, dependencyGraph, registry, semver } from "codemod/deps";
+```
+
+- **Functions:** `dependencies`, `dependencyGraph`, `registry`, `semver`
+- **Types:** `Dependencies`, `DependencyGraph`, `DependencyEdge`, `DependencyKind`, `DependentsOptions`, `Ecosystem`, `Package`, `PackageNode`, `PackageRef`, `PackageManager`, `PackageManagerName`, `PackageReleases`, `Release`, `Declaration`, `RecordedDeclaration`, `RecordedEdge`, `Recorded`, `Catalog`, `Protocol`, `RangeOrUpdate`, `Edit`, `EditResult`, `EditScope`, `SkippedEdit`, `KindsOption`, `NodeRef`
+
+### Runtime hooks
+
+Progress, warnings, cancellation and explicit failure. [Runtime hooks](/community/jssg/advanced/workflow#runtime-hooks).
+
+```ts
+import { progress, warn, failFile } from "codemod/runtime";
+```
+
+- **Functions:** `progress`, `warn`, `setCurrentUnit`, `failFile`, `failStep`, `isCanceled`, default export `runtime`
+- **Types:** `RuntimeHooks`, `RuntimeMeta`
+
+### 1.x compatibility
+
+Run a 1.x jssg transform from a `forEachFile` callback. [Migrate](/community/workflows/migrate).
+
+```ts
+import { jssgFile, jssgWouldChange } from "codemod/compat";
+```
+
+- **Functions:** `jssgFile`, `jssgWouldChange`
+- **Types:** `JssgModule`, `JssgOptions`
+
+## Testing
+
+Run a workflow or one callback against fixtures from a test file. [Testing workflows](/community/workflows/testing), [Testing transforms](/community/jssg/testing).
+
+```ts
+import { runWorkflow, runCallback, fixtures, assertTree } from "codemod/testing";
+```
+
+- **Functions:** `runWorkflow`, `runCallback`, `fixtures`, `assertTree`
+- **Types:** `RunWorkflowOptions`, `RunCallbackOptions`, `WorkflowRun`, `CallbackRun`, `CallbackOutput`, `CallbackFailure`, `StepRun`, `RunStatus`, `LogLine`, `Fixture`, `FileTree`, `AssertTreeOptions`, `DecisionModelOptions`, `WorkflowModule`, `Capability`, `JsonValue`, `PathLike`, `UrlLike`, `AbortSignalLike`

@@ -63,7 +63,7 @@ const LOCAL_JSSG_INTRO_DOC: &str =
     include_str!(concat!(env!("OUT_DIR"), "/docs/community/jssg.mdx"));
 const LOCAL_JSSG_REFERENCE_DOC: &str = include_str!(concat!(
     env!("OUT_DIR"),
-    "/docs/community/jssg/reference.mdx"
+    "/docs/community/jssg/syntax-tree.mdx"
 ));
 const LOCAL_JSSG_SECURITY_DOC: &str = include_str!(concat!(
     env!("OUT_DIR"),
@@ -109,7 +109,11 @@ const LOCAL_JSSG_UTILS_XML_DOC: &str = include_str!(concat!(
 ));
 const LOCAL_JSSG_SEMANTIC_ANALYSIS_DOC: &str = include_str!(concat!(
     env!("OUT_DIR"),
-    "/docs/community/jssg/semantic-analysis.mdx"
+    "/docs/community/jssg/semantic/overview.mdx"
+));
+const LOCAL_JSSG_SEMANTIC_SYMBOLS_DOC: &str = include_str!(concat!(
+    env!("OUT_DIR"),
+    "/docs/community/jssg/semantic/symbols.mdx"
 ));
 
 const CLI_DOC_URL: &str = "https://docs.codemod.com/community/cli/reference.md";
@@ -122,7 +126,7 @@ const WORKFLOW_REFERENCE_DOC_URL: &str =
     "https://docs.codemod.com/community/workflows/reference.md";
 const SHARDING_DOC_URL: &str = "https://docs.codemod.com/community/workflows/sharding.md";
 const JSSG_QUICKSTART_DOC_URL: &str = "https://docs.codemod.com/community/jssg.md";
-const JSSG_REFERENCE_DOC_URL: &str = "https://docs.codemod.com/community/jssg/reference.md";
+const JSSG_REFERENCE_DOC_URL: &str = "https://docs.codemod.com/community/jssg/syntax-tree.md";
 const JSSG_ADVANCED_DOC_URL: &str = "https://docs.codemod.com/community/jssg/advanced.md";
 const JSSG_ADVANCED_TRANSFORMS_DOC_URL: &str =
     "https://docs.codemod.com/community/jssg/advanced/transforms.md";
@@ -140,8 +144,10 @@ const JSSG_UTILS_JAVASCRIPT_DOC_URL: &str =
 const JSSG_UTILS_JAVA_DOC_URL: &str = "https://docs.codemod.com/community/jssg/utils/java.md";
 const JSSG_UTILS_XML_DOC_URL: &str = "https://docs.codemod.com/community/jssg/utils/xml.md";
 const JSSG_SEMANTIC_ANALYSIS_DOC_URL: &str =
-    "https://docs.codemod.com/community/jssg/semantic-analysis.md";
+    "https://docs.codemod.com/community/jssg/semantic/overview.md";
 const TROUBLESHOOTING_DOC_URL: &str = "https://docs.codemod.com/community/troubleshooting.md";
+const JSSG_SEMANTIC_SYMBOLS_DOC_URL: &str =
+    "https://docs.codemod.com/community/jssg/semantic/symbols.md";
 
 static PUBLIC_DOCS_CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
 static JSSG_DOCS_BUNDLE: OnceCell<String> = OnceCell::const_new();
@@ -727,6 +733,7 @@ fn jssg_public_doc_urls() -> &'static [&'static str] {
         JSSG_SEMANTIC_ANALYSIS_DOC_URL,
         // JSSG testing, transform and semantic-analysis troubleshooting lives on the hub.
         TROUBLESHOOTING_DOC_URL,
+        JSSG_SEMANTIC_SYMBOLS_DOC_URL,
     ]
 }
 
@@ -741,7 +748,7 @@ fn local_jssg_docs_bundle() -> &'static str {
                         content: LOCAL_JSSG_INTRO_DOC,
                     },
                     LocalDocSource {
-                        path: "docs/community/jssg/reference.mdx",
+                        path: "docs/community/jssg/syntax-tree.mdx",
                         content: LOCAL_JSSG_REFERENCE_DOC,
                     },
                     LocalDocSource {
@@ -773,12 +780,16 @@ fn local_jssg_docs_bundle() -> &'static str {
                         content: LOCAL_JSSG_METRICS_DOC,
                     },
                     LocalDocSource {
-                        path: "docs/community/jssg/semantic-analysis.mdx",
+                        path: "docs/community/jssg/semantic/overview.mdx",
                         content: LOCAL_JSSG_SEMANTIC_ANALYSIS_DOC,
                     },
                     LocalDocSource {
                         path: "docs/community/troubleshooting.mdx",
                         content: LOCAL_TROUBLESHOOTING_DOC,
+                    },
+                    LocalDocSource {
+                        path: "docs/community/jssg/semantic/symbols.mdx",
+                        content: LOCAL_JSSG_SEMANTIC_SYMBOLS_DOC,
                     },
                 ],
             )
@@ -797,7 +808,7 @@ fn local_jssg_gotchas_docs_bundle() -> &'static str {
                         content: LOCAL_JSSG_INTRO_DOC,
                     },
                     LocalDocSource {
-                        path: "docs/community/jssg/reference.mdx",
+                        path: "docs/community/jssg/syntax-tree.mdx",
                         content: LOCAL_JSSG_REFERENCE_DOC,
                     },
                     LocalDocSource {
@@ -853,7 +864,7 @@ fn local_ast_grep_gotchas_docs_bundle() -> &'static str {
                         content: LOCAL_JSSG_INTRO_DOC,
                     },
                     LocalDocSource {
-                        path: "docs/community/jssg/reference.mdx",
+                        path: "docs/community/jssg/syntax-tree.mdx",
                         content: LOCAL_JSSG_REFERENCE_DOC,
                     },
                     LocalDocSource {
@@ -909,7 +920,7 @@ fn local_jssg_runtime_capabilities_docs_bundle() -> &'static str {
                 "Canonical JSSG Runtime Capabilities Documentation",
                 &[
                     LocalDocSource {
-                        path: "docs/community/jssg/reference.mdx",
+                        path: "docs/community/jssg/syntax-tree.mdx",
                         content: LOCAL_JSSG_REFERENCE_DOC,
                     },
                     LocalDocSource {
