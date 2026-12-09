@@ -71,11 +71,20 @@ pub(crate) struct PyModules {
 
 /// `resolve_module` answers by the importing file's directory (all it
 /// depends on): the canonical directory of each file asked from, and each
-/// (directory, specifier) answer.
+/// (directory, specifier) answer. An absolute name depends only on the
+/// directory's search roots, which most directories share (the workspace
+/// root and `src/` for every file of a package): its answer is kept by
+/// those roots, so each name is looked up once, not once per directory.
 #[derive(Default)]
 struct Resolved {
     dirs: HashMap<PathBuf, Option<PathBuf>>,
     modules: HashMap<(PathBuf, String), Option<PathBuf>>,
+    /// Each directory's search roots, as an index into `root_lists`.
+    roots_of: HashMap<PathBuf, usize>,
+    root_lists: Vec<Arc<[PathBuf]>>,
+    root_list_ids: HashMap<Arc<[PathBuf]>, usize>,
+    /// (search roots, absolute specifier) answers.
+    absolute: HashMap<(usize, String), Option<PathBuf>>,
 }
 
 impl PyModules {
@@ -192,8 +201,51 @@ where
         if let Some(found) = modules.resolved.read().modules.get(&key) {
             return found.clone();
         }
-        let found = self.resolve_module(from_file, specifier);
+        let found = if is_absolute(specifier) {
+            self.resolve_absolute(&key.0, specifier)
+        } else {
+            self.resolve_module(from_file, specifier)
+        };
         modules.resolved.write().modules.insert(key, found.clone());
+        found
+    }
+
+    /// [`Self::resolve_module`] of an absolute `specifier` from a file in
+    /// the canonical directory `dir`: from its search roots, then
+    /// virtualenv `site-packages`. Kept by the search roots.
+    fn resolve_absolute(&self, dir: &Path, specifier: &str) -> Option<PathBuf> {
+        let modules = &self.flow.modules;
+        let roots = modules.resolved.read().roots_of.get(dir).copied();
+        let roots = match roots {
+            Some(roots) => roots,
+            None => {
+                let list: Arc<[PathBuf]> = self.flow.search_roots_in(Some(dir)).into();
+                let mut resolved = modules.resolved.write();
+                let next = resolved.root_lists.len();
+                let id = *resolved
+                    .root_list_ids
+                    .entry(Arc::clone(&list))
+                    .or_insert(next);
+                if id == next {
+                    resolved.root_lists.push(list);
+                }
+                resolved.roots_of.insert(dir.to_path_buf(), id);
+                id
+            }
+        };
+        let key = (roots, specifier.to_string());
+        if let Some(found) = modules.resolved.read().absolute.get(&key) {
+            return found.clone();
+        }
+        let list = Arc::clone(&modules.resolved.read().root_lists[roots]);
+        let parts: Vec<&str> = specifier.split('.').filter(|p| !p.is_empty()).collect();
+        let found = self.flow.absolute_module(&list, &parts).or_else(|| {
+            self.site_packages
+                .iter()
+                .find_map(|root| PyFlow::module_file(root, &parts))
+                .map(|found| self.flow.canonical(&found))
+        });
+        modules.resolved.write().absolute.insert(key, found.clone());
         found
     }
 
@@ -894,6 +946,17 @@ fn relative_specifier(from: &Path, target: &Path) -> Option<String> {
         return None;
     }
     Some(format!("{}{}", ".".repeat(dots), rest.join(".")))
+}
+
+/// Whether `specifier` is an absolute dotted name [`Modules::resolve_module`]
+/// looks up from the search roots: not relative, not empty, and only name
+/// characters (anything else resolves to nothing).
+fn is_absolute(specifier: &str) -> bool {
+    !specifier.is_empty()
+        && !specifier.starts_with('.')
+        && specifier
+            .chars()
+            .all(|c| c == '.' || c == '_' || c.is_alphanumeric())
 }
 
 /// `site-packages` of the workspace's virtualenvs.

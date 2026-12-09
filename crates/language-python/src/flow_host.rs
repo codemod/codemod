@@ -621,6 +621,12 @@ impl PyFlow {
     /// `shopfloor/celery.py` does not shadow `celery` for
     /// `shopfloor/orders/tasks.py`.
     fn search_roots(&self, from: &Path) -> Vec<PathBuf> {
+        self.search_roots_in(from.parent())
+    }
+
+    /// [`Self::search_roots`] for a file in `dir`: they depend only on
+    /// its directory.
+    pub(crate) fn search_roots_in(&self, dir: Option<&Path>) -> Vec<PathBuf> {
         let mut roots = Vec::new();
         let mut add = |dir: PathBuf| {
             if !roots.contains(&dir) {
@@ -634,7 +640,7 @@ impl PyFlow {
                 add(dir);
             }
         }
-        let mut base = from.parent();
+        let mut base = dir;
         while let Some(dir) = base {
             let at_root = self.root.as_deref().is_some_and(|root| dir == root);
             if at_root || !dir.join("__init__.py").is_file() {
@@ -648,7 +654,7 @@ impl PyFlow {
         // pytest puts the directory of each conftest.py outside a package
         // on sys.path, so tests import helpers that sit next to it.
         if let Some(root) = &self.root {
-            for dir in from.ancestors().skip(1) {
+            for dir in dir.into_iter().flat_map(Path::ancestors) {
                 if !dir.starts_with(root) {
                     break;
                 }
@@ -757,6 +763,15 @@ impl PyFlow {
             Some(binding) => Some((target, flow.nodes[*binding as usize].range)),
             None => self.star_binding(&target, name, seen),
         }
+    }
+
+    /// The module `parts` (`a.b` as `["a", "b"]`) names from the first of
+    /// `roots` that has it, canonical.
+    pub(crate) fn absolute_module(&self, roots: &[PathBuf], parts: &[&str]) -> Option<PathBuf> {
+        roots
+            .iter()
+            .find_map(|root| Self::module_file(root, parts))
+            .map(|found| self.canonical(&found))
     }
 
     pub(crate) fn module_file(base: &Path, parts: &[&str]) -> Option<PathBuf> {
@@ -869,20 +884,17 @@ impl FlowHost for PyFlow {
             .split('.')
             .filter(|p| !p.is_empty())
             .collect();
-        let found = if dots > 0 {
-            let mut base = from.parent()?;
-            for _ in 1..dots {
-                base = base.parent()?;
-            }
-            Self::module_file(base, &parts)
-        } else {
+        if dots == 0 {
             if parts.is_empty() {
                 return None;
             }
-            self.search_roots(from)
-                .iter()
-                .find_map(|root| Self::module_file(root, &parts))
-        }?;
+            return self.absolute_module(&self.search_roots(from), &parts);
+        }
+        let mut base = from.parent()?;
+        for _ in 1..dots {
+            base = base.parent()?;
+        }
+        let found = Self::module_file(base, &parts)?;
         Some(self.canonical(&found))
     }
 
