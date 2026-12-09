@@ -33,7 +33,7 @@ pub use ast_grep::{
 /// share with this one.
 #[cfg(feature = "native")]
 pub mod matchers {
-    pub use crate::ast_grep::sg_node::splice_edits;
+    pub use crate::ast_grep::sg_node::{splice_edits, splice_edits_with};
     pub use crate::ast_grep::utils::{json_matcher, JsMatcherRjs as Matcher};
 }
 #[cfg(feature = "native")]
