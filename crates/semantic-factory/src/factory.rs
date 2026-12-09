@@ -5,8 +5,9 @@ use std::sync::Arc;
 use language_core::SemanticProvider;
 use language_javascript::OxcSemanticProvider;
 use language_python::RuffSemanticProvider;
+use language_rust::RaSemanticProvider;
 
-use crate::config::{SemanticConfig, SemanticScope, WorkspaceWalker};
+use crate::config::{SemanticConfig, SemanticScope, SemanticTypes, WorkspaceWalker};
 
 /// Factory for creating semantic providers based on language and configuration.
 pub struct SemanticFactory;
@@ -39,36 +40,42 @@ impl SemanticFactory {
     /// ```
     pub fn create(language: &str, config: SemanticConfig) -> Option<Arc<dyn SemanticProvider>> {
         let walker = config.walker;
+        let types = config.types == SemanticTypes::Ts7;
         match language.to_lowercase().as_str() {
             // JavaScript/TypeScript family
             "javascript" | "typescript" | "js" | "ts" | "jsx" | "tsx" | "mjs" | "cjs" => {
-                Some(Arc::new(match (&config.scope, config.fs_root) {
-                    (SemanticScope::FileScope, None) => OxcSemanticProvider::file_scope(),
-                    (SemanticScope::FileScope, Some(fs_root)) => {
-                        OxcSemanticProvider::file_scope_with_fs(fs_root)
+                Some(Arc::new(
+                    match (&config.scope, config.fs_root) {
+                        (SemanticScope::FileScope, None) => OxcSemanticProvider::file_scope(),
+                        (SemanticScope::FileScope, Some(fs_root)) => {
+                            OxcSemanticProvider::file_scope_with_fs(fs_root)
+                        }
+                        (SemanticScope::WorkspaceScope { root }, None) => match walker {
+                            WorkspaceWalker::Ignore => {
+                                OxcSemanticProvider::workspace_scope(root.clone())
+                            }
+                            WorkspaceWalker::Vfs => {
+                                OxcSemanticProvider::workspace_scope_with_walker(
+                                    root.clone(),
+                                    language_javascript::WorkspaceWalker::Vfs,
+                                )
+                            }
+                        },
+                        (SemanticScope::WorkspaceScope { root }, Some(fs_root)) => match walker {
+                            WorkspaceWalker::Ignore => {
+                                OxcSemanticProvider::workspace_scope_with_fs(root.clone(), fs_root)
+                            }
+                            WorkspaceWalker::Vfs => {
+                                OxcSemanticProvider::workspace_scope_with_fs_and_walker(
+                                    root.clone(),
+                                    fs_root,
+                                    language_javascript::WorkspaceWalker::Vfs,
+                                )
+                            }
+                        },
                     }
-                    (SemanticScope::WorkspaceScope { root }, None) => match walker {
-                        WorkspaceWalker::Ignore => {
-                            OxcSemanticProvider::workspace_scope(root.clone())
-                        }
-                        WorkspaceWalker::Vfs => OxcSemanticProvider::workspace_scope_with_walker(
-                            root.clone(),
-                            language_javascript::WorkspaceWalker::Vfs,
-                        ),
-                    },
-                    (SemanticScope::WorkspaceScope { root }, Some(fs_root)) => match walker {
-                        WorkspaceWalker::Ignore => {
-                            OxcSemanticProvider::workspace_scope_with_fs(root.clone(), fs_root)
-                        }
-                        WorkspaceWalker::Vfs => {
-                            OxcSemanticProvider::workspace_scope_with_fs_and_walker(
-                                root.clone(),
-                                fs_root,
-                                language_javascript::WorkspaceWalker::Vfs,
-                            )
-                        }
-                    },
-                }))
+                    .with_types(types),
+                ))
             }
             // Python
             "python" | "py" => Some(Arc::new(match (&config.scope, config.fs_root) {
@@ -77,12 +84,26 @@ impl SemanticFactory {
                     RuffSemanticProvider::file_scope_with_fs(fs_root)
                 }
                 (SemanticScope::WorkspaceScope { root }, None) => {
-                    RuffSemanticProvider::workspace_scope(root.clone())
+                    RuffSemanticProvider::workspace_scope(root.clone()).with_types(types)
                 }
                 (SemanticScope::WorkspaceScope { root }, Some(fs_root)) => {
                     RuffSemanticProvider::workspace_scope_with_fs(root.clone(), fs_root)
                 }
             })),
+            // Rust: rust-analyzer reads the Cargo project from disk, so a
+            // virtual filesystem has no Rust analysis.
+            "rust" | "rs" => match (&config.scope, config.fs_root) {
+                (SemanticScope::FileScope, None) => {
+                    Some(Arc::new(RaSemanticProvider::file_scope()))
+                }
+                (SemanticScope::WorkspaceScope { root }, None) => {
+                    Some(Arc::new(RaSemanticProvider::workspace_scope(root.clone())))
+                }
+                (_, Some(_)) => {
+                    log::debug!("Rust semantic analysis needs the real filesystem");
+                    None
+                }
+            },
             // Languages without semantic support
             "css" | "html" | "json" | "yaml" | "markdown" | "md" => None,
             // Unknown languages - no semantic support
@@ -107,6 +128,8 @@ impl SemanticFactory {
                 | "cjs"
                 | "python"
                 | "py"
+                | "rust"
+                | "rs"
         )
     }
 }

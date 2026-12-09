@@ -7,6 +7,8 @@
 //   `yesNo`, `choice`, `number` and `list` build its questions; they are
 //   plain data and work anywhere.
 //
+// - `generate` asks the engine's LLM client for text (it was `codemod/llm`).
+//
 // A run whose workflow calls `ask` sends files to the model, so it needs
 // `--allow-ai` (or a yes when asked) and a key. Importing only `agent` or the
 // question builders needs neither.
@@ -309,4 +311,29 @@ declare module "codemod:ai" {
    * @experimental
    */
   export function agent(prompt: string, options?: AgentOptions): Task<AgentResult>;
+
+  /** What `generate` asks for. @experimental */
+  export interface LlmRequest {
+    prompt: string;
+    systemPrompt?: string;
+    outputSchema?: Record<string, unknown> | boolean;
+    maxTokens?: number;
+  }
+
+  /** What `generate` answers. @experimental */
+  export interface LlmResponse {
+    output: string;
+  }
+
+  /**
+   * Generate text through the engine-owned LLM client. It was `generate`
+   * of `codemod/llm`.
+   *
+   * Provider credentials and model selection come from the engine. The engine
+   * records provider-reported usage automatically; codemods never submit usage
+   * telemetry themselves. It needs the `fetch` capability, and works inside
+   * steps and callbacks only.
+   * @experimental
+   */
+  export function generate(request: LlmRequest): Promise<LlmResponse>;
 }

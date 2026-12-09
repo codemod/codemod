@@ -11,6 +11,9 @@
     "crates/cli/npm/tests/snapshots/stable-api.d.ts",
     "packages/jssg-types/src/**",
     "crates/codemod-sandbox/src/ast_grep/builders/tables/**",
-    "schemas/*.json"
+    "schemas/*.json",
+    "crates/codemod-sandbox/src/ast_edit/grammars/*.json",
+    "crates/codemod-sandbox/tests/integration/semantic/fixtures/javascript/codemods/*/expected/**",
+    "crates/codemod-sandbox/tests/integration/semantic/fixtures/typescript/side_effect_barrel/src/leading.ts"
   ]
 }

@@ -1,7 +1,12 @@
 //! Core trait for semantic analysis providers.
 
-use crate::{ByteRange, DefinitionOptions, DefinitionResult, ReferencesResult, SemanticResult};
-use std::path::Path;
+use crate::{
+    ByteRange, CallGraphOptions, CallGraphResult, DefinitionOptions, DefinitionResult, EntryPoint,
+    EntryPointRule, FlowOptions, FlowResult, FunctionEntryPoints, Import, ImportersResult,
+    MutationOptions, MutationsResult, ReferencesResult, SemanticError, SemanticResult,
+    SpecifierOptions,
+};
+use std::path::{Path, PathBuf};
 
 /// Provider mode determines the analysis strategy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -97,6 +102,150 @@ pub trait SemanticProvider: Send + Sync {
     /// * `Err(e)` - An error occurred during lookup
     fn get_type(&self, file_path: &Path, range: ByteRange) -> SemanticResult<Option<String>>;
 
+    /// Follow the value at the given byte range through the value-flow graph:
+    /// backward to what it depends on, or forward to where it goes.
+    ///
+    /// The default is an empty result, for providers without data-flow analysis.
+    fn get_data_flow(
+        &self,
+        _file_path: &Path,
+        _range: ByteRange,
+        _options: FlowOptions,
+    ) -> SemanticResult<FlowResult> {
+        Ok(FlowResult::default())
+    }
+
+    /// Walk the call graph from the function (or call) at the given byte range.
+    ///
+    /// The default is an empty result, for providers without a call graph.
+    fn get_call_graph(
+        &self,
+        _file_path: &Path,
+        _range: ByteRange,
+        _options: CallGraphOptions,
+    ) -> SemanticResult<CallGraphResult> {
+        Ok(CallGraphResult::default())
+    }
+
+    /// A hint that call-graph questions about these files come next (a
+    /// crawl's next level), so a provider can get ready for them together.
+    /// Answers must not depend on it. The default does nothing.
+    fn prepare(&self, _files: &[PathBuf]) {}
+
+    /// Find the places that change the binding at the given byte range, or
+    /// the value it holds.
+    ///
+    /// The default is an empty result, for providers without mutation analysis.
+    fn get_mutations(
+        &self,
+        _file_path: &Path,
+        _range: ByteRange,
+        _options: MutationOptions,
+    ) -> SemanticResult<MutationsResult> {
+        Ok(MutationsResult::default())
+    }
+
+    /// Resolve `specifier` the way an import in `from_file` would: tsconfig
+    /// `paths` (with `extends`), workspace packages, `node_modules`, index
+    /// files and extensions. `Ok(None)` when it does not resolve.
+    ///
+    /// The default is an `Unsupported` error, for providers without module
+    /// resolution.
+    fn resolve_module(
+        &self,
+        _from_file: &Path,
+        _specifier: &str,
+    ) -> SemanticResult<Option<PathBuf>> {
+        Err(unsupported("resolveModule"))
+    }
+
+    /// What `export_name` (`"default"` for the default export) of the module
+    /// at `module_path` lands on, following re-exports. `Ok(None)` when the
+    /// module does not export the name.
+    ///
+    /// The default is an `Unsupported` error.
+    fn resolve_export(
+        &self,
+        _module_path: &Path,
+        _export_name: &str,
+    ) -> SemanticResult<Option<DefinitionResult>> {
+        Err(unsupported("resolveExport"))
+    }
+
+    /// A specifier that an import in `from_file` can use to reach `target`,
+    /// checked by resolving it. `Ok(None)` when none is found.
+    ///
+    /// The default is an `Unsupported` error.
+    fn specifier_for(
+        &self,
+        _from_file: &Path,
+        _target: &Path,
+        _options: &SpecifierOptions,
+    ) -> SemanticResult<Option<String>> {
+        Err(unsupported("specifierFor"))
+    }
+
+    /// Every place in the workspace that refers to the module at `target`:
+    /// static imports and re-exports, `require`, `import()`, and test mocks
+    /// (`jest.mock`, `vi.importActual`, ...), each resolved to check it
+    /// reaches `target`.
+    ///
+    /// The default is an `Unsupported` error.
+    fn importers(&self, _target: &Path) -> SemanticResult<ImportersResult> {
+        Err(unsupported("importers"))
+    }
+
+    /// The workspace modules `file` refers to, the same references
+    /// `importers` finds from the other end: one per statement or call and
+    /// module, in source order. Modules outside the workspace (installed
+    /// packages) are left out.
+    ///
+    /// The default is an `Unsupported` error.
+    fn imports(&self, _file: &Path) -> SemanticResult<Vec<Import>> {
+        Err(unsupported("imports"))
+    }
+
+    /// The specifiers other packages can import `file` with: its package's
+    /// name and `exports` subpaths that resolve to it. Empty when the file
+    /// is not part of its package's public API (or not in a named package).
+    ///
+    /// The default is an `Unsupported` error.
+    fn public_specifiers(&self, _file: &Path) -> SemanticResult<Vec<String>> {
+        Err(unsupported("publicSpecifiers"))
+    }
+
+    /// Rules from `entryPoints(lang, { rules })`: functions
+    /// they match count as entry points, besides the package's exports.
+    ///
+    /// The default ignores them, for providers without entry points.
+    fn set_entry_point_rules(&self, _rules: Vec<EntryPointRule>) {}
+
+    /// The rules [`Self::set_entry_point_rules`] last set; empty by default.
+    fn entry_point_rules(&self) -> Vec<EntryPointRule> {
+        Vec::new()
+    }
+
+    /// Why the function at the given byte range is called from outside the
+    /// workspace's code: its package exports it, or a rule declares it.
+    /// Empty when neither applies.
+    ///
+    /// The default is an `Unsupported` error.
+    fn get_entry_points(
+        &self,
+        _file_path: &Path,
+        _range: ByteRange,
+    ) -> SemanticResult<Vec<EntryPoint>> {
+        Err(no_call_graph("entryPoints"))
+    }
+
+    /// Every function in the workspace that is called from outside its
+    /// code, for files of `language`, in file and range order.
+    ///
+    /// The default is an `Unsupported` error.
+    fn list_entry_points(&self, _language: &str) -> SemanticResult<Vec<FunctionEntryPoints>> {
+        Err(no_call_graph("entryPoints"))
+    }
+
     /// Notify the provider that a file has been processed.
     ///
     /// This is called after each file is processed during codemod execution.
@@ -108,6 +257,18 @@ pub trait SemanticProvider: Send + Sync {
     /// * `file_path` - Path to the processed file
     /// * `content` - The source content of the file
     fn notify_file_processed(&self, file_path: &Path, content: &str) -> SemanticResult<()>;
+
+    /// The text of `file_path` this provider answers about: the file as it
+    /// was when the step started, pinned on first read or by
+    /// [`Self::notify_file_processed`]. A root whose text differs was edited
+    /// in this step, and queries on it throw instead of mapping offsets into
+    /// the wrong text.
+    ///
+    /// The default is `None`: the provider keeps no snapshot, and nothing is
+    /// checked.
+    fn snapshot_content(&self, _file_path: &Path) -> Option<std::sync::Arc<str>> {
+        None
+    }
 
     /// Check if this provider supports the given language.
     ///
@@ -122,4 +283,18 @@ pub trait SemanticProvider: Send + Sync {
 
     /// Get the current provider mode.
     fn mode(&self) -> ProviderMode;
+}
+
+fn unsupported(operation: &str) -> SemanticError {
+    SemanticError::Unsupported {
+        operation: operation.to_string(),
+        reason: "this language's semantic provider does not resolve modules".to_string(),
+    }
+}
+
+fn no_call_graph(operation: &str) -> SemanticError {
+    SemanticError::Unsupported {
+        operation: operation.to_string(),
+        reason: "this provider has no workspace call graph".to_string(),
+    }
 }

@@ -1,27 +1,19 @@
+/**
+ * Codemod 1.x's `codemod:llm`, which 1.x jssg transforms still import: the
+ * CLI keeps it for them.
+ *
+ * @deprecated `generate` moved to `codemod/ai`: `import { generate } from "codemod/ai"`.
+ */
 declare module "codemod:llm" {
-  /** @experimental */
-  export interface LlmRequest {
-    prompt: string;
-    systemPrompt?: string;
-    outputSchema?: Record<string, unknown> | boolean;
-    maxTokens?: number;
-  }
+  import type { LlmRequest, LlmResponse } from "codemod:ai";
 
-  /** @experimental */
-  export interface LlmResponse {
-    output: string;
-  }
+  export type { LlmRequest, LlmResponse };
 
   /**
-   * Generate text through the engine-owned LLM client.
-   *
-   * Provider credentials and model selection come from the engine. The engine
-   * records provider-reported usage automatically; codemods never submit usage
-   * telemetry themselves. The codemod must declare the `fetch` capability.
-   * @experimental
+   * @deprecated Moved to `codemod/ai`: `import { generate } from "codemod/ai"`.
    */
   export function generate(request: LlmRequest): Promise<LlmResponse>;
 
-  /** @experimental */
+  /** @deprecated Moved to `codemod/ai`: `import { generate } from "codemod/ai"`. */
   export default generate;
 }

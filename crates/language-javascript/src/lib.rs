@@ -38,15 +38,29 @@
 //! ```
 
 mod accurate;
+#[cfg(test)]
+mod bench;
 mod cache;
+#[cfg(test)]
+mod corpus_metric;
+mod dataflow;
 mod error;
+mod flow_query;
 mod lightweight;
+mod members;
 mod oxc_adapter;
+#[cfg(test)]
+mod property_flow_tests;
 mod provider;
+mod ts_api;
 mod vfs_fs;
+mod workspace_packages;
+#[cfg(test)]
+mod wrapper_flow;
 
 pub use accurate::WorkspaceWalker;
 pub use error::JsSemanticError;
+pub use language_flow::query::at_call_site;
 pub use provider::OxcSemanticProvider;
 
 // Re-export core types for convenience

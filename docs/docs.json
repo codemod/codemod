@@ -21,130 +21,172 @@
     "drilldown": true
   },
   "navigation": {
-    "dropdowns": [
+    "tabs": [
       {
-        "dropdown": "Getting Started",
-        "icon": "book",
-        "description": "Get started with Codemod",
+        "tab": "Learn",
+        "icon": "book-open",
         "groups": [
           {
-            "group": "First steps",
+            "group": "1 · Start",
             "pages": [
-              "introduction"
-            ]
-          },
-          {
-            "group": "Community",
-            "pages": [
+              "ia/d/start",
+              "introduction",
+              "community/cli/install",
               "community/oss-quickstart",
-              {
-                "group": "CLI",
-                "root": "community/cli",
-                "pages": [
-                  "community/cli/install",
-                  "community/cli/update",
-                  "community/cli/telemetry",
-                  "community/cli/reference"
-                ]
-              },
-              {
-                "group": "Workflows",
-                "root": "community/workflows",
-                "pages": [
-                  {
-                    "group": "Tutorials",
-                    "pages": [
-                      "community/workflows/tutorials/first-workflow",
-                      "community/workflows/getting-started",
-                      "community/workflows/tutorials/approvals-and-ci",
-                      "community/workflows/tutorials/reports",
-                      "community/workflows/tutorials/semantic-rename"
-                    ]
-                  },
-                  {
-                    "group": "Authoring",
-                    "pages": [
-                      "community/workflows/reference",
-                      "community/workflows/testing",
-                      "community/workflows/package"
-                    ]
-                  },
-                  {
-                    "group": "Running and automation",
-                    "pages": [
-                      "community/workflows/ci-and-agents",
-                      "community/workflows/exit-codes",
-                      "community/workflows/control"
-                    ]
-                  },
-                  {
-                    "group": "Migration and legacy",
-                    "pages": [
-                      "community/workflows/upgrade-from-1x",
-                      "community/workflows/migrate",
-                      "community/workflows/tutorials/upgrade-a-1x-package",
-                      "community/workflows/yaml",
-                      "community/workflows/changelog"
-                    ]
-                  },
-                  {
-                    "group": "Advanced",
-                    "pages": [
-                      "community/workflows/sharding",
-                      "community/workflows/dependencies",
-                      "community/workflows/node",
-                      "community/workflows/ai-harness-rig"
-                    ]
-                  }
-                ]
-              },
-              {
-                "group": "JSSG",
-                "root": "community/jssg",
-                "pages": [
-                  "community/jssg/reference",
-                  "community/jssg/security",
-                  "community/jssg/semantic-analysis",
-                  {
-                    "group": "Utilities",
-                    "root": "community/jssg/utils",
-                    "pages": [
-                      "community/jssg/utils/javascript",
-                      "community/jssg/utils/java",
-                      "community/jssg/utils/xml"
-                    ]
-                  },
-                  "community/jssg/testing",
-                  "community/jssg/metrics",
-                  {
-                    "group": "Advanced Topics",
-                    "root": "community/jssg/advanced",
-                    "pages": [
-                      "community/jssg/advanced/transforms",
-                      "community/jssg/advanced/workflow",
-                      "community/jssg/advanced/multi-file",
-                      "community/jssg/advanced/performance"
-                    ]
-                  }
-                ]
-              },
-              "community/model-context-protocol",
-              "community/proxy",
-              "community/publishing",
               "community/oss"
             ]
           },
           {
-            "group": "Enterprise",
+            "group": "2 · Write",
             "pages": [
+              "ia/d/write",
+              {
+                "group": "Workflows",
+                "root": "community/workflows",
+                "pages": [
+                  "community/workflows/tutorials/first-workflow",
+                  "community/workflows/getting-started",
+                  "community/workflows/reference",
+                  "community/workflows/tutorials/reports"
+                ]
+              },
+              {
+                "group": "JSSG transforms",
+                "root": "community/jssg",
+                "pages": [
+                  "community/jssg/syntax-tree",
+                  "community/jssg/structured-editing",
+                  "community/jssg/advanced/transforms",
+                  "community/jssg/advanced/workflow",
+                  "community/jssg/metrics"
+                ]
+              },
+              {
+                "group": "Testing",
+                "pages": [
+                  "community/jssg/testing",
+                  {
+                    "group": "Workflow tests",
+                    "tag": "Experimental",
+                    "pages": [
+                      "community/workflows/testing"
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "group": "3 · Understand",
+            "pages": [
+              "ia/d/understand",
+              {
+                "group": "Semantic Analysis",
+                "tag": "Experimental",
+                "pages": [
+                  "community/jssg/semantic/overview",
+                  "community/jssg/semantic/symbols",
+                  "community/jssg/semantic/types",
+                  "community/jssg/semantic/data-flow",
+                  "community/jssg/semantic/call-graph",
+                  "community/jssg/semantic/entry-points",
+                  "community/jssg/semantic/joins",
+                  "community/workflows/tutorials/semantic-rename"
+                ]
+              }
+            ]
+          },
+          {
+            "group": "4 · Scale",
+            "pages": [
+              "ia/d/scale",
+              {
+                "group": "Bigger transforms",
+                "root": "community/jssg/advanced",
+                "pages": [
+                  "community/jssg/advanced/multi-file",
+                  "community/jssg/advanced/performance"
+                ]
+              },
+              {
+                "group": "Large repos and hosts",
+                "tag": "Experimental",
+                "pages": [
+                  "community/workflows/dependencies",
+                  "community/workflows/sharding",
+                  "community/workflows/node"
+                ]
+              },
+              {
+                "group": "Automation",
+                "pages": [
+                  "community/workflows/ci-and-agents",
+                  "community/workflows/tutorials/approvals-and-ci",
+                  "community/workflows/control",
+                  "community/workflows/exit-codes"
+                ]
+              }
+            ]
+          },
+          {
+            "group": "5 · Ship",
+            "pages": [
+              "ia/d/ship",
+              "community/workflows/package",
+              "community/publishing",
+              "enterprise/registry",
+              {
+                "group": "Upgrade from 1.x",
+                "pages": [
+                  "community/workflows/upgrade-from-1x",
+                  "community/workflows/migrate",
+                  "community/workflows/tutorials/upgrade-a-1x-package"
+                ]
+              },
+              {
+                "group": "Migration guides",
+                "root": "guides/introduction",
+                "pages": [
+                  "guides/migrations/react-18-19",
+                  "guides/migrations/nuxt-3-4",
+                  "guides/migrations/zod-3-4",
+                  "guides/migrations/msw-v1-v2",
+                  "guides/migrations/pnpm-catalog",
+                  "guides/external-links/radix-reka",
+                  "guides/external-links/fastify-v3-v4",
+                  "guides/external-links/meteor-v2-v3",
+                  "guides/external-links/valibot"
+                ]
+              }
+            ]
+          },
+          {
+            "group": "6 · Agents",
+            "pages": [
+              "ia/d/agents",
+              "community/model-context-protocol",
+              {
+                "group": "Agent tools",
+                "tag": "Experimental",
+                "pages": [
+                  "community/workflows/ai-harness-rig",
+                  "community/proxy"
+                ]
+              }
+            ]
+          },
+          {
+            "group": "7 · Platform",
+            "pages": [
+              "ia/d/platform",
               "enterprise/quickstart",
               "enterprise/codemod-agent",
               "enterprise/grep",
               "enterprise/codemod-mcp",
               {
-                "icon": "chart-simple",
                 "group": "Insights",
                 "root": "enterprise/insights",
+                "icon": "chart-simple",
                 "pages": [
                   "enterprise/insights/jssg-queries",
                   "enterprise/insights/ast-grep-queries",
@@ -157,10 +199,9 @@
               "enterprise/automations",
               "enterprise/network-access",
               "enterprise/codemod-studio",
-              "enterprise/registry",
               {
-                "icon": "plug",
                 "group": "Integrations",
+                "icon": "plug",
                 "pages": [
                   "enterprise/integrations/github",
                   "enterprise/integrations/gitlab",
@@ -169,38 +210,56 @@
                 ]
               }
             ]
-          },
-          {
-            "group": "Other Resources",
-            "pages": [
-              "changelog"
-            ]
           }
         ]
       },
       {
-        "dropdown": "Guides",
-        "icon": "chalkboard",
-        "description": "Learn more with hands-on guides.",
+        "tab": "Reference",
+        "icon": "code",
         "groups": [
           {
-            "group": "Guides & Examples",
+            "group": "Reference",
             "pages": [
-              "guides/introduction"
+              "ia/d/reference"
             ]
           },
           {
-            "group": "Migrations",
+            "group": "CLI",
+            "root": "community/cli",
             "pages": [
-              "guides/migrations/react-18-19",
-              "guides/migrations/nuxt-3-4",
-              "guides/migrations/zod-3-4",
-              "guides/migrations/msw-v1-v2",
-              "guides/migrations/pnpm-catalog",
-              "guides/external-links/radix-reka",
-              "guides/external-links/fastify-v3-v4",
-              "guides/external-links/meteor-v2-v3",
-              "guides/external-links/valibot"
+              "community/cli/reference",
+              "community/cli/update",
+              "community/cli/telemetry"
+            ]
+          },
+          {
+            "group": "JSSG",
+            "pages": [
+              "community/jssg/api-reference",
+              {
+                "group": "Utilities",
+                "root": "community/jssg/utils",
+                "pages": [
+                  "community/jssg/utils/core",
+                  "community/jssg/utils/javascript",
+                  "community/jssg/utils/java",
+                  "community/jssg/utils/xml"
+                ]
+              },
+              "community/jssg/security"
+            ]
+          },
+          {
+            "group": "Workflows",
+            "pages": [
+              "community/workflows/yaml"
+            ]
+          },
+          {
+            "group": "Changelogs",
+            "root": "changelog",
+            "pages": [
+              "community/workflows/changelog"
             ]
           }
         ]
@@ -232,6 +291,38 @@
     }
   },
   "redirects": [
+    {
+      "source": "/community/jssg/semantic-analysis",
+      "destination": "/community/jssg/semantic/overview"
+    },
+    {
+      "source": "/community/jssg/semantic-analysis.md",
+      "destination": "/community/jssg/semantic/overview.md"
+    },
+    {
+      "source": "/community/jssg/dataflow",
+      "destination": "/community/jssg/semantic/data-flow"
+    },
+    {
+      "source": "/community/jssg/dataflow.md",
+      "destination": "/community/jssg/semantic/data-flow.md"
+    },
+    {
+      "source": "/community/jssg/ast-edit",
+      "destination": "/community/jssg/structured-editing"
+    },
+    {
+      "source": "/community/jssg/ast-edit.md",
+      "destination": "/community/jssg/structured-editing.md"
+    },
+    {
+      "source": "/community/jssg/reference",
+      "destination": "/community/jssg/syntax-tree"
+    },
+    {
+      "source": "/community/jssg/reference.md",
+      "destination": "/community/jssg/syntax-tree.md"
+    },
     {
       "source": "/first-steps/introduction",
       "destination": "/introduction"
@@ -354,11 +445,11 @@
     },
     {
       "source": "/jssg/reference",
-      "destination": "/community/jssg/reference"
+      "destination": "/community/jssg/syntax-tree"
     },
     {
       "source": "/jssg/reference.md",
-      "destination": "/community/jssg/reference.md"
+      "destination": "/community/jssg/syntax-tree.md"
     },
     {
       "source": "/jssg/security",
@@ -370,11 +461,11 @@
     },
     {
       "source": "/jssg/semantic-analysis",
-      "destination": "/community/jssg/semantic-analysis"
+      "destination": "/community/jssg/semantic/overview"
     },
     {
       "source": "/jssg/semantic-analysis.md",
-      "destination": "/community/jssg/semantic-analysis.md"
+      "destination": "/community/jssg/semantic/overview.md"
     },
     {
       "source": "/jssg/advanced",

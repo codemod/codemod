@@ -236,6 +236,7 @@ enum Message {
     Event(Event),
     Approval(Approval, Sender<Decision>),
     Agent(Vec<AgentChoice>, Sender<Option<String>>),
+    Choice(String, Vec<String>, Sender<Option<String>>),
     /// The approval asked last is no longer waited for: its step was
     /// stopped from elsewhere (`workflow cancel` in another terminal).
     Withdrawn,
@@ -260,6 +261,32 @@ struct ScreenInteraction {
 impl Interaction for ScreenInteraction {
     fn is_interactive(&self) -> bool {
         true
+    }
+
+    /// Like an approval, a choice stops waiting once its step is stopped
+    /// (its timeout, or `workflow cancel` from another terminal): unanswered,
+    /// and taken off the screen.
+    fn choose(&self, ask: &Ask, message: &str, options: &[String]) -> Option<String> {
+        let _guard = self.asking.lock().unwrap_or_else(|e| e.into_inner());
+        let (reply, answer) = std::sync::mpsc::channel();
+        self.messages
+            .send(Message::Choice(
+                message.to_string(),
+                options.to_vec(),
+                reply,
+            ))
+            .ok()?;
+        loop {
+            match answer.recv_timeout(std::time::Duration::from_millis(200)) {
+                Ok(choice) => return choice,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) if !ask.stopped() => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    let _ = self.messages.send(Message::Withdrawn);
+                    return None;
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return None,
+            }
+        }
     }
 
     fn ask(&self, ask: &Ask, approval: &Approval) -> Decision {
@@ -613,6 +640,13 @@ fn receive(view: &mut RunView, summary: &Summary, message: Message) {
                 view.ask_agent(choices, reply);
             }
         }
+        Message::Choice(question, options, reply) => {
+            if view.stopping {
+                let _ = reply.send(None);
+            } else {
+                view.ask_choice(question, options, reply);
+            }
+        }
         Message::Withdrawn => view.withdraw_approval(),
     }
 }
@@ -792,5 +826,36 @@ mod withdraw_tests {
         assert_eq!(decision, Decision::Deferred);
         let (_shown, next) = screen.join().unwrap();
         assert!(matches!(next, Some(Message::Withdrawn)));
+    }
+
+    /// A choice stops waiting the same way: no answer, taken off the screen.
+    #[test]
+    fn a_choice_stops_waiting_when_its_step_is_stopped() {
+        let (sender, mut messages) = unbounded_channel();
+        let interaction = ScreenInteraction {
+            messages: sender,
+            approvals: crate::control::Approvals::default(),
+            asking: Mutex::new(()),
+        };
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = Arc::clone(&stop);
+        let screen = std::thread::spawn(move || {
+            let shown = messages.blocking_recv();
+            assert!(matches!(shown, Some(Message::Choice(..))));
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            messages.blocking_recv()
+        });
+        let choice = interaction.choose(
+            &Ask {
+                id: "choice:1".into(),
+                step: Some("1".into()),
+                stop: Some(stop),
+                trusted: false,
+            },
+            "Which one?",
+            &["a".into(), "b".into()],
+        );
+        assert_eq!(choice, None);
+        assert!(matches!(screen.join().unwrap(), Some(Message::Withdrawn)));
     }
 }

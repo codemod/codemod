@@ -1,0 +1,61 @@
+---
+title: "Types"
+description: "Ask the type of an expression with types(lang).typeOf, and how types resolve method calls, in JSSG codemods."
+---
+
+What type is this expression, and which method does `x.m()` run? `types(lang).typeOf` answers the first; the [call graph](/community/jssg/semantic/call-graph) uses the same types to resolve method calls. Python and Rust types are covered under [Python](/community/jssg/semantic/overview#python) and [Rust](/community/jssg/semantic/overview#rust).
+
+## The TypeScript 7 checker
+
+Values alone can't resolve `repo.save()` when `repo` is a parameter, a context object or a call
+result. With types on, the TypeScript 7 checker answers instead (experimental):
+
+- `callees` and `callers` follow `x.m()` by the type of `x`, marked `via: "type"`. For an
+  interface or property-signature member, the edge goes to every class member or object property
+  that implements it (up to 16; past that the call stays unresolved).
+- `types(lang).typeOf.get(node)` is the type as the checker prints it: `"UserRepo"`,
+  `"{ id: string; }"`. It is `undefined` with types off, and for a type with a part the checker
+  could not work out (`Unknown`, `Any` or `any`, as in `Unknown & ~None` or
+  `Record<string, any>`): such a type rules nothing in or out. `typeOf.get(node, { partial: true })`
+  gives it anyway.
+
+Turn them on by importing `types` from `codemod/semantic` in the code that uses them. That also turns on workspace analysis:
+
+```ts
+import { types } from "codemod/semantic";
+
+const { typeOf } = types("typescript");
+forEachFile({ include: "src/**/*.{ts,tsx}" }, (file) => {
+  // typeOf.get(node) and via: "type" call edges answer here
+});
+```
+
+Importing `types` is the only switch: a transform run from `workflow.yaml` turns the checker on the
+same way. The old selector option `semanticAnalysis: { types: "ts7" }` is ignored.
+
+What types need:
+
+| Need | Why |
+| --- | --- |
+| `typescript@7.0.x` in the target's `node_modules`, or `CODEMOD_TS_API` set to its `tsc` binary (`node_modules/@typescript/typescript-<os>-<arch>/lib/tsc`) | The checker. Other versions are not used: its protocol changes between minors. `CODEMOD_TS_API=off` turns types off everywhere |
+| The target's dependencies installed (`node_modules` present), from a full install that runs before this step | Without them, everything from a library is `any` and calls on it stay unresolved. Measured: 7.6% of all calls resolved through types in a repository with dependencies installed, 1.2% across repositories without |
+| A tsconfig (or jsconfig with `allowJs`) | The checker uses the nearest one; files outside any get default options. JSDoc types work in `.js` files |
+
+Types follow [the same rule as every answer](/community/jssg/semantic/overview#answers-describe-the-workspace-when-the-step-started):
+the checker sees the files as they were when the step started, including earlier steps' edits in a
+dry run. They cost a side process (about 200–350 MB of memory) and a few seconds on a large
+workspace, the first time a query needs them.
+
+### Resolve an inherited method at a particular call
+
+In JavaScript and TypeScript, pass `{ from: call }` to `callees.get`, `definition.get`, or
+`returns.get` to query inside the instance method invoked by that call. For example, if
+`new Child().run()` uses `Base.run`, ask `callees.get(innerCall, { from: childRunCall })` for
+`this.make()` inside `Base.run`. The lookup can select `Child.make`, and follow what it returns
+when resolving a member of `this.make()`'s result.
+
+Use the actual call expression, not the method declaration. The receiver must be traceable to a
+single `new` expression, directly or through a local binding. Without that evidence, the lookup
+uses the normal context-free analysis. An override on one subclass does not apply to calls on
+another subclass, or to the method body queried on its own. This option doesn't supply definitions
+for external APIs whose source or declarations aren't available.
