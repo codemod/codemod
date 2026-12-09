@@ -141,6 +141,10 @@ Object fields:
 
 Files are selected as `astGrep` selects them: `.gitignore` is respected, hidden files and directories (`.github/`) are included, and a `language` means the same extensions for both (`"typescript"` also takes `.js` files, which that parser reads, and `"tsx"` takes `.ts` and `.js` files as well as `.tsx` and `.jsx`). A selector is plain data, so you can reuse and refine it: `{ ...sources, containing: "moment" }`.
 
+<Warning>
+`parse(file)` parses with the selector's `language` before it looks at the file's extension, so `{ language: "tsx" }` (or `targets.languages: [tsx]` in `codemod.yaml`) parses `.ts` files as TSX. TSX reads an old-style cast (`<Foo>bar`) as the start of JSX, and the rest of the file can end up in an `ERROR` node, so `findAll({ rule: { kind: "call_expression" } })` misses calls a TypeScript parse finds. To parse each file by its extension, leave `language` out and select with globs (`include: ["**/*.ts", "**/*.tsx"]`), or pass the language per file: `parse(file, { language: file.path.endsWith(".tsx") ? "tsx" : "typescript" })`. Semantic lookups, `crawl` and the nodes `callers()` and `callees()` return always parse a file by its extension.
+</Warning>
+
 ### The file object
 
 | Member | Meaning |
