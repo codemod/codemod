@@ -583,7 +583,7 @@ for (const mock of root.root().findAll("jest.mock($SOURCE, $$$)")) {
 import { parseTypeErrors, newTypeErrors, typeErrorCauses } from "@jssg/utils/javascript/typecheck";
 ```
 
-For codemods that move or remove files: run the project's checker before and after in workflow `shell` steps, keep the errors the codemod introduced, and find the file change behind each. See [the workflow pattern](/community/jssg/dataflow#type-check-gate).
+For codemods that move or remove files: run the project's checker before and after in workflow `shell` steps, keep the errors the codemod introduced, and find the file change behind each. See [the workflow pattern](/community/jssg/semantic/symbols#type-check-gate).
 
 ## `parseTypeErrors`
 

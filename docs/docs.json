@@ -102,17 +102,23 @@
                 "group": "JSSG",
                 "root": "community/jssg",
                 "pages": [
-                  "community/jssg/reference",
+                  "community/jssg/api-reference",
+                  "community/jssg/syntax-tree",
                   "community/jssg/security",
                   {
                     "group": "Semantic Analysis",
                     "tag": "Experimental",
                     "pages": [
-                      "community/jssg/semantic-analysis",
-                      "community/jssg/dataflow"
+                      "community/jssg/semantic/overview",
+                      "community/jssg/semantic/symbols",
+                      "community/jssg/semantic/types",
+                      "community/jssg/semantic/data-flow",
+                      "community/jssg/semantic/call-graph",
+                      "community/jssg/semantic/entry-points",
+                      "community/jssg/semantic/joins"
                     ]
                   },
-                  "community/jssg/ast-edit",
+                  "community/jssg/structured-editing",
                   {
                     "group": "Utilities",
                     "root": "community/jssg/utils",
@@ -242,6 +248,38 @@
   },
   "redirects": [
     {
+      "source": "/community/jssg/semantic-analysis",
+      "destination": "/community/jssg/semantic/overview"
+    },
+    {
+      "source": "/community/jssg/semantic-analysis.md",
+      "destination": "/community/jssg/semantic/overview.md"
+    },
+    {
+      "source": "/community/jssg/dataflow",
+      "destination": "/community/jssg/semantic/data-flow"
+    },
+    {
+      "source": "/community/jssg/dataflow.md",
+      "destination": "/community/jssg/semantic/data-flow.md"
+    },
+    {
+      "source": "/community/jssg/ast-edit",
+      "destination": "/community/jssg/structured-editing"
+    },
+    {
+      "source": "/community/jssg/ast-edit.md",
+      "destination": "/community/jssg/structured-editing.md"
+    },
+    {
+      "source": "/community/jssg/reference",
+      "destination": "/community/jssg/syntax-tree"
+    },
+    {
+      "source": "/community/jssg/reference.md",
+      "destination": "/community/jssg/syntax-tree.md"
+    },
+    {
       "source": "/first-steps/introduction",
       "destination": "/introduction"
     },
@@ -363,11 +401,11 @@
     },
     {
       "source": "/jssg/reference",
-      "destination": "/community/jssg/reference"
+      "destination": "/community/jssg/syntax-tree"
     },
     {
       "source": "/jssg/reference.md",
-      "destination": "/community/jssg/reference.md"
+      "destination": "/community/jssg/syntax-tree.md"
     },
     {
       "source": "/jssg/security",
@@ -379,11 +417,11 @@
     },
     {
       "source": "/jssg/semantic-analysis",
-      "destination": "/community/jssg/semantic-analysis"
+      "destination": "/community/jssg/semantic/overview"
     },
     {
       "source": "/jssg/semantic-analysis.md",
-      "destination": "/community/jssg/semantic-analysis.md"
+      "destination": "/community/jssg/semantic/overview.md"
     },
     {
       "source": "/jssg/advanced",

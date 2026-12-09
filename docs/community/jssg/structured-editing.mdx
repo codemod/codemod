@@ -1,5 +1,5 @@
 ---
-title: "ast-edit"
+title: "Structured Editing"
 description: "Write edits as templates in any language the engine parses, with nodes from root.builder: nested edits compose, and the code stays valid where it goes."
 ---
 
@@ -79,7 +79,7 @@ Run with `--verbose` to see each fix-up and the template line that caused it.
 
 ## Built nodes
 
-Build nodes with [`root.builder`](/community/jssg/reference#building-nodes) from `codemod/ast-grep`;
+Build nodes with [`root.builder`](/community/jssg/syntax-tree#building-nodes) from `codemod/ast-grep`;
 there is no second builder API here. A built node goes anywhere a string does: as the value of
 `replace`, `insertBefore` and `insertAfter`, in a template hole, or in a list.
 
@@ -117,7 +117,7 @@ already). JavaScript, TypeScript, Python and Rust.
   workflow.ts:12)`.
 - **Every write is checked**: text that adds a syntax error fails that file, naming the error's line
   and column, and the template that wrote it when one did. See
-  [commitEdits](/community/jssg/reference#editing-methods).
+  [commitEdits](/community/jssg/syntax-tree#editing-methods).
 
 ## Edited roots
 
