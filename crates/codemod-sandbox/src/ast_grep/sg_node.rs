@@ -446,37 +446,57 @@ impl<'js> SgRootRjs<'js> {
         {
             let program = self.inner.grep.root();
             for statement in program.children() {
-                match statement.kind().as_ref() {
-                    "import_statement"
-                        if !statement.children().any(|c| c.kind() == "import_clause") =>
-                    {
-                        return Ok(true);
-                    }
-                    "expression_statement" => {
-                        let writes_member = statement.dfs().any(|n| {
-                            matches!(
-                                n.kind().as_ref(),
-                                "assignment_expression"
-                                    | "augmented_assignment_expression"
-                                    | "update_expression"
-                            ) && n.children().next().is_some_and(|target| {
-                                matches!(
-                                    target.kind().as_ref(),
-                                    "member_expression" | "subscript_expression"
-                                )
-                            })
-                        });
-                        if writes_member {
-                            return Ok(true);
-                        }
-                    }
-                    _ => {}
+                if statement.kind() == "import_statement"
+                    && !statement.children().any(|c| c.kind() == "import_clause")
+                {
+                    return Ok(true);
                 }
             }
-            let length = self.inner.grep.root().range().end as u32;
-            let Some(node) =
-                SgNodeRjs::node_in(&self.inner, language_core::ByteRange::new(0, length))
-            else {
+            // A write to a member anywhere the module runs on import:
+            // top-level statements and the blocks of top-level `if`, loops and
+            // `try`, but not function bodies, which run when called.
+            let deferred = |kind: &str| {
+                matches!(
+                    kind,
+                    "function_declaration"
+                        | "generator_function_declaration"
+                        | "function_expression"
+                        | "function"
+                        | "generator_function"
+                        | "arrow_function"
+                        | "method_definition"
+                )
+            };
+            let writes_member = |n: &ast_grep_core::Node<'_, TSDoc>| {
+                matches!(
+                    n.kind().as_ref(),
+                    "assignment_expression"
+                        | "augmented_assignment_expression"
+                        | "update_expression"
+                ) && n.children().next().is_some_and(|target| {
+                    matches!(
+                        target.kind().as_ref(),
+                        "member_expression" | "subscript_expression"
+                    )
+                })
+            };
+            let mut stack: Vec<_> = program.children().collect();
+            while let Some(node) = stack.pop() {
+                if deferred(node.kind().as_ref()) {
+                    continue;
+                }
+                if writes_member(&node) {
+                    return Ok(true);
+                }
+                stack.extend(node.children());
+            }
+            // The program node's own range: it starts at its first token, after
+            // leading blank lines or a byte order mark.
+            let range = program.range();
+            let Some(node) = SgNodeRjs::node_in(
+                &self.inner,
+                language_core::ByteRange::new(range.start as u32, range.end as u32),
+            ) else {
                 return Ok(false);
             };
             let calls = node.call_graph(ctx.clone(), Opt(None), true)?;

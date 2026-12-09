@@ -27,6 +27,18 @@ onFile("src/icons/Icon.ts", () => {
   });
 });
 
+onFile("src/conditional.ts", () => {
+  test("hasTopLevelEffects: true for a write inside a top-level if", (root) => {
+    equal(hasTopLevelEffects(root), true);
+  });
+});
+
+onFile("src/leading.ts", () => {
+  test("hasTopLevelEffects: true for a call after blank lines and a BOM", (root) => {
+    equal(hasTopLevelEffects(root), true);
+  });
+});
+
 onFile("src/App.ts", () => {
   test("callees of a program are the workspace functions its top level calls", (root) => {
     equal(callees(root.root()), ["direct:Icon"]);

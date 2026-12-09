@@ -49,7 +49,7 @@ jssg_test! {
     name: module_top_level_effects,
     fixture: "typescript/side_effect_barrel",
     codemod: "ts_module_effects.js",
-    targets: ["src/App.ts", "src/icons/register.ts", "src/icons/Icon.ts"],
+    targets: ["src/App.ts", "src/icons/register.ts", "src/icons/Icon.ts", "src/conditional.ts", "src/leading.ts"],
     scope: workspace,
 }
 
