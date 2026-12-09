@@ -8,6 +8,9 @@ mod plugins;
 pub mod sandbox;
 pub mod utils;
 
+/// `kind(language, kindName)`, bound the same way.
+#[cfg(feature = "native")]
+pub use ast_grep::kind;
 #[cfg(feature = "native")]
 pub use ast_grep::{
     scan_file_with_combined_scan, scan_pass, scan_pass_as, scan_rules_as,
@@ -15,8 +18,10 @@ pub use ast_grep::{
     DefaultParseLanguage, LanguageScan, MatchOutcome, ParseSemanticProvider, RuleMatch, RulePass,
     ScanPass,
 };
-/// What hosts that bind the ast-grep API themselves (the Node.js addon)
-/// share with this one.
+/// The `codemod/ast-grep` classes, written once with `codemod-bind`: this
+/// crate binds them for QuickJS, and the Node.js addon for Node-API.
+pub use ast_grep::{SgNode, SgRoot};
+/// What hosts that bind the ast-grep API themselves share with this one.
 #[cfg(feature = "native")]
 pub mod matchers {
     pub use crate::ast_grep::sg_node::splice_edits;

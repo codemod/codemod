@@ -13,20 +13,16 @@ use ast_grep_language::SupportLang;
 #[cfg(feature = "native")]
 use language_core::SemanticProvider;
 
-use rquickjs::{
-    class,
-    class::Trace,
-    methods,
-    prelude::{Opt, This},
-    Ctx, Exception, IntoJs, JsLifetime, Result, Value,
-};
-use std::marker::PhantomData;
+use codemod_bind::quickjs::QuickJs;
+use codemod_bind::{Call, Engine, Env, Error as BindError, FromJs, Kind, Result as BindResult};
+#[cfg(feature = "native")]
+use rquickjs::Ctx;
+use rquickjs::Value;
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 
-use crate::ast_grep::types::JsEdit;
-use crate::ast_grep::types::JsNodeRange;
-use crate::ast_grep::utils::convert_matcher;
+use crate::ast_grep::types::{JsEdit, JsNodeRange, JsPosition};
+use crate::ast_grep::utils::{json_matcher, JsMatcherRjs};
 
 #[cfg(all(
     not(all(feature = "wasm", target_arch = "wasm32")),
@@ -83,96 +79,85 @@ pub(crate) struct SgRootInner {
     pub(crate) transformed_file: bool,
 }
 
-#[derive(Trace, Clone)]
-#[class(rename_all = "camelCase")]
-pub struct SgRootRjs<'js> {
-    #[qjs(skip_trace)]
+/// A parsed file: `SgRoot` in JavaScript, in QuickJS and in Node.js alike.
+#[codemod_bind::class(name = "SgRoot")]
+#[derive(Clone)]
+pub struct SgRoot {
     pub(crate) inner: Arc<SgRootInner>,
-    #[qjs(skip_trace)]
-    _phantom: PhantomData<&'js ()>,
 }
 
-unsafe impl<'js> JsLifetime<'js> for SgRootRjs<'js> {
-    type Changed<'to> = SgRootRjs<'to>;
-}
-
-#[methods]
-impl<'js> SgRootRjs<'js> {
-    #[qjs(constructor)]
-    pub fn new_constructor_js(_ctx: Ctx<'_>) -> Result<Self> {
-        Err(Exception::throw_type(
-            &_ctx,
+#[codemod_bind::methods]
+impl SgRoot {
+    #[bind(constructor)]
+    fn construct() -> BindResult<Self> {
+        Err(BindError::type_error(
             "'SgRoot' is not constructible. Use 'parse(lang, src)'.",
         ))
     }
 
-    pub fn root(&self, _ctx: Ctx<'js>) -> Result<SgNodeRjs<'js>> {
-        let node = self.inner.grep.root();
-        let node_match: NodeMatch<_> = node.into();
-        let static_node_match: NodeMatch<'static, TSDoc> =
-            unsafe { std::mem::transmute(node_match) };
-        Ok(SgNodeRjs {
-            root: Arc::clone(&self.inner),
-            inner_node: static_node_match,
-            _phantom: PhantomData,
-        })
+    pub fn root(&self) -> SgNode {
+        SgNode::new(&self.inner, self.inner.grep.root())
     }
 
-    pub fn filename(&self) -> Result<String> {
-        Ok(self.inner.filename.clone().unwrap_or_default())
+    pub fn filename(&self) -> String {
+        self.inner.filename.clone().unwrap_or_default()
     }
 
-    #[qjs(rename = "relativeFilename")]
-    pub fn relative_filename(&self) -> Result<String> {
-        Ok(self
-            .inner
+    pub fn relative_filename(&self) -> String {
+        self.inner
             .relative_filename
             .clone()
-            .unwrap_or_else(|| self.inner.filename.clone().unwrap_or_default()))
+            .unwrap_or_else(|| self.inner.filename.clone().unwrap_or_default())
     }
 
-    pub fn source(&self) -> Result<String> {
-        Ok(document_source(&self.inner.grep).into_owned())
+    /// The full source text, including leading whitespace that the root
+    /// node's own text leaves out.
+    pub fn source(&self) -> String {
+        document_source(&self.inner.grep).into_owned()
+    }
+
+    /// The root's language as the builders name it; Node.js's `root.builder`
+    /// (`crates/cli/npm/src/runtime/ast-grep.mts`) reads it.
+    #[bind(name = "_language")]
+    pub fn language(&self) -> String {
+        language_name(&self.inner.grep)
     }
 
     /// Node builders for this root's language, printing in its file's style:
     /// `root.builder.functionDeclaration({ name: "f" })`. Made once per root.
-    #[qjs(get)]
-    pub fn builder(&self, this: This<Value<'js>>, ctx: Ctx<'js>) -> Result<Value<'js>> {
-        crate::ast_grep::builders::builder_for(&ctx, this.0, language_name(&self.inner.grep))
+    /// Node.js defines its own, in JavaScript.
+    #[bind(getter, raw = "quickjs")]
+    fn builder<'e>(&self, call: Call<'_, 'e, QuickJs>) -> BindResult<Value<'e>> {
+        Ok(crate::ast_grep::builders::builder_for(
+            call.cx,
+            call.this.clone(),
+            language_name(&self.inner.grep),
+        )?)
     }
 
     /// Internal JSSG compatibility diagnostic for a recovered target tree.
     #[cfg(feature = "native")]
-    #[qjs(rename = "_jssgHasSyntaxErrors")]
+    #[bind(name = "_jssgHasSyntaxErrors")]
     pub fn jssg_has_syntax_errors(&self) -> bool {
         self.inner.grep.root().get_inner_node().has_error()
     }
 
-    /// Write content to this file.
-    ///
-    /// This method is only valid for files obtained via `definition()` or `references()`.
-    /// It cannot be called on the current file being processed - for that, return the
-    /// modified content from the `transform()` function instead.
-    ///
-    /// After writing, the semantic provider's cache is updated with the new content.
     /// Rename the current file to a new path.
     ///
     /// If the path is relative, it is resolved against the current file's parent directory.
     /// If absolute, it is used as-is.
-    pub fn rename(&self, new_path: String, ctx: Ctx<'js>) -> Result<()> {
+    pub fn rename<E: Engine>(&self, env: Env<'_, '_, E>, new_path: String) -> BindResult<()> {
+        // Outside QuickJS (Node.js), roots are always a callback's.
         #[cfg(feature = "native")]
-        if in_callback_isolate(&ctx) && !self.inner.transformed_file {
-            return Err(Exception::throw_message(
-                &ctx,
+        if env.quickjs().is_none_or(in_callback_isolate) && !self.inner.transformed_file {
+            return Err(BindError::new(
                 "root.rename() is for jssg transforms; in a forEachFile callback, call file.rename(path)",
             ));
         }
+        #[cfg(not(feature = "native"))]
+        let _ = env;
         if new_path.is_empty() {
-            return Err(Exception::throw_message(
-                &ctx,
-                "rename() requires a non-empty path",
-            ));
+            return Err(BindError::new("rename() requires a non-empty path"));
         }
 
         let resolved_path = if std::path::Path::new(&new_path).is_absolute() {
@@ -201,17 +186,18 @@ impl<'js> SgRootRjs<'js> {
 
         // Validate: resolved path must stay within the target directory
         #[cfg(feature = "native")]
-        {
+        if let Some(ctx) = env.quickjs() {
             use crate::sandbox::engine::execution_engine::validate_path_within_target;
-            validate_path_within_target(&ctx, std::path::Path::new(&resolved_path), "rename()")?;
+            validate_path_within_target(ctx, std::path::Path::new(&resolved_path), "rename()")?;
         }
 
-        let mut rename_to = self.inner.rename_to.lock().map_err(|e| {
-            Exception::throw_message(&ctx, &format!("Failed to lock rename_to mutex: {e}"))
-        })?;
+        let mut rename_to = self
+            .inner
+            .rename_to
+            .lock()
+            .map_err(|e| BindError::new(format!("Failed to lock rename_to mutex: {e}")))?;
         if rename_to.is_some() {
-            return Err(Exception::throw_message(
-                &ctx,
+            return Err(BindError::new(
                 "rename() has already been called for this file. It can only be called once.",
             ));
         }
@@ -219,30 +205,30 @@ impl<'js> SgRootRjs<'js> {
         Ok(())
     }
 
-    pub fn write(&self, content: String, ctx: Ctx<'js>) -> Result<()> {
+    /// Write content to this file.
+    ///
+    /// This method is only valid for files obtained via `definition()` or `references()`.
+    /// It cannot be called on the current file being processed - for that, return the
+    /// modified content from the `transform()` function instead.
+    ///
+    /// After writing, the semantic provider's cache is updated with the new content.
+    pub fn write<E: Engine>(&self, env: Env<'_, '_, E>, content: String) -> BindResult<()> {
         #[cfg(not(feature = "native"))]
         {
-            let _ = content;
-            return Err(Exception::throw_message(
-                &ctx,
-                "write() is only available in native mode",
-            ));
+            let _ = (env, content);
+            Err(BindError::new("write() is only available in native mode"))
         }
         #[cfg(feature = "native")]
         {
-            let file_path = match &self.inner.filename {
-                Some(f) => f,
-                None => {
-                    return Err(Exception::throw_message(
-                        &ctx,
-                        "Cannot write: file has no path",
-                    ))
-                }
-            };
+            let file_path = self
+                .inner
+                .filename
+                .as_ref()
+                .ok_or_else(|| BindError::new("Cannot write: file has no path"))?;
 
-            if self.inner.current_file_path.is_none() && in_callback_isolate(&ctx) {
-                return Err(Exception::throw_message(
-                    &ctx,
+            let ctx = env.quickjs();
+            if self.inner.current_file_path.is_none() && ctx.is_none_or(in_callback_isolate) {
+                return Err(BindError::new(
                     "root.write() is for files found through definition() or references(), which roots parsed in a forEachFile callback have none of; call file.write(text) for the callback's file",
                 ));
             }
@@ -256,16 +242,17 @@ impl<'js> SgRootRjs<'js> {
                     .unwrap_or_else(|_| std::path::PathBuf::from(current_file));
 
                 if file_path_normalized == current_file_normalized {
-                    return Err(Exception::throw_message(
-                        &ctx,
+                    return Err(BindError::new(
                         "Cannot call write() on the current file. Return the modified content from transform() instead.",
                     ));
                 }
             }
 
             let dry_run = ctx
-                .userdata::<crate::sandbox::engine::execution_engine::DryRunExecutionFlag>()
-                .map(|flag| flag.0)
+                .and_then(|ctx| {
+                    ctx.userdata::<crate::sandbox::engine::execution_engine::DryRunExecutionFlag>()
+                        .map(|flag| flag.0)
+                })
                 .unwrap_or(false);
             if dry_run {
                 return Ok(());
@@ -273,10 +260,7 @@ impl<'js> SgRootRjs<'js> {
 
             let path = std::path::Path::new(file_path);
             std::fs::write(path, &content).map_err(|e| {
-                Exception::throw_message(
-                    &ctx,
-                    &format!("Failed to write file '{}': {}", file_path, e),
-                )
+                BindError::new(format!("Failed to write file '{}': {}", file_path, e))
             })?;
 
             if let Some(ref provider) = self.inner.semantic_provider {
@@ -296,7 +280,7 @@ fn in_callback_isolate(ctx: &Ctx<'_>) -> bool {
         .is_some()
 }
 
-impl<'js> SgRootRjs<'js> {
+impl SgRoot {
     /// Mark a root `jssgTransform` made for the file it changes.
     #[cfg(feature = "native")]
     pub(crate) fn into_transformed_file(mut self) -> Self {
@@ -315,6 +299,29 @@ impl<'js> SgRootRjs<'js> {
             .clone()
     }
 
+    fn from_grep(
+        grep: AstGrep<TSDoc>,
+        filename: Option<String>,
+        relative_filename: Option<String>,
+        target_directory: Option<&std::path::Path>,
+    ) -> Self {
+        SgRoot {
+            inner: Arc::new(SgRootInner {
+                grep,
+                relative_filename,
+                target_directory: target_directory.map(|path| path.to_path_buf()),
+                filename,
+                rename_to: Mutex::new(None),
+                #[cfg(feature = "native")]
+                semantic_provider: None,
+                #[cfg(feature = "native")]
+                current_file_path: None,
+                #[cfg(feature = "native")]
+                transformed_file: false,
+            }),
+        }
+    }
+
     pub fn try_new(
         lang_str: String,
         src: String,
@@ -322,7 +329,7 @@ impl<'js> SgRootRjs<'js> {
         target_directory: Option<&std::path::Path>,
     ) -> std::result::Result<Self, String> {
         #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
-        {
+        let grep = {
             if !crate::ast_grep::wasm_lang::WasmLang::is_parser_initialized() {
                 return Err(
                     "Tree-sitter parser not initialized. Call setupParser() first before parsing."
@@ -334,76 +341,23 @@ impl<'js> SgRootRjs<'js> {
                 .map_err(|e| e.to_string())?;
             let doc = crate::ast_grep::wasm_lang::WasmDoc::try_new(src, lang)
                 .map_err(|e| e.to_string())?;
+            unsafe { std::mem::transmute::<_, AstGrep<TSDoc>>(doc) }
+        };
 
-            Ok(SgRootRjs {
-                inner: Arc::new(SgRootInner {
-                    grep: unsafe { std::mem::transmute(doc) },
-                    relative_filename: compute_relative_filename(
-                        filename.as_deref(),
-                        target_directory,
-                    ),
-                    target_directory: target_directory.map(|path| path.to_path_buf()),
-                    filename,
-                    rename_to: Mutex::new(None),
-                }),
-                _phantom: PhantomData,
-            })
-        }
-
-        #[cfg(all(
-            not(all(feature = "wasm", target_arch = "wasm32")),
-            not(feature = "native")
-        ))]
-        {
-            let lang = SupportLang::from_str(&lang_str)
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32")))]
+        let grep = {
+            let lang = Lang::from_str(&lang_str)
                 .map_err(|e| format!("Unsupported language: {lang_str}. Error: {e}"))?;
-            let grep = AstGrep::new(src, lang);
-            Ok(SgRootRjs {
-                inner: Arc::new(SgRootInner {
-                    grep,
-                    relative_filename: compute_relative_filename(
-                        filename.as_deref(),
-                        target_directory,
-                    ),
-                    target_directory: target_directory.map(|path| path.to_path_buf()),
-                    filename,
-                    rename_to: Mutex::new(None),
-                    #[cfg(feature = "native")]
-                    semantic_provider: None,
-                    #[cfg(feature = "native")]
-                    current_file_path: None,
-                    #[cfg(feature = "native")]
-                    transformed_file: false,
-                }),
-                _phantom: PhantomData,
-            })
-        }
+            AstGrep::new(src, lang)
+        };
 
-        #[cfg(feature = "native")]
-        {
-            let lang = CodemodLang::from_str(&lang_str)
-                .map_err(|e| format!("Unsupported language: {lang_str}. Error: {e}"))?;
-            let grep = AstGrep::new(src, lang);
-            Ok(SgRootRjs {
-                inner: Arc::new(SgRootInner {
-                    grep,
-                    relative_filename: compute_relative_filename(
-                        filename.as_deref(),
-                        target_directory,
-                    ),
-                    target_directory: target_directory.map(|path| path.to_path_buf()),
-                    filename,
-                    rename_to: Mutex::new(None),
-                    #[cfg(feature = "native")]
-                    semantic_provider: None,
-                    #[cfg(feature = "native")]
-                    current_file_path: None,
-                    #[cfg(feature = "native")]
-                    transformed_file: false,
-                }),
-                _phantom: PhantomData,
-            })
-        }
+        let relative_filename = compute_relative_filename(filename.as_deref(), target_directory);
+        Ok(Self::from_grep(
+            grep,
+            filename,
+            relative_filename,
+            target_directory,
+        ))
     }
 
     pub fn try_new_from_ast_grep(
@@ -411,25 +365,35 @@ impl<'js> SgRootRjs<'js> {
         filename: Option<String>,
         target_directory: Option<&std::path::Path>,
     ) -> std::result::Result<Self, String> {
-        Ok(SgRootRjs {
-            inner: Arc::new(SgRootInner {
-                grep,
-                relative_filename: compute_relative_filename(filename.as_deref(), target_directory),
-                target_directory: target_directory.map(|path| path.to_path_buf()),
-                filename,
-                rename_to: Mutex::new(None),
-                #[cfg(feature = "native")]
-                semantic_provider: None,
-                #[cfg(feature = "native")]
-                current_file_path: None,
-                #[cfg(feature = "native")]
-                transformed_file: false,
-            }),
-            _phantom: PhantomData,
-        })
+        let relative_filename = compute_relative_filename(filename.as_deref(), target_directory);
+        Ok(Self::from_grep(
+            grep,
+            filename,
+            relative_filename,
+            target_directory,
+        ))
     }
 
-    /// Create a new SgRootRjs with a semantic provider for symbol indexing.
+    /// A root whose `filename()` and `relativeFilename()` are given, as
+    /// hosts that resolve paths themselves (the Node.js addon) parse.
+    #[cfg(feature = "native")]
+    pub fn with_filenames(
+        lang_str: &str,
+        src: String,
+        filename: Option<String>,
+        relative_filename: Option<String>,
+    ) -> std::result::Result<Self, String> {
+        let lang = Lang::from_str(lang_str)
+            .map_err(|e| format!("Unsupported language: {lang_str}. Error: {e}"))?;
+        Ok(Self::from_grep(
+            AstGrep::new(src, lang),
+            filename,
+            relative_filename,
+            None,
+        ))
+    }
+
+    /// Create a new SgRoot with a semantic provider for symbol indexing.
     #[cfg(feature = "native")]
     pub fn try_new_with_semantic(
         grep: AstGrep<TSDoc>,
@@ -438,7 +402,7 @@ impl<'js> SgRootRjs<'js> {
         current_file_path: Option<String>,
         target_directory: Option<&std::path::Path>,
     ) -> std::result::Result<Self, String> {
-        Ok(SgRootRjs {
+        Ok(SgRoot {
             inner: Arc::new(SgRootInner {
                 grep,
                 relative_filename: compute_relative_filename(filename.as_deref(), target_directory),
@@ -449,7 +413,6 @@ impl<'js> SgRootRjs<'js> {
                 current_file_path,
                 transformed_file: false,
             }),
-            _phantom: PhantomData,
         })
     }
 }
@@ -483,19 +446,14 @@ fn compute_relative_filename(
         .map(|relative| relative.to_string_lossy().replace('\\', "/"))
 }
 
-#[derive(Trace, Clone)]
-#[class(rename_all = "camelCase")]
-pub struct SgNodeRjs<'js> {
-    #[qjs(skip_trace)] // Strong reference to keep root alive
+/// A node of a parsed file: `SgNode` in JavaScript, in QuickJS and in
+/// Node.js alike.
+#[codemod_bind::class(name = "SgNode")]
+#[derive(Clone)]
+pub struct SgNode {
+    /// Keeps the tree `inner_node` borrows from alive.
     pub(crate) root: Arc<SgRootInner>,
-    #[qjs(skip_trace)] // NodeMatch is not Trace
     pub(crate) inner_node: NodeMatch<'static, TSDoc>,
-    #[qjs(skip_trace)]
-    pub(crate) _phantom: PhantomData<&'js ()>,
-}
-
-unsafe impl<'js> JsLifetime<'js> for SgNodeRjs<'js> {
-    type Changed<'to> = SgNodeRjs<'to>;
 }
 
 /// Helper to find the tightest node containing a byte range.
@@ -540,357 +498,273 @@ fn find_node_at_range<'a>(
     }
 }
 
-#[methods]
-impl<'js> SgNodeRjs<'js> {
-    pub fn text(&self) -> Result<String> {
-        Ok(self.inner_node.text().to_string())
+impl SgNode {
+    /// A node of `root`'s tree.
+    pub(crate) fn new<'t>(root: &Arc<SgRootInner>, node: impl Into<NodeMatch<'t, TSDoc>>) -> Self {
+        let node: NodeMatch<'t, TSDoc> = node.into();
+        // SAFETY: the node borrows from `root.grep`, which this SgNode keeps
+        // alive through its `Arc`, and whose tree is never changed.
+        let node: NodeMatch<'static, TSDoc> = unsafe { std::mem::transmute(node) };
+        SgNode {
+            root: Arc::clone(root),
+            inner_node: node,
+        }
     }
 
-    pub fn is(&self, kind: String) -> Result<bool> {
-        Ok(self.inner_node.kind() == kind)
+    fn wrap<'t>(&self, node: impl Into<NodeMatch<'t, TSDoc>>) -> SgNode {
+        SgNode::new(&self.root, node)
     }
 
-    pub fn kind(&self) -> Result<String> {
-        Ok(self.inner_node.kind().to_string())
+    fn wrap_all<'t>(&self, nodes: impl IntoIterator<Item = Node<'t, TSDoc>>) -> Vec<SgNode> {
+        nodes.into_iter().map(|node| self.wrap(node)).collect()
     }
 
-    pub fn range(&self, _ctx: Ctx<'js>) -> Result<JsNodeRange> {
+    fn matcher(&self, matcher: serde_json::Value) -> BindResult<JsMatcherRjs> {
+        json_matcher(matcher, get_language(&self.root.grep)).map_err(BindError::type_error)
+    }
+
+    /// The tightest node of `root` at `start..end`, as an SgNode of `root`.
+    #[cfg(feature = "native")]
+    fn at_range(root: &Arc<SgRootInner>, start: u32, end: u32) -> Option<SgNode> {
+        let root_node = root.grep.root();
+        find_node_at_range(&root_node, start as usize, end as usize)
+            .map(|node| SgNode::new(root, node))
+    }
+
+    /// The root of `path`, holding `content`: this file's own root, or a new
+    /// one sharing its semantic provider.
+    #[cfg(feature = "native")]
+    fn root_of(&self, path: &std::path::Path, content: &str) -> Option<Arc<SgRootInner>> {
+        let same_file = self
+            .root
+            .filename
+            .as_deref()
+            .is_some_and(|filename| std::path::Path::new(filename) == path);
+        if same_file {
+            return Some(Arc::clone(&self.root));
+        }
+        let lang = Lang::from_str(&detect_language_from_path(path)).ok()?;
+        SgRoot::try_new_with_semantic(
+            AstGrep::new(content, lang),
+            Some(path.to_string_lossy().to_string()),
+            self.root.semantic_provider.clone(),
+            self.root.current_file_path.clone(),
+            self.root.target_directory.as_deref(),
+        )
+        .ok()
+        .map(|root| root.inner)
+    }
+}
+
+/// What `replace()` puts in: a string, or the `text()` of a node made by
+/// `root.builder` (anything whose `text()` returns a string).
+pub struct Replacement(String);
+
+impl<'e, E: Engine> FromJs<'e, E> for Replacement {
+    fn from_js(cx: &E::Cx<'e>, value: E::Value<'e>) -> BindResult<Self> {
+        let kind = E::kind(cx, &value);
+        let not_built = || {
+            BindError::type_error(format!(
+                "replace() expects a string or a node from root.builder, got {}",
+                kind.name()
+            ))
+        };
+        match kind {
+            Kind::String => Ok(Replacement(E::to_string(cx, &value)?)),
+            kind if kind.is_object() => match E::call_method(cx, &value, "text", &[]) {
+                Ok(text) if E::kind(cx, &text) == Kind::String => {
+                    Ok(Replacement(E::to_string(cx, &text)?))
+                }
+                Err(BindError::Pending) => Err(BindError::Pending),
+                _ => Err(not_built()),
+            },
+            _ => Err(not_built()),
+        }
+    }
+}
+
+/// `definition()`'s options.
+#[derive(codemod_bind::Object)]
+pub struct DefinitionOptions {
+    /// Follow definitions into dependencies; default `true`.
+    resolve_external: Option<bool>,
+}
+
+/// Where `definition()` found the symbol.
+#[derive(codemod_bind::Object)]
+pub struct Definition {
+    node: SgNode,
+    root: SgRoot,
+    kind: String,
+}
+
+/// The references `references()` found in one file.
+#[derive(codemod_bind::Object)]
+pub struct FileReferences {
+    root: SgRoot,
+    nodes: Vec<SgNode>,
+}
+
+#[codemod_bind::methods]
+impl SgNode {
+    #[bind(constructor)]
+    fn construct() -> BindResult<Self> {
+        Err(BindError::type_error(
+            "'SgNode' is not constructible. Use 'parse(lang, src).root()'.",
+        ))
+    }
+
+    pub fn text(&self) -> String {
+        self.inner_node.text().to_string()
+    }
+
+    pub fn is(&self, kind: String) -> bool {
+        self.inner_node.kind() == kind
+    }
+
+    pub fn kind(&self) -> String {
+        self.inner_node.kind().to_string()
+    }
+
+    pub fn range(&self) -> JsNodeRange {
         let start_pos_obj = self.inner_node.start_pos();
         let end_pos_obj = self.inner_node.end_pos();
         let byte_range = self.inner_node.range();
-
-        let result = JsNodeRange {
-            start: crate::ast_grep::types::JsPosition {
+        JsNodeRange {
+            start: JsPosition {
                 line: start_pos_obj.line(),
                 column: start_pos_obj.column(&self.inner_node),
                 index: byte_range.start,
             },
-            end: crate::ast_grep::types::JsPosition {
+            end: JsPosition {
                 line: end_pos_obj.line(),
                 column: end_pos_obj.column(&self.inner_node),
                 index: byte_range.end,
             },
-        };
-        Ok(result)
-    }
-
-    pub fn id(&self) -> Result<usize> {
-        Ok(self.inner_node.node_id())
-    }
-
-    #[qjs(rename = "isLeaf")]
-    pub fn is_leaf(&self) -> Result<bool> {
-        Ok(self.inner_node.is_leaf())
-    }
-
-    #[qjs(rename = "isNamed")]
-    pub fn is_named(&self) -> Result<bool> {
-        Ok(self.inner_node.is_named())
-    }
-
-    #[qjs(rename = "isNamedLeaf")]
-    pub fn is_named_leaf(&self) -> Result<bool> {
-        Ok(self.inner_node.is_named_leaf())
-    }
-
-    pub fn parent(&self, ctx: Ctx<'js>) -> Result<Value<'js>> {
-        match self.inner_node.parent() {
-            Some(node) => {
-                let node_match: NodeMatch<_> = node.into();
-                let static_node_match: NodeMatch<'static, TSDoc> =
-                    unsafe { std::mem::transmute(node_match) };
-                let sg_node = SgNodeRjs {
-                    root: self.root.clone(),
-                    inner_node: static_node_match,
-                    _phantom: PhantomData,
-                };
-                sg_node.into_js(&ctx)
-            }
-            None => Ok(Value::new_null(ctx)),
         }
     }
 
-    pub fn child(&self, nth: usize, ctx: Ctx<'js>) -> Result<Value<'js>> {
-        match self.inner_node.child(nth) {
-            Some(node) => {
-                let node_match: NodeMatch<_> = node.into();
-                let static_node_match: NodeMatch<'static, TSDoc> =
-                    unsafe { std::mem::transmute(node_match) };
-                let sg_node = SgNodeRjs {
-                    root: self.root.clone(),
-                    inner_node: static_node_match,
-                    _phantom: PhantomData,
-                };
-                sg_node.into_js(&ctx)
-            }
-            None => Ok(Value::new_null(ctx)),
-        }
+    pub fn id(&self) -> usize {
+        self.inner_node.node_id()
     }
 
-    pub fn children(&self) -> Result<Vec<SgNodeRjs<'js>>> {
-        Ok(self
-            .inner_node
-            .children()
-            .map(|node: Node<TSDoc>| {
-                let node_match: NodeMatch<_> = node.into();
-                let static_node_match: NodeMatch<'static, TSDoc> =
-                    unsafe { std::mem::transmute(node_match) };
-                SgNodeRjs {
-                    root: self.root.clone(),
-                    inner_node: static_node_match,
-                    _phantom: PhantomData,
-                }
-            })
-            .collect())
+    pub fn is_leaf(&self) -> bool {
+        self.inner_node.is_leaf()
     }
 
-    pub fn ancestors(&self) -> Result<Vec<SgNodeRjs<'js>>> {
-        Ok(self
-            .inner_node
-            .ancestors()
-            .map(|node: Node<TSDoc>| {
-                let node_match: NodeMatch<_> = node.into();
-                let static_node_match: NodeMatch<'static, TSDoc> =
-                    unsafe { std::mem::transmute(node_match) };
-                SgNodeRjs {
-                    root: self.root.clone(),
-                    inner_node: static_node_match,
-                    _phantom: PhantomData,
-                }
-            })
-            .collect())
+    pub fn is_named(&self) -> bool {
+        self.inner_node.is_named()
     }
 
-    pub fn next(&self, ctx: Ctx<'js>) -> Result<Value<'js>> {
-        match self.inner_node.next() {
-            Some(node) => {
-                let node_match: NodeMatch<_> = node.into();
-                let static_node_match: NodeMatch<'static, TSDoc> =
-                    unsafe { std::mem::transmute(node_match) };
-                let sg_node = SgNodeRjs {
-                    root: self.root.clone(),
-                    inner_node: static_node_match,
-                    _phantom: PhantomData,
-                };
-                sg_node.into_js(&ctx)
-            }
-            None => Ok(Value::new_null(ctx)),
-        }
+    pub fn is_named_leaf(&self) -> bool {
+        self.inner_node.is_named_leaf()
     }
 
-    #[qjs(rename = "nextAll")]
-    pub fn next_all(&self) -> Result<Vec<SgNodeRjs<'js>>> {
-        Ok(self
-            .inner_node
-            .next_all()
-            .map(|node: Node<TSDoc>| {
-                let node_match: NodeMatch<_> = node.into();
-                let static_node_match: NodeMatch<'static, TSDoc> =
-                    unsafe { std::mem::transmute(node_match) };
-                SgNodeRjs {
-                    root: self.root.clone(),
-                    inner_node: static_node_match,
-                    _phantom: PhantomData,
-                }
-            })
-            .collect())
+    pub fn parent(&self) -> Option<SgNode> {
+        self.inner_node.parent().map(|node| self.wrap(node))
     }
 
-    pub fn prev(&self, ctx: Ctx<'js>) -> Result<Value<'js>> {
-        match self.inner_node.prev() {
-            Some(node) => {
-                let node_match: NodeMatch<_> = node.into();
-                let static_node_match: NodeMatch<'static, TSDoc> =
-                    unsafe { std::mem::transmute(node_match) };
-                let sg_node = SgNodeRjs {
-                    root: self.root.clone(),
-                    inner_node: static_node_match,
-                    _phantom: PhantomData,
-                };
-                sg_node.into_js(&ctx)
-            }
-            None => Ok(Value::new_null(ctx)),
-        }
+    pub fn child(&self, nth: usize) -> Option<SgNode> {
+        self.inner_node.child(nth).map(|node| self.wrap(node))
     }
 
-    #[qjs(rename = "prevAll")]
-    pub fn prev_all(&self) -> Result<Vec<SgNodeRjs<'js>>> {
-        Ok(self
-            .inner_node
-            .prev_all()
-            .map(|node: Node<TSDoc>| {
-                let node_match: NodeMatch<_> = node.into();
-                let static_node_match: NodeMatch<'static, TSDoc> =
-                    unsafe { std::mem::transmute(node_match) };
-                SgNodeRjs {
-                    root: self.root.clone(),
-                    inner_node: static_node_match,
-                    _phantom: PhantomData,
-                }
-            })
-            .collect())
+    pub fn children(&self) -> Vec<SgNode> {
+        self.wrap_all(self.inner_node.children())
     }
 
-    pub fn field(&self, name: String, ctx: Ctx<'js>) -> Result<Value<'js>> {
-        match self.inner_node.field(&name) {
-            Some(node) => {
-                let node_match: NodeMatch<_> = node.into();
-                let static_node_match: NodeMatch<'static, TSDoc> =
-                    unsafe { std::mem::transmute(node_match) };
-                let sg_node = SgNodeRjs {
-                    root: self.root.clone(),
-                    inner_node: static_node_match,
-                    _phantom: PhantomData,
-                };
-                sg_node.into_js(&ctx)
-            }
-            None => Ok(Value::new_null(ctx)),
-        }
+    pub fn ancestors(&self) -> Vec<SgNode> {
+        self.wrap_all(self.inner_node.ancestors())
     }
 
-    #[qjs(rename = "fieldChildren")]
-    pub fn field_children(&self, name: String) -> Result<Vec<SgNodeRjs<'js>>> {
-        Ok(self
-            .inner_node
-            .field_children(&name)
-            .map(|node: Node<TSDoc>| {
-                let node_match: NodeMatch<_> = node.into();
-                let static_node_match: NodeMatch<'static, TSDoc> =
-                    unsafe { std::mem::transmute(node_match) };
-                SgNodeRjs {
-                    root: self.root.clone(),
-                    inner_node: static_node_match,
-                    _phantom: PhantomData,
-                }
-            })
-            .collect())
+    pub fn next(&self) -> Option<SgNode> {
+        self.inner_node.next().map(|node| self.wrap(node))
     }
 
-    pub fn matches(&self, matcher: Value<'js>, ctx: Ctx<'js>) -> Result<bool> {
-        let lang = get_language(&self.root.grep);
-        let matcher = convert_matcher(matcher, lang, &ctx)?;
-        Ok(self.inner_node.matches(&matcher))
+    pub fn next_all(&self) -> Vec<SgNode> {
+        self.wrap_all(self.inner_node.next_all())
     }
 
-    pub fn inside(&self, matcher: Value<'js>, ctx: Ctx<'js>) -> Result<bool> {
-        let lang = get_language(&self.root.grep);
-        let matcher = convert_matcher(matcher, lang, &ctx)?;
-        Ok(self.inner_node.inside(&matcher))
+    pub fn prev(&self) -> Option<SgNode> {
+        self.inner_node.prev().map(|node| self.wrap(node))
     }
 
-    pub fn has(&self, matcher: Value<'js>, ctx: Ctx<'js>) -> Result<bool> {
-        let lang = get_language(&self.root.grep);
-        let matcher = convert_matcher(matcher, lang, &ctx)?;
-        Ok(self.inner_node.has(&matcher))
+    pub fn prev_all(&self) -> Vec<SgNode> {
+        self.wrap_all(self.inner_node.prev_all())
     }
 
-    pub fn precedes(&self, matcher: Value<'js>, ctx: Ctx<'js>) -> Result<bool> {
-        let lang = get_language(&self.root.grep);
-        let matcher = convert_matcher(matcher, lang, &ctx)?;
-        Ok(self.inner_node.precedes(&matcher))
+    pub fn field(&self, name: String) -> Option<SgNode> {
+        self.inner_node.field(&name).map(|node| self.wrap(node))
     }
 
-    pub fn follows(&self, matcher: Value<'js>, ctx: Ctx<'js>) -> Result<bool> {
-        let lang = get_language(&self.root.grep);
-        let matcher = convert_matcher(matcher, lang, &ctx)?;
-        Ok(self.inner_node.follows(&matcher))
+    pub fn field_children(&self, name: String) -> Vec<SgNode> {
+        self.wrap_all(self.inner_node.field_children(&name))
     }
 
-    #[qjs(rename = "getMatch")]
-    pub fn get_match(&self, meta_var: String, ctx: Ctx<'js>) -> Result<Value<'js>> {
-        match self.inner_node.get_env().get_match(&meta_var) {
-            Some(node) => {
-                let node_match: NodeMatch<_> = node.clone().into();
-                let static_node_match: NodeMatch<'static, TSDoc> =
-                    unsafe { std::mem::transmute(node_match) };
-                let sg_node = SgNodeRjs {
-                    root: self.root.clone(),
-                    inner_node: static_node_match,
-                    _phantom: PhantomData,
-                };
-                sg_node.into_js(&ctx)
-            }
-            None => Ok(Value::new_null(ctx)),
-        }
+    pub fn matches(&self, matcher: serde_json::Value) -> BindResult<bool> {
+        Ok(self.inner_node.matches(&self.matcher(matcher)?))
     }
 
-    #[qjs(rename = "getMultipleMatches")]
-    pub fn get_multiple_matches(&self, meta_var: String) -> Result<Vec<SgNodeRjs<'js>>> {
-        let matches = self.inner_node.get_env().get_multiple_matches(&meta_var);
-        Ok(matches
-            .into_iter()
-            .map(|node| {
-                let node_match: NodeMatch<_> = node.into();
-                let static_node_match: NodeMatch<'static, TSDoc> =
-                    unsafe { std::mem::transmute(node_match) };
-                SgNodeRjs {
-                    root: self.root.clone(),
-                    inner_node: static_node_match,
-                    _phantom: PhantomData,
-                }
-            })
-            .collect())
+    pub fn inside(&self, matcher: serde_json::Value) -> BindResult<bool> {
+        Ok(self.inner_node.inside(&self.matcher(matcher)?))
     }
 
-    #[qjs(rename = "getTransformed")]
-    pub fn get_transformed(&self, meta_var: String, ctx: Ctx<'js>) -> Result<Value<'js>> {
-        match self.inner_node.get_env().get_transformed(&meta_var) {
+    pub fn has(&self, matcher: serde_json::Value) -> BindResult<bool> {
+        Ok(self.inner_node.has(&self.matcher(matcher)?))
+    }
+
+    pub fn precedes(&self, matcher: serde_json::Value) -> BindResult<bool> {
+        Ok(self.inner_node.precedes(&self.matcher(matcher)?))
+    }
+
+    pub fn follows(&self, matcher: serde_json::Value) -> BindResult<bool> {
+        Ok(self.inner_node.follows(&self.matcher(matcher)?))
+    }
+
+    pub fn get_match(&self, meta_var: String) -> Option<SgNode> {
+        self.inner_node
+            .get_env()
+            .get_match(&meta_var)
+            .map(|node| self.wrap(node.clone()))
+    }
+
+    pub fn get_multiple_matches(&self, meta_var: String) -> Vec<SgNode> {
+        self.wrap_all(self.inner_node.get_env().get_multiple_matches(&meta_var))
+    }
+
+    pub fn get_transformed(&self, meta_var: String) -> Option<String> {
+        self.inner_node
+            .get_env()
+            .get_transformed(&meta_var)
             // The transformed text, not its bytes.
-            Some(bytes) => String::from_utf8_lossy(bytes).into_owned().into_js(&ctx),
-            None => Ok(Value::new_null(ctx)),
-        }
+            .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
     }
 
-    pub fn find(&self, matcher: Value<'js>, ctx: Ctx<'js>) -> Result<Value<'js>> {
-        let lang = get_language(&self.root.grep);
-        let matcher = convert_matcher(matcher, lang, &ctx)?;
-        match self.inner_node.find(&matcher) {
-            Some(node_match) => {
-                let static_node_match: NodeMatch<'static, TSDoc> =
-                    unsafe { std::mem::transmute(node_match) };
-                let sg_node = SgNodeRjs {
-                    root: self.root.clone(),
-                    inner_node: static_node_match,
-                    _phantom: PhantomData,
-                };
-                sg_node.into_js(&ctx)
-            }
-            None => Ok(Value::new_null(ctx)),
-        }
+    pub fn find(&self, matcher: serde_json::Value) -> BindResult<Option<SgNode>> {
+        let matcher = self.matcher(matcher)?;
+        Ok(self.inner_node.find(&matcher).map(|found| self.wrap(found)))
     }
 
-    #[qjs(rename = "findAll")]
-    pub fn find_all(&self, matcher: Value<'js>, ctx: Ctx<'js>) -> Result<Vec<SgNodeRjs<'js>>> {
-        let lang = get_language(&self.root.grep);
-        let matcher = convert_matcher(matcher, lang, &ctx)?;
+    pub fn find_all(&self, matcher: serde_json::Value) -> BindResult<Vec<SgNode>> {
+        let matcher = self.matcher(matcher)?;
         Ok(self
             .inner_node
             .find_all(&matcher)
-            .map(|node_match| {
-                let static_node_match: NodeMatch<'static, TSDoc> =
-                    unsafe { std::mem::transmute(node_match) };
-                SgNodeRjs {
-                    root: self.root.clone(),
-                    inner_node: static_node_match,
-                    _phantom: PhantomData,
-                }
-            })
+            .map(|found| self.wrap(found))
             .collect())
     }
 
     /// An edit that replaces this node with `text`: a string, or a node made
     /// by `root.builder` (anything whose `text()` returns a string).
-    pub fn replace(&self, text: Value<'js>, ctx: Ctx<'js>) -> Result<JsEdit> {
+    pub fn replace(&self, text: Replacement) -> JsEdit {
         let byte_range = self.inner_node.range();
-        Ok(JsEdit {
+        JsEdit {
             start_pos: byte_range.start as u32,
             end_pos: byte_range.end as u32,
-            inserted_text: replacement_text(&ctx, text)?,
-        })
+            inserted_text: text.0,
+        }
     }
 
-    #[qjs(rename = "commitEdits")]
-    pub fn commit_edits(&self, edits: Vec<JsEdit>, ctx: Ctx<'js>) -> Result<String> {
+    pub fn commit_edits(&self, edits: Vec<JsEdit>) -> BindResult<String> {
         // tree-sitter starts the root node at its first token, so the root node's text omits
         // leading blank lines, whitespace, and a BOM. Committing against that text silently
         // dropped those bytes from every file, even when `edits` was empty. When committing on
@@ -913,11 +787,10 @@ impl<'js> SgNodeRjs<'js> {
                 )
             })
             .collect();
-        splice_edits(&old_content, offset, edits)
-            .map_err(|message| Exception::throw_message(&ctx, &message))
+        splice_edits(&old_content, offset, edits).map_err(BindError::new)
     }
 
-    pub fn debug(&self) -> Result<String> {
+    pub fn debug(&self) -> String {
         fn format_node<D: ast_grep_core::Doc>(
             node: &ast_grep_core::Node<D>,
             indent: usize,
@@ -959,160 +832,83 @@ impl<'js> SgNodeRjs<'js> {
         }
 
         let node: ast_grep_core::Node<TSDoc> = self.inner_node.clone().into();
-        Ok(format_node(&node, 0))
+        format_node(&node, 0)
     }
 
-    #[qjs(rename = "getRoot")]
-    pub fn get_root(&self, _ctx: Ctx<'js>) -> Result<SgRootRjs<'js>> {
-        Ok(SgRootRjs {
+    pub fn get_root(&self) -> SgRoot {
+        SgRoot {
             inner: Arc::clone(&self.root),
-            _phantom: PhantomData,
-        })
+        }
     }
 
-    /// Get the definition of the symbol at this node's position.
-    ///
-    /// Returns an object with:
-    /// - `node`: The SgNode at the definition location
-    /// - `root`: The SgRoot for the file containing the definition
+    /// Get the definition of the symbol at this node's position: the node
+    /// at the definition, the root of its file and the definition's kind.
     ///
     /// Returns null if:
     /// - No semantic provider is configured
     /// - No symbol is found at this position
     /// - The definition cannot be resolved (e.g., external symbol)
-    #[qjs(rename = "definition")]
-    pub fn definition(
+    pub fn definition<E: Engine>(
         &self,
-        ctx: Ctx<'js>,
-        options: Opt<rquickjs::Object<'js>>,
-    ) -> Result<Value<'js>> {
-        crate::sandbox::runtime_module::experimental(&ctx, "SgNode.definition()");
+        env: Env<'_, '_, E>,
+        options: Option<DefinitionOptions>,
+    ) -> BindResult<Option<Definition>> {
+        if let Some(ctx) = env.quickjs() {
+            crate::sandbox::runtime_module::experimental(ctx, "SgNode.definition()");
+        }
         #[cfg(not(feature = "native"))]
         {
             let _ = options;
-            return Ok(Value::new_null(ctx));
+            Ok(None)
         }
         #[cfg(feature = "native")]
         {
-            let provider = match &self.root.semantic_provider {
-                Some(p) => p,
-                None => return Ok(Value::new_null(ctx)),
+            let Some(provider) = &self.root.semantic_provider else {
+                return Ok(None);
+            };
+            let Some(file_path) = self.root.filename.as_ref().map(std::path::PathBuf::from) else {
+                return Ok(None);
             };
 
-            let file_path = match &self.root.filename {
-                Some(f) => std::path::PathBuf::from(f),
-                None => return Ok(Value::new_null(ctx)),
-            };
-
-            // Parse options
-            let resolve_external = if let Some(opts) = options.0 {
-                opts.get::<_, Option<bool>>("resolveExternal")?
-                    .unwrap_or(true)
-            } else {
-                true
-            };
-
+            let resolve_external = options
+                .and_then(|options| options.resolve_external)
+                .unwrap_or(true);
             let def_options = language_core::DefinitionOptions { resolve_external };
 
             let byte_range = self.inner_node.range();
             let range =
                 language_core::ByteRange::new(byte_range.start as u32, byte_range.end as u32);
 
-            match provider.get_definition(&file_path, range, def_options) {
-                Ok(Some(def_result)) => {
-                    let is_same_file = def_result.location.file_path == file_path;
-                    let loc = &def_result.location;
-
-                    // Convert DefinitionKind to string for JS
-                    let kind_str = def_result.kind.as_str();
-
-                    if is_same_file {
-                        // Definition is in the same file, use existing root
-                        let root_node = self.root.grep.root();
-                        if let Some(node) = find_node_at_range(
-                            &root_node,
-                            loc.range.start as usize,
-                            loc.range.end as usize,
-                        ) {
-                            let node_match: NodeMatch<_> = node.into();
-                            let static_node_match: NodeMatch<'static, TSDoc> =
-                                unsafe { std::mem::transmute(node_match) };
-
-                            let result_obj = rquickjs::Object::new(ctx.clone())?;
-
-                            let sg_node = SgNodeRjs {
-                                root: Arc::clone(&self.root),
-                                inner_node: static_node_match,
-                                _phantom: PhantomData,
-                            };
-                            result_obj.set("node", sg_node)?;
-
-                            let sg_root = SgRootRjs {
-                                inner: Arc::clone(&self.root),
-                                _phantom: PhantomData,
-                            };
-                            result_obj.set("root", sg_root)?;
-                            result_obj.set("kind", kind_str)?;
-
-                            return result_obj.into_js(&ctx);
-                        }
-                    } else {
-                        // Definition is in a different file, create new root
-                        let lang_str = detect_language_from_path(&def_result.location.file_path);
-                        let lang = Lang::from_str(&lang_str).map_err(|e| {
-                            Exception::throw_message(&ctx, &format!("Unsupported language: {}", e))
-                        })?;
-                        let grep = AstGrep::new(def_result.content.clone(), lang);
-
-                        if let Ok(new_root) = SgRootRjs::try_new_with_semantic(
-                            grep,
-                            Some(def_result.location.file_path.to_string_lossy().to_string()),
-                            self.root.semantic_provider.clone(),
-                            self.root.current_file_path.clone(),
-                            self.root.target_directory.as_deref(),
-                        ) {
-                            let root_node = new_root.inner.grep.root();
-                            if let Some(node) = find_node_at_range(
-                                &root_node,
-                                loc.range.start as usize,
-                                loc.range.end as usize,
-                            ) {
-                                let node_match: NodeMatch<_> = node.into();
-                                let static_node_match: NodeMatch<'static, TSDoc> =
-                                    unsafe { std::mem::transmute(node_match) };
-
-                                let result_obj = rquickjs::Object::new(ctx.clone())?;
-
-                                let sg_node = SgNodeRjs {
-                                    root: Arc::clone(&new_root.inner),
-                                    inner_node: static_node_match,
-                                    _phantom: PhantomData,
-                                };
-                                result_obj.set("node", sg_node)?;
-                                result_obj.set("root", new_root)?;
-                                result_obj.set("kind", kind_str)?;
-
-                                return result_obj.into_js(&ctx);
-                            }
-                        }
-                    }
-
-                    Ok(Value::new_null(ctx))
-                }
-                Ok(None) => Ok(Value::new_null(ctx)),
-                Err(e) => Err(Exception::throw_message(
-                    &ctx,
-                    &format!("Failed to get definition: {}", e),
-                )),
+            let found = provider
+                .get_definition(&file_path, range, def_options)
+                .map_err(|e| BindError::new(format!("Failed to get definition: {}", e)))?;
+            let Some(def_result) = found else {
+                return Ok(None);
+            };
+            let location = &def_result.location;
+            if location.file_path != file_path {
+                // A file we have no root for yet: its language must parse.
+                let lang_str = detect_language_from_path(&location.file_path);
+                Lang::from_str(&lang_str)
+                    .map_err(|e| BindError::new(format!("Unsupported language: {}", e)))?;
             }
+            let Some(root) = self.root_of(&location.file_path, &def_result.content) else {
+                return Ok(None);
+            };
+            Ok(
+                SgNode::at_range(&root, location.range.start, location.range.end).map(|node| {
+                    Definition {
+                        node,
+                        root: SgRoot { inner: root },
+                        kind: def_result.kind.as_str().to_string(),
+                    }
+                }),
+            )
         }
     }
 
-    /// Find all references to the symbol at this node's position.
-    ///
-    /// Returns an array of objects, one per file, each containing:
-    /// - `root`: The SgRoot for the file
-    /// - `nodes`: Array of SgNode objects for each reference in that file
+    /// Find all references to the symbol at this node's position, one entry
+    /// per file: its root and the nodes of the references in it.
     ///
     /// Returns an empty array if:
     /// - No semantic provider is configured
@@ -1120,126 +916,47 @@ impl<'js> SgNodeRjs<'js> {
     ///
     /// In lightweight mode, this only searches files that have been processed.
     /// In accurate mode, this searches the entire workspace.
-    #[qjs(rename = "references")]
-    pub fn references(&self, ctx: Ctx<'js>) -> Result<Value<'js>> {
-        crate::sandbox::runtime_module::experimental(&ctx, "SgNode.references()");
+    pub fn references<E: Engine>(&self, env: Env<'_, '_, E>) -> BindResult<Vec<FileReferences>> {
+        if let Some(ctx) = env.quickjs() {
+            crate::sandbox::runtime_module::experimental(ctx, "SgNode.references()");
+        }
         #[cfg(not(feature = "native"))]
         {
-            return rquickjs::Array::new(ctx.clone())?.into_js(&ctx);
+            Ok(Vec::new())
         }
         #[cfg(feature = "native")]
         {
-            let provider = match &self.root.semantic_provider {
-                Some(p) => p,
-                None => return rquickjs::Array::new(ctx.clone())?.into_js(&ctx),
+            let Some(provider) = &self.root.semantic_provider else {
+                return Ok(Vec::new());
             };
-
-            let file_path = match &self.root.filename {
-                Some(f) => std::path::PathBuf::from(f),
-                None => return rquickjs::Array::new(ctx.clone())?.into_js(&ctx),
+            let Some(file_path) = self.root.filename.as_ref().map(std::path::PathBuf::from) else {
+                return Ok(Vec::new());
             };
 
             let byte_range = self.inner_node.range();
             let range =
                 language_core::ByteRange::new(byte_range.start as u32, byte_range.end as u32);
 
-            match provider.find_references(&file_path, range) {
-                Ok(refs_result) => {
-                    let result_array = rquickjs::Array::new(ctx.clone())?;
-
-                    for (idx, file_refs) in refs_result.files.iter().enumerate() {
-                        let is_same_file = file_refs.file_path == file_path;
-
-                        let file_obj = rquickjs::Object::new(ctx.clone())?;
-
-                        if is_same_file {
-                            // Use existing root for same file
-                            let sg_root = SgRootRjs {
-                                inner: Arc::clone(&self.root),
-                                _phantom: PhantomData,
-                            };
-                            file_obj.set("root", sg_root)?;
-
-                            // Find nodes for each location
-                            let nodes_array = rquickjs::Array::new(ctx.clone())?;
-                            let root_node = self.root.grep.root();
-
-                            for (node_idx, loc) in file_refs.locations.iter().enumerate() {
-                                if let Some(node) = find_node_at_range(
-                                    &root_node,
-                                    loc.range.start as usize,
-                                    loc.range.end as usize,
-                                ) {
-                                    let node_match: NodeMatch<_> = node.into();
-                                    let static_node_match: NodeMatch<'static, TSDoc> =
-                                        unsafe { std::mem::transmute(node_match) };
-
-                                    let sg_node = SgNodeRjs {
-                                        root: Arc::clone(&self.root),
-                                        inner_node: static_node_match,
-                                        _phantom: PhantomData,
-                                    };
-                                    nodes_array.set(node_idx, sg_node)?;
-                                }
-                            }
-                            file_obj.set("nodes", nodes_array)?;
-                        } else {
-                            // Create new root for different file
-                            let lang_str = detect_language_from_path(&file_refs.file_path);
-                            let lang = match Lang::from_str(&lang_str) {
-                                Ok(l) => l,
-                                Err(_) => continue, // Skip files with unsupported languages
-                            };
-                            let grep = AstGrep::new(file_refs.content.clone(), lang);
-
-                            if let Ok(new_root) = SgRootRjs::try_new_with_semantic(
-                                grep,
-                                Some(file_refs.file_path.to_string_lossy().to_string()),
-                                self.root.semantic_provider.clone(),
-                                self.root.current_file_path.clone(),
-                                self.root.target_directory.as_deref(),
-                            ) {
-                                file_obj.set("root", new_root.clone())?;
-
-                                // Find nodes for each location
-                                let nodes_array = rquickjs::Array::new(ctx.clone())?;
-                                let root_node = new_root.inner.grep.root();
-
-                                for (node_idx, loc) in file_refs.locations.iter().enumerate() {
-                                    if let Some(node) = find_node_at_range(
-                                        &root_node,
-                                        loc.range.start as usize,
-                                        loc.range.end as usize,
-                                    ) {
-                                        let node_match: NodeMatch<_> = node.into();
-                                        let static_node_match: NodeMatch<'static, TSDoc> =
-                                            unsafe { std::mem::transmute(node_match) };
-
-                                        let sg_node = SgNodeRjs {
-                                            root: Arc::clone(&new_root.inner),
-                                            inner_node: static_node_match,
-                                            _phantom: PhantomData,
-                                        };
-                                        nodes_array.set(node_idx, sg_node)?;
-                                    }
-                                }
-                                file_obj.set("nodes", nodes_array)?;
-                            } else {
-                                // Skip files we can't parse
-                                continue;
-                            }
-                        }
-
-                        result_array.set(idx, file_obj)?;
-                    }
-
-                    result_array.into_js(&ctx)
-                }
-                Err(e) => Err(Exception::throw_message(
-                    &ctx,
-                    &format!("Failed to find references: {}", e),
-                )),
-            }
+            let refs_result = provider
+                .find_references(&file_path, range)
+                .map_err(|e| BindError::new(format!("Failed to find references: {}", e)))?;
+            Ok(refs_result
+                .files
+                .iter()
+                // Files with unsupported languages, or that do not parse, are left out.
+                .filter_map(|file_refs| {
+                    let root = self.root_of(&file_refs.file_path, &file_refs.content)?;
+                    let nodes = file_refs
+                        .locations
+                        .iter()
+                        .filter_map(|loc| SgNode::at_range(&root, loc.range.start, loc.range.end))
+                        .collect();
+                    Some(FileReferences {
+                        root: SgRoot { inner: root },
+                        nodes,
+                    })
+                })
+                .collect())
         }
     }
 
@@ -1250,36 +967,27 @@ impl<'js> SgNodeRjs<'js> {
     /// Returns null if:
     /// - No semantic provider is configured
     /// - Type information is not available
-    #[qjs(rename = "typeInfo")]
-    pub fn type_info(&self, ctx: Ctx<'js>) -> Result<Value<'js>> {
+    pub fn type_info(&self) -> BindResult<Option<String>> {
         #[cfg(not(feature = "native"))]
         {
-            return Ok(Value::new_null(ctx));
+            Ok(None)
         }
         #[cfg(feature = "native")]
         {
-            let provider = match &self.root.semantic_provider {
-                Some(p) => p,
-                None => return Ok(Value::new_null(ctx)),
+            let Some(provider) = &self.root.semantic_provider else {
+                return Ok(None);
             };
-
-            let file_path = match &self.root.filename {
-                Some(f) => std::path::PathBuf::from(f),
-                None => return Ok(Value::new_null(ctx)),
+            let Some(file_path) = self.root.filename.as_ref().map(std::path::PathBuf::from) else {
+                return Ok(None);
             };
 
             let byte_range = self.inner_node.range();
             let range =
                 language_core::ByteRange::new(byte_range.start as u32, byte_range.end as u32);
 
-            match provider.get_type(&file_path, range) {
-                Ok(Some(type_str)) => type_str.into_js(&ctx),
-                Ok(None) => Ok(Value::new_null(ctx)),
-                Err(e) => Err(Exception::throw_message(
-                    &ctx,
-                    &format!("Failed to get type: {}", e),
-                )),
-            }
+            provider
+                .get_type(&file_path, range)
+                .map_err(|e| BindError::new(format!("Failed to get type: {}", e)))
         }
     }
 }
@@ -1295,29 +1003,6 @@ fn detect_language_from_path(path: &std::path::Path) -> String {
         Some("py") | Some("pyi") => "python".to_string(),
         _ => "typescript".to_string(), // Default to typescript
     }
-}
-
-/// The text `replace()` puts in: a string, or the `text()` of a built node.
-fn replacement_text<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<String> {
-    if let Some(text) = value.as_string() {
-        return text.to_string();
-    }
-    if let Some(object) = value.as_object() {
-        let method: Value<'js> = object.get("text")?;
-        if let Some(method) = method.as_function() {
-            let text: Value<'js> = method.call((This(object.clone()),))?;
-            if let Some(text) = text.as_string() {
-                return text.to_string();
-            }
-        }
-    }
-    Err(Exception::throw_type(
-        ctx,
-        &format!(
-            "replace() expects a string or a node from root.builder, got {}",
-            value.type_name()
-        ),
-    ))
 }
 
 /// The root's language as the builders name it (`typescript`, `tsx`); a

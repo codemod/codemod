@@ -1,5 +1,5 @@
 use crate::ast_grep::serde::JsValue;
-use crate::ast_grep::sg_node::{SgNodeRjs, SgRootInner};
+use crate::ast_grep::sg_node::{SgNode, SgRootInner};
 use crate::sandbox::engine::execution_engine::{ExecutionResult, ModifiedResult};
 use crate::sandbox::errors::ExecutionError;
 use rquickjs::{Ctx, IntoJs, Object, Value};
@@ -24,7 +24,7 @@ pub fn build_transform_options<'js>(
     params: HashMap<String, serde_json::Value>,
     language: &str,
     matrix_values: Option<HashMap<String, serde_json::Value>>,
-    matches: Option<Vec<SgNodeRjs<'js>>>,
+    matches: Option<Vec<SgNode>>,
     dry_run: bool,
     target_dir: &str,
 ) -> Result<Value<'js>, ExecutionError> {
@@ -236,7 +236,7 @@ fn process_edit(
 #[cfg(all(test, feature = "native"))]
 mod tests {
     use super::*;
-    use crate::ast_grep::sg_node::SgRootRjs;
+    use crate::ast_grep::sg_node::SgRoot;
 
     #[test]
     fn explicit_null_data_is_distinct_from_no_data() {
@@ -244,7 +244,7 @@ mod tests {
         let context = rquickjs::Context::full(&runtime).unwrap();
         let original_content = "const x = 1;";
         let root =
-            SgRootRjs::try_new("typescript".into(), original_content.into(), None, None).unwrap();
+            SgRoot::try_new("typescript".into(), original_content.into(), None, None).unwrap();
 
         context.with(|ctx| {
             for (source, expected) in [

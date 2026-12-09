@@ -6,6 +6,9 @@ edition = "2021"
 [dependencies]
 dunce = "1"
 rquickjs = { version = "0.11", default-features = false, optional = true }
+# The ast-grep classes are written once and bound for QuickJS here and
+# Node-API in the codemod.node addon.
+codemod-bind = { path = "../bind", features = ["quickjs"] }
 thiserror = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

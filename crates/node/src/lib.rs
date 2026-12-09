@@ -12,6 +12,15 @@
 pub mod ast;
 pub mod run;
 
+/// What `#[napi]` does not register itself: the classes and functions
+/// bound with `codemod-bind` ([`ast`]).
+#[napi_derive::napi(module_exports)]
+pub fn init(exports: napi::bindgen_prelude::Object, env: napi::Env) -> napi::Result<()> {
+    use napi::JsValue;
+    // SAFETY: Node-API calls this with the module's environment and exports.
+    unsafe { ast::export(env.raw(), exports.raw()) }.map_err(napi::Error::from)
+}
+
 /// Identifies the orchestrator source this addon's engine was built from,
 /// so the npm package can check it ships the same one.
 #[napi_derive::napi]

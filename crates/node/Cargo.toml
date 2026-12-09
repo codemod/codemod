@@ -15,6 +15,7 @@ crate-type = ["cdylib"]
 ast-grep-core = { workspace = true }
 butterflow-state = { workspace = true }
 codemod-llrt-capabilities = { workspace = true }
+codemod-bind = { path = "../bind", features = ["napi"] }
 codemod-sandbox = { path = "../codemod-sandbox", features = ["native"] }
 codemod-workflow = { workspace = true }
 napi = { version = "3", default-features = false, features = ["napi8", "dyn-symbols", "serde-json", "tokio_rt"] }

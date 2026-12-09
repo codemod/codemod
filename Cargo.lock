@@ -1202,6 +1202,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "codemod-bind"
+version = "2.1.2"
+dependencies = [
+ "codemod-bind",
+ "codemod-bind-macros",
+ "napi",
+ "rquickjs",
+ "serde_json",
+]
+
+[[package]]
+name = "codemod-bind-macros"
+version = "2.1.2"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "codemod-deps"
 version = "2.1.2"
 dependencies = [
@@ -1272,6 +1292,7 @@ version = "2.1.2"
 dependencies = [
  "ast-grep-core",
  "butterflow-state",
+ "codemod-bind",
  "codemod-llrt-capabilities",
  "codemod-sandbox",
  "codemod-workflow",
@@ -1293,6 +1314,7 @@ dependencies = [
  "ast-grep-dynamic",
  "ast-grep-language",
  "bytes",
+ "codemod-bind",
  "codemod-llrt-capabilities",
  "dashmap 6.1.0",
  "dunce",

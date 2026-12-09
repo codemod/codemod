@@ -27,6 +27,13 @@ JSSG sandbox, shared TypeScript packages, semantic-analysis providers, and Mintl
   inside one. Used by `agent(...)` workflow steps and the report server's feedback drafts. Recorded
   output for the parsers lives in `crates/agents/tests/fixtures`; `tests/live.rs` runs installed
   agents when `CODEMOD_AGENTS_LIVE` is set.
+- `crates/bind`, `crates/bind-macros`: `codemod-bind`, one binding interface for both JavaScript
+  engines. A class (`#[codemod_bind::class]` + `#[codemod_bind::methods]`), plain object
+  (`#[derive(codemod_bind::Object)]`) or function (`#[codemod_bind::function]`) is written once in
+  Rust and exported to QuickJS (`codemod_bind::quickjs`) and Node-API (`codemod_bind::napi`).
+  Bind new APIs that both hosts expose with it instead of writing rquickjs and `#[napi]` versions;
+  `SgRoot`/`SgNode` in `codemod-sandbox` are the reference. A member only one engine can have is
+  `#[bind(raw = "quickjs")]` (or `"napi"`).
 - `crates/node`: the native addon (`codemod.node`, napi) behind the Node.js/Bun host: hosted runs
   over `codemod_workflow::HostedRun` and the `codemod/ast-grep` API. Its JavaScript side is
   `crates/cli/npm/src` (`codemod/host`, the Node.js `codemod/*` modules, `codemod/testing`,

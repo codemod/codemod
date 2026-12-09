@@ -5,7 +5,7 @@ use super::quickjs_adapters::QuickJSResolver;
 use super::transform_helpers::{
     build_transform_options, process_transform_result, ModificationCheck,
 };
-use crate::ast_grep::sg_node::{SgNodeRjs, SgRootRjs};
+use crate::ast_grep::sg_node::{SgNode, SgRoot};
 use crate::llm::{LlmRequestHandler, LlmRuntimeContext};
 use crate::sandbox::errors::ExecutionError;
 use crate::sandbox::resolvers::{InMemoryLoader, InMemoryResolver, ModuleResolver};
@@ -20,7 +20,6 @@ use codemod_llrt_capabilities::types::LlrtSupportedModules;
 use language_core::SemanticProvider;
 use rquickjs::{async_with, AsyncContext, AsyncRuntime, CatchResultExt, Function, Module};
 use std::collections::HashMap;
-use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -342,7 +341,7 @@ where
             let target_directory = std::path::PathBuf::from(options.target_directory);
 
             let parsed_content =
-                SgRootRjs::try_new_with_semantic(
+                SgRoot::try_new_with_semantic(
                     ast_grep,
                     options.file_path.map(|p| p.to_string()),
                     options.semantic_provider,
@@ -357,12 +356,8 @@ where
             // Keep a reference to read rename_to after JS execution
             let sg_root_inner = Arc::clone(&parsed_content.inner);
 
-            let matches: Option<Vec<SgNodeRjs<'_>>> = if let Some(selector_config) = &options.selector_config {
-                let root_node = parsed_content.root(ctx.clone()).map_err(|e| ExecutionError::Runtime {
-                    source: crate::sandbox::errors::RuntimeError::InitializationFailed {
-                        message: e.to_string(),
-                    },
-                })?;
+            let matches: Option<Vec<SgNode>> = if let Some(selector_config) = &options.selector_config {
+                let root_node = parsed_content.root();
                 let ast_matches: Vec<_> = root_node.inner_node.dfs()
                     .filter_map(|node| selector_config.matcher.match_node(node))
                     .collect();
@@ -371,10 +366,9 @@ where
                     return Ok((ExecutionResult::Skipped, None));
                 }
 
-                Some(ast_matches.into_iter().map(|node_match| SgNodeRjs {
+                Some(ast_matches.into_iter().map(|node_match| SgNode {
                     root: Arc::clone(&parsed_content.inner),
                     inner_node: node_match,
-                    _phantom: PhantomData,
                 }).collect())
             } else {
                 None

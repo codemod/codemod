@@ -14,11 +14,8 @@ use ast_grep_core::{
     not(feature = "native")
 ))]
 use ast_grep_language::SupportLang;
-use rquickjs::{Ctx, Exception, FromJs, Result as QResult, Value};
 use std::borrow::Cow;
 use std::str::FromStr;
-
-use super::serde::JsValue;
 
 #[allow(clippy::large_enum_variant)]
 pub enum JsMatcherRjs {
@@ -39,31 +36,6 @@ impl Matcher for JsMatcherRjs {
             JsMatcherRjs::Config(c) => c.match_node_with_env(node, env),
         }
     }
-}
-
-// Convert a JavaScript value to an appropriate ast-grep matcher
-pub fn convert_matcher<'js>(
-    value: Value<'js>,
-    lang: SupportLang,
-    ctx: &Ctx<'js>,
-) -> QResult<JsMatcherRjs> {
-    if value.is_string() {
-        let pattern_str = value.as_string().unwrap().to_string()?;
-        let pattern = Pattern::new(&pattern_str, lang);
-        return Ok(JsMatcherRjs::Pattern(pattern));
-    } else if value.is_number() {
-        let kind_id = value.as_number().unwrap() as u16;
-        let kind_matcher = KindMatcher::from_id(kind_id);
-        return Ok(JsMatcherRjs::Kind(kind_matcher));
-    } else if value.is_object() {
-        let js_value = JsValue::from_js(ctx, value)?;
-        return rule_matcher(js_value.0, lang).map_err(|e| Exception::throw_type(ctx, &e));
-    }
-
-    Err(Exception::throw_type(
-        ctx,
-        "Matcher must be an object with a 'pattern' or 'kind' property",
-    ))
 }
 
 /// A matcher from a rule object (`{ rule: { pattern: ... } }`, as JSON).
