@@ -28,10 +28,10 @@
       ]
     },
     {
-      "login": "DmytroHryshyn",
-      "name": "DmytroHryshyn",
+      "login": "dmytro068",
+      "name": "Dmytro Hryshyn",
       "avatar_url": "https://avatars.githubusercontent.com/u/125881252?v=4",
-      "profile": "https://github.com/DmytroHryshyn",
+      "profile": "https://github.com/dmytro068",
       "contributions": [
         "code",
         "bug"
@@ -106,10 +106,10 @@
       ]
     },
     {
-      "login": "r4zendev",
+      "login": "rzssh",
       "name": "Sasha",
       "avatar_url": "https://avatars.githubusercontent.com/u/44036750?v=4",
-      "profile": "http://r4zen.dev",
+      "profile": "https://github.com/rzssh",
       "contributions": [
         "code",
         "bug"
@@ -135,10 +135,10 @@
       ]
     },
     {
-      "login": "mirai2k",
-      "name": "Mikhail Demidoff",
+      "login": "nokturnal3301",
+      "name": "Michael",
       "avatar_url": "https://avatars.githubusercontent.com/u/12803556?v=4",
-      "profile": "http://demidoff.dev",
+      "profile": "https://github.com/nokturnal3301",
       "contributions": [
         "code"
       ]
@@ -439,6 +439,138 @@
       "profile": "http://brunocroh.com",
       "contributions": [
         "code"
+      ]
+    },
+    {
+      "login": "amirabbas-gh",
+      "name": "Amirabbas Ghasemi",
+      "avatar_url": "https://avatars.githubusercontent.com/u/93479436?v=4",
+      "profile": "https://github.com/amirabbas-gh",
+      "contributions": [
+        "code",
+        "bug"
+      ]
+    },
+    {
+      "login": "siamak",
+      "name": "Siamak",
+      "avatar_url": "https://avatars.githubusercontent.com/u/3109082?v=4",
+      "profile": "https://github.com/siamak",
+      "contributions": [
+        "code",
+        "bug",
+        "design"
+      ]
+    },
+    {
+      "login": "sahilmob",
+      "name": "Sahil H. Mobaidin",
+      "avatar_url": "https://avatars.githubusercontent.com/u/33333226?v=4",
+      "profile": "https://github.com/sahilmob",
+      "contributions": [
+        "code",
+        "doc"
+      ]
+    },
+    {
+      "login": "farskid",
+      "name": "Farzad Yousefzadeh",
+      "avatar_url": "https://avatars.githubusercontent.com/u/8332043?v=4",
+      "profile": "https://farzadyz.me/",
+      "contributions": [
+        "code"
+      ]
+    },
+    {
+      "login": "Mohil-Ahuja",
+      "name": "Mohil Ahuja",
+      "avatar_url": "https://avatars.githubusercontent.com/u/73355489?v=4",
+      "profile": "https://github.com/Mohil-Ahuja",
+      "contributions": [
+        "code"
+      ]
+    },
+    {
+      "login": "vangata-ve",
+      "name": "Ivan Georgiev",
+      "avatar_url": "https://avatars.githubusercontent.com/u/49841974?v=4",
+      "profile": "https://github.com/vangata-ve",
+      "contributions": [
+        "code",
+        "doc"
+      ]
+    },
+    {
+      "login": "AkshitGarg24",
+      "name": "Akshit Garg",
+      "avatar_url": "https://avatars.githubusercontent.com/u/153659573?v=4",
+      "profile": "https://github.com/AkshitGarg24",
+      "contributions": [
+        "code"
+      ]
+    },
+    {
+      "login": "ppmpreetham",
+      "name": "Preetham Pemmasani",
+      "avatar_url": "https://avatars.githubusercontent.com/u/75422607?v=4",
+      "profile": "https://www.preetham.top/",
+      "contributions": [
+        "code"
+      ]
+    },
+    {
+      "login": "camc314",
+      "name": "Cameron",
+      "avatar_url": "https://avatars.githubusercontent.com/u/18101008?v=4",
+      "profile": "https://github.com/camc314",
+      "contributions": [
+        "doc"
+      ]
+    },
+    {
+      "login": "kaezrr",
+      "name": "Anjishnu Banerjee",
+      "avatar_url": "https://avatars.githubusercontent.com/u/107052359?v=4",
+      "profile": "https://github.com/kaezrr",
+      "contributions": [
+        "code"
+      ]
+    },
+    {
+      "login": "AmirSa12",
+      "name": "AmirHossein Sakhravi",
+      "avatar_url": "https://avatars.githubusercontent.com/u/63424665?v=4",
+      "profile": "https://github.com/AmirSa12",
+      "contributions": [
+        "code"
+      ]
+    },
+    {
+      "login": "akash-kumar-dev",
+      "name": "Akash Kumar",
+      "avatar_url": "https://avatars.githubusercontent.com/u/154402631?v=4",
+      "profile": "https://github.com/akash-kumar-dev",
+      "contributions": [
+        "code"
+      ]
+    },
+    {
+      "login": "0xlakshan",
+      "name": "Lakshan Perera",
+      "avatar_url": "https://avatars.githubusercontent.com/u/39025880?v=4",
+      "profile": "https://0xlakshan.github.io/",
+      "contributions": [
+        "code"
+      ]
+    },
+    {
+      "login": "devagrawal09",
+      "name": "Dev Agrawal",
+      "avatar_url": "https://avatars.githubusercontent.com/u/19648701?v=4",
+      "profile": "https://github.com/devagrawal09",
+      "contributions": [
+        "code",
+        "doc"
       ]
     }
   ],
