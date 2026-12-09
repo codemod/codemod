@@ -17,8 +17,9 @@ const files = [];
 const scan = (d) => {
   for (const e of fs.readdirSync(d, { withFileTypes: true })) {
     const f = path.join(d, e.name);
-    if (e.isDirectory()) { if (e.name !== "snippets" && e.name !== "images") scan(f); }
-    else if (f.endsWith(".mdx")) files.push(path.relative(root, f).replace(/\.mdx$/, ""));
+    if (e.isDirectory()) {
+      if (e.name !== "snippets" && e.name !== "images") scan(f);
+    } else if (f.endsWith(".mdx")) files.push(path.relative(root, f).replace(/\.mdx$/, ""));
   }
 };
 scan(root);
@@ -27,5 +28,7 @@ const allowOrphan = new Set(["guides/external-links/pnpm-catalog"]);
 const orphans = files.filter((f) => !seen.has(f) && !allowOrphan.has(f));
 const dups = [...seen].filter(([, c]) => c > 1).map(([p]) => p);
 const missing = [...seen.keys()].filter((p) => !files.includes(p));
-console.log(JSON.stringify({ pages: files.length, inNav: seen.size, orphans, dups, missing }, null, 2));
+console.log(
+  JSON.stringify({ pages: files.length, inNav: seen.size, orphans, dups, missing }, null, 2),
+);
 process.exit(orphans.length || dups.length || missing.length ? 1 : 0);
