@@ -1002,3 +1002,85 @@ export default async function main() {
     );
     assert_eq!(output(&report).unwrap(), json!([64, "string"]));
 }
+
+// ── module-level helpers only steps call ─────────────────────────────────
+
+/// The workflow file is the migration: steps first, then the module-level
+/// functions they call, which may use modules only steps can.
+#[test]
+fn module_level_helpers_only_steps_call_may_use_step_only_modules() {
+    let h = Harness::new();
+    h.write("src/a.ts", "const foo = 1;\n");
+    let report = h.start(
+        r#"
+import { parse } from "codemod/ast-grep";
+import { replace } from "codemod/ast-edit";
+import { createFile, files } from "codemod/files";
+import { commitChanges, step } from "codemod/workflow";
+
+export default async function main() {
+  await step("rename", () => commitChanges(renameFoo("src/a.ts")));
+}
+
+const NEW_NAME = "bar";
+function renameFoo(path: string) {
+  const root = parse({ text: files.read(path), path }).root();
+  return [replace(root.find("foo")!, NEW_NAME), noteFile()];
+}
+const noteFile = () => createFile("NOTE.md", "renamed\n");
+"#,
+        Value::Null,
+    );
+    output(&report).unwrap();
+    assert_eq!(h.read("src/a.ts"), "const bar = 1;\n");
+    assert_eq!(h.read("NOTE.md"), "renamed\n");
+}
+
+/// Helpers three levels deep, a class, a package import, and a
+/// helper both a forEachFile callback and a function step use: all copied
+/// into each isolate, none of them the body's.
+#[test]
+fn helpers_reached_through_other_helpers_and_classes_are_copied_into_each_isolate() {
+    let h = Harness::new();
+    h.write("a.ts", "a\n");
+    h.write("b.ts", "b\n");
+    h.bundle_file(
+        "node_modules/@scope/model/package.json",
+        r#"{ "name": "@scope/model", "type": "module", "main": "index.js" }"#,
+    );
+    h.bundle_file(
+        "node_modules/@scope/model/index.js",
+        "export const kind = (text) => \"model:\" + text.trim();\n",
+    );
+    let report = h.start(
+        r#"
+import { forEachFile, step } from "codemod/workflow";
+import { files } from "codemod/files";
+import { kind } from "@scope/model";
+
+export default async function main() {
+  const each = await step(forEachFile("*.ts", (file) => describe(file.path)));
+  const one = await step(() => describe("b.ts"));
+  return { each: each.outputs, one };
+}
+
+type Label = string;
+const PREFIX = "file";
+function describe(path: string): Label {
+  return new Describer(PREFIX).run(path);
+}
+class Describer {
+  prefix: string;
+  constructor(prefix: string) { this.prefix = prefix; }
+  run(path: string) { return this.prefix + " " + level2(path); }
+}
+function level2(path: string) { return level3(files.read(path)); }
+const level3 = (text: string) => kind(text);
+"#,
+        Value::Null,
+    );
+    assert_eq!(
+        output(&report).unwrap(),
+        json!({ "each": ["file model:a", "file model:b"], "one": "file model:b" })
+    );
+}

@@ -1,0 +1,3 @@
+Codemod provides semantic analysis across files and previews multi-file edits. Use it to find definitions, references, call chains and value flow, or to change a symbol across its callers. Use your regular file and shell tools for ordinary repository operations.
+
+Use search for runtime imports and runnable recipes. In execute, supply an absolute target path and TypeScript that returns JSON. Run node-based analysis inside step(() => ...). Parse with a file path and choose a specific syntax node; a spelling alone does not identify a symbol. Use symbols, callGraph and dataflow with nodes; use crawl to follow their edges. Use commitChanges to stage AST edits and inspect the dry-run diff before applying it.

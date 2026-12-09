@@ -16,7 +16,7 @@ On this page, you will learn what JSSG is and how it works, see a sample codemod
 - You express search conditions as ast-grep rule objects (plain JS), traverse nodes, create edits with `node.replace(...)`, and finalize with `rootNode.commitEdits(edits)`.
 
 <Info>
-For engine details and built-ins, see <a href="/community/jssg/reference#runtime-and-built-ins">Runtime and built-ins</a> in the API reference.
+For engine details and built-ins, see <a href="/community/jssg/syntax-tree#runtime-and-built-ins">Runtime and built-ins</a> in the API reference.
 </Info>
 
 ### Key concepts
@@ -26,7 +26,7 @@ For engine details and built-ins, see <a href="/community/jssg/reference#runtime
 - **Edits**: Build replacements with `node.replace(text)` and apply them with `commitEdits(edits)`.
 - **Lifecycle**: Select → Traverse → Capture → Edit → Commit & Return.
 
-You can author rules as plain JavaScript objects. See the [ast‑grep rule configuration docs](https://ast-grep.github.io/guide/rule-config.html) and the [JSSG API reference](/community/jssg/reference#rule-configuration).
+You can author rules as plain JavaScript objects. See the [ast‑grep rule configuration docs](https://ast-grep.github.io/guide/rule-config.html) and the [JSSG API reference](/community/jssg/syntax-tree#rule-configuration).
 
 ### Sample codemod
 
@@ -66,7 +66,7 @@ export default codemod;
 
 *What JSSG is fundamentally better at: a different class of tool than per-file, JavaScript-only runners.*
 
-- **Workspace-level semantic analysis** — With per-file runners, following a symbol through re-exports (for example a barrel file) into another module means building resolution yourself. JSSG supports project-wide analysis out of the box: definition lookup, cross-file reference tracking, and module resolution for JS/TS (including **oxc_resolver**). That is what makes import-aware refactors practical without a custom linker. See [Semantic analysis](/community/jssg/semantic-analysis).
+- **Workspace-level semantic analysis** — With per-file runners, following a symbol through re-exports (for example a barrel file) into another module means building resolution yourself. JSSG supports project-wide analysis out of the box: definition lookup, cross-file reference tracking, and module resolution for JS/TS (including **oxc_resolver**). That is what makes import-aware refactors practical without a custom linker. See [Semantic analysis](/community/jssg/semantic/overview).
 - **Not only JavaScript** — jscodeshift targets JS/TS. JSSG is built on ast-grep and Tree-sitter, so the same tool and workflow can cover Python, Rust, Go, Java, and other languages Tree-sitter supports—one system for humans and agents to learn.
 - **Performance at repo scale** — Parsing and transforming thousands of files with a JavaScript-heavy pipeline costs real time. JSSG uses Tree-sitter for parsing and Rust for pattern matching and the semantic analyzer—full workspace scans in seconds, not minutes, for many repositories.
 
@@ -74,7 +74,7 @@ export default codemod;
 
 *Usability and reliability when writing codemods—where LLMs and humans hit less friction.*
 
-- **A small, direct API** — Large, loosely typed, chain-heavy AST APIs are easy for LLMs to misuse. JSSG stays close to the tree: `find`, `findAll`, `replace`, `text()`, and related helpers—less surface area, fewer invented methods, less time debugging transforms that never could have worked. See the [JSSG reference](/community/jssg/reference).
+- **A small, direct API** — Large, loosely typed, chain-heavy AST APIs are easy for LLMs to misuse. JSSG stays close to the tree: `find`, `findAll`, `replace`, `text()`, and related helpers—less surface area, fewer invented methods, less time debugging transforms that never could have worked. See the [JSSG reference](/community/jssg/syntax-tree).
 - **MCP: agents can inspect real ASTs** — Through [Codemod MCP](/community/model-context-protocol), an agent can dump the AST of a snippet, browse Tree-sitter node types, and run codemod tests inside the conversation. It does not have to guess what the tree looks like; that feedback loop is what makes agent-driven codemods reliable instead of hopeful.
 
 ### Runtime & Execution Model
@@ -84,7 +84,7 @@ export default codemod;
 - **Deny-by-default security** — The default `fs` only reads, within the target directory. Writing through `fs`, network requests and child processes need [capabilities](/community/jssg/security), unlike typical Node transform runners where full `fs` and `require` are the default. Review codemods before running them: these controls are not a guarantee of complete isolation for untrusted code.
 - **Data for mining, not only edits** — [Return data](/community/jssg/metrics) with the edit to count and aggregate findings (usage, readiness, rollouts) with the same harness you use for rewrites.
 - **Import and edit utilities** — [`@jssg/utils`](/community/jssg/utils) and similar helpers cover tedious import and AST chores without custom Babel plugins.
-- **Multi-file and file-path changes** — Use [`root.rename()`](/community/jssg/reference#file-renaming) for moves and extension changes—not only in-place source edits. 1.x transforms can also edit other files with [`jssgTransform`](/community/jssg/reference#multi-file-transforms-with-jssgtransform), a compatibility API.
+- **Multi-file and file-path changes** — Use [`root.rename()`](/community/jssg/syntax-tree#file-renaming) for moves and extension changes—not only in-place source edits. 1.x transforms can also edit other files with [`jssgTransform`](/community/jssg/syntax-tree#multi-file-transforms-with-jssgtransform), a compatibility API.
 
 ### Platform & Distribution
 
@@ -99,8 +99,8 @@ export default codemod;
 
 <CardGroup cols={2}>
   <Card
-    title="JSSG API reference"
-    href="/community/jssg/reference"
+    title="Syntax Tree API"
+    href="/community/jssg/syntax-tree"
     icon="book"
   >
     Explore the full API reference for node navigation, editing, and pattern matching.
@@ -114,7 +114,7 @@ export default codemod;
   </Card>
   <Card
     title="Semantic Analysis"
-    href="/community/jssg/semantic-analysis"
+    href="/community/jssg/semantic/overview"
     icon="magnifying-glass"
   >
     Find symbol definitions and references across your codebase.

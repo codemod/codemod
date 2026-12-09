@@ -1061,6 +1061,9 @@ impl crate::journal::Stamped for Renderer {
         };
         match event {
             Event::Experimental { api } => self.line(crate::experimental_notice(&api)),
+            Event::Deprecated { api, instead } => {
+                self.line(crate::deprecated_notice(&api, &instead))
+            }
             // A dry run is not saved, so its id names nothing to look up.
             Event::RunStarted { dry_run: true, .. } => self.line(format!(
                 "{} {}",
@@ -1347,6 +1350,16 @@ impl Interaction for TerminalInteraction {
 
     fn approve(&self, approval: &Approval) -> Decision {
         self.prompt(approval, None)
+    }
+
+    fn choose(&self, _ask: &Ask, message: &str, options: &[String]) -> Option<String> {
+        if !self.interactive {
+            return None;
+        }
+        let _guard = self.prompt_lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.renderer
+            .suspend(|| inquire::Select::new(message, options.to_vec()).prompt())
+            .ok()
     }
 
     fn choose_agent(&self, choices: &[AgentChoice]) -> Option<String> {

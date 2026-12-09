@@ -22,6 +22,16 @@ export const list: typeof core.list = question(core.list);
 export const number = question(core.number);
 export const yesNo = question(core.yesNo);
 
+/** `generate`, from what was `codemod/llm`: not on the Node.js host yet. */
+export function generate(_request?: unknown): Promise<never> {
+  experimental("codemod/ai.generate");
+  return Promise.reject(
+    new Error(
+      "generate() from codemod/ai is not available when Node.js runs the workflow; run it with the codemod CLI",
+    ),
+  );
+}
+
 export const ask = core.makeAsk(() => {
   experimental("codemod/ai.ask");
   const scope = context.getStore();

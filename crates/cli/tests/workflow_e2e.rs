@@ -97,6 +97,7 @@ fn experimental_apis_are_noticed_once_and_do_not_pollute_data() {
         "workflow.ts",
         r#"
 import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
 import { semver } from "codemod/deps";
 import { step, sleep, http } from "codemod/workflow";
 export default async function workflow() {
@@ -107,9 +108,10 @@ export default async function workflow() {
   await step("Look up symbols", () => {
     if (!semver.lt("1.0.0", "2.0.0")) throw new Error("unexpected comparison");
     const root = parse("typescript", "const x = 1").root();
-    root.definition();
-    root.definition();
-    root.references();
+    const { definition, references } = symbols("typescript");
+    definition.get(root);
+    definition.get(root);
+    references.get(root);
   });
   return { finished: true };
 }
@@ -146,12 +148,77 @@ export default async function workflow() {
     let expected = [
         "sleep()",
         "codemod/deps.semver",
-        "SgNode.definition()",
-        "SgNode.references()",
+        "symbols(lang).definition",
+        "symbols(lang).references",
     ];
     assert_eq!(notices, expected);
     for api in expected {
         assert_eq!(stderr.matches(&format!("Experimental: {api} ")).count(), 1);
+    }
+}
+
+/// The 2.0 APIs that 2.1 moved keep working, with one notice per run for
+/// each: in the text output and as a `deprecated` event in JSONL.
+#[test]
+fn deprecated_apis_work_and_are_noticed_once() {
+    let fixture = Fixture::new();
+    fixture.package_file(
+        "workflow.ts",
+        r#"
+import type { SgRoot } from "codemod/main";
+import type TS from "codemod/langs/typescript";
+import type TSX from "codemod/langs/tsx";
+import { files } from "codemod/files";
+import { step } from "codemod/workflow";
+export default async function workflow() {
+  const typed: SgRoot<TS> | SgRoot<TSX> | null = null;
+  await step("Create", () => {
+    files.create("made/a.txt", "a\n");
+    files.create("made/b.txt", "b\n");
+    return typed;
+  });
+}
+"#,
+    );
+    // A dry run first: the real run below creates the files.
+    let structured = fixture.run(&["--format", "jsonl", "--dry-run"]);
+    assert!(
+        structured.status.success(),
+        "{}",
+        String::from_utf8_lossy(&structured.stderr)
+    );
+    assert!(!String::from_utf8_lossy(&structured.stderr).contains("Deprecated:"));
+    let deprecated: Vec<(String, String)> = String::from_utf8(structured.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|event| event["event"] == "deprecated")
+        .map(|event| {
+            (
+                event["api"].as_str().unwrap().to_string(),
+                event["instead"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    let apis: Vec<&str> = deprecated.iter().map(|(api, _)| api.as_str()).collect();
+    assert_eq!(apis, ["codemod/main", "codemod/langs/*", "files.create"]);
+    assert_eq!(deprecated[0].1, "codemod/ast-grep");
+
+    let text = fixture.run(&[]);
+    assert!(
+        text.status.success(),
+        "{}",
+        String::from_utf8_lossy(&text.stderr)
+    );
+    assert_eq!(fixture.read("made/a.txt"), "a\n");
+    assert_eq!(fixture.read("made/b.txt"), "b\n");
+    let stderr = String::from_utf8(text.stderr).unwrap();
+    for notice in [
+        "Deprecated: codemod/main — use codemod/ast-grep",
+        "Deprecated: codemod/langs/* — use codemod/ast-grep/langs/*",
+        "Deprecated: files.create — use commitChanges([createFile(path, text)]) from codemod/files + codemod/workflow",
+    ] {
+        assert_eq!(stderr.matches(notice).count(), 1, "{notice}\n{stderr}");
     }
 }
 
@@ -340,6 +407,98 @@ fn upgrade_converts_the_package_and_the_result_runs_the_same() {
     let output = fixture.run(&[]);
     assert!(output.status.success(), "{}", text(&output));
     assert_eq!(fixture.read("src/a.ts"), "let a = 1;\n");
+}
+
+/// A workflow written against 2.1's earlier module layout (and 2.0's
+/// deprecated `codemod/main` and `codemod/langs/*`): `workflow upgrade`
+/// moves its imports and rewrites the calls that changed with them, and the
+/// result builds.
+#[test]
+fn upgrade_moves_imports_to_the_2_1_module_layout() {
+    let fixture = Fixture::new();
+    fixture.package_file(
+        "workflow.ts",
+        r#"import { step, forEachFile, createFile } from "codemod/workflow";
+import { parse, symbols, type FlowMeta } from "codemod/ast-grep";
+import { files } from "codemod/files";
+import { moveFile } from "codemod/ast-edit";
+import type TSX from "codemod/langs/tsx";
+import { kind } from "codemod/main";
+
+export default async function workflow() {
+  await step("Go", forEachFile("src/**/*.ts", (file) => {
+    const root = parse<TSX>(file);
+    const node = root.root();
+    const meta: FlowMeta[] = [];
+    void [meta, kind, moveFile, symbols];
+    const store = makeStore();
+    store.mutations();
+    if (node.mutations({ after: node }).length > 0 && root.hasTopLevelEffects()) {
+      files.create("made.txt", "x");
+      createFile("other.txt", root.resolveExport("./a", "a")?.exportName ?? "");
+    }
+  }));
+}
+
+function makeStore() {
+  return { mutations: () => [] };
+}
+"#,
+    );
+    let output = upgrade(&fixture, &[]);
+    assert!(output.status.success(), "{}", text(&output));
+    let upgraded = fs::read_to_string(fixture.package.path().join("workflow.ts")).unwrap();
+    assert_eq!(
+        upgraded,
+        r#"import { step, forEachFile, commitChanges } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { files, createFile, moveFile } from "codemod/files";
+import type TSX from "codemod/ast-grep/langs/tsx";
+import { kind } from "codemod/ast-grep";
+import { symbols, type FlowMeta, mutations, hasTopLevelEffects, resolveExport } from "codemod/semantic";
+
+export default async function workflow() {
+  await step("Go", forEachFile("src/**/*.ts", (file) => {
+    const root = parse<TSX>(file);
+    const node = root.root();
+    const meta: FlowMeta[] = [];
+    void [meta, kind, moveFile, symbols];
+    const store = makeStore();
+    store.mutations();
+    if (mutations(node, { after: node }).length > 0 && hasTopLevelEffects(root)) {
+      commitChanges([createFile("made.txt", "x")]);
+      commitChanges([createFile("other.txt", resolveExport(root, "./a", "a")?.exportName ?? "")]);
+    }
+  }));
+}
+
+function makeStore() {
+  return { mutations: () => [] };
+}
+"#,
+        "{}",
+        text(&output)
+    );
+    assert!(text(&output).contains("TODO"), "{}", text(&output));
+    // Another object's mutations() is not a node's: left, with a TODO.
+    assert!(
+        text(&output).contains("left store.mutations() as it is"),
+        "{}",
+        text(&output)
+    );
+
+    let package = fixture.package.path().to_str().unwrap();
+    let output = fixture.codemod(&["workflow", "validate", "-w", package]);
+    assert!(output.status.success(), "{}", text(&output));
+
+    // Upgraded once, there is nothing left to move.
+    let output = upgrade(&fixture, &[]);
+    assert!(output.status.success(), "{}", text(&output));
+    assert!(
+        text(&output).contains("Nothing to upgrade"),
+        "{}",
+        text(&output)
+    );
 }
 
 fn upgrade(fixture: &Fixture, extra: &[&str]) -> Output {

@@ -14,6 +14,13 @@ export {
   fail,
 } from "codemod-internal:orchestrator";
 
+/** Only steps change files; in the body this says where to call it. */
+export function commitChanges(): never {
+  throw new Error(
+    "commitChanges() works inside a function step, a forEachFile callback or a reducer, not in the workflow body",
+  );
+}
+
 const raw = globalThis.__workflowHost;
 
 /** Tasks the engine is running, by the id it gave them. */
@@ -72,6 +79,7 @@ export const {
   shard,
   codemod,
   approval,
+  choose,
   step,
   sleep,
   waitForEvent,

@@ -3,3 +3,6 @@ schemas/* linguist-generated=true
 
 # LLRT types pulled from awslabs/llrt
 crates/cli/npm/types/llrt/** linguist-generated=true
+
+# Grammar data written by `cargo xtask grammars`
+crates/codemod-sandbox/src/ast_edit/grammars/*.json linguist-generated=true

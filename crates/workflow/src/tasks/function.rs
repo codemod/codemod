@@ -17,6 +17,8 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::isolate::{self, module_name, StepIsolates};
+use codemod_sandbox::commit::Committed;
+
 use super::{block_on, changes, TaskContext, TaskOutcome};
 
 #[derive(Deserialize)]
@@ -42,8 +44,13 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> Result<TaskOutcome,
         task.log(usage.describe());
     }
     task.run.assess.finish_step(task.position);
-    let (result, changes) = called?;
-    let planned = changes::plan(task, &changes)?;
+    let (result, changes, committed) = called?;
+    let mut planned = changes::plan(task, &changes)?;
+    planned.extend(super::merge::alone(
+        "the step",
+        committed,
+        &super::merge::step_start(task),
+    )?);
     changes::commit(task, &planned, task.run.dry_run)?;
     Ok(TaskOutcome::new(result))
 }
@@ -57,8 +64,17 @@ pub(crate) fn call(
     captures: &Value,
     args: Option<&Value>,
 ) -> Result<(Value, Vec<JssgFileChange>), String> {
-    call_with(task, callback, captures, args, false)
+    let (result, changes, committed) = call_with(task, callback, captures, args, false)?;
+    if !committed.is_empty() {
+        return Err(NO_COMMIT.to_string());
+    }
+    Ok((result, changes))
 }
+
+/// Where `commitChanges()` is not kept: shard functions and `dependencyGraph`
+/// callbacks.
+pub(crate) const NO_COMMIT: &str =
+    "commitChanges() works in function steps, forEachFile callbacks and reducers, not in shard functions or dependencyGraph callbacks";
 
 /// [`call`], where a function step (`assess`) may call `ask()`.
 fn call_with(
@@ -67,7 +83,7 @@ fn call_with(
     captures: &Value,
     args: Option<&Value>,
     assess: bool,
-) -> Result<(Value, Vec<JssgFileChange>), String> {
+) -> Result<(Value, Vec<JssgFileChange>, Vec<Committed>), String> {
     let module = task
         .run
         .callbacks
@@ -75,7 +91,11 @@ fn call_with(
         .ok_or_else(|| format!("unknown function '{callback}'"))?;
     let captures = serde_json::to_string(captures).map_err(|e| e.to_string())?;
     let args = args.map(Value::to_string);
-    let isolates = StepIsolates::new(task)?;
+    let mut isolates = StepIsolates::new(task)?;
+    // Lookups see the whole workspace, read when they ask.
+    let mode = isolate::semantic_mode_for(task, module)?;
+    isolates.semantic_provider =
+        butterflow_core::jssg_runner::semantic_provider(&mode, &[], &task.run.target);
     let options = isolates.worker_options(task, None);
     let name = module_name(task, callback);
     let workflow_path = task.run.workflow_path.clone();
@@ -83,7 +103,7 @@ fn call_with(
     let assess = assess.then(|| crate::assess::AssessHandle::new(task));
     let cancel = Arc::clone(&task.cancel);
 
-    let (json, failure, changes) = block_on(async move {
+    let (json, failure, changes, committed) = block_on(async move {
         let worker = isolate::start(options, registry, assess).await?;
         let sandbox = &worker;
         let json: Result<String, String> = async_with!(sandbox.context => |ctx| {
@@ -104,10 +124,10 @@ fn call_with(
             run.await.catch(&ctx).map_err(|e| e.to_string())
         })
         .await;
-        let (failure, changes) = side_effects(sandbox);
+        let (failure, changes, committed) = side_effects(sandbox);
         // Clears timers the code left running, so the runtime can be freed.
         worker.shutdown(isolate::SHUTDOWN_GRACE).await;
-        Ok::<_, String>((json?, failure, changes))
+        Ok::<_, String>((json?, failure, changes, committed))
     })?;
 
     let outcome: Outcome = serde_json::from_str(&json).map_err(|e| e.to_string())?;
@@ -119,14 +139,18 @@ fn call_with(
             .error
             .unwrap_or_else(|| "the function failed".to_string()));
     }
-    Ok((outcome.result, changes))
+    Ok((outcome.result, changes, committed))
 }
 
 /// What a step's isolate did besides returning: a failure it reported with
-/// `failStep`, and the files it changed with `jssgTransform`, renames
-/// included. Shared by function steps and `dependencyGraph` callbacks.
-pub(crate) fn side_effects(sandbox: &Worker) -> (Option<String>, Vec<JssgFileChange>) {
+/// `failStep`, the files it changed with `jssgTransform`, renames
+/// included, and what it committed. Shared by function steps and
+/// `dependencyGraph` callbacks.
+pub(crate) fn side_effects(
+    sandbox: &Worker,
+) -> (Option<String>, Vec<JssgFileChange>, Vec<Committed>) {
     let effects = sandbox.take_side_effects();
+    let committed = effects.committed;
     let failure = effects.failure.map(|failure| failure.message);
     let mut renames: HashMap<PathBuf, PathBuf> = effects
         .other_files
@@ -184,7 +208,7 @@ pub(crate) fn side_effects(sandbox: &Worker) -> (Option<String>, Vec<JssgFileCha
     }
     changes.extend(created_files(sandbox));
     changes.sort_by(|a, b| a.path.cmp(&b.path));
-    (failure, changes)
+    (failure, changes, committed)
 }
 
 pub(crate) fn created_files(sandbox: &Worker) -> Vec<JssgFileChange> {

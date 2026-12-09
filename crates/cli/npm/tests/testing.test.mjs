@@ -1620,21 +1620,76 @@ test("runCallback resolves definitions with semantic analysis", HOSTS.quickjs, a
   const dir = scratch({
     "find.ts": `
 import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
 export default (file: any) => {
   const use = parse(file).root().find({ rule: { pattern: "console.log($X)" } }).getMatch("X");
-  return use.definition()?.node.range().start.line ?? null;
+  const [def] = symbols("typescript").definition.get(use) ?? [];
+  return def?.node.range().start.line ?? null;
 };
 `,
   });
   const target = { "a.ts": "const a = 1;\nconsole.log(a);\n" };
   const file = await runCallback(join(dir, "find.ts"), { target, language: "typescript" });
   assert.deepEqual(file.outputs, [{ file: "a.ts", data: 0 }]);
-  const none = await runCallback(join(dir, "find.ts"), {
-    target,
-    language: "typescript",
-    semanticAnalysis: "none",
+});
+
+test("runCallback answers data-flow and call-graph queries", HOSTS.quickjs, async () => {
+  const dir = scratch({
+    "flow.ts": `
+import { parse } from "codemod/ast-grep";
+import { callGraph, crawl, dataflow } from "codemod/semantic";
+export default async (file: any) => {
+  const root = parse(file).root();
+  const arg = root.find({ rule: { pattern: "save($X)" } }).getMatch("X");
+  const reached = await crawl(dataflow("typescript").sources, arg);
+  const sources = [...reached.values()].filter(Boolean).map((e: any) => e.kind + ":" + e.name);
+  const fn = root.find({ rule: { kind: "function_declaration" } });
+  const callers = (callGraph("typescript").callers.get(fn) ?? []).map(
+    (c: any) => c.node.field("name").text() + ":" + c.site.text(),
+  );
+  return { sources, callers };
+};
+`,
   });
-  assert.deepEqual(none.outputs, [{ file: "a.ts", data: null }]);
+  const target = {
+    "a.ts":
+      "function save(row) {}\nexport function run(input) {\n  const row = input.trim();\n  save(row);\n}\n",
+  };
+  const file = await runCallback(join(dir, "flow.ts"), { target, language: "typescript" });
+  assert.equal(file.status, "succeeded", file.error);
+  assert.deepEqual(file.outputs, [
+    {
+      file: "a.ts",
+      data: {
+        sources: ["variable:row", "call:input.trim", "reference:input", "parameter:input"],
+        callers: ["run:save(row)"],
+      },
+    },
+  ]);
+});
+
+test("node: data-flow and call-graph queries say they need the CLI", HOSTS.node, async () => {
+  const path = join(
+    scratch({
+      "workflow.ts": `
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { callGraph } from "codemod/semantic";
+export default async function main() {
+  await step("Callers", forEachFile("**/*.ts", (file) => {
+    const fn = parse(file).root().find({ rule: { kind: "function_declaration" } })!;
+    callGraph("typescript").callers.get(fn);
+  }));
+}
+`,
+    }),
+    "workflow.ts",
+  );
+
+  const result = await run(path, { target: { "a.ts": "function f() {}\n" } });
+
+  assert.equal(result.status, "failed");
+  assert.match(result.error ?? "", /callGraph\(\) is not available on the Node\.js host yet/);
 });
 
 test("runCallback fails the run when the callback fails on a file", HOSTS.quickjs, async () => {
