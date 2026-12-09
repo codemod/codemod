@@ -169,12 +169,14 @@ export function compose(code, { exports: modExports }) {
   const full = /^\s*export\s+default\b/m.test(agentBody);
   let body = agentBody;
 
-  // Namespaces -> named imports.
-  for (const [ns, spec] of Object.entries(NAMESPACES)) {
-    if (bound.has(ns)) continue;
-    const re = new RegExp(`(?<![\\w$.])${ns}\\.([A-Za-z_$][\\w$]*)`, "g");
-    if (!re.test(body)) continue;
+  // Namespaces -> named imports: the workflow build refuses `import * as`
+  // of a codemod module. `x.member` becomes `member`, imported by name.
+  // Returns whether every `x.member` was rewritten.
+  const inline = (ns, spec) => {
+    const re = new RegExp(`(?<![\\w$.])${ns.replace(/\$/g, "\\$")}\\.([A-Za-z_$][\\w$]*)`, "g");
+    if (!re.test(body)) return true;
     const exported = modExports[spec] ?? new Set();
+    let complete = true;
     body = body.replace(re, (all, member) => {
       if (!exported.has(member)) {
         // e.g. `files.read(...)`: a member of the `files` object, not a module export.
@@ -186,6 +188,7 @@ export function compose(code, { exports: modExports }) {
           return `${local}.${member}`;
         }
         notes.push(`${ns}.${member}: ${spec} has no export '${member}'`);
+        complete = false;
         return all;
       }
       const m = mod(spec);
@@ -196,6 +199,23 @@ export function compose(code, { exports: modExports }) {
       m.named.set(local, member);
       return local;
     });
+    return complete;
+  };
+  // `import * as wf from "codemod/workflow"` (or `codemod:workflow`).
+  for (const [spec, m] of [...mods]) {
+    const match = /^codemod[/:](.+)$/.exec(spec);
+    if (!match) continue;
+    for (const ns of [...m.namespaces]) {
+      if (inline(ns, `codemod/${match[1]}`)) {
+        m.namespaces.delete(ns);
+        bound.delete(ns);
+      }
+    }
+  }
+  // `workflow.step(...)` with nothing imported.
+  for (const [ns, spec] of Object.entries(NAMESPACES)) {
+    if (bound.has(ns)) continue;
+    inline(ns, spec);
   }
 
   // Bare names of codemod exports, used without an import: import them.
