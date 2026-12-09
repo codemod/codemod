@@ -9,7 +9,7 @@
   },
   "scripts": {
     "start": "node src/server.mjs",
-    "test": "node test/client.mjs && node --test test/intent.test.mjs",
+    "test": "node test/client.mjs && node --test test/intent.test.mjs test/compose.test.mjs",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
