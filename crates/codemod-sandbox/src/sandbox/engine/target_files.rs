@@ -82,8 +82,15 @@ impl TargetFiles {
     /// Resolve relative and target-local absolute paths, including new paths.
     /// A symlink isn't part of the workflow's file view.
     fn resolve(&self, input: &str) -> std::result::Result<PathBuf, String> {
-        let outside =
-            || format!("files: '{input}' must stay inside the target (symlinks are not followed)");
+        self.resolve_unlinked(input)?.ok_or_else(|| outside(input))
+    }
+
+    /// [`Self::resolve`], with `None` for a path through a symlink, which
+    /// the file view doesn't have (`list` skips them too). Paths that leave
+    /// the target by name (`..` past the root, absolute paths elsewhere)
+    /// are still errors.
+    fn resolve_unlinked(&self, input: &str) -> std::result::Result<Option<PathBuf>, String> {
+        let outside = || outside(input);
         let input = input.replace('\\', "/");
         let path = Path::new(&input);
         let relative = if path.is_absolute() {
@@ -103,7 +110,7 @@ impl TargetFiles {
                 Component::Normal(part) => {
                     full.push(part);
                     match std::fs::symlink_metadata(&full) {
-                        Ok(metadata) if metadata.is_symlink() => return Err(outside()),
+                        Ok(metadata) if metadata.is_symlink() => return Ok(None),
                         Ok(_) => {}
                         Err(e) if missing(&e) => {}
                         Err(e) => return Err(format!("files: '{input}': {e}")),
@@ -112,7 +119,7 @@ impl TargetFiles {
                 _ => return Err(outside()),
             }
         }
-        Ok(full)
+        Ok(Some(full))
     }
 
     pub fn read(&self, path: &str) -> std::result::Result<String, String> {
@@ -127,12 +134,26 @@ impl TargetFiles {
         }
     }
 
+    /// Whether the file view has `path`. A symlink, or a path through one,
+    /// isn't in it: `false`, without looking at what the link points to.
     pub fn exists(&self, path: &str) -> std::result::Result<bool, String> {
-        Ok(self.kind(&self.resolve(path)?, true)? != "missing")
+        match self.resolve_unlinked(path)? {
+            Some(full) => Ok(self.kind(&full, true)? != "missing"),
+            None => Ok(false),
+        }
+    }
+
+    /// Whether `path` leaves the target's file view: outside it by name, or
+    /// through a symlink.
+    pub fn refuses(&self, path: &str) -> bool {
+        !matches!(self.resolve_unlinked(path), Ok(Some(_)))
     }
 
     pub fn is_file(&self, path: &str) -> std::result::Result<bool, String> {
-        Ok(self.kind(&self.resolve(path)?, false)? == "file")
+        match self.resolve_unlinked(path)? {
+            Some(full) => Ok(self.kind(&full, false)? == "file"),
+            None => Ok(false),
+        }
     }
 
     /// The target, links resolved.
@@ -309,6 +330,10 @@ impl TargetFiles {
         }
         Ok(entries)
     }
+}
+
+fn outside(input: &str) -> String {
+    format!("files: '{input}' must stay inside the target (symlinks are not followed)")
 }
 
 fn slash(path: &Path) -> String {
@@ -585,15 +610,47 @@ mod tests {
             .read("link/secret.txt")
             .unwrap_err()
             .contains("inside the target"));
+        // Not in the file view, whether the link points in or out.
+        std::fs::write(target.path().join("inside.txt"), "inside").unwrap();
+        let link = |to: PathBuf, name: &str| {
+            std::os::unix::fs::symlink(to, target.path().join(name)).unwrap()
+        };
+        link(target.path().join("inside.txt"), "inside-link.txt");
+        link(outside.path().join("secret.txt"), "secret-link.txt");
+        link(outside.path().join("nothing.txt"), "dangling.txt");
+        for path in [
+            "link",
+            "link/secret.txt",
+            "link/nothing.txt",
+            "secret-link.txt",
+            "inside-link.txt",
+            "dangling.txt",
+        ] {
+            assert!(!files.exists(path).unwrap(), "{path}");
+            assert!(!files.is_file(path).unwrap(), "{path}");
+            assert!(files.refuses(path), "{path}");
+        }
+        assert!(files.exists("inside.txt").unwrap());
+        assert!(!files.refuses("inside.txt"));
+        assert!(!files.refuses("new/file.txt"));
+        assert!(files.refuses("../secret.txt"));
         assert!(files
-            .exists("link/secret.txt")
+            .read("secret-link.txt")
+            .unwrap_err()
+            .contains("inside the target"));
+        assert!(files
+            .exists("../secret.txt")
+            .unwrap_err()
+            .contains("inside the target"));
+        assert!(files
+            .exists(&outside.path().join("secret.txt").to_string_lossy())
             .unwrap_err()
             .contains("inside the target"));
         assert!(files
             .create("link/new.txt", String::new())
             .unwrap_err()
             .contains("inside the target"));
-        assert!(files.list("**/*.txt").unwrap().is_empty());
+        assert_eq!(files.list("**/*.txt").unwrap(), ["inside.txt"]);
         assert!(files
             .list("../*.txt")
             .unwrap_err()

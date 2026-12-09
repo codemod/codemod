@@ -3,7 +3,12 @@ declare module "codemod:files" {
   export interface Files {
     /** Read a UTF-8 file, including pending changes. Throws if the file is missing. */
     read(path: string): string;
-    /** Whether a path names an existing file or directory. */
+    /**
+     * Whether a path names an existing file or directory. Symlinks are not
+     * part of the target's file view: a symlink, or a path through one, is
+     * `false` wherever it points. Throws for a path that leaves the target
+     * (`..` past its root, or an absolute path elsewhere).
+     */
     exists(path: string): boolean;
     /** Matching file paths, relative to the target, sorted by path. */
     list(glob: string): string[];

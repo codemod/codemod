@@ -79,14 +79,14 @@ impl Reader for Target {
 
     fn contains(&self, root: &Path, path: &Path) -> Result<bool, String> {
         // A link anywhere on the way is outside.
-        if self.0.exists(&Self::name(path)).is_err() {
+        if self.0.refuses(&Self::name(path)) {
             return Ok(false);
         }
         Ok(lexical(path).starts_with(lexical(root)))
     }
 
     fn refuses(&self, path: &Path) -> bool {
-        self.0.exists(&Self::name(path)).is_err()
+        self.0.refuses(&Self::name(path))
     }
 }
 

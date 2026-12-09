@@ -260,11 +260,11 @@ Import `files` from `codemod/files` to read the target. To create, move or delet
 | Method | Returns |
 |---|---|
 | `files.read(path)` | The file's UTF-8 text. Throws if the file is missing or isn't a UTF-8 file. |
-| `files.exists(path)` | `true` if the path exists, otherwise `false`. |
+| `files.exists(path)` | `true` if the path exists, otherwise `false`. A symlink, or a path through one, is `false`. |
 | `files.list(glob)` | A sorted array of target-relative file paths matching the glob, for example `src/**/*.ts`. |
 | `files.create(path, text)` | Deprecated: use `commitChanges([createFile(path, text)])`. Nothing. Stages a new UTF-8 file and creates its parent directories if needed. Throws if the path already exists. |
 
-Paths are relative to the target, or absolute inside it. Paths that leave the target or traverse symlinks throw. Reads see pending changes, including edits and creations from earlier steps in a dry run. New files commit with the step's other edits, appear in the diff, and survive resume without rerunning a finished step.
+Paths are relative to the target, or absolute inside it. Paths that leave the target throw, and so do reads and creations through symlinks; `files.exists` answers `false` for them. Reads see pending changes, including edits and creations from earlier steps in a dry run. New files commit with the step's other edits, appear in the diff, and survive resume without rerunning a finished step.
 
 For 1.x YAML packages, legacy `fs.mkdirSync`, `fs.mkdir`, and `fs.promises.mkdir` validate that the path stays in the target but do not create empty directories. Writing a new file creates any needed parent directories when the step commits.
 
