@@ -282,6 +282,52 @@ mod tests {
         .unwrap()
     }
 
+    /// The patched TypeScript grammar (vendor/tree-sitter-typescript), in
+    /// both dialects: a generic call after `await` or an operator is a
+    /// call of the function, and `using` / `export type *` parse.
+    #[test]
+    fn typescript_grammar_parses_generic_calls_using_and_export_type_star() {
+        use ast_grep_core::tree_sitter::LanguageExt;
+        use ast_grep_language::SupportLang;
+
+        let source = "async function f() {\n  const a = await post<LoginResponse>(\"/login\", body);\n  const b = !get<CommonResponse>(url);\n  const c = n + api.load<T>(1);\n  const d = new Map<string, number>();\n}\n\
+                      export type * from \"./a\";\nexport type * as b from \"./b\";\n\
+                      function using(x) { return x; }\nusing(1);\n{ using res = open(); }\n";
+        for lang in [SupportLang::TypeScript, SupportLang::Tsx] {
+            let grep = lang.ast_grep(source);
+            let root = grep.root();
+            let mut errors = Vec::new();
+            let mut calls = Vec::new();
+            let mut usings = 0;
+            for node in root.dfs() {
+                if node.is_error() || node.kind() == "ERROR" {
+                    errors.push(node.text().to_string());
+                }
+                if node.kind() == "using_declaration" {
+                    usings += 1;
+                }
+                if node.kind() == "call_expression" && node.field("type_arguments").is_some() {
+                    calls.push(format!(
+                        "{} in {}",
+                        node.field("function").unwrap().text(),
+                        node.parent().unwrap().kind()
+                    ));
+                }
+            }
+            assert_eq!(errors, Vec::<String>::new(), "{lang}");
+            assert_eq!(
+                calls,
+                [
+                    "post in await_expression",
+                    "get in unary_expression",
+                    "api.load in binary_expression"
+                ],
+                "{lang}"
+            );
+            assert_eq!(usings, 1, "{lang}");
+        }
+    }
+
     #[test]
     fn a_match_nested_in_another_match_of_the_rule_keeps_the_outer_fix() {
         let rules = "id: log\nlanguage: typescript\nrule:\n  pattern: console.log($A)\nfix: logger.info($A)\n";

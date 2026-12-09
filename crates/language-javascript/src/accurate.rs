@@ -4150,6 +4150,77 @@ console.log(x);
         }
     }
 
+    /// `await post<T>(...)` and `!(await get<T>(...))` are calls of `post`
+    /// and `get`, and the call site is the call without the `await`: the
+    /// range the TypeScript tree's call_expression has.
+    #[test]
+    fn generic_calls_after_await_are_call_edges() {
+        let dir = TempDir::new().unwrap();
+        let http = dir.path().join("http.ts");
+        let http_src = "export async function post<T>(url: string, body: unknown): Promise<T> { return (await fetch(url)).json(); }\n\
+                        export async function get<T>(url: string): Promise<T> { return (await fetch(url)).json(); }\n";
+        fs::write(&http, http_src).unwrap();
+        let auth = dir.path().join("auth.ts");
+        let auth_src = "import { get, post } from './http';\n\
+                        interface LoginResponse { token: string }\n\
+                        export async function login(body: unknown) {\n  const res = await post<LoginResponse>('/login', body);\n  return res.token;\n}\n\
+                        export async function me() {\n  return !(await get<LoginResponse>('/me'));\n}\n";
+        fs::write(&auth, auth_src).unwrap();
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+
+        let callers = |name: &str| {
+            let result = analyzer
+                .call_graph(
+                    &http,
+                    http_src,
+                    range_of(http_src, name),
+                    CallGraphOptions {
+                        direction: language_core::CallGraphDirection::Callers,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let sites: Vec<String> = result
+                .files
+                .iter()
+                .flat_map(|file| file.entries.iter())
+                .filter_map(|entry| entry.call_site.as_ref())
+                .map(|(_, range)| auth_src[range.start as usize..range.end as usize].to_string())
+                .collect();
+            (entry_names(&result), sites)
+        };
+        assert_eq!(
+            callers("post"),
+            (
+                vec!["login".to_string()],
+                vec!["post<LoginResponse>('/login', body)".to_string()]
+            )
+        );
+        assert_eq!(
+            callers("get"),
+            (
+                vec!["me".to_string()],
+                vec!["get<LoginResponse>('/me')".to_string()]
+            )
+        );
+
+        let result = analyzer
+            .call_graph(
+                &auth,
+                auth_src,
+                range_of(auth_src, "login"),
+                CallGraphOptions::default(),
+            )
+            .unwrap();
+        let resolved: Vec<(String, bool)> = result
+            .files
+            .iter()
+            .flat_map(|file| file.entries.iter())
+            .map(|entry| (entry.name.clone().unwrap_or_default(), entry.resolved))
+            .collect();
+        assert_eq!(resolved, vec![("post".to_string(), true)]);
+    }
+
     #[test]
     fn callees_follow_an_export_that_moves_during_the_run() {
         let dir = TempDir::new().unwrap();

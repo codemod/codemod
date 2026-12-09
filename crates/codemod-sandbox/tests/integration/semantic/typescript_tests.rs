@@ -208,6 +208,16 @@ jssg_test! {
     scope: workspace,
 }
 
+// `await post<T>(...)` is a call of `post` in the tree and the call graph;
+// `using` and `export type *` parse.
+jssg_test! {
+    name: generic_calls_after_await,
+    fixture: "typescript/generic_calls",
+    codemod: "ts_generic_calls.js",
+    targets: ["auth.ts", "http.ts", "syntax.ts"],
+    scope: workspace,
+}
+
 // Ranges after emoji, CJK, combining marks, full-width names and unicode
 // escapes: UTF-8 byte offsets on char boundaries that slice back to the
 // node's text.
