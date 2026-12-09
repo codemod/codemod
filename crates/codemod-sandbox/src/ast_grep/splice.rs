@@ -81,6 +81,7 @@ pub fn splice(
         }
     }
     let parents = innermost_holes(&edits);
+    copy_cycle(&edits, &parents)?;
     let top: Vec<usize> = (0..edits.len()).filter(|&i| parents[i].is_none()).collect();
     let doc = Doc {
         old,
@@ -160,6 +161,29 @@ pub fn apply_resolved(old: &str, edits: &[Resolved]) -> Spliced {
     }
     out.text.push_str(&old[done..]);
     out
+}
+
+/// Edits that copy each other's nodes (`a` replaced with a copy of `b` and
+/// `b` with a copy of `a`): each would land inside the other, so neither
+/// would land. An error, rather than keeping neither.
+fn copy_cycle(edits: &[SpliceEdit], parents: &[Option<(usize, usize)>]) -> Result<(), String> {
+    for start in 0..edits.len() {
+        let mut at = start;
+        for _ in 0..edits.len() {
+            let Some((parent, _)) = parents[at] else {
+                break;
+            };
+            if parent == start {
+                let (a, b) = (&edits[start], &edits[at]);
+                return Err(format!(
+                    "commitEdits: the edits at {}..{} and {}..{} each copy a node the other replaces, so neither can land. Replace the node around both once, with a template that holds both copies",
+                    a.start, a.end, b.start, b.end
+                ));
+            }
+            at = parent;
+        }
+    }
+    Ok(())
 }
 
 /// For each edit, the edit and hole whose copy it falls in, the smallest
@@ -265,8 +289,14 @@ impl Doc<'_> {
         let mut out = Spliced::default();
         let mut done = 0;
         for (index, hole) in holes {
+            // A node the template copies twice gets the edits inside it in
+            // every copy: holes of the same range share their children.
             let children: Vec<usize> = (0..self.edits.len())
-                .filter(|&c| self.parents[c] == Some((i, index)))
+                .filter(|&c| {
+                    self.parents[c].is_some_and(|(parent, j)| {
+                        parent == i && (j == index || edit.holes[j].from == hole.from)
+                    })
+                })
                 .collect();
             if children.is_empty() || hole.at < done {
                 continue;
@@ -406,6 +436,40 @@ mod tests {
         let inner = templated(11, 12, "y", vec![], "t.ts:2");
         let out = splice(old, 0, vec![outer, inner], Overlaps::Error).unwrap();
         assert_eq!(out.text, "createRoot(el).render(app(y))");
+    }
+
+    #[test]
+    fn an_edit_inside_a_node_copied_twice_lands_in_both_copies() {
+        let old = "f(x)";
+        // f($X) -> g($X, $X), and x -> y
+        let outer = templated(
+            0,
+            4,
+            "g(x, x)",
+            vec![hole((2, 3), 2, 1), hole((2, 3), 5, 1)],
+            "t.ts:1",
+        );
+        let inner = plain(2, 3, "y");
+        let out = splice(old, 0, vec![outer.clone(), inner.clone()], Overlaps::Error).unwrap();
+        assert_eq!(out.text, "g(y, y)");
+        let resolved = resolve(old, vec![outer, inner], Overlaps::Error).unwrap();
+        assert_eq!(resolved.len(), 1);
+        assert_eq!(resolved[0].text, "g(y, y)");
+    }
+
+    #[test]
+    fn edits_that_copy_each_other_s_nodes_throw_instead_of_vanishing() {
+        let old = "a; b;";
+        // a -> copy of b, b -> copy of a
+        let first = templated(0, 1, "b", vec![hole((3, 4), 0, 1)], "t.ts:1");
+        let second = templated(3, 4, "a", vec![hole((0, 1), 0, 1)], "t.ts:2");
+        let error =
+            splice(old, 0, vec![first.clone(), second.clone()], Overlaps::Error).unwrap_err();
+        assert!(
+            error.contains("each copy a node the other replaces"),
+            "{error}"
+        );
+        assert!(resolve(old, vec![first, second], Overlaps::FirstWins).is_err());
     }
 
     #[test]
