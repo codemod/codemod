@@ -1979,6 +1979,7 @@ pub(crate) fn join_rjs<'js>(ctx: Ctx<'js>, spec: Object<'js>) -> Result<Lookup<'
     // Each with the node its `on` metavariable captured.
     let mut starts: Vec<(String, SgNodeRjs<'js>, SgNodeRjs<'js>, SgNodeRjs<'js>)> = Vec::new();
     let mut targets: HashMap<String, Vec<(SgNodeRjs<'js>, SgNodeRjs<'js>)>> = HashMap::new();
+    let mut ends_in_order: Vec<(SgNodeRjs<'js>, SgNodeRjs<'js>)> = Vec::new();
     let mut matchers: HashMap<String, (JsMatcherRjs, JsMatcherRjs)> = HashMap::new();
     for path in workspace_sources(&target, family) {
         let Some(root) = root_for_path(provider.clone(), &path, Some(&target)) else {
@@ -2036,6 +2037,7 @@ pub(crate) fn join_rjs<'js>(ctx: Ctx<'js>, spec: Object<'js>) -> Result<Lookup<'
             } else {
                 found
             };
+            ends_in_order.push((node.clone(), capture.clone()));
             targets.entry(text).or_default().push((node, capture));
         }
     }
@@ -2044,33 +2046,52 @@ pub(crate) fn join_rjs<'js>(ctx: Ctx<'js>, spec: Object<'js>) -> Result<Lookup<'
     let mut index: HashMap<String, usize> = HashMap::new();
     let mut seen: HashSet<(String, String)> = HashSet::new();
     let mut resolved: HashMap<String, Option<String>> = HashMap::new();
+    // Resolved captures join on their declaration, whatever each file calls
+    // it (`import { a as b }`): every `to` capture, by what it resolves to,
+    // built the first time a `from` capture resolves.
+    let all_ends: Vec<(&SgNodeRjs<'js>, &SgNodeRjs<'js>)> = ends_in_order
+        .iter()
+        .map(|(node, capture)| (node, capture))
+        .collect();
+    let mut by_declaration: Option<HashMap<String, Vec<usize>>> = None;
+    let no_ends: Vec<(SgNodeRjs<'js>, SgNodeRjs<'js>)> = Vec::new();
     for (text, start, site, capture) in starts {
-        let Some(ends) = targets.get(&text) else {
-            continue;
-        };
         let start_key = start.key();
         let from_declaration = by.resolve(&ctx, &capture, &mut resolved)?;
-        for (end, end_capture) in ends {
+        let mut candidates: Vec<(&SgNodeRjs<'js>, &SgNodeRjs<'js>)> = Vec::new();
+        if let (Some(declaration), false) = (&from_declaration, matches!(by, By::Text)) {
+            if by_declaration.is_none() {
+                let mut index: HashMap<String, Vec<usize>> = HashMap::new();
+                for (i, (_, end_capture)) in all_ends.iter().enumerate() {
+                    if let Some(found) = by.resolve(&ctx, end_capture, &mut resolved)? {
+                        index.entry(found).or_default().push(i);
+                    }
+                }
+                by_declaration = Some(index);
+            }
+            if let Some(same) = by_declaration
+                .as_ref()
+                .and_then(|index| index.get(declaration))
+            {
+                candidates.extend(same.iter().map(|&i| all_ends[i]));
+            }
+        }
+        // The same text: for `by: "text"`, and with the default where either
+        // side doesn't resolve.
+        for (end, end_capture) in targets.get(&text).unwrap_or(&no_ends) {
             let joined = match &by {
                 By::Text => true,
-                By::Resolve(_) => match (
-                    &from_declaration,
-                    by.resolve(&ctx, end_capture, &mut resolved)?,
-                ) {
-                    (Some(a), Some(b)) => *a == b,
-                    _ => true,
-                },
-                By::Only(_) => match (
-                    &from_declaration,
-                    by.resolve(&ctx, end_capture, &mut resolved)?,
-                ) {
-                    (Some(a), Some(b)) => *a == b,
-                    _ => false,
-                },
+                By::Resolve(_) => {
+                    from_declaration.is_none()
+                        || by.resolve(&ctx, end_capture, &mut resolved)?.is_none()
+                }
+                By::Only(_) => false,
             };
-            if !joined {
-                continue;
+            if joined {
+                candidates.push((end, end_capture));
             }
+        }
+        for (end, _) in candidates {
             if !seen.insert((start_key.clone(), end.key())) {
                 continue;
             }
