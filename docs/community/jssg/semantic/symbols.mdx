@@ -149,6 +149,12 @@ import it through barrels, plus the source-side name of each named re-export (`a
 `export { a as b } from "./a"`). An `export *` is followed but has no edge of its own. On a name
 inside a re-export, it answers for the declaration being re-exported.
 
+Two more kinds of use are found. A name destructured from a dynamic import
+(`const { a } = await import("./a")`, also through a local helper such as
+`const load = () => import("./a")`) counts as a named import. A use in object-literal shorthand
+(`export const api = { a }`) is also the property `a`, so `api.a` in other files is a reference
+too, and a rename that replaces every reference renames the property with it.
+
 <Note>
   When a symbol comes from an import that can't be followed (for example,
   `import x from "some-external-module"`), `definition.get()` returns one edge with

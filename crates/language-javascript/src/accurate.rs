@@ -884,7 +884,13 @@ impl AccurateAnalyzer {
                         continue;
                     };
 
-                    for import in &other_symbols.imports {
+                    // `const { a } = await import('./x')` binds `a` as
+                    // `import { a } from './x'` does.
+                    for import in other_symbols
+                        .imports
+                        .iter()
+                        .chain(&other_symbols.dynamic_imports)
+                    {
                         let Ok(module) =
                             self.resolve_module(&import.module_specifier, &cached_path)
                         else {
@@ -991,6 +997,34 @@ impl AccurateAnalyzer {
         if symbol.is_some() && crate::members::declares_member(self, &canonical, range) {
             for (path, locations) in crate::members::accesses(self, &canonical, range) {
                 files_map.entry(path).or_default().extend(locations);
+            }
+        }
+
+        // `{ a }` in an object literal: the use is also the property `a`, so
+        // `obj.a` reaches the symbol through it, and renaming the use renames
+        // the property.
+        if symbol.is_some() {
+            let uses: Vec<(PathBuf, ByteRange)> = files_map
+                .iter()
+                .flat_map(|(path, locations)| {
+                    locations
+                        .iter()
+                        .filter(|location| location.range != range)
+                        .map(|location| (path.clone(), location.range))
+                })
+                .collect();
+            for (path, use_range) in uses {
+                if !crate::members::declares_member(self, &path, use_range) {
+                    continue;
+                }
+                for (file, locations) in crate::members::accesses(self, &path, use_range) {
+                    let known = files_map.entry(file).or_default();
+                    for location in locations {
+                        if !known.iter().any(|seen| seen.range == location.range) {
+                            known.push(location);
+                        }
+                    }
+                }
             }
         }
 
@@ -3735,6 +3769,98 @@ console.log(x);
             expected.sort();
             assert_eq!(found, expected, "references of {name}");
         }
+    }
+
+    /// Each reference to `name` outside `file`, as `file:text`, sorted.
+    fn references_outside(
+        analyzer: &AccurateAnalyzer,
+        path: &Path,
+        source: &str,
+        name: &str,
+    ) -> Vec<String> {
+        let result = analyzer
+            .find_references(path, source, range_of(source, name))
+            .unwrap();
+        let mut found: Vec<String> = result
+            .files
+            .iter()
+            .filter(|f| f.file_path != path)
+            .flat_map(|f| {
+                let file = f
+                    .file_path
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .to_string();
+                f.locations.iter().map(move |l| {
+                    format!(
+                        "{file}:{}",
+                        &f.content[l.range.start as usize..l.range.end as usize]
+                    )
+                })
+            })
+            .collect();
+        found.sort();
+        found
+    }
+
+    /// `export const Jwt = { sign }` (hono): `Jwt.sign(...)` uses `sign`
+    /// through the shorthand, and a rename that missed it broke every call.
+    #[test]
+    fn references_follow_object_literal_shorthand() {
+        let dir = TempDir::new().unwrap();
+        let jwt = dir.path().join("jwt.ts");
+        let source = "export const sign = (x: string) => x;\n";
+        fs::write(&jwt, source).unwrap();
+        fs::write(
+            dir.path().join("index.ts"),
+            "import { sign } from './jwt';\nexport const Jwt = { sign, other: 1 };\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("use.ts"),
+            "import { Jwt } from './index';\nJwt.sign('a');\nJwt.other;\nexport const s = Jwt.sign;\n",
+        )
+        .unwrap();
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+
+        assert_eq!(
+            references_outside(&analyzer, &jwt, source, "sign"),
+            [
+                "index.ts:sign",
+                "index.ts:sign",
+                "use.ts:sign",
+                "use.ts:sign"
+            ]
+        );
+    }
+
+    /// `const { render } = await import('./lib')`, also through a helper
+    /// that returns the import: hono's tests load renderers this way.
+    #[test]
+    fn references_follow_destructured_dynamic_imports() {
+        let dir = TempDir::new().unwrap();
+        let lib = dir.path().join("lib.ts");
+        let source = "export const render = (x: string) => x;\nexport const other = 1;\n";
+        fs::write(&lib, source).unwrap();
+        fs::write(
+            dir.path().join("use.ts"),
+            "const load = () => import('./lib');\nasync function loader() { return import('./lib'); }\nexport async function a() {\n  const { render } = await import('./lib');\n  return render('a');\n}\nexport async function b() {\n  const { render: r, other } = await load();\n  return r('b') + other;\n}\nexport async function c() {\n  const { render } = await loader();\n  return render('c');\n}\n",
+        )
+        .unwrap();
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+
+        assert_eq!(
+            references_outside(&analyzer, &lib, source, "render"),
+            [
+                "use.ts:r",
+                "use.ts:render",
+                "use.ts:render",
+                "use.ts:render",
+                "use.ts:render",
+                "use.ts:render: r"
+            ]
+        );
     }
 
     fn entry_names(result: &CallGraphResult) -> Vec<String> {

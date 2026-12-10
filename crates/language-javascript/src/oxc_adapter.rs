@@ -202,8 +202,125 @@ pub fn analyze(
         }
     }
 
+    file_symbols.dynamic_imports = destructured_dynamic_imports(&semantic);
+
     let flow = with_flow.then(|| facts_from_semantic(&semantic, content));
     Ok((file_symbols, flow))
+}
+
+/// `const { a, b: c } = await import("./m")`, also through a local helper
+/// such as `const load = () => import("./m")` (`await load()`): each
+/// destructured name binds that export of the module, as a named import does.
+fn destructured_dynamic_imports(semantic: &oxc::semantic::Semantic) -> Vec<ImportedSymbol> {
+    use oxc::ast::ast::{BindingPatternKind, FunctionBody};
+    use oxc::ast::AstKind;
+
+    /// The module a returned `import("m")` loads.
+    fn returned_import(body: &FunctionBody, expression: bool) -> Option<String> {
+        let returned = match body.statements.as_slice() {
+            [Statement::ExpressionStatement(statement)] if expression => &statement.expression,
+            [Statement::ReturnStatement(statement)] => statement.argument.as_ref()?,
+            _ => return None,
+        };
+        imported_module(returned)
+    }
+    fn imported_module(expression: &Expression) -> Option<String> {
+        match expression.without_parentheses() {
+            Expression::ImportExpression(import) => match &import.source {
+                Expression::StringLiteral(source) => Some(source.value.to_string()),
+                _ => None,
+            },
+            Expression::AwaitExpression(inner) => imported_module(&inner.argument),
+            _ => None,
+        }
+    }
+
+    let scoping = semantic.scoping();
+    // Local helpers that only return `import("m")`, by binding.
+    let mut loaders: std::collections::HashMap<oxc::semantic::SymbolId, String> =
+        std::collections::HashMap::new();
+    for node in semantic.nodes().iter() {
+        let (id, module) = match node.kind() {
+            AstKind::VariableDeclarator(decl) => {
+                let BindingPatternKind::BindingIdentifier(id) = &decl.id.kind else {
+                    continue;
+                };
+                let module = match decl.init.as_ref().map(|init| init.without_parentheses()) {
+                    Some(Expression::ArrowFunctionExpression(arrow)) => {
+                        returned_import(&arrow.body, arrow.expression)
+                    }
+                    Some(Expression::FunctionExpression(function)) => function
+                        .body
+                        .as_ref()
+                        .and_then(|body| returned_import(body, false)),
+                    _ => None,
+                };
+                (&**id, module)
+            }
+            AstKind::Function(function) => {
+                let Some(id) = &function.id else { continue };
+                let module = function
+                    .body
+                    .as_ref()
+                    .and_then(|body| returned_import(body, false));
+                (id, module)
+            }
+            _ => continue,
+        };
+        if let (Some(symbol), Some(module)) = (id.symbol_id.get(), module) {
+            loaders.insert(symbol, module);
+        }
+    }
+
+    let mut imports = Vec::new();
+    for node in semantic.nodes().iter() {
+        let AstKind::VariableDeclarator(decl) = node.kind() else {
+            continue;
+        };
+        let BindingPatternKind::ObjectPattern(object) = &decl.id.kind else {
+            continue;
+        };
+        let Some(init) = &decl.init else { continue };
+        let mut init = init.without_parentheses();
+        if let Expression::AwaitExpression(inner) = init {
+            init = inner.argument.without_parentheses();
+        }
+        let module = match init {
+            Expression::ImportExpression(_) => imported_module(init),
+            Expression::CallExpression(call) if call.arguments.is_empty() => {
+                match call.callee.without_parentheses() {
+                    Expression::Identifier(callee) => callee
+                        .reference_id
+                        .get()
+                        .and_then(|reference| scoping.get_reference(reference).symbol_id())
+                        .and_then(|symbol| loaders.get(&symbol).cloned()),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let Some(module) = module else { continue };
+        for property in &object.properties {
+            let leaf = match &property.value.kind {
+                BindingPatternKind::AssignmentPattern(assignment) => &assignment.left.kind,
+                other => other,
+            };
+            let (BindingPatternKind::BindingIdentifier(local), Some(key)) =
+                (leaf, property.key.static_name())
+            else {
+                continue;
+            };
+            imports.push(ImportedSymbol {
+                local_name: local.name.to_string(),
+                imported_name: Some(key.to_string()),
+                module_specifier: module.clone(),
+                range: span_to_byte_range(property.span),
+                is_default: false,
+                is_namespace: false,
+            });
+        }
+    }
+    imports
 }
 
 /// `export = x` as an export named [`EXPORT_EQUALS`]: `x` is the local

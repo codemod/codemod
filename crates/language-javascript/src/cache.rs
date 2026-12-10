@@ -83,6 +83,10 @@ pub struct FileSymbols {
     pub symbols: Vec<Symbol>,
     /// All imports in this file
     pub imports: Vec<ImportedSymbol>,
+    /// Names destructured from a dynamic import
+    /// (`const { a } = await import("./m")`), as named imports. Kept apart
+    /// from `imports`, which only holds import declarations.
+    pub dynamic_imports: Vec<ImportedSymbol>,
     /// All exports from this file
     pub exports: Vec<ExportedSymbol>,
     /// All references in this file
