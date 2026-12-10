@@ -1239,6 +1239,46 @@ export default async function main() {
     ]);
   });
 
+  test(
+    `${host}: files parsed with syntax errors are named once per step`,
+    HOSTS[host],
+    async () => {
+      const path = join(
+        scratch({
+          "workflow.ts": `
+import { step, forEachFile } from "codemod/workflow";
+import { parse, parseFile } from "codemod/ast-grep";
+export default async function main() {
+  await step("Scan", forEachFile("**/*.ts", (file) => {
+    parse(file);
+    parse(file);
+  }));
+  await step("One", () => {
+    parseFile("typescript", "get.ts");
+  });
+}
+`,
+        }),
+        "workflow.ts",
+      );
+      // tree-sitter-typescript reads \`A\\n<B ...>\` as a comparison.
+      const get =
+        "interface Get {\n  <A extends string>(key: A): A\n  <B extends number>(key: B): B\n}\nexport const helper = 1\n";
+      const result = await runWorkflow(path, {
+        target: { "a.ts": "const a = 1;\n", "get.ts": get },
+      });
+      assert.equal(result.status, "succeeded", result.error);
+      const line = "1 file has syntax errors; patterns and lookups may miss code in it: get.ts";
+      assert.deepEqual(
+        result.logs.filter((log) => log.line.includes("syntax errors")),
+        [
+          { step: "Scan", line },
+          { step: "One", line },
+        ],
+      );
+    },
+  );
+
   test(`${host}: a workflow the CLI would not build is refused`, HOSTS[host], async () => {
     const path = join(
       scratch({

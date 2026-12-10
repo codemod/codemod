@@ -370,12 +370,62 @@ fn a_legacy_transform_rewrites_a_target_with_syntax_errors() {
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
         .filter(|event| event["event"] == "step_log")
         .filter(|event| {
-            event["line"] == "2 files had syntax errors; transformed with error recovery"
+            event["line"]
+                == "2 files have syntax errors; patterns and lookups may miss code in them: src/also-bad.js, src/bad.js"
         })
         .collect();
     assert_eq!(summary.len(), 1, "{shown}");
     assert_eq!(fixture.read("src/bad.js"), "let a = 1;\nfoo({;\n");
     assert_eq!(fixture.read("src/also-bad.js"), "let b = 2;\nfoo({;\n");
+}
+
+/// Two generic call signatures on consecutive lines: tree-sitter-typescript
+/// (0.23.2) reads `A\n<B ...>` as a comparison and the whole file becomes
+/// one ERROR node, though tsc accepts it. Patterns then miss its code; the
+/// step's log names the file instead of dropping it silently.
+const GENERIC_CALL_SIGNATURES: &str = "interface Get {\n  <A extends string>(key: A): A\n  <B extends number>(key: B): B\n}\nexport const helper = (x: number) => x + 1\n";
+
+fn step_logs(output: &Output) -> Vec<String> {
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|event| event["event"] == "step_log")
+        .filter_map(|event| event["line"].as_str().map(str::to_owned))
+        .collect()
+}
+
+#[test]
+fn files_parsed_with_syntax_errors_are_named_once_per_step() {
+    let fixture = Fixture::new();
+    fixture.target_file("src/get.ts", GENERIC_CALL_SIGNATURES);
+    fixture.package_file(
+        "workflow.ts",
+        r#"
+import { parse, parseFile } from "codemod/ast-grep";
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  const found = await step("Find helpers", forEachFile("src/**/*.ts", (file) => {
+    // Twice: named once.
+    parse(file);
+    return parse(file).root().findAll("export const $NAME = $$$").length;
+  }));
+  await step("Read one", () => {
+    parseFile("typescript", "src/get.ts");
+    parseFile("typescript", "src/a.ts");
+  });
+  return found;
+}
+"#,
+    );
+    let output = fixture.run(&["--format", "jsonl"]);
+    let shown = text(&output);
+    assert!(output.status.success(), "{shown}");
+    let named: Vec<_> = step_logs(&output)
+        .into_iter()
+        .filter(|line| line.contains("syntax errors"))
+        .collect();
+    let line = "1 file has syntax errors; patterns and lookups may miss code in it: src/get.ts";
+    assert_eq!(named, [line, line], "{shown}");
 }
 
 #[test]

@@ -107,7 +107,26 @@ export function parse(source: unknown, second?: unknown): unknown {
   const filename = real(isAbsolute(path) || !target ? path : joinPath(target, path));
   const inTarget = target ? relative(real(target), filename) : path;
   const outside = inTarget.startsWith("..") || isAbsolute(inTarget);
-  return parseNative(language, source.text, filename, outside ? undefined : inTarget);
+  return noteSyntaxErrors(
+    parseNative(language, source.text, filename, outside ? undefined : inTarget),
+    path,
+  );
+}
+
+/**
+ * Records `path` in the step's `syntaxErrors` when `root`'s tree has errors,
+ * for the step's log (as the CLI's runtime does).
+ */
+function noteSyntaxErrors(root: unknown, path: string): unknown {
+  const step = context.getStore()?.step;
+  if (
+    step &&
+    isRecord(root) &&
+    (root as { _jssgHasSyntaxErrors(): boolean })._jssgHasSyntaxErrors()
+  ) {
+    step.syntaxErrors.add(path);
+  }
+  return root;
 }
 
 /** A path with links resolved; as given when it does not exist. */
@@ -127,7 +146,10 @@ export function parseAsync(source: unknown, second?: unknown): unknown {
 export function parseFile(language: string, path: string): unknown {
   const store = context.getStore();
   if (store && !store.files) throw new Error("parseFile() requires a workflow callback");
-  return parseNative(language, store?.files?.read(path) ?? readFileSync(path, "utf8"), path);
+  return noteSyntaxErrors(
+    parseNative(language, store?.files?.read(path) ?? readFileSync(path, "utf8"), path),
+    path,
+  );
 }
 
 /** The numeric id of a named node kind, for `{ kind: id }` matchers. */

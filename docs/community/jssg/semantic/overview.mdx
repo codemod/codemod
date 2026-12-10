@@ -437,7 +437,8 @@ it models and says where it stops. Build automatic rewrites only on complete ans
 | Callbacks handed to unknown code | Assumed called: `via: "callback"`. Can be a false edge |
 | A function a function returns (a middleware factory's `return async (c, next) => ...`) | Not a `callees` edge of the factory: nothing calls it in the workspace. A dead-code walk from `entryPoints` stops there, so functions only a returned closure calls look dead. Add the returned functions to the start, or flag rather than delete |
 | Namespace members (`ns.fn` stored or passed as a value) | `symbols(lang).references` finds `ns.fn` uses through `import * as ns`; check it alongside `callers` before deleting |
-| Files that do not parse | Their calls are not in the call graph; asking about one throws |
+| Files that do not parse | Their calls are not in the call graph (`callers`/`callees` results list them in `unparsed`); asking about one throws |
+| Files the syntax tree only partly reads (the parser recovered from an error, sometimes on code the compiler accepts) | Code inside the error is invisible to patterns and to the nodes lookups return. The step's log names each such file once: `1 file has syntax errors; patterns and lookups may miss code in it: src/types.ts`. Covers files a step's code parses with `parse(file)` or `parseFile()` |
 | Edits during a run | Every answer describes the workspace when the step started: a step sees earlier steps' edits, never its own. A query on a root parsed from text the step produced throws |
 | Callers from outside the workspace | `callers` lists call sites only. Package exports and declared rules are in `entryPoints(lang)` |
 | Types (with `types` imported) | `via: "type"` edges trust the declared type: a value cast with `as` or typed `any` is followed as declared, or not at all |

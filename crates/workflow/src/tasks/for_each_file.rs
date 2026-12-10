@@ -10,7 +10,7 @@
 //! (the commit needs it to check the file did not change on disk meanwhile,
 //! and for the diff).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -116,6 +116,7 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
         other_changes,
         reduced,
         v1,
+        mut syntax_errors,
     } = run_callback(
         task,
         &request.callback,
@@ -133,7 +134,6 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
     }
 
     let mut total = 0;
-    let mut recovered = 0;
     // Files the callback ran on, for the run summary's unmodified count.
     let mut ran: Vec<String> = Vec::new();
     let mut not_text: Vec<String> = Vec::new();
@@ -166,7 +166,9 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
             Ok(Done::Skipped | Done::NotText) => {}
             Err(error) => failures.push((path, error)),
             Ok(Done::Ran { outcome, original }) => {
-                recovered += usize::from(outcome.recovered_syntax);
+                if outcome.recovered_syntax {
+                    syntax_errors.insert(path.clone());
+                }
                 // A file the callback left alone is not part of the commit, so
                 // steps over other files may change it meanwhile.
                 ran.push(path.clone());
@@ -279,10 +281,9 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
         .filter(|(entry, _)| !failed_entries.contains(entry))
         .filter_map(|(_, (_, output))| output)
         .collect();
-    if recovered > 0 {
-        task.log(format!(
-            "{recovered} files had syntax errors; transformed with error recovery"
-        ));
+    let syntax_errors: Vec<String> = syntax_errors.into_iter().collect();
+    if let Some(line) = isolate::syntax_errors_line(&syntax_errors) {
+        task.log(line);
     }
     if !not_text.is_empty() {
         const NAMED: usize = 5;
@@ -434,6 +435,8 @@ struct Ran {
     /// In a run of a workflow.yaml: what its 1.x transforms set and counted
     /// (see [`V1Host::finish`]).
     v1: Option<Value>,
+    /// The files parsed with syntax errors (see [`OtherFiles::syntax_errors`]).
+    syntax_errors: BTreeSet<String>,
 }
 
 /// Run the extracted callback `callback` on the selected `files`, in
@@ -552,6 +555,7 @@ fn run_callback(
             .map(Overlay::pending_files)
             .unwrap_or_default(),
         renames: Mutex::default(),
+        syntax_errors: Mutex::default(),
     };
 
     // With a reducer, outputs are folded in their own isolate as files
@@ -630,11 +634,18 @@ fn run_callback(
             outcomes[index] = Some(outcome);
         }
     }
+    let syntax_errors = std::mem::take(
+        &mut *other_files
+            .syntax_errors
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()),
+    );
     Ok(Ran {
         outcomes,
         other_changes: other_files.into_changes(run.overlay.as_deref()),
         reduced,
         v1: v1_host.and_then(|host| host.finish()),
+        syntax_errors,
     })
 }
 
@@ -1214,6 +1225,11 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
             Ok(results)
         })
         .await;
+        other_files
+            .syntax_errors
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .extend(worker.take_syntax_errors());
         worker.shutdown(isolate::SHUTDOWN_GRACE).await;
         results
     })
@@ -1245,6 +1261,9 @@ struct OtherFiles {
     pending: PendingFiles,
     /// By the renamed file's canonical path: where it goes, absolute.
     renames: Mutex<BTreeMap<PathBuf, PathBuf>>,
+    /// The files `parse(file)` gave a syntax tree with errors, in any
+    /// worker; with the files 1.x transforms recovered from.
+    syntax_errors: Mutex<BTreeSet<String>>,
 }
 
 impl OtherFiles {

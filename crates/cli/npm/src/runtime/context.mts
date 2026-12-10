@@ -19,6 +19,8 @@ export interface StepScope {
   failure: string | undefined;
   /** `parse()`'s default language. */
   language: string | undefined;
+  /** The files `parse(file)` and `parseFile()` gave a syntax tree with errors. */
+  syntaxErrors: Set<string>;
 }
 
 /** The run the code running now belongs to, and its step when it is in one. */
@@ -77,5 +79,5 @@ export function current(what: string): RunScope {
 
 /** A fresh step scope. */
 export function stepScope(position: number, label: string, language?: string): StepScope {
-  return { position, label, failure: undefined, language };
+  return { position, label, failure: undefined, language, syntaxErrors: new Set() };
 }

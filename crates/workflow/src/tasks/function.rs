@@ -106,7 +106,7 @@ fn call_with(
     let assess = assess.then(|| crate::assess::AssessHandle::new(task));
     let cancel = Arc::clone(&task.cancel);
 
-    let (json, failure, changes, committed) = block_on(async move {
+    let (json, failure, changes, committed, syntax_errors) = block_on(async move {
         let worker = isolate::start(options, registry, assess).await?;
         let sandbox = &worker;
         let json: Result<String, String> = async_with!(sandbox.context => |ctx| {
@@ -128,10 +128,14 @@ fn call_with(
         })
         .await;
         let (failure, changes, committed) = side_effects(sandbox);
+        let syntax_errors = worker.take_syntax_errors();
         // Clears timers the code left running, so the runtime can be freed.
         worker.shutdown(isolate::SHUTDOWN_GRACE).await;
-        Ok::<_, String>((json?, failure, changes, committed))
+        Ok::<_, String>((json?, failure, changes, committed, syntax_errors))
     })?;
+    if let Some(line) = isolate::syntax_errors_line(&syntax_errors) {
+        task.log(line);
+    }
 
     let outcome: Outcome = serde_json::from_str(&json).map_err(|e| e.to_string())?;
     if let Some(message) = failure {

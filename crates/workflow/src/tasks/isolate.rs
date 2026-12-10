@@ -134,6 +134,36 @@ impl StepIsolates {
     }
 }
 
+/// The step's log line naming the files whose syntax tree had errors
+/// (`paths` sorted, without repeats), or `None` when there are none. The
+/// parser recovers, but code it could not read is in error nodes, where
+/// patterns and lookups do not see it: such a file can drop out of a step
+/// with no other sign. Node.js host: `syntaxErrorsLine` in
+/// `crates/cli/npm/src/runtime/host.mts`.
+pub(crate) fn syntax_errors_line(paths: &[String]) -> Option<String> {
+    const NAMED: usize = 10;
+    if paths.is_empty() {
+        return None;
+    }
+    let more = paths.len().saturating_sub(NAMED);
+    Some(format!(
+        "{} {} syntax errors; patterns and lookups may miss code in {}: {}{}",
+        paths.len(),
+        if paths.len() == 1 {
+            "file has"
+        } else {
+            "files have"
+        },
+        if paths.len() == 1 { "it" } else { "them" },
+        paths[..paths.len().min(NAMED)].join(", "),
+        if more > 0 {
+            format!(" and {more} more")
+        } else {
+            String::new()
+        }
+    ))
+}
+
 /// The in-memory modules every isolate has. The callback prelude takes its
 /// helpers from the orchestrator; `registry` and `semver` come from the
 /// dependencies module.

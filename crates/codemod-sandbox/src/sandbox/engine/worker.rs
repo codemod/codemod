@@ -28,7 +28,9 @@ use super::quickjs_adapters::{
     CompatGraphLoader, CompatGraphResolver, QuickJSLoader, QuickJSResolver,
 };
 use super::target_files::{CompatFsHost, TargetFiles, WorkflowFsResolver};
-use crate::ast_grep::{sg_node::FlowHopCache, DefaultParseLanguage, ParseSemanticProvider};
+use crate::ast_grep::{
+    sg_node::FlowHopCache, DefaultParseLanguage, ParseSemanticProvider, SyntaxErrorFiles,
+};
 use crate::llm::{LlmRequestHandler, LlmRuntimeContext};
 use crate::sandbox::errors::{ExecutionError, RuntimeError};
 use crate::sandbox::resolvers::ModuleResolver;
@@ -122,6 +124,7 @@ pub struct Worker {
     pub context: AsyncContext,
     hooks: RuntimeHooksContext,
     file_changes: JssgFileChanges,
+    syntax_errors: SyntaxErrorFiles,
 }
 
 fn init_error(message: String) -> ExecutionError {
@@ -246,6 +249,8 @@ impl Worker {
 
         let hooks_for_ctx = hooks.clone();
         let file_changes_for_ctx = file_changes.clone();
+        let syntax_errors = SyntaxErrorFiles::default();
+        let syntax_errors_for_ctx = syntax_errors.clone();
         let files = TargetFiles::new(
             options.target_directory,
             file_changes.pending.clone().unwrap_or_default(),
@@ -273,6 +278,8 @@ impl Worker {
                 ctx.store_userdata(llm.clone())
                     .map_err(|e| fail(format!("{e:?}")))?;
                 ctx.store_userdata(hooks_for_ctx.clone())
+                    .map_err(|e| fail(format!("{e:?}")))?;
+                ctx.store_userdata(syntax_errors_for_ctx.clone())
                     .map_err(|e| fail(format!("{e:?}")))?;
                 if let Some(language) = &options.default_language {
                     ctx.store_userdata(DefaultParseLanguage(language.clone()))
@@ -323,7 +330,14 @@ impl Worker {
             context,
             hooks,
             file_changes,
+            syntax_errors,
         })
+    }
+
+    /// The files `parse(file)` and `parseFile()` gave a syntax tree with
+    /// errors since this was last asked, by the paths the code gave, sorted.
+    pub fn take_syntax_errors(&self) -> Vec<String> {
+        self.syntax_errors.take()
     }
 
     /// Free the worker. Timers the code left (a pending `setTimeout`, an

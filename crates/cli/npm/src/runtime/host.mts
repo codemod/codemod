@@ -588,6 +588,8 @@ async function runInPlace(
     const step = stepScope(task.position, task.label);
     const files = run.targetFiles();
     const value = await context.run({ ...outer, step, files }, () => fn());
+    const syntaxErrors = syntaxErrorsLine(step.syntaxErrors);
+    if (syntaxErrors) run.log(task.position, syntaxErrors);
     // A failure reported with failStep() stands even if the code caught it.
     if (step.failure !== undefined) throw new Error(step.failure);
     const result = value === undefined ? null : value;
@@ -603,6 +605,19 @@ async function runInPlace(
   throw new Error(`cannot run a ${task.task.kind} task in place`);
 }
 
+/**
+ * The step's log line naming the files whose syntax tree had errors, as the
+ * CLI writes it (`syntax_errors_line` in crates/workflow/src/tasks/isolate.rs).
+ */
+function syntaxErrorsLine(files: Set<string>): string | undefined {
+  const NAMED = 10;
+  if (files.size === 0) return undefined;
+  const paths = [...files].sort();
+  const one = paths.length === 1;
+  const more = paths.length - NAMED;
+  return `${paths.length} ${one ? "file has" : "files have"} syntax errors; patterns and lookups may miss code in ${one ? "it" : "them"}: ${paths.slice(0, NAMED).join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
+}
+
 async function forEachFile(
   run: NativeRun,
   outer: RunScope,
@@ -616,7 +631,6 @@ async function forEachFile(
   const total = files.length;
   const every = Math.max(1, Math.floor(total / 100));
   let processed = 0;
-  let recovered = 0;
   const outputs: ({ output: Json } | undefined)[] = Array.from({ length: total });
   const failures: { path: string; error: string }[] = [];
   const effects: FileEffects[] = [];
@@ -644,7 +658,7 @@ async function forEachFile(
       }
       if (done.length) effects.push({ path, original: text, effects: done });
       created.push(...targetFiles.created());
-      if (recoveredSyntax()) recovered++;
+      if (recoveredSyntax()) step.syntaxErrors.add(path);
     } catch (error) {
       failures.push({ path, error: describeError(error) });
     } finally {
@@ -696,9 +710,8 @@ async function forEachFile(
   const allFailures = [...failures, ...committed.failures].sort((a, b) =>
     comparePaths(a.path, b.path),
   );
-  if (recovered > 0) {
-    run.log(task.position, `${recovered} files had syntax errors; transformed with error recovery`);
-  }
+  const syntaxErrors = syntaxErrorsLine(step.syntaxErrors);
+  if (syntaxErrors) run.log(task.position, syntaxErrors);
   // As the CLI does: each file that failed, then its error.
   for (const { path, error } of allFailures) {
     run.log(task.position, path);
