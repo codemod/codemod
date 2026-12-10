@@ -916,6 +916,135 @@ pub struct SgNodeRjs<'js> {
     pub(crate) _phantom: PhantomData<&'js ()>,
 }
 
+/// 2.1 compatibility mode (`compat.rs`), Python: 2.1 did not resolve a
+/// module itself (`from . import security`), so the module's name stopped
+/// at its import in this file and `security.ALGORITHM` had no definition.
+/// 2.2 lands on the module and the name in it: give `found` 2.1's answer.
+#[cfg(feature = "native")]
+impl<'js> SgNodeRjs<'js> {
+    pub(crate) fn python_2_1_definition(
+        &self,
+        ctx: &Ctx<'js>,
+        found: Value<'js>,
+    ) -> Result<Value<'js>> {
+        if !self.language_name().eq_ignore_ascii_case("python") {
+            return Ok(found);
+        }
+        let Some(definition) = found.as_object() else {
+            return Ok(found);
+        };
+        // An import here of a module outside the workspace: 2.1 called it
+        // `local`, 2.2 `import`.
+        let root: rquickjs::Class<'js, SgRootRjs<'js>> = definition.get("root")?;
+        let kind: Option<String> = definition.get("kind")?;
+        if Arc::ptr_eq(&root.borrow().inner, &self.root) && kind.as_deref() == Some("import") {
+            definition.set("kind", "local")?;
+            return Ok(found);
+        }
+        if !self.is_2_1_module(definition)? {
+            // A name in another module (`from .settings import KEY`):
+            // 2.1 landed there too. `module.attr` is handled below.
+            let range = self.inner_node.range();
+            let attr_of = self.inner_node.parent().filter(|parent| {
+                parent.kind() == "attribute"
+                    && parent
+                        .field("attribute")
+                        .is_some_and(|attr| attr.range() == range)
+            });
+            let Some(object) = attr_of.and_then(|parent| parent.field("object")) else {
+                return Ok(found);
+            };
+            // `module.attr`: 2.1 did not resolve the module, so not the
+            // name in it either.
+            if object.kind() != "identifier" || self.imported_name(&object.text()).is_none() {
+                return Ok(found);
+            }
+            let node_match: NodeMatch<_> = object.into();
+            let object = SgNodeRjs {
+                root: Arc::clone(&self.root),
+                inner_node: unsafe {
+                    std::mem::transmute::<NodeMatch<'_, TSDoc>, NodeMatch<'static, TSDoc>>(
+                        node_match,
+                    )
+                },
+                _phantom: PhantomData,
+            };
+            let of_object = object.find_definition(ctx.clone(), Opt(None), false)?;
+            let of_module = match of_object.as_object() {
+                Some(definition) => self.is_2_1_module(definition)?,
+                None => false,
+            };
+            return Ok(if of_module {
+                Value::new_null(ctx.clone())
+            } else {
+                found
+            });
+        }
+        // A module: 2.1 stopped at the import that names it here.
+        let name = self.inner_node.text().to_string();
+        let Some(binding) = self.imported_name(&name) else {
+            return Ok(found);
+        };
+        let node_match: NodeMatch<_> = binding.into();
+        let static_node_match: NodeMatch<'static, TSDoc> =
+            unsafe { std::mem::transmute(node_match) };
+        let result = rquickjs::Object::new(ctx.clone())?;
+        result.set(
+            "node",
+            SgNodeRjs {
+                root: Arc::clone(&self.root),
+                inner_node: static_node_match,
+                _phantom: PhantomData,
+            },
+        )?;
+        result.set(
+            "root",
+            SgRootRjs {
+                inner: Arc::clone(&self.root),
+                _phantom: PhantomData,
+            },
+        )?;
+        result.set("kind", "local")?;
+        result.into_js(ctx)
+    }
+
+    /// Whether `definition` (2.2's) is one 2.1 did not resolve: in another
+    /// file, and a module itself, or an import there (a module re-exported,
+    /// as `from .barrel import rsa` where the barrel imports `rsa`).
+    fn is_2_1_module(&self, definition: &rquickjs::Object<'js>) -> Result<bool> {
+        let root: rquickjs::Class<'js, SgRootRjs<'js>> = definition.get("root")?;
+        if Arc::ptr_eq(&root.borrow().inner, &self.root) {
+            return Ok(false);
+        }
+        let node: rquickjs::Class<'js, SgNodeRjs<'js>> = definition.get("node")?;
+        let whole_module = node.borrow().inner_node.parent().is_none();
+        let kind: Option<String> = definition.get("kind")?;
+        Ok(whole_module || kind.as_deref() == Some("import"))
+    }
+
+    /// The identifier an import in this file binds `name` with (not the
+    /// module part of `from x import y`).
+    fn imported_name(&self, name: &str) -> Option<ast_grep_core::Node<'_, TSDoc>> {
+        self.root.grep.root().dfs().find(|candidate| {
+            if candidate.kind() != "identifier" || candidate.text() != name {
+                return false;
+            }
+            candidate
+                .ancestors()
+                .any(|statement| match statement.kind().as_ref() {
+                    "import_statement" => true,
+                    "import_from_statement" => {
+                        !statement.field("module_name").is_some_and(|module| {
+                            let (m, c) = (module.range(), candidate.range());
+                            m.start <= c.start && c.end <= m.end
+                        })
+                    }
+                    _ => false,
+                })
+        })
+    }
+}
+
 unsafe impl<'js> JsLifetime<'js> for SgNodeRjs<'js> {
     type Changed<'to> = SgNodeRjs<'to>;
 }

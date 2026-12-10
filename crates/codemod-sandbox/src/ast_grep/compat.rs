@@ -66,7 +66,9 @@ fn definition<'js>(
     this: rquickjs::function::This<rquickjs::Class<'js, super::sg_node::SgNodeRjs<'js>>>,
     options: rquickjs::function::Opt<rquickjs::Object<'js>>,
 ) -> Result<rquickjs::Value<'js>> {
-    this.0.borrow().find_definition(ctx, options, false)
+    let node = this.0.borrow();
+    let found = node.find_definition(ctx.clone(), options, false)?;
+    node.python_2_1_definition(&ctx, found)
 }
 
 /// `node.references()`: 2.1's `[{ root, nodes }]`, one entry per file.

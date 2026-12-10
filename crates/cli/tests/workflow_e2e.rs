@@ -2364,3 +2364,74 @@ export function rename(file: { path: string; text: string }) {
     // The pattern takes the declaration's `;` with it.
     assert_eq!(fixture.read("src/a.ts"), "let a = 1\n");
 }
+
+/// pqc-audit asks `definition()` about `security.ALGORITHM` after
+/// `from . import security`. 2.1 answered from the files the step had read:
+/// the module name stopped at its import here, and the attribute had none.
+/// Compatibility mode answers the same, though 2.2's analysis can follow both.
+#[test]
+fn compat_python_definition_stops_at_the_import_as_in_2_1() {
+    let fixture = Fixture::new();
+    fixture.package_file(
+        "codemod.yaml",
+        &format!("{YAML_PACKAGE_MANIFEST}workflow: workflow.ts\n"),
+    );
+    fixture.package_file(
+        "workflow.ts",
+        r#"
+import { forEachFile, step } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+export default async function main() {
+  const { outputs } = await step("probe", forEachFile({ include: "app/service.py", language: "python", semanticAnalysis: "workspace" }, (file) => {
+    const root = parse(file, { language: "python" }).root() as any;
+    const attr = root.find({ rule: { kind: "attribute", regex: "^security\\." } });
+    const show = (d: any) => d ? `${d.kind} ${d.root.filename().split("/").pop()}:${d.node.range().start.line + 1} ${d.node.text()}` : "null";
+    const bits = root.find({ rule: { kind: "identifier", regex: "^KEY_BITS$", inside: { kind: "return_statement", stopBy: "end" } } });
+    const where = (d: any) => d ? d.root.filename().split("/").pop() : "null";
+    const barrel = root.find({ rule: { kind: "attribute", regex: "^hashing\\." } });
+    return {
+      attr: show(attr.field("attribute").definition()),
+      object: show(attr.field("object").definition()),
+      name: where(bits.definition()),
+      barrelAttr: show(barrel.field("attribute").definition()),
+      barrelObject: show(barrel.field("object").definition()),
+      outside: show(root.find({ rule: { kind: "attribute", regex: "^boto3\\." } }).field("object").definition()),
+    };
+  }));
+  return outputs[0];
+}
+"#,
+    );
+    fixture.target_file("app/__init__.py", "");
+    fixture.target_file("app/security.py", "ALGORITHM = \"HS256\"\n");
+    fixture.target_file("app/settings.py", "KEY_BITS = 2048\n");
+    fixture.target_file("app/hashing.py", "DIGEST = \"sha256\"\n");
+    fixture.target_file("app/barrel.py", "from . import hashing\n");
+    fixture.target_file(
+        "app/service.py",
+        "from . import security\nfrom .settings import KEY_BITS\nfrom .barrel import hashing\nimport boto3\n\n\ndef sign():\n    return security.ALGORITHM\n\n\ndef bits():\n    return KEY_BITS\n\n\ndef digest():\n    return hashing.DIGEST\n\n\ndef client():\n    return boto3.client\n",
+    );
+    let output = fixture.run(&["--format", "jsonl", "--dry-run"]);
+    assert!(output.status.success(), "{}", text(&output));
+    let finished = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find(|event| event["event"] == "run_finished")
+        .unwrap();
+    assert_eq!(
+        finished["output"],
+        // A name imported from a module still lands in it, as in 2.1.
+        serde_json::json!({
+            "attr": "null",
+            "object": "local service.py:1 security",
+            "name": "settings.py",
+            // A module re-exported by another module stops at the import too.
+            "barrelAttr": "null",
+            "barrelObject": "local service.py:3 hashing",
+            // A module outside the workspace: its import here, `local` as in 2.1.
+            "outside": "local service.py:4 boto3",
+        }),
+        "{}",
+        text(&output)
+    );
+}
