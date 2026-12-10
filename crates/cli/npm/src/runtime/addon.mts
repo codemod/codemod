@@ -137,7 +137,7 @@ export interface NativeRun {
   /** The first use of a deprecated API in the run. */
   deprecated(api: string): void;
   /** A line the body (`null`) or the step at `position` wrote. */
-  log(position: number | null, line: string): void;
+  log(position: number | null, line: string, stdout?: boolean): void;
   progress(position: number, processed: number, total: number): void;
   canceled(): boolean;
   /** Whether a step about to start must not, because the run was canceled. */

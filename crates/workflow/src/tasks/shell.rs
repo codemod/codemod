@@ -85,6 +85,7 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
         events.emit(crate::events::Event::StepLog {
             at: at.clone(),
             line,
+            stdout: false,
         });
     });
     let runner = DirectRunner::with_quiet(true)

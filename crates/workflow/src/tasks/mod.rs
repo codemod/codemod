@@ -122,6 +122,7 @@ impl TaskContext<'_> {
         self.run.events.emit(Event::StepLog {
             at: self.at(),
             line: line.into(),
+            stdout: false,
         });
     }
 

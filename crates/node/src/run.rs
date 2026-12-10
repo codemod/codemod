@@ -294,8 +294,10 @@ impl Run {
     }
 
     #[napi]
-    pub fn log(&self, position: Option<u32>, line: String) {
-        self.inner.run.log(position.map(u64::from), line);
+    pub fn log(&self, position: Option<u32>, line: String, stdout: Option<bool>) {
+        self.inner
+            .run
+            .log(position.map(u64::from), line, stdout.unwrap_or(false));
     }
 
     #[napi]

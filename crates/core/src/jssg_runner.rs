@@ -421,8 +421,12 @@ pub fn run_jssg(request: JssgRunRequest) -> Result<JssgRunOutcome, String> {
 /// `[warn]` / `[progress]` with the event's metadata.
 /// A `codemod/runtime` event or `console` line as a step log line.
 pub fn format_runtime_event(event: &RuntimeEvent) -> String {
-    if event.meta.as_deref() == Some("console") {
-        return event.message.clone();
+    match event.meta.as_deref() {
+        Some("console") => return event.message.clone(),
+        Some(codemod_sandbox::sandbox::runtime_module::NOTICE_META) => {
+            return format!("[warn] {}", event.message)
+        }
+        _ => {}
     }
     let prefix = match event.kind {
         RuntimeEventKind::Warn => "[warn]",

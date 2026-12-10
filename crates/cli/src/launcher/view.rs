@@ -267,7 +267,7 @@ impl RunView {
                     step.total = total;
                 }
             }
-            Event::StepLog { at, line } => self.log(Some(at.position), line),
+            Event::StepLog { at, line, .. } => self.log(Some(at.position), line),
             Event::RunLog { line, .. } => self.log(None, line),
             Event::StepAgent {
                 at: StepAt { position, .. },

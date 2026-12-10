@@ -96,6 +96,9 @@
       return String(value);
     }
   };
-  const log = (...items: unknown[]) => host.log(items.map(format).join(" "));
-  globals.console = Object.freeze({ log, info: log, debug: log, warn: log, error: log });
+  // log, info and debug are the codemod's output (stdout in text output);
+  // warn and error are not.
+  const log = (...items: unknown[]) => host.log(items.map(format).join(" "), true);
+  const warn = (...items: unknown[]) => host.log(items.map(format).join(" "), false);
+  globals.console = Object.freeze({ log, info: log, debug: log, warn, error: warn });
 })();

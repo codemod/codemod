@@ -149,12 +149,22 @@ pub enum Event {
         #[serde(flatten)]
         at: StepAt,
         line: String,
+        /// The codemod's own `console.log`, `console.info` or `console.debug`
+        /// output, not a warning or the engine's: text output writes it to
+        /// stdout.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        stdout: bool,
     },
     /// `console` output from a workflow body: the run's own (`step` is
     /// `null`), or a nested codemod's (`step` is the step running it).
     RunLog {
         line: String,
         step: Option<String>,
+        /// The codemod's own `console.log`, `console.info` or `console.debug`
+        /// output, not a warning or the engine's: text output writes it to
+        /// stdout.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        stdout: bool,
     },
     /// What the coding agent running an `agent(...)` step did.
     StepAgent {
@@ -279,6 +289,7 @@ impl Event {
             Some(Event::StepLog {
                 at: at.root(),
                 line,
+                stdout: false,
             })
         };
         match self {
@@ -316,13 +327,15 @@ impl Event {
                 };
                 line(&at, text)
             }
-            Event::StepLog { at, line: text } if nested(&at) => line(&at, format!("  {text}")),
+            Event::StepLog { at, line: text, .. } if nested(&at) => line(&at, format!("  {text}")),
             Event::RunLog {
                 line: text,
                 step: Some(step),
+                ..
             } => Some(Event::StepLog {
                 at: StepAt::top(root_position(&step).unwrap_or_default()),
                 line: text,
+                stdout: false,
             }),
             Event::StepProgress {
                 at,

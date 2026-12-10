@@ -987,6 +987,7 @@ pub(crate) fn replay_history(
                 });
                 if !left.is_empty() {
                     run.events.emit(Event::RunLog {
+                        stdout: false,
                         line: format!(
                             "step '{}' replays its recorded result, in which {} stands for a value that was not kept",
                             restored.label,
@@ -1082,12 +1083,16 @@ fn install_host<'js>(
     let logger = Arc::clone(run);
     object.set(
         "log",
-        Function::new(ctx.clone(), move |line: String| {
-            logger.events.emit(Event::RunLog {
-                line,
-                step: logger.key_prefix.clone(),
-            });
-        })?,
+        Function::new(
+            ctx.clone(),
+            move |line: String, stdout: rquickjs::function::Opt<bool>| {
+                logger.events.emit(Event::RunLog {
+                    line,
+                    step: logger.key_prefix.clone(),
+                    stdout: stdout.0.unwrap_or(false),
+                });
+            },
+        )?,
     )?;
 
     let plan = match &run.test {

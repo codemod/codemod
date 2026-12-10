@@ -2572,6 +2572,44 @@ export default async function main() {
     assert_eq!(diff_of(&after), compat_diff, "{}", text(&after));
 }
 
+/// Text output: the run's output (the codemod's `console.log` and a dry
+/// run's diff) on stdout, its progress and warnings on stderr, so
+/// `codemod workflow run ... > out.txt` keeps what the codemod said.
+#[test]
+fn text_output_writes_console_log_and_the_diff_to_stdout() {
+    let fixture = Fixture::new();
+    fixture.package_file(
+        "codemod.yaml",
+        &format!("{YAML_PACKAGE_MANIFEST}workflow: workflow.ts\nengine: \"2.2\"\n"),
+    );
+    fixture.package_file(
+        "workflow.ts",
+        r#"import { forEachFile, step } from "codemod/workflow";
+export default async function main() {
+  console.log("body says hi");
+  console.warn("body warns");
+  await step("Rename", forEachFile({ include: "a.ts", language: "typescript" }, (file) => {
+    console.log("callback saw", file.path);
+    console.warn("callback warns");
+    file.write(file.text.replace("var ", "let "));
+  }));
+}
+"#,
+    );
+    fixture.target_file("a.ts", "var a = 1;\n");
+    let output = fixture.run(&["--dry-run"]);
+    assert!(output.status.success(), "{}", text(&output));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    for said in ["body says hi", "callback saw a.ts", "+let a = 1;"] {
+        assert!(stdout.contains(said), "{said}\n{}", text(&output));
+    }
+    for warned in ["body warns", "callback warns"] {
+        assert!(!stdout.contains(warned), "{warned}\n{}", text(&output));
+        assert!(stderr.contains(warned), "{warned}\n{}", text(&output));
+    }
+}
+
 /// With `types` imported but no TypeScript 7 checker, the call graph still
 /// answers, without the edges found through types, and the step's log says
 /// so once per run (not once per file).
@@ -2610,7 +2648,9 @@ export default async function main() {
         .count();
     assert_eq!(warnings, 1, "{}", text(&output));
     assert!(
-        text(&output).contains("no TypeScript 7 checker was found"),
+        text(&output).contains("[warn] callGraph: call edges through types")
+            && text(&output).contains("no TypeScript 7 checker was found")
+            && !text(&output).contains(" notice\""),
         "{}",
         text(&output)
     );

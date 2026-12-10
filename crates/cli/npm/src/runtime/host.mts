@@ -357,7 +357,11 @@ function captureConsole(): void {
     console[method] = (...items: unknown[]) => {
       const store = context.getStore();
       if (!store?.captureConsole) return original(...items);
-      store.run.log(store.step?.position ?? null, items.map(formatLogItem).join(" "));
+      store.run.log(
+        store.step?.position ?? null,
+        items.map(formatLogItem).join(" "),
+        method !== "warn" && method !== "error",
+      );
     };
   }
 }

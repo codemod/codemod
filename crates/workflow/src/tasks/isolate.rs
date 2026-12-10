@@ -117,6 +117,8 @@ impl StepIsolates {
                 _ => notices.events.emit(Event::StepLog {
                     at: at.clone(),
                     line: butterflow_core::jssg_runner::format_runtime_event(&event),
+                    stdout: event.kind == RuntimeEventKind::Progress
+                        && event.meta.as_deref() == Some("console"),
                 }),
             })),
             cancel: Arc::clone(&task.cancel),

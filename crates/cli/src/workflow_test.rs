@@ -101,7 +101,7 @@ fn logs(events: Vec<Event>) -> Vec<LogLine> {
             Event::StepStarted { at, label, .. } => {
                 labels.insert(at.position, label);
             }
-            Event::StepLog { at, line } => lines.push(LogLine {
+            Event::StepLog { at, line, .. } => lines.push(LogLine {
                 step: labels.get(&at.position).cloned(),
                 line,
             }),

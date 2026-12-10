@@ -226,14 +226,20 @@ impl HostedRun {
         self.context.deprecated(api);
     }
 
-    /// A line the body or a step wrote; `position` is the step's.
-    pub fn log(&self, position: Option<u64>, line: String) {
+    /// A line the body or a step wrote; `position` is the step's. `stdout`:
+    /// `console.log`, `info` or `debug`, not a warning.
+    pub fn log(&self, position: Option<u64>, line: String, stdout: bool) {
         self.context.events.emit(match position {
             Some(position) => Event::StepLog {
                 at: self.context.at(position),
                 line,
+                stdout,
             },
-            None => Event::RunLog { line, step: None },
+            None => Event::RunLog {
+                line,
+                step: None,
+                stdout,
+            },
         });
     }
 

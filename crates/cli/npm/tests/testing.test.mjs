@@ -2240,6 +2240,40 @@ async function countingServer() {
   return { server, url: `http://127.0.0.1:${server.address().port}/data` };
 }
 
+test("node: console.log is marked stdout, console.warn is not", HOSTS.node, async () => {
+  const { runWorkflow: runOnHost } = await import("../runtime/host.mjs");
+  const path = join(
+    scratch({
+      "workflow.ts": `
+import { step } from "codemod/workflow";
+export default async function main() {
+  console.log("body log");
+  console.warn("body warn");
+  await step("Say", () => { console.info("step info"); console.error("step error"); });
+}
+`,
+    }),
+    "workflow.ts",
+  );
+  const report = await runOnHost(path, {
+    target: scratch({ "a.ts": "a\n" }),
+    store: "memory",
+    captureConsole: true,
+  });
+  assert.equal(report.status, "succeeded", report.error ?? undefined);
+  const lines = Object.fromEntries(
+    report.events
+      .filter((e) => e.event === "run_log" || e.event === "step_log")
+      .map((e) => [e.line, e.stdout === true]),
+  );
+  assert.deepEqual(lines, {
+    "body log": true,
+    "body warn": false,
+    "step info": true,
+    "step error": false,
+  });
+});
+
 test(
   "node: http() is recorded and not sent again on resume; the body's clock and random numbers replay",
   HOSTS.node,

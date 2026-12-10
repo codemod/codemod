@@ -1042,6 +1042,16 @@ impl Renderer {
         }
     }
 
+    /// The run's output, not its progress: the codemod's `console.log` and
+    /// a dry run's diff go to stdout, so they can be piped or redirected.
+    fn out(&self, text: String) {
+        if self.multi.is_hidden() {
+            println!("{text}");
+        } else {
+            self.multi.suspend(|| println!("{text}"));
+        }
+    }
+
     fn flush_agent_text(&self, position: u64) {
         let text = self.agent_text.lock().unwrap().remove(&position);
         // Fragments carry their own line prefixes.
@@ -1136,6 +1146,12 @@ impl crate::journal::Stamped for Renderer {
                 bar.set_length(total as u64);
                 bar.set_position(processed as u64);
             }
+            Event::StepLog {
+                line, stdout: true, ..
+            }
+            | Event::RunLog {
+                line, stdout: true, ..
+            } => self.out(line),
             Event::StepLog { line, .. } => self.line(format!("  {}", style(line).dim())),
             Event::RunLog { line, .. } => self.line(style(line).dim().to_string()),
             Event::StepAgent { at, activity, .. } => {
@@ -1221,7 +1237,7 @@ impl crate::journal::Stamped for Renderer {
                         style("Dry run: these changes were not written").bold()
                     ));
                 }
-                self.line(color_diff(&diff));
+                self.out(color_diff(&diff));
             }
             Event::RunFinished {
                 status,
