@@ -31,4 +31,4 @@ commands, workflow subcommands, report UI serving, and terminal UI.
 - CLI crate: `cargo test -p codemod`
 - CLI wrapper: `pnpm --filter codemod test` (builds `crates/cli/npm/src` first), and
   `pnpm --filter codemod typecheck`
-- Terminal dependency check (and `codemod@latest` pins): `cargo run -p codemod -- workflow run -w .codemod/workflows/health.ts --target . --no-interactive`
+- Terminal dependency check: `cargo run -p codemod -- workflow run -w .codemod/workflows/health.ts --target . --no-interactive`

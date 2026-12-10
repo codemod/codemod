@@ -4,7 +4,7 @@ Codemod workflows we run on this repo, with the codemod CLI itself.
 
 | Workflow | Checks |
 | --- | --- |
-| [`workflows/health.ts`](workflows/health.ts) | `single-version-crates`: `codemod` links one version of each crate in `SINGLE_VERSION_CRATES` (crossterm). `latest-pins`: no `codemod@latest` in docs, CLI/MCP messages, `init` templates or the npm README. |
+| [`workflows/health.ts`](workflows/health.ts) | `single-version-crates`: `codemod` links one version of each crate in `SINGLE_VERSION_CRATES` (crossterm). |
 
 ```bash
 # from the repo root, with the CLI you are working on
@@ -16,7 +16,7 @@ npx codemod@2.0.0-alpha.8 workflow run -w .codemod/workflows/health.ts --target 
 # or from .codemod/
 npm install
 npm run health      # the run above, with the CLI in package.json
-npm test            # tests/health.test.ts on tests/fixtures/{pass,duplicate-crate,latest-pin}
+npm test            # tests/health.test.ts on tests/fixtures/{pass,duplicate-crate}
 npm run validate
 ```
 
@@ -49,5 +49,5 @@ the list, and names the chain that pulls in each extra version, e.g.
 `crossterm@0.28.1 next to crossterm@0.29.0: codemod > ratatui > crossterm (pulled in by ratatui@0.29.0)`.
 `Cargo.lock` holds every target's dependencies, so it is at least as strict as `cargo tree` on one host.
 
-`latest-pins` skips Rust test code (`#[cfg(test)]` modules), like `crates/cli/src/utils/cli_command.rs`'s
-`no_message_points_at_codemod_latest` test, and lines that say `@latest` is 1.x.
+It also checked for `codemod@latest` in user-facing text while v2 was on the `alpha` tag; 2.2 is
+`latest`, so that check is gone.
