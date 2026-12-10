@@ -435,6 +435,7 @@ it models and says where it stops. Build automatic rewrites only on complete ans
 | Control dependence: `c ? a : b` | `a` and `b` are sources, `c` is not |
 | Whether an unknown method mutates | `confidence: "maybe"` |
 | Callbacks handed to unknown code | Assumed called: `via: "callback"`. Can be a false edge |
+| A function a function returns (a middleware factory's `return async (c, next) => ...`) | Not a `callees` edge of the factory: nothing calls it in the workspace. A dead-code walk from `entryPoints` stops there, so functions only a returned closure calls look dead. Add the returned functions to the start, or flag rather than delete |
 | Namespace members (`ns.fn` stored or passed as a value) | `symbols(lang).references` finds `ns.fn` uses through `import * as ns`; check it alongside `callers` before deleting |
 | Files that do not parse | Their calls are not in the call graph; asking about one throws |
 | Edits during a run | Every answer describes the workspace when the step started: a step sees earlier steps' edits, never its own. A query on a root parsed from text the step produced throws |
