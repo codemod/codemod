@@ -135,6 +135,26 @@ test("the fixtures directory can be a fixture itself", () => {
   );
 });
 
+test("input and expected files directly in the fixtures directory are one fixture", () => {
+  const dir = scratch({
+    "fixtures/input.tsx": "a",
+    "fixtures/expected.tsx": "b",
+  });
+
+  const found = fixtures(join(dir, "fixtures"));
+
+  assert.deepEqual(
+    found.map((f) => [f.name, f.input, f.expected]),
+    [["fixtures", join(dir, "fixtures", "input.tsx"), join(dir, "fixtures", "expected.tsx")]],
+  );
+});
+
+test("a fixtures directory with no fixtures is an error, not an empty suite", () => {
+  const dir = scratch({ "fixtures/README.md": "cases go here", "fixtures/empty/.keep": "" });
+
+  assert.throws(() => fixtures(join(dir, "fixtures")), /no fixtures in .*fixtures/);
+});
+
 // ---------------------------------------------------------- assertTree ---
 
 test("assertTree passes on equal trees and ignores line endings", () => {

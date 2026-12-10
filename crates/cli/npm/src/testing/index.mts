@@ -762,7 +762,8 @@ function codemodBinary(): string {
  * The fixtures in a directory: each subdirectory with `input/` and
  * `expected/` directories, or `input.<ext>` and `expected.<ext>` files (the
  * layouts `codemod jssg test` reads), and optionally `params.json`. Groups of
- * fixtures may be nested.
+ * fixtures may be nested, and the directory may itself be the only fixture.
+ * Throws when it holds no fixtures, so a suite never passes with no tests.
  * @experimental
  */
 export function fixtures(dir: PathLike): Fixture[] {
@@ -771,14 +772,47 @@ export function fixtures(dir: PathLike): Fixture[] {
     throw new Error(`no fixtures directory at ${root}`);
   }
   const found: Fixture[] = [];
-  // The fixtures directory may itself hold `input/` and `expected/`.
+  // The fixtures directory may itself hold `input/` and `expected/`, or
+  // `input.<ext>` and `expected.<ext>`.
   if (isDir(join(root, "input"))) {
     found.push(
       fixture(basename(root), root, join(root, "input"), join(root, "expected"), readParams(root)),
     );
+  } else {
+    const input = inputFileIn(root);
+    if (input !== undefined) {
+      found.push(
+        fixture(
+          basename(root),
+          root,
+          input,
+          join(root, `expected${extname(input)}`),
+          readParams(root),
+        ),
+      );
+    }
   }
   collect(root, root, found);
+  // A suite with no cases passes while testing nothing.
+  if (!found.length) {
+    throw new Error(
+      `no fixtures in ${root}: put each case in its own directory, with input/ and expected/ directories or input.<ext> and expected.<ext> files`,
+    );
+  }
   return found;
+}
+
+/** The `input.<ext>` file in a directory, if it has one. */
+function inputFileIn(dir: string): string | undefined {
+  const [inputFile, ...more] = readdirSync(dir).filter(
+    (file) => basename(file, extname(file)) === "input" && statSync(join(dir, file)).isFile(),
+  );
+  if (more.length) {
+    throw new Error(
+      `${dir} has more than one input file; use input/ and expected/ directories instead`,
+    );
+  }
+  return inputFile === undefined ? undefined : join(dir, inputFile);
 }
 
 function isDir(path: string): boolean {
@@ -799,16 +833,8 @@ function collect(root: string, dir: string, found: Fixture[]): void {
       found.push(fixture(name, sub, join(sub, "input"), join(sub, "expected"), params));
       continue;
     }
-    const [inputFile, ...more] = readdirSync(sub).filter(
-      (file) => basename(file, extname(file)) === "input" && statSync(join(sub, file)).isFile(),
-    );
-    if (more.length) {
-      throw new Error(
-        `${sub} has more than one input file; use input/ and expected/ directories instead`,
-      );
-    }
-    if (inputFile !== undefined) {
-      const input = join(sub, inputFile);
+    const input = inputFileIn(sub);
+    if (input !== undefined) {
       found.push(fixture(name, sub, input, join(sub, `expected${extname(input)}`), params));
       continue;
     }
