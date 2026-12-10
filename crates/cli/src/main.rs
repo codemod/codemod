@@ -23,6 +23,7 @@ mod person_telemetry;
 mod pro_dry_run;
 mod progress_bar;
 mod report_server;
+mod run_notices;
 mod self_update;
 mod suitability;
 mod user_settings;

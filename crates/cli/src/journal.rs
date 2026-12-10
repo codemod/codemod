@@ -122,6 +122,7 @@ impl EventSink for Recorder {
             if !state.experimental.insert(key) {
                 return;
             }
+            crate::run_notices::record(&event);
         }
         let mut record = serde_json::to_value(&event).unwrap_or(Value::Null);
         if let Value::Object(map) = &mut record {
