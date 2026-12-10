@@ -36,6 +36,10 @@ const LOCAL_MODEL_CONTEXT_PROTOCOL_DOC: &str = include_str!(concat!(
     env!("OUT_DIR"),
     "/docs/community/model-context-protocol.mdx"
 ));
+const LOCAL_TROUBLESHOOTING_DOC: &str = include_str!(concat!(
+    env!("OUT_DIR"),
+    "/docs/community/troubleshooting.mdx"
+));
 const LOCAL_OSS_DOC: &str = include_str!(concat!(env!("OUT_DIR"), "/docs/community/oss.mdx"));
 const LOCAL_OSS_QUICKSTART_DOC: &str = include_str!(concat!(
     env!("OUT_DIR"),
@@ -137,6 +141,7 @@ const JSSG_UTILS_JAVA_DOC_URL: &str = "https://docs.codemod.com/community/jssg/u
 const JSSG_UTILS_XML_DOC_URL: &str = "https://docs.codemod.com/community/jssg/utils/xml.md";
 const JSSG_SEMANTIC_ANALYSIS_DOC_URL: &str =
     "https://docs.codemod.com/community/jssg/semantic-analysis.md";
+const TROUBLESHOOTING_DOC_URL: &str = "https://docs.codemod.com/community/troubleshooting.md";
 
 static PUBLIC_DOCS_CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
 static JSSG_DOCS_BUNDLE: OnceCell<String> = OnceCell::const_new();
@@ -720,6 +725,8 @@ fn jssg_public_doc_urls() -> &'static [&'static str] {
         JSSG_TESTING_DOC_URL,
         JSSG_METRICS_DOC_URL,
         JSSG_SEMANTIC_ANALYSIS_DOC_URL,
+        // Hub holds JSSG testing / transform / semantic troubleshooting moved off those pages.
+        TROUBLESHOOTING_DOC_URL,
     ]
 }
 
@@ -768,6 +775,10 @@ fn local_jssg_docs_bundle() -> &'static str {
                     LocalDocSource {
                         path: "docs/community/jssg/semantic-analysis.mdx",
                         content: LOCAL_JSSG_SEMANTIC_ANALYSIS_DOC,
+                    },
+                    LocalDocSource {
+                        path: "docs/community/troubleshooting.mdx",
+                        content: LOCAL_TROUBLESHOOTING_DOC,
                     },
                 ],
             )
@@ -820,6 +831,10 @@ fn local_jssg_gotchas_docs_bundle() -> &'static str {
                     LocalDocSource {
                         path: "docs/community/jssg/security.mdx",
                         content: LOCAL_JSSG_SECURITY_DOC,
+                    },
+                    LocalDocSource {
+                        path: "docs/community/troubleshooting.mdx",
+                        content: LOCAL_TROUBLESHOOTING_DOC,
                     },
                 ],
             )
@@ -983,6 +998,10 @@ fn local_codemod_troubleshooting_docs_bundle() -> &'static str {
             build_local_docs_bundle(
                 "Canonical Codemod Troubleshooting Documentation",
                 &[
+                    LocalDocSource {
+                        path: "docs/community/troubleshooting.mdx",
+                        content: LOCAL_TROUBLESHOOTING_DOC,
+                    },
                     LocalDocSource {
                         path: "docs/community/model-context-protocol.mdx",
                         content: LOCAL_MODEL_CONTEXT_PROTOCOL_DOC,
@@ -2127,6 +2146,11 @@ mod tests {
         assert!(troubleshooting_text.contains("codemod telemetry off"));
         assert!(troubleshooting_text
             .contains("<!-- Local source: docs/community/cli/telemetry.mdx -->"));
+        // Hub content (moved off model-context-protocol / feature pages).
+        assert!(troubleshooting_text.contains("What to send your IT team"));
+        assert!(troubleshooting_text.contains("Server won't start"));
+        assert!(troubleshooting_text
+            .contains("<!-- Local source: docs/community/troubleshooting.mdx -->"));
         assert!(creation.content[0]
             .as_text()
             .expect("expected creation text content")
@@ -2201,6 +2225,15 @@ mod tests {
         assert!(urls.contains(&JSSG_ADVANCED_WORKFLOW_DOC_URL));
         assert!(urls.contains(&JSSG_ADVANCED_MULTI_FILE_DOC_URL));
         assert!(urls.contains(&JSSG_ADVANCED_PERFORMANCE_DOC_URL));
+        assert!(urls.contains(&TROUBLESHOOTING_DOC_URL));
+    }
+
+    #[test]
+    fn local_jssg_docs_bundle_includes_troubleshooting_hub() {
+        let bundle = local_jssg_docs_bundle();
+        assert!(bundle.contains("<!-- Local source: docs/community/troubleshooting.mdx -->"));
+        assert!(bundle.contains("No test cases found when pointing to a subdirectory"));
+        assert!(bundle.contains("Semantic methods return null/empty"));
     }
 
     #[tokio::test]
