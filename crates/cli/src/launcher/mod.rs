@@ -510,6 +510,7 @@ async fn run_on_screen(
 
     let mut view = RunView::new(title, dry_run);
     view.can_apply = dry_run && !dry_run_locked;
+    view.own_workflow = settings.trusted;
     view.agent = settings.agent.as_deref().map(agent_label);
     view.model = settings.decision_model.as_ref().map(DecisionModel::id);
 
