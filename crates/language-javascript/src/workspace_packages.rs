@@ -247,6 +247,14 @@ fn strip_extension(path: &str) -> String {
     path.to_string()
 }
 
+/// Where a `package.json` target in build output (`./dist/index.js`)
+/// usually comes from (`src/index`, without an extension), if it is in a
+/// build directory.
+pub(crate) fn source_of_build_target(target: &str) -> Option<String> {
+    let twin = source_twin(&strip_extension(target.trim_start_matches("./")));
+    (!twin.is_empty()).then_some(twin)
+}
+
 /// `dist/index` -> `src/index`: where build output usually comes from.
 fn source_twin(path: &str) -> String {
     let mut segments = path.splitn(2, '/');

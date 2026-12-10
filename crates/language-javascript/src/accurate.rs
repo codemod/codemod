@@ -1472,6 +1472,21 @@ impl AccurateAnalyzer {
         if declared && package.exports.is_none() {
             out.push(name.clone());
         }
+        // An `exports` entry pointing at build output (`./dist/index.js`)
+        // names its source (`src/index.ts`) on a clone with no build: public
+        // by declaration too.
+        for (subpath, target) in export_targets(&package) {
+            if target.contains('*') {
+                continue;
+            }
+            let Some(source) = workspace_packages::source_of_build_target(target) else {
+                continue;
+            };
+            let path = normalize_lexically(&package.dir.join(source));
+            if forms.contains(&path.to_string_lossy().replace('\\', "/")) {
+                out.push(format!("{name}{subpath}"));
+            }
+        }
         out.sort();
         out.dedup();
         out
@@ -2072,7 +2087,11 @@ impl AccurateAnalyzer {
             .filter(|target| !target.contains('*') && !target.ends_with(".d.ts"))
             .filter_map(|target| {
                 let relative = format!("./{}", target.trim_start_matches("./"));
-                self.resolve_module_path(&manifest, &relative)
+                self.resolve_module_path(&manifest, &relative).or_else(|| {
+                    // Build output not built yet: its source.
+                    let source = workspace_packages::source_of_build_target(target)?;
+                    self.resolve_module_path(&manifest, &format!("./{source}"))
+                })
             })
             .collect();
         modules.sort();
@@ -2849,6 +2868,32 @@ fn public_specifiers(name: &str, package: &PackageInfo, forms: &[String]) -> Vec
                 _ => {}
             }
         }
+    }
+    out
+}
+
+/// Each `exports` subpath (`""` for `"."`, `"/button"`) with every target
+/// it names.
+fn export_targets(package: &PackageInfo) -> Vec<(&str, &str)> {
+    let mut out = Vec::new();
+    let entries: Vec<(&str, &serde_json::Value)> = match &package.exports {
+        Some(exports @ serde_json::Value::Object(map)) => {
+            if map.keys().any(|k| k.starts_with('.')) {
+                map.iter().map(|(k, v)| (k.as_str(), v)).collect()
+            } else {
+                vec![(".", exports)]
+            }
+        }
+        Some(exports @ serde_json::Value::String(_)) => vec![(".", exports)],
+        _ => Vec::new(),
+    };
+    for (key, value) in entries {
+        let Some(subpath) = key.strip_prefix('.') else {
+            continue;
+        };
+        let mut targets = Vec::new();
+        string_leaves(value, &mut targets);
+        out.extend(targets.into_iter().map(|target| (subpath, target)));
     }
     out
 }
@@ -3904,6 +3949,83 @@ console.log(x);
                 "use.ts:render",
                 "use.ts:render",
                 "use.ts:render: r"
+            ]
+        );
+    }
+
+    /// The `export:` entry points of every function, as `file:label`.
+    fn export_entries(analyzer: &AccurateAnalyzer) -> Vec<String> {
+        let mut found: Vec<String> = analyzer
+            .all_entry_points()
+            .into_iter()
+            .flat_map(|function| {
+                let file = function
+                    .file_path
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .to_string();
+                function
+                    .entry_points
+                    .into_iter()
+                    .map(move |entry| format!("{file}:{}:{}", entry.kind, entry.label))
+            })
+            .collect();
+        found.sort();
+        found
+    }
+
+    /// A single-package library (hono's shape): `exports` names build
+    /// output that is not there, an entry re-exports from another module,
+    /// and a parameter elsewhere has an export's name.
+    #[test]
+    fn package_entry_points_without_a_build_or_workspace_config() {
+        package_entry_points(false);
+    }
+
+    #[test]
+    fn package_entry_points_with_a_workspace_config() {
+        package_entry_points(true);
+    }
+
+    fn package_entry_points(workspace_config: bool) {
+        let dir = TempDir::new().unwrap();
+        if workspace_config {
+            fs::write(
+                dir.path().join("pnpm-workspace.yaml"),
+                "packages:\n  - '.'\n",
+            )
+            .unwrap();
+        }
+        fs::write(
+            dir.path().join("package.json"),
+            r#"{ "name": "pkg", "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } } }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("tsconfig.json"),
+            r#"{ "compilerOptions": { "rootDir": "./src", "outDir": "./dist" } }"#,
+        )
+        .unwrap();
+        fs::create_dir_all(dir.path().join("src")).unwrap();
+        fs::write(
+            dir.path().join("src/index.ts"),
+            "function check(run: string) { return run.length }\nexport const run = () => check(\"x\")\nexport const stop = () => 0\nexport { viaBarrel } from './impl'\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("src/impl.ts"),
+            "export const viaBarrel = () => 1\nexport const internal = () => 2\n",
+        )
+        .unwrap();
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+
+        assert_eq!(
+            export_entries(&analyzer),
+            [
+                "impl.ts:export:pkg#viaBarrel",
+                "index.ts:export:pkg#run",
+                "index.ts:export:pkg#stop"
             ]
         );
     }
