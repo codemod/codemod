@@ -429,7 +429,6 @@ pub async fn handler(
                 CodemodRunOutcome::Failed {
                     error_message: error_msg.clone(),
                     failed_step_kind: failure.failed_step_kind,
-                    failed_step_label: failure.failed_step_label,
                     failed_step_position: failure.failed_step_position,
                 },
                 0,
@@ -450,7 +449,6 @@ pub async fn handler(
             CodemodRunOutcome::Failed {
                 error_message: error_msg.clone(),
                 failed_step_kind: None,
-                failed_step_label: None,
                 failed_step_position: None,
             },
             duration_ms,

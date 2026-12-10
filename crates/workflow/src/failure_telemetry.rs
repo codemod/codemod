@@ -11,7 +11,23 @@ use std::sync::OnceLock;
 use crate::events::step_kind;
 use crate::run::Ending;
 
-const LABEL_LIMIT: usize = 40;
+/// Error class names that may appear in telemetry reasons. Anything else
+/// before a colon collapses to `error` so private identifiers cannot leak.
+const ALLOWED_ERROR_CLASSES: &[&str] = &[
+    "Error",
+    "TypeError",
+    "ReferenceError",
+    "SyntaxError",
+    "RangeError",
+    "URIError",
+    "EvalError",
+    "AggregateError",
+    "WorkflowFailure",
+    "StepError",
+    "CanceledError",
+    "AwaitingApprovalError",
+    "RejectedError",
+];
 
 /// What telemetry reports about a run that did not succeed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,7 +35,6 @@ pub struct FailureReport {
     /// Fixed-vocabulary message for `errorMessage`.
     pub message: String,
     pub failed_step_kind: Option<String>,
-    pub failed_step_label: Option<String>,
     pub failed_step_position: Option<u64>,
 }
 
@@ -28,7 +43,6 @@ impl FailureReport {
         Self {
             message: message.into(),
             failed_step_kind: None,
-            failed_step_label: None,
             failed_step_position: None,
         }
     }
@@ -55,21 +69,12 @@ fn failed_step_report(steps: &[StepRecord], ending_message: &str) -> FailureRepo
         return FailureReport::plain(format!("failed: {}", sanitize_reason(ending_message)));
     };
     let kind = step_kind(&step.key).unwrap_or_else(|| "unknown".to_string());
-    let label = safe_step_label(&step.label, &kind);
     let reason = sanitize_reason(step.error.as_deref().unwrap_or(ending_message));
-    let message = match &label {
-        Some(label) => {
-            format!(
-                "failed: {kind} step '{label}' (pos {}): {reason}",
-                step.position
-            )
-        }
-        None => format!("failed: {kind} step (pos {}): {reason}", step.position),
-    };
     FailureReport {
-        message,
+        // Step labels are free-form runtime strings (and default labels embed
+        // commands/URLs/prompts), so they are never sent — only kind + position.
+        message: format!("failed: {kind} step (pos {}): {reason}", step.position),
         failed_step_kind: Some(kind),
-        failed_step_label: label,
         failed_step_position: Some(step.position),
     }
 }
@@ -94,59 +99,19 @@ pub fn sanitize_reason(raw: &str) -> String {
     if let Some(code) = extract_exit_code(trimmed) {
         return format!("exit code {code}");
     }
-    if let Some(name) = error_class_name(trimmed) {
+    if let Some(name) = allowed_error_class(trimmed) {
         return name.to_string();
     }
     "error".to_string()
 }
 
-/// Author-chosen labels only. Default labels embed commands, URLs and
-/// prompts (`shell …`, `http …`, `agent: …`, …) and must not be sent.
-fn safe_step_label(label: &str, kind: &str) -> Option<String> {
-    let label = label.trim();
-    if label.is_empty() || label == kind {
-        return None;
-    }
-    for prefix in [
-        "shell ",
-        "http ",
-        "agent:",
-        "approval:",
-        "codemod ",
-        "forEachFile ",
-        "astGrep ",
-        "dependencyGraph ",
-        "wait for ",
-        "sleep ",
-        "step #",
-    ] {
-        if label.starts_with(prefix) {
-            return None;
-        }
-    }
-    if label.contains("://")
-        || label.contains('/')
-        || label.contains('\\')
-        || label.contains('@')
-        || label.contains('~')
-    {
-        return None;
-    }
-    Some(truncate_chars(label, LABEL_LIMIT))
-}
-
-fn error_class_name(text: &str) -> Option<&str> {
+fn allowed_error_class(text: &str) -> Option<&'static str> {
     let first = text.lines().next()?.trim();
     let name = first.split_once(':').map(|(name, _)| name.trim())?;
-    let mut chars = name.chars();
-    let first = chars.next()?;
-    if !first.is_ascii_uppercase() {
-        return None;
-    }
-    if !chars.all(|c| c.is_ascii_alphanumeric()) {
-        return None;
-    }
-    Some(name)
+    ALLOWED_ERROR_CLASSES
+        .iter()
+        .copied()
+        .find(|&allowed| allowed == name)
 }
 
 fn extract_exit_code(text: &str) -> Option<i32> {
@@ -160,15 +125,6 @@ fn extract_exit_code(text: &str) -> Option<i32> {
         .captures(text)
         .or_else(|| exit_code.captures(text))
         .and_then(|caps| caps.get(1)?.as_str().parse().ok())
-}
-
-fn truncate_chars(text: &str, limit: usize) -> String {
-    if text.chars().count() <= limit {
-        return text.to_string();
-    }
-    let mut out: String = text.chars().take(limit.saturating_sub(1)).collect();
-    out.push('…');
-    out
 }
 
 #[cfg(test)]
@@ -200,50 +156,43 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_step_keeps_identity_and_drops_command_output() {
+    fn a_failed_step_keeps_kind_and_drops_command_output() {
+        let sentinel = "SENTINEL-telemetry-0007";
         let report = failure_from_ending(
-            &Ending::Failed("step failed: SECRET".into()),
+            &Ending::Failed(format!("step failed: {sentinel}")),
             &[step(
-                "install",
+                &format!("deploy {sentinel}"),
                 Some("shell"),
-                Some("the command exited with code 1:\nSECRET-output"),
-            )],
-        );
-        assert_eq!(
-            report.message,
-            "failed: shell step 'install' (pos 2): exit code 1"
-        );
-        assert_eq!(report.failed_step_kind.as_deref(), Some("shell"));
-        assert_eq!(report.failed_step_label.as_deref(), Some("install"));
-        assert_eq!(report.failed_step_position, Some(2));
-        assert!(!report.message.contains("SECRET"));
-    }
-
-    #[test]
-    fn default_shell_labels_are_not_sent() {
-        let report = failure_from_ending(
-            &Ending::Failed("boom".into()),
-            &[step(
-                "shell curl -H 'Authorization: token ghp_secret'",
-                Some("shell"),
-                Some("the command exited with code 1"),
+                Some(&format!("the command exited with code 1:\n{sentinel}")),
             )],
         );
         assert_eq!(report.message, "failed: shell step (pos 2): exit code 1");
-        assert!(report.failed_step_label.is_none());
-        assert!(!report.message.contains("ghp_"));
+        assert_eq!(report.failed_step_kind.as_deref(), Some("shell"));
+        assert_eq!(report.failed_step_position, Some(2));
+        assert!(!report.message.contains(sentinel));
     }
 
     #[test]
-    fn missing_step_kind_still_names_the_step() {
+    fn custom_labels_are_never_sent() {
+        let report = failure_from_ending(
+            &Ending::Failed("boom".into()),
+            &[step(
+                "migrate private-customer.ts",
+                Some("function"),
+                Some("TypeError: x is not a function"),
+            )],
+        );
+        assert_eq!(report.message, "failed: function step (pos 2): TypeError");
+        assert!(!report.message.contains("private-customer"));
+    }
+
+    #[test]
+    fn missing_step_kind_still_reports_position() {
         let report = failure_from_ending(
             &Ending::Failed("boom".into()),
             &[step("build", None, Some("TypeError: x is not a function"))],
         );
-        assert_eq!(
-            report.message,
-            "failed: unknown step 'build' (pos 2): TypeError"
-        );
+        assert_eq!(report.message, "failed: unknown step (pos 2): TypeError");
         assert_eq!(report.failed_step_kind.as_deref(), Some("unknown"));
     }
 
@@ -255,19 +204,22 @@ mod tests {
     }
 
     #[test]
-    fn free_text_reasons_collapse_to_fixed_vocabulary() {
+    fn free_text_and_unknown_classes_collapse_to_fixed_vocabulary() {
         assert_eq!(
             sanitize_reason("failed to read /Users/someone/private/repo/src/a.ts"),
             "error"
         );
         assert_eq!(
-            sanitize_reason("HTTP 401 from https://api.example/token=secret"),
+            sanitize_reason("PrivateCustomer123: access denied"),
             "error"
         );
+        assert_eq!(sanitize_reason("ghp_secretToken: leaked"), "error");
         assert_eq!(
             sanitize_reason("TypeError: cannot read /root/secret"),
             "TypeError"
         );
+        // Bare messages (legacy function-step recording) have no class.
+        assert_eq!(sanitize_reason("x is not a function"), "error");
     }
 
     #[test]

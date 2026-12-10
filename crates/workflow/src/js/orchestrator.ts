@@ -1290,7 +1290,7 @@ export function createRuntime(host: Host) {
           label: name,
           attempt,
           attempts: policy.attempts,
-          error: messageOf(error),
+          error: describeError(error),
         });
         try {
           if (policy.retryDelay > 0) {
@@ -1312,12 +1312,14 @@ export function createRuntime(host: Host) {
       const interrupted = interruptionOf(error);
       if (interrupted) {
         closed = true;
-        record({ status: interrupted, error: messageOf(error) });
+        record({ status: interrupted, error: describeError(error) });
         throw error;
       }
+      // Keep `Name: message` so telemetry can classify the class without
+      // reading free-form text (messageOf alone drops TypeError etc.).
       record({
         status: "failed",
-        error: messageOf(error),
+        error: describeError(error),
         ...(failedFiles && { files: failedFiles }),
       });
       throw new StepError(name, error);

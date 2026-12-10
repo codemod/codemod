@@ -32,7 +32,6 @@ pub(super) enum CodemodRunOutcome {
     Failed {
         error_message: String,
         failed_step_kind: Option<String>,
-        failed_step_label: Option<String>,
         failed_step_position: Option<u64>,
     },
 }
@@ -210,16 +209,12 @@ impl CodemodRunTelemetry {
             CodemodRunOutcome::Failed {
                 error_message,
                 failed_step_kind,
-                failed_step_label,
                 failed_step_position,
             } => {
                 properties.insert("outcome".to_string(), "failed".to_string());
                 properties.insert("errorMessage".to_string(), error_message);
                 if let Some(kind) = failed_step_kind {
                     properties.insert("failedStepKind".to_string(), kind);
-                }
-                if let Some(label) = failed_step_label {
-                    properties.insert("failedStepLabel".to_string(), label);
                 }
                 if let Some(position) = failed_step_position {
                     properties.insert("failedStepPosition".to_string(), position.to_string());
@@ -346,7 +341,6 @@ impl NestedCodemodRunObserver for NestedCodemodTelemetryObserver {
                     NestedCodemodRunOutcome::Failed {
                         error_message,
                         failed_step_kind,
-                        failed_step_label,
                         failed_step_position,
                     } => {
                         send_completed_event(
@@ -355,7 +349,6 @@ impl NestedCodemodRunObserver for NestedCodemodTelemetryObserver {
                             CodemodRunOutcome::Failed {
                                 error_message,
                                 failed_step_kind,
-                                failed_step_label,
                                 failed_step_position,
                             },
                             duration_ms,
@@ -432,7 +425,7 @@ mod tests {
         let sentinel = "SENTINEL-telemetry-0007";
         let step = StepRecord {
             position: 0,
-            label: "deploy".into(),
+            label: format!("deploy {sentinel}"),
             key: serde_json::json!([null, { "kind": "shell", "command": sentinel }]).to_string(),
             status: StepStatus::Failed,
             result: None,
@@ -451,12 +444,8 @@ mod tests {
             vec![step],
         );
         let report = failure_report(&Ok(outcome));
-        assert_eq!(
-            report.message,
-            "failed: shell step 'deploy' (pos 0): exit code 1"
-        );
+        assert_eq!(report.message, "failed: shell step (pos 0): exit code 1");
         assert_eq!(report.failed_step_kind.as_deref(), Some("shell"));
-        assert_eq!(report.failed_step_label.as_deref(), Some("deploy"));
         assert_eq!(report.failed_step_position, Some(0));
         assert!(!report.message.contains(sentinel));
         assert_eq!(
@@ -498,10 +487,7 @@ mod tests {
         };
         let outcome = failed_outcome(codemod_workflow::Ending::Failed("boom".into()), vec![step]);
         let report = failure_report(&Ok(outcome));
-        assert_eq!(
-            report.message,
-            "failed: unknown step 'build' (pos 3): TypeError"
-        );
+        assert_eq!(report.message, "failed: unknown step (pos 3): TypeError");
         assert_eq!(report.failed_step_kind.as_deref(), Some("unknown"));
     }
 
@@ -624,9 +610,8 @@ mod tests {
 
         let failed = telemetry.completed_event(
             CodemodRunOutcome::Failed {
-                error_message: "failed: shell step 'install' (pos 0): exit code 1".to_string(),
+                error_message: "failed: shell step (pos 0): exit code 1".to_string(),
                 failed_step_kind: Some("shell".to_string()),
-                failed_step_label: Some("install".to_string()),
                 failed_step_position: Some(0),
             },
             500,
@@ -637,16 +622,13 @@ mod tests {
         );
         assert_eq!(
             failed.properties.get("errorMessage").map(String::as_str),
-            Some("failed: shell step 'install' (pos 0): exit code 1")
+            Some("failed: shell step (pos 0): exit code 1")
         );
         assert_eq!(
             failed.properties.get("failedStepKind").map(String::as_str),
             Some("shell")
         );
-        assert_eq!(
-            failed.properties.get("failedStepLabel").map(String::as_str),
-            Some("install")
-        );
+        assert!(!failed.properties.contains_key("failedStepLabel"));
         assert_eq!(
             failed
                 .properties
@@ -900,9 +882,8 @@ mod tests {
             .record(NestedCodemodRunEvent::Completed {
                 run,
                 outcome: NestedCodemodRunOutcome::Failed {
-                    error_message: "failed: shell step 'child' (pos 1): exit code 1".to_string(),
+                    error_message: "failed: shell step (pos 1): exit code 1".to_string(),
                     failed_step_kind: Some("shell".to_string()),
-                    failed_step_label: Some("child".to_string()),
                     failed_step_position: Some(1),
                 },
                 duration_ms: 50,
@@ -922,7 +903,7 @@ mod tests {
         );
         assert_eq!(
             completed.properties.get("errorMessage").map(String::as_str),
-            Some("failed: shell step 'child' (pos 1): exit code 1")
+            Some("failed: shell step (pos 1): exit code 1")
         );
         assert_eq!(
             completed
@@ -931,13 +912,7 @@ mod tests {
                 .map(String::as_str),
             Some("shell")
         );
-        assert_eq!(
-            completed
-                .properties
-                .get("failedStepLabel")
-                .map(String::as_str),
-            Some("child")
-        );
+        assert!(!completed.properties.contains_key("failedStepLabel"));
         assert_eq!(
             completed
                 .properties

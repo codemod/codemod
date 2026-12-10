@@ -14,7 +14,6 @@ pub enum NestedCodemodRunOutcome {
     Failed {
         error_message: String,
         failed_step_kind: Option<String>,
-        failed_step_label: Option<String>,
         failed_step_position: Option<u64>,
     },
 }

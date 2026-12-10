@@ -151,7 +151,6 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
             | Ending::AwaitingApproval(_) => NestedCodemodRunOutcome::Failed {
                 error_message: report.message,
                 failed_step_kind: report.failed_step_kind,
-                failed_step_label: report.failed_step_label,
                 failed_step_position: report.failed_step_position,
             },
         };
