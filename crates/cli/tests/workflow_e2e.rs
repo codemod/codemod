@@ -2311,7 +2311,8 @@ export default function transform(root: SgRoot<TS>) {
     let transform = fs::read_to_string(fixture.package.path().join("scripts/codemod.ts")).unwrap();
     for expected in [
         "import { symbols } from \"codemod/semantic\";",
-        "(symbols(\"typescript\").definition.get(node)?.[0] ?? null)",
+        "definitionByNode(node, \"typescript\")",
+        "function definitionByNode<M extends TypesMap>(node: SgNode<M>, lang: AnalysisLanguage): DefinitionResult<M> | null {",
         "referencesByFile(decl, \"typescript\", true)",
         "node.commitEdits(edits, { overlaps: \"first-wins\" })",
         "function referencesByFile<M extends TypesMap>(",
@@ -2554,8 +2555,8 @@ export default async function main() {
     assert!(!text(&output).contains("TODO"), "{}", text(&output));
     let workflow = fs::read_to_string(fixture.package.path().join("workflow.ts")).unwrap();
     for expected in [
-        "symbols(\"typescript\").definition.get(id)",
-        "symbols(\"typescript\").definition.get(def.node)",
+        "definitionByNode(id, \"typescript\")",
+        "definitionByNode(def.node, \"typescript\")",
         "referencesByFile(use, \"typescript\"",
     ] {
         assert!(workflow.contains(expected), "{expected}\n{workflow}");

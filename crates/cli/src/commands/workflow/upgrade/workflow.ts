@@ -764,6 +764,10 @@ function moduleLayout(
       for (const name of ["SgNode", "SgRoot", "TypesMap"]) needed.types.add(name);
       needed.semanticTypes.add("AnalysisLanguage");
     }
+    if (symbolic.definitionHelper) {
+      for (const name of ["SgNode", "TypesMap"]) needed.types.add(name);
+      for (const name of ["AnalysisLanguage", "DefinitionResult"]) needed.semanticTypes.add(name);
+    }
   }
 
   // commitEdits(edits) / edited(edits): 2.1's first-wins, which 2.2 has to be
@@ -1090,13 +1094,15 @@ function symbolQueries(
   info: PackageInfo | undefined,
   v1Types: boolean,
   todos: string[],
-): { text: string; used: boolean; helper: boolean } {
+): { text: string; used: boolean; helper: boolean; definitionHelper: boolean } {
+  const typed = language !== "javascript";
   const lang = analysedLanguage(text, info);
   const root = parse(language, text).root();
   const edits = [];
   const commented = new Set<number>();
   let used = false;
   let helper = false;
+  let definitionHelper = false;
   for (const call of root.findAll({ rule: { kind: "call_expression" } })) {
     const callee = call.field("function");
     if (callee?.kind() !== "member_expression") continue;
@@ -1109,7 +1115,12 @@ function symbolQueries(
     const known = v1Types || codemodNode(root, object);
     if (lang && known) {
       used = true;
-      if (property === "definition") {
+      if (property === "definition" && typed) {
+        // The lookup's edge is typed for any language; 2.1's result was
+        // DefinitionResult<M> of the node's language types.
+        definitionHelper = true;
+        edits.push(call.replace(`definitionByNode(${node}, ${JSON.stringify(lang)})`));
+      } else if (property === "definition") {
         edits.push(
           call.replace(`(symbols(${JSON.stringify(lang)}).definition.get(${node})?.[0] ?? null)`),
         );
@@ -1144,13 +1155,25 @@ function symbolQueries(
       insertedText: `${indent}${TODO_MARK}: ${note}\n`,
     });
   }
-  if (edits.length === 0) return { text, used, helper };
+  if (edits.length === 0) return { text, used, helper, definitionHelper };
   let next = root.commitEdits(edits, { overlaps: "first-wins" });
-  if (helper && !/\bfunction referencesByFile\b/.test(next)) {
-    next = `${next.replace(/\n*$/, "\n")}\n${referencesHelper(language !== "javascript")}`;
+  if (definitionHelper && !/\bfunction definitionByNode\b/.test(next)) {
+    next = `${next.replace(/\n*$/, "\n")}\n${DEFINITION_HELPER}`;
   }
-  return { text: next, used, helper };
+  if (helper && !/\bfunction referencesByFile\b/.test(next)) {
+    next = `${next.replace(/\n*$/, "\n")}\n${referencesHelper(typed)}`;
+  }
+  return { text: next, used, helper, definitionHelper };
 }
+
+/** 2.1's `node.definition()` over `symbols(lang).definition`, for typed files. */
+const DEFINITION_HELPER = [
+  "/** `node.definition()` as in 2.1: the declaration a name means, or null (written by `codemod workflow upgrade`). */",
+  "function definitionByNode<M extends TypesMap>(node: SgNode<M>, lang: AnalysisLanguage): DefinitionResult<M> | null {",
+  "  return (symbols(lang).definition.get(node)?.[0] ?? null) as unknown as DefinitionResult<M> | null;",
+  "}",
+  "",
+].join("\n");
 
 /** 2.1's `node.references()` over `symbols(lang).references`, as the upgrade writes it. */
 function referencesHelper(typed: boolean): string {
