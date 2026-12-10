@@ -39,7 +39,7 @@ Related: [Running packages from the Registry](/enterprise/registry#running-packa
 <AccordionGroup>
   <Accordion title="Typical symptoms">
     - `Registry error: Failed to download package (…)` with HTML that mentions your company proxy, Zscaler, Akamai, or “Invalid URL”
-    - `Failed to download package (500): error sending request for url …`. The request never reached Codemod; the CLI reports connection, DNS, and TLS failures as `500`
+    - `Could not download package: error sending request for url …` followed by a connection, DNS, or TLS error. Older CLI versions show this as `Failed to download package (500)`, but the request never reached Codemod
     - The run stops at `Resolving package from registry` and never starts the workflow
     - The same command works on a personal network or phone hotspot
   </Accordion>
