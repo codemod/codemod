@@ -42,7 +42,7 @@ A package written before 2.2 runs as 2.1 ran it. That is every `workflow.yaml`, 
 - nodes have `definition()` and `references()`;
 - lookups stay in the file unless the step asks for `"workspace"`.
 
-The run says so once per package on stderr (a `compat` event with `--format jsonl`):
+A run of your own package says so once per package on stderr (a `compat` event with `--format jsonl`). A registry package's run only has the event, since its author is the one to upgrade it:
 
 ```text
 Running @org/my-codemod in 2.1 compatibility mode. Run 'codemod workflow upgrade' to move it to the 2.2 API.

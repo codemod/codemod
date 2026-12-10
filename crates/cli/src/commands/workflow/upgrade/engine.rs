@@ -64,6 +64,9 @@ pub(super) async fn handler(args: &Command, telemetry: crate::TelemetrySenderMut
             approve_all: true,
             // The CLI's own workflow.
             trusted: true,
+            // Written for this engine; it has no codemod.yaml to say so, and
+            // the compatibility notice would tell the user to upgrade it.
+            compat: Some(false),
             // The Rust upgrade never checked for uncommitted changes.
             allow_dirty: true,
             ..flags.settings(Default::default(), registry, &telemetry)
