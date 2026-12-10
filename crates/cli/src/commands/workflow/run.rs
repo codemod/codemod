@@ -239,8 +239,11 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
         )
         .await;
 
-    // Not after a run that failed: upgrading would not fix it.
-    if format == OutputFormat::Text && is_yaml && outcome.result().is_ok() {
+    // Not after a run that failed: upgrading would not fix it. Not when the
+    // compatibility notice already said to upgrade (every workflow.yaml run
+    // but `--compat off`): one hint for one action.
+    let compat_notice_shown = args.start.compat.as_deref() != Some("off");
+    if format == OutputFormat::Text && is_yaml && !compat_notice_shown && outcome.result().is_ok() {
         upgrade_hint(&workflow_dir);
     }
     outcome.result()

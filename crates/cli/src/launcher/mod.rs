@@ -614,7 +614,7 @@ async fn run_on_screen(
         format: settings.format,
     };
     print_record(&view);
-    crate::workflow_exec::print_ending(&outcome, settings.format, !dry_run);
+    crate::workflow_exec::print_ending(&outcome, settings.format, !dry_run, settings.show_output);
     Ok((outcome, action))
 }
 

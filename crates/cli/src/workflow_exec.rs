@@ -241,6 +241,7 @@ impl RunFlags {
             rerun_steps: Vec::new(),
             skip_steps: Vec::new(),
             secret_params: serde_json::Map::new(),
+            show_output: true,
         }
     }
 }
@@ -293,6 +294,9 @@ pub struct ExecSettings {
     pub skip_steps: Vec<u64>,
     /// `workflow resume --param`: the secret parameters a run does not store.
     pub secret_params: serde_json::Map<String, Value>,
+    /// Print the run's `Output:` after it ends (text format). A command
+    /// that reports the output its own way (`workflow upgrade`) turns it off.
+    pub show_output: bool,
 }
 
 impl ExecSettings {
@@ -608,6 +612,7 @@ pub async fn start(mut request: ExecRequest) -> Result<ExecOutcome> {
     let format = request.settings.format;
     let dry_run = request.dry_run;
     let allow_dirty = request.settings.allow_dirty;
+    let show_output = request.settings.show_output;
     // Picked here, so `hello` can name the run before it starts.
     let run_id = uuid::Uuid::new_v4().to_string();
     if request.settings.control.is_some() {
@@ -653,7 +658,7 @@ pub async fn start(mut request: ExecRequest) -> Result<ExecOutcome> {
         format,
     };
     // A dry run is not saved, so there is nothing to resume.
-    print_ending(&outcome, format, !dry_run);
+    print_ending(&outcome, format, !dry_run, show_output);
     Ok(outcome)
 }
 
@@ -736,7 +741,7 @@ pub async fn resume(run_id: &str, mut settings: ExecSettings) -> Result<ExecOutc
         dry_run: false,
         format,
     };
-    print_ending(&outcome, format, true);
+    print_ending(&outcome, format, true, true);
     Ok(outcome)
 }
 
@@ -861,7 +866,12 @@ pub(crate) async fn stop_requested() {
     }
 }
 
-pub(crate) fn print_ending(outcome: &ExecOutcome, format: OutputFormat, resumable: bool) {
+pub(crate) fn print_ending(
+    outcome: &ExecOutcome,
+    format: OutputFormat,
+    resumable: bool,
+    show_output: bool,
+) {
     if format == OutputFormat::Jsonl {
         return;
     }
@@ -944,6 +954,9 @@ pub(crate) fn print_ending(outcome: &ExecOutcome, format: OutputFormat, resumabl
         Ending::Canceled => {
             eprintln!("\n{}", style("The run was canceled.").yellow().bold());
         }
+    }
+    if !show_output {
+        return;
     }
     if let Some(line) = output_summary(outcome.report.ending.output(), &run.id, resumable) {
         eprintln!("{line}");

@@ -976,7 +976,16 @@ export default function transform(root) {
     let output = fixture.run(&[]);
     let message = text(&output);
     assert!(output.status.success(), "{message}");
-    assert!(message.contains("codemod workflow upgrade"), "{message}");
+    // Once: the compatibility notice says it, so the tip doesn't.
+    assert_eq!(
+        message.matches("codemod workflow upgrade").count(),
+        1,
+        "{message}"
+    );
+    assert!(
+        !message.contains("to move this codemod to workflow.ts"),
+        "{message}"
+    );
 }
 
 #[test]
@@ -2417,6 +2426,13 @@ export default async function workflow() {
 
     assert!(output.status.success(), "{}", text(&output));
     assert!(!text(&output).contains("YAML error"), "{}", text(&output));
+    // Its own summary, not the raw result or a hint to upgrade itself.
+    assert!(!text(&output).contains("Output:"), "{}", text(&output));
+    assert!(
+        !text(&output).contains("compatibility mode"),
+        "{}",
+        text(&output)
+    );
     let manifest = fs::read_to_string(fixture.package.path().join("codemod.yaml")).unwrap();
     assert!(manifest.contains("engine: \"2.2\""), "{manifest}");
 }
