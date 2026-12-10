@@ -1730,8 +1730,15 @@ export default async function main() { return await step("One", () => 1); }
     assert_eq!(status["steps"][0]["result"], 1);
 }
 
-/// A git repository with one commit and an uncommitted change.
+/// A git repository with one commit and an uncommitted change: an
+/// untracked file the `var` -> `let` replace would change.
 fn dirty_repo(fixture: &Fixture) {
+    clean_repo(fixture);
+    fixture.target_file("src/c.ts", "var c = 3;\n");
+}
+
+/// A git repository with one commit.
+fn clean_repo(fixture: &Fixture) {
     let git = |args: &[&str]| {
         let output = Command::new("git")
             .args(args)
@@ -1751,7 +1758,6 @@ fn dirty_repo(fixture: &Fixture) {
         "-qm",
         "init",
     ]);
-    fixture.target_file("src/c.ts", "const c = 3;\n");
 }
 
 /// `workflow run` without `--allow-dirty`.
@@ -1821,8 +1827,35 @@ export default async function main() {
         text(&output)
     );
     assert_eq!(fixture.read("src/a.ts"), "var a = 1;\n");
+    // It names the file.
+    assert!(text(&output).contains("(src/c.ts)"), "{}", text(&output));
 
     let output = run_strict(&fixture, &["--allow-dirty"]);
+    assert!(output.status.success(), "{}", text(&output));
+    assert_eq!(fixture.read("src/a.ts"), "let a = 1;\n");
+}
+
+/// `npm install` leaves an untracked package-lock.json; a step that only
+/// edits src/ is not stopped by it.
+#[test]
+fn uncommitted_changes_to_files_a_step_does_not_write_do_not_stop_it() {
+    let fixture = Fixture::new();
+    fixture.package_file(
+        "workflow.ts",
+        r#"
+import { forEachFile, step } from "codemod/workflow";
+import replace from "./scripts/replace.ts";
+export default async function main() {
+  await step("Replace var", forEachFile("src/**/*.ts", replace));
+}
+"#,
+    );
+    clean_repo(&fixture);
+    fixture.target_file("package-lock.json", "{}\n");
+    fixture.target_file("src/c.ts", "const c = 3;\n");
+
+    let output = run_strict(&fixture, &[]);
+
     assert!(output.status.success(), "{}", text(&output));
     assert_eq!(fixture.read("src/a.ts"), "let a = 1;\n");
 }

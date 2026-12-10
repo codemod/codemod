@@ -233,7 +233,14 @@ pub(crate) fn commit(
         Some(overlay) => overlay.apply(&planned),
         None if !dry_run => {
             if !planned.is_empty() {
-                run.before_write()?;
+                let files: Vec<&str> = planned
+                    .iter()
+                    .flat_map(|plan| match &plan.change {
+                        Change::Move { to, .. } => vec![plan.path.as_str(), to.as_str()],
+                        _ => vec![plan.path.as_str()],
+                    })
+                    .collect();
+                run.before_write(Some(&files))?;
             }
             apply(target, &planned)?
         }

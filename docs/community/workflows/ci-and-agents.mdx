@@ -26,7 +26,7 @@ npx codemod@next @org/my-package --target . --no-interactive
 What changes without a person:
 
 - **Approvals don't block.** A run that reaches an `approval(...)` step stops there, saves itself and exits with code `3`. Pass `--approve` (or `--approve=approval` for manual steps only) up front. Scoped kinds such as `--approve=shell,http` authorize those steps, not `approval(...)`. Trust rules, question ids, and reject vs pause live under [Approvals](/community/workflows/reference#approvals).
-- **A target with uncommitted changes fails the run at its first write**, before anything is written. Commit first, or pass `--allow-dirty`. A run that only reads isn't stopped.
+- **A target with uncommitted changes fails the run at its first write**, before anything is written, when that write changes a file with uncommitted changes (or any file, for a `shell` or `agent` step). Commit first, or pass `--allow-dirty`. A run that only reads isn't stopped.
 - **Capabilities are not granted.** A step that needs one the run wasn't given fails. Grant them with `--allow-fs` or `--allow-child-process`, or in the package's `codemod.yaml`.
 
 Check the result with the [exit code](/community/workflows/exit-codes).

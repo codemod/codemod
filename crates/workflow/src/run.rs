@@ -468,10 +468,13 @@ impl RunContext {
     }
 
     /// Call before changing the target: `Err` when it has uncommitted
-    /// changes nobody agreed to write over (see `write_gate`).
-    pub fn before_write(&self) -> Result<(), String> {
+    /// changes nobody agreed to write over (see `write_gate`). `files`: the
+    /// files (from the target) about to change, or `None` for any.
+    pub fn before_write(&self, files: Option<&[&str]>) -> Result<(), String> {
         match &self.write_gate {
-            Some(gate) if !self.dry_run => gate.check(self.interaction.as_ref(), &self.cancel),
+            Some(gate) if !self.dry_run => {
+                gate.check(self.interaction.as_ref(), &self.cancel, files)
+            }
             _ => Ok(()),
         }
     }
