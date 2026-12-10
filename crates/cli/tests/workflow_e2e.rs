@@ -539,10 +539,15 @@ fn upgrading_through_the_engine_writes_what_the_legacy_upgrade_writes() {
     assert!(output.status.success(), "{}", text(&output));
     let output = upgrade(&engine, &[]);
     assert!(output.status.success(), "{}", text(&output));
-    assert_eq!(
-        files_in(engine.package.path()),
-        files_in(legacy.package.path())
-    );
+    // Only the engine's upgrade moves the package to the 2.2 API.
+    let mut upgraded = files_in(engine.package.path());
+    for (path, text) in &mut upgraded {
+        if path == "codemod.yaml" {
+            assert!(text.ends_with("engine: \"2.2\"\n"), "{text}");
+            *text = text.replace("engine: \"2.2\"\n", "");
+        }
+    }
+    assert_eq!(upgraded, files_in(legacy.package.path()));
 }
 
 #[test]
@@ -2103,4 +2108,259 @@ export default async function workflow() {
     assert!(events(&output)
         .iter()
         .any(|event| event["event"] == "compat"));
+}
+
+/// A 1.x package whose transform imports only `@codemod.com/jssg-types` and
+/// relies on what 2.2 removed: `definition()`, `references()` and
+/// overlapping edits. `workflow upgrade` rewrites them, writes
+/// `engine: "2.2"`, and the package gives the same output in 2.2 mode as it
+/// did in 2.1 compatibility mode.
+#[test]
+fn upgrade_moves_a_1x_package_to_the_2_2_api_with_the_same_output() {
+    let fixture = Fixture::new();
+    fixture.package_file(
+        "codemod.yaml",
+        &format!("{YAML_PACKAGE_MANIFEST}workflow: workflow.yaml\n"),
+    );
+    fixture.package_file("workflow.yaml", YAML);
+    fixture.package_file(
+        "scripts/codemod.ts",
+        r#"import type { SgNode, SgRoot } from "@codemod.com/jssg-types/main";
+import type TS from "@codemod.com/jssg-types/langs/typescript";
+
+function declared(node: SgNode<TS>) {
+  const definition = node.definition({ resolveExternal: false });
+  if (!definition) return null;
+  return definition.root.filename() === node.getRoot().filename() ? definition.node : null;
+}
+
+export default function transform(root: SgRoot<TS>) {
+  const node = root.root();
+  const edits = [];
+  for (const use of node.findAll({ rule: { kind: "identifier", regex: "^tmpDir$" } })) {
+    if (use.parent()?.kind() === "import_specifier") continue;
+    const decl = declared(use);
+    if (!decl) continue;
+    for (const ref of decl.references()) {
+      for (const each of ref.nodes) edits.push(each.replace("tmpdir"));
+    }
+  }
+  const imports = node.find({ rule: { kind: "named_imports" } });
+  if (imports) {
+    edits.push(imports.replace("{ tmpdir }"));
+    const name = imports.find({ rule: { kind: "identifier", regex: "^tmpDir$" } });
+    if (name) edits.push(name.replace("tmpdir"));
+  }
+  return edits.length > 0 ? node.commitEdits(edits) : null;
+}
+"#,
+    );
+    let source = "import { tmpDir } from \"os\";\nconst dir = tmpDir;\nconsole.log(dir, tmpDir);\n";
+    fixture.target_file("src/a.ts", source);
+    let before = fixture.run(&["--format", "jsonl", "--dry-run"]);
+    assert!(before.status.success(), "{}", text(&before));
+    let diff_of = |output: &Output| -> String {
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .filter(|event| event["event"] == "run_diff")
+            .map(|event| event["diff"].as_str().unwrap_or_default().to_string())
+            .collect()
+    };
+    let compat_diff = diff_of(&before);
+    assert!(
+        compat_diff.contains("+console.log(dir, tmpdir);"),
+        "{}",
+        text(&before)
+    );
+
+    let output = upgrade(&fixture, &[]);
+    assert!(output.status.success(), "{}", text(&output));
+    let manifest = fs::read_to_string(fixture.package.path().join("codemod.yaml")).unwrap();
+    assert!(
+        manifest.contains("engine: \"2.2\""),
+        "{manifest}\n{}",
+        text(&output)
+    );
+    let transform = fs::read_to_string(fixture.package.path().join("scripts/codemod.ts")).unwrap();
+    for expected in [
+        "import { symbols } from \"codemod/semantic\";",
+        "(symbols(\"typescript\").definition.get(node)?.[0] ?? null)",
+        "referencesByFile(decl, \"typescript\", true)",
+        "node.commitEdits(edits, { overlaps: \"first-wins\" })",
+        "function referencesByFile<M extends TypesMap>(",
+    ] {
+        assert!(transform.contains(expected), "{expected}\n{transform}");
+    }
+    assert!(!transform.contains(".definition({"), "{transform}");
+
+    let after = fixture.run(&["--format", "jsonl", "--dry-run", "--compat", "off"]);
+    assert!(after.status.success(), "{}", text(&after));
+    assert_eq!(diff_of(&after), compat_diff, "{}", text(&after));
+    let after = fixture.run(&["--format", "jsonl", "--dry-run"]);
+    assert!(
+        !text(&after).contains("\"event\":\"compat\""),
+        "{}",
+        text(&after)
+    );
+}
+
+/// What `upgrade` can't rewrite gets a TODO, and the package stays in 2.1
+/// compatibility mode. It moves re-exports, removed types and
+/// `semanticAnalysis` too.
+#[test]
+fn upgrade_leaves_a_package_with_todos_in_compatibility_mode() {
+    let fixture = Fixture::new();
+    fixture.package_file(
+        "codemod.yaml",
+        &format!("{YAML_PACKAGE_MANIFEST}workflow: workflow.ts\n"),
+    );
+    fixture.package_file(
+        "lib/helpers.ts",
+        r#"export * from "codemod/llm";
+export { kind } from "codemod/main";
+import type { FileReferences, SgNode } from "codemod/ast-grep";
+
+export function files(refs: FileReferences[]): number {
+  return refs.length;
+}
+
+export class Walker {
+  definition() {
+    return null;
+  }
+  find(node: SgNode) {
+    return this.definition() ?? node;
+  }
+}
+"#,
+    );
+    fixture.package_file(
+        "workflow.ts",
+        r#"import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import * as cf from "codemod/files";
+
+export default async function workflow() {
+  await step("Look", forEachFile({ include: "src/*.ts", semanticAnalysis: "workspace" }, (file) => {
+    const root = parse(file).root();
+    void root;
+    if (file.path === "none") cf.files.create("made.txt", "x");
+  }));
+  await step("Scope", forEachFile({ include: "src/*.ts", semanticAnalysis: "file" }, () => {}));
+}
+"#,
+    );
+    let output = upgrade(&fixture, &[]);
+    assert!(output.status.success(), "{}", text(&output));
+    let shown = text(&output);
+    let helpers = fs::read_to_string(fixture.package.path().join("lib/helpers.ts")).unwrap();
+    for expected in [
+        "export * from \"codemod/ai\";",
+        "export { kind } from \"codemod/ast-grep\";",
+        "type FileReferences<M extends TypesMap = TypesMap> = { root: SgRoot<M>; nodes: Array<SgNode<M>> };",
+    ] {
+        assert!(helpers.contains(expected), "{expected}\n{helpers}\n{shown}");
+    }
+    assert!(!helpers.contains("FileReferences, "), "{helpers}");
+    // this.definition() is the class's own.
+    assert!(
+        helpers.contains("return this.definition() ?? node;"),
+        "{helpers}"
+    );
+    let workflow = fs::read_to_string(fixture.package.path().join("workflow.ts")).unwrap();
+    assert!(
+        workflow.contains(
+            "forEachFile({ include: \"src/*.ts\", semanticAnalysis: \"workspace\" }, (file) =>"
+        ),
+        "{workflow}"
+    );
+    assert!(
+        workflow.contains("commitChanges([createFile(\"made.txt\", \"x\")])"),
+        "{workflow}"
+    );
+    assert!(
+        workflow.contains("semanticAnalysis: \"file\""),
+        "{workflow}"
+    );
+    assert!(
+        shown.contains("semanticAnalysis: \"file\" was removed"),
+        "{shown}"
+    );
+    assert!(shown.contains("stays in 2.1 compatibility mode"), "{shown}");
+    let manifest = fs::read_to_string(fixture.package.path().join("codemod.yaml")).unwrap();
+    assert!(!manifest.contains("engine:"), "{manifest}");
+}
+
+/// A workflow.ts with no codemod.yaml runs in compatibility mode; once
+/// `upgrade` leaves nothing to do it gets a codemod.yaml on the 2.2 API.
+/// Edits land right after non-ASCII text, and a helper that only calls
+/// `commitEdits` keeps 2.1's first-wins.
+#[test]
+fn upgrade_gives_a_bare_workflow_a_2_2_manifest() {
+    let fixture = Fixture::new();
+    fixture.package_file(
+        "workflow.ts",
+        r#"// Café ✓ — renames vars
+import { step, forEachFile } from "codemod/workflow";
+import { rename } from "./lib/rename.ts";
+
+export default async function workflow() {
+  await step("Rename ✓", forEachFile({ include: "src/*.ts", semanticAnalysis: "workspace" }, (file) => {
+    file.write(rename(file));
+  }));
+}
+"#,
+    );
+    fixture.package_file(
+        "lib/rename.ts",
+        r#"import { parse } from "codemod/ast-grep";
+export function rename(file: { path: string; text: string }) {
+  const node = parse(file).root();
+  const edits = node.findAll({ rule: { pattern: "var $X = $Y" } }).flatMap((decl: any) => [
+    decl.replace(`let ${decl.getMatch("X").text()} = ${decl.getMatch("Y").text()}`),
+    decl.getMatch("Y").replace("2"),
+  ]);
+  return node.commitEdits(edits);
+}
+"#,
+    );
+    let before = fixture.run(&["--dry-run"]);
+    assert!(before.status.success(), "{}", text(&before));
+    assert!(
+        text(&before).contains("in 2.1 compatibility mode"),
+        "{}",
+        text(&before)
+    );
+
+    let output = upgrade(&fixture, &[]);
+    assert!(output.status.success(), "{}", text(&output));
+    let workflow = fs::read_to_string(fixture.package.path().join("workflow.ts")).unwrap();
+    assert!(
+        workflow.contains(
+            "forEachFile({ include: \"src/*.ts\", semanticAnalysis: \"workspace\" }, (file) => {"
+        ),
+        "{workflow}"
+    );
+    let helper = fs::read_to_string(fixture.package.path().join("lib/rename.ts")).unwrap();
+    assert!(
+        helper.contains("node.commitEdits(edits, { overlaps: \"first-wins\" })"),
+        "{helper}"
+    );
+    let manifest = fs::read_to_string(fixture.package.path().join("codemod.yaml")).unwrap();
+    assert!(manifest.contains("engine: \"2.2\""), "{manifest}");
+    assert!(manifest.contains("workflow: workflow.ts"), "{manifest}");
+
+    let package = fixture.package.path().to_str().unwrap();
+    let output = fixture.codemod(&["workflow", "validate", "-w", package]);
+    assert!(output.status.success(), "{}", text(&output));
+    let output = fixture.run(&[]);
+    assert!(output.status.success(), "{}", text(&output));
+    assert!(
+        !text(&output).contains("compatibility mode"),
+        "{}",
+        text(&output)
+    );
+    // The pattern takes the declaration's `;` with it.
+    assert_eq!(fixture.read("src/a.ts"), "let a = 1\n");
 }
