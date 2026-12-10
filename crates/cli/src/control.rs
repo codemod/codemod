@@ -765,6 +765,7 @@ mod protocol_samples {
             },
             Event::Compat {
                 package: "@org/legacy-codemod".into(),
+                pinned: false,
             },
             Event::StepStarted {
                 at: StepAt::top(0),

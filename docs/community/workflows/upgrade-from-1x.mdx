@@ -46,7 +46,12 @@ A run of your own package says so once per package on stderr (a `compat` event w
 
 ```text
 Running @org/my-codemod in 2.1 compatibility mode. Run 'codemod workflow upgrade' to move it to the 2.2 API.
+From 2.3, packages without an engine marker run on the latest engine. Add engine: "2.1" to codemod.yaml to keep this behavior, or run codemod workflow upgrade.
 ```
+
+<Warning>
+From 2.3, a package with no `engine` in its `codemod.yaml` runs on the latest engine, not in compatibility mode. To keep a package on 2.1's behavior, add `engine: "2.1"` to its `codemod.yaml` now: it runs the same in 2.2, and the second line of the notice goes away. Or move it to the 2.2 API with `codemod workflow upgrade`.
+</Warning>
 
 `codemod workflow upgrade` moves the package to the 2.2 API with the same output, and adds `engine: "2.2"` to its `codemod.yaml` (it writes one for a `workflow.ts` that has none). When it leaves TODOs, the package stays in compatibility mode until you do them and add the line yourself. Pass `--compat off` to try a package on the 2.2 API, or `--compat 2.1` to run a 2.2 package as before.
 

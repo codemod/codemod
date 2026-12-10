@@ -1028,7 +1028,7 @@ export default function transform(root) {
     assert!(output.status.success(), "{message}");
     // Once: the compatibility notice says it, so the tip doesn't.
     assert_eq!(
-        message.matches("codemod workflow upgrade").count(),
+        message.matches("Run 'codemod workflow upgrade'").count(),
         1,
         "{message}"
     );
@@ -2163,6 +2163,40 @@ export default async function workflow() {
         1,
         "{}",
         text(&output)
+    );
+    // With no engine marker, it says what 2.3 changes.
+    const FROM_2_3: &str = "From 2.3, packages without an engine marker run on the latest engine. Add engine: \"2.1\" to codemod.yaml to keep this behavior, or run codemod workflow upgrade.";
+    assert_eq!(
+        text(&output).matches(FROM_2_3).count(),
+        1,
+        "{}",
+        text(&output)
+    );
+
+    // `engine: "2.1"` pins compatibility mode: the same run, the notice
+    // without the 2.3 line, and the event says it was asked for.
+    fixture.package_file(
+        "codemod.yaml",
+        &format!("{YAML_PACKAGE_MANIFEST}workflow: workflow.ts\nengine: \"2.1\"\n"),
+    );
+    let output = fixture.run(&["--dry-run"]);
+    assert!(output.status.success(), "{}", text(&output));
+    assert!(
+        text(&output).contains("Running test in 2.1 compatibility mode."),
+        "{}",
+        text(&output)
+    );
+    assert!(!text(&output).contains(FROM_2_3), "{}", text(&output));
+    let output = fixture.run(&["--format", "jsonl", "--dry-run"]);
+    let compat: Vec<_> = events(&output)
+        .into_iter()
+        .filter(|event| event["event"] == "compat")
+        .collect();
+    assert_eq!(compat.len(), 1, "{}", text(&output));
+    assert_eq!(compat[0]["pinned"], true, "{}", text(&output));
+    fixture.package_file(
+        "codemod.yaml",
+        &format!("{YAML_PACKAGE_MANIFEST}workflow: workflow.ts\n"),
     );
 
     // 2.2's API: the same code fails the file, saying what to use.

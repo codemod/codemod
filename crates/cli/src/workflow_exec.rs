@@ -1094,8 +1094,8 @@ impl crate::journal::Stamped for Renderer {
             }
             // Someone else's package (from a registry): they can't upgrade
             // it, so the hint is left out; `--format jsonl` still has the event.
-            Event::Compat { package } if self.own_workflow => {
-                self.line(crate::compat_notice(&package))
+            Event::Compat { package, pinned } if self.own_workflow => {
+                self.line(crate::compat_notice(&package, pinned))
             }
             Event::Compat { .. } => {}
             // A dry run is not saved, so its id names nothing to look up.

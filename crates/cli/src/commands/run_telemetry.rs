@@ -465,9 +465,11 @@ mod tests {
         let events = [
             codemod_workflow::events::Event::Compat {
                 package: "@nodejs/slow-buffer".into(),
+                pinned: false,
             },
             codemod_workflow::events::Event::Compat {
                 package: "/Users/me/private/pkg".into(),
+                pinned: false,
             },
             codemod_workflow::events::Event::Deprecated {
                 api: "SgNode#definition".into(),

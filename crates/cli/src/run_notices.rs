@@ -28,7 +28,7 @@ static NOTICES: Mutex<Notices> = Mutex::new(Notices {
 pub(crate) fn record(event: &Event) {
     let mut notices = NOTICES.lock().unwrap_or_else(|e| e.into_inner());
     match event {
-        Event::Compat { package } => {
+        Event::Compat { package, .. } => {
             notices.compat.insert(package.clone());
         }
         Event::Deprecated { api, .. } => {

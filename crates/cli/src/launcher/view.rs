@@ -237,8 +237,8 @@ impl RunView {
                 self.log(None, notice.clone());
                 self.experimental_notices.push(notice);
             }
-            Event::Compat { package } if self.own_workflow => {
-                let notice = crate::compat_notice(&package);
+            Event::Compat { package, pinned } if self.own_workflow => {
+                let notice = crate::compat_notice(&package, pinned);
                 self.log(None, notice.clone());
                 self.experimental_notices.push(notice);
             }
@@ -700,6 +700,7 @@ mod tests {
     fn only_an_own_workflow_shows_the_upgrade_hint() {
         let compat = || Event::Compat {
             package: "@nodejs/x".into(),
+            pinned: false,
         };
         let mut registry = RunView::new("demo", false);
         registry.apply(compat());
@@ -711,7 +712,7 @@ mod tests {
         own.apply(compat());
         assert_eq!(
             own.experimental_notices,
-            [crate::compat_notice("@nodejs/x")]
+            [crate::compat_notice("@nodejs/x", false)]
         );
     }
 
