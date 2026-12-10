@@ -37,7 +37,7 @@ Built-in codemod modules:
 - `codemod/workflow` — workflow integration
 - `codemod/runtime` — progress, warning, cancellation, and explicit failure hooks
 
-These are also exports of the `codemod` npm package, so editors and Node.js resolve them like any other import. Code written for older CLI versions imports them as `codemod:ast-grep`, `codemod:workflow`, and so on; that spelling still works and names the same modules. Code that imports `codemod/*` needs a CLI version that knows the new spelling, which `npx codemod@next` always fetches.
+These are also exports of the `codemod` npm package, so editors and Node.js resolve them like any other import. Code written for older CLI versions imports them as `codemod:ast-grep`, `codemod:workflow`, and so on; that spelling still works and names the same modules. Code that imports `codemod/*` needs a CLI version that knows the new spelling, which `npx codemod` always fetches.
 
 `generate` was `codemod/llm` before 2.1. Codemod 1.x transforms that import `codemod:llm` keep working, also when you publish them; new code imports `generate` from `codemod/ai`.
 

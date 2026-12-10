@@ -19,14 +19,14 @@ Look for `@experimental` in TypeScript, an **Experimental** badge or callout in 
 The entries below 2.0.0 are the 2.0 prereleases, kept for anyone updating a workflow written against one.
 
 <Note>
-Codemod 2.2 is published on npm under the `next` tag. Run it with `npx codemod@next`, or pin a version:
+Codemod 2.2 is published on npm as `latest`. Run it with `npx codemod`, or pin a version:
 
 ```bash
-npx codemod@next workflow run -w workflow.ts --target .
+npx codemod workflow run -w workflow.ts --target .
 npx codemod@2.2.0 workflow run -w workflow.ts --target .
 ```
 
-To turn a `workflow.yaml` package into `workflow.ts`, run `npx codemod@next workflow upgrade ./my-package --dry-run`. See [Migrate from workflow.yaml](/community/workflows/migrate).
+To turn a `workflow.yaml` package into `workflow.ts`, run `npx codemod workflow upgrade ./my-package --dry-run`. See [Migrate from workflow.yaml](/community/workflows/migrate).
 </Note>
 
 Dates are the npm publish dates (UTC). Each release is also on [GitHub](https://github.com/codemod/codemod/releases).

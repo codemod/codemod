@@ -8,7 +8,7 @@ import Experimental from "/snippets/experimental.mdx";
 This guide walks you through building a JSSG codemod, testing it, running it, and publishing it to the registry. New to codemods? Start with this [intro to codemods](https://codemod.com/blog/what-are-codemods).
 
 <Note>
-Codemod 2.2 is published on npm under the `next` tag, which is why the commands in these docs run `npx codemod@next`. Inside a package from `codemod init`, `npx codemod` runs the version in its `package.json`.
+Inside a package from `codemod init`, `npx codemod` runs the version in its `package.json`.
 </Note>
 
 ## 1. Set up Codemod in your coding agent (optional)
@@ -20,7 +20,7 @@ Skip this step if you don't use a coding agent: the rest of this guide works wit
 Start by installing Codemod Master Skill and Codemod MCP for your preferred coding agent:
 
 ```bash
-npx codemod@next ai
+npx codemod ai
 ```
 
 This is the main setup path for Codemod's AI-native CLI. It installs Codemod Master Skill and Codemod MCP so your agent can use Codemod CLI with built-in best practices for building, running, testing, and publishing codemods.
@@ -30,7 +30,7 @@ This is the main setup path for Codemod's AI-native CLI. It installs Codemod Mas
 Create a dedicated folder or repo for your codemod work, then scaffold a starter package:
 
 ```bash
-npx codemod@next init
+npx codemod init
 ```
 
 The starter package gives your agent a concrete structure to refine or replace while keeping the workflow, tests, and publishing flow in place.
@@ -165,7 +165,7 @@ From your scaffolded codemod package directory, check the package and run the ge
 Check the package. This builds the workflow and checks its callbacks:
 
 ```bash
-npx codemod@next workflow validate -w .
+npx codemod workflow validate -w .
 ```
 
 Install the dependencies (`init` does this, unless it failed or you cloned the package), then run the tests, which run the workflow against your input/expected fixtures:
@@ -184,13 +184,13 @@ For test structure, CI integration, and debugging strategies, see [Testing workf
 From the same package directory, run your codemod on a target codebase. The target must be a Git repository with its changes committed, so you can review and undo what the codemod does. Start with a dry run, which prints the diff and writes nothing:
 
 ```bash
-npx codemod@next workflow run -w . -t /path/to/your/project --dry-run
+npx codemod workflow run -w . -t /path/to/your/project --dry-run
 ```
 
 Then run it for real, and review the changes:
 
 ```bash
-npx codemod@next workflow run -w . -t /path/to/your/project
+npx codemod workflow run -w . -t /path/to/your/project
 git -C /path/to/your/project diff
 ```
 
@@ -201,11 +201,11 @@ For all CLI options, see [CLI reference](/community/cli/reference#codemod-workfl
 When you're happy with the result, check the package and run the tests once more (`workflow validate -w .` and `npm test`), then publish from the package directory to share your codemod with your team or the community:
 
 ```bash
-npx codemod@next login
-npx codemod@next publish
+npx codemod login
+npx codemod publish
 ```
 
-Your codemod is now in the [Codemod Registry](https://go.codemod.com/registry) and runnable by anyone via `npx codemod@next @your-scope/codemod-name`.
+Your codemod is now in the [Codemod Registry](https://go.codemod.com/registry) and runnable by anyone via `npx codemod @your-scope/codemod-name`.
 
 For CI/CD automation, trusted publishers, and API keys, see the [Publishing guide](/community/publishing).
 
@@ -214,8 +214,8 @@ For CI/CD automation, trusted publishers, and API keys, see the [Publishing guid
 Packages written for earlier versions keep running, in [2.1 compatibility mode](/community/workflows/upgrade-from-1x#compatibility-mode). To move one to the 2.2 API, preview the upgrade, then apply it from the package directory:
 
 ```bash
-npx codemod@next workflow upgrade . --dry-run
-npx codemod@next workflow upgrade .
+npx codemod workflow upgrade . --dry-run
+npx codemod workflow upgrade .
 ```
 
 ## Next steps

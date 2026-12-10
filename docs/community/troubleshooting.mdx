@@ -62,7 +62,7 @@ Related: [Running packages from the Registry](/enterprise/registry#running-packa
     After the change, retry:
 
     ```bash
-    npx codemod@next <package-name> --dry-run
+    npx codemod <package-name> --dry-run
     ```
   </Accordion>
 </AccordionGroup>
@@ -126,7 +126,7 @@ Related: [Model Context Protocol](/community/model-context-protocol).
   <Accordion title="Server won't start">
     If the MCP server fails to start:
     - Ensure you have Node.js 16.0.0 or higher installed
-    - Try running `npx codemod@next mcp` manually to test
+    - Try running `npx codemod mcp` manually to test
   </Accordion>
   <Accordion title="Tools not available">
     If MCP tools aren't showing up:
@@ -378,13 +378,13 @@ Related: [JSSG testing](/community/jssg/testing).
     **Solution:** Ensure the `-l` flag matches your source files:
     ```bash
     # For TypeScript files
-    npx codemod@next jssg test -l typescript ./scripts/codemod.ts
+    npx codemod jssg test -l typescript ./scripts/codemod.ts
 
     # For TSX files
-    npx codemod@next jssg test -l tsx ./scripts/codemod.ts
+    npx codemod jssg test -l tsx ./scripts/codemod.ts
 
     # For JavaScript files
-    npx codemod@next jssg test -l javascript ./scripts/codemod.ts
+    npx codemod jssg test -l javascript ./scripts/codemod.ts
     ```
   </Accordion>
 
@@ -399,11 +399,11 @@ Related: [JSSG testing](/community/jssg/testing).
   </Accordion>
 
   <Accordion title="No test cases found when pointing to a subdirectory">
-    **Problem:** Running `npx codemod@next jssg test ... ./tests/my-case` gives "No test cases found".
+    **Problem:** Running `npx codemod jssg test ... ./tests/my-case` gives "No test cases found".
 
     **Solution:** The test directory argument must be the parent `tests/` folder, not a specific test case subdirectory. Use `--filter` to run a specific case:
     ```bash
-    npx codemod@next jssg test -l tsx ./scripts/codemod.ts ./tests --filter "my-case"
+    npx codemod jssg test -l tsx ./scripts/codemod.ts ./tests --filter "my-case"
     ```
   </Accordion>
 
@@ -412,7 +412,7 @@ Related: [JSSG testing](/community/jssg/testing).
 
     **Solution:** This is normal if your transform returns `null` for unchanged files. If you expect changes:
     ```bash
-    npx codemod@next jssg test -l tsx ./scripts/codemod.ts -v
+    npx codemod jssg test -l tsx ./scripts/codemod.ts -v
     ```
   </Accordion>
 
@@ -421,7 +421,7 @@ Related: [JSSG testing](/community/jssg/testing).
 
     **Solution:** Update expected output if changes are intentional:
     ```bash
-    npx codemod@next jssg test -l tsx ./scripts/codemod.ts -u
+    npx codemod jssg test -l tsx ./scripts/codemod.ts -u
     ```
     For directory fixtures, this can also create new files in `expected/` or remove stale ones.
   </Accordion>
@@ -434,7 +434,7 @@ Related: [JSSG testing](/community/jssg/testing).
     npx tsc --noEmit ./scripts/codemod.ts
 
     echo 'console.log("test");' > test-input.js
-    npx codemod@next jssg run ./scripts/codemod.ts --target test-input.js --language javascript
+    npx codemod jssg run ./scripts/codemod.ts --target test-input.js --language javascript
     ```
   </Accordion>
 </AccordionGroup>

@@ -55,7 +55,7 @@ git init && git add . && git commit -m "Before the migration"
 ## 2. Answer in a terminal
 
 ```bash
-npx codemod@next workflow run -w workflow.ts
+npx codemod workflow run -w workflow.ts
 ```
 
 The run asks, and goes on when you answer `y`:
@@ -76,7 +76,7 @@ Answering `n` stops the run at the approval, to resume later. Undo the change be
 In CI there is nobody to answer. Pass `--no-interactive`: the run goes as far as it can, saves itself at the approval, and exits.
 
 ```bash
-npx codemod@next workflow run -w workflow.ts --no-interactive
+npx codemod workflow run -w workflow.ts --no-interactive
 echo "exit=$?"
 ```
 
@@ -98,7 +98,7 @@ Exit code `3` lets a CI job tell a waiting run from a finished one. See [Exit co
 The first step's change is written. Ask the run what it waits for:
 
 ```bash
-npx codemod@next workflow status --id <id> --format json
+npx codemod workflow status --id <id> --format json
 ```
 
 ```json
@@ -110,7 +110,7 @@ npx codemod@next workflow status --id <id> --format json
 ## 4. Approve and continue
 
 ```bash
-npx codemod@next workflow resume --id <id> --approve approval:1 --no-interactive
+npx codemod workflow resume --id <id> --approve approval:1 --no-interactive
 ```
 
 ```
@@ -156,7 +156,7 @@ child.on("exit", (code) => console.log(`exit=${code}`));
 
 ```bash
 git checkout -- src
-node ../drive.mjs approve -- npx codemod@next workflow run -w workflow.ts --format jsonl --control stdio
+node ../drive.mjs approve -- npx codemod workflow run -w workflow.ts --format jsonl --control stdio
 ```
 
 ```

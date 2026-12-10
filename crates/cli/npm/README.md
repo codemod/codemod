@@ -29,41 +29,41 @@ Whether you're an individual developer tackling tech debt, an OSS maintainer shi
 
 ## Installation
 
-Codemod 2.0 is published under the `next` tag, and `latest` is still 1.x, so install or run `codemod@next`:
+Install the CLI globally:
 
 ```bash
-npm install -g codemod@next
+npm install -g codemod
 ```
 
 Or use via `npx` without installation:
 
 ```bash
-npx codemod@next
+npx codemod
 ```
 
-In an interactive terminal, bare `npx codemod@next` opens a launcher that asks whether to create a package or run one from the registry. In non-interactive contexts, it prints next steps and exits with status `1`.
+In an interactive terminal, bare `npx codemod` opens a launcher that asks whether to create a package or run one from the registry. In non-interactive contexts, it prints next steps and exits with status `1`.
 
 ## Quick Start
 
 ```bash
 # 1. Start with the launcher or scaffold directly
-npx codemod@next
+npx codemod
 
 # 2. Create a codemod package
-npx codemod@next init my-codemod
+npx codemod init my-codemod
 cd my-codemod
 
 # You can create codemod packages with the help of AI using Codemod MCP or Studio
 
 # 3. Run it locally
-npx codemod@next workflow run -w . -t /abs/path/to/repo
+npx codemod workflow run -w . -t /abs/path/to/repo
 
 # 4. Publish to registry
-npx codemod@next login
-npx codemod@next publish
+npx codemod login
+npx codemod publish
 
 # 5. Run from registry
-npx codemod@next @your-org/my-codemod
+npx codemod @your-org/my-codemod
 ```
 
 ## What are Codemod Packages?
@@ -96,7 +96,7 @@ A **codemod package** is a directory containing:
 - `src/scripts/` – Transforms and shell scripts the workflow runs
 - `tests/` – Fixtures and the workflow test
 
-Packages can be as simple as a single transformation or as complex as multi-step migration workflows combining TypeScript transforms, shell commands, approvals, and AI-assisted steps. Packages with a 1.x `workflow.yaml` still run, and `npx codemod@next workflow upgrade` converts them to `workflow.ts`.
+Packages can be as simple as a single transformation or as complex as multi-step migration workflows combining TypeScript transforms, shell commands, approvals, and AI-assisted steps. Packages with a 1.x `workflow.yaml` still run, and `npx codemod workflow upgrade` converts them to `workflow.ts`.
 
 [Learn more about codemod packages →](https://docs.codemod.com/community/workflows#package-structure)
 
@@ -106,7 +106,7 @@ Packages can be as simple as a single transformation or as complex as multi-step
 
 ```typescript
 // Example: Replace console.log with logger.info
-// Run it with `npx codemod@next jssg run`, or from a workflow's forEachFile step
+// Run it with `npx codemod jssg run`, or from a workflow's forEachFile step
 import type { Codemod } from "codemod/ast-grep";
 import type TSX from "codemod/ast-grep/langs/tsx";
 
@@ -162,41 +162,41 @@ export default async function main() {
 
 | Command | Description |
 |---------|-------------|
-| `npx codemod@next init [path]` | Create a new codemod package with interactive setup |
-| `npx codemod@next publish [path]` | Publish package to the Codemod Registry |
-| `npx codemod@next login` | Authenticate with the registry (browser or API key) |
-| `npx codemod@next logout` | Logout from registry |
-| `npx codemod@next whoami` | Show current authentication status |
-| `npx codemod@next search [query]` | Search for packages in the registry |
-| `npx codemod@next unpublish <package>` | Remove a package from the registry |
+| `npx codemod init [path]` | Create a new codemod package with interactive setup |
+| `npx codemod publish [path]` | Publish package to the Codemod Registry |
+| `npx codemod login` | Authenticate with the registry (browser or API key) |
+| `npx codemod logout` | Logout from registry |
+| `npx codemod whoami` | Show current authentication status |
+| `npx codemod search [query]` | Search for packages in the registry |
+| `npx codemod unpublish <package>` | Remove a package from the registry |
 
 ### Workflow Commands
 
 | Command | Description |
 |---------|-------------|
-| `npx codemod@next workflow run -w <path>` | Run a codemod workflow on your codebase |
-| `npx codemod@next workflow validate -w <path>` | Validate workflow syntax and structure |
-| `npx codemod@next workflow upgrade [path]` | Convert a 1.x `workflow.yaml` to `workflow.ts` |
-| `npx codemod@next workflow resume -i <id>` | Resume a paused workflow |
-| `npx codemod@next workflow status -i <id>` | Show workflow execution status |
-| `npx codemod@next workflow list` | List recent workflow runs |
-| `npx codemod@next workflow cancel -i <id>` | Cancel a running workflow |
+| `npx codemod workflow run -w <path>` | Run a codemod workflow on your codebase |
+| `npx codemod workflow validate -w <path>` | Validate workflow syntax and structure |
+| `npx codemod workflow upgrade [path]` | Convert a 1.x `workflow.yaml` to `workflow.ts` |
+| `npx codemod workflow resume -i <id>` | Resume a paused workflow |
+| `npx codemod workflow status -i <id>` | Show workflow execution status |
+| `npx codemod workflow list` | List recent workflow runs |
+| `npx codemod workflow cancel -i <id>` | Cancel a running workflow |
 
 ### jssg Commands
 
 | Command | Description |
 |---------|-------------|
-| `npx codemod@next jssg run <file> <target> --language <lang>` | Run a jssg codemod directly |
-| `npx codemod@next jssg test <file> --language <lang>` | Test jssg codemod with single-file or directory-snapshot fixtures |
+| `npx codemod jssg run <file> <target> --language <lang>` | Run a jssg codemod directly |
+| `npx codemod jssg test <file> --language <lang>` | Test jssg codemod with single-file or directory-snapshot fixtures |
 
 ### Cache Management
 
 | Command | Description |
 |---------|-------------|
-| `npx codemod@next cache info` | Show cache statistics |
-| `npx codemod@next cache list` | List all cached packages |
-| `npx codemod@next cache clear [package]` | Clear cache for package or all |
-| `npx codemod@next cache prune` | Remove old or unused cache entries |
+| `npx codemod cache info` | Show cache statistics |
+| `npx codemod cache list` | List all cached packages |
+| `npx codemod cache clear [package]` | Clear cache for package or all |
+| `npx codemod cache prune` | Remove old or unused cache entries |
 
 **For detailed options and examples, see the [full CLI reference →](https://docs.codemod.com/community/cli/reference)**
 
@@ -208,7 +208,7 @@ workflows, the `codemod:*` modules (`codemod/workflow`, `codemod/git`, `codemod/
 and the per-language node types:
 
 ```bash
-npm install --save-dev codemod@next
+npm install --save-dev codemod
 ```
 
 ```json

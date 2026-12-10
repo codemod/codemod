@@ -254,7 +254,7 @@ Configure semantic analysis mode (`semantic_analysis` in legacy YAML). Can be:
 **Run the workflow:**
 
 ```bash
-npx codemod@next workflow run -w /path/to/codemod/workflow.ts -t /path/to/target
+npx codemod workflow run -w /path/to/codemod/workflow.ts -t /path/to/target
 ```
 
 <ParamField path="-w, --workflow" type="PATH">
@@ -277,13 +277,13 @@ For quick testing or simple use cases, you can also use the `JSSG` CLI directly:
 <Tab title="jssg run">
 ```bash
 # File scope (default)
-npx codemod@next jssg run ./scripts/codemod.ts \
+npx codemod jssg run ./scripts/codemod.ts \
   --language tsx \
   --target /path/to/target
 
 # Workspace scope
 
-npx codemod@next jssg run ./scripts/codemod.ts \
+npx codemod jssg run ./scripts/codemod.ts \
  --language tsx \
  --target /path/to/target \
  --semantic-workspace /path/to/target
@@ -298,10 +298,10 @@ Enable workspace-wide semantic analysis using the provided path as the workspace
 <Tab title="jssg test">
 ```bash
 # File scope (default)
-npx codemod@next jssg test ./scripts/codemod.ts --language tsx
+npx codemod jssg test ./scripts/codemod.ts --language tsx
 
 # Workspace scope
-npx codemod@next jssg test ./scripts/codemod.ts \
+npx codemod jssg test ./scripts/codemod.ts \
   --language tsx \
   --semantic-workspace
 ```
@@ -406,7 +406,7 @@ export default async function main() {
 **Run the workflow:**
 
 ```bash
-npx codemod@next workflow run -w /path/to/codemod/workflow.ts -t ./src
+npx codemod workflow run -w /path/to/codemod/workflow.ts -t ./src
 ```
 
 **Result:**
@@ -561,7 +561,7 @@ export default async function main() {
 **Run the workflow:**
 
 ```bash
-npx codemod@next workflow run -w /path/to/codemod/workflow.ts -t ./
+npx codemod workflow run -w /path/to/codemod/workflow.ts -t ./
 ```
 
 **Output:**
@@ -678,7 +678,7 @@ export default async function main() {
 **Run the workflow:**
 
 ```bash
-npx codemod@next workflow run -w /path/to/codemod/workflow.ts -t ./src
+npx codemod workflow run -w /path/to/codemod/workflow.ts -t ./src
 ```
 
 **Output:**
@@ -780,7 +780,7 @@ export default function transform(root) {
 **Run it** with workspace-wide semantic analysis:
 
 ```bash
-npx codemod@next jssg run scripts/rename-constant.ts ./src --language typescript --semantic-workspace ./src
+npx codemod jssg run scripts/rename-constant.ts ./src --language typescript --semantic-workspace ./src
 ```
 
 **Result:**

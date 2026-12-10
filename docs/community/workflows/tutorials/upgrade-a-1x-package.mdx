@@ -69,7 +69,7 @@ export var name = "app";
 ## 2. Run it on 2.0 as it is
 
 ```bash
-npx codemod@next workflow run -w ./my-codemod --target ./app --no-interactive
+npx codemod workflow run -w ./my-codemod --target ./app --no-interactive
 ```
 
 ```
@@ -87,7 +87,7 @@ Tip: to move this codemod to workflow.ts, run `codemod workflow upgrade my-codem
 +export const name = "app";
 ```
 
-The CLI translated `workflow.yaml` to TypeScript in memory and ran that. The package didn't change. Registry packages run the same way: `npx codemod@next @org/my-1x-package`. The compatibility path supports legacy metrics and workflow state without rewriting the source.
+The CLI translated `workflow.yaml` to TypeScript in memory and ran that. The package didn't change. Registry packages run the same way: `npx codemod @org/my-1x-package`. The compatibility path supports legacy metrics and workflow state without rewriting the source.
 
 Undo the change: `(cd app && git checkout -- .)`.
 
@@ -97,7 +97,7 @@ In the package directory:
 
 ```bash
 cd my-codemod
-npx codemod@next workflow upgrade --dry-run
+npx codemod workflow upgrade --dry-run
 ```
 
 It shows every change it would make as a diff, and writes nothing:
@@ -158,7 +158,7 @@ The node became a `step`, the `js-ast-grep` step became `forEachFile` with the s
 ## 4. Convert
 
 ```bash
-npx codemod@next workflow upgrade
+npx codemod workflow upgrade
 ```
 
 ```
@@ -183,7 +183,7 @@ The upgrade checks every package before it writes anything: if one can't be conv
 ## 5. Check it
 
 ```bash
-npx codemod@next workflow validate -w .
+npx codemod workflow validate -w .
 ```
 
 ```
@@ -197,7 +197,7 @@ Run it on the project again. The diff is the same as in step 2:
 
 ```bash
 cd ..
-npx codemod@next workflow run -w ./my-codemod --target ./app --no-interactive
+npx codemod workflow run -w ./my-codemod --target ./app --no-interactive
 (cd app && git diff --stat)
 ```
 
@@ -210,7 +210,7 @@ The transform's fixture test runs as before:
 
 ```bash
 cd my-codemod
-npx codemod@next jssg test -l typescript ./scripts/codemod.ts
+npx codemod jssg test -l typescript ./scripts/codemod.ts
 ```
 
 ```
@@ -220,7 +220,7 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 Commit the conversion. From here you can edit `workflow.ts` like any workflow: add steps, return a report, or [test the whole workflow](/community/workflows/testing).
 
 <Note>
-1.x's `codemod init` writes `npx codemod@latest jssg test` in `package.json`, and `@latest` is the 1.x CLI. Change it to `codemod jssg test`, and add `codemod` as a dev dependency, so the tests run with the CLI the package uses.
+1.x's `codemod init` writes `npx codemod@latest jssg test` in `package.json`, which runs whatever CLI is newest on npm. Change it to `codemod jssg test`, and add `codemod` as a dev dependency, so the tests run with the CLI the package uses.
 </Note>
 
 ## Transforms that read files
