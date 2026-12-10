@@ -429,7 +429,8 @@ it models and says where it stops. Build automatic rewrites only on complete ans
 | Values from outside the module: parameters, imports, globals, `this` | `boundary: true` on the step |
 | Calls it cannot resolve (libraries, builtins, dynamic calls) | No `callees` edge. Flow treats the result as derived from the arguments, so taint is not lost |
 | Order of execution | Flow-insensitive: both values of a `let` assigned twice are sources. `mutations({ after })` uses text order plus "same loop" |
-| Heap: `o.p = x`, then `o.p` read elsewhere | `uses` reports the write (`via: "store"`) and stops |
+| Heap: `o.p = x`, then `o.p` read elsewhere | `uses` reports the write (`via: "store"`) and stops there; `calls` links it to reads of the same member |
+| Heap: `o.p = x` or `o["p"] = x`, then `o` passed whole (`log(o)`) | `uses` also steps to the variable `o` (`via: "store"`), and goes on from it: every use of `o` counts, before and after the write |
 | Closures: a callback that reads `x` | Not a flow edge. A mutation inside a nested function is `deferred` and always counts as "after" |
 | Control dependence: `c ? a : b` | `a` and `b` are sources, `c` is not |
 | Whether an unknown method mutates | `confidence: "maybe"` |

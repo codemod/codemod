@@ -617,6 +617,27 @@ fn method_call_root(flow: &FileFlow, call: ByteRange) -> Option<u32> {
         })
 }
 
+/// The variable a store at `target` (`o.p = v`, `o["p"] = v`, `a.b.p = v`)
+/// writes into: o, or the variable the object is read from (a).
+fn stored_into(flow: &FileFlow, target: u32) -> Option<u32> {
+    let range = flow.nodes[target as usize].range;
+    flow.mutations
+        .iter()
+        .filter(|m| {
+            m.kind == MutationKind::PropertyWrite
+                && m.range.start <= range.start
+                && range.end <= m.range.end
+        })
+        .min_by_key(|m| m.range.len())
+        .map(|m| m.binding)
+        .filter(|&root| {
+            matches!(
+                flow.nodes[root as usize].kind,
+                FlowNodeKind::Variable | FlowNodeKind::Parameter
+            )
+        })
+}
+
 /// A step a one-hop answer reports.
 struct Hop {
     file: usize,
@@ -715,6 +736,23 @@ pub fn one_hop(
         } else {
             positions.iter().map(|p| Some(*p as u32)).collect()
         };
+        // Stored into `o.p` or `o[k]`: the object holds the value now, so a
+        // walk goes on at `o` (passing `o` whole to a log carries it).
+        // Every later use of `o` counts, as a library call's result counts
+        // as derived from its arguments.
+        if !backward && !call_steps && edge == FlowEdgeKind::Store {
+            if let Some(object) = stored_into(&flow, other).filter(|&object| object != start) {
+                hops.push(Hop {
+                    file: 0,
+                    node: object,
+                    via: FlowEdgeKind::Store,
+                    index: None,
+                    boundary: false,
+                    stop: false,
+                    crossing: None,
+                });
+            }
+        }
         for index in indexes.into_iter().filter(|_| !call_steps) {
             // Stored or returned: the value leaves this walk here.
             let mut stop = !backward && matches!(edge, FlowEdgeKind::Return | FlowEdgeKind::Store);

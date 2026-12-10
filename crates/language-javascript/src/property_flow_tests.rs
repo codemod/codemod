@@ -616,3 +616,42 @@ fn uses_alone_still_stop_at_a_store() {
         .iter()
         .all(|(_, _, via)| *via != FlowEdgeKind::Property));
 }
+
+/// `opts.password = secret; log(opts)`: the object holds the secret, so
+/// `uses` goes on at `opts` and reaches the log (and the bracket form too).
+#[test]
+fn a_store_into_an_object_carries_on_at_the_object() {
+    let dir = TempDir::new().unwrap();
+    let source = r#"declare function log(x: unknown): void;
+export function dot(secret: string) {
+  const opts: any = {};
+  opts.password = secret;
+  log(opts);
+}
+export function bracket(secret: string) {
+  const bag: Record<string, string> = {};
+  bag["password"] = secret;
+  log(bag);
+}
+"#;
+    fs::write(dir.path().join("app.ts"), source).unwrap();
+    let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+    let uses = FlowOptions {
+        direction: FlowDirection::Forward,
+        one_hop: true,
+        across_calls: true,
+        ..Default::default()
+    };
+    for (store, object) in [
+        ("opts.password = secret", "opts"),
+        ("bag[\"password\"] = secret", "bag"),
+    ] {
+        let steps = ask(&analyzer, &dir, "app.ts", store, "secret", uses.clone());
+        assert!(
+            steps
+                .iter()
+                .any(|(_, text, via)| text == object && *via == FlowEdgeKind::Store),
+            "{store}: {steps:?}"
+        );
+    }
+}
