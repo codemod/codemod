@@ -2491,6 +2491,86 @@ export function rename(file: { path: string; text: string }) {
     assert_eq!(fixture.read("src/a.ts"), "let a = 1\n");
 }
 
+/// The corpus's leftover TODOs: `definition()` on a loop variable over
+/// `findAll`, on `def.node` of an earlier definition (with `def` reassigned),
+/// and `references()` in a `.map` callback. `upgrade` rewrites them all, and
+/// the upgraded package gives the same diff as it did in compatibility mode.
+#[test]
+fn upgrade_rewrites_definitions_on_loop_variables_and_def_node() {
+    let fixture = Fixture::new();
+    fixture.package_file(
+        "codemod.yaml",
+        &format!("{YAML_PACKAGE_MANIFEST}workflow: workflow.ts\n"),
+    );
+    fixture.package_file(
+        "workflow.ts",
+        r#"import { forEachFile, step } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+
+export default async function main() {
+  await step("Mark", forEachFile({ include: "src/a.ts", semanticAnalysis: "workspace" }, (file) => {
+    const root = parse(file, { language: "typescript" }).root();
+    const edits = [];
+    for (const id of root.findAll({ rule: { kind: "identifier", regex: "^helper$", inside: { kind: "call_expression" } } })) {
+      let def = id.definition();
+      if (def?.kind === "local" && def.node.kind() === "import_specifier") def = def.node.definition();
+      edits.push(id.replace(def ? `helper /* ${def.root.filename().split("/").pop()} */` : "helper /* none */"));
+    }
+    const counts = root
+      .findAll({ rule: { kind: "identifier", regex: "^local$", inside: { kind: "variable_declarator" } } })
+      .map((use) => use.references().length);
+    if (edits.length) file.write(root.commitEdits(edits) + `// ${counts.join(",")}\n`);
+  }));
+}
+"#,
+    );
+    fixture.target_file(
+        "src/a.ts",
+        "import { helper } from \"./helper\";\nconst local = 1;\nexport const a = helper(local);\n",
+    );
+    fixture.target_file(
+        "src/helper.ts",
+        "export function helper(n: number) {\n  return n + 1;\n}\n",
+    );
+    let diff_of = |output: &Output| -> String {
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .filter(|event| event["event"] == "run_diff")
+            .map(|event| event["diff"].as_str().unwrap_or_default().to_string())
+            .collect()
+    };
+    let before = fixture.run(&["--format", "jsonl", "--dry-run"]);
+    assert!(before.status.success(), "{}", text(&before));
+    let compat_diff = diff_of(&before);
+    assert!(
+        compat_diff.contains("helper /* helper.ts */"),
+        "{}",
+        text(&before)
+    );
+
+    let output = upgrade(&fixture, &[]);
+    assert!(output.status.success(), "{}", text(&output));
+    assert!(!text(&output).contains("TODO"), "{}", text(&output));
+    let workflow = fs::read_to_string(fixture.package.path().join("workflow.ts")).unwrap();
+    for expected in [
+        "symbols(\"typescript\").definition.get(id)",
+        "symbols(\"typescript\").definition.get(def.node)",
+        "referencesByFile(use, \"typescript\"",
+    ] {
+        assert!(workflow.contains(expected), "{expected}\n{workflow}");
+    }
+
+    let after = fixture.run(&["--format", "jsonl", "--dry-run"]);
+    assert!(after.status.success(), "{}", text(&after));
+    assert!(
+        !text(&after).contains("\"event\":\"compat\""),
+        "{}",
+        text(&after)
+    );
+    assert_eq!(diff_of(&after), compat_diff, "{}", text(&after));
+}
+
 /// `workflow upgrade` keeps 2.1's first-wins only where edits may overlap:
 /// not for one edit, not for a `.map` of replaces over a leaf kind, and not
 /// in a file already written for 2.2.

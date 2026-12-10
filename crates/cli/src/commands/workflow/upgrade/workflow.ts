@@ -531,6 +531,28 @@ const REMOVED = "__codemod_upgrade_removed_import__";
 const NODE_CALL =
   /(?:^|[^\w$.])parse\s*(?:<[^>]*>)?\(|\.(?:root|find|findAll|field|parent|getRoot|getMatch|getMultipleMatches|children|ancestors|next|prev|nodeByKey)\(/;
 
+/** A 2.1 definition, before or after the upgrade rewrites it. */
+const DEFINITION_CALL = /\.definition\s*\(|\.definition\.get\s*\(/;
+
+/** Array methods whose callback gets the array's elements first. */
+const ITERATORS = ["map", "flatMap", "forEach", "filter", "find", "some", "every", "findLast"];
+
+/** What `name` is declared or assigned with, anywhere in the file. */
+function valuesOf(root: SgNode, name: string): SgNode[] {
+  const values: SgNode[] = [];
+  for (const declarator of root.findAll({ rule: { kind: "variable_declarator" } })) {
+    if (declarator.field("name")?.text() !== name) continue;
+    const value = declarator.field("value");
+    if (value) values.push(value);
+  }
+  for (const assignment of root.findAll({ rule: { kind: "assignment_expression" } })) {
+    if (assignment.field("left")?.text() !== name) continue;
+    const value = assignment.field("right");
+    if (value) values.push(value);
+  }
+  return values;
+}
+
 /**
  * Whether `object` is a Codemod node or root, as far as the file shows: an
  * expression that makes or walks nodes, a variable initialised with one, or a
@@ -538,12 +560,44 @@ const NODE_CALL =
  */
 function codemodNode(root: SgNode, object: SgNode): boolean {
   if (NODE_CALL.test(object.text())) return true;
+  // `def.node` / `def.nameNode` of a definition: `const def = x.definition()`.
+  if (object.kind() === "member_expression") {
+    const property = object.field("property")?.text();
+    const base = object.field("object");
+    if ((property === "node" || property === "nameNode") && base?.kind() === "identifier") {
+      return valuesOf(root, base.text()).some((value) => DEFINITION_CALL.test(value.text()));
+    }
+    return false;
+  }
   if (object.kind() !== "identifier") return false;
   const name = object.text();
-  for (const declarator of root.findAll({ rule: { kind: "variable_declarator" } })) {
-    if (declarator.field("name")?.text() !== name) continue;
-    const value = declarator.field("value");
-    if (value && NODE_CALL.test(value.text())) return true;
+  if (valuesOf(root, name).some((value) => NODE_CALL.test(value.text()))) return true;
+  // `for (const id of node.findAll(...))`.
+  for (const loop of root.findAll({ rule: { kind: "for_in_statement" } })) {
+    const left = loop.field("left");
+    const bound =
+      left?.kind() === "identifier" ? left : left?.find({ rule: { kind: "identifier" } });
+    if (bound?.text() !== name) continue;
+    if (NODE_CALL.test(loop.field("right")?.text() ?? "")) return true;
+  }
+  // `node.findAll(...).map((id) => ...)` and the like.
+  for (const arrow of root.findAll({ rule: { kind: "arrow_function" } })) {
+    const single = arrow.field("parameter");
+    const params = single
+      ? [single]
+      : (arrow
+          .field("parameters")
+          ?.children()
+          .filter((child) => child.isNamed()) ?? []);
+    const first = params[0];
+    const firstName =
+      first?.kind() === "identifier" ? first.text() : first?.field("pattern")?.text();
+    if (firstName !== name) continue;
+    const call = arrow.parent()?.parent();
+    const callee = call?.kind() === "call_expression" ? call.field("function") : null;
+    const method = callee?.field("property")?.text() ?? "";
+    if (!ITERATORS.includes(method)) continue;
+    if (NODE_CALL.test(callee?.field("object")?.text() ?? "")) return true;
   }
   for (const kind of ["required_parameter", "optional_parameter"]) {
     for (const parameter of root.findAll({ rule: { kind } })) {
@@ -803,7 +857,10 @@ function moduleLayout(
     current = root.commitEdits(edits, { overlaps: "first-wins" });
   }
   todos.push(...ambiguous);
-  for (const name of needed.semantic) changes.push(`.${name}() -> ${name}() from codemod/semantic`);
+  for (const name of needed.semantic) {
+    // symbols(lang) has its own line, for .definition()/.references().
+    if (name !== "symbols") changes.push(`.${name}() -> ${name}() from codemod/semantic`);
+  }
   if (needed.createFile)
     changes.push(`files.create(path, text) -> ${commitLocal}([createFile(path, text)])`);
 
