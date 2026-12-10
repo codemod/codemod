@@ -129,8 +129,8 @@ inside one file unless you pass `--semantic-workspace <dir>`.
   off, the file is not one the analysis covers, the root was parsed from a string, or the codemod
   runs on the Node.js host (`codemod/host`, `codemod/testing`'s default) or in WebAssembly. An empty
   answer would read as "no callers" or "no sources", and a codemod might act on it. Unknown options
-  throw too, so a typo cannot silently change an answer. On the Node.js host, test with
-  `{ host: "quickjs" }`.
+  throw too, so a typo cannot silently change an answer. `codemod/testing` runs a workflow
+  that imports `codemod/semantic` with the CLI unless you pass `host: "node"`.
 
   A query on a node it does not apply to throws a `TypeError` that names the node's kind and what
   to ask instead: `dataflow(lang)` on a statement or declaration, `mutations()` on

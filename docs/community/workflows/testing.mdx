@@ -239,7 +239,7 @@ To test against the runtime `codemod run` uses, pass `host: "quickjs"`:
 const run = await runWorkflow("workflow.ts", { target: fixture.input, host: "quickjs" });
 ```
 
-YAML workflows always run with the CLI.
+YAML workflows always run with the CLI. So, by default, do TypeScript workflows that import `codemod/semantic` or `codemod/deps` (themselves or from a local module, such as a callback in `src/scripts/`), since the Node.js host doesn't have those yet. Pass `host: "node"` to run them in your test process anyway.
 
 ### What a run returns
 
@@ -272,7 +272,7 @@ YAML workflows always run with the CLI.
 | `workflowName` | | Which workflow to run when `codemod.yaml` declares several |
 | `keep` | `false` | Keep the temporary directory (`run.dir`) to inspect it |
 | `signal` | | An `AbortSignal` that stops the run |
-| `host` | `"node"` | Where a TypeScript workflow runs: `"node"` (this process) or `"quickjs"` (the CLI's sandboxed runtime) |
+| `host` | `"node"` | Where a TypeScript workflow runs: `"node"` (this process) or `"quickjs"` (the CLI's sandboxed runtime). Without it, workflows that import `codemod/semantic` or `codemod/deps` run with the CLI |
 | `path` | | The workflow file, when you pass the workflow module itself |
 
 ## How test runs differ from real runs

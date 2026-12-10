@@ -1550,7 +1550,7 @@ export default async function main() {
       "workflow.ts",
     );
 
-    const result = await run(path, { target: {} });
+    const result = await run(path, { target: {}, host: "node" });
 
     assert.equal(result.status, "failed");
     assert.match(result.error ?? "", /dependencyGraph\(\) is not available on the Node\.js host/);
@@ -1571,7 +1571,7 @@ export default async function main() {
     "workflow.ts",
   );
 
-  const result = await run(path, { target: {} });
+  const result = await run(path, { target: {}, host: "node" });
 
   assert.equal(result.status, "failed");
   assert.match(result.error ?? "", /dependencies\(\) is not available on the Node\.js host/);
@@ -1686,11 +1686,45 @@ export default async function main() {
     "workflow.ts",
   );
 
-  const result = await run(path, { target: { "a.ts": "function f() {}\n" } });
+  const result = await run(path, { target: { "a.ts": "function f() {}\n" }, host: "node" });
 
   assert.equal(result.status, "failed");
   assert.match(result.error ?? "", /callGraph\(\) is not available on the Node\.js host yet/);
 });
+
+test(
+  "a workflow whose callback module uses codemod/semantic runs with the CLI by default",
+  { skip: HOSTS.node.skip || HOSTS.quickjs.skip },
+  async () => {
+    const dir = scratch({
+      "src/scripts/find.ts": `
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+export default (file: any) => {
+  const use = parse(file).root().find({ rule: { pattern: "console.log($X)" } })!.getMatch("X")!;
+  const [def] = symbols("typescript").definition.get(use) ?? [];
+  return def?.node.range().start.line ?? null;
+};
+`,
+      "src/workflow.ts": `
+import { step, forEachFile } from "codemod/workflow";
+import find from "./scripts/find.ts";
+export default async function main() {
+  const result = await step("Find", forEachFile({ include: "**/*.ts", language: "typescript" }, find));
+  return result.outputs;
+}
+`,
+    });
+
+    // As codemod init's tests/workflow.test.ts calls it: no host.
+    const result = await run(join(dir, "src/workflow.ts"), {
+      target: { "a.ts": "const a = 1;\nconsole.log(a);\n" },
+    });
+
+    assert.equal(result.status, "succeeded", result.error);
+    assert.deepEqual(result.output, [0]);
+  },
+);
 
 test("runCallback fails the run when the callback fails on a file", HOSTS.quickjs, async () => {
   const dir = scratch({

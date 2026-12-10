@@ -146,7 +146,9 @@ export interface RunWorkflowOptions {
    * Where the workflow runs. `"node"` (the default for TypeScript workflows):
    * in this process. `"quickjs"`: with the codemod CLI, in the sandboxed
    * runtime `codemod run` uses, where capabilities are enforced. YAML
-   * workflows always run with the CLI.
+   * workflows always run with the CLI, and so, by default, do workflows that
+   * import `codemod/semantic` or `codemod/deps` (directly or from a local
+   * module), which the Node.js host does not have yet.
    */
   host?: "node" | "quickjs";
   /** The workflow file, when `workflow` is the module itself. */
@@ -462,7 +464,63 @@ async function inProcess(
     throw new Error(`cannot run ${toPath(workflow)}: ${messageOf(error)}`);
   }
   // YAML workflows run in the engine.
-  return /\.m?[jt]s$/.test(path);
+  if (!/\.m?[jt]s$/.test(path)) return false;
+  // So do workflows that use what only the engine has (semantic analysis,
+  // dependency graphs), unless Node was asked for.
+  if (options.host === undefined && needsTheEngine(path)) return false;
+  return true;
+}
+
+/**
+ * Modules the Node.js host has no implementation of yet: a workflow that
+ * imports one runs with the CLI by default.
+ */
+const ENGINE_ONLY = /^codemod[/:](semantic|deps)$/;
+
+/** Whether a workflow, or a local module it imports, imports an engine-only module. */
+function needsTheEngine(entry: string): boolean {
+  const seen = new Set<string>();
+  const queue = [resolve(entry)];
+  while (queue.length && seen.size < 500) {
+    const file = queue.pop() as string;
+    if (seen.has(file)) continue;
+    seen.add(file);
+    let text;
+    try {
+      text = readFileSync(file, "utf8");
+    } catch {
+      continue;
+    }
+    for (const specifier of importsOf(text)) {
+      if (ENGINE_ONLY.test(specifier)) return true;
+      if (!specifier.startsWith("./") && !specifier.startsWith("../")) continue;
+      const local = localModule(resolve(dirname(file), specifier));
+      if (local) queue.push(local);
+    }
+  }
+  return false;
+}
+
+/** The specifiers of a module's static imports, dynamic imports and re-exports. */
+function importsOf(text: string): string[] {
+  const found: string[] = [];
+  const pattern =
+    /(?:\bfrom\s*|\bimport\s*\(\s*|^\s*import\s+|\brequire\s*\(\s*)(["'])([^"'\n]+)\1/gm;
+  for (const match of text.matchAll(pattern)) found.push(match[2] as string);
+  return found;
+}
+
+const MODULE_EXTENSIONS = [".ts", ".mts", ".cts", ".tsx", ".js", ".mjs", ".cjs", ".jsx"];
+
+/** The file a relative import names, as TypeScript resolves it. */
+function localModule(path: string): string | undefined {
+  const candidates = [
+    path,
+    // `./a.js` may name `./a.ts`.
+    ...MODULE_EXTENSIONS.map((ext) => path.replace(/\.[cm]?jsx?$/, "") + ext),
+    ...MODULE_EXTENSIONS.map((ext) => join(path, `index${ext}`)),
+  ];
+  return candidates.find((candidate) => existsSync(candidate) && statSync(candidate).isFile());
 }
 
 async function runInProcess(
