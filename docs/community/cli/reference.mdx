@@ -871,12 +871,12 @@ npx codemod@next jssg test <codemod_file> [test_directory] [options]
   Path to the JS ast-grep (jssg) codemod file, which is a JS/TS file.
 </ResponseField>
 
-<ResponseField name="--language" type="string" required>
-  Target language (e.g., `javascript`, `typescript`, `python`, `java`, `cpp`, `php`, `kotlin`, `json`, `yaml`, `xml`, `toml`, etc.).
+<ResponseField name="--language" type="string">
+  Target language (e.g., `javascript`, `typescript`, `python`, `java`, `cpp`, `php`, `kotlin`, `json`, `yaml`, `xml`, `toml`, etc.). Without it (or `language` in a `test.config.json`), it is the one language the package's `codemod.yaml` lists in `targets.languages`, else the one the test inputs' extensions agree on.
 </ResponseField>
 
 <ResponseField name="test_directory" type="string">
-  Optional positional parent directory containing your test case subdirectories (default: `"tests"`). For example: `npx codemod@next jssg test ./transform.ts ./tests --language tsx`. Do not pass a specific test case subdirectory — use `--filter` instead.
+  Optional positional parent directory containing your test case subdirectories (default: `"tests/fixtures"` when it exists, where `codemod init` puts cases, else `"tests"`). For example: `npx codemod@next jssg test ./transform.ts ./tests --language tsx`. Do not pass a specific test case subdirectory — use `--filter` instead.
 </ResponseField>
 
 <ResponseField name="--callback" type="boolean">
