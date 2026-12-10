@@ -1,0 +1,237 @@
+//! Privacy-safe failure summaries for CLI / nested-codemod telemetry.
+//!
+//! Errors quote command output, HTTP responses, paths and parameters, so
+//! their raw text is never sent. This module always keeps step identity and
+//! a fixed-vocabulary reason so failures are not opaque.
+
+use butterflow_state::run_store::{StepRecord, StepStatus};
+use regex::Regex;
+use std::sync::OnceLock;
+
+use crate::events::step_kind;
+use crate::run::Ending;
+
+/// Error class names that may appear in telemetry reasons. Anything else
+/// before a colon collapses to `error` so private identifiers cannot leak.
+const ALLOWED_ERROR_CLASSES: &[&str] = &[
+    "Error",
+    "TypeError",
+    "ReferenceError",
+    "SyntaxError",
+    "RangeError",
+    "URIError",
+    "EvalError",
+    "AggregateError",
+    "WorkflowFailure",
+    "StepError",
+    "CanceledError",
+    "AwaitingApprovalError",
+    "RejectedError",
+];
+
+/// What telemetry reports about a run that did not succeed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FailureReport {
+    /// Fixed-vocabulary message for `errorMessage`.
+    pub message: String,
+    pub failed_step_kind: Option<String>,
+    pub failed_step_position: Option<u64>,
+}
+
+impl FailureReport {
+    pub fn plain(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            failed_step_kind: None,
+            failed_step_position: None,
+        }
+    }
+}
+
+/// Summarize how a run ended for telemetry, never sending raw error text.
+pub fn failure_from_ending(ending: &Ending, steps: &[StepRecord]) -> FailureReport {
+    match ending {
+        Ending::Failed(ending_message) => failed_step_report(steps, ending_message.as_str()),
+        Ending::FailedWithOutput { exit_code, .. } => {
+            FailureReport::plain(format!("failed by the workflow (exit code {exit_code})"))
+        }
+        Ending::Canceled => FailureReport::plain("canceled"),
+        Ending::Paused => FailureReport::plain("paused"),
+        Ending::Rejected(_) => FailureReport::plain("rejected"),
+        Ending::AwaitingApproval(_) => FailureReport::plain("waiting for approval"),
+        Ending::Succeeded(_) | Ending::Stopped(_) => FailureReport::plain("failed"),
+    }
+}
+
+fn failed_step_report(steps: &[StepRecord], ending_message: &str) -> FailureReport {
+    let failed = steps.iter().find(|step| step.status == StepStatus::Failed);
+    let Some(step) = failed else {
+        return FailureReport::plain(format!("failed: {}", sanitize_reason(ending_message)));
+    };
+    let kind = step_kind(&step.key).unwrap_or_else(|| "unknown".to_string());
+    let reason = sanitize_reason(step.error.as_deref().unwrap_or(ending_message));
+    FailureReport {
+        // Step labels are free-form runtime strings (and default labels embed
+        // commands/URLs/prompts), so they are never sent — only kind + position.
+        message: format!("failed: {kind} step (pos {}): {reason}", step.position),
+        failed_step_kind: Some(kind),
+        failed_step_position: Some(step.position),
+    }
+}
+
+/// Classify an underlying failure into a fixed telemetry reason. Never
+/// returns free-form error text (paths, command output, URLs, prompts).
+pub fn sanitize_reason(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return "unknown".to_string();
+    }
+    for known in [
+        "the workflow failed",
+        "the workflow runtime did not load",
+        "a host task disappeared",
+        "the workflow is waiting on a promise that no step will settle",
+    ] {
+        if trimmed == known {
+            return known.to_string();
+        }
+    }
+    if let Some(code) = extract_exit_code(trimmed) {
+        return format!("exit code {code}");
+    }
+    if let Some(name) = allowed_error_class(trimmed) {
+        return name.to_string();
+    }
+    "error".to_string()
+}
+
+fn allowed_error_class(text: &str) -> Option<&'static str> {
+    let first = text.lines().next()?.trim();
+    let name = first.split_once(':').map(|(name, _)| name.trim())?;
+    ALLOWED_ERROR_CLASSES
+        .iter()
+        .copied()
+        .find(|&allowed| allowed == name)
+}
+
+fn extract_exit_code(text: &str) -> Option<i32> {
+    static EXITED: OnceLock<Regex> = OnceLock::new();
+    static EXIT_CODE: OnceLock<Regex> = OnceLock::new();
+    let exited = EXITED
+        .get_or_init(|| Regex::new(r"(?i)exited with code\s+(-?\d+)").expect("exit code regex"));
+    let exit_code = EXIT_CODE
+        .get_or_init(|| Regex::new(r"(?i)\bexit code\s+(-?\d+)").expect("exit code regex"));
+    exited
+        .captures(text)
+        .or_else(|| exit_code.captures(text))
+        .and_then(|caps| caps.get(1)?.as_str().parse().ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn step(label: &str, kind: Option<&str>, error: Option<&str>) -> StepRecord {
+        let key = match kind {
+            Some(kind) => json!([null, { "kind": kind, "command": "secret" }]).to_string(),
+            None => "not-json".to_string(),
+        };
+        StepRecord {
+            position: 2,
+            label: label.into(),
+            key,
+            status: StepStatus::Failed,
+            result: None,
+            error: error.map(str::to_string),
+            finished_at: None,
+            seq: None,
+            given: false,
+            since: None,
+            attempts: None,
+            files: None,
+            duration_ms: None,
+            redactions: None,
+        }
+    }
+
+    #[test]
+    fn a_failed_step_keeps_kind_and_drops_command_output() {
+        let sentinel = "SENTINEL-telemetry-0007";
+        let report = failure_from_ending(
+            &Ending::Failed(format!("step failed: {sentinel}")),
+            &[step(
+                &format!("deploy {sentinel}"),
+                Some("shell"),
+                Some(&format!("the command exited with code 1:\n{sentinel}")),
+            )],
+        );
+        assert_eq!(report.message, "failed: shell step (pos 2): exit code 1");
+        assert_eq!(report.failed_step_kind.as_deref(), Some("shell"));
+        assert_eq!(report.failed_step_position, Some(2));
+        assert!(!report.message.contains(sentinel));
+    }
+
+    #[test]
+    fn custom_labels_are_never_sent() {
+        let report = failure_from_ending(
+            &Ending::Failed("boom".into()),
+            &[step(
+                "migrate private-customer.ts",
+                Some("function"),
+                Some("TypeError: x is not a function"),
+            )],
+        );
+        assert_eq!(report.message, "failed: function step (pos 2): TypeError");
+        assert!(!report.message.contains("private-customer"));
+    }
+
+    #[test]
+    fn missing_step_kind_still_reports_position() {
+        let report = failure_from_ending(
+            &Ending::Failed("boom".into()),
+            &[step("build", None, Some("TypeError: x is not a function"))],
+        );
+        assert_eq!(report.message, "failed: unknown step (pos 2): TypeError");
+        assert_eq!(report.failed_step_kind.as_deref(), Some("unknown"));
+    }
+
+    #[test]
+    fn ending_without_a_failed_step_is_not_opaque() {
+        let report = failure_from_ending(&Ending::Failed("the workflow failed".into()), &[]);
+        assert_eq!(report.message, "failed: the workflow failed");
+        assert!(report.failed_step_kind.is_none());
+    }
+
+    #[test]
+    fn free_text_and_unknown_classes_collapse_to_fixed_vocabulary() {
+        assert_eq!(
+            sanitize_reason("failed to read /Users/someone/private/repo/src/a.ts"),
+            "error"
+        );
+        assert_eq!(
+            sanitize_reason("PrivateCustomer123: access denied"),
+            "error"
+        );
+        assert_eq!(sanitize_reason("ghp_secretToken: leaked"), "error");
+        assert_eq!(
+            sanitize_reason("TypeError: cannot read /root/secret"),
+            "TypeError"
+        );
+        // Bare messages (legacy function-step recording) have no class.
+        assert_eq!(sanitize_reason("x is not a function"), "error");
+    }
+
+    #[test]
+    fn failed_with_output_keeps_the_exit_code() {
+        let report = failure_from_ending(
+            &Ending::FailedWithOutput {
+                error: "nope".into(),
+                output: json!(null),
+                exit_code: 7,
+            },
+            &[],
+        );
+        assert_eq!(report.message, "failed by the workflow (exit code 7)");
+    }
+}

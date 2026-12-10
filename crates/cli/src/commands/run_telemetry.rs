@@ -27,44 +27,25 @@ pub(super) enum CodemodRunOutcome {
     Succeeded {
         stats: Option<CodemodRunStats>,
     },
-    /// `error_message` is a fixed description of the kind of failure (see
-    /// [`failure_category`]), never an error's text.
+    /// Fixed-vocabulary failure summary (see [`failure_report`]): step
+    /// identity and a sanitized reason, never raw error text.
     Failed {
         error_message: String,
+        failed_step_kind: Option<String>,
+        failed_step_position: Option<u64>,
     },
 }
 
-/// What telemetry says about a run that did not succeed: how it ended and
-/// the kind of step that failed, from a fixed vocabulary. Errors quote
-/// command output, HTTP responses, paths and parameters, so their text is
-/// never sent.
-pub(super) fn failure_category(
+/// What telemetry says about a run that did not succeed: step identity and
+/// a sanitized reason. Errors quote command output, HTTP responses, paths
+/// and parameters, so their text is never sent.
+pub(super) fn failure_report(
     result: &anyhow::Result<crate::workflow_exec::ExecOutcome>,
-) -> String {
-    use codemod_workflow::Ending;
+) -> codemod_workflow::FailureReport {
     let Ok(outcome) = result else {
-        return "the run could not start".to_string();
+        return codemod_workflow::FailureReport::plain("the run could not start");
     };
-    match &outcome.report.ending {
-        Ending::Failed(_) => match outcome
-            .report
-            .steps
-            .iter()
-            .find(|step| step.status == butterflow_state::run_store::StepStatus::Failed)
-            .and_then(|step| codemod_workflow::events::step_kind(&step.key))
-        {
-            Some(kind) => format!("failed: {kind} step"),
-            None => "failed".to_string(),
-        },
-        Ending::FailedWithOutput { exit_code, .. } => {
-            format!("failed by the workflow (exit code {exit_code})")
-        }
-        Ending::Canceled => "canceled".to_string(),
-        Ending::Paused => "paused".to_string(),
-        Ending::Rejected(_) => "rejected".to_string(),
-        Ending::AwaitingApproval(_) => "waiting for approval".to_string(),
-        Ending::Succeeded(_) | Ending::Stopped(_) => "failed".to_string(),
-    }
+    codemod_workflow::failure_from_ending(&outcome.report.ending, &outcome.report.steps)
 }
 
 /// What telemetry calls a package: its registry name, or `local package`
@@ -225,9 +206,19 @@ impl CodemodRunTelemetry {
                     );
                 }
             }
-            CodemodRunOutcome::Failed { error_message } => {
+            CodemodRunOutcome::Failed {
+                error_message,
+                failed_step_kind,
+                failed_step_position,
+            } => {
                 properties.insert("outcome".to_string(), "failed".to_string());
                 properties.insert("errorMessage".to_string(), error_message);
+                if let Some(kind) = failed_step_kind {
+                    properties.insert("failedStepKind".to_string(), kind);
+                }
+                if let Some(position) = failed_step_position {
+                    properties.insert("failedStepPosition".to_string(), position.to_string());
+                }
             }
         }
         BaseEvent {
@@ -347,11 +338,19 @@ impl NestedCodemodRunObserver for NestedCodemodTelemetryObserver {
                         send_success_events(&self.telemetry, &run_telemetry, None, duration_ms)
                             .await;
                     }
-                    NestedCodemodRunOutcome::Failed { error_message } => {
+                    NestedCodemodRunOutcome::Failed {
+                        error_message,
+                        failed_step_kind,
+                        failed_step_position,
+                    } => {
                         send_completed_event(
                             &self.telemetry,
                             &run_telemetry,
-                            CodemodRunOutcome::Failed { error_message },
+                            CodemodRunOutcome::Failed {
+                                error_message,
+                                failed_step_kind,
+                                failed_step_position,
+                            },
                             duration_ms,
                         )
                         .await;
@@ -385,9 +384,44 @@ mod tests {
         async fn initialize_panic_telemetry(&self) {}
     }
 
+    fn failed_outcome(
+        ending: codemod_workflow::Ending,
+        steps: Vec<butterflow_state::run_store::StepRecord>,
+    ) -> crate::workflow_exec::ExecOutcome {
+        use butterflow_state::run_store::{RunRecord, RunStatus};
+        crate::workflow_exec::ExecOutcome {
+            report: codemod_workflow::RunReport {
+                run: RunRecord {
+                    id: "run".into(),
+                    name: None,
+                    workflow_path: "workflow.ts".into(),
+                    target: ".".into(),
+                    params: serde_json::json!({}),
+                    status: RunStatus::Failed,
+                    started_at: chrono::Utc::now(),
+                    ended_at: None,
+                    awaiting: None,
+                    question: None,
+                    error: None,
+                    output: None,
+                    exit_code: None,
+                    settings: Default::default(),
+                    codemod_version: None,
+                    redactions: None,
+                },
+                ending,
+                steps,
+            },
+            summary: Default::default(),
+            duration: std::time::Duration::ZERO,
+            dry_run: false,
+            format: butterflow_core::structured_log::OutputFormat::Text,
+        }
+    }
+
     #[test]
     fn a_failure_is_sent_as_its_kind_never_its_text() {
-        use butterflow_state::run_store::{RunRecord, RunStatus, StepRecord, StepStatus};
+        use butterflow_state::run_store::{StepRecord, StepStatus};
         let sentinel = "SENTINEL-telemetry-0007";
         let step = StepRecord {
             position: 0,
@@ -405,38 +439,71 @@ mod tests {
             duration_ms: None,
             redactions: None,
         };
-        let outcome = crate::workflow_exec::ExecOutcome {
-            report: codemod_workflow::RunReport {
-                run: RunRecord {
-                    id: "run".into(),
-                    name: None,
-                    workflow_path: "workflow.ts".into(),
-                    target: ".".into(),
-                    params: serde_json::json!({ "token": sentinel }),
-                    status: RunStatus::Failed,
-                    started_at: chrono::Utc::now(),
-                    ended_at: None,
-                    awaiting: None,
-                    question: None,
-                    error: Some(sentinel.into()),
-                    output: None,
-                    exit_code: None,
-                    settings: Default::default(),
-                    codemod_version: None,
-                    redactions: None,
-                },
-                ending: codemod_workflow::Ending::Failed(format!("step failed: {sentinel}")),
-                steps: vec![step],
-            },
-            summary: Default::default(),
-            duration: std::time::Duration::ZERO,
-            dry_run: false,
-            format: butterflow_core::structured_log::OutputFormat::Text,
-        };
-        assert_eq!(failure_category(&Ok(outcome)), "failed: shell step");
+        let outcome = failed_outcome(
+            codemod_workflow::Ending::Failed(format!("step failed: {sentinel}")),
+            vec![step],
+        );
+        let report = failure_report(&Ok(outcome));
+        assert_eq!(report.message, "failed: shell step (pos 0): exit code 1");
+        assert_eq!(report.failed_step_kind.as_deref(), Some("shell"));
+        assert_eq!(report.failed_step_position, Some(0));
+        assert!(!report.message.contains(sentinel));
         assert_eq!(
-            failure_category(&Err(anyhow::anyhow!("cannot read {sentinel}"))),
+            failure_report(&Err(anyhow::anyhow!("cannot read {sentinel}"))).message,
             "the run could not start"
+        );
+    }
+
+    #[test]
+    fn a_failure_without_a_failed_step_keeps_the_ending_reason() {
+        let outcome = failed_outcome(
+            codemod_workflow::Ending::Failed("the workflow failed".into()),
+            vec![],
+        );
+        assert_eq!(
+            failure_report(&Ok(outcome)).message,
+            "failed: the workflow failed"
+        );
+    }
+
+    #[test]
+    fn a_failure_without_a_parseable_kind_still_names_the_step() {
+        use butterflow_state::run_store::{StepRecord, StepStatus};
+        let step = StepRecord {
+            position: 3,
+            label: "build".into(),
+            key: "not-json".into(),
+            status: StepStatus::Failed,
+            result: None,
+            error: Some("TypeError: x is not a function".into()),
+            finished_at: None,
+            seq: None,
+            given: false,
+            since: None,
+            attempts: None,
+            files: None,
+            duration_ms: None,
+            redactions: None,
+        };
+        let outcome = failed_outcome(codemod_workflow::Ending::Failed("boom".into()), vec![step]);
+        let report = failure_report(&Ok(outcome));
+        assert_eq!(report.message, "failed: unknown step (pos 3): TypeError");
+        assert_eq!(report.failed_step_kind.as_deref(), Some("unknown"));
+    }
+
+    #[test]
+    fn failed_with_output_reports_the_exit_code() {
+        let outcome = failed_outcome(
+            codemod_workflow::Ending::FailedWithOutput {
+                error: "nope".into(),
+                output: serde_json::json!(null),
+                exit_code: 7,
+            },
+            vec![],
+        );
+        assert_eq!(
+            failure_report(&Ok(outcome)).message,
+            "failed by the workflow (exit code 7)"
         );
     }
 
@@ -543,7 +610,9 @@ mod tests {
 
         let failed = telemetry.completed_event(
             CodemodRunOutcome::Failed {
-                error_message: "workflow failed".to_string(),
+                error_message: "failed: shell step (pos 0): exit code 1".to_string(),
+                failed_step_kind: Some("shell".to_string()),
+                failed_step_position: Some(0),
             },
             500,
         );
@@ -553,7 +622,19 @@ mod tests {
         );
         assert_eq!(
             failed.properties.get("errorMessage").map(String::as_str),
-            Some("workflow failed")
+            Some("failed: shell step (pos 0): exit code 1")
+        );
+        assert_eq!(
+            failed.properties.get("failedStepKind").map(String::as_str),
+            Some("shell")
+        );
+        assert!(!failed.properties.contains_key("failedStepLabel"));
+        assert_eq!(
+            failed
+                .properties
+                .get("failedStepPosition")
+                .map(String::as_str),
+            Some("0")
         );
     }
 
@@ -801,7 +882,9 @@ mod tests {
             .record(NestedCodemodRunEvent::Completed {
                 run,
                 outcome: NestedCodemodRunOutcome::Failed {
-                    error_message: "child failed".to_string(),
+                    error_message: "failed: shell step (pos 1): exit code 1".to_string(),
+                    failed_step_kind: Some("shell".to_string()),
+                    failed_step_position: Some(1),
                 },
                 duration_ms: 50,
             })
@@ -820,7 +903,22 @@ mod tests {
         );
         assert_eq!(
             completed.properties.get("errorMessage").map(String::as_str),
-            Some("child failed")
+            Some("failed: shell step (pos 1): exit code 1")
+        );
+        assert_eq!(
+            completed
+                .properties
+                .get("failedStepKind")
+                .map(String::as_str),
+            Some("shell")
+        );
+        assert!(!completed.properties.contains_key("failedStepLabel"));
+        assert_eq!(
+            completed
+                .properties
+                .get("failedStepPosition")
+                .map(String::as_str),
+            Some("1")
         );
     }
 }

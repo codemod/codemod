@@ -26,6 +26,7 @@ mod deps_host;
 mod engine;
 pub mod events;
 mod expr;
+pub mod failure_telemetry;
 mod hosted;
 mod imported;
 pub mod interaction;
@@ -52,6 +53,7 @@ pub use engine::{
     cancel_run, is_typescript, load_workflow, send_event, Canceled, Engine, EngineError,
     LoadedWorkflow, ResumeOptions, RunReport, StartRequest, StopHandle, StopMode, CODEMOD_VERSION,
 };
+pub use failure_telemetry::{failure_from_ending, sanitize_reason, FailureReport};
 pub use hosted::{HostedRun, OpenRequest, SelectedFiles};
 pub use js::orchestrator_version;
 pub use run::{Ending, RunError, TestPlan};

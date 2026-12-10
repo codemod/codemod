@@ -268,6 +268,12 @@ fn fixing_the_failed_step_and_resuming_replays_the_finished_ones() {
     assert!(error.contains("step 'Check' failed: not yet"), "{error}");
     assert_eq!(first.run.status, RunStatus::Failed);
     assert_eq!(first.steps[1].status, StepStatus::Failed);
+    // Failed steps keep `Name: message` so telemetry can classify the class.
+    assert_eq!(first.steps[1].error.as_deref(), Some("Error: not yet"));
+    assert_eq!(
+        codemod_workflow::failure_from_ending(&first.ending, &first.steps).message,
+        "failed: function step (pos 1): Error"
+    );
 
     let second = h.resume(&first, Some(TOUCH_THEN_CHECK));
     assert!(output(&second).is_ok(), "{:?}", second.ending);

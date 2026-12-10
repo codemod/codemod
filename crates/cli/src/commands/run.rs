@@ -410,16 +410,17 @@ pub async fn handler(
     }
     .err();
 
-    // Telemetry gets what kind of failure it was, never the error's text:
-    // it quotes command output, responses, paths and parameters.
-    let failure = super::run_telemetry::failure_category(&run_result);
+    // Telemetry gets step identity and a sanitized reason, never raw error
+    // text: errors quote command output, responses, paths and parameters.
+    let failure = super::run_telemetry::failure_report(&run_result);
     let outcome = match run_result.and_then(|outcome| outcome.ended().map(|_| outcome)) {
         Ok(outcome) => outcome,
         Err(e) => {
             let error_msg = match llm_usage_output_error.as_ref() {
-                None => format!("Workflow execution failed: {failure}"),
+                None => format!("Workflow execution failed: {}", failure.message),
                 Some(_) => format!(
-                    "Workflow execution failed: {failure}; additionally failed to write LLM usage"
+                    "Workflow execution failed: {}; additionally failed to write LLM usage",
+                    failure.message
                 ),
             };
             send_completed_event(
@@ -427,6 +428,8 @@ pub async fn handler(
                 &run_telemetry,
                 CodemodRunOutcome::Failed {
                     error_message: error_msg.clone(),
+                    failed_step_kind: failure.failed_step_kind,
+                    failed_step_position: failure.failed_step_position,
                 },
                 0,
             )
@@ -445,6 +448,8 @@ pub async fn handler(
             &run_telemetry,
             CodemodRunOutcome::Failed {
                 error_message: error_msg.clone(),
+                failed_step_kind: None,
+                failed_step_position: None,
             },
             duration_ms,
         )
