@@ -553,6 +553,66 @@ mod tests {
         }
     }
 
+    /// 2.1.2's `splice_edits`, as it was: what `{ overlaps: "first-wins" }`
+    /// must reproduce for plain edits.
+    fn splice_2_1_2(old: &str, offset: usize, mut edits: Vec<(usize, usize, String)>) -> String {
+        edits.sort_by_key(|(start, _, _)| *start);
+        let mut text = String::with_capacity(old.len());
+        let mut done = 0;
+        for (start, end, inserted) in edits {
+            let (from, to) = (start - offset, end - offset);
+            if done > from {
+                continue;
+            }
+            text.push_str(&old[done..from]);
+            text.push_str(&inserted);
+            done = to;
+        }
+        text.push_str(&old[done..]);
+        text
+    }
+
+    #[test]
+    fn first_wins_gives_what_2_1_2_gave() {
+        let old = "abcdefg";
+        let offset = 3;
+        // A fixed pseudo-random sequence: every run checks the same lists.
+        let mut seed: u64 = 0x2_1_2;
+        let mut next = |below: usize| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((seed >> 33) as usize) % below
+        };
+        for _ in 0..20_000 {
+            let count = next(6);
+            let edits: Vec<(usize, usize, String)> = (0..count)
+                .map(|n| {
+                    let start = next(old.len() + 1);
+                    let end = start + next(old.len() + 1 - start);
+                    let end = if next(3) == 0 { start } else { end };
+                    (offset + start, offset + end, format!("<{n}>"))
+                })
+                .collect();
+            let ours = splice(
+                old,
+                offset,
+                edits.iter().map(|(s, e, t)| plain(*s, *e, t)).collect(),
+                Overlaps::FirstWins,
+            )
+            .unwrap()
+            .text;
+            assert_eq!(ours, splice_2_1_2(old, offset, edits.clone()), "{edits:?}");
+            // commitChanges goes through resolve.
+            let at_zero: Vec<SpliceEdit> = edits
+                .iter()
+                .map(|(s, e, t)| plain(s - offset, e - offset, t))
+                .collect();
+            let resolved = resolve(old, at_zero, Overlaps::FirstWins).unwrap();
+            assert_eq!(apply_resolved(old, &resolved).text, ours, "{edits:?}");
+        }
+    }
+
     #[test]
     fn a_copy_takes_the_indentation_of_its_new_place() {
         let old = "if (a) {\n  run();\n}";
