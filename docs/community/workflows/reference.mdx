@@ -139,7 +139,7 @@ Object fields:
 | `semanticAnalysis` | **Deprecated, ignored** (with a warning in the step's log). The [analyses](/community/jssg/semantic/overview) from `codemod/semantic` always see the whole target, and run only when called. `root` is now `symbols(lang, { root })`, `entryPoints` is `entryPoints(lang, { rules })`, and importing `types` turns the TypeScript 7 checker on. They read only files inside the target: a file reached through a link that points out of it is not read or returned |
 | `capabilities` | Deprecated: callbacks no longer get capabilities (see [Callbacks are pure](#callbacks-are-pure)). Still accepted; the step's log says it is ignored |
 
-Files are selected as `astGrep` selects them: `.gitignore` is respected, hidden files and directories (`.github/`) are included, and a `language` means the same extensions for both (`"typescript"` also takes `.js` files, which that parser reads, and `"tsx"` takes `.ts` and `.js` files as well as `.tsx` and `.jsx`). A selector is plain data, so you can reuse and refine it: `{ ...sources, containing: "moment" }`.
+Files are selected as `astGrep` selects them: `.gitignore` is respected, hidden files and directories (`.github/`) are included, and a `language` means the same extensions for both (`"typescript"` also takes `.js` files, which that parser reads, and `"tsx"` takes `.ts` and `.js` files as well as `.tsx` and `.jsx`). A selector is plain data, so you can reuse and refine it: `{ ...sources, containing: "moment" }`. Declare a reused one `as const` (`const sources = { language: "typescript", include: "src/**" } as const`), so TypeScript keeps `language` as `"typescript"` rather than `string`.
 
 ### The file object
 

@@ -18,6 +18,24 @@
 declare module "codemod:semantic" {
   import type { Rule, SgNode, SgRoot, TypesMap } from "codemod:ast-grep";
 
+  /**
+   * Any syntax node, whatever language types it was parsed with
+   * (`parse<TS>(file)` gives `SgNode<TS>`): what a lookup takes.
+   *
+   * @experimental
+   */
+  export interface AnyNode {
+    key(): string;
+    id(): number;
+    text(): string;
+  }
+
+  /** Any parsed file, whatever language types it was parsed with. @experimental */
+  export interface AnyRoot {
+    filename(): string;
+    root(): AnyNode;
+  }
+
   /** A language an analysis covers. @experimental */
   export type AnalysisLanguage = "typescript" | "tsx" | "javascript" | "jsx" | "python" | "rust";
 
@@ -70,8 +88,8 @@ declare module "codemod:semantic" {
     From,
     ReadonlyArray<Edge<To, Meta>>
   > {
-    get(node: From | NodeKey): ReadonlyArray<Edge<To, Meta>> | undefined;
-    has(node: From | NodeKey): boolean;
+    get(node: From | AnyNode | NodeKey): ReadonlyArray<Edge<To, Meta>> | undefined;
+    has(node: From | AnyNode | NodeKey): boolean;
     toJSON(): LookupJSON;
     readonly [Symbol.toStringTag]: "Lookup";
   }
@@ -84,8 +102,8 @@ declare module "codemod:semantic" {
   /** JavaScript/TypeScript: resolve inside the instance method invoked by `from`. @experimental */
   export interface CallSiteLookup<Meta> extends Lookup<SgNode, SgNode, Meta> {
     get(
-      node: SgNode | NodeKey,
-      options?: { from: SgNode | NodeKey },
+      node: AnyNode | NodeKey,
+      options?: { from: AnyNode | NodeKey },
     ): ReadonlyArray<Edge<SgNode, Meta>> | undefined;
   }
 
@@ -262,7 +280,7 @@ declare module "codemod:semantic" {
    *
    * @experimental
    */
-  export type ModuleFile = string | { readonly path: string } | SgRoot | SgNode;
+  export type ModuleFile = string | { readonly path: string } | AnyRoot | AnyNode;
 
   /**
    * `types(lang)`: an expression's type, or `undefined`: from the
@@ -283,7 +301,7 @@ declare module "codemod:semantic" {
 
   /** `types(lang).typeOf`. @experimental */
   export interface TypeOfLookup extends ReadonlyMap<SgNode, string> {
-    get(node: SgNode | NodeKey, options?: { partial?: boolean }): string | undefined;
+    get(node: AnyNode | NodeKey, options?: { partial?: boolean }): string | undefined;
   }
 
   /** Why a function is an entry point. @experimental */
@@ -306,8 +324,8 @@ declare module "codemod:semantic" {
    * @experimental
    */
   export interface EntryPoints extends ReadonlyMap<SgNode, ReadonlyArray<EntryPoint>> {
-    get(fn: SgNode | NodeKey): ReadonlyArray<EntryPoint> | undefined;
-    has(fn: SgNode | NodeKey): boolean;
+    get(fn: AnyNode | NodeKey): ReadonlyArray<EntryPoint> | undefined;
+    has(fn: AnyNode | NodeKey): boolean;
     toJSON(): EntryPointsJSON;
   }
 
@@ -382,8 +400,8 @@ declare module "codemod:semantic" {
    */
   export function lookup<Meta extends object = {}>(
     edges: Iterable<
-      | readonly [SgNode | NodeKey, SgNode | NodeKey]
-      | readonly [SgNode | NodeKey, SgNode | NodeKey, Meta]
+      | readonly [AnyNode | NodeKey, AnyNode | NodeKey]
+      | readonly [AnyNode | NodeKey, AnyNode | NodeKey, Meta]
     >,
   ): Lookup<SgNode, SgNode, Meta>;
   /**
@@ -456,8 +474,8 @@ declare module "codemod:semantic" {
 
   /** What `crawl` reached: each node, and the edge that reached it (null for a start). @experimental */
   export interface ReachedMap<Meta = {}> extends ReadonlyMap<SgNode, Reached<Meta> | null> {
-    get(node: SgNode | NodeKey): Reached<Meta> | null | undefined;
-    has(node: SgNode | NodeKey): boolean;
+    get(node: AnyNode | NodeKey): Reached<Meta> | null | undefined;
+    has(node: AnyNode | NodeKey): boolean;
     toJSON(): ReachedJSON;
   }
 
@@ -479,14 +497,14 @@ declare module "codemod:semantic" {
    */
   export function crawl<Meta = {}>(
     lookups: Lookup<SgNode, SgNode, Meta> | ReadonlyArray<Lookup<SgNode, SgNode, any>>,
-    start: SgNode | NodeKey | Iterable<SgNode | NodeKey> | ReadonlyMap<SgNode, unknown>,
+    start: AnyNode | NodeKey | Iterable<AnyNode | NodeKey> | ReadonlyMap<AnyNode, unknown>,
     options?: CrawlOptions,
   ): Promise<ReachedMap<Meta>>;
 
   /** @experimental */
   export interface CrawlOptions {
     /** Nodes the crawl reaches but does not walk past. */
-    stopAt?: Iterable<SgNode | NodeKey>;
+    stopAt?: Iterable<AnyNode | NodeKey>;
     /** How many nodes the crawl may walk from before it throws (10,000 by default). */
     maxSteps?: number;
     /** How many edges from the start the crawl goes; it returns normally there. */
@@ -758,7 +776,7 @@ declare module "codemod:semantic" {
    * if (hasTopLevelEffects(barrel)) return null;
    * ```
    */
-  export function hasTopLevelEffects(root: SgRoot | SgNode): boolean;
+  export function hasTopLevelEffects(root: AnyRoot | AnyNode): boolean;
 
   /**
    * The specifiers another package can import this file with: its
@@ -777,5 +795,5 @@ declare module "codemod:semantic" {
    * if (publicSpecifiers(barrel).length > 0) return null;
    * ```
    */
-  export function publicSpecifiers(root: SgRoot | SgNode): string[];
+  export function publicSpecifiers(root: AnyRoot | AnyNode): string[];
 }
