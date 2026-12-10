@@ -250,7 +250,16 @@ fn add_language(path: &Path, found: &mut std::collections::BTreeSet<String>) {
     let Some(extension) = path.extension().and_then(|ext| ext.to_str()) else {
         return;
     };
-    if let Some(language) =
+    // The extension map lists `.ts` and `.js` under more than one parser.
+    let javascript_family = match extension {
+        "ts" | "mts" | "cts" => Some("typescript"),
+        "tsx" => Some("tsx"),
+        "js" | "mjs" | "cjs" | "jsx" => Some("javascript"),
+        _ => None,
+    };
+    if let Some(language) = javascript_family {
+        found.insert(language.to_string());
+    } else if let Some(language) =
         codemod_sandbox::sandbox::engine::language_data::get_language_from_extension(extension)
     {
         found.insert(language.to_string());
@@ -299,7 +308,7 @@ async fn handler_impl(args: &Command) -> Result<()> {
     }
 
     let current_dir = std::env::current_dir()?;
-    let base_config = TestConfig::load_hierarchical(&current_dir, None)?;
+    let mut base_config = TestConfig::load_hierarchical(&current_dir, None)?;
 
     if is_workflow_file(codemod_path) {
         anyhow::bail!(
@@ -313,10 +322,11 @@ async fn handler_impl(args: &Command) -> Result<()> {
         None => default_test_directory(Path::new(".")),
     };
 
-    let mut global_config = ResolvedTestConfig::resolve(args, &base_config, None)?;
-    if global_config.language.is_none() {
-        global_config.language = infer_language(codemod_path, &test_directory);
+    // Every case falls back to it, as to a language in the test config.
+    if args.language.is_none() && base_config.language.is_none() {
+        base_config.language = infer_language(codemod_path, &test_directory);
     }
+    let global_config = ResolvedTestConfig::resolve(args, &base_config, None)?;
 
     let default_language_str = global_config.language.as_ref().ok_or_else(|| {
         anyhow::anyhow!(
@@ -846,7 +856,6 @@ mod tests {
         default_test_directory, generate_data_diff, handle_data_snapshot, infer_language,
         is_workflow_file, normalize_line_endings, DataCollection, PendingDataSnapshot, SharedData,
     };
-    use codemod_sandbox::CodemodLang;
     use serde_json::json;
 
     /// `-l` can be left out for a package from `codemod init`: its
@@ -864,11 +873,19 @@ mod tests {
         let fixtures = root.join("tests/fixtures");
 
         // From the fixtures' extensions, without a codemod.yaml.
-        let from_fixtures = infer_language(&script, &fixtures).unwrap();
-        assert_eq!(
-            from_fixtures.parse::<CodemodLang>().unwrap(),
-            "tsx".parse().unwrap()
-        );
+        assert_eq!(infer_language(&script, &fixtures).as_deref(), Some("tsx"));
+        // `.ts` is TypeScript every time, though the parsers' extension
+        // lists give it to tsx too.
+        std::fs::create_dir_all(root.join("ts-only/a")).unwrap();
+        std::fs::create_dir_all(root.join("ts-only/b")).unwrap();
+        std::fs::write(root.join("ts-only/a/input.ts"), "a").unwrap();
+        std::fs::write(root.join("ts-only/b/input.ts"), "a").unwrap();
+        for _ in 0..20 {
+            assert_eq!(
+                infer_language(&script, &root.join("ts-only")).as_deref(),
+                Some("typescript")
+            );
+        }
 
         // codemod.yaml's one target language wins.
         std::fs::write(
