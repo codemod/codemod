@@ -100,6 +100,8 @@ export interface NativeRun {
   readonly target: string;
   readonly params: Record<string, Json>;
   readonly dryRun: boolean;
+  /** The run is in 2.1 compatibility mode (overlapping edits: first wins). */
+  readonly compat: boolean;
   /** The run's id; the body's random numbers are seeded by it. */
   readonly runId: string;
   /** When the run started (ms since the epoch), also on a resume. */

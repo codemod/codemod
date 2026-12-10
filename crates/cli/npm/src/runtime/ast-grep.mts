@@ -47,6 +47,7 @@ function parseNative(
   const root = addon().parse(language, text, filename, relativeFilename);
   if (!builderInstalled && isRecord(root)) {
     builderInstalled = true;
+    installCompatOverlaps(root);
     Object.defineProperty(Object.getPrototypeOf(root), "builder", {
       configurable: true,
       get(this: NativeRoot) {
@@ -59,6 +60,28 @@ function parseNative(
     });
   }
   return root;
+}
+
+/**
+ * In a run in 2.1 compatibility mode, `commitEdits` keeps the first of two
+ * overlapping edits unless told otherwise, as the CLI's runtime does
+ * (`overlaps_option` in crates/codemod-sandbox). Installed on the addon's
+ * `SgNode` prototype once.
+ */
+function installCompatOverlaps(root: Record<string, unknown>): void {
+  const node = (root as { root?: () => unknown }).root?.();
+  const prototype = isRecord(node) ? Object.getPrototypeOf(node) : undefined;
+  const commit = prototype?.commitEdits;
+  if (typeof commit !== "function") return;
+  prototype.commitEdits = function commitEdits(this: unknown, edits: unknown, options?: unknown) {
+    const compat = context.getStore()?.run.compat === true;
+    const given = isRecord(options) && options.overlaps !== undefined;
+    if (!compat || given) return commit.call(this, edits, options);
+    return commit.call(this, edits, {
+      ...(isRecord(options) ? options : {}),
+      overlaps: "first-wins",
+    });
+  };
 }
 
 /**

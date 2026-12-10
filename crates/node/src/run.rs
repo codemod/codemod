@@ -196,6 +196,13 @@ impl Run {
         self.inner.run.dry_run()
     }
 
+    /// The run is in 2.1 compatibility mode: `commitEdits` keeps the first of
+    /// two overlapping edits, as the CLI does.
+    #[napi(getter)]
+    pub fn compat(&self) -> bool {
+        self.inner.run.compat()
+    }
+
     /// The run's id: the workflow body's random numbers are seeded by it.
     #[napi(getter)]
     pub fn run_id(&self) -> String {

@@ -185,6 +185,12 @@ impl HostedRun {
         self.context.dry_run
     }
 
+    /// Whether the run is in 2.1 compatibility mode (see `api_compat`): its
+    /// code gets 2.1's behavior, such as first-wins overlapping edits.
+    pub fn compat(&self) -> bool {
+        self.context.compat
+    }
+
     /// When the run started, in milliseconds since the epoch.
     pub fn started_at(&self) -> i64 {
         self.context.started_at

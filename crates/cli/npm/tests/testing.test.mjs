@@ -2181,3 +2181,41 @@ export default async function main({ params }: { params: { url: string } }) {
     }
   },
 );
+
+// A package without `engine: "2.2"` runs in 2.1 compatibility mode on both
+// hosts: of two overlapping edits the first wins. With it, they throw.
+for (const host of Object.keys(HOSTS)) {
+  test(
+    `${host}: compatibility mode keeps the first of two overlapping edits`,
+    HOSTS[host],
+    async () => {
+      const workflowTs = `
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+export default async function main() {
+  await step("Overlap", forEachFile("**/*.ts", (file) => {
+    const root = parse(file).root();
+    const call = root.find({ rule: { pattern: "f($A)" } })!;
+    file.write(root.commitEdits([call.replace("g(1)"), call.getMatch("A")!.replace("2")]));
+  }));
+}
+`;
+      for (const [engine, expected] of [
+        ["", { status: "succeeded", text: "g(1);\n" }],
+        ['engine: "2.2"\n', { status: "failed", text: "f(0);\n" }],
+      ]) {
+        const dir = scratch({
+          "workflow.ts": workflowTs,
+          "codemod.yaml": `schema_version: "1.0"\nname: p\nversion: 0.1.0\nworkflow: workflow.ts\n${engine}`,
+        });
+        const result = await run(join(dir, "workflow.ts"), {
+          target: { "a.ts": "f(0);\n" },
+          host,
+        });
+        const step = result.steps[0];
+        assert.equal(step?.status, expected.status, `${engine || "no engine"}: ${step?.error}`);
+        assert.equal(result.files["a.ts"], expected.text);
+      }
+    },
+  );
+}
