@@ -207,17 +207,7 @@ After creation, the dashboard is a normal Insights dashboard: you can edit widge
 
 ## Troubleshooting
 
-| Symptom | What to try |
-| ------- | ----------- |
-| No repositories appear | Connect GitHub or GitLab, confirm app install permissions, and switch to the correct organization if you work in one. |
-| Search returns not indexed | Index the repository from Grep, wait until it is searchable, then retry. |
-| Invalid MCP language selection | Use scalar `"all"`, not `["all"]`, or a non-empty array of supported parser names from the input schema. Do not mix unsupported parser names into the array. |
-| Unsupported language failures | Narrow the language filter to supported languages present in the indexed snapshot. Select `all` only if you intend to broaden the search. |
-| Partial failures or incomplete counts | Keep usable snippets, inspect the failures, and narrow the search. Do not treat zero results or a null cursor as proof of absence. |
-| Pattern finds nothing that Regex finds | Confirm the Pattern query is complete, valid syntax for the language, and not a bare text fragment. |
-| MCP searches fail with auth errors | Use an API key with **Use Grep** enabled, or OAuth with `grep:read`. Organization keys require the creator to still be a member. Endpoint is `/api/v1/mcp` (not a Grep-only path). |
-| MCP page looks truncated | Expected — pages are ~12 KiB. Use `readHints` with `grep_read_ranges`, or continue with the same cursor and identical inputs. |
-| Cursor rejected after a pause | Cursors expire after about 30 minutes. Re-run the search with identical inputs. |
+See [Grep](/community/troubleshooting#grep) in Troubleshooting for indexing, language filters, MCP auth, and cursor issues.
 
 ## Related docs
 

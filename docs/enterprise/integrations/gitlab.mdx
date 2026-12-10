@@ -188,32 +188,7 @@ We recommend enabling merge request approvals and branch protection on your main
 
 ## Troubleshooting
 
-<AccordionGroup>
-<Accordion title="Token authentication failed">
-- Verify your token has the correct scopes: `read_user`, `write_repository`, and `api`
-- Check that the token hasn't expired
-- Ensure you're using a group access token for the correct GitLab group
-- Make sure the token wasn't revoked in GitLab
-</Accordion>
-
-<Accordion title="Cannot access repositories">
-- Confirm the token belongs to a group that contains your repositories
-- Check that the repositories exist and you have the necessary permissions
-- Verify the group access token has sufficient permissions in the group settings
-</Accordion>
-
-<Accordion title="Merge request or CI events are missing">
-- Repository access alone does not configure webhooks. Check the webhook URL and required event types above.
-- Confirm the GitLab Secret token matches the saved Codemod webhook secret.
-- Check delivery results in GitLab before debugging automation filters.
-</Accordion>
-
-<Accordion title="Merge requests not being created">
-- Ensure the target branch exists and is not protected without proper permissions
-- Check that the token has `write_repository` scope
-- Verify there are no branch protection rules preventing the token from creating merge requests
-</Accordion>
-</AccordionGroup>
+See [GitLab integration](/community/troubleshooting#gitlab-integration) for token, repository access, webhook, and merge request failures.
 
 <ManagingIntegration provider="GitLab" />
 
@@ -224,4 +199,4 @@ To revoke access from GitLab's side:
 
 ---
 
-<NeedHelpFooter provider="GitLab" troubleshootingHref="/enterprise/integrations/gitlab#troubleshooting" />
+<NeedHelpFooter provider="GitLab" troubleshootingHref="/community/troubleshooting#gitlab-integration" />

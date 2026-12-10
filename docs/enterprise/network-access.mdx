@@ -2,7 +2,7 @@
 title: "Workflow network access"
 sidebarTitle: "Network access"
 icon: "network-wired"
-description: "Configure hostname allowlists for hosted workflows and troubleshoot blocked outbound requests."
+description: "Configure hostname allowlists for hosted workflows."
 ---
 
 Use egress allowlists when a hosted Campaign or Automation workflow needs an external service, such as a private package registry. These settings control hosted job network destinations; they do not grant repository permissions or credentials for the destination.
@@ -31,15 +31,6 @@ Use hostnames, not URLs, paths, ports, IP addresses, or credentials. Wildcards m
 
 After saving, verify with a new test run that contacts the intended service. An allowed destination can still reject the request because of missing credentials, TLS configuration, or service permissions.
 
-## Troubleshoot a blocked request
-
-1. Read the workflow logs and identify the actual destination hostname, including any redirected download or artifact host.
-2. Confirm the run belongs to the organization and project whose allowlists you edited.
-3. Check the exact hostname and wildcard coverage. Do not broaden access to an entire domain family to work around an unrelated authentication error.
-4. Save the smallest necessary addition and test a new run. Avoid assuming an already-running job picks up policy edits.
-
-<Note>
-  Hosted egress policy is separate from local [JSSG capabilities](/community/jssg/security). A cloud allowlist entry does not grant a local codemod network capability, and local capability approval does not configure hosted organization/project allowlists.
-</Note>
+If a request is still blocked, see [Hosted workflow network access](/community/troubleshooting#hosted-workflow-network-access) in Troubleshooting. Laptop downloads of public registry packages are covered under [Corporate proxy or firewall](/community/troubleshooting#corporate-proxy-or-firewall-blocks-the-download).
 
 For deployment-specific security guarantees or a destination that cannot be represented by a public hostname, contact your Codemod administrator before running the workflow.

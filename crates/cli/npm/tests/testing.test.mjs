@@ -17,7 +17,7 @@ import { addonPath } from "../runtime/addon.mjs";
 import { assertTree, fixtures, runCallback, runWorkflow as run } from "../testing/index.mjs";
 
 const require = createRequire(import.meta.url);
-const binary = process.env.CODEMOD_BINARY ?? require("../codemod").findBinaryPath().binaryPath;
+const binary = process.env.CODEMOD_BINARY ?? require("../codemod.js").findBinaryPath().binaryPath;
 let addonFound = true;
 try {
   addonPath();

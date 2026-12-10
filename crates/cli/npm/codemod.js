@@ -6,13 +6,10 @@ const path = require("path");
 
 const binaryName = process.platform === "win32" ? "codemod.exe" : "codemod";
 const CODEMOD_BOOTSTRAPPED_ENV = "CODEMOD_BOOTSTRAPPED";
+/** Workspace / unpublished package.json version — not a real release. */
+const UNPUBLISHED_CHECKOUT_VERSION = "0.0.0";
 
-function detectPackageName({
-  platform = process.platform,
-  arch = process.arch,
-  libcFamily,
-} = {}) {
-
+function detectPackageName({ platform = process.platform, arch = process.arch, libcFamily } = {}) {
   switch (platform) {
     case "darwin":
       if (arch === "arm64") {
@@ -56,9 +53,7 @@ function failToLocateBinary(pkgName, originalError) {
   if (pkgName) {
     messages.push(`Expected package: ${pkgName}`);
   } else {
-    messages.push(
-      "This platform does not have a published prebuilt codemod binary.",
-    );
+    messages.push("This platform does not have a published prebuilt codemod binary.");
   }
 
   if (originalError) {
@@ -69,7 +64,7 @@ function failToLocateBinary(pkgName, originalError) {
     "If you are installing from npm, ensure optional dependencies are enabled (e.g. do not use --no-optional).",
   );
   messages.push(
-    "For local development, run `cargo build --package codemod-cli --release` before invoking this script.",
+    "For local development, run `cargo build --release --package codemod` before invoking this script.",
   );
 
   console.error(messages.join("\n"));
@@ -118,7 +113,7 @@ function npmExecutable(platform = process.platform) {
   return platform === "win32" ? "npm.cmd" : "npm";
 }
 
-function latestBootstrapArgs() {
+function latestBootstrapArgs(argv = []) {
   return [
     "exec",
     "--yes",
@@ -127,6 +122,7 @@ function latestBootstrapArgs() {
     "codemod@latest",
     "--",
     "codemod",
+    ...argv,
   ];
 }
 
@@ -135,8 +131,12 @@ function ownVersion() {
   try {
     return require("./package.json").version;
   } catch {
-    return "0.0.0";
+    return UNPUBLISHED_CHECKOUT_VERSION;
   }
+}
+
+function isUnpublishedCheckout(version = ownVersion()) {
+  return version === UNPUBLISHED_CHECKOUT_VERSION;
 }
 
 /**
@@ -153,8 +153,25 @@ function shouldBootstrapLatestNoCommand(argv, env = process.env, version = ownVe
   return !(Number.isFinite(major) && major >= 2);
 }
 
-function spawnLatestCli({ env = process.env, platform = process.platform, spawnImpl = spawn }) {
-  return spawnImpl(npmExecutable(platform), latestBootstrapArgs(), {
+/**
+ * Unpublished checkouts (version `0.0.0`) have empty platform stubs and often
+ * no cargo build. Prefer the published CLI over a hard failure so `npx
+ * codemod …` from this repo behaves like anywhere else.
+ */
+function shouldBootstrapLatestWhenBinaryMissing(env = process.env, version = ownVersion()) {
+  if (env[CODEMOD_BOOTSTRAPPED_ENV]) {
+    return false;
+  }
+  return isUnpublishedCheckout(version);
+}
+
+function spawnLatestCli({
+  argv = [],
+  env = process.env,
+  platform = process.platform,
+  spawnImpl = spawn,
+} = {}) {
+  return spawnImpl(npmExecutable(platform), latestBootstrapArgs(argv), {
     stdio: "inherit",
     env: {
       ...env,
@@ -179,23 +196,30 @@ function run({
   env = process.env,
   platform = process.platform,
   spawnImpl = spawn,
-  resolveBinaryPathImpl = resolveBinaryPath,
+  findBinaryPathImpl = findBinaryPath,
   version = ownVersion(),
 } = {}) {
   if (shouldBootstrapLatestNoCommand(argv, env, version)) {
-    return spawnLatestCli({ env, platform, spawnImpl });
+    return spawnLatestCli({ argv, env, platform, spawnImpl });
   }
 
-  return spawnResolvedBinary({ argv, spawnImpl, resolveBinaryPathImpl });
+  const found = findBinaryPathImpl();
+  if (found.binaryPath) {
+    return spawnImpl(found.binaryPath, argv, {
+      stdio: "inherit",
+    });
+  }
+
+  if (shouldBootstrapLatestWhenBinaryMissing(env, version)) {
+    return spawnLatestCli({ argv, env, platform, spawnImpl });
+  }
+
+  failToLocateBinary(found.pkgName, found.error);
 }
 
 function attachChildLifecycle(
   child,
-  {
-    signalSource = process,
-    processObject = process,
-    logger = console.error,
-  } = {},
+  { signalSource = process, processObject = process, logger = console.error } = {},
 ) {
   child.on("error", (error) => {
     logger("Failed to execute codemod binary.");
@@ -244,11 +268,14 @@ if (require.main === module) {
 
 module.exports = {
   CODEMOD_BOOTSTRAPPED_ENV,
+  UNPUBLISHED_CHECKOUT_VERSION,
   detectPackageName,
   findBinaryPath,
   latestBootstrapArgs,
   npmExecutable,
+  isUnpublishedCheckout,
   shouldBootstrapLatestNoCommand,
+  shouldBootstrapLatestWhenBinaryMissing,
   spawnLatestCli,
   spawnResolvedBinary,
   run,

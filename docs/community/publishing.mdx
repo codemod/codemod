@@ -320,29 +320,7 @@ jobs:
 
 ### Troubleshooting
 
-<AccordionGroup>
-  <Accordion title="No trusted publisher found">
-    Verify your trusted publisher configuration matches:
-    - Repository owner (case-insensitive)
-    - Repository name (exact match)
-    - Any configured restrictions (workflow path, environment, ref pattern)
-    
-    **For organization scopes:** Ensure the scope was initially verified either through the GitHub App or a public repository. If you used repository verification, confirm `.codemod/verification` remains on the specified repository's default branch for publishes that do not use GitHub Actions OIDC.
-  </Accordion>
-
-  <Accordion title="Permission denied">
-    Ensure your workflow has the required permissions:
-    ```yaml
-    permissions:
-      id-token: write  # Required for OIDC token
-      contents: read   # Required to checkout code
-    ```
-  </Accordion>
-
-  <Accordion title="Token audience mismatch">
-    The OIDC token audience must be `https://codemod.com`. If using a custom registry, configure `GITHUB_OIDC_AUDIENCE` on the server.
-  </Accordion>
-</AccordionGroup>
+Trusted-publisher and OIDC publish failures are covered in [Publishing](/community/troubleshooting#publish-to-the-registry).
 
 ## API Keys
 
