@@ -239,6 +239,11 @@ impl SemanticProvider for LazySemanticProvider {
         }
     }
 
+    fn types_unavailable(&self, file_path: &Path) -> Option<String> {
+        let lang = Self::detect_language(file_path);
+        self.get_or_init(lang)?.types_unavailable(file_path)
+    }
+
     fn get_type(&self, file_path: &Path, range: ByteRange) -> SemanticResult<Option<String>> {
         let lang = Self::detect_language(file_path);
         match self.get_or_init(lang) {

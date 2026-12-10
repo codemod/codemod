@@ -2571,6 +2571,50 @@ export default async function main() {
     assert_eq!(diff_of(&after), compat_diff, "{}", text(&after));
 }
 
+/// With `types` imported but no TypeScript 7 checker, the call graph still
+/// answers, without the edges found through types, and the step's log says
+/// so once per run (not once per file).
+#[test]
+fn call_graph_without_a_checker_says_type_edges_are_left_out() {
+    if std::env::var_os("CODEMOD_TS_API").is_some() {
+        return;
+    }
+    let fixture = Fixture::new();
+    fixture.package_file(
+        "codemod.yaml",
+        &format!("{YAML_PACKAGE_MANIFEST}workflow: workflow.ts\nengine: \"2.2\"\n"),
+    );
+    fixture.package_file(
+        "workflow.ts",
+        r#"import { forEachFile, step } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { callGraph, types } from "codemod/semantic";
+export default async function main() {
+  const { outputs } = await step("Callers", forEachFile({ include: "src/*.ts", language: "typescript" }, (file) => {
+    types("typescript");
+    const fn = parse(file).root().find({ rule: { kind: "function_declaration" } });
+    return fn ? (callGraph("typescript").callers.get(fn) ?? []).length : null;
+  }));
+  return outputs;
+}
+"#,
+    );
+    fixture.target_file("src/a.ts", "export function a() {}\na();\n");
+    fixture.target_file("src/b.ts", "export function b() {}\nb();\n");
+    let output = fixture.run(&["--format", "jsonl", "--dry-run"]);
+    assert!(output.status.success(), "{}", text(&output));
+    let warnings = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter(|line| line.contains("call edges through types"))
+        .count();
+    assert_eq!(warnings, 1, "{}", text(&output));
+    assert!(
+        text(&output).contains("no TypeScript 7 checker was found"),
+        "{}",
+        text(&output)
+    );
+}
+
 /// `workflow upgrade` keeps 2.1's first-wins only where edits may overlap:
 /// not for one edit, not for a `.map` of replaces over a leaf kind, and not
 /// in a file already written for 2.2.

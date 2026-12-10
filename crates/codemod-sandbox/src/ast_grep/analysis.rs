@@ -291,6 +291,20 @@ impl<'js> Lookup<'js> {
         let push = |edge: Object<'js>| -> Result<()> { edges.set(edges.len(), edge) };
         match kind {
             Builtin::Callers | Builtin::Callees => {
+                // Types were asked for, but there is no checker: the edges
+                // found through types (`via: "type"`) are missing. Not an
+                // error: the other edges still answer.
+                #[cfg(feature = "native")]
+                if let (Some(provider), Some(file)) =
+                    (&sg.root.semantic_provider, sg.root.filename())
+                {
+                    if let Some(reason) = provider.types_unavailable(std::path::Path::new(file)) {
+                        crate::sandbox::runtime_module::notice(
+                            ctx,
+                            format!("callGraph: call edges through types (via: \"type\") are left out: {reason}"),
+                        );
+                    }
+                }
                 let found = if kind == Builtin::Callers {
                     renamed(ctx, sg.callers(ctx.clone(), Opt(None)), "callers()", kind)?
                 } else {

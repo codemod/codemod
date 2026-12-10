@@ -109,6 +109,11 @@ impl StepIsolates {
                 RuntimeEventKind::Experimental(api) => notices.experimental(api),
                 RuntimeEventKind::Deprecated(api) => notices.deprecated(api),
                 RuntimeEventKind::SetCurrentUnit => {}
+                // Once per run, not per file.
+                RuntimeEventKind::Warn
+                    if event.meta.as_deref()
+                        == Some(codemod_sandbox::sandbox::runtime_module::NOTICE_META)
+                        && !notices.first_notice(&event.message) => {}
                 _ => notices.events.emit(Event::StepLog {
                     at: at.clone(),
                     line: butterflow_core::jssg_runner::format_runtime_event(&event),

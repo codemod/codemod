@@ -357,6 +357,13 @@ impl RunContext {
         self.events.emit(Event::Experimental { api: api.into() });
     }
 
+    /// Whether this is the first time in the run that `message` is said:
+    /// warnings about the analysis are shown once per run.
+    pub(crate) fn first_notice(&self, message: &str) -> bool {
+        let mut seen = self.experimental.lock().unwrap_or_else(|e| e.into_inner());
+        seen.insert(format!("notice:{message}"))
+    }
+
     /// Report the first use in the run of a deprecated API (one of
     /// `codemod_sandbox::sandbox::runtime_module::DEPRECATED`). Shares the
     /// experimental notices' set, under its own keys.

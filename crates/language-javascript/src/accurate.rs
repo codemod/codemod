@@ -1842,6 +1842,16 @@ impl AccurateAnalyzer {
         Ok(types.type_at(&self.canonical_path(file_path), content, range))
     }
 
+    /// Why types are on but no checker answers (none found, or the wrong
+    /// version); `None` when types are off or a checker answers.
+    pub fn types_unavailable(&self) -> Option<String> {
+        if !self.types_enabled.load(Ordering::Relaxed) {
+            return None;
+        }
+        let _ = self.types();
+        self.types_unavailable.get().cloned()
+    }
+
     /// Turn types on: the TypeScript 7 checker answers `typeInfo()` and
     /// resolves method calls the values do not. Takes effect if called
     /// before the first question that needs types.
