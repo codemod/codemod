@@ -646,7 +646,7 @@ export function bracket(secret: string) {
         ("opts.password = secret", "opts"),
         ("bag[\"password\"] = secret", "bag"),
     ] {
-        let steps = ask(&analyzer, &dir, "app.ts", store, "secret", uses.clone());
+        let steps = ask(&analyzer, &dir, "app.ts", store, "secret", uses);
         assert!(
             steps
                 .iter()

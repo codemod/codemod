@@ -1003,11 +1003,6 @@ export default function transform(root: any) {
 }
 "#;
     let checker = std::env::var("CODEMOD_TS_API").is_ok_and(|v| !v.is_empty() && v != "off");
-    let expected = if checker {
-        json!(["number"])
-    } else {
-        json!([null])
-    };
     for options in [
         "",
         "          semantic_analysis:\n            mode: workspace\n            types: none",
@@ -1019,9 +1014,19 @@ export default function transform(root: any) {
         );
         let step = format!("          include: [\"src/**/*.ts\"]\n{options}");
         let report = js_step(&h, transform, &step);
+        if !checker {
+            // Types are on with no checker: typeOf says so instead of
+            // answering nothing.
+            assert!(
+                format!("{:?}", report.ending).contains("no TypeScript 7 checker was found"),
+                "{options}: {:?}",
+                report.ending
+            );
+            continue;
+        }
         assert!(output(&report).is_ok(), "{options}: {:?}", report.ending);
         let result = report.steps[0].result.as_ref().unwrap();
-        assert_eq!(result["outputs"], expected, "{options}: {result}");
+        assert_eq!(result["outputs"], json!(["number"]), "{options}: {result}");
     }
 }
 
