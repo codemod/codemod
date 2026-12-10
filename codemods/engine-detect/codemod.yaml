@@ -1,0 +1,24 @@
+schema_version: "1.0"
+engine: "2.2"
+
+name: "engine-detect"
+version: "0.1.0"
+description: 'Marks packages that rely on 2.1-only engine behavior with engine: "2.1" before Codemod 2.3 runs unmarked packages on the latest engine'
+author: "Codemod"
+license: "MIT"
+
+targets:
+  languages: ["yaml", "typescript"]
+
+keywords: ["codemod", "engine", "migration"]
+
+registry:
+  access: "public"
+  visibility: "public"
+
+capabilities: []
+
+workflows:
+  - name: main
+    default: true
+    path: src/workflow.ts
