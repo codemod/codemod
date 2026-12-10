@@ -19,6 +19,9 @@ pub use ast_grep::compat::ApiCompat;
 pub mod api_compat {
     pub use crate::ast_grep::compat::{install, of, ApiCompat};
 }
+/// `codemod/semantic` for hosts that bind the ast-grep API themselves.
+#[cfg(feature = "native")]
+pub use ast_grep::bridge::SemanticBridge;
 #[cfg(feature = "native")]
 pub use ast_grep::semantic::SemanticModule;
 /// `commitChanges()` from `codemod/workflow` and what it keeps for the host.

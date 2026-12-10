@@ -462,6 +462,11 @@ impl<'js> Lookup<'js> {
         Ok((edges.into_js(ctx)?, crossings))
     }
 
+    /// Whether this is a built-in lookup, answered node by node.
+    pub(crate) fn is_builtin(&self) -> bool {
+        self.builtin.is_some()
+    }
+
     fn list(&self, ctx: &Ctx<'js>, method: &str) -> Result<&[Stored<'js>]> {
         if self.builtin.is_some() {
             return Err(self.not_listable(ctx, method));
@@ -759,12 +764,17 @@ fn step_text(ctx: &Ctx<'_>, path: &std::path::Path) -> Option<String> {
 
 /// Turns keys back into nodes, parsing each file once.
 #[derive(Default)]
-struct Nodes {
+pub(crate) struct Nodes {
     roots: HashMap<String, Option<Arc<SgRootInner>>>,
 }
 
 impl Nodes {
-    fn resolve<'js>(&mut self, ctx: &Ctx<'js>, key: &str, what: &str) -> Result<SgNodeRjs<'js>> {
+    pub(crate) fn resolve<'js>(
+        &mut self,
+        ctx: &Ctx<'js>,
+        key: &str,
+        what: &str,
+    ) -> Result<SgNodeRjs<'js>> {
         let Some((file, start, end, kind)) = parse_node_key(key) else {
             return Err(not_a_key(ctx, key, what));
         };

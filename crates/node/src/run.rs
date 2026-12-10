@@ -14,6 +14,43 @@ use napi_derive::napi;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
+/// `run.semantic(options)`: the step, and what its analysis needs.
+#[napi(object)]
+pub struct SemanticOptions {
+    pub position: u32,
+    pub label: String,
+    /// A `forEachFile` step's files, relative to the target; none for a
+    /// function step.
+    pub files: Option<Vec<String>>,
+    /// The step's language, for `join()` without one.
+    pub language: Option<String>,
+    /// The step's callback, as source: calling `types` turns the
+    /// TypeScript 7 checker on.
+    pub callback: String,
+    /// Turn the checker on whatever the callback reads like.
+    pub types: Option<bool>,
+}
+
+/// A step's semantic analysis: `call(request)` answers one
+/// `codemod/semantic` request (JSON in, JSON out); `close()` ends it.
+#[napi]
+pub struct SemanticSession {
+    inner: codemod_workflow::HostedSemantic,
+}
+
+#[napi]
+impl SemanticSession {
+    #[napi]
+    pub fn call(&self, request: String) -> String {
+        self.inner.call(request)
+    }
+
+    #[napi]
+    pub fn close(&self) {
+        self.inner.close();
+    }
+}
+
 #[napi(object)]
 pub struct OpenOptions {
     /// The workflow file; relative task paths resolve against its directory.
@@ -338,6 +375,26 @@ impl Run {
             .await?
             .map_err(Error::from_reason)?;
         Ok(json!({ "language": language, "files": files }))
+    }
+
+    /// The semantic analysis of the step at `position`, for its code's
+    /// `codemod/semantic` calls (`runtime/semantic.mts`). Synchronous, as
+    /// lookups are.
+    #[napi]
+    pub fn semantic(&self, options: SemanticOptions) -> Result<SemanticSession> {
+        let session = self
+            .inner
+            .run
+            .semantic(codemod_workflow::SemanticRequest {
+                position: options.position.into(),
+                label: options.label,
+                files: options.files,
+                language: options.language,
+                callback: options.callback,
+                types: options.types.unwrap_or(false),
+            })
+            .map_err(Error::from_reason)?;
+        Ok(SemanticSession { inner: session })
     }
 
     /// Commit what a step's callbacks did to its files. Resolves to `{ changes, failures }`.

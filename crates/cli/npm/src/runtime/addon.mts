@@ -95,6 +95,26 @@ export interface NativeFiles {
   created(): [path: string, text: string][];
 }
 
+/** `SemanticOptions` in crates/node/src/run.rs. */
+export interface SemanticOptions {
+  position: number;
+  label: string;
+  /** A `forEachFile` step's files, relative to the target. */
+  files?: string[];
+  language?: string;
+  /** The step's function, as source. */
+  callback: string;
+  /** Turn the TypeScript 7 checker on whatever the callback reads like. */
+  types?: boolean;
+}
+
+/** A step's semantic analysis: `SemanticSession` in crates/node/src/run.rs. */
+export interface NativeSemantic {
+  /** One `codemod/semantic` request, as JSON; answers with JSON. */
+  call(request: string): string;
+  close(): void;
+}
+
 /** One run in the engine: `Run` in crates/node/src/run.rs. */
 export interface NativeRun {
   readonly target: string;
@@ -150,6 +170,8 @@ export interface NativeRun {
   /** Drop what an `astGrep` step run with `stage` planned. */
   discardStaged(position: number): void;
   targetFiles(): NativeFiles;
+  /** The semantic analysis of a step that runs here. */
+  semantic(options: SemanticOptions): NativeSemantic;
   /** Answer an `ask()` call of the step at `position`: `{ ok, value | error }` as JSON. */
   assess(position: number, request: string): Promise<string>;
   /** Events since the last call. */

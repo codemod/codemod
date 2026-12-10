@@ -2,9 +2,9 @@
 //! methods, matchers and languages as the engine's QuickJS binding
 //! (`codemod-sandbox`'s `sg_node.rs`).
 //!
-//! Roots parsed here have no semantic provider: `codemod/semantic`'s analyses
-//! and queries (`callGraph()`, `symbols()`, `mutations()`, ...) throw on this
-//! host (`crates/cli/npm/src/runtime/semantic.mts`).
+//! `codemod/semantic` answers for nodes of these roots by their keys, through
+//! the step's analysis (`Run.semantic` in `run.rs`, and
+//! `crates/cli/npm/src/runtime/semantic.mts`).
 
 use std::str::FromStr;
 use std::sync::Arc;

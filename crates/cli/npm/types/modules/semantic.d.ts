@@ -8,10 +8,10 @@
  * import { symbols, mutations } from "codemod/semantic";
  * ```
  *
- * The analyses need the codemod CLI's semantic provider: on the Node.js host
- * (`codemod/host`, `codemod/testing` without `{ host: "quickjs" }`) and in
- * the WebAssembly build each throws when called. Importing `types` turns
- * the TypeScript checker on for the step.
+ * The analyses run in workflow steps, on the CLI and on the Node.js host
+ * (`codemod/host`, `codemod/testing`) alike; in the WebAssembly build each
+ * throws when called. Importing `types` turns the TypeScript checker on for
+ * the step.
  *
  * @experimental
  */

@@ -439,6 +439,47 @@ struct Ran {
     syntax_errors: BTreeSet<String>,
 }
 
+/// The semantic analysis of a `forEachFile` step over `files` (as the walk
+/// found them). With `up_front` (code that asks about the workspace), a
+/// workspace analysis gets the step's files at once; otherwise it reads
+/// them only if a lookup asks.
+pub(crate) fn step_provider(
+    task: &TaskContext<'_>,
+    mode: &SemanticMode,
+    files: &[PathBuf],
+    up_front: bool,
+) -> Option<Arc<dyn codemod_sandbox::SemanticProvider>> {
+    let canonical = |file: &PathBuf| file.canonicalize().unwrap_or_else(|_| file.clone());
+    let paths: Vec<_> = match mode {
+        SemanticMode::Workspace(..) if up_front => files.iter().map(canonical).collect(),
+        _ => Vec::new(),
+    };
+    let provider = butterflow_core::jssg_runner::semantic_provider(mode, &paths, &task.run.target);
+    // A dry run: answers describe what earlier steps left, not the disk (a
+    // removed file has no references left in it). The workspace index takes
+    // every changed file; a file-scope provider only reads the files this
+    // call visits.
+    if let (Some(provider), Some(overlay)) = (&provider, &task.run.overlay) {
+        let visited: std::collections::HashSet<_> = match mode {
+            SemanticMode::File => files.iter().map(canonical).collect(),
+            _ => Default::default(),
+        };
+        for (path, text) in overlay.snapshot() {
+            let seed = match mode {
+                SemanticMode::Workspace(..) => true,
+                SemanticMode::File => {
+                    visited.contains(&path.canonicalize().unwrap_or_else(|_| path.clone()))
+                }
+                SemanticMode::None => false,
+            };
+            if seed {
+                let _ = provider.notify_file_processed(&path, text.as_deref().unwrap_or(""));
+            }
+        }
+    }
+    provider
+}
+
 /// Run the extracted callback `callback` on the selected `files`, in
 /// workers, as the selector says (language, concurrency, semantic analysis,
 /// capabilities, `containing`). Each worker reads its files. Gives each
@@ -482,62 +523,15 @@ fn run_callback(
     isolate::ignore_capabilities(task, &selector.capabilities)?;
     isolate::warn_semantic_analysis(task, selector.semantic_analysis.as_ref());
     let mode = isolate::semantic_mode_for(task, module)?;
-    // Code that asks about the workspace gets the step's files up front;
-    // anything else reads them only if a lookup asks.
-    let paths: Vec<_> = match mode {
-        // In 2.1 compatibility mode a workspace step had its files indexed
-        // up front, so references() found uses in files not yet visited.
-        SemanticMode::Workspace(..)
-            if !isolate::imported_analyses(module).is_empty()
-                || isolates
-                    .compat
-                    .as_ref()
-                    .is_some_and(|compat| compat.workspace) =>
-        {
-            files
-                .iter()
-                .map(|selected| {
-                    selected
-                        .file
-                        .canonicalize()
-                        .unwrap_or_else(|_| selected.file.clone())
-                })
-                .collect()
-        }
-        _ => Vec::new(),
-    };
-    isolates.semantic_provider =
-        butterflow_core::jssg_runner::semantic_provider(&mode, &paths, &task.run.target);
-    // A dry run: answers describe what earlier steps left, not the disk (a
-    // removed file has no references left in it). The workspace index takes
-    // every changed file; a file-scope provider only reads the files this
-    // call visits.
-    if let (Some(provider), Some(overlay)) = (&isolates.semantic_provider, &run.overlay) {
-        let visited: std::collections::HashSet<_> = match mode {
-            SemanticMode::File => files
-                .iter()
-                .map(|selected| {
-                    selected
-                        .file
-                        .canonicalize()
-                        .unwrap_or_else(|_| selected.file.clone())
-                })
-                .collect(),
-            _ => Default::default(),
-        };
-        for (path, text) in overlay.snapshot() {
-            let seed = match mode {
-                SemanticMode::Workspace(..) => true,
-                SemanticMode::File => {
-                    visited.contains(&path.canonicalize().unwrap_or_else(|_| path.clone()))
-                }
-                SemanticMode::None => false,
-            };
-            if seed {
-                let _ = provider.notify_file_processed(&path, text.as_deref().unwrap_or(""));
-            }
-        }
-    }
+    // In 2.1 compatibility mode a workspace step had its files indexed up
+    // front, so references() found uses in files not yet visited.
+    let up_front = !isolate::imported_analyses(module).is_empty()
+        || isolates
+            .compat
+            .as_ref()
+            .is_some_and(|compat| compat.workspace);
+    let selected: Vec<PathBuf> = files.iter().map(|selected| selected.file.clone()).collect();
+    isolates.semantic_provider = step_provider(task, &mode, &selected, up_front);
     let name = module_name(task, callback);
     let v1_host = isolates.v1.then(V1Host::new);
     let next = AtomicUsize::new(0);

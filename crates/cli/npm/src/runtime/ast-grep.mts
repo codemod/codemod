@@ -1,8 +1,8 @@
 // `codemod/ast-grep` in Node.js and Bun, backed by the native addon: the same
 // SgRoot and SgNode methods, matchers and languages as in the engine.
 //
-// Roots parsed here have no semantic provider: `codemod/semantic`'s
-// analyses and queries throw (runtime/semantic.mts).
+// `codemod/semantic` answers for nodes of these roots through the step's
+// analysis in the addon (runtime/semantic.mts).
 
 import { readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, join as joinPath, relative } from "node:path";
@@ -38,6 +38,8 @@ let builderInstalled = false;
  * `getRoot()` and `definition()` have it too. The builders are the engine's
  * (`builders.ts` in codemod-sandbox, copied in by scripts/build.mjs).
  */
+export { parseNative as parseRoot };
+
 function parseNative(
   language: string,
   text: string,

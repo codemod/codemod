@@ -90,6 +90,16 @@ impl SgRootInner {
         ))
     }
 
+    /// The file this root was parsed from, as given.
+    pub(crate) fn filename(&self) -> Option<&str> {
+        self.filename.as_deref()
+    }
+
+    /// The file's path inside the target, when it has one.
+    pub(crate) fn relative_filename(&self) -> Option<&str> {
+        self.relative_filename.as_deref()
+    }
+
     pub(crate) fn text_id(&self) -> usize {
         *self
             .text_id

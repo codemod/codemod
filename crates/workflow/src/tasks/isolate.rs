@@ -291,7 +291,13 @@ pub(crate) fn semantic_mode_for(
     task: &TaskContext<'_>,
     code: &str,
 ) -> Result<SemanticMode, String> {
-    let types = if imported_analyses(code).contains(&"types") {
+    workspace_mode(task, imported_analyses(code).contains(&"types"))
+}
+
+/// The whole target, read only when a lookup asks; `types` turns the
+/// TypeScript 7 checker on.
+pub(crate) fn workspace_mode(task: &TaskContext<'_>, types: bool) -> Result<SemanticMode, String> {
+    let types = if types {
         SemanticTypes::Ts7
     } else {
         SemanticTypes::Off
@@ -399,6 +405,59 @@ pub(crate) fn imported_analyses(code: &str) -> Vec<&'static str> {
     found.sort_unstable();
     found.dedup();
     found
+}
+
+/// Whether `callback`, a function from `module`'s source, calls `types`
+/// from `codemod/semantic`: by its name (`types(` or what `module` imported
+/// it as) or through a namespace (`semantic.types(`). For a host that runs
+/// callbacks in place, where no build extracted the callback with its
+/// imports for [`imported_analyses`] to read.
+pub(crate) fn calls_types(module: &str, callback: &str) -> bool {
+    static IMPORT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"import\s+(?:type\s+)?([^;]*?)\s*from\s*["']codemod[/:]semantic["']"#)
+            .expect("a valid pattern")
+    });
+    let calls = |name: &str| {
+        let Ok(call) = regex::Regex::new(&format!(r"(?:^|[^\w$.]){}\s*\(", regex::escape(name)))
+        else {
+            return false;
+        };
+        call.is_match(callback)
+    };
+    for clause in IMPORT
+        .captures_iter(module)
+        .map(|c| c.get(1).map_or("", |m| m.as_str()))
+    {
+        if let Some((named, _)) = clause
+            .split_once('{')
+            .and_then(|(_, rest)| rest.split_once('}'))
+        {
+            for name in named.split(',') {
+                let name = name.trim().trim_start_matches("type ").trim();
+                let mut parts = name.split_whitespace();
+                if parts.next() != Some("types") {
+                    continue;
+                }
+                let local = match (parts.next(), parts.next()) {
+                    (Some("as"), Some(local)) => local,
+                    _ => "types",
+                };
+                if calls(local) {
+                    return true;
+                }
+            }
+        }
+        let namespace = clause
+            .split_once("* as ")
+            .map(|(_, rest)| rest.trim())
+            .or_else(|| (!clause.contains('{')).then(|| clause.trim()))
+            .or_else(|| clause.split_once(',').map(|(default, _)| default.trim()))
+            .filter(|n| !n.is_empty() && !n.contains('{'));
+        if namespace.is_some_and(|namespace| callback.contains(&format!("{namespace}.types("))) {
+            return true;
+        }
+    }
+    false
 }
 
 /// A name for an in-memory module that resolves relative imports against
@@ -524,4 +583,30 @@ fn install_write_check(ctx: &rquickjs::Ctx<'_>, compat: bool) -> rquickjs::Resul
         },
     )?;
     ctx.globals().set("__codemodCheckWrite", check)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::calls_types;
+
+    #[test]
+    fn a_callback_calls_types_by_its_name_an_alias_or_a_namespace() {
+        let named = "import { symbols, types } from \"codemod/semantic\";";
+        assert!(calls_types(named, "(file) => types(\"typescript\")"));
+        assert!(!calls_types(named, "(file) => symbols(\"typescript\")"));
+        assert!(!calls_types(named, "(file) => file.types(1)"));
+
+        let aliased = "import { types as t } from 'codemod:semantic';";
+        assert!(calls_types(aliased, "(file) => t (\"python\").typeOf"));
+        assert!(!calls_types(aliased, "(file) => types(\"python\")"));
+
+        let namespace = "import * as semantic from \"codemod/semantic\";";
+        assert!(calls_types(namespace, "() => semantic.types(\"tsx\")"));
+        assert!(!calls_types(namespace, "() => semantic.symbols(\"tsx\")"));
+
+        assert!(!calls_types(
+            "import { types } from \"other\";",
+            "() => types()"
+        ));
+    }
 }

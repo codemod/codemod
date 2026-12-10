@@ -1728,29 +1728,154 @@ export default async (file: any) => {
   ]);
 });
 
-test("node: data-flow and call-graph queries say they need the CLI", HOSTS.node, async () => {
-  const path = join(
-    scratch({
-      "workflow.ts": `
+/**
+ * Every analysis of `codemod/semantic`, from a `forEachFile` callback and a
+ * function step: the Node.js host answers as the CLI does. Nodes are shown
+ * by file, line and text, so the two runs' targets may differ.
+ */
+const SEMANTIC_WORKFLOW = `
 import { step, forEachFile } from "codemod/workflow";
 import { parse } from "codemod/ast-grep";
-import { callGraph } from "codemod/semantic";
+import { files } from "codemod/files";
+import { callGraph, crawl, dataflow, entryPoints, join, lookup, symbols, types } from "codemod/semantic";
+
+const at = (node: any) =>
+  node ? node.getRoot().relativeFilename() + ":" + node.range().start.line + ":" + node.text().split("\\n")[0].slice(0, 40) : null;
+
 export default async function main() {
-  await step("Callers", forEachFile("**/*.ts", (file) => {
-    const fn = parse(file).root().find({ rule: { kind: "function_declaration" } })!;
-    callGraph("typescript").callers.get(fn);
+  const each = await step("Each", forEachFile({ include: "src/use.ts", language: "typescript" }, async (file) => {
+    const root = parse(file).root();
+    const { definition, references, imports, importers } = symbols("typescript");
+    const callee = root.find({ rule: { pattern: "plus($$$)" } })!.field("function")!;
+    const [def] = definition.get(callee) ?? [];
+    const add = def.node;
+    const refs = (references.get(callee) ?? []).map((e: any) => at(e.node)).sort();
+    const aliased = (references.get(root.find({ rule: { pattern: "sum($$$)" } })!.field("function")) ?? []).length;
+    const imported = (imports.get(root) ?? []).map((e: any) => [at(e.node), at(e.site), e.kind, e.specifier]);
+    const lib = definition.get(callee)![0].root.root();
+    const importing = (importers.get(lib) ?? []).map((e: any) => [at(e.node), e.specifier]).sort();
+    const { callers, callees } = callGraph("typescript");
+    const run = root.find({ rule: { kind: "function_declaration", has: { field: "name", regex: "^run$" } } })!;
+    const calleesOfRun = (callees.get(run) ?? []).map((e: any) => [at(e.node), at(e.site)]).sort();
+    const callersOfAdd = (callers.get(add) ?? []).map((e: any) => [at(e.node), at(e.site)]).sort();
+    const flow = dataflow("typescript");
+    const arg = root.find({ rule: { pattern: "save($X)" } })!.getMatch("X")!;
+    const back = await crawl(flow.sources, arg);
+    const sources = [...back.entries()].map(([n, e]: any) => [at(n), e ? e.kind + ":" + e.name : null]);
+    const input = run.field("parameters")!.find({ rule: { kind: "identifier" } })!;
+    const forward = await crawl([flow.uses, flow.calls], input);
+    const uses = [...forward.values()].filter(Boolean).map((e: any) => [at(e.node), at(e.from), e.kind ?? null]).sort();
+    const { typeOf } = types("typescript");
+    const typeOfArg = typeOf.get(arg) ?? null;
+    const typeOfAdd = typeOf.get(root.find({ rule: { pattern: "sum($$$)" } })) ?? null;
+    const joined = join({ from: { find: "emit($NAME)", on: "$NAME" }, to: { find: "on($NAME, $$$)", on: "$NAME" }, by: "text" });
+    const emits = [...joined.entries()].map(([n, es]: any) => [at(n), es.map((e: any) => at(e.node))]);
+    const mine = lookup([[callee, add, { why: "test", via: run }]]);
+    const reached = await crawl([mine, callees], callee);
+    const viaMine = [...reached.entries()].map(([n, e]: any) => [at(n), e ? at(e.from) : null, e?.why ?? null, at(e?.via)]);
+    const again = lookup(JSON.parse(JSON.stringify(mine)));
+    const roundTrip = [...again.entries()].map(([n, es]: any) => [at(n), es.map((e: any) => [at(e.node), e.why, at(e.via)])]);
+    const entries = [...entryPoints("typescript").entries()].map(([n, why]: any) => [at(n), why]).sort();
+    const rejected = await crawl(flow.uses, arg, { stopat: [] } as any).then(() => null, (e: any) => e.constructor.name + ": " + e.message);
+    const listed = (() => { try { [...flow.uses.keys()]; return null; } catch (e: any) { return e.constructor.name + ": " + e.message; } })();
+    const resolved = symbols("typescript").resolveModule(file.path, "./index");
+    const specifier = symbols("typescript").specifierFor(file.path, "src/lib.ts");
+    const size = joined.size;
+    let each = 0;
+    joined.forEach((edges: any, node: any, map: any) => { each += edges.length + (node ? 1 : 0) + (map.size === joined.size ? 1 : 0); });
+    return {
+      def: [at(def.node), def.kind ?? null, def.exportName ?? null, at(def.nameNode)],
+      refs, aliased, imported, importing, calleesOfRun, callersOfAdd, sources, uses,
+      typeOfArg, typeOfAdd, emits, viaMine, roundTrip, entries, rejected, listed,
+      resolved: resolved?.replace(/.*\\/src\\//, "src/") ?? null, specifier, size, each,
+    };
   }));
+  const fn = await step("Function", () => {
+    const root = parse({ path: "src/lib.ts", text: files.read("src/lib.ts") }, { language: "typescript" }).root();
+    const add = root.find({ rule: { kind: "function_declaration" } })!;
+    return (symbols("typescript").references.get(add.field("name")) ?? []).map((e: any) => at(e.node)).sort();
+  });
+  const py = await step("Python", forEachFile({ include: "py/app.py", language: "python" }, (file) => {
+    const root = parse(file).root();
+    const call = root.find({ rule: { pattern: "helper($$$)" } })!;
+    const [def] = symbols("python").definition.get(call.field("function")) ?? [];
+    const refs = (symbols("python").references.get(def.node) ?? []).map((e: any) => at(e.node)).sort();
+    const callers = (callGraph("python").callers.get(def.node.parent()) ?? []).map((e: any) => at(e.site)).sort();
+    return { def: at(def.node), refs, callers };
+  }));
+  return { each: each.outputs, fn, py: py.outputs };
 }
+`;
+
+const SEMANTIC_TARGET = {
+  "py/lib.py": "def helper(x):\n    return x + 1\n",
+  "py/app.py": "from lib import helper as h2\nfrom lib import helper\n\nhelper(1)\nh2(2)\n",
+  "src/lib.ts":
+    "export function add(a: number, b: number) {\n  return a + b;\n}\nexport function save(row: string) {\n  console.log(row);\n}\n",
+  "src/index.ts": 'export { add as plus } from "./lib";\nexport { save } from "./lib";\n',
+  "src/use.ts": `import { plus, save } from "./index";
+import { add as sum } from "./lib";
+export function run(input: string) {
+  const row = input.trim();
+  save(row);
+  return plus(1, sum(2, 3));
+}
+export function emit(name: string) {}
+export function on(name: string, f: () => void) {}
+emit("ready");
+on("ready", () => {});
 `,
-    }),
-    "workflow.ts",
-  );
+};
 
-  const result = await run(path, { target: { "a.ts": "function f() {}\n" }, host: "node" });
-
-  assert.equal(result.status, "failed");
-  assert.match(result.error ?? "", /callGraph\(\) is not available on the Node\.js host yet/);
-});
+test(
+  "semantic analyses answer the same on the Node.js host as on the CLI",
+  addonFound && binary ? {} : { skip: "needs the CLI and the addon" },
+  async () => {
+    const path = join(scratch({ "workflow.ts": SEMANTIC_WORKFLOW }), "workflow.ts");
+    const results = {};
+    // Importing `types` needs the TypeScript 7 checker (CODEMOD_TS_API, set in
+    // CI): without one, both hosts fail the same way.
+    const checker = Boolean(process.env.CODEMOD_TS_API) && process.env.CODEMOD_TS_API !== "off";
+    for (const host of ["quickjs", "node"]) {
+      const result = await run(path, { target: SEMANTIC_TARGET, host });
+      if (checker) assert.equal(result.status, "succeeded", `${host}: ${result.error}`);
+      results[host] =
+        result.status === "succeeded"
+          ? result.output
+          : // The file's error; the hosts word the step's failure around it differently.
+            { error: (result.error ?? "").replace(/^.*first error: /, "") };
+    }
+    assert.deepEqual(results.node, results.quickjs);
+    if (process.env.CODEMOD_SHOW_SEMANTIC) console.log(JSON.stringify(results.node, null, 1));
+    if (!checker) {
+      assert.match(results.node.error ?? "", /no TypeScript 7 checker/);
+      return;
+    }
+    const [each] = results.node.each;
+    // Through the re-export and the alias, to the declaration and its uses.
+    assert.deepEqual(each.def.slice(0, 1), ["src/lib.ts:0:add"]);
+    assert.ok(each.refs.includes("src/use.ts:5:plus"), each.refs.join(", "));
+    assert.ok(each.refs.includes("src/use.ts:5:sum"), each.refs.join(", "));
+    assert.ok(each.aliased > 0);
+    assert.ok(each.callersOfAdd.length > 0);
+    assert.ok(each.calleesOfRun.length > 0);
+    assert.ok(each.sources.length > 1);
+    assert.ok(each.uses.length > 0);
+    assert.deepEqual(each.emits, [
+      ['src/use.ts:9:emit("ready")', ['src/use.ts:10:on("ready", () => {})']],
+    ]);
+    assert.match(
+      each.rejected ?? "",
+      /^TypeError: crawl\(\.\.\., options\): unknown option `stopat`/,
+    );
+    assert.match(each.listed ?? "", /^TypeError: uses\.keys\(\): a built-in lookup/);
+    assert.equal(each.typeOfArg, "string");
+    assert.equal(each.typeOfAdd, "number");
+    assert.ok(results.node.fn.length > 0);
+    assert.equal(results.node.py[0].def, "py/lib.py:0:helper");
+    assert.deepEqual(results.node.py[0].callers, ["py/app.py:3:helper(1)", "py/app.py:4:h2(2)"]);
+  },
+);
 
 test(
   "a workflow whose callback module uses codemod/semantic runs with the CLI by default",

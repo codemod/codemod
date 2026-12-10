@@ -71,6 +71,7 @@ import type {
   Selector,
   StartRequest,
 } from "./orchestrator.mts";
+import { stepSemantic } from "./semantic.mts";
 import { importWorkflow } from "./transforms.mts";
 import { callbackId } from "./workflow.mts";
 
@@ -586,8 +587,14 @@ async function runInPlace(
   if (!outer) throw new Error("a step started outside its run");
   if (task.task.kind === "function") {
     const step = stepScope(task.position, task.label);
+    step.semantic = stepSemantic(run, step, undefined, String(fn));
     const files = run.targetFiles();
-    const value = await context.run({ ...outer, step, files }, () => fn());
+    let value: unknown;
+    try {
+      value = await context.run({ ...outer, step, files }, () => fn());
+    } finally {
+      step.semantic.close();
+    }
     const syntaxErrors = syntaxErrorsLine(step.syntaxErrors);
     if (syntaxErrors) run.log(task.position, syntaxErrors);
     // A failure reported with failStep() stands even if the code caught it.
@@ -628,6 +635,29 @@ async function forEachFile(
   const selector = task.task.selector as Selector;
   const { language, files } = await run.selectFiles(JSON.stringify(selector));
   const step = stepScope(task.position, task.label, language ?? undefined);
+  step.semantic = stepSemantic(
+    run,
+    step,
+    files.map(([path]) => path),
+    String(fn),
+  );
+  try {
+    return await forEachFileIn(run, outer, task, fn, limit, step, files);
+  } finally {
+    step.semantic.close();
+  }
+}
+
+async function forEachFileIn(
+  run: NativeRun,
+  outer: RunScope,
+  task: InPlaceTask,
+  fn: Callback,
+  limit: Limit,
+  step: StepScope,
+  files: [path: string, text: string][],
+): Promise<Outcome> {
+  const selector = task.task.selector as Selector;
   const total = files.length;
   const every = Math.max(1, Math.floor(total / 100));
   let processed = 0;
@@ -821,6 +851,8 @@ function inOrderFold(
   const window = Math.max(concurrency * 4, 1024);
   // The reducer's own scope: a failStep() it catches still fails the step.
   const reducing = stepScope(step.position, step.label, step.language);
+  // The step's analysis, as the engine's reducer has it.
+  reducing.semantic = step.semantic;
   const files = outer.run.targetFiles();
   const waiting: { index: number; go: () => void }[] = [];
   const wake = () => {

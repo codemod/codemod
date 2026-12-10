@@ -54,7 +54,7 @@ pub use engine::{
     LoadedWorkflow, ResumeOptions, RunReport, StartRequest, StopHandle, StopMode, CODEMOD_VERSION,
 };
 pub use failure_telemetry::{failure_from_ending, sanitize_reason, FailureReport};
-pub use hosted::{HostedRun, OpenRequest, SelectedFiles};
+pub use hosted::{HostedRun, HostedSemantic, OpenRequest, SelectedFiles, SemanticRequest};
 pub use js::orchestrator_version;
 pub use run::{Ending, RunError, TestPlan};
 pub mod api_compat;

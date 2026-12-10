@@ -1,5 +1,7 @@
 #[cfg(feature = "native")]
 pub(crate) mod analysis;
+#[cfg(feature = "native")]
+pub(crate) mod bridge;
 mod builders;
 pub mod check;
 #[cfg(feature = "native")]
