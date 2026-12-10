@@ -32,9 +32,25 @@ To turn a `workflow.yaml` package into `workflow.ts`, run `npx codemod workflow 
 Dates are the npm publish dates (UTC). Each release is also on [GitHub](https://github.com/codemod/codemod/releases).
 
 <Update label="2.2.1" description="Not published yet">
+**New**
+
+- **`engine: "2.1"` pins 2.1 compatibility mode.** A package without an engine marker still runs in it, and the notice now says that from 2.3 such packages run on the latest engine. See [Compatibility mode](/community/workflows/upgrade-from-1x#compatibility-mode).
+- **`codemod publish --dry-run`** validates and bundles the package as a publish would and lists the files the upload would contain, without uploading or logging in.
+- **Text output puts the run's output on stdout.** `workflow run` writes the codemod's `console.log`, `console.info` and `console.debug` lines and a dry run's diff to stdout; step lines, progress, warnings and notices stay on stderr. `step_log` and `run_log` events mark those lines `stdout: true`.
+
 **Fixes**
 
 - **`codemod/semantic` works on the Node.js host.** `symbols`, `dataflow`, `callGraph`, `types`, `entryPoints`, `lookup`, `join`, `crawl` and the node and file queries answer in `forEachFile` callbacks and function steps that run in Node.js (`codemod/host`, `codemod/testing`'s default), with the same analysis as the CLI. Before, they threw and asked for `{ host: "quickjs" }`. See [Node.js host](/community/workflows/node#how-it-differs-from-the-cli).
+- **Semantic analysis:** references follow object-literal shorthand and destructured dynamic imports; `crawl()` over lookups of several languages asks each node only its own; `entryPoints` finds exports of an unbuilt `dist/` and re-exported entries; a value stored into `o.p` flows on at `o`; lookups take nodes parsed with language types (`SgNode<TSX>`).
+- **Types without a checker:** `typeOf` throws and names what to install when `types` is imported and no TypeScript 7 checker is found; `callers` and `callees` still answer, without the `via: "type"` edges, and the step's log says so once per run.
+- **2.1 compatibility mode:** `semanticAnalysis.root` narrows lookups again, and on the Node.js host the first of two overlapping edits wins, as in 2.1.
+- **`workflow upgrade`:** `node.definition()` and `node.references()` are rewritten on loop variables, callback parameters and `def.node`, and in TypeScript files `definition()` keeps its `DefinitionResult<M>` type; `overlaps: "first-wins"` is added only where edits may overlap; a `readFileSync` of a path outside the target (`process.cwd()`, `__dirname`) keeps `fs`; `workflow upgrade ./workflow.ts` upgrades its package; it prints a summary.
+- **`workflow validate`** accepts a workflow whose steps are `http`, `dependencyGraph` or git steps.
+- **`workflow run`:** uncommitted changes stop a step only when it writes those files; files parsed with syntax errors are named in the step's log; the upgrade hint shows only for your own package.
+- **`jssg test`** infers the language, finds `codemod init`'s fixtures, and treats `.ts` as TypeScript. `codemod/testing`'s `fixtures()` reads cases at the fixtures root and fails when there are none.
+- **`findAll()` with a rule ast-grep refuses** says why (`Rule must have one positive matcher`), not only that the rule is wrong.
+- **Telemetry** reports runs in compatibility mode and uses of deprecated APIs. See [Telemetry](/community/cli/telemetry).
+- **Docs** run plain `npx codemod`, now that 2.2 is `latest` on npm.
 </Update>
 
 <Update label="2.2.0" description="Not published yet">
