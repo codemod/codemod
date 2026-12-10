@@ -97,7 +97,7 @@ npx codemod@next workflow upgrade
 
 Upgraded transforms keep 1.x `fs` inside the target (reads, writes that replace a file, and `unlinkSync`), so helpers that read or update `package.json` keep working. That holds while the line `upgrade` writes, `` // Generated from workflow.yaml by `codemod workflow upgrade`. ``, is among the comments `workflow.ts` starts with; hand-written workflows use `codemod/files` instead. A transform that imports `child_process` is not upgraded: move its commands to a `shell` step first.
 
-If the upgrade itself won't run, `workflow upgrade --legacy` uses the earlier translator without the workflow engine: it writes the files directly, and with `--dry-run` it prints the generated TypeScript instead of a diff. It doesn't take `--format`.
+If the upgrade itself won't run, `workflow upgrade --legacy` (not listed in `--help`) uses the earlier translator without the workflow engine: it writes the files directly, and with `--dry-run` it prints the generated TypeScript instead of a diff. It doesn't take `--format`.
 
 [Upgrade a 1.x package](/community/workflows/tutorials/upgrade-a-1x-package) walks through it, and [Migrate from workflow.yaml](/community/workflows/migrate) shows how each YAML feature maps to TypeScript.
 

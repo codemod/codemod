@@ -19,11 +19,11 @@ Look for `@experimental` in TypeScript, an **Experimental** badge or callout in 
 The entries below 2.0.0 are the 2.0 prereleases, kept for anyone updating a workflow written against one.
 
 <Note>
-Codemod 2.0 is published on npm under the `next` tag, and `latest` is still 1.x. Run it with `npx codemod@next`, or pin a version:
+Codemod 2.2 is published on npm under the `next` tag. Run it with `npx codemod@next`, or pin a version:
 
 ```bash
 npx codemod@next workflow run -w workflow.ts --target .
-npx codemod@2.0.0 workflow run -w workflow.ts --target .
+npx codemod@2.2.0 workflow run -w workflow.ts --target .
 ```
 
 To turn a `workflow.yaml` package into `workflow.ts`, run `npx codemod@next workflow upgrade ./my-package --dry-run`. See [Migrate from workflow.yaml](/community/workflows/migrate).
@@ -62,7 +62,7 @@ Older packages keep running: a package that doesn't declare `engine: "2.2"` in i
   file.write(root.commitEdits(edits, { overlaps: "first-wins" }));
   ```
 
-- **`node.definition()` and `node.references()` are now `symbols(lang).definition` and `.references`**. In 2.2's API, calling them throws, naming `symbols(lang)`; compatibility mode still has them, as in 2.1, and `workflow upgrade` rewrites them. `definition` always follows imports to the declaration (the old `{ follow: true }`; `resolveExternal` is gone), and `references` gives one edge per use instead of files with nodes. `symbols(lang)` follows the step's scope: one file by default, the workspace with `semanticAnalysis: "workspace"`. Without semantic analysis, `get(node)` answers `undefined`. `@jssg/utils`'s binding helpers use the lookups and keep working on older CLIs.
+- **`node.definition()` and `node.references()` are now `symbols(lang).definition` and `.references`**. In 2.2's API, calling them throws, naming `symbols(lang)`; compatibility mode still has them, as in 2.1, and `workflow upgrade` rewrites them. `definition` always follows imports to the declaration (the old `{ follow: true }`; `resolveExternal` is gone), and `references` gives one edge per use instead of files with nodes. `symbols(lang)` sees the whole target (in compatibility mode, the step's scope, as in 2.1). `@jssg/utils`'s binding helpers use the lookups and keep working on older CLIs.
 
   ```ts
   // before
@@ -88,7 +88,7 @@ Older packages keep running: a package that doesn't declare `engine: "2.2"` in i
   });
 
   // after: root and rules move to the lookups; importing types turns the checker on
-  import { symbols, entryPoints, types } from "codemod/ast-grep";
+  import { symbols, entryPoints, types } from "codemod/semantic";
   forEachFile({ include: "packages/app/**/*.ts" }, (file) => {
     const { references } = symbols("typescript", { root: "packages/app" });
     const outside = entryPoints("typescript", { rules: routes });

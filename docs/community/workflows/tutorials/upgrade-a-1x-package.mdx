@@ -6,6 +6,10 @@ description: "Run a workflow.yaml codemod on the 2.0 CLI as it is, then convert 
 
 You'll take a codemod package made with the 1.x CLI, run it on 2.0 unchanged, convert it to `workflow.ts`, and check that the result and its tests are the same. You need Node.js 22.18 or later and Git.
 
+<Note>
+The output below is from 2.0. On 2.2, running the package unchanged also prints `Running <package> in 2.1 compatibility mode`, and `workflow upgrade` does more than convert `workflow.yaml`: it moves the package to the 2.2 API (keeping 2.1's behavior where it differs, such as `commitEdits(edits, { overlaps: "first-wins" })`) and adds `engine: "2.2"` to `codemod.yaml`. Its summary lists those steps too. See [Compatibility mode](/community/workflows/upgrade-from-1x#compatibility-mode).
+</Note>
+
 ## 1. The 1.x package
 
 This package is what `codemod init --project-type ast-grep-js` makes on 1.x, shortened: a `workflow.yaml` with one `js-ast-grep` step, a transform that turns `var` into `const`, and a fixture test.
