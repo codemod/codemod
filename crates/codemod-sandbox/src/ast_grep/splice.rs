@@ -224,15 +224,13 @@ struct Doc<'a> {
 impl Doc<'_> {
     /// Which of the edits `inside` the document's `range` land, in order:
     /// an edit that overlaps one before it is an error, or dropped.
+    ///
+    /// Edits go by start, then in the order they were made, as in 2.1: an
+    /// insert made after a replace at the same place starts inside it, so it
+    /// overlaps; one made before it lands in front.
     fn landed(&self, range: (usize, usize), inside: &[usize]) -> Result<Vec<usize>, String> {
         let mut order = inside.to_vec();
-        order.sort_by_key(|&i| {
-            (
-                self.edits[i].start,
-                self.edits[i].end > self.edits[i].start,
-                i,
-            )
-        });
+        order.sort_by_key(|&i| (self.edits[i].start, i));
         let mut landed = Vec::new();
         let mut done = range.0;
         let mut last: Option<usize> = None;
@@ -523,6 +521,36 @@ mod tests {
                 .text,
             "b = 2;"
         );
+    }
+
+    /// mocha-to-node-test-runner replaces `done` with `t, done`, then inserts
+    /// `t, ` at the start of the parameters. 2.1 dropped the insert; 2.2.0
+    /// before the fix sorted inserts first and wrote `(t, t, done)`.
+    #[test]
+    fn an_insert_made_after_a_replace_at_the_same_place_overlaps_it() {
+        let old = "it('a', (done) => {})";
+        let at = old.find("done").unwrap();
+        let edits = vec![plain(at, at + 4, "t, done"), plain(at, at, "t, ")];
+        assert_eq!(
+            splice(old, 0, edits.clone(), Overlaps::FirstWins)
+                .unwrap()
+                .text,
+            "it('a', (t, done) => {})"
+        );
+        let error = splice(old, 0, edits, Overlaps::Error).unwrap_err();
+        assert!(error.contains("edits overlap at 9..13"), "{error}");
+    }
+
+    #[test]
+    fn an_insert_made_before_a_replace_at_the_same_place_lands_in_front() {
+        let old = "f(a)";
+        let edits = vec![plain(2, 2, "x, "), plain(2, 3, "b")];
+        for overlaps in [Overlaps::Error, Overlaps::FirstWins] {
+            assert_eq!(
+                splice(old, 0, edits.clone(), overlaps).unwrap().text,
+                "f(x, b)"
+            );
+        }
     }
 
     #[test]
