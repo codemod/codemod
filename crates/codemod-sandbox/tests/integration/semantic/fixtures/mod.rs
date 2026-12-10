@@ -209,7 +209,6 @@ async fn execute(
         runtime_event_callback: None,
         cancellation_flag: None,
         test_mode: false,
-        compat: None,
         dry_run: false,
         target_directory: target_path.parent().unwrap_or(target_path),
         pending_files: None,

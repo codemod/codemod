@@ -17,7 +17,7 @@ use codemod_sandbox::sandbox::engine::{
     CodemodOutput, ExecutionResult, JssgExecutionOptions, PendingFiles,
 };
 use codemod_sandbox::sandbox::{
-    engine::execute_codemod_with_quickjs, filesystem::RealFileSystem, resolvers::OxcResolver,
+    engine::execute_codemod_with_quickjs_compat, filesystem::RealFileSystem, resolvers::OxcResolver,
 };
 use codemod_sandbox::utils::project_discovery::find_tsconfig;
 use codemod_telemetry::send_event::BaseEvent;
@@ -327,13 +327,12 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
                 runtime_event_callback: Some(runtime_event_callback),
                 cancellation_flag: None,
                 test_mode: false,
-                compat,
                 // In a dry run the script's own file system access is off too.
                 dry_run: config.dry_run,
                 target_directory: &target_directory,
                 pending_files: Some(pending.clone()),
             };
-            let result = runtime.block_on(execute_codemod_with_quickjs(options));
+            let result = runtime.block_on(execute_codemod_with_quickjs_compat(options, compat));
 
             // It gave way to another file's transform that was waiting for a
             // file it held, so what it did is incomplete: drop it and run it

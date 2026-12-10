@@ -17,7 +17,7 @@ const DOCS: &[&str] = &[
     "community/workflows/sharding.mdx",
     "community/workflows/yaml.mdx",
     "community/jssg.mdx",
-    "community/jssg/syntax-tree.mdx",
+    "community/jssg/reference.mdx",
     "community/jssg/security.mdx",
     "community/jssg/advanced.mdx",
     "community/jssg/advanced/transforms.mdx",
@@ -30,8 +30,7 @@ const DOCS: &[&str] = &[
     "community/jssg/utils/javascript.mdx",
     "community/jssg/utils/java.mdx",
     "community/jssg/utils/xml.mdx",
-    "community/jssg/semantic/overview.mdx",
-    "community/jssg/semantic/symbols.mdx",
+    "community/jssg/semantic-analysis.mdx",
 ];
 
 fn main() {

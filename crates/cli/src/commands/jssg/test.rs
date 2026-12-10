@@ -14,7 +14,7 @@ use codemod_llrt_capabilities::types::LlrtSupportedModules;
 use codemod_sandbox::CodemodLang;
 use codemod_sandbox::{
     sandbox::{
-        engine::{execute_codemod_with_quickjs, language_data::get_extensions_for_language},
+        engine::{execute_codemod_with_quickjs_compat, language_data::get_extensions_for_language},
         resolvers::OxcResolver,
     },
     utils::project_discovery::find_tsconfig,
@@ -392,23 +392,25 @@ async fn handler_impl(args: &Command) -> Result<()> {
                         runtime_event_callback: Some(runtime_event_callback),
                         cancellation_flag: None,
                         test_mode: true,
-                        compat: compat.then_some(codemod_sandbox::ApiCompat {
-                            workspace: test_config.semantic_workspace,
-                        }),
                         dry_run: false,
                         target_directory: &target_directory,
                         pending_files: None,
                     };
-                    execute_codemod_with_quickjs(options)
-                        .await
-                        .map(|output: CodemodOutput| {
-                            if output.recovered_syntax {
-                                recovered.fetch_add(1, Ordering::Relaxed);
-                            }
-                            data = output.data;
-                            map_execution_result(output.primary, input_code)
-                        })
-                        .map_err(|error| with_callback_hint(anyhow::Error::from(error)))
+                    execute_codemod_with_quickjs_compat(
+                        options,
+                        compat.then_some(codemod_sandbox::ApiCompat {
+                            workspace: test_config.semantic_workspace,
+                        }),
+                    )
+                    .await
+                    .map(|output: CodemodOutput| {
+                        if output.recovered_syntax {
+                            recovered.fetch_add(1, Ordering::Relaxed);
+                        }
+                        data = output.data;
+                        map_execution_result(output.primary, input_code)
+                    })
+                    .map_err(|error| with_callback_hint(anyhow::Error::from(error)))
                 };
 
                 collection.finish(

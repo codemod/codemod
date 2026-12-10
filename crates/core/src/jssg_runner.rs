@@ -279,7 +279,6 @@ pub fn run_jssg(request: JssgRunRequest) -> Result<JssgRunOutcome, String> {
             runtime_event_callback,
             cancellation_flag: request.cancel.clone(),
             test_mode: false,
-            compat: None,
             dry_run: request.dry_run,
             target_directory: &target,
             pending_files: Some(pending.clone()),

@@ -317,7 +317,6 @@ impl JssgTestHandler {
                         runtime_event_callback: None,
                         cancellation_flag: None,
                         test_mode: true,
-                        compat: None,
                         dry_run: false,
                         target_directory: &target_directory,
                         pending_files: None,

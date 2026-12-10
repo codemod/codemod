@@ -63,7 +63,7 @@ const LOCAL_JSSG_INTRO_DOC: &str =
     include_str!(concat!(env!("OUT_DIR"), "/docs/community/jssg.mdx"));
 const LOCAL_JSSG_REFERENCE_DOC: &str = include_str!(concat!(
     env!("OUT_DIR"),
-    "/docs/community/jssg/syntax-tree.mdx"
+    "/docs/community/jssg/reference.mdx"
 ));
 const LOCAL_JSSG_SECURITY_DOC: &str = include_str!(concat!(
     env!("OUT_DIR"),
@@ -109,11 +109,7 @@ const LOCAL_JSSG_UTILS_XML_DOC: &str = include_str!(concat!(
 ));
 const LOCAL_JSSG_SEMANTIC_ANALYSIS_DOC: &str = include_str!(concat!(
     env!("OUT_DIR"),
-    "/docs/community/jssg/semantic/overview.mdx"
-));
-const LOCAL_JSSG_SEMANTIC_SYMBOLS_DOC: &str = include_str!(concat!(
-    env!("OUT_DIR"),
-    "/docs/community/jssg/semantic/symbols.mdx"
+    "/docs/community/jssg/semantic-analysis.mdx"
 ));
 
 const CLI_DOC_URL: &str = "https://docs.codemod.com/community/cli/reference.md";
@@ -126,7 +122,7 @@ const WORKFLOW_REFERENCE_DOC_URL: &str =
     "https://docs.codemod.com/community/workflows/reference.md";
 const SHARDING_DOC_URL: &str = "https://docs.codemod.com/community/workflows/sharding.md";
 const JSSG_QUICKSTART_DOC_URL: &str = "https://docs.codemod.com/community/jssg.md";
-const JSSG_REFERENCE_DOC_URL: &str = "https://docs.codemod.com/community/jssg/syntax-tree.md";
+const JSSG_REFERENCE_DOC_URL: &str = "https://docs.codemod.com/community/jssg/reference.md";
 const JSSG_ADVANCED_DOC_URL: &str = "https://docs.codemod.com/community/jssg/advanced.md";
 const JSSG_ADVANCED_TRANSFORMS_DOC_URL: &str =
     "https://docs.codemod.com/community/jssg/advanced/transforms.md";
@@ -144,10 +140,8 @@ const JSSG_UTILS_JAVASCRIPT_DOC_URL: &str =
 const JSSG_UTILS_JAVA_DOC_URL: &str = "https://docs.codemod.com/community/jssg/utils/java.md";
 const JSSG_UTILS_XML_DOC_URL: &str = "https://docs.codemod.com/community/jssg/utils/xml.md";
 const JSSG_SEMANTIC_ANALYSIS_DOC_URL: &str =
-    "https://docs.codemod.com/community/jssg/semantic/overview.md";
+    "https://docs.codemod.com/community/jssg/semantic-analysis.md";
 const TROUBLESHOOTING_DOC_URL: &str = "https://docs.codemod.com/community/troubleshooting.md";
-const JSSG_SEMANTIC_SYMBOLS_DOC_URL: &str =
-    "https://docs.codemod.com/community/jssg/semantic/symbols.md";
 
 static PUBLIC_DOCS_CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
 static JSSG_DOCS_BUNDLE: OnceCell<String> = OnceCell::const_new();
@@ -733,7 +727,6 @@ fn jssg_public_doc_urls() -> &'static [&'static str] {
         JSSG_SEMANTIC_ANALYSIS_DOC_URL,
         // JSSG testing, transform and semantic-analysis troubleshooting lives on the hub.
         TROUBLESHOOTING_DOC_URL,
-        JSSG_SEMANTIC_SYMBOLS_DOC_URL,
     ]
 }
 
@@ -748,7 +741,7 @@ fn local_jssg_docs_bundle() -> &'static str {
                         content: LOCAL_JSSG_INTRO_DOC,
                     },
                     LocalDocSource {
-                        path: "docs/community/jssg/syntax-tree.mdx",
+                        path: "docs/community/jssg/reference.mdx",
                         content: LOCAL_JSSG_REFERENCE_DOC,
                     },
                     LocalDocSource {
@@ -780,16 +773,12 @@ fn local_jssg_docs_bundle() -> &'static str {
                         content: LOCAL_JSSG_METRICS_DOC,
                     },
                     LocalDocSource {
-                        path: "docs/community/jssg/semantic/overview.mdx",
+                        path: "docs/community/jssg/semantic-analysis.mdx",
                         content: LOCAL_JSSG_SEMANTIC_ANALYSIS_DOC,
                     },
                     LocalDocSource {
                         path: "docs/community/troubleshooting.mdx",
                         content: LOCAL_TROUBLESHOOTING_DOC,
-                    },
-                    LocalDocSource {
-                        path: "docs/community/jssg/semantic/symbols.mdx",
-                        content: LOCAL_JSSG_SEMANTIC_SYMBOLS_DOC,
                     },
                 ],
             )
@@ -808,7 +797,7 @@ fn local_jssg_gotchas_docs_bundle() -> &'static str {
                         content: LOCAL_JSSG_INTRO_DOC,
                     },
                     LocalDocSource {
-                        path: "docs/community/jssg/syntax-tree.mdx",
+                        path: "docs/community/jssg/reference.mdx",
                         content: LOCAL_JSSG_REFERENCE_DOC,
                     },
                     LocalDocSource {
@@ -864,7 +853,7 @@ fn local_ast_grep_gotchas_docs_bundle() -> &'static str {
                         content: LOCAL_JSSG_INTRO_DOC,
                     },
                     LocalDocSource {
-                        path: "docs/community/jssg/syntax-tree.mdx",
+                        path: "docs/community/jssg/reference.mdx",
                         content: LOCAL_JSSG_REFERENCE_DOC,
                     },
                     LocalDocSource {
@@ -920,7 +909,7 @@ fn local_jssg_runtime_capabilities_docs_bundle() -> &'static str {
                 "Canonical JSSG Runtime Capabilities Documentation",
                 &[
                     LocalDocSource {
-                        path: "docs/community/jssg/syntax-tree.mdx",
+                        path: "docs/community/jssg/reference.mdx",
                         content: LOCAL_JSSG_REFERENCE_DOC,
                     },
                     LocalDocSource {
@@ -1820,7 +1809,7 @@ impl ServerHandler for CodemodMcpServer {
                 .enable_resources()
                 .build(),
             server_info: Implementation::from_build_env(),
-            instructions: Some("This server provides AST dumping, tree-sitter node types, JSSG test execution, and Codemod package validation. Available tools: dump_ast, get_node_types, run_jssg_tests, validate_codemod_package. Available resources: jssg-instructions, jssg-gotchas, ast-grep-gotchas, jssg-utils-instructions, jssg-runtime-capabilities-instructions, codemod-cli-instructions, sharding-instructions, codemod-troubleshooting-instructions, codemod-creation-workflow-instructions, codemod-maintainer-monorepo-instructions. For codemod authoring, read codemod-creation-workflow-instructions first, then read jssg-gotchas and ast-grep-gotchas before writing source-transform code. For JavaScript/TypeScript/Java transforms, also read jssg-utils-instructions before hand-rolling import gates, file style, or renames—prefer @jssg/utils helpers. Use semantic analysis (symbols(lang), always on in workflows; semanticAnalysis is gone) when matching generic method names, renaming symbols, or following aliases; use binding-aware checks instead of identifier regex alone. \
+            instructions: Some("This server provides AST dumping, tree-sitter node types, JSSG test execution, and Codemod package validation. Available tools: dump_ast, get_node_types, run_jssg_tests, validate_codemod_package. Available resources: jssg-instructions, jssg-gotchas, ast-grep-gotchas, jssg-utils-instructions, jssg-runtime-capabilities-instructions, codemod-cli-instructions, sharding-instructions, codemod-troubleshooting-instructions, codemod-creation-workflow-instructions, codemod-maintainer-monorepo-instructions. For codemod authoring, read codemod-creation-workflow-instructions first, then read jssg-gotchas and ast-grep-gotchas before writing source-transform code. For JavaScript/TypeScript/Java transforms, also read jssg-utils-instructions before hand-rolling import gates, file style, or renames—prefer @jssg/utils helpers. Decide whether each JSSG step needs semantic analysis (semanticAnalysis in workflow.ts; semantic_analysis in legacy YAML) when matching generic method names, renaming symbols, or following aliases; use binding-aware checks instead of identifier regex alone. \
                 Transforms can return { edit, data }, where data is any JSON value. To count edits, return an entry per real edit with a field such as kind so the workflow can group by variant. The JSSG step's data is [{ file, data }] sorted by path, or the reducer's folded value. Snapshot data.json in standalone JSSG fixtures. For read-only mining, return { edit: null, data }; for Insights mining, do this in the selected transform in the published package. \
                 jssg-gotchas includes Performant codemods for transforms and mining (do not rebuild a repo index per file; time a no-op vs the real package on the same entry path). If registry search finds no exact existing package, run direct codemod init immediately; in non-interactive flows, pass only user- or task-provided metadata flags and rely on CLI defaults/auth-derived author handling for the rest. Call validate_codemod_package before you stop work on a codemod package. Registry package names must match ^(@[A-Za-z0-9\\-_.]+/)?[A-Za-z0-9\\-_]+$ — no dots in the name segment (use 1-24-to-1-25, not 1.24-to-1.25). Use dump_ast when pattern shape is unclear. If you discover a Codemod platform gap, ask the user for explicit consent before submitting anonymous feedback. With consent, run `codemod ai feedback --category <category> --message <short message>` using categories like jssg, workflow, ai-docs, mcp, cli, registry, package-validation, or other. Do not include source code, secrets, auth tokens, private repository paths, user identity, or long transcripts.".to_string()),
         }
@@ -2071,7 +2060,8 @@ mod tests {
         assert!(instructions.contains("jssg-gotchas"));
         assert!(instructions.contains("jssg-utils-instructions"));
         assert!(instructions.contains("@jssg/utils"));
-        assert!(instructions.contains("symbols(lang)"));
+        assert!(instructions.contains("semantic_analysis"));
+        assert!(instructions.contains("semanticAnalysis"));
         assert!(instructions.contains("{ edit, data }"));
         assert!(instructions.contains("{ edit: null, data }"));
         assert!(instructions.contains("data is any JSON value"));
@@ -2242,7 +2232,7 @@ mod tests {
         let bundle = local_jssg_docs_bundle();
         assert!(bundle.contains("<!-- Local source: docs/community/troubleshooting.mdx -->"));
         assert!(bundle.contains("No test cases found when pointing to a subdirectory"));
-        assert!(bundle.contains("Lookups return undefined/empty"));
+        assert!(bundle.contains("Semantic methods return null/empty"));
     }
 
     #[tokio::test]

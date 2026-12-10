@@ -293,9 +293,6 @@ pub struct JssgExecutionOptions<'a, R> {
     pub cancellation_flag: Option<Arc<AtomicBool>>,
     /// Whether this is a test execution (jssgTransform becomes a no-op)
     pub test_mode: bool,
-    /// Run the transform in 2.1 compatibility mode (see
-    /// [`crate::ast_grep::compat`]).
-    pub compat: Option<crate::ast_grep::compat::ApiCompat>,
     /// Whether this is a dry-run execution (passed to codemod via options.dryRun)
     pub dry_run: bool,
     /// The target directory the codemod is running against.
@@ -401,6 +398,18 @@ fn seed_dry_run_current_file(
 /// This is the core execution logic that doesn't touch the filesystem
 pub async fn execute_codemod_with_quickjs<'a, R>(
     options: JssgExecutionOptions<'a, R>,
+) -> Result<CodemodOutput, ExecutionError>
+where
+    R: ModuleResolver + 'static,
+{
+    execute_codemod_with_quickjs_compat(options, None).await
+}
+
+/// [`execute_codemod_with_quickjs`], in 2.1 compatibility mode when `compat`
+/// is given (see [`crate::ast_grep::compat`]).
+pub async fn execute_codemod_with_quickjs_compat<'a, R>(
+    options: JssgExecutionOptions<'a, R>,
+    compat: Option<crate::ast_grep::compat::ApiCompat>,
 ) -> Result<CodemodOutput, ExecutionError>
 where
     R: ModuleResolver + 'static,
@@ -644,7 +653,7 @@ where
                 message: format!("Failed to attach console bridge: {e}"),
             },
         })?;
-        if let Some(compat) = options.compat {
+        if let Some(compat) = compat {
             crate::ast_grep::compat::install(&ctx, compat).map_err(|e| ExecutionError::Runtime {
                 source: crate::sandbox::errors::RuntimeError::InitializationFailed {
                     message: format!("Failed to start 2.1 compatibility mode: {e}"),
@@ -768,7 +777,7 @@ where
                 ModificationCheck::StringEquality { original_content: options.content },
             )?;
             // An edit that added a syntax error fails this file (2.1 wrote it).
-            if let (ExecutionResult::Modified(modified), None) = (&primary, options.compat) {
+            if let (ExecutionResult::Modified(modified), None) = (&primary, compat) {
                 let path = options.file_path.to_string_lossy();
                 if let Some(problem) = crate::ast_grep::check::new_syntax_error(
                     Some(&language_str),
@@ -1241,7 +1250,6 @@ function example() {
             runtime_event_callback: None,
             cancellation_flag: None,
             test_mode: false,
-            compat: None,
             dry_run: false,
             target_directory: Path::new("."),
             pending_files: None,
@@ -1315,7 +1323,6 @@ export default async function transform() {
             runtime_event_callback: None,
             cancellation_flag: None,
             test_mode: false,
-            compat: None,
             dry_run: false,
             target_directory: Path::new("."),
             pending_files: None,
@@ -1380,7 +1387,6 @@ export default async function transform() {
             runtime_event_callback: None,
             cancellation_flag: None,
             test_mode: false,
-            compat: None,
             dry_run: false,
             target_directory: Path::new("."),
             pending_files: None,
@@ -1436,7 +1442,6 @@ export default async function transform() {
             runtime_event_callback: None,
             cancellation_flag: None,
             test_mode: false,
-            compat: None,
             dry_run: false,
             target_directory: Path::new("."),
             pending_files: None,
@@ -1494,7 +1499,6 @@ export default function transform(root, options) {
                 runtime_event_callback: None,
                 cancellation_flag: None,
                 test_mode: false,
-                compat: None,
                 dry_run,
                 target_directory: &target_dir,
                 pending_files: None,
@@ -1581,7 +1585,6 @@ export default function transform(root, options) {
             runtime_event_callback: None,
             cancellation_flag: None,
             test_mode: false,
-            compat: None,
             dry_run: true,
             target_directory: &target_dir,
             pending_files: None,
@@ -1651,7 +1654,6 @@ export default function transform() {
             runtime_event_callback: None,
             cancellation_flag: None,
             test_mode: false,
-            compat: None,
             dry_run: true,
             target_directory: temp_dir.path(),
             pending_files: None,
@@ -1695,7 +1697,6 @@ export default function transform(root, options) {
             runtime_event_callback: None,
             cancellation_flag: None,
             test_mode: false,
-            compat: None,
             dry_run: false,
             target_directory: &target_dir,
             pending_files: None,
@@ -1758,7 +1759,6 @@ function example() {
             runtime_event_callback: None,
             cancellation_flag: None,
             test_mode: false,
-            compat: None,
             dry_run: false,
             target_directory: Path::new("."),
             pending_files: None,
@@ -1811,7 +1811,6 @@ function example() {
             runtime_event_callback: None,
             cancellation_flag: None,
             test_mode: false,
-            compat: None,
             dry_run: false,
             target_directory: Path::new("."),
             pending_files: None,
@@ -1864,7 +1863,6 @@ function example() {
             runtime_event_callback: None,
             cancellation_flag: None,
             test_mode: false,
-            compat: None,
             dry_run: false,
             target_directory: Path::new("."),
             pending_files: None,
@@ -1909,7 +1907,6 @@ function example() {
             runtime_event_callback: None,
             cancellation_flag: None,
             test_mode: false,
-            compat: None,
             dry_run: false,
             target_directory: Path::new("."),
             pending_files: None,
@@ -1959,7 +1956,6 @@ function example() {
             runtime_event_callback: None,
             cancellation_flag: None,
             test_mode: false,
-            compat: None,
             dry_run: false,
             target_directory: Path::new("."),
             pending_files: None,
@@ -2026,7 +2022,6 @@ function example() {
             runtime_event_callback: None,
             cancellation_flag: None,
             test_mode: false,
-            compat: None,
             dry_run: false,
             target_directory: Path::new("."),
             pending_files: None,
@@ -2102,7 +2097,6 @@ export default function transform() { return null; }"#;
             runtime_event_callback: None,
             cancellation_flag: None,
             test_mode: false,
-            compat: None,
             dry_run: false,
             target_directory: Path::new("."),
             pending_files: None,
@@ -2150,7 +2144,6 @@ export default function transform(root) {
             runtime_event_callback: None,
             cancellation_flag: None,
             test_mode: false,
-            compat: None,
             dry_run: false,
             target_directory: Path::new("."),
             pending_files: None,
@@ -2206,7 +2199,6 @@ export default function transform(root) {
             runtime_event_callback: Some(runtime_event_callback),
             cancellation_flag: None,
             test_mode: false,
-            compat: None,
             dry_run: false,
             target_directory: Path::new("."),
             pending_files: None,
@@ -2254,7 +2246,6 @@ export default function transform(root) {
             runtime_event_callback: None,
             cancellation_flag: None,
             test_mode: false,
-            compat: None,
             dry_run: false,
             target_directory: Path::new("."),
             pending_files: None,
@@ -2302,7 +2293,6 @@ export default function transform(root) {
             runtime_event_callback: None,
             cancellation_flag: None,
             test_mode: false,
-            compat: None,
             dry_run: false,
             target_directory: Path::new("."),
             pending_files: None,
@@ -2350,7 +2340,6 @@ export default async function transform(root) {
             runtime_event_callback: None,
             cancellation_flag: None,
             test_mode: false,
-            compat: None,
             dry_run: false,
             target_directory: Path::new("."),
             pending_files: None,
@@ -2468,7 +2457,6 @@ export default function transform(root) {
             runtime_event_callback: None,
             cancellation_flag: None,
             test_mode: false,
-            compat: None,
             dry_run: false,
             target_directory: Path::new("."),
             pending_files: None,
