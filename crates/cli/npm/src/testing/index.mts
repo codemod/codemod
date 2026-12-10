@@ -147,7 +147,7 @@ export interface RunWorkflowOptions {
    * in this process. `"quickjs"`: with the codemod CLI, in the sandboxed
    * runtime `codemod run` uses, where capabilities are enforced. YAML
    * workflows always run with the CLI, and so, by default, do workflows that
-   * import `codemod/semantic` or `codemod/deps` (directly or from a local
+   * import `codemod/deps` (directly or from a local
    * module), which the Node.js host does not have yet.
    */
   host?: "node" | "quickjs";
@@ -465,8 +465,8 @@ async function inProcess(
   }
   // YAML workflows run in the engine.
   if (!/\.m?[jt]s$/.test(path)) return false;
-  // So do workflows that use what only the engine has (semantic analysis,
-  // dependency graphs), unless Node was asked for.
+  // So do workflows that use what only the engine has (dependency graphs),
+  // unless Node was asked for.
   if (options.host === undefined && needsTheEngine(path)) return false;
   return true;
 }
@@ -475,7 +475,7 @@ async function inProcess(
  * Modules the Node.js host has no implementation of yet: a workflow that
  * imports one runs with the CLI by default.
  */
-const ENGINE_ONLY = /^codemod[/:](semantic|deps)$/;
+const ENGINE_ONLY = /^codemod[/:]deps$/;
 
 /** Whether a workflow, or a local module it imports, imports an engine-only module. */
 function needsTheEngine(entry: string): boolean {

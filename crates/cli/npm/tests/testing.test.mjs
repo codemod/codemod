@@ -1878,7 +1878,7 @@ test(
 );
 
 test(
-  "a workflow whose callback module uses codemod/semantic runs with the CLI by default",
+  "a workflow whose callback module uses codemod/semantic passes its test by default",
   { skip: HOSTS.node.skip || HOSTS.quickjs.skip },
   async () => {
     const dir = scratch({
@@ -1901,7 +1901,7 @@ export default async function main() {
 `,
     });
 
-    // As codemod init's tests/workflow.test.ts calls it: no host.
+    // As codemod init's tests/workflow.test.ts calls it: no host, so Node.js.
     const result = await run(join(dir, "src/workflow.ts"), {
       target: { "a.ts": "const a = 1;\nconsole.log(a);\n" },
     });
