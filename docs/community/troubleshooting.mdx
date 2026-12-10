@@ -507,19 +507,21 @@ Related: [JSSG reference](/community/jssg/reference).
 
 ### JSSG semantic analysis
 
-Related: [Semantic analysis](/community/jssg/semantic-analysis).
+Related: [Semantic analysis](/community/jssg/semantic/overview).
 
 <AccordionGroup>
-  <Accordion title="Semantic methods return null/empty">
+  <Accordion title="Lookups return undefined/empty">
     **Possible causes:**
-    - Semantic analysis is turned off for the step (`semanticAnalysis: "none"`), or the symbol is in another file and the step uses the default file scope (use `semanticAnalysis: "workspace"`, or `semantic_analysis: workspace` in `workflow.yaml`)
-    - The language isn't supported (only JavaScript/TypeScript and Python)
+    - The node is not a name. Ask on an identifier (for example a declarator's `field("name")`), not on a whole statement
+    - With `codemod jssg run`, the symbol is in another file and you didn't pass `--semantic-workspace <dir>`
+    - `symbols(lang, { root })` leaves out the file the node is in
+    - The language isn't supported (only JavaScript/TypeScript, Python and Rust)
     - The symbol couldn't be resolved (external library, syntax error)
 
     **Debug steps:**
 
     ```ts
-    const def = node.definition();
+    const [def] = symbols("typescript").definition.get(node) ?? [];
     console.log("Definition:", def);
     console.log("Node text:", node.text());
     console.log("Node kind:", node.kind());
@@ -528,26 +530,14 @@ Related: [Semantic analysis](/community/jssg/semantic-analysis).
 
   <Accordion title="Cross-file references not found">
     **Possible causes:**
-    - Using file scope mode instead of workspace scope
-    - The target file hasn't been indexed yet
-    - Import resolution failed
+    - A `root` passed to `symbols(lang, { root })` leaves the other file out
+    - The file is outside the target, or ignored by `.gitignore`
+    - Import resolution failed (check `symbols(lang).resolveModule(file, specifier)`)
+    - The package runs in [2.1 compatibility mode](/community/workflows/upgrade-from-1x#compatibility-mode), where lookups stay in the file unless the step asks for `semanticAnalysis: "workspace"`
+  </Accordion>
 
-    **Solution:** Use workspace scope in your workflow:
-
-    ```ts
-    forEachFile(
-      { include: "src/**/*.ts", language: "typescript", semanticAnalysis: "workspace" },
-      (file) => {
-        // ...
-      },
-    );
-    ```
-
-    Then run:
-
-    ```bash
-    npx codemod@next workflow run -w /path/to/codemod/workflow.ts -t /path/to/target
-    ```
+  <Accordion title="node.definition() is not a function, or was removed">
+    `node.definition()` and `node.references()` were removed in 2.2. Use `symbols(lang).definition` and `.references` from `codemod/semantic`; `codemod workflow upgrade` rewrites them. Packages written before 2.2 still have them in compatibility mode.
   </Accordion>
 
   <Accordion title="Performance issues with large workspaces">

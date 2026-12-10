@@ -34,6 +34,8 @@ Dates are the npm publish dates (UTC). Each release is also on [GitHub](https://
 <Update label="2.2.0" description="Not published yet">
 **Breaking changes**
 
+Older packages keep running: a package that doesn't declare `engine: "2.2"` in its `codemod.yaml`, every `workflow.yaml`, and a transform `codemod jssg run` or `jssg test` finds no 2.2 package for run in 2.1 compatibility mode, where the changes to edits, `definition()`/`references()` and analysis scope below don't apply. `codemod workflow upgrade` moves a package to the 2.2 API. See [Compatibility mode](/community/workflows/upgrade-from-1x#compatibility-mode).
+
 - **`codemod/llm` is now `generate` in `codemod/ai`.** `codemod/llm` was experimental in 2.0.0. It is no longer an export of the `codemod` package, and importing it in a `workflow.ts` is a build error that says where it went; `codemod workflow upgrade` rewrites the import. Codemod 1.x transforms that import `codemod:llm` keep working.
 
   ```ts
@@ -43,7 +45,7 @@ Dates are the npm publish dates (UTC). Each release is also on [GitHub](https://
   import { generate } from "codemod/ai";
   ```
 
-- **`commitEdits` and file writes are strict: edits that overlap throw, and an edit that adds a syntax error fails its file.** Before, of two edits that overlapped the first one silently won, and text that no longer parsed was written as is. Now `commitEdits` throws when two edits overlap (the same edit made twice is fine), and `file.write()`, `root.write()` and a transform's returned text fail that file, naming the line and column of the new error, when the text has more syntax errors than the file had. Other files of the step go through. Files of no known language (`.txt`, `.md`) aren't checked. To keep the old behavior, pass `{ overlaps: "first-wins" }` to `commitEdits` or `{ check: false }` to `write`.
+- **`commitEdits` and file writes are strict: edits that overlap throw, and an edit that adds a syntax error fails its file.** Before, of two edits that overlapped the first one silently won, and text that no longer parsed was written as is. Now `commitEdits` throws when two edits overlap (the same edit made twice is fine), and `file.write()`, `root.write()` and a transform's returned text fail that file, naming the line and column of the new error, when the text has more syntax errors than the file had. Other files of the step go through. Files of no known language (`.txt`, `.md`) aren't checked. `{ overlaps: "first-wins" }` keeps the first of two edits that overlap, as before (edits go by position, then the order they were made in), and `{ check: false }` writes text that doesn't parse. Compatibility mode keeps both old behaviors; `workflow upgrade` adds `{ overlaps: "first-wins" }` to `commitEdits` calls.
 
   ```ts
   // before: moment(moment(x)) became dayjs(moment(x)) without a word
@@ -56,11 +58,11 @@ Dates are the npm publish dates (UTC). Each release is also on [GitHub](https://
     .map((call) => call.replace(`dayjs(${call.getMatch("X")!.text()})`));
   // ...or let a codemod/ast-edit template copy the inner call, so the inner edit lands in the copy
   const edits = root.findAll("moment($X)").map((call) => replace(call, code("dayjs($X)")));
-  // ...or ask for the old behavior
+  // ...or keep the old behavior
   file.write(root.commitEdits(edits, { overlaps: "first-wins" }));
   ```
 
-- **`node.definition()` and `node.references()` are now `symbols(lang).definition` and `.references`**, in `workflow.ts`, `codemod jssg run`, `workflow.yaml` transforms and `@jssg/utils`. `definition` always follows imports to the declaration (the old `{ follow: true }`; `resolveExternal` is gone), and `references` gives one edge per use instead of files with nodes. `symbols(lang)` follows the step's scope: one file by default, the workspace with `semanticAnalysis: "workspace"`. Without semantic analysis, `get(node)` answers `undefined`. `@jssg/utils`'s binding helpers use the lookups and keep working on older CLIs.
+- **`node.definition()` and `node.references()` are now `symbols(lang).definition` and `.references`**. In 2.2's API, calling them throws, naming `symbols(lang)`; compatibility mode still has them, as in 2.1, and `workflow upgrade` rewrites them. `definition` always follows imports to the declaration (the old `{ follow: true }`; `resolveExternal` is gone), and `references` gives one edge per use instead of files with nodes. `symbols(lang)` follows the step's scope: one file by default, the workspace with `semanticAnalysis: "workspace"`. Without semantic analysis, `get(node)` answers `undefined`. `@jssg/utils`'s binding helpers use the lookups and keep working on older CLIs.
 
   ```ts
   // before
@@ -69,14 +71,14 @@ Dates are the npm publish dates (UTC). Each release is also on [GitHub](https://
   for (const file of name.references()) for (const ref of file.nodes) edits.push(ref.replace("next"));
 
   // after
-  import { symbols } from "codemod/ast-grep";
+  import { symbols } from "codemod/semantic";
   const { definition, references } = symbols("typescript");
   const [def] = definition.get(use) ?? [];
   def?.node.getRoot().write(def.node.getRoot().root().text() + "\n");
   for (const ref of references.get(name) ?? []) edits.push(ref.node.replace("next"));
   ```
 
-- **`forEachFile`'s `semanticAnalysis` is ignored: lookups always see the whole target.** Before, `symbols` and `dataflow` answered inside one file unless the selector said `"workspace"`. Now every lookup sees the target, and costs nothing until a callback asks. The option is still accepted, with a warning in the step's log that says where each setting moved; `workflow.yaml`'s `semantic_analysis` is ignored too. A codemod that relied on file scope to stop at the file's edge gets answers from other files now: compare `node.getRoot().filename()` with the file's own.
+- **`forEachFile`'s `semanticAnalysis` is ignored: lookups always see the whole target.** Before, `symbols` and `dataflow` answered inside one file unless the selector said `"workspace"`. Now every lookup sees the target, and costs nothing until a callback asks. The option is still accepted, with a warning in the step's log that says where each setting moved; `workflow.yaml`'s `semantic_analysis` is ignored too. A codemod that relied on file scope to stop at the file's edge gets answers from other files now: compare `node.getRoot().filename()` with the file's own. In compatibility mode lookups stay in the file unless the step asks for `"workspace"`, as in 2.1; `workflow upgrade` leaves a TODO for values other than `"workspace"`.
 
   ```ts
   // before
@@ -98,6 +100,9 @@ Dates are the npm publish dates (UTC). Each release is also on [GitHub](https://
 
 **New**
 
+- **Compatibility mode for packages written before 2.2.** A package runs on the 2.2 API when its `codemod.yaml` says `engine: "2.2"` (`codemod init` writes it). Any other package, every `workflow.yaml`, and a transform `jssg run` or `jssg test` finds no 2.2 package for, runs as 2.1 ran it: overlapping edits keep the first, writes aren't checked for syntax errors, nodes have `definition()` and `references()`, and lookups stay in the file unless the step asks for the workspace. The run says so once per package, `Running <package> in 2.1 compatibility mode. Run 'codemod workflow upgrade' to move it to the 2.2 API.` on stderr, or a `compat` event (`{ "event": "compat", "package" }`) with `--format jsonl`. `--compat 2.1` or `--compat off` on `workflow run`, `codemod <package>`, `jssg run` and `jssg test` overrides it.
+
+  `codemod workflow upgrade` rewrites what 2.2 changed, so the package gives the same output on the 2.2 API, then adds `engine: "2.2"`. A package with TODOs left stays in compatibility mode, and the upgrade says so.
 - **One module per part of the API.** The analyses are in `codemod/semantic`, whole-file changes in `codemod/files`, and `generate` in `codemod/ai` (see the breaking change above). Three 2.0 APIs are deprecated: they keep working in 2.x, TypeScript marks them `@deprecated`, and `codemod workflow upgrade` rewrites them:
 
   | Deprecated | Use instead |
@@ -108,7 +113,7 @@ Dates are the npm publish dates (UTC). Each release is also on [GitHub](https://
 
   The first use of each in a run prints `Deprecated: <api> — use <instead>` on stderr (once per run, like the experimental notices), or emits a `deprecated` event (`{ "event": "deprecated", "api", "instead" }`) with `--format jsonl`.
 
-  `codemod workflow upgrade` now also runs on packages that already have a `workflow.ts`: it moves imports of the codemod modules to where 2.2 has them, rewrites the node and root queries that became functions of `codemod/semantic` (`node.mutations(o)` becomes `mutations(node, o)`), and lists what it could not rewrite as TODOs. See the deprecations above.
+  `codemod workflow upgrade` now also runs on packages that already have a `workflow.ts`: it moves imports and re-exports of the codemod modules to where 2.2 has them, rewrites the node and root queries that became functions of `codemod/semantic` (`node.mutations(o)` becomes `mutations(node, o)`), and lists what it could not rewrite as TODOs. See the deprecations above.
 - **`codemod/ast-edit`: edits written as templates (experimental)**, for every language the engine parses. `code("createRoot($EL).render($APP)")` copies the nodes a match captured; an edit inside a copied node lands in the copy, so nested edits compose. `replace`, `remove`, `insertBefore` and `insertAfter` re-indent to where the code goes, follow a list's separators and layout, keep comments attached to a node, and fix the code up so it stays valid there (parentheses, braces, semicolons, Python's `pass`; `--verbose` logs each). Nodes built with `root.builder` (2.1.0) go wherever text does: as a value, in a template hole, in a list. `ensureImport` and `freshName` add imports for JavaScript, TypeScript, Python and Rust. A hole filled with a node its place can't take throws, naming the line of the template in your workflow. See [ast-edit](/community/jssg/structured-editing).
 - **Top-level helpers may use step-only modules**: a function or class declared at the top level of `workflow.ts` that only steps and callbacks call may use `codemod/files`, `codemod/ast-edit` and the other modules only steps have. Before, the build reported `uses '…' outside a step` for any use outside a step's own code, so the migration's logic had to be written inside the step callbacks or in a separate file. The same goes for a top-level value a function builds from a function it keeps for later, such as a per-file memo (`const linesOf = perFile((path) => …)`), so a package bundled by `codemod publish` builds as it did unbundled.
 - **`root.edited(edits)` (experimental)**: the file with edits applied, parsed again, while `root` stays as it was. `commitEdits` on `root` refuses edits made from the new tree's nodes.
@@ -122,6 +127,7 @@ Dates are the npm publish dates (UTC). Each release is also on [GitHub](https://
 
 **Fixes**
 
+- Of a replace and an insert at the same place, the one made first comes first, as in 2.1: an insert made after the replace overlaps it (dropped with `{ overlaps: "first-wins" }`, an error otherwise). Before, both landed, so `mocha-to-node-test-runner` wrote `function (t, t, done)`.
 - `forEachFile({ include: [] })` selected every file of the language; an empty `include` now selects none, so a step given a list an earlier step found empty does nothing.
 - Importing `callGraph`, `types`, `entryPoints` or `join` in a helper file a step's callback imports now turns on workspace analysis (and the checker, for `types`), as importing it in `workflow.ts` does. Before, the helper's lookups silently answered for one file and `typeOf` answered `undefined`.
 - Python: `symbols("python").definition` of a name brought in with `from x import y` stopped at the import when the step did not select `x`'s file; it now lands on `y`'s declaration in `x`, through `__init__.py` re-exports. So `join()`'s default `by` resolves Python captures instead of failing to join them. An import of a module outside the workspace lands on the import, with `kind: "import"`.

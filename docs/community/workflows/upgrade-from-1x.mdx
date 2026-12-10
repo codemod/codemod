@@ -27,11 +27,28 @@ A few 1.x features run differently. The full list is in [What behaves differentl
 
 - **Steps with `runtime: docker` or `runtime: podman` are refused.** The CLI refuses the workflow before running any steps and names the node or template. Use [`codemod run --v1 <package>`](/community/workflows/migrate#running-a-package-with-codemod-1x) if the workflow needs the 1.x runner.
 - **Semantic analysis is on by default** in `js-ast-grep` steps, so symbol lookups now return results in workflows.
-- **`node.definition()` and `node.references()` are removed.** Use `symbols(lang).definition` and `.references` from `codemod/semantic`; see [Symbols](/community/jssg/semantic/symbols#migrating-from-definition-and-references).
+- **1.x packages run in [compatibility mode](#compatibility-mode)**, so `node.definition()`, `node.references()` and overlapping edits work as on 1.x.
 - **`$STATE_OUTPUTS` in shell steps needs a POSIX shell.** On Windows, a workflow that uses it fails before any step runs.
 - **Registry packages need `--approve` to run shell steps unattended.** In CI or with `--no-interactive`, a registry package's `run:` step (and its agent, HTTP and pull request steps) stops the run until you pass `--approve` or the kind it needs, such as `--approve=shell`. The message names it. Local packages are trusted as before.
 - **Shell steps run in the target directory**, not the directory you ran the CLI from.
 - **`symbols(lang).definition` follows re-exports** to the file that declares a symbol, so a transform that rewrites imports from it can write different imports than on 1.x.
+
+### Compatibility mode
+
+A package written before 2.2 runs as 2.1 ran it. That is every `workflow.yaml`, any package whose `codemod.yaml` doesn't say `engine: "2.2"` (or that has no `codemod.yaml`), and a transform `codemod jssg run` or `jssg test` finds no such package for. In compatibility mode:
+
+- of two edits that overlap, `commitEdits` keeps the first;
+- writes and returned text aren't checked for new syntax errors;
+- nodes have `definition()` and `references()`;
+- lookups stay in the file unless the step asks for `"workspace"`.
+
+The run says so once per package on stderr (a `compat` event with `--format jsonl`):
+
+```text
+Running @org/my-codemod in 2.1 compatibility mode. Run 'codemod workflow upgrade' to move it to the 2.2 API.
+```
+
+`codemod workflow upgrade` moves the package to the 2.2 API with the same output, and adds `engine: "2.2"` to its `codemod.yaml` (it writes one for a `workflow.ts` that has none). When it leaves TODOs, the package stays in compatibility mode until you do them and add the line yourself. Pass `--compat off` to try a package on the 2.2 API, or `--compat 2.1` to run a 2.2 package as before.
 
 ### Commands and flags that changed
 

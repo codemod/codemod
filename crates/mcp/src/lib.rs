@@ -2242,7 +2242,7 @@ mod tests {
         let bundle = local_jssg_docs_bundle();
         assert!(bundle.contains("<!-- Local source: docs/community/troubleshooting.mdx -->"));
         assert!(bundle.contains("No test cases found when pointing to a subdirectory"));
-        assert!(bundle.contains("Semantic methods return null/empty"));
+        assert!(bundle.contains("Lookups return undefined/empty"));
     }
 
     #[tokio::test]
