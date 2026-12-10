@@ -14,7 +14,8 @@ result. With types on, the TypeScript 7 checker answers instead (experimental):
   interface or property-signature member, the edge goes to every class member or object property
   that implements it (up to 16; past that the call stays unresolved).
 - `types(lang).typeOf.get(node)` is the type as the checker prints it: `"UserRepo"`,
-  `"{ id: string; }"`. It is `undefined` with types off, and for a type with a part the checker
+  `"{ id: string; }"`. It throws when no checker is found (or its version is not 7.0), saying
+  what to install, rather than answering nothing. It is `undefined` with `CODEMOD_TS_API=off`, and for a type with a part the checker
   could not work out (`Unknown`, `Any` or `any`, as in `Unknown & ~None` or
   `Record<string, any>`): such a type rules nothing in or out. `typeOf.get(node, { partial: true })`
   gives it anyway.

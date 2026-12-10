@@ -2053,6 +2053,10 @@ impl<'js> SgNodeRjs<'js> {
             match provider.get_type(&file_path, range) {
                 Ok(Some(type_str)) => type_str.into_js(&ctx),
                 Ok(None) => Ok(Value::new_null(ctx)),
+                // Says itself what to change.
+                Err(e @ language_core::SemanticError::Unsupported { .. }) => {
+                    Err(Exception::throw_message(&ctx, &e.to_string()))
+                }
                 Err(e) => Err(Exception::throw_message(
                     &ctx,
                     &format!("Failed to get type: {}", e),

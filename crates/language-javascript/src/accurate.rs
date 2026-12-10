@@ -188,6 +188,8 @@ pub struct AccurateAnalyzer {
     types: std::sync::OnceLock<Option<TsTypes>>,
     /// Types were turned on (`types: "ts7"`).
     types_enabled: AtomicBool,
+    /// Why types are on but no checker answers, for `get_type` to say.
+    types_unavailable: std::sync::OnceLock<String>,
     /// Texts the run told this analyzer about, for the TypeScript checker.
     type_texts: Arc<ts_api::FileTexts>,
     /// The rules given to `entryPoints(lang, { rules })`.
@@ -261,6 +263,7 @@ impl AccurateAnalyzer {
             module_paths: RwLock::new(HashMap::new()),
             types: std::sync::OnceLock::new(),
             types_enabled: AtomicBool::new(false),
+            types_unavailable: std::sync::OnceLock::new(),
             type_texts: Default::default(),
             entry_point_rules: Default::default(),
             package_exports: Default::default(),
@@ -1811,6 +1814,14 @@ impl AccurateAnalyzer {
         range: ByteRange,
     ) -> SemanticResult<Option<String>> {
         let Some(types) = self.types() else {
+            // Types were asked for and cannot be answered: an empty answer
+            // would read as "no type", and a codemod might act on it.
+            if let Some(reason) = self.types_unavailable.get() {
+                return Err(language_core::SemanticError::Unsupported {
+                    operation: "typeOf".to_string(),
+                    reason: reason.clone(),
+                });
+            }
             return Ok(None);
         };
         Ok(types.type_at(&self.canonical_path(file_path), content, range))
@@ -1827,23 +1838,31 @@ impl AccurateAnalyzer {
         self.types
             .get_or_init(|| {
                 let enabled = self.types_enabled.load(Ordering::Relaxed);
-                match TsTypes::discover(&self.workspace_root, enabled, Arc::clone(&self.type_texts)) {
+                match TsTypes::discover(&self.workspace_root, enabled, Arc::clone(&self.type_texts))
+                {
                     Ok(types) => Some(types),
                     Err(ts_api::NoChecker::Off) => None,
                     Err(ts_api::NoChecker::NotFound) => {
-                        log::warn!(
-                            "types: \"ts7\" is on but no TypeScript 7 checker was found: install \
-                             typescript@{}.x in the workspace or set CODEMOD_TS_API",
+                        let reason = format!(
+                            "no TypeScript 7 checker was found: install typescript@{}.x in the \
+                             target (npm install -D typescript@{}) or set CODEMOD_TS_API to its \
+                             tsc",
+                            ts_api::PINNED_VERSION,
                             ts_api::PINNED_VERSION
                         );
+                        log::warn!("types: {reason}");
+                        let _ = self.types_unavailable.set(reason);
                         None
                     }
                     Err(ts_api::NoChecker::WrongVersion { exe, version }) => {
-                        log::warn!(
-                            "types: {} is TypeScript {version}, this codemod speaks {}.x; types are off",
+                        let reason = format!(
+                            "{} is TypeScript {version}, and types need {}.x: install that \
+                             version in the target or set CODEMOD_TS_API to its tsc",
                             exe.display(),
                             ts_api::PINNED_VERSION
                         );
+                        log::warn!("types: {reason}");
+                        let _ = self.types_unavailable.set(reason);
                         None
                     }
                 }
@@ -3130,6 +3149,32 @@ console.log(x);
         } else {
             assert!(result.is_none());
         }
+    }
+
+    /// Types turned on with no checker to answer: typeOf says so instead of
+    /// answering nothing, which read as "no floating promises".
+    #[test]
+    fn types_on_without_a_checker_is_an_error() {
+        if std::env::var_os("CODEMOD_TS_API").is_some() {
+            return;
+        }
+        let workspace = create_test_workspace();
+        let analyzer = AccurateAnalyzer::new(workspace.path().to_path_buf());
+        analyzer.enable_types();
+        let file_path = workspace.path().join("utils.ts");
+        let content = fs::read_to_string(&file_path).unwrap();
+        let pi_pos = content.find("PI").unwrap() as u32;
+
+        let error = analyzer
+            .get_type(&file_path, &content, ByteRange::new(pi_pos, pi_pos + 2))
+            .unwrap_err();
+
+        let message = error.to_string();
+        assert!(
+            message.starts_with("typeOf: no TypeScript 7 checker was found"),
+            "{message}"
+        );
+        assert!(message.contains("CODEMOD_TS_API"), "{message}");
     }
 
     #[test]
