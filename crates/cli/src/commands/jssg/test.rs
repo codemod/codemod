@@ -161,9 +161,37 @@ fn default_test_directory(root: &Path) -> PathBuf {
     }
 }
 
-/// A workflow file (`workflow.ts`) rather than a transform or a callback.
+/// A 2.x workflow file rather than a transform or a callback.
+///
+/// Not by its name: 1.x packages (nodejs/userland-migrations) keep their
+/// transform in `src/workflow.ts` and test it with `jssg test`. A 2.x
+/// workflow imports `step` or `forEachFile` from `codemod/workflow`, which
+/// never loaded as a transform.
 fn is_workflow_file(path: &Path) -> bool {
-    path.file_stem().is_some_and(|stem| stem == "workflow")
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    text.split("import").skip(1).any(|import| {
+        let Some((clause, rest)) = import.split_once("from") else {
+            return false;
+        };
+        let module = rest.trim_start();
+        let from_workflow = [
+            "\"codemod/workflow\"",
+            "'codemod/workflow'",
+            "\"codemod:workflow\"",
+            "'codemod:workflow'",
+        ]
+        .iter()
+        .any(|name| module.starts_with(name));
+        let clause = clause.trim_start();
+        from_workflow
+            && !clause.starts_with("type ")
+            && clause.starts_with('{')
+            && clause
+                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                .any(|name| name == "step" || name == "forEachFile")
+    })
 }
 
 /// The language when neither `--language` nor a test config names one: the
@@ -912,7 +940,29 @@ mod tests {
             default_test_directory(root),
             std::path::Path::new("tests/fixtures")
         );
-        assert!(is_workflow_file(std::path::Path::new("src/workflow.ts")));
+        // By what it imports, not its name: 1.x packages keep their
+        // transform in src/workflow.ts.
+        let transform = root.join("src/workflow.ts");
+        std::fs::write(
+            &transform,
+            "import type { SgRoot } from \"codemod:ast-grep\";\nexport default function transform(root: SgRoot) { return null; }\n",
+        )
+        .unwrap();
+        assert!(!is_workflow_file(&transform));
+        let workflow = root.join("workflow.ts");
+        std::fs::write(
+            &workflow,
+            "import {\n  forEachFile,\n  step,\n} from \"codemod/workflow\";\nexport default async function main() {}\n",
+        )
+        .unwrap();
+        assert!(is_workflow_file(&workflow));
+        let callback = root.join("cb.ts");
+        std::fs::write(
+            &callback,
+            "import type { FileCallback } from \"codemod/workflow\";\nconst cb: FileCallback = () => {};\nexport default cb;\n",
+        )
+        .unwrap();
+        assert!(!is_workflow_file(&callback));
         assert!(!is_workflow_file(&script));
     }
     use std::path::{Path, PathBuf};

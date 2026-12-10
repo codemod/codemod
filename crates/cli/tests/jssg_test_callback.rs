@@ -215,6 +215,62 @@ fn params_are_refused_for_a_callback() {
     );
 }
 
+/// nodejs/userland-migrations recipes keep their 1.x transform in
+/// `src/workflow.ts` beside a 2.x `workflow.ts`, and test it with
+/// `jssg test -l typescript ./src/workflow.ts`. It runs as in 2.2.0; only
+/// the 2.x workflow is refused.
+#[test]
+fn a_transform_named_workflow_ts_is_tested_as_before() {
+    let dir = TempDir::new().unwrap();
+    write(
+        dir.path(),
+        "codemod.yaml",
+        "schema_version: \"1.0\"\nname: \"@nodejs/x\"\nversion: 1.0.0\nworkflow: workflow.yaml\n",
+    );
+    write(
+        dir.path(),
+        "src/workflow.ts",
+        r#"import type { SgRoot } from "@codemod.com/jssg-types/main";
+import type JS from "@codemod.com/jssg-types/langs/javascript";
+
+export default function transform(root: SgRoot<JS>): string | null {
+  const found = root.root().findAll({ rule: { pattern: "var $A = $B" } });
+  if (!found.length) return null;
+  return root.root().commitEdits(found.map((n) => n.replace(n.text().replace(/^var/, "let"))));
+}
+"#,
+    );
+    write(
+        dir.path(),
+        "workflow.ts",
+        "import { forEachFile, step } from \"codemod/workflow\";\nexport default async function main() {\n  await step(\"Run\", forEachFile(\"**/*.js\", (file) => file.text));\n}\n",
+    );
+    for case in ["one", "two"] {
+        write(
+            dir.path(),
+            &format!("tests/{case}/input.js"),
+            "var a = 1;\n",
+        );
+        write(
+            dir.path(),
+            &format!("tests/{case}/expected.js"),
+            "let a = 1;\n",
+        );
+    }
+
+    let output = jssg_test(dir.path(), &["./src/workflow.ts"]);
+    assert!(output.status.success(), "{}", text(&output));
+    assert!(text(&output).contains("2 passed"), "{}", text(&output));
+
+    let output = jssg_test(dir.path(), &["./workflow.ts"]);
+    assert!(!output.status.success());
+    assert!(
+        text(&output).contains("is a workflow, not a transform"),
+        "{}",
+        text(&output)
+    );
+}
+
 #[test]
 fn a_callback_run_without_the_flag_says_to_pass_it() {
     let dir = package();
