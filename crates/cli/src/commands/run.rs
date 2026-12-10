@@ -392,6 +392,7 @@ pub async fn handler(
             // the registry is not.
             trusted: butterflow_core::registry::is_local_source(&args.package),
             managed_git: args.start.managed_git,
+            compat: args.start.compat.as_deref().map(|mode| mode == "2.1"),
             skip_shard_steps: pro_dry_run_required,
             nested_observer: Some(run_telemetry.nested_observer(telemetry.clone())),
             allow_dirty: args.allow_dirty,

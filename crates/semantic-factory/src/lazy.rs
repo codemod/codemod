@@ -1,11 +1,12 @@
 //! Lazy-initialized semantic provider.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use language_core::{
-    ByteRange, DefinitionOptions, DefinitionResult, ProviderMode, ReferencesResult,
-    SemanticProvider, SemanticResult,
+    ByteRange, CallGraphOptions, CallGraphResult, DefinitionOptions, DefinitionResult, FlowOptions,
+    FlowResult, MutationOptions, MutationsResult, ProviderMode, ReferencesResult, SemanticProvider,
+    SemanticResult,
 };
 use vfs::VfsPath;
 
@@ -36,16 +37,22 @@ use crate::factory::SemanticFactory;
 /// // provider.get_definition(Path::new("test.ts"), ByteRange::new(0, 5));
 /// ```
 pub struct LazySemanticProvider {
-    inner: OnceLock<Option<Arc<dyn SemanticProvider>>>,
+    /// One provider per language family, each created on first use: a step
+    /// that looks up Python and TypeScript gets the Python provider for the
+    /// `.py` files and the OXC one for the `.ts` files.
+    inner: [OnceLock<Option<Arc<dyn SemanticProvider>>>; FAMILIES],
     config: SemanticConfig,
+    /// Set before the provider exists; handed to it when it is created.
+    entry_point_rules: std::sync::Mutex<Vec<language_core::EntryPointRule>>,
 }
 
 impl LazySemanticProvider {
     /// Create a new lazy semantic provider with the given configuration.
     pub fn new(config: SemanticConfig) -> Self {
         Self {
-            inner: OnceLock::new(),
+            inner: Default::default(),
             config,
+            entry_point_rules: Default::default(),
         }
     }
 
@@ -92,6 +99,15 @@ impl LazySemanticProvider {
         Self::new(SemanticConfig::workspace_scope(root))
     }
 
+    /// Workspace scope with a type source (`SemanticTypes::Ts7`: the
+    /// TypeScript 7 checker).
+    pub fn workspace_scope_with_types(
+        root: std::path::PathBuf,
+        types: crate::config::SemanticTypes,
+    ) -> Self {
+        Self::new(SemanticConfig::workspace_scope(root).with_types(types))
+    }
+
     /// Create a lazy provider with WorkspaceScope configuration and a custom virtual filesystem.
     ///
     /// # Arguments
@@ -113,9 +129,31 @@ impl LazySemanticProvider {
         if !SemanticFactory::supports_language(language) {
             return None;
         }
-        self.inner
-            .get_or_init(|| SemanticFactory::create(language, self.config.clone()))
+        self.inner[family(language)?]
+            .get_or_init(|| {
+                let provider = SemanticFactory::create(language, self.config.clone())?;
+                let rules = self
+                    .entry_point_rules
+                    .lock()
+                    .map(|r| r.clone())
+                    .unwrap_or_default();
+                if !rules.is_empty() {
+                    provider.set_entry_point_rules(rules);
+                }
+                Some(provider)
+            })
             .as_ref()
+    }
+
+    /// The providers created so far.
+    fn created(&self) -> impl Iterator<Item = &Arc<dyn SemanticProvider>> {
+        self.inner.iter().filter_map(|slot| slot.get()?.as_ref())
+    }
+
+    /// Whether any provider has been created yet.
+    #[cfg(test)]
+    fn initialized(&self) -> bool {
+        self.inner.iter().any(|slot| slot.get().is_some())
     }
 
     /// Detect language from file extension.
@@ -132,6 +170,7 @@ impl LazySemanticProvider {
             Some("jsx") => "jsx",
             Some("tsx") => "tsx",
             Some("py" | "pyi") => "python",
+            Some("rs") => "rust",
             Some("css") => "css",
             Some("html" | "htm") => "html",
             Some("json") => "json",
@@ -145,13 +184,36 @@ impl LazySemanticProvider {
 impl std::fmt::Debug for LazySemanticProvider {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LazySemanticProvider")
-            .field("initialized", &self.inner.get().is_some())
+            .field(
+                "initialized",
+                &self
+                    .inner
+                    .iter()
+                    .filter(|slot| slot.get().is_some())
+                    .count(),
+            )
             .field("config", &self.config)
             .finish()
     }
 }
 
 impl SemanticProvider for LazySemanticProvider {
+    fn prepare(&self, files: &[PathBuf]) {
+        let mut by_language: Vec<(&'static str, Vec<PathBuf>)> = Vec::new();
+        for file in files {
+            let lang = Self::detect_language(file);
+            match by_language.iter_mut().find(|(l, _)| *l == lang) {
+                Some((_, group)) => group.push(file.clone()),
+                None => by_language.push((lang, vec![file.clone()])),
+            }
+        }
+        for (lang, group) in by_language {
+            if let Some(provider) = self.get_or_init(lang) {
+                provider.prepare(&group);
+            }
+        }
+    }
+
     fn get_definition(
         &self,
         file_path: &Path,
@@ -185,12 +247,158 @@ impl SemanticProvider for LazySemanticProvider {
         }
     }
 
+    fn get_data_flow(
+        &self,
+        file_path: &Path,
+        range: ByteRange,
+        options: FlowOptions,
+    ) -> SemanticResult<FlowResult> {
+        let lang = Self::detect_language(file_path);
+        match self.get_or_init(lang) {
+            Some(provider) => provider.get_data_flow(file_path, range, options),
+            None => Ok(FlowResult::default()), // Unsupported language
+        }
+    }
+
+    fn get_call_graph(
+        &self,
+        file_path: &Path,
+        range: ByteRange,
+        options: CallGraphOptions,
+    ) -> SemanticResult<CallGraphResult> {
+        let lang = Self::detect_language(file_path);
+        match self.get_or_init(lang) {
+            Some(provider) => provider.get_call_graph(file_path, range, options),
+            None => Ok(CallGraphResult::default()), // Unsupported language
+        }
+    }
+
+    fn get_mutations(
+        &self,
+        file_path: &Path,
+        range: ByteRange,
+        options: MutationOptions,
+    ) -> SemanticResult<MutationsResult> {
+        let lang = Self::detect_language(file_path);
+        match self.get_or_init(lang) {
+            Some(provider) => provider.get_mutations(file_path, range, options),
+            None => Ok(MutationsResult::default()), // Unsupported language
+        }
+    }
+
+    fn set_entry_point_rules(&self, rules: Vec<language_core::EntryPointRule>) {
+        for provider in self.created() {
+            provider.set_entry_point_rules(rules.clone());
+        }
+        if let Ok(mut kept) = self.entry_point_rules.lock() {
+            *kept = rules;
+        }
+    }
+
+    fn entry_point_rules(&self) -> Vec<language_core::EntryPointRule> {
+        self.entry_point_rules
+            .lock()
+            .map(|kept| kept.clone())
+            .unwrap_or_default()
+    }
+
+    fn get_entry_points(
+        &self,
+        file_path: &Path,
+        range: ByteRange,
+    ) -> SemanticResult<Vec<language_core::EntryPoint>> {
+        match self.get_or_init(Self::detect_language(file_path)) {
+            Some(provider) => provider.get_entry_points(file_path, range),
+            None => Err(unsupported_language("entryPoints", file_path)),
+        }
+    }
+
+    fn list_entry_points(
+        &self,
+        language: &str,
+    ) -> SemanticResult<Vec<language_core::FunctionEntryPoints>> {
+        match self.get_or_init(language) {
+            Some(provider) => provider.list_entry_points(language),
+            None => Err(language_core::SemanticError::Unsupported {
+                operation: "entryPoints".to_string(),
+                reason: format!("{language} has no semantic analysis"),
+            }),
+        }
+    }
+
+    fn resolve_module(
+        &self,
+        from_file: &Path,
+        specifier: &str,
+    ) -> SemanticResult<Option<std::path::PathBuf>> {
+        match self.get_or_init(Self::detect_language(from_file)) {
+            Some(provider) => provider.resolve_module(from_file, specifier),
+            None => Err(unsupported_language("resolveModule", from_file)),
+        }
+    }
+
+    fn resolve_export(
+        &self,
+        module_path: &Path,
+        export_name: &str,
+    ) -> SemanticResult<Option<language_core::DefinitionResult>> {
+        match self.get_or_init(Self::detect_language(module_path)) {
+            Some(provider) => provider.resolve_export(module_path, export_name),
+            None => Err(unsupported_language("resolveExport", module_path)),
+        }
+    }
+
+    fn specifier_for(
+        &self,
+        from_file: &Path,
+        target: &Path,
+        options: &language_core::SpecifierOptions,
+    ) -> SemanticResult<Option<String>> {
+        match self.get_or_init(Self::detect_language(from_file)) {
+            Some(provider) => provider.specifier_for(from_file, target, options),
+            None => Err(unsupported_language("specifierFor", from_file)),
+        }
+    }
+
+    fn importers(&self, target: &Path) -> SemanticResult<language_core::ImportersResult> {
+        // CSS modules and JSON have no provider of their own, but JavaScript
+        // imports them. Use that provider even if Python or Rust ran first.
+        match self
+            .get_or_init(Self::detect_language(target))
+            .or_else(|| self.get_or_init("typescript"))
+        {
+            Some(provider) => provider.importers(target),
+            None => Ok(language_core::ImportersResult::default()),
+        }
+    }
+
+    fn imports(&self, file: &Path) -> SemanticResult<Vec<language_core::Import>> {
+        match self.get_or_init(Self::detect_language(file)) {
+            Some(provider) => provider.imports(file),
+            // A module no provider analyzes (a CSS module, JSON) imports no
+            // workspace modules: no edges, so a crawl of the graph walks on.
+            None => Ok(Vec::new()),
+        }
+    }
+
+    fn public_specifiers(&self, file: &Path) -> SemanticResult<Vec<String>> {
+        match self.get_or_init(Self::detect_language(file)) {
+            Some(provider) => provider.public_specifiers(file),
+            None => Err(unsupported_language("publicSpecifiers", file)),
+        }
+    }
+
     fn notify_file_processed(&self, file_path: &Path, content: &str) -> SemanticResult<()> {
         let lang = Self::detect_language(file_path);
         match self.get_or_init(lang) {
             Some(provider) => provider.notify_file_processed(file_path, content),
             None => Ok(()), // Unsupported language - no-op
         }
+    }
+
+    fn snapshot_content(&self, file_path: &Path) -> Option<std::sync::Arc<str>> {
+        self.get_or_init(Self::detect_language(file_path))?
+            .snapshot_content(file_path)
     }
 
     fn supports_language(&self, lang: &str) -> bool {
@@ -206,10 +414,33 @@ impl SemanticProvider for LazySemanticProvider {
     }
 }
 
+/// Language families with a provider of their own. JavaScript and its
+/// dialects share one: a `.ts` file imports `.js` and `.tsx` ones.
+const FAMILIES: usize = 3;
+
+fn family(language: &str) -> Option<usize> {
+    match language.to_lowercase().as_str() {
+        "javascript" | "typescript" | "js" | "ts" | "jsx" | "tsx" | "mjs" | "cjs" => Some(0),
+        "python" | "py" => Some(1),
+        "rust" | "rs" => Some(2),
+        _ => None,
+    }
+}
+
 // Implement Send + Sync for LazySemanticProvider
 // OnceLock is already Send + Sync, and Arc<dyn SemanticProvider> is Send + Sync
 unsafe impl Send for LazySemanticProvider {}
 unsafe impl Sync for LazySemanticProvider {}
+
+fn unsupported_language(operation: &str, path: &Path) -> language_core::SemanticError {
+    language_core::SemanticError::Unsupported {
+        operation: operation.to_string(),
+        reason: format!(
+            "no semantic provider handles {} (JavaScript, TypeScript and Python are supported)",
+            path.display()
+        ),
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -220,7 +451,7 @@ mod tests {
     #[test]
     fn test_lazy_provider_not_initialized_until_use() {
         let provider = LazySemanticProvider::file_scope();
-        assert!(provider.inner.get().is_none());
+        assert!(!provider.initialized());
     }
 
     #[test]
@@ -232,7 +463,7 @@ mod tests {
         let provider = LazySemanticProvider::file_scope();
 
         // Not initialized yet
-        assert!(provider.inner.get().is_none());
+        assert!(!provider.initialized());
 
         // Trigger initialization
         let _ = provider.get_definition(
@@ -242,7 +473,7 @@ mod tests {
         );
 
         // Now initialized
-        assert!(provider.inner.get().is_some());
+        assert!(provider.initialized());
     }
 
     #[test]
@@ -326,7 +557,7 @@ mod tests {
         let provider = LazySemanticProvider::file_scope();
 
         // Not initialized yet
-        assert!(provider.inner.get().is_none());
+        assert!(!provider.initialized());
 
         // Trigger initialization with Python file
         let _ = provider.get_definition(
@@ -336,7 +567,7 @@ mod tests {
         );
 
         // Now initialized
-        assert!(provider.inner.get().is_some());
+        assert!(provider.initialized());
     }
 
     #[test]
@@ -353,13 +584,38 @@ mod tests {
         let result = provider.notify_file_processed(&json_path, r#"{"key": "value"}"#);
         assert!(result.is_ok());
         // OnceLock should NOT be initialized
-        assert!(provider.inner.get().is_none());
+        assert!(!provider.initialized());
 
         // Now process a supported file — should initialize the provider
         let result =
             provider.get_definition(&ts_path, ByteRange::new(6, 7), DefinitionOptions::default());
         assert!(result.is_ok());
         // OnceLock should now be initialized
-        assert!(provider.inner.get().is_some());
+        assert!(provider.initialized());
+    }
+
+    #[test]
+    fn each_language_gets_its_own_provider_whichever_comes_first() {
+        let dir = TempDir::new().unwrap();
+        let py = dir.path().join("a.py");
+        let ts = dir.path().join("b.ts");
+        fs::write(&py, "x = 1").unwrap();
+        fs::write(&ts, "const x = 1;").unwrap();
+
+        let provider = LazySemanticProvider::file_scope();
+        provider.notify_file_processed(&py, "x = 1").unwrap();
+        provider.notify_file_processed(&ts, "const x = 1;").unwrap();
+
+        let python = provider.get_or_init("python").unwrap();
+        assert!(python.supports_language("python"));
+        assert!(!python.supports_language("typescript"));
+        let typescript = provider.get_or_init("typescript").unwrap();
+        assert!(typescript.supports_language("typescript"));
+        assert!(!typescript.supports_language("python"));
+        // The JavaScript dialects share one provider.
+        assert!(Arc::ptr_eq(
+            typescript,
+            provider.get_or_init("javascript").unwrap()
+        ));
     }
 }

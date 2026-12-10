@@ -101,6 +101,12 @@ pub struct StartFlags {
     /// Let branch, commit and pull request steps change the git repository (experimental)
     #[arg(long)]
     pub managed_git: bool,
+
+    /// Run in 2.1 compatibility mode (`2.1`) or not (`off`). By default a
+    /// package runs in it when its codemod.yaml doesn't declare
+    /// `engine: "2.2"`, and a workflow.yaml always does
+    #[arg(long, value_name = "MODE", value_parser = ["2.1", "off"])]
+    pub compat: Option<String>,
 }
 
 /// What `--approve` alone stands for: every approval.
@@ -225,6 +231,7 @@ impl RunFlags {
             approve_ids: Vec::new(),
             trusted: false,
             managed_git: false,
+            compat: None,
             skip_shard_steps: false,
             nested_observer: None,
             launcher: crate::launcher::enabled(self),
@@ -267,6 +274,9 @@ pub struct ExecSettings {
     pub trusted: bool,
     /// Let `branch`, `commit` and `pullRequest` steps touch git.
     pub managed_git: bool,
+    /// `--compat`: 2.1 compatibility mode for every package (`Some(true)`),
+    /// none (`Some(false)`), or as each package declares.
+    pub compat: Option<bool>,
     pub skip_shard_steps: bool,
     pub nested_observer:
         Option<Arc<dyn butterflow_core::nested_codemod_run::NestedCodemodRunObserver>>,
@@ -792,6 +802,7 @@ pub(crate) fn engine_with(
         registry: settings.registry.clone(),
         install_skill: settings.install_skill.clone(),
         managed_git: settings.managed_git,
+        compat: settings.compat,
         agent: settings.agent.clone(),
         skip_shard_steps: settings.skip_shard_steps,
         nested_observer: settings.nested_observer.clone(),
@@ -1061,6 +1072,10 @@ impl crate::journal::Stamped for Renderer {
         };
         match event {
             Event::Experimental { api } => self.line(crate::experimental_notice(&api)),
+            Event::Deprecated { api, instead } => {
+                self.line(crate::deprecated_notice(&api, &instead))
+            }
+            Event::Compat { package } => self.line(crate::compat_notice(&package)),
             // A dry run is not saved, so its id names nothing to look up.
             Event::RunStarted { dry_run: true, .. } => self.line(format!(
                 "{} {}",
@@ -1347,6 +1362,16 @@ impl Interaction for TerminalInteraction {
 
     fn approve(&self, approval: &Approval) -> Decision {
         self.prompt(approval, None)
+    }
+
+    fn choose(&self, _ask: &Ask, message: &str, options: &[String]) -> Option<String> {
+        if !self.interactive {
+            return None;
+        }
+        let _guard = self.prompt_lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.renderer
+            .suspend(|| inquire::Select::new(message, options.to_vec()).prompt())
+            .ok()
     }
 
     fn choose_agent(&self, choices: &[AgentChoice]) -> Option<String> {

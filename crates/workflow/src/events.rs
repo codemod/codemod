@@ -97,6 +97,19 @@ pub enum Event {
     Experimental {
         api: String,
     },
+    /// The first use in the run of an API deprecated in 2.x, and what to
+    /// use instead. It keeps working.
+    Deprecated {
+        api: String,
+        instead: String,
+    },
+    /// The package runs in 2.1 compatibility mode: it was written before
+    /// 2.2 (no `engine: "2.2"` in its codemod.yaml, or a workflow.yaml).
+    /// Once per package in a run.
+    Compat {
+        /// The package's name, or its directory.
+        package: String,
+    },
     RunStarted {
         run_id: String,
         workflow: PathBuf,

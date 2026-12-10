@@ -1078,6 +1078,8 @@ impl Redactor {
                     .collect(),
             },
             event @ (Event::Experimental { .. }
+            | Event::Deprecated { .. }
+            | Event::Compat { .. }
             | Event::StepProgress { .. }
             | Event::QuestionClosed { .. }) => event,
         }

@@ -1,0 +1,215 @@
+//! Which packages run in Codemod 2.1 compatibility mode: those written
+//! before 2.2. A package says it is written for 2.2 with `engine: "2.2"`
+//! in its codemod.yaml (`codemod init` writes it; `codemod workflow
+//! upgrade` writes it once nothing is left to do by hand). Anything else
+//! a run, `jssg run` or `jssg test` is given keeps 2.1's behavior: see
+//! `codemod_sandbox::api_compat`.
+
+use std::collections::HashSet;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use crate::events::{Event, EventSink};
+
+/// The engine API a package declares with `engine:` in its codemod.yaml
+/// to run without compatibility mode.
+pub const ENGINE: &str = "2.2";
+
+/// What a package's codemod.yaml says, as far as compatibility goes.
+struct Manifest {
+    name: Option<String>,
+    engine: Option<String>,
+    /// `workflow:`, or the default (or first) of `workflows:`.
+    workflow: Option<String>,
+}
+
+fn manifest(package_dir: &Path) -> Option<Manifest> {
+    let text = std::fs::read_to_string(package_dir.join("codemod.yaml")).ok()?;
+    let yaml: serde_yaml::Value = serde_yaml::from_str(&text).unwrap_or_default();
+    let field = |key: &str| match yaml.get(key) {
+        Some(serde_yaml::Value::String(text)) => Some(text.clone()),
+        Some(serde_yaml::Value::Number(number)) => Some(number.to_string()),
+        _ => None,
+    };
+    let listed = yaml
+        .get("workflows")
+        .and_then(serde_yaml::Value::as_sequence)
+        .and_then(|entries| {
+            entries
+                .iter()
+                .find(|entry| {
+                    entry.get("default").and_then(serde_yaml::Value::as_bool) == Some(true)
+                })
+                .or_else(|| entries.first())
+        })
+        .and_then(|entry| entry.get("path"))
+        .and_then(serde_yaml::Value::as_str)
+        .map(str::to_string);
+    Some(Manifest {
+        name: field("name"),
+        engine: field("engine"),
+        workflow: field("workflow").or(listed),
+    })
+}
+
+/// `engine` names 2.2 or later (`"2.2"`, `"2.2.0"`, `"3"`).
+pub fn is_current(engine: &str) -> bool {
+    let mut parts = engine
+        .trim()
+        .trim_start_matches(['^', '~', '>', '=', 'v'])
+        .split('.')
+        .map(|part| part.trim().parse::<u64>().ok());
+    match (parts.next().flatten(), parts.next().flatten()) {
+        (Some(major), _) if major > 2 => true,
+        (Some(2), Some(minor)) => minor >= 2,
+        _ => false,
+    }
+}
+
+/// Whether the package at `package_dir` runs `workflow_path` in 2.1
+/// compatibility mode: a workflow.yaml always does; a workflow.ts does
+/// when its codemod.yaml has no `engine`, or one below 2.2, or when it has
+/// no codemod.yaml to say so (2.1's tutorials wrote none).
+pub fn package_wants_compat(workflow_path: &Path, package_dir: &Path) -> bool {
+    if !crate::engine::is_typescript(workflow_path) {
+        return true;
+    }
+    match manifest(package_dir) {
+        None => true,
+        Some(manifest) => !manifest.engine.as_deref().is_some_and(is_current),
+    }
+}
+
+/// Whether `codemod jssg run` or `jssg test` runs the transform at
+/// `script` in 2.1 compatibility mode: when no codemod.yaml is found from
+/// its directory up (within its repository), when that package's workflow
+/// is a workflow.yaml, or when it doesn't declare `engine: "2.2"`.
+pub fn script_wants_compat(script: &Path) -> bool {
+    let start = std::fs::canonicalize(script).unwrap_or_else(|_| script.to_path_buf());
+    for dir in start.ancestors().skip(1) {
+        if let Some(manifest) = manifest(dir) {
+            let yaml_workflow = match manifest.workflow.as_deref() {
+                Some(workflow) => !crate::engine::is_typescript(Path::new(workflow)),
+                None => {
+                    !dir.join("workflow.ts").is_file() && !dir.join("src/workflow.ts").is_file()
+                }
+            };
+            return yaml_workflow || !manifest.engine.as_deref().is_some_and(is_current);
+        }
+        if dir.join(".git").exists() {
+            break;
+        }
+    }
+    true
+}
+
+/// How the compatibility notice names the transform at `script`: its
+/// package's name, or the script.
+pub fn script_package_name(script: &Path) -> String {
+    let start = std::fs::canonicalize(script).unwrap_or_else(|_| script.to_path_buf());
+    for dir in start.ancestors().skip(1) {
+        if let Some(manifest) = manifest(dir) {
+            return manifest.name.unwrap_or_else(|| dir.display().to_string());
+        }
+        if dir.join(".git").exists() {
+            break;
+        }
+    }
+    script.display().to_string()
+}
+
+/// How the compatibility notice names the package: its name, or its
+/// directory.
+pub fn package_name(package_dir: &Path) -> String {
+    manifest(package_dir)
+        .and_then(|manifest| manifest.name)
+        .unwrap_or_else(|| package_dir.display().to_string())
+}
+
+/// Whether a run's (or a nested codemod's) package runs in compatibility
+/// mode: `forced` (`--compat`), or as the package says. Says so with a
+/// `compat` event, once per package in the run (`seen` is the run's
+/// notices).
+pub(crate) fn decide(
+    forced: Option<bool>,
+    workflow_path: &Path,
+    package_dir: &Path,
+    events: &Arc<dyn EventSink>,
+    seen: &Arc<Mutex<HashSet<String>>>,
+) -> bool {
+    let compat = forced.unwrap_or_else(|| package_wants_compat(workflow_path, package_dir));
+    if compat {
+        let package = package_name(package_dir);
+        let first = seen
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(format!("compat:{package}"));
+        if first {
+            events.emit(Event::Compat { package });
+        }
+    }
+    compat
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn engine_versions_from_2_2_are_current() {
+        for current in ["2.2", "2.2.0", "2.10", "3", "^2.2"] {
+            assert!(is_current(current), "{current}");
+        }
+        for older in ["2.1", "2.1.9", "2", "1.18", "next", ""] {
+            assert!(!is_current(older), "{older}");
+        }
+    }
+
+    #[test]
+    fn packages_written_before_2_2_run_in_compatibility_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let ts = dir.path().join("workflow.ts");
+        let yaml = dir.path().join("workflow.yaml");
+        // A workflow.ts alone can't say it is 2.2's.
+        assert!(package_wants_compat(&ts, dir.path()));
+        assert!(package_wants_compat(&yaml, dir.path()));
+        std::fs::write(dir.path().join("codemod.yaml"), "name: a\n").unwrap();
+        assert!(package_wants_compat(&ts, dir.path()));
+        std::fs::write(
+            dir.path().join("codemod.yaml"),
+            "name: a\nengine: \"2.1\"\n",
+        )
+        .unwrap();
+        assert!(package_wants_compat(&ts, dir.path()));
+        std::fs::write(
+            dir.path().join("codemod.yaml"),
+            "name: a\nengine: \"2.2\"\n",
+        )
+        .unwrap();
+        assert!(!package_wants_compat(&ts, dir.path()));
+        assert!(package_wants_compat(&yaml, dir.path()));
+        assert_eq!(package_name(dir.path()), "a");
+    }
+
+    #[test]
+    fn a_transform_without_a_2_2_package_runs_in_compatibility_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(".git")).unwrap();
+        let script = dir.path().join("src/codemod.ts");
+        std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+        std::fs::write(&script, "").unwrap();
+        assert!(script_wants_compat(&script));
+        std::fs::write(
+            dir.path().join("codemod.yaml"),
+            "name: a\nworkflow: workflow.yaml\nengine: \"2.2\"\n",
+        )
+        .unwrap();
+        assert!(script_wants_compat(&script));
+        std::fs::write(
+            dir.path().join("codemod.yaml"),
+            "name: a\nworkflow: workflow.ts\nengine: \"2.2\"\n",
+        )
+        .unwrap();
+        assert!(!script_wants_compat(&script));
+    }
+}

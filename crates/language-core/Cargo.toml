@@ -6,10 +6,9 @@ description = "Core traits and types for semantic analysis providers"
 
 [dependencies]
 thiserror = { workspace = true }
-serde = { workspace = true, features = ["derive"] }
+serde = { workspace = true, features = ["derive", "rc"] }
 vfs = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
-
 

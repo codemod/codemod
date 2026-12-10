@@ -420,6 +420,10 @@ A run is unattended when you pass `--no-interactive`, when there is no terminal 
   Let `branch`, `commit` and `pullRequest` steps (or `branch_name`, `commit` and `pull_request` in `workflow.yaml`) change the repository. Without it, those steps are recorded as skipped.
 </ResponseField>
 
+<ResponseField name="--compat <2.1|off>" type="string">
+  Run every package in 2.1 [compatibility mode](/community/workflows/upgrade-from-1x#compatibility-mode) (`2.1`), or none (`off`). Without it, a package runs in it unless its `codemod.yaml` says `engine: "2.2"`; a `workflow.yaml` always does. `jssg run` and `jssg test` take it too.
+</ResponseField>
+
 <ResponseField name="--format <text|jsonl>" type="string">
   `jsonl` prints one JSON object per engine event (`run_started`, `step_started`, `step_progress`, `step_log`, `step_retrying`, `step_finished`, `run_finished`, ...) on stdout. `run_finished` has the run's `status`, its `error`, `failed_files` (how many files failed in all), and `partial_steps`: each step some files failed in, with its `position`, `label`, `failed_files` and `files` (how many it ran on).
 
@@ -437,7 +441,7 @@ A run is unattended when you pass `--no-interactive`, when there is no terminal 
 
   In text format, a run that returned something ends with `Output: <JSON>`, cut at 200 characters.
 
-  Experimental API notices go to stderr in text mode and appear as `experimental` events with an `api` field in JSONL mode. They are not part of `output`.
+  Experimental API notices go to stderr in text mode and appear as `experimental` events with an `api` field in JSONL mode. Deprecated API notices do the same, as `deprecated` events with `api` and `instead`, and so does the compatibility mode notice, as a `compat` event with `package`. They are not part of `output`.
 </ResponseField>
 
 <ResponseField name="--control stdio" type="string">

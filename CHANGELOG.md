@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.2.0] - Unreleased
+
+- *(workflow)* Packages written before 2.2 run in 2.1 compatibility mode: a package without `engine: "2.2"` in codemod.yaml (or without a codemod.yaml), every workflow.yaml, and a transform `jssg run`/`jssg test` finds no 2.2 package for keep 2.1's overlapping edits (first wins), unchecked writes, `node.definition()`/`references()` and file-scoped lookups, with one notice per run (`compat` event in JSONL). `--compat 2.1|off` overrides it. `codemod workflow upgrade` moves a package to the 2.2 API and writes the marker; `codemod init` writes it for new packages. The breaking changes below apply in 2.2 mode only.
+- *(jssg)* New experimental `codemod/semantic` module (CLI only): `symbols`, `dataflow`, `callGraph`, `types`, `entryPoints`, `lookup`, `join` and `crawl` for JavaScript, TypeScript, Python and Rust, plus `mutations`, `resolveExport`, `publicSpecifiers` and `hasTopLevelEffects`.
+- *(jssg)* **Breaking:** `generate` moves to `codemod/ai` and the `codemod/llm` export is removed (importing it in a workflow is a build error naming `codemod/ai`). `createFile` / `moveFile` / `deleteFile` in `codemod/files` return changes for `commitChanges` (experimental; `files.create` is deprecated). `codemod/main` and `codemod/langs/*` are deprecated aliases with a one-time notice. `codemod workflow upgrade` moves the imports.
+- *(ast-grep)* **Breaking:** `commitEdits` throws when two edits overlap (the first no longer wins silently; an insert made after a replace at the same place overlaps it, as in 2.1), and `file.write()`, `root.write()` and a transform's returned text fail that file when they add a syntax error. Skip matches inside another match (`.inside()`), use a `codemod/ast-edit` template hole, or pass `{ overlaps: "first-wins" }` / `{ check: false }` for the old behavior.
+- *(workflow)* `commitChanges(changes)` (experimental): edits in any file plus `createFile` / `moveFile` / `deleteFile` from `codemod/files`, all or nothing; every callback's commits merge at the end of the step, and a real clash fails both callbacks.
+- *(workflow)* **Breaking:** `forEachFile`'s `semanticAnalysis` (and YAML `semantic_analysis`) is ignored, with a warning: lookups always see the whole target, lazily. `root` is now `symbols(lang, { root })`, `entryPoints` rules are `entryPoints(lang, { rules })`, and importing `types` turns the TypeScript 7 checker on.
+- *(testing)* **Breaking:** `runCallback` no longer takes `semanticAnalysis`, which lookups ignored as they do `forEachFile`'s.
+- *(jssg)* `crawl()` throws past 10,000 steps, naming the limit and the start node; `maxSteps` raises the limit and `maxDepth` stops early. `typeOf` answers no type when part of the type is unknown (`Unknown`, `Any`); `typeOf.get(node, { partial: true })` returns it as is.
+- *(jssg)* Typed `crawl(callees)` and `callers` run about 2.5x faster: files a semantic answer points into are parsed once per run instead of once per call, and each crawl level's files open in the TypeScript checker together. Answers are unchanged.
+- *(jssg)* Rust semantic analysis (experimental) is open source: `callGraph`, `dataflow`, `symbols`, `types` and `entryPoints` answer `"rust"` through rust-analyzer in every CLI build, as JavaScript, TypeScript and Python do.
+- *(ast-edit)* New experimental `codemod/ast-edit`: templates for every engine language, taking nodes built with `root.builder` (2.1.0) wherever they take text, nested edits that compose, list- and comment-aware `replace`/`remove`/`insertBefore`/`insertAfter`, and `ensureImport` for JavaScript, TypeScript, Python and Rust. `root.edited(edits)` reparses without touching `root`.
+
 ## [codemod-cli@2.1.2] - 2026-12-08
 
 ### 🚀 Features

@@ -24,6 +24,7 @@ struct BufferedRuntimeEvents {
     order: Vec<String>,
     entries: HashMap<String, Vec<String>>,
     experimental: Vec<&'static str>,
+    deprecated: Vec<&'static str>,
 }
 
 #[derive(Clone)]
@@ -64,6 +65,12 @@ impl RuntimeEventOutput {
                     eprintln!("{}", crate::experimental_notice(api));
                 }
             }
+            for api in events.deprecated.drain(..) {
+                let hint = codemod_sandbox::sandbox::runtime_module::deprecation_hint(api);
+                if let (true, Some(instead)) = (seen.insert(api), hint) {
+                    eprintln!("{}", crate::deprecated_notice(api, instead));
+                }
+            }
         }
         for (title, lines) in buffer.drain() {
             self.write("");
@@ -98,6 +105,14 @@ impl RuntimeEventBuffer {
                 if let Ok(mut buffer) = entries.lock() {
                     if !buffer.experimental.contains(&api) {
                         buffer.experimental.push(api);
+                    }
+                }
+                return;
+            }
+            if let RuntimeEventKind::Deprecated(api) = event.kind {
+                if let Ok(mut buffer) = entries.lock() {
+                    if !buffer.deprecated.contains(&api) {
+                        buffer.deprecated.push(api);
                     }
                 }
                 return;
@@ -143,6 +158,21 @@ impl RuntimeEventBuffer {
     }
 }
 
+/// Whether the transform at `script` runs in 2.1 compatibility mode: as
+/// `--compat` says, or as its package declares (see
+/// `codemod_workflow::api_compat`). Says so on stderr when it does.
+pub(crate) fn compat_mode(flag: Option<&str>, script: &Path) -> bool {
+    let compat = match flag {
+        Some(mode) => mode == "2.1",
+        None => codemod_workflow::api_compat::script_wants_compat(script),
+    };
+    if compat {
+        let package = codemod_workflow::api_compat::script_package_name(script);
+        eprintln!("{}", crate::compat_notice(&package));
+    }
+    compat
+}
+
 fn display_path_title(path: &Path, base: Option<&Path>) -> String {
     base.and_then(|base| path.strip_prefix(base).ok())
         .unwrap_or(path)
@@ -158,7 +188,9 @@ fn format_runtime_event_log(event: &RuntimeEvent) -> Option<String> {
     let prefix = match event.kind {
         RuntimeEventKind::Progress => "[progress]",
         RuntimeEventKind::Warn => "[warn]",
-        RuntimeEventKind::SetCurrentUnit | RuntimeEventKind::Experimental(_) => return None,
+        RuntimeEventKind::SetCurrentUnit
+        | RuntimeEventKind::Experimental(_)
+        | RuntimeEventKind::Deprecated(_) => return None,
     };
 
     let mut message = format!("{prefix} {}", event.message);

@@ -62,13 +62,26 @@ export const events: Event[] = [
     "ts": "2026-01-01T00:00:00+00:00"
   },
   {
+    "event": "deprecated",
+    "api": "files.create",
+    "instead": "commitChanges([createFile(path, text)])",
+    "seq": 2,
+    "ts": "2026-01-01T00:00:00+00:00"
+  },
+  {
+    "event": "compat",
+    "package": "@org/legacy-codemod",
+    "seq": 3,
+    "ts": "2026-01-01T00:00:00+00:00"
+  },
+  {
     "event": "step_started",
     "position": 0,
     "step": "0",
     "parent": null,
     "label": "Replace",
     "kind": "forEachFile",
-    "seq": 2,
+    "seq": 4,
     "ts": "2026-01-01T00:00:00+00:00"
   },
   {
@@ -78,7 +91,7 @@ export const events: Event[] = [
     "parent": null,
     "label": "Find",
     "kind": null,
-    "seq": 3,
+    "seq": 5,
     "ts": "2026-01-01T00:00:00+00:00"
   },
   {
@@ -88,7 +101,7 @@ export const events: Event[] = [
     "parent": null,
     "processed": 1,
     "total": 2,
-    "seq": 4,
+    "seq": 6,
     "ts": "2026-01-01T00:00:00+00:00"
   },
   {
@@ -97,14 +110,14 @@ export const events: Event[] = [
     "step": "2/0",
     "parent": "2",
     "line": "src/a.ts",
-    "seq": 5,
+    "seq": 7,
     "ts": "2026-01-01T00:00:00+00:00"
   },
   {
     "event": "run_log",
     "line": "from the body",
     "step": null,
-    "seq": 6,
+    "seq": 8,
     "ts": "2026-01-01T00:00:00+00:00"
   },
   {
@@ -118,7 +131,7 @@ export const events: Event[] = [
       "text": "Done.",
       "delta": false
     },
-    "seq": 7,
+    "seq": 9,
     "ts": "2026-01-01T00:00:00+00:00"
   },
   {
@@ -130,7 +143,7 @@ export const events: Event[] = [
     "attempt": 1,
     "attempts": 3,
     "error": "boom",
-    "seq": 8,
+    "seq": 10,
     "ts": "2026-01-01T00:00:00+00:00"
   },
   {
@@ -142,7 +155,7 @@ export const events: Event[] = [
     "diff": "--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-var a = 1;\n+let a = 1;\n",
     "additions": 1,
     "deletions": 1,
-    "seq": 9,
+    "seq": 11,
     "ts": "2026-01-01T00:00:00+00:00"
   },
   {
@@ -158,7 +171,7 @@ export const events: Event[] = [
       "bytes": 300000,
       "limit": 262144
     },
-    "seq": 10,
+    "seq": 12,
     "ts": "2026-01-01T00:00:00+00:00"
   },
   {
@@ -171,7 +184,7 @@ export const events: Event[] = [
     "status": "partial",
     "error": "1 of 2 files failed",
     "duration_ms": 12,
-    "seq": 11,
+    "seq": 13,
     "ts": "2026-01-01T00:00:00+00:00"
   },
   {
@@ -184,7 +197,7 @@ export const events: Event[] = [
       "kind": "manual",
       "message": "Ship it?"
     },
-    "seq": 12,
+    "seq": 14,
     "ts": "2026-01-01T00:00:00+00:00"
   },
   {
@@ -198,7 +211,7 @@ export const events: Event[] = [
       "path": "/work/app",
       "notARepository": false
     },
-    "seq": 13,
+    "seq": 15,
     "ts": "2026-01-01T00:00:00+00:00"
   },
   {
@@ -214,7 +227,7 @@ export const events: Event[] = [
         "available": true
       }
     ],
-    "seq": 14,
+    "seq": 16,
     "ts": "2026-01-01T00:00:00+00:00"
   },
   {
@@ -222,7 +235,7 @@ export const events: Event[] = [
     "id": "approval:1",
     "answer": "approved",
     "by": "answer",
-    "seq": 15,
+    "seq": 17,
     "ts": "2026-01-01T00:00:00+00:00"
   },
   {
@@ -230,14 +243,14 @@ export const events: Event[] = [
     "id": "agent:3",
     "answer": null,
     "by": "eof",
-    "seq": 16,
+    "seq": 18,
     "ts": "2026-01-01T00:00:00+00:00"
   },
   {
     "event": "control_error",
     "message": "no question 'approval:9' is open",
     "line": "{\"command\":\"approve\",\"question_id\":\"approval:9\"}",
-    "seq": 17,
+    "seq": 19,
     "ts": "2026-01-01T00:00:00+00:00"
   },
   {
@@ -246,7 +259,7 @@ export const events: Event[] = [
     "diff": "@@ -1 +1 @@\n-var a = 1;\n+let a = 1;\n",
     "additions": 1,
     "deletions": 1,
-    "seq": 18,
+    "seq": 20,
     "ts": "2026-01-01T00:00:00+00:00"
   },
   {
@@ -278,7 +291,7 @@ export const events: Event[] = [
         }
       }
     ],
-    "seq": 19,
+    "seq": 21,
     "ts": "2026-01-01T00:00:00+00:00"
   }
 ];

@@ -1008,13 +1008,23 @@ impl Engine {
         let bundle_dir = crate::run::workflow_dir(&record.workflow_path);
         let halt = self.stop.enroll();
         let cancel = Arc::clone(halt.cancel());
+        let package_dir = crate::run::package_dir(&record.workflow_path);
+        let experimental: Arc<Mutex<std::collections::HashSet<String>>> = Default::default();
+        let compat = crate::api_compat::decide(
+            self.services.compat,
+            &record.workflow_path,
+            &package_dir,
+            &events,
+            &experimental,
+        );
         let context = Arc::new(RunContext {
+            compat,
             run_id: record.id.clone(),
             target: record.target.clone(),
             chain: vec![absolute(&bundle_dir).to_string_lossy().into_owned()],
             bundle_dir,
             workflow_path: record.workflow_path.clone(),
-            package_dir: crate::run::package_dir(&record.workflow_path),
+            package_dir,
             params,
             redactor,
             dry_run,
@@ -1031,7 +1041,7 @@ impl Engine {
             halt,
             store,
             events,
-            experimental: Default::default(),
+            experimental,
             interaction: Arc::clone(&self.interaction),
             services: Arc::clone(&self.services),
             cancel,

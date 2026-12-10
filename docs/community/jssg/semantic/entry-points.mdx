@@ -1,0 +1,73 @@
+---
+title: "Entry points"
+description: "Find the functions called from outside the workspace, package exports and framework routes, with entryPoints(lang), in JSSG codemods."
+---
+
+Which functions does something outside the workspace call: package exports, routes, tasks? `entryPoints(lang)` lists them with the reason, so a crawl can start from everything that runs.
+
+## Called from outside: `entryPoints(lang)`
+
+`entryPoints("typescript")` maps every function in the workspace that something outside its code
+calls to why: its package exports it, or a rule you declare matches it.
+
+```ts
+const outside = entryPoints("typescript");
+outside.get(button);
+// [{ kind: "export", label: "@acme/ui#Button" }]
+for (const [fn, reasons] of outside) {
+  // reasons: [{ kind: "http", label: "GET app/api/users/[id]/route.ts" }], ...
+}
+```
+
+`kind` is `"export"` for a package export, else the declaring rule's `kind`. Unlike the other
+lookups, it lists its entries (`size`, `keys()`, `for...of`), and it is not something to crawl
+through: pass it as `crawl()`'s start to walk from every entry point.
+
+A package export counts when the function is exported, directly or re-exported, from a module
+the package's `exports` points at (without `exports`: `main`, `module`, `types` or `source`).
+
+Route handlers, tasks and other functions a framework calls are entry points only when you
+declare them, as `rules`:
+
+```ts
+const outside = entryPoints("typescript", {
+  rules: [
+    { files: "app/**/route.ts", exports: ["GET", "POST", "PUT", "PATCH", "DELETE"], kind: "http" },
+    { decorators: ["*.route", "shared_task"], kind: "handler" },
+  ],
+});
+```
+
+| Rule field | Matches |
+| --- | --- |
+| `files` | A glob over the path from the workspace root. `**` crosses directories; brackets are literal, so `[id]` matches a Next.js segment |
+| `exports` | Functions exported from a matching file under one of these names (`"default"` for the default export) |
+| `decorators` | Functions with a decorator of this name, without its arguments (`app.route` for `@app.route("/x")`); `*` matches any run of characters. Python only for now |
+| `kind` | A name for what the rule matches, so you can tell routes from tasks |
+
+A rule names `exports`, `decorators` or both (then a function must match both). The rules hold for
+the whole step, so every `entryPoints(lang, { rules })` call in a step passes the same rules; a
+call without `rules` gets the ones already given, and other rules throw.
+
+A function that has callers can still be dead: when no caller is an entry point or reached from
+one, nothing runs it. To check, [crawl](/community/jssg/semantic/data-flow#follow-edges-crawl) from `entryPoints("typescript")`.
+
+## Cookbook
+
+### Delete exported functions nobody uses
+
+```ts
+const { callers } = callGraph("typescript");
+const { references } = symbols("typescript");
+const outside = entryPoints("typescript");
+for (const fn of root.root().findAll({ rule: { kind: "function_declaration", inside: { kind: "export_statement" } } })) {
+  const name = fn.field("name")!;
+  // Called from outside the workspace (a package export, a route handler): keep it.
+  if (outside.has(fn)) continue;
+  if (callers.get(fn)?.length) continue;
+  // No callers is not enough: a function stored as a value is referenced, not called,
+  // and a getter or setter runs on property reads and writes, which are not calls.
+  if ((references.get(name) ?? []).some((r) => !r.node.equals(name))) continue;
+  // ...remove the export statement
+}
+```

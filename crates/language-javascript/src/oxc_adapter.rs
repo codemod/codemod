@@ -2,21 +2,34 @@
 
 use crate::cache::{
     hash_content, ExportedSymbol, FileSymbols, ImportedSymbol, Symbol, SymbolReference,
+    EXPORT_EQUALS,
 };
+use crate::dataflow::{facts_from_semantic, FileFlow};
 use crate::error::JsSemanticError;
 use language_core::{ByteRange, SymbolKind};
 use oxc::allocator::Allocator;
 use oxc::ast::ast::{
-    Declaration, ExportDefaultDeclarationKind, ExportNamedDeclaration, ImportDeclaration,
-    ImportDeclarationSpecifier, ModuleDeclaration,
+    Argument, Declaration, ExportDefaultDeclarationKind, ExportNamedDeclaration, Expression,
+    ImportDeclaration, ImportDeclarationSpecifier, ModuleDeclaration, Statement,
+    TSExportAssignment, TSModuleReference,
 };
 use oxc::parser::Parser;
-use oxc::semantic::{SemanticBuilder, SymbolFlags};
+use oxc::semantic::{Scoping, SemanticBuilder, SymbolFlags};
 use oxc::span::{GetSpan, SourceType, Span};
 use std::path::Path;
 
 /// Parse a JavaScript/TypeScript file and extract semantic information.
 pub fn parse_and_analyze(file_path: &Path, content: &str) -> Result<FileSymbols, JsSemanticError> {
+    analyze(file_path, content, false).map(|(symbols, _)| symbols)
+}
+
+/// Parse a file once for its symbols and, when `with_flow` is set, its
+/// value-flow facts from the same semantic model.
+pub fn analyze(
+    file_path: &Path,
+    content: &str,
+    with_flow: bool,
+) -> Result<(FileSymbols, Option<FileFlow>), JsSemanticError> {
     let allocator = Allocator::default();
 
     // Determine source type from file extension
@@ -64,7 +77,6 @@ pub fn parse_and_analyze(file_path: &Path, content: &str) -> Result<FileSymbols,
         let name = scoping.symbol_name(symbol_id).to_string();
         let flags = scoping.symbol_flags(symbol_id);
         let span = scoping.symbol_span(symbol_id);
-        let scope_id = scoping.symbol_scope_id(symbol_id);
 
         let kind = symbol_flags_to_kind(flags);
 
@@ -73,7 +85,6 @@ pub fn parse_and_analyze(file_path: &Path, content: &str) -> Result<FileSymbols,
             kind,
             range: span_to_byte_range(span),
             symbol_id: symbol_id.index() as u32,
-            scope_id: scope_id.index() as u32,
         });
 
         // Extract references for this symbol
@@ -84,13 +95,27 @@ pub fn parse_and_analyze(file_path: &Path, content: &str) -> Result<FileSymbols,
             file_symbols.references.push(SymbolReference {
                 symbol_id: symbol_id.index() as u32,
                 range: span_to_byte_range(ref_span),
-                is_write: reference.flags().is_write(),
             });
         }
     }
 
     // Extract imports and exports from the AST
     for stmt in &program.body {
+        // `import x = require("m")`: binds the module's `export =`. Only a
+        // literal module; `import x = A.B` aliases a namespace, not a module.
+        if let Statement::TSImportEqualsDeclaration(decl) = stmt {
+            if let TSModuleReference::ExternalModuleReference(external) = &decl.module_reference {
+                file_symbols.imports.push(ImportedSymbol {
+                    local_name: decl.id.name.to_string(),
+                    imported_name: Some(EXPORT_EQUALS.to_string()),
+                    module_specifier: external.expression.value.to_string(),
+                    range: span_to_byte_range(decl.span),
+                    is_default: false,
+                    is_namespace: false,
+                });
+            }
+            continue;
+        }
         // Use as_module_declaration() to check if this is a module declaration
         if let Some(module_decl) = stmt.as_module_declaration() {
             match module_decl {
@@ -110,6 +135,29 @@ pub fn parse_and_analyze(file_path: &Path, content: &str) -> Result<FileSymbols,
                                 .iter()
                                 .find(|s| s.name == id.name.as_str())
                                 .map(|s| s.symbol_id)
+                        }
+                        // `export default function Name() {}` / `class Name {}`:
+                        // the default export is that binding, so uses through
+                        // default imports are its references.
+                        ExportDefaultDeclarationKind::FunctionDeclaration(function) => {
+                            function.id.as_ref().and_then(|id| {
+                                let range = span_to_byte_range(id.span);
+                                file_symbols
+                                    .symbols
+                                    .iter()
+                                    .find(|s| s.range == range)
+                                    .map(|s| s.symbol_id)
+                            })
+                        }
+                        ExportDefaultDeclarationKind::ClassDeclaration(class) => {
+                            class.id.as_ref().and_then(|id| {
+                                let range = span_to_byte_range(id.span);
+                                file_symbols
+                                    .symbols
+                                    .iter()
+                                    .find(|s| s.range == range)
+                                    .map(|s| s.symbol_id)
+                            })
                         }
                         _ => None,
                     };
@@ -144,12 +192,51 @@ pub fn parse_and_analyze(file_path: &Path, content: &str) -> Result<FileSymbols,
                         local_range: None,
                     });
                 }
+                ModuleDeclaration::TSExportAssignment(assignment) => {
+                    file_symbols
+                        .exports
+                        .push(export_equals(assignment, scoping));
+                }
                 _ => {}
             }
         }
     }
 
-    Ok(file_symbols)
+    let flow = with_flow.then(|| facts_from_semantic(&semantic, content));
+    Ok((file_symbols, flow))
+}
+
+/// `export = x` as an export named [`EXPORT_EQUALS`]: `x` is the local
+/// binding it exports, `export = require("m")` forwards `m`'s own
+/// `export =`, and any other expression is the value at the export site.
+fn export_equals(assignment: &TSExportAssignment, scoping: &Scoping) -> ExportedSymbol {
+    let mut export = ExportedSymbol {
+        name: EXPORT_EQUALS.to_string(),
+        local_symbol_id: None,
+        range: span_to_byte_range(assignment.span),
+        is_default: false,
+        re_export_from: None,
+        local_name: None,
+        specifier_range: None,
+        local_range: None,
+    };
+    match assignment.expression.without_parentheses() {
+        Expression::Identifier(id) => {
+            export.local_symbol_id = id
+                .reference_id
+                .get()
+                .and_then(|reference| scoping.get_reference(reference).symbol_id())
+                .map(|symbol| symbol.index() as u32);
+        }
+        Expression::CallExpression(call) if call.callee.is_specific_id("require") => {
+            if let [Argument::StringLiteral(module)] = call.arguments.as_slice() {
+                export.re_export_from = Some(module.value.to_string());
+                export.local_name = Some(EXPORT_EQUALS.to_string());
+            }
+        }
+        _ => {}
+    }
+    export
 }
 
 /// Convert OXC Span to ByteRange.

@@ -369,13 +369,16 @@ fn jssg_run_keeps_a_files_change_and_a_later_root_write_to_it() {
         package.path(),
         "codemod.js",
         r#"
+import { symbols } from "codemod:semantic";
+
 export default function transform(root) {
   const text = root.root().text();
   if (text.includes("import")) {
     const spec = root.root().find({ rule: { kind: "import_specifier" } });
-    const def = spec.field("name").definition();
-    if (!def || def.kind !== "external") throw new Error("no definition");
-    def.root.write(def.root.root().text() + "// written by b_user\n");
+    const [def] = symbols("typescript").definition.get(spec.field("name")) ?? [];
+    const lib = def?.node.getRoot();
+    if (!lib || !lib.filename().endsWith("a_lib.ts")) throw new Error("no definition");
+    lib.write(lib.root().text() + "// written by b_user\n");
     return null;
   }
   const edit = text.replace("OLD", "NEW");
@@ -530,5 +533,72 @@ export default function transform(root: any) {
     assert_eq!(
         fs::read_to_string(target.path().join("a.ts.bak")).unwrap(),
         "const a = 1;\n"
+    );
+}
+
+/// tmpdir-to-tmpdir, from nodejs/userland-migrations, replaces `{ tmpDir }`
+/// and also `tmpDir` inside it. A transform with no codemod.yaml runs in 2.1
+/// compatibility mode, where the first edit wins as in 2.1, with a notice;
+/// `--compat off` gives 2.2's error.
+#[test]
+fn jssg_run_keeps_2_1_overlaps_in_compatibility_mode() {
+    let package = TempDir::new().unwrap();
+    let target = TempDir::new().unwrap();
+    write(
+        package.path(),
+        "codemod.ts",
+        r#"
+export default function transform(root: any) {
+  const node = root.root();
+  const imports = node.find({ rule: { kind: "named_imports" } });
+  if (!imports) return null;
+  const name = imports.find({ rule: { kind: "identifier", regex: "^tmpDir$" } });
+  return node.commitEdits([imports.replace("{ tmpdir }"), name.replace("tmpdir")]);
+}
+"#,
+    );
+    let run = |extra: &[&str]| {
+        write(target.path(), "a.ts", "import { tmpDir } from \"os\";\n");
+        let script = package.path().join("codemod.ts");
+        let mut args = vec![
+            "jssg",
+            "run",
+            script.to_str().unwrap(),
+            "--language",
+            "typescript",
+            "--target",
+            target.path().to_str().unwrap(),
+            "--allow-dirty",
+            "--no-interactive",
+        ];
+        args.extend_from_slice(extra);
+        Command::new(env!("CARGO_BIN_EXE_codemod"))
+            .args(&args)
+            .env("DISABLE_ANALYTICS", "true")
+            .output()
+            .expect("failed to run codemod")
+    };
+
+    let output = run(&[]);
+    assert!(output.status.success(), "{}", text(&output));
+    assert_eq!(
+        fs::read_to_string(target.path().join("a.ts")).unwrap(),
+        "import { tmpdir } from \"os\";\n"
+    );
+    assert!(
+        text(&output).contains("in 2.1 compatibility mode. Run 'codemod workflow upgrade'"),
+        "{}",
+        text(&output)
+    );
+
+    let output = run(&["--compat", "off"]);
+    assert!(
+        text(&output).contains("edits overlap at 7..17"),
+        "{}",
+        text(&output)
+    );
+    assert_eq!(
+        fs::read_to_string(target.path().join("a.ts")).unwrap(),
+        "import { tmpDir } from \"os\";\n"
     );
 }

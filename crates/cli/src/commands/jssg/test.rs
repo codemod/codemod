@@ -14,7 +14,7 @@ use codemod_llrt_capabilities::types::LlrtSupportedModules;
 use codemod_sandbox::CodemodLang;
 use codemod_sandbox::{
     sandbox::{
-        engine::{execute_codemod_with_quickjs, language_data::get_extensions_for_language},
+        engine::{execute_codemod_with_quickjs_compat, language_data::get_extensions_for_language},
         resolvers::OxcResolver,
     },
     utils::project_discovery::find_tsconfig,
@@ -142,6 +142,12 @@ pub struct Command {
     /// case's data.json.
     #[arg(long)]
     pub callback: bool,
+
+    /// Run the transform in 2.1 compatibility mode (`2.1`) or not (`off`).
+    /// By default a transform whose package doesn't declare `engine: "2.2"`
+    /// in codemod.yaml, or has none, runs in it
+    #[arg(long, value_name = "MODE", value_parser = ["2.1", "off"])]
+    pub compat: Option<String>,
 }
 
 async fn send_failure_event(
@@ -249,6 +255,7 @@ async fn handler_impl(args: &Command) -> Result<()> {
     let tsconfig_path = find_tsconfig(&script_base_dir);
     let resolver = Arc::new(OxcResolver::new(script_base_dir, tsconfig_path)?);
 
+    let compat = super::compat_mode(args.compat.as_deref(), codemod_path);
     let codemod_path_clone = codemod_path.to_path_buf();
     let base_config_clone = base_config.clone();
     let args_clone = args.clone();
@@ -389,16 +396,21 @@ async fn handler_impl(args: &Command) -> Result<()> {
                         target_directory: &target_directory,
                         pending_files: None,
                     };
-                    execute_codemod_with_quickjs(options)
-                        .await
-                        .map(|output: CodemodOutput| {
-                            if output.recovered_syntax {
-                                recovered.fetch_add(1, Ordering::Relaxed);
-                            }
-                            data = output.data;
-                            map_execution_result(output.primary, input_code)
-                        })
-                        .map_err(|error| with_callback_hint(anyhow::Error::from(error)))
+                    execute_codemod_with_quickjs_compat(
+                        options,
+                        compat.then_some(codemod_sandbox::ApiCompat {
+                            workspace: test_config.semantic_workspace,
+                        }),
+                    )
+                    .await
+                    .map(|output: CodemodOutput| {
+                        if output.recovered_syntax {
+                            recovered.fetch_add(1, Ordering::Relaxed);
+                        }
+                        data = output.data;
+                        map_execution_result(output.primary, input_code)
+                    })
+                    .map_err(|error| with_callback_hint(anyhow::Error::from(error)))
                 };
 
                 collection.finish(

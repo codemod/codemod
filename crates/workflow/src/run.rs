@@ -22,7 +22,7 @@ use codemod_sandbox::sandbox::engine::quickjs_adapters::{
     CodemodModuleResolver, QuickJSLoader, QuickJSResolver,
 };
 use codemod_sandbox::sandbox::resolvers::OxcResolver;
-use codemod_sandbox::AstGrepModule;
+use codemod_sandbox::{AstGrepModule, SemanticModule};
 use rquickjs::loader::{BuiltinLoader, BuiltinResolver, Resolver};
 use rquickjs::promise::PromiseState;
 use rquickjs::{CatchResultExt, Context, Ctx, Function, Module, Object, Promise, Runtime, Value};
@@ -206,6 +206,9 @@ pub(crate) struct RunContext {
     pub trusted: bool,
     /// Why the run is stopping, if it is: shared with nested codemods.
     pub halt: Arc<RunHalt>,
+    /// The workflow's package runs in 2.1 compatibility mode (see
+    /// [`crate::api_compat`]). Nested codemods decide for their own package.
+    pub compat: bool,
     /// Keeps `cancel` following the store's cancel requests; `None` for
     /// nested codemods, which share their parent's flag.
     pub _cancel_watch: Option<CancelWatch>,
@@ -354,6 +357,24 @@ impl RunContext {
         self.events.emit(Event::Experimental { api: api.into() });
     }
 
+    /// Report the first use in the run of a deprecated API (one of
+    /// `codemod_sandbox::sandbox::runtime_module::DEPRECATED`). Shares the
+    /// experimental notices' set, under its own keys.
+    pub(crate) fn deprecated(&self, api: &str) {
+        let Some(instead) = codemod_sandbox::sandbox::runtime_module::deprecation_hint(api) else {
+            return;
+        };
+        let mut seen = self.experimental.lock().unwrap_or_else(|e| e.into_inner());
+        if !seen.insert(format!("deprecated:{api}")) {
+            return;
+        }
+        drop(seen);
+        self.events.emit(Event::Deprecated {
+            api: api.into(),
+            instead: instead.into(),
+        });
+    }
+
     /// The workflow is a workflow.yaml, so the package is a codemod 1.x
     /// package: its transforms get the 1.x APIs 2.0 removed (see
     /// `js/v1.ts`). Nested codemods decide for their own workflow.
@@ -381,7 +402,15 @@ impl RunContext {
         let mut chain = self.chain.clone();
         chain.push(identity);
         let key_prefix = Some(self.at(position).step);
+        let compat = crate::api_compat::decide(
+            self.services.compat,
+            &workflow_path,
+            &package_dir,
+            &self.events,
+            &self.experimental,
+        );
         Self {
+            compat,
             run_id: format!("{}~{position}", self.run_id),
             target: self.target.clone(),
             bundle_dir: workflow_dir(&workflow_path),
@@ -779,6 +808,9 @@ type Settlement = (u32, Result<String, String>);
 
 pub(crate) fn execute(built: &Built, run: Arc<RunContext>) -> Result<Ending, RunError> {
     let recorded = replay_history(&run, run.store.load_steps(&run.run_id)?)?;
+    for api in &built.deprecated {
+        run.deprecated(api);
+    }
 
     let runtime = Runtime::new().map_err(|e| RunError::Runtime(e.to_string()))?;
     let context = Context::full(&runtime).map_err(|e| RunError::Runtime(e.to_string()))?;
@@ -815,7 +847,7 @@ pub(crate) fn execute(built: &Built, run: Arc<RunContext>) -> Result<Ending, Run
         (
             codemod_sandbox::sandbox::engine::target_files::WorkflowFsResolver(false),
             // The body's codemod modules: `codemod/<name>`, or `codemod:<name>`.
-            CodemodModuleResolver::new(&["ast-grep", "workflow", "deps", "git", "ai"])
+            CodemodModuleResolver::new(&["ast-grep", "semantic", "workflow", "deps", "git", "ai"])
                 .providing(vec![("ast-grep", AST_GREP_MODULE.to_string())]),
             BodyPathResolver,
             llrt_resolver,
@@ -823,7 +855,9 @@ pub(crate) fn execute(built: &Built, run: Arc<RunContext>) -> Result<Ending, Run
             QuickJSResolver::new(Arc::new(packages)),
         ),
         (
-            llrt_loader.with_module("codemod/ast-grep", AstGrepModule),
+            llrt_loader
+                .with_module("codemod/ast-grep", AstGrepModule)
+                .with_module("codemod/semantic", SemanticModule),
             builtin_sources,
             QuickJSLoader,
         ),
@@ -843,12 +877,15 @@ pub(crate) fn execute(built: &Built, run: Arc<RunContext>) -> Result<Ending, Run
         let started = (|| -> rquickjs::Result<Value<'_>> {
             use codemod_sandbox::sandbox::runtime_module::{RuntimeEventKind, RuntimeHooksContext};
             llrt_globals.attach(&ctx)?;
+            if run.compat {
+                codemod_sandbox::api_compat::install(&ctx, Default::default())?;
+            }
             let notices = Arc::clone(&run);
             ctx.store_userdata(RuntimeHooksContext::new(
-                Some(Arc::new(move |event| {
-                    if let RuntimeEventKind::Experimental(api) = event.kind {
-                        notices.experimental(api);
-                    }
+                Some(Arc::new(move |event| match event.kind {
+                    RuntimeEventKind::Experimental(api) => notices.experimental(api),
+                    RuntimeEventKind::Deprecated(api) => notices.deprecated(api),
+                    _ => {}
                 })),
                 Some(Arc::clone(&run.cancel)),
             ))

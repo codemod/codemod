@@ -12,12 +12,11 @@
 //! the run (`--allow-*`, codemod.yaml) no longer reach them.
 
 use std::collections::HashSet;
-use std::path::Path;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use butterflow_core::jssg_runner::SemanticMode;
+use butterflow_core::jssg_runner::{SemanticMode, SemanticTypes};
 use codemod_deps::Registry;
 use codemod_llrt_capabilities::types::LlrtSupportedModules;
 use codemod_sandbox::sandbox::engine::JssgTransformGate;
@@ -69,6 +68,9 @@ pub(crate) struct StepIsolates {
     /// a workflow.yaml, or of a workflow.ts `codemod workflow upgrade`
     /// wrote (see [`crate::compat::is_upgraded`]).
     pub legacy_fs: bool,
+    /// The run's package is in 2.1 compatibility mode; set `workspace` for
+    /// a `forEachFile` that asked for workspace analysis.
+    pub compat: Option<codemod_sandbox::ApiCompat>,
 }
 
 impl StepIsolates {
@@ -82,6 +84,7 @@ impl StepIsolates {
             semantic_provider: None,
             v1: task.run.v1_compat(),
             legacy_fs: task.run.v1_compat() || crate::compat::is_upgraded(&task.run.workflow_path),
+            compat: task.run.compat.then(Default::default),
         })
     }
 
@@ -104,6 +107,7 @@ impl StepIsolates {
             llm_request_handler: None,
             runtime_event_callback: Some(Arc::new(move |event: RuntimeEvent| match event.kind {
                 RuntimeEventKind::Experimental(api) => notices.experimental(api),
+                RuntimeEventKind::Deprecated(api) => notices.deprecated(api),
                 RuntimeEventKind::SetCurrentUnit => {}
                 _ => notices.events.emit(Event::StepLog {
                     at: at.clone(),
@@ -125,6 +129,7 @@ impl StepIsolates {
             // How the build's callback modules import the 1.x transforms
             // `jssgFile` runs (build.rs).
             compat_entry: Some(crate::build::compat_entry().to_string()),
+            compat: self.compat,
         }
     }
 }
@@ -238,54 +243,119 @@ pub(crate) fn ignore_capabilities(
     Ok(())
 }
 
-/// The semantic analysis a `semanticAnalysis` option asks for: `"file"`
-/// (the default), `"workspace"` (the whole target, or `{ mode, root }`), or
-/// `"none"`. A workspace's `root` must be a directory inside the target,
-/// links resolved; what the analysis reads is kept to the target too
-/// (`butterflow_core::confined_semantic`).
-pub(crate) fn semantic_mode(
+/// The analyses whose import makes a `forEachFile` step hand the analysis
+/// its files up front. Lookups answer without it too, lazily.
+const ANALYSES: &[&str] = &[
+    "callGraph",
+    "crawl",
+    "dataflow",
+    "entryPoints",
+    "join",
+    "symbols",
+    "types",
+];
+
+/// The semantic analysis code gets: always the whole target, read only when
+/// a lookup asks. Importing `types` turns the TypeScript 7 checker on.
+pub(crate) fn semantic_mode_for(
     task: &TaskContext<'_>,
-    option: Option<&Value>,
+    code: &str,
 ) -> Result<SemanticMode, String> {
-    workspace_mode(&task.run.target, option)
+    let types = if imported_analyses(code).contains(&"types") {
+        SemanticTypes::Ts7
+    } else {
+        SemanticTypes::Off
+    };
+    let target = &task.run.target;
+    let canonical = std::fs::canonicalize(target)
+        .map_err(|e| format!("cannot resolve the target '{}': {e}", target.display()))?;
+    Ok(SemanticMode::Workspace(canonical, types))
 }
 
-fn workspace_mode(target: &Path, option: Option<&Value>) -> Result<SemanticMode, String> {
-    let workspace = |root: Option<&str>| -> Result<SemanticMode, String> {
-        let canonical_target = std::fs::canonicalize(target)
-            .map_err(|e| format!("cannot resolve the target '{}': {e}", target.display()))?;
-        let Some(root) = root else {
-            return Ok(SemanticMode::Workspace(canonical_target));
-        };
-        let resolved = std::fs::canonicalize(target.join(root)).map_err(|e| {
-            format!("semanticAnalysis.root '{root}' is not a directory in the target: {e}")
-        })?;
-        if !resolved.starts_with(&canonical_target) || !resolved.is_dir() {
-            return Err(format!(
-                "semanticAnalysis.root '{root}' resolves to '{}', which is not a directory inside the target '{}'; semantic analysis reads only the target",
-                resolved.display(),
-                canonical_target.display()
-            ));
-        }
-        Ok(SemanticMode::Workspace(resolved))
+/// `semanticAnalysis` is gone from `forEachFile`: lookups always see the
+/// workspace. Say where each setting it holds moved; nothing else.
+pub(crate) fn warn_semantic_analysis(task: &TaskContext<'_>, option: Option<&Value>) {
+    let Some(option) = option else {
+        return;
     };
-    Ok(match option {
-        None => SemanticMode::File,
-        Some(Value::String(mode)) if mode == "none" => SemanticMode::None,
-        Some(Value::String(mode)) if mode == "file" => SemanticMode::File,
-        Some(Value::String(mode)) if mode == "workspace" => workspace(None)?,
-        Some(Value::Object(detail)) => match detail.get("mode").and_then(Value::as_str) {
-            Some("none") => SemanticMode::None,
-            Some("file") => SemanticMode::File,
-            Some("workspace") => workspace(detail.get("root").and_then(Value::as_str))?,
-            _ => return Err("semanticAnalysis.mode must be 'none', 'file' or 'workspace'".into()),
-        },
-        Some(other) => {
-            return Err(format!(
-                "semanticAnalysis must be 'file', 'workspace', 'none' or an object, not {other}"
-            ))
+    // 2.1 compatibility mode keeps 2.1's scope (see [`workspace_scope`]).
+    if task.run.compat {
+        return;
+    }
+    let mut moved = vec!["lookups always see the workspace".to_string()];
+    if let Value::Object(detail) = option {
+        if detail.get("root").is_some_and(|v| !v.is_null()) {
+            moved.push("`root` is now `symbols(lang, { root })`".into());
         }
-    })
+        if detail.get("entryPoints").is_some_and(|v| !v.is_null()) {
+            moved.push("`entryPoints` is now `entryPoints(lang, { rules })`".into());
+        }
+        if detail
+            .get("types")
+            .is_some_and(|v| v.as_str() == Some("ts7"))
+        {
+            moved.push("`types: \"ts7\"` is now importing `types` from codemod/semantic".into());
+        }
+    }
+    task.log(format!(
+        "warning: forEachFile's `semanticAnalysis` is ignored: {}",
+        moved.join("; ")
+    ));
+}
+
+/// Whether a selector's `semanticAnalysis` asked for the workspace
+/// (`"workspace"`, `{ mode: "workspace" }`): what 2.1 compatibility mode's
+/// `references()` keeps to; otherwise the node's own file.
+pub(crate) fn workspace_scope(option: Option<&Value>) -> bool {
+    match option {
+        Some(Value::String(mode)) => mode == "workspace",
+        Some(Value::Object(detail)) => {
+            detail.get("mode").and_then(Value::as_str) == Some("workspace")
+        }
+        _ => false,
+    }
+}
+
+/// The analyses `code` imports from `codemod/semantic`, by name or through
+/// a namespace (`semantic.callGraph(...)`).
+pub(crate) fn imported_analyses(code: &str) -> Vec<&'static str> {
+    static IMPORT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"import\s+(?:type\s+)?([^;]*?)\s*from\s*["']codemod[/:]semantic["']"#)
+            .expect("a valid pattern")
+    });
+    let mut found = Vec::new();
+    for clause in IMPORT
+        .captures_iter(code)
+        .map(|c| c.get(1).map_or("", |m| m.as_str()))
+    {
+        if let Some(named) = clause
+            .split_once('{')
+            .and_then(|(_, rest)| rest.split_once('}'))
+        {
+            for name in named.0.split(',') {
+                let name = name.trim().trim_start_matches("type ").trim();
+                let name = name.split_whitespace().next().unwrap_or("");
+                if let Some(analysis) = ANALYSES.iter().find(|a| **a == name) {
+                    found.push(*analysis);
+                }
+            }
+        }
+        let namespace = clause
+            .split_once("* as ")
+            .map(|(_, rest)| rest.trim())
+            .or_else(|| (!clause.contains('{')).then(|| clause.trim()))
+            .filter(|n| !n.is_empty());
+        if let Some(namespace) = namespace {
+            for analysis in ANALYSES {
+                if code.contains(&format!("{namespace}.{analysis}(")) {
+                    found.push(*analysis);
+                }
+            }
+        }
+    }
+    found.sort_unstable();
+    found.dedup();
+    found
 }
 
 /// A name for an in-memory module that resolves relative imports against
@@ -377,6 +447,9 @@ pub(crate) async fn start<R: codemod_sandbox::sandbox::resolvers::ModuleResolver
             .map_err(|e| e.to_string())?;
         deps_host::install(&ctx, registry, cancel, target, pending).map_err(|e| e.to_string())?;
         crate::assess::install_notice(&ctx).map_err(|e| e.to_string())?;
+        let compat = codemod_sandbox::api_compat::of(&ctx).is_some();
+        install_write_check(&ctx, compat).map_err(|e| e.to_string())?;
+        codemod_sandbox::commit::install(&ctx).map_err(|e| e.to_string())?;
         if let Some(handle) = assess {
             crate::assess::install(&ctx, handle.run, handle.position, handle.cancel)
                 .map_err(|e| e.to_string())?;
@@ -394,49 +467,18 @@ pub(crate) async fn start<R: codemod_sandbox::sandbox::resolvers::ModuleResolver
     Ok(worker)
 }
 
-#[cfg(all(test, unix))]
-mod tests {
-    use serde_json::json;
-
-    use super::*;
-
-    /// A workspace root must be a directory inside the target, links
-    /// resolved.
-    #[test]
-    fn a_workspace_root_outside_the_target_is_refused() {
-        let target = tempfile::tempdir().unwrap();
-        let outside = tempfile::tempdir().unwrap();
-        std::fs::create_dir(target.path().join("packages")).unwrap();
-        std::os::unix::fs::symlink(outside.path(), target.path().join("linked")).unwrap();
-        let mode = |root: &str| {
-            workspace_mode(
-                target.path(),
-                Some(&json!({ "mode": "workspace", "root": root })),
-            )
-        };
-        for root in [
-            "..",
-            "linked",
-            "packages/../..",
-            outside.path().to_str().unwrap(),
-        ] {
-            let error = mode(root).unwrap_err();
-            assert!(
-                error.contains("not a directory inside the target"),
-                "{root}: {error}"
-            );
-        }
-        assert!(mode("missing")
-            .unwrap_err()
-            .contains("not a directory in the target"));
-        let canonical = target.path().canonicalize().unwrap();
-        assert!(matches!(
-            mode("packages").unwrap(),
-            SemanticMode::Workspace(root) if root == canonical.join("packages")
-        ));
-        assert!(matches!(
-            workspace_mode(target.path(), Some(&json!("workspace"))).unwrap(),
-            SemanticMode::Workspace(root) if root == canonical
-        ));
-    }
+/// `__codemodCheckWrite(language, path, before, after)` for `file.write`:
+/// why `after` can't replace `before`, as a message, or null. Always null in
+/// 2.1 compatibility mode (`compat`), as 2.1 didn't check.
+fn install_write_check(ctx: &rquickjs::Ctx<'_>, compat: bool) -> rquickjs::Result<()> {
+    let check = rquickjs::Function::new(
+        ctx.clone(),
+        move |language: Option<String>, path: String, before: String, after: String| {
+            if compat {
+                return None;
+            }
+            codemod_sandbox::new_syntax_error(language.as_deref(), &path, &before, &after)
+        },
+    )?;
+    ctx.globals().set("__codemodCheckWrite", check)
 }

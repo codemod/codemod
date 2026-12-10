@@ -28,7 +28,7 @@ use super::quickjs_adapters::{
     CompatGraphLoader, CompatGraphResolver, QuickJSLoader, QuickJSResolver,
 };
 use super::target_files::{CompatFsHost, TargetFiles, WorkflowFsResolver};
-use crate::ast_grep::{DefaultParseLanguage, ParseSemanticProvider};
+use crate::ast_grep::{sg_node::FlowHopCache, DefaultParseLanguage, ParseSemanticProvider};
 use crate::llm::{LlmRequestHandler, LlmRuntimeContext};
 use crate::sandbox::errors::{ExecutionError, RuntimeError};
 use crate::sandbox::resolvers::ModuleResolver;
@@ -109,6 +109,9 @@ pub struct WorkerOptions<R> {
     ///
     /// [`COMPAT_GRAPH_MARK`]: super::quickjs_adapters::COMPAT_GRAPH_MARK
     pub compat_entry: Option<String>,
+    /// Run callbacks in 2.1 compatibility mode (see
+    /// [`crate::ast_grep::compat`]).
+    pub compat: Option<crate::ast_grep::compat::ApiCompat>,
 }
 
 /// A JSSG runtime kept alive across calls. Run code in it with
@@ -133,6 +136,8 @@ pub struct SideEffects {
     pub failure: Option<RuntimeFailure>,
     /// Files changed with `jssgTransform`.
     pub other_files: Vec<FileChange>,
+    /// What `commitChanges()` from `codemod/workflow` kept.
+    pub committed: Vec<crate::ast_grep::commit::Committed>,
 }
 
 impl Worker {
@@ -230,6 +235,7 @@ impl Worker {
         // `jssgTransform` calls in one step build on each other's results.
         let file_changes = JssgFileChanges {
             pending: Some(options.pending_files.clone().unwrap_or_default()),
+            commits: Some(Default::default()),
             ..JssgFileChanges::default()
         };
         // Not `\\?\C:\...` on Windows: code builds paths from this one by
@@ -275,6 +281,8 @@ impl Worker {
                 if let Some(provider) = &options.semantic_provider {
                     ctx.store_userdata(ParseSemanticProvider(Arc::clone(provider)))
                         .map_err(|e| fail(format!("{e:?}")))?;
+                    ctx.store_userdata(FlowHopCache::default())
+                        .map_err(|e| fail(format!("{e:?}")))?;
                 }
                 globals.attach(&ctx)?;
                 // The native process module is withheld: what transforms
@@ -300,6 +308,9 @@ impl Worker {
                 let host = ctx.json_parse(host.to_string())?;
                 ctx.globals().set("__codemodHostProcess", host)?;
                 ctx.eval::<(), _>(TRACK_TIMERS)?;
+                if let Some(compat) = options.compat {
+                    crate::ast_grep::compat::install(&ctx, compat)?;
+                }
                 install_console_bridge(&ctx)
             };
             store().map_err(|e| e.to_string())
@@ -364,7 +375,17 @@ impl Worker {
         SideEffects {
             failure: self.hooks.take_pending_failure(),
             other_files: std::mem::take(&mut *self.file_changes.changes.lock().unwrap()),
+            committed: self.take_committed(),
         }
+    }
+
+    /// What `commitChanges()` kept since this was last asked, taken.
+    pub fn take_committed(&self) -> Vec<crate::ast_grep::commit::Committed> {
+        self.file_changes
+            .commits
+            .as_ref()
+            .map(|sink| sink.take())
+            .unwrap_or_default()
     }
 
     /// The files `jssgTransform` reads and changes through.
@@ -406,6 +427,7 @@ mod tests {
             pending_files: None,
             legacy_fs: false,
             compat_entry: None,
+            compat: None,
         };
         // Only this test harness installs LLRT timers to exercise shutdown.
         Worker::new_inner(options, true).await.unwrap()

@@ -1,20 +1,31 @@
 //! Accurate mode implementation for workspace-wide lazy indexing.
 
-use crate::cache::{ExportedSymbol, FileSymbols, ImportedSymbol, Symbol, SymbolCache};
+use crate::cache::{
+    ExportedSymbol, FileSymbols, ImportedSymbol, Symbol, SymbolCache, EXPORT_EQUALS,
+};
+use crate::dataflow::{CallFact, CalleeFact, FileFlow, FlowCache};
 use crate::error::JsSemanticError;
-use crate::oxc_adapter::{find_symbol_at_range, parse_and_analyze};
+use crate::flow_query::{self, CallerIndexSlot, FlowHost};
+use crate::oxc_adapter::{analyze, find_symbol_at_range};
+use crate::ts_api::{self, TsDecl, TsTypes};
 use crate::vfs_fs::VfsFileSystem;
+use crate::workspace_packages::{self, WorkspacePackages};
 use language_core::{
-    filesystem, ByteRange, DefinitionKind, DefinitionOptions, DefinitionResult, FileReferences,
-    ReferencesResult, SemanticResult, SymbolLocation,
+    filesystem, ByteRange, CallGraphOptions, CallGraphResult, DefinitionKind, DefinitionOptions,
+    DefinitionResult, EntryPoint, EntryPointRule, FileReferences, FlowOptions, FlowResult,
+    FunctionEntry, FunctionRef, MutationOptions, MutationsResult, ReferencesResult, SemanticResult,
+    SpecifierOptions, SpecifierStyle, SymbolLocation, UnparsedFile,
 };
 use oxc_resolver::{
     Resolution, ResolveError, ResolveOptions, Resolver, ResolverGeneric, TsconfigDiscovery,
     TsconfigOptions, TsconfigReferences,
 };
 use parking_lot::RwLock;
+use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use vfs::{VfsFileType, VfsPath};
 
 /// Strategy for discovering workspace files during indexing.
@@ -49,6 +60,9 @@ pub enum WorkspaceWalker {
 /// can't resolve, so `paths` declared in a nested tsconfig (e.g.
 /// `packages/tsconfig.json` in a monorepo whose root tsconfig only covers
 /// tooling) still apply.
+/// tsconfig `paths`: each alias pattern with its target patterns.
+type TsconfigPaths = Vec<(String, Vec<String>)>;
+
 enum DualResolver {
     Physical {
         primary: Resolver,
@@ -95,6 +109,34 @@ impl DualResolver {
             Self::Vfs { nearest, .. } => nearest.resolve(directory, specifier),
         }
     }
+
+    /// The `paths` of the tsconfig file at `path` (after `extends`), with
+    /// the directory relative targets are resolved against. None when there
+    /// is no such file.
+    fn tsconfig_paths(&self, path: &Path) -> Option<(PathBuf, TsconfigPaths)> {
+        let tsconfig = match self {
+            Self::Physical { nearest, .. } => nearest.resolve_tsconfig(path),
+            Self::Vfs { nearest, .. } => nearest.resolve_tsconfig(path),
+        }
+        .ok()?;
+        let base = tsconfig
+            .compiler_options
+            .base_url
+            .clone()
+            .unwrap_or_else(|| path.parent().unwrap_or(path).to_path_buf());
+        let paths = tsconfig
+            .compiler_options
+            .paths
+            .as_ref()
+            .map(|paths| {
+                paths
+                    .iter()
+                    .map(|(key, targets)| (key.clone(), targets.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        Some((base, paths))
+    }
 }
 
 /// Accurate semantic analyzer with workspace-wide lazy indexing.
@@ -114,7 +156,49 @@ pub struct AccurateAnalyzer {
     fs_root: VfsPath,
     /// Strategy for discovering workspace files during bulk indexing.
     walker: WorkspaceWalker,
+    /// Value-flow facts per file, built on the first data-flow or call-graph query.
+    flows: FlowCache,
+    /// Every call in the workspace, built on the first callers query.
+    callers: CallerIndexSlot,
+    /// Every module reference in the workspace, by the file it resolves to:
+    /// built on the first `importers()` query and kept, like the callers
+    /// table, so files rewritten later in the run still count as importers.
+    importers_index: language_flow::once::BuildOnce<ImportersIndex>,
+    /// Files that failed to parse, with the parser's message. A file here is
+    /// not parsed again until new content for it arrives through `process_file`.
+    parse_errors: RwLock<HashMap<PathBuf, String>>,
+    /// Set once a query needs facts for every workspace file (the callers
+    /// table): from then on, indexing a file builds its facts in the same parse.
+    flow_everywhere: AtomicBool,
+    /// `canonicalize()` results, so a path is resolved once per run rather
+    /// than on every lookup. Only successes are kept: a path that does not
+    /// exist yet is tried again.
+    canonical_paths: RwLock<HashMap<PathBuf, PathBuf>>,
+    /// Files whose content could not be read; not tried again until `clear()`.
+    unreadable_files: RwLock<HashSet<PathBuf>>,
+    /// Workspace packages by name, read on the first bare specifier the
+    /// resolver cannot find (no `node_modules`, or an unbuilt `dist/`).
+    workspace_packages: RwLock<Option<Arc<WorkspacePackages>>>,
+    /// `resolve_import` answers by (importing directory, specifier, name). Emptied
+    /// whenever a file gets new content, since exports may have moved.
+    import_targets: RwLock<HashMap<ImportKey, Option<(PathBuf, ByteRange)>>>,
+    /// `resolve_module` answers by (importing directory, specifier).
+    module_paths: RwLock<HashMap<(PathBuf, String), Option<PathBuf>>>,
+    /// The TypeScript checker, found on first use (spike: `ts_api`).
+    types: std::sync::OnceLock<Option<TsTypes>>,
+    /// Types were turned on (`types: "ts7"`).
+    types_enabled: AtomicBool,
+    /// Texts the run told this analyzer about, for the TypeScript checker.
+    type_texts: Arc<ts_api::FileTexts>,
+    /// The rules given to `entryPoints(lang, { rules })`.
+    entry_point_rules: RwLock<Vec<EntryPointRule>>,
+    /// By package directory: the declarations its public entry modules
+    /// export (file, name range), with each one's label (`@acme/ui#Button`).
+    package_exports: RwLock<HashMap<PathBuf, Arc<PackageExports>>>,
 }
+
+/// Importing file's directory, module specifier, export name.
+type ImportKey = (PathBuf, String, String);
 
 impl AccurateAnalyzer {
     /// Create a new accurate analyzer for a workspace.
@@ -165,6 +249,21 @@ impl AccurateAnalyzer {
             indexing_in_progress: RwLock::new(HashSet::new()),
             fs_root,
             walker,
+            flows: FlowCache::default(),
+            callers: CallerIndexSlot::default(),
+            importers_index: Default::default(),
+            parse_errors: RwLock::new(HashMap::new()),
+            flow_everywhere: AtomicBool::new(false),
+            canonical_paths: RwLock::new(HashMap::new()),
+            unreadable_files: RwLock::new(HashSet::new()),
+            workspace_packages: RwLock::new(None),
+            import_targets: RwLock::new(HashMap::new()),
+            module_paths: RwLock::new(HashMap::new()),
+            types: std::sync::OnceLock::new(),
+            types_enabled: AtomicBool::new(false),
+            type_texts: Default::default(),
+            entry_point_rules: Default::default(),
+            package_exports: Default::default(),
         }
     }
 
@@ -239,6 +338,23 @@ impl AccurateAnalyzer {
         }
     }
 
+    /// The canonical form of a path (symlinks resolved), or the path itself
+    /// when it cannot be canonicalized.
+    fn canonical_path(&self, path: &Path) -> PathBuf {
+        if let Some(canonical) = self.canonical_paths.read().get(path) {
+            return canonical.clone();
+        }
+        match path.canonicalize() {
+            Ok(canonical) => {
+                self.canonical_paths
+                    .write()
+                    .insert(path.to_path_buf(), canonical.clone());
+                canonical
+            }
+            Err(_) => path.to_path_buf(),
+        }
+    }
+
     /// Read file content using the virtual filesystem.
     ///
     /// Path handling is dispatched by [`Self::walker`] because the two
@@ -257,6 +373,16 @@ impl AccurateAnalyzer {
     ///   `ensure_indexed` to miss, silently losing barrel re-export
     ///   chains (the insights/CLI parity bug we're fixing).
     fn read_file(&self, file_path: &Path) -> Result<String, JsSemanticError> {
+        let vfs_path = self.vfs_path(file_path).ok_or_else(|| {
+            JsSemanticError::Internal(format!("Failed to join path: {}", file_path.display()))
+        })?;
+
+        filesystem::read_to_string(&vfs_path)
+            .map_err(|e| JsSemanticError::Internal(format!("Failed to read file: {}", e)))
+    }
+
+    /// Where a path lives in the analyzer's filesystem (see [`Self::read_file`]).
+    fn vfs_path(&self, file_path: &Path) -> Option<VfsPath> {
         let path_str: std::borrow::Cow<str> = match self.walker {
             WorkspaceWalker::Ignore => {
                 let relative_path = file_path
@@ -266,54 +392,106 @@ impl AccurateAnalyzer {
             }
             WorkspaceWalker::Vfs => file_path.to_string_lossy(),
         };
-
-        let vfs_path = self
-            .fs_root
-            .join(&*path_str)
-            .map_err(|e| JsSemanticError::Internal(format!("Failed to join path: {}", e)))?;
-
-        filesystem::read_to_string(&vfs_path)
-            .map_err(|e| JsSemanticError::Internal(format!("Failed to read file: {}", e)))
+        self.fs_root.join(&*path_str).ok()
     }
 
     /// Index a file and its dependencies lazily.
     fn ensure_indexed(&self, file_path: &Path) -> SemanticResult<()> {
-        let canonical = file_path
-            .canonicalize()
-            .unwrap_or_else(|_| file_path.to_path_buf());
+        self.ensure_indexed_with(file_path, false)
+    }
 
-        // Check if already indexed
-        if self.indexed_files.read().contains(&canonical) {
-            return Ok(());
+    /// Index a file and its dependencies lazily. `with_flow` also builds the
+    /// file's value-flow facts from the same parse (its dependencies get
+    /// theirs only when every file needs them, see `flow_everywhere`).
+    fn ensure_indexed_with(&self, file_path: &Path, with_flow: bool) -> SemanticResult<()> {
+        let canonical = self.canonical_path(file_path);
+
+        // Claim the file. Another thread may be parsing it: that holds no
+        // locks and waits on nothing, so wait for it to finish.
+        let mut waits = 0u32;
+        loop {
+            if self.indexed_files.read().contains(&canonical) {
+                return Ok(());
+            }
+            // A file that could not be read is never retried.
+            if self.unreadable_files.read().contains(&canonical) {
+                return Ok(());
+            }
+            // Known not to parse: say so again without re-reading it.
+            if let Some(message) = self.parse_errors.read().get(&canonical) {
+                return Err(JsSemanticError::ParseError {
+                    path: canonical,
+                    message: message.clone(),
+                }
+                .into());
+            }
+            if self.indexing_in_progress.write().insert(canonical.clone()) {
+                break;
+            }
+            // A parse takes microseconds to milliseconds: yield first, then
+            // sleep, so a long wait does not hold a core.
+            waits += 1;
+            if waits < 64 {
+                std::thread::yield_now();
+            } else {
+                std::thread::sleep(std::time::Duration::from_micros(200));
+            }
         }
-
-        // Check if currently being indexed (cycle detection)
-        if self.indexing_in_progress.read().contains(&canonical) {
-            return Ok(());
-        }
-
-        // Mark as in progress
-        self.indexing_in_progress.write().insert(canonical.clone());
+        // If the parse panics, give the file up (as if unreadable) rather
+        // than leave it claimed for threads waiting on it.
+        let claim = Claim {
+            analyzer: self,
+            path: &canonical,
+        };
 
         // Read and parse the file using the virtual filesystem
-        let content = self.read_file(&canonical)?;
+        let content = match self.read_file(&canonical) {
+            Ok(content) => content,
+            Err(error) => {
+                std::mem::forget(claim);
+                self.unreadable_files.write().insert(canonical.clone());
+                self.indexing_in_progress.write().remove(&canonical);
+                return Err(error.into());
+            }
+        };
 
-        let file_symbols = parse_and_analyze(&canonical, &content)?;
+        let with_flow = with_flow || self.flow_everywhere.load(Ordering::Relaxed);
+        let (file_symbols, flow) = match analyze(&canonical, &content, with_flow) {
+            Ok(analyzed) => analyzed,
+            Err(error) => {
+                if let JsSemanticError::ParseError { message, .. } = &error {
+                    self.parse_errors
+                        .write()
+                        .insert(canonical.clone(), message.clone());
+                }
+                std::mem::forget(claim);
+                self.indexing_in_progress.write().remove(&canonical);
+                return Err(error.into());
+            }
+        };
+        std::mem::forget(claim);
+        let imports: Vec<String> = file_symbols
+            .imports
+            .iter()
+            .map(|import| import.module_specifier.clone())
+            .collect();
+
+        // Store in cache and mark as indexed before following imports, so
+        // an import cycle (or another thread) finds this file done.
+        if let Some(flow) = flow {
+            self.flows
+                .insert(canonical.clone(), file_symbols.content_hash, flow);
+        }
+        self.cache.insert(canonical.clone(), file_symbols, content);
+        self.indexed_files.write().insert(canonical.clone());
+        self.indexing_in_progress.write().remove(&canonical);
 
         // Index imported files
-        for import in &file_symbols.imports {
-            if let Ok(resolved) = self.resolve_module(&import.module_specifier, &canonical) {
-                // Recursively index the imported file
+        for specifier in &imports {
+            if let Ok(resolved) = self.resolve_module(specifier, &canonical) {
                 let _ = self.ensure_indexed(&resolved);
             }
         }
-
-        // Store in cache
-        self.cache.insert(canonical.clone(), file_symbols, content);
-
-        // Mark as indexed
-        self.indexing_in_progress.write().remove(&canonical);
-        self.indexed_files.write().insert(canonical);
 
         Ok(())
     }
@@ -336,6 +514,31 @@ impl AccurateAnalyzer {
         from_path: &Path,
     ) -> Result<PathBuf, JsSemanticError> {
         let from_dir = from_path.parent().unwrap_or(&self.workspace_root);
+        let key = (from_dir.to_path_buf(), specifier.to_string());
+        let remembered = self.module_paths.read().get(&key).cloned();
+        let resolved = match remembered {
+            Some(resolved) => resolved,
+            None => {
+                let resolved = self.resolve_module_uncached(specifier, from_path).ok();
+                self.module_paths.write().insert(key, resolved.clone());
+                resolved
+            }
+        };
+        resolved.ok_or_else(|| JsSemanticError::ModuleResolution {
+            specifier: specifier.to_string(),
+            from_path: from_path.to_path_buf(),
+        })
+    }
+
+    /// [`Self::resolve_module`] without the memo. The answer depends on the
+    /// importing file's directory only; the resolvers cache what they read
+    /// from disk, so remembering the answer changes nothing.
+    fn resolve_module_uncached(
+        &self,
+        specifier: &str,
+        from_path: &Path,
+    ) -> Result<PathBuf, JsSemanticError> {
+        let from_dir = from_path.parent().unwrap_or(&self.workspace_root);
 
         match self.resolver.resolve_primary(from_dir, specifier) {
             Ok(resolution) => Ok(resolution.into_path_buf()),
@@ -350,12 +553,68 @@ impl AccurateAnalyzer {
             }
             Err(_) => match self.resolver.resolve_nearest_tsconfig(from_dir, specifier) {
                 Ok(resolution) => Ok(resolution.into_path_buf()),
-                Err(_) => Err(JsSemanticError::ModuleResolution {
-                    specifier: specifier.to_string(),
-                    from_path: from_path.to_path_buf(),
+                Err(_) => self.resolve_workspace_package(specifier).ok_or_else(|| {
+                    JsSemanticError::ModuleResolution {
+                        specifier: specifier.to_string(),
+                        from_path: from_path.to_path_buf(),
+                    }
                 }),
             },
         }
+    }
+
+    /// A bare specifier naming a package of this workspace (root
+    /// `package.json` `workspaces`, or `pnpm-workspace.yaml`), resolved to
+    /// its source when nothing is installed or built.
+    fn resolve_workspace_package(&self, specifier: &str) -> Option<PathBuf> {
+        let packages = self.workspace_packages();
+        let (dir, subpath) = packages.find(specifier)?;
+        let read = |path: &Path| self.read_file(path).ok();
+        workspace_packages::entry_candidates(dir, subpath, &read)
+            .into_iter()
+            .find_map(|candidate| {
+                self.resolver
+                    .resolve_fallback(dir, &format!("./{candidate}"))
+                    .ok()
+                    .map(|resolution| resolution.into_path_buf())
+            })
+    }
+
+    fn workspace_packages(&self) -> Arc<WorkspacePackages> {
+        if let Some(packages) = self.workspace_packages.read().as_ref() {
+            return Arc::clone(packages);
+        }
+        let read = |path: &Path| self.read_file(path).ok();
+        let list_dirs = |path: &Path| self.list_dirs(path);
+        let packages = Arc::new(WorkspacePackages::discover(
+            &self.workspace_root,
+            &read,
+            &list_dirs,
+        ));
+        *self.workspace_packages.write() = Some(Arc::clone(&packages));
+        packages
+    }
+
+    /// The directories directly inside `dir`, through the analyzer's
+    /// filesystem.
+    fn list_dirs(&self, dir: &Path) -> Vec<PathBuf> {
+        let Some(vfs_dir) = self.vfs_path(dir) else {
+            return Vec::new();
+        };
+        let Ok(children) = vfs_dir.read_dir() else {
+            return Vec::new();
+        };
+        children
+            .filter(|child| {
+                child
+                    .metadata()
+                    .is_ok_and(|meta| meta.file_type == VfsFileType::Directory)
+            })
+            .filter_map(|child| {
+                let name = child.filename();
+                (!name.is_empty()).then(|| dir.join(name))
+            })
+            .collect()
     }
 
     /// Process a file notification (updates the cache).
@@ -375,9 +634,20 @@ impl AccurateAnalyzer {
     /// notification is authoritative" contract for callers that
     /// legitimately hand new content in (e.g. editor-driven LSP use).
     pub fn process_file(&self, file_path: &Path, content: &str) -> SemanticResult<()> {
-        let canonical = file_path
-            .canonicalize()
-            .unwrap_or_else(|_| file_path.to_path_buf());
+        self.type_texts
+            .set(&self.canonical_path(file_path), content);
+        self.process_file_with(file_path, content, false)
+    }
+
+    /// [`Self::process_file`] for a data-flow or call-graph query: new
+    /// content gets its value-flow facts from the same parse.
+    fn process_file_with(
+        &self,
+        file_path: &Path,
+        content: &str,
+        with_flow: bool,
+    ) -> SemanticResult<()> {
+        let canonical = self.canonical_path(file_path);
 
         if self.indexed_files.read().contains(&canonical)
             && self.cache.content_matches(&canonical, content)
@@ -385,10 +655,17 @@ impl AccurateAnalyzer {
             return Ok(());
         }
 
-        let file_symbols = parse_and_analyze(file_path, content)?;
+        let (file_symbols, flow) = analyze(file_path, content, with_flow)?;
+        self.parse_errors.write().remove(&canonical);
+        if let Some(flow) = flow {
+            self.flows
+                .insert(canonical.clone(), file_symbols.content_hash, flow);
+        }
         self.cache
             .insert(canonical.clone(), file_symbols, content.to_string());
         self.indexed_files.write().insert(canonical);
+        // New content may move exports.
+        self.import_targets.write().clear();
         Ok(())
     }
 
@@ -403,9 +680,7 @@ impl AccurateAnalyzer {
         // Ensure the file is indexed
         self.process_file(file_path, content)?;
 
-        let canonical = file_path
-            .canonicalize()
-            .unwrap_or_else(|_| file_path.to_path_buf());
+        let canonical = self.canonical_path(file_path);
         let (file_symbols, _) =
             self.cache
                 .get(&canonical)
@@ -451,23 +726,30 @@ impl AccurateAnalyzer {
             }
 
             // Try to resolve the import, following re-export chains
-            let target = self.resolve_import_target(&canonical, import);
-            match target.and_then(|t| self.target_definition(t, DefinitionKind::External)) {
-                Some(def) => return Ok(Some(def)),
-                None => {
-                    // Module couldn't be resolved, return the import statement
-                    return Ok(Some(DefinitionResult::new(
-                        SymbolLocation::new(
-                            canonical,
-                            import.range,
-                            language_core::SymbolKind::Import,
-                            import.local_name.clone(),
-                        ),
-                        content.to_string(),
-                        DefinitionKind::Import,
-                    )));
-                }
-            }
+            let import_site = || {
+                DefinitionResult::new(
+                    SymbolLocation::new(
+                        canonical.clone(),
+                        import.range,
+                        language_core::SymbolKind::Import,
+                        import.local_name.clone(),
+                    ),
+                    content.to_string(),
+                    DefinitionKind::Import,
+                )
+            };
+            return Ok(match self.resolve_import_target(&canonical, import) {
+                ImportTarget::Found(target) => Some(
+                    self.target_definition(target, DefinitionKind::External)
+                        .unwrap_or_else(import_site),
+                ),
+                // The module does not export it (or two `export *` disagree):
+                // there is no definition to give.
+                ImportTarget::NotExported => None,
+                // A namespace import, or a module outside what can be read:
+                // the import statement is as far as it goes.
+                ImportTarget::Unknown => Some(import_site()),
+            });
         }
 
         // Check if this is a name inside a re-export (`export { a as b } from './x'`)
@@ -486,18 +768,21 @@ impl AccurateAnalyzer {
                 return Ok(Some(site));
             }
             let mut visited = HashSet::new();
-            return Ok(Some(
+            return Ok(
                 match self.follow_export(&canonical, &file_symbols, export, &mut visited) {
-                    ExportTarget::Symbol { path, symbol } => self
-                        .target_definition(
+                    Some(ExportTarget::Symbol { path, symbol }) => Some(
+                        self.target_definition(
                             ExportTarget::Symbol { path, symbol },
                             DefinitionKind::External,
                         )
                         .unwrap_or(site),
+                    ),
                     // Could not follow the source module: stay on the specifier.
-                    ExportTarget::Site { .. } => site,
+                    Some(ExportTarget::Site { .. }) => Some(site),
+                    // The source module does not export the name.
+                    None => None,
                 },
-            ));
+            );
         }
 
         // Check if this is a direct symbol
@@ -509,7 +794,7 @@ impl AccurateAnalyzer {
             )));
         }
 
-        Ok(None)
+        Ok(crate::members::definition(self, &canonical, range, options))
     }
 
     /// Find all references to a symbol at the given range.
@@ -523,9 +808,7 @@ impl AccurateAnalyzer {
         // Ensure the file is indexed
         self.process_file(file_path, content)?;
 
-        let canonical = file_path
-            .canonicalize()
-            .unwrap_or_else(|_| file_path.to_path_buf());
+        let canonical = self.canonical_path(file_path);
         let (file_symbols, _) =
             self.cache
                 .get(&canonical)
@@ -544,7 +827,7 @@ impl AccurateAnalyzer {
         if symbol.is_none() {
             if let Some(export) = file_symbols.find_reexport_specifier_at(range) {
                 let mut visited = HashSet::new();
-                if let ExportTarget::Symbol { path, symbol } =
+                if let Some(ExportTarget::Symbol { path, symbol }) =
                     self.follow_export(&canonical, &file_symbols, export, &mut visited)
                 {
                     if path != canonical {
@@ -554,6 +837,7 @@ impl AccurateAnalyzer {
                     }
                 }
             }
+            return Ok(crate::members::references(self, &canonical, range));
         }
 
         if let Some(sym) = symbol {
@@ -601,14 +885,45 @@ impl AccurateAnalyzer {
                     };
 
                     for import in &other_symbols.imports {
-                        if import.is_namespace {
-                            continue;
-                        }
                         let Ok(module) =
                             self.resolve_module(&import.module_specifier, &cached_path)
                         else {
                             continue;
                         };
+                        // `import * as ns`: each `ns.name` / `ns["name"]`
+                        // whose export lands on this symbol.
+                        if import.is_namespace {
+                            let Some((_, other_content)) = self.cache.get(&cached_path) else {
+                                continue;
+                            };
+                            let ns_symbol = other_symbols.symbols.iter().find(|s| {
+                                s.name == import.local_name
+                                    && import.range.start <= s.range.start
+                                    && import.range.end >= s.range.end
+                            });
+                            let Some(ns_symbol) = ns_symbol else {
+                                continue;
+                            };
+                            for use_site in other_symbols.find_references_to(ns_symbol.symbol_id) {
+                                let Some((name, name_range)) =
+                                    member_after(&other_content, use_site.range.end)
+                                else {
+                                    continue;
+                                };
+                                if lands_on_sym(self.resolve_export_memo(&module, &name, &mut memo))
+                                {
+                                    files_map.entry(cached_path.clone()).or_default().push(
+                                        SymbolLocation::new(
+                                            cached_path.clone(),
+                                            name_range,
+                                            sym.kind,
+                                            name,
+                                        ),
+                                    );
+                                }
+                            }
+                            continue;
+                        }
                         let name = import_export_name(import);
                         if !lands_on_sym(self.resolve_export_memo(&module, name, &mut memo)) {
                             continue;
@@ -672,6 +987,13 @@ impl AccurateAnalyzer {
             }
         }
 
+        // `constructor(private x: T)`: the parameter is also the field `x`.
+        if symbol.is_some() && crate::members::declares_member(self, &canonical, range) {
+            for (path, locations) in crate::members::accesses(self, &canonical, range) {
+                files_map.entry(path).or_default().extend(locations);
+            }
+        }
+
         // Convert to ReferencesResult
         let mut result = ReferencesResult::new();
         for (path, locations) in files_map {
@@ -679,7 +1001,10 @@ impl AccurateAnalyzer {
             let file_content = if path == canonical {
                 content.to_string()
             } else {
-                self.cache.get(&path).map(|(_, c)| c).unwrap_or_default()
+                self.cache
+                    .get(&path)
+                    .map(|(_, c)| c.to_string())
+                    .unwrap_or_default()
             };
 
             result.add_file(FileReferences::new(path, file_content, locations));
@@ -702,21 +1027,29 @@ impl AccurateAnalyzer {
     /// hidden-file exclusion. Only useful when the underlying fs_root is
     /// a PhysicalFS whose tree matches `self.workspace_root` on disk.
     fn index_workspace_files_ignore(&self) -> SemanticResult<()> {
-        let walker = ignore::WalkBuilder::new(&self.workspace_root)
+        // The same walk, on several threads: directories are read in
+        // parallel, the set of files is the same.
+        let files = parking_lot::Mutex::new(Vec::new());
+        ignore::WalkBuilder::new(&self.workspace_root)
             .hidden(true)
             .git_ignore(true)
             .git_exclude(true)
-            .build();
-
-        for entry in walker.flatten() {
-            let path = entry.path();
-            if path.is_file() {
-                let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-                if matches!(ext, "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs") {
-                    let _ = self.ensure_indexed(path);
-                }
-            }
-        }
+            .build_parallel()
+            .run(|| {
+                Box::new(|entry| {
+                    if let Ok(entry) = entry {
+                        let path = entry.path();
+                        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+                        if path.is_file()
+                            && matches!(ext, "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs")
+                        {
+                            files.lock().push(entry.into_path());
+                        }
+                    }
+                    ignore::WalkState::Continue
+                })
+            });
+        self.index_files(&files.into_inner());
 
         Ok(())
     }
@@ -736,26 +1069,516 @@ impl AccurateAnalyzer {
             .fs_root
             .join(workspace_prefix.trim_start_matches('/'))
             .unwrap_or_else(|_| self.fs_root.clone());
+        let mut files = Vec::new();
         walk_vfs_tree(&start, &workspace_prefix, &mut |path: &Path| {
+            files.push(path.to_path_buf());
+        });
+        self.index_files(&files);
+        Ok(())
+    }
+
+    /// `.mdx` and `.md` files in the workspace (honoring `.gitignore`), for
+    /// the imports they hold. Only on the real filesystem; a VFS workspace
+    /// answers none.
+    fn markup_files(&self) -> Vec<PathBuf> {
+        if !matches!(self.walker, WorkspaceWalker::Ignore) {
+            return Vec::new();
+        }
+        ignore::WalkBuilder::new(&self.workspace_root)
+            .hidden(true)
+            .git_ignore(true)
+            .git_exclude(true)
+            .build()
+            .flatten()
+            .map(|entry| entry.into_path())
+            .filter(|path| {
+                let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+                path.is_file() && matches!(ext, "mdx" | "md")
+            })
+            .map(|path| self.canonical_path(&path))
+            .collect()
+    }
+
+    /// Index files in parallel. Each file is parsed once, whichever thread
+    /// gets to it first.
+    fn index_files(&self, files: &[PathBuf]) {
+        files.par_iter().for_each(|path| {
             let _ = self.ensure_indexed(path);
         });
-        Ok(())
+    }
+
+    /// [`Self::resolve_module`] for codemods: the canonical path, or None.
+    pub fn resolve_module_path(&self, from_file: &Path, specifier: &str) -> Option<PathBuf> {
+        let from = self.canonical_path(from_file);
+        self.resolve_module(specifier, &from)
+            .ok()
+            .map(|path| self.canonical_path(&path))
+    }
+
+    /// What `export_name` of the module at `module_path` lands on, following
+    /// re-exports: the declaration, or the export site where the chain stops.
+    pub fn resolve_export_definition(
+        &self,
+        module_path: &Path,
+        export_name: &str,
+    ) -> Option<DefinitionResult> {
+        let target = self.resolve_export(module_path, export_name, &mut HashSet::new())?;
+        self.target_definition(target, DefinitionKind::External)
+    }
+
+    /// The type declarations for a JavaScript module: `foo.d.ts` beside
+    /// `foo.js`, else the `types` (or `typings`) entry of the package it is
+    /// in. None for a TypeScript module, or when there are none.
+    fn declaration_file(&self, module: &Path) -> Option<PathBuf> {
+        let name = module.file_name()?.to_str()?;
+        let (stem, declaration) = [
+            (".mjs", ".d.mts"),
+            (".cjs", ".d.cts"),
+            (".jsx", ".d.ts"),
+            (".js", ".d.ts"),
+        ]
+        .into_iter()
+        .find_map(|(ext, declaration)| Some((name.strip_suffix(ext)?, declaration)))?;
+        let exists = |path: &Path| self.read_file(path).is_ok();
+        let beside = module.with_file_name(format!("{stem}{declaration}"));
+        if exists(&beside) {
+            return Some(beside);
+        }
+        // The package the file is in, inside node_modules or the workspace.
+        let mut dir = module.parent();
+        for _ in 0..8 {
+            let current = dir?;
+            if let Ok(text) = self.read_file(&current.join("package.json")) {
+                let json: serde_json::Value = serde_json::from_str(&text).ok()?;
+                let entry = ["types", "typings"]
+                    .iter()
+                    .find_map(|field| json.get(*field).and_then(|v| v.as_str()))?;
+                let path = current.join(entry.trim_start_matches("./"));
+                return exists(&path).then_some(path);
+            }
+            dir = current.parent();
+        }
+        None
+    }
+
+    /// The workspace package a file belongs to: the nearest `package.json`
+    /// at or below the workspace root, read through the analyzer's
+    /// filesystem. None outside any package.
+    fn package_of(&self, file: &Path) -> Option<PackageInfo> {
+        // Paths here are canonical; compare with the canonical root.
+        let root = self.canonical_path(&self.workspace_root);
+        let mut dir = file.parent();
+        while let Some(current) = dir {
+            if !current.starts_with(&root) {
+                return None;
+            }
+            if let Ok(text) = self.read_file(&current.join("package.json")) {
+                let json: serde_json::Value = serde_json::from_str(&text).ok()?;
+                return Some(PackageInfo {
+                    dir: current.to_path_buf(),
+                    name: json
+                        .get("name")
+                        .and_then(|n| n.as_str())
+                        .map(str::to_string),
+                    exports: json.get("exports").cloned(),
+                    entries: ["main", "module", "types", "typings", "source"]
+                        .iter()
+                        .filter_map(|field| json.get(*field).and_then(|v| v.as_str()))
+                        .map(str::to_string)
+                        .collect(),
+                });
+            }
+            if current == root.as_path() {
+                return None;
+            }
+            dir = current.parent();
+        }
+        None
+    }
+
+    /// Every place in the workspace that refers to the module at `target`.
+    ///
+    /// Answers from a table of every module reference in the workspace,
+    /// built on the first query (in parallel, from the cached facts) and
+    /// kept until the cache is cleared: a snapshot of the workspace at that
+    /// moment, as for `callers()`. A file a codemod rewrites later still
+    /// counts as importing what it imported.
+    pub fn importers(&self, target: &Path) -> language_core::ImportersResult {
+        let target = self.canonical_path(target);
+        let index = self.importers_index();
+        let files = index
+            .by_target
+            .get(&target)
+            .map(|refs| {
+                let mut by_file: Vec<language_core::ImportersFile> = Vec::new();
+                for (file, importer) in refs {
+                    match by_file.last_mut() {
+                        Some(last) if &last.file_path == file => {
+                            last.importers.push(importer.clone())
+                        }
+                        _ => by_file.push(language_core::ImportersFile {
+                            file_path: file.clone(),
+                            content: index
+                                .contents
+                                .get(file)
+                                .map(|c| c.to_string())
+                                .unwrap_or_default(),
+                            importers: vec![importer.clone()],
+                        }),
+                    }
+                }
+                by_file
+            })
+            .unwrap_or_default();
+        language_core::ImportersResult {
+            files,
+            unparsed: index.unparsed.clone(),
+        }
+    }
+
+    /// The workspace modules `file` refers to, from the importers table:
+    /// installed packages (anything under `node_modules`) are left out.
+    pub fn imports(&self, file: &Path) -> Vec<language_core::Import> {
+        let file = self.canonical_path(file);
+        let root = self.canonical_path(&self.workspace_root);
+        let index = self.importers_index();
+        index
+            .by_file
+            .get(&file)
+            .into_iter()
+            .flatten()
+            .filter(|(target, _)| {
+                target.strip_prefix(&root).is_ok_and(|relative| {
+                    !relative
+                        .components()
+                        .any(|part| part.as_os_str() == "node_modules")
+                })
+            })
+            .map(|(target, importer)| language_core::Import {
+                range: importer.range,
+                kind: importer.kind,
+                specifier: importer.specifier.clone(),
+                target: target.clone(),
+            })
+            .collect()
+    }
+
+    /// The importers table, built on first use.
+    fn importers_index(&self) -> Arc<ImportersIndex> {
+        self.importers_index
+            .get_or_build(|| self.build_importers_index())
+    }
+
+    fn build_importers_index(&self) -> ImportersIndex {
+        use language_core::{ImportKind, Importer};
+        use rayon::prelude::*;
+
+        let mut files = FlowHost::workspace_files(self);
+        files.sort();
+        let per_file: Vec<FileRefs> = files
+            .into_par_iter()
+            .filter_map(|file| {
+                let flow = FlowHost::flow(self, &file)?;
+                let content = FlowHost::content(self, &file)?;
+                let text = |range: ByteRange| {
+                    content
+                        .get(range.start as usize..range.end as usize)
+                        .unwrap_or_default()
+                };
+                let mut candidates: Vec<(ByteRange, ImportKind, String)> = Vec::new();
+                for (&node, import) in &flow.imports {
+                    candidates.push((
+                        flow.nodes[node as usize].range,
+                        ImportKind::Import,
+                        import.module.clone(),
+                    ));
+                }
+                for (&node, module) in &flow.requires {
+                    candidates.push((
+                        flow.nodes[node as usize].range,
+                        ImportKind::Require,
+                        module.clone(),
+                    ));
+                }
+                for (&node, module) in &flow.dynamic_imports {
+                    candidates.push((
+                        flow.nodes[node as usize].range,
+                        ImportKind::Dynamic,
+                        module.clone(),
+                    ));
+                }
+                // `type X = import("m").Foo`: not a value, so not in the
+                // facts above. Same kind as a static import.
+                for (range, module) in &flow.type_imports {
+                    candidates.push((*range, ImportKind::Import, module.clone()));
+                }
+                for call in &flow.calls {
+                    if !MOCK_CALLS.contains(&&*call.callee_text) {
+                        continue;
+                    }
+                    let Some(&first) = call.args.first() else {
+                        continue;
+                    };
+                    let literal = text(flow.nodes[first as usize].range);
+                    let quoted = literal.len() >= 2
+                        && matches!(literal.as_bytes()[0], b'"' | b'\'' | b'`')
+                        && literal.as_bytes()[0] == literal.as_bytes()[literal.len() - 1];
+                    if quoted {
+                        candidates.push((
+                            call.range,
+                            ImportKind::Mock,
+                            literal[1..literal.len() - 1].to_string(),
+                        ));
+                    }
+                }
+                if let Some((symbols, _)) = self.cache.get(&file) {
+                    for export in &symbols.exports {
+                        if let Some(module) = &export.re_export_from {
+                            candidates.push((export.range, ImportKind::Export, module.clone()));
+                        }
+                    }
+                }
+                // `import "./x"`: no binding, so not in the facts.
+                for (range, module) in side_effect_imports(&content) {
+                    candidates.push((range, ImportKind::Import, module));
+                }
+
+                let mut resolved: HashMap<String, Option<PathBuf>> = HashMap::new();
+                let mut refs: Vec<(PathBuf, Importer)> = candidates
+                    .into_iter()
+                    .filter_map(|(range, kind, specifier)| {
+                        let target = resolved
+                            .entry(specifier.clone())
+                            .or_insert_with(|| self.resolve_module_path(&file, &specifier))
+                            .clone()?;
+                        Some((
+                            target,
+                            Importer {
+                                range,
+                                kind,
+                                specifier,
+                            },
+                        ))
+                    })
+                    .collect();
+                refs.sort_by_key(|(_, i)| (i.range.start, i.range.end));
+                refs.dedup_by_key(|(t, i)| (t.clone(), i.range.start, i.range.end));
+                Some((file, content, refs))
+            })
+            .collect();
+        // MDX and Markdown import components with ESM lines.
+        let markup: Vec<FileRefs> = self
+            .markup_files()
+            .into_par_iter()
+            .filter_map(|file| {
+                let content: Arc<str> = self.read_file(&file).ok()?.into();
+                let refs = esm_import_lines(&content)
+                    .into_iter()
+                    .filter_map(|(range, specifier)| {
+                        let target = self.resolve_module_path(&file, &specifier)?;
+                        Some((
+                            target,
+                            Importer {
+                                range,
+                                kind: ImportKind::Import,
+                                specifier,
+                            },
+                        ))
+                    })
+                    .collect();
+                Some((file, content, refs))
+            })
+            .collect();
+        let mut index = ImportersIndex::default();
+        for (file, content, refs) in per_file.into_iter().chain(markup) {
+            if refs.is_empty() {
+                continue;
+            }
+            for (target, importer) in &refs {
+                index
+                    .by_target
+                    .entry(target.clone())
+                    .or_default()
+                    .push((file.clone(), importer.clone()));
+            }
+            index.by_file.insert(file.clone(), refs);
+            index.contents.insert(file, content);
+        }
+        index.unparsed = FlowHost::parse_failures(self);
+        index
+    }
+
+    /// The specifiers another package can import `file` with: its package's
+    /// name and `exports` subpaths that resolve to it (checked by resolving
+    /// them from the file). Empty outside a named package or when the file
+    /// is not public.
+    pub fn public_specifiers_of(&self, file: &Path) -> Vec<String> {
+        let file = self.canonical_path(file);
+        let Some(package) = self.package_of(&file) else {
+            return Vec::new();
+        };
+        let Some(name) = &package.name else {
+            return Vec::new();
+        };
+        let forms = specifier_forms(&file.to_string_lossy().replace('\\', "/"));
+        let mut out: Vec<String> = public_specifiers(name, &package, &forms)
+            .into_iter()
+            .filter(|specifier| self.resolve_module_path(&file, specifier).as_ref() == Some(&file))
+            .collect();
+        // Named as an entry in package.json: public by declaration, even
+        // when the name does not resolve here (no workspace config, no install).
+        let declared = package.entries.iter().any(|entry| {
+            let path = normalize_lexically(&package.dir.join(entry));
+            let path = path.to_string_lossy().replace('\\', "/");
+            forms.contains(&path)
+        });
+        if declared && package.exports.is_none() {
+            out.push(name.clone());
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// A specifier an import in `from_file` can use to reach `target`.
+    ///
+    /// Candidates are the relative path and every tsconfig `paths` alias
+    /// (from the tsconfig nearest to `from_file` up to the workspace root)
+    /// whose target directory holds `target`. Each is checked by resolving
+    /// it from `from_file`, so a candidate only survives if it reaches
+    /// `target`. Then the style of `options.like` (or `options.prefer`)
+    /// wins, then the alias sharing the longest prefix with `like`, then the
+    /// shortest.
+    pub fn specifier_for(
+        &self,
+        from_file: &Path,
+        target: &Path,
+        options: &SpecifierOptions,
+    ) -> Option<String> {
+        let from = self.canonical_path(from_file);
+        let target = self.canonical_path(target);
+        let from_dir = from.parent()?.to_path_buf();
+
+        let target_str = target.to_string_lossy().replace('\\', "/");
+        let forms = specifier_forms(&target_str);
+
+        let mut candidates: Vec<(String, bool)> = Vec::new();
+        for form in &forms {
+            candidates.push((relative_specifier(&from_dir, Path::new(form)), false));
+        }
+        // Paths here are canonical (`/private/var/...` for `/var/...` on
+        // macOS); compare with the canonical root.
+        let root = self.canonical_path(&self.workspace_root);
+        let mut dir = Some(from_dir.as_path());
+        while let Some(current) = dir {
+            if let Some((base, paths)) =
+                self.resolver.tsconfig_paths(&current.join("tsconfig.json"))
+            {
+                for (key, targets) in &paths {
+                    for pattern in targets {
+                        let pattern_path = normalize_lexically(&base.join(pattern));
+                        let pattern_str = pattern_path.to_string_lossy().replace('\\', "/");
+                        match (key.split_once('*'), pattern_str.split_once('*')) {
+                            (Some((key_head, key_tail)), Some((head, tail))) => {
+                                for form in &forms {
+                                    if let Some(middle) = form
+                                        .strip_prefix(head)
+                                        .and_then(|rest| rest.strip_suffix(tail))
+                                    {
+                                        candidates
+                                            .push((format!("{key_head}{middle}{key_tail}"), true));
+                                    }
+                                }
+                            }
+                            (None, None) => candidates.push((key.clone(), true)),
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            if current == root.as_path() {
+                break;
+            }
+            dir = current.parent().filter(|p| p.starts_with(&root));
+        }
+
+        // Another workspace package: only what it makes public. A relative
+        // path or alias into its files would cross its export boundary.
+        if let Some(package) = self.package_of(&target) {
+            let same_package = self
+                .package_of(&from)
+                .is_some_and(|own| own.dir == package.dir);
+            if !same_package {
+                if let Some(name) = &package.name {
+                    candidates = public_specifiers(name, &package, &forms)
+                        .into_iter()
+                        .map(|specifier| (specifier, true))
+                        .collect();
+                }
+            }
+        }
+
+        let mut seen = HashSet::new();
+        candidates.retain(|(specifier, _)| {
+            seen.insert(specifier.clone())
+                && self.resolve_module_path(&from, specifier).as_ref() == Some(&target)
+        });
+
+        let like = options.like.as_deref();
+        let want_alias = match (like, options.prefer) {
+            (Some(like), _) => Some(!like.starts_with('.')),
+            (None, Some(style)) => Some(style == SpecifierStyle::Alias),
+            (None, None) => None,
+        };
+        let like_has_extension = like.is_some_and(|like| strip_js_extension(like).is_some());
+        let common = |specifier: &str| {
+            like.map_or(0, |like| {
+                specifier
+                    .chars()
+                    .zip(like.chars())
+                    .take_while(|(a, b)| a == b)
+                    .count()
+            })
+        };
+        candidates
+            .into_iter()
+            .min_by_key(|(specifier, alias)| {
+                (
+                    want_alias.is_some_and(|want| want != *alias),
+                    like_has_extension != strip_js_extension(specifier).is_some(),
+                    std::cmp::Reverse(common(specifier)),
+                    specifier.len(),
+                    specifier.clone(),
+                )
+            })
+            .map(|(specifier, _)| specifier)
     }
 
     /// Resolve an import to the declaration it ultimately binds to,
     /// following re-export chains through barrels.
-    fn resolve_import_target(
-        &self,
-        from_path: &Path,
-        import: &ImportedSymbol,
-    ) -> Option<ExportTarget> {
+    fn resolve_import_target(&self, from_path: &Path, import: &ImportedSymbol) -> ImportTarget {
         if import.is_namespace {
-            return None;
+            return ImportTarget::Unknown;
         }
-        let module = self
-            .resolve_module(&import.module_specifier, from_path)
-            .ok()?;
-        self.resolve_export(&module, import_export_name(import), &mut HashSet::new())
+        let Ok(module) = self.resolve_module(&import.module_specifier, from_path) else {
+            return ImportTarget::Unknown;
+        };
+        match self.resolve_export(&module, import_export_name(import), &mut HashSet::new()) {
+            Some(target) => ImportTarget::Found(target),
+            None if !self.has_module_exports(&module) => ImportTarget::Unknown,
+            None => ImportTarget::NotExported,
+        }
+    }
+
+    /// Whether the module parses and declares exports with `export`. A
+    /// CommonJS file (`module.exports = …`) or one that does not parse
+    /// says nothing about what it exports here.
+    fn has_module_exports(&self, module: &Path) -> bool {
+        let path = self.canonical_path(module);
+        let _ = self.ensure_indexed(&path);
+        self.cache
+            .get(&path)
+            .is_some_and(|(symbols, _)| !symbols.exports.is_empty())
     }
 
     /// Like [`Self::resolve_export`] with a per-query memo, used when many
@@ -777,17 +1600,18 @@ impl AccurateAnalyzer {
 
     /// Find what `export_name` of the module at `module_path` refers to,
     /// following named re-exports (`export { a as b } from`), `export *`,
-    /// and local re-exports of imported bindings (`import { a } …; export { a }`).
-    /// Returns `None` when the module does not export the name.
+    /// local re-exports of imported bindings (`import { a } …; export { a }`)
+    /// and TypeScript's `export =` / `import x = require()`.
+    /// Returns `None` when the module does not export the name, when the
+    /// chain dies on the way, or when two `export *` give it two
+    /// declarations: it does not guess.
     fn resolve_export(
         &self,
         module_path: &Path,
         export_name: &str,
         visited: &mut HashSet<(PathBuf, String)>,
     ) -> Option<ExportTarget> {
-        let path = module_path
-            .canonicalize()
-            .unwrap_or_else(|_| module_path.to_path_buf());
+        let path = self.canonical_path(module_path);
         if !visited.insert((path.clone(), export_name.to_string())) {
             return None; // re-export cycle
         }
@@ -800,37 +1624,55 @@ impl AccurateAnalyzer {
             .iter()
             .find(|e| e.name == export_name && e.name != "*")
         {
-            return Some(self.follow_export(&path, &symbols, export, visited));
+            return self.follow_export(&path, &symbols, export, visited);
         }
 
-        // `export * from './x'` forwards every name except `default`.
-        if export_name != "default" {
-            for export in symbols.exports.iter().filter(|e| e.name == "*") {
-                let Some(source) = &export.re_export_from else {
-                    continue;
-                };
-                let Ok(target) = self.resolve_module(source, &path) else {
-                    continue;
-                };
-                if let Some(found) = self.resolve_export(&target, export_name, visited) {
-                    return Some(found);
-                }
+        // `export *` forwards neither `default` nor `export =`. A default
+        // import of a module with no default but `export =` binds that
+        // (TypeScript's interop).
+        if export_name == "default" || export_name == EXPORT_EQUALS {
+            let export = symbols
+                .exports
+                .iter()
+                .find(|e| export_name == "default" && e.name == EXPORT_EQUALS)?;
+            return self.follow_export(&path, &symbols, export, visited);
+        }
+
+        // `export * from './x'`: every star that has the name must agree.
+        let mut found: Option<ExportTarget> = None;
+        for export in symbols.exports.iter().filter(|e| e.name == "*") {
+            let Some(source) = &export.re_export_from else {
+                continue;
+            };
+            let Ok(target) = self.resolve_module(source, &path) else {
+                continue;
+            };
+            // A (module, name) already visited answers the same as the first
+            // time, so skipping it cannot hide a second declaration.
+            let Some(next) = self.resolve_export(&target, export_name, visited) else {
+                continue;
+            };
+            match &found {
+                None => found = Some(next),
+                Some(previous) if previous.lands_at() == next.lands_at() => {}
+                Some(_) => return None,
             }
         }
-
-        None
+        found
     }
 
-    /// Follow a single export entry of the module at `path` to its declaration.
-    /// Falls back to the export site when the chain can't be followed (unresolvable
-    /// module, `export * as ns`, `export default <expression>`).
+    /// Follow a single export entry of the module at `path` to its
+    /// declaration. Stays on the export site when that is the value or the
+    /// chain leaves the workspace (an unresolvable module, `export * as ns`,
+    /// `export default <expression>`). `None` when a module it reaches does
+    /// not export the name.
     fn follow_export(
         &self,
         path: &Path,
         symbols: &FileSymbols,
         export: &ExportedSymbol,
         visited: &mut HashSet<(PathBuf, String)>,
-    ) -> ExportTarget {
+    ) -> Option<ExportTarget> {
         let site = ExportTarget::Site {
             path: path.to_path_buf(),
             range: export.specifier_range.unwrap_or(export.range),
@@ -839,24 +1681,26 @@ impl AccurateAnalyzer {
 
         if let Some(source) = &export.re_export_from {
             let Some(local_name) = &export.local_name else {
-                return site; // `export * as ns from './x'`
+                return Some(site); // `export * as ns from './x'`
             };
             let Ok(target) = self.resolve_module(source, path) else {
-                return site;
+                return Some(site);
             };
-            return self
-                .resolve_export(&target, local_name, visited)
-                .unwrap_or(site);
+            if !self.has_module_exports(&target) {
+                return Some(site); // CommonJS, or does not parse
+            }
+            return self.resolve_export(&target, local_name, visited);
         }
 
         let Some(symbol) = export
             .local_symbol_id
             .and_then(|id| symbols.find_symbol_by_id(id))
         else {
-            return site;
+            return Some(site);
         };
 
-        // `import { a } from './x'; export { a };` — keep following.
+        // `import { a } from './x'; export { a };` and
+        // `import a = require('./x'); export = a;` — keep following.
         let import = symbols.imports.iter().find(|i| {
             i.local_name == symbol.name
                 && i.range.start <= symbol.range.start
@@ -864,18 +1708,16 @@ impl AccurateAnalyzer {
         });
         if let Some(import) = import.filter(|i| !i.is_namespace) {
             if let Ok(target) = self.resolve_module(&import.module_specifier, path) {
-                if let Some(found) =
-                    self.resolve_export(&target, import_export_name(import), visited)
-                {
-                    return found;
+                if self.has_module_exports(&target) {
+                    return self.resolve_export(&target, import_export_name(import), visited);
                 }
             }
         }
 
-        ExportTarget::Symbol {
+        Some(ExportTarget::Symbol {
             path: path.to_path_buf(),
             symbol: symbol.clone(),
-        }
+        })
     }
 
     /// Turn a resolved export target into a [`DefinitionResult`].
@@ -900,7 +1742,7 @@ impl AccurateAnalyzer {
             }
         };
         let (_, content) = self.cache.get(&path)?;
-        Some(DefinitionResult::new(location, content, kind))
+        Some(DefinitionResult::new(location, content.to_string(), kind))
     }
 
     /// Get the symbol cache (for testing/debugging).
@@ -913,19 +1755,595 @@ impl AccurateAnalyzer {
         self.cache.clear();
         self.indexed_files.write().clear();
         self.indexing_in_progress.write().clear();
+        self.flows.clear();
+        self.callers.clear();
+        self.importers_index.clear();
+        self.parse_errors.write().clear();
+        self.flow_everywhere.store(false, Ordering::Relaxed);
+        self.canonical_paths.write().clear();
+        self.unreadable_files.write().clear();
+        self.import_targets.write().clear();
+        self.module_paths.write().clear();
+        *self.workspace_packages.write() = None;
     }
 
-    /// Gets the type of a symbol at the given byte range.
-    /// Type inference is not yet fully implemented, returns None.
-    #[allow(dead_code)]
+    /// The type of the expression or declaration name at exactly this
+    /// range, printed by the TypeScript checker. None without a checker,
+    /// or when no expression has this range.
     pub fn get_type(
         &self,
-        _file_path: &Path,
-        _content: &str,
-        _range: ByteRange,
+        file_path: &Path,
+        content: &str,
+        range: ByteRange,
     ) -> SemanticResult<Option<String>> {
-        // TODO: Implement type inference using oxc's type system
-        Ok(None)
+        let Some(types) = self.types() else {
+            return Ok(None);
+        };
+        Ok(types.type_at(&self.canonical_path(file_path), content, range))
+    }
+
+    /// Turn types on: the TypeScript 7 checker answers `typeInfo()` and
+    /// resolves method calls the values do not. Takes effect if called
+    /// before the first question that needs types.
+    pub fn enable_types(&self) {
+        self.types_enabled.store(true, Ordering::Relaxed);
+    }
+
+    pub(crate) fn types(&self) -> Option<&TsTypes> {
+        self.types
+            .get_or_init(|| {
+                let enabled = self.types_enabled.load(Ordering::Relaxed);
+                match TsTypes::discover(&self.workspace_root, enabled, Arc::clone(&self.type_texts)) {
+                    Ok(types) => Some(types),
+                    Err(ts_api::NoChecker::Off) => None,
+                    Err(ts_api::NoChecker::NotFound) => {
+                        log::warn!(
+                            "types: \"ts7\" is on but no TypeScript 7 checker was found: install \
+                             typescript@{}.x in the workspace or set CODEMOD_TS_API",
+                            ts_api::PINNED_VERSION
+                        );
+                        None
+                    }
+                    Err(ts_api::NoChecker::WrongVersion { exe, version }) => {
+                        log::warn!(
+                            "types: {} is TypeScript {version}, this codemod speaks {}.x; types are off",
+                            exe.display(),
+                            ts_api::PINNED_VERSION
+                        );
+                        None
+                    }
+                }
+            })
+            .as_ref()
+    }
+
+    /// Where the property name of a member call starts, for the checker.
+    fn member_name_start(content: &str, flow: &FileFlow, call: &CallFact) -> Option<u32> {
+        let CalleeFact::Member { object, property } = &call.callee else {
+            return None;
+        };
+        let object_end = flow.nodes[*object as usize].range.end;
+        property_name_start(content, object_end, property)
+    }
+
+    /// Get the checker ready for questions about `files` (see
+    /// [`TsTypes::open_ahead`]), when types are on.
+    pub fn prepare_types(&self, files: &[PathBuf]) {
+        if let Some(types) = self.types() {
+            types.open_ahead(files);
+        }
+    }
+
+    /// The declarations the checker gives for a member call, asking for
+    /// every member call of the file in one round trip the first time.
+    fn typed_declarations(&self, path: &Path, flow: &FileFlow, call: &CallFact) -> Vec<TsDecl> {
+        if call.is_jsx {
+            return Vec::new();
+        }
+        let Some(types) = self.types() else {
+            return Vec::new();
+        };
+        let Some(content) = self.cache.content(path) else {
+            return Vec::new();
+        };
+        let Some(name_start) = Self::member_name_start(&content, flow, call) else {
+            return Vec::new();
+        };
+        let offsets: Vec<u32> = flow
+            .calls
+            .iter()
+            .filter(|c| !c.is_jsx)
+            .filter_map(|c| Self::member_name_start(&content, flow, c))
+            .collect();
+        types.prefetch(path, &content, &offsets);
+        types.declarations_at(path, &content, name_start)
+    }
+
+    /// The workspace functions a declaration the checker pointed at stands
+    /// for (see [`flow_query::declaration_functions`]).
+    fn functions_in_declaration(&self, decl: &TsDecl) -> Vec<(PathBuf, u32)> {
+        let path = self.canonical_path(&decl.path);
+        if FlowHost::flow(self, &path).is_none() {
+            return Vec::new();
+        }
+        let Some(content) = self.cache.content(&path) else {
+            return Vec::new();
+        };
+        let start = ts_api::skip_trivia(&content, ts_api::byte_of(&content, decl.pos16));
+        let range = ByteRange::new(start, ts_api::byte_of(&content, decl.end16));
+        flow_query::declaration_functions(self, &path, range)
+    }
+}
+
+/// Where the property name of `object.property` starts: after the object,
+/// `!`, `?.` or `.`, and trivia.
+fn property_name_start(content: &str, object_end: u32, property: &str) -> Option<u32> {
+    let bytes = content.as_bytes();
+    let mut i = ts_api::skip_trivia(content, object_end) as usize;
+    while bytes.get(i) == Some(&b'!') {
+        i = ts_api::skip_trivia(content, i as u32 + 1) as usize;
+    }
+    if content.get(i..)?.starts_with("?.") {
+        i += 2;
+    } else if bytes.get(i) == Some(&b'.') {
+        i += 1;
+    } else {
+        return None;
+    }
+    let i = ts_api::skip_trivia(content, i as u32) as usize;
+    let rest = content.get(i..)?;
+    (rest.starts_with(property)
+        || rest
+            .strip_prefix('#')
+            .is_some_and(|r| r.starts_with(property)))
+    .then_some(i as u32)
+}
+
+impl AccurateAnalyzer {
+    /// Follow the value at `range` backward or forward within its module.
+    pub fn data_flow(
+        &self,
+        file_path: &Path,
+        content: &str,
+        range: ByteRange,
+        options: FlowOptions,
+    ) -> SemanticResult<FlowResult> {
+        self.process_file_with(file_path, content, true)?;
+        flow_query::applicable(self, file_path, range, flow_query::QueryKind::Flow)?;
+        Ok(flow_query::data_flow(self, file_path, range, options))
+    }
+
+    /// Walk the workspace call graph from the function or call at `range`.
+    pub fn call_graph(
+        &self,
+        file_path: &Path,
+        content: &str,
+        range: ByteRange,
+        options: CallGraphOptions,
+    ) -> SemanticResult<CallGraphResult> {
+        self.process_file_with(file_path, content, true)?;
+        if options.direction == language_core::CallGraphDirection::Callers {
+            flow_query::applicable(self, file_path, range, flow_query::QueryKind::Callers)?;
+        }
+        Ok(flow_query::call_graph(self, file_path, range, options))
+    }
+
+    /// Why the function at `range` is called from outside the workspace's
+    /// code: its package exports it, or a selector rule declares it.
+    pub fn entry_points(
+        &self,
+        file_path: &Path,
+        content: &str,
+        range: ByteRange,
+    ) -> SemanticResult<Vec<EntryPoint>> {
+        self.process_file_with(file_path, content, true)?;
+        flow_query::applicable(self, file_path, range, flow_query::QueryKind::Callers)?;
+        Ok(flow_query::entry_points(self, file_path, range))
+    }
+
+    /// Every function in the workspace that is called from outside its code.
+    pub fn all_entry_points(&self) -> Vec<language_core::FunctionEntryPoints> {
+        flow_query::all_entry_points(self)
+            .into_iter()
+            .map(
+                |(file_path, range, entry_points)| language_core::FunctionEntryPoints {
+                    file_path,
+                    range,
+                    entry_points,
+                },
+            )
+            .collect()
+    }
+
+    pub fn set_entry_point_rules(&self, rules: Vec<EntryPointRule>) {
+        *self.entry_point_rules.write() = rules;
+    }
+
+    /// `path` relative to the workspace root, with `/` separators.
+    fn workspace_relative(&self, path: &Path) -> String {
+        let root = self.canonical_path(&self.workspace_root);
+        path.strip_prefix(&root)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace('\\', "/")
+    }
+
+    /// The name `export_name` of `module` lands on, as (file, range).
+    fn export_lands_on(&self, module: &Path, export_name: &str) -> Option<(PathBuf, ByteRange)> {
+        let found = self.resolve_export_definition(module, export_name)?;
+        Some((
+            self.canonical_path(&found.location.file_path),
+            found.location.range,
+        ))
+    }
+
+    /// The names `module` exports explicitly (`export *` forwards names it
+    /// does not list).
+    fn export_names(&self, module: &Path) -> Vec<String> {
+        let _ = self.ensure_indexed(module);
+        let Some((symbols, _)) = self.cache.get(module) else {
+            return Vec::new();
+        };
+        let mut names: Vec<String> = symbols
+            .exports
+            .iter()
+            .filter(|e| e.name != "*")
+            .map(|e| {
+                if e.is_default {
+                    "default".to_string()
+                } else {
+                    e.name.clone()
+                }
+            })
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+
+    /// What the public entry modules of the package in `dir` export: the
+    /// modules its `exports` (without patterns) or, without `exports`, its
+    /// `main`/`module`/`source` name.
+    fn package_exports(&self, package: &PackageInfo) -> Arc<PackageExports> {
+        if let Some(found) = self.package_exports.read().get(&package.dir) {
+            return Arc::clone(found);
+        }
+        let mut targets: Vec<&str> = Vec::new();
+        match &package.exports {
+            Some(exports) => string_leaves(exports, &mut targets),
+            None => targets.extend(package.entries.iter().map(String::as_str)),
+        }
+        let manifest = package.dir.join("package.json");
+        let mut modules: Vec<PathBuf> = targets
+            .iter()
+            .filter(|target| !target.contains('*') && !target.ends_with(".d.ts"))
+            .filter_map(|target| {
+                let relative = format!("./{}", target.trim_start_matches("./"));
+                self.resolve_module_path(&manifest, &relative)
+            })
+            .collect();
+        modules.sort();
+        modules.dedup();
+        let mut found = Vec::new();
+        for module in modules {
+            let specifiers = self.public_specifiers_of(&module);
+            if specifiers.is_empty() {
+                continue;
+            }
+            for name in self.export_names(&module) {
+                if let Some((file, range)) = self.export_lands_on(&module, &name) {
+                    for specifier in &specifiers {
+                        found.push((file.clone(), range, format!("{specifier}#{name}")));
+                    }
+                }
+            }
+        }
+        let found = Arc::new(found);
+        self.package_exports
+            .write()
+            .insert(package.dir.clone(), Arc::clone(&found));
+        found
+    }
+
+    /// The `export` entry points of a declaration named at `name_range` in
+    /// `path`: the package's entry modules that export it, and its own file
+    /// when that file is public itself (an `exports` pattern).
+    fn export_entry_points(&self, path: &Path, name_range: ByteRange) -> Vec<EntryPoint> {
+        let Some(package) = self.package_of(path) else {
+            return Vec::new();
+        };
+        let mut labels: Vec<String> = self
+            .package_exports(&package)
+            .iter()
+            .filter(|(file, range, _)| file == path && *range == name_range)
+            .map(|(_, _, label)| label.clone())
+            .collect();
+        // Its own file, imported directly; also names an entry module
+        // forwards with `export *`, which the table does not list.
+        if let Some(own) = self.cache.export_name_at(path, name_range) {
+            for specifier in self.public_specifiers_of(path) {
+                labels.push(format!("{specifier}#{own}"));
+            }
+        }
+        labels.sort();
+        labels.dedup();
+        labels
+            .into_iter()
+            .map(|label| EntryPoint {
+                kind: "export".to_string(),
+                label,
+            })
+            .collect()
+    }
+
+    /// Places that change the binding at `range` or the value it holds.
+    pub fn mutations(
+        &self,
+        file_path: &Path,
+        content: &str,
+        range: ByteRange,
+        options: MutationOptions,
+    ) -> SemanticResult<MutationsResult> {
+        self.process_file_with(file_path, content, true)?;
+        flow_query::applicable(self, file_path, range, flow_query::QueryKind::Mutations)?;
+        Ok(flow_query::mutations(self, file_path, range, options))
+    }
+}
+
+impl FlowHost for AccurateAnalyzer {
+    fn parameter_inputs(&self) -> bool {
+        true
+    }
+
+    fn canonical(&self, path: &Path) -> PathBuf {
+        self.canonical_path(path)
+    }
+
+    fn flow(&self, path: &Path) -> Option<Arc<FileFlow>> {
+        let _ = self.ensure_indexed_with(path, true);
+        let hash = self.cache.content_hash(path)?;
+        self.flows
+            .get_or_build(path, hash, || self.cache.content(path))
+    }
+
+    fn content(&self, path: &Path) -> Option<Arc<str>> {
+        self.cache.content(path)
+    }
+
+    /// Imports are resolved by the same module and re-export resolution that
+    /// answers go-to-definition.
+    fn resolve_import(
+        &self,
+        from: &Path,
+        specifier: &str,
+        export_name: &str,
+    ) -> Option<(PathBuf, ByteRange)> {
+        // Resolution depends on the importing file's directory only.
+        let key = (
+            from.parent().unwrap_or(&self.workspace_root).to_path_buf(),
+            specifier.to_string(),
+            export_name.to_string(),
+        );
+        if let Some(found) = self.import_targets.read().get(&key) {
+            return found.clone();
+        }
+        let found = self
+            .resolve_module(specifier, from)
+            .ok()
+            .and_then(|module| self.resolve_export(&module, export_name, &mut HashSet::new()))
+            .map(|target| match target {
+                ExportTarget::Symbol { path, symbol } => (path, symbol.range),
+                ExportTarget::Site { path, range, .. } => (path, range),
+            });
+        self.import_targets.write().insert(key, found.clone());
+        found
+    }
+
+    fn resolve_type_import(
+        &self,
+        from: &Path,
+        specifier: &str,
+        export_name: &str,
+    ) -> Option<(PathBuf, ByteRange)> {
+        let module = self.resolve_module(specifier, from).ok()?;
+        let Some(declarations) = self.declaration_file(&module) else {
+            return self.resolve_import(from, specifier, export_name);
+        };
+        // Cached with the value imports, under a name no export has.
+        let key = (
+            from.parent().unwrap_or(&self.workspace_root).to_path_buf(),
+            specifier.to_string(),
+            format!("\0type {export_name}"),
+        );
+        if let Some(found) = self.import_targets.read().get(&key) {
+            return found.clone();
+        }
+        let found = self
+            .resolve_export(&declarations, export_name, &mut HashSet::new())
+            .map(|target| match target {
+                ExportTarget::Symbol { path, symbol } => (path, symbol.range),
+                ExportTarget::Site { path, range, .. } => (path, range),
+            });
+        self.import_targets.write().insert(key, found.clone());
+        found.or_else(|| self.resolve_import(from, specifier, export_name))
+    }
+
+    fn module_path(&self, from: &Path, specifier: &str) -> Option<PathBuf> {
+        let module = self.resolve_module(specifier, from).ok()?;
+        Some(self.canonical(&module))
+    }
+
+    fn namespace_exports(&self, from: &Path, specifier: &str) -> Vec<(PathBuf, ByteRange)> {
+        let Ok(module) = self.resolve_module(specifier, from) else {
+            return Vec::new();
+        };
+        let names = self.export_names(&self.canonical(&module));
+        if names.len() > 64 {
+            return Vec::new();
+        }
+        names
+            .iter()
+            .filter_map(|name| self.resolve_import(from, specifier, name))
+            .collect()
+    }
+
+    fn workspace_files(&self) -> Vec<PathBuf> {
+        // Every file's facts are about to be needed: build them in the
+        // indexing parse.
+        self.flow_everywhere.store(true, Ordering::Relaxed);
+        let _ = self.index_workspace_files();
+        self.cache.files()
+    }
+
+    fn import_parse_error(&self, from: &Path, specifier: &str) -> Option<UnparsedFile> {
+        let module = self.resolve_module(specifier, from).ok()?;
+        let path = self.canonical(&module);
+        let _ = self.ensure_indexed(&path);
+        let message = self.parse_errors.read().get(&path)?.clone();
+        Some(UnparsedFile {
+            file_path: path,
+            message,
+        })
+    }
+
+    fn parse_failures(&self) -> Vec<UnparsedFile> {
+        let mut failures: Vec<UnparsedFile> = self
+            .parse_errors
+            .read()
+            .iter()
+            .map(|(path, message)| UnparsedFile {
+                file_path: path.clone(),
+                message: message.clone(),
+            })
+            .collect();
+        failures.sort_by(|a, b| a.file_path.cmp(&b.file_path));
+        failures
+    }
+
+    /// Callers answers are a snapshot: the table of every call is built once.
+    fn caller_index(&self) -> Option<&CallerIndexSlot> {
+        Some(&self.callers)
+    }
+
+    fn entry_points_of(&self, path: &Path, flow: &FileFlow, function: u32) -> Vec<EntryPoint> {
+        let Some(fact) = flow.functions.get(function as usize) else {
+            return Vec::new();
+        };
+        let Some(name_range) = fact.name_range else {
+            return Vec::new();
+        };
+        let mut found = self.export_entry_points(path, name_range);
+        let rules = self.entry_point_rules.read();
+        if !rules.is_empty() {
+            let file = self.workspace_relative(path);
+            let exports: Vec<String> = self
+                .cache
+                .export_name_at(path, name_range)
+                .into_iter()
+                .collect();
+            found.extend(language_core::declared_entry_points(
+                &rules,
+                &FunctionEntry {
+                    file: &file,
+                    name: fact.name.as_deref(),
+                    exports: &exports,
+                    decorators: flow
+                        .decorators
+                        .get(&function)
+                        .map(|d| d.iter().map(|n| n.to_string()).collect::<Vec<_>>())
+                        .as_deref()
+                        .unwrap_or(&[]),
+                },
+            ));
+        }
+        found
+    }
+
+    fn relative_path(&self, path: &Path) -> String {
+        self.workspace_relative(path)
+    }
+
+    fn typed_method_targets(
+        &self,
+        path: &Path,
+        flow: &FileFlow,
+        call: &CallFact,
+    ) -> Vec<(PathBuf, u32)> {
+        let decls = self.typed_declarations(path, flow, call);
+        let Some(types) = self.types() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for decl in decls.iter().filter(|d| !d.library) {
+            let found = self.functions_in_declaration(decl);
+            if found.is_empty() {
+                // A signature with no body (interface, abstract, overload):
+                // the members that implement it, unless there are too many.
+                for related in types.related_declarations(path, decl).decls {
+                    out.extend(self.functions_in_declaration(&related));
+                }
+            } else {
+                out.extend(found);
+            }
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    fn typed_declaration(
+        &self,
+        path: &Path,
+        flow: &FileFlow,
+        call: &CallFact,
+    ) -> Option<FunctionRef> {
+        let decl = self
+            .typed_declarations(path, flow, call)
+            .into_iter()
+            .next()?;
+        let content: Arc<str> = if decl.library {
+            Arc::from(std::fs::read_to_string(&decl.path).ok()?)
+        } else {
+            self.cache.content(&self.canonical_path(&decl.path))?
+        };
+        let start = ts_api::skip_trivia(&content, ts_api::byte_of(&content, decl.pos16));
+        let mut end = ts_api::byte_of(&content, decl.end16);
+        // The checker's member nodes end with their `;` or `,`; the syntax
+        // tree's do not.
+        while end > start && matches!(content.as_bytes()[end as usize - 1], b';' | b',') {
+            end -= 1;
+        }
+        let name = match &call.callee {
+            CalleeFact::Member { property, .. } => Some(property.to_string()),
+            CalleeFact::Node(_) => None,
+        };
+        Some(FunctionRef {
+            file_path: if decl.library {
+                decl.path
+            } else {
+                self.canonical_path(&decl.path)
+            },
+            range: ByteRange::new(start, end),
+            name,
+        })
+    }
+}
+
+/// A file claimed for indexing. Dropped only while unwinding from a panic in
+/// the parse (the normal paths `forget` it): the file is then given up as
+/// unreadable and released, so threads waiting for it go on.
+struct Claim<'a> {
+    analyzer: &'a AccurateAnalyzer,
+    path: &'a PathBuf,
+}
+
+impl Drop for Claim<'_> {
+    fn drop(&mut self) {
+        self.analyzer
+            .unreadable_files
+            .write()
+            .insert(self.path.clone());
+        self.analyzer.indexing_in_progress.write().remove(self.path);
     }
 }
 
@@ -941,6 +2359,77 @@ enum ExportTarget {
         range: ByteRange,
         name: String,
     },
+}
+
+/// What an import binds, for go-to-definition.
+enum ImportTarget {
+    Found(ExportTarget),
+    /// The module was read and does not give the name one declaration.
+    NotExported,
+    /// A namespace import, or a module that does not resolve or parse.
+    Unknown,
+}
+
+impl ExportTarget {
+    /// Where it lands: two targets at the same place are one answer.
+    fn lands_at(&self) -> (&Path, ByteRange) {
+        match self {
+            ExportTarget::Symbol { path, symbol } => (path, symbol.range),
+            ExportTarget::Site { path, range, .. } => (path, *range),
+        }
+    }
+}
+
+/// The property read right after an expression that ends at `end`:
+/// `.name`, `?.name` or `["name"]`, with the property's range.
+fn member_after(content: &str, end: u32) -> Option<(String, ByteRange)> {
+    let bytes = content.as_bytes();
+    let mut at = end as usize;
+    let skip_space = |mut at: usize| {
+        while at < bytes.len() && bytes[at].is_ascii_whitespace() {
+            at += 1;
+        }
+        at
+    };
+    at = skip_space(at);
+    // `?.name` reads like `.name`; `?.["name"]` like `["name"]`.
+    let mut dotted = false;
+    if bytes.get(at) == Some(&b'?') && bytes.get(at + 1) == Some(&b'.') {
+        at = skip_space(at + 2);
+        dotted = bytes.get(at) != Some(&b'[');
+    } else if bytes.get(at) == Some(&b'.') {
+        at = skip_space(at + 1);
+        dotted = true;
+    }
+    match bytes.get(at)? {
+        _ if dotted => {
+            let start = at;
+            let mut stop = start;
+            while stop < bytes.len()
+                && (bytes[stop].is_ascii_alphanumeric()
+                    || bytes[stop] == b'_'
+                    || bytes[stop] == b'$'
+                    || bytes[stop] >= 0x80)
+            {
+                stop += 1;
+            }
+            let name = content.get(start..stop)?;
+            (!name.is_empty())
+                .then(|| (name.to_string(), ByteRange::new(start as u32, stop as u32)))
+        }
+        b'[' => {
+            let open = skip_space(at + 1);
+            let quote = *bytes.get(open)?;
+            if quote != b'"' && quote != b'\'' && quote != b'`' {
+                return None;
+            }
+            let start = open + 1;
+            let close = start + content.get(start..)?.find(quote as char)?;
+            let name = content.get(start..close)?;
+            Some((name.to_string(), ByteRange::new(start as u32, close as u32)))
+        }
+        _ => None,
+    }
 }
 
 /// The name an import binding asks its source module for.
@@ -976,6 +2465,28 @@ fn default_resolve_options() -> ResolveOptions {
             ".jsx".to_string(),
             ".mjs".to_string(),
             ".cjs".to_string(),
+            ".mts".to_string(),
+            ".cts".to_string(),
+        ],
+        // TypeScript ESM imports name the emitted file: `./a.js` is
+        // `./a.ts` in the source tree.
+        extension_alias: vec![
+            (
+                ".js".to_string(),
+                vec![".ts".to_string(), ".tsx".to_string(), ".js".to_string()],
+            ),
+            (
+                ".jsx".to_string(),
+                vec![".tsx".to_string(), ".jsx".to_string()],
+            ),
+            (
+                ".mjs".to_string(),
+                vec![".mts".to_string(), ".mjs".to_string()],
+            ),
+            (
+                ".cjs".to_string(),
+                vec![".cts".to_string(), ".cjs".to_string()],
+            ),
         ],
         main_fields: vec!["module".to_string(), "main".to_string()],
         condition_names: vec![
@@ -1100,6 +2611,234 @@ fn walk_vfs_tree(start: &VfsPath, prefix: &str, on_file: &mut dyn FnMut(&Path)) 
     recurse(start, prefix, on_file);
 }
 
+/// Every module reference in the workspace, by the file it resolves to (see
+/// `AccurateAnalyzer::importers`). References of one target are in file order.
+/// One file's module references: the file, its content, and (target, reference) pairs.
+type FileRefs = (PathBuf, Arc<str>, Vec<(PathBuf, language_core::Importer)>);
+
+#[derive(Default)]
+struct ImportersIndex {
+    by_target: HashMap<PathBuf, Vec<(PathBuf, language_core::Importer)>>,
+    /// The same references by the file that makes them, with their targets.
+    by_file: HashMap<PathBuf, Vec<(PathBuf, language_core::Importer)>>,
+    contents: HashMap<PathBuf, Arc<str>>,
+    unparsed: Vec<UnparsedFile>,
+}
+
+/// Calls that name a module for a test framework's mocks.
+const MOCK_CALLS: [&str; 10] = [
+    "jest.mock",
+    "jest.doMock",
+    "jest.unmock",
+    "jest.requireActual",
+    "jest.requireMock",
+    "vi.mock",
+    "vi.doMock",
+    "vi.unmock",
+    "vi.importActual",
+    "vi.importMock",
+];
+
+/// ESM `import … from "m"` and `import "m"` lines of an MDX or Markdown
+/// file: each line's range and specifier. Only single-line imports at the
+/// start of a line.
+fn esm_import_lines(content: &str) -> Vec<(ByteRange, String)> {
+    let mut out = Vec::new();
+    let mut offset = 0usize;
+    for line in content.split_inclusive('\n') {
+        let trimmed = line.trim_end();
+        if trimmed.starts_with("import ") {
+            let quoted = trimmed
+                .rfind(" from ")
+                .map(|at| &trimmed[at + 6..])
+                .unwrap_or_else(|| trimmed["import ".len()..].trim_start())
+                .trim_end_matches(';')
+                .trim();
+            let quote = quoted.chars().next();
+            if matches!(quote, Some('"') | Some('\''))
+                && quoted.len() >= 2
+                && quoted.ends_with(quote.unwrap())
+            {
+                out.push((
+                    ByteRange::new(offset as u32, (offset + trimmed.len()) as u32),
+                    quoted[1..quoted.len() - 1].to_string(),
+                ));
+            }
+        }
+        offset += line.len();
+    }
+    out
+}
+
+/// `import "m";` statements (no bindings), by a scan of the source: their
+/// range (the statement) and specifier. Comments and strings are skipped by
+/// requiring the statement to start a line.
+fn side_effect_imports(content: &str) -> Vec<(ByteRange, String)> {
+    let mut out = Vec::new();
+    let mut offset = 0usize;
+    for line in content.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        let indent = line.len() - trimmed.len();
+        if let Some(rest) = trimmed.strip_prefix("import") {
+            let rest_trimmed = rest.trim_start();
+            if let Some(quote) = rest_trimmed
+                .chars()
+                .next()
+                .filter(|c| *c == '"' || *c == '\'')
+            {
+                if let Some(end) = rest_trimmed[1..].find(quote) {
+                    let specifier = &rest_trimmed[1..1 + end];
+                    let start = offset + indent;
+                    let stmt_len = trimmed.trim_end().len();
+                    out.push((
+                        ByteRange::new(start as u32, (start + stmt_len) as u32),
+                        specifier.to_string(),
+                    ));
+                }
+            }
+        }
+        offset += line.len();
+    }
+    out
+}
+
+/// `a/./b/../c` as `a/c`, without touching the filesystem (a `paths` or
+/// `exports` pattern holds a `*` and does not exist on disk).
+fn normalize_lexically(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// Forms of a file a specifier can name: with its extension, without it,
+/// its directory when it is an index file, and the `.js` output name of a
+/// TypeScript file.
+fn specifier_forms(target_str: &str) -> Vec<String> {
+    let mut forms = vec![target_str.to_string()];
+    if let Some(stem) = strip_js_extension(target_str) {
+        forms.push(stem.to_string());
+        for (source, output) in [
+            (".tsx", ".js"),
+            (".ts", ".js"),
+            (".mts", ".mjs"),
+            (".cts", ".cjs"),
+        ] {
+            if target_str.ends_with(source) && !target_str.ends_with(".d.ts") {
+                forms.push(format!("{stem}{output}"));
+                break;
+            }
+        }
+        if let Some(dir) = stem.strip_suffix("/index") {
+            forms.push(dir.to_string());
+        }
+    }
+    forms
+}
+
+/// A workspace package: its directory, `name` and `exports`.
+/// The declarations a package's entry modules export: (file, name range,
+/// label such as `@acme/ui#Button`).
+type PackageExports = Vec<(PathBuf, ByteRange, String)>;
+
+struct PackageInfo {
+    dir: PathBuf,
+    name: Option<String>,
+    exports: Option<serde_json::Value>,
+    /// `main`, `module`, `types`, `typings` and `source`, as written.
+    entries: Vec<String>,
+}
+
+/// The specifiers a package makes public that could name one of `forms` (the
+/// target with and without extension): the bare name, and each `exports`
+/// subpath, with `*` patterns matched against the target. Without `exports`
+/// only the bare name (its `main`) is public. Candidates are checked by
+/// resolving them afterwards.
+fn public_specifiers(name: &str, package: &PackageInfo, forms: &[String]) -> Vec<String> {
+    let mut out = vec![name.to_string()];
+    let Some(exports @ serde_json::Value::Object(map)) = &package.exports else {
+        return out;
+    };
+    // Conditions (`{ "import": ..., "types": ... }`) at the top: one "." entry.
+    let entries: Vec<(&str, &serde_json::Value)> = if map.keys().any(|k| k.starts_with('.')) {
+        map.iter().map(|(k, v)| (k.as_str(), v)).collect()
+    } else {
+        vec![(".", exports)]
+    };
+    for (key, value) in entries {
+        let Some(subpath) = key.strip_prefix('.') else {
+            continue;
+        };
+        let mut targets = Vec::new();
+        string_leaves(value, &mut targets);
+        for target in targets {
+            let pattern = normalize_lexically(&package.dir.join(target));
+            let pattern = pattern.to_string_lossy().replace('\\', "/");
+            match (subpath.split_once('*'), pattern.split_once('*')) {
+                (Some((key_head, key_tail)), Some((head, tail))) => {
+                    for form in forms {
+                        if let Some(middle) = form
+                            .strip_prefix(head)
+                            .and_then(|rest| rest.strip_suffix(tail))
+                        {
+                            out.push(format!("{name}{key_head}{middle}{key_tail}"));
+                        }
+                    }
+                }
+                (None, None) => out.push(format!("{name}{subpath}")),
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// Every string in an `exports` value (conditions and fallbacks included).
+fn string_leaves<'a>(value: &'a serde_json::Value, out: &mut Vec<&'a str>) {
+    match value {
+        serde_json::Value::String(s) => out.push(s),
+        serde_json::Value::Array(items) => items.iter().for_each(|v| string_leaves(v, out)),
+        serde_json::Value::Object(map) => map.values().for_each(|v| string_leaves(v, out)),
+        _ => {}
+    }
+}
+
+/// The path without a JavaScript or TypeScript extension, if it has one.
+fn strip_js_extension(path: &str) -> Option<&str> {
+    const EXTENSIONS: [&str; 10] = [
+        ".d.ts", ".tsx", ".ts", ".mts", ".cts", ".jsx", ".js", ".mjs", ".cjs", ".json",
+    ];
+    EXTENSIONS.iter().find_map(|ext| path.strip_suffix(ext))
+}
+
+/// `./x` / `../x` from `from_dir` to `target`.
+fn relative_specifier(from_dir: &Path, target: &Path) -> String {
+    let from: Vec<_> = from_dir.components().collect();
+    let to: Vec<_> = target.components().collect();
+    let shared = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
+    let mut parts: Vec<String> = vec!["..".to_string(); from.len() - shared];
+    parts.extend(
+        to[shared..]
+            .iter()
+            .map(|c| c.as_os_str().to_string_lossy().to_string()),
+    );
+    let joined = parts.join("/");
+    if joined.starts_with("..") {
+        joined
+    } else if joined.is_empty() {
+        ".".to_string()
+    } else {
+        format!("./{joined}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1176,7 +2915,10 @@ console.log(PI);
             .cache
             .get(&canonical)
             .expect("still cached after modify");
-        assert_eq!(after_mod.1, modified, "content replaced on modified input");
+        assert_eq!(
+            &*after_mod.1, modified,
+            "content replaced on modified input"
+        );
         assert!(
             after_mod.0.symbols.len() > after_first.0.symbols.len(),
             "re-parsed symbols reflect the appended export (before={}, after={})",
@@ -1346,9 +3088,14 @@ console.log(x);
             ByteRange::new(pi_pos as u32, (pi_pos + 2) as u32),
         );
 
-        // Type inference not yet implemented, should return None
-        assert!(result.is_ok());
-        assert!(result.unwrap().is_none());
+        // Types come from the TypeScript 7 checker when one is configured
+        // (CODEMOD_TS_API); without it there is no answer.
+        let result = result.unwrap();
+        if analyzer.types().is_some() {
+            assert!(result.is_some(), "the checker answers for PI");
+        } else {
+            assert!(result.is_none());
+        }
     }
 
     #[test]
@@ -1723,9 +3470,9 @@ console.log(x);
                 ByteRange::new(pos, pos + 7),
                 DefinitionOptions::default(),
             )
-            .unwrap()
-            .expect("falls back to the import statement");
-        assert_eq!(def.kind, DefinitionKind::Import);
+            .unwrap();
+        // The cycle ends, and neither module exports the name.
+        assert!(def.is_none(), "{def:?}");
     }
 
     #[test]
@@ -1757,5 +3504,1187 @@ console.log(x);
             "{:?}",
             def.location.file_path
         );
+    }
+
+    /// TypeScript ESM style: `./impl.js` names the emitted file of `impl.ts`.
+    #[test]
+    fn js_extension_import_finds_the_ts_source() {
+        let dir = TempDir::new().unwrap();
+        fs::write(dir.path().join("impl.ts"), "export function thing() {}\n").unwrap();
+        fs::write(
+            dir.path().join("view.tsx"),
+            "export const View = () => null;\n",
+        )
+        .unwrap();
+        let main = dir.path().join("main.ts");
+        let content = "import { thing } from './impl.js';\nimport { View } from './view.jsx';\nfunction run() { thing(); View(); }\n";
+        fs::write(&main, content).unwrap();
+
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        for (needle, file) in [("thing", "impl.ts"), ("View", "view.tsx")] {
+            let def = analyzer
+                .get_definition(
+                    &main,
+                    content,
+                    range_of(content, needle),
+                    DefinitionOptions::default(),
+                )
+                .unwrap()
+                .unwrap();
+            assert!(
+                def.location.file_path.ends_with(file),
+                "{needle}: {:?}",
+                def.location.file_path
+            );
+        }
+        let callees = analyzer
+            .call_graph(
+                &main,
+                content,
+                range_of(content, "run"),
+                CallGraphOptions::default(),
+            )
+            .unwrap();
+        assert_eq!(entry_names(&callees), ["thing", "View"]);
+    }
+
+    /// A dense call graph (each function calls the next several times, the
+    /// last calls the first) multiplies call contexts. An interprocedural
+    /// walk over it must stop quickly, bounded and marked truncated.
+    #[test]
+    fn interprocedural_fan_out_terminates() {
+        let dir = TempDir::new().unwrap();
+        let count = 30;
+        let mut lib = String::new();
+        for i in 0..count {
+            let next = (i + 1) % count;
+            let calls: Vec<String> = (0..6).map(|_| format!("f{next}(x)")).collect();
+            lib.push_str(&format!(
+                "export function f{i}(x) {{ return {} + sink(x); }}\n",
+                calls.join(" + ")
+            ));
+        }
+        fs::write(dir.path().join("lib.js"), &lib).unwrap();
+        let main = dir.path().join("main.js");
+        let mut content = String::from("import { f0, f5, f9 } from './lib.js';\n");
+        for i in 0..20 {
+            content.push_str(&format!(
+                "const a{i} = f0(input{i}) + f5(a{i}) + f9(a{i});\n"
+            ));
+        }
+        fs::write(&main, &content).unwrap();
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        let range = range_of(&content, "input0");
+        for direction in [
+            language_core::FlowDirection::Forward,
+            language_core::FlowDirection::Backward,
+        ] {
+            let started = std::time::Instant::now();
+            let result = analyzer
+                .data_flow(
+                    &main,
+                    &content,
+                    range,
+                    FlowOptions {
+                        direction,
+                        interprocedural: true,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let steps: usize = result.files.iter().map(|f| f.steps.len()).sum();
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(20),
+                "{direction:?} took {:?}",
+                started.elapsed()
+            );
+            assert!(steps <= 50_000, "{direction:?}: {steps} steps");
+        }
+        // Backward from inside the cycle fans out to every caller.
+        let lib_path = dir.path().join("lib.js");
+        let started = std::time::Instant::now();
+        let result = analyzer
+            .data_flow(
+                &lib_path,
+                &lib,
+                range_of(&lib, "sink(x)"),
+                FlowOptions {
+                    interprocedural: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(started.elapsed() < std::time::Duration::from_secs(20));
+        assert!(result.truncated, "the caps should have cut this answer");
+    }
+
+    /// A summary of g says what g passes through h. Once h changes, the
+    /// argument step into g follows the new h, though g's file is unchanged.
+    #[test]
+    fn summaries_follow_an_edited_callee() {
+        let dir = TempDir::new().unwrap();
+        let write = |name: &str, content: &str| {
+            let path = dir.path().join(name);
+            fs::write(&path, content).unwrap();
+            path
+        };
+        write(
+            "g.ts",
+            "import { h } from './h';\nexport function g(x) { return h(x); }\n",
+        );
+        let h = write("h.ts", "export function h(x) { return x; }\n");
+        let main_content = "import { g } from './g';\nconst a = g(input);\n";
+        let main = write("main.ts", main_content);
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        let g_carries_input = || {
+            let result = analyzer
+                .data_flow(
+                    &main,
+                    main_content,
+                    range_of(main_content, "input"),
+                    FlowOptions {
+                        direction: language_core::FlowDirection::Forward,
+                        one_hop: true,
+                        across_calls: true,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let argument = result
+                .files
+                .iter()
+                .flat_map(|f| &f.steps)
+                .find(|s| s.via == language_core::FlowEdgeKind::Argument)
+                .expect("an argument step");
+            !argument.stop
+        };
+        assert!(g_carries_input());
+
+        let new_h = "export function h(x) { return 1; }\n";
+        fs::write(&h, new_h).unwrap();
+        analyzer.process_file(&h, new_h).unwrap();
+
+        assert!(!g_carries_input());
+    }
+
+    /// The stale-flags demo deleted a live email template: its only uses
+    /// were through default imports, and references() did not see them.
+    #[test]
+    fn references_follow_default_imports() {
+        let dir = TempDir::new().unwrap();
+        let cases = [
+            (
+                "decl.tsx",
+                "export default function WelcomeEmail() { return null; }\n",
+                "WelcomeEmail",
+            ),
+            (
+                "named.ts",
+                "function resetEmail() { return 1; }\nexport default resetEmail;\n",
+                "resetEmail",
+            ),
+            (
+                "aliased.ts",
+                "const invoiceEmail = () => 2;\nexport { invoiceEmail as default };\n",
+                "invoiceEmail",
+            ),
+        ];
+        for (file, source, _) in &cases {
+            fs::write(dir.path().join(file), source).unwrap();
+        }
+        fs::write(
+            dir.path().join("barrel.ts"),
+            "export { default as Invoice } from './aliased';\nexport { default } from './named';\n",
+        )
+        .unwrap();
+        let send = dir.path().join("send.tsx");
+        fs::write(
+            &send,
+            "import Welcome from './decl';\nimport reset from './named';\nimport { Invoice } from './barrel';\nimport barrelDefault from './barrel';\nexport const a = <Welcome />;\nexport const b = reset();\nexport const c = Invoice();\nexport const d = barrelDefault();\n",
+        )
+        .unwrap();
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        let expected: [&[&str]; 3] = [
+            &["Welcome", "Welcome"],
+            &[
+                "reset",
+                "reset",
+                "barrelDefault",
+                "barrelDefault",
+                "default",
+            ],
+            &["Invoice", "Invoice", "default"],
+        ];
+        for ((file, source, name), expected) in cases.iter().zip(expected) {
+            let path = dir.path().join(file);
+            let result = analyzer
+                .find_references(&path, source, range_of(source, name))
+                .unwrap();
+            let mut found: Vec<String> = result
+                .files
+                .iter()
+                .filter(|f| !f.file_path.ends_with(file))
+                .flat_map(|f| {
+                    f.locations.iter().map(|l| {
+                        f.content[l.range.start as usize..l.range.end as usize].to_string()
+                    })
+                })
+                .collect();
+            found.sort();
+            let mut expected: Vec<String> = expected.iter().map(|s| s.to_string()).collect();
+            expected.sort();
+            assert_eq!(found, expected, "references of {name}");
+        }
+    }
+
+    fn entry_names(result: &CallGraphResult) -> Vec<String> {
+        result
+            .files
+            .iter()
+            .flat_map(|file| file.entries.iter().filter_map(|e| e.name.clone()))
+            .collect()
+    }
+
+    /// `get_definition`, then again from an import binding it lands on, as
+    /// `symbols().definition` (`follow: true`) does.
+    fn followed_definition(
+        analyzer: &AccurateAnalyzer,
+        path: &Path,
+        source: &str,
+        range: ByteRange,
+    ) -> Option<DefinitionResult> {
+        let options = DefinitionOptions::default();
+        let mut found = analyzer
+            .get_definition(path, source, range, options)
+            .unwrap();
+        for _ in 0..8 {
+            let Some(def) = &found else { break };
+            if def.kind != DefinitionKind::Local
+                || def.location.kind != language_core::SymbolKind::Import
+            {
+                break;
+            }
+            let next = analyzer
+                .get_definition(
+                    &def.location.file_path,
+                    &def.content,
+                    def.location.range,
+                    options,
+                )
+                .unwrap();
+            match next {
+                Some(next) if next.location != def.location => found = Some(next),
+                Some(_) => break,
+                None => return None,
+            }
+        }
+        found
+    }
+
+    /// Where a definition landed, as `file:name`.
+    fn landed(def: &Option<DefinitionResult>) -> Option<String> {
+        def.as_ref().map(|d| {
+            format!(
+                "{}:{}",
+                d.location.file_path.file_name().unwrap().to_string_lossy(),
+                d.location.name
+            )
+        })
+    }
+
+    /// `export =` and `import x = require()` go through the same re-export
+    /// step as ESM: a use lands on the declaration, and references of the
+    /// declaration find every import of it.
+    #[test]
+    fn export_equals_resolves_to_the_declaration() {
+        let dir = TempDir::new().unwrap();
+        let impl_source = "function origin() { return 1; }\nexport = origin;\n";
+        fs::write(dir.path().join("impl.ts"), impl_source).unwrap();
+        fs::write(
+            dir.path().join("barrel-eq.ts"),
+            "import origin = require(\"./impl\");\nexport = origin;\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("forward.ts"),
+            "export = require(\"./barrel-eq\");\n",
+        )
+        .unwrap();
+        let consumer = dir.path().join("consumer-eq.ts");
+        let consumer_source = "import origin = require(\"./barrel-eq\");\nimport originFrom from \"./barrel-eq\";\nimport viaForward = require(\"./forward\");\nimport { origin as named } from \"./impl\";\norigin();\noriginFrom();\nviaForward();\nnamed();\n";
+        fs::write(&consumer, consumer_source).unwrap();
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+
+        for call in ["origin()", "originFrom()", "viaForward()"] {
+            let name = &call[..call.len() - 2];
+            let start = consumer_source.rfind(call).unwrap() as u32;
+            let range = ByteRange::new(start, start + name.len() as u32);
+            let def = followed_definition(&analyzer, &consumer, consumer_source, range);
+            assert_eq!(
+                landed(&def).as_deref(),
+                Some("impl.ts:origin"),
+                "definition of {call}"
+            );
+        }
+        // A named import of an `export =` module binds nothing.
+        let start = consumer_source.rfind("named()").unwrap() as u32;
+        let def = followed_definition(
+            &analyzer,
+            &consumer,
+            consumer_source,
+            ByteRange::new(start, start + 5),
+        );
+        assert_eq!(landed(&def), None, "definition of named()");
+
+        let result = analyzer
+            .find_references(
+                &dir.path().join("impl.ts"),
+                impl_source,
+                range_of(impl_source, "origin"),
+            )
+            .unwrap();
+        let mut found: Vec<String> = result
+            .files
+            .iter()
+            .flat_map(|f| {
+                let file = f.file_path.file_name().unwrap().to_string_lossy();
+                f.locations.iter().map(move |l| {
+                    let text = &f.content[l.range.start as usize..l.range.end as usize];
+                    format!("{file}:{}", text.lines().next().unwrap_or_default())
+                })
+            })
+            .collect();
+        found.sort();
+        assert_eq!(
+            found,
+            [
+                "barrel-eq.ts:import origin = require(\"./impl\");",
+                "barrel-eq.ts:origin",
+                "consumer-eq.ts:import origin = require(\"./barrel-eq\");",
+                "consumer-eq.ts:import viaForward = require(\"./forward\");",
+                "consumer-eq.ts:origin",
+                "consumer-eq.ts:originFrom",
+                "consumer-eq.ts:originFrom",
+                "consumer-eq.ts:viaForward",
+                "impl.ts:origin",
+            ],
+        );
+
+        // Call and value flow take the same step.
+        let host: &dyn FlowHost = &analyzer;
+        let (path, range) = host
+            .resolve_import(&consumer, "./barrel-eq", EXPORT_EQUALS)
+            .unwrap();
+        assert!(path.ends_with("impl.ts"));
+        assert_eq!(
+            &impl_source[range.start as usize..range.end as usize],
+            "origin"
+        );
+    }
+
+    /// A chain that cannot name one declaration has no definition: the
+    /// module does not export the name, `export *` does not forward
+    /// `default`, or two `export *` give two declarations. Stars that agree
+    /// are one answer, and a CommonJS module stays on the import.
+    #[test]
+    fn dead_or_ambiguous_reexports_have_no_definition() {
+        let dir = TempDir::new().unwrap();
+        let files = [
+            (
+                "a.ts",
+                "export function origin() { return 1; }\nexport default function originDefault() { return 2; }\n",
+            ),
+            ("other.ts", "export function origin() { return 3; }\n"),
+            ("clash.ts", "export * from './a';\nexport * from './other';\n"),
+            ("star-only.ts", "export * from './a';\n"),
+            ("again.ts", "export * from './a';\n"),
+            ("agree.ts", "export * from './star-only';\nexport * from './again';\n"),
+            ("dead.ts", "export { missing } from './a';\n"),
+            ("cjs.js", "module.exports = function legacy() {};\n"),
+            (
+                "barrel.ts",
+                "export { origin } from './a';\nexport { origin as renamed } from './a';\nexport { default } from './a';\nexport { default as FromDefault } from './a';\n",
+            ),
+        ];
+        for (file, source) in files {
+            fs::write(dir.path().join(file), source).unwrap();
+        }
+        let consumer = dir.path().join("consumer.ts");
+        let source = "import { origin as clashing } from './clash';\nimport star from './star-only';\nimport { origin as agreed } from './agree';\nimport { missing } from './dead';\nimport { nothing } from './a';\nimport legacy from './cjs';\nimport { origin, renamed, FromDefault } from './barrel';\nimport def from './barrel';\nclashing(); star(); agreed(); missing(); nothing(); legacy();\norigin(); renamed(); def(); FromDefault();\n";
+        fs::write(&consumer, source).unwrap();
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+
+        let call_line = source.find("clashing();").unwrap();
+        let at = |name: &str| {
+            let start =
+                (call_line + source[call_line..].find(&format!("{name}()")).unwrap()) as u32;
+            ByteRange::new(start, start + name.len() as u32)
+        };
+        let cases = [
+            ("clashing", None),
+            ("star", None),
+            ("agreed", Some("a.ts:origin")),
+            ("missing", None),
+            ("nothing", None),
+            ("legacy", Some("consumer.ts:legacy")),
+            ("origin", Some("a.ts:origin")),
+            ("renamed", Some("a.ts:origin")),
+            ("def", Some("a.ts:originDefault")),
+            ("FromDefault", Some("a.ts:originDefault")),
+        ];
+        for (name, expected) in cases {
+            let def = followed_definition(&analyzer, &consumer, source, at(name));
+            assert_eq!(landed(&def).as_deref(), expected, "definition of {name}()");
+        }
+
+        // The name inside a dead `export { … } from` has no definition
+        // either, not the export clause itself.
+        let dead = dir.path().join("dead.ts");
+        let dead_source = files[6].1;
+        let def = analyzer
+            .get_definition(
+                &dead,
+                dead_source,
+                range_of(dead_source, "missing"),
+                DefinitionOptions::default(),
+            )
+            .unwrap();
+        assert_eq!(landed(&def), None);
+    }
+
+    fn range_of(source: &str, needle: &str) -> ByteRange {
+        let start = source.find(needle).unwrap() as u32;
+        ByteRange::new(start, start + needle.len() as u32)
+    }
+
+    /// forEachFile workers share one analyzer and may all ask callers() at
+    /// once: one table is built, everyone gets the answer a lone query gets.
+    #[test]
+    fn concurrent_callers_queries_share_one_table() {
+        let dir = TempDir::new().unwrap();
+        let mut sources = Vec::new();
+        for index in 0..8 {
+            let lib = dir.path().join(format!("lib{index}.js"));
+            let lib_src = format!("export function target{index}() {{}}\n");
+            fs::write(&lib, &lib_src).unwrap();
+            for user in 0..5 {
+                fs::write(
+                    dir.path().join(format!("use{index}_{user}.js")),
+                    format!(
+                        "import {{ target{index} }} from './lib{index}.js';\nexport function caller{index}_{user}() {{ target{index}(); }}\n"
+                    ),
+                )
+                .unwrap();
+            }
+            sources.push((lib, lib_src, format!("target{index}")));
+        }
+        let options = CallGraphOptions {
+            direction: language_core::CallGraphDirection::Callers,
+            ..Default::default()
+        };
+        let ask = |analyzer: &AccurateAnalyzer, (lib, src, name): &(PathBuf, String, String)| {
+            let mut names = entry_names(
+                &analyzer
+                    .call_graph(lib, src, range_of(src, name), options)
+                    .unwrap(),
+            );
+            names.sort();
+            names
+        };
+        let alone: Vec<Vec<String>> = {
+            let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+            sources.iter().map(|site| ask(&analyzer, site)).collect()
+        };
+        assert_eq!(
+            alone[3],
+            (0..5).map(|u| format!("caller3_{u}")).collect::<Vec<_>>()
+        );
+
+        for _ in 0..3 {
+            let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+            let together: Vec<Vec<String>> = std::thread::scope(|scope| {
+                let handles: Vec<_> = sources
+                    .iter()
+                    .map(|site| scope.spawn(|| ask(&analyzer, site)))
+                    .collect();
+                handles.into_iter().map(|h| h.join().unwrap()).collect()
+            });
+            assert_eq!(together, alone);
+        }
+    }
+
+    #[test]
+    fn callees_follow_an_export_that_moves_during_the_run() {
+        let dir = TempDir::new().unwrap();
+        let lib = dir.path().join("lib.js");
+        fs::write(&lib, "export function target() {}\n").unwrap();
+        let a = dir.path().join("a.js");
+        let a_src = "import { target } from './lib.js';\nexport function first() { target(); }\n";
+        fs::write(&a, a_src).unwrap();
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        let callees = |analyzer: &AccurateAnalyzer| {
+            let result = analyzer
+                .call_graph(
+                    &a,
+                    a_src,
+                    range_of(a_src, "first"),
+                    CallGraphOptions::default(),
+                )
+                .unwrap();
+            let resolved: Vec<bool> = result
+                .files
+                .iter()
+                .flat_map(|f| f.entries.iter().map(|e| e.resolved))
+                .collect();
+            (entry_names(&result), resolved)
+        };
+        assert_eq!(callees(&analyzer), (vec!["target".to_string()], vec![true]));
+
+        // lib.js stops exporting target; another function now sits where
+        // target's name was, so a remembered answer would resolve to it.
+        let edited = "export function zzzzzz() {}\n";
+        fs::write(&lib, edited).unwrap();
+        analyzer.process_file(&lib, edited).unwrap();
+        assert_eq!(
+            callees(&analyzer),
+            (vec!["target".to_string()], vec![false])
+        );
+    }
+
+    #[test]
+    fn files_that_do_not_parse_are_reported() {
+        let dir = TempDir::new().unwrap();
+        let lib = dir.path().join("lib.js");
+        let broken = "export function target( {\n";
+        fs::write(&lib, broken).unwrap();
+        let a = dir.path().join("a.js");
+        let a_src = "import { target } from './lib.js';\nexport function run() { target(); }\n";
+        fs::write(&a, a_src).unwrap();
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+
+        // Asking about the file itself is an error, not an empty answer.
+        let flow = analyzer.data_flow(
+            &lib,
+            broken,
+            range_of(broken, "target"),
+            FlowOptions::default(),
+        );
+        assert!(flow.is_err());
+
+        // Its callees: the call into it is unresolved, and the file is listed.
+        let callees = analyzer
+            .call_graph(
+                &a,
+                a_src,
+                range_of(a_src, "run"),
+                CallGraphOptions::default(),
+            )
+            .unwrap();
+        assert_eq!(entry_names(&callees), ["target"]);
+        assert!(callees.files[0].entries.iter().all(|e| !e.resolved));
+        assert_eq!(callees.unparsed.len(), 1);
+        assert!(callees.unparsed[0].file_path.ends_with("lib.js"));
+        assert!(!callees.unparsed[0].message.is_empty());
+
+        // Callers walk the workspace, so they list it too.
+        let callers = analyzer
+            .call_graph(
+                &a,
+                a_src,
+                range_of(a_src, "run"),
+                CallGraphOptions {
+                    direction: language_core::CallGraphDirection::Callers,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(callers
+            .unparsed
+            .iter()
+            .any(|u| u.file_path.ends_with("lib.js")));
+    }
+
+    /// Getter returns a class cached on a private field. Call sites use the getter.
+    #[test]
+    fn a_getter_that_returns_a_cached_class_is_the_callee() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("prov.js");
+        let content = "\
+function make() {\n\
+  return class Box {\n\
+    sign(key) { return lib.sign(key); }\n\
+    static check(key) { return lib.verify(key); }\n\
+  };\n\
+}\n\
+class Provider {\n\
+  #Box;\n\
+  get Box() {\n\
+    this.#Box ||= make();\n\
+    return this.#Box;\n\
+  }\n\
+  mint(secret) {\n\
+    return new this.Box().sign(secret);\n\
+  }\n\
+  audit(secret) {\n\
+    return this.Box.check(secret);\n\
+  }\n\
+}\n\
+export function fromNew(secret) {\n\
+  const provider = new Provider();\n\
+  return new provider.Box().sign(secret);\n\
+}\n";
+        fs::write(&path, content).unwrap();
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        for (name, want) in [("fromNew", "sign"), ("mint", "sign"), ("audit", "check")] {
+            let callees = analyzer
+                .call_graph(
+                    &path,
+                    content,
+                    range_of(content, name),
+                    CallGraphOptions::default(),
+                )
+                .unwrap();
+            let names = entry_names(&callees);
+            assert!(
+                names.iter().any(|n| n == want),
+                "{name} did not call {want}: {names:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn constructor_installed_descriptors_resolve_instance_receivers() {
+        let dir = TempDir::new().unwrap();
+        let content = r#"
+class Base { execute() { return 42; } }
+class Child extends Base {}
+class Other { execute() { return 99; } }
+function invoke(receiver) { return receiver.execute(); }
+function forward(receiver) { return invoke(receiver); }
+
+class Data {
+  constructor() { Object.defineProperty(this, "slot", { value: new Child() }); }
+}
+new Data().slot.execute();
+class Getter {
+  constructor() { Object.defineProperty(this, "slot", { get() { return new Child(); } }); }
+}
+new Getter().slot.execute();
+class Arrow {
+  constructor() { Object.defineProperty(this, "slot", { get: () => new Child() }); }
+}
+new Arrow().slot.execute();
+
+function install(unused, target) {
+  Object.defineProperty(target, "slot", {
+    configurable: true,
+    get() {
+      const slot = new Child();
+      Object.defineProperty(this, "slot", { value: slot });
+      return this.slot;
+    }
+  });
+}
+class Lazy { constructor() { install(null, this); } }
+new Lazy().slot.execute();
+forward(new Lazy().slot);
+
+class StaticOnly {}
+Object.defineProperty(StaticOnly, "slot", { value: new Child() });
+new StaticOnly().slot.execute();
+Lazy.slot.execute();
+class Unrelated { constructor() { install(this, {}); } }
+new Unrelated().slot.execute();
+class Dynamic {
+  constructor(name) { Object.defineProperty(this, name, { value: new Other() }); }
+}
+new Dynamic(configuredName).slot.execute();
+class Shadowed {
+  constructor(Object) { Object.defineProperty(this, "slot", { value: new Other() }); }
+}
+new Shadowed(customObject).slot.execute();
+class WrongReturn {
+  constructor() {
+    Object.defineProperty(this, "slot", {
+      configurable: true,
+      get() {
+        Object.defineProperty(this, "different", { value: new Other() });
+        return this.slot;
+      }
+    });
+  }
+}
+new WrongReturn().slot.execute();
+class NonConfigurable {
+  constructor() {
+    Object.defineProperty(this, "slot", {
+      get() {
+        Object.defineProperty(this, "slot", { value: new Other() });
+        return this.slot;
+      }
+    });
+  }
+}
+new NonConfigurable().slot.execute();
+"#;
+        for ext in ["js", "ts"] {
+            let path = dir.path().join(format!("descriptors.{ext}"));
+            fs::write(&path, content).unwrap();
+            let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+            for (call, expected) in [
+                ("new Data().slot.execute()", true),
+                ("new Getter().slot.execute()", true),
+                ("new Arrow().slot.execute()", true),
+                ("new Lazy().slot.execute()", true),
+                ("receiver.execute()", true),
+                ("new StaticOnly().slot.execute()", false),
+                ("Lazy.slot.execute()", false),
+                ("new Unrelated().slot.execute()", false),
+                ("new Dynamic(configuredName).slot.execute()", false),
+                ("new Shadowed(customObject).slot.execute()", false),
+                ("new WrongReturn().slot.execute()", false),
+                ("new NonConfigurable().slot.execute()", false),
+            ] {
+                let result = analyzer
+                    .call_graph(
+                        &path,
+                        content,
+                        range_of(content, call),
+                        CallGraphOptions::default(),
+                    )
+                    .unwrap();
+                let definitions: Vec<_> = result
+                    .files
+                    .iter()
+                    .flat_map(|file| &file.entries)
+                    .filter(|entry| entry.resolved)
+                    .map(|entry| &content[entry.range.start as usize..entry.range.end as usize])
+                    .collect();
+                assert_eq!(
+                    definitions,
+                    if expected {
+                        vec!["() { return 42; }"]
+                    } else {
+                        vec![]
+                    },
+                    "{ext}: {call}"
+                );
+            }
+            fs::remove_file(path).unwrap();
+        }
+    }
+
+    #[test]
+    fn local_descriptors_and_explicit_this_resolve_nested_receivers() {
+        use language_core::FlowEdgeKind;
+
+        let dir = TempDir::new().unwrap();
+        let content = r#"
+function make() { return class { static check() { return 42; } }; }
+const provider = { get Token() { return make(); } };
+const direct = { oidc: { provider } };
+direct.oidc.provider.Token.check();
+const ctx = {};
+const alias = ctx;
+Object.defineProperty(alias, 'oidc', { get: () => direct.oidc });
+ctx.oidc.provider.Token.check();
+const other = {};
+other.oidc.provider.Token.check();
+let changed = {};
+Object.defineProperty(changed, 'oidc', { get: () => direct.oidc });
+changed = {};
+changed.oidc.provider.Token.check();
+
+function respond() {
+    const { Token } = this;
+    return Token.check();
+}
+const run = respond;
+run.call(provider);
+function arrowOwner() {
+    const nested = () => this.Token.check();
+    return nested();
+}
+arrowOwner.apply(provider, []);
+const lexical = () => this.Token.check('lexical');
+lexical.call(provider);
+"#;
+        for ext in ["js", "ts"] {
+            let path = dir.path().join(format!("receivers.{ext}"));
+            fs::write(&path, content).unwrap();
+            let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+            for (call, expected) in [
+                ("direct.oidc.provider.Token.check()", true),
+                ("ctx.oidc.provider.Token.check()", true),
+                ("other.oidc.provider.Token.check()", false),
+                ("changed.oidc.provider.Token.check()", false),
+                ("Token.check()", true),
+                ("this.Token.check()", true),
+                ("this.Token.check('lexical')", false),
+            ] {
+                let range = if call == "Token.check()" {
+                    let start = content.find("return Token.check()").unwrap() + "return ".len();
+                    ByteRange::new(start as u32, (start + call.len()) as u32)
+                } else {
+                    range_of(content, call)
+                };
+                let result = analyzer
+                    .call_graph(&path, content, range, CallGraphOptions::default())
+                    .unwrap();
+                assert_eq!(
+                    result
+                        .files
+                        .iter()
+                        .flat_map(|f| &f.entries)
+                        .any(|entry| { entry.resolved && entry.name.as_deref() == Some("check") }),
+                    expected,
+                    "{ext}: {call}"
+                );
+                let result = analyzer
+                    .data_flow(
+                        &path,
+                        content,
+                        range,
+                        FlowOptions {
+                            one_hop: true,
+                            call_steps: true,
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+                assert_eq!(
+                    result.files.iter().flat_map(|f| &f.steps).any(|s| {
+                        s.via == FlowEdgeKind::Return
+                            && &content[s.range.start as usize..s.range.end as usize] == "42"
+                    }),
+                    expected,
+                    "{ext}: {call}"
+                );
+            }
+            fs::remove_file(path).unwrap();
+        }
+    }
+
+    #[test]
+    fn explicit_call_and_apply_cross_the_right_argument_slots() {
+        use language_core::{Crossing, FlowDirection, FlowEdgeKind};
+
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("call.js");
+        let content = r#"
+function f(first, second) { return this; }
+f(directArg);
+f.call(callReceiver, callFirst, callSecond);
+f.apply(applyReceiver, [applyFirst, applySecond]);
+f.apply(unknownReceiver, unknownList);
+f.call(spreadReceiver, ...spreadArgs);
+const ordinary = { call(methodFirst) {}, apply(methodArray, methodSecond) {} };
+ordinary.call(normalArg);
+ordinary.apply(normalFirst, [normalElement]);
+"#;
+        fs::write(&path, content).unwrap();
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        let steps = |at, direction, crossing| {
+            analyzer
+                .data_flow(
+                    &path,
+                    content,
+                    range_of(content, at),
+                    FlowOptions {
+                        direction,
+                        one_hop: true,
+                        call_steps: true,
+                        ..Default::default()
+                    },
+                )
+                .unwrap()
+                .files
+                .into_iter()
+                .flat_map(|f| f.steps)
+                .filter(move |s| s.crossing == Some(crossing))
+                .map(|s| {
+                    (
+                        &content[s.range.start as usize..s.range.end as usize],
+                        s.index,
+                        s.via,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        for (source, target, index, via) in [
+            ("directArg", "first", Some(0), FlowEdgeKind::Parameter),
+            ("callFirst", "first", Some(0), FlowEdgeKind::Parameter),
+            ("callSecond", "second", Some(1), FlowEdgeKind::Parameter),
+            ("applyFirst", "first", Some(0), FlowEdgeKind::Parameter),
+            ("applySecond", "second", Some(1), FlowEdgeKind::Parameter),
+            ("normalArg", "methodFirst", Some(0), FlowEdgeKind::Parameter),
+            (
+                "[normalElement]",
+                "methodSecond",
+                Some(1),
+                FlowEdgeKind::Parameter,
+            ),
+            ("callReceiver", "this", None, FlowEdgeKind::Receiver),
+            ("applyReceiver", "this", None, FlowEdgeKind::Receiver),
+            ("unknownReceiver", "this", None, FlowEdgeKind::Receiver),
+        ] {
+            assert_eq!(
+                steps(source, FlowDirection::Forward, Crossing::Into),
+                [(target, index, via)],
+                "{source}"
+            );
+            assert!(
+                steps(target, FlowDirection::Backward, Crossing::Out)
+                    .contains(&(source, index, via)),
+                "{target} <- {source}"
+            );
+        }
+        for source in ["unknownList", "spreadArgs", "normalElement"] {
+            assert!(
+                steps(source, FlowDirection::Forward, Crossing::Into).is_empty(),
+                "{source}"
+            );
+        }
+    }
+
+    /// Next.js dynamic segments (`[id]`, `[[...slug]]`) and type-position
+    /// `import("m")` are module references. A file under a bracket dir must
+    /// show up as an importer and as an importee, and
+    /// `type X = import("./a").Foo` must resolve like a value import.
+    #[test]
+    fn imports_follow_bracket_paths_and_type_imports() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("app/[[...slug]]")).unwrap();
+        fs::create_dir_all(root.join("app/[id]")).unwrap();
+        fs::create_dir_all(root.join("lib")).unwrap();
+        fs::write(root.join("lib/util.ts"), "export const util = 1;\n").unwrap();
+        fs::write(
+            root.join("app/[[...slug]]/page.tsx"),
+            "import { util } from \"../../lib/util\";\nexport default function Page() { return util; }\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("app/[id]/page.tsx"),
+            "import { util } from \"../../lib/util\";\nexport default function IdPage() { return util; }\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("a.ts"),
+            "export type Foo = { n: number };\nexport const foo = 1;\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("typed.ts"),
+            "export type X = import(\"./a\").Foo;\nconst y: import(\"./a\").Foo = { n: 1 };\ntype Page = import(\"./app/[[...slug]]/page\").default;\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("consumer.ts"),
+            "import Page from \"./app/[[...slug]]/page\";\nimport IdPage from \"./app/[id]/page\";\nexport const pages = [Page, IdPage];\n",
+        )
+        .unwrap();
+
+        let analyzer = AccurateAnalyzer::new(root.to_path_buf());
+        let catchall = root.join("app/[[...slug]]/page.tsx");
+        let id_page = root.join("app/[id]/page.tsx");
+        let util = root.join("lib/util.ts");
+        let typed_path = root.join("typed.ts");
+        let consumer = root.join("consumer.ts");
+        let a = root.join("a.ts");
+
+        let resolved_util = analyzer.resolve_module_path(&catchall, "../../lib/util");
+        assert!(
+            resolved_util
+                .as_ref()
+                .is_some_and(|p| p.ends_with("lib/util.ts")),
+            "resolve from [[...slug]]: {resolved_util:?}"
+        );
+        let resolved_page = analyzer.resolve_module_path(&consumer, "./app/[[...slug]]/page");
+        assert!(
+            resolved_page
+                .as_ref()
+                .is_some_and(|p| p.ends_with("[[...slug]]/page.tsx")),
+            "resolve into [[...slug]]: {resolved_page:?}"
+        );
+        let resolved_id = analyzer.resolve_module_path(&consumer, "./app/[id]/page");
+        assert!(
+            resolved_id
+                .as_ref()
+                .is_some_and(|p| p.ends_with("[id]/page.tsx")),
+            "resolve into [id]: {resolved_id:?}"
+        );
+
+        let catchall_imports = analyzer.imports(&catchall);
+        assert!(
+            catchall_imports
+                .iter()
+                .any(|i| i.target.ends_with("lib/util.ts")),
+            "[[...slug]]/page.tsx imports: {catchall_imports:?}"
+        );
+        let id_imports = analyzer.imports(&id_page);
+        assert!(
+            id_imports.iter().any(|i| i.target.ends_with("lib/util.ts")),
+            "[id]/page.tsx imports: {id_imports:?}"
+        );
+
+        let util_importers = analyzer.importers(&util);
+        let importer_files: Vec<String> = util_importers
+            .files
+            .iter()
+            .map(|f| f.file_path.display().to_string())
+            .collect();
+        assert!(
+            importer_files.iter().any(|p| p.contains("[[...slug]]")),
+            "importers of util: {importer_files:?}"
+        );
+        assert!(
+            importer_files.iter().any(|p| p.contains("[id]")),
+            "importers of util missing [id]: {importer_files:?}"
+        );
+
+        let consumer_imports = analyzer.imports(&consumer);
+        assert!(
+            consumer_imports
+                .iter()
+                .any(|i| i.target.ends_with("[[...slug]]/page.tsx")),
+            "consumer imports: {consumer_imports:?}"
+        );
+        assert!(
+            consumer_imports
+                .iter()
+                .any(|i| i.target.ends_with("[id]/page.tsx")),
+            "consumer imports missing [id]: {consumer_imports:?}"
+        );
+
+        let typed_imports = analyzer.imports(&typed_path);
+        let type_hits: Vec<_> = typed_imports
+            .iter()
+            .filter(|i| i.specifier == "./a")
+            .collect();
+        assert_eq!(
+            type_hits.len(),
+            2,
+            "type-position import(): {typed_imports:?}"
+        );
+        assert!(
+            type_hits.iter().all(|i| {
+                i.kind == language_core::ImportKind::Import && i.target.ends_with("a.ts")
+            }),
+            "type-position import(): {typed_imports:?}"
+        );
+        assert!(
+            typed_imports.iter().any(|i| {
+                i.specifier == "./app/[[...slug]]/page"
+                    && i.kind == language_core::ImportKind::Import
+                    && i.target.ends_with("[[...slug]]/page.tsx")
+            }),
+            "type import of a bracket path: {typed_imports:?}"
+        );
+        let a_importers = analyzer.importers(&a);
+        assert!(
+            a_importers
+                .files
+                .iter()
+                .any(|f| f.file_path.ends_with("typed.ts")),
+            "importers of a.ts: {:?}",
+            a_importers
+                .files
+                .iter()
+                .map(|f| &f.file_path)
+                .collect::<Vec<_>>()
+        );
+    }
+
+    /// Class members are found through `this.x` / `this.#x` / `this.m()`,
+    /// whatever kind of declaration introduced them. An unknown receiver is
+    /// never matched by name.
+    #[test]
+    fn test_accurate_find_references_class_members_through_this() {
+        let dir = TempDir::new().unwrap();
+        let content = r#"class Counter {
+  #secret = 1;
+  accessor auto = 2;
+  constructor(private readonly start: number, plain: number) {
+    this.start; plain;
+  }
+  get total() { return this.#secret + this.start; }
+  set total(v: number) { this.#secret = v; }
+  log(a: string): void;
+  log(a: number): void;
+  log(a: unknown) { this.total = 3; this.auto; }
+  run() { const f = () => this.log(1); return this.total; }
+}
+function other(o: any) { o.total; o.log(1); o.start; }
+"#;
+        let file_path = dir.path().join("counter.ts");
+        fs::write(&file_path, content).unwrap();
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+
+        let refs_at = |start: usize, len: usize| -> Vec<String> {
+            let range = ByteRange::new(start as u32, (start + len) as u32);
+            let result = analyzer
+                .find_references(&file_path, content, range)
+                .unwrap();
+            let mut found: Vec<String> = result
+                .files
+                .iter()
+                .flat_map(|file| file.locations.iter())
+                .map(|location| {
+                    let start = location.range.start as usize;
+                    let before = content[..start].rfind(char::is_whitespace).unwrap() + 1;
+                    content[before..location.range.end as usize].to_string()
+                })
+                .collect();
+            found.sort();
+            found
+        };
+        let refs = |needle: &str| refs_at(content.find(needle).unwrap(), needle.len());
+
+        assert_eq!(refs("#secret"), ["this.#secret", "this.#secret"]);
+        assert_eq!(refs("auto"), ["this.auto"]);
+        // The getter, the setter and both accesses are the same member.
+        assert_eq!(refs("total"), ["this.total", "this.total"]);
+        let setter = content.find("set total").unwrap() + "set ".len();
+        assert_eq!(refs_at(setter, "total".len()), ["this.total", "this.total"]);
+        // Overload signatures and the implementation are one method.
+        assert_eq!(refs("log"), ["this.log"]);
+        // A parameter property is both the parameter and the field.
+        assert_eq!(refs("start"), ["this.start", "this.start"]);
+    }
+
+    /// `q = q.where(…)` written many times: each call's receiver may be the
+    /// result of every other one. Resolving them must not multiply (it was
+    /// n^8 walks: cal.com's bookings handler took minutes).
+    #[test]
+    fn callers_through_a_reassigned_query_builder() {
+        let dir = TempDir::new().unwrap();
+        let wheres = "  q = q.where(1);\n".repeat(30);
+        let source = format!(
+            "class Done {{ finish() {{}} }}\n\
+             class Query {{\n  where(x) {{ return this; }}\n  done() {{ return new Done(); }}\n}}\n\
+             export function build() {{\n  let q = new Query();\n{wheres}  const d = q.done();\n  d.finish();\n}}\n"
+        );
+        let path = dir.path().join("query.js");
+        fs::write(&path, &source).unwrap();
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        let callers = |name: &str| {
+            let result = analyzer
+                .call_graph(
+                    &path,
+                    &source,
+                    range_of(&source, name),
+                    CallGraphOptions {
+                        direction: language_core::CallGraphDirection::Callers,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            result.files.iter().map(|f| f.entries.len()).sum::<usize>()
+        };
+        assert_eq!(callers("where"), 30);
+        // q.done() still resolves through the chain, and so does what it returns.
+        assert_eq!(callers("done"), 1);
+        assert_eq!(callers("finish"), 1);
     }
 }

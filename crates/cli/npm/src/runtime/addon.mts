@@ -112,6 +112,8 @@ export interface NativeRun {
   /** Report a step started, replayed or retrying (a `StepEvent` as JSON). */
   event(event: string): void;
   experimental(api: string): void;
+  /** The first use of a deprecated API in the run. */
+  deprecated(api: string): void;
   /** A line the body (`null`) or the step at `position` wrote. */
   log(position: number | null, line: string): void;
   progress(position: number, processed: number, total: number): void;

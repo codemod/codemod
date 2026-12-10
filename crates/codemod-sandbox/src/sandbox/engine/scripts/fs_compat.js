@@ -5,6 +5,7 @@ import {
   defer,
   mkdir as validateDirectory,
   write,
+  create,
   remove,
 } from "codemod-internal:fs-compat-host";
 import { Buffer } from "buffer";
@@ -55,7 +56,7 @@ export function writeFileSync(path, data, options) {
     );
   }
   const text = typeof data === "string" ? data : Buffer.from(data).toString("utf8");
-  if (flag === "wx") return files.create(path, text);
+  if (flag === "wx") return create(path, text);
   try {
     write(path, text);
   } catch (error) {

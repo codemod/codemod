@@ -99,24 +99,34 @@ declare module "codemod:workflow" {
             ? NotJson<"a function">
             : T extends ReadonlySet<unknown>
               ? NotJson<"a Set: use an array">
-              : T extends ReadonlyMap<unknown, unknown>
-                ? NotJson<"a Map: use a plain object">
-                : T extends Date
-                  ? NotJson<"a Date: use date.toISOString()">
-                  : T extends RegExp
-                    ? NotJson<"a RegExp: use its source string">
-                    : T extends object
-                      ? { [K in keyof T]: JsonCompatible<T[K]> }
-                      : NotJson<"not JSON">;
+              : T extends Date
+                ? NotJson<"a Date: use date.toISOString()">
+                : // A syntax node (its key) or a lookup (its edges): JSON by toJSON.
+                  T extends { toJSON(): unknown }
+                  ? T
+                  : T extends ReadonlyMap<unknown, unknown>
+                    ? NotJson<"a Map: use a plain object">
+                    : T extends Date
+                      ? NotJson<"a Date: use date.toISOString()">
+                      : T extends RegExp
+                        ? NotJson<"a RegExp: use its source string">
+                        : T extends object
+                          ? { [K in keyof T]: JsonCompatible<T[K]> }
+                          : NotJson<"not JSON">;
 
-  /** Step results are deeply frozen. */
+  /** Step results are JSON (a value with `toJSON()` is what it returns), deeply frozen. */
   export type Frozen<T> = T extends (...args: never[]) => unknown
     ? T
-    : T extends readonly (infer U)[]
-      ? readonly Frozen<U>[]
-      : T extends object
-        ? { readonly [K in keyof T]: Frozen<T[K]> }
-        : T;
+    : T extends Date
+      ? T
+      : // What the step recorded: a node's key, a lookup's JSON.
+        T extends { toJSON(): infer J }
+        ? Frozen<J>
+        : T extends readonly (infer U)[]
+          ? readonly Frozen<U>[]
+          : T extends object
+            ? { readonly [K in keyof T]: Frozen<T[K]> }
+            : T;
 
   const taskResult: unique symbol;
 
@@ -292,14 +302,15 @@ declare module "codemod:workflow" {
     containing?: string;
     /**
      * Files each worker keeps in flight (default 1). Raise it for async
-     * callbacks that wait on the network or `codemod/llm`.
+     * callbacks that wait on the network or on `generate()` from `codemod/ai`.
      */
     concurrency?: number;
     /**
-     * What `definition()` and `references()` on roots `parse(file)` makes can
-     * find: `"file"` (the default) looks within each file, `"workspace"`
-     * across the selected files of the target (or under `root`), and
-     * `"none"` turns it off. Analysis runs only when they are called.
+     * @deprecated Lookups from `"codemod/semantic"` always see the whole
+     * target. `root` is now `symbols(lang, { root })`, `entryPoints` is
+     * `entryPoints(lang, { rules })`, and importing `types` turns the
+     * TypeScript 7 checker on. Still accepted; the step's log says it is
+     * ignored.
      * @experimental
      */
     semanticAnalysis?: SemanticAnalysis;
@@ -314,12 +325,31 @@ declare module "codemod:workflow" {
 
   export type Capability = "fs" | "fetch" | "child_process";
 
-  /** @experimental */
+  /**
+   * @deprecated `forEachFile`'s `semanticAnalysis` is ignored.
+   * @experimental
+   */
   export type SemanticAnalysis =
     | "file"
     | "workspace"
     | "none"
-    | { mode: "file" | "workspace"; root?: string };
+    | {
+        mode: "none" | "file" | "workspace";
+        root?: string;
+        types?: "ts7" | "none";
+        entryPoints?: EntryPointRule[];
+      };
+
+  /**
+   * @deprecated Moved to `"codemod/semantic"`.
+   * @experimental
+   */
+  export interface EntryPointRule {
+    files?: string;
+    exports?: string[];
+    decorators?: string[];
+    kind: string;
+  }
 
   /**
    * Which files `forEachFile` visits, and how: a glob, a list of globs, or an
@@ -347,8 +377,12 @@ declare module "codemod:workflow" {
     readonly text: string;
     /** The selector's `language`, which `parse(file)` uses; otherwise undefined. */
     readonly language?: string;
-    /** Replace the contents. */
-    write(text: string): void;
+    /**
+     * Replace the contents. Text with syntax errors the file didn't have
+     * throws, so the file fails with where the error is; `{ check: false }`
+     * skips that, for syntax the language's grammar doesn't know yet.
+     */
+    write(text: string, options?: { check?: boolean }): void;
     /** Move the file to `path`, relative to the target. */
     rename(path: string): void;
     /** Remove the file. */
@@ -464,7 +498,7 @@ declare module "codemod:workflow" {
    * globs, or an object. Without `include`, the files of the rules'
    * languages. Selected files of other languages are skipped: each rule
    * names its language. Options for callbacks (`language`,
-   * `semanticAnalysis`, `capabilities`, `concurrency`) do not apply.
+   * `capabilities`, `concurrency`) do not apply.
    */
   export type AstGrepSelector =
     | Globs
@@ -1111,6 +1145,99 @@ declare module "codemod:workflow" {
    * the run pauses here until `codemod workflow resume --id <id> --approve`.
    */
   export function approval(message: string): Task<{ approved: true }>;
+
+  /** @experimental Options for `commitChanges()`. */
+  export interface CommitOptions {
+    /**
+     * `"error"` (the default) throws when two of the commit's edits overlap;
+     * `"first-wins"` keeps the first and drops the ones it covers.
+     */
+    overlaps?: "error" | "first-wins";
+    /**
+     * Whether each edited file must parse as well as before (default
+     * `true`): a new syntax error throws, and keeps nothing.
+     */
+    check?: boolean;
+  }
+
+  /**
+   * Keeps edits in any file of the target (from `node.replace()`,
+   * `codemod/ast-edit`, or a lookup's nodes) and whole-file changes
+   * (`createFile`, `moveFile`, `deleteFile` from `codemod/files`) for the
+   * end of the step. A commit is all or nothing: an overlap, a new syntax
+   * error, an edit to a file it deletes, a missing file or a path outside the
+   * target throws, and none of it is kept. Edits are on the files as the step
+   * started; edits to a file the commit moves land at its new path.
+   *
+   * At the end of the step, every callback's commits are merged, with what
+   * callbacks did through `file`: the same edit counts once, insertions at
+   * one point are all kept in file order, and the same new file counts once.
+   * When two callbacks' changes really clash (overlapping edits, a file one
+   * writes with `file.write` and another edits, different text for one new
+   * file), both callbacks fail, naming the file and the other callback, and
+   * everything else is written. With `concurrency`, a batch of callbacks
+   * shares its commits: one of them failing keeps them all out.
+   *
+   * Inside a function step, a forEachFile callback or its reducer. Git's
+   * commit is `commit` from `codemod/git`.
+   *
+   * ```ts
+   * import { commitChanges } from "codemod/workflow";
+   * import { parse } from "codemod/ast-grep";
+   * import { moveFile } from "codemod/files";
+   * import { symbols } from "codemod/semantic";
+   *
+   * forEachFile({ include: "src/**\/*.ts" }, (file) => {
+   *   const root = parse(file).root();
+   *   const name = root.find("export function fetchUser($$$) { $$$ }")?.field("name");
+   *   if (!name) return;
+   *   // The declaration and every use, in any file, or none of them.
+   *   const uses = symbols("typescript").references.get(name) ?? [];
+   *   commitChanges([
+   *     moveFile(file.path, file.path.replace(/\.ts$/, ".mts")),
+   *     name.replace("loadUser"),
+   *     ...uses.map((use) => use.node.replace("loadUser")),
+   *   ]);
+   * });
+   * ```
+   *
+   * @experimental
+   */
+  export function commitChanges(
+    changes: ReadonlyArray<CommitChange>,
+    options?: CommitOptions,
+  ): void;
+
+  /**
+   * What `commitChanges()` takes: an `Edit` from `codemod/ast-grep` or
+   * `codemod/ast-edit`, or a `FileChange` from `createFile`, `moveFile` or
+   * `deleteFile` in `codemod/files`.
+   *
+   * @experimental
+   */
+  export type CommitChange =
+    | { readonly startPos: number; readonly endPos: number; readonly insertedText: string }
+    | { readonly op: "create"; readonly path: string; readonly text: string }
+    | { readonly op: "move"; readonly from: string; readonly to: string }
+    | { readonly op: "delete"; readonly path: string };
+
+  /**
+   * Asks a person to pick one of `options`; the step's result is the option
+   * picked. Interactive runs ask; unattended runs (`--no-interactive`,
+   * `--control stdio`) take `default`, else the first option. Recorded like
+   * any step, so a resume does not ask again.
+   *
+   * @experimental
+   * @example
+   * ```ts
+   * const mode = await step("Mode", choose("How should we migrate?", ["codemod", "agent"]));
+   * ```
+   */
+  export function choose<const Option extends string>(
+    message: string,
+    options: readonly Option[],
+    opts?: { default?: NoInfer<Option> },
+  ): Task<Option>;
 
   /** What `fail()` takes besides its message. */
   export interface FailOptions {

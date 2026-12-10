@@ -117,9 +117,16 @@ fn print_outcome(ending: &Ending, target: &Path, dry_run: bool) {
     match ending {
         Ending::Succeeded(output) => {
             let upgraded = output["upgraded"].as_array().cloned().unwrap_or_default();
-            if upgraded.is_empty() {
+            let modules = output["modules"].as_array().cloned().unwrap_or_default();
+            let engine_set = output["engine"]
+                .as_array()
+                .is_some_and(|set| set.iter().any(|p| p["engine"].is_string()));
+            let changed = modules
+                .iter()
+                .any(|file| file["changes"].as_array().is_some_and(|c| !c.is_empty()));
+            if upgraded.is_empty() && !changed && !engine_set {
                 println!(
-                    "Nothing to upgrade: no workflow.yaml found in {}",
+                    "Nothing to upgrade: no workflow.yaml, and no imports of codemod modules that moved, in {}",
                     target.display()
                 );
                 return;
@@ -127,7 +134,9 @@ fn print_outcome(ending: &Ending, target: &Path, dry_run: bool) {
             for package in &upgraded {
                 print_package(package, upgraded.len() > 1);
             }
-            if dry_run {
+            print_modules(&modules);
+            print_engine(&output["engine"]);
+            if dry_run || upgraded.is_empty() {
                 return;
             }
             let validate = if upgraded.len() == 1 {
@@ -194,6 +203,50 @@ fn print_package(package: &Value, named: bool) {
     }
     if package["manifest"].as_bool() == Some(true) {
         println!("{} updated codemod.yaml", style("✓").green());
+    }
+}
+
+/// The files whose imports moved to 2.1's module layout, and what a person
+/// still has to look at.
+fn print_modules(modules: &[Value]) {
+    for file in modules {
+        let changes = strings(&file["changes"]);
+        if !changes.is_empty() {
+            println!(
+                "{} {}: {}",
+                style("✓").green(),
+                file["path"].as_str().unwrap_or_default(),
+                changes.join("; ")
+            );
+        }
+        for todo in strings(&file["todos"]) {
+            println!("  {} TODO: {todo}", style("!").yellow());
+        }
+    }
+}
+
+/// Which packages are now on the 2.2 API (`engine: "2.2"` in codemod.yaml),
+/// and which stay in 2.1 compatibility mode.
+fn print_engine(engine: &Value) {
+    for package in engine.as_array().into_iter().flatten() {
+        let name = package["package"].as_str().unwrap_or(".");
+        if package["engine"].as_str().is_some() {
+            println!(
+                "{} {name}: engine \"2.2\" in {}codemod.yaml, so it runs on the 2.2 API",
+                style("✓").green(),
+                if package["created"].as_bool() == Some(true) {
+                    "a new "
+                } else {
+                    ""
+                }
+            );
+        } else if let Some(todos) = package["compat"].as_u64().filter(|n| *n > 0) {
+            println!(
+                "  {} {name} stays in 2.1 compatibility mode until its {todos} TODO{} are done; then add engine: \"2.2\" to its codemod.yaml",
+                style("!").yellow(),
+                if todos == 1 { "" } else { "s" }
+            );
+        }
     }
 }
 

@@ -174,6 +174,7 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
             // A workflow file the person names is theirs.
             trusted: true,
             managed_git: args.start.managed_git,
+            compat: args.start.compat.as_deref().map(|mode| mode == "2.1"),
             skip_shard_steps: pro_dry_run,
             nested_observer: Some(nested_observer),
             // Uncommitted changes are checked before the run's first write.

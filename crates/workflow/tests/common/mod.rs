@@ -120,6 +120,12 @@ impl Harness {
     pub fn workflow_file(&self, name: &str, source: &str) -> LoadedWorkflow {
         let path = self.bundle.path().join(name);
         fs::write(&path, source).unwrap();
+        // A workflow.ts with no codemod.yaml runs in 2.1 compatibility mode:
+        // these tests are about the 2.2 API.
+        let manifest = self.bundle.path().join("codemod.yaml");
+        if name.ends_with(".ts") && !manifest.exists() {
+            fs::write(&manifest, "engine: \"2.2\"\n").unwrap();
+        }
         load_workflow(&path).unwrap_or_else(|e| panic!("load failed: {e}"))
     }
 

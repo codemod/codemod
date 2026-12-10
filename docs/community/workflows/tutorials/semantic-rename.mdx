@@ -1,7 +1,7 @@
 ---
 title: "Rename a function across a barrel"
 sidebarTitle: "Semantic rename"
-description: "Use definition() in a forEachFile callback to rename one exported function everywhere it is used, through a barrel file and a tsconfig path alias, without touching a look-alike."
+description: "Use symbols(lang).definition in a forEachFile callback to rename one exported function everywhere it is used, through a barrel file and a tsconfig path alias, without touching a look-alike."
 tag: "Experimental"
 ---
 
@@ -68,6 +68,7 @@ export const legacy = toMoment("2020-01-01");
 
 ```ts workflow.ts
 import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
 import { forEachFile, step } from "codemod/workflow";
 
 const DECLARED_IN = "packages/shared/src/dates.ts";
@@ -76,17 +77,17 @@ export default async function main() {
   const renamed = await step(
     "Rename toMoment to toDayjs",
     forEachFile(
-      { include: "packages/*/src/**/*.ts", containing: "toMoment", semanticAnalysis: "workspace" },
+      { include: "packages/*/src/**/*.ts", containing: "toMoment" },
       (file) => {
         const root = parse(file).root();
+        const { definition } = symbols("typescript");
         const edits = [];
         for (const node of root.findAll({ rule: { kind: "identifier", regex: "^toMoment$" } })) {
-          let def = node.definition();
-          // A use resolves to its import first: follow the import to the export.
-          if (def?.kind === "local" && def.node.kind() === "import_specifier") def = def.node.definition();
-          const where = def ? `${def.root.relativeFilename()}:${def.node.range().start.line + 1}` : "none";
+          const [def] = definition.get(node) ?? [];
+          const declaredIn = def?.node.getRoot().relativeFilename();
+          const where = def ? `${declaredIn}:${def.node.range().start.line + 1}` : "none";
           console.log(`${file.path}:${node.range().start.line + 1} -> ${where}`);
-          if (def?.root.relativeFilename().endsWith(DECLARED_IN)) edits.push(node.replace("toDayjs"));
+          if (declaredIn?.endsWith(DECLARED_IN)) edits.push(node.replace("toDayjs"));
         }
         if (edits.length === 0) return;
         file.write(root.commitEdits(edits));
@@ -98,10 +99,9 @@ export default async function main() {
 }
 ```
 
-- `semanticAnalysis: "workspace"` lets `definition()` look into other files of the project. The default, `"file"`, only sees the file itself.
+- Lookups see every file of the target, so `definition` looks into other files of the project.
 - `containing: "toMoment"` skips files that don't mention the name, so only those files are parsed.
-- `node.definition()` returns where a name is declared: `def.root` is that file and `def.node` the declaration. It follows re-exports, `export *` and path aliases to any depth.
-- A use of an imported name resolves to its import first (`kind: "local"`, an `import_specifier`); calling `definition()` on that follows the import to the exported function.
+- `symbols("typescript").definition.get(node)` returns where a name is declared, as at most one edge: `def.node` is the declaration and `def.node.getRoot()` its file. It follows imports, re-exports, `export *` and path aliases to any depth, so a use of an imported name lands on the exported function in one call.
 - The callback renames a name only when it leads to `dates.ts`, and logs where each one leads.
 
 ## 3. Dry run
@@ -115,6 +115,7 @@ npx codemod@next workflow run -w workflow.ts --dry-run
 
 ```
 ▸ Rename toMoment to toDayjs
+Experimental: symbols(lang).definition may change in a minor release.
   packages/web/src/legacy.ts:2 -> packages/web/src/legacy.ts:2
   packages/shared/src/dates.ts:3 -> packages/shared/src/dates.ts:3
   packages/web/src/legacy.ts:6 -> packages/web/src/legacy.ts:2
@@ -187,5 +188,5 @@ Output: {"renamed":6}
 
 ## Next
 
-- [Semantic analysis](/community/jssg/semantic-analysis): `definition()`, `references()` and the analysis modes.
-- To find every use from the declaration instead, call `references()` on the declared name.
+- [Symbols](/community/jssg/semantic/symbols): `symbols(lang).definition`, `.references` and their scope.
+- To find every use from the declaration instead, call `symbols(lang).references.get()` on the declared name.

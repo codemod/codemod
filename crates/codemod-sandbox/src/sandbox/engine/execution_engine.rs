@@ -181,6 +181,10 @@ pub struct JssgFileChanges {
     /// The step's unwritten files, when the caller keeps them: `jssgTransform`
     /// then reads and updates a file through it.
     pub pending: Option<super::PendingFiles>,
+    /// Where `commitChanges()` from `codemod/workflow` keeps what it commits, when
+    /// the host takes commits (a workflow's steps).
+    #[cfg(feature = "native")]
+    pub commits: Option<crate::ast_grep::commit::CommitSink>,
 }
 
 unsafe impl<'js> rquickjs::JsLifetime<'js> for JssgFileChanges {
@@ -398,6 +402,18 @@ pub async fn execute_codemod_with_quickjs<'a, R>(
 where
     R: ModuleResolver + 'static,
 {
+    execute_codemod_with_quickjs_compat(options, None).await
+}
+
+/// [`execute_codemod_with_quickjs`], in 2.1 compatibility mode when `compat`
+/// is given (see [`crate::ast_grep::compat`]).
+pub async fn execute_codemod_with_quickjs_compat<'a, R>(
+    options: JssgExecutionOptions<'a, R>,
+    compat: Option<crate::ast_grep::compat::ApiCompat>,
+) -> Result<CodemodOutput, ExecutionError>
+where
+    R: ModuleResolver + 'static,
+{
     let script_name = options
         .script_path
         .file_name()
@@ -569,6 +585,16 @@ where
             },
         })?;
 
+        // The step's semantic analysis, for the analyses `codemod:ast-grep`
+        // exports (`callGraph`, `join`, `crawl`, ...).
+        if let Some(provider) = &options.semantic_provider {
+            ctx.store_userdata(crate::ast_grep::ParseSemanticProvider(Arc::clone(provider))).map_err(|e| ExecutionError::Runtime {
+                source: crate::sandbox::errors::RuntimeError::InitializationFailed {
+                    message: format!("Failed to store ParseSemanticProvider: {:?}", e),
+                },
+            })?;
+        }
+
         ctx.store_userdata(llm_runtime_context.clone()).map_err(|e| ExecutionError::Runtime {
             source: crate::sandbox::errors::RuntimeError::InitializationFailed {
                 message: format!("Failed to store LlmRuntimeContext: {:?}", e),
@@ -627,6 +653,13 @@ where
                 message: format!("Failed to attach console bridge: {e}"),
             },
         })?;
+        if let Some(compat) = compat {
+            crate::ast_grep::compat::install(&ctx, compat).map_err(|e| ExecutionError::Runtime {
+                source: crate::sandbox::errors::RuntimeError::InitializationFailed {
+                    message: format!("Failed to start 2.1 compatibility mode: {e}"),
+                },
+            })?;
+        }
 
         let execution = async {
             let module = Module::declare(ctx.clone(), "__codemod_entry.js", js_code)
@@ -743,6 +776,20 @@ where
                 &sg_root_inner,
                 ModificationCheck::StringEquality { original_content: options.content },
             )?;
+            // An edit that added a syntax error fails this file (2.1 wrote it).
+            if let (ExecutionResult::Modified(modified), None) = (&primary, compat) {
+                let path = options.file_path.to_string_lossy();
+                if let Some(problem) = crate::ast_grep::check::new_syntax_error(
+                    Some(&language_str),
+                    &path,
+                    options.content,
+                    &modified.content,
+                ) {
+                    return Err(ExecutionError::Runtime {
+                        source: crate::sandbox::errors::RuntimeError::ExecutionFailed { message: problem },
+                    });
+                }
+            }
 
             let secondary = jssg_file_changes.changes.lock()
                 .map(|guard| guard.clone())
@@ -1305,6 +1352,56 @@ export default async function transform() {
         );
     }
 
+    /// `generate` moved to `codemod/ai` in 2.1: transforms with fetch get it there too.
+    #[tokio::test]
+    async fn test_codemod_ai_generate_is_the_engine_llm() {
+        let codemod_content = r#"
+import { generate } from "codemod/ai";
+
+export default async function transform() {
+  return (await generate({ prompt: "Name it" })).output;
+}
+        "#
+        .trim();
+        let (temp_dir, codemod_path) = setup_test_codemod(codemod_content);
+        let resolver = Arc::new(OxcResolver::new(temp_dir.path().to_path_buf(), None).unwrap());
+        let handler: LlmRequestHandler = Arc::new(|request| {
+            Box::pin(async move {
+                Ok(crate::llm::LlmResponse {
+                    output: format!("const answer = {:?};", request.prompt),
+                })
+            })
+        });
+        let options = JssgExecutionOptions {
+            script_path: &codemod_path,
+            resolver,
+            language: js_lang(),
+            file_path: Path::new("test.js"),
+            content: "const value = true;",
+            selector_config: None,
+            params: None,
+            matrix_values: None,
+            capabilities: Some([LlrtSupportedModules::Fetch].into_iter().collect()),
+            semantic_provider: None,
+            llm_request_handler: Some(handler),
+            runtime_event_callback: None,
+            cancellation_flag: None,
+            test_mode: false,
+            dry_run: false,
+            target_directory: Path::new("."),
+            pending_files: None,
+        };
+        let output = execute_codemod_with_quickjs(options)
+            .await
+            .expect("generate from codemod/ai should succeed");
+        match output.primary {
+            ExecutionResult::Modified(modified) => {
+                assert_eq!(modified.content, "const answer = \"Name it\";");
+            }
+            other => panic!("Expected modified result, got: {other:?}"),
+        }
+    }
+
     #[tokio::test]
     async fn test_codemod_llm_is_unavailable_without_fetch_capability() {
         let codemod_content = r#"
@@ -1375,7 +1472,7 @@ export default function transform(root, options) {
     () => fs.unlinkSync(root.filename()),
   ];
   return tries.map((attempt) => {
-    try { attempt(); return "wrote"; } catch (error) { return `${error.code}: ${error.message}`; }
+    try { attempt(); return "// wrote"; } catch (error) { return `// ${error.code}: ${error.message}`; }
   }).join("\n");
 }
         "#
@@ -1417,7 +1514,7 @@ export default function transform(root, options) {
                 .zip(["writeFileSync", "mkdirSync", "unlinkSync"])
             {
                 assert!(
-                    line.starts_with(&format!("EROFS: fs.{name} needs the fs capability")),
+                    line.starts_with(&format!("// EROFS: fs.{name} needs the fs capability")),
                     "{line}"
                 );
                 assert!(line.contains("--allow-fs"), "{line}");
@@ -1449,7 +1546,7 @@ export default function transform(root, options) {
   parseFile("javascript", `${options.targetDir}/Sibling.js`).write("export const sibling = 2;");
   fs.unlinkSync(root.filename());
   const currentExistsAfterUnlink = fs.existsSync(root.filename());
-  return [
+  return "// " + [
     `currentExistsBeforeRead=${currentExistsBeforeRead}`,
     `currentSizeBeforeRead=${currentSizeBeforeRead}`,
     `entriesBeforeRead=${entriesBeforeRead}`,
@@ -1501,7 +1598,7 @@ export default function transform(root, options) {
                 assert_eq!(
                     modified.content,
                     concat!(
-                        "currentExistsBeforeRead=true;",
+                        "// currentExistsBeforeRead=true;",
                         "currentSizeBeforeRead=20;",
                         "entriesBeforeRead=App.js,Sibling.js;",
                         "siblingExistsBeforeRead=true;",
@@ -2025,7 +2122,7 @@ export default function transform(root) {
   if (parse !== parseColon) throw new Error("two ast-grep modules");
   if (progress !== colon.progress) throw new Error("two runtime modules");
   progress("visiting");
-  return parse("javascript", root.root().text().replace("old", "new")).root().text();
+  return parse("javascript", root.root().text().replace("old", "fresh")).root().text();
 }
         "#
         .trim();
@@ -2055,7 +2152,7 @@ export default function transform(root) {
         match execute_codemod_with_quickjs(options).await {
             Ok(output) => match output.primary {
                 ExecutionResult::Modified(modified) => {
-                    assert_eq!(modified.content, "const new = 1;")
+                    assert_eq!(modified.content, "const fresh = 1;")
                 }
                 other => panic!("expected a modified result, got {other:?}"),
             },

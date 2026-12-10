@@ -196,6 +196,10 @@ declare module "codemod/protocol" {
 
   export type RunEvent =
     | { event: "experimental"; api: string }
+    /** The first use in the run of a deprecated API, and what to use instead. */
+    | { event: "deprecated"; api: string; instead: string }
+    /** The package runs in 2.1 compatibility mode: it doesn't declare `engine: "2.2"`. Once per package. */
+    | { event: "compat"; package: string }
     | {
         event: "run_started";
         run_id: string;

@@ -191,6 +191,7 @@ async fn load(
         pending_files: None,
         legacy_fs: true,
         compat_entry: Some(crate::build::compat_entry().to_string()),
+        compat: None,
     };
     let worker = isolate::start(options, None, None).await?;
     let sandbox = &worker;

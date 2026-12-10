@@ -1,0 +1,4 @@
+# Kept only for the local `codemod mcp` bundle (crates/mcp/build.rs), as on main;
+# the pages moved to jssg/syntax-tree and jssg/semantic/*, with redirects in docs.json.
+community/jssg/reference.mdx
+community/jssg/semantic-analysis.mdx

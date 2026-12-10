@@ -17,7 +17,7 @@ use codemod_sandbox::sandbox::engine::{
     CodemodOutput, ExecutionResult, JssgExecutionOptions, PendingFiles,
 };
 use codemod_sandbox::sandbox::{
-    engine::execute_codemod_with_quickjs, filesystem::RealFileSystem, resolvers::OxcResolver,
+    engine::execute_codemod_with_quickjs_compat, filesystem::RealFileSystem, resolvers::OxcResolver,
 };
 use codemod_sandbox::utils::project_discovery::find_tsconfig;
 use codemod_telemetry::send_event::BaseEvent;
@@ -85,6 +85,12 @@ pub struct Command {
     /// Uses the provided path as workspace root.
     #[arg(long)]
     pub semantic_workspace: Option<PathBuf>,
+
+    /// Run the transform in 2.1 compatibility mode (`2.1`) or not (`off`).
+    /// By default a transform whose package doesn't declare `engine: "2.2"`
+    /// in codemod.yaml, or has none, runs in it
+    #[arg(long, value_name = "MODE", value_parser = ["2.1", "off"])]
+    pub compat: Option<String>,
 
     /// Disable colored diff output in dry-run mode
     #[arg(long)]
@@ -215,6 +221,11 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
         }
     }
 
+    let compat = super::compat_mode(args.compat.as_deref(), js_file_path).then(|| {
+        codemod_sandbox::ApiCompat {
+            workspace: args.semantic_workspace.is_some(),
+        }
+    });
     let capabilities_for_closure = config.capabilities.clone();
     let language: codemod_sandbox::CodemodLang = args
         .language
@@ -250,10 +261,12 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
             return;
         }
         for (path, error) in pending.write_released(|path, text| {
-            std::fs::write(path, text)?;
+            // The run is one step: answers keep describing the file as it
+            // was when the run started.
             if let Some(ref provider) = semantic_provider {
-                let _ = provider.notify_file_processed(path, text);
+                let _ = provider.snapshot_content(path);
             }
+            std::fs::write(path, text)?;
             Ok(())
         }) {
             execution_errors.lock().unwrap().push(format!(
@@ -319,7 +332,7 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
                 target_directory: &target_directory,
                 pending_files: Some(pending.clone()),
             };
-            let result = runtime.block_on(execute_codemod_with_quickjs(options));
+            let result = runtime.block_on(execute_codemod_with_quickjs_compat(options, compat));
 
             // It gave way to another file's transform that was waiting for a
             // file it held, so what it did is incomplete: drop it and run it

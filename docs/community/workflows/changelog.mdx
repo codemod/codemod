@@ -31,6 +31,117 @@ To turn a `workflow.yaml` package into `workflow.ts`, run `npx codemod@next work
 
 Dates are the npm publish dates (UTC). Each release is also on [GitHub](https://github.com/codemod/codemod/releases).
 
+<Update label="2.2.0" description="Not published yet">
+**Breaking changes**
+
+Older packages keep running: a package that doesn't declare `engine: "2.2"` in its `codemod.yaml`, every `workflow.yaml`, and a transform `codemod jssg run` or `jssg test` finds no 2.2 package for run in 2.1 compatibility mode, where the changes to edits, `definition()`/`references()` and analysis scope below don't apply. `codemod workflow upgrade` moves a package to the 2.2 API. See [Compatibility mode](/community/workflows/upgrade-from-1x#compatibility-mode).
+
+- **`codemod/llm` is now `generate` in `codemod/ai`.** `codemod/llm` was experimental in 2.0.0. It is no longer an export of the `codemod` package, and importing it in a `workflow.ts` is a build error that says where it went; `codemod workflow upgrade` rewrites the import. Codemod 1.x transforms that import `codemod:llm` keep working.
+
+  ```ts
+  // before
+  import { generate } from "codemod/llm";
+  // after
+  import { generate } from "codemod/ai";
+  ```
+
+- **`commitEdits` and file writes are strict: edits that overlap throw, and an edit that adds a syntax error fails its file.** Before, of two edits that overlapped the first one silently won, and text that no longer parsed was written as is. Now `commitEdits` throws when two edits overlap (the same edit made twice is fine), and `file.write()`, `root.write()` and a transform's returned text fail that file, naming the line and column of the new error, when the text has more syntax errors than the file had. Other files of the step go through. Files of no known language (`.txt`, `.md`) aren't checked. `{ overlaps: "first-wins" }` keeps the first of two edits that overlap, as before (edits go by position, then the order they were made in), and `{ check: false }` writes text that doesn't parse. Compatibility mode keeps both old behaviors; `workflow upgrade` adds `{ overlaps: "first-wins" }` to `commitEdits` calls.
+
+  ```ts
+  // before: moment(moment(x)) became dayjs(moment(x)) without a word
+  const edits = root.findAll("moment($X)").map((call) => call.replace(`dayjs(${call.getMatch("X")!.text()})`));
+  file.write(root.commitEdits(edits));
+
+  // after: skip matches inside another match...
+  const edits = root
+    .findAll({ rule: { pattern: "moment($X)", not: { inside: { pattern: "moment($Y)", stopBy: "end" } } } })
+    .map((call) => call.replace(`dayjs(${call.getMatch("X")!.text()})`));
+  // ...or let a codemod/ast-edit template copy the inner call, so the inner edit lands in the copy
+  const edits = root.findAll("moment($X)").map((call) => replace(call, code("dayjs($X)")));
+  // ...or keep the old behavior
+  file.write(root.commitEdits(edits, { overlaps: "first-wins" }));
+  ```
+
+- **`node.definition()` and `node.references()` are now `symbols(lang).definition` and `.references`**. In 2.2's API, calling them throws, naming `symbols(lang)`; compatibility mode still has them, as in 2.1, and `workflow upgrade` rewrites them. `definition` always follows imports to the declaration (the old `{ follow: true }`; `resolveExternal` is gone), and `references` gives one edge per use instead of files with nodes. `symbols(lang)` follows the step's scope: one file by default, the workspace with `semanticAnalysis: "workspace"`. Without semantic analysis, `get(node)` answers `undefined`. `@jssg/utils`'s binding helpers use the lookups and keep working on older CLIs.
+
+  ```ts
+  // before
+  const def = use.definition({ follow: true });
+  def?.root.write(def.root.root().text() + "\n");
+  for (const file of name.references()) for (const ref of file.nodes) edits.push(ref.replace("next"));
+
+  // after
+  import { symbols } from "codemod/semantic";
+  const { definition, references } = symbols("typescript");
+  const [def] = definition.get(use) ?? [];
+  def?.node.getRoot().write(def.node.getRoot().root().text() + "\n");
+  for (const ref of references.get(name) ?? []) edits.push(ref.node.replace("next"));
+  ```
+
+- **`forEachFile`'s `semanticAnalysis` is ignored: lookups always see the whole target.** Before, `symbols` and `dataflow` answered inside one file unless the selector said `"workspace"`. Now every lookup sees the target, and costs nothing until a callback asks. The option is still accepted, with a warning in the step's log that says where each setting moved; `workflow.yaml`'s `semantic_analysis` is ignored too. A codemod that relied on file scope to stop at the file's edge gets answers from other files now: compare `node.getRoot().filename()` with the file's own. In compatibility mode lookups stay in the file unless the step asks for `"workspace"`, as in 2.1; `workflow upgrade` leaves a TODO for values other than `"workspace"`.
+
+  ```ts
+  // before
+  forEachFile({ include: "packages/app/**/*.ts", semanticAnalysis: { mode: "workspace", root: "packages/app", types: "ts7", entryPoints: routes } }, (file) => {
+    const { references } = symbols("typescript");
+    const outside = entryPoints("typescript");
+  });
+
+  // after: root and rules move to the lookups; importing types turns the checker on
+  import { symbols, entryPoints, types } from "codemod/ast-grep";
+  forEachFile({ include: "packages/app/**/*.ts" }, (file) => {
+    const { references } = symbols("typescript", { root: "packages/app" });
+    const outside = entryPoints("typescript", { rules: routes });
+  });
+  ```
+
+  `runCallback` from `codemod/testing` no longer takes `semanticAnalysis`: it was ignored the same
+  way. Drop it from the options.
+
+**New**
+
+- **Compatibility mode for packages written before 2.2.** A package runs on the 2.2 API when its `codemod.yaml` says `engine: "2.2"` (`codemod init` writes it). Any other package, every `workflow.yaml`, and a transform `jssg run` or `jssg test` finds no 2.2 package for, runs as 2.1 ran it: overlapping edits keep the first, writes aren't checked for syntax errors, nodes have `definition()` and `references()`, and lookups stay in the file unless the step asks for the workspace. The run says so once per package, `Running <package> in 2.1 compatibility mode. Run 'codemod workflow upgrade' to move it to the 2.2 API.` on stderr, or a `compat` event (`{ "event": "compat", "package" }`) with `--format jsonl`. `--compat 2.1` or `--compat off` on `workflow run`, `codemod <package>`, `jssg run` and `jssg test` overrides it.
+
+  `codemod workflow upgrade` rewrites what 2.2 changed, so the package gives the same output on the 2.2 API, then adds `engine: "2.2"`. A package with TODOs left stays in compatibility mode, and the upgrade says so.
+- **One module per part of the API.** The analyses are in `codemod/semantic`, whole-file changes in `codemod/files`, and `generate` in `codemod/ai` (see the breaking change above). Three 2.0 APIs are deprecated: they keep working in 2.x, TypeScript marks them `@deprecated`, and `codemod workflow upgrade` rewrites them:
+
+  | Deprecated | Use instead |
+  | --- | --- |
+  | `codemod/main` | `codemod/ast-grep`, the same module |
+  | `codemod/langs/<language>` | `codemod/ast-grep/langs/<language>` |
+  | `files.create(path, text)` | `commitChanges([createFile(path, text)])`, `createFile` from `codemod/files` |
+
+  The first use of each in a run prints `Deprecated: <api> — use <instead>` on stderr (once per run, like the experimental notices), or emits a `deprecated` event (`{ "event": "deprecated", "api", "instead" }`) with `--format jsonl`.
+
+  `codemod workflow upgrade` now also runs on packages that already have a `workflow.ts`: it moves imports and re-exports of the codemod modules to where 2.2 has them, rewrites the node and root queries that became functions of `codemod/semantic` (`node.mutations(o)` becomes `mutations(node, o)`), and lists what it could not rewrite as TODOs. See the deprecations above.
+- **`codemod/ast-edit`: edits written as templates (experimental)**, for every language the engine parses. `code("createRoot($EL).render($APP)")` copies the nodes a match captured; an edit inside a copied node lands in the copy, so nested edits compose. `replace`, `remove`, `insertBefore` and `insertAfter` re-indent to where the code goes, follow a list's separators and layout, keep comments attached to a node, and fix the code up so it stays valid there (parentheses, braces, semicolons, Python's `pass`; `--verbose` logs each). Nodes built with `root.builder` (2.1.0) go wherever text does: as a value, in a template hole, in a list. `ensureImport` and `freshName` add imports for JavaScript, TypeScript, Python and Rust. A hole filled with a node its place can't take throws, naming the line of the template in your workflow. See [ast-edit](/community/jssg/structured-editing).
+- **Top-level helpers may use step-only modules**: a function or class declared at the top level of `workflow.ts` that only steps and callbacks call may use `codemod/files`, `codemod/ast-edit` and the other modules only steps have. Before, the build reported `uses '…' outside a step` for any use outside a step's own code, so the migration's logic had to be written inside the step callbacks or in a separate file. The same goes for a top-level value a function builds from a function it keeps for later, such as a per-file memo (`const linesOf = perFile((path) => …)`), so a package bundled by `codemod publish` builds as it did unbundled.
+- **`root.edited(edits)` (experimental)**: the file with edits applied, parsed again, while `root` stays as it was. `commitEdits` on `root` refuses edits made from the new tree's nodes.
+- **`commitChanges(changes)` from `codemod/workflow`: edits in any file, all or nothing (experimental)**. In a function step, a forEachFile callback or its reducer, `commitChanges()` takes edits in any file of the target (a lookup's nodes from other files included) and `createFile`, `moveFile` and `deleteFile` from `codemod/files`. An overlap, a new syntax error, an edit to a file it deletes or a path outside the target throws, and none of the commit is kept; edits to a moved file land at its new path. At the end of the step every callback's commits are merged with what callbacks did through `file`: the same edit counts once and insertions at one point are all kept. When two callbacks really clash, both fail, naming the file and the other callback, and everything else is written. See [commitChanges()](/community/workflows/reference#commitchanges).
+- **Data flow and call graph in JSSG (experimental: JavaScript, TypeScript, Python and Rust)**: `codemod/semantic` exports the analyses as lookups, read-only maps from a node to its edges: `callGraph(lang)` (`callers`, `callees`), `dataflow(lang)` (`sources` and `uses`, one hop inside a function; `calls` and `returns` for the hop across a call), `symbols(lang)` (`definition` with `exportName` and `nameNode`, `references`, and the functions `resolveModule(file, specifier)` and `specifierFor(file, target)`), `types(lang)` (`typeOf`) and `entryPoints(lang)`. On nodes, `key()` / `equals()`; and, as functions of `codemod/semantic`, `mutations(node)`, `resolveExport(root, module, name)`, `publicSpecifiers(root)` and `hasTopLevelEffects(root)`. `@jssg/utils` adds `retargetImport` and `importFromDeclarations`. Every lookup sees the whole target and is built the first time a step asks; `symbols(lang, { root })` narrows answers to a directory of the target, and `entryPoints(lang, { rules })` declares the functions a framework calls. `crawl()` throws past 10,000 steps, naming the limit and where it started: pass `{ maxSteps }` to go further, or `{ maxDepth }` to stop early on purpose. The queries throw instead of answering "nothing" when they cannot run. See [Semantic analysis](/community/jssg/semantic/overview).
+- **Types from the TypeScript 7 checker (experimental, opt-in)**: importing `types` from `codemod/semantic` makes `types("typescript").typeOf` answer and lets `callees` / `callers` follow `x.m()` by the type of `x` (`via: "type"`). Needs `typescript@7.0` and the target's dependencies installed. For Python, importing `types("python")` runs ty, Ruff's type checker, in process: `typeOf` answers what ty infers, and `x.m()` calls resolve by `x`'s type. In every language, a type with a part the checker doesn't know (`Unknown`, `Any`) is no type: `typeOf.get(node)` is `undefined`, and `typeOf.get(node, { partial: true })` gives it as the checker wrote it. See [Types](/community/jssg/semantic/types#the-typescript-7-checker).
+- **Rust semantic analysis (experimental, open source)**: `.rs` files answer `callGraph`, `dataflow`, `symbols`, `types` and `entryPoints` with `"rust"`, through rust-analyzer run inside the CLI. It ships in the open-source CLI, as JavaScript, TypeScript and Python do; no Enterprise plan needed. Calls resolve by type, including every impl behind a trait object; `types("rust").typeOf` answers the inferred type; `entryPoints("rust")` lists `main`, tests, FFI exports, outside traits' impls and a library's public API. Procedural macros and build scripts are not run. See [Rust](/community/jssg/semantic/overview#rust).
+- **Called from outside: `entryPoints(lang)` (experimental)**: `callers` lists call sites only. `entryPoints(lang)` maps each function called from outside the workspace's code to why: its package exports it (`{ kind: "export", label: "@acme/ui#Button" }`), or a rule in the selector's new `semanticAnalysis.entryPoints` declares it, such as Next.js route handlers or `@app.route` views. Pass it as `crawl()`'s start to walk from all of them. See [Called from outside](/community/jssg/semantic/entry-points#called-from-outside-entrypoints-lang).
+- **Walk the workspace: `lookup()`, `join()` and `crawl()` (experimental)**: `lookup(edges)` makes a lookup from edges you know, `join({ from, to })` from two patterns joined on a captured name (tRPC procedures, event names, routes), and `crawl(lookups, start, { stopAt })` follows them. Across steps a node is its key: a step can return nodes, lookups and crawl results, and `lookup(result)` makes them lookups again in a later step. See [Walk the workspace](/community/jssg/semantic/joins#walk-the-workspace-lookups-join-and-crawl).
+- **Semantic answers describe the workspace when the step started**: a step sees earlier steps' edits, the same in a dry run as in a real run (types included), and never its own. Querying a root parsed from text the step produced throws instead of answering about the wrong code. See [the rule](/community/jssg/semantic/overview#answers-describe-the-workspace-when-the-step-started).
+
+**Fixes**
+
+- Of a replace and an insert at the same place, the one made first comes first, as in 2.1: an insert made after the replace overlaps it (dropped with `{ overlaps: "first-wins" }`, an error otherwise). Before, both landed, so `mocha-to-node-test-runner` wrote `function (t, t, done)`.
+- `forEachFile({ include: [] })` selected every file of the language; an empty `include` now selects none, so a step given a list an earlier step found empty does nothing.
+- Importing `callGraph`, `types`, `entryPoints` or `join` in a helper file a step's callback imports now turns on workspace analysis (and the checker, for `types`), as importing it in `workflow.ts` does. Before, the helper's lookups silently answered for one file and `typeOf` answered `undefined`.
+- Python: `symbols("python").definition` of a name brought in with `from x import y` stopped at the import when the step did not select `x`'s file; it now lands on `y`'s declaration in `x`, through `__init__.py` re-exports. So `join()`'s default `by` resolves Python captures instead of failing to join them. An import of a module outside the workspace lands on the import, with `kind: "import"`.
+- JavaScript/TypeScript: `symbols(lang).definition` and `references` now follow TypeScript's `export = x` and `import x = require("./m")` (and a default import of an `export =` module) to the declaration. A re-export chain that can't name one declaration (the module doesn't export the name, two `export *` lead to two declarations, a default import of an `export *`-only barrel) now has no definition; before, it answered the last `export { … } from` clause or the first `export *` that matched. An import of a module that doesn't resolve, or of a CommonJS module, still lands on the import.
+- `crawl()` over `callGraph(lang).callers` threw at a call made by module top-level code whose callee the graph can't resolve, such as a Python decorator (`callers.get(node) on 'decorator': there is no function here`). `callers.get()` of such a call now answers no edges, so the crawl ends there and goes on elsewhere.
+- Python `types("python").typeOf`: where ty has no answer, a set literal was `"list"` (now `"set"`, and a tuple `"tuple"`), and `self.name` read in a method was `undefined` (now the class attribute's declared type without its qualifier: `dict` for `name: ClassVar[dict] = ...`).
+- Python `types("python").typeOf` of `self.name` or `cls.name` in a method answered ty's `Unknown & ~None` (or `Unknown & ~AlwaysFalsy`) past a `None` or truthiness check, since ty types an unannotated `self` as `Unknown`. A type that is only `Unknown`, narrowed or not, is now no answer, and such a read answers the class attribute's declared type narrowed the same way: `type[Config]` for `schema: ClassVar[Optional[Type[Config]]] = None` read past `if self.schema is None: return`.
+- Python: the name of a keyword argument (the `x` of `f(x=1)`) answered `dataflow("python")` and `typeOf` as if it were the whole call. It names a parameter and is not a value, so both now answer `undefined` for it.
+- Python: `symbols("python").references` in workspace scope searched only the files the run had told the provider about, so a step's own target file was missing from the references of a function it imports, and in a workflow only files earlier steps changed were searched. It now searches every Python file under the workspace root, as the step started.
+- Python: each `symbols("python").references` or `.definition` query in workspace scope built a new ty database and re-read the files it searched, so the references of a function or class cost 50–500 ms a query. A step now builds one database on its first query and every later query reuses it: about 0.3 ms a query after the first.
+- A callback that captured a lookup from `main` failed with `captures.x is a Object, which is not JSON`. A captured lookup or crawl result now crosses like a step's result (edges, nodes as keys; `lookup(x)` in the callback makes it a lookup again), and a captured node is its key. Capturing a built-in lookup such as `callGraph(lang).callers` fails with a message that says to ask for it inside the callback; the [Turn it on](/community/jssg/semantic/overview#turn-it-on) example did this and now does.
+- A value assigned to a type-annotated variable (`const x: string[] = [...]`) now reaches the variable's name in `dataflow(lang).uses`; before, the edge landed on the declaration and `crawl()` threw there.
+</Update>
+
 <Update label="2.0.0" description="Stable release">
 ```bash
 npx codemod@2.0.0 --version   # codemod 2.0.0

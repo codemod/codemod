@@ -1,83 +1,153 @@
-//! TypeScript semantic analysis integration tests.
-
-use ast_grep_language::SupportLang;
-use codemod_sandbox::CodemodLang;
+//! TypeScript semantic analysis: one test per fixture.
 
 jssg_test! {
-    name: test_get_definition_file_scope,
-    language: CodemodLang::Static(SupportLang::TypeScript),
-    codemod: "ts_definition_file_scope.js",
-    fixture_dir: "typescript/definition_file_scope",
-    target: "input.ts",
+    name: one_file,
+    fixture: "typescript/one_file",
+    codemod: "ts_one_file.js",
+    targets: ["input.ts"],
+    scope: file,
 }
 
 jssg_test! {
-    name: test_find_references_file_scope,
-    language: CodemodLang::Static(SupportLang::TypeScript),
-    codemod: "ts_find_references_file_scope.js",
-    fixture_dir: "typescript/find_references_file_scope",
-    target: "input.ts",
-}
-
-jssg_test! {
-    name: test_find_references_function_same_file,
-    language: CodemodLang::Static(SupportLang::TypeScript),
-    codemod: "ts_find_references_function.js",
-    fixture_dir: "typescript/find_references_function",
-    target: "input.ts",
-}
-
-jssg_test! {
-    name: test_cross_file_definition_workspace_scope,
-    language: CodemodLang::Static(SupportLang::TypeScript),
-    codemod: "ts_cross_file_definition.js",
-    fixture_dir: "typescript/cross_file_definition",
-    target: "main.ts",
+    name: cross_file,
+    fixture: "typescript/cross_file",
+    codemod: "ts_cross_file.js",
+    targets: ["main.ts"],
     scope: workspace,
-}
-
-jssg_test! {
-    name: test_cross_file_references_workspace_scope,
-    language: CodemodLang::Static(SupportLang::TypeScript),
-    codemod: "ts_cross_file_references.js",
-    fixture_dir: "typescript/cross_file_references",
-    target: "utils.ts",
-    scope: workspace,
-}
-
-jssg_test! {
-    name: test_find_references_cross_file_with_cache,
-    language: CodemodLang::Static(SupportLang::TypeScript),
-    codemod: "ts_cross_file_references_with_cache.js",
-    fixture_dir: "typescript/cross_file_references_with_cache",
-    target: "utils.ts",
     preprocess: ["main.ts"],
+}
+
+jssg_test! {
+    name: reexports,
+    fixture: "typescript/reexport_definition",
+    codemod: "ts_reexport.js",
+    targets: [
+        "packages/web/src/app.ts",
+        "packages/shared/src/index.ts",
+        "packages/shared/src/dates.ts",
+    ],
     scope: workspace,
 }
 
 jssg_test! {
-    name: test_reexport_import_definition_follows_barrel,
-    language: CodemodLang::Static(SupportLang::TypeScript),
-    codemod: "ts_reexport_import_definition.js",
-    fixture_dir: "typescript/reexport_definition",
-    target: "packages/web/src/app.ts",
+    name: export_equals,
+    fixture: "typescript/export_equals",
+    codemod: "ts_export_equals.js",
+    targets: ["consumer.ts"],
     scope: workspace,
 }
 
 jssg_test! {
-    name: test_reexport_specifier_definition,
-    language: CodemodLang::Static(SupportLang::TypeScript),
-    codemod: "ts_reexport_specifier_definition.js",
-    fixture_dir: "typescript/reexport_definition",
-    target: "packages/shared/src/index.ts",
+    name: definition_exports,
+    fixture: "typescript/definition_exports",
+    codemod: "ts_definition_exports.js",
+    targets: ["app.ts"],
     scope: workspace,
 }
 
 jssg_test! {
-    name: test_reexport_references_through_barrel,
-    language: CodemodLang::Static(SupportLang::TypeScript),
-    codemod: "ts_reexport_references.js",
-    fixture_dir: "typescript/reexport_definition",
-    target: "packages/shared/src/dates.ts",
+    name: module_top_level_effects,
+    fixture: "typescript/side_effect_barrel",
+    codemod: "ts_module_effects.js",
+    targets: ["src/App.ts", "src/icons/register.ts", "src/icons/Icon.ts", "src/conditional.ts", "src/leading.ts"],
     scope: workspace,
+}
+
+jssg_test! {
+    name: jsx,
+    fixture: "typescript/jsx_callees",
+    codemod: "tsx_jsx.js",
+    targets: ["src/Toolbar.tsx", "src/Nav.tsx"],
+    scope: workspace,
+}
+
+jssg_test! {
+    name: builtin_models,
+    fixture: "typescript/builtin_models",
+    codemod: "ts_builtin_models.js",
+    targets: ["src/models.ts", "src/consumer.ts"],
+    scope: workspace,
+}
+
+jssg_test! {
+    name: workspace_package_without_install,
+    fixture: "typescript/workspace_package_no_install",
+    codemod: "ts_workspace_package.js",
+    targets: ["packages/app/src/App.ts"],
+    scope: workspace,
+}
+
+jssg_test! {
+    name: overloads,
+    fixture: "typescript/overloads",
+    codemod: "ts_overloads.js",
+    targets: ["main.ts"],
+    scope: workspace,
+}
+
+jssg_test! {
+    name: callees_through_returned_values,
+    fixture: "typescript/returns",
+    codemod: "ts_returns.js",
+    targets: ["src/app.ts", "src/db_app.ts"],
+    scope: workspace,
+}
+
+jssg_test! {
+    name: interprocedural_flow,
+    fixture: "typescript/interprocedural",
+    codemod: "ts_interprocedural.js",
+    targets: ["app.ts"],
+    scope: workspace,
+}
+
+jssg_test! {
+    name: default_import,
+    fixture: "typescript/default_import_refs",
+    codemod: "tsx_default_import.js",
+    targets: ["emails/WelcomeEmail.tsx"],
+    scope: workspace,
+}
+
+jssg_test! {
+    name: module_resolution,
+    fixture: "typescript/module_resolution",
+    codemod: "ts_module_resolution.js",
+    targets: ["src/pages/home.ts"],
+    scope: workspace,
+}
+
+jssg_test! {
+    name: package_boundary,
+    fixture: "typescript/package_boundary",
+    codemod: "ts_package_boundary.js",
+    targets: ["packages/app/src/App.ts"],
+    scope: workspace,
+}
+
+jssg_test! {
+    name: analyses_as_values,
+    fixture: "typescript/analyses",
+    codemod: "ts_analyses.js",
+    targets: ["client.ts"],
+    scope: workspace,
+}
+
+jssg_test! {
+    name: join_by,
+    fixture: "typescript/join_by",
+    codemod: "ts_join_by.js",
+    targets: ["bus.ts"],
+    scope: workspace,
+}
+
+// Types from the TypeScript 7 checker (`types: "ts7"`). They need its `tsc`
+// binary: CODEMOD_TS_API names it (CI installs the pinned typescript@7.0).
+// Without one the test is skipped.
+jssg_test! {
+    name: types_from_the_checker,
+    fixture: "typescript/type_callees",
+    codemod: "ts_types.js",
+    targets: ["service.ts"],
+    scope: ts7,
 }

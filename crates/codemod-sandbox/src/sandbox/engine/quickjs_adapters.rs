@@ -51,12 +51,15 @@ impl CodemodModuleResolver {
         }
     }
 
-    /// The modules every transform gets, and `llm` when `llm` is set (it
-    /// makes network requests, so it needs the fetch capability).
+    /// The modules every transform gets, and `generate` when `llm` is set
+    /// (it makes network requests, so it needs the fetch capability): as
+    /// `codemod/ai`, where 2.1 has it, and as codemod 1.x's `codemod/llm`.
+    /// Workflow steps provide their own `codemod/ai` ([`Self::providing`]).
     pub fn offering(llm: bool) -> Self {
-        let mut modules = vec!["ast-grep", "runtime", "files"];
+        let mut modules = vec!["ast-grep", "ast-edit", "semantic", "runtime", "files"];
         if llm {
             modules.push("llm");
+            modules.push("ai");
         }
         Self {
             modules,
@@ -94,7 +97,7 @@ impl Resolver for CodemodModuleResolver {
         }
         match codemod_module(name) {
             Some(module) if self.modules.contains(&module) => Ok(codemod_module_specifier(module)),
-            Some("llm") => unavailable(
+            Some("llm" | "ai") => unavailable(
                 "it needs the fetch capability: add `fetch` to `capabilities` in codemod.yaml, or pass --allow-fetch".to_string(),
             ),
             Some("workflow") => unavailable(
@@ -131,12 +134,16 @@ macro_rules! with_codemod_modules {
                 $crate::sandbox::engine::target_files::FilesModule,
             )
             .with_module("codemod/ast-grep", $crate::AstGrepModule)
+            .with_module("codemod/ast-edit", $crate::AstEditModule)
+            .with_module("codemod/semantic", $crate::SemanticModule)
             .with_module(
                 "codemod/runtime",
                 $crate::sandbox::runtime_module::RuntimeModule,
             );
         if llm {
-            loader = loader.with_module("codemod/llm", $crate::llm::LlmModule);
+            loader = loader
+                .with_module("codemod/llm", $crate::llm::LlmModule)
+                .with_module("codemod/ai", $crate::llm::LlmModule);
         }
         (
             $crate::sandbox::engine::quickjs_adapters::CodemodModuleResolver::offering(llm),
@@ -351,6 +358,7 @@ mod tests {
         for (name, reason) in [
             ("codemod/llm", "fetch capability"),
             ("codemod:llm", "fetch capability"),
+            ("codemod/ai", "fetch capability"),
             ("codemod/testing", "for Node.js"),
             ("codemod/main", "for Node.js"),
             ("codemod/ast-grep/langs/tsx", "import type"),
@@ -363,6 +371,20 @@ mod tests {
             }
         }
         assert!(resolve(&mut CodemodModuleResolver::offering(true), "codemod/llm").is_ok());
+        // `generate` is in `codemod/ai` too, for transforms with fetch.
+        assert_eq!(
+            resolve(&mut CodemodModuleResolver::offering(true), "codemod/ai").unwrap(),
+            "codemod/ai"
+        );
+        // `codemod/semantic` is every transform's.
+        assert_eq!(
+            resolve(
+                &mut CodemodModuleResolver::offering(false),
+                "codemod:semantic"
+            )
+            .unwrap(),
+            "codemod/semantic"
+        );
     }
 
     /// Resolves names relative to the importer's directory, to files that

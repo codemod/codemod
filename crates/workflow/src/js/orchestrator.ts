@@ -240,7 +240,8 @@ const TASK = Symbol.for("codemod.workflow.task");
 
 /** The files a `forEachFile` step visits, as the engine receives it. */
 export interface Selector {
-  include: string[];
+  /** Absent: the language's files. An empty list picks none. */
+  include?: string[];
   exclude: string[];
   language?: string;
   containing?: string;
@@ -458,7 +459,7 @@ export function createTasks(options: Pick<Host, "callbackId"> = {}) {
       repeat: handler.repeat,
       findings: handler.findings,
       byFile: handler.byFile,
-      include: include.length ? include : undefined,
+      include: include?.length ? include : undefined,
       exclude: exclude.length ? exclude : undefined,
       containing,
     });
@@ -666,6 +667,16 @@ export function createTasks(options: Pick<Host, "callbackId"> = {}) {
     return hostTask("approval", { message });
   }
 
+  /** Ask a person to pick one option; unattended runs take `default` or the first. */
+  function choose(message: string, options: string[], opts: { default?: string } = {}): HostTask {
+    if (typeof message !== "string") throw new TypeError("choose: the message must be a string");
+    if (!Array.isArray(options) || !options.length || options.some((o) => typeof o !== "string")) {
+      throw new TypeError("choose: options must be a non-empty array of strings");
+    }
+    onlyKeys(opts, ["default"], "choose");
+    return hostTask("choose", { message, options, default: opts.default });
+  }
+
   /** Wait for a time: milliseconds, or a string such as "30s" or "10m". */
   function sleep(duration: Duration): HostTask {
     return hostTask("sleep", { duration: milliseconds(duration, "sleep") });
@@ -699,6 +710,7 @@ export function createTasks(options: Pick<Host, "callbackId"> = {}) {
     shard,
     codemod,
     approval,
+    choose,
     sleep,
     waitForEvent,
   };
@@ -1362,7 +1374,7 @@ export function createRuntime(host: Host) {
   /** Captured values of an extracted callback; none for callbacks run in place. */
   function capturesOf(callback: Extracted): Json | undefined {
     if (typeof callback.captures !== "function") return undefined;
-    const captures = callback.captures();
+    const captures = plainCapture(callback.captures(), "captures");
     checkJson(captures, "captures");
     return captures;
   }
@@ -1464,9 +1476,9 @@ function normalizeSelector(selector: unknown): Selector {
     if (!known.has(key)) throw new TypeError(`forEachFile: unknown selector field '${key}'`);
   }
   const normalized: Selector = {
-    include: globs(selector.include, "include"),
     exclude: globs(selector.exclude, "exclude"),
   };
+  if (selector.include !== undefined) normalized.include = globs(selector.include, "include");
   for (const field of ["language", "containing"] as const) {
     const value = selector[field];
     if (value === undefined) continue;
@@ -1483,13 +1495,8 @@ function normalizeSelector(selector: unknown): Selector {
     normalized.concurrency = concurrency;
   }
   const { semanticAnalysis, capabilities } = selector;
+  // Ignored since 2.1; passed on so the step's log can say where each setting moved.
   if (semanticAnalysis !== undefined) {
-    const mode = isRecord(semanticAnalysis) ? semanticAnalysis.mode : semanticAnalysis;
-    if (!["none", "file", "workspace"].includes(mode as string)) {
-      throw new TypeError(
-        'forEachFile: semanticAnalysis must be "none", "file", "workspace" or { mode, root }',
-      );
-    }
     checkJson(semanticAnalysis, "forEachFile: semanticAnalysis");
     normalized.semanticAnalysis = semanticAnalysis;
   }
@@ -1517,7 +1524,7 @@ function defaultLabel(position: number, content: TaskContent): string {
   switch (content.kind) {
     case "forEachFile": {
       const { include, language } = content.selector as Selector;
-      return `forEachFile ${include.length ? include.join(", ") : (language ?? "")}`.trimEnd();
+      return `forEachFile ${include?.length ? include.join(", ") : (language ?? "")}`.trimEnd();
     }
     case "function":
       return `step #${position}`;
@@ -1531,6 +1538,8 @@ function defaultLabel(position: number, content: TaskContent): string {
     }
     case "approval":
       return `approval: ${truncate(content.message)}`;
+    case "choose":
+      return `choose: ${truncate(content.message)}`;
     case "sleep":
       return `sleep ${describeDuration(Number(content.duration))}`;
     case "waitForEvent":
@@ -1653,10 +1662,23 @@ export interface WorkflowFile {
   readonly path: string;
   readonly text: string;
   readonly language: string | undefined;
-  write(text: string): void;
+  /**
+   * Replace the file's text when the callback finishes. Text with syntax
+   * errors the file didn't have throws, and the file fails; pass
+   * `{ check: false }` for syntax the language's grammar doesn't know yet.
+   */
+  write(text: string, options?: { check?: boolean }): void;
   rename(to: string): void;
   delete(): void;
 }
+
+/** Why `after` can't replace `before`, from the CLI's parser; absent elsewhere. */
+type CheckWrite = (
+  language: string | undefined,
+  path: string,
+  before: string,
+  after: string,
+) => string | null;
 
 /**
  * The `file` a `forEachFile` callback gets, and the effects it records on it.
@@ -1681,9 +1703,14 @@ export function fileHandle(
       guard("markSyntaxRecovery");
       recoveredSyntax = true;
     },
-    write(next: string) {
+    write(next: string, options?: { check?: boolean }) {
       guard("write");
       if (typeof next !== "string") throw new TypeError("file.write(text) expects a string");
+      const check = (globalThis as { __codemodCheckWrite?: CheckWrite }).__codemodCheckWrite;
+      if (options?.check !== false && check && next !== text) {
+        const problem = check(language, path, text, next);
+        if (problem) throw new Error(`${path}: ${problem}`);
+      }
       effects.push({ op: "write", text: next });
     },
     rename(to: string) {
@@ -1744,6 +1771,42 @@ export function unavailable(name: string, site: CodeSite): string {
 
 function messageOf(error: unknown): string {
   return isRecord(error) && "message" in error ? String(error.message) : String(error);
+}
+
+/**
+ * A captured value as the callback gets it: what a step's result would be.
+ * Class instances with `toJSON` become plain (a node its key, a lookup or a
+ * crawl's result its edges, which `lookup(value)` makes a lookup again).
+ * What a `toJSON` throws (a built-in lookup's) names the capture.
+ */
+function plainCapture(value: unknown, path: string): unknown {
+  if (!value || typeof value !== "object" || value instanceof Date) return value;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  if (Array.isArray(value))
+    return value.map((item, index) => plainCapture(item, `${path}[${index}]`));
+  if (prototype === Object.prototype || prototype === null) {
+    const plain: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) {
+      // defineProperty keeps a `__proto__` key as data.
+      Object.defineProperty(plain, key, {
+        value: plainCapture(item, `${path}.${key}`),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    return plain;
+  }
+  if ("toJSON" in value && typeof value.toJSON === "function") {
+    let json: unknown;
+    try {
+      json = value.toJSON();
+    } catch (error) {
+      throw new TypeError(`${path}: ${messageOf(error)}`);
+    }
+    return plainCapture(json, path);
+  }
+  return value;
 }
 
 /** Throw a TypeError naming the first part of `value` that is not JSON. */
