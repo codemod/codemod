@@ -375,6 +375,14 @@ Package runs use the 2.0 engine by default. `codemod run --v1 <package>` (or `CO
   Run every step without changing files. Later steps see what earlier steps would have changed, and the run ends by printing the diff of all of it (`run_diff` events with `--format jsonl`). Shell commands, HTTP requests (unless the step sets `dryRun: "perform"`), agents and skill installs are skipped, and the run is not saved.
 </ResponseField>
 
+<ResponseField name="--no-color" type="boolean">
+  Turn off color in all output.
+</ResponseField>
+
+<ResponseField name="--report" type="boolean">
+  Open a report of the run in the browser when it finishes.
+</ResponseField>
+
 <ResponseField name="--allow-dirty" type="boolean">
   Let the run change a target that has uncommitted changes, or that is not in a git repository. Without it, the run checks just before it first changes the target: before a step writes, renames or deletes a file, and before a `shell` or `agent` step, a `workflow.yaml` `install-skill` step, or a git step with `--managed-git`. A step that writes, renames or deletes files only checks those files: uncommitted changes elsewhere, such as the untracked `package-lock.json` an `npm install` leaves, don't stop it. A `shell` or `agent` step may change any file, so any uncommitted change stops it. An interactive run asks; an unattended one fails that step, names the changed files, and writes nothing. A run that only reads (a check or a report) is never stopped by uncommitted changes. Dry runs are not checked. `workflow resume` checks only a run that stopped before it first wrote (the changes a run made itself don't count); `workflow resume --allow-dirty` skips that.
 </ResponseField>
@@ -623,7 +631,7 @@ It also lists features the translation drops (for example `state.schema`), refus
 
 **`workflow upgrade`**
 
-Convert `workflow.yaml` files to `workflow.ts`.
+Move a package to the 2.2 API: convert `workflow.yaml` to `workflow.ts`, rewrite 2.1 APIs in its transforms and `workflow.ts` to their 2.2 forms, and set `engine: "2.2"` in `codemod.yaml` (a package with TODOs left stays in [compatibility mode](/community/workflows/upgrade-from-1x#compatibility-mode) until they are done). See [Upgrade from 1.x](/community/workflows/upgrade-from-1x).
 
 ```bash
 npx codemod workflow upgrade [PATH] [--keep-yaml] [--dry-run] [--format jsonl]
@@ -651,14 +659,6 @@ Transform files and their tests are not changed: `codemod jssg test` keeps worki
   `text` (default) or `jsonl`: the run's events, one JSON object per line, ending with `run_finished`, whose `output.upgraded` lists each package and file converted.
 </ResponseField>
 
-
-<ResponseField name="--allow-fs, --allow-fetch, --allow-child-process" type="boolean">
-  Deprecated, and do nothing: workflow callbacks no longer get capabilities. They are accepted with a warning. Declare network requests as `http()` steps and commands as `shell()` steps; callbacks read the target without a flag. See [Callbacks are pure](/community/workflows/reference#callbacks-are-pure).
-</ResponseField>
-
-<ResponseField name="--no-approve" type="boolean">
-  Leave manual approvals unanswered. A run that reaches one waits, and its fixture fails.
-</ResponseField>
 
 **`workflow status`**
 
@@ -859,6 +859,38 @@ npx codemod jssg run <codemod_file> --language <LANG> [--target <PATH>] [options
   Preview transform changes. This does not undo network requests or subprocess side effects when those capabilities are explicitly granted; see [Security & Capabilities](/community/jssg/security).
 </ResponseField>
 
+<ResponseField name="--semantic-workspace <DIR>" type="string">
+  Let semantic lookups see every file under `DIR`, not only the file being transformed. See [Semantic analysis](/community/jssg/semantic/overview).
+</ResponseField>
+
+<ResponseField name="--no-color" type="boolean">
+  Turn off color in the dry-run diff.
+</ResponseField>
+
+<ResponseField name="--report" type="boolean">
+  Open a report of the run in the browser when it finishes.
+</ResponseField>
+
+**`jssg bundle`**
+
+Bundle a transform and the modules it imports into one JavaScript file.
+
+```bash
+npx codemod jssg bundle <ENTRY_PATH> [-o <OUTPUT>] [--base-dir <DIR>] [--source-maps]
+```
+
+<ResponseField name="-o, --output <OUTPUT>" type="string">
+  Where to write the bundle (default: stdout).
+</ResponseField>
+
+<ResponseField name="--base-dir <DIR>" type="string">
+  Where imports resolve from (default: the entry file's directory).
+</ResponseField>
+
+<ResponseField name="--source-maps" type="boolean">
+  Add source maps.
+</ResponseField>
+
 **`jssg test`**
 
 Test a JS ast-grep(jssg) codemod using before/after fixtures. Supports both single-file `input.*`/`expected.*` cases and directory snapshot fixtures using `input/` + `expected/`.
@@ -939,6 +971,10 @@ npx codemod jssg test <codemod_file> [test_directory] [options]
 
 <ResponseField name="--watch" type="boolean">
   Enable watch mode to automatically re-run tests when files change.
+</ResponseField>
+
+<ResponseField name="--semantic-workspace" type="boolean">
+  Let semantic lookups see the whole test case: for directory fixtures, every file in its `input/`.
 </ResponseField>
 
 <AccordionGroup>
@@ -1057,6 +1093,10 @@ Both workflows use [trusted publishers](/community/publishing#trusted-publishers
 <ResponseField name="--no-interactive" type="boolean">
   Use defaults without prompts.
   In this mode, pass the values that would normally come from prompts.
+</ResponseField>
+
+<ResponseField name="--github-action" type="boolean">
+  Add a GitHub Actions workflow that publishes the package. See [Publishing](/community/publishing#complete-github-actions-workflow).
 </ResponseField>
 
 ### `codemod login`
@@ -1343,3 +1383,33 @@ npx codemod cache prune [--max-age <MAX_AGE>] [--dry-run]
 <ResponseField name="--dry-run" type="boolean">
   Dry run - show what would be removed.
 </ResponseField>
+
+### `codemod telemetry`
+
+Turn anonymous usage data on or off for this installation, or see whether it is on.
+
+```bash
+npx codemod telemetry status
+npx codemod telemetry off
+npx codemod telemetry on
+```
+
+Any command also takes `--disable-analytics` to send nothing for that run. See [Telemetry](/community/cli/telemetry).
+
+### `codemod self-update`
+
+Update a CLI installed with the install script.
+
+```bash
+codemod self-update [--version <VERSION>] [--rollback]
+```
+
+<ResponseField name="--version <VERSION>" type="string">
+  Install this exact version and stop updating automatically. A plain `self-update` resumes.
+</ResponseField>
+
+<ResponseField name="--rollback" type="boolean">
+  Switch back to the binary the last update replaced.
+</ResponseField>
+
+See [Update the CLI](/community/cli/update).
