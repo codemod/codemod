@@ -36,6 +36,16 @@ After logging in, you can publish packages:
 npx codemod@next publish
 ```
 
+### Check before publishing
+
+`--dry-run` does everything a publish does on your machine: it validates the package and builds the bundle, so an import that doesn't resolve (a workspace dependency, say) fails here the same way. Then it lists the files the upload would contain and their sizes. It uploads nothing and needs no login.
+
+```bash
+npx codemod@next publish --dry-run
+```
+
+Add `--format json` to get the same as one JSON object, for scripts and CI. See [`codemod publish`](/community/cli/reference#codemod-publish).
+
 ### When to Use
 
 - Local development and testing
