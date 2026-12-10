@@ -2491,6 +2491,66 @@ export function rename(file: { path: string; text: string }) {
     assert_eq!(fixture.read("src/a.ts"), "let a = 1\n");
 }
 
+/// `workflow upgrade` keeps 2.1's first-wins only where edits may overlap:
+/// not for one edit, not for a `.map` of replaces over a leaf kind, and not
+/// in a file already written for 2.2.
+#[test]
+fn upgrade_adds_first_wins_only_where_edits_may_overlap() {
+    let fixture = Fixture::new();
+    fixture.package_file(
+        "workflow.ts",
+        r#"import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { rewrite } from "./lib/rewrite.ts";
+import { modern } from "./lib/modern.ts";
+
+export default async function workflow() {
+  await step("Rewrite", forEachFile("src/*.ts", (file) => {
+    const root = parse(file).root();
+    const one = root.find({ rule: { pattern: "var $X = $Y" } });
+    if (one) file.write(root.commitEdits([one.replace("let x = 1")]));
+    const names = root.findAll({ rule: { kind: "identifier", regex: "^old$" } }).map((node) => node.replace("next"));
+    file.write(root.commitEdits(names));
+    file.write(rewrite(file) + modern(file));
+  }));
+}
+"#,
+    );
+    fixture.package_file(
+        "lib/rewrite.ts",
+        r#"import { parse } from "codemod/ast-grep";
+export function rewrite(file: { path: string; text: string }) {
+  const root = parse(file).root();
+  const calls = root.findAll({ rule: { pattern: "f($A)" } }).map((call: any) => call.replace("g()"));
+  return root.commitEdits(calls);
+}
+"#,
+    );
+    fixture.package_file(
+        "lib/modern.ts",
+        r#"import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+export function modern(file: { path: string; text: string }) {
+  const root = parse(file).root();
+  const refs = (symbols("typescript").references.get(root) ?? []).map(({ node }) => node.replace("z"));
+  return root.commitEdits(refs);
+}
+"#,
+    );
+
+    let output = upgrade(&fixture, &[]);
+    assert!(output.status.success(), "{}", text(&output));
+    let workflow = fs::read_to_string(fixture.package.path().join("workflow.ts")).unwrap();
+    assert!(!workflow.contains("first-wins"), "{workflow}");
+    let rewrite = fs::read_to_string(fixture.package.path().join("lib/rewrite.ts")).unwrap();
+    assert!(
+        rewrite.contains("root.commitEdits(calls, { overlaps: \"first-wins\" })"),
+        "{rewrite}"
+    );
+    let modern = fs::read_to_string(fixture.package.path().join("lib/modern.ts")).unwrap();
+    assert!(!modern.contains("first-wins"), "{modern}");
+}
+
 /// `workflow upgrade ./workflow.ts` upgrades the workflow's package, as
 /// the directory form does; it read the TypeScript as YAML.
 #[test]

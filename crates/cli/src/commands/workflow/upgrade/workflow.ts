@@ -555,6 +555,93 @@ function codemodNode(root: SgNode, object: SgNode): boolean {
 }
 
 /**
+ * Node kinds a match can't be nested in another match of: a rule that
+ * selects only these gives `findAll` results that never contain each other.
+ */
+const LEAF_KINDS = new Set([
+  "identifier",
+  "property_identifier",
+  "shorthand_property_identifier",
+  "type_identifier",
+  "string_fragment",
+  "number",
+  "this",
+  "true",
+  "false",
+  "null",
+  "undefined",
+  "string",
+  "comment",
+  "jsx_text",
+]);
+
+/**
+ * Whether the edits a `commitEdits(edits)` call is given can't overlap, so
+ * 2.1's first-wins changes nothing there: an array of at most one edit, or
+ * `xs.findAll({ rule: { kind: <leaf> } }).map((x) => x.replace(...))`.
+ */
+function cannotOverlap(edits: SgNode, root: SgNode): boolean {
+  // `const edits = <expression>`, never pushed to: that expression.
+  if (edits.kind() === "identifier") {
+    const name = edits.text();
+    const declared = root
+      .findAll({ rule: { kind: "variable_declarator" } })
+      .filter((d) => d.field("name")?.text() === name);
+    const value = declared.length === 1 ? declared[0]!.field("value") : null;
+    const constant = declared[0]?.parent()?.text().startsWith("const ");
+    const mutated = new RegExp(`\\b${name}\\s*\\.\\s*(push|unshift|splice)\\s*\\(`).test(
+      root.text(),
+    );
+    return !!value && !!constant && !mutated && cannotOverlap(value, root);
+  }
+  if (edits.kind() === "array") {
+    return edits.children().filter((child) => child.isNamed()).length <= 1;
+  }
+  if (edits.kind() !== "call_expression") return false;
+  const callee = edits.field("function");
+  if (callee?.kind() !== "member_expression" || callee.field("property")?.text() !== "map") {
+    return false;
+  }
+  const source = callee.field("object");
+  const mapper = edits
+    .field("arguments")
+    ?.children()
+    .find((child) => child.isNamed());
+  if (!source || !mapper || mapper.kind() !== "arrow_function") return false;
+  // The mapped node itself is replaced: `(x) => x.replace(...)`.
+  const single = mapper.field("parameter");
+  const listed = mapper
+    .field("parameters")
+    ?.children()
+    .filter((child) => child.isNamed());
+  const param = single ?? (listed?.length === 1 ? listed[0] : undefined);
+  const name = param?.kind() === "identifier" ? param.text() : param?.field("pattern")?.text();
+  const body = mapper.field("body");
+  if (!name || !body || !new RegExp(`^${name}\\s*\\.\\s*replace\\s*\\(`).test(body.text())) {
+    return false;
+  }
+  // Of a findAll whose rule selects one leaf kind, and nothing else.
+  const sourceCallee = source.kind() === "call_expression" ? source.field("function") : null;
+  if (sourceCallee?.field("property")?.text() !== "findAll") return false;
+  const kinds = [...source.text().matchAll(/\bkind\s*:\s*["'](\w+)["']/g)].map((m) => m[1]!);
+  return (
+    kinds.length === 1 &&
+    LEAF_KINDS.has(kinds[0]!) &&
+    !/\b(pattern|has|inside|any|all|not|matches)\s*:/.test(source.text())
+  );
+}
+
+/**
+ * Whether a module was written for the 2.2 API: it uses what 2.1 doesn't
+ * have, so its `commitEdits` calls never relied on 2.1's first-wins.
+ */
+function writtenFor22(text: string, imports: CodemodImport[]): boolean {
+  if (imports.some((entry) => entry.module === "semantic")) return true;
+  if (/\bcommitEdits\s*\([^()]*,\s*\{[^}]*\boverlaps\s*:/.test(text)) return true;
+  return /\bcommitChanges\s*\(\s*\[\s*createFile\s*\(/.test(text);
+}
+
+/**
  * Move a file's imports of the codemod modules to 2.1's layout, and rewrite
  * the calls that changed with them. `write` gets the new text; returns what
  * changed, or nothing when the file is already on 2.1's layout.
@@ -625,8 +712,10 @@ function moduleLayout(
     }
   }
 
-  // commitEdits(edits) / edited(edits): 2.1's first-wins, which 2.2 has to be asked for.
-  {
+  // commitEdits(edits) / edited(edits): 2.1's first-wins, which 2.2 has to be
+  // asked for. Only where edits may overlap: not in code already written for
+  // 2.2, and not where the edits provably can't overlap.
+  if (!writtenFor22(text, imports)) {
     const root = parse(language, current).root();
     const edits = [];
     for (const call of root.findAll({ rule: { kind: "call_expression" } })) {
@@ -637,6 +726,7 @@ function moduleLayout(
       const args = call.field("arguments");
       const given = args?.children().filter((child) => child.isNamed()) ?? [];
       if (!args || given.length !== 1 || given[0]!.kind() === "spread_element") continue;
+      if (cannotOverlap(given[0]!, root)) continue;
       edits.push(args.replace(`(${given[0]!.text()}, { overlaps: "first-wins" })`));
     }
     if (edits.length > 0) {
