@@ -5,9 +5,7 @@ description: "Fix common failures when running registry packages, publishing, us
 icon: "screwdriver-wrench"
 ---
 
-Central place for common Codemod failures. Feature pages still link here when something goes wrong.
-
-Jump to a topic:
+Fixes for common Codemod failures, grouped by area. Each section links back to the feature it covers.
 
 <CardGroup cols={3}>
   <Card title="Packages and network" icon="globe" href="#packages-and-network">
@@ -41,6 +39,7 @@ Related: [Running packages from the Registry](/enterprise/registry#running-packa
 <AccordionGroup>
   <Accordion title="Typical symptoms">
     - `Registry error: Failed to download package (…)` with HTML that mentions your company proxy, Zscaler, Akamai, or “Invalid URL”
+    - `Failed to download package (500): error sending request for url …`. The request never reached Codemod; the CLI reports connection, DNS, and TLS failures as `500`
     - The run stops at `Resolving package from registry` and never starts the workflow
     - The same command works on a personal network or phone hotspot
   </Accordion>
@@ -244,10 +243,6 @@ Related: [Insights](/enterprise/insights), [Codemod MCP](/enterprise/codemod-mcp
     | `stale` | The widget changed after its result was computed. | Preview the widget to get current values. |
     | `no-saved-result` | Nothing has been computed yet. This doesn't mean zero. | Open the dashboard in the app or preview the widget. |
     | `unavailable` | The result couldn't be loaded. | Read the error details, fix the input or access problem, and preview again. |
-
-    <Tip>
-      If an update returns `CONFLICT`, someone changed the dashboard after the assistant read it. Ask the assistant to read the dashboard again and reapply your change.
-    </Tip>
   </Accordion>
 </AccordionGroup>
 
@@ -490,20 +485,6 @@ Related: [JSSG reference](/community/jssg/reference).
     function helper(node: SgNode<TSX>): Edit | null {
       // Implementation
     }
-    ```
-  </Accordion>
-
-  <Accordion title="Test failures">
-    **Issue:** Tests fail unexpectedly.
-
-    **Debug with verbose output:**
-    ```bash
-    npx codemod@next jssg test -l tsx ./scripts/codemod.ts -v
-    ```
-
-    **Update snapshots if changes are intended:**
-    ```bash
-    npx codemod@next jssg test -l tsx ./scripts/codemod.ts -u
     ```
   </Accordion>
 

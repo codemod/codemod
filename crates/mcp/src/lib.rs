@@ -725,7 +725,7 @@ fn jssg_public_doc_urls() -> &'static [&'static str] {
         JSSG_TESTING_DOC_URL,
         JSSG_METRICS_DOC_URL,
         JSSG_SEMANTIC_ANALYSIS_DOC_URL,
-        // Hub holds JSSG testing / transform / semantic troubleshooting moved off those pages.
+        // JSSG testing, transform and semantic-analysis troubleshooting lives on the hub.
         TROUBLESHOOTING_DOC_URL,
     ]
 }
@@ -2146,7 +2146,6 @@ mod tests {
         assert!(troubleshooting_text.contains("codemod telemetry off"));
         assert!(troubleshooting_text
             .contains("<!-- Local source: docs/community/cli/telemetry.mdx -->"));
-        // Hub content (moved off model-context-protocol / feature pages).
         assert!(troubleshooting_text.contains("What to send your IT team"));
         assert!(troubleshooting_text.contains("Server won't start"));
         assert!(troubleshooting_text

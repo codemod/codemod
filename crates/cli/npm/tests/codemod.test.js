@@ -155,6 +155,7 @@ test("run resolves the native binary for explicit commands", () => {
 
 test("run bootstraps codemod@latest from an unpublished checkout without a binary", () => {
   const calls = [];
+  const logs = [];
   const fakeChild = new EventEmitter();
 
   run({
@@ -169,12 +170,16 @@ test("run bootstraps codemod@latest from an unpublished checkout without a binar
     findBinaryPathImpl() {
       return { binaryPath: null, pkgName: "@codemod.com/cli-linux-x64-gnu" };
     },
+    logger(message) {
+      logs.push(message);
+    },
   });
 
   assert.equal(calls.length, 1);
   assert.equal(calls[0].command, "npm");
   assert.deepEqual(calls[0].args, latestBootstrapArgs(["--version"]));
   assert.equal(calls[0].options.env[CODEMOD_BOOTSTRAPPED_ENV], "1");
+  assert.match(logs.join("\n"), /running codemod@latest/);
 });
 
 test("run keeps a local cargo binary in an unpublished checkout", () => {

@@ -6,7 +6,6 @@ const path = require("path");
 
 const binaryName = process.platform === "win32" ? "codemod.exe" : "codemod";
 const CODEMOD_BOOTSTRAPPED_ENV = "CODEMOD_BOOTSTRAPPED";
-/** Workspace / unpublished package.json version — not a real release. */
 const UNPUBLISHED_CHECKOUT_VERSION = "0.0.0";
 
 function detectPackageName({ platform = process.platform, arch = process.arch, libcFamily } = {}) {
@@ -101,14 +100,6 @@ function findBinaryPath() {
   return { binaryPath: null, pkgName, error: moduleError };
 }
 
-function resolveBinaryPath() {
-  const found = findBinaryPath();
-  if (found.binaryPath) {
-    return found;
-  }
-  failToLocateBinary(found.pkgName, found.error);
-}
-
 function npmExecutable(platform = process.platform) {
   return platform === "win32" ? "npm.cmd" : "npm";
 }
@@ -135,10 +126,6 @@ function ownVersion() {
   }
 }
 
-function isUnpublishedCheckout(version = ownVersion()) {
-  return version === UNPUBLISHED_CHECKOUT_VERSION;
-}
-
 /**
  * Whether a bare `codemod` re-runs as `codemod@latest`, the newest release.
  * A prerelease (`2.0.0-alpha.7`) and any 2.x or newer release run themselves:
@@ -159,10 +146,7 @@ function shouldBootstrapLatestNoCommand(argv, env = process.env, version = ownVe
  * codemod …` from this repo behaves like anywhere else.
  */
 function shouldBootstrapLatestWhenBinaryMissing(env = process.env, version = ownVersion()) {
-  if (env[CODEMOD_BOOTSTRAPPED_ENV]) {
-    return false;
-  }
-  return isUnpublishedCheckout(version);
+  return !env[CODEMOD_BOOTSTRAPPED_ENV] && version === UNPUBLISHED_CHECKOUT_VERSION;
 }
 
 function spawnLatestCli({
@@ -180,17 +164,6 @@ function spawnLatestCli({
   });
 }
 
-function spawnResolvedBinary({
-  argv,
-  spawnImpl = spawn,
-  resolveBinaryPathImpl = resolveBinaryPath,
-}) {
-  const { binaryPath } = resolveBinaryPathImpl();
-  return spawnImpl(binaryPath, argv, {
-    stdio: "inherit",
-  });
-}
-
 function run({
   argv = process.argv.slice(2),
   env = process.env,
@@ -198,6 +171,7 @@ function run({
   spawnImpl = spawn,
   findBinaryPathImpl = findBinaryPath,
   version = ownVersion(),
+  logger = console.error,
 } = {}) {
   if (shouldBootstrapLatestNoCommand(argv, env, version)) {
     return spawnLatestCli({ argv, env, platform, spawnImpl });
@@ -211,6 +185,9 @@ function run({
   }
 
   if (shouldBootstrapLatestWhenBinaryMissing(env, version)) {
+    logger(
+      "codemod: no local build in this checkout, running codemod@latest. Run `cargo build --release --package codemod` to use this checkout.",
+    );
     return spawnLatestCli({ argv, env, platform, spawnImpl });
   }
 
@@ -268,16 +245,13 @@ if (require.main === module) {
 
 module.exports = {
   CODEMOD_BOOTSTRAPPED_ENV,
-  UNPUBLISHED_CHECKOUT_VERSION,
   detectPackageName,
   findBinaryPath,
   latestBootstrapArgs,
   npmExecutable,
-  isUnpublishedCheckout,
   shouldBootstrapLatestNoCommand,
   shouldBootstrapLatestWhenBinaryMissing,
   spawnLatestCli,
-  spawnResolvedBinary,
   run,
   attachChildLifecycle,
 };
