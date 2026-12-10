@@ -90,6 +90,14 @@ fn target_of(path: &Path) -> (PathBuf, Option<String>) {
         .ancestors()
         .find(|dir| dir.join("codemod.yaml").is_file())
         .unwrap_or(parent);
+    // A workflow.ts is upgraded as its package is: moved to the 2.2 API, not
+    // converted from YAML.
+    if matches!(
+        path.extension().and_then(|e| e.to_str()),
+        Some("ts" | "mts" | "js" | "mjs")
+    ) {
+        return (package.to_path_buf(), None);
+    }
     let relative = path
         .strip_prefix(package)
         .unwrap_or(path)

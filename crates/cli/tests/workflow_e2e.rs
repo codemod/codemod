@@ -2365,6 +2365,29 @@ export function rename(file: { path: string; text: string }) {
     assert_eq!(fixture.read("src/a.ts"), "let a = 1\n");
 }
 
+/// `workflow upgrade ./workflow.ts` upgrades the workflow's package, as
+/// the directory form does; it read the TypeScript as YAML.
+#[test]
+fn upgrade_takes_a_workflow_ts_file() {
+    let fixture = Fixture::new();
+    fixture.package_file(
+        "workflow.ts",
+        r#"import { step, forEachFile } from "codemod/workflow";
+export default async function workflow() {
+  await step("Noop", forEachFile("src/*.ts", (file) => file.text));
+}
+"#,
+    );
+    let file = fixture.package.path().join("workflow.ts");
+
+    let output = fixture.codemod(&["workflow", "upgrade", file.to_str().unwrap()]);
+
+    assert!(output.status.success(), "{}", text(&output));
+    assert!(!text(&output).contains("YAML error"), "{}", text(&output));
+    let manifest = fs::read_to_string(fixture.package.path().join("codemod.yaml")).unwrap();
+    assert!(manifest.contains("engine: \"2.2\""), "{manifest}");
+}
+
 /// pqc-audit asks `definition()` about `security.ALGORITHM` after
 /// `from . import security`. 2.1 answered from the files the step had read:
 /// the module name stopped at its import here, and the attribute had none.

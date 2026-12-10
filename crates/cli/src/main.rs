@@ -175,7 +175,7 @@ enum WorkflowCommands {
     /// Describe a workflow without running it: params, imports, capabilities, steps (experimental)
     Inspect(commands::workflow::inspect::Command),
 
-    /// Convert workflow.yaml files to workflow.ts
+    /// Move a package to the 2.2 API: workflow.yaml to workflow.ts, 2.1 APIs to 2.2, and engine: "2.2"
     Upgrade(commands::workflow::upgrade::Command),
 
     /// Run one workflow test from a JSON spec on stdin (used by `codemod/testing`)
