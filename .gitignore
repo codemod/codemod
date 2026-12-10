@@ -84,3 +84,6 @@ apps/cli/package/
 
 # Compatibility sweep output (scripts/compat-sweep.mjs)
 .compat/
+
+# tear-pbt failure records (tests/tear_*.rs)
+.tear-failures/
