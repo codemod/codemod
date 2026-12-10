@@ -160,24 +160,4 @@ Do not include source code, secrets, auth tokens, private repository paths, user
 
 ## Troubleshooting
 
-<AccordionGroup>
-  <Accordion title="Server won't start">
-    If the MCP server fails to start:
-    - Ensure you have Node.js 16.0.0 or higher installed
-    - Try running `npx codemod@next mcp` manually to test
-  </Accordion>
-  <Accordion title="Tools not available">
-    If MCP tools aren't showing up:
-    - Restart your AI client after adding the MCP server
-    - Check the MCP server logs for error messages
-    - Verify the JSON configuration syntax is correct
-    - Ensure your AI client supports Model Context Protocol
-  </Accordion>
-  <Accordion title="Performance issues">
-    For slow performance:
-    - More complex transformations may take longer to build
-    - Consider using specific file patterns to limit analysis scope
-    - Check system resources and network connectivity
-    - Use faster models if available
-  </Accordion>
-</AccordionGroup>
+See [Codemod MCP (CLI)](/community/troubleshooting#codemod-mcp-cli) for server start, missing tools, and performance issues.

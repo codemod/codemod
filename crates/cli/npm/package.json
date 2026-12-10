@@ -85,12 +85,12 @@
   },
   "types": "./types/index.d.ts",
   "bin": {
-    "codemod": "codemod"
+    "codemod": "codemod.js"
   },
   "files": [
     "!types/tsconfig.json",
     "README.md",
-    "codemod",
+    "codemod.js",
     "register.d.mts",
     "register.mjs",
     "runtime",

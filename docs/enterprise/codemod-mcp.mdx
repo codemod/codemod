@@ -186,7 +186,7 @@ API keys with **Use Grep** enabled expose only `grep_list_repositories`, `grep_s
 | `automation_get` | `automations:read` | Get an automation |
 
 <Note>
-  `insights_dashboard_preview_widget` uses a read scope but can start a full widget computation. Read scopes do not mean that every call is free of computation or background work. See [sample previews versus full runs](/enterprise/insights/mcp-troubleshooting#preview-save-and-freshness).
+  `insights_dashboard_preview_widget` uses a read scope but can start a full widget computation. Read scopes do not mean that every call is free of computation or background work. See [Insights with MCP](/community/troubleshooting#insights-with-mcp) (preview, save, and freshness).
 </Note>
 
 ## Approvals
@@ -222,26 +222,7 @@ If you decline or cancel a prompt, nothing changes.
 
 ## Troubleshooting
 
-<AccordionGroup>
-  <Accordion title="The client can't complete sign-in">
-    Update your MCP client and check that it can discover the server's OAuth metadata and complete either CIMD or dynamic client registration. Remove and re-add the server if it has cached an older authorization configuration. If sign-in still fails, record the discovery, registration, or redirect error without sharing tokens.
-  </Accordion>
-  <Accordion title="A tool returns insufficient_scope">
-    The token doesn't include the scope the tool needs. Reconnect the server and approve the scope listed in the [scopes table](#scopes).
-  </Accordion>
-  <Accordion title="A tool asks you to reconnect from the browser">
-    You belong to several organizations and your browser session has ended, so the server can't tell which organization to use. Sign in to [Codemod](https://app.codemod.com) in the browser, then reconnect the server.
-  </Accordion>
-  <Accordion title="A tool is refused because it needs your approval">
-    Your client doesn't support MCP elicitation, and the tool requires confirmation. Run the action in the [Codemod app](https://app.codemod.com), or use a client that supports elicitation.
-  </Accordion>
-  <Accordion title="A dashboard update returns CONFLICT">
-    The dashboard changed after your assistant read it. Ask the assistant to fetch the dashboard again with `insights_dashboard_get` and retry the update.
-  </Accordion>
-  <Accordion title="A permission error on an action that works in the app">
-    Confirm you approved the matching `:write` scope and that your role in the active organization allows the action.
-  </Accordion>
-</AccordionGroup>
+See [Platform MCP](/community/troubleshooting#platform-mcp) for sign-in, scopes, approvals, and conflicts. For Insights dashboard preview and save issues, see [Insights with MCP](/community/troubleshooting#insights-with-mcp).
 
 ## Related docs
 

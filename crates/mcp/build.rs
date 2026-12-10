@@ -8,6 +8,7 @@ const DOCS: &[&str] = &[
     "community/cli/install.mdx",
     "community/cli/telemetry.mdx",
     "community/model-context-protocol.mdx",
+    "community/troubleshooting.mdx",
     "community/oss.mdx",
     "community/oss-quickstart.mdx",
     "community/workflows.mdx",

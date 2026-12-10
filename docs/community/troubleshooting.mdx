@@ -1,0 +1,558 @@
+---
+title: "Troubleshooting"
+sidebarTitle: "Troubleshooting"
+description: "Fix common failures when running registry packages, publishing, using MCP, Grep, Insights, and integrations."
+icon: "screwdriver-wrench"
+---
+
+Fixes for common Codemod failures, grouped by area. Each section links back to the feature it covers.
+
+<CardGroup cols={3}>
+  <Card title="Packages and network" icon="globe" href="#packages-and-network">
+    Registry downloads and hosted egress
+  </Card>
+  <Card title="Publishing" icon="upload" href="#publishing">
+    Trusted publishers and OIDC in CI
+  </Card>
+  <Card title="MCP" icon="server" href="#mcp">
+    CLI MCP, Platform MCP, Insights
+  </Card>
+  <Card title="Grep" icon="magnifying-glass" href="#grep">
+    Indexing, languages, and MCP search
+  </Card>
+  <Card title="Integrations" icon="plug" href="#integrations">
+    GitHub, GitLab, and Jira
+  </Card>
+  <Card title="JSSG" icon="code" href="#jssg">
+    Testing, transforms, and semantics
+  </Card>
+</CardGroup>
+
+## Packages and network
+
+### Corporate proxy or firewall blocks the download
+
+Corporate security tools (Zscaler, Blue Coat, Palo Alto, and similar) often intercept HTTPS to Codemod hosts. The CLI then fails while resolving or downloading the package, sometimes with HTML from the proxy instead of a Codemod error.
+
+Related: [Running packages from the Registry](/enterprise/registry#running-packages-from-the-registry).
+
+<AccordionGroup>
+  <Accordion title="Typical symptoms">
+    - `Registry error: Failed to download package (…)` with HTML that mentions your company proxy, Zscaler, Akamai, or “Invalid URL”
+    - `Could not download package: error sending request for url …` followed by a connection, DNS, or TLS error. Older CLI versions show this as `Failed to download package (500)`, but the request never reached Codemod
+    - The run stops at `Resolving package from registry` and never starts the workflow
+    - The same command works on a personal network or phone hotspot
+  </Accordion>
+  <Accordion title="What to send your IT team">
+    Ask them to allow outbound HTTPS (and TLS inspection exceptions, if your org uses SSL inspection) for:
+
+    ```text
+    app.codemod.com
+    registry-cdn.codemod.com
+    ```
+
+    If they prefer a wildcard:
+
+    ```text
+    *.codemod.com
+    ```
+
+    Also allow npm if you install or run the CLI with `npx` / `npm` (`registry.npmjs.org` and the usual npm CDN hosts your org already uses for JavaScript tooling).
+
+    After the change, retry:
+
+    ```bash
+    npx codemod@next <package-name> --dry-run
+    ```
+  </Accordion>
+</AccordionGroup>
+
+### Hosted workflow network access
+
+Use this when a Campaign or Automation job cannot reach an external host. Configure allowlists on [Workflow network access](/enterprise/network-access); use the steps below when a request is still blocked.
+
+1. Read the workflow logs and identify the actual destination hostname, including any redirected download or artifact host.
+2. Confirm the run belongs to the organization and project whose allowlists you edited.
+3. Check the exact hostname and wildcard coverage. Do not broaden access to an entire domain family to work around an unrelated authentication error.
+4. Save the smallest necessary addition and test a new run. Avoid assuming an already-running job picks up policy edits.
+
+<Note>
+  Hosted egress policy is separate from local [JSSG capabilities](/community/jssg/security). A cloud allowlist entry does not grant a local codemod network capability, and local capability approval does not configure hosted organization/project allowlists. Laptop downloads of public registry packages are covered under [Corporate proxy or firewall](#corporate-proxy-or-firewall-blocks-the-download).
+</Note>
+
+For deployment-specific security guarantees or a destination that cannot be represented by a public hostname, contact your Codemod administrator before running the workflow.
+
+## Publishing
+
+### Publish to the registry
+
+Trusted-publisher and OIDC failures when publishing from CI.
+
+Related: [Publishing](/community/publishing).
+
+<AccordionGroup>
+  <Accordion title="No trusted publisher found">
+    Verify your trusted publisher configuration matches:
+    - Repository owner (case-insensitive)
+    - Repository name (exact match)
+    - Any configured restrictions (workflow path, environment, ref pattern)
+
+    **For organization scopes:** Ensure the scope was initially verified either through the GitHub App or a public repository. If you used repository verification, confirm `.codemod/verification` remains on the specified repository's default branch for publishes that do not use GitHub Actions OIDC.
+  </Accordion>
+
+  <Accordion title="Permission denied">
+    Ensure your workflow has the required permissions:
+    ```yaml
+    permissions:
+      id-token: write  # Required for OIDC token
+      contents: read   # Required to checkout code
+    ```
+  </Accordion>
+
+  <Accordion title="Token audience mismatch">
+    The OIDC token audience must be `https://codemod.com`. If using a custom registry, configure `GITHUB_OIDC_AUDIENCE` on the server.
+  </Accordion>
+</AccordionGroup>
+
+## MCP
+
+### Codemod MCP (CLI)
+
+Local MCP for building and testing codemods.
+
+Related: [Model Context Protocol](/community/model-context-protocol).
+
+<AccordionGroup>
+  <Accordion title="Server won't start">
+    If the MCP server fails to start:
+    - Ensure you have Node.js 16.0.0 or higher installed
+    - Try running `npx codemod@next mcp` manually to test
+  </Accordion>
+  <Accordion title="Tools not available">
+    If MCP tools aren't showing up:
+    - Restart your AI client after adding the MCP server
+    - Check the MCP server logs for error messages
+    - Verify the JSON configuration syntax is correct
+    - Ensure your AI client supports Model Context Protocol
+  </Accordion>
+  <Accordion title="Performance issues">
+    For slow performance:
+    - More complex transformations may take longer to build
+    - Consider using specific file patterns to limit analysis scope
+    - Check system resources and network connectivity
+    - Use faster models if available
+  </Accordion>
+</AccordionGroup>
+
+### Platform MCP
+
+Sign-in, scopes, and approval issues for the platform MCP server.
+
+Related: [Codemod MCP](/enterprise/codemod-mcp).
+
+<AccordionGroup>
+  <Accordion title="The client can't complete sign-in">
+    Update your MCP client and check that it can discover the server's OAuth metadata and complete either CIMD or dynamic client registration. Remove and re-add the server if it has cached an older authorization configuration. If sign-in still fails, record the discovery, registration, or redirect error without sharing tokens.
+  </Accordion>
+  <Accordion title="A tool returns insufficient_scope">
+    The token doesn't include the scope the tool needs. Reconnect the server and approve the scope listed in the [scopes table](/enterprise/codemod-mcp#scopes).
+  </Accordion>
+  <Accordion title="A tool asks you to reconnect from the browser">
+    You belong to several organizations and your browser session has ended, so the server can't tell which organization to use. Sign in to [Codemod](https://app.codemod.com) in the browser, then reconnect the server.
+  </Accordion>
+  <Accordion title="A tool is refused because it needs your approval">
+    Your client doesn't support MCP elicitation, and the tool requires confirmation. Run the action in the [Codemod app](https://app.codemod.com), or use a client that supports elicitation.
+  </Accordion>
+  <Accordion title="A dashboard update returns CONFLICT">
+    The dashboard changed after your assistant read it. Ask the assistant to fetch the dashboard again with `insights_dashboard_get` and retry the update.
+  </Accordion>
+  <Accordion title="A permission error on an action that works in the app">
+    Confirm you approved the matching `:write` scope and that your role in the active organization allows the action.
+  </Accordion>
+</AccordionGroup>
+
+### Insights with MCP
+
+When an assistant can't read, preview, or save Insights dashboards through Codemod MCP. For sign-in and scopes, also see [Platform MCP](#platform-mcp).
+
+Related: [Insights](/enterprise/insights), [Codemod MCP](/enterprise/codemod-mcp).
+
+**Before you start**
+
+- You connected with **OAuth** (the browser sign-in) and approved `insights:read`. To create or change dashboards, you also approved `insights:write`.
+- You're signed in to the organization that owns the repositories the dashboard uses.
+- The assistant previews each widget before it saves the dashboard.
+
+<AccordionGroup>
+  <Accordion title="Authentication and access">
+    **Insights tools fail when you use an API key**
+
+    Codemod API keys work only with the Grep read tools. If a tool call returns `This API key can only call Grep read tools`, remove the API key from your client configuration and connect with OAuth instead. See [Connect your client](/enterprise/codemod-mcp#connect-your-client).
+
+    **The server returns Invalid API key**
+
+    The server doesn't recognize the key. Check that you copied the whole key, or create a new one in the Codemod app. If you need Insights tools, connect with OAuth instead.
+
+    **A dashboard you can see in the app is missing**
+
+    The assistant acts in the organization you were signed into when you approved the connection. Sign in to that organization in the browser, then reconnect the server. You also need access to every repository a dashboard references. See [Insights access](/enterprise/insights#access).
+
+    **Saving fails for a dashboard that uses a repository or repository group**
+
+    Confirm that the repository is connected and that your git account or organization can access it. For repository groups, confirm that the group belongs to your active organization. The error might not say which repository caused the problem, so test repositories separately in previews. Only save a narrower dashboard if you intend to change its scope.
+  </Accordion>
+
+  <Accordion title="Widget and query input">
+    **A preview or save is rejected because of invalid input**
+
+    Ask the assistant to read the widget format again and fix the fields it reports. Common causes are a misspelled query source, a metric name that the package doesn't emit, or a formula that references a query letter that doesn't exist.
+
+    **A package metric returns no results or shows a warning**
+
+    Insights runs one workflow step at a time. Insights can show a warning for a package if the metric is defined in an imported file (`metric-in-imported-file`), outside the workflow steps (`metric-outside-workflow-steps`), or depends on files written by another step (`step-depends-on-other-step-files`). Update the package so the selected step emits the metric itself, then publish a new version. See [Metrics in Insights](/community/jssg/metrics).
+  </Accordion>
+
+  <Accordion title="Preview, save, and freshness">
+    Preview each query-backed widget before you save, so you can see real results and fix errors early.
+
+    `insights_dashboard_preview_widget` uses a read scope but can start a full widget computation. Read scopes do not mean that every call is free of computation or background work.
+
+    **Choose a sample or a full run**
+
+    For an exploratory question, `insights_dashboard_start_widget_preview` evaluates a bounded sample on existing indexed snapshots. `insights_dashboard_resume_widget_preview` continues the same sample within its original budget. A completed sample means sampling stopped, not that all selected files were checked.
+
+    Inspect the matching-file evidence and coverage before drawing a conclusion. A Smart score is not calibrated confidence, and sample recall is unknown. No matches, skipped files, missing access, and computation errors mean different things; an empty or failed sample does not prove absence.
+
+    When you want results across the full selected scope, deliberately choose a full run with `insights_dashboard_preview_widget`. A full run does not save the widget and can still report skipped files or classification errors. For point-in-time Smart results, continuing with the preview session preserves the query and frozen snapshots rather than silently evaluating newer code.
+
+    <Steps>
+      <Step title="Run the chosen preview">
+        Start with a bounded sample for exploration, or a full run for full-scope results. The full-run tool waits up to 90 seconds and returns `ready`, `error`, or `pending`. Pending work is not a result: wait for the returned retry timing, then continue the same session or query. Don't restart the preview to bypass capacity limits.
+      </Step>
+      <Step title="Save the widget as previewed">
+        Check the preview's data and any query errors, not just its status or title. Save the widget exactly as you previewed it. If it changes the code or query names, preview it again before saving. A sample is not a substitute for full totals.
+      </Step>
+      <Step title="Check the saved dashboard">
+        Ask the assistant to read the dashboard with `insights_dashboard_get` and check each widget's status.
+      </Step>
+    </Steps>
+
+    | Status | What it means | What to do |
+    | --- | --- | --- |
+    | `ready` | The widget has a computed result. | Check coverage and query diagnostics before using the total. |
+    | `stale` | The widget changed after its result was computed. | Preview the widget to get current values. |
+    | `no-saved-result` | Nothing has been computed yet. This doesn't mean zero. | Open the dashboard in the app or preview the widget. |
+    | `unavailable` | The result couldn't be loaded. | Read the error details, fix the input or access problem, and preview again. |
+  </Accordion>
+</AccordionGroup>
+
+## Grep
+
+Indexing, language filters, MCP auth, and cursor issues.
+
+Related: [Grep](/enterprise/grep).
+
+<AccordionGroup>
+  <Accordion title="No repositories appear">
+    Connect GitHub or GitLab, confirm app install permissions, and switch to the correct organization if you work in one.
+  </Accordion>
+  <Accordion title="Search returns not indexed">
+    Index the repository from Grep, wait until it is searchable, then retry.
+  </Accordion>
+  <Accordion title="Invalid MCP language selection">
+    Use scalar `"all"`, not `["all"]`, or a non-empty array of supported parser names from the input schema. Do not mix unsupported parser names into the array.
+  </Accordion>
+  <Accordion title="Unsupported language failures">
+    Narrow the language filter to supported languages present in the indexed snapshot. Select `all` only if you intend to broaden the search.
+  </Accordion>
+  <Accordion title="Partial failures or incomplete counts">
+    Keep usable snippets, inspect the failures, and narrow the search. Do not treat zero results or a null cursor as proof of absence.
+  </Accordion>
+  <Accordion title="Pattern finds nothing that Regex finds">
+    Confirm the Pattern query is complete, valid syntax for the language, and not a bare text fragment.
+  </Accordion>
+  <Accordion title="MCP searches fail with auth errors">
+    Use an API key with **Use Grep** enabled, or OAuth with `grep:read`. Organization keys require the creator to still be a member. Endpoint is `/api/v1/mcp` (not a Grep-only path).
+  </Accordion>
+  <Accordion title="MCP page looks truncated">
+    Expected — pages are ~12 KiB. Use `readHints` with `grep_read_ranges`, or continue with the same cursor and identical inputs.
+  </Accordion>
+  <Accordion title="Cursor rejected after a pause">
+    Cursors expire after about 30 minutes. Re-run the search with identical inputs.
+  </Accordion>
+</AccordionGroup>
+
+## Integrations
+
+### GitHub integration
+
+Related: [GitHub integration](/enterprise/integrations/github).
+
+<AccordionGroup>
+  <Accordion title="Missing repositories">
+    Open **Manage** → **Configure installation** and confirm the repository is included in the GitHub App installation. Also check your own repository access and selected Codemod organization.
+  </Accordion>
+  <Accordion title="Missing members">
+    Confirm GitHub organization membership and have the user sign in with GitHub to synchronize it. Use the Members page to review their Codemod role.
+  </Accordion>
+  <Accordion title="Cannot create a PR">
+    Inspect the Campaign task logs and GitHub branch protection or repository restrictions before retrying.
+  </Accordion>
+</AccordionGroup>
+
+### GitLab integration
+
+Related: [GitLab integration](/enterprise/integrations/gitlab).
+
+<AccordionGroup>
+  <Accordion title="Token authentication failed">
+    - Verify your token has the correct scopes: `read_user`, `write_repository`, and `api`
+    - Check that the token hasn't expired
+    - Ensure you're using a group access token for the correct GitLab group
+    - Make sure the token wasn't revoked in GitLab
+  </Accordion>
+
+  <Accordion title="Cannot access repositories">
+    - Confirm the token belongs to a group that contains your repositories
+    - Check that the repositories exist and you have the necessary permissions
+    - Verify the group access token has sufficient permissions in the group settings
+  </Accordion>
+
+  <Accordion title="Merge request or CI events are missing">
+    - Repository access alone does not configure webhooks. Check the webhook URL and required event types in the [GitLab integration](/enterprise/integrations/gitlab) docs.
+    - Confirm the GitLab Secret token matches the saved Codemod webhook secret.
+    - Check delivery results in GitLab before debugging automation filters.
+  </Accordion>
+
+  <Accordion title="Merge requests not being created">
+    - Ensure the target branch exists and is not protected without proper permissions
+    - Check that the token has `write_repository` scope
+    - Verify there are no branch protection rules preventing the token from creating merge requests
+  </Accordion>
+</AccordionGroup>
+
+### Jira integration
+
+Related: [Jira integration](/enterprise/integrations/jira).
+
+<AccordionGroup>
+  <Accordion title="Authentication failed">
+    - Verify your Jira base URL is correct (should be `https://your-domain.atlassian.net`)
+    - Check that your email matches your Jira account email exactly
+    - Ensure your API token is valid and hasn't expired
+    - Try generating a new API token from Atlassian
+  </Accordion>
+
+  <Accordion title="Cannot find projects when linking">
+    - Confirm you have access to the Jira projects you're trying to link
+    - Check that the projects exist in the Jira workspace you connected
+    - Verify your API token has read access to the specific projects
+    - Try refreshing the project list or searching with different terms
+  </Accordion>
+
+  <Accordion title="Webhooks not working">
+    - Verify the webhook URL is correctly configured in Jira
+    - Check that the webhook is enabled in Jira settings
+    - Ensure the webhook secret matches between Jira and Codemod (if used)
+    - Confirm that issue events are selected in the Jira webhook configuration
+  </Accordion>
+
+  <Accordion title="Status sync issues">
+    - Check that webhooks are properly configured and enabled
+    - Verify network connectivity between Jira and Codemod
+    - Ensure your API token has write access to update issues
+    - Confirm the issue has an existing Codemod task mapping and that Jira offers a transition to the mapped destination name
+  </Accordion>
+</AccordionGroup>
+
+## JSSG
+
+### JSSG testing
+
+Related: [JSSG testing](/community/jssg/testing).
+
+<AccordionGroup>
+  <Accordion title="Language mismatch">
+    **Problem:** Tests fail with parsing errors.
+
+    **Solution:** Ensure the `-l` flag matches your source files:
+    ```bash
+    # For TypeScript files
+    npx codemod@next jssg test -l typescript ./scripts/codemod.ts
+
+    # For TSX files
+    npx codemod@next jssg test -l tsx ./scripts/codemod.ts
+
+    # For JavaScript files
+    npx codemod@next jssg test -l javascript ./scripts/codemod.ts
+    ```
+  </Accordion>
+
+  <Accordion title="Files not found">
+    **Problem:** "No test files found" error.
+
+    **Solution:** Check your directory structure and file names:
+    ```bash
+    ls -la tests/basic-transform/
+    # Should show: input.ts  expected.ts
+    ```
+  </Accordion>
+
+  <Accordion title="No test cases found when pointing to a subdirectory">
+    **Problem:** Running `npx codemod@next jssg test ... ./tests/my-case` gives "No test cases found".
+
+    **Solution:** The test directory argument must be the parent `tests/` folder, not a specific test case subdirectory. Use `--filter` to run a specific case:
+    ```bash
+    npx codemod@next jssg test -l tsx ./scripts/codemod.ts ./tests --filter "my-case"
+    ```
+  </Accordion>
+
+  <Accordion title="Transform not applied">
+    **Problem:** Test passes but no changes were made.
+
+    **Solution:** This is normal if your transform returns `null` for unchanged files. If you expect changes:
+    ```bash
+    npx codemod@next jssg test -l tsx ./scripts/codemod.ts -v
+    ```
+  </Accordion>
+
+  <Accordion title="Unexpected diffs">
+    **Problem:** Test fails with unexpected output.
+
+    **Solution:** Update expected output if changes are intentional:
+    ```bash
+    npx codemod@next jssg test -l tsx ./scripts/codemod.ts -u
+    ```
+    For directory fixtures, this can also create new files in `expected/` or remove stale ones.
+  </Accordion>
+
+  <Accordion title="Codemod syntax errors">
+    **Problem:** "Syntax error in codemod" or TypeScript errors.
+
+    **Solution:** Check your transform file:
+    ```bash
+    npx tsc --noEmit ./scripts/codemod.ts
+
+    echo 'console.log("test");' > test-input.js
+    npx codemod@next jssg run ./scripts/codemod.ts --target test-input.js --language javascript
+    ```
+  </Accordion>
+</AccordionGroup>
+
+### JSSG transforms
+
+Related: [JSSG reference](/community/jssg/reference).
+
+<AccordionGroup>
+  <Accordion title="Transformation not applied">
+    **Issue:** Your codemod runs but doesn't make changes.
+
+    **Debug steps:** Adapt this logging fragment inside your transform; `edits` stands for your replacement edits.
+
+    ```ts
+    const codemod: Codemod<TSX> = async (root) => {
+      const rootNode = root.root();
+
+      console.log("Processing file:", root.filename());
+
+      const matches = rootNode.findAll({ rule: { pattern: "your pattern" } });
+      console.log("Found matches:", matches.length);
+
+      if (matches.length === 0) {
+        console.log("No matches found - check your pattern");
+        return null;
+      }
+
+      matches.forEach((match, i) => {
+        console.log(`Match ${i}:`, match.text());
+      });
+
+      return rootNode.commitEdits(edits);
+    };
+    export default codemod;
+    ```
+  </Accordion>
+
+  <Accordion title="Type errors">
+    **Issue:** TypeScript compilation errors.
+
+    **Solution:** Ensure proper type imports and annotations:
+
+    ```ts
+    import type { SgRoot, SgNode, Edit } from "codemod/ast-grep";
+    import type TSX from "codemod/ast-grep/langs/tsx";
+
+    function helper(node: SgNode<TSX>): Edit | null {
+      // Implementation
+    }
+    ```
+  </Accordion>
+
+  <Accordion title="Pattern matching issues">
+    **Issue:** Patterns don't match expected code.
+
+    Use the [ast-grep playground](https://ast-grep.github.io/playground/):
+    1. Paste your code sample
+    2. Test different patterns
+    3. Use the AST viewer to understand structure
+  </Accordion>
+
+  <Accordion title="Performance on large codebases">
+    1. **Early returns:** Skip files that don't need transformation
+    2. **Efficient patterns:** Use specific patterns over generic ones
+    3. **Batch operations:** Collect all edits before committing
+    4. **Limit traversals:** Combine related searches
+  </Accordion>
+</AccordionGroup>
+
+### JSSG semantic analysis
+
+Related: [Semantic analysis](/community/jssg/semantic-analysis).
+
+<AccordionGroup>
+  <Accordion title="Semantic methods return null/empty">
+    **Possible causes:**
+    - Semantic analysis is turned off for the step (`semanticAnalysis: "none"`), or the symbol is in another file and the step uses the default file scope (use `semanticAnalysis: "workspace"`, or `semantic_analysis: workspace` in `workflow.yaml`)
+    - The language isn't supported (only JavaScript/TypeScript and Python)
+    - The symbol couldn't be resolved (external library, syntax error)
+
+    **Debug steps:**
+
+    ```ts
+    const def = node.definition();
+    console.log("Definition:", def);
+    console.log("Node text:", node.text());
+    console.log("Node kind:", node.kind());
+    ```
+  </Accordion>
+
+  <Accordion title="Cross-file references not found">
+    **Possible causes:**
+    - Using file scope mode instead of workspace scope
+    - The target file hasn't been indexed yet
+    - Import resolution failed
+
+    **Solution:** Use workspace scope in your workflow:
+
+    ```ts
+    forEachFile(
+      { include: "src/**/*.ts", language: "typescript", semanticAnalysis: "workspace" },
+      (file) => {
+        // ...
+      },
+    );
+    ```
+
+    Then run:
+
+    ```bash
+    npx codemod@next workflow run -w /path/to/codemod/workflow.ts -t /path/to/target
+    ```
+  </Accordion>
+
+  <Accordion title="Performance issues with large workspaces">
+    - Start with file scope for initial development
+    - Use workspace scope only when cross-file analysis is needed
+    - Consider running workflows on subsets of your codebase by targeting specific directories
+  </Accordion>
+</AccordionGroup>

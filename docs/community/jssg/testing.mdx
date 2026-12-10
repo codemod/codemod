@@ -191,76 +191,7 @@ function Component() {
 
 ## Troubleshooting
 
-<AccordionGroup>
-  <Accordion title="Language mismatch">
-    **Problem:** Tests fail with parsing errors.<br/><br/>
-    **Solution:** Ensure the `-l` flag matches your source files:
-    ```bash
-    # For TypeScript files
-    npx codemod@next jssg test -l typescript ./scripts/codemod.ts
-    
-    # For TSX files  
-    npx codemod@next jssg test -l tsx ./scripts/codemod.ts
-    
-    # For JavaScript files
-    npx codemod@next jssg test -l javascript ./scripts/codemod.ts
-    ```
-  </Accordion>
-  
-  <Accordion title="Files not found">
-    **Problem:** "No test files found" error.<br/><br/>
-    **Solution:** Check your directory structure and file names:
-    ```bash
-    # Verify structure
-    ls -la tests/basic-transform/
-    # Should show: input.ts  expected.ts
-
-    # Check file names are correct
-    ls tests/basic-transform/
-    # Should show: input.ts  expected.ts
-    ```
-  </Accordion>
-
-  <Accordion title="No test cases found when pointing to a subdirectory">
-    **Problem:** Running `npx codemod@next jssg test ... ./tests/my-case` gives "No test cases found".<br/><br/>
-    **Solution:** The test directory argument must be the parent `tests/` folder, not a specific test case subdirectory. Use `--filter` to run a specific case:
-    ```bash
-    npx codemod@next jssg test -l tsx ./scripts/codemod.ts ./tests --filter "my-case"
-    ```
-  </Accordion>
-  
-  <Accordion title="Transform not applied">
-    **Problem:** Test passes but no changes were made.<br/><br/>
-    **Solution:** This is normal if your transform returns `null` for unchanged files. If you expect changes:
-    ```bash
-    # Run with verbose output to debug
-    npx codemod@next jssg test -l tsx ./scripts/codemod.ts -v
-    ```
-  </Accordion>
-  
-  <Accordion title="Unexpected diffs">
-    **Problem:** Test fails with unexpected output.<br/><br/>
-    **Solution:** Update expected output if changes are intentional:
-    ```bash
-    # Update snapshots
-    npx codemod@next jssg test -l tsx ./scripts/codemod.ts -u
-    ```
-    For directory fixtures, this can also create new files in `expected/` or remove stale ones.
-  </Accordion>
-  
-  <Accordion title="Codemod syntax errors">
-    **Problem:** "Syntax error in codemod" or TypeScript errors.<br/><br/>
-    **Solution:** Check your transform file:
-    ```bash
-    # Validate TypeScript
-    npx tsc --noEmit ./scripts/codemod.ts
-    
-    # Test with a simple file first
-    echo 'console.log("test");' > test-input.js
-    npx codemod@next jssg run ./scripts/codemod.ts --target test-input.js --language javascript
-    ```
-  </Accordion>
-</AccordionGroup>
+See [JSSG testing](/community/troubleshooting#jssg-testing) for language mismatches, missing fixtures, filters, and snapshot updates.
 
 ## Workflow integration
 

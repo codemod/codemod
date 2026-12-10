@@ -149,8 +149,7 @@
                   "enterprise/insights/jssg-queries",
                   "enterprise/insights/ast-grep-queries",
                   "enterprise/insights/dependency-queries",
-                  "enterprise/insights/smart-queries",
-                  "enterprise/insights/mcp-troubleshooting"
+                  "enterprise/insights/smart-queries"
                 ]
               },
               "enterprise/campaigns",
@@ -173,6 +172,7 @@
           {
             "group": "Other Resources",
             "pages": [
+              "community/troubleshooting",
               "changelog"
             ]
           }
@@ -232,6 +232,14 @@
     }
   },
   "redirects": [
+    {
+      "source": "/enterprise/insights/mcp-troubleshooting",
+      "destination": "/community/troubleshooting#insights-with-mcp"
+    },
+    {
+      "source": "/enterprise/insights/mcp-troubleshooting.md",
+      "destination": "/community/troubleshooting.md#insights-with-mcp"
+    },
     {
       "source": "/first-steps/introduction",
       "destination": "/introduction"

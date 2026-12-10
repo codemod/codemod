@@ -57,6 +57,9 @@ pub enum RegistryError {
     #[error("Failed to download package ({status}): {message}")]
     DownloadFailed { status: u16, message: String },
 
+    #[error("Could not download package: {message}. If you are behind a proxy or firewall, see https://docs.codemod.com/community/troubleshooting#corporate-proxy-or-firewall-blocks-the-download")]
+    DownloadRequestFailed { message: String },
+
     #[error("Failed to download package from CDN ({status}): {message}")]
     CdnDownloadFailed { status: u16, message: String },
 
@@ -194,6 +197,19 @@ pub const REGISTRY_USER_AGENT: &str = concat!("codemod-cli/", env!("CARGO_PKG_VE
 /// registry knows which CLI is asking. Use it for every such request.
 pub fn registry_http_client() -> reqwest::ClientBuilder {
     reqwest::Client::builder().user_agent(REGISTRY_USER_AGENT)
+}
+
+/// reqwest's own message is only `error sending request for url (…)`; the
+/// cause (refused, DNS, TLS, reset by a proxy) is in its source chain.
+fn download_request_failed(error: reqwest::Error) -> RegistryError {
+    let mut message = error.to_string();
+    let mut source = std::error::Error::source(&error);
+    while let Some(cause) = source {
+        message.push_str(": ");
+        message.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    RegistryError::DownloadRequestFailed { message }
 }
 
 #[derive(Clone)]
@@ -684,17 +700,7 @@ impl RegistryClient {
             }
         }
 
-        let head_response =
-            head_request
-                .send()
-                .await
-                .map_err(|e| RegistryError::DownloadFailed {
-                    status: e
-                        .status()
-                        .unwrap_or(reqwest::StatusCode::INTERNAL_SERVER_ERROR)
-                        .into(),
-                    message: e.to_string(),
-                })?;
+        let head_response = head_request.send().await.map_err(download_request_failed)?;
 
         let total_size = head_response
             .headers()
@@ -713,16 +719,7 @@ impl RegistryClient {
             }
         }
 
-        let response = get_request
-            .send()
-            .await
-            .map_err(|e| RegistryError::DownloadFailed {
-                status: e
-                    .status()
-                    .unwrap_or(reqwest::StatusCode::INTERNAL_SERVER_ERROR)
-                    .into(),
-                message: e.to_string(),
-            })?;
+        let response = get_request.send().await.map_err(download_request_failed)?;
 
         if !response.status().is_success() {
             let status = response.status();
@@ -734,16 +731,7 @@ impl RegistryClient {
         }
 
         let mut package_data = BytesMut::new();
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|e| RegistryError::DownloadFailed {
-                status: e
-                    .status()
-                    .unwrap_or(reqwest::StatusCode::INTERNAL_SERVER_ERROR)
-                    .into(),
-                message: e.to_string(),
-            })?;
+        let bytes = response.bytes().await.map_err(download_request_failed)?;
         package_data.extend_from_slice(&bytes);
         let downloaded = bytes.len() as u64;
 
@@ -1611,6 +1599,32 @@ mod tests {
             }
             server.abort();
         }
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_download_host_is_reported_with_its_cause_not_as_http_500() {
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let unreachable = format!("http://{}", closed.local_addr().unwrap());
+        drop(closed);
+        let archive = package_archive();
+        let (url, _, server) = spawn_routes(|_| {
+            vec![
+                info_route(&archive, archive.len()),
+                envelope_route(&unreachable),
+            ]
+        })
+        .await;
+        let cache = tempfile::tempdir().unwrap();
+
+        let error = resolve_from(&url, cache.path()).await.unwrap_err();
+
+        let RegistryError::DownloadRequestFailed { message } = &error else {
+            panic!("unexpected error: {error:?}");
+        };
+        assert!(message.contains(&unreachable), "{message}");
+        assert!(message.contains("tcp connect error"), "{message}");
+        assert!(!error.to_string().contains("500"), "{error}");
+        server.abort();
     }
 
     #[tokio::test]

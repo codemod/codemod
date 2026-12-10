@@ -8,8 +8,9 @@ const {
   latestBootstrapArgs,
   npmExecutable,
   shouldBootstrapLatestNoCommand,
+  shouldBootstrapLatestWhenBinaryMissing,
   run,
-} = require("../codemod");
+} = require("../codemod.js");
 
 test("detectPackageName selects the Linux package for the current libc", () => {
   assert.equal(
@@ -45,6 +46,16 @@ test("a stable 2.x release never bootstraps codemod@latest", () => {
   assert.equal(shouldBootstrapLatestNoCommand([], {}, "10.0.0"), false);
 });
 
+test("unpublished checkouts bootstrap when the native binary is missing", () => {
+  assert.equal(shouldBootstrapLatestWhenBinaryMissing({}, "0.0.0"), true);
+  assert.equal(
+    shouldBootstrapLatestWhenBinaryMissing({ [CODEMOD_BOOTSTRAPPED_ENV]: "1" }, "0.0.0"),
+    false,
+  );
+  assert.equal(shouldBootstrapLatestWhenBinaryMissing({}, "2.1.2"), false);
+  assert.equal(shouldBootstrapLatestWhenBinaryMissing({}, "1.18.7"), false);
+});
+
 test("run with no arguments on 2.0.0 runs its own installed binary", () => {
   const calls = [];
   const fakeChild = new EventEmitter();
@@ -58,7 +69,7 @@ test("run with no arguments on 2.0.0 runs its own installed binary", () => {
       calls.push({ command, args, options });
       return fakeChild;
     },
-    resolveBinaryPathImpl() {
+    findBinaryPathImpl() {
       return { binaryPath: "/tmp/codemod" };
     },
   });
@@ -78,6 +89,16 @@ test("latest bootstrap args target codemod@latest with prefer-online", () => {
     "codemod@latest",
     "--",
     "codemod",
+  ]);
+  assert.deepEqual(latestBootstrapArgs(["--version"]), [
+    "exec",
+    "--yes",
+    "--prefer-online",
+    "--package",
+    "codemod@latest",
+    "--",
+    "codemod",
+    "--version",
   ]);
 });
 
@@ -99,7 +120,7 @@ test("run bootstraps bare no-command invocation through npm exec", () => {
       calls.push({ command, args, options });
       return fakeChild;
     },
-    resolveBinaryPathImpl() {
+    findBinaryPathImpl() {
       throw new Error("should not resolve local binary during bootstrap");
     },
   });
@@ -121,7 +142,7 @@ test("run resolves the native binary for explicit commands", () => {
       calls.push({ command, args, options });
       return fakeChild;
     },
-    resolveBinaryPathImpl() {
+    findBinaryPathImpl() {
       return { binaryPath: "/tmp/codemod" };
     },
   });
@@ -130,4 +151,56 @@ test("run resolves the native binary for explicit commands", () => {
   assert.equal(calls[0].command, "/tmp/codemod");
   assert.deepEqual(calls[0].args, ["init"]);
   assert.deepEqual(calls[0].options, { stdio: "inherit" });
+});
+
+test("run bootstraps codemod@latest from an unpublished checkout without a binary", () => {
+  const calls = [];
+  const logs = [];
+  const fakeChild = new EventEmitter();
+
+  run({
+    argv: ["--version"],
+    env: { PATH: process.env.PATH || "" },
+    platform: "linux",
+    version: "0.0.0",
+    spawnImpl(command, args, options) {
+      calls.push({ command, args, options });
+      return fakeChild;
+    },
+    findBinaryPathImpl() {
+      return { binaryPath: null, pkgName: "@codemod.com/cli-linux-x64-gnu" };
+    },
+    logger(message) {
+      logs.push(message);
+    },
+  });
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].command, "npm");
+  assert.deepEqual(calls[0].args, latestBootstrapArgs(["--version"]));
+  assert.equal(calls[0].options.env[CODEMOD_BOOTSTRAPPED_ENV], "1");
+  assert.match(logs.join("\n"), /running codemod@latest/);
+});
+
+test("run keeps a local cargo binary in an unpublished checkout", () => {
+  const calls = [];
+  const fakeChild = new EventEmitter();
+
+  run({
+    argv: ["init"],
+    env: { PATH: process.env.PATH || "" },
+    platform: "linux",
+    version: "0.0.0",
+    spawnImpl(command, args, options) {
+      calls.push({ command, args, options });
+      return fakeChild;
+    },
+    findBinaryPathImpl() {
+      return { binaryPath: "/repo/target/release/codemod", pkgName: null };
+    },
+  });
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].command, "/repo/target/release/codemod");
+  assert.deepEqual(calls[0].args, ["init"]);
 });

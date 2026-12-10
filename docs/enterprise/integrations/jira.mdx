@@ -318,35 +318,7 @@ The credential's Jira user must be allowed to create issues of the selected type
 
 ## Troubleshooting
 
-<AccordionGroup>
-<Accordion title="Authentication failed">
-- Verify your Jira base URL is correct (should be `https://your-domain.atlassian.net`)
-- Check that your email matches your Jira account email exactly
-- Ensure your API token is valid and hasn't expired
-- Try generating a new API token from Atlassian
-</Accordion>
-
-<Accordion title="Cannot find projects when linking">
-- Confirm you have access to the Jira projects you're trying to link
-- Check that the projects exist in the Jira workspace you connected
-- Verify your API token has read access to the specific projects
-- Try refreshing the project list or searching with different terms
-</Accordion>
-
-<Accordion title="Webhooks not working">
-- Verify the webhook URL is correctly configured in Jira
-- Check that the webhook is enabled in Jira settings
-- Ensure the webhook secret matches between Jira and Codemod (if used)
-- Confirm that issue events are selected in the Jira webhook configuration
-</Accordion>
-
-<Accordion title="Status sync issues">
-- Check that webhooks are properly configured and enabled
-- Verify network connectivity between Jira and Codemod
-- Ensure your API token has write access to update issues
-- Confirm the issue has an existing Codemod task mapping and that Jira offers a transition to the mapped destination name
-</Accordion>
-</AccordionGroup>
+See [Jira integration](/community/troubleshooting#jira-integration) for authentication, project linking, webhooks, and status sync.
 
 ## Security Considerations
 
@@ -372,4 +344,4 @@ To revoke access from Jira's side:
 
 ---
 
-<NeedHelpFooter provider="Jira" troubleshootingHref="/enterprise/integrations/jira#troubleshooting" />
+<NeedHelpFooter provider="Jira" troubleshootingHref="/community/troubleshooting#jira-integration" />
