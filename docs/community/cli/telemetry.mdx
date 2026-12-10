@@ -12,6 +12,8 @@ For logged-in sessions only, the CLI may also send a separate PostHog `$set` wit
 **email** so dashboards can show people instead of raw UUIDs. That update is PostHog-only (not
 Scarf), deduped locally, and skipped when you opt out.
 
+A run also reports which packages ran in [2.1 compatibility mode](/community/workflows/upgrade-from-1x#compatibility-mode) and which deprecated APIs (such as `SgNode#definition`) they used, with the registry package's name and version, so the Codemod team can see which published codemods still need an upgrade. A package run from a local path is reported as `local package`.
+
 The first interactive run shows a one-line notice about telemetry. The CLI remembers that
 it showed the notice. It does not show the notice in CI, without a terminal, with
 `--no-interactive`, or in JSONL and `--control` mode.
