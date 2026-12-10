@@ -472,6 +472,9 @@ fn run_callback(
         // imported an analysis.
         compat.workspace = isolate::workspace_scope(selector.semantic_analysis.as_ref())
             || !isolate::imported_analyses(module).is_empty();
+        compat.root = isolate::semantic_root(selector.semantic_analysis.as_ref())
+            .map(|root| task.run.target.join(root))
+            .map(|root| std::fs::canonicalize(&root).unwrap_or(root));
     }
     isolate::ignore_capabilities(task, &selector.capabilities)?;
     isolate::warn_semantic_analysis(task, selector.semantic_analysis.as_ref());
@@ -483,7 +486,10 @@ fn run_callback(
         // up front, so references() found uses in files not yet visited.
         SemanticMode::Workspace(..)
             if !isolate::imported_analyses(module).is_empty()
-                || isolates.compat.is_some_and(|compat| compat.workspace) =>
+                || isolates
+                    .compat
+                    .as_ref()
+                    .is_some_and(|compat| compat.workspace) =>
         {
             files
                 .iter()

@@ -558,6 +558,7 @@ async fn handler_impl(args: &Command) -> Result<()> {
                         options,
                         compat.then_some(codemod_sandbox::ApiCompat {
                             workspace: test_config.semantic_workspace,
+                            root: None,
                         }),
                     )
                     .await

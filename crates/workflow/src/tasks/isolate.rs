@@ -129,7 +129,7 @@ impl StepIsolates {
             // How the build's callback modules import the 1.x transforms
             // `jssgFile` runs (build.rs).
             compat_entry: Some(crate::build::compat_entry().to_string()),
-            compat: self.compat,
+            compat: self.compat.clone(),
         }
     }
 }
@@ -313,6 +313,19 @@ pub(crate) fn workspace_scope(option: Option<&Value>) -> bool {
             detail.get("mode").and_then(Value::as_str) == Some("workspace")
         }
         _ => false,
+    }
+}
+
+/// `semanticAnalysis: { root }`: the directory, from the target, that 2.1
+/// analyzed instead of the whole target.
+pub(crate) fn semantic_root(option: Option<&Value>) -> Option<String> {
+    match option {
+        Some(Value::Object(detail)) => detail
+            .get("root")
+            .and_then(Value::as_str)
+            .map(|root| root.trim_start_matches("./").to_string())
+            .filter(|root| !root.is_empty() && root != "."),
+        _ => None,
     }
 }
 

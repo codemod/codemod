@@ -308,7 +308,7 @@ impl Worker {
                 let host = ctx.json_parse(host.to_string())?;
                 ctx.globals().set("__codemodHostProcess", host)?;
                 ctx.eval::<(), _>(TRACK_TIMERS)?;
-                if let Some(compat) = options.compat {
+                if let Some(compat) = options.compat.clone() {
                     crate::ast_grep::compat::install(&ctx, compat)?;
                 }
                 install_console_bridge(&ctx)

@@ -2507,3 +2507,63 @@ export default async function main() {
         text(&output)
     );
 }
+
+/// `semanticAnalysis: { mode: "workspace", root: "packages/app" }`: 2.1
+/// analyzed only the files under `root`, so a definition outside it was not
+/// followed, and the use stopped at its import (corpus f08).
+#[test]
+fn compat_semantic_root_stops_definitions_outside_it() {
+    let fixture = Fixture::new();
+    fixture.package_file(
+        "codemod.yaml",
+        &format!("{YAML_PACKAGE_MANIFEST}workflow: workflow.ts\n"),
+    );
+    fixture.package_file(
+        "workflow.ts",
+        r#"
+import { forEachFile, step } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+export default async function main() {
+  const { outputs } = await step("probe", forEachFile({ include: "packages/app/src/a.ts", semanticAnalysis: { mode: "workspace", root: "packages/app" } }, (file) => {
+    const root = parse(file, { language: "typescript" }).root() as any;
+    const show = (d: any) => d ? `${d.kind} ${d.root.filename().split("/").slice(-3).join("/")}` : "null";
+    const helper = root.find({ rule: { kind: "identifier", regex: "^helper$", inside: { kind: "call_expression" } } });
+    const local = root.find({ rule: { kind: "identifier", regex: "^near$", inside: { kind: "call_expression" } } });
+    const follow = (id: any) => {
+      let def = id.definition();
+      if (def?.kind === "local" && def.node.kind() === "import_specifier") def = def.node.definition();
+      return def;
+    };
+    return { outside: show(follow(helper)), inside: show(follow(local)) };
+  }));
+  return outputs[0];
+}
+"#,
+    );
+    fixture.target_file(
+        "packages/app/src/a.ts",
+        "import { helper } from \"../../lib/src/helper\";\nimport { near } from \"./near\";\nexport const a = helper(1) + near();\n",
+    );
+    fixture.target_file("packages/app/src/near.ts", "export const near = () => 1;\n");
+    fixture.target_file(
+        "packages/lib/src/helper.ts",
+        "export function helper(n: number) {\n  return n + 1;\n}\n",
+    );
+    let output = fixture.run(&["--format", "jsonl", "--dry-run"]);
+    assert!(output.status.success(), "{}", text(&output));
+    let finished = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find(|event| event["event"] == "run_finished")
+        .unwrap();
+    assert_eq!(
+        finished["output"],
+        serde_json::json!({
+            // 2.1.2: `helper /* import packages/app/src/a.ts */`.
+            "outside": "import app/src/a.ts",
+            "inside": "external app/src/near.ts",
+        }),
+        "{}",
+        text(&output)
+    );
+}
