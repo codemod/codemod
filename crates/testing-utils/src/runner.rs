@@ -82,10 +82,10 @@ pub struct CaseEnd {
 
 /// A check of a whole case, run as soon as the case ends: for a result its
 /// files build together, such as a snapshot of the data they all returned.
-/// Gives the check's assertion name and result, or nothing to report. The
-/// assertion counts as the case's own: `--filter` keeps it whenever the case
-/// runs, and `--fail-fast` stops at it.
-pub type CaseHook<'a> = Box<dyn Fn(CaseEnd) -> Option<(String, Result<()>)> + 'a>;
+/// Gives each check's assertion name and result; none when there is nothing
+/// to report. The assertions count as the case's own: `--filter` keeps them
+/// whenever the case runs, and `--fail-fast` stops at them.
+pub type CaseHook<'a> = Box<dyn Fn(CaseEnd) -> Vec<(String, Result<()>)> + 'a>;
 
 /// Individual test result with name and optional error message.
 #[derive(Debug, Clone)]
@@ -266,8 +266,12 @@ impl TestRunner {
             };
 
             let mut filtered_results = self.filter_assertion_results(case_results);
-            if let Some((name, result)) = case_hook.as_ref().and_then(|hook| hook(case_end)) {
-                filtered_results.push(AssertionResult { name, result });
+            if let Some(hook) = case_hook.as_ref() {
+                filtered_results.extend(
+                    hook(case_end)
+                        .into_iter()
+                        .map(|(name, result)| AssertionResult { name, result }),
+                );
             }
             if filtered_results.is_empty() {
                 continue;
@@ -1434,10 +1438,10 @@ mod tests {
             Box::new(move |case: CaseEnd| {
                 assert!(case.root.ends_with(&case.name), "{case:?}");
                 ended.lock().unwrap().push(case.name.clone());
-                Some((
+                vec![(
                     format!("{}: whole case", case.name),
                     Err(anyhow::anyhow!("case check failed")),
-                ))
+                )]
             })
         };
 

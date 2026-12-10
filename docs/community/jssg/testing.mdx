@@ -208,6 +208,36 @@ Each failure shows a diff of the expected output (`-`) and what the transform pr
 
 `data.json` snapshots of the returned data are handled separately from directory tree comparisons. A case has one `data.json`, next to its `input` and `expected` (for a directory case, at the case's root, with the data of every file, in subfolders too). It is checked when the case's files have all run, and reported as a test of its own, `<case>: data.json`: `--filter` keeps it whenever the case runs, the JSON reporter lists it, and `--fail-fast` stops at it. A case whose run stopped early (a file failed or timed out) has incomplete data, so its `data.json` is not checked.
 
+## Built-in checks
+
+After each fixture runs, `jssg test` checks two more things about the output, with no setup:
+
+- **Run twice:** the transform runs again on its own output, with the same params and language. The second run must change nothing. This catches an edit that repeats every time the codemod runs, such as adding `t` to an import that already has it.
+- **Output parses:** the output, parsed in the fixture's language, has no more syntax errors than the input had. This is the rule the 2.2 engine applies before it writes a file, so it mostly matters for codemods that still run in 2.1 compatibility mode, where nothing else catches broken output.
+
+A file the transform left unchanged passes both. Findings are warnings and don't change the exit code:
+
+```text
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+⚠ fixtures/drops-paren: output has a new syntax error at 1:4 (missing ")")
+⚠ fixtures/named-import: not idempotent, second run changed 1 line
+    -import { a, t } from "i18n";
+    +import { a, t, t } from "i18n";
+     a("hello");
+2 built-in check warnings (--strict-properties makes them failures)
+```
+
+`--strict-properties` makes each finding a failed test of its own, `<case>: idempotent` or `<case>: parses`. With `--reporter json`, each finding is also a JSON line with `"type": "property"`, the check's name, the fixture, and the diff.
+
+To turn a check off for a fixture whose output is meant to change again or stay incomplete, set it in the fixture folder's `test.config.json` (or a parent folder's, for every fixture under it):
+
+```json tests/fixtures/partial/test.config.json
+{
+  "properties": { "idempotent": false, "parses": false }
+}
+```
+
 ## Troubleshooting
 
 See [JSSG testing](/community/troubleshooting#jssg-testing) for language mismatches, missing fixtures, filters, and snapshot updates.

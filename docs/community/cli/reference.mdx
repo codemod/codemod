@@ -933,6 +933,10 @@ npx codemod@next jssg test <codemod_file> [test_directory] [options]
   Create or update the `expected` files with the output of the codemod. For directory snapshot fixtures, this also creates missing expected files and removes stale ones. (`-u` is a shorthand for `--update-snapshots`)
 </ResponseField>
 
+<ResponseField name="--strict-properties" type="boolean">
+  Fail, rather than warn, when a fixture's output changes when the transform runs on it again, or has syntax errors its input didn't have. See [Built-in checks](/community/jssg/testing#built-in-checks).
+</ResponseField>
+
 <ResponseField name="--expect-errors" type="string">
   A comma-separated list of test patterns that are expected to fail.
 </ResponseField>

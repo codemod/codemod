@@ -30,6 +30,9 @@ pub struct TestConfig {
 
     /// Enable workspace-wide semantic analysis for this test suite.
     pub semantic_workspace: Option<bool>,
+
+    /// Built-in checks to turn off: `{ "idempotent": false, "parses": false }`.
+    pub properties: Option<super::properties::PropertiesConfig>,
 }
 
 /// Merged configuration from CLI args and config files
@@ -44,6 +47,7 @@ pub struct ResolvedTestConfig {
     pub params: Option<HashMap<String, serde_json::Value>>,
     pub expected_extension: Option<String>,
     pub semantic_workspace: bool,
+    pub properties: super::properties::PropertiesConfig,
 
     // Global-only options (CLI args only)
     pub filter: Option<String>,
@@ -165,6 +169,11 @@ impl TestConfig {
         if other.semantic_workspace.is_some() {
             self.semantic_workspace = other.semantic_workspace;
         }
+        if let Some(properties) = other.properties {
+            self.properties
+                .get_or_insert_with(Default::default)
+                .merge(&properties);
+        }
     }
 }
 
@@ -241,6 +250,7 @@ impl ResolvedTestConfig {
             params,
             expected_extension,
             semantic_workspace,
+            properties: merged_config.properties.unwrap_or_default(),
         })
     }
 }

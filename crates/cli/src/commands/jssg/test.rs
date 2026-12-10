@@ -29,6 +29,7 @@ use crate::utils::resolve_capabilities::{resolve_capabilities, ResolveCapabiliti
 use crate::{TelemetrySenderMutex, CLI_VERSION};
 
 use super::config::{ResolvedTestConfig, TestConfig};
+use super::properties;
 
 /// What a test case's transform returned as `data`, by input file.
 type DataEntries = Vec<(String, serde_json::Value)>;
@@ -52,6 +53,9 @@ struct SharedDataState {
 
 /// What each case's files returned as `data`, by the case's root.
 type SharedData = Arc<Mutex<HashMap<PathBuf, SharedDataState>>>;
+
+/// The check of a case's `data.json`: its assertion, if there is one.
+type DataHook = Box<dyn Fn(CaseEnd) -> Option<(String, Result<()>)>>;
 
 #[derive(Args, Debug, Clone)]
 pub struct Command {
@@ -148,6 +152,11 @@ pub struct Command {
     /// in codemod.yaml, or has none, runs in it
     #[arg(long, value_name = "MODE", value_parser = ["2.1", "off"])]
     pub compat: Option<String>,
+
+    /// Fail, rather than warn, when a fixture's output changes when the
+    /// transform runs on it again, or has syntax errors its input didn't
+    #[arg(long)]
+    pub strict_properties: bool,
 }
 
 /// The default test directory: `tests/fixtures` where `codemod init` puts
@@ -421,7 +430,25 @@ async fn handler_impl(args: &Command) -> Result<()> {
     let shared_data: SharedData = Arc::default();
     // data.json belongs to the whole case: it is checked when the case ends,
     // as the case's own result.
-    let case_hook = data_case_hook(shared_data.clone(), args.update_snapshots);
+    let data_hook = data_case_hook(shared_data.clone(), args.update_snapshots);
+    let findings: properties::SharedFindings = Arc::default();
+    let warnings: Arc<Mutex<Vec<properties::Warning>>> = Arc::default();
+    let suite = test_directory
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let case_hook: CaseHook<'static> = {
+        let findings = findings.clone();
+        let warnings = warnings.clone();
+        let strict = args.strict_properties;
+        Box::new(move |case: CaseEnd| {
+            let mut checks: Vec<_> = data_hook(case.clone()).into_iter().collect();
+            checks.extend(properties::take_case(
+                &findings, &case, &suite, &warnings, strict,
+            ));
+            checks
+        })
+    };
     let semantic_provider: Option<Arc<dyn SemanticProvider>> =
         Some(Arc::new(LazySemanticProvider::file_scope()));
     let recovered = Arc::new(AtomicUsize::new(0));
@@ -442,6 +469,7 @@ async fn handler_impl(args: &Command) -> Result<()> {
             let shared_data = shared_data.clone();
             let runtime_event_output = runtime_event_output.clone();
             let recovered = Arc::clone(&recovered_for_test);
+            let findings = findings.clone();
 
             Box::pin(async move {
                 let logical_input_path = logical_input_path.unwrap_or_else(|| input_path.clone());
@@ -462,7 +490,7 @@ async fn handler_impl(args: &Command) -> Result<()> {
                 // This file's part of the case's data.json; when it stops
                 // early (an error, a timeout), the case's data is not checked.
                 let collection =
-                    DataCollection::start(shared_data.clone(), test_case_root, data_path)?;
+                    DataCollection::start(shared_data.clone(), test_case_root.clone(), data_path)?;
                 let per_test_config =
                     match TestConfig::load_hierarchical(test_case_dir, Some(current_dir.as_path()))
                     {
@@ -490,25 +518,12 @@ async fn handler_impl(args: &Command) -> Result<()> {
                 // For directory snapshot tests with --semantic-workspace,
                 // create a workspace-scoped provider using the temp dir
                 // and pre-index all files (matching jssg run behavior).
-                let semantic_provider = if test_config.semantic_workspace {
-                    if let Some(ref ws_root) = workspace_root {
-                        let provider: Arc<dyn SemanticProvider> =
-                            Arc::new(LazySemanticProvider::workspace_scope(ws_root.clone()));
-                        for entry in walkdir::WalkDir::new(ws_root)
-                            .into_iter()
-                            .filter_map(|e| e.ok())
-                            .filter(|e| e.file_type().is_file())
-                        {
-                            if let Ok(content) = std::fs::read_to_string(entry.path()) {
-                                let _ = provider.notify_file_processed(entry.path(), &content);
-                            }
-                        }
-                        Some(provider)
-                    } else {
-                        semantic_provider
-                    }
-                } else {
-                    semantic_provider
+                let workspace = workspace_root
+                    .clone()
+                    .filter(|_| test_config.semantic_workspace);
+                let semantic_provider = match &workspace {
+                    Some(root) => Some(workspace_provider(root)),
+                    None => semantic_provider,
                 };
                 let runtime_event_buffer = super::RuntimeEventBuffer::new();
                 let runtime_event_callback = runtime_event_buffer.callback_for_title(
@@ -516,68 +531,59 @@ async fn handler_impl(args: &Command) -> Result<()> {
                 );
 
                 let file_name = data_file_name(&input_path, &target_directory);
-                let mut data = None;
-                let execution_result = if args.callback {
-                    run_callback(CallbackCase {
-                        callback: &codemod_path,
-                        resolver,
-                        target: &target_directory,
-                        path: &file_name,
-                        text: input_code,
-                        language: language_str,
-                        params: test_config.params.as_ref(),
-                        semantic_provider,
-                        runtime_event_callback,
-                    })
+                let run = TransformRun {
+                    codemod_path: &codemod_path,
+                    resolver,
+                    language: language_enum,
+                    language_name: language_str,
+                    params: test_config.params.clone(),
+                    capabilities,
+                    semantic_provider,
+                    target: &target_directory,
+                    compat: compat.then_some(codemod_sandbox::ApiCompat {
+                        workspace: test_config.semantic_workspace,
+                        root: None,
+                    }),
+                    callback: args.callback,
+                    workspace,
+                };
+                let (execution_result, data) = match run
+                    .run(&input_path, input_code.clone(), runtime_event_callback)
                     .await
-                    .map(|(result, output)| {
-                        data = output;
-                        result
-                    })
-                } else {
-                    let options = JssgExecutionOptions {
-                        script_path: &codemod_path,
-                        resolver,
-                        language: language_enum,
-                        file_path: &input_path,
-                        content: &input_code,
-                        selector_config: None,
-                        params: test_config.params,
-                        matrix_values: None,
-                        capabilities,
-                        semantic_provider,
-                        llm_request_handler: None,
-                        runtime_event_callback: Some(runtime_event_callback),
-                        cancellation_flag: None,
-                        test_mode: true,
-                        dry_run: false,
-                        target_directory: &target_directory,
-                        pending_files: None,
-                    };
-                    execute_codemod_with_quickjs_compat(
-                        options,
-                        compat.then_some(codemod_sandbox::ApiCompat {
-                            workspace: test_config.semantic_workspace,
-                            root: None,
-                        }),
-                    )
-                    .await
-                    .map(|output: CodemodOutput| {
+                {
+                    Ok(output) => {
                         if output.recovered_syntax {
                             recovered.fetch_add(1, Ordering::Relaxed);
                         }
-                        data = output.data;
-                        map_execution_result(output.primary, input_code)
-                    })
-                    .map_err(|error| with_callback_hint(anyhow::Error::from(error)))
+                        (Ok(output.result), output.data)
+                    }
+                    Err(error) => (Err(error), None),
                 };
 
                 collection.finish(
-                    data.map(|data| (file_name, data)),
+                    data.map(|data| (file_name.clone(), data)),
                     execution_result.is_err(),
                 )?;
 
                 runtime_event_output.flush(&runtime_event_buffer);
+
+                if let Ok(TransformationResult::Success(output)) = &execution_result {
+                    // A directory fixture's findings name the file.
+                    let file = workspace_root.is_some().then_some(file_name);
+                    let found = check_properties(
+                        &run,
+                        &test_config.properties,
+                        PropertyInput {
+                            path: &input_path,
+                            logical_path: &logical_input_path,
+                            text: &input_code,
+                            file,
+                        },
+                        output,
+                    )
+                    .await;
+                    properties::record(&findings, &test_case_root, found);
+                }
 
                 execution_result
             })
@@ -609,11 +615,37 @@ async fn handler_impl(args: &Command) -> Result<()> {
     if recovered > 0 {
         eprintln!("{recovered} files had syntax errors; transformed with error recovery");
     }
+    let warnings = std::mem::take(&mut *warnings.lock().unwrap_or_else(|e| e.into_inner()));
+    report_properties(&warnings, &global_config.reporter, args.strict_properties);
     if !summary.is_success() {
         std::process::exit(1);
     }
 
     Ok(())
+}
+
+/// Prints the built-in checks' findings after the results: `⚠` lines, or
+/// with `--reporter json` one `property` event each. With
+/// `--strict-properties` they are already among the failed tests.
+fn report_properties(warnings: &[properties::Warning], reporter: &ReporterType, strict: bool) {
+    if matches!(reporter, ReporterType::Json) {
+        for warning in warnings {
+            println!("{}", warning.event(strict));
+        }
+        return;
+    }
+    if warnings.is_empty() || strict {
+        return;
+    }
+    for warning in warnings {
+        println!("{}", warning.render());
+    }
+    let count = warnings.len();
+    if count == 1 {
+        println!("1 built-in check warning (--strict-properties makes it a failure)");
+    } else {
+        println!("{count} built-in check warnings (--strict-properties makes them failures)");
+    }
 }
 
 /// Checks a case's `data.json` once the case ends, against the data its
@@ -622,7 +654,7 @@ async fn handler_impl(args: &Command) -> Result<()> {
 /// reports, and a file an earlier one deleted is simply not in it. A case
 /// with a file that stopped early (an error, a timeout, `--fail-fast`) is
 /// not checked, and one without data or a data.json reports nothing.
-fn data_case_hook(shared_data: SharedData, update_snapshots: bool) -> CaseHook<'static> {
+fn data_case_hook(shared_data: SharedData, update_snapshots: bool) -> DataHook {
     Box::new(move |case: CaseEnd| {
         let state = shared_data.lock().ok()?.remove(&case.root)?;
         if case.stopped_early || state.skip_snapshot {
@@ -640,6 +672,183 @@ fn data_case_hook(shared_data: SharedData, update_snapshots: bool) -> CaseHook<'
             handle_data_snapshot(&snapshot, update_snapshots),
         ))
     })
+}
+
+/// A workspace-scope provider for a directory case's copy, with every file
+/// in it read.
+fn workspace_provider(root: &Path) -> Arc<dyn SemanticProvider> {
+    let provider: Arc<dyn SemanticProvider> =
+        Arc::new(LazySemanticProvider::workspace_scope(root.to_path_buf()));
+    for entry in walkdir::WalkDir::new(root)
+        .into_iter()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().is_file())
+    {
+        if let Ok(content) = std::fs::read_to_string(entry.path()) {
+            let _ = provider.notify_file_processed(entry.path(), &content);
+        }
+    }
+    provider
+}
+
+/// How one fixture file runs: the first run, and the second on its output.
+#[derive(Clone)]
+struct TransformRun<'a> {
+    codemod_path: &'a Path,
+    resolver: Arc<OxcResolver>,
+    language: CodemodLang,
+    language_name: &'a str,
+    params: Option<HashMap<String, serde_json::Value>>,
+    capabilities: Option<HashSet<LlrtSupportedModules>>,
+    semantic_provider: Option<Arc<dyn SemanticProvider>>,
+    target: &'a Path,
+    compat: Option<codemod_sandbox::ApiCompat>,
+    callback: bool,
+    /// The directory case's copy, with `--semantic-workspace`.
+    workspace: Option<PathBuf>,
+}
+
+struct RunOutput {
+    result: TransformationResult,
+    data: Option<serde_json::Value>,
+    recovered_syntax: bool,
+}
+
+impl TransformRun<'_> {
+    async fn run(
+        &self,
+        path: &Path,
+        text: String,
+        runtime_event_callback: codemod_sandbox::sandbox::runtime_module::RuntimeEventCallback,
+    ) -> Result<RunOutput> {
+        if self.callback {
+            let (result, data) = run_callback(CallbackCase {
+                callback: self.codemod_path,
+                resolver: self.resolver.clone(),
+                target: self.target,
+                path: &data_file_name(path, self.target),
+                text,
+                language: self.language_name,
+                params: self.params.as_ref(),
+                semantic_provider: self.semantic_provider.clone(),
+                runtime_event_callback,
+            })
+            .await?;
+            return Ok(RunOutput {
+                result,
+                data,
+                recovered_syntax: false,
+            });
+        }
+        let options = JssgExecutionOptions {
+            script_path: self.codemod_path,
+            resolver: self.resolver.clone(),
+            language: self.language,
+            file_path: path,
+            content: &text,
+            selector_config: None,
+            params: self.params.clone(),
+            matrix_values: None,
+            capabilities: self.capabilities.clone(),
+            semantic_provider: self.semantic_provider.clone(),
+            llm_request_handler: None,
+            runtime_event_callback: Some(runtime_event_callback),
+            cancellation_flag: None,
+            test_mode: true,
+            dry_run: false,
+            target_directory: self.target,
+            pending_files: None,
+        };
+        let output: CodemodOutput =
+            execute_codemod_with_quickjs_compat(options, self.compat.clone())
+                .await
+                .map_err(|error| with_callback_hint(anyhow::Error::from(error)))?;
+        Ok(RunOutput {
+            result: map_execution_result(output.primary, text),
+            data: output.data,
+            recovered_syntax: output.recovered_syntax,
+        })
+    }
+}
+
+/// The file a fixture's first run started from.
+struct PropertyInput<'a> {
+    path: &'a Path,
+    /// In the fixture, for a directory fixture's copy: its extension says
+    /// how to parse it.
+    logical_path: &'a Path,
+    text: &'a str,
+    file: Option<String>,
+}
+
+/// The built-in checks of a file's output that the fixture's config leaves
+/// on. A file the transform left as it was passes both. The second run gets
+/// the same params, language and options as the first, at the path the first
+/// renamed the file to, if it did; what it logs and returns as data is
+/// dropped.
+async fn check_properties(
+    run: &TransformRun<'_>,
+    config: &properties::PropertiesConfig,
+    input: PropertyInput<'_>,
+    output: &testing_utils::TransformOutput,
+) -> Vec<properties::Finding> {
+    use properties::Property;
+    if output.content == input.text && output.rename_to.is_none() {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    if config.checks(Property::Parses) {
+        let path = output.rename_to.as_deref().unwrap_or(input.logical_path);
+        found.extend(properties::parses(
+            run.language_name,
+            path,
+            input.text,
+            &output.content,
+            input.file.clone(),
+        ));
+    }
+    if config.checks(Property::Idempotent) {
+        let at = output.rename_to.as_deref().unwrap_or(input.path);
+        // The first run's provider has the file as it was on disk: semantic
+        // queries on the output need one that has the output.
+        let provider = match &run.workspace {
+            Some(root) => workspace_provider(root),
+            None => Arc::new(LazySemanticProvider::file_scope()),
+        };
+        let _ = provider.notify_file_processed(at, &output.content);
+        let second_run = TransformRun {
+            semantic_provider: Some(provider),
+            ..run.clone()
+        };
+        let dropped = super::RuntimeEventBuffer::new().callback_for_title(String::new());
+        let second = match second_run.run(at, output.content.clone(), dropped).await {
+            Ok(second) => second.result,
+            Err(error) => TransformationResult::Error(format!("{error:#}")),
+        };
+        match second {
+            TransformationResult::Error(error) => {
+                let first_line = error.lines().next().unwrap_or_default();
+                found.push(properties::second_run_problem(
+                    format!("failed: {first_line}"),
+                    input.file,
+                ));
+            }
+            TransformationResult::Success(second) => {
+                if let Some(to) = second.rename_to.as_deref().filter(|to| *to != at) {
+                    found.push(properties::second_run_problem(
+                        format!("renamed it again, to {}", data_file_name(to, run.target)),
+                        input.file.clone(),
+                    ));
+                }
+                found.extend(properties::idempotence(
+                    &output.content,
+                    &second.content,
+                    input.file,
+                ));
+            }
+        }
+    }
+    found
 }
 
 /// One input of a `--callback` test case.
