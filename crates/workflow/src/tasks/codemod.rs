@@ -135,42 +135,25 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
     let child_run_id = child.run_id.clone();
     let ending = execute(&workflow.built, child).map_err(|e| TaskError::Failed(e.to_string()))?;
     if let (Some(observer), Some(nested)) = (&observer, nested_run) {
-        // Telemetry gets what kind of failure it was and the kind of step
-        // that failed, never the message: errors quote command output,
-        // responses and paths.
-        let failed_step = || {
-            run.store
-                .load_steps(&child_run_id)
-                .ok()
-                .and_then(|steps| {
-                    steps
-                        .into_iter()
-                        .find(|step| step.status == butterflow_state::run_store::StepStatus::Failed)
-                })
-                .and_then(|step| crate::events::step_kind(&step.key))
-        };
-        let category = |kind: &str| match failed_step() {
-            Some(step) => format!("{kind}: {step} step"),
-            None => kind.to_string(),
-        };
+        // Telemetry gets step identity and a sanitized reason, never raw
+        // error text: errors quote command output, responses and paths.
+        // Redact the ending first: execute() returns it unredacted, while
+        // the main CLI path already goes through the redactor.
+        let steps = run.store.load_steps(&child_run_id).unwrap_or_default();
+        let report = crate::failure_from_ending(&run.redactor.ending(&ending), &steps);
         let outcome = match &ending {
-            Ending::Succeeded(_) => NestedCodemodRunOutcome::Succeeded,
-            Ending::Failed(_) => NestedCodemodRunOutcome::Failed {
-                error_message: category("failed"),
+            Ending::Succeeded(_) | Ending::Stopped(_) => NestedCodemodRunOutcome::Succeeded,
+            Ending::Failed(_)
+            | Ending::FailedWithOutput { .. }
+            | Ending::Canceled
+            | Ending::Paused
+            | Ending::Rejected(_)
+            | Ending::AwaitingApproval(_) => NestedCodemodRunOutcome::Failed {
+                error_message: report.message,
+                failed_step_kind: report.failed_step_kind,
+                failed_step_label: report.failed_step_label,
+                failed_step_position: report.failed_step_position,
             },
-            Ending::FailedWithOutput { exit_code, .. } => NestedCodemodRunOutcome::Failed {
-                error_message: format!("failed by the workflow (exit code {exit_code})"),
-            },
-            Ending::Canceled | Ending::Paused => NestedCodemodRunOutcome::Failed {
-                error_message: "canceled".into(),
-            },
-            Ending::Rejected(_) => NestedCodemodRunOutcome::Failed {
-                error_message: "rejected".into(),
-            },
-            Ending::AwaitingApproval(_) => NestedCodemodRunOutcome::Failed {
-                error_message: "waiting for approval".into(),
-            },
-            Ending::Stopped(_) => NestedCodemodRunOutcome::Succeeded,
         };
         block_on(observer.record(NestedCodemodRunEvent::Completed {
             run: nested,

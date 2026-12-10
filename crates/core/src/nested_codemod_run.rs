@@ -11,7 +11,12 @@ pub struct NestedCodemodRun {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NestedCodemodRunOutcome {
     Succeeded,
-    Failed { error_message: String },
+    Failed {
+        error_message: String,
+        failed_step_kind: Option<String>,
+        failed_step_label: Option<String>,
+        failed_step_position: Option<u64>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
