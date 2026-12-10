@@ -211,6 +211,8 @@ declare module "codemod:semantic" {
      * ```
      */
     definition: CallSiteLookup<{
+      /** The file of the declaration: `node.getRoot()`. */
+      root: SgRoot;
       nameNode: SgNode | null;
       kind: DefinitionKind;
       exportName: string | null;

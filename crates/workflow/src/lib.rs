@@ -57,6 +57,7 @@ pub use failure_telemetry::{failure_from_ending, sanitize_reason, FailureReport}
 pub use hosted::{HostedRun, OpenRequest, SelectedFiles};
 pub use js::orchestrator_version;
 pub use run::{Ending, RunError, TestPlan};
+pub mod api_compat;
 
 /// Services tasks call into, supplied by the host application.
 #[derive(Default)]
@@ -87,6 +88,10 @@ pub struct Services {
     /// Answers `ask()` calls from `codemod/ai`; `None` fails them. The CLI
     /// sets it up when the workflow may call `ask` ([`uses_ask`]).
     pub decision: Option<Arc<dyn assess::DecisionModel>>,
+    /// `--compat`: run every package in 2.1 compatibility mode (`Some(true)`)
+    /// or none (`Some(false)`). `None`: each package as it declares
+    /// ([`api_compat::package_wants_compat`]).
+    pub compat: Option<bool>,
 }
 
 /// What a run changed, for reports.

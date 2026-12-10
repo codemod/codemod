@@ -158,6 +158,21 @@ impl RuntimeEventBuffer {
     }
 }
 
+/// Whether the transform at `script` runs in 2.1 compatibility mode: as
+/// `--compat` says, or as its package declares (see
+/// `codemod_workflow::api_compat`). Says so on stderr when it does.
+pub(crate) fn compat_mode(flag: Option<&str>, script: &Path) -> bool {
+    let compat = match flag {
+        Some(mode) => mode == "2.1",
+        None => codemod_workflow::api_compat::script_wants_compat(script),
+    };
+    if compat {
+        let package = codemod_workflow::api_compat::script_package_name(script);
+        eprintln!("{}", crate::compat_notice(&package));
+    }
+    compat
+}
+
 fn display_path_title(path: &Path, base: Option<&Path>) -> String {
     base.and_then(|base| path.strip_prefix(base).ok())
         .unwrap_or(path)

@@ -14,6 +14,11 @@ pub mod utils;
 pub use ast_edit::AstEditModule;
 #[cfg(feature = "native")]
 pub use ast_grep::check::new_syntax_error;
+pub use ast_grep::compat::ApiCompat;
+/// Codemod 2.1 compatibility mode (see `ast_grep/compat.rs`).
+pub mod api_compat {
+    pub use crate::ast_grep::compat::{install, of, ApiCompat};
+}
 #[cfg(feature = "native")]
 pub use ast_grep::semantic::SemanticModule;
 /// `commitChanges()` from `codemod/workflow` and what it keeps for the host.

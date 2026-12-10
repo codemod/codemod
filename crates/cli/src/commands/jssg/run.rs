@@ -86,6 +86,12 @@ pub struct Command {
     #[arg(long)]
     pub semantic_workspace: Option<PathBuf>,
 
+    /// Run the transform in 2.1 compatibility mode (`2.1`) or not (`off`).
+    /// By default a transform whose package doesn't declare `engine: "2.2"`
+    /// in codemod.yaml, or has none, runs in it
+    #[arg(long, value_name = "MODE", value_parser = ["2.1", "off"])]
+    pub compat: Option<String>,
+
     /// Disable colored diff output in dry-run mode
     #[arg(long)]
     pub no_color: bool,
@@ -215,6 +221,11 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
         }
     }
 
+    let compat = super::compat_mode(args.compat.as_deref(), js_file_path).then(|| {
+        codemod_sandbox::ApiCompat {
+            workspace: args.semantic_workspace.is_some(),
+        }
+    });
     let capabilities_for_closure = config.capabilities.clone();
     let language: codemod_sandbox::CodemodLang = args
         .language
@@ -316,6 +327,7 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
                 runtime_event_callback: Some(runtime_event_callback),
                 cancellation_flag: None,
                 test_mode: false,
+                compat,
                 // In a dry run the script's own file system access is off too.
                 dry_run: config.dry_run,
                 target_directory: &target_directory,

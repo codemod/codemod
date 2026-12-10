@@ -233,6 +233,11 @@ impl RunView {
                 self.log(None, notice.clone());
                 self.experimental_notices.push(notice);
             }
+            Event::Compat { package } => {
+                let notice = crate::compat_notice(&package);
+                self.log(None, notice.clone());
+                self.experimental_notices.push(notice);
+            }
             Event::RunStarted {
                 run_id, resumed, ..
             } => {

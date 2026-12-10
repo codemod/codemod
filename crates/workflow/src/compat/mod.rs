@@ -558,7 +558,9 @@ impl Generator {
                 // Exact files, as globs.
                 "include" | "files" => selector.push(("include", value)),
                 // The adapter parses with the selector's language.
-                "exclude" | "capabilities" | "language" => selector.push((key, value)),
+                "exclude" | "capabilities" | "language" | "semanticAnalysis" => {
+                    selector.push((key, value))
+                }
                 "basePath" | "dryRun" | "params" | "matrix" => options.push((key, value)),
                 // Workers run files in parallel already.
                 _ => {}
@@ -1603,7 +1605,26 @@ impl Generator {
                 .unwrap_or_default();
             fields.push(("capabilities", string_list(&capabilities)));
         }
-        // Lookups see the whole target in 2.1: only a root narrowed them,
+        // A workflow.yaml runs in 2.1 compatibility mode, where analysis
+        // stays in the file unless the step asks for the workspace.
+        let workspace = match &js.semantic_analysis {
+            Some(SemanticAnalysisConfig::Mode(mode)) => {
+                matches!(
+                    mode,
+                    butterflow_models::step::SemanticAnalysisMode::Workspace
+                )
+            }
+            Some(SemanticAnalysisConfig::Detailed(detail)) => matches!(
+                detail.mode,
+                butterflow_models::step::SemanticAnalysisMode::Workspace
+            ),
+            None => false,
+        };
+        if workspace {
+            // `as const`: a selector kept in a `const` keeps its type.
+            fields.push(("semanticAnalysis", "\"workspace\" as const".into()));
+        }
+        // Lookups see the whole target in 2.2: only a root narrowed them,
         // and that now lives in the transform.
         if let Some(SemanticAnalysisConfig::Detailed(detail)) = &js.semantic_analysis {
             if let Some(root) = &detail.root {

@@ -92,6 +92,9 @@ fn call_with(
     let captures = serde_json::to_string(captures).map_err(|e| e.to_string())?;
     let args = args.map(Value::to_string);
     let mut isolates = StepIsolates::new(task)?;
+    if let Some(compat) = &mut isolates.compat {
+        compat.workspace = !isolate::imported_analyses(module).is_empty();
+    }
     // Lookups see the whole workspace, read when they ask.
     let mode = isolate::semantic_mode_for(task, module)?;
     isolates.semantic_provider =

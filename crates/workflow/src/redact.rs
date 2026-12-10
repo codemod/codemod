@@ -1079,6 +1079,7 @@ impl Redactor {
             },
             event @ (Event::Experimental { .. }
             | Event::Deprecated { .. }
+            | Event::Compat { .. }
             | Event::StepProgress { .. }
             | Event::QuestionClosed { .. }) => event,
         }

@@ -354,7 +354,7 @@ impl<'js> Lookup<'js> {
                 )?;
                 if let Some(definition) = found.as_object() {
                     let edge = Object::new(ctx.clone())?;
-                    for field in ["node", "nameNode", "kind", "exportName"] {
+                    for field in ["node", "root", "nameNode", "kind", "exportName"] {
                         edge.set(field, definition.get::<_, Value>(field)?)?;
                     }
                     push(edge)?;
@@ -419,7 +419,15 @@ impl<'js> Lookup<'js> {
                 ));
             }
         }
-        if let Some(within) = &self.within {
+        // 2.1 compatibility mode keeps 2.1's file scope: answers inside the
+        // node's own file, unless the step asked for the workspace.
+        let own_file = match crate::ast_grep::compat::of(ctx) {
+            Some(compat) if !compat.workspace && self.within.is_none() => {
+                Some(std::path::PathBuf::from(sg.root.canonical_filename()))
+            }
+            _ => None,
+        };
+        if let Some(within) = self.within.as_ref().or(own_file.as_ref()) {
             let kept = Array::new(ctx.clone())?;
             for edge in array_items(&edges)? {
                 let edge: Object = edge.get()?;

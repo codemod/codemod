@@ -44,6 +44,13 @@ pub(crate) fn experimental_notice(api: &str) -> String {
     format!("Experimental: {api} may change in a minor release.")
 }
 
+/// The notice for a package that runs in 2.1 compatibility mode.
+pub(crate) fn compat_notice(package: &str) -> String {
+    format!(
+        "Running {package} in 2.1 compatibility mode. Run 'codemod workflow upgrade' to move it to the 2.2 API."
+    )
+}
+
 /// The notice for the first use of a deprecated API in a run.
 pub(crate) fn deprecated_notice(api: &str, instead: &str) -> String {
     format!("Deprecated: {api} — use {instead}")

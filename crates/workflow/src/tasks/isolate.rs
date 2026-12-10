@@ -68,6 +68,9 @@ pub(crate) struct StepIsolates {
     /// a workflow.yaml, or of a workflow.ts `codemod workflow upgrade`
     /// wrote (see [`crate::compat::is_upgraded`]).
     pub legacy_fs: bool,
+    /// The run's package is in 2.1 compatibility mode; set `workspace` for
+    /// a `forEachFile` that asked for workspace analysis.
+    pub compat: Option<codemod_sandbox::ApiCompat>,
 }
 
 impl StepIsolates {
@@ -81,6 +84,7 @@ impl StepIsolates {
             semantic_provider: None,
             v1: task.run.v1_compat(),
             legacy_fs: task.run.v1_compat() || crate::compat::is_upgraded(&task.run.workflow_path),
+            compat: task.run.compat.then(Default::default),
         })
     }
 
@@ -125,6 +129,7 @@ impl StepIsolates {
             // How the build's callback modules import the 1.x transforms
             // `jssgFile` runs (build.rs).
             compat_entry: Some(crate::build::compat_entry().to_string()),
+            compat: self.compat,
         }
     }
 }
@@ -273,6 +278,10 @@ pub(crate) fn warn_semantic_analysis(task: &TaskContext<'_>, option: Option<&Val
     let Some(option) = option else {
         return;
     };
+    // 2.1 compatibility mode keeps 2.1's scope (see [`workspace_scope`]).
+    if task.run.compat {
+        return;
+    }
     let mut moved = vec!["lookups always see the workspace".to_string()];
     if let Value::Object(detail) = option {
         if detail.get("root").is_some_and(|v| !v.is_null()) {
@@ -292,6 +301,19 @@ pub(crate) fn warn_semantic_analysis(task: &TaskContext<'_>, option: Option<&Val
         "warning: forEachFile's `semanticAnalysis` is ignored: {}",
         moved.join("; ")
     ));
+}
+
+/// Whether a selector's `semanticAnalysis` asked for the workspace
+/// (`"workspace"`, `{ mode: "workspace" }`): what 2.1 compatibility mode's
+/// `references()` keeps to; otherwise the node's own file.
+pub(crate) fn workspace_scope(option: Option<&Value>) -> bool {
+    match option {
+        Some(Value::String(mode)) => mode == "workspace",
+        Some(Value::Object(detail)) => {
+            detail.get("mode").and_then(Value::as_str) == Some("workspace")
+        }
+        _ => false,
+    }
 }
 
 /// The analyses `code` imports from `codemod/semantic`, by name or through
@@ -425,7 +447,8 @@ pub(crate) async fn start<R: codemod_sandbox::sandbox::resolvers::ModuleResolver
             .map_err(|e| e.to_string())?;
         deps_host::install(&ctx, registry, cancel, target, pending).map_err(|e| e.to_string())?;
         crate::assess::install_notice(&ctx).map_err(|e| e.to_string())?;
-        install_write_check(&ctx).map_err(|e| e.to_string())?;
+        let compat = codemod_sandbox::api_compat::of(&ctx).is_some();
+        install_write_check(&ctx, compat).map_err(|e| e.to_string())?;
         codemod_sandbox::commit::install(&ctx).map_err(|e| e.to_string())?;
         if let Some(handle) = assess {
             crate::assess::install(&ctx, handle.run, handle.position, handle.cancel)
@@ -445,11 +468,15 @@ pub(crate) async fn start<R: codemod_sandbox::sandbox::resolvers::ModuleResolver
 }
 
 /// `__codemodCheckWrite(language, path, before, after)` for `file.write`:
-/// why `after` can't replace `before`, as a message, or null.
-fn install_write_check(ctx: &rquickjs::Ctx<'_>) -> rquickjs::Result<()> {
+/// why `after` can't replace `before`, as a message, or null. Always null in
+/// 2.1 compatibility mode (`compat`), as 2.1 didn't check.
+fn install_write_check(ctx: &rquickjs::Ctx<'_>, compat: bool) -> rquickjs::Result<()> {
     let check = rquickjs::Function::new(
         ctx.clone(),
-        |language: Option<String>, path: String, before: String, after: String| {
+        move |language: Option<String>, path: String, before: String, after: String| {
+            if compat {
+                return None;
+            }
             codemod_sandbox::new_syntax_error(language.as_deref(), &path, &before, &after)
         },
     )?;

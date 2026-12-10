@@ -115,6 +115,7 @@ impl EventSink for Recorder {
         let notice = match &event {
             Event::Experimental { api } => Some(api.clone()),
             Event::Deprecated { api, .. } => Some(format!("deprecated:{api}")),
+            Event::Compat { package } => Some(format!("compat:{package}")),
             _ => None,
         };
         if let Some(key) = notice {

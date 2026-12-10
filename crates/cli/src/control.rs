@@ -763,6 +763,9 @@ mod protocol_samples {
                 api: "files.create".into(),
                 instead: "commitChanges([createFile(path, text)])".into(),
             },
+            Event::Compat {
+                package: "@org/legacy-codemod".into(),
+            },
             Event::StepStarted {
                 at: StepAt::top(0),
                 label: "Replace".into(),
@@ -912,6 +915,7 @@ mod protocol_samples {
             match event {
                 Event::Experimental { .. }
                 | Event::Deprecated { .. }
+                | Event::Compat { .. }
                 | Event::RunStarted { .. }
                 | Event::StepStarted { .. }
                 | Event::StepReplayed { .. }

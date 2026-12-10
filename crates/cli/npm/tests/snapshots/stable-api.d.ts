@@ -888,6 +888,9 @@ declare module "codemod/protocol" {
         api: string;
         instead: string;
     } | {
+        event: "compat";
+        package: string;
+    } | {
         event: "run_started";
         run_id: string;
         workflow: string;

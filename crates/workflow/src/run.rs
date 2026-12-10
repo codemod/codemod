@@ -206,6 +206,9 @@ pub(crate) struct RunContext {
     pub trusted: bool,
     /// Why the run is stopping, if it is: shared with nested codemods.
     pub halt: Arc<RunHalt>,
+    /// The workflow's package runs in 2.1 compatibility mode (see
+    /// [`crate::api_compat`]). Nested codemods decide for their own package.
+    pub compat: bool,
     /// Keeps `cancel` following the store's cancel requests; `None` for
     /// nested codemods, which share their parent's flag.
     pub _cancel_watch: Option<CancelWatch>,
@@ -399,7 +402,15 @@ impl RunContext {
         let mut chain = self.chain.clone();
         chain.push(identity);
         let key_prefix = Some(self.at(position).step);
+        let compat = crate::api_compat::decide(
+            self.services.compat,
+            &workflow_path,
+            &package_dir,
+            &self.events,
+            &self.experimental,
+        );
         Self {
+            compat,
             run_id: format!("{}~{position}", self.run_id),
             target: self.target.clone(),
             bundle_dir: workflow_dir(&workflow_path),
@@ -866,6 +877,9 @@ pub(crate) fn execute(built: &Built, run: Arc<RunContext>) -> Result<Ending, Run
         let started = (|| -> rquickjs::Result<Value<'_>> {
             use codemod_sandbox::sandbox::runtime_module::{RuntimeEventKind, RuntimeHooksContext};
             llrt_globals.attach(&ctx)?;
+            if run.compat {
+                codemod_sandbox::api_compat::install(&ctx, Default::default())?;
+            }
             let notices = Arc::clone(&run);
             ctx.store_userdata(RuntimeHooksContext::new(
                 Some(Arc::new(move |event| match event.kind {

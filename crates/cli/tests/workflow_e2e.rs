@@ -767,7 +767,11 @@ fn a_dry_run_changes_nothing() {
         "{}",
         text(&output)
     );
-    assert!(!text(&output).contains("Run "), "{}", text(&output));
+    assert!(
+        !text(&output).lines().any(|line| line.starts_with("Run ")),
+        "{}",
+        text(&output)
+    );
 }
 
 #[test]
@@ -959,7 +963,10 @@ export default function transform(root) {
     let output = fixture.run(&[]);
     let message = text(&output);
     assert_eq!(output.status.code(), Some(2), "{message}");
-    assert!(!message.contains("workflow upgrade"), "{message}");
+    assert!(
+        !message.contains("to move this codemod to workflow.ts"),
+        "{message}"
+    );
     fixture.package_file("scripts/codemod.ts", "export default () => null;\n");
     let output = fixture.run(&[]);
     let message = text(&output);
@@ -1975,4 +1982,125 @@ fn approve_takes_kinds_of_approval() {
         "{}",
         text(&output)
     );
+}
+
+/// A package written before 2.2 (a codemod.yaml without `engine: "2.2"`)
+/// runs in 2.1 compatibility mode: of two edits that overlap the first wins,
+/// and nodes have 2.1's `definition()` and `references()`. One notice per
+/// run, a `compat` event in JSONL. With `engine: "2.2"` (or `--compat off`)
+/// it is 2.2: the overlap throws and `definition()` says what to use.
+#[test]
+fn packages_written_before_2_2_run_in_compatibility_mode() {
+    let fixture = Fixture::new();
+    fixture.package_file(
+        "workflow.ts",
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+export default async function workflow() {
+  const { outputs } = await step("Rename", forEachFile("src/a.ts", (file) => {
+    const node = parse(file).root();
+    const use = node.find("console.log($X)")!.getMatch("X")! as any;
+    const def = use.definition();
+    const refs = def.node.references();
+    const imports = node.find({ rule: { kind: "named_imports" } })!;
+    const name = imports.find({ rule: { kind: "identifier", regex: "^tmpDir$" } })!;
+    file.write(node.commitEdits([imports.replace("{ tmpdir }"), name.replace("tmpdir")]));
+    return {
+      def: def.node.text(),
+      kind: def.kind,
+      sameRoot: def.root.filename() === node.getRoot().filename(),
+      refs: refs.map((ref: any) => ref.nodes.length),
+    };
+  }));
+  return outputs[0];
+}
+"#,
+    );
+    fixture.package_file(
+        "codemod.yaml",
+        &format!("{YAML_PACKAGE_MANIFEST}workflow: workflow.ts\n"),
+    );
+    fixture.target_file(
+        "src/a.ts",
+        "import { tmpDir } from \"os\";\nconst x = 1;\nconsole.log(x);\n",
+    );
+    let events = |output: &Output| -> Vec<serde_json::Value> {
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect()
+    };
+
+    let output = fixture.run(&["--format", "jsonl", "--dry-run"]);
+    assert!(output.status.success(), "{}", text(&output));
+    let events_seen = events(&output);
+    let compat: Vec<_> = events_seen
+        .iter()
+        .filter(|event| event["event"] == "compat")
+        .collect();
+    assert_eq!(compat.len(), 1, "{}", text(&output));
+    assert_eq!(compat[0]["package"], "test");
+    let finished = events_seen
+        .iter()
+        .find(|event| event["event"] == "run_finished")
+        .unwrap();
+    assert_eq!(
+        finished["output"],
+        serde_json::json!({ "def": "x", "kind": "local", "sameRoot": true, "refs": [1] }),
+        "{finished}"
+    );
+    let diff: String = events_seen
+        .iter()
+        .filter(|event| event["event"] == "run_diff")
+        .map(|event| event["diff"].as_str().unwrap().to_string())
+        .collect();
+    assert!(diff.contains("+import { tmpdir } from \"os\";"), "{diff}");
+
+    let output = fixture.run(&["--dry-run"]);
+    assert!(output.status.success(), "{}", text(&output));
+    assert_eq!(
+        text(&output)
+            .matches("Running test in 2.1 compatibility mode. Run 'codemod workflow upgrade' to move it to the 2.2 API.")
+            .count(),
+        1,
+        "{}",
+        text(&output)
+    );
+
+    // 2.2's API: the same code fails the file, saying what to use.
+    for (manifest, extra) in [
+        (
+            format!("{YAML_PACKAGE_MANIFEST}workflow: workflow.ts\nengine: \"2.2\"\n"),
+            &[][..],
+        ),
+        (
+            format!("{YAML_PACKAGE_MANIFEST}workflow: workflow.ts\n"),
+            &["--compat", "off"][..],
+        ),
+    ] {
+        fixture.package_file("codemod.yaml", &manifest);
+        let output = fixture.run(&[&["--format", "jsonl", "--dry-run"], extra].concat());
+        assert!(!events(&output)
+            .iter()
+            .any(|event| event["event"] == "compat"));
+        assert!(
+            text(&output).contains(
+                "node.definition() was removed in 2.2: use symbols(lang).definition.get(node)"
+            ),
+            "{}",
+            text(&output)
+        );
+    }
+
+    // --compat 2.1 runs a 2.2 package as 2.1.
+    fixture.package_file(
+        "codemod.yaml",
+        &format!("{YAML_PACKAGE_MANIFEST}workflow: workflow.ts\nengine: \"2.2\"\n"),
+    );
+    let output = fixture.run(&["--format", "jsonl", "--dry-run", "--compat", "2.1"]);
+    assert!(output.status.success(), "{}", text(&output));
+    assert!(events(&output)
+        .iter()
+        .any(|event| event["event"] == "compat"));
 }

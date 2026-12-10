@@ -467,21 +467,34 @@ fn run_callback(
     };
 
     let mut isolates = StepIsolates::new(task)?;
+    if let Some(compat) = &mut isolates.compat {
+        // 2.1 saw the workspace when the step asked, or when its code
+        // imported an analysis.
+        compat.workspace = isolate::workspace_scope(selector.semantic_analysis.as_ref())
+            || !isolate::imported_analyses(module).is_empty();
+    }
     isolate::ignore_capabilities(task, &selector.capabilities)?;
     isolate::warn_semantic_analysis(task, selector.semantic_analysis.as_ref());
     let mode = isolate::semantic_mode_for(task, module)?;
     // Code that asks about the workspace gets the step's files up front;
     // anything else reads them only if a lookup asks.
     let paths: Vec<_> = match mode {
-        SemanticMode::Workspace(..) if !isolate::imported_analyses(module).is_empty() => files
-            .iter()
-            .map(|selected| {
-                selected
-                    .file
-                    .canonicalize()
-                    .unwrap_or_else(|_| selected.file.clone())
-            })
-            .collect(),
+        // In 2.1 compatibility mode a workspace step had its files indexed
+        // up front, so references() found uses in files not yet visited.
+        SemanticMode::Workspace(..)
+            if !isolate::imported_analyses(module).is_empty()
+                || isolates.compat.is_some_and(|compat| compat.workspace) =>
+        {
+            files
+                .iter()
+                .map(|selected| {
+                    selected
+                        .file
+                        .canonicalize()
+                        .unwrap_or_else(|_| selected.file.clone())
+                })
+                .collect()
+        }
         _ => Vec::new(),
     };
     isolates.semantic_provider =

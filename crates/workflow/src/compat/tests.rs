@@ -705,10 +705,11 @@ nodes:
     );
 }
 
-/// Lookups see the whole target in 2.1, so `semantic_analysis` leaves the
-/// translation; only a `root`, which narrowed them, is worth a note.
+/// A workflow.yaml runs in 2.1 compatibility mode, where a step that asks
+/// for the workspace sees it: the selector says so. A `root`, which 2.2
+/// doesn't take, is worth a note.
 #[test]
-fn semantic_analysis_is_dropped_and_a_root_is_noted() {
+fn semantic_analysis_workspace_is_kept_and_a_root_is_noted() {
     let result = translated(
         r#"
 version: "1"
@@ -725,7 +726,7 @@ nodes:
 "#,
     );
     assert!(
-        !result.source.contains("semanticAnalysis"),
+        result.source.contains("semanticAnalysis: \"workspace\""),
         "{}",
         result.source
     );

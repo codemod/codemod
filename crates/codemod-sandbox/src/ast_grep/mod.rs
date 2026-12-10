@@ -4,6 +4,7 @@ mod builders;
 pub mod check;
 #[cfg(feature = "native")]
 pub mod commit;
+pub mod compat;
 pub(crate) mod sg_node;
 pub mod splice;
 mod types;

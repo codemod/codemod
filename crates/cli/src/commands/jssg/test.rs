@@ -142,6 +142,12 @@ pub struct Command {
     /// case's data.json.
     #[arg(long)]
     pub callback: bool,
+
+    /// Run the transform in 2.1 compatibility mode (`2.1`) or not (`off`).
+    /// By default a transform whose package doesn't declare `engine: "2.2"`
+    /// in codemod.yaml, or has none, runs in it
+    #[arg(long, value_name = "MODE", value_parser = ["2.1", "off"])]
+    pub compat: Option<String>,
 }
 
 async fn send_failure_event(
@@ -249,6 +255,7 @@ async fn handler_impl(args: &Command) -> Result<()> {
     let tsconfig_path = find_tsconfig(&script_base_dir);
     let resolver = Arc::new(OxcResolver::new(script_base_dir, tsconfig_path)?);
 
+    let compat = super::compat_mode(args.compat.as_deref(), codemod_path);
     let codemod_path_clone = codemod_path.to_path_buf();
     let base_config_clone = base_config.clone();
     let args_clone = args.clone();
@@ -385,6 +392,9 @@ async fn handler_impl(args: &Command) -> Result<()> {
                         runtime_event_callback: Some(runtime_event_callback),
                         cancellation_flag: None,
                         test_mode: true,
+                        compat: compat.then_some(codemod_sandbox::ApiCompat {
+                            workspace: test_config.semantic_workspace,
+                        }),
                         dry_run: false,
                         target_directory: &target_directory,
                         pending_files: None,

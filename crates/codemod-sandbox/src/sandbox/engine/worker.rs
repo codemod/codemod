@@ -109,6 +109,9 @@ pub struct WorkerOptions<R> {
     ///
     /// [`COMPAT_GRAPH_MARK`]: super::quickjs_adapters::COMPAT_GRAPH_MARK
     pub compat_entry: Option<String>,
+    /// Run callbacks in 2.1 compatibility mode (see
+    /// [`crate::ast_grep::compat`]).
+    pub compat: Option<crate::ast_grep::compat::ApiCompat>,
 }
 
 /// A JSSG runtime kept alive across calls. Run code in it with
@@ -305,6 +308,9 @@ impl Worker {
                 let host = ctx.json_parse(host.to_string())?;
                 ctx.globals().set("__codemodHostProcess", host)?;
                 ctx.eval::<(), _>(TRACK_TIMERS)?;
+                if let Some(compat) = options.compat {
+                    crate::ast_grep::compat::install(&ctx, compat)?;
+                }
                 install_console_bridge(&ctx)
             };
             store().map_err(|e| e.to_string())
@@ -421,6 +427,7 @@ mod tests {
             pending_files: None,
             legacy_fs: false,
             compat_entry: None,
+            compat: None,
         };
         // Only this test harness installs LLRT timers to exercise shutdown.
         Worker::new_inner(options, true).await.unwrap()

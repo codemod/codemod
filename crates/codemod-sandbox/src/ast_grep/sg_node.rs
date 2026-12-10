@@ -1361,9 +1361,11 @@ impl<'js> SgNodeRjs<'js> {
 
         let overlaps = overlaps_option(&ctx, options.0)?;
         let tree = self.root.text_id();
-        if edits
-            .iter()
-            .any(|edit| edit.tree().is_some_and(|other| other != tree))
+        let compat = crate::ast_grep::compat::of(&ctx).is_some();
+        if !compat
+            && edits
+                .iter()
+                .any(|edit| edit.tree().is_some_and(|other| other != tree))
         {
             return Err(Exception::throw_message(
                 &ctx,
@@ -1450,7 +1452,8 @@ impl<'js> SgNodeRjs<'js> {
     /// - No semantic provider is configured
     /// - No symbol is found at this position
     /// - The definition cannot be resolved (e.g., external symbol)
-    /// Hidden from JavaScript: `symbols(lang).definition` answers through it.
+    /// Hidden from JavaScript: `symbols(lang).definition` answers through
+    /// it, and 2.1 compatibility mode's `node.definition()` (`compat.rs`).
     #[qjs(skip)]
     pub fn definition(
         &self,
@@ -1458,9 +1461,42 @@ impl<'js> SgNodeRjs<'js> {
         options: Opt<rquickjs::Object<'js>>,
     ) -> Result<Value<'js>> {
         crate::sandbox::runtime_module::experimental(&ctx, "symbols(lang).definition");
+        self.find_definition(ctx, options, true)
+    }
+
+    /// `node.definition()` was removed in 2.2: say what to use instead of
+    /// "not a function". 2.1 compatibility mode puts 2.1's in its place
+    /// (`compat.rs`).
+    #[qjs(rename = "definition")]
+    pub fn definition_removed(&self, ctx: Ctx<'js>) -> Result<Value<'js>> {
+        Err(Exception::throw_type(
+            &ctx,
+            "node.definition() was removed in 2.2: use symbols(lang).definition.get(node) from codemod/semantic (`codemod workflow upgrade` rewrites it)",
+        ))
+    }
+
+    /// `node.references()` was removed in 2.2, as [`Self::definition_removed`].
+    #[qjs(rename = "references")]
+    pub fn references_removed(&self, ctx: Ctx<'js>) -> Result<Value<'js>> {
+        Err(Exception::throw_type(
+            &ctx,
+            "node.references() was removed in 2.2: use symbols(lang).references.get(node) from codemod/semantic (`codemod workflow upgrade` rewrites it)",
+        ))
+    }
+
+    /// [`Self::definition`] without the notice. `checked`: refuse a file
+    /// the step already edited, whose analysis is out of date (2.1 answered
+    /// from it anyway).
+    #[qjs(skip)]
+    pub(crate) fn find_definition(
+        &self,
+        ctx: Ctx<'js>,
+        options: Opt<rquickjs::Object<'js>>,
+        checked: bool,
+    ) -> Result<Value<'js>> {
         #[cfg(not(feature = "native"))]
         {
-            let _ = options;
+            let _ = (options, checked);
             return Ok(Value::new_null(ctx));
         }
         #[cfg(feature = "native")]
@@ -1474,9 +1510,12 @@ impl<'js> SgNodeRjs<'js> {
                 Some(f) => std::path::PathBuf::from(f),
                 None => return Ok(Value::new_null(ctx)),
             };
-            if let Some(message) =
-                self.root
-                    .edited_in_this_step(&**provider, &file_path, "definition")
+            if let Some(message) = checked
+                .then(|| {
+                    self.root
+                        .edited_in_this_step(&**provider, &file_path, "definition")
+                })
+                .flatten()
             {
                 return Err(Exception::throw_message(&ctx, &message));
             }
@@ -1546,12 +1585,21 @@ impl<'js> SgNodeRjs<'js> {
     ///
     /// In lightweight mode, this only searches files that have been processed.
     /// In accurate mode, this searches the entire workspace.
-    /// Hidden from JavaScript: `symbols(lang).references` answers through it.
+    /// Hidden from JavaScript: `symbols(lang).references` answers through
+    /// it, and 2.1 compatibility mode's `node.references()` (`compat.rs`).
     #[qjs(skip)]
     pub fn references(&self, ctx: Ctx<'js>) -> Result<Value<'js>> {
         crate::sandbox::runtime_module::experimental(&ctx, "symbols(lang).references");
+        self.find_references(ctx, true)
+    }
+
+    /// [`Self::references`] without the notice; `checked` as for
+    /// [`Self::find_definition`].
+    #[qjs(skip)]
+    pub(crate) fn find_references(&self, ctx: Ctx<'js>, checked: bool) -> Result<Value<'js>> {
         #[cfg(not(feature = "native"))]
         {
+            let _ = checked;
             return rquickjs::Array::new(ctx.clone())?.into_js(&ctx);
         }
         #[cfg(feature = "native")]
@@ -1565,9 +1613,12 @@ impl<'js> SgNodeRjs<'js> {
                 Some(f) => std::path::PathBuf::from(f),
                 None => return rquickjs::Array::new(ctx.clone())?.into_js(&ctx),
             };
-            if let Some(message) =
-                self.root
-                    .edited_in_this_step(&**provider, &file_path, "references")
+            if let Some(message) = checked
+                .then(|| {
+                    self.root
+                        .edited_in_this_step(&**provider, &file_path, "references")
+                })
+                .flatten()
             {
                 return Err(Exception::throw_message(&ctx, &message));
             }
@@ -3111,11 +3162,11 @@ fn get_language(grep: &AstGrep<TSDoc>) -> crate::ast_grep::wasm_lang::WasmLang {
 /// node.
 /// `write(text, { check })`: whether to refuse text with new syntax errors,
 /// true unless the codemod says otherwise (for a grammar that lags behind
-/// the language).
+/// the language). 2.1 compatibility mode doesn't check, as 2.1 didn't.
 #[cfg(feature = "native")]
 fn check_option<'js>(ctx: &Ctx<'js>, options: Option<Value<'js>>) -> Result<bool> {
     let Some(options) = options.filter(|value| !value.is_undefined() && !value.is_null()) else {
-        return Ok(true);
+        return Ok(crate::ast_grep::compat::of(ctx).is_none());
     };
     let options = options.as_object().ok_or_else(|| {
         Exception::throw_type(ctx, "write(text, options): options must be an object")
@@ -3124,14 +3175,18 @@ fn check_option<'js>(ctx: &Ctx<'js>, options: Option<Value<'js>>) -> Result<bool
 }
 
 /// `commitEdits(edits, { overlaps })`: `"error"` (the default) or
-/// `"first-wins"`.
+/// `"first-wins"`, the default in 2.1 compatibility mode.
 fn overlaps_option<'js>(
     ctx: &Ctx<'js>,
     options: Option<Value<'js>>,
 ) -> Result<crate::ast_grep::splice::Overlaps> {
     use crate::ast_grep::splice::Overlaps;
+    let default = match crate::ast_grep::compat::of(ctx) {
+        Some(_) => Overlaps::FirstWins,
+        None => Overlaps::Error,
+    };
     let Some(options) = options.filter(|value| !value.is_undefined() && !value.is_null()) else {
-        return Ok(Overlaps::Error);
+        return Ok(default);
     };
     let overlaps: Option<String> = options
         .as_object()
@@ -3143,7 +3198,8 @@ fn overlaps_option<'js>(
         })?
         .get("overlaps")?;
     match overlaps.as_deref() {
-        None | Some("error") => Ok(Overlaps::Error),
+        None => Ok(default),
+        Some("error") => Ok(Overlaps::Error),
         Some("first-wins") => Ok(Overlaps::FirstWins),
         Some(other) => Err(Exception::throw_type(
             ctx,
