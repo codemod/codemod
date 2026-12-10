@@ -785,10 +785,12 @@ mod protocol_samples {
             Event::StepLog {
                 at: nested(0),
                 line: "src/a.ts".into(),
+                stdout: false,
             },
             Event::RunLog {
                 line: "from the body".into(),
                 step: None,
+                stdout: false,
             },
             Event::StepAgent {
                 at: StepAt::top(3),

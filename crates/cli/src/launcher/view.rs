@@ -772,10 +772,12 @@ mod tests {
         view.apply(Event::StepLog {
             at: StepAt::top(1),
             line: "renamed 2× in a.ts".into(),
+            stdout: false,
         });
         view.apply(Event::RunLog {
             step: None,
             line: "hello\n  world\n".into(),
+            stdout: false,
         });
 
         assert_eq!(view.run_id.as_deref(), Some("run-1"));

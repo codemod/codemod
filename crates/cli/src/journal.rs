@@ -184,6 +184,7 @@ mod tests {
         Event::RunLog {
             line: line.into(),
             step: None,
+            stdout: false,
         }
     }
 
