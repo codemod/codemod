@@ -30,6 +30,11 @@ importing `types` turns on the checker too. Nodes match by syntax node (`key()`)
 Built-in lookups are answered node by node and can't be listed: `size`, `keys()` and `for...of`
 throw. Like every answer, they describe the workspace when the step started.
 
+A built-in lookup is for one language family: `get(node)` on a node of another throws a
+`TypeError`. In `crawl()`, each node is asked only of the lookups for its language, so one crawl
+can cross languages, for example
+`crawl([callGraph("python").callers, lookup(routeToClient), callGraph("tsx").callers], start)`.
+
 ### Edges you know: `lookup()`
 
 When you know edges the analysis can't see, build a lookup from `[from, to, meta?]` pairs. Both ends
