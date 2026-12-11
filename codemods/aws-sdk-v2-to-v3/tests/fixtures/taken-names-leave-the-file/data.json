@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "line": 1,
+        "rule": "imports",
+        "skipped": "name-taken:GetObjectCommand"
+      }
+    ],
+    "file": "src/commands.ts"
+  }
+]

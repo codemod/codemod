@@ -1,0 +1,53 @@
+[
+  {
+    "data": [
+      {
+        "line": 11,
+        "rule": "DocumentClient.get"
+      },
+      {
+        "line": 16,
+        "rule": "S3.headObject"
+      },
+      {
+        "line": 6,
+        "rule": "types"
+      },
+      {
+        "line": 7,
+        "rule": "types"
+      },
+      {
+        "line": 10,
+        "rule": "types"
+      },
+      {
+        "line": 10,
+        "rule": "types"
+      },
+      {
+        "line": 15,
+        "rule": "types"
+      },
+      {
+        "line": 15,
+        "rule": "types"
+      },
+      {
+        "line": 19,
+        "rule": "type AWS.AWSError",
+        "skipped": "no-v3-type"
+      },
+      {
+        "line": 1,
+        "rule": "imports"
+      },
+      {
+        "line": 19,
+        "rule": "AWS",
+        "skipped": "still-on-v2"
+      }
+    ],
+    "file": "src/repo.ts"
+  }
+]

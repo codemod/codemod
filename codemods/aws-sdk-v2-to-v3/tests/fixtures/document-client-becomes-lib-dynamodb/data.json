@@ -1,0 +1,31 @@
+[
+  {
+    "data": [
+      {
+        "line": 5,
+        "rule": "new DocumentClient"
+      },
+      {
+        "line": 8,
+        "rule": "DocumentClient.get"
+      },
+      {
+        "line": 9,
+        "rule": "DocumentClient.update"
+      },
+      {
+        "line": 13,
+        "rule": "DocumentClient.createSet"
+      },
+      {
+        "line": 15,
+        "rule": "DocumentClient.scan"
+      },
+      {
+        "line": 1,
+        "rule": "imports"
+      }
+    ],
+    "file": "handler.js"
+  }
+]

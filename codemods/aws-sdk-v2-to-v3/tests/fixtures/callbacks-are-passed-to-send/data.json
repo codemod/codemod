@@ -1,0 +1,28 @@
+[
+  {
+    "data": [
+      {
+        "line": 3,
+        "rule": "new S3"
+      },
+      {
+        "line": 7,
+        "rule": "error.code",
+        "skipped": "v3-errors-use-name"
+      },
+      {
+        "line": 6,
+        "rule": "S3.deleteObject"
+      },
+      {
+        "line": 13,
+        "rule": "S3.createBucket"
+      },
+      {
+        "line": 1,
+        "rule": "imports"
+      }
+    ],
+    "file": "lib/files.js"
+  }
+]

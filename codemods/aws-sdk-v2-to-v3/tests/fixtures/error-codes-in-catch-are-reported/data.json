@@ -1,0 +1,24 @@
+[
+  {
+    "data": [
+      {
+        "line": 3,
+        "rule": "new S3"
+      },
+      {
+        "line": 10,
+        "rule": "error.code",
+        "skipped": "v3-errors-use-name"
+      },
+      {
+        "line": 7,
+        "rule": "S3.headObject"
+      },
+      {
+        "line": 1,
+        "rule": "imports"
+      }
+    ],
+    "file": "src/exists.ts"
+  }
+]

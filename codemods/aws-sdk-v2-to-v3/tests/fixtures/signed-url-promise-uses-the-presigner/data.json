@@ -1,0 +1,24 @@
+[
+  {
+    "data": [
+      {
+        "line": 3,
+        "rule": "new S3"
+      },
+      {
+        "line": 5,
+        "rule": "S3.getSignedUrlPromise"
+      },
+      {
+        "line": 8,
+        "rule": "S3.getSignedUrl",
+        "skipped": "presigning-is-async-in-v3"
+      },
+      {
+        "line": 1,
+        "rule": "imports"
+      }
+    ],
+    "file": "src/urls.ts"
+  }
+]

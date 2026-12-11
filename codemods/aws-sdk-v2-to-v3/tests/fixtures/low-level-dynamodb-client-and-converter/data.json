@@ -1,0 +1,27 @@
+[
+  {
+    "data": [
+      {
+        "line": 3,
+        "rule": "new DynamoDB"
+      },
+      {
+        "line": 6,
+        "rule": "DynamoDB.getItem"
+      },
+      {
+        "line": 6,
+        "rule": "DynamoDB.Converter.marshall"
+      },
+      {
+        "line": 7,
+        "rule": "DynamoDB.Converter.unmarshall"
+      },
+      {
+        "line": 1,
+        "rule": "imports"
+      }
+    ],
+    "file": "src/items.ts"
+  }
+]

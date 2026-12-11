@@ -1,0 +1,31 @@
+[
+  {
+    "data": [
+      {
+        "line": 3,
+        "rule": "new S3"
+      },
+      {
+        "line": 7,
+        "rule": "S3.getObject Body.toString()"
+      },
+      {
+        "line": 6,
+        "rule": "S3.getObject"
+      },
+      {
+        "line": 12,
+        "rule": "S3.getObject Body.toString()"
+      },
+      {
+        "line": 11,
+        "rule": "S3.getObject"
+      },
+      {
+        "line": 1,
+        "rule": "imports"
+      }
+    ],
+    "file": "src/read.ts"
+  }
+]

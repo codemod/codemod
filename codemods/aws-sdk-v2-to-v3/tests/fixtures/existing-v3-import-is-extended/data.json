@@ -1,0 +1,19 @@
+[
+  {
+    "data": [
+      {
+        "line": 5,
+        "rule": "new S3"
+      },
+      {
+        "line": 7,
+        "rule": "S3.listBuckets"
+      },
+      {
+        "line": 1,
+        "rule": "imports"
+      }
+    ],
+    "file": "src/mixed.ts"
+  }
+]

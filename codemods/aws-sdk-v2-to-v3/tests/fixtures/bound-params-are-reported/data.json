@@ -1,0 +1,24 @@
+[
+  {
+    "data": [
+      {
+        "line": 7,
+        "rule": "new S3",
+        "skipped": "bound-params"
+      },
+      {
+        "line": 7,
+        "rule": "new S3"
+      },
+      {
+        "line": 11,
+        "rule": "S3.deleteObject"
+      },
+      {
+        "line": 1,
+        "rule": "imports"
+      }
+    ],
+    "file": "adapter.js"
+  }
+]

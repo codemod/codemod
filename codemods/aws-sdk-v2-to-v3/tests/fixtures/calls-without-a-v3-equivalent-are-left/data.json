@@ -1,0 +1,45 @@
+[
+  {
+    "data": [
+      {
+        "line": 5,
+        "rule": "new S3"
+      },
+      {
+        "line": 6,
+        "rule": "new SQS",
+        "skipped": "not-s3-or-dynamodb"
+      },
+      {
+        "line": 9,
+        "rule": "S3.waitFor",
+        "skipped": "waiters"
+      },
+      {
+        "line": 10,
+        "rule": "S3.getObject",
+        "skipped": "read-stream-is-the-v3-body"
+      },
+      {
+        "line": 11,
+        "rule": "S3.putObject",
+        "skipped": "request-object"
+      },
+      {
+        "line": 1,
+        "rule": "imports"
+      },
+      {
+        "line": 3,
+        "rule": "AWS.config",
+        "skipped": "still-on-v2"
+      },
+      {
+        "line": 6,
+        "rule": "AWS.SQS",
+        "skipped": "still-on-v2"
+      }
+    ],
+    "file": "src/misc.js"
+  }
+]

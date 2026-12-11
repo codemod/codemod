@@ -1,0 +1,24 @@
+[
+  {
+    "data": [
+      {
+        "line": 11,
+        "rule": "new S3",
+        "skipped": "option:httpOptions"
+      },
+      {
+        "line": 3,
+        "rule": "new S3"
+      },
+      {
+        "line": 14,
+        "rule": "new DocumentClient"
+      },
+      {
+        "line": 1,
+        "rule": "imports"
+      }
+    ],
+    "file": "src/client.js"
+  }
+]
