@@ -55,6 +55,10 @@ Imports read a package's `.d.ts` (its `types` entry, or `index.d.ts` beside `ind
 `save` declarations, and `callGraph` gives an edge to that signature, where a walk stops since it
 has no body. A return type of `any`, a type parameter, or overloads that disagree give nothing.
 
+For Python, `definition` and `references` can also follow a simple class
+factory in the same file. For example, if `Svc.make()` is an unannotated class method that
+returns `cls(...)` directly, `s = Svc.make(1)` followed by `s.run()` resolves to `Svc.run`.
+
 ```ts
 interface DefinitionEdge<M> {
   /** The AST node at the declaration */

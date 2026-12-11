@@ -43,6 +43,7 @@ mod call_graph_tests;
 mod db;
 mod entry_points;
 mod error;
+mod factory;
 pub mod flow;
 mod flow_host;
 mod modules;
@@ -52,6 +53,8 @@ mod provider;
 mod ty;
 
 pub use error::PySemanticError;
+#[doc(hidden)]
+pub use factory::with_2_1_symbols;
 pub use flow_host::PyFlow;
 pub use provider::RuffSemanticProvider;
 

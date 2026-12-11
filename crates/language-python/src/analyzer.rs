@@ -80,7 +80,7 @@ impl FileScopeAnalyzer {
             })?;
 
         let offset = TextSize::from(range.start);
-        let result = goto_definition(&db, file, offset);
+        let result = crate::factory::definition(&db, file, offset);
 
         if let Some(ranged_targets) = result {
             if let Some(target) = ranged_targets.value.into_iter().next() {
@@ -136,7 +136,14 @@ impl FileScopeAnalyzer {
             })?;
 
         let offset = TextSize::from(range.start);
-        let refs = goto_references(&db, file, offset, true); // include declaration
+        let refs = crate::factory::references(&db, file, offset, |at| {
+            Some(
+                goto_references(&db, file, at, true)?
+                    .into_iter()
+                    .map(|target| (target.file(), target.range()))
+                    .collect(),
+            )
+        });
 
         let mut result = ReferencesResult::new();
 
@@ -144,12 +151,12 @@ impl FileScopeAnalyzer {
             // group references by file
             let mut file_refs: HashMap<PathBuf, Vec<SymbolLocation>> = HashMap::new();
 
-            for ref_target in reference_list {
-                let ref_path = PathBuf::from(ref_target.file().path(&db).as_str());
-                let ref_range = text_range_to_byte_range(ref_target.range());
+            for (ref_file, ref_range) in reference_list {
+                let ref_path = PathBuf::from(ref_file.path(&db).as_str());
+                let ref_range = text_range_to_byte_range(ref_range);
 
                 // get content for name extraction
-                let ref_content = source_text(&db, ref_target.file()).to_string();
+                let ref_content = source_text(&db, ref_file).to_string();
                 let name = ref_content
                     .get(ref_range.start as usize..ref_range.end as usize)
                     .unwrap_or("")
@@ -318,7 +325,7 @@ impl WorkspaceScopeAnalyzer {
             })?;
 
         let offset = TextSize::from(range.start);
-        let result = goto_definition(&db, file, offset);
+        let result = crate::factory::definition(&db, file, offset);
 
         if let Some(ranged_targets) = result {
             if let Some(target) = ranged_targets.value.into_iter().next() {
@@ -370,7 +377,9 @@ impl WorkspaceScopeAnalyzer {
             })?;
 
         let offset = TextSize::from(range.start);
-        let refs = references_through_aliases(&db, file, offset);
+        let refs = crate::factory::references(&db, file, offset, |at| {
+            references_through_aliases(&db, file, at)
+        });
 
         let mut result = ReferencesResult::new();
 
