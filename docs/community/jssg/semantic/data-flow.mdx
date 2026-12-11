@@ -42,6 +42,10 @@ only); a call to anything else counts every argument. The hops stay inside one f
 parameter is where they stop (`boundary: true`). To go on across calls, crawl
 [`returns`](/community/jssg/semantic/data-flow#across-calls-calls-and-returns) as well.
 
+After a Python conditional assignment such as `if x is None: x = fallback()`, a read of `x`
+can have both the original binding and the conditional assignment as sources. A read in the
+opposite arm doesn't see that assignment.
+
 In a crawl's result, each edge also has `from`, the node it was reached from, so the path back is
 a walk over `from`:
 

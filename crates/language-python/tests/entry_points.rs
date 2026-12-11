@@ -532,6 +532,35 @@ fn a_router_from_a_module_that_is_not_fastapi_is_not_a_receiver() {
 // ---- Flask ----------------------------------------------------------------
 
 #[test]
+fn flask_classes_in_a_src_layout_register_routes_like_installed_flask() {
+    let (dir, provider) = workspace(&[
+        ("src/flask/__init__.py", "from .app import Flask as Flask\nfrom .blueprints import Blueprint as Blueprint\n"),
+        ("src/flask/app.py", "class Flask: pass\n"),
+        ("src/flask/blueprints.py", "class Blueprint: pass\n"),
+        ("examples/app.py", "from flask import Flask, Blueprint\nfrom .unrelated import Flask as Other\n\napp = Flask(__name__)\nbp = Blueprint('auth', __name__)\nmock = Other()\n\n@app.route('/')\ndef index(): pass\n\n@bp.route('/login', methods=['POST'])\ndef login(): pass\n\n@mock.route('/mock')\ndef mock_route(): pass\n"),
+        ("examples/unrelated.py", "class Flask: pass\n"),
+    ]);
+    assert_eq!(
+        entry_points_with(&provider, &dir, "examples/app.py", "index"),
+        ["http GET /"]
+    );
+    assert_eq!(
+        entry_points_with(&provider, &dir, "examples/app.py", "login"),
+        ["http POST /login"]
+    );
+    assert_eq!(
+        entry_points_with(&provider, &dir, "examples/app.py", "mock_route"),
+        NO_ENTRY_POINTS
+    );
+
+    let compat = provider.with_2_1_resolution(true);
+    assert_eq!(
+        entry_points_with(&compat, &dir, "examples/app.py", "index"),
+        NO_ENTRY_POINTS
+    );
+}
+
+#[test]
 fn a_blueprint_route_is_prefixed_by_the_blueprints_url_prefix() {
     let found = entry_points(
         &[(

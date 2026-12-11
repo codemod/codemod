@@ -130,6 +130,19 @@ impl RuffSemanticProvider {
         }
     }
 
+    /// Keep the Python resolution behavior of Codemod 2.1.
+    #[doc(hidden)]
+    pub fn with_2_1_resolution(mut self, enabled: bool) -> Self {
+        if let AnalyzerKind::WorkspaceScope(analyzer) = &mut self.analyzer {
+            analyzer.set_2_1_resolution(enabled);
+        }
+        if self.flow.resolution_2_1 != enabled {
+            self.flow.resolution_2_1 = enabled;
+            self.flow.clear();
+        }
+        self
+    }
+
     /// Turn on types from ty, Ruff's type checker (workspace scope on the
     /// real file system): `get_type` infers, and method calls the values
     /// leave unresolved resolve by the receiver's type. A step turns them on

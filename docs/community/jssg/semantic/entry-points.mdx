@@ -25,9 +25,15 @@ through: pass it as `crawl()`'s start to walk from every entry point.
 
 A package export counts when the function is exported, directly or re-exported, from a module
 the package's `exports` points at (without `exports`: `main`, `module`, `types` or `source`).
+TypeScript follows `export * from` through barrel files, excluding ambiguous names and defaults
+not explicitly forwarded. On an unbuilt checkout, `rootDir` and `outDir` in `tsconfig.json`
+or `tsconfig.dist.json` can map a target such as `distribution/index.js` to `source/index.ts`.
+Wildcard subpaths such as `"./utils/*": "./dist/utils/*.js"` also match source files that
+haven't been built yet. More specific export entries, including exclusions, take precedence.
 
-Route handlers, tasks and other functions a framework calls are entry points only when you
-declare them, as `rules`:
+Python has built-in rules for some frameworks. For example, `entryPoints("python")` finds
+Flask route decorators on an app or blueprint, whether Flask is installed or its source is
+part of the workspace. For other conventions, declare your own `rules`:
 
 ```ts
 const outside = entryPoints("typescript", {

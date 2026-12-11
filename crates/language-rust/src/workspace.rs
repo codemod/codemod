@@ -2,7 +2,7 @@
 //! project (or, without one, from the `.rs` files as standalone files), with
 //! file texts kept in step with what the codemod sees.
 
-use crate::cfg_views::ConditionalFile;
+use crate::{cfg_views::ConditionalFile, macro_expansions};
 use parking_lot::{Mutex, RwLock};
 use ra_ap_ide::{AnalysisHost, FileId};
 use ra_ap_ide_db::{base_db::SourceDatabase, RootDatabase};
@@ -46,6 +46,7 @@ pub(crate) struct RaWorkspace {
     local: RwLock<Vec<PathBuf>>,
     project: Option<(ProjectWorkspace, LoadedAs)>,
     conditional: Mutex<Option<Arc<Vec<Self>>>>,
+    macro_references: Mutex<Option<Arc<macro_expansions::ReferenceIndex>>>,
     /// Working texts, to replay into a newly constructed conditional view.
     updates: RwLock<FxHashMap<PathBuf, Arc<str>>>,
 }
@@ -276,6 +277,7 @@ impl RaWorkspace {
             local: RwLock::new(local),
             project: None,
             conditional: Mutex::new(None),
+            macro_references: Mutex::new(None),
             updates: RwLock::default(),
         }
     }
@@ -381,6 +383,13 @@ impl RaWorkspace {
         self.by_id.read().get(&file_id).cloned()
     }
 
+    pub(crate) fn macro_references(&self) -> Arc<macro_expansions::ReferenceIndex> {
+        let mut cached = self.macro_references.lock();
+        Arc::clone(cached.get_or_insert_with(|| {
+            Arc::new(self.with_db(|db| macro_expansions::references(db, self)))
+        }))
+    }
+
     /// The workspace's own `.rs` files that rust-analyzer knows.
     pub(crate) fn local_files(&self) -> Vec<PathBuf> {
         self.local.read().clone()
@@ -408,6 +417,7 @@ impl RaWorkspace {
         if self.text(path).is_some_and(|old| &*old == text) {
             return;
         }
+        let mut macro_references = self.macro_references.lock();
         let mut change = ra_ap_hir::ChangeWithProcMacros::default();
         change.change_file(file_id, Some(text.to_string()));
         self.host.lock().apply_change(change);
@@ -415,6 +425,7 @@ impl RaWorkspace {
             .write()
             .insert(path.to_path_buf(), Arc::from(text));
         *conditional = None;
+        *macro_references = None;
     }
 
     /// Make rust-analyzer see the disk again for every file of the workspace

@@ -635,6 +635,54 @@ pub fn report(cart: &Cart) {
 }
 
 #[test]
+fn calls_in_macro_bodies_are_attributed_to_the_invocation() {
+    let source = "src/lib.rs";
+    let shop = Project::new(&[(
+        source,
+        r#"fn helper() {}
+struct Cart;
+impl Cart { fn run(&self) {} }
+macro_rules! inner { ($cart:expr) => {{ helper(); $cart.run(); }}; }
+macro_rules! outer { ($cart:expr) => { inner!($cart) }; }
+fn via_macro(cart: Cart) { outer!(cart); }
+fn direct() { helper(); }
+"#,
+    )]);
+    assert_eq!(
+        shop.callers(source, "helper"),
+        [
+            "src/lib.rs:fn direct() (direct)",
+            "src/lib.rs:fn via_macro(cart: Cart) (direct)",
+        ]
+    );
+    assert_eq!(
+        shop.callees(source, "via_macro"),
+        [
+            "src/lib.rs:fn helper() (direct)",
+            "src/lib.rs:fn run(&self) (method)",
+        ]
+    );
+
+    use language_core::{CallGraphDirection, CallGraphOptions, SemanticProvider};
+    let compat =
+        language_rust::RaSemanticProvider::workspace_scope(shop.path("")).with_2_1_resolution(true);
+    let callers = compat
+        .get_call_graph(
+            &shop.path(source),
+            shop.range(source, "helper"),
+            CallGraphOptions {
+                direction: CallGraphDirection::Callers,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        callers.files.iter().map(|f| f.entries.len()).sum::<usize>(),
+        1
+    );
+}
+
+#[test]
 fn a_method_call_lands_on_the_impl_method() {
     let shop = Project::new(&[(
         "src/lib.rs",

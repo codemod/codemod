@@ -102,6 +102,10 @@ pub trait FlowHost: Sync {
     fn parameter_inputs(&self) -> bool {
         false
     }
+    /// Whether to specialize a parameter-guarded return for a known argument.
+    fn refine_guarded_returns(&self) -> bool {
+        false
+    }
     /// Workspace field sites, for providers that resolve field declarations.
     fn field_index(&self) -> Option<&crate::FieldIndexSlot> {
         None
@@ -1324,7 +1328,7 @@ fn returned_origins(
         }
     };
     for invocation in targets {
-        let (target_path, target, _, _, _) = &invocation;
+        let (target_path, target, _, bound, argument_mode) = &invocation;
         let Some(target_flow) = host.flow(target_path) else {
             continue;
         };
@@ -1337,6 +1341,25 @@ fn returned_origins(
             .filter(|(_, edge)| *edge == FlowEdgeKind::Return)
             .map(|(value, _)| *value)
             .collect();
+        if host.refine_guarded_returns()
+            && *argument_mode == ArgumentMode::Direct
+            && bound.args.as_ref().is_some_and(Vec::is_empty)
+            && call.arg_names.is_empty()
+        {
+            if let Some(guard) = target_flow.guarded_returns.get(&function_node) {
+                let truthy = match call.args.get(guard.parameter) {
+                    Some(argument) => flow.argument_truthiness.get(argument).copied(),
+                    None => Some(false), // an omitted, non-defaulted parameter is undefined
+                };
+                if let Some(truthy) = truthy {
+                    for value in &mut returned {
+                        if *value == guard.expression {
+                            *value = if truthy { guard.yes } else { guard.no };
+                        }
+                    }
+                }
+            }
+        }
         // `def get_repo() -> Repo`: what the declared return type may be.
         if let Some(&declared) = target_flow.annotations.get(&function_node) {
             returned.push(declared);

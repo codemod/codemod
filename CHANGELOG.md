@@ -14,6 +14,18 @@ All notable changes to this project will be documented in this file.
 - *(ai)* `codemod ai` adds Codemod's hosted MCP server (`https://app.codemod.com/api/v1/mcp`) in each agent's own format instead of a pinned local `npx codemod@<version> mcp`; an entry an earlier `codemod ai` wrote is replaced, any other is left with a note.
 - *(ai)* The update check runs `npx -y codemod@latest`; unchanged files `codemod ai` wrote are replaced without `--force`.
 - *(ai)* `sdk-migration` is opt-in (`--sdk-migration`), `AGENTS.md`/`CLAUDE.md` sections are asked for (`--agents-md`), Cursor's hook uses a project-relative path, and a skill `codemod ai` didn't install only warns instead of failing with `E_SKILL_INVALID`.
+- *(semantic)* Rust `references` includes the written name of a function or method in an expanded declarative macro template, once per source location.
+- *(semantic)* TypeScript `callGraph` excludes impossible branches of a conditional function return when the argument's truthiness is known.
+- *(semantic)* TypeScript symbol definitions resolve members of namespace imports (`ns.fn`) through their module's exports.
+- *(semantic)* TypeScript `entryPoints` expands wildcard package subpaths that point at build outputs and honors more specific export entries.
+- *(semantic)* TypeScript maps package build outputs to sources using `rootDir` and `outDir` in `tsconfig.json` or `tsconfig.dist.json`.
+- *(semantic)* TypeScript `entryPoints` follows `export * from` through package barrels, skipping ambiguous names and default exports that aren't explicitly forwarded.
+- *(semantic)* Python `entryPoints` recognizes Flask routes when the framework is defined in the workspace, as well as when it's installed.
+- *(semantic)* Python `callGraph` can resolve a method on a later base of an annotated proxy type, even with a mixin listed first.
+- *(semantic)* Python `dataflow().sources` includes possible local reassignments inside `if` branches, alongside a parameter or earlier binding.
+- *(semantic)* Python workspace definitions and references resolve absolute imports of packages under `src/` under the same name as relative imports.
+- *(semantic)* Rust `callGraph` includes function and method calls from declarative macro expansions, with the macro invocation as the call site.
+- *(semantic)* Rust `join` no longer matches a resolved name to an unresolved same-named capture (for example, a function in an inactive or orphaned module). Use `by: "text"` for name-only matching.
 - *(semantic)* Rust `join` with `anchor: "function"` starts (or ends) at the `fn` or closure around the match; it used to return no edges.
 - *(semantic)* Python `definition` and `references` resolve instance methods on same-file class factory results (`s = Svc.make(1); s.run()`) when the class method directly returns `cls(...)` or `Self(...)`.
 - *(semantic)* Python `entryPoints` finds FastAPI routes on a router made from a workspace subclass of `APIRouter` (`class UserRouter(APIRouter)`, then `@router.get(...)`), through any depth of subclasses.

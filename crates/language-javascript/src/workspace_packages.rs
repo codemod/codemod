@@ -159,7 +159,12 @@ fn glob_match(pattern: &str, name: &str) -> bool {
 /// points at, then the same path under `src/` when it points at build
 /// output (`dist/`, `lib/`, …) that may not exist yet, then `src/index` and
 /// `index`.
-pub(crate) fn entry_candidates(dir: &Path, subpath: &str, read: ReadFile<'_>) -> Vec<String> {
+pub(crate) fn entry_candidates(
+    dir: &Path,
+    subpath: &str,
+    read: ReadFile<'_>,
+    layout: Option<&BuildLayout>,
+) -> Vec<String> {
     let manifest = read(&dir.join("package.json"))
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
     let mut targets: Vec<String> = Vec::new();
@@ -206,7 +211,9 @@ pub(crate) fn entry_candidates(dir: &Path, subpath: &str, read: ReadFile<'_>) ->
     for target in &targets {
         let plain = strip_extension(target.trim_start_matches("./"));
         push(plain.clone());
-        push(source_twin(&plain));
+        if let Some(source) = source_of_build_target(dir, target, layout) {
+            push(source);
+        }
         if !subpath.is_empty() {
             push(format!("src/{plain}"));
         }
@@ -247,12 +254,87 @@ fn strip_extension(path: &str) -> String {
     path.to_string()
 }
 
-/// Where a `package.json` target in build output (`./dist/index.js`)
-/// usually comes from (`src/index`, without an extension), if it is in a
-/// build directory.
-pub(crate) fn source_of_build_target(target: &str) -> Option<String> {
-    let twin = source_twin(&strip_extension(target.trim_start_matches("./")));
+/// Explicit output-to-source directory pairs, relative to the package.
+#[derive(Clone, Default)]
+pub(crate) struct BuildLayout(Vec<(PathBuf, PathBuf)>);
+
+impl BuildLayout {
+    pub(crate) fn read(dir: &Path, read: ReadFile<'_>) -> Self {
+        let mut pairs = Vec::new();
+        // A package may keep its emit options in a separate build config
+        // (e.g. ky's tsconfig.dist.json) rather than its editor config.
+        for file in ["tsconfig.json", "tsconfig.dist.json"] {
+            let Some(text) = read(&dir.join(file)) else {
+                continue;
+            };
+            let Ok(Some(config)) = jsonc_parser::parse_to_serde_value(
+                text.trim_start_matches('\u{feff}'),
+                &jsonc_parser::ParseOptions::default(),
+            ) else {
+                continue;
+            };
+            let options = &config["compilerOptions"];
+            let (Some(root), Some(out)) = (options["rootDir"].as_str(), options["outDir"].as_str())
+            else {
+                continue;
+            };
+            let root = normalize_lexically(&dir.join(root));
+            let out = normalize_lexically(&dir.join(out));
+            if root != out && root.starts_with(dir) && out.starts_with(dir) {
+                pairs.push((out, root));
+            }
+        }
+        Self(pairs)
+    }
+
+    fn source_target(&self, dir: &Path, target: &str) -> Option<String> {
+        let target = normalize_lexically(&dir.join(target));
+        self.0.iter().find_map(|(out, root)| {
+            let rest = target.strip_prefix(out).ok()?;
+            let source = root.join(rest);
+            Some(source.strip_prefix(dir).ok()?.to_str()?.replace('\\', "/"))
+        })
+    }
+}
+
+/// Where a build target comes from (relative to the package), first using
+/// an explicit TypeScript layout and otherwise the conventional folders.
+pub(crate) fn source_of_build_target(
+    dir: &Path,
+    target: &str,
+    layout: Option<&BuildLayout>,
+) -> Option<String> {
+    source_target(dir, target, layout).map(|source| strip_extension(&source))
+}
+
+/// Like `source_of_build_target`, but leaves the extension in place for
+/// matching wildcard patterns against the emitted forms of a source file.
+pub(crate) fn source_target(
+    dir: &Path,
+    target: &str,
+    layout: Option<&BuildLayout>,
+) -> Option<String> {
+    let target = target.trim_start_matches("./");
+    if let Some(source) = layout.and_then(|layout| layout.source_target(dir, target)) {
+        return Some(source);
+    }
+    let twin = source_twin(target);
     (!twin.is_empty()).then_some(twin)
+}
+
+/// Normalize a path or export pattern without consulting the filesystem.
+pub(crate) fn normalize_lexically(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 /// `dist/index` -> `src/index`: where build output usually comes from.
@@ -350,11 +432,11 @@ mod tests {
         )]);
         let read = |p: &Path| files.get(p).cloned();
         assert_eq!(
-            entry_candidates(Path::new("/p"), "", &read),
+            entry_candidates(Path::new("/p"), "", &read, None),
             ["dist/esm/index", "src/index", "dist/index", "index"]
         );
         assert_eq!(
-            entry_candidates(Path::new("/p"), "button", &read),
+            entry_candidates(Path::new("/p"), "button", &read, None),
             ["dist/button", "src/button", "src/dist/button", "button"]
         );
         assert!(glob_match("ui-*", "ui-kit"));

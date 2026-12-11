@@ -75,11 +75,13 @@ variable), that means the same declaration, so two files that each register thei
 don't get crossed; where either doesn't (a string like an event name, a property the analysis can't
 follow), it means the same text. Results get more precise with [types](/community/jssg/semantic/types#the-typescript-7-checker)
 on: a tRPC client's `trpc.user.getUser` resolves only through the checker, so without it procedures
-join by name. To choose, pass `by`:
+join by name. In Rust, the default only falls back to text when **neither** capture resolves. A
+resolved function therefore won't join to an unrelated name in a disabled module or a file outside
+the crate. To choose, pass `by`:
 
 | `by` | Joins when |
 | --- | --- |
-| (left out) | Both resolve to the same declaration; otherwise the text is equal |
+| (left out) | Both resolve to the same declaration, or the text is equal and resolution failed for either capture (both in Rust) |
 | `"text"` | The text is equal |
 | `symbols("typescript").definition`, or any lookup | Both resolve, through it, to the same node; the rest are dropped |
 

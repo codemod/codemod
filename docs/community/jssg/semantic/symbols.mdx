@@ -47,6 +47,8 @@ covers private members (`this.#value`), `accessor` fields and TypeScript paramet
 (`constructor(private value: number)`). A getter and setter pair, or a method's overloads, count
 as one member. A member overridden in a subclass is a separate declaration. An access whose
 receiver can't be resolved, such as `x.value` on an `any`, is never matched by name.
+For a namespace import such as `import * as ns from "./api"`, `definition.get()` on `ns.fn`
+follows that module's exports and re-exports to the declaration of `fn`.
 
 Without `types`, a member of a call's result is also found from what the callee is declared to
 return: a return type, a callable interface, a method returning `this`, or a `declare class`.
@@ -167,12 +169,15 @@ too, and a rename that replaces every reference renames the property with it.
 </Note>
 
 **Python.** Use `symbols("python")`. Definitions and references work the same way, with the
-same edge shape. In workspace scope they resolve across modules. References to a static method
+same edge shape. In workspace scope they resolve across modules, including absolute imports like
+`from pkg.util import helper` when the package lives under `src/pkg`. References to a static method
 include calls through `self` when the call graph resolves them to that method.
 
 **Rust.** Use `symbols("rust")`. In workspace scope the Cargo workspace is loaded, so a name
 resolves across modules and crates (`use crate::tax::vat`, a dependency's item), and
-`references` includes the `use` items that import it. When you query a method call such as
+`references` includes the `use` items that import it. For calls contributed by expanded
+declarative macros, references point to the written name in the macro template, not each
+invocation. When you query a method call such as
 `key.sign(msg)`, the lookup uses `sign`, not `key`. A trait-dispatched call can resolve to the
 trait declaration, including when the receiver's type is an alias for an associated type.
 Use `callGraph("rust")` to find possible implementation bodies, including candidates

@@ -61,6 +61,7 @@ fn shop() -> Harness {
     );
     h.write("src/lib.rs", LIB);
     h.write("src/tax.rs", TAX);
+    h.write("src/orphan.rs", "fn vat(amount: u32) -> u32 { amount }");
     h
 }
 
@@ -139,6 +140,20 @@ test("join links a call to its function through the definition", { file: "src/li
     [...linked.entries()].map(([call, edges]) => call.text() + " -> " + edges.map((e) => where(e.node).split(" {")[0]).join(", ")),
     ["vat(10) -> src/tax.rs pub fn vat(amount: u32) -> u32", "vat(1) -> src/tax.rs pub fn vat(amount: u32) -> u32"],
   );
+});
+
+test("Rust join does not link a resolved name to an orphan declaration", { file: "src/lib.rs" }, () => {
+  const spec = {
+    language: "rust",
+    from: { find: "$F($$ARGS)", on: "$F" },
+    to: { find: { rule: { kind: "function_item", has: { field: "name", pattern: "$F" } } }, on: "$F" },
+  };
+  const paths = (lookup) => [...lookup.entries()]
+    .filter(([call]) => call.text() === "vat(10)")
+    .flatMap(([, edges]) => edges.map((e) => where(e.node).split(" ")[0]))
+    .sort();
+  expect(paths(join(spec)), ["src/tax.rs"]);
+  expect(paths(join({ ...spec, by: "text" })), ["src/orphan.rs", "src/tax.rs"]);
 });
 
 test("join anchored on the function starts at the function around the call", { file: "src/lib.rs" }, () => {
@@ -311,6 +326,7 @@ cases! {
     types_are_what_rust_analyzer_infers => "types are what rust-analyzer infers",
     entry_points_are_the_public_api_of_the_library_with_its_path => "entry points are the public api of the library with its path",
     join_links_a_call_to_its_function_through_the_definition => "join links a call to its function through the definition",
+    rust_join_does_not_link_a_resolved_name_to_an_orphan_declaration => "Rust join does not link a resolved name to an orphan declaration",
     join_anchored_on_the_function_starts_at_the_function_around_the_call => "join anchored on the function starts at the function around the call",
     crawling_callees_from_the_entry_points_leaves_out_dead_code => "crawling callees from the entry points leaves out dead code",
 }

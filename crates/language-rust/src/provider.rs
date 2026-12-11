@@ -51,6 +51,12 @@ impl RaSemanticProvider {
         }
     }
 
+    /// Keep pre-2.2 call graph behavior in compatibility mode.
+    pub fn with_2_1_resolution(mut self, enabled: bool) -> Self {
+        self.flow.resolution_2_1 = enabled;
+        self
+    }
+
     pub fn clear_cache(&self) {
         self.flow.clear();
     }
@@ -93,7 +99,9 @@ impl SemanticProvider for RaSemanticProvider {
         file_path: &Path,
         range: ByteRange,
     ) -> SemanticResult<ReferencesResult> {
-        self.ask(file_path, |ws, path| symbols::references(ws, path, range))
+        self.ask(file_path, |ws, path| {
+            symbols::references(ws, path, range, self.flow.resolution_2_1)
+        })
     }
 
     fn get_type(&self, file_path: &Path, range: ByteRange) -> SemanticResult<Option<String>> {

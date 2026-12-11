@@ -15,6 +15,7 @@ pub(crate) mod frameworks;
 mod packaging;
 mod summary;
 
+use crate::flow_host::PyFlow;
 use frameworks::{Framework, Join, Label, Marker, Method, FRAMEWORKS};
 use language_core::{EntryPoint, FileSnapshot};
 use language_flow::query::FlowHost;
@@ -63,7 +64,7 @@ impl BuiltinEntryPoints {
     /// The built-in entry points of function `function` of `path`.
     pub fn of(
         &self,
-        host: &dyn FlowHost,
+        host: &PyFlow,
         root: Option<&Path>,
         path: &Path,
         flow: &FileFlow,
@@ -83,7 +84,7 @@ impl BuiltinEntryPoints {
             .unwrap_or_default()
     }
 
-    fn index(&self, host: &dyn FlowHost, root: Option<&Path>) -> Arc<Index> {
+    fn index(&self, host: &PyFlow, root: Option<&Path>) -> Arc<Index> {
         if let Some(index) = self.index.read().clone() {
             return index;
         }
@@ -159,7 +160,7 @@ const DEPTH: u32 = 24;
 
 struct Build<'a> {
     owner: &'a BuiltinEntryPoints,
-    host: &'a dyn FlowHost,
+    host: &'a PyFlow,
     root: Option<PathBuf>,
     files: Vec<PathBuf>,
     modules: RefCell<HashMap<(PathBuf, String), Option<PathBuf>>>,
@@ -168,7 +169,7 @@ struct Build<'a> {
 }
 
 impl<'a> Build<'a> {
-    fn new(owner: &'a BuiltinEntryPoints, host: &'a dyn FlowHost, root: Option<&Path>) -> Self {
+    fn new(owner: &'a BuiltinEntryPoints, host: &'a PyFlow, root: Option<&Path>) -> Self {
         Build {
             owner,
             host,
@@ -505,9 +506,10 @@ impl<'a> Build<'a> {
         found
     }
 
-    /// Every class the workspace class inherits from that is outside the
-    /// workspace, fully qualified.
-    fn external_bases(&self, path: &Path, class: usize) -> Vec<String> {
+    /// Fully qualified bases of a workspace class. For framework
+    /// constructors, also consider the class itself and its workspace bases
+    /// when they are importable under a known framework module.
+    fn class_names(&self, path: &Path, class: usize, include_workspace: bool) -> Vec<String> {
         let mut found = Vec::new();
         let mut seen = HashSet::new();
         let mut stack = vec![(path.to_path_buf(), class)];
@@ -519,6 +521,17 @@ impl<'a> Build<'a> {
                 continue;
             };
             let def = &summary.defs[class];
+            if include_workspace && def.is_class && def.scope == 0 {
+                if let Some(root) = &self.root {
+                    // A nested app's private flask.py isn't the workspace's
+                    // importable flask package.
+                    let module = self.module_name(&path);
+                    let probe = root.join("__codemod_probe__.py");
+                    if self.module_path(&probe, &module).as_deref() == Some(path.as_path()) {
+                        found.push(format!("{module}.{}", def.name));
+                    }
+                }
+            }
             for base in &def.bases {
                 match self.resolve(&path, def.scope, base, 0) {
                     Val::External(name) => found.push(name),
@@ -531,7 +544,7 @@ impl<'a> Build<'a> {
     }
 
     fn inherits(&self, path: &Path, class: usize, prefixes: &[&str]) -> bool {
-        self.external_bases(path, class)
+        self.class_names(path, class, false)
             .iter()
             .any(|name| prefixes.iter().any(|p| name.starts_with(p)))
     }
@@ -573,7 +586,9 @@ impl<'a> Build<'a> {
                     // inherits from it: `class MyRouter(APIRouter)`.
                     let constructors = match self.resolve(&path, scope_index, func, 0) {
                         Val::External(name) => vec![name],
-                        Val::Def(class_path, class) => self.external_bases(&class_path, class),
+                        Val::Def(class_path, class) => {
+                            self.class_names(&class_path, class, !self.host.resolution_2_1)
+                        }
                         _ => continue,
                     };
                     for framework in FRAMEWORKS {

@@ -100,8 +100,15 @@ const TASK_CALLS: &[&str] = &["delay", "apply_async", "apply"];
 
 /// Parse a module and collect its value-flow facts.
 pub fn build_file_flow(content: &str) -> Result<FileFlow, String> {
+    build_file_flow_with_resolution(content, false)
+}
+
+pub(crate) fn build_file_flow_with_resolution(
+    content: &str,
+    resolution_2_1: bool,
+) -> Result<FileFlow, String> {
     let parsed = ruff_python_parser::parse_module(content).map_err(|e| e.to_string())?;
-    let mut builder = Builder::new(content);
+    let mut builder = Builder::new(content, resolution_2_1);
     builder.module(&parsed.syntax().body);
     Ok(builder.finish())
 }
@@ -153,10 +160,16 @@ struct Builder<'s> {
     straight_line: bool,
     /// The assignment being bound replaces the name's value from here on.
     rebinding: bool,
+    resolution_2_1: bool,
+    /// The scope in whose if arm we are walking; nested definitions have
+    /// their own assignments.
+    if_scope: Option<usize>,
+    /// The writes that may reach a read alongside its base binding.
+    branch_writes: FxHashMap<u32, Vec<u32>>,
 }
 
 impl<'s> Builder<'s> {
-    fn new(source: &'s str) -> Self {
+    fn new(source: &'s str, resolution_2_1: bool) -> Self {
         Builder {
             source,
             flow: FileFlow {
@@ -171,6 +184,9 @@ impl<'s> Builder<'s> {
             self_bindings: FxHashSet::default(),
             straight_line: false,
             rebinding: false,
+            resolution_2_1,
+            if_scope: None,
+            branch_writes: FxHashMap::default(),
         }
     }
 
@@ -543,16 +559,7 @@ impl<'s> Builder<'s> {
                 self.statements(&while_stmt.body);
                 self.statements(&while_stmt.orelse);
             }
-            Stmt::If(if_stmt) => {
-                self.expr(&if_stmt.test);
-                self.statements(&if_stmt.body);
-                for clause in &if_stmt.elif_else_clauses {
-                    if let Some(test) = &clause.test {
-                        self.expr(test);
-                    }
-                    self.statements(&clause.body);
-                }
-            }
+            Stmt::If(if_stmt) => self.if_statement(if_stmt),
             Stmt::With(with) => {
                 for item in &with.items {
                     let context = self.expr(&item.context_expr);
@@ -606,6 +613,50 @@ impl<'s> Builder<'s> {
             Stmt::Pass(_) | Stmt::Break(_) | Stmt::Continue(_) => {}
             Stmt::IpyEscapeCommand(_) => {}
         }
+    }
+
+    fn if_statement(&mut self, stmt: &ast::StmtIf) {
+        self.expr(&stmt.test);
+        if self.resolution_2_1
+            || !self
+                .scopes
+                .last()
+                .is_some_and(|scope| scope.kind == ScopeKind::Function)
+        {
+            self.statements(&stmt.body);
+            for clause in &stmt.elif_else_clauses {
+                if let Some(test) = &clause.test {
+                    self.expr(test);
+                }
+                self.statements(&clause.body);
+            }
+            return;
+        }
+
+        // Walk each arm from the same set of conditional writes. An else
+        // read must not see a write from the if arm, nor vice versa. The
+        // base binding conservatively reaches the join too.
+        let outer_scope = self.if_scope.replace(self.scopes.len());
+        let incoming = self.branch_writes.clone();
+        self.statements(&stmt.body);
+        let mut outgoing = std::mem::replace(&mut self.branch_writes, incoming.clone());
+        for clause in &stmt.elif_else_clauses {
+            if let Some(test) = &clause.test {
+                self.expr(test);
+            }
+            self.statements(&clause.body);
+            let arm = std::mem::replace(&mut self.branch_writes, incoming.clone());
+            for (binding, writes) in arm {
+                let entry = outgoing.entry(binding).or_default();
+                for write in writes {
+                    if !entry.contains(&write) {
+                        entry.push(write);
+                    }
+                }
+            }
+        }
+        self.branch_writes = outgoing;
+        self.if_scope = outer_scope;
     }
 
     fn declare_type(&mut self, node: u32, declared: Option<u32>, text: &str) {
@@ -733,7 +784,14 @@ impl<'s> Builder<'s> {
                         None,
                     );
                     if self.replaces_value(name.id.as_str()) {
+                        self.branch_writes.remove(&binding);
                         binding = self.new_version(name);
+                    } else if self.if_scope == Some(self.scopes.len())
+                        && self.versionable(name.id.as_str())
+                    {
+                        let write = self.assignment_node(name);
+                        self.branch_writes.entry(binding).or_default().push(write);
+                        binding = write;
                     }
                 }
                 self.edge(value, binding, kind);
@@ -984,10 +1042,12 @@ impl<'s> Builder<'s> {
         self.declare_block(&function.body);
         let captured = captured_names(&function.body);
         self.scopes.last_mut().expect("a scope").captured = captured;
+        let outer_writes = std::mem::take(&mut self.branch_writes);
         for statement in &function.body {
             self.straight_line = true;
             self.statement(statement);
         }
+        self.branch_writes = outer_writes;
         self.straight_line = false;
         self.scopes.pop();
     }
@@ -1006,14 +1066,23 @@ impl<'s> Builder<'s> {
             self.expr(&decorator.expression);
         }
         if let Some(arguments) = &class.arguments {
-            let mut first = true;
-            for base in arguments.args.iter() {
-                let base_node = self.expr(base);
-                // Multiple inheritance: the first base is the one followed.
-                if first {
-                    self.flow.class_extends.insert(node, base_node);
-                    first = false;
+            let bases: Vec<_> = arguments.args.iter().map(|base| self.expr(base)).collect();
+            let parents = match bases.as_slice() {
+                [] => None,
+                [first, ..] if self.resolution_2_1 || bases.len() == 1 => Some(*first),
+                _ => {
+                    // The shared flow graph traces one extends value. Give
+                    // that value every base as an origin, so a method on
+                    // a later base can be found even behind a mixin.
+                    let parents = self.node(arguments.range());
+                    for base in bases.into_iter().rev() {
+                        self.edge(base, parents, FlowEdgeKind::Alias);
+                    }
+                    Some(parents)
                 }
+            };
+            if let Some(parents) = parents {
+                self.flow.class_extends.insert(node, parents);
             }
             for keyword in arguments.keywords.iter() {
                 if let Some(name) = &keyword.arg {
@@ -1041,6 +1110,11 @@ impl<'s> Builder<'s> {
                 match self.resolve(name.id.as_str()) {
                     Some(binding) if binding != index => {
                         self.edge(binding, index, FlowEdgeKind::Read);
+                        if let Some(writes) = self.branch_writes.get(&binding).cloned() {
+                            for write in writes {
+                                self.edge(write, index, FlowEdgeKind::Read);
+                            }
+                        }
                         let kind = if self.self_bindings.contains(&binding) {
                             FlowNodeKind::This
                         } else {
@@ -1294,25 +1368,32 @@ impl<'s> Builder<'s> {
     /// later read: it runs once, in order, in the function that owns the
     /// name, and nothing that could run later reads the name.
     fn replaces_value(&self, name: &str) -> bool {
-        let Some(scope) = self.scopes.last() else {
-            return false;
-        };
-        self.rebinding
-            && scope.kind == ScopeKind::Function
-            && scope.names.contains_key(name)
-            && !scope.captured.contains(name)
-            && !scope.globals.contains(name)
+        self.rebinding && self.versionable(name)
+    }
+
+    fn versionable(&self, name: &str) -> bool {
+        self.scopes.last().is_some_and(|scope| {
+            scope.kind == ScopeKind::Function
+                && scope.names.contains_key(name)
+                && !scope.captured.contains(name)
+                && !scope.globals.contains(name)
+        })
     }
 
     /// A fresh binding of `name` at this assignment: later reads see it,
     /// not the values assigned before.
     fn new_version(&mut self, name: &ast::ExprName) -> u32 {
+        let binding = self.assignment_node(name);
+        let scope = self.scopes.last_mut().expect("a scope");
+        scope.names.insert(name.id.to_string(), binding);
+        binding
+    }
+
+    fn assignment_node(&mut self, name: &ast::ExprName) -> u32 {
         let binding = self.describe(name.range, FlowNodeKind::Variable, Some(name.id.as_str()));
         let node = &mut self.flow.nodes[binding as usize];
         node.kind = FlowNodeKind::Variable;
         node.binding = true;
-        let scope = self.scopes.last_mut().expect("a scope");
-        scope.names.insert(name.id.to_string(), binding);
         binding
     }
 
@@ -1995,12 +2076,10 @@ mod tests {
             .find(|c| &*c.callee_text == callee)
             .unwrap();
         let read = call.args[0] as usize;
-        let (binding, _) = flow.in_edges[read]
+        flow.in_edges[read]
             .iter()
-            .find(|(_, edge)| *edge == FlowEdgeKind::Read)
-            .unwrap();
-        flow.in_edges[*binding as usize]
-            .iter()
+            .filter(|(_, edge)| *edge == FlowEdgeKind::Read)
+            .flat_map(|(binding, _)| &flow.in_edges[*binding as usize])
             .map(|(from, _)| flow.nodes[*from as usize].range)
             .map(|r| source[r.start as usize..r.end as usize].to_string())
             .collect()
@@ -2024,6 +2103,42 @@ mod tests {
             values_read_by(&flow, source, "cursor.execute"),
             vec!["request.GET[\"q\"]", "clean(q)"]
         );
+    }
+
+    #[test]
+    fn one_hop_sources_include_the_parameter_and_conditional_write() {
+        use crate::flow_host::PyFlow;
+        use language_core::{FlowDirection, FlowOptions};
+        use std::path::Path;
+
+        let source = "def pick(x=None):\n    if x is None:\n        x = compute()\n    else:\n        report(x)\n    return x\n";
+        let path = Path::new("app.py");
+        let sources_at = |context: &str, resolution_2_1| {
+            let mut flow = PyFlow::new(None);
+            flow.resolution_2_1 = resolution_2_1;
+            let start = (source.find(context).unwrap() + context.rfind('x').unwrap()) as u32;
+            flow.data_flow(
+                path,
+                source,
+                ByteRange::new(start, start + 1),
+                FlowOptions {
+                    direction: FlowDirection::Backward,
+                    one_hop: true,
+                    ..FlowOptions::default()
+                },
+            )
+            .unwrap()
+            .files
+            .into_iter()
+            .flat_map(|f| f.steps)
+            .map(|s| s.range.start)
+            .collect::<Vec<_>>()
+        };
+        let param = source.find("x=None").unwrap() as u32;
+        let write = source.find("x = compute()").unwrap() as u32;
+        assert_eq!(sources_at("return x", false), [param, write]);
+        assert_eq!(sources_at("report(x)", false), [param]);
+        assert_eq!(sources_at("return x", true), [param]);
     }
 
     #[test]

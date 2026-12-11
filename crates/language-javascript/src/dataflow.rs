@@ -418,6 +418,23 @@ fn range_of(span: Span) -> ByteRange {
     ByteRange::new(span.start, span.end)
 }
 
+/// Literal truthiness only. Unknown values keep both conditional branches.
+fn argument_truthiness(expr: &Expression<'_>) -> Option<bool> {
+    Some(match expr.get_inner_expression() {
+        Expression::NullLiteral(_) => false,
+        Expression::BooleanLiteral(literal) => literal.value,
+        Expression::NumericLiteral(literal) => literal.value != 0.0,
+        Expression::StringLiteral(literal) => !literal.value.is_empty(),
+        Expression::ArrayExpression(_)
+        | Expression::ObjectExpression(_)
+        | Expression::ArrowFunctionExpression(_)
+        | Expression::FunctionExpression(_)
+        | Expression::ClassExpression(_)
+        | Expression::RegExpLiteral(_) => true,
+        _ => return None,
+    })
+}
+
 /// The module a type-position `import("m")` names, when the argument is a
 /// string literal. A template or a computed argument is not a module.
 fn string_type_specifier(argument: &TSType<'_>) -> Option<String> {
@@ -762,6 +779,14 @@ impl<'s, 'a> Builder<'s, 'a> {
                         _ => false,
                     };
                     self.flow.simple_returns.insert(flow_node, (value, r#async));
+                    let params = match node.kind() {
+                        AstKind::Function(f) => &*f.params,
+                        AstKind::ArrowFunctionExpression(f) => &*f.params,
+                        _ => unreachable!("only functions have a simple return"),
+                    };
+                    if !r#async {
+                        self.record_guarded_return(flow_node, value, params, returned);
+                    }
                 }
             }
             let name = named.as_ref().map(|(name, _)| self.intern(name));
@@ -828,6 +853,48 @@ impl<'s, 'a> Builder<'s, 'a> {
                 }
             }
         }
+    }
+
+    fn record_guarded_return(
+        &mut self,
+        function: u32,
+        expression: u32,
+        params: &FormalParameters<'a>,
+        returned: &Expression<'a>,
+    ) {
+        let Expression::ConditionalExpression(conditional) = returned.get_inner_expression() else {
+            return;
+        };
+        let Expression::Identifier(test) = conditional.test.get_inner_expression() else {
+            return;
+        };
+        let scoping = self.semantic.scoping();
+        let Some(symbol) = scoping.get_reference(test.reference_id()).symbol_id() else {
+            return;
+        };
+        if scoping
+            .get_resolved_reference_ids(symbol)
+            .iter()
+            .any(|id| scoping.get_reference(*id).is_write())
+        {
+            return;
+        }
+        let Some(parameter) = params.items.iter().position(|param| {
+            matches!(&param.pattern.kind, BindingPatternKind::BindingIdentifier(ident) if ident.symbol_id() == symbol)
+        }) else {
+            return;
+        };
+        let yes = self.node(conditional.consequent.span());
+        let no = self.node(conditional.alternate.span());
+        self.flow.guarded_returns.insert(
+            function,
+            GuardedReturn {
+                expression,
+                parameter,
+                yes,
+                no,
+            },
+        );
     }
 
     fn collect_bindings(&mut self) {
@@ -2016,7 +2083,11 @@ impl<'s, 'a> Builder<'s, 'a> {
             Box::default()
         };
         for argument in arguments {
-            args.push(self.node(argument.span()));
+            let arg_node = self.node(argument.span());
+            args.push(arg_node);
+            if let Some(truthy) = argument.as_expression().and_then(argument_truthiness) {
+                self.flow.argument_truthiness.insert(arg_node, truthy);
+            }
             let expression = match argument {
                 Argument::SpreadElement(spread) => Some(&spread.argument),
                 other => other.as_expression(),
