@@ -234,6 +234,10 @@ impl WorkspaceScopeAnalyzer {
         self.use_src_layout = !enabled;
     }
 
+    fn extended_symbols(&self) -> bool {
+        self.use_src_layout && !crate::factory::symbols_2_1()
+    }
+
     /// Get the workspace root.
     #[allow(dead_code)]
     pub fn workspace_root(&self) -> &Path {
@@ -291,7 +295,7 @@ impl WorkspaceScopeAnalyzer {
         if !current {
             self.see(path.to_path_buf(), content);
         }
-        let use_src_layout = self.use_src_layout && !crate::factory::symbols_2_1();
+        let use_src_layout = self.extended_symbols();
         let mut dbs = self.db.lock();
         let slot = &mut dbs[usize::from(use_src_layout)];
         if let Some(db) = slot.as_deref() {
@@ -323,7 +327,7 @@ impl WorkspaceScopeAnalyzer {
         path: &Path,
         content: &str,
         range: ByteRange,
-        _options: DefinitionOptions,
+        options: DefinitionOptions,
     ) -> PySemanticResult<Option<DefinitionResult>> {
         // Canonicalize the path to handle symlinks (e.g., /var -> /private/var on macOS)
         let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
@@ -338,34 +342,40 @@ impl WorkspaceScopeAnalyzer {
             })?;
 
         let offset = TextSize::from(range.start);
-        let result = crate::factory::definition(&db, file, offset);
+        let target = crate::factory::definition(&db, file, offset)
+            .and_then(|found| found.value.into_iter().next())
+            .map(|at| (at.file(), at.focus_range()))
+            .or_else(|| {
+                if !options.resolve_external || !self.extended_symbols() {
+                    return None;
+                }
+                crate::module_attributes::definition(&db, file, offset)
+            });
 
-        if let Some(ranged_targets) = result {
-            if let Some(target) = ranged_targets.value.into_iter().next() {
-                let target_path = target.file().path(&db);
-                let target_content = source_text(&db, target.file()).to_string();
-                let focus_range = text_range_to_byte_range(target.focus_range());
+        if let Some((file, range)) = target {
+            let target_path = file.path(&db);
+            let target_content = source_text(&db, file).to_string();
+            let focus_range = text_range_to_byte_range(range);
 
-                let name = target_content
-                    .get(focus_range.start as usize..focus_range.end as usize)
-                    .unwrap_or("")
-                    .to_string();
+            let name = target_content
+                .get(focus_range.start as usize..focus_range.end as usize)
+                .unwrap_or("")
+                .to_string();
 
-                let location = SymbolLocation::new(
-                    PathBuf::from(target_path.as_str()),
-                    focus_range,
-                    SymbolKind::Unknown,
-                    name,
-                );
+            let location = SymbolLocation::new(
+                PathBuf::from(target_path.as_str()),
+                focus_range,
+                SymbolKind::Unknown,
+                name,
+            );
 
-                let kind = if target_path.as_str() == path.to_string_lossy().as_ref() {
-                    DefinitionKind::Local
-                } else {
-                    DefinitionKind::External
-                };
+            let kind = if target_path.as_str() == path.to_string_lossy().as_ref() {
+                DefinitionKind::Local
+            } else {
+                DefinitionKind::External
+            };
 
-                return Ok(Some(DefinitionResult::new(location, target_content, kind)));
-            }
+            return Ok(Some(DefinitionResult::new(location, target_content, kind)));
         }
 
         Ok(None)
@@ -392,8 +402,33 @@ impl WorkspaceScopeAnalyzer {
         let offset = TextSize::from(range.start);
         let refs = crate::factory::references(&db, file, offset, |at| {
             let mut refs = references_through_aliases(&db, file, at);
-            if self.use_src_layout && !crate::factory::symbols_2_1() {
-                append_redundant_reexports(&db, file, at, &mut refs);
+            if !self.extended_symbols() {
+                return refs;
+            }
+            let target = match goto_definition(&db, file, at) {
+                Some(found) if (&found.value).into_iter().next().is_some() => {
+                    unique_target(found.value)
+                }
+                _ => {
+                    // A name on a rescued module attribute can seed the same
+                    // search as the symbol's declaration.
+                    let rescued = crate::module_attributes::definition(&db, file, at);
+                    if let Some((file, range)) = rescued {
+                        let refs = refs.get_or_insert_with(Vec::new);
+                        for found in references_through_aliases(&db, file, range.start())
+                            .into_iter()
+                            .flatten()
+                        {
+                            if !refs.contains(&found) {
+                                refs.push(found);
+                            }
+                        }
+                    }
+                    rescued
+                }
+            };
+            if let Some(target) = target {
+                append_missing_module_references(&db, target, &mut refs);
             }
             refs
         });
@@ -508,19 +543,12 @@ fn unique_target(targets: NavigationTargets) -> Option<(File, TextRange)> {
     targets.all(|at| at == first).then_some(first)
 }
 
-/// ty preserves aliases for reference searches. For `from m import x as x`
-/// that can hide both spellings at the re-export even when downstream reads
-/// resolve. Match the original name's *resolved target*, not its spelling.
-fn append_redundant_reexports(
+/// Look for module attributes and explicit re-exports missed by ty.
+fn append_missing_module_references(
     db: &PythonSemanticDb,
-    file: File,
-    at: TextSize,
+    target: (File, TextRange),
     refs: &mut Option<Vec<(File, TextRange)>>,
 ) {
-    let Some(target) = goto_definition(db, file, at).and_then(|found| unique_target(found.value))
-    else {
-        return;
-    };
     let text = source_text(db, target.0);
     let Some(name) = text
         .as_str()
@@ -537,7 +565,16 @@ fn append_redundant_reexports(
             continue;
         }
         let parsed = parsed_module(db, candidate).load(db);
-        for stmt in &parsed.syntax().body {
+        let module = parsed.syntax();
+        for range in crate::module_attributes::references(db, candidate, module, name, target) {
+            let refs = refs.get_or_insert_with(Vec::new);
+            if !refs.contains(&(candidate, range)) {
+                refs.push((candidate, range));
+            }
+        }
+        // For `from m import x as x`, ty's alias-preserving reference
+        // search can hide both spellings even when downstream reads resolve.
+        for stmt in &module.body {
             let Stmt::ImportFrom(import) = stmt else {
                 continue;
             };
