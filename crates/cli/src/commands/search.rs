@@ -11,9 +11,10 @@ use crate::suitability::{
 
 #[derive(Args, Debug)]
 pub struct Command {
-    /// Search query
-    #[arg(value_name = "QUERY")]
-    query: Option<String>,
+    /// Search query. Several words are joined into one query:
+    /// `codemod search legacy logger` searches for "legacy logger".
+    #[arg(value_name = "QUERY", num_args = 0..)]
+    query: Vec<String>,
 
     /// Filter by programming language
     #[arg(long)]
@@ -72,7 +73,7 @@ struct PackageOutput<'a> {
 
 pub async fn handler(args: &Command) -> Result<()> {
     let request = RegistrySearchRequest {
-        query: args.query.clone(),
+        query: joined_query(&args.query),
         language: args.language.clone(),
         framework: args.framework.clone(),
         category: args.category.clone(),
@@ -99,6 +100,17 @@ pub async fn handler(args: &Command) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// The words of the query as one string, or none when no words were given.
+fn joined_query(words: &[String]) -> Option<String> {
+    let query = words
+        .iter()
+        .map(|word| word.trim())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    (!query.is_empty()).then_some(query)
 }
 
 #[derive(Tabled)]
@@ -228,6 +240,55 @@ fn format_suffix(num: u32, divisor: f64, suffix: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use clap::Parser;
+
+    #[derive(Parser)]
+    struct Cli {
+        #[command(flatten)]
+        search: super::Command,
+    }
+
+    fn parse(args: &[&str]) -> super::Command {
+        Cli::try_parse_from(std::iter::once("search").chain(args.iter().copied()))
+            .expect("parses")
+            .search
+    }
+
+    #[test]
+    fn query_joins_every_word() {
+        let command = parse(&["legacy", "python", "logger"]);
+        assert_eq!(
+            super::joined_query(&command.query).as_deref(),
+            Some("legacy python logger")
+        );
+        let quoted = parse(&["django n+1"]);
+        assert_eq!(
+            super::joined_query(&quoted.query).as_deref(),
+            Some("django n+1")
+        );
+    }
+
+    #[test]
+    fn query_words_mix_with_options() {
+        let command = parse(&["--language", "python", "sql", "injection"]);
+        assert_eq!(command.language.as_deref(), Some("python"));
+        assert_eq!(
+            super::joined_query(&command.query).as_deref(),
+            Some("sql injection")
+        );
+        let after = parse(&["pydantic", "v2", "--format", "json"]);
+        assert_eq!(
+            super::joined_query(&after.query).as_deref(),
+            Some("pydantic v2")
+        );
+        assert!(matches!(after.format, super::OutputFormat::Json));
+    }
+
+    #[test]
+    fn no_query_words_is_no_query() {
+        assert_eq!(super::joined_query(&parse(&[]).query), None);
+    }
+
     #[test]
     fn table_shows_official_packages_by_their_short_name() {
         let none = |_: &str| false;

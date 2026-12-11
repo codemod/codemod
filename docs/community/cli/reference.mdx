@@ -1263,11 +1263,11 @@ npx codemod unpublish <PACKAGE> [options]
 Search for packages in the registry.
 
 ```bash
-npx codemod search [OPTIONS] [QUERY]
+npx codemod search [OPTIONS] [QUERY]...
 ```
 
-<ResponseField name="[QUERY]" type="string">
-  Search query
+<ResponseField name="[QUERY]..." type="string">
+  Search query. Several words are one query: `codemod search legacy logger` searches for "legacy logger". Connection errors, timeouts and 5xx answers are retried three times, as for package downloads.
 </ResponseField>
 
 <ResponseField name="--language <LANGUAGE>" type="string">
