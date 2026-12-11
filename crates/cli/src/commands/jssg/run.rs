@@ -23,7 +23,7 @@ use codemod_sandbox::utils::project_discovery::find_tsconfig;
 use codemod_telemetry::send_event::BaseEvent;
 use language_core::SemanticProvider;
 use log::{debug, error, warn};
-use semantic_factory::LazySemanticProvider;
+use semantic_factory::{LazySemanticProvider, SemanticConfig};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::{
@@ -197,11 +197,14 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
     let params = parse_params(args.params.as_deref().unwrap_or(&[]))
         .map_err(|e| anyhow::anyhow!("Failed to parse parameters: {}", e))?;
 
-    // Create semantic provider once, shared across all files
+    let compat_mode = super::compat_mode(args.compat.as_deref(), js_file_path);
+    // Create semantic provider once, shared across all files. 2.1
+    // compatibility mode resolves modules as 2.1 did.
     let semantic_provider: Option<Arc<dyn SemanticProvider>> =
         if let Some(workspace_root) = &args.semantic_workspace {
-            Some(Arc::new(LazySemanticProvider::workspace_scope(
-                workspace_root.clone(),
+            Some(Arc::new(LazySemanticProvider::new(
+                SemanticConfig::workspace_scope(workspace_root.clone())
+                    .with_2_1_resolution(compat_mode),
             )))
         } else {
             Some(Arc::new(LazySemanticProvider::file_scope()))
@@ -221,11 +224,9 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
         }
     }
 
-    let compat = super::compat_mode(args.compat.as_deref(), js_file_path).then(|| {
-        codemod_sandbox::ApiCompat {
-            workspace: args.semantic_workspace.is_some(),
-            root: None,
-        }
+    let compat = compat_mode.then(|| codemod_sandbox::ApiCompat {
+        workspace: args.semantic_workspace.is_some(),
+        root: None,
     });
     let capabilities_for_closure = config.capabilities.clone();
     let language: codemod_sandbox::CodemodLang = args

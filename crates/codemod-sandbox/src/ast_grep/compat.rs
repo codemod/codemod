@@ -9,7 +9,11 @@
 //! - writes and returned text aren't checked for new syntax errors;
 //! - nodes have `definition()` and `references()`, with 2.1's results,
 //!   answered by the provider calls `symbols(lang)` makes. `references()`
-//!   stays in the node's file unless the step asked for workspace analysis.
+//!   stays in the node's file unless the step asked for workspace analysis;
+//! - `root.write()` hands the provider the new text, so later lookups in the
+//!   step see it (2.2 answers about the step's start instead);
+//! - modules resolve as in 2.1, without `./a.js` → `a.ts` (the host builds
+//!   the provider with `SemanticConfig::with_2_1_resolution`).
 
 use rquickjs::{Ctx, Result};
 

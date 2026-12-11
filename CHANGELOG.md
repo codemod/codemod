@@ -15,6 +15,7 @@ All notable changes to this project will be documented in this file.
 - *(semantic)* Python `callGraph` marks built-in `@classmethod`, `@staticmethod`, and `@property` applications as `via: "decorator"`, not runtime callbacks. Crawls still see the decorator sites.
 - *(semantic)* Python `callGraph` connects a resolved instance property read (`s.size`) to its getter with `via: "getter"`, in both directions.
 - *(semantic)* Python `references` includes calls to a static method through `self` (`self.helper()`).
+- *(jssg)* 2.1 compatibility mode behaves as 2.1 for cross-file lookups: `root.write()` on a file `definition()`/`references()` found updates the semantic index, so later lookups in the step see it (a second write to the same file no longer overwrites the first), and modules resolve as in 2.1 (`./a.js` doesn't name `a.ts`). Fixes `remove-statsig-feature-flag@1.1.0` (71/75 → 75/75 tests).
 
 ## [2.2.0] - Unreleased
 

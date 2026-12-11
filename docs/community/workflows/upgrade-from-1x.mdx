@@ -39,7 +39,8 @@ A package written before 2.2 runs as 2.1 ran it. That is every `workflow.yaml`, 
 
 - of two edits that overlap, `commitEdits` keeps the first;
 - writes and returned text aren't checked for new syntax errors;
-- nodes have `definition()` and `references()`;
+- nodes have `definition()` and `references()`, and later lookups see a file written with `root.write()`;
+- modules resolve as in 2.1: an import of `./a.js` doesn't find `a.ts`;
 - lookups stay in the file unless the step asks for `"workspace"`.
 
 A run of your own package says so once per package on stderr (a `compat` event with `--format jsonl`). A registry package's run only has the event, since its author is the one to upgrade it:
