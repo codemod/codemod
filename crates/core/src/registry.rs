@@ -1,7 +1,6 @@
 use bytes::BytesMut;
 use log::{debug, info};
 use reqwest;
-use reqwest::header::CONTENT_LENGTH;
 use serde::Deserialize;
 use serde_json;
 use sha2::{Digest, Sha256};
@@ -9,6 +8,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
+use std::time::Duration;
 use tempfile::TempDir;
 use thiserror::Error;
 
@@ -33,8 +33,22 @@ pub enum RegistryError {
     #[error("Access denied to package: {package}. You may need to login.")]
     AccessDenied { package: String },
 
-    #[error("Failed to fetch package info ({status}): {message}")]
-    FetchPackageInfoFailed { status: u16, message: String },
+    #[error("Failed to fetch package info from {url} (HTTP {status}, {}): {message}", attempts_word(*.attempts))]
+    FetchPackageInfoFailed {
+        url: String,
+        status: u16,
+        attempts: u32,
+        message: String,
+    },
+
+    /// A registry request that got no answer (connection error, timeout),
+    /// after every retry.
+    #[error("Registry request GET {url} failed ({}): {cause}", attempts_word(*.attempts))]
+    RequestFailed {
+        url: String,
+        attempts: u32,
+        cause: String,
+    },
 
     #[error("Invalid package cache component")]
     InvalidComponent,
@@ -54,8 +68,13 @@ pub enum RegistryError {
     #[error("No version specified and no latest version available for package {package}")]
     NoVersionAvailable { package: String },
 
-    #[error("Failed to download package ({status}): {message}")]
-    DownloadFailed { status: u16, message: String },
+    #[error("Failed to download package from {url} (HTTP {status}, {}): {message}", attempts_word(*.attempts))]
+    DownloadFailed {
+        url: String,
+        status: u16,
+        attempts: u32,
+        message: String,
+    },
 
     #[error("Could not download package: {message}. If you are behind a proxy or firewall, see https://docs.codemod.com/community/troubleshooting#corporate-proxy-or-firewall-blocks-the-download")]
     DownloadRequestFailed { message: String },
@@ -199,17 +218,111 @@ pub fn registry_http_client() -> reqwest::ClientBuilder {
     reqwest::Client::builder().user_agent(REGISTRY_USER_AGENT)
 }
 
-/// reqwest's own message is only `error sending request for url (…)`; the
-/// cause (refused, DNS, TLS, reset by a proxy) is in its source chain.
-fn download_request_failed(error: reqwest::Error) -> RegistryError {
-    let mut message = error.to_string();
+/// Waits before each retry of a registry request: connection errors,
+/// timeouts and 5xx answers are retried three times, so a request is tried
+/// four times in all. 4xx answers are never retried.
+const RETRY_DELAYS: [Duration; 3] = if cfg!(test) {
+    [
+        Duration::from_millis(5),
+        Duration::from_millis(10),
+        Duration::from_millis(20),
+    ]
+} else {
+    [
+        Duration::from_millis(500),
+        Duration::from_millis(1000),
+        Duration::from_millis(2000),
+    ]
+};
+
+fn attempts_word(attempts: u32) -> String {
+    match attempts {
+        1 => "1 attempt".to_string(),
+        n => format!("{n} attempts"),
+    }
+}
+
+/// A URL without its query: a CDN download URL is signed there, and must
+/// never be logged or shown.
+fn redact(url: &str) -> &str {
+    url.split(['?', '#']).next().unwrap_or(url)
+}
+
+/// Whether a request error is worth another try: no connection, a
+/// timeout, or the connection dropped while sending or reading.
+fn retryable(error: &reqwest::Error) -> bool {
+    error.is_connect()
+        || error.is_timeout()
+        || error.is_request()
+        || error.is_body()
+        || error.is_decode()
+}
+
+/// What went wrong, without the URL (the caller names it, redacted).
+/// reqwest's own message is only `error sending request`; the cause
+/// (refused, DNS, TLS, reset by a proxy) is in its source chain.
+fn describe(error: reqwest::Error) -> String {
+    let kind = if error.is_timeout() {
+        "timed out"
+    } else if error.is_connect() {
+        "connection failed"
+    } else {
+        "connection error"
+    };
+    let error = error.without_url();
+    let mut message = format!("{kind}: {error}");
     let mut source = std::error::Error::source(&error);
     while let Some(cause) = source {
         message.push_str(": ");
         message.push_str(&cause.to_string());
         source = cause.source();
     }
-    RegistryError::DownloadRequestFailed { message }
+    message
+}
+
+/// A registry answer, read in full, and how many tries it took.
+struct Fetched {
+    status: reqwest::StatusCode,
+    content_length: Option<u64>,
+    body: bytes::Bytes,
+    attempts: u32,
+}
+
+/// GET `url` with `client`, retrying connection errors, timeouts and 5xx
+/// answers after each of [`RETRY_DELAYS`]. Gives the last answer (which may
+/// still be a 5xx), or the last error and the number of attempts.
+async fn get_with_retry(
+    client: &reqwest::Client,
+    url: &str,
+    prepare: impl Fn(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
+) -> std::result::Result<Fetched, (reqwest::Error, u32)> {
+    let mut attempts = 0;
+    loop {
+        attempts += 1;
+        let last = attempts as usize > RETRY_DELAYS.len();
+        let outcome = async {
+            let response = prepare(client.get(url)).send().await?;
+            let status = response.status();
+            let content_length = response.content_length();
+            let body = response.bytes().await?;
+            Ok::<_, reqwest::Error>((status, content_length, body))
+        }
+        .await;
+        match outcome {
+            Ok((status, content_length, body)) if !status.is_server_error() || last => {
+                return Ok(Fetched {
+                    status,
+                    content_length,
+                    body,
+                    attempts,
+                })
+            }
+            Err(error) if !retryable(&error) || last => return Err((error, attempts)),
+            Ok((status, ..)) => debug!("GET {} answered {status}; retrying", redact(url)),
+            Err(error) => debug!("GET {} failed ({}); retrying", redact(url), describe(error)),
+        }
+        tokio::time::sleep(RETRY_DELAYS[attempts as usize - 1]).await;
+    }
 }
 
 #[derive(Clone)]
@@ -486,25 +599,30 @@ impl RegistryClient {
         let url = format!("{registry_url}/api/v1/registry/packages/{package_path}");
         debug!("Fetching package info from: {url}");
 
-        let mut request = self
-            .client
-            .get(&url)
-            .header("x-supports-dry-run-only", "true");
-
         // Add authentication header if available
-        if let Some(auth_provider) = &self.auth_provider {
-            if let Ok(Some(auth)) = auth_provider.get_auth_for_registry(registry_url) {
-                request = request.header(
-                    "Authorization",
-                    format!("Bearer {}", auth.tokens.access_token),
-                );
+        let token = self.auth_provider.as_ref().and_then(|auth_provider| {
+            auth_provider
+                .get_auth_for_registry(registry_url)
+                .ok()
+                .flatten()
+                .map(|auth| auth.tokens.access_token)
+        });
+        let response = get_with_retry(&self.client, &url, |request| {
+            let request = request.header("x-supports-dry-run-only", "true");
+            match &token {
+                Some(token) => request.header("Authorization", format!("Bearer {token}")),
+                None => request,
             }
-        }
+        })
+        .await
+        .map_err(|(error, attempts)| RegistryError::RequestFailed {
+            url: redact(&url).to_string(),
+            attempts,
+            cause: describe(error),
+        })?;
 
-        let response = request.send().await?;
-
-        if !response.status().is_success() {
-            let status = response.status();
+        if !response.status.is_success() {
+            let status = response.status;
             if status == reqwest::StatusCode::NOT_FOUND {
                 return Err(RegistryError::PackageNotFound {
                     package: format_package_spec(spec),
@@ -515,14 +633,15 @@ impl RegistryClient {
                 });
             }
 
-            let error_text = response.text().await.unwrap_or_default();
             return Err(RegistryError::FetchPackageInfoFailed {
+                url: redact(&url).to_string(),
                 status: status.into(),
-                message: error_text,
+                attempts: response.attempts,
+                message: String::from_utf8_lossy(&response.body).into_owned(),
             });
         }
 
-        let package_info: PackageInfo = response.json().await?;
+        let package_info: PackageInfo = serde_json::from_slice(&response.body)?;
         Ok(package_info)
     }
 
@@ -689,51 +808,56 @@ impl RegistryClient {
         extra_headers: Option<&[(&str, &str)]>,
         progress_bar: Option<ProgressBarCallback>,
     ) -> Result<BytesMut> {
-        // Get content length for progress tracking
+        // The size, for progress. Best effort: the GET below says why a
+        // download fails, after its retries.
         let mut head_request = self.download_client.head(url);
         if let Some(token) = auth_token {
             head_request = head_request.header("Authorization", format!("Bearer {token}"));
         }
-        if let Some(headers) = extra_headers {
-            for (key, value) in headers {
-                head_request = head_request.header(*key, *value);
+        for (key, value) in extra_headers.unwrap_or_default() {
+            head_request = head_request.header(*key, *value);
+        }
+        let head_size = match head_request.send().await {
+            Ok(head) => head.content_length().filter(|size| *size > 0),
+            Err(error) => {
+                debug!("HEAD {} failed: {}", redact(url), describe(error));
+                None
             }
-        }
+        };
 
-        let head_response = head_request.send().await.map_err(download_request_failed)?;
-
-        let total_size = head_response
-            .headers()
-            .get(CONTENT_LENGTH)
-            .and_then(|val| val.to_str().ok()?.parse().ok())
-            .unwrap_or(0);
-
-        // Download the actual data
-        let mut get_request = self.download_client.get(url);
-        if let Some(token) = auth_token {
-            get_request = get_request.header("Authorization", format!("Bearer {token}"));
-        }
-        if let Some(headers) = extra_headers {
-            for (key, value) in headers {
-                get_request = get_request.header(*key, *value);
+        let response = get_with_retry(&self.download_client, url, |mut request| {
+            if let Some(token) = auth_token {
+                request = request.header("Authorization", format!("Bearer {token}"));
             }
-        }
+            for (key, value) in extra_headers.unwrap_or_default() {
+                request = request.header(*key, *value);
+            }
+            request
+        })
+        .await
+        .map_err(|(error, attempts)| RegistryError::DownloadRequestFailed {
+            message: format!(
+                "GET {} failed ({}): {}",
+                redact(url),
+                attempts_word(attempts),
+                describe(error)
+            ),
+        })?;
 
-        let response = get_request.send().await.map_err(download_request_failed)?;
-
-        if !response.status().is_success() {
-            let status = response.status();
-            let error_text = response.text().await.unwrap_or_default();
+        if !response.status.is_success() {
             return Err(RegistryError::DownloadFailed {
-                status: status.into(),
-                message: error_text,
+                url: redact(url).to_string(),
+                status: response.status.into(),
+                attempts: response.attempts,
+                message: String::from_utf8_lossy(&response.body).into_owned(),
             });
         }
 
+        // The download client never decodes, so the length is the body's.
+        let total_size = head_size.or(response.content_length).unwrap_or(0);
         let mut package_data = BytesMut::new();
-        let bytes = response.bytes().await.map_err(download_request_failed)?;
-        package_data.extend_from_slice(&bytes);
-        let downloaded = bytes.len() as u64;
+        package_data.extend_from_slice(&response.body);
+        let downloaded = response.body.len() as u64;
 
         if let Some(callback) = &progress_bar {
             callback(downloaded, total_size);
@@ -1437,14 +1561,39 @@ mod tests {
     async fn spawn_routes(
         routes: impl FnOnce(&str) -> Vec<Route>,
     ) -> (String, Arc<Mutex<Vec<String>>>, tokio::task::JoinHandle<()>) {
+        spawn_flaky(routes, Vec::new()).await
+    }
+
+    /// How a request goes wrong before the route answers.
+    #[derive(Clone, Copy)]
+    enum Fault {
+        /// Answer with this status.
+        Status(u16),
+        /// Close the connection without answering.
+        Drop,
+    }
+
+    /// [`spawn_routes`], where the first GETs of a path meet its faults,
+    /// one per request, in order.
+    async fn spawn_flaky(
+        routes: impl FnOnce(&str) -> Vec<Route>,
+        faults: Vec<(&'static str, Vec<Fault>)>,
+    ) -> (String, Arc<Mutex<Vec<String>>>, tokio::task::JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let url = format!("http://{}", listener.local_addr().expect("address"));
         let routes = Arc::new(routes(&url));
+        let faults = Arc::new(Mutex::new(
+            faults
+                .into_iter()
+                .map(|(path, faults)| (path, std::collections::VecDeque::from(faults)))
+                .collect::<HashMap<_, _>>(),
+        ));
         let heads = Arc::new(Mutex::new(Vec::new()));
         let recorded = Arc::clone(&heads);
         let handle = tokio::spawn(async move {
             while let Ok((mut stream, _)) = listener.accept().await {
                 let routes = Arc::clone(&routes);
+                let faults = Arc::clone(&faults);
                 let heads = Arc::clone(&recorded);
                 tokio::spawn(async move {
                     let Some(head) = read_request_head(&mut stream).await else {
@@ -1454,6 +1603,30 @@ mod tests {
                     let mut line = head.lines().next().unwrap_or_default().split_whitespace();
                     let method = line.next().unwrap_or_default();
                     let path = line.next().unwrap_or_default();
+                    // GETs only: a download's HEAD is best effort.
+                    let fault = (method == "GET")
+                        .then(|| {
+                            faults
+                                .lock()
+                                .expect("faults")
+                                .get_mut(path)
+                                .and_then(|faults| faults.pop_front())
+                        })
+                        .flatten();
+                    match fault {
+                        Some(Fault::Drop) => return,
+                        Some(Fault::Status(status)) => {
+                            let body = format!("fault {status}");
+                            let response = format!(
+                                "HTTP/1.1 {status} Fault\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                                body.len()
+                            );
+                            let _ = stream.write_all(response.as_bytes()).await;
+                            let _ = stream.shutdown().await;
+                            return;
+                        }
+                        None => {}
+                    }
                     let response = match routes.iter().find(|route| route.path == path) {
                         Some(route) => {
                             let mut head = format!(
@@ -1624,6 +1797,187 @@ mod tests {
         assert!(message.contains(&unreachable), "{message}");
         assert!(message.contains("tcp connect error"), "{message}");
         assert!(!error.to_string().contains("500"), "{error}");
+        server.abort();
+    }
+
+    fn requests_to(heads: &Mutex<Vec<String>>, path: &str) -> usize {
+        let line = format!("GET {path} ");
+        heads
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|head| head.starts_with(&line))
+            .count()
+    }
+
+    #[tokio::test]
+    async fn package_info_is_fetched_again_after_a_5xx_or_a_dropped_connection() {
+        for fault in [Fault::Status(503), Fault::Drop] {
+            let archive = package_archive();
+            let (url, heads, server) = spawn_flaky(
+                |url| {
+                    let mut routes = vec![info_route(&archive, archive.len())];
+                    routes.extend(package_routes(url, false, archive.clone()));
+                    routes
+                },
+                vec![(INFO_PATH, vec![fault])],
+            )
+            .await;
+            let cache = tempfile::tempdir().unwrap();
+
+            resolve_from(&url, cache.path()).await.expect("resolution");
+
+            assert_eq!(requests_to(&heads, INFO_PATH), 2);
+            server.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_package_download_is_tried_again_after_a_5xx_or_a_dropped_connection() {
+        for fault in [Fault::Status(502), Fault::Drop] {
+            let archive = package_archive();
+            let (url, heads, server) = spawn_flaky(
+                |url| {
+                    let mut routes = vec![info_route(&archive, archive.len())];
+                    routes.extend(package_routes(url, true, archive.clone()));
+                    routes
+                },
+                vec![(DOWNLOAD_PATH, vec![fault]), (CDN_PATH, vec![fault])],
+            )
+            .await;
+            let cache = tempfile::tempdir().unwrap();
+
+            resolve_from(&url, cache.path()).await.expect("resolution");
+
+            assert_eq!(requests_to(&heads, DOWNLOAD_PATH), 2);
+            assert_eq!(requests_to(&heads, CDN_PATH), 2);
+            server.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_4xx_is_never_retried() {
+        let archive = package_archive();
+        let (url, heads, server) = spawn_flaky(
+            |url| {
+                let mut routes = vec![info_route(&archive, archive.len())];
+                routes.extend(package_routes(url, false, archive.clone()));
+                routes
+            },
+            vec![
+                (INFO_PATH, vec![Fault::Status(429)]),
+                (DOWNLOAD_PATH, vec![Fault::Status(400)]),
+            ],
+        )
+        .await;
+        let cache = tempfile::tempdir().unwrap();
+
+        let error = resolve_from(&url, cache.path()).await.unwrap_err();
+        let message = error.to_string();
+        assert!(
+            matches!(
+                error,
+                RegistryError::FetchPackageInfoFailed {
+                    status: 429,
+                    attempts: 1,
+                    ..
+                }
+            ),
+            "{error:?}"
+        );
+        assert!(
+            message.contains(&format!("{url}{INFO_PATH}"))
+                && message.contains("HTTP 429, 1 attempt)"),
+            "{message}"
+        );
+        assert_eq!(requests_to(&heads, INFO_PATH), 1);
+
+        let error = resolve_from(&url, cache.path()).await.unwrap_err();
+        assert!(
+            matches!(
+                error,
+                RegistryError::DownloadFailed {
+                    status: 400,
+                    attempts: 1,
+                    ..
+                }
+            ),
+            "{error:?}"
+        );
+        assert_eq!(requests_to(&heads, DOWNLOAD_PATH), 1);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn the_last_error_names_the_url_the_status_and_the_attempts() {
+        let archive = package_archive();
+        let (url, heads, server) = spawn_flaky(
+            |_| vec![info_route(&archive, archive.len())],
+            vec![(INFO_PATH, vec![Fault::Status(500); 4])],
+        )
+        .await;
+        let cache = tempfile::tempdir().unwrap();
+
+        let message = resolve_from(&url, cache.path())
+            .await
+            .unwrap_err()
+            .to_string();
+
+        assert!(
+            message.contains(&format!("{url}{INFO_PATH}"))
+                && message.contains("HTTP 500, 4 attempts)"),
+            "{message}"
+        );
+        assert_eq!(requests_to(&heads, INFO_PATH), 4);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_registry_is_named_with_the_error_kind_and_attempts() {
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let unreachable = format!("http://{}", closed.local_addr().unwrap());
+        drop(closed);
+        let cache = tempfile::tempdir().unwrap();
+
+        let error = resolve_from(&unreachable, cache.path()).await.unwrap_err();
+
+        let message = error.to_string();
+        assert!(
+            matches!(error, RegistryError::RequestFailed { attempts: 4, .. }),
+            "{error:?}"
+        );
+        assert!(
+            message.contains(&format!(
+                "GET {unreachable}{INFO_PATH} failed (4 attempts): connection failed"
+            )),
+            "{message}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_cdn_download_does_not_show_the_signed_query() {
+        let archive = package_archive();
+        let (url, _, server) = spawn_flaky(
+            |url| {
+                let mut routes = vec![info_route(&archive, archive.len())];
+                routes.extend(package_routes(url, true, archive.clone()));
+                routes
+            },
+            vec![(CDN_PATH, vec![Fault::Status(503); 4])],
+        )
+        .await;
+        let cache = tempfile::tempdir().unwrap();
+
+        let message = resolve_from(&url, cache.path())
+            .await
+            .unwrap_err()
+            .to_string();
+
+        assert!(
+            message.contains("/cdn/example/1.0.0/public.tar.gz (HTTP 503, 4 attempts)"),
+            "{message}"
+        );
+        assert!(!message.contains("X-Signature"), "{message}");
         server.abort();
     }
 
