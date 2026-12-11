@@ -343,10 +343,17 @@ impl<'js> SgRootRjs<'js> {
             }
 
             let path = std::path::Path::new(file_path);
+            // 2.1 compatibility mode: as in 2.1, the provider takes the new
+            // text, so later `definition()`/`references()` in this step see
+            // the write (a codemod that writes one file twice builds on its
+            // first write rather than over it).
+            let compat = crate::ast_grep::compat::of(&ctx).is_some();
             // Answers describe the step's start: pin the old text before it
             // goes, so the rest of the step doesn't see this write.
-            if let Some(ref provider) = self.inner.semantic_provider {
-                let _ = provider.snapshot_content(path);
+            if !compat {
+                if let Some(ref provider) = self.inner.semantic_provider {
+                    let _ = provider.snapshot_content(path);
+                }
             }
             std::fs::write(path, &content).map_err(|e| {
                 Exception::throw_message(
@@ -354,6 +361,11 @@ impl<'js> SgRootRjs<'js> {
                     &format!("Failed to write file '{}': {}", file_path, e),
                 )
             })?;
+            if compat {
+                if let Some(ref provider) = self.inner.semantic_provider {
+                    let _ = provider.notify_file_processed(path, &content);
+                }
+            }
 
             Ok(())
         }

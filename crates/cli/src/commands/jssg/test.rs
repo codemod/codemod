@@ -3,7 +3,7 @@ use clap::Args;
 use codemod_sandbox::sandbox::engine::{CodemodOutput, JssgExecutionOptions};
 use codemod_telemetry::send_event::BaseEvent;
 use language_core::SemanticProvider;
-use semantic_factory::LazySemanticProvider;
+use semantic_factory::{LazySemanticProvider, SemanticConfig};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -492,8 +492,12 @@ async fn handler_impl(args: &Command) -> Result<()> {
                 // and pre-index all files (matching jssg run behavior).
                 let semantic_provider = if test_config.semantic_workspace {
                     if let Some(ref ws_root) = workspace_root {
+                        // 2.1 compatibility mode resolves modules as 2.1 did.
                         let provider: Arc<dyn SemanticProvider> =
-                            Arc::new(LazySemanticProvider::workspace_scope(ws_root.clone()));
+                            Arc::new(LazySemanticProvider::new(
+                                SemanticConfig::workspace_scope(ws_root.clone())
+                                    .with_2_1_resolution(compat),
+                            ));
                         for entry in walkdir::WalkDir::new(ws_root)
                             .into_iter()
                             .filter_map(|e| e.ok())

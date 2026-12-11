@@ -22,8 +22,8 @@ use codemod_sandbox::sandbox::runtime_module::{
 use codemod_sandbox::utils::project_discovery::find_tsconfig;
 pub use language_core::EntryPointRule;
 use language_core::SemanticProvider;
-use semantic_factory::LazySemanticProvider;
 pub use semantic_factory::SemanticTypes;
+use semantic_factory::{LazySemanticProvider, SemanticConfig};
 
 use crate::confined_semantic::ConfinedProvider;
 use serde_json::Value;
@@ -128,12 +128,25 @@ pub fn semantic_provider(
     files: &[PathBuf],
     target: &Path,
 ) -> Option<Arc<dyn SemanticProvider>> {
+    semantic_provider_for(mode, files, target, false)
+}
+
+/// [`semantic_provider`], resolving modules as codemod 2.1 did when
+/// `resolution_2_1` (a run in 2.1 compatibility mode).
+pub fn semantic_provider_for(
+    mode: &SemanticMode,
+    files: &[PathBuf],
+    target: &Path,
+    resolution_2_1: bool,
+) -> Option<Arc<dyn SemanticProvider>> {
     let inner: Arc<dyn SemanticProvider> = match mode {
         SemanticMode::None => return None,
         SemanticMode::File => Arc::new(LazySemanticProvider::file_scope()),
-        SemanticMode::Workspace(root, types) => Arc::new(
-            LazySemanticProvider::workspace_scope_with_types(root.clone(), *types),
-        ),
+        SemanticMode::Workspace(root, types) => Arc::new(LazySemanticProvider::new(
+            SemanticConfig::workspace_scope(root.clone())
+                .with_types(*types)
+                .with_2_1_resolution(resolution_2_1),
+        )),
     };
     let provider = Arc::new(ConfinedProvider::new(inner, target));
     if matches!(mode, SemanticMode::Workspace(..)) {

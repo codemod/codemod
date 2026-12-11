@@ -41,6 +41,7 @@ impl SemanticFactory {
     pub fn create(language: &str, config: SemanticConfig) -> Option<Arc<dyn SemanticProvider>> {
         let walker = config.walker;
         let types = config.types == SemanticTypes::Ts7;
+        let resolution_2_1 = config.resolution_2_1;
         match language.to_lowercase().as_str() {
             // JavaScript/TypeScript family
             "javascript" | "typescript" | "js" | "ts" | "jsx" | "tsx" | "mjs" | "cjs" => {
@@ -74,7 +75,8 @@ impl SemanticFactory {
                             }
                         },
                     }
-                    .with_types(types),
+                    .with_types(types)
+                    .with_2_1_resolution(resolution_2_1),
                 ))
             }
             // Python
