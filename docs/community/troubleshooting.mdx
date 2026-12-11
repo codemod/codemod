@@ -30,6 +30,14 @@ Fixes for common Codemod failures, grouped by area. Each section links back to t
 
 ## Packages and network
 
+### Registry request fails
+
+When fetching package details or downloading a package, the CLI retries connection errors, timeouts, and HTTP 5xx responses. It retries up to three times after the initial request. An HTTP 4xx response does not trigger a retry.
+
+On final failure, look for a message such as `Failed to fetch package info from <url> (HTTP 503, 4 attempts)` or `Registry request GET <url> failed (4 attempts): connection failed: …`. The error gives the URL, the attempt count, and the HTTP status or connection error. Signed download URLs are shown without their query string.
+
+If the CLI can't resolve or download a legacy 1.x package before handing it off to the 1.x runner, it exits non-zero. No codemod runs. A message such as `Failed to resolve legacy package from … (HTTP 503, 4 attempts)` with `no available server` means the legacy download service is unavailable. Try again later.
+
 ### Corporate proxy or firewall blocks the download
 
 Corporate security tools (Zscaler, Blue Coat, Palo Alto, and similar) often intercept HTTPS to Codemod hosts. The CLI then fails while resolving or downloading the package, sometimes with HTML from the proxy instead of a Codemod error.
@@ -40,7 +48,7 @@ Related: [Running packages from the Registry](/enterprise/registry#running-packa
   <Accordion title="Typical symptoms">
     - `Failed to resolve legacy package from … (HTTP 503, 4 attempts)` with `no available server`: the legacy download service is unavailable. No codemod ran. Retry later.
     - `Registry error: Failed to download package from <url> (HTTP …)` with HTML that mentions your company proxy, Zscaler, Akamai, or “Invalid URL”
-    - `Could not download package: GET <url> failed (4 attempts): connection failed: …` or `Registry request GET <url> failed (4 attempts): …`, followed by a connection, DNS, or TLS error. The CLI retries connection errors, timeouts and 5xx answers three times (after 0.5, 1 and 2 seconds) before it gives up, so a failure that persists is not a blip. Older CLI versions show this as `Failed to download package (500)` or `Registry error: HTTP request failed`, but the request never reached Codemod
+    - `Could not download package: GET <url> failed (4 attempts): connection failed: …` or `Registry request GET <url> failed (4 attempts): …`, followed by a connection, DNS, or TLS error
     - The run stops at `Resolving package from registry` and never starts the workflow
     - The same command works on a personal network or phone hotspot
   </Accordion>

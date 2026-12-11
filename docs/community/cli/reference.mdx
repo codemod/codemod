@@ -51,7 +51,9 @@ Along with skill files, install adds Codemod's hosted MCP server, `https://app.c
 
 Goose reads extensions only from its user config, so a project install for Goose adds the skill only; run `npx codemod ai --harness goose --user` for the MCP server and `/codemod`.
 
-If a `codemod` entry is already there, install replaces it only when it is one of the local launchers earlier versions of `codemod ai` wrote: `npx [-y] codemod[@<version>] mcp`, `codemod mcp`, or a path to a `codemod` executable (such as one in npm's npx cache) with `mcp`. Any other `codemod` entry is left as it is, even with `--force`, and install prints a one-line note saying so. Other MCP servers in the file are never touched. To run the MCP server locally instead, see [Codemod MCP (CLI)](/community/model-context-protocol).
+Setup merges the server entry into your existing MCP config. If a `codemod` entry is already there, install replaces it only when it is one of the local launchers earlier versions of `codemod ai` wrote: `npx [-y] codemod[@<version>] mcp`, `codemod mcp`, or a path to a `codemod` executable (such as one in npm's npx cache) with `mcp`. Any other `codemod` entry is left as it is, even with `--force`, and install prints a one-line note saying so. Other MCP servers in the file are never touched.
+
+If setup finds a broken Codemod skill it did not write during this run, it warns with the `SKILL.md` path and how to fix it, then continues. Broken skills written by this run still fail validation.
 
 Prerequisites for project installs:
 - The update check (below) runs `npx`, so it needs Node.js and npm on every machine that uses the committed hook.
@@ -355,7 +357,7 @@ npx codemod <package-name>
 
 </CodeGroup>
 
-Official packages run by their short name: `npx codemod pqc-audit` runs `@codemod/pqc-audit`, and the full name works too. A name without a scope is looked up in `@codemod` first, then as an unscoped package. A path starting with `./`, `../` or `/` is always a local package and never goes to the registry.
+Run `npx codemod pqc-audit` or use the full name, `npx codemod @codemod/pqc-audit`. For a bare name, the CLI looks in `@codemod` first. It tries the unscoped name only if the scoped lookup returns HTTP 404. A path starting with `./`, `../` or `/` is always local and never goes to the registry. See [registry request failures](/community/troubleshooting#registry-request-fails) if the lookup or download fails.
 
 A registry run (`npx codemod <package-name>`, or `npx codemod run <package-name>`) takes the same run flags as `workflow run`: `--target`, `--param`, `--dry-run`, `--approve`, `--managed-git`, `--allow-dirty`, `--allow-ai`, `--no-interactive`, `--install-skill`, `--agent`, `--model` and `--format`. It picks one of the package's workflows with `--workflow <NAME>` instead of `--workflow-name`.
 
