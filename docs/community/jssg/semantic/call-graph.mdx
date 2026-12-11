@@ -73,6 +73,10 @@ call includes a function assigned to that property (`JWT.sign = function ...`) a
 a getter the same way `new C().Box` does. A private field is one slot: `this.#box ||= make()` is a
 source of a later `this.#box`, including when a getter returns the field.
 
+For a Python receiver annotated with a class that inherits from several bases, the graph can
+follow methods on later bases. It reports possible targets rather than Python's exact method
+resolution order.
+
 Python's `@classmethod`, `@staticmethod`, and `@property` appear as `via: "decorator"` edges. These record where the descriptor is installed, not an invocation of the decorated method. A crawl can still follow them.
 
 ### Callbacks and higher-order calls

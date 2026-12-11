@@ -1066,14 +1066,23 @@ impl<'s> Builder<'s> {
             self.expr(&decorator.expression);
         }
         if let Some(arguments) = &class.arguments {
-            let mut first = true;
-            for base in arguments.args.iter() {
-                let base_node = self.expr(base);
-                // Multiple inheritance: the first base is the one followed.
-                if first {
-                    self.flow.class_extends.insert(node, base_node);
-                    first = false;
+            let bases: Vec<_> = arguments.args.iter().map(|base| self.expr(base)).collect();
+            let parents = match bases.as_slice() {
+                [] => None,
+                [first, ..] if self.resolution_2_1 || bases.len() == 1 => Some(*first),
+                _ => {
+                    // The shared flow graph traces one extends value. Give
+                    // that value every base as an origin, so a method on
+                    // a later base can be found even behind a mixin.
+                    let parents = self.node(arguments.range());
+                    for base in bases.into_iter().rev() {
+                        self.edge(base, parents, FlowEdgeKind::Alias);
+                    }
+                    Some(parents)
                 }
+            };
+            if let Some(parents) = parents {
+                self.flow.class_extends.insert(node, parents);
             }
             for keyword in arguments.keywords.iter() {
                 if let Some(name) = &keyword.arg {
