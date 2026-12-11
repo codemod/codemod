@@ -31,6 +31,12 @@ To turn a `workflow.yaml` package into `workflow.ts`, run `npx codemod workflow 
 
 Dates are the npm publish dates (UTC). Each release is also on [GitHub](https://github.com/codemod/codemod/releases).
 
+<Update label="2.2.2" description="Not published yet">
+**Fixes**
+
+- **`codemod ai` no longer stops on a skill it didn't install.** An older or unrelated skill in the agent's skills folder (a `codemod-blog` without `allowed-tools`, say) failed setup with `E_SKILL_INVALID`. Now it gets a warning naming its `SKILL.md`, what is wrong and the fix, and setup goes on. Only the skills `codemod ai` writes are checked strictly, and their error names the file and the fix too.
+</Update>
+
 <Update label="2.2.1" description="Not published yet">
 **New**
 

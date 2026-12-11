@@ -6,7 +6,7 @@ use crate::commands::harness_adapter::{
     upsert_skill_discovery_guides_with_command_status, Harness, HarnessAdapterError,
     InstallRequest, InstallScope, InstalledSkill, ManagedComponentKind, ManagedComponentSnapshot,
     OutputFormat, PeriodicUpdatePolicy, PeriodicUpdateTriggerUpsertResult, ResolvedAdapter,
-    VerificationStatus,
+    VerificationCheck, VerificationStatus,
 };
 use crate::commands::output::{
     exit_adapter_error, format_output_path, prompt_for_overwrite_confirmation,
@@ -713,6 +713,48 @@ fn managed_components_from_install(
     components
 }
 
+/// Splits failed skill checks by owner. A skill that this run of `codemod ai`
+/// wrote must pass: its failure is returned as the error. Any other skill in the
+/// folder (an older or unrelated one) only gets a warning naming the file, what
+/// is wrong and how to fix it, and setup goes on.
+pub(crate) fn split_verification_failures(
+    installed: &[InstalledSkill],
+    checks: &[VerificationCheck],
+) -> std::result::Result<Vec<String>, HarnessAdapterError> {
+    let owned_paths = installed
+        .iter()
+        .map(|entry| entry.path.as_path())
+        .collect::<Vec<_>>();
+    let mut warnings = Vec::new();
+
+    for check in checks
+        .iter()
+        .filter(|check| check.status == VerificationStatus::Fail)
+    {
+        let file = format_output_path(&check.path);
+        let reason = check.reason.as_deref().unwrap_or("failed validation");
+        let fix = check
+            .fix
+            .as_deref()
+            .map(|fix| format!(" To fix it, {fix}."))
+            .unwrap_or_default();
+
+        if owned_paths.contains(&check.path.as_path()) {
+            return Err(HarnessAdapterError::InvalidSkillPackage(format!(
+                "codemod's skill `{}` at {file} is invalid: {reason}.{fix}",
+                check.skill
+            )));
+        }
+
+        warnings.push(format!(
+            "Skipped skill `{}` at {file}: {reason}. codemod ai didn't install it, so setup went on.{fix}",
+            check.skill
+        ));
+    }
+
+    Ok(warnings)
+}
+
 fn run_install_flow(
     resolved_adapter: &ResolvedAdapter,
     install_inputs: &InstallInputs,
@@ -738,22 +780,9 @@ fn run_install_flow(
             exit_adapter_error(error, format);
         });
 
-    if let Some(failed_check) = verification_checks
-        .iter()
-        .find(|check| check.status == VerificationStatus::Fail)
-    {
-        let reason = failed_check
-            .reason
-            .as_ref()
-            .map(|text| format!(": {text}"))
-            .unwrap_or_default();
-        exit_adapter_error(
-            HarnessAdapterError::InvalidSkillPackage(format!(
-                "installed skill `{}` failed validation{reason}",
-                failed_check.skill
-            )),
-            format,
-        );
+    match split_verification_failures(&installed, &verification_checks) {
+        Err(owned_failure) => exit_adapter_error(owned_failure, format),
+        Ok(foreign_warnings) => warnings.extend(foreign_warnings),
     }
 
     let command_paths = match runtime_paths_for_execution(None, None) {

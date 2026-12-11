@@ -301,9 +301,13 @@ pub enum VerificationStatus {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VerificationCheck {
     pub skill: String,
+    /// The skill's SKILL.md.
+    pub path: PathBuf,
     pub scope: Option<InstallScope>,
     pub status: VerificationStatus,
     pub reason: Option<String>,
+    /// What the user can do about a failed check.
+    pub fix: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -413,7 +417,7 @@ impl HarnessAdapterError {
                 "Use --harness claude, --harness goose, --harness opencode, --harness cursor, or --harness codex."
             }
             Self::InvalidSkillPackage(_) => {
-                "Retry with `codemod ai --force` and inspect installed entries via `codemod ai list --format json`."
+                "Run `npx codemod ai --force` to rewrite codemod's skill files, or delete the folder named above and run `npx codemod ai` again."
             }
             Self::Deferred(_) => "Re-run the step when you're ready to choose an option.",
             Self::InstallFailed(_) => "Retry with --force or check filesystem permissions.",
@@ -3671,90 +3675,90 @@ fn verify_skills_with_runtime(
 }
 
 fn verify_installed_skill(skill: &InstalledSkill) -> VerificationCheck {
-    let scope = skill.scope;
+    let fail = |reason: String, fix: String| VerificationCheck {
+        skill: skill.name.clone(),
+        path: skill.path.clone(),
+        scope: skill.scope,
+        status: VerificationStatus::Fail,
+        reason: Some(reason),
+        fix: Some(fix),
+    };
+    const DELETE_FOLDER: &str = "or delete the folder";
+
     let content = match fs::read_to_string(&skill.path) {
         Ok(content) => content,
         Err(error) => {
-            return VerificationCheck {
-                skill: skill.name.clone(),
-                scope,
-                status: VerificationStatus::Fail,
-                reason: Some(format!("failed to read SKILL.md: {error}")),
-            };
+            return fail(
+                format!("failed to read SKILL.md: {error}"),
+                format!("check the file's permissions, {DELETE_FOLDER}"),
+            );
         }
     };
 
     let frontmatter = match extract_frontmatter(&content) {
         Some(frontmatter) => frontmatter,
         None => {
-            return VerificationCheck {
-                skill: skill.name.clone(),
-                scope,
-                status: VerificationStatus::Fail,
-                reason: Some("missing YAML frontmatter".to_string()),
-            };
+            return fail(
+                "missing YAML frontmatter".to_string(),
+                format!(
+                    "start the file with a `---` block that has `name:`, `description:` and `allowed-tools:`, {DELETE_FOLDER}"
+                ),
+            );
         }
     };
 
     if let Some(required_key) = missing_required_frontmatter_key(frontmatter) {
-        return VerificationCheck {
-            skill: skill.name.clone(),
-            scope,
-            status: VerificationStatus::Fail,
-            reason: Some(format!("missing required frontmatter key: {required_key}")),
-        };
+        let key = required_key.trim_end_matches(':');
+        return fail(
+            format!("missing required frontmatter key `{key}`"),
+            format!("add `{required_key}` to the frontmatter, {DELETE_FOLDER}"),
+        );
     }
 
     let validation_profile = detect_skill_validation_profile(&content);
 
     if validation_profile == SkillValidationProfile::Unknown {
-        return VerificationCheck {
-            skill: skill.name.clone(),
-            scope,
-            status: VerificationStatus::Fail,
-            reason: Some("missing compatibility marker".to_string()),
-        };
+        return fail(
+            "missing compatibility marker".to_string(),
+            format!("add a `{SKILL_PACKAGE_COMPATIBILITY_MARKER}` line, {DELETE_FOLDER}"),
+        );
     }
 
     if !content.contains(CODEMOD_VERSION_MARKER_PREFIX) {
-        return VerificationCheck {
-            skill: skill.name.clone(),
-            scope,
-            status: VerificationStatus::Fail,
-            reason: Some("missing skill version marker".to_string()),
-        };
+        return fail(
+            "missing skill version marker".to_string(),
+            format!("add a `{CODEMOD_VERSION_MARKER_PREFIX} <version>` line, {DELETE_FOLDER}"),
+        );
     }
 
     let allowed_tools = extract_allowed_tools(frontmatter);
     if allowed_tools.is_empty() {
-        return VerificationCheck {
-            skill: skill.name.clone(),
-            scope,
-            status: VerificationStatus::Fail,
-            reason: Some("allowed-tools must contain at least one entry".to_string()),
-        };
+        return fail(
+            "allowed-tools must contain at least one entry".to_string(),
+            format!("list at least one tool under `allowed-tools:`, {DELETE_FOLDER}"),
+        );
     }
 
     if validation_profile == SkillValidationProfile::Mcs {
         for allowed_tool in &allowed_tools {
             if !is_safe_allowed_tool(allowed_tool) {
-                return VerificationCheck {
-                    skill: skill.name.clone(),
-                    scope,
-                    status: VerificationStatus::Fail,
-                    reason: Some(format!(
-                        "unknown or unsafe allowed-tools entry: {allowed_tool}"
-                    )),
-                };
+                return fail(
+                    format!("unknown or unsafe allowed-tools entry: {allowed_tool}"),
+                    format!(
+                        "limit `allowed-tools` to `Bash(codemod ...)` or `Bash(npx codemod ...)` entries, {DELETE_FOLDER}"
+                    ),
+                );
             }
         }
     }
 
     VerificationCheck {
         skill: skill.name.clone(),
-        scope,
+        path: skill.path.clone(),
+        scope: skill.scope,
         status: VerificationStatus::Pass,
         reason: None,
+        fix: None,
     }
 }
 
@@ -7627,6 +7631,93 @@ codemod-skill-version: 0.1.0
             check.skill == SDK_MIGRATION_SKILL_COMPONENT_ID
                 && check.status == VerificationStatus::Pass
         }));
+    }
+
+    #[test]
+    fn invalid_unrelated_skill_does_not_block_setup() {
+        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+        let skills_root = runtime_paths.cwd.join(".cursor").join("skills");
+
+        // An older skill whose name starts with `codemod`, missing `allowed-tools`.
+        let blog_skill_path = skills_root.join("codemod-blog").join("SKILL.md");
+        let blog_skill_content =
+            "---\nname: codemod-blog\ndescription: Write blog posts\n---\n# Blog\n";
+        fs::create_dir_all(blog_skill_path.parent().unwrap()).unwrap();
+        fs::write(&blog_skill_path, blog_skill_content).unwrap();
+
+        // The user's own skill, unrelated to codemod.
+        let user_skill_path = skills_root.join("my-review").join("SKILL.md");
+        let user_skill_content = "---\nname: my-review\ndescription: Review my PRs\n---\n";
+        fs::create_dir_all(user_skill_path.parent().unwrap()).unwrap();
+        fs::write(&user_skill_path, user_skill_content).unwrap();
+
+        let installed = install_mcs_skill_bundle_with_runtime(
+            Harness::Cursor,
+            &InstallRequest {
+                scope: InstallScope::Project,
+                force: true,
+            },
+            &runtime_paths,
+        )
+        .unwrap();
+        let checks = verify_skills_with_runtime(Harness::Cursor, &runtime_paths).unwrap();
+
+        let warnings = crate::commands::ai::split_verification_failures(&installed, &checks)
+            .expect("an invalid skill codemod ai didn't install must not fail setup");
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].contains("codemod-blog/SKILL.md"),
+            "{}",
+            warnings[0]
+        );
+        assert!(
+            warnings[0].contains("missing required frontmatter key `allowed-tools`"),
+            "{}",
+            warnings[0]
+        );
+        assert!(
+            warnings[0].contains("add `allowed-tools:` to the frontmatter, or delete the folder"),
+            "{}",
+            warnings[0]
+        );
+
+        // Overwrite never touches skills codemod ai didn't install.
+        assert_eq!(
+            fs::read_to_string(&blog_skill_path).unwrap(),
+            blog_skill_content
+        );
+        assert_eq!(
+            fs::read_to_string(&user_skill_path).unwrap(),
+            user_skill_content
+        );
+    }
+
+    #[test]
+    fn invalid_codemod_owned_skill_still_fails_setup() {
+        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+        let installed = install_mcs_skill_bundle_with_runtime(
+            Harness::Cursor,
+            &InstallRequest {
+                scope: InstallScope::Project,
+                force: false,
+            },
+            &runtime_paths,
+        )
+        .unwrap();
+        let skill_path = &installed
+            .iter()
+            .find(|skill| skill.name == MCS_SKILL_COMPONENT_ID)
+            .unwrap()
+            .path;
+        let content = fs::read_to_string(skill_path).unwrap();
+        fs::write(skill_path, content.replace("allowed-tools:", "tools:")).unwrap();
+
+        let checks = verify_skills_with_runtime(Harness::Cursor, &runtime_paths).unwrap();
+        let error = crate::commands::ai::split_verification_failures(&installed, &checks)
+            .expect_err("codemod's own skill must pass validation");
+        let message = error.to_string();
+        assert!(message.contains("codemod/SKILL.md"), "{message}");
+        assert!(message.contains("add `allowed-tools:`"), "{message}");
     }
 
     #[test]

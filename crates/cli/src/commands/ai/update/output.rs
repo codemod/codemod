@@ -262,16 +262,17 @@ pub(in crate::commands::ai) fn render_install_output_logs(output: &InstallSkills
         ));
     }
     for skill in &output.installed {
+        // "v1.2.8", not "codemod@1.2.8": the skill's version reads like an
+        // old CLI version when written as a package spec.
         let version_suffix = skill
             .version
             .as_deref()
-            .map(|v| format!("@{v}"))
+            .map(|v| format!(" v{v}"))
             .unwrap_or_default();
         lines.push(format!(
-            "  {} {} ({}{} → {})",
+            "  {} {}{} ({})",
             style("✓").green().bold(),
             component_status_label(&skill.name, skill.status),
-            skill.name,
             version_suffix,
             style(&skill.path).dim(),
         ));
@@ -336,6 +337,7 @@ fn component_status_label(name: &str, status: &str) -> String {
     let component = match name {
         "codemod" => "Codemod skill".to_string(),
         "codemod-mcp" => "Codemod MCP".to_string(),
+        "sdk-migration" => "sdk-migration skill".to_string(),
         other => other.to_string(),
     };
     match status {
@@ -361,7 +363,7 @@ fn humanize_note(note: &str) -> Option<String> {
     if note.starts_with("Updated discovery hints in: ") {
         let paths = note.trim_start_matches("Updated discovery hints in: ");
         return Some(format!(
-            "Updated discovery hints in: {}",
+            "Pointed your agent to the Codemod skill in {}",
             style(paths).dim()
         ));
     }
