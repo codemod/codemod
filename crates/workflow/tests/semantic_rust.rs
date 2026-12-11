@@ -249,6 +249,57 @@ macro_rules! cases {
     };
 }
 
+/// Step 1 renames `vat` to `levy` in every file; step 2 asks for the
+/// references of `levy`. rust-analyzer's workspace is kept from step 1 to
+/// step 2, so step 2 must see the texts step 1 wrote.
+const RENAME_THEN_REFERENCES: &str = r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+function refs(name) {
+  return forEachFile({ include: "src/tax.rs" }, (file) => {
+    const root = parse(file).root();
+    const fn = root.find({ rule: { kind: "function_item", has: { field: "name", regex: "^" + name + "$" } } });
+    if (!fn) return "no fn " + name;
+    return symbols("rust").references.get(fn.field("name")).map((edge) => edge.node.text());
+  });
+}
+export default async function main() {
+  const before = await step("references of vat", refs("vat"));
+  await step("rename", forEachFile({ include: "src/*.rs" }, (file) => {
+    const root = parse(file).root();
+    const edits = root
+      .findAll({ rule: { kind: "identifier", regex: "^vat$" } })
+      .map((node) => node.replace("levy"));
+    file.write(root.commitEdits(edits));
+  }));
+  const after = await step("references of levy", refs("levy"));
+  return { before: before.outputs, after: after.outputs };
+}
+"#;
+
+#[test]
+fn a_later_step_sees_the_names_an_earlier_step_renamed() {
+    let h = shop();
+    let out = output(&h.start(RENAME_THEN_REFERENCES, Value::Null)).unwrap();
+    assert_eq!(
+        out,
+        serde_json::json!({ "before": [["vat", "vat", "vat"]], "after": [["levy", "levy", "levy"]] })
+    );
+    assert!(h.read("src/lib.rs").contains("levy(10)"));
+}
+
+#[test]
+fn a_later_step_of_a_dry_run_sees_the_names_an_earlier_step_renamed() {
+    let h = shop();
+    let out = output(&h.dry_run(RENAME_THEN_REFERENCES)).unwrap();
+    assert_eq!(
+        out,
+        serde_json::json!({ "before": [["vat", "vat", "vat"]], "after": [["levy", "levy", "levy"]] })
+    );
+    assert!(h.read("src/lib.rs").contains("vat(10)"));
+}
+
 cases! {
     callers_are_the_call_sites_in_every_file => "callers are the call sites in every file",
     a_call_through_a_trait_object_reaches_every_impl => "a call through a trait object reaches every impl",

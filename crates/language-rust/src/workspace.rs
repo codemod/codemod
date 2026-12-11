@@ -18,6 +18,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
+/// How many workspaces (not conditional views) this process has loaded.
+pub(crate) static LOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// Directories never searched for workspace files.
 pub(crate) const SKIPPED_DIRS: &[&str] = &["target", "node_modules", ".git"];
 
@@ -108,9 +111,19 @@ fn installed_sysroot(root: &Path) -> Option<Sysroot> {
     })
 }
 
-/// The `.rs` files under `root`, skipping `target/` and hidden directories.
-pub(crate) fn rust_files(root: &Path) -> Vec<PathBuf> {
+/// The files that decide how a workspace loads, besides `.rs` files.
+const MANIFESTS: &[&str] = &[
+    "Cargo.toml",
+    "Cargo.lock",
+    "rust-toolchain",
+    "rust-toolchain.toml",
+];
+
+/// The `.rs` files and the Cargo manifests and lockfiles under `root`,
+/// skipping `target/` and hidden directories.
+pub(crate) fn scan(root: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let mut found = Vec::new();
+    let mut manifests = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -129,11 +142,14 @@ pub(crate) fn rust_files(root: &Path) -> Vec<PathBuf> {
                 }
             } else if kind.is_file() && name.ends_with(".rs") {
                 found.push(path);
+            } else if kind.is_file() && MANIFESTS.contains(&name.as_ref()) {
+                manifests.push(path);
             }
         }
     }
     found.sort();
-    found
+    manifests.sort();
+    (found, manifests)
 }
 
 impl RaWorkspace {
@@ -220,6 +236,7 @@ impl RaWorkspace {
         root: &Path,
         loaded_as: LoadedAs,
     ) -> Result<Self, String> {
+        LOADS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let (db, vfs, _) = ra_ap_load_cargo::load_workspace(
             project.clone(),
             &FxHashMap::default(),
@@ -398,6 +415,21 @@ impl RaWorkspace {
             .write()
             .insert(path.to_path_buf(), Arc::from(text));
         *conditional = None;
+    }
+
+    /// Make rust-analyzer see the disk again for every file of the workspace
+    /// and every file a step gave a text (a reused database still holds the
+    /// texts the previous step saw).
+    pub(crate) fn sync_from_disk(&self) {
+        let mut paths = self.local_files();
+        paths.extend(self.updates.read().keys().cloned());
+        paths.sort();
+        paths.dedup();
+        for path in paths {
+            if let Ok(text) = std::fs::read_to_string(&path) {
+                self.set_text(&path, &text);
+            }
+        }
     }
 
     /// The `VfsPath` of a path, for messages.

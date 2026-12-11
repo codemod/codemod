@@ -2,8 +2,9 @@
 //! [`FlowHost`] over [`crate::facts`], with calls resolved by
 //! rust-analyzer instead of by following values.
 
+use crate::cache::{self, Inputs};
 use crate::facts::{self, Built};
-use crate::workspace::{rust_files, RaWorkspace};
+use crate::workspace::RaWorkspace;
 use language_core::{
     ByteRange, CallEdgeKind, CallGraphDirection, CallGraphOptions, CallGraphResult, EntryPoint,
     EntryPointRule, FlowOptions, FlowResult, FunctionEntry, FunctionEntryPoints, FunctionRef,
@@ -11,7 +12,7 @@ use language_core::{
 };
 use language_flow::query::{self, CallerAlias, CallerIndexSlot, FlowHost, QueryKind};
 use language_flow::{CallFact, FieldIndexSlot, FileFlow};
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -24,6 +25,11 @@ pub struct RsFlow {
     /// rust-analyzer databases by the root they were loaded from (the
     /// workspace root, or in file scope the file itself).
     workspaces: RwLock<HashMap<PathBuf, Arc<Result<RaWorkspace, String>>>>,
+    /// Held while a workspace loads, so threads asking at once load it once.
+    loading: Mutex<()>,
+    /// What the workspace at `root` was loaded from, to keep it for the next
+    /// provider when this one is dropped ([`cache`]).
+    inputs: Mutex<Option<Inputs>>,
     files: RwLock<HashMap<PathBuf, Arc<Built>>>,
     callers: CallerIndexSlot,
     fields: FieldIndexSlot,
@@ -48,6 +54,8 @@ impl RsFlow {
         RsFlow {
             root: root.map(|r| canonical(&r)),
             workspaces: RwLock::default(),
+            loading: Mutex::new(()),
+            inputs: Mutex::new(None),
             files: RwLock::default(),
             callers: CallerIndexSlot::default(),
             fields: FieldIndexSlot::default(),
@@ -57,6 +65,7 @@ impl RsFlow {
 
     pub fn clear(&self) {
         self.workspaces.write().clear();
+        *self.inputs.lock() = None;
         self.files.write().clear();
         self.callers.clear();
         self.fields.clear();
@@ -74,16 +83,34 @@ impl RsFlow {
         if let Some(found) = self.workspaces.read().get(&key) {
             return Ok(Arc::clone(found));
         }
+        let _loading = self.loading.lock();
+        if let Some(found) = self.workspaces.read().get(&key) {
+            return Ok(Arc::clone(found));
+        }
         let loaded = match &self.root {
-            Some(root) => RaWorkspace::load(root, &rust_files(root)),
+            Some(root) => {
+                let inputs = Inputs::read(root);
+                let loaded = cache::take(root, &inputs).unwrap_or_else(|| {
+                    let loaded = RaWorkspace::load(root, &inputs.rs_files);
+                    if let Err(message) = &loaded {
+                        log::warn!("rust-analyzer could not load {}: {message}", key.display());
+                    }
+                    Arc::new(loaded)
+                });
+                *self.inputs.lock() = Some(inputs);
+                loaded
+            }
             None => {
-                RaWorkspace::load_detached(path.parent().unwrap_or(path), &[path.to_path_buf()])
+                let loaded = RaWorkspace::load_detached(
+                    path.parent().unwrap_or(path),
+                    &[path.to_path_buf()],
+                );
+                if let Err(message) = &loaded {
+                    log::warn!("rust-analyzer could not load {}: {message}", key.display());
+                }
+                Arc::new(loaded)
             }
         };
-        if let Err(message) = &loaded {
-            log::warn!("rust-analyzer could not load {}: {message}", key.display());
-        }
-        let loaded = Arc::new(loaded);
         self.workspaces
             .write()
             .entry(key)
@@ -215,6 +242,18 @@ impl RsFlow {
             .iter()
             .position(|f| f.range == range)
             .map(|i| i as u32)
+    }
+}
+
+impl Drop for RsFlow {
+    /// Keep the workspace for the next provider of the same root.
+    fn drop(&mut self) {
+        let (Some(root), Some(inputs)) = (self.root.take(), self.inputs.get_mut().take()) else {
+            return;
+        };
+        if let Some(workspace) = self.workspaces.get_mut().remove(&root) {
+            cache::put(root, inputs, workspace);
+        }
     }
 }
 
