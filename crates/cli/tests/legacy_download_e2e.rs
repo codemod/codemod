@@ -142,7 +142,10 @@ async fn run(faults: Faults) -> (Output, String, [usize; 2], bool) {
     (
         output,
         url,
-        counts.each_ref().map(|count| count.load(Ordering::Relaxed)),
+        [
+            counts[0].load(Ordering::Relaxed),
+            counts[1].load(Ordering::Relaxed),
+        ],
         started.exists(),
     )
 }
