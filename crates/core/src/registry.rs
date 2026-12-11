@@ -14,12 +14,27 @@ use thiserror::Error;
 
 use crate::utils::get_cache_dir;
 
+mod legacy;
+pub use legacy::LegacyPackage;
+
 pub type ProgressBarCallback = Arc<Box<dyn Fn(u64, u64) + Send + Sync>>;
 
 #[derive(Error, Debug)]
 pub enum RegistryError {
     #[error("Package is legacy: {package}")]
     LegacyPackage { package: String },
+
+    #[error("Failed to {operation} legacy package from {url} (HTTP {status}, {}): {message}", attempts_word(*.attempts))]
+    LegacyResponse {
+        operation: &'static str,
+        url: String,
+        status: u16,
+        attempts: u32,
+        message: String,
+    },
+
+    #[error("Invalid legacy package source: {0}")]
+    InvalidLegacySource(String),
 
     #[error("Local package path does not exist: {path}")]
     LocalPackageNotFound { path: String },
@@ -288,6 +303,8 @@ struct Fetched {
     attempts: u32,
 }
 
+const ERROR_BODY_LIMIT: usize = 512;
+
 /// GET `url` with `client`, retrying connection errors, timeouts and 5xx
 /// answers after each of [`RETRY_DELAYS`]. Gives the last answer (which may
 /// still be a 5xx), or the last error and the number of attempts.
@@ -301,10 +318,25 @@ async fn get_with_retry(
         attempts += 1;
         let last = attempts as usize > RETRY_DELAYS.len();
         let outcome = async {
-            let response = prepare(client.get(url)).send().await?;
+            let mut response = prepare(client.get(url)).send().await?;
             let status = response.status();
             let content_length = response.content_length();
-            let body = response.bytes().await?;
+            let body = if status.is_success() {
+                response.bytes().await?
+            } else {
+                // A failed body read doesn't change the HTTP status or make
+                // a 4xx retryable. Keep only enough body for the diagnostic.
+                let mut body = BytesMut::new();
+                while body.len() < ERROR_BODY_LIMIT {
+                    let Ok(Some(chunk)) = response.chunk().await else {
+                        break;
+                    };
+                    body.extend_from_slice(
+                        &chunk[..chunk.len().min(ERROR_BODY_LIMIT - body.len())],
+                    );
+                }
+                body.freeze()
+            };
             Ok::<_, reqwest::Error>((status, content_length, body))
         }
         .await;
@@ -1155,18 +1187,23 @@ fn validate_package_structure(package_dir: &Path) -> Result<()> {
 
 fn install_archive(reader: impl std::io::Read, dst: &Path) -> Result<()> {
     let staging = TempDir::new_in(dst.parent().expect("cache entry has a parent"))?;
-    for entry in tar::Archive::new(reader).entries()? {
-        let mut entry = entry?;
-        let kind = entry.header().entry_type();
-        if !(kind.is_dir() || kind.is_file()) || !entry.unpack_in(staging.path())? {
-            return Err(RegistryError::InvalidArchiveEntry);
-        }
-    }
+    unpack_archive(reader, staging.path())?;
     validate_package_structure(staging.path())?;
     if dst.exists() {
         fs::remove_dir_all(dst)?;
     }
     fs::rename(staging.path(), dst)?;
+    Ok(())
+}
+
+fn unpack_archive(reader: impl std::io::Read, dst: &Path) -> Result<()> {
+    for entry in tar::Archive::new(reader).entries()? {
+        let mut entry = entry?;
+        let kind = entry.header().entry_type();
+        if !(kind.is_dir() || kind.is_file()) || !entry.unpack_in(dst)? {
+            return Err(RegistryError::InvalidArchiveEntry);
+        }
+    }
     Ok(())
 }
 
