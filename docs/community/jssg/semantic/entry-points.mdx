@@ -28,6 +28,8 @@ the package's `exports` points at (without `exports`: `main`, `module`, `types` 
 TypeScript follows `export * from` through barrel files, excluding ambiguous names and defaults
 not explicitly forwarded. On an unbuilt checkout, `rootDir` and `outDir` in `tsconfig.json`
 or `tsconfig.dist.json` can map a target such as `distribution/index.js` to `source/index.ts`.
+Wildcard subpaths such as `"./utils/*": "./dist/utils/*.js"` also match source files that
+haven't been built yet. More specific export entries, including exclusions, take precedence.
 
 Python has built-in rules for some frameworks. For example, `entryPoints("python")` finds
 Flask route decorators on an app or blueprint, whether Flask is installed or its source is

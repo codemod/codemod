@@ -1542,9 +1542,90 @@ impl AccurateAnalyzer {
                 out.push(format!("{name}{subpath}"));
             }
         }
+        if !self.resolver.is_2_1_compatible() {
+            for (subpath, target) in export_targets(&package) {
+                let Some(pattern) =
+                    workspace_packages::source_target(&package.dir, target, layout.as_ref())
+                        .filter(|pattern| pattern.contains('*'))
+                else {
+                    continue;
+                };
+                self.build_pattern_specifiers(
+                    &package, name, &forms, subpath, target, &pattern, &mut out,
+                );
+            }
+        }
         out.sort();
         out.dedup();
         out
+    }
+
+    /// Reverse a build-output pattern, then confirm its concrete subpath
+    /// isn't shadowed by an exact or more specific export (including null).
+    #[allow(clippy::too_many_arguments)]
+    fn build_pattern_specifiers(
+        &self,
+        package: &PackageInfo,
+        name: &str,
+        forms: &[String],
+        subpath: &str,
+        target: &str,
+        source_pattern: &str,
+        out: &mut Vec<String>,
+    ) {
+        let Some(map) = package
+            .exports
+            .as_ref()
+            .and_then(|exports| exports.as_object())
+        else {
+            return;
+        };
+        let Some((key_head, key_tail)) = subpath.split_once('*') else {
+            return;
+        };
+        let source_pattern = normalize_lexically(&package.dir.join(source_pattern));
+        let pattern = source_pattern.to_string_lossy().replace('\\', "/");
+        let Some((head, tail)) = pattern.split_once('*') else {
+            return;
+        };
+        if key_tail.contains('*') || tail.contains('*') {
+            return;
+        }
+        for form in forms {
+            let Some(middle) = form
+                .strip_prefix(head)
+                .and_then(|rest| rest.strip_suffix(tail))
+            else {
+                continue;
+            };
+            if middle.is_empty() {
+                continue;
+            }
+            let concrete = format!(".{key_head}{middle}{key_tail}");
+            let key = format!(".{subpath}");
+            if map.contains_key(&concrete)
+                || map.keys().any(|other| {
+                    let Some((prefix, suffix)) = other.split_once('*') else {
+                        return false;
+                    };
+                    (prefix.len(), other.len()) > (key_head.len() + 1, key.len())
+                        && concrete.strip_prefix(prefix).is_some_and(|rest| {
+                            rest.strip_suffix(suffix)
+                                .is_some_and(|value| !value.is_empty())
+                        })
+                })
+            {
+                continue;
+            }
+            let specifier = format!("{name}{}", &concrete[1..]);
+            let built = target.replace('*', middle);
+            let manifest = package.dir.join("package.json");
+            // If this particular build target really resolves, preserve its
+            // result; the mapped source is the fallback on a fresh clone.
+            if self.resolve_module_path(&manifest, &built).is_none() {
+                out.push(specifier);
+            }
+        }
     }
 
     /// A specifier an import in `from_file` can use to reach `target`.
@@ -2152,8 +2233,7 @@ impl AccurateAnalyzer {
     }
 
     /// What the public entry modules of the package in `dir` export: the
-    /// modules its `exports` (without patterns) or, without `exports`, its
-    /// `main`/`module`/`source` name.
+    /// modules its `exports` or, without `exports`, its `main`/`module`/`source` name.
     fn package_exports(&self, package: &PackageInfo) -> Arc<PackageExports> {
         if let Some(found) = self.package_exports.read().get(&package.dir) {
             return Arc::clone(found);
@@ -2181,6 +2261,40 @@ impl AccurateAnalyzer {
                 })
             })
             .collect();
+        if !self.resolver.is_2_1_compatible() {
+            let source_patterns: Vec<String> = export_targets(package)
+                .into_iter()
+                .filter(|(subpath, target)| subpath.contains('*') && target.contains('*'))
+                .filter_map(|(_, target)| {
+                    let source =
+                        workspace_packages::source_target(&package.dir, target, layout.as_ref())?;
+                    Some(
+                        normalize_lexically(&package.dir.join(source))
+                            .to_string_lossy()
+                            .replace('\\', "/"),
+                    )
+                })
+                .collect();
+            if !source_patterns.is_empty() {
+                // Wildcard entry modules can themselves be barrels. Look for
+                // source matches rather than walking the unbuilt output dir.
+                let _ = self.index_workspace_files();
+                modules.extend(self.cache.files().into_iter().filter(|file| {
+                    if !file.starts_with(&package.dir) {
+                        return false;
+                    }
+                    let forms = specifier_forms(&file.to_string_lossy().replace('\\', "/"));
+                    source_patterns.iter().any(|pattern| {
+                        pattern.split_once('*').is_some_and(|(head, tail)| {
+                            forms.iter().any(|form| {
+                                form.strip_prefix(head)
+                                    .is_some_and(|rest| rest.ends_with(tail))
+                            })
+                        })
+                    })
+                }));
+            }
+        }
         modules.sort();
         modules.dedup();
         let mut found = Vec::new();
@@ -4183,6 +4297,32 @@ console.log(x);
             assert!(export_entries(&compat).is_empty());
             fs::remove_file(path).unwrap();
         }
+    }
+
+    #[test]
+    fn package_entry_points_expand_build_output_patterns() {
+        let dir = TempDir::new().unwrap();
+        fs::create_dir_all(dir.path().join("src/utils")).unwrap();
+        for (file, source) in [
+            (
+                "package.json",
+                r#"{ "name": "pkg", "exports": { "./utils/*": "./dist/utils/*.js", "./utils/private": null } }"#,
+            ),
+            ("src/utils/url.ts", "export * from '../impl';"),
+            ("src/utils/private.ts", "export function hidden() {}"),
+            ("src/impl.ts", "export function getPath() {}"),
+        ] {
+            fs::write(dir.path().join(file), source).unwrap();
+        }
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        assert_eq!(
+            export_entries(&analyzer),
+            ["impl.ts:export:pkg/utils/url#getPath"]
+        );
+
+        let mut compat = AccurateAnalyzer::new(dir.path().to_path_buf());
+        compat.use_2_1_resolution();
+        assert!(export_entries(&compat).is_empty());
     }
 
     fn entry_names(result: &CallGraphResult) -> Vec<String> {

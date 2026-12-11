@@ -304,11 +304,21 @@ pub(crate) fn source_of_build_target(
     target: &str,
     layout: Option<&BuildLayout>,
 ) -> Option<String> {
+    source_target(dir, target, layout).map(|source| strip_extension(&source))
+}
+
+/// Like `source_of_build_target`, but leaves the extension in place for
+/// matching wildcard patterns against the emitted forms of a source file.
+pub(crate) fn source_target(
+    dir: &Path,
+    target: &str,
+    layout: Option<&BuildLayout>,
+) -> Option<String> {
     let target = target.trim_start_matches("./");
     if let Some(source) = layout.and_then(|layout| layout.source_target(dir, target)) {
-        return Some(strip_extension(&source));
+        return Some(source);
     }
-    let twin = source_twin(&strip_extension(target));
+    let twin = source_twin(target);
     (!twin.is_empty()).then_some(twin)
 }
 
