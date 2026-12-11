@@ -256,6 +256,8 @@ pub struct FileFlow {
     pub calls: Vec<CallFact>,
     /// Python descriptor decorator applications, by call range.
     pub descriptor_decorators: FxHashSet<ByteRange>,
+    /// Python attribute reads to check for getter calls (not ordinary calls).
+    pub getter_reads: Vec<CallFact>,
     pub call_by_node: FxHashMap<u32, u32>,
     /// Direct array literal elements in the argument list of a potential JS `.apply`.
     pub apply_arguments: FxHashMap<ByteRange, Box<[u32]>>,
@@ -467,7 +469,11 @@ impl FileFlow {
             + self.in_edges.bytes()
             + self.by_span.capacity() * 4
             + self.functions.capacity() * size_of::<FunctionFact>()
-            + self.calls.capacity() * size_of::<CallFact>()
+            + (self.calls.capacity() + self.getter_reads.capacity()) * size_of::<CallFact>()
+            + map(
+                self.descriptor_decorators.capacity(),
+                size_of::<ByteRange>(),
+            )
             + self.calls.iter().map(|c| c.args.len() * 4).sum::<usize>()
             + self.mutations.capacity() * size_of::<MutationFact>()
             + map(self.fn_by_node.capacity(), 8)

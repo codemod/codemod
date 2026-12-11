@@ -338,6 +338,8 @@ str_enum! {
         Callback => "callback",
         /// A Python descriptor decorator receives a function but does not call it.
         Decorator => "decorator",
+        /// An instance property read runs its getter.
+        Getter => "getter",
         /// `<Component />`.
         Jsx => "jsx",
         /// `x.m()` the analysis could not follow by values, resolved by the

@@ -56,3 +56,57 @@ def use():
         assert!(edges.iter().all(|e| e.via != CallEdgeKind::Callback));
     }
 }
+
+#[test]
+fn reading_an_instance_property_calls_the_getter() {
+    let src = r#"class Service:
+    @property
+    def size(self):
+        return 2
+
+    def describe(self):
+        return self.size
+
+class Child(Service):
+    pass
+
+def use(unknown):
+    s = Child()
+    s.size = 1
+    return [s.size, Service.size, unknown.size, s.describe]
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("service.py");
+    std::fs::write(&path, src).unwrap();
+    let flow = PyFlow::new(Some(dir.path().to_path_buf()));
+    let line = range_of(src, "return [s.size");
+    let read = ByteRange::new(line.start + 8, line.end);
+    let callee = flow
+        .call_graph(&path, src, read, CallGraphOptions::default())
+        .unwrap();
+    let edges: Vec<_> = callee.files.iter().flat_map(|f| &f.entries).collect();
+    assert_eq!(edges.len(), 1);
+    assert_eq!(edges[0].via, CallEdgeKind::Getter);
+    assert_eq!(edges[0].name.as_deref(), Some("size"));
+
+    let name = range_of(src, "size(self");
+    let callers = flow
+        .call_graph(
+            &path,
+            src,
+            ByteRange::new(name.start, name.start + 4),
+            CallGraphOptions {
+                direction: CallGraphDirection::Callers,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let sites: Vec<_> = callers
+        .files
+        .iter()
+        .flat_map(|f| &f.entries)
+        .filter(|e| e.via == CallEdgeKind::Getter)
+        .map(|e| e.call_site.as_ref().unwrap().1)
+        .collect();
+    assert_eq!(sites, vec![range_of(src, "self.size"), read]);
+}

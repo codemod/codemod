@@ -643,7 +643,7 @@ declare module "codemod:semantic" {
    *
    * @experimental
    */
-  export type CallEdgeKind = "direct" | "method" | "constructor" | "callback" | "decorator" | "jsx" | "type";
+  export type CallEdgeKind = "direct" | "method" | "constructor" | "callback" | "decorator" | "getter" | "jsx" | "type";
 
   // ---- Mutations ----------------------------------------------------------
 

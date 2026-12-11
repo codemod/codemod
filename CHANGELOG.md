@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file.
 - *(semantic)* Python `definition` and `references` asked on an attribute (`s.run`) or a method call (`s.run()`, `Service.make()`) answer for the attribute, as TypeScript does; they used to answer for the object (`s`, `Service`, or the whole module for `pkg.compute`). 2.1 compatibility mode's `node.definition()` is unchanged.
 
 - *(semantic)* Python `callGraph` marks built-in `@classmethod`, `@staticmethod`, and `@property` applications as `via: "decorator"`, not runtime callbacks. Crawls still see the decorator sites.
+- *(semantic)* Python `callGraph` connects a resolved instance property read (`s.size`) to its getter with `via: "getter"`, in both directions.
 
 ## [2.2.0] - Unreleased
 

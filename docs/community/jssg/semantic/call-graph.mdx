@@ -29,8 +29,9 @@ for (const [fn, edge] of reached) {
 <Warning>
   **No callers does not mean unused.** `callers` holds call sites in the workspace, nothing else.
   A function its package exports, or a route handler, is called from outside: see
-  [`entryPoints(lang)`](/community/jssg/semantic/entry-points#called-from-outside-entrypoints-lang). Getters and setters run on property
-  reads and writes (`obj.value`), which are not calls, so they have no callers either. A function
+  [`entryPoints(lang)`](/community/jssg/semantic/entry-points#called-from-outside-entrypoints-lang).
+  A Python instance property read can reach its getter (`via: "getter"`); property writes and other
+  languages' accessor reads are not shown as calls. A function
   stored as a value (`{ round: fn }`, `export default fn`) or called dynamically has no callers the
   graph can see. Before deleting, also check that `symbols(lang).references` finds nothing but
   the declaration.
