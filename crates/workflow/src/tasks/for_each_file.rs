@@ -392,6 +392,26 @@ fn attach_commits(
     }
 }
 
+/// Whether the order of `committed` (one `commitChanges()` call's changes
+/// to one file per entry) could change what the merge writes: two entries
+/// edit one file at the same place, both inserting or both replacing. The
+/// merge keeps those in the order given.
+fn order_matters(committed: &[Committed]) -> bool {
+    let mut seen: std::collections::HashMap<(&str, usize, bool), usize> = Default::default();
+    for (entry, change) in committed.iter().enumerate() {
+        let Committed::Edits { path, edits, .. } = change else {
+            continue;
+        };
+        for edit in edits {
+            let key = (path.as_str(), edit.start, edit.end > edit.start);
+            if *seen.entry(key).or_insert(entry) != entry {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 const BATCH_COMMIT: &str = "a callback in the batch failed; with `concurrency`, the batch's commitChanges() calls are kept together or not at all, so none were kept";
 
 fn hard_file_failure(message: String, total: usize) -> TaskError {
@@ -1075,8 +1095,15 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                     continue;
                 }
                 let mut attempts = 0;
+                // With `concurrency`, a batch's commits are kept in the order
+                // its callbacks made them, which is the order they finished
+                // in. When that order could change what is written, the
+                // batch runs again one callback at a time, so its commits
+                // are in file order, as without `concurrency`.
+                let mut one_at_a_time = false;
                 let outcomes = loop {
                     let transaction = other_files.pending.begin();
+                    let mut in_file_order: Option<Vec<Committed>> = None;
                     if concurrency == 1 {
                         // The one file the adapter may take for this callback.
                         let selected = &files[indices[0]];
@@ -1084,6 +1111,20 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                             Some((selected.path.clone(), selected.file.clone()));
                     }
                     let settled = async {
+                        if one_at_a_time {
+                            let mut each = Vec::with_capacity(indices.len());
+                            let mut kept = Vec::new();
+                            for (&index, text) in indices.iter().zip(&texts) {
+                                let promise: Promise = run_batch
+                                    .call((vec![files[index].path.as_str()], vec![text.as_str()]))?;
+                                let json = isolate::unless_stopped(&ctx, cancel, promise.into_future::<String>()).await?;
+                                kept.extend(sandbox.take_committed());
+                                // `[outcome]`: one file's.
+                                each.push(json.trim().trim_start_matches('[').trim_end_matches(']').to_string());
+                            }
+                            in_file_order = Some(kept);
+                            return Ok(format!("[{}]", each.join(",")));
+                        }
                         let paths: Vec<&str> = indices.iter().map(|&index| files[index].path.as_str()).collect();
                         let batch: Vec<&str> = texts.iter().map(String::as_str).collect();
                         let promise: Promise = run_batch.call((paths, batch))?;
@@ -1098,7 +1139,13 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                         .map_err(|e| e.to_string())
                         .and_then(|json| serde_json::from_str(&json).map_err(|e| e.to_string()));
                     let effects = sandbox.take_side_effects();
-                    let committed = effects.committed;
+                    let committed = match in_file_order.take() {
+                        Some(mut kept) => {
+                            kept.extend(effects.committed);
+                            kept
+                        }
+                        None => effects.committed,
+                    };
                     let compat = {
                         let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
                         slot.current = None;
@@ -1134,6 +1181,17 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                             .collect(),
                         Err(error) => indices.iter().map(|_| Err(error.clone())).collect(),
                     };
+                    if !one_at_a_time
+                        && outcomes.len() > 1
+                        && outcomes.iter().all(Result::is_ok)
+                        && effects.other_files.is_empty()
+                        && order_matters(&committed)
+                    {
+                        drop(compat);
+                        transaction.finish(false);
+                        one_at_a_time = true;
+                        continue;
+                    }
                     match outcomes.as_mut_slice() {
                         // One file, in its own transaction.
                         [outcome] => {
