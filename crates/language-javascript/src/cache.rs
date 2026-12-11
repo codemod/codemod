@@ -91,6 +91,9 @@ pub struct FileSymbols {
     pub exports: Vec<ExportedSymbol>,
     /// All references in this file
     pub references: Vec<SymbolReference>,
+    /// Executable function range -> canonical OXC binding, when the
+    /// function's syntax name is not the binding used by package exports.
+    pub(crate) entry_function_bindings: HashMap<ByteRange, u32>,
     /// Source content hash (for invalidation)
     pub content_hash: u64,
 }
@@ -198,6 +201,18 @@ impl SymbolCache {
     /// [`FileSymbols::export_name_at`] for a cached file, without cloning it.
     pub fn export_name_at(&self, path: &Path, range: ByteRange) -> Option<String> {
         self.files.read().get(path)?.symbols.export_name_at(range)
+    }
+
+    pub(crate) fn entry_function_binding(
+        &self,
+        path: &Path,
+        function: ByteRange,
+    ) -> Option<(ByteRange, String)> {
+        let files = self.files.read();
+        let symbols = &files.get(path)?.symbols;
+        let binding =
+            symbols.find_symbol_by_id(*symbols.entry_function_bindings.get(&function)?)?;
+        Some((binding.range, binding.name.clone()))
     }
 
     pub fn content_hash(&self, path: &Path) -> Option<u64> {

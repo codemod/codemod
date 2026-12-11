@@ -2535,7 +2535,16 @@ impl FlowHost for AccurateAnalyzer {
         let Some(fact) = flow.functions.get(function as usize) else {
             return Vec::new();
         };
-        let Some(name_range) = fact.name_range else {
+        let entry_binding = if self.resolver.is_2_1_compatible() {
+            None
+        } else {
+            self.cache.entry_function_binding(path, fact.range)
+        };
+        let Some(name_range) = entry_binding
+            .as_ref()
+            .map(|(range, _)| *range)
+            .or(fact.name_range)
+        else {
             return Vec::new();
         };
         let mut found = self.export_entry_points(path, name_range);
@@ -2551,7 +2560,10 @@ impl FlowHost for AccurateAnalyzer {
                 &rules,
                 &FunctionEntry {
                     file: &file,
-                    name: fact.name.as_deref(),
+                    name: entry_binding
+                        .as_ref()
+                        .map(|(_, name)| name.as_str())
+                        .or(fact.name.as_deref()),
                     exports: &exports,
                     decorators: flow
                         .decorators
@@ -4353,6 +4365,41 @@ console.log(x);
             export_entries(&analyzer),
             ["impl.ts:export:pkg/utils/url#getPath"]
         );
+
+        let mut compat = AccurateAnalyzer::new(dir.path().to_path_buf());
+        compat.use_2_1_resolution();
+        assert!(export_entries(&compat).is_empty());
+    }
+
+    #[test]
+    fn package_entry_points_label_the_overload_implementation() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("lib.ts");
+        let source = "export function freeze<T>(value: T): T;\nexport function freeze(value: unknown) { return value; }";
+        for (file, text) in [
+            (
+                "package.json",
+                r#"{ "name": "pkg", "exports": "./index.ts" }"#,
+            ),
+            ("index.ts", "export { freeze } from './lib';"),
+            ("lib.ts", source),
+        ] {
+            fs::write(dir.path().join(file), text).unwrap();
+        }
+
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        let start = source.rfind("freeze").unwrap() as u32;
+        let entries = analyzer
+            .entry_points(&path, source, ByteRange::new(start, start + 6))
+            .unwrap();
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| entry.label.as_str())
+                .collect::<Vec<_>>(),
+            ["pkg#freeze"]
+        );
+        assert_eq!(export_entries(&analyzer), ["lib.ts:export:pkg#freeze"]);
 
         let mut compat = AccurateAnalyzer::new(dir.path().to_path_buf());
         compat.use_2_1_resolution();
