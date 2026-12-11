@@ -242,6 +242,7 @@ async fn execute_install_package_skill(
         &InstallRequest {
             scope: selected_scope,
             force,
+            replace_mcp_entry: false,
         },
         &runtime_paths,
     )?;

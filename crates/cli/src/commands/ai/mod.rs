@@ -415,6 +415,8 @@ async fn handle_install_like_action(
     } else {
         PreviousFiles::capture(resolved_adapter.harness, install_inputs.scope)
     };
+    // `codemod ai update` with managed state writes no files itself.
+    let mut files_written = true;
     let (installed, managed_components) = if command.update {
         let mut managed_state =
             read_managed_install_state(resolved_adapter.harness, install_inputs.scope)
@@ -442,6 +444,7 @@ async fn handle_install_like_action(
                 "Loaded managed state from: {}",
                 format_output_path(&managed_state.path)
             ));
+            files_written = false;
             (Vec::new(), managed_state.components)
         } else {
             messages.push(
@@ -481,10 +484,16 @@ async fn handle_install_like_action(
         messages
             .push("Executed managed update reconciliation for existing components.".to_string());
     }
+    let files_written = files_written
+        || auto_safe_apply
+            .result
+            .as_ref()
+            .is_some_and(|result| result.applied > 0);
     let managed_state = match persist_managed_install_state(
         resolved_adapter.harness,
         install_inputs.scope,
         &managed_components,
+        files_written,
     ) {
         Ok(state_write) => Some(state_write),
         Err(error) => {
@@ -810,6 +819,7 @@ fn run_install_flow(
     let request = InstallRequest {
         scope: install_inputs.scope,
         force: install_inputs.force,
+        replace_mcp_entry: install_inputs.force_flag,
     };
     let installed = resolved_adapter
         .adapter
@@ -838,21 +848,24 @@ fn run_install_flow(
             mcp_config_path(resolved_adapter.harness, install_inputs.scope)
         {
             warnings.push(format!(
-                "Kept your own `codemod` MCP entry in {}. To use Codemod's hosted MCP instead, point it at {CODEMOD_REMOTE_MCP_URL}.",
+                "Kept your own `codemod` MCP entry in {}. To use Codemod's hosted MCP, point it at {CODEMOD_REMOTE_MCP_URL} or run `npx codemod ai --force`.",
                 format_output_path(&config_path)
             ));
         }
     }
 
     let mut sdk_migration_command_paths = Vec::new();
+    let mut sdk_migration_other_files = Vec::new();
     if install_inputs.sdk_migration {
         match install_sdk_migration_skill(resolved_adapter.harness, &request) {
             Ok(SdkMigrationInstall::Installed {
                 skill,
                 command_paths,
+                other_files,
             }) => {
                 installed.push(skill);
                 sdk_migration_command_paths = command_paths;
+                sdk_migration_other_files = other_files;
             }
             Ok(SdkMigrationInstall::SkippedUserSkill(path)) => warnings.push(format!(
                 "Skipped the sdk-migration skill: {} is already there and codemod ai didn't install it, so it stays as it is.",
@@ -939,21 +952,44 @@ fn run_install_flow(
         }
     };
 
-    let periodic_trigger_paths = record_periodic_trigger_result(
-        upsert_periodic_update_trigger(
-            resolved_adapter.harness,
-            install_inputs.scope,
-            periodic_policy_from_update_mode(install_inputs.update_policy),
-        ),
-        messages,
-        warnings,
-    );
-    let managed_components = managed_components_from_install(
+    // `--update-policy manual` means nothing runs on its own: no update check.
+    let periodic_trigger_paths = if matches!(install_inputs.update_policy, UpdatePolicyMode::Manual)
+    {
+        messages.push(
+            "No update check was added (--update-policy manual). Run `npx codemod ai update` to update.".to_string(),
+        );
+        Vec::new()
+    } else {
+        record_periodic_trigger_result(
+            upsert_periodic_update_trigger(
+                resolved_adapter.harness,
+                install_inputs.scope,
+                periodic_policy_from_update_mode(install_inputs.update_policy),
+            ),
+            messages,
+            warnings,
+        )
+    };
+    let mut managed_components = managed_components_from_install(
         &installed,
         &command_paths,
         &discovery_paths,
         &periodic_trigger_paths,
     );
+    // Each file of sdk-migration gets its own fingerprint, so an edit next to
+    // an untouched SKILL.md is kept.
+    for path in sdk_migration_other_files {
+        let file = path
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_default();
+        managed_components.push(ManagedComponentSnapshot {
+            id: format!("sdk-migration-file:{file}"),
+            kind: ManagedComponentKind::Skill,
+            path,
+            version: None,
+        });
+    }
     (installed, managed_components)
 }
 
@@ -1061,6 +1097,8 @@ struct InstallInputs {
     scope: InstallScope,
     scope_explicit: bool,
     force: bool,
+    /// `--force` was passed (`force` is also set by the overwrite prompt).
+    force_flag: bool,
     interactive: bool,
     update_policy: UpdatePolicyMode,
     update_source: String,
@@ -1109,6 +1147,7 @@ fn resolve_install_inputs(
             scope,
             scope_explicit,
             force: command.force,
+            force_flag: command.force,
             interactive,
             update_policy: command.update_policy,
             update_source: command.update_source.clone(),
@@ -1178,6 +1217,7 @@ fn resolve_install_inputs(
         scope,
         scope_explicit,
         force: command.force,
+        force_flag: command.force,
         interactive,
         update_policy: command.update_policy,
         update_source: command.update_source.clone(),
