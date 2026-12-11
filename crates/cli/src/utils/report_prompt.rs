@@ -18,3 +18,93 @@ pub fn should_show_report(report_flag: bool, no_interactive: bool, files_modifie
         .prompt()
         .unwrap_or(false)
 }
+
+/// `--share`: upload the run's report to Codemod and print its link.
+#[derive(clap::Args, Debug, Clone, Default)]
+pub struct ShareFlags {
+    /// Share a report of the run on app.codemod.com and print its link
+    /// (needs `codemod login`)
+    #[arg(long)]
+    pub share: bool,
+
+    /// Include code changes (diffs) in the shared report (the default)
+    #[arg(long, overrides_with = "no_share_code")]
+    pub share_code: bool,
+
+    /// Share only file paths and line counts, without code changes
+    #[arg(long, overrides_with = "share_code")]
+    pub no_share_code: bool,
+}
+
+impl ShareFlags {
+    pub fn include_code(&self) -> bool {
+        !self.no_share_code
+    }
+
+    /// Whether to open the report: `--share` alone doesn't ask.
+    pub fn should_show_report(
+        &self,
+        report_flag: bool,
+        no_interactive: bool,
+        files_modified: usize,
+    ) -> bool {
+        if self.share {
+            return report_flag;
+        }
+        should_show_report(report_flag, no_interactive, files_modified)
+    }
+}
+
+/// Share `report` when `--share` asks for it, then open it when `show`.
+/// A failed share is reported but doesn't fail the run, which already
+/// finished.
+pub async fn share_and_show(
+    report: butterflow_core::report::ExecutionReport,
+    share: &ShareFlags,
+    show: bool,
+) -> anyhow::Result<()> {
+    if share.share {
+        match crate::report_server::share_report(&report, share.include_code()).await {
+            Ok(url) => eprintln!(
+                "Shared report{}: {url}",
+                if share.include_code() {
+                    ""
+                } else {
+                    " (without code changes)"
+                }
+            ),
+            Err(error) => eprintln!("Could not share the report: {error}"),
+        }
+    }
+    if show {
+        crate::report_server::serve_report(report).await?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ShareFlags;
+    use clap::Parser;
+
+    #[derive(Parser)]
+    struct Cli {
+        #[command(flatten)]
+        share: ShareFlags,
+    }
+
+    #[test]
+    fn share_code_is_on_unless_turned_off() {
+        let parse = |args: &[&str]| {
+            Cli::try_parse_from(std::iter::once("codemod").chain(args.iter().copied()))
+                .unwrap()
+                .share
+                .include_code()
+        };
+        assert!(parse(&["--share"]));
+        assert!(parse(&["--share", "--share-code"]));
+        assert!(!parse(&["--share", "--no-share-code"]));
+        assert!(parse(&["--no-share-code", "--share-code"]));
+        assert!(!parse(&["--share-code", "--no-share-code"]));
+    }
+}

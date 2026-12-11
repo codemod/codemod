@@ -51,6 +51,9 @@ pub struct Command {
     #[arg(long)]
     report: bool,
 
+    #[command(flatten)]
+    share: crate::utils::report_prompt::ShareFlags,
+
     /// Name of the workflow to run when codemod.yaml defines multiple workflows
     #[arg(long = "workflow-name", value_name = "NAME")]
     workflow_name: Option<String>,
@@ -211,11 +214,10 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
     };
     let dry_run = outcome.dry_run;
 
-    if crate::utils::report_prompt::should_show_report(
-        args.report,
-        flags.no_interactive,
-        outcome.files_modified(),
-    ) {
+    let show_report =
+        args.share
+            .should_show_report(args.report, flags.no_interactive, outcome.files_modified());
+    if show_report || args.share.share {
         let report = ExecutionReport::build(
             args.workflow.clone(),
             None,
@@ -233,7 +235,7 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
                 &registry.config.default_registry,
             ),
         ));
-        crate::report_server::serve_report(report).await?;
+        crate::utils::report_prompt::share_and_show(report, &args.share, show_report).await?;
     }
 
     telemetry

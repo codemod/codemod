@@ -63,8 +63,114 @@ pub struct ReportDiffs {
 pub enum ShareLevel {
     /// Only stats and metrics — no file list
     MetricsOnly,
-    /// Stats, metrics, and file paths with +/- counts — no diff text
+    /// Stats, metrics, and file paths with +/- counts; diff text too when
+    /// [`ShareOptions::include_code`] is set
     WithFiles,
+}
+
+/// How a report is shared: its [`ShareLevel`] and whether code changes go
+/// with the file list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShareOptions {
+    pub level: ShareLevel,
+    pub include_code: bool,
+}
+
+/// The most diff text one file keeps in a shared report; the rest is cut at
+/// a line, with a note.
+pub const SHARE_FILE_DIFF_LIMIT: usize = 256 * 1024;
+/// The most diff text a shared report keeps in all; files past it keep their
+/// path and counts, with a note in place of the diff.
+pub const SHARE_TOTAL_DIFF_LIMIT: usize = 4 * 1024 * 1024;
+
+/// Whether a file's diff is never shared: environment files, private keys,
+/// keystores and credential files. Its path and counts still are.
+pub fn is_sensitive_share_path(path: &str) -> bool {
+    let normalized = path.replace('\\', "/").to_ascii_lowercase();
+    let name = normalized.rsplit('/').next().unwrap_or(&normalized);
+    const NAMES: &[&str] = &[
+        ".npmrc",
+        ".pypirc",
+        ".netrc",
+        ".pgpass",
+        ".htpasswd",
+        ".git-credentials",
+        "credentials",
+        "credentials.json",
+        "secrets.json",
+        "secrets.yaml",
+        "secrets.yml",
+        "service-account.json",
+    ];
+    const KEY_PREFIXES: &[&str] = &["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"];
+    const EXTENSIONS: &[&str] = &[
+        ".pem",
+        ".key",
+        ".p12",
+        ".pfx",
+        ".jks",
+        ".keystore",
+        ".asc",
+        ".gpg",
+        ".tfvars",
+        ".tfstate",
+    ];
+    name == ".env"
+        || name.starts_with(".env.")
+        || name.ends_with(".env")
+        || NAMES.contains(&name)
+        || KEY_PREFIXES.iter().any(|prefix| name.starts_with(prefix))
+        || EXTENSIONS.iter().any(|ext| name.ends_with(ext))
+}
+
+const WITHHELD_NOTE: &str = "\\ Diff not shared: env, key or credentials file";
+
+/// Shares diff text within [`SHARE_FILE_DIFF_LIMIT`] per file and
+/// [`SHARE_TOTAL_DIFF_LIMIT`] in all.
+struct ShareBudget<'r> {
+    remaining: usize,
+    redact: &'r dyn Fn(&str) -> String,
+}
+
+impl ShareBudget<'_> {
+    fn diff_text(&mut self, path: &str, diff_text: Option<String>) -> Option<String> {
+        let text = diff_text?;
+        if is_sensitive_share_path(path) {
+            return Some(WITHHELD_NOTE.to_string());
+        }
+        let text = (self.redact)(&text);
+        let (kept, cut) = cut_at_line(&text, SHARE_FILE_DIFF_LIMIT);
+        if kept.len() > self.remaining {
+            return Some(format!(
+                "\\ Diff not shared: the report reached its {} MiB code limit",
+                SHARE_TOTAL_DIFF_LIMIT / (1024 * 1024)
+            ));
+        }
+        self.remaining -= kept.len();
+        if !cut {
+            return Some(kept);
+        }
+        Some(format!(
+            "{}\n\\ Diff truncated for sharing: {} of {} KiB shown",
+            kept.trim_end_matches('\n'),
+            kept.len() / 1024,
+            text.len().div_ceil(1024)
+        ))
+    }
+}
+
+/// `text` up to `limit` bytes, cut after the last whole line that fits,
+/// and whether it was cut.
+fn cut_at_line(text: &str, limit: usize) -> (String, bool) {
+    if text.len() <= limit {
+        return (text.to_string(), false);
+    }
+    let mut end = limit;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let end = text[..end].rfind('\n').map(|i| i + 1).unwrap_or(end);
+    (text[..end].to_string(), true)
 }
 
 /// The full execution report for a codemod run
@@ -106,6 +212,9 @@ pub struct ExecutionReport {
     /// Registry URL opened by the report UI Registry button
     #[serde(skip_serializing_if = "Option::is_none")]
     pub registry_link_url: Option<String>,
+    /// Set on a shared report: whether its diffs carry code changes
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_included: Option<bool>,
 }
 
 impl ExecutionReport {
@@ -149,6 +258,7 @@ impl ExecutionReport {
             diffs: report_diffs.consolidated,
             diff_groups: report_diffs.by_step,
             registry_link_url: None,
+            code_included: None,
         }
     }
 
@@ -159,22 +269,45 @@ impl ExecutionReport {
 
     /// Create a copy of this report stripped for sharing.
     ///
-    /// - Diff text is always removed (never sent to the cloud).
-    /// - `MetricsOnly` also removes the file list entirely.
+    /// - `MetricsOnly` removes the file list entirely.
     /// - `WithFiles` keeps file paths and +/- counts.
-    /// - Shared reports never keep step-group metadata; they are consolidated-only to avoid
-    ///   sharing workflow structure and step naming details unnecessarily.
+    /// - With `include_code`, `WithFiles` also keeps diff text and step groups, as the local
+    ///   report shows them: passed through `redact` (the run's known secrets), withheld for
+    ///   files that may hold secrets ([`is_sensitive_share_path`]), and cut to
+    ///   [`SHARE_FILE_DIFF_LIMIT`] per file and [`SHARE_TOTAL_DIFF_LIMIT`] in all, with a note.
+    /// - Without it, diff text is removed and the report is consolidated-only, so workflow
+    ///   structure and step names aren't shared either.
     /// - `target_path` is cleared so local disk paths aren't shared.
-    pub fn strip_for_sharing(&self, level: &ShareLevel) -> Self {
+    pub fn strip_for_sharing(
+        &self,
+        options: &ShareOptions,
+        redact: &dyn Fn(&str) -> String,
+    ) -> Self {
         let mut stripped = self.clone();
 
         // Never share local disk paths
         stripped.target_path = String::new();
+        stripped.code_included = Some(false);
 
-        match level {
+        match options.level {
             ShareLevel::MetricsOnly => {
                 stripped.diffs = Vec::new();
                 stripped.diff_groups = Vec::new();
+            }
+            ShareLevel::WithFiles if options.include_code => {
+                let mut budget = ShareBudget {
+                    remaining: SHARE_TOTAL_DIFF_LIMIT,
+                    redact,
+                };
+                for diff in &mut stripped.diffs {
+                    diff.diff_text = budget.diff_text(&diff.path, diff.diff_text.take());
+                }
+                for group in &mut stripped.diff_groups {
+                    for diff in &mut group.diffs {
+                        diff.diff_text = budget.diff_text(&diff.path, diff.diff_text.take());
+                    }
+                }
+                stripped.code_included = Some(true);
             }
             ShareLevel::WithFiles => {
                 stripped.diffs = stripped
@@ -354,8 +487,9 @@ fn relativize_managed_worktree_path(diff_path: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::{
-        convert_diffs, normalize_report_diff_path, ExecutionReport, ReportDiffGroup, ReportDiffs,
-        ReportFileDiff,
+        convert_diffs, is_sensitive_share_path, normalize_report_diff_path, ExecutionReport,
+        ReportDiffGroup, ReportDiffs, ReportFileDiff, ShareLevel, ShareOptions,
+        SHARE_FILE_DIFF_LIMIT, SHARE_TOTAL_DIFF_LIMIT,
     };
     use crate::diff::FileDiff;
     use std::path::Path;
@@ -550,5 +684,159 @@ mod tests {
         assert_eq!(report.stats.files_modified, 4);
         assert_eq!(report.stats.total_additions, 3);
         assert_eq!(report.stats.total_deletions, 1);
+    }
+
+    fn file(path: &str, diff_text: &str) -> ReportFileDiff {
+        ReportFileDiff {
+            path: path.to_string(),
+            diff_text: Some(diff_text.to_string()),
+            additions: 1,
+            deletions: 1,
+            step_id: Some("s".to_string()),
+            step_name: Some("Step".to_string()),
+        }
+    }
+
+    fn report_with(diffs: Vec<ReportFileDiff>) -> ExecutionReport {
+        ExecutionReport::build(
+            "demo".to_string(),
+            None,
+            1.0,
+            false,
+            "/Users/me/repo".to_string(),
+            "1.0.0".to_string(),
+            diffs.len(),
+            0,
+            0,
+            ReportDiffs {
+                consolidated: diffs.clone(),
+                by_step: vec![ReportDiffGroup {
+                    step_id: Some("s".to_string()),
+                    step_name: "Step".to_string(),
+                    additions: 1,
+                    deletions: 1,
+                    diffs,
+                }],
+            },
+        )
+    }
+
+    fn share(report: &ExecutionReport, level: ShareLevel, include_code: bool) -> ExecutionReport {
+        report.strip_for_sharing(
+            &ShareOptions {
+                level,
+                include_code,
+            },
+            &|text: &str| text.replace("tok_live_123", "[redacted:env.API_TOKEN]"),
+        )
+    }
+
+    #[test]
+    fn sharing_with_code_keeps_diffs_and_step_groups() {
+        let report = report_with(vec![file("src/app.ts", "@@ -1 +1 @@\n-a\n+b\n")]);
+        let shared = share(&report, ShareLevel::WithFiles, true);
+
+        assert_eq!(shared.code_included, Some(true));
+        assert_eq!(shared.target_path, "");
+        assert_eq!(
+            shared.diffs[0].diff_text.as_deref(),
+            Some("@@ -1 +1 @@\n-a\n+b\n")
+        );
+        assert_eq!(shared.diff_groups.len(), 1);
+        assert_eq!(
+            shared.diff_groups[0].diffs[0].diff_text.as_deref(),
+            Some("@@ -1 +1 @@\n-a\n+b\n")
+        );
+    }
+
+    #[test]
+    fn sharing_without_code_keeps_only_paths_and_counts() {
+        let report = report_with(vec![file("src/app.ts", "@@ -1 +1 @@\n-a\n+b\n")]);
+        let shared = share(&report, ShareLevel::WithFiles, false);
+
+        assert_eq!(shared.code_included, Some(false));
+        assert_eq!(shared.diffs[0].path, "src/app.ts");
+        assert_eq!(shared.diffs[0].diff_text, None);
+        assert_eq!(shared.diffs[0].step_name, None);
+        assert!(shared.diff_groups.is_empty());
+
+        let metrics_only = share(&report, ShareLevel::MetricsOnly, true);
+        assert!(metrics_only.diffs.is_empty());
+        assert_eq!(metrics_only.code_included, Some(false));
+    }
+
+    #[test]
+    fn sharing_with_code_redacts_known_secrets_and_withholds_secret_files() {
+        let report = report_with(vec![
+            file("src/client.ts", "+const key = \"tok_live_123\";\n"),
+            file("config/.env.production", "+API_TOKEN=tok_live_123\n"),
+            file("deploy/server.key", "+-----BEGIN PRIVATE KEY-----\n"),
+        ]);
+        let shared = share(&report, ShareLevel::WithFiles, true);
+        let texts: Vec<&str> = shared
+            .diffs
+            .iter()
+            .chain(shared.diff_groups.iter().flat_map(|group| &group.diffs))
+            .map(|diff| diff.diff_text.as_deref().unwrap())
+            .collect();
+
+        assert!(texts.iter().all(|text| !text.contains("tok_live_123")));
+        assert!(texts[0].contains("[redacted:env.API_TOKEN]"));
+        assert!(texts[1].starts_with("\\ Diff not shared: env, key"));
+        assert!(texts[2].starts_with("\\ Diff not shared: env, key"));
+        assert!(!texts[2].contains("PRIVATE KEY"));
+        assert_eq!(shared.diffs[1].path, "config/.env.production");
+    }
+
+    #[test]
+    fn sensitive_share_paths() {
+        for path in [
+            ".env",
+            "apps/web/.env.local",
+            "prod.env",
+            "C:\\repo\\.npmrc",
+            "home/.ssh/id_ed25519",
+            "certs/tls.pem",
+            "infra/prod.tfvars",
+        ] {
+            assert!(is_sensitive_share_path(path), "{path}");
+        }
+        for path in [
+            "src/env.ts",
+            "src/environment.rs",
+            "docs/keys.md",
+            "src/key.ts",
+        ] {
+            assert!(!is_sensitive_share_path(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn sharing_with_code_caps_each_diff_and_the_total() {
+        let line = format!("+{}\n", "x".repeat(1022));
+        let big = line.repeat(SHARE_FILE_DIFF_LIMIT / 1024 + 10);
+        let files: Vec<_> = (0..SHARE_TOTAL_DIFF_LIMIT / SHARE_FILE_DIFF_LIMIT + 2)
+            .map(|i| file(&format!("src/{i}.ts"), &big))
+            .collect();
+        let shared = share(&report_with(files), ShareLevel::WithFiles, true);
+
+        let first = shared.diffs[0].diff_text.as_deref().unwrap();
+        let (kept, note) = first.rsplit_once('\n').unwrap();
+        assert!(kept.len() <= SHARE_FILE_DIFF_LIMIT);
+        assert!(kept.lines().all(|l| l.len() == 1023));
+        assert_eq!(note, "\\ Diff truncated for sharing: 256 of 266 KiB shown");
+
+        let last = shared.diffs.last().unwrap().diff_text.as_deref().unwrap();
+        assert_eq!(
+            last,
+            "\\ Diff not shared: the report reached its 4 MiB code limit"
+        );
+        let total: usize = shared
+            .diffs
+            .iter()
+            .chain(shared.diff_groups.iter().flat_map(|group| &group.diffs))
+            .map(|diff| diff.diff_text.as_deref().map_or(0, str::len))
+            .sum();
+        assert!(total <= SHARE_TOTAL_DIFF_LIMIT + 64 * 1024);
     }
 }

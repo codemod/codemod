@@ -100,6 +100,9 @@ pub struct Command {
     #[arg(long)]
     pub report: bool,
 
+    #[command(flatten)]
+    pub share: crate::utils::report_prompt::ShareFlags,
+
     /// Has no effect: workflows no longer keep state to print. Kept so
     /// existing commands still parse.
     #[arg(long, short)]
@@ -584,11 +587,10 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
         .unwrap_or_default();
     let files_modified = collected_diffs.len();
 
-    if crate::utils::report_prompt::should_show_report(
-        args.report,
-        args.no_interactive,
-        files_modified,
-    ) {
+    let show_report =
+        args.share
+            .should_show_report(args.report, args.no_interactive, files_modified);
+    if show_report || args.share.share {
         let registry_client = create_registry_client(None)?;
         let report = ExecutionReport::build(
             args.js_file.clone(),
@@ -611,7 +613,7 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
             ),
         ));
 
-        crate::report_server::serve_report(report).await?;
+        crate::utils::report_prompt::share_and_show(report, &args.share, show_report).await?;
     }
 
     // Generate a 20-byte execution ID (160 bits of entropy for collision resistance)

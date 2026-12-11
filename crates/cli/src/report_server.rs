@@ -1,5 +1,5 @@
 use anyhow::Result;
-use butterflow_core::report::{ExecutionReport, ShareLevel};
+use butterflow_core::report::{ExecutionReport, ShareLevel, ShareOptions};
 use codemod_agents::{Adapter, AgentEvent, Autonomy, ReadOnly, Run, Stream, Task};
 use hyper::header::{CONTENT_TYPE, HOST, ORIGIN};
 use hyper::service::{make_service_fn, service_fn};
@@ -568,6 +568,17 @@ async fn dispatch(
 struct ShareRequest {
     #[serde(default = "default_share_level")]
     level: ShareLevel,
+    #[serde(default = "default_include_code")]
+    include_code: bool,
+}
+
+impl ShareRequest {
+    fn options(&self) -> ShareOptions {
+        ShareOptions {
+            level: self.level.clone(),
+            include_code: self.include_code,
+        }
+    }
 }
 
 /// Body sent by the SPA when submitting manual feedback
@@ -588,6 +599,10 @@ struct FeedbackAgentRequest {
 
 fn default_share_level() -> ShareLevel {
     ShareLevel::WithFiles
+}
+
+fn default_include_code() -> bool {
+    true
 }
 
 fn default_feedback_category() -> String {
@@ -629,7 +644,44 @@ async fn parse_share_request(req: Request<Body>) -> Result<ShareRequest> {
 
 /// Handle the share/upload proxy request
 async fn handle_share(share_req: ShareRequest, report: &ExecutionReport) -> Result<String> {
-    let stripped = report.strip_for_sharing(&share_req.level);
+    upload_report(report, &share_req.options()).await
+}
+
+/// The report as uploaded: see [`ExecutionReport::strip_for_sharing`]. Diff
+/// text is redacted of the credential-like environment variables a run
+/// redacts from its own records.
+fn shared_report(report: &ExecutionReport, options: &ShareOptions) -> ExecutionReport {
+    let redactor =
+        codemod_workflow::redact::Redactor::with_env(codemod_workflow::redact::environment());
+    report.strip_for_sharing(options, &|text: &str| redactor.text(text).into_owned())
+}
+
+/// The share URL the registry returned for an upload.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ShareResponse {
+    url: Option<String>,
+    share_url: Option<String>,
+}
+
+/// Upload `report` for `codemod <run> --share` and return its URL.
+pub async fn share_report(report: &ExecutionReport, include_code: bool) -> Result<String> {
+    let options = ShareOptions {
+        level: ShareLevel::WithFiles,
+        include_code,
+    };
+    let body = upload_report(report, &options).await?;
+    let response: ShareResponse = serde_json::from_str(&body)
+        .map_err(|error| anyhow::anyhow!("Unexpected share response: {error}"))?;
+    response
+        .url
+        .or(response.share_url)
+        .ok_or_else(|| anyhow::anyhow!("The registry did not return a share URL"))
+}
+
+/// Upload the shared form of `report`; the registry's response body.
+async fn upload_report(report: &ExecutionReport, options: &ShareOptions) -> Result<String> {
+    let stripped = shared_report(report, options);
 
     let storage = TokenStorage::new()?;
     let config = storage.load_config()?;
@@ -1331,6 +1383,7 @@ mod tests {
                 diffs: Vec::new(),
             }],
             registry_link_url: None,
+            code_included: None,
         }
     }
 
@@ -1780,10 +1833,15 @@ mod tests {
         let parse = |body: &'static str| {
             parse_share_request(Request::post("/api/share").body(Body::from(body)).unwrap())
         };
-        assert!(matches!(
-            parse("{}").await.unwrap().level,
-            ShareLevel::WithFiles
-        ));
+        let default = parse("{}").await.unwrap();
+        assert!(matches!(default.level, ShareLevel::WithFiles));
+        assert!(default.include_code);
+        assert!(
+            !parse(r#"{"level":"withFiles","includeCode":false}"#)
+                .await
+                .unwrap()
+                .include_code
+        );
         assert!(matches!(
             parse(r#"{"level":"metricsOnly"}"#).await.unwrap().level,
             ShareLevel::MetricsOnly

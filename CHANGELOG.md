@@ -40,6 +40,7 @@ All notable changes to this project will be documented in this file.
 - *(semantic)* Python `callGraph` connects a resolved instance property read (`s.size`) to its getter with `via: "getter"`, in both directions.
 - *(semantic)* Python `references` includes calls to a static method through `self` (`self.helper()`).
 - *(semantic)* Rust lookups in later workflow steps reuse the rust-analyzer workspace the previous step loaded, re-reading changed files, instead of loading the Cargo project and the standard library again for every step; it loads again only when a `.rs` file is added or removed or a `Cargo.toml`, `Cargo.lock` or toolchain file changes. Answers are unchanged.
+- *(report)* Sharing a report can include code changes again: the Share dialog's **Include code changes** (on by default) uploads each file's diff, shown on app.codemod.com/reports like the local report. `--share` on `codemod run`, `workflow run` and `jssg run` shares without opening the browser and prints the link; `--no-share-code` shares paths and line counts only, as before. Diffs of `.env`, key and credential files are withheld, credential-like environment variables are redacted, and diff text is capped at 256 KiB per file and 4 MiB in all, with a note where cut.
 
 ## [2.2.1] - 2026-12-11
 
