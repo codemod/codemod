@@ -1,6 +1,6 @@
 ---
 name: codemod
-description: Use Codemod CLI whenever the user wants to migrate, upgrade, update, or refactor a codebase in a repeatable way. This includes framework migrations, library upgrades, version bump migrations, API surface changes, deprecations, large-scale mechanical edits, codemod package authoring, AST inspection, tree-sitter node type lookup, and Codemod documentation lookup through `npx codemod ai` commands. First search the Codemod Registry for an existing package, prefer deterministic codemods before open-ended AI rewrites, run dry-runs before apply, and create a codemod package only when no suitable package exists. For authoring and publishing SDK/library version-migration packages from a changelog or migration guide, use the sibling sdk-migration skill.
+description: Make one change across many files with a script instead of editing each file by hand. Use for library and framework migrations and upgrades (for example Pydantic 1 to 2, React 18 to 19), replacing a deprecated API or pattern everywhere, renames that must follow imports and aliases, and codebase-wide security, performance or cleanup sweeps. Runs an existing codemod, a framework model's migration, or a small codemod you write and test (JSSG, with semantic lookups). Also for authoring and publishing codemod packages and for AST inspection. A change in a few files is faster by hand. To author SDK version-migration packages from a changelog, use the sibling sdk-migration skill.
 allowed-tools:
   - Bash(codemod *)
   - Bash(npx codemod *)
@@ -10,17 +10,22 @@ argument-hint: "<migration-intent>"
 # Codemod Migration Assistant
 
 codemod-compatibility: mcs-v1
-codemod-skill-version: 1.2.8
+codemod-skill-version: 1.3.0
 
-Use this skill for migrations, upgrades, deprecation rollouts, large mechanical refactors, codemod package authoring (including read-only mining / Insights metrics packages), and AST inspection. Use Codemod before falling back to an open-ended AI rewrite.
+## When to use Codemod
+
+- Use it when the same kind of edit repeats across a codebase: a migration or upgrade, a deprecated API, a rename across files, a security or hygiene sweep. A codemod makes every edit the same way, finds the sites grep misses, and can be rerun after a rebase.
+- Edit directly when the change touches a few files, or each site needs its own judgment. You can also mix: a codemod for the repetitive part, then finish what it reports as left by hand.
 
 Everything below runs through the Codemod CLI. For work on the user's Codemod platform account (Grep across their repositories, Insights dashboards, campaigns, organizations), use the Codemod MCP at `https://app.codemod.com/api/v1/mcp`. If its tools are not available, ask the user to connect it (setup: https://docs.codemod.com/enterprise/codemod-mcp); do not substitute these CLI commands for platform data.
 
 ## CLI commands
 
-- Search the registry: `npx codemod search <terms>`
+- Search the registry: `npx codemod search <words>` (several words are one query)
 - Dry-run a package: `npx codemod run <package-id> --dry-run`
-- Scaffold a package: `npx codemod init <path> --no-interactive`
+- Scaffold a package: `npx codemod init <path> --no-interactive --project-type ast-grep-js --package-manager npm --language <language>`
+- Test a transform against its fixtures: `npx codemod jssg test -l <language> <transform-file>`
+- Run a workflow on this repo: `npx codemod workflow run -w <workflow.ts> -t . --no-interactive` (add `--dry-run` first)
 - List docs: `npx codemod ai docs`
 - Read a doc: `npx codemod ai docs <name>`, for example `npx codemod ai docs codemod-creation-workflow`
 - Dump AST: `npx codemod ai dump-ast src/App.tsx` or `echo 'const x = 1;' | npx codemod ai dump-ast --`
@@ -53,12 +58,13 @@ When the user wants to **author and publish** codemods for an SDK or library upg
 
 That workflow's outputs are: a public-by-default migration plan (with author name/email from `npx codemod whoami --detailed` or the user), locally built packages, tested packages with fix-and-retest until green, then `npx codemod publish`. Packaging defaults live in `sdk-migration`: **one multi-step package per SDK version bump** unless the user asks to split.
 
-## Migrations: search the registry first
+## Find a codemod, or write one
 
-1. Before planning a manual migration, derive a few high-signal terms from the request and run `npx codemod search`. Skip this only when the user says not to use Codemod or not to search.
-2. If a package fits, read its README for prerequisites, config, and limits, then run it with `--dry-run` before applying. Use `--no-interactive --install-skill` when the package ships an installable skill.
-3. Verify with tests and the dry-run summary before applying.
-4. If no package fits, run `npx codemod init` right away instead of continuing broad research.
+1. **Registry.** Search with a few words from the request: `npx codemod search pydantic v2`. If a package fits, read its README (prerequisites, config, limits), dry-run it, then apply. Use `--no-interactive --install-skill` when the package ships an installable skill.
+2. **Framework models.** `@codemod-models/*` packages model one major version of a framework (finders and edit helpers that return edits for `commitChanges()`), and `@codemod-models/<a>-to-<b>` packages are complete migrations. If the repo has them (a `.codemod/models/` folder, `node_modules/@codemod-models`, or a `framework-models` skill), run the migration's `workflow.ts` or import the model in your own workflow before writing matchers by hand. Read the package's README and GAPS.md first.
+3. **Write one.** An empty search is not a reason to edit every file by hand. Scaffold with the `codemod init` command above, read `npx codemod ai docs codemod-creation-workflow`, write the JSSG transform, add before/after fixtures, and run `npx codemod jssg test` until it passes. Dry-run on the repo, check the diff, then apply.
+4. **Semantic lookups.** When a match depends on what a name refers to, not just its text, use `codemod/semantic` in the transform: `symbols(lang)` for definitions and references through imports and aliases, `types(lang)` for which method `x.m()` is, `dataflow(lang)` with `crawl()` for where a value goes (for example user input into a SQL string), and `callGraph(lang)` for callers and callees. JavaScript/TypeScript and Python are supported. Read `npx codemod ai docs jssg` for the API.
+5. Verify with the repo's tests and the dry-run summary before you apply.
 
 ## Authoring rules
 
