@@ -241,6 +241,15 @@ impl TypeDecl {
     }
 }
 
+/// `return param ? yes : no`, for a plain, unreassigned parameter.
+#[derive(Debug)]
+pub struct GuardedReturn {
+    pub expression: u32,
+    pub parameter: usize,
+    pub yes: u32,
+    pub no: u32,
+}
+
 /// Value-flow facts for one module.
 #[derive(Debug, Default)]
 pub struct FileFlow {
@@ -285,6 +294,10 @@ pub struct FileFlow {
     pub aggregate_reads: FxHashMap<u32, Vec<u32>>,
     /// Simple local functions with a single, unconditional return expression.
     pub simple_returns: FxHashMap<u32, (u32, bool)>,
+    /// Function node -> direct return guarded by a parameter's truthiness.
+    pub guarded_returns: FxHashMap<u32, GuardedReturn>,
+    /// Call argument expressions whose truthiness is known syntactically.
+    pub argument_truthiness: FxHashMap<u32, bool>,
     /// Bindings with a syntactic reassignment (including compound writes).
     pub rebound_bindings: FxHashSet<u32>,
     /// Object literal node -> (property name, value node).

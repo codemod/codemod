@@ -2397,6 +2397,10 @@ impl FlowHost for AccurateAnalyzer {
         true
     }
 
+    fn refine_guarded_returns(&self) -> bool {
+        !self.resolver.is_2_1_compatible()
+    }
+
     fn canonical(&self, path: &Path) -> PathBuf {
         self.canonical_path(path)
     }
@@ -4599,6 +4603,43 @@ console.log(x);
     fn range_of(source: &str, needle: &str) -> ByteRange {
         let start = source.find(needle).unwrap() as u32;
         ByteRange::new(start, start + needle.len() as u32)
+    }
+
+    #[test]
+    fn callers_specialize_conditional_factory_returns_for_known_arguments() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("factory.ts");
+        let source = "function impl(s: number) { return () => s; }\nexport const create = (s?: number) => (s ? impl(s) : impl);\nconst useThing = create(1);\nuseThing();\nObject.assign(useThing, {});\nconst returnedImpl = create();\nreturnedImpl(2);\ndeclare const maybe: number;\nconst unknown = create(maybe);\nunknown(3);\n";
+        fs::write(&path, source).unwrap();
+        let ask = |analyzer: &AccurateAnalyzer| {
+            let graph = analyzer
+                .call_graph(
+                    &path,
+                    source,
+                    range_of(source, "impl"),
+                    CallGraphOptions {
+                        direction: language_core::CallGraphDirection::Callers,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let mut calls: Vec<_> = graph
+                .files
+                .iter()
+                .flat_map(|file| &file.entries)
+                .filter_map(|entry| entry.call_site.as_ref())
+                .map(|(_, range)| &source[range.start as usize..range.end as usize])
+                .collect();
+            calls.sort_unstable();
+            calls
+        };
+
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        assert_eq!(ask(&analyzer), ["impl(s)", "returnedImpl(2)", "unknown(3)"]);
+
+        let mut compat = AccurateAnalyzer::new(dir.path().to_path_buf());
+        compat.use_2_1_resolution();
+        assert!(ask(&compat).contains(&"useThing()"));
     }
 
     /// forEachFile workers share one analyzer and may all ask callers() at

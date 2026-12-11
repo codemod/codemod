@@ -86,7 +86,9 @@ A function passed to code the analysis can't see (`items.map(f)`) is assumed to 
 In JavaScript and TypeScript, `callGraph` can follow a function through a fresh local `Map`
 or a plain object used as a registry. For example, after `handlers.set("save", save)` on a
 `new Map()`, `const run = handlers.get("save"); run()` can resolve to `save`. It also follows
-functions stored with `.bind(...)` without treating the bind as an invocation.
+functions stored with `.bind(...)` without treating the bind as an invocation. For a simple
+conditional return such as `enabled ? make() : make`, a known literal argument selects one
+branch; an unknown argument keeps both as possibilities.
 
 Unlike the key-insensitive [container data-flow hops](/community/jssg/semantic/data-flow#through-container-elements), these call
 edges use a literal key (or a local `const` alias of one) and the last matching value written
