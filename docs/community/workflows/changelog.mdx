@@ -31,6 +31,12 @@ To turn a `workflow.yaml` package into `workflow.ts`, run `npx codemod@next work
 
 Dates are the npm publish dates (UTC). Each release is also on [GitHub](https://github.com/codemod/codemod/releases).
 
+<Update label="2.2.1" description="Not published yet">
+**Fixes**
+
+- **No `workflow upgrade` hint for registry packages.** Running a registry package written before 2.2 (`npx codemod @org/package`) no longer prints `Running … in 2.1 compatibility mode. Run 'codemod workflow upgrade' …`: only the package's author can upgrade it. Your own packages (a local path) still print it, and `--format jsonl` still has the `compat` event for both. `codemod workflow upgrade` no longer runs its own workflow in compatibility mode, so it stops suggesting you upgrade it.
+</Update>
+
 <Update label="2.2.0" description="Not published yet">
 **Breaking changes**
 
@@ -100,7 +106,7 @@ Older packages keep running: a package that doesn't declare `engine: "2.2"` in i
 
 **New**
 
-- **Compatibility mode for packages written before 2.2.** A package runs on the 2.2 API when its `codemod.yaml` says `engine: "2.2"` (`codemod init` writes it). Any other package, every `workflow.yaml`, and a transform `jssg run` or `jssg test` finds no 2.2 package for, runs as 2.1 ran it: overlapping edits keep the first, writes aren't checked for syntax errors, nodes have `definition()` and `references()`, and lookups stay in the file unless the step asks for the workspace. For your own package (a local path), the run says so once per package, `Running <package> in 2.1 compatibility mode. Run 'codemod workflow upgrade' to move it to the 2.2 API.` on stderr; a registry package's run doesn't, since only its author can upgrade it. `--format jsonl` has a `compat` event for both (`{ "event": "compat", "package" }`) with `--format jsonl`. `--compat 2.1` or `--compat off` on `workflow run`, `codemod <package>`, `jssg run` and `jssg test` overrides it.
+- **Compatibility mode for packages written before 2.2.** A package runs on the 2.2 API when its `codemod.yaml` says `engine: "2.2"` (`codemod init` writes it). Any other package, every `workflow.yaml`, and a transform `jssg run` or `jssg test` finds no 2.2 package for, runs as 2.1 ran it: overlapping edits keep the first, writes aren't checked for syntax errors, nodes have `definition()` and `references()`, and lookups stay in the file unless the step asks for the workspace. For your own package (a local path), the run says so once per package, `Running <package> in 2.1 compatibility mode. Run 'codemod workflow upgrade' to move it to the 2.2 API.` on stderr; a registry package's run doesn't, since only its author can upgrade it. `--format jsonl` has a `compat` event for both (`{ "event": "compat", "package" }`). `--compat 2.1` or `--compat off` on `workflow run`, `codemod <package>`, `jssg run` and `jssg test` overrides it.
 
   `codemod workflow upgrade` rewrites what 2.2 changed, so the package gives the same output on the 2.2 API, then adds `engine: "2.2"`. A package with TODOs left stays in compatibility mode, and the upgrade says so.
 - **One module per part of the API.** The analyses are in `codemod/semantic`, whole-file changes in `codemod/files`, and `generate` in `codemod/ai` (see the breaking change above). Three 2.0 APIs are deprecated: they keep working in 2.x, TypeScript marks them `@deprecated`, and `codemod workflow upgrade` rewrites them:
