@@ -454,6 +454,30 @@ fn include_router_prefixes_go_before_the_route() {
 }
 
 #[test]
+fn a_router_made_from_a_workspace_subclass_of_api_router_is_a_receiver() {
+    let files: &[(&str, &str)] = &[
+        ("app/__init__.py", ""),
+        (
+            "app/routers.py",
+            "from fastapi import APIRouter\n\nclass UserRouter(APIRouter):\n    pass\n\nclass AdminRouter(UserRouter):\n    pass\n",
+        ),
+        (
+            "app/users.py",
+            "from app.routers import UserRouter, AdminRouter\n\nrouter = UserRouter(prefix=\"/users\")\nadmin = AdminRouter(prefix=\"/admin\")\n\n@router.get(\"/{user_id}\")\ndef get_user(user_id: int):\n    pass\n\n@admin.delete(\"/{user_id}\")\nasync def delete_user(user_id: int):\n    pass\n",
+        ),
+    ];
+    let (dir, provider) = workspace(files);
+    assert_eq!(
+        entry_points_with(&provider, &dir, "app/users.py", "get_user"),
+        ["http GET /users/{user_id}"]
+    );
+    assert_eq!(
+        entry_points_with(&provider, &dir, "app/users.py", "delete_user"),
+        ["http DELETE /admin/{user_id}"]
+    );
+}
+
+#[test]
 fn add_api_route_registers_an_http_entry_point() {
     let found = entry_points(
         &[(

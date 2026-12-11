@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 ## [2.2.2] - Unreleased
 
 - *(semantic)* Rust `join` with `anchor: "function"` starts (or ends) at the `fn` or closure around the match; it used to return no edges.
+- *(semantic)* Python `entryPoints` finds FastAPI routes on a router made from a workspace subclass of `APIRouter` (`class UserRouter(APIRouter)`, then `@router.get(...)`), through any depth of subclasses.
 
 ## [2.2.0] - Unreleased
 
