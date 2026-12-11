@@ -134,6 +134,13 @@ impl ModuleResolver for OxcResolver {
                 }
                 Ok(path.to_string_lossy().to_string())
             }
+            Err(oxc_resolver::ResolveError::Json(json)) => Err(ResolverError::InvalidJson {
+                path: json.path.display().to_string(),
+                message: format!(
+                    "{} at line {} column {}",
+                    json.message, json.line, json.column
+                ),
+            }),
             Err(err) => Err(ResolverError::ResolutionFailed {
                 base: base.to_string(),
                 name: format!("{name}: {err}"),
@@ -173,6 +180,24 @@ mod tests {
         }
         #[cfg(unix)]
         assert!(resolver.resolve("", "./link.yml").is_err());
+    }
+
+    #[test]
+    fn an_invalid_package_json_is_reported_as_invalid_json() {
+        for manifest in ["\0", "{ not json"] {
+            let root = TempDir::new().unwrap();
+            fs::write(root.path().join("package.json"), manifest).unwrap();
+            fs::write(root.path().join("entry.js"), "export default 1;\n").unwrap();
+            let resolver = OxcResolver::new(root.path().to_path_buf(), None).unwrap();
+            let error = resolver.resolve("", "./entry.js").unwrap_err();
+            assert!(
+                matches!(error, ResolverError::InvalidJson { .. }),
+                "{manifest:?}: {error:?}"
+            );
+            let message = error.to_string();
+            assert!(message.starts_with("invalid JSON at "), "{message}");
+            assert!(message.contains("package.json: "), "{message}");
+        }
     }
 
     #[test]

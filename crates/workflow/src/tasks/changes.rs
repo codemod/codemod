@@ -223,6 +223,11 @@ pub(crate) fn commit(
         },
     });
     if let Some((plan, _)) = planned.iter().zip(unchanged).find(|(_, same)| !same) {
+        // In a dry run the disk is never written: what changed is the
+        // overlay, by another step (or another callback of this one).
+        if let Some(other) = overlay.and_then(|overlay| overlay.writer(&plan.path)) {
+            return Err(overlay_conflict(&plan.path, &task.label, &other));
+        }
         return Err(format!(
             "'{}' changed on disk while this step ran (another step or command edited it); nothing was written",
             plan.path
@@ -230,7 +235,7 @@ pub(crate) fn commit(
     }
 
     match overlay {
-        Some(overlay) => overlay.apply(&planned),
+        Some(overlay) => overlay.apply(&planned, &task.label),
         None if !dry_run => {
             if !planned.is_empty() {
                 let files: Vec<&str> = planned
@@ -308,6 +313,24 @@ pub(crate) fn commit(
     }
     summary.add_modified(written.len() + renamed.len() + deleted.len());
     Ok(json!({ "written": written, "renamed": renamed, "deleted": deleted }))
+}
+
+/// A dry-run commit whose file another step changed in the run's overlay
+/// after this step read it. The disk was not touched.
+fn overlay_conflict(path: &str, step: &str, other: &str) -> String {
+    let (by, hint) = if other == step {
+        (format!("another callback of step '{step}'"), "")
+    } else {
+        (
+            format!("step '{other}'"),
+            "; the two steps ran at the same time: make one depend on the other",
+        )
+    };
+    format!(
+        "conflicting edits to '{path}' in the dry-run overlay: step '{step}' read it, then {by} \
+         changed it before '{step}' committed (the files on disk were not touched{hint}); \
+         nothing was written"
+    )
 }
 
 /// The plan with every path in one spelling, refusing paths outside the

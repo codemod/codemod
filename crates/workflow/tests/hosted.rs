@@ -171,6 +171,48 @@ fn a_file_changed_since_it_was_read_is_not_overwritten() {
 }
 
 #[test]
+fn a_dry_run_conflict_names_the_other_step_not_the_disk() {
+    let h = Harness::new();
+    h.write("a.js", "console.log(\"a\")\n");
+    h.bundle_file("workflow.ts", "export default async function main() {}\n");
+    let run = h
+        .engine
+        .open(OpenRequest {
+            workflow: h.bundle.path().join("workflow.ts"),
+            target: h.target.path().to_path_buf(),
+            params: json!({}),
+            name: None,
+            dry_run: true,
+            test: None,
+            callbacks: Default::default(),
+        })
+        .unwrap();
+    let edit = |position: u64, label: &str, text: &str| {
+        run.commit_files(
+            position,
+            label.into(),
+            json!([{ "path": "a.js", "original": "console.log(\"a\")\n", "effects": [{ "op": "write", "text": text }] }]),
+            vec![],
+        )
+    };
+    // Both steps read the file as on disk; "Warn" commits first.
+    edit(1, "Warn", "console.warn(\"a\")\n").unwrap();
+    let error = edit(0, "Info", "console.info(\"a\")\n").unwrap_err();
+    assert!(error.contains("'a.js'"), "{error}");
+    assert!(error.contains("dry-run overlay"), "{error}");
+    assert!(
+        error.contains("step 'Info' read it, then step 'Warn'"),
+        "{error}"
+    );
+    assert!(!error.contains("changed on disk"), "{error}");
+    assert_eq!(h.read("a.js"), "console.log(\"a\")\n");
+
+    // Two callbacks of one step.
+    let error = edit(1, "Warn", "console.error(\"a\")\n").unwrap_err();
+    assert!(error.contains("another callback of step 'Warn'"), "{error}");
+}
+
+#[test]
 fn a_commit_that_fails_part_way_is_undone() {
     let h = Harness::new();
     h.write("a.txt", "a\n");

@@ -20,6 +20,9 @@ All notable changes to this project will be documented in this file.
 - *(semantic)* Rust `entryPoints` counts a `pub fn` (or a `pub` type's methods, or a `pub` trait's) in a private module as an export when `pub use` re-exports it, labelled with the shortest public path (`mod tax; pub use tax::vat as value_added;` → `export shop::value_added`).
 - *(semantic)* Python `definition` and `references` asked on an attribute (`s.run`) or a method call (`s.run()`, `Service.make()`) answer for the attribute, as TypeScript does; they used to answer for the object (`s`, `Service`, or the whole module for `pkg.compute`). 2.1 compatibility mode's `node.definition()` is unchanged.
 - *(jssg)* 2.1 compatibility mode behaves as 2.1 for cross-file lookups: `root.write()` on a file `definition()`/`references()` found updates the semantic index, so later lookups in the step see it (a second write to the same file no longer overwrites the first), and modules resolve as in 2.1 (`./a.js` doesn't name `a.ts`). Fixes `remove-statsig-feature-flag@1.1.0` (71/75 → 75/75 tests).
+- *(semantic)* JavaScript `definition`, `references` and `dataflow` parse JSX in `.js`, `.mjs` and `.cjs` files, as ast-grep does; they failed with "Unexpected JSX expression" (e.g. `@codemod/pqc-audit` on React pages kept in `.js`). TypeScript is unchanged: `<T>(x) => x` in `.ts` stays a generic arrow.
+- *(jssg)* An import that fails because a `package.json` on the way isn't valid JSON (or holds NUL bytes) says `invalid JSON at <path>: <error>` instead of only failing to resolve a file that exists.
+- *(workflow)* A dry-run commit that conflicts with another step's edit says so: it names the file and both steps (or "another callback" of the same step) and that the files on disk were not touched; it used to say the file "changed on disk".
 
 ## [2.2.1] - 2026-12-11
 

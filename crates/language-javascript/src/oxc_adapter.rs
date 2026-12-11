@@ -18,6 +18,20 @@ use oxc::semantic::{Scoping, SemanticBuilder, SymbolFlags};
 use oxc::span::{GetSpan, SourceType, Span};
 use std::path::Path;
 
+/// How to parse `file_path`, by its extension. JavaScript files (`.js`,
+/// `.mjs`, `.cjs`) are parsed with JSX on, as ast-grep's JavaScript grammar
+/// does: React projects often keep components in `.js` files. TypeScript
+/// keeps the extension's choice, since in `.ts` `<T>(x) => x` is a generic
+/// arrow function, not JSX.
+pub(crate) fn source_type_for(file_path: &Path) -> SourceType {
+    let source_type = SourceType::from_path(file_path).unwrap_or_default();
+    if source_type.is_javascript() {
+        source_type.with_jsx(true)
+    } else {
+        source_type
+    }
+}
+
 /// Parse a JavaScript/TypeScript file and extract semantic information.
 pub fn parse_and_analyze(file_path: &Path, content: &str) -> Result<FileSymbols, JsSemanticError> {
     analyze(file_path, content, false).map(|(symbols, _)| symbols)
@@ -33,7 +47,7 @@ pub fn analyze(
     let allocator = Allocator::default();
 
     // Determine source type from file extension
-    let source_type = SourceType::from_path(file_path).unwrap_or_default();
+    let source_type = source_type_for(file_path);
 
     // Parse the source
     let parser_return = Parser::new(&allocator, content, source_type).parse();
@@ -624,6 +638,36 @@ pub fn find_references_in_file(
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn javascript_files_parse_jsx_like_ast_grep() {
+        let content = "const Local = () => null;\nexport default <Local />;\n";
+        for name in ["page.js", "page.mjs", "page.cjs", "page.jsx"] {
+            let symbols = parse_and_analyze(Path::new(name), content)
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            let local = symbols.symbols.iter().find(|s| s.name == "Local");
+            assert!(local.is_some(), "{name}");
+            assert!(
+                build_file_flow_ok(name, content),
+                "{name}: value flow should parse too"
+            );
+        }
+    }
+
+    fn build_file_flow_ok(name: &str, content: &str) -> bool {
+        crate::dataflow::build_file_flow(Path::new(name), content).is_ok()
+    }
+
+    #[test]
+    fn typescript_keeps_generic_arrows_and_refuses_jsx() {
+        let generic = "const id = <T,>(x: T) => x;\nconst id2 = <T>(x: T): T => x;\n";
+        assert!(parse_and_analyze(Path::new("id.ts"), generic).is_ok());
+        assert!(parse_and_analyze(Path::new("id.mts"), generic).is_ok());
+        // In `.ts`, `<Local />` is not JSX.
+        let jsx = "const Local = () => null;\nexport default <Local />;\n";
+        assert!(parse_and_analyze(Path::new("page.ts"), jsx).is_err());
+        assert!(parse_and_analyze(Path::new("page.tsx"), jsx).is_ok());
+    }
 
     #[test]
     fn test_parse_simple_function() {

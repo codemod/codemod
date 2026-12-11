@@ -152,7 +152,7 @@ Files are selected as `astGrep` selects them: `.gitignore` is respected, hidden 
 | `file.rename(path)` | Move the file |
 | `file.delete()` | Remove the file |
 
-Changes are recorded, not written immediately. When every file is done, the step checks for conflicts and applies all changes together. Nothing is written when two files are renamed to the same path, when a file changed on disk since the step read it (another step or command edited it meanwhile), or when the run was canceled. If writing fails part-way, what was written is put back. A file the callback leaves as it was (it changes nothing, or only writes back the same text, without renaming or deleting it) is not part of this: other steps may change it meanwhile.
+Changes are recorded, not written immediately. When every file is done, the step checks for conflicts and applies all changes together. Nothing is written when two files are renamed to the same path, when a file changed on disk since the step read it (another step or command edited it meanwhile; in a dry run, another step changed it in the run's in-memory view, and the error names that step), or when the run was canceled. If writing fails part-way, what was written is put back. A file the callback leaves as it was (it changes nothing, or only writes back the same text, without renaming or deleting it) is not part of this: other steps may change it meanwhile.
 
 File changes, including rename destinations, must stay inside the target after resolving symlinks.
 An `astGrep` step also rejects a `basePath` that resolves outside the target.
