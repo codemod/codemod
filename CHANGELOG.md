@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [2.2.2] - Unreleased
 
+- *(semantic)* Python `dataflow().sources` includes possible local reassignments inside `if` branches, alongside a parameter or earlier binding.
+
 - *(semantic)* Python workspace definitions and references resolve absolute imports of packages under `src/` under the same name as relative imports.
 
 - *(semantic)* Rust `callGraph` includes function and method calls from declarative macro expansions, with the macro invocation as the call site.

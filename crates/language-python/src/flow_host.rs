@@ -7,7 +7,7 @@
 //! them are unresolved.
 
 use crate::entry_points::BuiltinEntryPoints;
-use crate::flow::build_file_flow;
+use crate::flow::build_file_flow_with_resolution;
 use crate::ty::TySession;
 use language_core::{
     ByteRange, CallGraphOptions, CallGraphResult, EntryPoint, EntryPointRule, FileSnapshot,
@@ -64,6 +64,7 @@ pub struct PyFlow {
     /// ty, for types and member calls the values leave unresolved.
     /// Workspace scope on a real file system only.
     ty: Option<TySession>,
+    pub(crate) resolution_2_1: bool,
     /// The importers table of the module queries.
     pub(crate) modules: crate::modules::PyModules,
     /// Packaging, `__main__` and framework entry points.
@@ -90,6 +91,7 @@ impl PyFlow {
             entry_point_rules: RwLock::default(),
             snapshot: None,
             ty: None,
+            resolution_2_1: false,
             modules: Default::default(),
             builtin: BuiltinEntryPoints::default(),
             pytest_paths: RwLock::default(),
@@ -136,7 +138,7 @@ impl PyFlow {
         if same {
             return;
         }
-        let cached = match build_file_flow(content) {
+        let cached = match build_file_flow_with_resolution(content, self.resolution_2_1) {
             Ok(flow) => Cached::Parsed {
                 content: content.into(),
                 flow: Arc::new(flow),
@@ -438,7 +440,7 @@ impl PyFlow {
                 .ok()?,
             None => std::fs::read_to_string(path).ok()?.into(),
         };
-        let cached = match build_file_flow(&content) {
+        let cached = match build_file_flow_with_resolution(&content, self.resolution_2_1) {
             Ok(flow) => Cached::Parsed {
                 content,
                 flow: Arc::new(flow),

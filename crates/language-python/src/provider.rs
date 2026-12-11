@@ -136,6 +136,10 @@ impl RuffSemanticProvider {
         if let AnalyzerKind::WorkspaceScope(analyzer) = &mut self.analyzer {
             analyzer.set_2_1_resolution(enabled);
         }
+        if self.flow.resolution_2_1 != enabled {
+            self.flow.resolution_2_1 = enabled;
+            self.flow.clear();
+        }
         self
     }
 
