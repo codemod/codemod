@@ -1060,7 +1060,7 @@ impl<'a> Build<'a> {
                 if !def.is_class || def.methods.is_empty() {
                     continue;
                 }
-                let bases = self.external_bases(&path, class);
+                let bases = self.class_names(&path, class, false);
                 for (prefixes, methods) in frameworks::OVERRIDES {
                     let Some(base) = bases
                         .iter()
