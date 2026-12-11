@@ -9,6 +9,7 @@ All notable changes to this project will be documented in this file.
 - *(semantic)* Rust `callGraph` sees calls written inside macro arguments (`println!("{}", foo())`, `vec![bar()]`, `assert_eq!(baz(), 3)`, `x.method()` in a macro); the edge's site is the callee's name.
 - *(semantic)* Rust `references` follow `use a::b as c` and `pub use a::b as c`: the alias and every use of it count, across files and through aliases of aliases.
 - *(semantic)* Rust `entryPoints` counts a `pub fn` (or a `pub` type's methods, or a `pub` trait's) in a private module as an export when `pub use` re-exports it, labelled with the shortest public path (`mod tax; pub use tax::vat as value_added;` → `export shop::value_added`).
+- *(semantic)* Python `definition` and `references` asked on an attribute (`s.run`) or a method call (`s.run()`, `Service.make()`) answer for the attribute, as TypeScript does; they used to answer for the object (`s`, `Service`, or the whole module for `pkg.compute`). 2.1 compatibility mode's `node.definition()` is unchanged.
 
 ## [2.2.0] - Unreleased
 

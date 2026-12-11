@@ -518,3 +518,53 @@ fn references_follow_an_import_alias() {
         "references of the alias should include the other importers: {refs:?}"
     );
 }
+
+#[test]
+fn definition_and_references_of_an_attribute_or_method_call_are_the_attributes() {
+    let h = Harness::new();
+    h.write("app/__init__.py", "from .core import compute\n");
+    h.write(
+        "app/core.py",
+        "def compute(x):\n    return x\n\nclass Service:\n    def run(self):\n        pass\n",
+    );
+    h.write(
+        "app/main.py",
+        "from app.core import Service\nfrom app import core\n\ns = Service()\ns.run()\nr = s.run\ncore.compute(1)\n",
+    );
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+function where(n) {
+  return `${n.getRoot().filename().split("/").pop()}:${n.range().start.line + 1}:${n.text()}`;
+}
+export default async function main() {
+  const found = await step(forEachFile({ include: "app/main.py" }, (file) => {
+    const { definition, references } = symbols("python");
+    const root = parse(file).root();
+    const def = (node) => (definition.get(node) ?? []).map((e) => where(e.node));
+    return {
+      attribute: def(root.find("r = s.run").field("right")),
+      call: def(root.find("s.run()")),
+      module: def(root.find("core.compute(1)")),
+      name: def(root.find("s.run()").field("function").field("object")),
+      refs: (references.get(root.find("s.run()")) ?? []).map((e) => where(e.node)).sort(),
+    };
+  }));
+  return found.outputs[0];
+}
+"#,
+        Value::Null,
+    );
+    assert_eq!(
+        output(&report).unwrap(),
+        json!({
+            "attribute": ["core.py:5:run"],
+            "call": ["core.py:5:run"],
+            "module": ["core.py:1:compute"],
+            "name": ["main.py:4:s"],
+            "refs": ["core.py:5:run", "main.py:5:run", "main.py:6:run"],
+        })
+    );
+}
