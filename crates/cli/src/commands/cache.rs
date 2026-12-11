@@ -167,7 +167,7 @@ async fn clear_cache(package: Option<&str>, all: bool) -> Result<()> {
         println!("✓ All cached packages cleared");
     } else if let Some(package_name) = package {
         let package_spec = parse_package_name(package_name)?;
-        let package_dir = get_package_dir(&cache_dir, &package_spec);
+        let package_dir = resolve_cached_package_dir(&cache_dir, &package_spec);
 
         if package_dir.parent().is_some_and(Path::is_symlink) {
             return Err(anyhow!("Refusing to clear a linked cache scope"));
@@ -398,6 +398,23 @@ fn parse_package_name(package: &str) -> Result<PackageSpec> {
     })
 }
 
+/// The cache folder `cache clear` removes. A bare name resolves as `codemod
+/// run` does: `pqc-audit` is `@codemod/pqc-audit` when that is cached, and
+/// the unscoped package only when it is not. A scoped name is used as written.
+fn resolve_cached_package_dir(cache_dir: &Path, spec: &PackageSpec) -> PathBuf {
+    if spec.scope.is_none() {
+        let official = PackageSpec {
+            scope: Some(butterflow_core::registry::OFFICIAL_SCOPE.to_string()),
+            name: spec.name.clone(),
+        };
+        let official_dir = get_package_dir(cache_dir, &official);
+        if official_dir.exists() {
+            return official_dir;
+        }
+    }
+    get_package_dir(cache_dir, spec)
+}
+
 fn get_package_dir(cache_dir: &Path, spec: &PackageSpec) -> PathBuf {
     if let Some(scope) = &spec.scope {
         cache_dir.join(scope).join(&spec.name)
@@ -420,5 +437,45 @@ pub(crate) fn format_size(bytes: u64) -> String {
         format!("{} {}", bytes, UNITS[unit_index])
     } else {
         format!("{:.1} {}", size, UNITS[unit_index])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cached(cache_dir: &Path, parts: &[&str]) -> PathBuf {
+        let dir = parts
+            .iter()
+            .fold(cache_dir.to_path_buf(), |dir, part| dir.join(part))
+            .join("1.0.0--abc");
+        fs::create_dir_all(&dir).unwrap();
+        dir.parent().unwrap().to_path_buf()
+    }
+
+    fn resolve(cache_dir: &Path, name: &str) -> PathBuf {
+        resolve_cached_package_dir(cache_dir, &parse_package_name(name).unwrap())
+    }
+
+    #[test]
+    fn bare_name_clears_the_official_package_first() {
+        let cache = tempfile::tempdir().unwrap();
+        let official = cached(cache.path(), &["@codemod", "pqc-audit"]);
+        let unscoped = cached(cache.path(), &["global", "pqc-audit"]);
+
+        assert_eq!(resolve(cache.path(), "pqc-audit"), official);
+        assert_eq!(resolve(cache.path(), "@codemod/pqc-audit"), official);
+
+        fs::remove_dir_all(&official).unwrap();
+        assert_eq!(resolve(cache.path(), "pqc-audit"), unscoped);
+    }
+
+    #[test]
+    fn scoped_name_is_used_as_written() {
+        let cache = tempfile::tempdir().unwrap();
+        cached(cache.path(), &["@codemod", "example"]);
+        let other = cached(cache.path(), &["@other", "example"]);
+
+        assert_eq!(resolve(cache.path(), "@other/example"), other);
     }
 }

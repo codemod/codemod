@@ -1355,7 +1355,7 @@ npx codemod cache clear [PACKAGE] [--all]
 ```
 
 <ResponseField name="[PACKAGE]" type="string">
-  Package name (e.g., `@org/package` or `package`).
+  Package name (e.g., `@org/package` or `package`). A name without a scope clears `@codemod/package` when it is cached, and the unscoped `package` only when it is not, as `codemod run` resolves it.
 </ResponseField>
 
 <ResponseField name="--all" type="boolean">
