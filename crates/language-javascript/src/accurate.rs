@@ -77,6 +77,15 @@ enum DualResolver {
 }
 
 impl DualResolver {
+    /// The existing 2.1 compatibility resolver disables extension aliases.
+    fn is_2_1_compatible(&self) -> bool {
+        let options = match self {
+            Self::Physical { primary, .. } => primary.options(),
+            Self::Vfs { primary, .. } => primary.options(),
+        };
+        options.extension_alias.is_empty()
+    }
+
     fn resolve_primary(
         &self,
         directory: &Path,
@@ -2076,25 +2085,41 @@ impl AccurateAnalyzer {
         ))
     }
 
-    /// The names `module` exports explicitly (`export *` forwards names it
-    /// does not list).
-    fn export_names(&self, module: &Path) -> Vec<String> {
-        let _ = self.ensure_indexed(module);
-        let Some((symbols, _)) = self.cache.get(module) else {
-            return Vec::new();
-        };
-        let mut names: Vec<String> = symbols
-            .exports
-            .iter()
-            .filter(|e| e.name != "*")
-            .map(|e| {
-                if e.is_default {
-                    "default".to_string()
-                } else {
-                    e.name.clone()
+    /// Candidate public names, including names reached through star barrels.
+    /// The caller still resolves each name, so explicit overrides and
+    /// ambiguous star exports get the same treatment as named imports.
+    fn export_names(&self, module: &Path, follow_stars: bool) -> Vec<String> {
+        let mut names = Vec::new();
+        let mut visited = HashSet::new();
+        let mut pending = vec![module.to_path_buf()];
+        while let Some(path) = pending.pop() {
+            let path = self.canonical_path(&path);
+            if !visited.insert(path.clone()) {
+                continue;
+            }
+            let _ = self.ensure_indexed(&path);
+            let Some((symbols, _)) = self.cache.get(&path) else {
+                continue;
+            };
+            for export in &symbols.exports {
+                match export.name.as_str() {
+                    "*" => {
+                        if !follow_stars {
+                            continue;
+                        }
+                        if let Some(target) = export
+                            .re_export_from
+                            .as_ref()
+                            .and_then(|source| self.resolve_module_path(&path, source))
+                        {
+                            pending.push(target);
+                        }
+                    }
+                    "default" | EXPORT_EQUALS if path != module => {}
+                    _ => names.push(export.name.clone()),
                 }
-            })
-            .collect();
+            }
+        }
         names.sort();
         names.dedup();
         names
@@ -2133,7 +2158,7 @@ impl AccurateAnalyzer {
             if specifiers.is_empty() {
                 continue;
             }
-            for name in self.export_names(&module) {
+            for name in self.export_names(&module, !self.resolver.is_2_1_compatible()) {
                 if let Some((file, range)) = self.export_lands_on(&module, &name) {
                     for specifier in &specifiers {
                         found.push((file.clone(), range, format!("{specifier}#{name}")));
@@ -2161,8 +2186,7 @@ impl AccurateAnalyzer {
             .filter(|(file, range, _)| file == path && *range == name_range)
             .map(|(_, _, label)| label.clone())
             .collect();
-        // Its own file, imported directly; also names an entry module
-        // forwards with `export *`, which the table does not list.
+        // Its own file, imported directly.
         if let Some(own) = self.cache.export_name_at(path, name_range) {
             for specifier in self.public_specifiers_of(path) {
                 labels.push(format!("{specifier}#{own}"));
@@ -2280,7 +2304,7 @@ impl FlowHost for AccurateAnalyzer {
         let Ok(module) = self.resolve_module(specifier, from) else {
             return Vec::new();
         };
-        let names = self.export_names(&self.canonical(&module));
+        let names = self.export_names(&self.canonical(&module), false);
         if names.len() > 64 {
             return Vec::new();
         }
@@ -4078,6 +4102,35 @@ console.log(x);
                 "index.ts:export:pkg#stop"
             ]
         );
+    }
+
+    #[test]
+    fn package_entry_points_follow_star_barrels() {
+        let dir = TempDir::new().unwrap();
+        for (file, source) in [
+            ("package.json", r#"{ "name": "pkg", "exports": "./index.ts" }"#),
+            (
+                "index.ts",
+                "export * from './barrel'; export * from './other'; export { clash as picked } from './impl';",
+            ),
+            ("barrel.ts", "export * from './index'; export * from './impl';"),
+            (
+                "impl.ts",
+                "export function viaStar() {} export function clash() {} export default function hidden() {}",
+            ),
+            ("other.ts", "export function clash() {}"),
+        ] {
+            fs::write(dir.path().join(file), source).unwrap();
+        }
+
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        assert_eq!(
+            export_entries(&analyzer),
+            ["impl.ts:export:pkg#picked", "impl.ts:export:pkg#viaStar"]
+        );
+        let mut compat = AccurateAnalyzer::new(dir.path().to_path_buf());
+        compat.use_2_1_resolution();
+        assert_eq!(export_entries(&compat), ["impl.ts:export:pkg#picked"]);
     }
 
     fn entry_names(result: &CallGraphResult) -> Vec<String> {

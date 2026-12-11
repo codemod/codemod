@@ -25,6 +25,8 @@ through: pass it as `crawl()`'s start to walk from every entry point.
 
 A package export counts when the function is exported, directly or re-exported, from a module
 the package's `exports` points at (without `exports`: `main`, `module`, `types` or `source`).
+TypeScript follows `export * from` through barrel files, excluding ambiguous names and defaults
+not explicitly forwarded.
 
 Python has built-in rules for some frameworks. For example, `entryPoints("python")` finds
 Flask route decorators on an app or blueprint, whether Flask is installed or its source is
