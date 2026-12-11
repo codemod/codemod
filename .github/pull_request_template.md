@@ -42,4 +42,4 @@ Please identify the existing or missing docs for your feature and update or crea
 
 ---
 
-By submitting this pull request, you agree to the [Contribution Terms](../CONTRIBUTING.md#contribution-terms).
+By submitting this pull request, you agree to the [Contribution Terms](https://github.com/codemod/codemod/blob/main/CONTRIBUTING.md#contribution-terms).
