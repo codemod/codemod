@@ -1,0 +1,11 @@
+[
+  {
+    "data": [
+      {
+        "line": 8,
+        "rule": "root_validator"
+      }
+    ],
+    "file": "models.py"
+  }
+]

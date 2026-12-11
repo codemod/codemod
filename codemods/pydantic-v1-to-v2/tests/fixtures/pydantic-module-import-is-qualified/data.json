@@ -1,0 +1,15 @@
+[
+  {
+    "data": [
+      {
+        "line": 7,
+        "rule": "Config"
+      },
+      {
+        "line": 10,
+        "rule": "validator"
+      }
+    ],
+    "file": "models.py"
+  }
+]

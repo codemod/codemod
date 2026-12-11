@@ -1,0 +1,17 @@
+[
+  {
+    "data": [
+      {
+        "line": 7,
+        "rule": "Config",
+        "skipped": "config-key:fields"
+      },
+      {
+        "line": 14,
+        "rule": "Config",
+        "skipped": "config-statement"
+      }
+    ],
+    "file": "models.py"
+  }
+]

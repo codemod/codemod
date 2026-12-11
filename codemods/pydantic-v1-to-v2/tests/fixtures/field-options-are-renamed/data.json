@@ -1,0 +1,31 @@
+[
+  {
+    "data": [
+      {
+        "line": 7,
+        "rule": "regex"
+      },
+      {
+        "line": 8,
+        "rule": "min_items"
+      },
+      {
+        "line": 8,
+        "rule": "max_items"
+      },
+      {
+        "line": 9,
+        "rule": "allow_mutation"
+      },
+      {
+        "line": 10,
+        "rule": "regex"
+      },
+      {
+        "line": 11,
+        "rule": "min_items"
+      }
+    ],
+    "file": "models.py"
+  }
+]

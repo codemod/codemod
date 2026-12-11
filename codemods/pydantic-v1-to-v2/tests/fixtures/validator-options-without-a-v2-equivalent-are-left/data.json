@@ -1,0 +1,22 @@
+[
+  {
+    "data": [
+      {
+        "line": 10,
+        "rule": "validator",
+        "skipped": "each_item"
+      },
+      {
+        "line": 15,
+        "rule": "validator",
+        "skipped": "always"
+      },
+      {
+        "line": 19,
+        "rule": "validator",
+        "skipped": "signature"
+      }
+    ],
+    "file": "models.py"
+  }
+]

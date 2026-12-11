@@ -1,0 +1,17 @@
+[
+  {
+    "data": [
+      {
+        "line": 7,
+        "rule": "const",
+        "skipped": "no-v2-option"
+      },
+      {
+        "line": 8,
+        "rule": "unique_items",
+        "skipped": "no-v2-option"
+      }
+    ],
+    "file": "models.py"
+  }
+]

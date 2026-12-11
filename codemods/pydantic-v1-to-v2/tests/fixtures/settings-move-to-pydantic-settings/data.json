@@ -1,0 +1,15 @@
+[
+  {
+    "data": [
+      {
+        "line": 8,
+        "rule": "Config"
+      },
+      {
+        "line": 1,
+        "rule": "BaseSettings import"
+      }
+    ],
+    "file": "settings.py"
+  }
+]

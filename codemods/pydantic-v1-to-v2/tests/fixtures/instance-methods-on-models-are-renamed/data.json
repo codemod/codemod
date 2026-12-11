@@ -1,0 +1,31 @@
+[
+  {
+    "data": [
+      {
+        "line": 10,
+        "rule": ".dict()"
+      },
+      {
+        "line": 13,
+        "rule": "__fields_set__"
+      },
+      {
+        "line": 17,
+        "rule": ".json()"
+      },
+      {
+        "line": 21,
+        "rule": ".dict()"
+      },
+      {
+        "line": 26,
+        "rule": ".copy()"
+      },
+      {
+        "line": 29,
+        "rule": ".dict()"
+      }
+    ],
+    "file": "models.py"
+  }
+]

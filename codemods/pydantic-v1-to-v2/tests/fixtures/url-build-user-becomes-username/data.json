@@ -1,0 +1,16 @@
+[
+  {
+    "data": [
+      {
+        "line": 7,
+        "rule": "PostgresDsn.build"
+      },
+      {
+        "line": 10,
+        "rule": "PostgresDsn.build",
+        "skipped": "path-starts-with-slash"
+      }
+    ],
+    "file": "settings.py"
+  }
+]

@@ -1,0 +1,23 @@
+[
+  {
+    "data": [
+      {
+        "line": 7,
+        "rule": "optional-default"
+      },
+      {
+        "line": 8,
+        "rule": "optional-default"
+      },
+      {
+        "line": 9,
+        "rule": "optional-default"
+      },
+      {
+        "line": 10,
+        "rule": "optional-default"
+      }
+    ],
+    "file": "models.py"
+  }
+]

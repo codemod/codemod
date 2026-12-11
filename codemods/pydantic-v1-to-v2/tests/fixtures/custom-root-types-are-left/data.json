@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "line": 7,
+        "rule": "__root__",
+        "skipped": "custom-root-type"
+      }
+    ],
+    "file": "models.py"
+  }
+]

@@ -1,0 +1,35 @@
+[
+  {
+    "data": [
+      {
+        "line": 8,
+        "rule": "parse_obj"
+      },
+      {
+        "line": 9,
+        "rule": "from_orm"
+      },
+      {
+        "line": 10,
+        "rule": "construct"
+      },
+      {
+        "line": 11,
+        "rule": "schema"
+      },
+      {
+        "line": 12,
+        "rule": "parse_raw"
+      },
+      {
+        "line": 13,
+        "rule": "update_forward_refs"
+      },
+      {
+        "line": 14,
+        "rule": "__fields__"
+      }
+    ],
+    "file": "models.py"
+  }
+]

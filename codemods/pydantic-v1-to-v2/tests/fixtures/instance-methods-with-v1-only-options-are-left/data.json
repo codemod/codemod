@@ -1,0 +1,22 @@
+[
+  {
+    "data": [
+      {
+        "line": 9,
+        "rule": ".json()",
+        "skipped": "option:encoder"
+      },
+      {
+        "line": 9,
+        "rule": ".copy()",
+        "skipped": "option:include"
+      },
+      {
+        "line": 9,
+        "rule": ".dict()",
+        "skipped": "option:skip_defaults"
+      }
+    ],
+    "file": "models.py"
+  }
+]

@@ -1,0 +1,27 @@
+[
+  {
+    "data": [
+      {
+        "line": 8,
+        "rule": "parse_file",
+        "skipped": "no-direct-equivalent"
+      },
+      {
+        "line": 9,
+        "rule": "schema_json",
+        "skipped": "no-direct-equivalent"
+      },
+      {
+        "line": 10,
+        "rule": "parse_raw",
+        "skipped": "parse-options"
+      },
+      {
+        "line": 11,
+        "rule": "update_forward_refs",
+        "skipped": "namespace-arguments"
+      }
+    ],
+    "file": "models.py"
+  }
+]
