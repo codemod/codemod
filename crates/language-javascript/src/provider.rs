@@ -176,6 +176,16 @@ impl OxcSemanticProvider {
         self
     }
 
+    /// Resolve modules as codemod 2.1 did (2.1 compatibility mode): `./a.js`
+    /// does not name `a.ts`. Workspace scope only; a file-scope provider
+    /// resolves nothing.
+    pub fn with_2_1_resolution(mut self, enabled: bool) -> Self {
+        if let (true, AnalyzerKind::WorkspaceScope(analyzer)) = (enabled, &mut self.analyzer) {
+            analyzer.use_2_1_resolution();
+        }
+        self
+    }
+
     /// Clear all cached data.
     pub fn clear_cache(&self) {
         match &self.analyzer {

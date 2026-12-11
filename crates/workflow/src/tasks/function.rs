@@ -97,8 +97,12 @@ fn call_with(
     }
     // Lookups see the whole workspace, read when they ask.
     let mode = isolate::semantic_mode_for(task, module)?;
-    isolates.semantic_provider =
-        butterflow_core::jssg_runner::semantic_provider(&mode, &[], &task.run.target);
+    isolates.semantic_provider = butterflow_core::jssg_runner::semantic_provider_for(
+        &mode,
+        &[],
+        &task.run.target,
+        task.run.compat,
+    );
     let options = isolates.worker_options(task, None);
     let name = module_name(task, callback);
     let workflow_path = task.run.workflow_path.clone();

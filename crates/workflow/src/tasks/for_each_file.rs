@@ -474,7 +474,13 @@ pub(crate) fn step_provider(
         SemanticMode::Workspace(..) if up_front => files.iter().map(canonical).collect(),
         _ => Vec::new(),
     };
-    let provider = butterflow_core::jssg_runner::semantic_provider(mode, &paths, &task.run.target);
+    // 2.1 compatibility mode resolves modules as 2.1 did.
+    let provider = butterflow_core::jssg_runner::semantic_provider_for(
+        mode,
+        &paths,
+        &task.run.target,
+        task.run.compat,
+    );
     // A dry run: answers describe what earlier steps left, not the disk (a
     // removed file has no references left in it). The workspace index takes
     // every changed file; a file-scope provider only reads the files this

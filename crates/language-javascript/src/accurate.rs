@@ -238,10 +238,7 @@ impl AccurateAnalyzer {
         fs_root: VfsPath,
         walker: WorkspaceWalker,
     ) -> Self {
-        let resolver = match walker {
-            WorkspaceWalker::Ignore => Self::build_physical_resolver(&workspace_root),
-            WorkspaceWalker::Vfs => Self::build_vfs_resolver(&workspace_root, &fs_root),
-        };
+        let resolver = Self::build_resolver(&workspace_root, &fs_root, walker, true);
 
         Self {
             cache: SymbolCache::new(),
@@ -270,11 +267,35 @@ impl AccurateAnalyzer {
         }
     }
 
+    /// The resolvers for `walker`. `alias`: `./a.js` also names `./a.ts`
+    /// (and the other TypeScript extensions), as TypeScript ESM imports do.
+    fn build_resolver(
+        workspace_root: &Path,
+        fs_root: &VfsPath,
+        walker: WorkspaceWalker,
+        alias: bool,
+    ) -> DualResolver {
+        match walker {
+            WorkspaceWalker::Ignore => Self::build_physical_resolver(workspace_root, alias),
+            WorkspaceWalker::Vfs => Self::build_vfs_resolver(workspace_root, fs_root, alias),
+        }
+    }
+
+    /// Resolve modules as codemod 2.1 did, for 2.1 compatibility mode: no
+    /// extension alias, so `./a.js` names only `a.js` (and `a.js.ts` and
+    /// the like), not `a.ts`. Call it before the first query.
+    pub fn use_2_1_resolution(&mut self) {
+        self.resolver =
+            Self::build_resolver(&self.workspace_root, &self.fs_root, self.walker, false);
+        self.import_targets.write().clear();
+        self.module_paths.write().clear();
+    }
+
     /// Build the real-disk resolver pair. Keeps the historical behavior:
     /// tsconfig is discovered on real disk via `PathBuf::exists`, and the
     /// fallback strips tsconfig entirely so relative imports still
     /// resolve even when `extends` points to a missing package.
-    fn build_physical_resolver(workspace_root: &Path) -> DualResolver {
+    fn build_physical_resolver(workspace_root: &Path, alias: bool) -> DualResolver {
         let tsconfig_path = workspace_root.join("tsconfig.json");
         let tsconfig = if tsconfig_path.exists() {
             Some(TsconfigDiscovery::Manual(TsconfigOptions {
@@ -287,12 +308,12 @@ impl AccurateAnalyzer {
 
         let primary = Resolver::new(ResolveOptions {
             tsconfig,
-            ..default_resolve_options()
+            ..resolve_options(alias)
         });
-        let fallback = Resolver::new(default_resolve_options());
+        let fallback = Resolver::new(resolve_options(alias));
         let nearest = Resolver::new(ResolveOptions {
             tsconfig: Some(TsconfigDiscovery::Auto),
-            ..default_resolve_options()
+            ..resolve_options(alias)
         });
 
         DualResolver::Physical {
@@ -309,14 +330,14 @@ impl AccurateAnalyzer {
     /// [`VfsFileSystem`]. The fallback remains VFS-backed too — any file
     /// the analyzer touches must live somewhere in `fs_root`, including
     /// package.json siblings consulted during module resolution.
-    fn build_vfs_resolver(workspace_root: &Path, fs_root: &VfsPath) -> DualResolver {
+    fn build_vfs_resolver(workspace_root: &Path, fs_root: &VfsPath, alias: bool) -> DualResolver {
         let tsconfig = vfs_tsconfig_discovery(workspace_root, fs_root);
 
         let primary_opts = ResolveOptions {
             tsconfig,
-            ..default_resolve_options()
+            ..resolve_options(alias)
         };
-        let fallback_opts = default_resolve_options();
+        let fallback_opts = resolve_options(alias);
 
         let primary = ResolverGeneric::new_with_file_system(
             VfsFileSystem::with_root(fs_root.clone()),
@@ -330,7 +351,7 @@ impl AccurateAnalyzer {
             VfsFileSystem::with_root(fs_root.clone()),
             ResolveOptions {
                 tsconfig: Some(TsconfigDiscovery::Auto),
-                ..default_resolve_options()
+                ..resolve_options(alias)
             },
         );
 
@@ -2537,7 +2558,26 @@ impl std::fmt::Debug for AccurateAnalyzer {
 
 /// Shared `oxc_resolver` settings used by both the physical- and
 /// VFS-backed resolver pairs. Kept in one place so the two variants
-/// behave identically for everything except filesystem access.
+/// behave identically for everything except filesystem access. Without
+/// `alias`, as codemod 2.1 resolved (2.1 compatibility mode).
+fn resolve_options(alias: bool) -> ResolveOptions {
+    let options = default_resolve_options();
+    if alias {
+        options
+    } else {
+        ResolveOptions {
+            extension_alias: Vec::new(),
+            // 2.1 did not try `.mts`/`.cts` for an extensionless specifier.
+            extensions: options
+                .extensions
+                .into_iter()
+                .filter(|ext| ext != ".mts" && ext != ".cts")
+                .collect(),
+            ..options
+        }
+    }
+}
+
 fn default_resolve_options() -> ResolveOptions {
     ResolveOptions {
         extensions: vec![

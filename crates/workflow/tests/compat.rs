@@ -990,6 +990,40 @@ export default function transform(root: any, options: any) {
     }
 }
 
+/// 2.1 compatibility mode resolves modules as 2.1 did: `./flags.js` does
+/// not name `flags.ts`, so `references()` leaves out a file that imports
+/// it that way. (`remove-statsig-feature-flag@1.1.0` relies on it.)
+#[test]
+fn a_yaml_transform_s_references_resolve_modules_as_in_2_1() {
+    let h = Harness::new();
+    h.write("src/flags.ts", "export function wrapA() { return true; }\n");
+    h.write(
+        "src/caller.ts",
+        "import { wrapA } from \"./flags\";\nexport const a = wrapA();\n",
+    );
+    h.write(
+        "src/esm.ts",
+        "import { wrapA } from \"./flags.js\";\nexport const c = wrapA();\n",
+    );
+    let report = js_step(
+        &h,
+        r#"
+export default function transform(root: any) {
+  const name = root.root().find({ rule: { kind: "function_declaration" } }).field("name");
+  const files = name
+    .references()
+    .map((file: any) => file.root.filename().split(/[\\/]/).pop())
+    .sort();
+  return { edit: null, data: files };
+}
+"#,
+        "          include: [\"src/flags.ts\"]\n          semantic_analysis: workspace",
+    );
+    assert!(output(&report).is_ok(), "{:?}", report.ending);
+    let result = report.steps[0].result.as_ref().unwrap();
+    assert_eq!(result["outputs"], json!([["caller.ts"]]), "{result}");
+}
+
 /// A transform that imports `types` gets the checker, whatever
 /// `semantic_analysis` says: `types(lang).typeOf` answers when a checker is
 /// around (`CODEMOD_TS_API`, set in CI).

@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.2.2] - Unreleased
+
+- *(jssg)* 2.1 compatibility mode behaves as 2.1 for cross-file lookups: `root.write()` on a file `definition()`/`references()` found updates the semantic index, so later lookups in the step see it (a second write to the same file no longer overwrites the first), and modules resolve as in 2.1 (`./a.js` doesn't name `a.ts`). Fixes `remove-statsig-feature-flag@1.1.0` (71/75 → 75/75 tests).
+
 ## [2.2.0] - Unreleased
 
 - *(workflow)* Packages written before 2.2 run in 2.1 compatibility mode: a package without `engine: "2.2"` in codemod.yaml (or without a codemod.yaml), every workflow.yaml, and a transform `jssg run`/`jssg test` finds no 2.2 package for keep 2.1's overlapping edits (first wins), unchecked writes, `node.definition()`/`references()` and file-scoped lookups, with one notice per run (`compat` event in JSONL). `--compat 2.1|off` overrides it. `codemod workflow upgrade` moves a package to the 2.2 API and writes the marker; `codemod init` writes it for new packages. The breaking changes below apply in 2.2 mode only.

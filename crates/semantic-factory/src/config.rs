@@ -52,6 +52,9 @@ pub struct SemanticConfig {
     pub walker: WorkspaceWalker,
     /// Where types come from. Off by default.
     pub types: SemanticTypes,
+    /// Resolve JavaScript and TypeScript modules as codemod 2.1 did, for a
+    /// package in 2.1 compatibility mode: `./a.js` does not name `a.ts`.
+    pub resolution_2_1: bool,
 }
 
 /// Where a provider gets types from (`typeInfo()`, method calls resolved
@@ -75,6 +78,7 @@ impl std::fmt::Debug for SemanticConfig {
             .field("fs_root", &self.fs_root.as_ref().map(|_| "<VfsPath>"))
             .field("walker", &self.walker)
             .field("types", &self.types)
+            .field("resolution_2_1", &self.resolution_2_1)
             .finish()
     }
 }
@@ -87,6 +91,7 @@ impl SemanticConfig {
             fs_root: None,
             walker: WorkspaceWalker::Ignore,
             types: SemanticTypes::Off,
+            resolution_2_1: false,
         }
     }
 
@@ -97,6 +102,7 @@ impl SemanticConfig {
             fs_root: Some(fs_root),
             walker: WorkspaceWalker::Ignore,
             types: SemanticTypes::Off,
+            resolution_2_1: false,
         }
     }
 
@@ -107,6 +113,7 @@ impl SemanticConfig {
             fs_root: None,
             walker: WorkspaceWalker::Ignore,
             types: SemanticTypes::Off,
+            resolution_2_1: false,
         }
     }
 
@@ -117,12 +124,19 @@ impl SemanticConfig {
             fs_root: Some(fs_root),
             walker: WorkspaceWalker::Ignore,
             types: SemanticTypes::Off,
+            resolution_2_1: false,
         }
     }
 
     /// Where types come from (`SemanticTypes::Ts7` turns the checker on).
     pub fn with_types(mut self, types: SemanticTypes) -> Self {
         self.types = types;
+        self
+    }
+
+    /// Resolve modules as codemod 2.1 did (2.1 compatibility mode).
+    pub fn with_2_1_resolution(mut self, enabled: bool) -> Self {
+        self.resolution_2_1 = enabled;
         self
     }
 
