@@ -22,7 +22,8 @@ use ruff_text_size::{Ranged, TextRange, TextSize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use ty_ide::{goto_definition, goto_references};
+use ty_ide::{goto_definition, goto_references, NavigationTargets};
+use ty_project::Db as _;
 
 /// Convert ruff's TextRange to our ByteRange.
 fn text_range_to_byte_range(range: ruff_text_size::TextRange) -> ByteRange {
@@ -390,7 +391,11 @@ impl WorkspaceScopeAnalyzer {
 
         let offset = TextSize::from(range.start);
         let refs = crate::factory::references(&db, file, offset, |at| {
-            references_through_aliases(&db, file, at)
+            let mut refs = references_through_aliases(&db, file, at);
+            if self.use_src_layout && !crate::factory::symbols_2_1() {
+                append_redundant_reexports(&db, file, at, &mut refs);
+            }
+            refs
         });
 
         let mut result = ReferencesResult::new();
@@ -494,6 +499,70 @@ fn references_through_aliases(
         }
     }
     any.then_some(found)
+}
+
+/// A single semantic landing, not a guess among overloads or branches.
+fn unique_target(targets: NavigationTargets) -> Option<(File, TextRange)> {
+    let mut targets = targets.into_iter().map(|at| (at.file(), at.focus_range()));
+    let first = targets.next()?;
+    targets.all(|at| at == first).then_some(first)
+}
+
+/// ty preserves aliases for reference searches. For `from m import x as x`
+/// that can hide both spellings at the re-export even when downstream reads
+/// resolve. Match the original name's *resolved target*, not its spelling.
+fn append_redundant_reexports(
+    db: &PythonSemanticDb,
+    file: File,
+    at: TextSize,
+    refs: &mut Option<Vec<(File, TextRange)>>,
+) {
+    let Some(target) = goto_definition(db, file, at).and_then(|found| unique_target(found.value))
+    else {
+        return;
+    };
+    let text = source_text(db, target.0);
+    let Some(name) = text
+        .as_str()
+        .get(target.1.start().to_usize()..target.1.end().to_usize())
+    else {
+        return;
+    };
+    if name.is_empty() {
+        return;
+    }
+    for candidate in &db.project().files(db) {
+        let source = source_text(db, candidate);
+        if !source.as_str().contains(name) || !source.as_str().contains("import") {
+            continue;
+        }
+        let parsed = parsed_module(db, candidate).load(db);
+        for stmt in &parsed.syntax().body {
+            let Stmt::ImportFrom(import) = stmt else {
+                continue;
+            };
+            for alias in &import.names {
+                let Some(asname) = alias
+                    .asname
+                    .as_ref()
+                    .filter(|asname| asname.id == alias.name.id && alias.name.as_str() == name)
+                else {
+                    continue;
+                };
+                let bound = goto_definition(db, candidate, alias.name.start())
+                    .and_then(|found| unique_target(found.value));
+                if bound != Some(target) {
+                    continue;
+                }
+                let refs = refs.get_or_insert_with(Vec::new);
+                for range in [alias.name.range(), asname.range()] {
+                    if !refs.contains(&(candidate, range)) {
+                        refs.push((candidate, range));
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Each `from m import x as y` in `file`, anywhere in it: (`x`, `y`).
