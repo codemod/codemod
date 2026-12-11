@@ -34,6 +34,7 @@ Dates are the npm publish dates (UTC). Each release is also on [GitHub](https://
 <Update label="2.2.2" description="Not published yet">
 **Fixes**
 
+- **Failed legacy codemod downloads no longer look like successful runs.** `codemod run` exits non-zero if it cannot resolve or download a legacy package, and reports the URL, attempt count and HTTP status and response snippet when available.
 - **`commitChanges()` with `concurrency` no longer depends on finish order.** When callbacks of one batch edited the same place in a shared file (two imports inserted before one line, say), the text written followed the order they finished in. Now it follows file order, as without `concurrency`.
 - **Registry requests are retried.** Fetching a package's details and downloading it retry connection errors, timeouts and 5xx answers three times, after 0.5, 1 and 2 seconds; 4xx answers are never retried. A first run on a fresh machine could fail with `Registry error: HTTP request failed` on a passing network blip. When every try fails, the error names the URL (without a signed query), the HTTP status or what went wrong, and the number of attempts.
 - **`codemod publish` with `registry.scope`** publishes `@scope/name`. It sent `scope/name`, without the `@`, which the registry refused with "Package name is not valid". A name that already has a scope next to `registry.scope` is now refused before uploading, and the full name is checked locally first.

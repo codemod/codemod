@@ -38,6 +38,7 @@ Related: [Running packages from the Registry](/enterprise/registry#running-packa
 
 <AccordionGroup>
   <Accordion title="Typical symptoms">
+    - `Failed to resolve legacy package from … (HTTP 503, 4 attempts)` with `no available server`: the legacy download service is unavailable. No codemod ran. Retry later.
     - `Registry error: Failed to download package from <url> (HTTP …)` with HTML that mentions your company proxy, Zscaler, Akamai, or “Invalid URL”
     - `Could not download package: GET <url> failed (4 attempts): connection failed: …` or `Registry request GET <url> failed (4 attempts): …`, followed by a connection, DNS, or TLS error. The CLI retries connection errors, timeouts and 5xx answers three times (after 0.5, 1 and 2 seconds) before it gives up, so a failure that persists is not a blip. Older CLI versions show this as `Failed to download package (500)` or `Registry error: HTTP request failed`, but the request never reached Codemod
     - The run stops at `Resolving package from registry` and never starts the workflow

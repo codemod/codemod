@@ -235,12 +235,38 @@ pub async fn handler(
                 "{}",
                 style(format!("⚠️ Package {package} is legacy")).yellow()
             ));
+            // The legacy subprocess can exit 0 when fetching fails. Only
+            // start it after acquiring a local package (including recipe children).
+            let backend = std::env::var("CODEMOD_LEGACY_BACKEND_URL")
+                .unwrap_or_else(|_| "https://backend.codemod.com".into());
+            let select_recipe = |names: Vec<String>| {
+                if names.is_empty()
+                    || args.dry_run
+                    || jsonl
+                    || !crate::utils::interactive::is_interactive(args.flags.no_interactive)
+                {
+                    return Ok(names);
+                }
+                inquire::MultiSelect::new("Select the codemods to run:", names)
+                    .prompt()
+                    .map_err(|error| RegistryError::InvalidLegacySource(error.to_string()))
+            };
+            let local = match registry_client
+                .download_legacy_package(&backend, &package, select_recipe)
+                .await
+            {
+                Ok(local) => local,
+                Err(error) => {
+                    send_failure_event(&telemetry, &args.package, "legacy registry error").await;
+                    return Err(error.into());
+                }
+            };
             progress(format!(
                 "{} 🏁 Running codemod: {}",
                 style("[2/2]").bold().dim(),
                 args.package,
             ));
-            return run_legacy_codemod(args, disable_analytics).await;
+            return run_legacy_codemod(args, &local.package_dir, disable_analytics);
         }
         Err(e) => {
             let error_msg = format!("Registry error: {}", e);
@@ -701,18 +727,21 @@ fn missing_workflow_error(package_id: &str, workflow_path: &Path) -> anyhow::Err
     )
 }
 
-pub async fn run_legacy_codemod_with_raw_args(raw_args: &[String]) -> Result<()> {
-    let mut cmd = if cfg!(target_os = "windows") {
+fn legacy_command() -> ProcessCommand {
+    if cfg!(target_os = "windows") {
         let mut cmd = ProcessCommand::new("cmd");
-        cmd.args(["/C", "npx", "codemod@legacy"]);
-        cmd.args(raw_args);
+        cmd.args(["/C", "npx", "--yes", "codemod@legacy"]);
         cmd
     } else {
         let mut cmd = ProcessCommand::new("npx");
-        cmd.arg("codemod@legacy");
-        cmd.args(raw_args);
+        cmd.args(["--yes", "codemod@legacy"]);
         cmd
-    };
+    }
+}
+
+fn run_legacy_codemod_with_raw_args(raw_args: &[String]) -> Result<()> {
+    let mut cmd = legacy_command();
+    cmd.args(raw_args);
 
     let is_non_interactive = raw_args.iter().any(|arg| arg == "--no-interactive");
 
@@ -763,13 +792,13 @@ pub async fn run_legacy_codemod_with_raw_args(raw_args: &[String]) -> Result<()>
     Ok(())
 }
 
-async fn run_legacy_codemod(args: &Command, disable_analytics: bool) -> Result<()> {
+fn run_legacy_codemod(args: &Command, package_dir: &Path, disable_analytics: bool) -> Result<()> {
     // If dry-run mode, use JSON output and generate diffs ourselves
     if args.dry_run {
-        return run_legacy_codemod_with_diff(args, disable_analytics).await;
+        return run_legacy_codemod_with_diff(args, package_dir, disable_analytics);
     }
 
-    let mut legacy_args = vec![args.package.clone()];
+    let mut legacy_args = vec![package_dir.to_string_lossy().into_owned()];
     if let Some(target_path) = args.target_path.as_ref() {
         legacy_args.push("--target".to_string());
         legacy_args.push(target_path.to_string_lossy().to_string());
@@ -783,12 +812,16 @@ async fn run_legacy_codemod(args: &Command, disable_analytics: bool) -> Result<(
     if disable_analytics {
         legacy_args.push("--no-telemetry".to_string());
     }
-    run_legacy_codemod_with_raw_args(&legacy_args).await
+    run_legacy_codemod_with_raw_args(&legacy_args)
 }
 
 /// Run legacy codemod in dry-run mode with diff output
-async fn run_legacy_codemod_with_diff(args: &Command, disable_analytics: bool) -> Result<()> {
-    let mut legacy_args = vec![args.package.clone()];
+fn run_legacy_codemod_with_diff(
+    args: &Command,
+    package_dir: &Path,
+    disable_analytics: bool,
+) -> Result<()> {
+    let mut legacy_args = vec![package_dir.to_string_lossy().into_owned()];
     if let Some(target_path) = args.target_path.as_ref() {
         legacy_args.push("--target".to_string());
         legacy_args.push(target_path.to_string_lossy().to_string());
@@ -805,17 +838,8 @@ async fn run_legacy_codemod_with_diff(args: &Command, disable_analytics: bool) -
     }
 
     // Build command
-    let mut cmd = if cfg!(target_os = "windows") {
-        let mut cmd = ProcessCommand::new("cmd");
-        cmd.args(["/C", "npx", "codemod@legacy"]);
-        cmd.args(&legacy_args);
-        cmd
-    } else {
-        let mut cmd = ProcessCommand::new("npx");
-        cmd.arg("codemod@legacy");
-        cmd.args(&legacy_args);
-        cmd
-    };
+    let mut cmd = legacy_command();
+    cmd.args(&legacy_args);
 
     // Capture output
     cmd.env("CI", "true")
@@ -837,6 +861,11 @@ async fn run_legacy_codemod_with_diff(args: &Command, disable_analytics: bool) -
     if !stderr.is_empty() {
         let filtered_stderr = strip_ansi_codes(&stderr);
         eprint!("{}", filtered_stderr);
+    }
+
+    if !output.status.success() {
+        eprint!("{}", strip_ansi_codes(&stdout));
+        return Err(legacy_command_error(output.status.code()));
     }
 
     // Try to find JSON array in stdout (it may have other output before it)
@@ -899,10 +928,6 @@ async fn run_legacy_codemod_with_diff(args: &Command, disable_analytics: bool) -
         if !filtered_stdout.is_empty() {
             print!("{}", filtered_stdout);
         }
-    }
-
-    if !output.status.success() {
-        return Err(legacy_command_error(output.status.code()));
     }
 
     Ok(())
