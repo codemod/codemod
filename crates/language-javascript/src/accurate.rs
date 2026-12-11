@@ -1584,10 +1584,71 @@ impl AccurateAnalyzer {
                     &package, name, &forms, subpath, target, &pattern, &mut out,
                 );
             }
+            let aliases = self.package_source_aliases(&package);
+            for pattern in &aliases.wildcards {
+                for form in &forms {
+                    let Some(middle) = wildcard_capture(pattern, form) else {
+                        continue;
+                    };
+                    let subpath = format!("/{middle}");
+                    if !package_pattern_is_selected(&package, "/*", &subpath) {
+                        continue;
+                    }
+                    let specifier = format!("{name}{subpath}");
+                    let manifest = package.dir.join("package.json");
+                    if self.resolve_module_path(&manifest, &specifier).as_ref() == Some(&file) {
+                        out.push(specifier);
+                    }
+                }
+            }
         }
         out.sort();
         out.dedup();
         out
+    }
+
+    /// A package publishing files from its root can name their source
+    /// counterparts through its own exact `name` / `name/*` tsconfig paths.
+    /// Don't treat unrelated aliases or an exports map's private names as
+    /// public.
+    fn package_source_aliases(&self, package: &PackageInfo) -> PackageSourceAliases {
+        let Some(name) = &package.name else {
+            return PackageSourceAliases::default();
+        };
+        let targets = export_targets(package);
+        if self.resolver.is_2_1_compatible()
+            || !targets.iter().any(|(subpath, target)| {
+                *subpath == "/*" && matches!(*target, "./*.js" | "./*.mjs" | "./*.cjs")
+            })
+        {
+            return PackageSourceAliases::default();
+        }
+        let Some((base, paths)) = self
+            .resolver
+            .tsconfig_paths(&package.dir.join("tsconfig.json"))
+        else {
+            return PackageSourceAliases::default();
+        };
+        let has_root_export = targets.iter().any(|(subpath, _)| subpath.is_empty());
+        let wildcard = format!("{name}/*");
+        let mut aliases = PackageSourceAliases::default();
+        for (key, targets) in paths {
+            if has_root_export && &key == name {
+                aliases.root = true;
+            }
+            if key == wildcard {
+                aliases
+                    .wildcards
+                    .extend(targets.iter().filter_map(|target| {
+                        let pattern = normalize_lexically(&base.join(target));
+                        if !pattern.starts_with(&package.dir) {
+                            return None;
+                        }
+                        Some(pattern.to_str()?.replace('\\', "/"))
+                    }));
+            }
+        }
+        aliases
     }
 
     /// Reverse a build-output pattern, then confirm its concrete subpath
@@ -1603,51 +1664,23 @@ impl AccurateAnalyzer {
         source_pattern: &str,
         out: &mut Vec<String>,
     ) {
-        let Some(map) = package
-            .exports
-            .as_ref()
-            .and_then(|exports| exports.as_object())
-        else {
-            return;
-        };
         let Some((key_head, key_tail)) = subpath.split_once('*') else {
             return;
         };
-        let source_pattern = normalize_lexically(&package.dir.join(source_pattern));
-        let pattern = source_pattern.to_string_lossy().replace('\\', "/");
-        let Some((head, tail)) = pattern.split_once('*') else {
-            return;
-        };
-        if key_tail.contains('*') || tail.contains('*') {
+        if key_tail.contains('*') {
             return;
         }
+        let source_pattern = normalize_lexically(&package.dir.join(source_pattern));
+        let pattern = source_pattern.to_string_lossy().replace('\\', "/");
         for form in forms {
-            let Some(middle) = form
-                .strip_prefix(head)
-                .and_then(|rest| rest.strip_suffix(tail))
-            else {
+            let Some(middle) = wildcard_capture(&pattern, form) else {
                 continue;
             };
-            if middle.is_empty() {
+            let concrete = format!("{key_head}{middle}{key_tail}");
+            if !package_pattern_is_selected(package, subpath, &concrete) {
                 continue;
             }
-            let concrete = format!(".{key_head}{middle}{key_tail}");
-            let key = format!(".{subpath}");
-            if map.contains_key(&concrete)
-                || map.keys().any(|other| {
-                    let Some((prefix, suffix)) = other.split_once('*') else {
-                        return false;
-                    };
-                    (prefix.len(), other.len()) > (key_head.len() + 1, key.len())
-                        && concrete.strip_prefix(prefix).is_some_and(|rest| {
-                            rest.strip_suffix(suffix)
-                                .is_some_and(|value| !value.is_empty())
-                        })
-                })
-            {
-                continue;
-            }
-            let specifier = format!("{name}{}", &concrete[1..]);
+            let specifier = format!("{name}{concrete}");
             let built = target.replace('*', middle);
             let manifest = package.dir.join("package.json");
             // If this particular build target really resolves, preserve its
@@ -2292,7 +2325,19 @@ impl AccurateAnalyzer {
             })
             .collect();
         if !self.resolver.is_2_1_compatible() {
-            let source_patterns: Vec<String> = export_targets(package)
+            let aliases = self.package_source_aliases(package);
+            if aliases.root {
+                if let Some(module) = package
+                    .name
+                    .as_ref()
+                    .and_then(|name| self.resolve_module_path(&manifest, name))
+                {
+                    if module.starts_with(&package.dir) {
+                        modules.push(module);
+                    }
+                }
+            }
+            let mut source_patterns: Vec<String> = export_targets(package)
                 .into_iter()
                 .filter(|(subpath, target)| subpath.contains('*') && target.contains('*'))
                 .filter_map(|(_, target)| {
@@ -2305,6 +2350,7 @@ impl AccurateAnalyzer {
                     )
                 })
                 .collect();
+            source_patterns.extend(aliases.wildcards);
             if !source_patterns.is_empty() {
                 // Wildcard entry modules can themselves be barrels. Look for
                 // source matches rather than walking the unbuilt output dir.
@@ -2315,12 +2361,9 @@ impl AccurateAnalyzer {
                     }
                     let forms = specifier_forms(&file.to_string_lossy().replace('\\', "/"));
                     source_patterns.iter().any(|pattern| {
-                        pattern.split_once('*').is_some_and(|(head, tail)| {
-                            forms.iter().any(|form| {
-                                form.strip_prefix(head)
-                                    .is_some_and(|rest| rest.ends_with(tail))
-                            })
-                        })
+                        forms
+                            .iter()
+                            .any(|form| wildcard_capture(pattern, form).is_some())
                     })
                 }));
             }
@@ -3075,6 +3118,45 @@ struct PackageInfo {
     exports: Option<serde_json::Value>,
     /// `main`, `module`, `types`, `typings` and `source`, as written.
     entries: Vec<String>,
+}
+
+#[derive(Default)]
+struct PackageSourceAliases {
+    root: bool,
+    wildcards: Vec<String>,
+}
+
+/// TypeScript paths and package subpaths use a single `*`, which may
+/// include directory separators but cannot match an empty package subpath.
+fn wildcard_capture<'a>(pattern: &str, value: &'a str) -> Option<&'a str> {
+    let (head, tail) = pattern.split_once('*')?;
+    if tail.contains('*') {
+        return None;
+    }
+    let captured = value.strip_prefix(head)?.strip_suffix(tail)?;
+    (!captured.is_empty()).then_some(captured)
+}
+
+/// An exact export or a more specific wildcard shadows a broad export.
+/// Include blocked (null) exports when deciding which key wins.
+fn package_pattern_is_selected(package: &PackageInfo, pattern: &str, concrete: &str) -> bool {
+    let Some(map) = package
+        .exports
+        .as_ref()
+        .and_then(|exports| exports.as_object())
+    else {
+        return false;
+    };
+    let concrete = format!(".{concrete}");
+    let pattern = format!(".{pattern}");
+    let precedence = |key: &str| {
+        key.split_once('*')
+            .map(|(prefix, _)| (prefix.len(), key.len()))
+    };
+    !map.contains_key(&concrete)
+        && !map.keys().any(|other| {
+            precedence(other) > precedence(&pattern) && wildcard_capture(other, &concrete).is_some()
+        })
 }
 
 /// The specifiers a package makes public that could name one of `forms` (the
@@ -4437,6 +4519,49 @@ console.log(x);
         let mut compat = AccurateAnalyzer::new(dir.path().to_path_buf());
         compat.use_2_1_resolution();
         assert_eq!(export_entries(&compat), ["index.ts:export:pkg#direct"]);
+    }
+
+    #[test]
+    fn package_entry_points_follow_explicit_paths_for_root_wildcard() {
+        let dir = TempDir::new().unwrap();
+        fs::create_dir_all(dir.path().join("src/middleware")).unwrap();
+        for (file, text) in [
+            (
+                "package.json",
+                r#"{ "name": "pkg", "exports": { ".": "./index.js", "./*": "./*.js", "./private": null, "./middleware/*": null } }"#,
+            ),
+            (
+                "tsconfig.json",
+                r#"{ "compilerOptions": { "paths": { "pkg": ["./src/index.ts"], "pkg/*": ["./src/*.ts"], "internal/*": ["./src/middleware/*.ts"] } } }"#,
+            ),
+            ("src/index.ts", "export { launch } from './main';"),
+            ("src/main.ts", "export function launch() {}"),
+            ("src/middleware.ts", "export * from './middleware/storage';"),
+            ("src/middleware/storage.ts", "export function storage() {}"),
+            ("src/private.ts", "export function hidden() {}"),
+        ] {
+            fs::write(dir.path().join(file), text).unwrap();
+        }
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        let source = "export function storage() {}";
+        let entries = analyzer
+            .entry_points(
+                &dir.path().join("src/middleware/storage.ts"),
+                source,
+                range_of(source, "storage"),
+            )
+            .unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].label, "pkg/middleware#storage");
+        let found = export_entries(&analyzer);
+        assert!(found
+            .iter()
+            .any(|entry| entry == "main.ts:export:pkg#launch"));
+        assert!(!found.iter().any(|entry| entry.starts_with("private.ts:")));
+
+        let mut compat = AccurateAnalyzer::new(dir.path().to_path_buf());
+        compat.use_2_1_resolution();
+        assert!(export_entries(&compat).is_empty());
     }
 
     fn entry_names(result: &CallGraphResult) -> Vec<String> {

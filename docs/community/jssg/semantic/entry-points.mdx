@@ -31,7 +31,9 @@ signatures. Wrapping an exported function value in parentheses or a type asserti
 On an unbuilt checkout, `rootDir` and `outDir` in `tsconfig.json`
 or `tsconfig.dist.json` can map a target such as `distribution/index.js` to `source/index.ts`.
 Wildcard subpaths such as `"./utils/*": "./dist/utils/*.js"` also match source files that
-haven't been built yet. More specific export entries, including exclusions, take precedence.
+haven't been built yet. In packages that publish a root wildcard like `"./*": "./*.js"`, a
+matching package-name `paths` alias can point to the source. More specific export entries,
+including exclusions, take precedence.
 
 Python has built-in rules for some frameworks. For example, `entryPoints("python")` finds
 Flask route decorators on an app or blueprint, whether Flask is installed or its source is
