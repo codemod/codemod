@@ -37,6 +37,7 @@ impl PythonSemanticDb {
     pub fn new_with_files(
         workspace_root: &Path,
         file_contents: &HashMap<PathBuf, String>,
+        use_src_layout: bool,
     ) -> anyhow::Result<Self> {
         let root = SystemPathBuf::from(workspace_root.to_string_lossy().to_string());
         let system = TestSystem::default();
@@ -68,12 +69,16 @@ impl PythonSemanticDb {
                 .ok();
         }
 
-        Self::over(&root, Arc::new(system))
+        Self::over(&root, Arc::new(system), use_src_layout)
     }
 
     /// A database for the workspace at `root` as `system` shows it: every
     /// Python file under `root` is part of the project.
-    pub fn over(root: &SystemPath, system: Arc<dyn System>) -> anyhow::Result<Self> {
+    pub fn over(
+        root: &SystemPath,
+        system: Arc<dyn System>,
+        use_src_layout: bool,
+    ) -> anyhow::Result<Self> {
         let root = root.to_path_buf();
         let metadata = ProjectMetadata::new("project".into(), root.clone());
         let mut db = Self {
@@ -87,8 +92,15 @@ impl PythonSemanticDb {
         let project = Project::from_metadata(&db, metadata)?;
         db.project = Some(project);
 
-        // Initialize the program
-        let search_paths = SearchPathSettings::new(vec![root.clone()])
+        // Match ty's default for a src-layout project. Put src first so ty
+        // gives files under it their importable name (pkg.mod, not src.pkg.mod).
+        let mut roots = Vec::new();
+        let src = root.join("src");
+        if use_src_layout && db.system().is_directory(&src) {
+            roots.push(src);
+        }
+        roots.push(root.clone());
+        let search_paths = SearchPathSettings::new(roots)
             .to_search_paths(db.system(), db.vendored())
             .map_err(|error| anyhow::anyhow!("search paths: {error}"))?;
 
@@ -170,5 +182,5 @@ pub fn create_db_with_files(
     workspace_root: &Path,
     file_contents: &HashMap<PathBuf, String>,
 ) -> anyhow::Result<PythonSemanticDb> {
-    PythonSemanticDb::new_with_files(workspace_root, file_contents)
+    PythonSemanticDb::new_with_files(workspace_root, file_contents, false)
 }

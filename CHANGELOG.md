@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [2.2.2] - Unreleased
 
+- *(semantic)* Python workspace definitions and references resolve absolute imports of packages under `src/` under the same name as relative imports.
+
 - *(semantic)* Rust `callGraph` includes function and method calls from declarative macro expansions, with the macro invocation as the call site.
 
 - *(semantic)* Rust `join` no longer matches a resolved name to an unresolved same-named capture (for example, a function in an inactive or orphaned module). Use `by: "text"` for name-only matching.

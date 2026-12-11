@@ -200,12 +200,13 @@ impl FileScopeAnalyzer {
 /// system it holds the files the run told the provider about.
 pub struct WorkspaceScopeAnalyzer {
     workspace_root: PathBuf,
+    use_src_layout: bool,
     /// The texts the run told the analyzer about, or a query passed in.
     file_contents: RwLock<HashMap<PathBuf, String>>,
     /// The step's file texts, on a real file system.
     snapshot: Option<Arc<FileSnapshot>>,
-    /// Built on first use; dropped when a text it may have read changes.
-    db: Mutex<Option<Box<PythonSemanticDb>>>,
+    /// A lazy cache per search-path mode; both are dropped when a text changes.
+    db: Mutex<[Option<Box<PythonSemanticDb>>; 2]>,
 }
 
 impl WorkspaceScopeAnalyzer {
@@ -213,9 +214,10 @@ impl WorkspaceScopeAnalyzer {
     pub fn new(workspace_root: PathBuf) -> Self {
         Self {
             workspace_root,
+            use_src_layout: true,
             file_contents: RwLock::new(HashMap::new()),
             snapshot: None,
-            db: Mutex::new(None),
+            db: Mutex::default(),
         }
     }
 
@@ -227,6 +229,10 @@ impl WorkspaceScopeAnalyzer {
         }
     }
 
+    pub(crate) fn set_2_1_resolution(&mut self, enabled: bool) {
+        self.use_src_layout = !enabled;
+    }
+
     /// Get the workspace root.
     #[allow(dead_code)]
     pub fn workspace_root(&self) -> &Path {
@@ -236,7 +242,7 @@ impl WorkspaceScopeAnalyzer {
     /// Clear the cache.
     pub fn clear(&self) {
         self.file_contents.write().clear();
-        *self.db.lock() = None;
+        *self.db.lock() = [None, None];
     }
 
     /// Process a file (store content for cross-file analysis).
@@ -263,7 +269,7 @@ impl WorkspaceScopeAnalyzer {
             snapshot.pin(&path, content);
         }
         if changed {
-            *self.db.lock() = None;
+            *self.db.lock() = [None, None];
         }
     }
 
@@ -284,7 +290,9 @@ impl WorkspaceScopeAnalyzer {
         if !current {
             self.see(path.to_path_buf(), content);
         }
-        let mut slot = self.db.lock();
+        let use_src_layout = self.use_src_layout && !crate::factory::symbols_2_1();
+        let mut dbs = self.db.lock();
+        let slot = &mut dbs[usize::from(use_src_layout)];
         if let Some(db) = slot.as_deref() {
             return Ok(db.clone());
         }
@@ -295,9 +303,13 @@ impl WorkspaceScopeAnalyzer {
                         PySemanticError::Other(format!("not a UTF-8 path: {}", path.display()))
                     })?;
                 let system = SnapshotSystem::new(&root, Arc::clone(snapshot));
-                PythonSemanticDb::over(&root, Arc::new(system))
+                PythonSemanticDb::over(&root, Arc::new(system), use_src_layout)
             }
-            None => create_db_with_files(&self.workspace_root, &self.file_contents.read()),
+            None => PythonSemanticDb::new_with_files(
+                &self.workspace_root,
+                &self.file_contents.read(),
+                use_src_layout,
+            ),
         }
         .map_err(|e| PySemanticError::Other(e.to_string()))?;
         *slot = Some(Box::new(db.clone()));

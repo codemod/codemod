@@ -34,6 +34,10 @@ pub fn with_2_1_symbols<T>(query: impl FnOnce() -> T) -> T {
     })
 }
 
+pub(crate) fn symbols_2_1() -> bool {
+    SYMBOLS_2_1.get()
+}
+
 pub(crate) fn definition(
     db: &PythonSemanticDb,
     file: File,

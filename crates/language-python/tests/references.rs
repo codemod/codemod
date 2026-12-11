@@ -2,8 +2,8 @@
 //! the workspace root is searched, whichever files the run told the provider
 //! about, and a text the run tells it about later is what later answers see.
 
-use language_core::{ByteRange, SemanticProvider};
-use language_python::RuffSemanticProvider;
+use language_core::{ByteRange, DefinitionOptions, SemanticProvider};
+use language_python::{with_2_1_symbols, RuffSemanticProvider};
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
@@ -14,7 +14,9 @@ fn workspace(files: &[(&str, &str)]) -> (TempDir, PathBuf) {
     let dir = TempDir::new().unwrap();
     let root = dir.path().canonicalize().unwrap();
     for (path, text) in files {
-        std::fs::write(root.join(path), text).unwrap();
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
     }
     (dir, root)
 }
@@ -60,6 +62,59 @@ fn references_reach_a_module_the_run_did_not_tell_the_provider_about() {
         references_of_calculate(&provider, &root),
         ["main.py:1", "main.py:3", "utils.py:1"]
     );
+}
+
+#[test]
+fn src_layout_references_connect_absolute_imports_to_the_declaration() {
+    const DECL: &str = "def helper():\n    return 1\n";
+    const USES: &str = "import pkg\nfrom pkg.util import helper\nhelper()\npkg.util.helper()\n";
+    let (_dir, root) = workspace(&[
+        ("src/pkg/__init__.py", "from . import util\n"),
+        ("src/pkg/util.py", DECL),
+        ("tests/test_util.py", USES),
+    ]);
+    let provider = RuffSemanticProvider::workspace_scope(root.clone());
+    let decl = root.join("src/pkg/util.py");
+    let user = root.join("tests/test_util.py");
+    let name_at = |text: &str, start: usize| {
+        assert_eq!(&text[start..start + 6], "helper");
+        ByteRange::new(start as u32, start as u32 + 6)
+    };
+    let decl_range = name_at(DECL, DECL.find("helper").unwrap());
+    let plain_range = name_at(USES, USES.find("helper()").unwrap());
+    let member_range = name_at(USES, USES.rfind("helper").unwrap());
+    let refs = |file: &Path, range| {
+        let mut locations: Vec<_> = provider
+            .find_references(file, range)
+            .unwrap()
+            .files
+            .into_iter()
+            .flat_map(|file| file.locations)
+            .map(|loc| (loc.file_path, loc.range.start))
+            .collect();
+        locations.sort();
+        locations
+    };
+    let expected = vec![
+        (decl.clone(), decl_range.start),
+        (user.clone(), USES.find("helper").unwrap() as u32),
+        (user.clone(), plain_range.start),
+        (user.clone(), member_range.start),
+    ];
+    assert_eq!(refs(&decl, decl_range), expected);
+    assert_eq!(refs(&user, plain_range), expected);
+    assert_eq!(
+        with_2_1_symbols(|| refs(&decl, decl_range)),
+        [(decl.clone(), decl_range.start)]
+    );
+    assert_eq!(refs(&decl, decl_range), expected);
+
+    let def = provider
+        .get_definition(&user, member_range, DefinitionOptions::default())
+        .unwrap()
+        .unwrap();
+    assert_eq!(def.location.file_path, decl);
+    assert_eq!(def.location.range, decl_range);
 }
 
 #[test]
