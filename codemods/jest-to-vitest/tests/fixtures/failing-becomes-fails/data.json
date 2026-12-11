@@ -1,0 +1,11 @@
+[
+  {
+    "data": [
+      {
+        "api": "it.failing",
+        "line": 1
+      }
+    ],
+    "file": "src/known-bug.test.ts"
+  }
+]

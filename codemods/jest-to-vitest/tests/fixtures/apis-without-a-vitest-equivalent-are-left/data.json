@@ -1,0 +1,27 @@
+[
+  {
+    "data": [
+      {
+        "api": "jest.retryTimes",
+        "line": 1,
+        "skipped": "no-vitest-equivalent"
+      },
+      {
+        "api": "jest.isolateModules",
+        "line": 4,
+        "skipped": "no-vitest-equivalent"
+      },
+      {
+        "api": "it",
+        "line": 9,
+        "skipped": "done-callback"
+      },
+      {
+        "api": "require",
+        "line": 5,
+        "skipped": "require-inside-function"
+      }
+    ],
+    "file": "src/apis-without.test.ts"
+  }
+]

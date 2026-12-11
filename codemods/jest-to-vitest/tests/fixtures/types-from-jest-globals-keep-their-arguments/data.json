@@ -1,0 +1,27 @@
+[
+  {
+    "data": [
+      {
+        "api": "jest.fn",
+        "line": 4
+      },
+      {
+        "api": "jest.spyOn",
+        "line": 8
+      },
+      {
+        "api": "jest.Mock",
+        "line": 4
+      },
+      {
+        "api": "jest.SpiedFunction",
+        "line": 5
+      },
+      {
+        "api": "@jest/globals",
+        "line": 1
+      }
+    ],
+    "file": "src/types-from.test.ts"
+  }
+]

@@ -1,0 +1,11 @@
+[
+  {
+    "data": [
+      {
+        "api": "jest.setTimeout",
+        "line": 1
+      }
+    ],
+    "file": "src/set-timeout.test.ts"
+  }
+]

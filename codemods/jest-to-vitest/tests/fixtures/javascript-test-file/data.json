@@ -1,0 +1,11 @@
+[
+  {
+    "data": [
+      {
+        "api": "jest.mock",
+        "line": 3
+      }
+    ],
+    "file": "src/render.test.js"
+  }
+]

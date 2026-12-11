@@ -1,0 +1,11 @@
+[
+  {
+    "data": [
+      {
+        "api": "jest.fn",
+        "line": 5
+      }
+    ],
+    "file": "src/Button.test.tsx"
+  }
+]

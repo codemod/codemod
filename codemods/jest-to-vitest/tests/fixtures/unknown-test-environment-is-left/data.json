@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "api": "@jest-environment",
+        "line": 1,
+        "skipped": "unknown-test-environment"
+      }
+    ],
+    "file": "src/custom-env.test.ts"
+  }
+]

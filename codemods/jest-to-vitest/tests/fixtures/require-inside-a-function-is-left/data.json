@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "api": "require",
+        "line": 4,
+        "skipped": "require-inside-function"
+      }
+    ],
+    "file": "src/devtools.test.ts"
+  }
+]

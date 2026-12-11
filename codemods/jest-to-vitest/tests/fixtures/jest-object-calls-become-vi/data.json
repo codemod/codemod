@@ -1,0 +1,23 @@
+[
+  {
+    "data": [
+      {
+        "api": "jest.mock",
+        "line": 3
+      },
+      {
+        "api": "jest.clearAllMocks",
+        "line": 7
+      },
+      {
+        "api": "jest.spyOn",
+        "line": 11
+      },
+      {
+        "api": "jest.mocked",
+        "line": 12
+      }
+    ],
+    "file": "src/jest-object.test.ts"
+  }
+]

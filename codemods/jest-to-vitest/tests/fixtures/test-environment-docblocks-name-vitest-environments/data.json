@@ -1,0 +1,11 @@
+[
+  {
+    "data": [
+      {
+        "api": "@jest-environment",
+        "line": 1
+      }
+    ],
+    "file": "src/env.test.ts"
+  }
+]

@@ -1,0 +1,27 @@
+[
+  {
+    "data": [
+      {
+        "api": "fdescribe",
+        "line": 1
+      },
+      {
+        "api": "fit",
+        "line": 2
+      },
+      {
+        "api": "xit",
+        "line": 3
+      },
+      {
+        "api": "xdescribe",
+        "line": 6
+      },
+      {
+        "api": "xtest",
+        "line": 7
+      }
+    ],
+    "file": "src/focused-and.test.ts"
+  }
+]

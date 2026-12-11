@@ -1,0 +1,24 @@
+[
+  {
+    "data": [
+      {
+        "api": "jest.useFakeTimers",
+        "line": 2
+      },
+      {
+        "api": "jest.useFakeTimers",
+        "line": 6,
+        "skipped": "legacy-fake-timers"
+      },
+      {
+        "api": "jest.advanceTimersByTime",
+        "line": 7
+      },
+      {
+        "api": "jest.useRealTimers",
+        "line": 8
+      }
+    ],
+    "file": "src/fake-timers.test.ts"
+  }
+]

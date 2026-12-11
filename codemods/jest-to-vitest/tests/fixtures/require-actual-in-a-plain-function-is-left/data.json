@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "api": "jest.requireActual",
+        "line": 2,
+        "skipped": "needs-await-in-sync-function"
+      }
+    ],
+    "file": "src/require-actual.test.ts"
+  }
+]

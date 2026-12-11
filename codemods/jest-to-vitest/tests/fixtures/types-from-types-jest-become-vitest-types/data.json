@@ -1,0 +1,31 @@
+[
+  {
+    "data": [
+      {
+        "api": "jest.fn",
+        "line": 4
+      },
+      {
+        "api": "jest.spyOn",
+        "line": 9
+      },
+      {
+        "api": "jest.MockedFunction",
+        "line": 3
+      },
+      {
+        "api": "jest.Mock",
+        "line": 4
+      },
+      {
+        "api": "jest.SpyInstance",
+        "line": 5
+      },
+      {
+        "api": "jest.It",
+        "line": 6
+      }
+    ],
+    "file": "src/types-from.test.ts"
+  }
+]

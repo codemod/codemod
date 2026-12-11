@@ -1,0 +1,35 @@
+[
+  {
+    "data": [
+      {
+        "api": "jest.mock",
+        "line": 1
+      },
+      {
+        "api": "jest.requireActual",
+        "line": 2
+      },
+      {
+        "api": "jest.mock",
+        "line": 6
+      },
+      {
+        "api": "jest.requireActual",
+        "line": 6
+      },
+      {
+        "api": "jest.mock",
+        "line": 8
+      },
+      {
+        "api": "jest.requireActual",
+        "line": 9
+      },
+      {
+        "api": "jest.fn",
+        "line": 10
+      }
+    ],
+    "file": "src/require-actual.test.ts"
+  }
+]

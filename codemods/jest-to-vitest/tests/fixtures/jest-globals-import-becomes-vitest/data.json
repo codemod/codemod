@@ -1,0 +1,15 @@
+[
+  {
+    "data": [
+      {
+        "api": "jest.fn",
+        "line": 5
+      },
+      {
+        "api": "@jest/globals",
+        "line": 1
+      }
+    ],
+    "file": "src/jest-globals.test.ts"
+  }
+]
