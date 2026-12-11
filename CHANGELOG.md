@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 ## [2.2.2] - Unreleased
 
+- *(registry)* A bare package name resolves to `@codemod` first: `codemod pqc-audit` runs `@codemod/pqc-audit`, and the unscoped package only when there is no `@codemod` one. Applies to `codemod run`, `codemod` workflow steps and `codemod cache clear`; run output shows the short name, logs, JSON and telemetry the full one.
+- *(registry)* Package info and downloads retry connection errors, timeouts and 5xx three times (0.5, 1, 2 s); 4xx is never retried. The final error names the URL, the status or cause, and the attempts.
+- *(workflow)* **Stricter:** `commitChanges()` clashes are checked between every pair of callbacks: every callback in a clash fails, naming the file, range and the callbacks it clashed with. 2.1 compatibility mode is unchanged.
+- *(workflow)* `commitChanges()` with `concurrency` applies edits in file order, not the order callbacks finished in.
+- *(publish)* `registry.scope` publishes `@scope/name` (it sent `scope/name`); a scoped name next to `registry.scope` is refused before uploading.
+- *(cli)* No config folder: the CLI falls back to `%APPDATA%`, `%LOCALAPPDATA%`, `%USERPROFILE%\AppData\Roaming`, then `~/.config`; `workflow run` and `jssg run` work without anywhere to keep settings.
+- *(ai)* `codemod ai` adds Codemod's hosted MCP server (`https://app.codemod.com/api/v1/mcp`) in each agent's own format instead of a pinned local `npx codemod@<version> mcp`; an entry an earlier `codemod ai` wrote is replaced, any other is left with a note.
+- *(ai)* The update check runs `npx -y codemod@latest`; unchanged files `codemod ai` wrote are replaced without `--force`.
+- *(ai)* `sdk-migration` is opt-in (`--sdk-migration`), `AGENTS.md`/`CLAUDE.md` sections are asked for (`--agents-md`), Cursor's hook uses a project-relative path, and a skill `codemod ai` didn't install only warns instead of failing with `E_SKILL_INVALID`.
 - *(semantic)* Rust `join` with `anchor: "function"` starts (or ends) at the `fn` or closure around the match; it used to return no edges.
 - *(semantic)* Python `entryPoints` finds FastAPI routes on a router made from a workspace subclass of `APIRouter` (`class UserRouter(APIRouter)`, then `@router.get(...)`), through any depth of subclasses.
 - *(semantic)* Rust `callGraph` sees calls written inside macro arguments (`println!("{}", foo())`, `vec![bar()]`, `assert_eq!(baz(), 3)`, `x.method()` in a macro); the edge's site is the callee's name.
@@ -11,7 +20,17 @@ All notable changes to this project will be documented in this file.
 - *(semantic)* Rust `entryPoints` counts a `pub fn` (or a `pub` type's methods, or a `pub` trait's) in a private module as an export when `pub use` re-exports it, labelled with the shortest public path (`mod tax; pub use tax::vat as value_added;` → `export shop::value_added`).
 - *(semantic)* Python `definition` and `references` asked on an attribute (`s.run`) or a method call (`s.run()`, `Service.make()`) answer for the attribute, as TypeScript does; they used to answer for the object (`s`, `Service`, or the whole module for `pkg.compute`). 2.1 compatibility mode's `node.definition()` is unchanged.
 
-## [2.2.0] - Unreleased
+## [2.2.1] - 2026-12-11
+
+- *(workflow)* `engine: "2.1"` pins 2.1 compatibility mode; the notice says that from 2.3 packages without an engine marker run on the latest engine.
+- *(publish)* `codemod publish --dry-run` validates and bundles the package and lists the files it would upload, without uploading or logging in.
+- *(cli)* Text output puts the codemod's `console.log`/`info`/`debug` lines and a dry run's diff on stdout; `step_log` and `run_log` events mark them `stdout: true`.
+- *(jssg)* `codemod/semantic` works on the Node.js host, with the same analysis as the CLI.
+- *(semantic)* References follow object-literal shorthand and destructured dynamic imports; `entryPoints` finds exports of an unbuilt `dist/` and re-exported entries; `typeOf` names what to install when no TypeScript 7 checker is found.
+- *(workflow)* 2.1 compatibility mode: `semanticAnalysis.root` narrows lookups again; `workflow upgrade` rewrites more `definition()`/`references()` uses and prints a summary; `workflow validate` accepts `http`, `dependencyGraph` and git steps.
+- *(jssg)* `jssg test` infers the language and finds `codemod init`'s fixtures; `findAll()` with a refused rule says why.
+
+## [2.2.0] - 2026-12-10
 
 - *(workflow)* Packages written before 2.2 run in 2.1 compatibility mode: a package without `engine: "2.2"` in codemod.yaml (or without a codemod.yaml), every workflow.yaml, and a transform `jssg run`/`jssg test` finds no 2.2 package for keep 2.1's overlapping edits (first wins), unchecked writes, `node.definition()`/`references()` and file-scoped lookups, with one notice per run (`compat` event in JSONL). `--compat 2.1|off` overrides it. `codemod workflow upgrade` moves a package to the 2.2 API and writes the marker; `codemod init` writes it for new packages. The breaking changes below apply in 2.2 mode only.
 - *(jssg)* New experimental `codemod/semantic` module (CLI only): `symbols`, `dataflow`, `callGraph`, `types`, `entryPoints`, `lookup`, `join` and `crawl` for JavaScript, TypeScript, Python and Rust, plus `mutations`, `resolveExport`, `publicSpecifiers` and `hasTopLevelEffects`.
