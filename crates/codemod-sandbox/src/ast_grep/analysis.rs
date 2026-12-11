@@ -2020,7 +2020,7 @@ fn step_sources(ctx: &Ctx<'_>, root: &std::path::Path, family: Family) -> Vec<st
 
 /// How `join` decides two captures name the same thing.
 enum By<'js> {
-    /// Both resolve: the same declaration. Either does not: the same text.
+    /// Both resolve: the same declaration. Otherwise, maybe the same text.
     Resolve(Lookup<'js>),
     /// The same text.
     Text,
@@ -2118,6 +2118,8 @@ pub(crate) fn join_rjs<'js>(ctx: Ctx<'js>, spec: Object<'js>) -> Result<Lookup<'
         },
     };
     let provider = step_provider(&ctx);
+    let rust_requires_both_unresolved =
+        family == Family::Rust && crate::ast_grep::compat::of(&ctx).is_none();
 
     // The `from` matches and the `to` matches, each with its joined text.
     // Each with the node its `on` metavariable captured.
@@ -2224,11 +2226,16 @@ pub(crate) fn join_rjs<'js>(ctx: Ctx<'js>, spec: Object<'js>) -> Result<Lookup<'
                 candidates.extend(same.iter().map(|&i| all_ends[i]));
             }
         }
-        // The same text: for `by: "text"`, and with the default where either
-        // side doesn't resolve.
+        // A resolved Rust name must not cross into an unrelated declaration
+        // in an inactive module or a file outside the crate. Other languages
+        // and 2.1 packages retain their existing one-sided text fallback.
         for (end, end_capture) in targets.get(&text).unwrap_or(&no_ends) {
             let joined = match &by {
                 By::Text => true,
+                By::Resolve(_) if rust_requires_both_unresolved => {
+                    from_declaration.is_none()
+                        && by.resolve(&ctx, end_capture, &mut resolved)?.is_none()
+                }
                 By::Resolve(_) => {
                     from_declaration.is_none()
                         || by.resolve(&ctx, end_capture, &mut resolved)?.is_none()
