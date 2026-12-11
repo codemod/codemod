@@ -228,10 +228,7 @@ fn print_dry_run(
         );
         return;
     }
-    let name = match &scope {
-        Some(scope) => format!("{scope}/{}", manifest.name),
-        None => manifest.name.clone(),
-    };
+    let name = published_name(manifest).unwrap_or_else(|_| manifest.name.clone());
     println!(
         "{} Dry run: package is ready to publish (nothing was uploaded)",
         style("✓").green().bold()
@@ -495,7 +492,7 @@ fn validate_common_package_metadata(package_path: &Path, manifest: &CodemodManif
         }
     }
 
-    validate_package_name(&manifest.name)?;
+    published_name(manifest)?;
 
     // Validate version format (semver)
     if !is_valid_semver(&manifest.version) {
@@ -743,15 +740,7 @@ async fn upload_package(
 ) -> Result<PublishResponse> {
     let client = reqwest::Client::new();
 
-    let package_name = if let Some(registry) = &manifest.registry {
-        if let Some(scope) = &registry.scope {
-            format!("{}/{}", scope, manifest.name)
-        } else {
-            manifest.name.clone()
-        }
-    } else {
-        manifest.name.clone()
-    };
+    let package_name = published_name(manifest)?;
 
     let url = format!("{registry_url}/api/v1/registry/packages/{package_name}");
 
@@ -811,6 +800,30 @@ fn calculate_package_size(package_path: &Path) -> Result<u64> {
     }
 
     Ok(total_size)
+}
+
+/// The name the package is published under: `name`, or `@scope/name`
+/// with `registry.scope` (with or without its `@`). Checked against the
+/// registry's rules here, so a bad name fails before anything is uploaded.
+pub(crate) fn published_name(manifest: &CodemodManifest) -> Result<String> {
+    let scope = manifest
+        .registry
+        .as_ref()
+        .and_then(|registry| registry.scope.as_deref())
+        .map(str::trim)
+        .filter(|scope| !scope.is_empty());
+    let name = match scope {
+        None => manifest.name.clone(),
+        Some(scope) if manifest.name.starts_with('@') => {
+            return Err(anyhow!(
+                "codemod.yaml: name \"{}\" already has a scope, and registry.scope is \"{scope}\". Keep one: an unscoped name with registry.scope, or the scoped name without registry.scope.",
+                manifest.name
+            ));
+        }
+        Some(scope) => format!("@{}/{}", scope.trim_start_matches('@'), manifest.name),
+    };
+    validate_package_name(&name)?;
+    Ok(name)
 }
 
 const MAX_PACKAGE_NAME_LENGTH: usize = 50;
@@ -1070,6 +1083,44 @@ codemod-skill-version: 0.1.0
             validation: None,
             capabilities: None,
         }
+    }
+
+    fn scoped(name: &str, scope: Option<&str>) -> CodemodManifest {
+        let mut manifest = manifest_with("workflow.ts", name);
+        manifest.registry = scope.map(|scope| crate::utils::manifest::RegistryConfig {
+            access: None,
+            scope: Some(scope.to_string()),
+            visibility: None,
+        });
+        manifest
+    }
+
+    /// pqc-audit: `name: pqc-audit` with `registry.scope: codemod` was
+    /// uploaded as `codemod/pqc-audit`, which the registry refused (400).
+    #[test]
+    fn published_name_puts_the_scope_in_front_with_its_at() {
+        let name = |name, scope| published_name(&scoped(name, scope));
+        assert_eq!(
+            name("pqc-audit", Some("codemod")).unwrap(),
+            "@codemod/pqc-audit"
+        );
+        assert_eq!(
+            name("pqc-audit", Some("@codemod")).unwrap(),
+            "@codemod/pqc-audit"
+        );
+        assert_eq!(name("pqc-audit", None).unwrap(), "pqc-audit");
+        assert_eq!(
+            name("@codemod/pqc-audit", None).unwrap(),
+            "@codemod/pqc-audit"
+        );
+        let both = name("@codemod/pqc-audit", Some("codemod")).unwrap_err();
+        assert!(both.to_string().contains("already has a scope"), "{both}");
+        let bad = name("pqc audit", Some("codemod")).unwrap_err();
+        assert!(
+            bad.to_string()
+                .contains("Invalid package name: @codemod/pqc audit"),
+            "{bad}"
+        );
     }
 
     #[test]
