@@ -1,8 +1,9 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
-> **Update, Dec 11:** 15 more repos (wave 2) and reruns on two newer builds are appended at the end. On
-> `dev/2.2.2-semantic-fixes-3` (7460b88, which needs a 2-line patch to compile) the 300 answers come to **254 right**
-> (wave 1 136, wave 2 118), up from 234 on 81d2c95.
+> **Update, Dec 11:** wave 2 (15 more repos), wave 3 (8 more) and reruns on newer builds are appended at the end.
+> On `dev/2.2.2-semantic-fixes-3` at **5023488** (builds with no patch) the 300 wave 1 and 2 answers come to
+> **254 right** (wave 1 136, wave 2 118), up from 234 on 81d2c95; wave 3 is **66 right of 80**; 15 of 16 joins
+> are right (R1 fixed on axum).
 
 Binary: `cargo build --release -p codemod` at **81d2c95** (branch `dev/2.2.2-semantic-fixes`, prints `codemod 2.2.0`).
 Run on Dec 11, 2026, Linux, 4 vCPU. 15 repos pinned to a commit: 5 TypeScript, 5 Python (deps installed in a
@@ -467,3 +468,168 @@ is unchanged from fixes-2.
   `export const d = () => 4` → `export zz#d`; `export const c = (() => 3) as F` and `export const e = (() => 5)` → null.
   On 81d2c95/03a137a the fixture was masked by T1.
 
+# Third wave: 8 more repos, and the fixed fixes-3 (5023488)
+
+Same method: 10 questions per repo, each answer checked by hand against the source (rg for every call or
+reference, then reading the sites that differ). Notes per question are in `notes/<repo>.md`, raw answers in
+`logs-w3/` (7460b88 plus the local build patch) and `logs-fix3b/` (5023488).
+
+**Wave 3: 66 right, 12 wrong, 2 gaps out of 80 answers. Both joins are right.**
+
+| Repo | Lang | Commit | Right | Wall | Entries | Wrong answers |
+|---|---|---|---|---|---|---|
+| jinja | py | 5ef7011 | 6/10 + 1 gap | 1.7s | 1 | P5, P9 + P13, P9 |
+| sqlmodel | py | 57cbdff | 9/10 | 1.4s | 162 | P14 |
+| httpie | py | 5b604c3 | 10/10 | 0.3s | 10 | |
+| h3 | ts | 13f2211 | 8/10 | 0.5s | 134 | T9, T10 |
+| elysia | ts | e212071 | 7/10 | 2.6s | 119 | T11, T11 + T12, T9 |
+| ripgrep | rs | 3e85c6c | 10/10 | 53s | 1129 | |
+| mdBook | rs | c14af2e | 8/10 | 27s | 409 | R11, R10 |
+| thiserror | rs | aa7e816 | 8/10 + 1 gap | 18s | 80 | R5 |
+
+jinja, sqlmodel, httpie, h3 and elysia were checked on 7460b88 (patched) and rerun on 5023488: no answer changed.
+ripgrep, mdBook and thiserror were run on 5023488 only. Every new fixture below was also run on 81d2c95 and
+03a137a, and every wrong answer reproduces on all four builds, so none of them is a regression. (The R10 controls
+`rs-dyn-trait-callers` q1 and `rs-dyn-trait-indexmap` q1 answer 0 on 81d2c95; 03a137a fixed them.)
+
+## dev/2.2.2-semantic-fixes-3 at 5023488
+
+fixes-3 moved to **5023488** (2 commits on 7460b88: "keep Django lookups on external framework bases", "exclude
+unresolved Rust names from default joins"). **It now builds with no patch.** `fix3-build.patch` is no longer
+needed. Wave 1, wave 2 and every fixture were rerun on it; the result is in "Rerun on 5023488" below.
+
+## New wrong answers
+
+### TypeScript
+
+- **T9 medium. A package importing itself by name doesn't resolve when its export points at build output.**
+  h3 `examples/*.mjs` and elysia `example/video.ts` import `"h3"` / `"elysia"`, whose `"."` export is
+  `./dist/...`. `definition` answers the local import binding, so `callers` of `serve`, `Elysia` and so on miss
+  every example. The same `dist` export works from another workspace package, and a self-import works when the
+  export points at `src`. Fixture `ts-self-reference-cond` (also `-dist-flat`; controls `-src-cond`,
+  `ts-workspace-dist`, `ts-self-reference`).
+
+  ```ts
+  // package.json: { "name": "lib", "exports": { ".": { "node": "./dist/_entries/node.mjs", ... } } }
+  // examples/use.mjs
+  import { a, serve } from "lib";
+  serve(); // definition: examples/use.mjs:1 (the import), expected src/_entries/node.ts:2
+  ```
+
+- **T10 medium. A `const` and a `type` with the same name lose the instance type.** h3 has
+  `export const H3 = (() => { class H3 { register() {...} } return H3 })() as unknown as {...}` and
+  `export type H3 = H3Type`. `const app = new H3(); app.register(...)` resolves to nothing, so `callers` of
+  `register` is 0 (7 real calls). Without the type alias the same code works. Fixture `ts-ctor-cast-declare`
+  q6/q7 (q1/q5 are the control).
+
+- **T11 high. Untyped callback parameters get no type.** elysia's API is built on
+  `.group('/v1', (app) => app.decorate(...))`; the `app` there has the type of the `group` parameter, but the
+  call isn't resolved. Only a parameter with a written type works. elysia `callers` of `decorate` misses 4,
+  `onError` misses 2. Fixture `ts-callback-param`: 1 of 5 calls found.
+
+  ```ts
+  class App { group<R>(p: string, run: (g: App) => R): this; decorate(n: string): App }
+  new App().group("/v1", (app) => app.decorate("a"));       // missed
+  new App().group("/v1", (app: App) => app.decorate("e"));  // found
+  ```
+
+- **T12 medium. Method chains stop resolving after 9 links.** elysia's example app is one
+  `new Elysia().onRequest(...).use(...).get(...)...` chain of 26 calls; `definition` of the 10th link and every
+  later one is empty, so `callers` of `onError` misses the 26th. Fixture `ts-long-chain`: `new B().m(1)...m(20)`
+  gives callers for `.m(1)` to `.m(9)` only.
+
+### Python
+
+- **P13 medium. A generic return typed by a TypeVar is lost.** jinja `make(cls: type[E]) -> E` with
+  `E = TypeVar("E", bound="Env")`: `make(Env).from_string(...)` isn't a caller of `Env.from_string`; only the
+  annotated `env: Env = make(Env)` case is. jinja q9 (with P9). Fixture `py-typevar-return`.
+- **P14 medium. Calls inside `Annotated[...]` aren't callers.** sqlmodel `Annotated[int, Field(...)]`: `references`
+  find all 4 `meta(...)` calls, `callers` only the one outside an annotation. sqlmodel q7 misses 5. Fixture
+  `py-call-in-annotation`.
+
+### Rust
+
+- **R10 medium, repro only in mdBook.** Two `dyn Preprocessor` calls aren't callers of `Preprocessor::run`:
+  `preprocessor.run(...)` over `self.preprocessors.values()` (`IndexMap<String, Box<dyn Preprocessor>>`) in
+  mdbook-driver, and `pre.run(...)` in `examples/nop-preprocessor.rs`, where even `definition` of the imported
+  `Preprocessor` is empty. The same shapes in a fixture all work (`rs-dyn-trait-indexmap`,
+  `rs-dev-dep-example` with `workspace = true` and `[[example]] test = true`), so I couldn't shrink it.
+- **R11 low. A trait impl declared inside a function body is left out of a `dyn` call's fan-out.** mdBook
+  `callees` of `execute_build_process` lists 3 Renderer impls and misses `TestRenderer` (declared inside
+  `MDBook::test_chapter`). Fixture `rs-dyn-trait-callers` q3. (It also misses `Spy` in tests/testsuite, which the
+  fixture doesn't reproduce.)
+- **R12 medium. A crate in a second, nested Cargo workspace isn't loaded.** axum's `examples/` has its own
+  `examples/Cargo.toml` with `[workspace] members = ["*"]`, so none of the 55 example crates is in the root
+  workspace. `definition` of `handler` in `examples/hello-world/src/main.rs:12 get(handler)` is empty (the fn is
+  10 lines down in the same file) and `callers` of it is 0. Found through the axum join (below). Fixture
+  `rs-nested-workspace`: q1 in the root crate resolves, q2/q3 in `examples/hello` answer empty and 0, on 81d2c95,
+  03a137a and 5023488.
+
+  ```toml
+  # examples/Cargo.toml
+  [workspace]
+  members = ["*"]
+  ```
+  ```rust
+  // examples/hello/src/main.rs
+  fn route(_f: fn()) {}
+  fn handler() {}
+  fn main() { route(handler); } // definition of handler: [], expected main.rs:2
+  ```
+- **R5 again**: thiserror's `#[proc_macro_derive(Error)]` is labelled `thiserror_impl::derive_error`.
+
+## Gaps seen in wave 3
+
+- pytest fixture parameters have no type, so `env.get_template(...)` in jinja's tests isn't a caller (jinja q6).
+- Constructing a class that has no `__init__` in the workspace gives no `callees` edge (`Plain()`, or a
+  `Decimal` subclass). Fixture `py-ctor-no-init`.
+- thiserror `callers` of `AsDynError::as_dyn_error` is 0: every call is in code `#[derive(Error)]` generates,
+  and derives aren't expanded.
+
+## Fixtures added in wave 3
+
+| Fixture | Finding | Expected | Every build |
+|---|---|---|---|
+| ts-self-reference-cond, ts-self-reference-dist-flat | T9 | def of `serve` / `a` in examples → src | the local import |
+| ts-self-reference-src-cond, ts-workspace-dist, ts-self-reference | T9 controls | src | right |
+| ts-ctor-cast-declare | T10 | q6 def, q7 callers of `App3.register` | empty, 0 |
+| ts-class-in-iife | control | callers through an IIFE class | right |
+| ts-callback-param | T11 | 5 callers | 1 |
+| ts-long-chain | T12 | 20 links | 9 |
+| py-typevar-return | P13 | 3 callers | 1 |
+| py-call-in-annotation | P14 | 3 callers | 1 |
+| py-ctor-no-init | gap | `Plain()` and `FromExternal("1")` edges | none |
+| rs-dyn-trait-callers | R11 (q3) | 3 impls | 2 |
+| rs-dyn-trait-indexmap, rs-dev-dep-example | R10 controls | callers found | right (dyn q1 is 0 on 81d2c95) |
+| rs-nested-workspace | R12 | q2 def of `handler` in examples/hello, q3 callers of `route` | empty, 0 |
+
+`sitechain.py` is new: like `siterg.py`, it compares `callers` with rg, but maps each call to the line of its
+`.method` token, so calls in long chains compare by line.
+
+## Rerun on 5023488
+
+Wave 1, wave 2 and all 66 earlier fixtures were rerun on 5023488 with no patch (`logs-fix3b/`) and diffed against
+7460b88 plus the patch (`logs-fix3/`) with `compare.py`. **No point answer changed.** The only difference is the
+axum join, which commit 502348852 targets.
+
+| Set | 81d2c95 | 03a137a | 7460b88 + patch | **5023488** |
+|---|---|---|---|---|
+| Wave 1 (150 answers) | 123 right | 123 | 136 | **136 right, 9 wrong, 5 gaps** |
+| Wave 2 (150 answers) | 111 right | 110 | 118 | **118 right, 30 wrong, 2 gaps** |
+| Wave 3 (80 answers) | | | 66 | **66 right, 12 wrong, 2 gaps** |
+| Joins (all 3 waves) | | | 14 of 16 | **15 of 16** |
+
+**R1 is fixed on axum.** The join went from 2,804 edges out of 156 sources to **83 edges out of 83 sources**, and I
+checked every edge: each `get(f)` joins the `fn f` it names. The 2,644 wrong cross-file edges are gone; the 4 cross-file
+edges left are `get(handler.layer(...))`, which join `Handler::layer` (handler/mod.rs:189), the method actually
+called. The cost: 73 sources that joined their own same-file handler by text no longer join anything, because
+rust-analyzer doesn't resolve them:
+
+- 52 in `examples/`, a separate Cargo workspace (R12 above).
+- 15 in `axum-macros/tests/` (trybuild files, not part of any crate).
+- 6 in `axum-extra/src/` behind features that are off (e.g. `cached.rs:155`, `#[cfg(feature = "cached")]`).
+
+That is the trade the commit says it makes (an unresolved name joins nothing), so I count the join right; R12 is the
+part worth fixing. The one join still wrong is starlette (P8).
+
+bat as cloned still exits 1 on its non-UTF-8 fixture file (R7), as on every earlier build.

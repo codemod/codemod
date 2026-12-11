@@ -1,0 +1,9 @@
+# 2026-12-11T23:37:40Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-decorator-call-caller commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-decorator-call-caller --param spec=@specs/fx-py-decorator-call-caller.json --no-interactive --allow-dirty --disable-analytics
+Run 41bba815-3335-4cc2-bfa0-ab7c309e600e
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"app.py:2 command","node":"app.py:2:9 <identifier>","fn":"app.py:2:5 command","count":2,"ans":["method app.command() @app.py:11:2 site=app.py:11:2 app.command()","method app.command() @app.py:20:1 site=app.py:20:1 app.command()"],"ms":1}
+TIMING {"queriesMs":33,"entryMs":0,"totalMs":33}
+Done
+# WALL .048095115 s  EXIT 0

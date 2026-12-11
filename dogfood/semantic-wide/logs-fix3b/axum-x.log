@@ -1,0 +1,12 @@
+# 2026-12-11T23:39:56Z codemod 2.2.0 target=/home/user/wide/targets/axum commit=7b4c83c96fd596f61ca787d0b64cc79b542b5b59
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/axum --param spec=@specs/axum-x.json --no-interactive --allow-dirty --disable-analytics
+Run dc054833-cb01-40dd-96a1-d787cd6d9b26
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (10.7s)
+Q {"id":"d1","api":"def","at":"axum/src/extract/connect_info.rs:318 handler","node":"axum/src/extract/connect_info.rs:318:52 <identifier>","ans":["axum/src/extract/connect_info.rs:309:18 kind=local name=axum/src/extract/connect_info.rs:309:18 handler export=null | handler"],"ms":8639}
+Q {"id":"d2","api":"def","at":"axum/src/extension.rs:222 requires_foo","node":"axum/src/extension.rs:222:41 <identifier>","ans":["axum/src/extension.rs:205:18 kind=local name=axum/src/extension.rs:205:18 requires_foo export=null | requires_foo"],"ms":8657}
+Q {"id":"d3","api":"def","at":"axum/src/routing/tests/mod.rs:64 root","node":"axum/src/routing/tests/mod.rs:64:25 <identifier>","ans":["axum/src/routing/tests/mod.rs:51:14 kind=local name=axum/src/routing/tests/mod.rs:51:14 root export=null | root"],"ms":8632}
+TIMING {"queriesMs":10705,"entryMs":0,"totalMs":10705}
+Done
+# WALL 10.765076861 s  EXIT 0

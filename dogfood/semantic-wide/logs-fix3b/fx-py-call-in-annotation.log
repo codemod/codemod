@@ -1,0 +1,11 @@
+# 2026-12-11T23:37:36Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-call-in-annotation commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-call-in-annotation --param spec=@specs/fx-py-call-in-annotation.json --no-interactive --allow-dirty --disable-analytics
+Run ff718fcb-bbff-4a66-bea3-8bc1b098a5cf
+▸ point queries
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"app.py:4 meta","node":"app.py:4:5 <identifier>","fn":"app.py:4:1 meta","count":1,"ans":["direct meta(2) @app.py:10:14 site=app.py:10:14 meta(2)"],"ms":1}
+Q {"id":"q2","api":"refs","at":"app.py:4 meta","node":"app.py:4:5 <identifier>","count":4,"ans":["app.py:4:5 meta","app.py:9:23 meta","app.py:10:14 meta","app.py:13:25 meta"],"ms":22}
+TIMING {"queriesMs":55,"entryMs":0,"totalMs":55}
+Done
+# WALL .070629649 s  EXIT 0

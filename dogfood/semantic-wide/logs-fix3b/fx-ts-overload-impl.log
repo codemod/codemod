@@ -1,0 +1,18 @@
+# 2026-12-11T23:38:00Z codemod 2.2.0 target=/home/user/wide/targets/fx/ts-overload-impl commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-overload-impl --param spec=@specs/fx-ts-overload-impl.json --no-interactive --allow-dirty --disable-analytics
+Run f176d333-4826-4ed4-88e0-86980e44e84e
+▸ point queries
+Experimental: symbols(lang).references may change in a minor release.
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"refs","at":"src/index.ts:2 freeze","node":"src/index.ts:2:17 <identifier>","count":0,"ans":[],"ms":1}
+Q {"id":"q2","api":"refs","at":"src/index.ts:1 freeze","node":"src/index.ts:1:17 <identifier>","count":3,"ans":["src/index.ts:7:9 freeze","src/use.ts:1:9 freeze","src/use.ts:3:1 freeze"],"ms":2}
+Q {"id":"q3","api":"callers","at":"src/index.ts:2 freeze","node":"src/index.ts:2:17 <identifier>","fn":"src/index.ts:2:8 freeze","count":2,"ans":["direct plain @src/index.ts:6:8 site=src/index.ts:7:9 freeze(obj, true)","direct freeze({a: 1}) @src/use.ts:3:1 site=src/use.ts:3:1 freeze({a: 1})"],"ms":4}
+Q {"id":"q4","api":"entry","at":"src/index.ts:2 freeze","node":"src/index.ts:2:17 <identifier>","fn":"src/index.ts:2:8 freeze","ans":null,"ms":1}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":1,"byKind":{"export":1},"ms":2}
+E src/index.ts:6 plain export:ovl#plain
+TIMING {"queriesMs":36,"entryMs":7,"totalMs":43}
+Done
+# WALL .059380089 s  EXIT 0

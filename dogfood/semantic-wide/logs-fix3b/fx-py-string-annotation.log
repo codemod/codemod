@@ -1,0 +1,10 @@
+# 2026-12-11T23:37:41Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-string-annotation commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-string-annotation --param spec=@specs/fx-py-string-annotation.json --no-interactive --allow-dirty --disable-analytics
+Run bc3def71-46e4-41ad-960f-eae1b0740155
+▸ point queries
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"refs","at":"app.py:1 Router","node":"app.py:1:7 <identifier>","count":3,"ans":["app.py:1:7 Router","app.py:9:19 Router","app.py:9:30 Router"],"ms":4}
+TIMING {"queriesMs":49,"entryMs":0,"totalMs":49}
+Done
+# WALL .063796088 s  EXIT 0

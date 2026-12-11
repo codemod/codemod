@@ -1,0 +1,9 @@
+# 2026-12-11T23:37:40Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-loop-receiver commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-loop-receiver --param spec=@specs/fx-py-loop-receiver.json --no-interactive --allow-dirty --disable-analytics
+Run d1aec505-750a-4c49-afa3-02392a264d86
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"app.py:2 include","node":"app.py:2:9 <identifier>","fn":"app.py:2:5 include","count":1,"ans":["method single.include(2) @app.py:11:1 site=app.py:11:1 single.include(2)"],"ms":1}
+TIMING {"queriesMs":30,"entryMs":0,"totalMs":30}
+Done
+# WALL .045220824 s  EXIT 0

@@ -1,0 +1,9 @@
+# 2026-12-11T23:37:35Z codemod 2.2.0 target=/home/user/wide/targets/fx/flask-inrepo commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/flask-inrepo --param spec=@specs/fx-flask-inrepo.json --no-interactive --allow-dirty --disable-analytics
+Run 6d77bb33-cf11-4ab2-b8b3-09b22ea6f7ab
+▸ point queries
+✗ point queries: Error: cannot resolve the target '/home/user/wide/targets/fx/flask-inrepo': No such file or directory (os error 2)
+
+The run failed: step 'point queries' failed (see above)
+  Resume after fixing it with: codemod workflow resume --id 6d77bb33-cf11-4ab2-b8b3-09b22ea6f7ab
+# WALL .041215406 s  EXIT 1

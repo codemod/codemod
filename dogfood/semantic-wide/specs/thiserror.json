@@ -1,0 +1,12 @@
+{"lang":"rust","entry":true,"queries":[
+{"id":"q1","api":"entry","file":"impl/src/lib.rs","line":40,"name":"derive_error"},
+{"id":"q2","api":"callers","file":"impl/src/expand.rs","line":12,"name":"derive"},
+{"id":"q3","api":"callees","file":"impl/src/expand.rs","line":22,"name":"try_expand"},
+{"id":"q4","api":"callers","file":"impl/src/expand.rs","line":567,"name":"type_is_option"},
+{"id":"q5","api":"callers","file":"impl/src/fmt.rs","line":273,"name":"take_int"},
+{"id":"q6","api":"refs","file":"impl/src/prop.rs","line":88,"name":"from_field"},
+{"id":"q7","api":"callers","file":"impl/src/attr.rs","line":196,"name":"parse_token_expr"},
+{"id":"q8","api":"def","file":"impl/src/ast.rs","line":69,"name":"get"},
+{"id":"q9","api":"uses","file":"impl/src/fmt.rs","line":274,"name":"int_len"},
+{"id":"q10","api":"callers","file":"src/aserror.rs","line":6,"name":"as_dyn_error"}
+]}

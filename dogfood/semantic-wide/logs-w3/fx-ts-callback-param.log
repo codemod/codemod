@@ -1,0 +1,9 @@
+# 2026-12-11T23:25:36Z codemod 2.2.0 target=/home/user/wide/targets/fx/ts-callback-param commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-callback-param --param spec=@specs/fx-ts-callback-param.json --no-interactive --allow-dirty --disable-analytics
+Run b6213598-8eb1-40c5-bcf1-0316c6cc03db
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"src/a.ts:11 decorate","node":"src/a.ts:11:3 <property_identifier>","fn":"src/a.ts:11:3 decorate","count":1,"ans":["method (app: App) => app.decorate(\"e\") @src/use.ts:7:24 site=src/use.ts:7:38 app.decorate(\"e\")"],"ms":5}
+TIMING {"queriesMs":30,"entryMs":0,"totalMs":30}
+Done
+# WALL .050485468 s  EXIT 0

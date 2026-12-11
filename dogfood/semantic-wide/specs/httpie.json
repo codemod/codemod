@@ -1,0 +1,11 @@
+{"lang":"python","entry":true,"queries":[
+{"id":"q1","api":"entry","file":"httpie/__main__.py","line":6,"name":"main"},
+{"id":"q2","api":"callers","file":"httpie/client.py","line":325,"name":"make_request_kwargs"},
+{"id":"q3","api":"callees","file":"httpie/client.py","line":325,"name":"make_request_kwargs"},
+{"id":"q4","api":"sources","file":"httpie/client.py","line":366,"name":"data"},
+{"id":"q5","api":"uses","file":"httpie/client.py","line":351,"name":"headers"},
+{"id":"q6","api":"def","file":"httpie/__main__.py","line":9,"name":"main"},
+{"id":"q7","api":"refs","file":"httpie/client.py","line":43,"name":"collect_messages"},
+{"id":"q8","api":"callers","file":"httpie/core.py","line":170,"name":"program"},
+{"id":"q9","api":"callers","file":"httpie/sessions.py","line":92,"name":"get_httpie_session"},
+{"id":"q10","api":"def","file":"httpie/client.py","line":53,"name":"config"}]}

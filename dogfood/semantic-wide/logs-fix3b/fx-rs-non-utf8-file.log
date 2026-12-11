@@ -1,0 +1,64 @@
+# 2026-12-11T23:49:15Z codemod 2.2.0 target=/home/user/wide/targets/fx/rs-non-utf8-file commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/rs-non-utf8-file --param spec=@specs/fx-rs-non-utf8-file.json --no-interactive --allow-dirty --disable-analytics
+Run dfe4d254-2351-4f71-a411-9e009bb2f128
+▸ point queries
+
+thread '<unnamed>' (28493) panicked at /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ra_ap_base_db-0.0.349/src/lib.rs:82:17:
+Unable to fetch file text for `vfs::FileId`: FileId(32); this is a bug
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: <ra_ap_base_db::Files>::file_text
+   3: <language_rust::workspace::RaWorkspace>::text
+   4: <&mut <language_rust::workspace::RaWorkspace>::load_conditional_views::{closure#0} as core::ops::function::FnMut<(std::path::PathBuf,)>>::call_mut
+   5: <alloc::vec::Vec<(std::path::PathBuf, language_rust::cfg_views::ConditionalFile)> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<(std::path::PathBuf, language_rust::cfg_views::ConditionalFile), core::iter::adapters::filter_map::FilterMap<alloc::vec::into_iter::IntoIter<std::path::PathBuf>, <language_rust::workspace::RaWorkspace>::load_conditional_views::{closure#0}>>>::from_iter
+   6: <language_rust::workspace::RaWorkspace>::conditional_views
+   7: language_rust::facts::build
+   8: <language_rust::host::RsFlow>::built
+   9: <language_rust::host::RsFlow as language_flow::query::FlowHost>::flow
+  10: language_flow::query::applicable
+  11: <language_rust::provider::RaSemanticProvider as language_core::provider::SemanticProvider>::get_call_graph
+  12: <semantic_factory::lazy::LazySemanticProvider as language_core::provider::SemanticProvider>::get_call_graph
+  13: <butterflow_core::confined_semantic::ConfinedProvider as language_core::provider::SemanticProvider>::get_call_graph
+  14: <codemod_sandbox::ast_grep::sg_node::SgNodeRjs>::call_graph
+  15: <codemod_sandbox::ast_grep::analysis::Lookup>::edges_with
+  16: <codemod_sandbox::ast_grep::analysis::Lookup>::get
+  17: <codemod_sandbox::ast_grep::analysis::__impl_methods_Lookup__::__impl_get as rquickjs_core::value::function::IntoJsFunc<(rquickjs_core::value::function::types::This<rquickjs_core::class::cell::OwnedBorrow<codemod_sandbox::ast_grep::analysis::Lookup>>, rquickjs_core::context::ctx::Ctx, rquickjs_core::value::Value, rquickjs_core::value::function::types::Opt<rquickjs_core::value::Value>)>>::call
+  18: <<rquickjs_core::value::function::Function>::new<(rquickjs_core::value::function::types::This<rquickjs_core::class::cell::OwnedBorrow<codemod_sandbox::ast_grep::analysis::Lookup>>, rquickjs_core::context::ctx::Ctx, rquickjs_core::value::Value, rquickjs_core::value::function::types::Opt<rquickjs_core::value::Value>), codemod_sandbox::ast_grep::analysis::__impl_methods_Lookup__::__impl_get>::{closure#0} as rquickjs_core::value::function::ffi::RustFunc>::call
+  19: <rquickjs_core::value::function::ffi::RustFunction as rquickjs_core::class::JsClass>::call
+  20: <rquickjs_core::context::ctx::Ctx>::handle_panic::<core::panic::unwind_safe::AssertUnwindSafe<<rquickjs_core::class::ffi::VTable>::call_impl<rquickjs_core::value::function::ffi::RustFunction>::{closure#0}>>
+  21: <rquickjs_core::class::ffi::VTable>::call_impl::<rquickjs_core::value::function::ffi::RustFunction>
+  22: rquickjs_core::class::ffi::call
+  23: JS_CallInternal
+  24: JS_CallInternal
+  25: js_async_function_resume
+  26: js_async_function_call
+  27: JS_CallInternal
+  28: JS_CallInternal
+  29: js_async_function_resume
+  30: js_async_function_call
+  31: JS_CallInternal
+  32: JS_CallInternal
+  33: JS_Call
+  34: js_array_every
+  35: js_call_c_function
+  36: JS_CallInternal
+  37: JS_CallInternal
+  38: JS_Call
+  39: <rquickjs_core::value::function::args::Args>::apply::<rquickjs_core::value::promise::Promise>
+  40: <rquickjs_core::value::function::Function>::call::<(alloc::vec::Vec<&str>, alloc::vec::Vec<&str>), rquickjs_core::value::promise::Promise>
+  41: codemod_workflow::tasks::for_each_file::worker::{closure#0}::{closure#1}::{closure#0}
+  42: <rquickjs_core::context::async::future::WithFuture<codemod_workflow::tasks::for_each_file::worker::{closure#0}::{closure#1}, core::result::Result<alloc::vec::Vec<(usize, core::result::Result<codemod_workflow::tasks::for_each_file::Done, alloc::string::String>)>, alloc::string::String>> as core::future::future::Future>::poll
+  43: codemod_workflow::tasks::for_each_file::worker::{closure#0}
+  44: <tokio::runtime::scheduler::current_thread::Context>::enter::<core::task::poll::Poll<core::result::Result<alloc::vec::Vec<(usize, core::result::Result<codemod_workflow::tasks::for_each_file::Done, alloc::string::String>)>, alloc::string::String>>, <tokio::runtime::scheduler::current_thread::CoreGuard>::block_on<core::pin::Pin<&mut codemod_workflow::tasks::for_each_file::worker::{closure#0}>>::{closure#0}::{closure#0}>
+  45: <tokio::runtime::context::scoped::Scoped<tokio::runtime::scheduler::Context>>::set::<<tokio::runtime::scheduler::current_thread::CoreGuard>::enter<<tokio::runtime::scheduler::current_thread::CoreGuard>::block_on<core::pin::Pin<&mut codemod_workflow::tasks::for_each_file::worker::{closure#0}>>::{closure#0}, core::option::Option<core::result::Result<alloc::vec::Vec<(usize, core::result::Result<codemod_workflow::tasks::for_each_file::Done, alloc::string::String>)>, alloc::string::String>>>::{closure#0}, (alloc::boxed::Box<tokio::runtime::scheduler::current_thread::Core>, core::option::Option<core::result::Result<alloc::vec::Vec<(usize, core::result::Result<codemod_workflow::tasks::for_each_file::Done, alloc::string::String>)>, alloc::string::String>>)>
+  46: <tokio::runtime::scheduler::current_thread::CurrentThread>::block_on::<codemod_workflow::tasks::for_each_file::worker::{closure#0}>
+  47: codemod_workflow::tasks::block_on::<codemod_workflow::tasks::for_each_file::worker::{closure#0}>
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+  src/lib.rs
+    [uninitialized]
+✗ point queries: Error: 1 of 1 file failed: the callback failed on every file; first error: src/lib.rs: [uninitialized]
+
+The run failed: step 'point queries' failed (see above)
+  Resume after fixing it with: codemod workflow resume --id dfe4d254-2351-4f71-a411-9e009bb2f128
+# WALL 3.296937421 s  EXIT 1

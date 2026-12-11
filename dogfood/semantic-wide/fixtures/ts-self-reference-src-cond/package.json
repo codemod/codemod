@@ -1,0 +1,1 @@
+{"name":"lib","type":"module","exports":{".":{"node":"./src/_entries/node.ts","default":"./src/_entries/generic.ts"}}}

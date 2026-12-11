@@ -1,0 +1,9 @@
+# 2026-12-11T23:37:39Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-cond-reassign commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-cond-reassign --param spec=@specs/fx-py-cond-reassign.json --no-interactive --allow-dirty --disable-analytics
+Run 6a1444e5-cc5b-4bd1-9069-dd4da39c9303
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"sources","at":"app.py:8 x","node":"app.py:8:12 <identifier>","ans":["parameter/read/boundary name=x i=0 app.py:5:10 x","variable/read name=x app.py:7:9 x"],"ms":1}
+TIMING {"queriesMs":25,"entryMs":0,"totalMs":25}
+Done
+# WALL .039241539 s  EXIT 0

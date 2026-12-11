@@ -1,0 +1,1 @@
+{"lang":"rust","queries":[{"id":"a","api":"def","file":"crates/mdbook-driver/src/mdbook.rs","line":43,"name":"IndexMap"},{"id":"b","api":"def","file":"examples/nop-preprocessor.rs","line":8,"name":"VersionReq"},{"id":"c","api":"def","file":"examples/nop-preprocessor.rs","line":7,"name":"Preprocessor"}]}

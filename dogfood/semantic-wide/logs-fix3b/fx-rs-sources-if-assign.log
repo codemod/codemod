@@ -1,0 +1,9 @@
+# 2026-12-11T23:49:18Z codemod 2.2.0 target=/home/user/wide/targets/fx/rs-sources-if-assign commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/rs-sources-if-assign --param spec=@specs/fx-rs-sources-if-assign.json --no-interactive --allow-dirty --disable-analytics
+Run d58e5f8d-3edc-4285-8271-4e47642a665d
+▸ point queries
+✓ point queries (3.7s)
+Q {"id":"src_out6","api":"sources","at":"src/lib.rs:6 out","node":"src/lib.rs:6:5 <identifier>","ans":["variable/read name=out src/lib.rs:2:13 out"],"ms":2888}
+TIMING {"queriesMs":3668,"entryMs":0,"totalMs":3668}
+Done
+# WALL 3.699976284 s  EXIT 0

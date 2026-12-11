@@ -1,0 +1,17 @@
+[workspace]
+members = ["b"]
+
+[workspace.dependencies]
+b = { path = "b" }
+
+[package]
+name = "root"
+version = "0.1.0"
+edition = "2021"
+
+[dev-dependencies]
+b.workspace = true
+
+[[example]]
+name = "ex"
+test = true

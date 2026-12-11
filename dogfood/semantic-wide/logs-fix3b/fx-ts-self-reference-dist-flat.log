@@ -1,0 +1,18 @@
+# 2026-12-11T23:37:39Z codemod 2.2.0 target=/home/user/wide/targets/fx/ts-self-reference-dist-flat commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-self-reference-dist-flat --param spec=@specs/fx-ts-self-reference-dist-flat.json --no-interactive --allow-dirty --disable-analytics
+Run 088426b8-fbbb-49d9-b8a2-44254fa8e5c3
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"def","at":"examples/use.mjs:3 a","node":"examples/use.mjs:3:1 <identifier>","ans":["examples/use.mjs:1:10 kind=local name=examples/use.mjs:1:10 a export=null | a"],"ms":1}
+Q {"id":"q2","api":"def","at":"examples/use.mjs:4 serve","node":"examples/use.mjs:4:1 <identifier>","ans":["examples/use.mjs:1:13 kind=local name=examples/use.mjs:1:13 serve export=null | serve"],"ms":0}
+Q {"id":"q3","api":"def","at":"examples/use.ts:4 serve","node":"examples/use.ts:4:1 <identifier>","ans":["examples/use.ts:1:13 kind=local name=examples/use.ts:1:13 serve export=null | serve"],"ms":1}
+Q {"id":"q4","api":"callers","at":"src/index2.ts:1 a","node":"src/index2.ts:1:17 <identifier>","fn":"src/index2.ts:1:8 a","count":0,"ans":[],"ms":5}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":2,"byKind":{"export":2},"ms":3}
+E src/_entries/node.ts:2 serve export:lib#serve
+E src/index2.ts:1 a export:lib#a
+TIMING {"queriesMs":34,"entryMs":8,"totalMs":42}
+Done
+# WALL .057518156 s  EXIT 0

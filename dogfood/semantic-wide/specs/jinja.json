@@ -1,0 +1,12 @@
+{"lang":"python","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/jinja2/filters.py","line":58,"name":"make_attrgetter"},
+{"id":"q2","api":"refs","file":"src/jinja2/utils.py","line":581,"name":"select_autoescape"},
+{"id":"q3","api":"callees","file":"src/jinja2/environment.py","line":956,"name":"_load_template"},
+{"id":"q4","api":"sources","file":"src/jinja2/filters.py","line":318,"name":"rv"},
+{"id":"q5","api":"uses","file":"src/jinja2/environment.py","line":974,"name":"template"},
+{"id":"q6","api":"callers","file":"src/jinja2/environment.py","line":981,"name":"get_template"},
+{"id":"q7","api":"def","file":"src/jinja2/filters.py","line":316,"name":"Markup"},
+{"id":"q8","api":"refs","file":"src/jinja2/filters.py","line":214,"name":"do_upper"},
+{"id":"q9","api":"callers","file":"src/jinja2/environment.py","line":1089,"name":"from_string"},
+{"id":"q10","api":"callers","file":"src/jinja2/environment.py","line":1272,"name":"render"}],
+"join":{"from":{"find":{"rule":{"kind":"identifier","pattern":"$F","inside":{"kind":"pair","field":"value","inside":{"kind":"dictionary","inside":{"kind":"assignment","has":{"field":"left","regex":"^FILTERS$"}}}}}},"on":"$F"},"to":{"find":{"rule":{"kind":"function_definition","has":{"field":"name","pattern":"$F"}}},"on":"$F"},"meta":{"via":"filter"}}}

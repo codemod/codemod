@@ -1,0 +1,1 @@
+{"lang":"python","queries":[{"id":"q1","api":"callees","file":"app.py","line":21,"name":"build"},{"id":"q2","api":"callers","file":"app.py","line":4,"name":"Plain"},{"id":"q3","api":"callers","file":"app.py","line":13,"name":"Child"},{"id":"q4","api":"callers","file":"app.py","line":9,"name":"__init__"}]}

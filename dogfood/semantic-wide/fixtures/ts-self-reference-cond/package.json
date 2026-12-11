@@ -1,0 +1,1 @@
+{"name":"lib","type":"module","exports":{".":{"node":"./dist/_entries/node.mjs","default":"./dist/_entries/generic.mjs"}}}

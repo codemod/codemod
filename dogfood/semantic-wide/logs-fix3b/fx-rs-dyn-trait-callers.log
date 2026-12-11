@@ -1,0 +1,11 @@
+# 2026-12-11T23:36:19Z codemod 2.2.0 target=/home/user/wide/targets/fx/rs-dyn-trait-callers commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/rs-dyn-trait-callers --param spec=@specs/fx-rs-dyn-trait-callers.json --no-interactive --allow-dirty --disable-analytics
+Run 32bd86ba-e5f7-4134-a0cf-970631793649
+▸ point queries
+✓ point queries (3.3s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:4 run","node":"src/lib.rs:4:8 <identifier>","fn":"src/lib.rs:4:5 run","count":5,"ans":["type handle @examples/ex.rs:3:1 site=examples/ex.rs:4:5 pre.run(5)","type by_ref @src/lib.rs:15:1 site=src/lib.rs:16:5 p.run(1)","type by_vec @src/lib.rs:19:1 site=src/lib.rs:22:13 p.run(n)","type by_map @src/lib.rs:27:1 site=src/lib.rs:30:13 p.run(n)","type go @src/lib.rs:40:5 site=src/lib.rs:43:17 p.run(n)"],"ms":2598}
+Q {"id":"q2","api":"callers","at":"src/lib.rs:10 run","node":"src/lib.rs:10:8 <identifier>","fn":"src/lib.rs:10:5 run","count":5,"ans":["type handle @examples/ex.rs:3:1 site=examples/ex.rs:4:5 pre.run(5)","type by_ref @src/lib.rs:15:1 site=src/lib.rs:16:5 p.run(1)","type by_vec @src/lib.rs:19:1 site=src/lib.rs:22:13 p.run(n)","type by_map @src/lib.rs:27:1 site=src/lib.rs:30:13 p.run(n)","type go @src/lib.rs:40:5 site=src/lib.rs:43:17 p.run(n)"],"ms":1}
+Q {"id":"q3","api":"callees","at":"src/lib.rs:15 by_ref","node":"src/lib.rs:15:8 <identifier>","fn":"src/lib.rs:15:1 by_ref","count":2,"ans":["type run @src/lib.rs:10:5 site=src/lib.rs:16:5 p.run(1)","type run @tests/t.rs:6:5 site=src/lib.rs:16:5 p.run(1)"],"ms":0}
+TIMING {"queriesMs":3283,"entryMs":0,"totalMs":3283}
+Done
+# WALL 3.311206986 s  EXIT 0

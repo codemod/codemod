@@ -1,0 +1,12 @@
+{"lang":"rust","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"crates/core/search.rs","line":414,"name":"search_path"},
+{"id":"q2","api":"callees","file":"crates/core/main.rs","line":77,"name":"run"},
+{"id":"q3","api":"entry","file":"crates/core/main.rs","line":43,"name":"main"},
+{"id":"q4","api":"callers","file":"crates/searcher/src/searcher/mod.rs","line":318,"name":"build"},
+{"id":"q5","api":"callers","file":"crates/searcher/src/searcher/mod.rs","line":79,"name":"quit"},
+{"id":"q6","api":"def","file":"crates/core/flags/hiargs.rs","line":740,"name":"new"},
+{"id":"q7","api":"refs","file":"crates/core/main.rs","line":447,"name":"print_stats"},
+{"id":"q8","api":"uses","file":"crates/core/main.rs","line":171,"name":"matched"},
+{"id":"q9","api":"callers","file":"crates/core/main.rs","line":427,"name":"eprint_nothing_searched"},
+{"id":"q10","api":"callers","file":"crates/searcher/src/sink.rs","line":124,"name":"matched"}
+]}

@@ -1,0 +1,1 @@
+{"lang":"rust","queries":[{"id":"q1","api":"def","file":"src/lib.rs","line":6,"name":"handler"},{"id":"q2","api":"def","file":"examples/hello/src/main.rs","line":6,"name":"handler"},{"id":"q3","api":"callers","file":"examples/hello/src/main.rs","line":1,"name":"route"}]}

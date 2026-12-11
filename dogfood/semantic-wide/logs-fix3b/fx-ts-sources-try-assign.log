@@ -1,0 +1,10 @@
+# 2026-12-11T23:38:00Z codemod 2.2.0 target=/home/user/wide/targets/fx/ts-sources-try-assign commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-sources-try-assign --param spec=@specs/fx-ts-sources-try-assign.json --no-interactive --allow-dirty --disable-analytics
+Run bc520aa6-8512-4081-8cbb-ebbce9857915
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"sources","at":"src/index.ts:9 result","node":"src/index.ts:9:10 <identifier>","ans":["variable/read name=result src/index.ts:2:6 result"],"ms":1}
+Q {"id":"q2","api":"sources","at":"src/index.ts:15 other","node":"src/index.ts:15:9 <identifier>","ans":["variable/read name=other src/index.ts:11:6 other"],"ms":0}
+TIMING {"queriesMs":43,"entryMs":0,"totalMs":43}
+Done
+# WALL .059271181 s  EXIT 0

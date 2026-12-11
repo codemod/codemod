@@ -1,0 +1,83 @@
+{
+ "lang": "typescript",
+ "entry": true,
+ "queries": [
+  {
+   "id": "q1",
+   "api": "entry",
+   "file": "src/utils/body.ts",
+   "line": 48,
+   "name": "readBody"
+  },
+  {
+   "id": "q2",
+   "api": "entry",
+   "file": "src/_entries/node.ts",
+   "line": 15,
+   "name": "serve"
+  },
+  {
+   "id": "q3",
+   "api": "callers",
+   "file": "src/utils/body.ts",
+   "line": 48,
+   "name": "readBody"
+  },
+  {
+   "id": "q4",
+   "api": "def",
+   "file": "examples/auth.mjs",
+   "line": 9,
+   "name": "serve"
+  },
+  {
+   "id": "q5",
+   "api": "callers",
+   "file": "src/utils/request.ts",
+   "line": 123,
+   "name": "getQuery"
+  },
+  {
+   "id": "q6",
+   "api": "callees",
+   "file": "src/_entries/node.ts",
+   "line": 15,
+   "name": "serve"
+  },
+  {
+   "id": "q7",
+   "api": "refs",
+   "file": "src/utils/request.ts",
+   "line": 21,
+   "name": "requestWithURL"
+  },
+  {
+   "id": "q8",
+   "api": "callers",
+   "file": "src/h3.ts",
+   "line": 170,
+   "name": "register"
+  },
+  {
+   "id": "q9",
+   "api": "uses",
+   "file": "src/utils/request.ts",
+   "line": 456,
+   "name": "_header"
+  },
+  {
+   "id": "q10",
+   "api": "callers",
+   "file": "src/utils/body.ts",
+   "line": 222,
+   "name": "assertBodySize"
+  },
+  {
+   "id": "q11",
+   "api": "def",
+   "file": "test/route.test.ts",
+   "line": 14,
+   "name": "register"
+  }
+ ]
+}

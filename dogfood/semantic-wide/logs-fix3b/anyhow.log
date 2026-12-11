@@ -1,0 +1,174 @@
+# 2026-12-11T23:38:00Z codemod 2.2.0 target=/home/user/wide/targets/anyhow commit=d31ea48146d747359f550c4df79914b9c75aeefe
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/anyhow --param spec=@specs/anyhow.json --no-interactive --allow-dirty --disable-analytics
+Run 7312450e-adef-450c-ac05-dc45011e3f18
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (8.4s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:684 format_err","node":"src/lib.rs:684:12 <identifier>","fn":"src/lib.rs:684:5 format_err","count":12,"ans":["direct bail_literal @tests/common/mod.rs:4:1 site=tests/common/mod.rs:5:5 bail","direct test_backtrace @tests/test_backtrace.rs:10:1 site=tests/test_backtrace.rs:13:17 anyhow","direct test_boxed_anyhow @tests/test_boxed.rs:41:1 site=tests/test_boxed.rs:42:17 anyhow","direct || Ok(ensure!(anyhow!(\"...\").to_string().len() <= 1)) @tests/test_ensure.rs:439:16 site=tests/test_ensure.rs:439:22 ensure","direct test_trailer @tests/test_ensure.rs:456:1 site=tests/test_ensure.rs:480:15 anyhow","direct anyhow2 @tests/test_ffi.rs:12:1 site=tests/test_ffi.rs:13:17 anyhow","direct anyhow3 @tests/test_ffi.rs:17:1 site=tests/test_ffi.rs:18:10 anyhow","direct || { ensure!(1 + 1 == 2, \"This is correct\"); Ok(()) } @tests/test_macros.rs:29:13 site=tests/test_macros.rs:30:9 ensure","direct test_temporaries @tests/test_macros.rs:73:1 site=tests/test_macros.rs:81:23 anyhow","direct test_brace_escape @tests/test_macros.rs:94:1 site=tests/test_macros.rs:95:15 anyhow","direct test_literal_source @tests/test_source.rs:28:1 site=tests/test_source.rs:29:17 anyhow","direct test_anyhow_from_anyhow @tests/test_source.rs:58:1 site=tests/test_source.rs:59:17 anyhow"],"ms":7283}
+Q {"id":"q10","api":"callers","at":"src/error.rs:167 construct_from_adhoc","node":"src/error.rs:167:19 <identifier>","fn":"src/error.rs:167:5 construct_from_adhoc","count":2,"ans":["direct msg @src/error.rs:77:5 site=src/error.rs:81:9 Error::construct_from_adhoc(message, backtrace!())","direct new @src/kind.rs:69:5 site=src/kind.rs:73:9 Error::construct_from_adhoc(message, backtrace!())"],"ms":2}
+Q {"id":"q2","api":"callees","at":"src/lib.rs:684 format_err","node":"src/lib.rs:684:12 <identifier>","fn":"src/lib.rs:684:5 format_err","count":2,"ans":["direct msg @src/error.rs:77:5 site=src/lib.rs:687:13 Error::msg(message)","direct msg @src/error.rs:77:5 site=src/lib.rs:690:13 Error::msg(fmt::format(args))"],"ms":5}
+Q {"id":"q3","api":"refs","at":"src/error.rs:167 construct_from_adhoc","node":"src/error.rs:167:19 <identifier>","count":2,"ans":["src/error.rs:81:16 construct_from_adhoc","src/kind.rs:73:16 construct_from_adhoc"],"ms":5861}
+Q {"id":"q4","api":"def","at":"src/context.rs:2 Error","node":"src/context.rs:2:22 <identifier>","ans":["src/lib.rs:390:12 kind=external name=src/lib.rs:390:12 Error export=null | Error"],"ms":3045}
+Q {"id":"q5","api":"entry","at":"src/lib.rs:650 Ok","node":"src/lib.rs:650:8 <identifier>","fn":"src/lib.rs:650:1 Ok","ans":[{"kind":"export","label":"anyhow::Ok"}],"ms":9}
+Q {"id":"q6","api":"entry","at":"src/lib.rs:684 format_err","node":"src/lib.rs:684:12 <identifier>","fn":"src/lib.rs:684:5 format_err","ans":[{"kind":"export","label":"anyhow::__private::format_err"}],"ms":2}
+Q {"id":"q7","api":"uses","at":"src/error.rs:77 message","node":"src/error.rs:77:19 <identifier>","ans":["reference/read name=message src/error.rs:81:37 message"],"ms":1222}
+Q {"id":"q8","api":"sources","at":"src/lib.rs:687 message","node":"src/lib.rs:687:24 <identifier>","ans":["variable/read name=message src/lib.rs:685:21 message"],"ms":1}
+Q {"id":"q9","api":"callers","at":"src/error.rs:77 msg","node":"src/error.rs:77:12 <identifier>","fn":"src/error.rs:77:5 msg","count":114,"ans":["direct __dispatch_ensure @src/ensure.rs:30:5 site=src/ensure.rs:31:9 Error::msg(msg)","direct render @src/ensure.rs:81:1 site=src/ensure.rs:97:20 Error::msg(string)","direct render @src/ensure.rs:81:1 site=src/ensure.rs:100:5 Error::msg(msg)","direct format_err @src/lib.rs:684:5 site=src/lib.rs:687:13 Error::msg(message)","direct format_err @src/lib.rs:684:5 site=src/lib.rs:690:13 Error::msg(fmt::format(args))","direct bail_fmt @tests/common/mod.rs:8:1 site=tests/common/mod.rs:9:5 bail","direct || { let val = loop { // Break has lower precedence than the compariso @tests/test_ensure.rs:112:16 site=tests/test_ensure.rs:118:13 ensure","direct || Ok(ensure!(false == true && false)) @tests/test_ensure.rs:129:16 site=tests/test_ensure.rs:129:22 ensure","direct || Ok(ensure!(while false == true && false {} < ())) @tests/test_ensure.rs:133:16 site=tests/test_ensure.rs:133:22 ensure","direct || Ok(ensure!(a <= b || a - b <= 10)) @tests/test_ensure.rs:141:16 site=tests/test_ensure.rs:141:22 ensure","direct || Ok(ensure!(a - b <= 10)) @tests/test_ensure.rs:149:16 site=tests/test_ensure.rs:149:22 ensure","direct || Ok(ensure!(S + move || 1 == 1)) @tests/test_ensure.rs:158:16 site=tests/test_ensure.rs:158:22 ensure","direct || Ok(ensure!(S + || 1 == 1)) @tests/test_ensure.rs:161:16 site=tests/test_ensure.rs:161:22 ensure","direct || Ok(ensure!(S + move |()| 1 == 1)) @tests/test_ensure.rs:166:16 site=tests/test_ensure.rs:166:22 ensure","direct || Ok(ensure!(S + |()| 1 == 1)) @tests/test_ensure.rs:169:16 site=tests/test_ensure.rs:169:22 ensure","direct || Ok(ensure!(*x == 2)) @tests/test_ensure.rs:176:16 site=tests/test_ensure.rs:176:22 ensure","direct || Ok(ensure!(!x == 1)) @tests/test_ensure.rs:179:16 site=tests/test_ensure.rs:179:22 ensure","direct || Ok(ensure!(-x == 1)) @tests/test_ensure.rs:182:16 site=tests/test_ensure.rs:182:22 ensure","direct || Ok(ensure!(&x == &&2)) @tests/test_ensure.rs:185:16 site=tests/test_ensure.rs:185:22 ensure","direct || Ok(ensure!(&mut x == *&&mut &2)) @tests/test_ensure.rs:188:16 site=tests/test_ensure.rs:188:22 ensure","direct || Ok(ensure!(S + &raw const x != S + &raw mut x)) @tests/test_ensure.rs:196:16 site=tests/test_ensure.rs:196:22 ensure","direct || Ok(ensure!(if false {}.t(1) == 2)) @tests/test_ensure.rs:206:16 site=tests/test_ensure.rs:206:22 ensure","direct || Ok(ensure!(if false {} else {}.t(1) == 2)) @tests/test_ensure.rs:210:16 site=tests/test_ensure.rs:210:22 ensure","direct || Ok(ensure!(if false {} else if false {}.t(1) == 2)) @tests/test_ensure.rs:217:16 site=tests/test_ensure.rs:217:22 ensure","direct || Ok(ensure!(if let 1 = 2 {}.t(1) == 2)) @tests/test_ensure.rs:224:16 site=tests/test_ensure.rs:224:22 ensure","direct || Ok(ensure!(if let 1 | 2 = 2 {}.t(1) == 2)) @tests/test_ensure.rs:231:16 site=tests/test_ensure.rs:231:22 ensure","direct || Ok(ensure!(if let | 1 | 2 = 2 {}.t(1) == 2)) @tests/test_ensure.rs:238:16 site=tests/test_ensure.rs:238:22 ensure","direct || Ok(ensure!(1 + loop { break 1 } == 1)) @tests/test_ensure.rs:248:16 site=tests/test_ensure.rs:248:22 ensure","direct || Ok(ensure!(1 + 'a: loop { break 'a 1 } == 1)) @tests/test_ensure.rs:255:16 site=tests/test_ensure.rs:255:22 ensure","direct || Ok(ensure!(while false {}.t(1) == 2)) @tests/test_ensure.rs:262:16 site=tests/test_ensure.rs:262:22 ensure","direct || Ok(ensure!(while let None = Some(1) {}.t(1) == 2)) @tests/test_ensure.rs:269:16 site=tests/test_ensure.rs:269:22 ensure","direct || Ok(ensure!(for _x in iter::once(0) {}.t(1) == 2)) @tests/test_ensure.rs:276:16 site=tests/test_ensure.rs:276:22 ensure","direct || Ok(ensure!(for | _x in iter::once(0) {}.t(1) == 2)) @tests/test_ensure.rs:283:16 site=tests/test_ensure.rs:283:22 ensure","direct || Ok(ensure!(for true | false in iter::empty() {}.t(1) == 2)) @tests/test_ensure.rs:290:16 site=tests/test_ensure.rs:290:22 ensure","direct || Ok(ensure!(match 1 == 1 { true => 1, false => 0 } == 2)) @tests/test_ensure.rs:300:16 site=tests/test_ensure.rs:300:22 ensure","direct || Ok(ensure!([false, false].len() > 3)) @tests/test_ensure.rs:309:16 site=tests/test_ensure.rs:309:22 ensure","direct || Ok(ensure!({ let x = 1; x } >= 3)) @tests/test_ensure.rs:316:16 site=tests/test_ensure.rs:316:22 ensure","direct || Ok(ensure!(S + async { 1 } == true)) @tests/test_ensure.rs:319:16 site=tests/test_ensure.rs:319:22 ensure","direct || Ok(ensure!(S + async move { 1 } == true)) @tests/test_ensure.rs:325:16 site=tests/test_ensure.rs:325:22 ensure","direct || Ok(ensure!(S + unsafe { ptr::read(x) } == true)) @tests/test_ensure.rs:332:16 site=tests/test_ensure.rs:332:22 ensure","direct || Ok(ensure!(crate::S.t(1) == 2)) @tests/test_ensure.rs:341:16 site=tests/test_ensure.rs:341:22 ensure","direct || Ok(ensure!(::anyhow::Error::root_cause.t(1) == 2)) @tests/test_ensure.rs:344:16 site=tests/test_ensure.rs:344:22 ensure","direct || Ok(ensure!(Error::msg::<&str>.t(1) == 2)) @tests/test_ensure.rs:350:16 site=tests/test_ensure.rs:350:22 ensure","direct || Ok(ensure!(Error::msg::<&str,>.t(1) == 2)) @tests/test_ensure.rs:357:16 site=tests/test_ensure.rs:357:22 ensure","direct || Ok(ensure!(Error::msg::<<str as ToOwned>::Owned>.t(1) == 2)) @tests/test_ensure.rs:363:16 site=tests/test_ensure.rs:363:22 ensure","direct || Ok(ensure!(Chain::<'static>::new.t(1) == 2)) @tests/test_ensure.rs:369:16 site=tests/test_ensure.rs:369:22 ensure","direct || Ok(ensure!(Chain::<'static,>::new.t(1) == 2)) @tests/test_ensure.rs:376:16 site=tests/test_ensure.rs:376:22 ensure","direct || Ok(ensure!(f::<1>() != ())) @tests/test_ensure.rs:383:16 site=tests/test_ensure.rs:383:22 ensure","direct || Ok(ensure!(f::<-1>() != ())) @tests/test_ensure.rs:385:16 site=tests/test_ensure.rs:385:22 ensure","direct || Ok(ensure!(g::<u8, 1>() != ())) @tests/test_ensure.rs:389:16 site=tests/test_ensure.rs:389:22 ensure","direct || Ok(ensure!(g::<u8, -1>() != ())) @tests/test_ensure.rs:391:16 site=tests/test_ensure.rs:391:22 ensure","direct || Ok(ensure!(E::U::<>>E::U::<u8>)) @tests/test_ensure.rs:402:16 site=tests/test_ensure.rs:402:22 ensure","direct || Ok(ensure!(E::U::<u8>>E::U)) @tests/test_ensure.rs:406:16 site=tests/test_ensure.rs:406:22 ensure","direct || Ok(ensure!(E::U::<u8,>>E::U)) @tests/test_ensure.rs:410:16 site=tests/test_ensure.rs:410:22 ensure","direct || Ok(ensure!(Generic::<dyn Debug + Sync> != Generic)) @tests/test_ensure.rs:413:16 site=tests/test_ensure.rs:413:22 ensure","direct || Ok(ensure!(Generic::<dyn Fn() + Sync> != Generic)) @tests/test_ensure.rs:419:16 site=tests/test_ensure.rs:419:22 ensure","direct || { Ok(ensure!( Generic::<dyn Fn::() + ::std::marker::Sync> != Generi @tests/test_ensure.rs:426:16 site=tests/test_ensure.rs:427:12 ensure","direct || Ok(ensure!(anyhow!(\"...\").to_string().len() <= 1)) @tests/test_ensure.rs:439:16 site=tests/test_ensure.rs:439:22 ensure","direct || Ok(ensure!(vec![1].len() < 1)) @tests/test_ensure.rs:445:16 site=tests/test_ensure.rs:445:22 ensure","direct || Ok(ensure!(stringify! {} != \"\")) @tests/test_ensure.rs:448:16 site=tests/test_ensure.rs:448:22 ensure","direct || Ok(ensure!((|| 1)() == 2)) @tests/test_ensure.rs:457:16 site=tests/test_ensure.rs:457:22 ensure","direct || Ok(ensure!(b\"hmm\"[1] == b'c')) @tests/test_ensure.rs:460:16 site=tests/test_ensure.rs:460:22 ensure","direct || Ok(ensure!(PhantomData::<u8> {} != PhantomData)) @tests/test_ensure.rs:463:16 site=tests/test_ensure.rs:463:22 ensure","direct || Ok(ensure!(result? == 2)) @tests/test_ensure.rs:470:16 site=tests/test_ensure.rs:470:22 ensure","direct || Ok(ensure!((2, 3).1 == 2)) @tests/test_ensure.rs:473:16 site=tests/test_ensure.rs:473:22 ensure","direct || Ok(ensure!((2, (3, 4)). 1.1 == 2)) @tests/test_ensure.rs:477:16 site=tests/test_ensure.rs:477:22 ensure","direct || Ok(ensure!(err.is::<&str>() == false)) @tests/test_ensure.rs:481:16 site=tests/test_ensure.rs:481:22 ensure","direct || Ok(ensure!(err.is::<<str as ToOwned>::Owned>() == true)) @tests/test_ensure.rs:487:16 site=tests/test_ensure.rs:487:22 ensure","direct || Ok(ensure!(\"\" == format!(\"{:#?}\", point))) @tests/test_ensure.rs:505:16 site=tests/test_ensure.rs:505:22 ensure","direct || Ok(ensure!(Newline != Newline)) @tests/test_ensure.rs:520:16 site=tests/test_ensure.rs:520:22 ensure","direct || Ok(ensure!(\"\" == \"x\".repeat(10))) @tests/test_ensure.rs:526:16 site=tests/test_ensure.rs:526:22 ensure","direct || Ok(ensure!(\"\" == \"x\".repeat(80))) @tests/test_ensure.rs:532:16 site=tests/test_ensure.rs:532:22 ensure","direct || Ok(ensure!('\\0' as u8 > 1)) @tests/test_ensure.rs:538:16 site=tests/test_ensure.rs:538:22 ensure","direct || Ok(ensure!('\\0' as ::std::primitive::u8 > 1)) @tests/test_ensure.rs:541:16 site=tests/test_ensure.rs:541:22 ensure","direct || Ok(ensure!(&[0] as &[i32] == [1])) @tests/test_ensure.rs:547:16 site=tests/test_ensure.rs:547:22 ensure","direct || Ok(ensure!(0 as *const () as *mut _ == 1 as *mut ())) @tests/test_ensure.rs:553:16 site=tests/test_ensure.rs:553:22 ensure","direct || Ok(ensure!(s as &str != s)) @tests/test_ensure.rs:560:16 site=tests/test_ensure.rs:560:22 ensure","direct || Ok(ensure!(&s as &&str != &s)) @tests/test_ensure.rs:563:16 site=tests/test_ensure.rs:563:22 ensure","direct || Ok(ensure!(s as &'static str != s)) @tests/test_ensure.rs:566:16 site=tests/test_ensure.rs:566:22 ensure","direct || Ok(ensure!(&s as &&'static str != &s)) @tests/test_ensure.rs:572:16 site=tests/test_ensure.rs:572:22 ensure","direct || Ok(ensure!(m as &mut str != s)) @tests/test_ensure.rs:579:16 site=tests/test_ensure.rs:579:22 ensure","direct || Ok(ensure!(&m as &&mut str != &s)) @tests/test_ensure.rs:585:16 site=tests/test_ensure.rs:585:22 ensure","direct || Ok(ensure!(&m as &&'static mut str != &s)) @tests/test_ensure.rs:591:16 site=tests/test_ensure.rs:591:22 ensure","direct || Ok(ensure!(f as fn() as usize * 0 != 0)) @tests/test_ensure.rs:598:16 site=tests/test_ensure.rs:598:22 ensure","direct || Ok(ensure!(f as fn() -> () as usize * 0 != 0)) @tests/test_ensure.rs:604:16 site=tests/test_ensure.rs:604:22 ensure","direct || Ok(ensure!(f as for<'a> fn() as usize * 0 != 0)) @tests/test_ensure.rs:610:16 site=tests/test_ensure.rs:610:22 ensure","direct || Ok(ensure!(f as unsafe fn() as usize * 0 != 0)) @tests/test_ensure.rs:616:16 site=tests/test_ensure.rs:616:22 ensure","direct || Ok(ensure!(f as extern \"Rust\" fn() as usize * 0 != 0)) @tests/test_ensure.rs:623:16 site=tests/test_ensure.rs:623:22 ensure","direct || Ok(ensure!(extern_fn as extern fn() as usize * 0 != 0)) @tests/test_ensure.rs:632:16 site=tests/test_ensure.rs:632:22 ensure","direct || Ok(ensure!(f as fn() -> ! as usize * 0 != 0)) @tests/test_ensure.rs:639:16 site=tests/test_ensure.rs:639:22 ensure","direct || Ok(ensure!(&0 as &dyn EqDebug<i32, Assoc = bool> != &0)) @tests/test_ensure.rs:656:16 site=tests/test_ensure.rs:656:22 ensure","direct || { Ok(ensure!( PhantomData as PhantomData<<i32 as ToOwned>::Owned> ! @tests/test_ensure.rs:662:16 site=tests/test_ensure.rs:663:12 ensure","direct || Ok(ensure!(0 as int!(...) != 0)) @tests/test_ensure.rs:678:16 site=tests/test_ensure.rs:678:22 ensure","direct || Ok(ensure!(0 as int![...] != 0)) @tests/test_ensure.rs:681:16 site=tests/test_ensure.rs:681:22 ensure","direct || Ok(ensure!(0 as int! {...} != 0)) @tests/test_ensure.rs:684:16 site=tests/test_ensure.rs:684:22 ensure","direct || Ok(ensure!(if let ref mut _x @ 0 = 0 { 0 } else { 1 } == 1)) @tests/test_ensure.rs:690:16 site=tests/test_ensure.rs:690:22 ensure","direct || Ok(ensure!(if let -1..=1 = 0 { 0 } else { 1 } == 1)) @tests/test_ensure.rs:696:16 site=tests/test_ensure.rs:696:22 ensure","direct || Ok(ensure!(if let &0 = &0 { 0 } else { 1 } == 1)) @tests/test_ensure.rs:702:16 site=tests/test_ensure.rs:702:22 ensure","direct || Ok(ensure!(if let &&0 = &&0 { 0 } else { 1 } == 1)) @tests/test_ensure.rs:708:16 site=tests/test_ensure.rs:708:22 ensure","direct || Ok(ensure!(if let &mut 0 = &mut 0 { 0 } else { 1 } == 1)) @tests/test_ensure.rs:714:16 site=tests/test_ensure.rs:714:22 ensure","direct || Ok(ensure!(if let &&mut 0 = &&mut 0 { 0 } else { 1 } == 1)) @tests/test_ensure.rs:720:16 site=tests/test_ensure.rs:720:22 ensure","direct || Ok(ensure!(if let (0, 1) = (0, 1) { 0 } else { 1 } == 1)) @tests/test_ensure.rs:726:16 site=tests/test_ensure.rs:726:22 ensure","direct || Ok(ensure!(if let [0] = b\"\\0\" { 0 } else { 1 } == 1)) @tests/test_ensure.rs:732:16 site=tests/test_ensure.rs:732:22 ensure","direct || Ok(ensure!(if let P::<u8> {} = p { 0 } else { 1 } == 1)) @tests/test_ensure.rs:739:16 site=tests/test_ensure.rs:739:22 ensure","direct || Ok(ensure!(if let ::std::marker::PhantomData = p {} != ())) @tests/test_ensure.rs:745:16 site=tests/test_ensure.rs:745:22 ensure","direct || Ok(ensure!(if let <S as Trait>::V = 0 { 0 } else { 1 } == 1)) @tests/test_ensure.rs:751:16 site=tests/test_ensure.rs:751:22 ensure","direct || Ok(ensure!(for _ in iter::once(()) {} != ())) @tests/test_ensure.rs:757:16 site=tests/test_ensure.rs:757:22 ensure","direct || Ok(ensure!(if let stringify!(x) = \"x\" { 0 } else { 1 } == 1)) @tests/test_ensure.rs:763:16 site=tests/test_ensure.rs:763:22 ensure","direct || { ensure!(v + v == 2, \"This is correct, v: {}\", v); Ok(()) } @tests/test_macros.rs:36:13 site=tests/test_macros.rs:37:9 ensure","direct || { ensure!(v + v == 1, \"This is not correct, v: {}\", v); Ok(()) } @tests/test_macros.rs:42:13 site=tests/test_macros.rs:43:9 ensure","direct || { ensure!(v + v == 1); Ok(()) } @tests/test_macros.rs:48:13 site=tests/test_macros.rs:49:9 ensure","direct test_ensure_nonbool @tests/test_macros.rs:59:1 site=tests/test_macros.rs:66:33 ensure","direct f @tests/test_macros.rs:103:9 site=tests/test_macros.rs:104:23 ensure","direct test_fmt_source @tests/test_source.rs:45:1 site=tests/test_source.rs:46:17 anyhow"],"ms":213}
+▸ entry points
+✓ entry points (13.1s)
+ENTRY {"size":151,"byKind":{"main":1,"export":28,"trait-impl":46,"test":76,"ffi":3},"ms":11556}
+E build.rs:12 main main:build_script_build main
+E src/chain.rs:28 new export:anyhow::Chain::new
+E src/chain.rs:38 next trait-impl:Iterator::next for Chain
+E src/chain.rs:50 size_hint trait-impl:Iterator::size_hint for Chain
+E src/chain.rs:58 next_back trait-impl:DoubleEndedIterator::next_back for Chain
+E src/chain.rs:77 len trait-impl:ExactSizeIterator::len for Chain
+E src/chain.rs:95 default trait-impl:Default::default for Chain
+E src/context.rs:120 fmt trait-impl:Debug::fmt for ContextError
+E src/context.rs:132 fmt trait-impl:Display::fmt for ContextError
+E src/context.rs:142 source trait-impl:Error::source for ContextError
+E src/context.rs:156 source trait-impl:Error::source for ContextError
+E src/context.rs:172 fmt trait-impl:Debug::fmt for Quoted
+E src/context.rs:181 write_str trait-impl:Write::write_str for Quoted
+E src/ensure.rs:11 __dispatch_ensure export:anyhow::__private::BothDebug::__dispatch_ensure
+E src/ensure.rs:26 __dispatch_ensure export:anyhow::__private::NotBothDebug::__dispatch_ensure
+E src/ensure.rs:59 write_str trait-impl:Write::write_str for Buf
+E src/error.rs:30 new export:anyhow::Error::new
+E src/error.rs:77 msg export:anyhow::Error::msg
+E src/error.rs:140 from_boxed export:anyhow::Error::from_boxed
+E src/error.rs:357 context export:anyhow::Error::context
+E src/error.rs:414 backtrace export:anyhow::Error::backtrace
+E src/error.rs:441 chain export:anyhow::Error::chain
+E src/error.rs:452 root_cause export:anyhow::Error::root_cause
+E src/error.rs:464 is export:anyhow::Error::is
+E src/error.rs:472 downcast export:anyhow::Error::downcast
+E src/error.rs:536 downcast_ref export:anyhow::Error::downcast_ref
+E src/error.rs:550 downcast_mut export:anyhow::Error::downcast_mut
+E src/error.rs:604 into_boxed_dyn_error export:anyhow::Error::into_boxed_dyn_error
+E src/error.rs:645 reallocate_into_boxed_dyn_error_without_backtrace export:anyhow::Error::reallocate_into_boxed_dyn_error_without_backtrace
+E src/error.rs:679 from trait-impl:From::from for Error
+E src/error.rs:689 deref trait-impl:Deref::deref for Error
+E src/error.rs:696 deref_mut trait-impl:DerefMut::deref_mut for Error
+E src/error.rs:702 fmt trait-impl:Display::fmt for Error
+E src/error.rs:708 fmt trait-impl:Debug::fmt for Error
+E src/error.rs:714 drop trait-impl:Drop::drop for Error
+E src/error.rs:1002 source trait-impl:Error::source for ErrorImpl
+E src/error.rs:1016 fmt trait-impl:Debug::fmt for ErrorImpl
+E src/error.rs:1025 fmt trait-impl:Display::fmt for ErrorImpl
+E src/error.rs:1033 from trait-impl:From::from for Box
+E src/error.rs:1041 from trait-impl:From::from for Box
+E src/error.rs:1049 from trait-impl:From::from for Box
+E src/error.rs:1056 as_ref trait-impl:AsRef::as_ref for Error
+E src/error.rs:1063 as_ref trait-impl:AsRef::as_ref for Error
+E src/fmt.rs:79 write_str trait-impl:Write::write_str for Indented
+E src/fmt.rs:109 one_digit test:anyhow::fmt::tests::one_digit
+E src/fmt.rs:126 two_digits test:anyhow::fmt::tests::two_digits
+E src/fmt.rs:143 no_digits test:anyhow::fmt::tests::no_digits
+E src/kind.rs:60 anyhow_kind export:anyhow::__private::kind::AdhocKind::anyhow_kind
+E src/kind.rs:82 anyhow_kind export:anyhow::__private::kind::TraitKind::anyhow_kind
+E src/kind.rs:106 anyhow_kind export:anyhow::__private::kind::BoxedKind::anyhow_kind
+E src/lib.rs:618 context export:anyhow::Context::context
+E src/lib.rs:624 with_context export:anyhow::Context::with_context
+E src/lib.rs:650 Ok export:anyhow::Ok
+E src/lib.rs:684 format_err export:anyhow::__private::format_err
+E src/lib.rs:698 must_use export:anyhow::__private::must_use
+E src/lib.rs:704 not export:anyhow::__private::not
+E src/ptr.rs:23 clone trait-impl:Clone::clone for Own
+E src/ptr.rs:78 clone trait-impl:Clone::clone for Ref
+E src/ptr.rs:139 clone trait-impl:Clone::clone for Mut
+E src/wrapper.rs:17 fmt trait-impl:Debug::fmt for MessageError
+E src/wrapper.rs:26 fmt trait-impl:Display::fmt for MessageError
+E src/wrapper.rs:40 fmt trait-impl:Debug::fmt for DisplayError
+E src/wrapper.rs:49 fmt trait-impl:Display::fmt for DisplayError
+E src/wrapper.rs:62 fmt trait-impl:Debug::fmt for BoxedError
+E src/wrapper.rs:69 fmt trait-impl:Display::fmt for BoxedError
+E src/wrapper.rs:76 source trait-impl:Error::source for BoxedError
+E tests/compiletest.rs:4 ui test:compiletest::ui
+E tests/drop/mod.rs:43 fmt trait-impl:Display::fmt for DetectDrop
+E tests/drop/mod.rs:49 drop trait-impl:Drop::drop for DetectDrop
+E tests/test_autotrait.rs:7 test_send test:test_autotrait::test_send
+E tests/test_autotrait.rs:13 test_sync test:test_autotrait::test_sync
+E tests/test_autotrait.rs:19 test_unwind_safe test:test_autotrait::test_unwind_safe
+E tests/test_autotrait.rs:25 test_ref_unwind_safe test:test_autotrait::test_ref_unwind_safe
+E tests/test_autotrait.rs:31 test_unpin test:test_autotrait::test_unpin
+E tests/test_backtrace.rs:6 test_backtrace test:test_backtrace::test_backtrace
+E tests/test_backtrace.rs:10 test_backtrace test:test_backtrace::test_backtrace
+E tests/test_boxed.rs:18 test_boxed_str test:test_boxed::test_boxed_str
+E tests/test_boxed.rs:32 test_boxed_thiserror test:test_boxed::test_boxed_thiserror
+E tests/test_boxed.rs:41 test_boxed_anyhow test:test_boxed::test_boxed_anyhow
+E tests/test_boxed.rs:48 test_boxed_reallocate test:test_boxed::test_boxed_reallocate
+E tests/test_chain.rs:8 test_iter test:test_chain::test_iter
+E tests/test_chain.rs:20 test_rev test:test_chain::test_rev
+E tests/test_chain.rs:32 test_len test:test_chain::test_len
+E tests/test_chain.rs:53 test_default test:test_chain::test_default
+E tests/test_chain.rs:60 test_clone test:test_chain::test_clone
+E tests/test_context.rs:15 test_inference test:test_context::test_inference
+E tests/test_context.rs:97 test_downcast_ref test:test_context::test_downcast_ref
+E tests/test_context.rs:121 test_downcast_high test:test_context::test_downcast_high
+E tests/test_context.rs:133 test_downcast_mid test:test_context::test_downcast_mid
+E tests/test_context.rs:145 test_downcast_low test:test_context::test_downcast_low
+E tests/test_context.rs:157 test_unsuccessful_downcast test:test_context::test_unsuccessful_downcast
+E tests/test_context.rs:168 test_downcast_mut test:test_context::test_downcast_mut
+E tests/test_context.rs:191 test_root_cause test:test_context::test_root_cause
+E tests/test_convert.rs:10 test_convert test:test_convert::test_convert
+E tests/test_convert.rs:20 test_convert_send test:test_convert::test_convert_send
+E tests/test_convert.rs:30 test_convert_send_sync test:test_convert::test_convert_send_sync
+E tests/test_convert.rs:40 test_question_mark test:test_convert::test_question_mark
+E tests/test_downcast.rs:14 test_downcast test:test_downcast::test_downcast
+E tests/test_downcast.rs:34 test_downcast_ref test:test_downcast::test_downcast_ref
+E tests/test_downcast.rs:54 test_downcast_mut test:test_downcast::test_downcast_mut
+E tests/test_downcast.rs:80 test_drop test:test_downcast::test_drop
+E tests/test_downcast.rs:88 test_as_ref test:test_downcast::test_as_ref
+E tests/test_downcast.rs:97 test_large_alignment test:test_downcast::test_large_alignment
+E tests/test_downcast.rs:103 fmt trait-impl:Display::fmt for LargeAlignedError
+E tests/test_downcast.rs:118 test_unsuccessful_downcast test:test_downcast::test_unsuccessful_downcast
+E tests/test_ensure.rs:44 add trait-impl:Add::add for S
+E tests/test_ensure.rs:66 eq trait-impl:PartialEq::eq for Enum
+E tests/test_ensure.rs:72 fmt trait-impl:Debug::fmt for Enum
+E tests/test_ensure.rs:93 test_recursion test:test_ensure::test_recursion
+E tests/test_ensure.rs:110 test_low_precedence_control_flow test:test_ensure::test_low_precedence_control_flow
+E tests/test_ensure.rs:127 test_low_precedence_binary_operator test:test_ensure::test_low_precedence_binary_operator
+E tests/test_ensure.rs:146 test_high_precedence_binary_operator test:test_ensure::test_high_precedence_binary_operator
+E tests/test_ensure.rs:154 test_closure test:test_ensure::test_closure
+E tests/test_ensure.rs:174 test_unary test:test_ensure::test_unary
+E tests/test_ensure.rs:194 test_raw_addr test:test_ensure::test_raw_addr
+E tests/test_ensure.rs:204 test_if test:test_ensure::test_if
+E tests/test_ensure.rs:246 test_loop test:test_ensure::test_loop
+E tests/test_ensure.rs:298 test_match test:test_ensure::test_match
+E tests/test_ensure.rs:308 test_atom test:test_ensure::test_atom
+E tests/test_ensure.rs:340 test_path test:test_ensure::test_path
+E tests/test_ensure.rs:438 test_macro test:test_ensure::test_macro
+E tests/test_ensure.rs:456 test_trailer test:test_ensure::test_trailer
+E tests/test_ensure.rs:495 test_whitespace test:test_ensure::test_whitespace
+E tests/test_ensure.rs:515 fmt trait-impl:Debug::fmt for Newline
+E tests/test_ensure.rs:525 test_too_long test:test_ensure::test_too_long
+E tests/test_ensure.rs:537 test_as test:test_ensure::test_as
+E tests/test_ensure.rs:689 test_pat test:test_ensure::test_pat
+E tests/test_ffi.rs:7 anyhow1 export:test_ffi::anyhow1,ffi:anyhow1
+E tests/test_ffi.rs:12 anyhow2 export:test_ffi::anyhow2,ffi:anyhow2
+E tests/test_ffi.rs:17 anyhow3 export:test_ffi::anyhow3,ffi:anyhow3
+E tests/test_fmt.rs:70 test_display test:test_fmt::test_display
+E tests/test_fmt.rs:75 test_altdisplay test:test_fmt::test_altdisplay
+E tests/test_fmt.rs:82 test_debug test:test_fmt::test_debug
+E tests/test_fmt.rs:89 test_altdebug test:test_fmt::test_altdebug
+E tests/test_macros.rs:21 test_messages test:test_macros::test_messages
+E tests/test_macros.rs:28 test_ensure test:test_macros::test_ensure
+E tests/test_macros.rs:59 test_ensure_nonbool test:test_macros::test_ensure_nonbool
+E tests/test_macros.rs:73 test_temporaries test:test_macros::test_temporaries
+E tests/test_macros.rs:94 test_brace_escape test:test_macros::test_brace_escape
+E tests/test_macros.rs:100 test_ensure_without_prelude test:test_macros::test_ensure_without_prelude
+E tests/test_repr.rs:10 test_error_size test:test_repr::test_error_size
+E tests/test_repr.rs:15 test_null_pointer_optimization test:test_repr::test_null_pointer_optimization
+E tests/test_repr.rs:20 test_autotraits test:test_repr::test_autotraits
+E tests/test_repr.rs:26 test_drop test:test_repr::test_drop
+E tests/test_source.rs:12 fmt trait-impl:Display::fmt for TestError
+E tests/test_source.rs:20 source trait-impl:Error::source for TestError
+E tests/test_source.rs:28 test_literal_source test:test_source::test_literal_source
+E tests/test_source.rs:34 test_variable_source test:test_source::test_variable_source
+E tests/test_source.rs:45 test_fmt_source test:test_source::test_fmt_source
+E tests/test_source.rs:51 test_io_source test:test_source::test_io_source
+E tests/test_source.rs:58 test_anyhow_from_anyhow test:test_source::test_anyhow_from_anyhow
+TIMING {"queriesMs":8436,"entryMs":13087,"totalMs":21523}
+Done
+# WALL 21.622354651 s  EXIT 0

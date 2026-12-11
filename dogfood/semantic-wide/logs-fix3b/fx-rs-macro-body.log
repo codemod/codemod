@@ -1,0 +1,11 @@
+# 2026-12-11T23:37:47Z codemod 2.2.0 target=/home/user/wide/targets/fx/rs-macro-body commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/rs-macro-body --param spec=@specs/fx-rs-macro-body.json --no-interactive --allow-dirty --disable-analytics
+Run 2856bfee-52b2-4a3b-bc1a-d40651c054b3
+▸ point queries
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (2.8s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:1 helper","node":"src/lib.rs:1:4 <identifier>","fn":"src/lib.rs:1:1 helper","count":2,"ans":["direct via_macro @src/lib.rs:11:1 site=src/lib.rs:12:5 call_helper","direct direct @src/lib.rs:15:1 site=src/lib.rs:16:5 helper()"],"ms":2347}
+Q {"id":"q2","api":"refs","at":"src/lib.rs:1 helper","node":"src/lib.rs:1:4 <identifier>","count":2,"ans":["src/lib.rs:7:9 helper","src/lib.rs:16:5 helper"],"ms":1}
+TIMING {"queriesMs":2809,"entryMs":0,"totalMs":2809}
+Done
+# WALL 2.841824926 s  EXIT 0

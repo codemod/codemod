@@ -1,0 +1,12 @@
+{"lang":"python","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"sqlmodel/orm/session.py","line":29,"name":"exec"},
+{"id":"q2","api":"refs","file":"sqlmodel/main.py","line":783,"name":"get_column_from_field"},
+{"id":"q3","api":"callees","file":"sqlmodel/main.py","line":725,"name":"get_sqlalchemy_type"},
+{"id":"q4","api":"def","file":"docs_src/tutorial/select/tutorial004.py","line":36,"name":"select"},
+{"id":"q5","api":"entry","file":"docs_src/tutorial/select/tutorial004.py","line":40,"name":"main"},
+{"id":"q6","api":"uses","file":"sqlmodel/main.py","line":732,"name":"metadata"},
+{"id":"q7","api":"callers","file":"sqlmodel/main.py","line":243,"name":"Field"},
+{"id":"q8","api":"def","file":"docs_src/tutorial/select/tutorial004.py","line":26,"name":"Session"},
+{"id":"q9","api":"refs","file":"docs_src/tutorial/select/tutorial004.py","line":4,"name":"Hero"},
+{"id":"q10","api":"callers","file":"sqlmodel/main.py","line":232,"name":"_get_sqlmodel_field_value"}],
+"join":{"from":{"find":{"rule":{"kind":"identifier","pattern":"$C","inside":{"kind":"argument_list","inside":{"kind":"call","has":{"field":"function","regex":"^select$"}}}}},"on":"$C"},"to":{"find":{"rule":{"kind":"class_definition","has":{"field":"name","pattern":"$C"}}},"on":"$C"},"meta":{"via":"select"}}}

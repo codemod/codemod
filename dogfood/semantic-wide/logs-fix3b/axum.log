@@ -1,0 +1,976 @@
+# 2026-12-11T23:38:22Z codemod 2.2.0 target=/home/user/wide/targets/axum commit=7b4c83c96fd596f61ca787d0b64cc79b542b5b59
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/axum --param spec=@specs/axum.json --no-interactive --allow-dirty --disable-analytics
+Run 70b4148a-ba36-430f-97b1-e85260debe20
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (29.1s)
+Q {"id":"q1","api":"callers","at":"axum/src/routing/mod.rs:166 into_inner","node":"axum/src/routing/mod.rs:166:8 <identifier>","fn":"axum/src/routing/mod.rs:166:5 into_inner","count":15,"ans":["method route @axum/src/routing/mod.rs:179:5 site=axum/src/routing/mod.rs:180:9 tap_inner","method route_service @axum/src/routing/mod.rs:186:5 site=axum/src/routing/mod.rs:199:9 tap_inner","method nest @axum/src/routing/mod.rs:207:5 site=axum/src/routing/mod.rs:221:13 router.into_inner()","method nest @axum/src/routing/mod.rs:207:5 site=axum/src/routing/mod.rs:223:9 tap_inner","method nest_service @axum/src/routing/mod.rs:238:5 site=axum/src/routing/mod.rs:248:9 tap_inner","method merge @axum/src/routing/mod.rs:340:5 site=axum/src/routing/mod.rs:349:13 other.into_inner()","method merge @axum/src/routing/mod.rs:340:5 site=axum/src/routing/mod.rs:351:9 map_inner","method layer @axum/src/routing/mod.rs:378:5 site=axum/src/routing/mod.rs:386:9 map_inner","method route_layer @axum/src/routing/mod.rs:395:5 site=axum/src/routing/mod.rs:403:9 map_inner","method fallback @axum/src/routing/mod.rs:418:5 site=axum/src/routing/mod.rs:423:9 tap_inner","method fallback_service @axum/src/routing/mod.rs:433:5 site=axum/src/routing/mod.rs:440:9 tap_inner","method method_not_allowed_fallback @axum/src/routing/mod.rs:448:5 site=axum/src/routing/mod.rs:453:9 tap_inner","method reset_fallback @axum/src/routing/mod.rs:466:5 site=axum/src/routing/mod.rs:467:9 tap_inner","method fallback_endpoint @axum/src/routing/mod.rs:473:5 site=axum/src/routing/mod.rs:474:9 tap_inner","method with_state @axum/src/routing/mod.rs:516:5 site=axum/src/routing/mod.rs:517:26 map_inner"],"ms":26113}
+Q {"id":"q10","api":"def","at":"axum/src/routing/tests/mod.rs:64 root","node":"axum/src/routing/tests/mod.rs:64:25 <identifier>","ans":["axum/src/routing/tests/mod.rs:51:14 kind=local name=axum/src/routing/tests/mod.rs:51:14 root export=null | root"],"ms":4}
+Q {"id":"q2","api":"callees","at":"axum/src/routing/mod.rs:179 route","node":"axum/src/routing/mod.rs:179:12 <identifier>","fn":"axum/src/routing/mod.rs:179:5 route","count":2,"ans":["method route @axum/src/routing/path_router.rs:35:5 site=axum/src/routing/mod.rs:181:44 route","method into_inner @axum/src/routing/mod.rs:166:5 site=axum/src/routing/mod.rs:180:9 tap_inner"],"ms":3}
+Q {"id":"q3","api":"refs","at":"axum/src/routing/mod.rs:629 into_make_service","node":"axum/src/routing/mod.rs:629:12 <identifier>","count":4,"ans":["axum/src/extract/connect_info.rs:287:60 into_make_service","axum/src/serve.rs:71:28 into_make_service","axum/src/serve.rs:75:28 into_make_service","axum/src/serve.rs:80:28 into_make_service"],"ms":168}
+Q {"id":"q4","api":"def","at":"axum/src/lib.rs:600 serve","node":"axum/src/lib.rs:600:22 <identifier>","ans":["tower-serve/src/serve.rs:108:8 kind=external name=tower-serve/src/serve.rs:108:8 serve export=null | serve"],"ms":7382}
+Q {"id":"q5","api":"entry","at":"tower-serve/src/serve.rs:108 serve","node":"tower-serve/src/serve.rs:108:8 <identifier>","fn":"tower-serve/src/serve.rs:108:1 serve","ans":[{"kind":"export","label":"tower_serve::serve"}],"ms":18852}
+Q {"id":"q6","api":"entry","at":"axum/src/routing/mod.rs:166 into_inner","node":"axum/src/routing/mod.rs:166:8 <identifier>","fn":"axum/src/routing/mod.rs:166:5 into_inner","ans":null,"ms":15}
+Q {"id":"q7","api":"uses","at":"axum/src/routing/mod.rs:179 path","node":"axum/src/routing/mod.rs:179:24 <identifier>","ans":["reference/read name=path axum/src/routing/mod.rs:181:50 path"],"ms":1}
+Q {"id":"q8","api":"callers","at":"axum/src/routing/path_router.rs:35 route","node":"axum/src/routing/path_router.rs:35:19 <identifier>","fn":"axum/src/routing/path_router.rs:35:5 route","count":3,"ans":["method route @axum/src/routing/mod.rs:179:5 site=axum/src/routing/mod.rs:181:44 route","method merge @axum/src/routing/path_router.rs:115:5 site=axum/src/routing/path_router.rs:126:58 self.route(path, method_router)","method add_nested_route @axum/src/routing/path_router.rs:191:5 site=axum/src/routing/path_router.rs:206:17 self.route(&path, method_router)"],"ms":26118}
+Q {"id":"q9","api":"def","at":"axum/src/routing/tests/mod.rs:64 get","node":"axum/src/routing/tests/mod.rs:64:21 <identifier>","ans":["axum/src/routing/method_routing.rs:442:23 kind=external name=axum/src/routing/method_routing.rs:442:23 get export=null | get"],"ms":8801}
+▸ entry points
+✓ entry points (48.3s)
+ENTRY {"size":867,"byKind":{"main":1,"export":215,"trait-impl":261,"test":390},"ms":45046}
+E axum/benches/benches.rs:15 main main:benches main
+E axum/src/body/mod.rs:48 to_bytes export:axum::body::to_bytes
+E axum/src/boxed.rs:50 clone trait-impl:Clone::clone for BoxedIntoRoute
+E axum/src/boxed.rs:56 fmt trait-impl:Debug::fmt for BoxedIntoRoute
+E axum/src/boxed.rs:97 clone trait-impl:Clone::clone for MakeErasedHandler
+E axum/src/boxed.rs:132 clone trait-impl:Clone::clone for MakeErasedRouter
+E axum/src/error_handling/mod.rs:30 new export:axum::error_handling::HandleErrorLayer::new
+E axum/src/error_handling/mod.rs:42 clone trait-impl:Clone::clone for HandleErrorLayer
+E axum/src/error_handling/mod.rs:51 fmt trait-impl:Debug::fmt for HandleErrorLayer
+E axum/src/error_handling/mod.rs:64 layer trait-impl:Layer::layer for HandleErrorLayer
+E axum/src/error_handling/mod.rs:80 new export:axum::error_handling::HandleError::new
+E axum/src/error_handling/mod.rs:94 clone trait-impl:Clone::clone for HandleError
+E axum/src/error_handling/mod.rs:107 fmt trait-impl:Debug::fmt for HandleError
+E axum/src/error_handling/mod.rs:130 poll_ready trait-impl:Service::poll_ready for HandleError
+E axum/src/error_handling/mod.rs:134 call trait-impl:Service::call for HandleError
+E axum/src/error_handling/mod.rs:250 poll trait-impl:Future::poll for HandleErrorFuture
+E axum/src/error_handling/mod.rs:257 traits test:axum::error_handling::traits
+E axum/src/extension.rs:146 layer trait-impl:Layer::layer for Extension
+E axum/src/extension.rs:179 poll_ready trait-impl:Service::poll_ready for AddExtension
+E axum/src/extension.rs:183 call trait-impl:Service::call for AddExtension
+E axum/src/extension.rs:204 extension_extractor test:axum::extension::tests::extension_extractor
+E axum/src/extract/connect_info.rs:46 fmt trait-impl:Debug::fmt for IntoMakeServiceWithConnectInfo
+E axum/src/extract/connect_info.rs:57 clone trait-impl:Clone::clone for IntoMakeServiceWithConnectInfo
+E axum/src/extract/connect_info.rs:76 connect_info export:axum::extract::connect_info::Connected::connect_info
+E axum/src/extract/connect_info.rs:109 poll_ready trait-impl:Service::poll_ready for IntoMakeServiceWithConnectInfo
+E axum/src/extract/connect_info.rs:113 call trait-impl:Service::call for IntoMakeServiceWithConnectInfo
+E axum/src/extract/connect_info.rs:214 layer trait-impl:Layer::layer for MockConnectInfo
+E axum/src/extract/connect_info.rs:229 into_make_service_traits test:axum::extract::connect_info::tests::into_make_service_traits
+E axum/src/extract/connect_info.rs:308 socket_addr test:axum::extract::connect_info::tests::socket_addr
+E axum/src/extract/connect_info.rs:336 custom test:axum::extract::connect_info::tests::custom
+E axum/src/extract/connect_info.rs:377 mock_connect_info test:axum::extract::connect_info::tests::mock_connect_info
+E axum/src/extract/connect_info.rs:394 both_mock_and_real_connect_info test:axum::extract::connect_info::tests::both_mock_and_real_connect_info
+E axum/src/extract/matched_path.rs:62 as_str export:axum::extract::MatchedPath::as_str
+E axum/src/extract/matched_path.rs:160 extracting_on_handler test:axum::extract::matched_path::tests::extracting_on_handler
+E axum/src/extract/matched_path.rs:173 extracting_on_handler_in_nested_router test:axum::extract::matched_path::tests::extracting_on_handler_in_nested_router
+E axum/src/extract/matched_path.rs:189 extracting_on_handler_in_deeply_nested_router test:axum::extract::matched_path::tests::extracting_on_handler_in_deeply_nested_router
+E axum/src/extract/matched_path.rs:208 extracting_on_root_handler_in_nested_router test:axum::extract::matched_path::tests::extracting_on_root_handler_in_nested_router
+E axum/src/extract/matched_path.rs:224 extracting_on_root_and_slash_handler_in_nested_router test:axum::extract::matched_path::tests::extracting_on_root_and_slash_handler_in_nested_router
+E axum/src/extract/matched_path.rs:245 cannot_extract_nested_matched_path_in_middleware test:axum::extract::matched_path::tests::cannot_extract_nested_matched_path_in_middleware
+E axum/src/extract/matched_path.rs:265 can_extract_nested_matched_path_in_middleware_using_nest test:axum::extract::matched_path::tests::can_extract_nested_matched_path_in_middleware_using_nest
+E axum/src/extract/matched_path.rs:285 cannot_extract_nested_matched_path_in_middleware_via_extension test:axum::extract::matched_path::tests::cannot_extract_nested_matched_path_in_middleware_via_extension
+E axum/src/extract/matched_path.rs:302 can_extract_nested_matched_path_in_middleware_via_extension_using_nest test:axum::extract::matched_path::tests::can_extract_nested_matched_path_in_middleware_via_extension_using_nest
+E axum/src/extract/matched_path.rs:319 can_extract_nested_matched_path_in_middleware_on_nested_router test:axum::extract::matched_path::tests::can_extract_nested_matched_path_in_middleware_on_nested_router
+E axum/src/extract/matched_path.rs:339 can_extract_nested_matched_path_with_prefix_in_middleware_on_nested_router test:axum::extract::matched_path::tests::can_extract_nested_matched_path_with_prefix_in_middleware_on_nested_router
+E axum/src/extract/matched_path.rs:359 can_extract_nested_matched_path_with_prefix_and_suffix_in_middleware_on_nested_router test:axum::extract::matched_path::tests::can_extract_nested_matched_path_with_prefix_and_suffix_in_middleware_on_nested_router
+E axum/src/extract/matched_path.rs:380 can_extract_nested_matched_path_in_middleware_on_nested_router_via_extension test:axum::extract::matched_path::tests::can_extract_nested_matched_path_in_middleware_on_nested_router_via_extension
+E axum/src/extract/matched_path.rs:401 extracting_on_nested_handler test:axum::extract::matched_path::tests::extracting_on_nested_handler
+E axum/src/extract/matched_path.rs:416 doesnt_panic_if_router_called_from_wildcard_route test:axum::extract::matched_path::tests::doesnt_panic_if_router_called_from_wildcard_route
+E axum/src/extract/matched_path.rs:435 cant_extract_in_fallback test:axum::extract::matched_path::tests::cant_extract_in_fallback
+E axum/src/extract/matched_path.rs:450 matching_colon test:axum::extract::matched_path::tests::matching_colon
+E axum/src/extract/matched_path.rs:470 matching_asterisk test:axum::extract::matched_path::tests::matching_asterisk
+E axum/src/extract/mod.rs:103 consume_body test:axum::extract::tests::consume_body
+E axum/src/extract/nested_path.rs:45 as_str export:axum::extract::NestedPath::as_str
+E axum/src/extract/nested_path.rs:90 poll_ready trait-impl:Service::poll_ready for SetNestedPath
+E axum/src/extract/nested_path.rs:94 call trait-impl:Service::call for SetNestedPath
+E axum/src/extract/nested_path.rs:125 one_level_of_nesting test:axum::extract::nested_path::tests::one_level_of_nesting
+E axum/src/extract/nested_path.rs:143 two_levels_of_nesting test:axum::extract::nested_path::tests::two_levels_of_nesting
+E axum/src/extract/nested_path.rs:161 in_fallbacks test:axum::extract::nested_path::tests::in_fallbacks
+E axum/src/extract/nested_path.rs:176 in_middleware test:axum::extract::nested_path::tests::in_middleware
+E axum/src/extract/path/de.rs:81 deserialize_any trait-impl:Deserializer::deserialize_any for PathDeserializer
+E axum/src/extract/path/de.rs:88 deserialize_str trait-impl:Deserializer::deserialize_str for PathDeserializer
+E axum/src/extract/path/de.rs:114 deserialize_unit trait-impl:Deserializer::deserialize_unit for PathDeserializer
+E axum/src/extract/path/de.rs:121 deserialize_unit_struct trait-impl:Deserializer::deserialize_unit_struct for PathDeserializer
+E axum/src/extract/path/de.rs:132 deserialize_newtype_struct trait-impl:Deserializer::deserialize_newtype_struct for PathDeserializer
+E axum/src/extract/path/de.rs:143 deserialize_seq trait-impl:Deserializer::deserialize_seq for PathDeserializer
+E axum/src/extract/path/de.rs:153 deserialize_tuple trait-impl:Deserializer::deserialize_tuple for PathDeserializer
+E axum/src/extract/path/de.rs:168 deserialize_tuple_struct trait-impl:Deserializer::deserialize_tuple_struct for PathDeserializer
+E axum/src/extract/path/de.rs:188 deserialize_map trait-impl:Deserializer::deserialize_map for PathDeserializer
+E axum/src/extract/path/de.rs:199 deserialize_struct trait-impl:Deserializer::deserialize_struct for PathDeserializer
+E axum/src/extract/path/de.rs:211 deserialize_enum trait-impl:Deserializer::deserialize_enum for PathDeserializer
+E axum/src/extract/path/de.rs:241 next_key_seed trait-impl:MapAccess::next_key_seed for MapDeserializer
+E axum/src/extract/path/de.rs:256 next_value_seed trait-impl:MapAccess::next_value_seed for MapDeserializer
+E axum/src/extract/path/de.rs:292 deserialize_any trait-impl:Deserializer::deserialize_any for KeyDeserializer
+E axum/src/extract/path/de.rs:368 deserialize_any trait-impl:Deserializer::deserialize_any for ValueDeserializer
+E axum/src/extract/path/de.rs:375 deserialize_str trait-impl:Deserializer::deserialize_str for ValueDeserializer
+E axum/src/extract/path/de.rs:394 deserialize_bytes trait-impl:Deserializer::deserialize_bytes for ValueDeserializer
+E axum/src/extract/path/de.rs:401 deserialize_option trait-impl:Deserializer::deserialize_option for ValueDeserializer
+E axum/src/extract/path/de.rs:408 deserialize_unit trait-impl:Deserializer::deserialize_unit for ValueDeserializer
+E axum/src/extract/path/de.rs:415 deserialize_unit_struct trait-impl:Deserializer::deserialize_unit_struct for ValueDeserializer
+E axum/src/extract/path/de.rs:426 deserialize_newtype_struct trait-impl:Deserializer::deserialize_newtype_struct for ValueDeserializer
+E axum/src/extract/path/de.rs:437 deserialize_tuple trait-impl:Deserializer::deserialize_tuple for ValueDeserializer
+E axum/src/extract/path/de.rs:449 next_element_seed trait-impl:SeqAccess::next_element_seed for PairDeserializer
+E axum/src/extract/path/de.rs:484 deserialize_seq trait-impl:Deserializer::deserialize_seq for ValueDeserializer
+E axum/src/extract/path/de.rs:493 deserialize_tuple_struct trait-impl:Deserializer::deserialize_tuple_struct for ValueDeserializer
+E axum/src/extract/path/de.rs:507 deserialize_struct trait-impl:Deserializer::deserialize_struct for ValueDeserializer
+E axum/src/extract/path/de.rs:521 deserialize_enum trait-impl:Deserializer::deserialize_enum for ValueDeserializer
+E axum/src/extract/path/de.rs:533 deserialize_ignored_any trait-impl:Deserializer::deserialize_ignored_any for ValueDeserializer
+E axum/src/extract/path/de.rs:549 variant_seed trait-impl:EnumAccess::variant_seed for EnumDeserializer
+E axum/src/extract/path/de.rs:565 unit_variant trait-impl:VariantAccess::unit_variant for UnitVariant
+E axum/src/extract/path/de.rs:569 newtype_variant_seed trait-impl:VariantAccess::newtype_variant_seed for UnitVariant
+E axum/src/extract/path/de.rs:578 tuple_variant trait-impl:VariantAccess::tuple_variant for UnitVariant
+E axum/src/extract/path/de.rs:587 struct_variant trait-impl:VariantAccess::struct_variant for UnitVariant
+E axum/src/extract/path/de.rs:609 next_element_seed trait-impl:SeqAccess::next_element_seed for SeqDeserializer
+E axum/src/extract/path/de.rs:687 test_parse_single_value test:axum::extract::path::de::tests::test_parse_single_value
+E axum/src/extract/path/de.rs:728 test_parse_seq test:axum::extract::path::de::tests::test_parse_seq
+E axum/src/extract/path/de.rs:756 test_parse_seq_tuple_string_string test:axum::extract::path::de::tests::test_parse_seq_tuple_string_string
+E axum/src/extract/path/de.rs:768 test_parse_seq_tuple_string_parse test:axum::extract::path::de::tests::test_parse_seq_tuple_string_parse
+E axum/src/extract/path/de.rs:777 test_parse_struct test:axum::extract::path::de::tests::test_parse_struct
+E axum/src/extract/path/de.rs:790 test_parse_struct_ignoring_additional_fields test:axum::extract::path::de::tests::test_parse_struct_ignoring_additional_fields
+E axum/src/extract/path/de.rs:808 test_parse_map test:axum::extract::path::de::tests::test_parse_map
+E axum/src/extract/path/de.rs:834 test_parse_tuple_too_many_fields test:axum::extract::path::de::tests::test_parse_tuple_too_many_fields
+E axum/src/extract/path/de.rs:846 test_wrong_number_of_parameters_error test:axum::extract::path::de::tests::test_wrong_number_of_parameters_error
+E axum/src/extract/path/de.rs:858 test_parse_error_at_key_error test:axum::extract::path::de::tests::test_parse_error_at_key_error
+E axum/src/extract/path/de.rs:876 test_parse_error_at_key_error_multiple test:axum::extract::path::de::tests::test_parse_error_at_key_error_multiple
+E axum/src/extract/path/de.rs:895 test_parse_error_at_index_error test:axum::extract::path::de::tests::test_parse_error_at_index_error
+E axum/src/extract/path/de.rs:908 test_parse_error_error test:axum::extract::path::de::tests::test_parse_error_error
+E axum/src/extract/path/de.rs:920 test_unsupported_type_error_nested_data_structure test:axum::extract::path::de::tests::test_unsupported_type_error_nested_data_structure
+E axum/src/extract/path/de.rs:931 test_parse_seq_tuple_unsupported_key_type test:axum::extract::path::de::tests::test_parse_seq_tuple_unsupported_key_type
+E axum/src/extract/path/de.rs:940 test_parse_seq_tuple_with_nested_tuple_value test:axum::extract::path::de::tests::test_parse_seq_tuple_with_nested_tuple_value
+E axum/src/extract/path/de.rs:949 test_parse_seq_tuple_with_nested_array_value test:axum::extract::path::de::tests::test_parse_seq_tuple_with_nested_array_value
+E axum/src/extract/path/de.rs:958 test_parse_seq_wrong_tuple_length test:axum::extract::path::de::tests::test_parse_seq_wrong_tuple_length
+E axum/src/extract/path/de.rs:969 test_parse_seq_seq test:axum::extract::path::de::tests::test_parse_seq_seq
+E axum/src/extract/path/de.rs:980 test_deserialize_key_value test:axum::extract::path::de::tests::test_deserialize_key_value
+E axum/src/extract/path/inner_path.rs:233 without_nesting_matches_path test:axum::extract::path::inner_path::tests::without_nesting_matches_path
+E axum/src/extract/path/inner_path.rs:253 static_nest_prefix_contributes_nothing test:axum::extract::path::inner_path::tests::static_nest_prefix_contributes_nothing
+E axum/src/extract/path/inner_path.rs:276 dynamic_nest_prefix_is_excluded test:axum::extract::path::inner_path::tests::dynamic_nest_prefix_is_excluded
+E axum/src/extract/path/inner_path.rs:297 nesting_mixing_static_and_dynamic_levels test:axum::extract::path::inner_path::tests::nesting_mixing_static_and_dynamic_levels
+E axum/src/extract/path/inner_path.rs:325 offset_sums_captures_across_levels test:axum::extract::path::inner_path::tests::offset_sums_captures_across_levels
+E axum/src/extract/path/inner_path.rs:368 outer_nest_with_inner_nest_service test:axum::extract::path::inner_path::tests::outer_nest_with_inner_nest_service
+E axum/src/extract/path/inner_path.rs:392 wildcard test:axum::extract::path::inner_path::tests::wildcard
+E axum/src/extract/path/inner_path.rs:413 inner_route_without_captures test:axum::extract::path::inner_path::tests::inner_route_without_captures
+E axum/src/extract/path/inner_path.rs:437 hash_map_only_contains_inner_captures test:axum::extract::path::inner_path::tests::hash_map_only_contains_inner_captures
+E axum/src/extract/path/inner_path.rs:462 same_router_nested_at_prefixes_of_different_arity test:axum::extract::path::inner_path::tests::same_router_nested_at_prefixes_of_different_arity
+E axum/src/extract/path/inner_path.rs:488 in_nested_fallback test:axum::extract::path::inner_path::tests::in_nested_fallback
+E axum/src/extract/path/inner_path.rs:509 in_nested_middleware test:axum::extract::path::inner_path::tests::in_nested_middleware
+E axum/src/extract/path/inner_path.rs:534 merge_preserves_per_route_offsets test:axum::extract::path::inner_path::tests::merge_preserves_per_route_offsets
+E axum/src/extract/path/inner_path.rs:598 nesting_a_merged_router_composes_offsets test:axum::extract::path::inner_path::tests::nesting_a_merged_router_composes_offsets
+E axum/src/extract/path/inner_path.rs:637 percent_decoding_still_applies test:axum::extract::path::inner_path::tests::percent_decoding_still_applies
+E axum/src/extract/path/inner_path.rs:658 wrong_number_of_parameters_is_rejected test:axum::extract::path::inner_path::tests::wrong_number_of_parameters_is_rejected
+E axum/src/extract/path/inner_path.rs:673 duplicate_capture_names_across_levels test:axum::extract::path::inner_path::tests::duplicate_capture_names_across_levels
+E axum/src/extract/path/inner_path.rs:694 invalid_utf8_in_nest_prefix_capture test:axum::extract::path::inner_path::tests::invalid_utf8_in_nest_prefix_capture
+E axum/src/extract/path/inner_path.rs:709 invalid_utf8_in_inner_capture test:axum::extract::path::inner_path::tests::invalid_utf8_in_inner_capture
+E axum/src/extract/path/mod.rs:244 custom trait-impl:Error::custom for PathDeserializationError
+E axum/src/extract/path/mod.rs:255 fmt trait-impl:Display::fmt for PathDeserializationError
+E axum/src/extract/path/mod.rs:349 fmt trait-impl:Display::fmt for ErrorKind
+E axum/src/extract/path/mod.rs:403 kind export:axum::extract::path::FailedToDeserializePathParams::kind
+E axum/src/extract/path/mod.rs:408 into_kind export:axum::extract::path::FailedToDeserializePathParams::into_kind
+E axum/src/extract/path/mod.rs:414 body_text export:axum::extract::path::FailedToDeserializePathParams::body_text
+E axum/src/extract/path/mod.rs:430 status export:axum::extract::path::FailedToDeserializePathParams::status
+E axum/src/extract/path/mod.rs:458 fmt trait-impl:Display::fmt for FailedToDeserializePathParams
+E axum/src/extract/path/mod.rs:511 from_request_extensions export:axum::extract::path::RawPathParams::from_request_extensions
+E axum/src/extract/path/mod.rs:526 iter export:axum::extract::path::RawPathParams::iter
+E axum/src/extract/path/mod.rs:535 into_iter trait-impl:IntoIterator::into_iter
+E axum/src/extract/path/mod.rs:549 next trait-impl:Iterator::next for RawPathParamsIter
+E axum/src/extract/path/mod.rs:565 body_text export:axum::extract::path::InvalidUtf8InPathParam::body_text
+E axum/src/extract/path/mod.rs:571 status export:axum::extract::path::InvalidUtf8InPathParam::status
+E axum/src/extract/path/mod.rs:577 fmt trait-impl:Display::fmt for InvalidUtf8InPathParam
+E axum/src/extract/path/mod.rs:634 extracting_url_params test:axum::extract::path::tests::extracting_url_params
+E axum/src/extract/path/mod.rs:655 extracting_url_params_multiple_times test:axum::extract::path::tests::extracting_url_params_multiple_times
+E axum/src/extract/path/mod.rs:665 percent_decoding test:axum::extract::path::tests::percent_decoding
+E axum/src/extract/path/mod.rs:679 supports_128_bit_numbers test:axum::extract::path::tests::supports_128_bit_numbers
+E axum/src/extract/path/mod.rs:700 wildcard test:axum::extract::path::tests::wildcard
+E axum/src/extract/path/mod.rs:723 captures_dont_match_empty_path test:axum::extract::path::tests::captures_dont_match_empty_path
+E axum/src/extract/path/mod.rs:736 captures_match_empty_inner_segments test:axum::extract::path::tests::captures_match_empty_inner_segments
+E axum/src/extract/path/mod.rs:752 captures_match_empty_inner_segments_near_end test:axum::extract::path::tests::captures_match_empty_inner_segments_near_end
+E axum/src/extract/path/mod.rs:771 captures_match_empty_trailing_segment test:axum::extract::path::tests::captures_match_empty_trailing_segment
+E axum/src/extract/path/mod.rs:793 str_reference_deserialize test:axum::extract::path::tests::str_reference_deserialize
+E axum/src/extract/path/mod.rs:796 deserialize trait-impl:Deserialize::deserialize for Param
+E axum/src/extract/path/mod.rs:821 two_path_extractors test:axum::extract::path::tests::two_path_extractors
+E axum/src/extract/path/mod.rs:836 tuple_param_matches_exactly test:axum::extract::path::tests::tuple_param_matches_exactly
+E axum/src/extract/path/mod.rs:866 deserialize_into_vec_of_tuples test:axum::extract::path::tests::deserialize_into_vec_of_tuples
+E axum/src/extract/path/mod.rs:887 deserialize_into_vec_of_tuples_with_prefixes_and_suffixes test:axum::extract::path::tests::deserialize_into_vec_of_tuples_with_prefixes_and_suffixes
+E axum/src/extract/path/mod.rs:908 type_that_uses_deserialize_any test:axum::extract::path::tests::type_that_uses_deserialize_any
+E axum/src/extract/path/mod.rs:986 wrong_number_of_parameters_json test:axum::extract::path::tests::wrong_number_of_parameters_json
+E axum/src/extract/path/mod.rs:1009 raw_path_params test:axum::extract::path::tests::raw_path_params
+E axum/src/extract/path/mod.rs:1028 deserialize_error_single_value test:axum::extract::path::tests::deserialize_error_single_value
+E axum/src/extract/path/mod.rs:1046 deserialize_error_multi_value test:axum::extract::path::tests::deserialize_error_multi_value
+E axum/src/extract/path/mod.rs:1067 regression_3038 test:axum::extract::path::tests::regression_3038
+E axum/src/extract/query.rs:78 try_from_uri export:axum::extract::Query::try_from_uri
+E axum/src/extract/query.rs:112 test_query test:axum::extract::query::tests::test_query
+E axum/src/extract/query.rs:148 correct_rejection_status_code test:axum::extract::query::tests::correct_rejection_status_code
+E axum/src/extract/query.rs:169 test_try_from_uri test:axum::extract::query::tests::test_try_from_uri
+E axum/src/extract/query.rs:182 test_try_from_uri_with_invalid_query test:axum::extract::query::tests::test_try_from_uri_with_invalid_query
+E axum/src/extract/raw_form.rs:90 test_from_query test:axum::extract::raw_form::tests::test_from_query
+E axum/src/extract/raw_form.rs:97 test_from_head_query test:axum::extract::raw_form::tests::test_from_head_query
+E axum/src/extract/raw_form.rs:104 test_from_body test:axum::extract::raw_form::tests::test_from_body
+E axum/src/extract/raw_form.rs:111 test_incorrect_content_type test:axum::extract::raw_form::tests::test_incorrect_content_type
+E axum/src/extract/state.rs:322 deref trait-impl:Deref::deref for State
+E axum/src/extract/state.rs:328 deref_mut trait-impl:DerefMut::deref_mut for State
+E axum/src/form.rs:174 test_form_query test:axum::form::tests::test_form_query
+E axum/src/form.rs:204 test_form_body test:axum::form::tests::test_form_body
+E axum/src/form.rs:225 test_incorrect_content_type test:axum::form::tests::test_incorrect_content_type
+E axum/src/form.rs:247 deserialize_error_status_codes test:axum::form::tests::deserialize_error_status_codes
+E axum/src/handler/future.rs:49 poll trait-impl:Future::poll for LayeredFuture
+E axum/src/handler/mod.rs:153 call export:axum::handler::Handler::call
+E axum/src/handler/mod.rs:189 layer export:axum::handler::Handler::layer
+E axum/src/handler/mod.rs:202 with_state export:axum::handler::Handler::with_state
+E axum/src/handler/mod.rs:296 fmt trait-impl:Debug::fmt for Layered
+E axum/src/handler/mod.rs:308 clone trait-impl:Clone::clone for Layered
+E axum/src/handler/mod.rs:360 into_service export:axum::handler::HandlerWithoutStateExt::into_service
+E axum/src/handler/mod.rs:367 into_make_service export:axum::handler::HandlerWithoutStateExt::into_make_service
+E axum/src/handler/mod.rs:376 into_make_service_with_connect_info export:axum::handler::HandlerWithoutStateExt::into_make_service_with_connect_info
+E axum/src/handler/mod.rs:414 handler_into_service test:axum::handler::tests::handler_into_service
+E axum/src/handler/mod.rs:427 with_layer_that_changes_request_body_and_state test:axum::handler::tests::with_layer_that_changes_request_body_and_state
+E axum/src/handler/service.rs:30 state export:axum::handler::HandlerService::state
+E axum/src/handler/service.rs:63 into_make_service export:axum::handler::HandlerService::into_make_service
+E axum/src/handler/service.rs:104 into_make_service_with_connect_info export:axum::handler::HandlerService::into_make_service_with_connect_info
+E axum/src/handler/service.rs:110 traits test:axum::handler::service::traits
+E axum/src/handler/service.rs:127 fmt trait-impl:Debug::fmt for HandlerService
+E axum/src/handler/service.rs:137 clone trait-impl:Clone::clone for HandlerService
+E axum/src/handler/service.rs:158 poll_ready trait-impl:Service::poll_ready for HandlerService
+E axum/src/handler/service.rs:165 call trait-impl:Service::call for HandlerService
+E axum/src/json.rs:152 from trait-impl:From::from for Json
+E axum/src/json.rs:164 from_bytes export:axum::Json::from_bytes
+E axum/src/json.rs:245 deserialize_body test:axum::json::tests::deserialize_body
+E axum/src/json.rs:261 consume_body_to_json_requires_json_content_type test:axum::json::tests::consume_body_to_json_requires_json_content_type
+E axum/src/json.rs:278 json_content_types test:axum::json::tests::json_content_types
+E axum/src/json.rs:301 invalid_json_syntax test:axum::json::tests::invalid_json_syntax
+E axum/src/json.rs:315 extra_chars_after_valid_json_syntax test:axum::json::tests::extra_chars_after_valid_json_syntax
+E axum/src/json.rs:355 invalid_json_data test:axum::json::tests::invalid_json_data
+E axum/src/middleware/from_extractor.rs:89 from_extractor export:axum::middleware::from_extractor
+E axum/src/middleware/from_extractor.rs:96 from_extractor_with_state export:axum::middleware::from_extractor_with_state
+E axum/src/middleware/from_extractor.rs:119 clone trait-impl:Clone::clone for FromExtractorLayer
+E axum/src/middleware/from_extractor.rs:131 fmt trait-impl:Debug::fmt for FromExtractorLayer
+E axum/src/middleware/from_extractor.rs:145 layer trait-impl:Layer::layer for FromExtractorLayer
+E axum/src/middleware/from_extractor.rs:164 traits test:axum::middleware::from_extractor::traits
+E axum/src/middleware/from_extractor.rs:175 clone trait-impl:Clone::clone for FromExtractor
+E axum/src/middleware/from_extractor.rs:189 fmt trait-impl:Debug::fmt for FromExtractor
+E axum/src/middleware/from_extractor.rs:211 poll_ready trait-impl:Service::poll_ready for FromExtractor
+E axum/src/middleware/from_extractor.rs:215 call trait-impl:Service::call for FromExtractor
+E axum/src/middleware/from_extractor.rs:270 poll trait-impl:Future::poll for ResponseFuture
+E axum/src/middleware/from_extractor.rs:311 test_from_extractor test:axum::middleware::from_extractor::tests::test_from_extractor
+E axum/src/middleware/from_fn.rs:114 from_fn export:axum::middleware::from_fn
+E axum/src/middleware/from_fn.rs:164 from_fn_with_state export:axum::middleware::from_fn_with_state
+E axum/src/middleware/from_fn.rs:189 clone trait-impl:Clone::clone for FromFnLayer
+E axum/src/middleware/from_fn.rs:205 layer trait-impl:Layer::layer for FromFnLayer
+E axum/src/middleware/from_fn.rs:219 fmt trait-impl:Debug::fmt for FromFnLayer
+E axum/src/middleware/from_fn.rs:244 clone trait-impl:Clone::clone for FromFn
+E axum/src/middleware/from_fn.rs:327 fmt trait-impl:Debug::fmt for FromFn
+E axum/src/middleware/from_fn.rs:344 run export:axum::middleware::Next::run
+E axum/src/middleware/from_fn.rs:362 poll_ready trait-impl:Service::poll_ready for Next
+E axum/src/middleware/from_fn.rs:366 call trait-impl:Service::call for Next
+E axum/src/middleware/from_fn.rs:379 poll trait-impl:Future::poll for ResponseFuture
+E axum/src/middleware/from_fn.rs:385 fmt trait-impl:Debug::fmt for ResponseFuture
+E axum/src/middleware/from_fn.rs:399 basic test:axum::middleware::from_fn::tests::basic
+E axum/src/middleware/from_fn.rs:425 next_run_fut_size test:axum::middleware::from_fn::tests::next_run_fut_size
+E axum/src/middleware/map_request.rs:117 map_request export:axum::middleware::map_request
+E axum/src/middleware/map_request.rs:159 map_request_with_state export:axum::middleware::map_request_with_state
+E axum/src/middleware/map_request.rs:182 clone trait-impl:Clone::clone for MapRequestLayer
+E axum/src/middleware/map_request.rs:198 layer trait-impl:Layer::layer for MapRequestLayer
+E axum/src/middleware/map_request.rs:212 fmt trait-impl:Debug::fmt for MapRequestLayer
+E axum/src/middleware/map_request.rs:237 clone trait-impl:Clone::clone for MapRequest
+E axum/src/middleware/map_request.rs:327 fmt trait-impl:Debug::fmt for MapRequest
+E axum/src/middleware/map_request.rs:344 poll trait-impl:Future::poll for ResponseFuture
+E axum/src/middleware/map_request.rs:350 fmt trait-impl:Debug::fmt for ResponseFuture
+E axum/src/middleware/map_request.rs:370 into_map_request_result export:axum::middleware::IntoMapRequestResult::into_map_request_result
+E axum/src/middleware/map_request.rs:395 works test:axum::middleware::map_request::tests::works
+E axum/src/middleware/map_request.rs:420 works_for_short_circutting test:axum::middleware::map_request::tests::works_for_short_circutting
+E axum/src/middleware/map_response.rs:99 map_response export:axum::middleware::map_response
+E axum/src/middleware/map_response.rs:141 map_response_with_state export:axum::middleware::map_response_with_state
+E axum/src/middleware/map_response.rs:164 clone trait-impl:Clone::clone for MapResponseLayer
+E axum/src/middleware/map_response.rs:180 layer trait-impl:Layer::layer for MapResponseLayer
+E axum/src/middleware/map_response.rs:194 fmt trait-impl:Debug::fmt for MapResponseLayer
+E axum/src/middleware/map_response.rs:219 clone trait-impl:Clone::clone for MapResponse
+E axum/src/middleware/map_response.rs:315 fmt trait-impl:Debug::fmt for MapResponse
+E axum/src/middleware/map_response.rs:332 poll trait-impl:Future::poll for ResponseFuture
+E axum/src/middleware/map_response.rs:338 fmt trait-impl:Debug::fmt for ResponseFuture
+E axum/src/middleware/map_response.rs:350 works test:axum::middleware::map_response::tests::works
+E axum/src/middleware/response_axum_body.rs:23 layer trait-impl:Layer::layer for ResponseAxumBodyLayer
+E axum/src/middleware/response_axum_body.rs:44 poll_ready trait-impl:Service::poll_ready for ResponseAxumBody
+E axum/src/middleware/response_axum_body.rs:48 call trait-impl:Service::call for ResponseAxumBody
+E axum/src/middleware/response_axum_body.rs:71 poll trait-impl:Future::poll for ResponseAxumBodyFuture
+E axum/src/response/mod.rs:56 from trait-impl:From::from for Html
+E axum/src/response/mod.rs:258 status_code_tuple_doesnt_override_error test:axum::response::tests::status_code_tuple_doesnt_override_error
+E axum/src/response/mod.rs:392 into_response_parts_failing_sets_extension test:axum::response::tests::into_response_parts_failing_sets_extension
+E axum/src/response/mod.rs:438 doenst_override_status_code_when_using_into_response_failed_at_same_level test:axum::response::tests::doenst_override_status_code_when_using_into_response_failed_at_same_level
+E axum/src/response/mod.rs:474 force_overriding_status_code test:axum::response::tests::force_overriding_status_code
+E axum/src/response/mod.rs:523 force_status_code_overrides_invalid_header_name test:axum::response::tests::force_status_code_overrides_invalid_header_name
+E axum/src/response/mod.rs:540 force_status_code_overrides_later_invalid_header_value test:axum::response::tests::force_status_code_overrides_later_invalid_header_value
+E axum/src/response/mod.rs:558 force_status_code_preserves_custom_response_part_error test:axum::response::tests::force_status_code_preserves_custom_response_part_error
+E axum/src/response/mod.rs:596 force_status_code_overrides_nested_header_errors test:axum::response::tests::force_status_code_overrides_nested_header_errors
+E axum/src/response/mod.rs:618 status_code_preserves_header_errors test:axum::response::tests::status_code_preserves_header_errors
+E axum/src/response/mod.rs:643 status_code_tuple_doesnt_override_error_json test:axum::response::tests::status_code_tuple_doesnt_override_error_json
+E axum/src/response/mod.rs:673 no_content test:axum::response::tests::no_content
+E axum/src/response/redirect.rs:37 to export:axum::response::Redirect::to
+E axum/src/response/redirect.rs:47 temporary export:axum::response::Redirect::temporary
+E axum/src/response/redirect.rs:54 permanent export:axum::response::Redirect::permanent
+E axum/src/response/redirect.rs:60 status_code export:axum::response::Redirect::status_code
+E axum/src/response/redirect.rs:66 location export:axum::response::Redirect::location
+E axum/src/response/redirect.rs:158 correct_status test:axum::response::redirect::tests::correct_status
+E axum/src/response/redirect.rs:176 correct_location test:axum::response::redirect::tests::correct_location
+E axum/src/response/redirect.rs:183 test_internal_error test:axum::response::redirect::tests::test_internal_error
+E axum/src/response/redirect.rs:191 into_response_parts_sets_status_and_location test:axum::response::redirect::tests::into_response_parts_sets_status_and_location
+E axum/src/response/redirect.rs:199 into_response_parts_with_permanent_redirect test:axum::response::redirect::tests::into_response_parts_with_permanent_redirect
+E axum/src/response/redirect.rs:207 into_response_parts_with_temporary_redirect test:axum::response::redirect::tests::into_response_parts_with_temporary_redirect
+E axum/src/response/redirect.rs:215 into_response_parts_explicit_status_overrides test:axum::response::redirect::tests::into_response_parts_explicit_status_overrides
+E axum/src/response/redirect.rs:229 into_response_parts_invalid_location test:axum::response::redirect::tests::into_response_parts_invalid_location
+E axum/src/response/sse.rs:94 new export:axum::response::sse::Sse::new
+E axum/src/response/sse.rs:106 keep_alive export:axum::response::sse::Sse::keep_alive
+E axum/src/response/sse.rs:114 fmt trait-impl:Debug::fmt for Sse
+E axum/src/response/sse.rs:154 poll_frame trait-impl:Body::poll_frame for SseBody
+E axum/src/response/sse.rs:275 raw export:axum::response::sse::Event::raw
+E axum/src/response/sse.rs:288 into_data_writer export:axum::response::sse::Event::into_data_writer
+E axum/src/response/sse.rs:309 data export:axum::response::sse::Event::data
+E axum/src/response/sse.rs:328 json_data export:axum::response::sse::Event::json_data
+E axum/src/response/sse.rs:335 write trait-impl:Write::write for JsonWriter
+E axum/src/response/sse.rs:338 flush trait-impl:Write::flush for JsonWriter
+E axum/src/response/sse.rs:361 comment export:axum::response::sse::Event::comment
+E axum/src/response/sse.rs:383 event export:axum::response::sse::Event::event
+E axum/src/response/sse.rs:406 retry export:axum::response::sse::Event::retry
+E axum/src/response/sse.rs:450 id export:axum::response::sse::Event::id
+E axum/src/response/sse.rs:489 finalize export:axum::response::sse::Event::finalize
+E axum/src/response/sse.rs:505 into_event export:axum::response::sse::EventDataWriter::into_event
+E axum/src/response/sse.rs:566 write_str trait-impl:Write::write_str for EventDataWriter
+E axum/src/response/sse.rs:573 default trait-impl:Default::default for Event
+E axum/src/response/sse.rs:618 new export:axum::response::sse::KeepAlive::new
+E axum/src/response/sse.rs:628 interval export:axum::response::sse::KeepAlive::interval
+E axum/src/response/sse.rs:641 text export:axum::response::sse::KeepAlive::text
+E axum/src/response/sse.rs:656 event export:axum::response::sse::KeepAlive::event
+E axum/src/response/sse.rs:663 default trait-impl:Default::default for KeepAlive
+E axum/src/response/sse.rs:705 poll_next trait-impl:Stream::poll_next for KeepAliveStream
+E axum/src/response/sse.rs:741 leading_space_is_not_stripped test:axum::response::sse::tests::leading_space_is_not_stripped
+E axum/src/response/sse.rs:750 write_data_writer_str test:axum::response::sse::tests::write_data_writer_str
+E axum/src/response/sse.rs:776 crlf_is_one_line_ending test:axum::response::sse::tests::crlf_is_one_line_ending
+E axum/src/response/sse.rs:783 data_writer_output_is_independent_of_write_boundaries test:axum::response::sse::tests::data_writer_output_is_independent_of_write_boundaries
+E axum/src/response/sse.rs:804 valid_json_raw_value_chars_handled test:axum::response::sse::tests::valid_json_raw_value_chars_handled
+E axum/src/response/sse.rs:816 raw_event_round_trips_bytes_exactly test:axum::response::sse::tests::raw_event_round_trips_bytes_exactly
+E axum/src/response/sse.rs:829 raw_event_then_comment_appends_and_reterminates test:axum::response::sse::tests::raw_event_then_comment_appends_and_reterminates
+E axum/src/response/sse.rs:837 basic test:axum::response::sse::tests::basic
+E axum/src/response/sse.rs:880 raw_events test:axum::response::sse::tests::raw_events
+E axum/src/response/sse.rs:907 keep_alive test:axum::response::sse::tests::keep_alive
+E axum/src/response/sse.rs:943 keep_alive_with_raw_events test:axum::response::sse::tests::keep_alive_with_raw_events
+E axum/src/response/sse.rs:980 keep_alive_ends_when_the_stream_ends test:axum::response::sse::tests::keep_alive_ends_when_the_stream_ends
+E axum/src/routing/into_make_service.rs:31 poll_ready trait-impl:Service::poll_ready for IntoMakeService
+E axum/src/routing/into_make_service.rs:35 call trait-impl:Service::call for IntoMakeService
+E axum/src/routing/into_make_service.rs:51 traits test:axum::routing::into_make_service::tests::traits
+E axum/src/routing/method_filter.rs:64 or export:axum::routing::MethodFilter::or
+E axum/src/routing/method_filter.rs:83 fmt trait-impl:Display::fmt for NoMatchingMethodFilter
+E axum/src/routing/method_filter.rs:93 try_from trait-impl:TryFrom::try_from for MethodFilter
+E axum/src/routing/method_filter.rs:115 from_http_method test:axum::routing::method_filter::tests::from_http_method
+E axum/src/routing/method_routing.rs:369 on_service export:axum::routing::method_routing::on_service
+E axum/src/routing/method_routing.rs:428 any_service export:axum::routing::method_routing::any_service
+E axum/src/routing/method_routing.rs:468 on export:axum::routing::method_routing::on
+E axum/src/routing/method_routing.rs:510 any export:axum::routing::method_routing::any
+E axum/src/routing/method_routing.rs:599 fmt trait-impl:Debug::fmt for MethodRouter
+E axum/src/routing/method_routing.rs:643 on export:axum::routing::method_routing::MethodRouter::on
+E axum/src/routing/method_routing.rs:667 fallback export:axum::routing::method_routing::MethodRouter::fallback
+E axum/src/routing/method_routing.rs:687 method_filter export:axum::routing::method_routing::MethodRouter::method_filter
+E axum/src/routing/method_routing.rs:770 into_make_service export:axum::routing::method_routing::MethodRouter::into_make_service
+E axum/src/routing/method_routing.rs:804 into_make_service_with_connect_info export:axum::routing::method_routing::MethodRouter::into_make_service_with_connect_info
+E axum/src/routing/method_routing.rs:815 new export:axum::routing::method_routing::MethodRouter::new
+E axum/src/routing/method_routing.rs:837 with_state export:axum::routing::method_routing::MethodRouter::with_state
+E axum/src/routing/method_routing.rs:878 on_service export:axum::routing::method_routing::MethodRouter::on_service
+E axum/src/routing/method_routing.rs:1032 fallback_service export:axum::routing::method_routing::MethodRouter::fallback_service
+E axum/src/routing/method_routing.rs:1043 layer export:axum::routing::method_routing::MethodRouter::layer
+E axum/src/routing/method_routing.rs:1074 route_layer export:axum::routing::method_routing::MethodRouter::route_layer
+E axum/src/routing/method_routing.rs:1171 merge export:axum::routing::method_routing::MethodRouter::merge
+E axum/src/routing/method_routing.rs:1182 handle_error export:axum::routing::method_routing::MethodRouter::handle_error
+E axum/src/routing/method_routing.rs:1281 clone trait-impl:Clone::clone for MethodRouter
+E axum/src/routing/method_routing.rs:1303 default trait-impl:Default::default for MethodRouter
+E axum/src/routing/method_routing.rs:1350 clone trait-impl:Clone::clone for MethodEndpoint
+E axum/src/routing/method_routing.rs:1360 fmt trait-impl:Debug::fmt for MethodEndpoint
+E axum/src/routing/method_routing.rs:1379 poll_ready trait-impl:Service::poll_ready for MethodRouter
+E axum/src/routing/method_routing.rs:1384 call trait-impl:Service::call for MethodRouter
+E axum/src/routing/method_routing.rs:1438 method_not_allowed_by_default test:axum::routing::method_routing::tests::method_not_allowed_by_default
+E axum/src/routing/method_routing.rs:1446 get_service_fn test:axum::routing::method_routing::tests::get_service_fn
+E axum/src/routing/method_routing.rs:1459 get_handler test:axum::routing::method_routing::tests::get_handler
+E axum/src/routing/method_routing.rs:1467 get_accepts_head test:axum::routing::method_routing::tests::get_accepts_head
+E axum/src/routing/method_routing.rs:1475 head_takes_precedence_over_get test:axum::routing::method_routing::tests::head_takes_precedence_over_get
+E axum/src/routing/method_routing.rs:1483 merge test:axum::routing::method_routing::tests::merge
+E axum/src/routing/method_routing.rs:1498 layer test:axum::routing::method_routing::tests::layer
+E axum/src/routing/method_routing.rs:1514 route_layer test:axum::routing::method_routing::tests::route_layer
+E axum/src/routing/method_routing.rs:1550 sets_allow_header test:axum::routing::method_routing::tests::sets_allow_header
+E axum/src/routing/method_routing.rs:1558 sets_allow_header_get_head test:axum::routing::method_routing::tests::sets_allow_header_get_head
+E axum/src/routing/method_routing.rs:1566 empty_allow_header_by_default test:axum::routing::method_routing::tests::empty_allow_header_by_default
+E axum/src/routing/method_routing.rs:1574 allow_header_when_merging test:axum::routing::method_routing::tests::allow_header_when_merging
+E axum/src/routing/method_routing.rs:1585 allow_header_merging_get_into_head test:axum::routing::method_routing::tests::allow_header_merging_get_into_head
+E axum/src/routing/method_routing.rs:1596 allow_header_any test:axum::routing::method_routing::tests::allow_header_any
+E axum/src/routing/method_routing.rs:1605 allow_header_with_fallback test:axum::routing::method_routing::tests::allow_header_with_fallback
+E axum/src/routing/method_routing.rs:1616 allow_header_with_fallback_that_sets_allow test:axum::routing::method_routing::tests::allow_header_with_fallback_that_sets_allow
+E axum/src/routing/method_routing.rs:1644 allow_header_noop_middleware test:axum::routing::method_routing::tests::allow_header_noop_middleware
+E axum/src/routing/method_routing.rs:1658 handler_overlaps test:axum::routing::method_routing::tests::handler_overlaps
+E axum/src/routing/method_routing.rs:1666 service_overlaps test:axum::routing::method_routing::tests::service_overlaps
+E axum/src/routing/method_routing.rs:1671 get_head_does_not_overlap test:axum::routing::method_routing::tests::get_head_does_not_overlap
+E axum/src/routing/method_routing.rs:1676 head_get_does_not_overlap test:axum::routing::method_routing::tests::head_get_does_not_overlap
+E axum/src/routing/method_routing.rs:1681 accessing_state test:axum::routing::method_routing::tests::accessing_state
+E axum/src/routing/method_routing.rs:1693 fallback_accessing_state test:axum::routing::method_routing::tests::fallback_accessing_state
+E axum/src/routing/method_routing.rs:1705 merge_accessing_state test:axum::routing::method_routing::tests::merge_accessing_state
+E axum/src/routing/method_routing.rs:1721 method_filter test:axum::routing::method_routing::tests::method_filter
+E axum/src/routing/mod.rs:83 clone trait-impl:Clone::clone for Router
+E axum/src/routing/mod.rs:101 default trait-impl:Default::default for Router
+E axum/src/routing/mod.rs:107 fmt trait-impl:Debug::fmt for Router
+E axum/src/routing/mod.rs:155 new export:axum::routing::Router::new
+E axum/src/routing/mod.rs:179 route export:axum::routing::Router::route
+E axum/src/routing/mod.rs:186 route_service export:axum::routing::Router::route_service
+E axum/src/routing/mod.rs:207 nest export:axum::routing::Router::nest
+E axum/src/routing/mod.rs:238 nest_service export:axum::routing::Router::nest_service
+E axum/src/routing/mod.rs:279 route_root export:axum::routing::Router::route_root
+E axum/src/routing/mod.rs:287 route_root_service export:axum::routing::Router::route_root_service
+E axum/src/routing/mod.rs:308 add_slash_handler_to_root_route export:axum::routing::Router::add_slash_handler_to_root_route
+E axum/src/routing/mod.rs:322 without_slash_route export:axum::routing::Router::without_slash_route
+E axum/src/routing/mod.rs:334 without_root_route export:axum::routing::Router::without_root_route
+E axum/src/routing/mod.rs:340 merge export:axum::routing::Router::merge
+E axum/src/routing/mod.rs:378 layer export:axum::routing::Router::layer
+E axum/src/routing/mod.rs:395 route_layer export:axum::routing::Router::route_layer
+E axum/src/routing/mod.rs:412 has_routes export:axum::routing::Router::has_routes
+E axum/src/routing/mod.rs:418 fallback export:axum::routing::Router::fallback
+E axum/src/routing/mod.rs:433 fallback_service export:axum::routing::Router::fallback_service
+E axum/src/routing/mod.rs:448 method_not_allowed_fallback export:axum::routing::Router::method_not_allowed_fallback
+E axum/src/routing/mod.rs:466 reset_fallback export:axum::routing::Router::reset_fallback
+E axum/src/routing/mod.rs:516 with_state export:axum::routing::Router::with_state
+E axum/src/routing/mod.rs:588 as_service export:axum::routing::Router::as_service
+E axum/src/routing/mod.rs:601 into_service export:axum::routing::Router::into_service
+E axum/src/routing/mod.rs:629 into_make_service export:axum::routing::Router::into_make_service
+E axum/src/routing/mod.rs:638 into_make_service_with_connect_info export:axum::routing::Router::into_make_service_with_connect_info
+E axum/src/routing/mod.rs:685 poll_ready trait-impl:Service::poll_ready for Router
+E axum/src/routing/mod.rs:690 call trait-impl:Service::call for Router
+E axum/src/routing/mod.rs:714 poll_ready trait-impl:Service::poll_ready for RouterAsService
+E axum/src/routing/mod.rs:719 call trait-impl:Service::call for RouterAsService
+E axum/src/routing/mod.rs:728 fmt trait-impl:Debug::fmt for RouterAsService
+E axum/src/routing/mod.rs:747 clone trait-impl:Clone::clone for RouterIntoService
+E axum/src/routing/mod.rs:765 poll_ready trait-impl:Service::poll_ready for RouterIntoService
+E axum/src/routing/mod.rs:770 call trait-impl:Service::call for RouterIntoService
+E axum/src/routing/mod.rs:779 fmt trait-impl:Debug::fmt for RouterIntoService
+E axum/src/routing/mod.rs:843 clone trait-impl:Clone::clone for Fallback
+E axum/src/routing/mod.rs:853 fmt trait-impl:Debug::fmt for Fallback
+E axum/src/routing/mod.rs:888 clone trait-impl:Clone::clone for Endpoint
+E axum/src/routing/mod.rs:897 fmt trait-impl:Debug::fmt for Endpoint
+E axum/src/routing/mod.rs:908 traits test:axum::routing::traits
+E axum/src/routing/nested.rs:45 clone trait-impl:Clone::clone for RootNestBehavior
+E axum/src/routing/nested.rs:56 fmt trait-impl:Debug::fmt for RootNestBehavior
+E axum/src/routing/nested.rs:80 clone trait-impl:Clone::clone for Nested
+E axum/src/routing/nested.rs:89 fmt trait-impl:Debug::fmt for Nested
+E axum/src/routing/nested.rs:98 from trait-impl:From::from for Nested
+E axum/src/routing/nested.rs:122 layer export:axum::routing::Nested::layer
+E axum/src/routing/nested.rs:158 poll_ready trait-impl:Service::poll_ready for Nested
+E axum/src/routing/nested.rs:163 call trait-impl:Service::call for Nested
+E axum/src/routing/not_found.rs:27 poll_ready trait-impl:Service::poll_ready for NotFound
+E axum/src/routing/not_found.rs:31 call trait-impl:Service::call for NotFound
+E axum/src/routing/path_router.rs:379 default trait-impl:Default::default for PathRouter
+E axum/src/routing/path_router.rs:388 fmt trait-impl:Debug::fmt for PathRouter
+E axum/src/routing/path_router.rs:397 clone trait-impl:Clone::clone for PathRouter
+E axum/src/routing/path_router.rs:439 fmt trait-impl:Debug::fmt for Node
+E axum/src/routing/route.rs:85 clone trait-impl:Clone::clone for Route
+E axum/src/routing/route.rs:91 fmt trait-impl:Debug::fmt for Route
+E axum/src/routing/route.rs:106 poll_ready trait-impl:Service::poll_ready for Route
+E axum/src/routing/route.rs:111 call trait-impl:Service::call for Route
+E axum/src/routing/route.rs:155 poll trait-impl:Future::poll for RouteFuture
+E axum/src/routing/route.rs:249 poll trait-impl:Future::poll for InfallibleRouteFuture
+E axum/src/routing/route.rs:263 traits test:axum::routing::route::tests::traits
+E axum/src/routing/route.rs:269 content_length_for_empty_responses test:axum::routing::route::tests::content_length_for_empty_responses
+E axum/src/routing/route.rs:289 not_modified_preserves_explicit_content_length test:axum::routing::route::tests::not_modified_preserves_explicit_content_length
+E axum/src/routing/route.rs:306 regression_3741 test:axum::routing::route::tests::regression_3741
+E axum/src/routing/route.rs:330 head_content_length_default test:axum::routing::route::tests::head_content_length_default
+E axum/src/routing/route.rs:350 unit_content_length_zero test:axum::routing::route::tests::unit_content_length_zero
+E axum/src/routing/strip_prefix.rs:41 poll_ready trait-impl:Service::poll_ready for StripPrefix
+E axum/src/routing/strip_prefix.rs:45 call trait-impl:Service::call for StripPrefix
+E axum/src/routing/strip_prefix.rs:82 fmt trait-impl:Display::fmt for StrippedUri
+E axum/src/routing/strip_prefix.rs:490 count_captures_counts_correctly test:axum::routing::strip_prefix::tests::count_captures_counts_correctly
+E axum/src/routing/strip_prefix.rs:504 arbitrary trait-impl:Arbitrary::arbitrary for UriAndPrefix
+E axum/src/routing/strip_prefix.rs:554 arbitrary trait-impl:Arbitrary::arbitrary for AsciiAlphanumeric
+E axum/src/routing/tests/fallback.rs:5 basic test:axum::routing::tests::fallback::basic
+E axum/src/routing/tests/fallback.rs:20 nest test:axum::routing::tests::fallback::nest
+E axum/src/routing/tests/fallback.rs:35 two test:axum::routing::tests::fallback::two
+E axum/src/routing/tests/fallback.rs:47 or test:axum::routing::tests::fallback::or
+E axum/src/routing/tests/fallback.rs:64 fallback_accessing_state test:axum::routing::tests::fallback::fallback_accessing_state
+E axum/src/routing/tests/fallback.rs:85 nested_router_inherits_fallback test:axum::routing::tests::fallback::nested_router_inherits_fallback
+E axum/src/routing/tests/fallback.rs:97 doesnt_inherit_fallback_if_overridden test:axum::routing::tests::fallback::doesnt_inherit_fallback_if_overridden
+E axum/src/routing/tests/fallback.rs:113 deeply_nested_inherit_from_top test:axum::routing::tests::fallback::deeply_nested_inherit_from_top
+E axum/src/routing/tests/fallback.rs:126 deeply_nested_inherit_from_middle test:axum::routing::tests::fallback::deeply_nested_inherit_from_middle
+E axum/src/routing/tests/fallback.rs:142 with_middleware_on_inner_fallback test:axum::routing::tests::fallback::with_middleware_on_inner_fallback
+E axum/src/routing/tests/fallback.rs:158 also_inherits_default_layered_fallback test:axum::routing::tests::fallback::also_inherits_default_layered_fallback
+E axum/src/routing/tests/fallback.rs:180 nest_fallback_on_inner test:axum::routing::tests::fallback::nest_fallback_on_inner
+E axum/src/routing/tests/fallback.rs:199 doesnt_panic_if_used_with_nested_router test:axum::routing::tests::fallback::doesnt_panic_if_used_with_nested_router
+E axum/src/routing/tests/fallback.rs:214 issue_2072 test:axum::routing::tests::fallback::issue_2072
+E axum/src/routing/tests/fallback.rs:233 issue_2072_outer_fallback_before_merge test:axum::routing::tests::fallback::issue_2072_outer_fallback_before_merge
+E axum/src/routing/tests/fallback.rs:253 issue_2072_outer_fallback_after_merge test:axum::routing::tests::fallback::issue_2072_outer_fallback_after_merge
+E axum/src/routing/tests/fallback.rs:273 merge_router_with_fallback_into_nested_router_with_fallback test:axum::routing::tests::fallback::merge_router_with_fallback_into_nested_router_with_fallback
+E axum/src/routing/tests/fallback.rs:292 merging_nested_router_with_fallback_into_router_with_fallback test:axum::routing::tests::fallback::merging_nested_router_with_fallback_into_router_with_fallback
+E axum/src/routing/tests/fallback.rs:311 merge_empty_into_router_with_fallback test:axum::routing::tests::fallback::merge_empty_into_router_with_fallback
+E axum/src/routing/tests/fallback.rs:322 merge_router_with_fallback_into_empty test:axum::routing::tests::fallback::merge_router_with_fallback_into_empty
+E axum/src/routing/tests/fallback.rs:333 mna_fallback_not_405 test:axum::routing::tests::fallback::mna_fallback_not_405
+E axum/src/routing/tests/fallback.rs:350 mna_fallback_with_existing_fallback test:axum::routing::tests::fallback::mna_fallback_with_existing_fallback
+E axum/src/routing/tests/fallback.rs:371 mna_fallback_with_state test:axum::routing::tests::fallback::mna_fallback_with_state
+E axum/src/routing/tests/fallback.rs:383 mna_fallback_with_unused_state test:axum::routing::tests::fallback::mna_fallback_with_unused_state
+E axum/src/routing/tests/fallback.rs:395 state_isnt_cloned_too_much_with_fallback test:axum::routing::tests::fallback::state_isnt_cloned_too_much_with_fallback
+E axum/src/routing/tests/get_to_head.rs:8 get_handles_head test:axum::routing::tests::get_to_head::for_handlers::get_handles_head
+E axum/src/routing/tests/get_to_head.rs:42 get_handles_head test:axum::routing::tests::get_to_head::for_services::get_handles_head
+E axum/src/routing/tests/handle_error.rs:16 handler test:axum::routing::tests::handle_error::handler
+E axum/src/routing/tests/handle_error.rs:32 handler_multiple_methods_first test:axum::routing::tests::handle_error::handler_multiple_methods_first
+E axum/src/routing/tests/handle_error.rs:49 handler_multiple_methods_middle test:axum::routing::tests::handle_error::handler_multiple_methods_middle
+E axum/src/routing/tests/handle_error.rs:67 handler_multiple_methods_last test:axum::routing::tests::handle_error::handler_multiple_methods_last
+E axum/src/routing/tests/handle_error.rs:83 handler_service_ext test:axum::routing::tests::handle_error::handler_service_ext
+E axum/src/routing/tests/merge.rs:7 basic test:axum::routing::tests::merge::basic
+E axum/src/routing/tests/merge.rs:30 multiple_ors_balanced_differently test:axum::routing::tests::merge::multiple_ors_balanced_differently
+E axum/src/routing/tests/merge.rs:75 nested_or test:axum::routing::tests::merge::nested_or
+E axum/src/routing/tests/merge.rs:91 or_with_route_following test:axum::routing::tests::merge::or_with_route_following
+E axum/src/routing/tests/merge.rs:109 layer test:axum::routing::tests::merge::layer
+E axum/src/routing/tests/merge.rs:126 layer_and_handle_error test:axum::routing::tests::merge::layer_and_handle_error
+E axum/src/routing/tests/merge.rs:145 nesting test:axum::routing::tests::merge::nesting
+E axum/src/routing/tests/merge.rs:157 boxed test:axum::routing::tests::merge::boxed
+E axum/src/routing/tests/merge.rs:169 many_ors test:axum::routing::tests::merge::many_ors
+E axum/src/routing/tests/merge.rs:191 services test:axum::routing::tests::merge::services
+E axum/src/routing/tests/merge.rs:231 nesting_and_seeing_the_right_uri test:axum::routing::tests::merge::nesting_and_seeing_the_right_uri
+E axum/src/routing/tests/merge.rs:262 nesting_and_seeing_the_right_uri_at_more_levels_of_nesting test:axum::routing::tests::merge::nesting_and_seeing_the_right_uri_at_more_levels_of_nesting
+E axum/src/routing/tests/merge.rs:298 nest_service_root_route_conflict test:axum::routing::tests::merge::nest_service_root_route_conflict
+E axum/src/routing/tests/merge.rs:306 nesting_and_seeing_the_right_uri_ors_with_nesting test:axum::routing::tests::merge::nesting_and_seeing_the_right_uri_ors_with_nesting
+E axum/src/routing/tests/merge.rs:351 nesting_and_seeing_the_right_uri_ors_with_multi_segment_uris test:axum::routing::tests::merge::nesting_and_seeing_the_right_uri_ors_with_multi_segment_uris
+E axum/src/routing/tests/merge.rs:385 middleware_that_return_early test:axum::routing::tests::merge::middleware_that_return_early
+E axum/src/routing/tests/mod.rs:50 hello_world test:axum::routing::tests::hello_world
+E axum/src/routing/tests/mod.rs:83 routing test:axum::routing::tests::routing
+E axum/src/routing/tests/mod.rs:118 router_type_doesnt_change test:axum::routing::tests::router_type_doesnt_change
+E axum/src/routing/tests/mod.rs:139 routing_between_services test:axum::routing::tests::routing_between_services
+E axum/src/routing/tests/mod.rs:185 middleware_on_single_route test:axum::routing::tests::middleware_on_single_route
+E axum/src/routing/tests/mod.rs:203 service_in_bottom test:axum::routing::tests::service_in_bottom
+E axum/src/routing/tests/mod.rs:214 wrong_method_handler test:axum::routing::tests::wrong_method_handler
+E axum/src/routing/tests/mod.rs:237 wrong_method_service test:axum::routing::tests::wrong_method_service
+E axum/src/routing/tests/mod.rs:246 poll_ready trait-impl:Service::poll_ready for Svc
+E axum/src/routing/tests/mod.rs:250 call trait-impl:Service::call for Svc
+E axum/src/routing/tests/mod.rs:277 multiple_methods_for_one_handler test:axum::routing::tests::multiple_methods_for_one_handler
+E axum/src/routing/tests/mod.rs:294 wildcard_sees_whole_url test:axum::routing::tests::wildcard_sees_whole_url
+E axum/src/routing/tests/mod.rs:307 middleware_applies_to_routes_above test:axum::routing::tests::middleware_applies_to_routes_above
+E axum/src/routing/tests/mod.rs:326 not_found_for_extra_trailing_slash test:axum::routing::tests::not_found_for_extra_trailing_slash
+E axum/src/routing/tests/mod.rs:339 not_found_for_missing_trailing_slash test:axum::routing::tests::not_found_for_missing_trailing_slash
+E axum/src/routing/tests/mod.rs:349 with_and_without_trailing_slash test:axum::routing::tests::with_and_without_trailing_slash
+E axum/src/routing/tests/mod.rs:367 wildcard_doesnt_match_just_trailing_slash test:axum::routing::tests::wildcard_doesnt_match_just_trailing_slash
+E axum/src/routing/tests/mod.rs:387 what_matches_wildcard test:axum::routing::tests::what_matches_wildcard
+E axum/src/routing/tests/mod.rs:415 prefix_match test:axum::routing::tests::prefix_match
+E axum/src/routing/tests/mod.rs:449 suffix_match test:axum::routing::tests::suffix_match
+E axum/src/routing/tests/mod.rs:479 prefix_suffix_match test:axum::routing::tests::prefix_suffix_match
+E axum/src/routing/tests/mod.rs:501 prefix_suffix_nested_match test:axum::routing::tests::prefix_suffix_nested_match
+E axum/src/routing/tests/mod.rs:526 colliding_fallback_with_wildcard test:axum::routing::tests::colliding_fallback_with_wildcard
+E axum/src/routing/tests/mod.rs:536 colliding_prefix_suffix test:axum::routing::tests::colliding_prefix_suffix
+E axum/src/routing/tests/mod.rs:548 colliding_prefixsuffix_prefix test:axum::routing::tests::colliding_prefixsuffix_prefix
+E axum/src/routing/tests/mod.rs:560 colliding_prefixsuffix_suffix test:axum::routing::tests::colliding_prefixsuffix_suffix
+E axum/src/routing/tests/mod.rs:570 colliding_wildcard_with_fallback test:axum::routing::tests::colliding_wildcard_with_fallback
+E axum/src/routing/tests/mod.rs:588 colliding_fallback_with_fallback test:axum::routing::tests::colliding_fallback_with_fallback
+E axum/src/routing/tests/mod.rs:605 colliding_root_with_fallback test:axum::routing::tests::colliding_root_with_fallback
+E axum/src/routing/tests/mod.rs:622 colliding_fallback_with_root test:axum::routing::tests::colliding_fallback_with_root
+E axum/src/routing/tests/mod.rs:640 static_and_dynamic_paths test:axum::routing::tests::static_and_dynamic_paths
+E axum/src/routing/tests/mod.rs:659 empty_route test:axum::routing::tests::empty_route
+E axum/src/routing/tests/mod.rs:665 middleware_still_run_for_unmatched_requests test:axum::routing::tests::middleware_still_run_for_unmatched_requests
+E axum/src/routing/tests/mod.rs:679 poll_ready trait-impl:Service::poll_ready for CountMiddleware
+E axum/src/routing/tests/mod.rs:683 call trait-impl:Service::call for CountMiddleware
+E axum/src/routing/tests/mod.rs:709 routing_to_router_panics test:axum::routing::tests::routing_to_router_panics
+E axum/src/routing/tests/mod.rs:715 route_layer test:axum::routing::tests::route_layer
+E axum/src/routing/tests/mod.rs:742 different_methods_added_in_different_routes test:axum::routing::tests::different_methods_added_in_different_routes
+E axum/src/routing/tests/mod.rs:760 merging_routers_with_fallbacks_panics test:axum::routing::tests::merging_routers_with_fallbacks_panics
+E axum/src/routing/tests/mod.rs:769 routes_with_overlapping_method_routes test:axum::routing::tests::routes_with_overlapping_method_routes
+E axum/src/routing/tests/mod.rs:778 merging_with_overlapping_method_routes test:axum::routing::tests::merging_with_overlapping_method_routes
+E axum/src/routing/tests/mod.rs:785 merging_routers_with_same_paths_but_different_methods test:axum::routing::tests::merging_routers_with_same_paths_but_different_methods
+E axum/src/routing/tests/mod.rs:801 head_content_length_through_hyper_server test:axum::routing::tests::head_content_length_through_hyper_server
+E axum/src/routing/tests/mod.rs:818 head_content_length_through_hyper_server_that_hits_fallback test:axum::routing::tests::head_content_length_through_hyper_server_that_hits_fallback
+E axum/src/routing/tests/mod.rs:828 head_with_middleware_applied test:axum::routing::tests::head_with_middleware_applied
+E axum/src/routing/tests/mod.rs:857 routes_must_start_with_slash test:axum::routing::tests::routes_must_start_with_slash
+E axum/src/routing/tests/mod.rs:863 body_limited_by_default test:axum::routing::tests::body_limited_by_default
+E axum/src/routing/tests/mod.rs:891 disabling_the_default_limit test:axum::routing::tests::disabling_the_default_limit
+E axum/src/routing/tests/mod.rs:907 limited_body_with_content_length test:axum::routing::tests::limited_body_with_content_length
+E axum/src/routing/tests/mod.rs:929 changing_the_default_limit test:axum::routing::tests::changing_the_default_limit
+E axum/src/routing/tests/mod.rs:952 changing_the_default_limit_differently_on_different_routes test:axum::routing::tests::changing_the_default_limit_differently_on_different_routes
+E axum/src/routing/tests/mod.rs:1014 limited_body_with_streaming_body test:axum::routing::tests::limited_body_with_streaming_body
+E axum/src/routing/tests/mod.rs:1044 extract_state test:axum::routing::tests::extract_state
+E axum/src/routing/tests/mod.rs:1080 explicitly_set_state test:axum::routing::tests::explicitly_set_state
+E axum/src/routing/tests/mod.rs:1094 layer_response_into_response test:axum::routing::tests::layer_response_into_response
+E axum/src/routing/tests/mod.rs:1126 test_path_for_nested_route test:axum::routing::tests::test_path_for_nested_route
+E axum/src/routing/tests/mod.rs:1134 state_isnt_cloned_too_much test:axum::routing::tests::state_isnt_cloned_too_much
+E axum/src/routing/tests/mod.rs:1152 state_isnt_cloned_too_much_in_layer test:axum::routing::tests::state_isnt_cloned_too_much_in_layer
+E axum/src/routing/tests/mod.rs:1172 logging_rejections test:axum::routing::tests::logging_rejections
+E axum/src/routing/tests/mod.rs:1239 connect_going_to_custom_fallback test:axum::routing::tests::connect_going_to_custom_fallback
+E axum/src/routing/tests/mod.rs:1257 connect_going_to_default_fallback test:axum::routing::tests::connect_going_to_default_fallback
+E axum/src/routing/tests/mod.rs:1275 successful_connect_drops_body_and_framing_headers test:axum::routing::tests::successful_connect_drops_body_and_framing_headers
+E axum/src/routing/tests/mod.rs:1302 impl_handler_for_into_response test:axum::routing::tests::impl_handler_for_into_response
+E axum/src/routing/tests/mod.rs:1313 middleware_adding_body test:axum::routing::tests::middleware_adding_body
+E axum/src/routing/tests/mod.rs:1338 nested_body_limit_rejection test:axum::routing::tests::nested_body_limit_rejection
+E axum/src/routing/tests/nest.rs:6 nesting_apps test:axum::routing::tests::nest::nesting_apps
+E axum/src/routing/tests/nest.rs:61 wrong_method_nest test:axum::routing::tests::nest::wrong_method_nest
+E axum/src/routing/tests/nest.rs:80 nest_router_at_root test:axum::routing::tests::nest::nest_router_at_root
+E axum/src/routing/tests/nest.rs:87 nest_router_at_empty_path test:axum::routing::tests::nest::nest_router_at_empty_path
+E axum/src/routing/tests/nest.rs:96 nest_service_at_root test:axum::routing::tests::nest::nest_service_at_root
+E axum/src/routing/tests/nest.rs:104 nest_service_at_empty_path test:axum::routing::tests::nest::nest_service_at_empty_path
+E axum/src/routing/tests/nest.rs:110 nest_no_slash test:axum::routing::tests::nest::nest_no_slash
+E axum/src/routing/tests/nest.rs:116 nest_service_no_slash test:axum::routing::tests::nest::nest_service_no_slash
+E axum/src/routing/tests/nest.rs:122 nest_no_ending_slash test:axum::routing::tests::nest::nest_no_ending_slash
+E axum/src/routing/tests/nest.rs:127 nested_url_extractor test:axum::routing::tests::nest::nested_url_extractor
+E axum/src/routing/tests/nest.rs:153 nested_url_original_extractor test:axum::routing::tests::nest::nested_url_original_extractor
+E axum/src/routing/tests/nest.rs:173 nested_service_sees_stripped_uri test:axum::routing::tests::nest::nested_service_sees_stripped_uri
+E axum/src/routing/tests/nest.rs:196 nest_static_file_server test:axum::routing::tests::nest::nest_static_file_server
+E axum/src/routing/tests/nest.rs:206 nested_multiple_routes test:axum::routing::tests::nest::nested_multiple_routes
+E axum/src/routing/tests/nest.rs:224 multiple_top_level_nests test:axum::routing::tests::nest::multiple_top_level_nests
+E axum/src/routing/tests/nest.rs:243 nest_cannot_contain_wildcards test:axum::routing::tests::nest::nest_cannot_contain_wildcards
+E axum/src/routing/tests/nest.rs:248 outer_middleware_still_see_whole_url test:axum::routing::tests::nest::outer_middleware_still_see_whole_url
+E axum/src/routing/tests/nest.rs:263 poll_ready trait-impl:Service::poll_ready for SetUriExtension
+E axum/src/routing/tests/nest.rs:267 call trait-impl:Service::call for SetUriExtension
+E axum/src/routing/tests/nest.rs:296 nest_at_capture test:axum::routing::tests::nest::nest_at_capture
+E axum/src/routing/tests/nest.rs:313 nest_at_prefix_capture test:axum::routing::tests::nest::nest_at_prefix_capture
+E axum/src/routing/tests/nest.rs:332 nest_service_at_prefix_capture test:axum::routing::tests::nest::nest_service_at_prefix_capture
+E axum/src/routing/tests/nest.rs:350 nest_service_at_prefix_suffix_capture test:axum::routing::tests::nest::nest_service_at_prefix_suffix_capture
+E axum/src/routing/tests/nest.rs:368 nest_with_and_without_trailing test:axum::routing::tests::nest::nest_with_and_without_trailing
+E axum/src/routing/tests/nest.rs:410 colon_in_nested_route test:axum::routing::tests::nest::colon_in_nested_route
+E axum/src/routing/tests/nest.rs:424 asterisk_in_nested_route test:axum::routing::tests::nest::asterisk_in_nested_route
+E axum/src/routing/tests/nest.rs:438 nesting_router_with_fallback test:axum::routing::tests::nest::nesting_router_with_fallback
+E axum/src/routing/tests/nest.rs:454 defining_missing_routes_in_nested_router test:axum::routing::tests::nest::defining_missing_routes_in_nested_router
+E axum/src/routing/tests/nest.rs:488 overriding_by_nested_router test:axum::routing::tests::nest::overriding_by_nested_router
+E axum/src/routing/tests/nest.rs:501 overriding_nested_router_ test:axum::routing::tests::nest::overriding_nested_router_
+E axum/src/routing/tests/nest.rs:512 overriding_nested_service_router test:axum::routing::tests::nest::overriding_nested_service_router
+E axum/src/routing/tests/nest.rs:535 root_only_nested_router test:axum::routing::tests::nest::root_only_nested_router
+E axum/src/routing/tests/nest.rs:554 slash_only_nested_router test:axum::routing::tests::nest::slash_only_nested_router
+E axum/src/routing/tests/nest.rs:573 root_and_slash_nested_router test:axum::routing::tests::nest::root_and_slash_nested_router
+E axum/src/routing/tests/nest.rs:594 explicit_root_route_nested_router test:axum::routing::tests::nest::explicit_root_route_nested_router
+E axum/src/routing/tests/nest.rs:615 default_nesting_behavior test:axum::routing::tests::nest::default_nesting_behavior
+E axum/src/routing/tests/nest.rs:633 explicit_root_route_extractors test:axum::routing::tests::nest::explicit_root_route_extractors
+E axum/src/routing/tests/readiness.rs:26 clone trait-impl:Clone::clone for ReadyCheck
+E axum/src/routing/tests/readiness.rs:39 poll_ready trait-impl:Service::poll_ready for ReadyCheck
+E axum/src/routing/tests/readiness.rs:50 call trait-impl:Service::call for ReadyCheck
+E axum/src/routing/tests/readiness.rs:63 layer trait-impl:Layer::layer for ReadyCheckLayer
+E axum/src/routing/tests/readiness.rs:76 poll_ready trait-impl:Service::poll_ready for Ok200
+E axum/src/routing/tests/readiness.rs:80 call trait-impl:Service::call for Ok200
+E axum/src/routing/tests/readiness.rs:102 services_are_polled_to_readiness_before_being_called test:axum::routing::tests::readiness::services_are_polled_to_readiness_before_being_called
+E axum/src/serve.rs:237 serve_router_over_tcp test:axum::serve::tests::serve_router_over_tcp
+E axum/src/serve.rs:263 new_connection_does_not_clone_route_services test:axum::serve::tests::new_connection_does_not_clone_route_services
+E axum/src/serve.rs:280 clone trait-impl:Clone::clone for Svc
+E axum/src/serve.rs:291 poll_ready trait-impl:Service::poll_ready for Svc
+E axum/src/serve.rs:295 call trait-impl:Service::call for Svc
+E axum/src/serve.rs:340 serving_with_connect_info_over_tcp test:axum::serve::tests::serving_with_connect_info_over_tcp
+E axum/src/service_ext.rs:18 into_make_service export:axum::ServiceExt::into_make_service
+E axum/src/service_ext.rs:33 into_make_service_with_connect_info export:axum::ServiceExt::into_make_service_with_connect_info
+E axum/src/service_ext.rs:42 handle_error export:axum::ServiceExt::handle_error
+E axum/src/test_helpers/counting_cloneable_state.rs:36 clone trait-impl:Clone::clone for CountingCloneableState
+E axum/src/test_helpers/test_client.rs:36 new export:axum::test_helpers::TestClient::new
+E axum/src/test_helpers/test_client.rs:51 get export:axum::test_helpers::TestClient::get
+E axum/src/test_helpers/test_client.rs:57 head export:axum::test_helpers::TestClient::head
+E axum/src/test_helpers/test_client.rs:63 post export:axum::test_helpers::TestClient::post
+E axum/src/test_helpers/test_client.rs:70 put export:axum::test_helpers::TestClient::put
+E axum/src/test_helpers/test_client.rs:77 patch export:axum::test_helpers::TestClient::patch
+E axum/src/test_helpers/test_client.rs:85 server_port export:axum::test_helpers::TestClient::server_port
+E axum/src/test_helpers/test_client.rs:96 body export:axum::test_helpers::RequestBuilder::body
+E axum/src/test_helpers/test_client.rs:101 json export:axum::test_helpers::RequestBuilder::json
+E axum/src/test_helpers/test_client.rs:109 header export:axum::test_helpers::RequestBuilder::header
+E axum/src/test_helpers/test_client.rs:121 multipart export:axum::test_helpers::RequestBuilder::multipart
+E axum/src/test_helpers/test_client.rs:131 into_future trait-impl:IntoFuture::into_future for RequestBuilder
+E axum/src/test_helpers/test_client.rs:148 deref trait-impl:Deref::deref for TestResponse
+E axum/src/test_helpers/test_client.rs:155 bytes export:axum::test_helpers::TestResponse::bytes
+E axum/src/test_helpers/test_client.rs:159 text export:axum::test_helpers::TestResponse::text
+E axum/src/test_helpers/test_client.rs:164 json export:axum::test_helpers::TestResponse::json
+E axum/src/test_helpers/test_client.rs:171 chunk export:axum::test_helpers::TestResponse::chunk
+E axum/src/test_helpers/test_client.rs:175 chunk_text export:axum::test_helpers::TestResponse::chunk_text
+E axum/src/test_helpers/tracing_helpers.rs:56 into_future trait-impl:IntoFuture::into_future for CaptureTracing
+E axum/src/test_helpers/tracing_helpers.rs:108 make_writer trait-impl:MakeWriter::make_writer for TestMakeWriter
+E axum/src/test_helpers/tracing_helpers.rs:116 write trait-impl:Write::write for Writer
+E axum/src/test_helpers/tracing_helpers.rs:127 flush trait-impl:Write::flush for Writer
+E axum/src/util.rs:50 deref trait-impl:Deref::deref for PercentDecodedStr
+E axum/src/util.rs:83 poll_ready trait-impl:Service::poll_ready for MapIntoResponse
+E axum/src/util.rs:87 call trait-impl:Service::call for MapIntoResponse
+E axum/src/util.rs:108 poll trait-impl:Future::poll for MapIntoResponseFuture
+E axum/src/util.rs:128 test_try_downcast test:axum::util::test_try_downcast
+E axum/tests/panic_location.rs:12 routes_with_overlapping_method_routes test:panic_location::routes_with_overlapping_method_routes
+E axum-core/src/body/unknown.rs:29 poll_frame trait-impl:Body::poll_frame for Unknown
+E axum-core/src/body/unknown.rs:36 is_end_stream trait-impl:Body::is_end_stream for Unknown
+E axum-core/src/body/unknown.rs:40 size_hint trait-impl:Body::size_hint for Unknown
+E axum-core/src/body/unknown.rs:46 fmt trait-impl:Debug::fmt for Unknown
+E axum-core/src/body/unknown.rs:52 default trait-impl:Default::default for Unknown
+E axum-core/src/body/unknown.rs:58 clone trait-impl:Clone::clone for Unknown
+E axum-core/src/body.rs:46 new export:axum_core::body::Body::new
+E axum-core/src/body.rs:55 empty export:axum_core::body::Body::empty
+E axum-core/src/body.rs:79 unknown export:axum_core::body::Body::unknown
+E axum-core/src/body.rs:86 from_stream export:axum_core::body::Body::from_stream
+E axum-core/src/body.rs:103 into_data_stream export:axum_core::body::Body::into_data_stream
+E axum-core/src/body.rs:109 default trait-impl:Default::default for Body
+E axum-core/src/body.rs:115 from trait-impl:From::from for Body
+E axum-core/src/body.rs:145 poll_frame trait-impl:Body::poll_frame for Body
+E axum-core/src/body.rs:153 size_hint trait-impl:Body::size_hint for Body
+E axum-core/src/body.rs:158 is_end_stream trait-impl:Body::is_end_stream for Body
+E axum-core/src/body.rs:176 poll_next trait-impl:Stream::poll_next for BodyDataStream
+E axum-core/src/body.rs:194 poll_frame trait-impl:Body::poll_frame for BodyDataStream
+E axum-core/src/body.rs:202 is_end_stream trait-impl:Body::is_end_stream for BodyDataStream
+E axum-core/src/body.rs:207 size_hint trait-impl:Body::size_hint for BodyDataStream
+E axum-core/src/body.rs:228 poll_frame trait-impl:Body::poll_frame for StreamBody
+E axum-core/src/body.rs:248 test_try_downcast test:axum_core::body::tests::test_try_downcast
+E axum-core/src/body.rs:254 data_stream_size_hints test:axum_core::body::tests::data_stream_size_hints
+E axum-core/src/error.rs:12 new export:axum_core::Error::new
+E axum-core/src/error.rs:20 into_inner export:axum_core::Error::into_inner
+E axum-core/src/error.rs:26 fmt trait-impl:Display::fmt for Error
+E axum-core/src/error.rs:32 source trait-impl:Error::source for Error
+E axum-core/src/ext_traits/request.rs:68 extract export:axum_core::RequestExt::extract
+E axum-core/src/ext_traits/request.rs:122 extract_with_state export:axum_core::RequestExt::extract_with_state
+E axum-core/src/ext_traits/request.rs:178 extract_parts export:axum_core::RequestExt::extract_parts
+E axum-core/src/ext_traits/request.rs:243 extract_parts_with_state export:axum_core::RequestExt::extract_parts_with_state
+E axum-core/src/ext_traits/request.rs:254 with_limited_body export:axum_core::RequestExt::with_limited_body
+E axum-core/src/ext_traits/request.rs:259 into_limited_body export:axum_core::RequestExt::into_limited_body
+E axum-core/src/ext_traits/request.rs:345 extract_without_state test:axum_core::ext_traits::request::tests::extract_without_state
+E axum-core/src/ext_traits/request.rs:354 extract_body_without_state test:axum_core::ext_traits::request::tests::extract_body_without_state
+E axum-core/src/ext_traits/request.rs:363 extract_with_state test:axum_core::ext_traits::request::tests::extract_with_state
+E axum-core/src/ext_traits/request.rs:374 extract_parts_without_state test:axum_core::ext_traits::request::tests::extract_parts_without_state
+E axum-core/src/ext_traits/request.rs:387 extract_parts_with_state test:axum_core::ext_traits::request::tests::extract_parts_with_state
+E axum-core/src/ext_traits/request_parts.rs:55 extract export:axum_core::RequestPartsExt::extract
+E axum-core/src/ext_traits/request_parts.rs:108 extract_with_state export:axum_core::RequestPartsExt::extract_with_state
+E axum-core/src/ext_traits/request_parts.rs:149 extract_without_state test:axum_core::ext_traits::request_parts::tests::extract_without_state
+E axum-core/src/ext_traits/request_parts.rs:158 extract_with_state test:axum_core::ext_traits::request_parts::tests::extract_with_state
+E axum-core/src/extract/default_body_limit.rs:120 disable export:axum_core::extract::DefaultBodyLimit::disable
+E axum-core/src/extract/default_body_limit.rs:151 max export:axum_core::extract::DefaultBodyLimit::max
+E axum-core/src/extract/default_body_limit.rs:183 apply export:axum_core::extract::DefaultBodyLimit::apply
+E axum-core/src/extract/default_body_limit.rs:191 layer trait-impl:Layer::layer for DefaultBodyLimit
+E axum-core/src/extract/default_body_limit.rs:220 poll_ready trait-impl:Service::poll_ready for DefaultBodyLimitService
+E axum-core/src/extract/default_body_limit.rs:225 call trait-impl:Service::call for DefaultBodyLimitService
+E axum-core/src/extract/from_ref.rs:16 from_ref export:axum_core::extract::FromRef::from_ref
+E axum-core/src/extract/mod.rs:61 from_request_parts export:axum_core::extract::FromRequestParts::from_request_parts
+E axum-core/src/extract/mod.rs:87 from_request export:axum_core::extract::FromRequest::from_request
+E axum-core/src/extract/option.rs:18 from_request_parts export:axum_core::extract::OptionalFromRequestParts::from_request_parts
+E axum-core/src/extract/option.rs:32 from_request export:axum_core::extract::OptionalFromRequest::from_request
+E axum-core/src/extract/request_parts.rs:182 extract_request_parts test:axum_core::extract::request_parts::tests::extract_request_parts
+E axum-core/src/extract/tuple.rs:95 unit test:axum_core::extract::tuple::tests::unit
+E axum-core/src/extract/tuple.rs:101 tuple_of_one test:axum_core::extract::tuple::tests::tuple_of_one
+E axum-core/src/extract/tuple.rs:108 tuple_of_two test:axum_core::extract::tuple::tests::tuple_of_two
+E axum-core/src/extract/tuple.rs:115 nested_tuple test:axum_core::extract::tuple::tests::nested_tuple
+E axum-core/src/macros.rs:346 source_gives_inner_source test:axum_core::macros::composite_rejection_tests::source_gives_inner_source
+E axum-core/src/response/into_response.rs:118 into_response export:axum_core::response::IntoResponse::into_response
+E axum-core/src/response/into_response.rs:254 poll_frame trait-impl:Body::poll_frame for BytesChainBody
+E axum-core/src/response/into_response.rs:271 is_end_stream trait-impl:Body::is_end_stream for BytesChainBody
+E axum-core/src/response/into_response.rs:275 size_hint trait-impl:Body::size_hint for BytesChainBody
+E axum-core/src/response/into_response_parts.rs:83 into_response_parts export:axum_core::response::IntoResponseParts::into_response_parts
+E axum-core/src/response/into_response_parts.rs:112 status export:axum_core::response::ResponseParts::status
+E axum-core/src/response/into_response_parts.rs:118 status_mut export:axum_core::response::ResponseParts::status_mut
+E axum-core/src/response/into_response_parts.rs:124 headers export:axum_core::response::ResponseParts::headers
+E axum-core/src/response/into_response_parts.rs:130 headers_mut export:axum_core::response::ResponseParts::headers_mut
+E axum-core/src/response/into_response_parts.rs:136 extensions export:axum_core::response::ResponseParts::extensions
+E axum-core/src/response/into_response_parts.rs:142 extensions_mut export:axum_core::response::ResponseParts::extensions_mut
+E axum-core/src/response/into_response_parts.rs:220 fmt trait-impl:Display::fmt for TryIntoHeaderError
+E axum-core/src/response/into_response_parts.rs:235 source trait-impl:Error::source for TryIntoHeaderError
+E axum-core/src/response/into_response_parts.rs:298 failed_into_response_parts test:axum_core::response::into_response_parts::tests::failed_into_response_parts
+E axum-core/src/response/mod.rs:131 from trait-impl:From::from for ErrorResponse
+E axum-extra/src/either.rs:284 layer trait-impl:Layer::layer for Either
+E axum-extra/src/either.rs:301 poll_ready trait-impl:Service::poll_ready for Either
+E axum-extra/src/either.rs:308 call trait-impl:Service::call for Either
+E axum-extra/src/extract/cookie/mod.rs:133 from_headers export:axum_extra::extract::cookie::CookieJar::from_headers
+E axum-extra/src/extract/cookie/mod.rs:150 new export:axum_extra::extract::cookie::CookieJar::new
+E axum-extra/src/extract/cookie/mod.rs:169 get export:axum_extra::extract::cookie::CookieJar::get
+E axum-extra/src/extract/cookie/mod.rs:185 remove export:axum_extra::extract::cookie::CookieJar::remove
+E axum-extra/src/extract/cookie/mod.rs:205 add export:axum_extra::extract::cookie::CookieJar::add
+E axum-extra/src/extract/cookie/mod.rs:211 iter export:axum_extra::extract::cookie::CookieJar::iter
+E axum-extra/src/extract/cookie/mod.rs:350 from trait-impl:From::from for Key
+E axum-extra/src/extract/cookie/private.rs:117 fmt trait-impl:Debug::fmt for PrivateCookieJar
+E axum-extra/src/extract/cookie/private.rs:157 from_headers export:axum_extra::extract::PrivateCookieJar::from_headers
+E axum-extra/src/extract/cookie/private.rs:179 new export:axum_extra::extract::PrivateCookieJar::new
+E axum-extra/src/extract/cookie/private.rs:206 get export:axum_extra::extract::PrivateCookieJar::get
+E axum-extra/src/extract/cookie/private.rs:222 remove export:axum_extra::extract::PrivateCookieJar::remove
+E axum-extra/src/extract/cookie/private.rs:242 add export:axum_extra::extract::PrivateCookieJar::add
+E axum-extra/src/extract/cookie/private.rs:250 decrypt export:axum_extra::extract::PrivateCookieJar::decrypt
+E axum-extra/src/extract/cookie/private.rs:257 iter export:axum_extra::extract::PrivateCookieJar::iter
+E axum-extra/src/extract/cookie/private.rs:297 next trait-impl:Iterator::next for PrivateCookieJarIter
+E axum-extra/src/extract/cookie/private.rs:309 clone trait-impl:Clone::clone for PrivateCookieJar
+E axum-extra/src/routing/mod.rs:32 __private_validate_static_path export:axum_extra::routing::__private_validate_static_path
+E axum-extra/src/routing/mod.rs:127 typed_get export:axum_extra::routing::RouterExt::typed_get
+E axum-extra/src/routing/mod.rs:140 typed_delete export:axum_extra::routing::RouterExt::typed_delete
+E axum-extra/src/routing/mod.rs:153 typed_head export:axum_extra::routing::RouterExt::typed_head
+E axum-extra/src/routing/mod.rs:166 typed_options export:axum_extra::routing::RouterExt::typed_options
+E axum-extra/src/routing/mod.rs:179 typed_patch export:axum_extra::routing::RouterExt::typed_patch
+E axum-extra/src/routing/mod.rs:192 typed_post export:axum_extra::routing::RouterExt::typed_post
+E axum-extra/src/routing/mod.rs:205 typed_put export:axum_extra::routing::RouterExt::typed_put
+E axum-extra/src/routing/mod.rs:218 typed_trace export:axum_extra::routing::RouterExt::typed_trace
+E axum-extra/src/routing/mod.rs:231 typed_connect export:axum_extra::routing::RouterExt::typed_connect
+E axum-extra/src/routing/mod.rs:244 typed_query export:axum_extra::routing::RouterExt::typed_query
+E axum-extra/src/routing/mod.rs:275 route_with_tsr export:axum_extra::routing::RouterExt::route_with_tsr
+E axum-extra/src/routing/mod.rs:282 route_service_with_tsr export:axum_extra::routing::RouterExt::route_service_with_tsr
+E axum-extra/src/routing/mod.rs:502 test_tsr test:axum_extra::routing::tests::test_tsr
+E axum-extra/src/routing/mod.rs:525 tsr_with_params test:axum_extra::routing::tests::tsr_with_params
+E axum-extra/src/routing/mod.rs:556 tsr_maintains_query_params test:axum_extra::routing::tests::tsr_maintains_query_params
+E axum-extra/src/routing/mod.rs:567 tsr_works_in_nested_router test:axum_extra::routing::tests::tsr_works_in_nested_router
+E axum-extra/src/routing/mod.rs:583 tsr_independent_route_registration test:axum_extra::routing::tests::tsr_independent_route_registration
+E axum-extra/src/routing/mod.rs:591 tsr_at_root test:axum_extra::routing::tests::tsr_at_root
+E axum-extra/src/routing/resource.rs:48 named export:axum_extra::routing::Resource::named
+E axum-extra/src/routing/resource.rs:56 index export:axum_extra::routing::Resource::index
+E axum-extra/src/routing/resource.rs:66 create export:axum_extra::routing::Resource::create
+E axum-extra/src/routing/resource.rs:76 new export:axum_extra::routing::Resource::new
+E axum-extra/src/routing/resource.rs:88 show export:axum_extra::routing::Resource::show
+E axum-extra/src/routing/resource.rs:100 edit export:axum_extra::routing::Resource::edit
+E axum-extra/src/routing/resource.rs:112 update export:axum_extra::routing::Resource::update
+E axum-extra/src/routing/resource.rs:127 destroy export:axum_extra::routing::Resource::destroy
+E axum-extra/src/routing/resource.rs:151 from trait-impl:From::from for Router
+E axum-extra/src/routing/resource.rs:166 works test:axum_extra::routing::resource::tests::works
+E axum-extra/src/routing/typed.rs:232 to_uri export:axum_extra::routing::TypedPath::to_uri
+E axum-extra/src/routing/typed.rs:269 with_query_params export:axum_extra::routing::TypedPath::with_query_params
+E axum-extra/src/routing/typed.rs:292 fmt trait-impl:Display::fmt for WithQueryParams
+E axum-extra/src/routing/typed.rs:414 with_params test:axum_extra::routing::typed::tests::with_params
+E axum-extra/src/routing/typed.rs:427 with_params_called_multiple_times test:axum_extra::routing::typed::tests::with_params_called_multiple_times
+E axum-extra/src/routing/typed.rs:442 with_params_question_mark_no_params test:axum_extra::routing::typed::tests::with_params_question_mark_no_params
+E axum-extra/src/routing/typed.rs:465 with_params_empty test:axum_extra::routing::typed::tests::with_params_empty
+E axum-extra/src/typed_header.rs:143 name export:axum_extra::typed_header::TypedHeaderRejection::name
+E axum-extra/src/typed_header.rs:149 reason export:axum_extra::typed_header::TypedHeaderRejection::reason
+E axum-extra/src/typed_header.rs:157 is_missing export:axum_extra::typed_header::TypedHeaderRejection::is_missing
+E axum-extra/src/typed_header.rs:178 is_missing export:axum_extra::typed_header::TypedHeaderRejectionReason::is_missing
+E axum-extra/src/typed_header.rs:193 fmt trait-impl:Display::fmt for TypedHeaderRejection
+E axum-extra/src/typed_header.rs:206 source trait-impl:Error::source for TypedHeaderRejection
+E axum-extra/src/typed_header.rs:222 typed_header test:axum_extra::typed_header::tests::typed_header
+E axum-extra/src/typed_header.rs:258 optional_cookie_is_none_when_missing test:axum_extra::typed_header::tests::optional_cookie_is_none_when_missing
+E axum-macros/src/axum_test.rs:19 parse trait-impl:Parse::parse for Attrs
+E axum-macros/src/axum_test.rs:39 visit_expr_method_call_mut trait-impl:VisitMut::visit_expr_method_call_mut for NestToNestService
+E axum-macros/src/debug_handler.rs:98 fmt trait-impl:Display::fmt for FunctionKind
+E axum-macros/src/debug_handler.rs:125 parse trait-impl:Parse::parse for Attrs
+E axum-macros/src/debug_handler.rs:883 ui_debug_handler test:axum_macros::debug_handler::ui_debug_handler
+E axum-macros/src/debug_handler.rs:888 ui_debug_middleware test:axum_macros::debug_handler::ui_debug_middleware
+E axum-macros/src/from_ref.rs:76 parse trait-impl:Parse::parse for FieldAttrs
+E axum-macros/src/from_ref.rs:103 ui test:axum_macros::from_ref::ui
+E axum-macros/src/from_request/attr.rs:21 parse trait-impl:Parse::parse for FromRequestContainerAttrs
+E axum-macros/src/from_request/attr.rs:69 parse trait-impl:Parse::parse for FromRequestFieldAttrs
+E axum-macros/src/from_request/mod.rs:31 fmt trait-impl:Display::fmt for Trait
+E axum-macros/src/from_request/mod.rs:85 to_tokens trait-impl:ToTokens::to_tokens for State
+E axum-macros/src/from_request/mod.rs:1061 ui test:axum_macros::from_request::ui
+E axum-macros/src/lib.rs:376 derive_from_request export:axum_macros::derive_from_request
+E axum-macros/src/lib.rs:425 derive_from_request_parts export:axum_macros::derive_from_request_parts
+E axum-macros/src/lib.rs:576 debug_handler export:axum_macros::debug_handler
+E axum-macros/src/lib.rs:632 debug_middleware export:axum_macros::debug_middleware
+E axum-macros/src/lib.rs:654 __private_axum_test export:axum_macros::__private_axum_test
+E axum-macros/src/lib.rs:664 derive_typed_path export:axum_macros::derive_typed_path
+E axum-macros/src/lib.rs:714 derive_from_ref export:axum_macros::derive_from_ref
+E axum-macros/src/typed_path.rs:63 parse trait-impl:Parse::parse for Attrs
+E axum-macros/src/typed_path.rs:525 ui test:axum_macros::typed_path::ui
+E axum-macros/src/with_position.rs:56 clone trait-impl:Clone::clone for WithPosition
+E axum-macros/src/with_position.rs:83 next trait-impl:Iterator::next for WithPosition
+E axum-macros/src/with_position.rs:109 size_hint trait-impl:Iterator::size_hint for WithPosition
+E tower-serve/src/listener.rs:27 accept export:tower_serve::Listener::accept
+E tower-serve/src/listener.rs:30 local_addr export:tower_serve::Listener::local_addr
+E tower-serve/src/listener.rs:89 limit_connections export:tower_serve::ListenerExt::limit_connections
+E tower-serve/src/listener.rs:118 tap_io export:tower_serve::ListenerExt::tap_io
+E tower-serve/src/listener.rs:169 poll_read trait-impl:AsyncRead::poll_read for ConnLimiterIo
+E tower-serve/src/listener.rs:180 is_write_vectored trait-impl:AsyncWrite::is_write_vectored for ConnLimiterIo
+E tower-serve/src/listener.rs:184 poll_flush trait-impl:AsyncWrite::poll_flush for ConnLimiterIo
+E tower-serve/src/listener.rs:188 poll_shutdown trait-impl:AsyncWrite::poll_shutdown for ConnLimiterIo
+E tower-serve/src/listener.rs:192 poll_write trait-impl:AsyncWrite::poll_write for ConnLimiterIo
+E tower-serve/src/listener.rs:200 poll_write_vectored trait-impl:AsyncWrite::poll_write_vectored for ConnLimiterIo
+E tower-serve/src/listener.rs:221 fmt trait-impl:Debug::fmt for TapIo
+E tower-serve/src/listener.rs:287 tcp_listener_sets_nodelay test:tower_serve::listener::tests::tcp_listener_sets_nodelay
+E tower-serve/src/listener.rs:298 tap_io_can_unset_nodelay test:tower_serve::listener::tests::tap_io_can_unset_nodelay
+E tower-serve/src/listener.rs:312 limit_connections test:tower_serve::listener::tests::limit_connections
+E tower-serve/src/serve.rs:108 serve export:tower_serve::serve
+E tower-serve/src/serve.rs:174 new export:tower_serve::ConnectionLifetimeLimits::new
+E tower-serve/src/serve.rs:193 max_connection_age export:tower_serve::ConnectionLifetimeLimits::max_connection_age
+E tower-serve/src/serve.rs:236 new export:tower_serve::MaxConnectionAge::new
+E tower-serve/src/serve.rs:253 jitter export:tower_serve::MaxConnectionAge::jitter
+E tower-serve/src/serve.rs:273 grace export:tower_serve::MaxConnectionAge::grace
+E tower-serve/src/serve.rs:345 execute export:tower_serve::Executor::execute
+E tower-serve/src/serve.rs:417 with_graceful_shutdown export:tower_serve::Serve::with_graceful_shutdown
+E tower-serve/src/serve.rs:432 local_addr export:tower_serve::Serve::local_addr
+E tower-serve/src/serve.rs:447 connection_lifetime_limits export:tower_serve::Serve::connection_lifetime_limits
+E tower-serve/src/serve.rs:491 with_executor export:tower_serve::Serve::with_executor
+E tower-serve/src/serve.rs:551 fmt trait-impl:Debug::fmt for Serve
+E tower-serve/src/serve.rs:586 into_future trait-impl:IntoFuture::into_future for Serve
+E tower-serve/src/serve.rs:607 local_addr export:tower_serve::WithGracefulShutdown::local_addr
+E tower-serve/src/serve.rs:615 with_executor export:tower_serve::WithGracefulShutdown::with_executor
+E tower-serve/src/serve.rs:633 connection_lifetime_limits export:tower_serve::WithGracefulShutdown::connection_lifetime_limits
+E tower-serve/src/serve.rs:718 fmt trait-impl:Debug::fmt for WithGracefulShutdown
+E tower-serve/src/serve.rs:754 into_future trait-impl:IntoFuture::into_future for WithGracefulShutdown
+E tower-serve/src/serve.rs:768 execute trait-impl:Executor::execute for HyperExecutor
+E tower-serve/src/serve.rs:896 io export:tower_serve::IncomingStream::io
+E tower-serve/src/serve.rs:901 remote_addr export:tower_serve::IncomingStream::remote_addr
+E tower-serve/src/serve.rs:920 poll trait-impl:Future::poll for ServeFuture
+E tower-serve/src/serve.rs:926 fmt trait-impl:Debug::fmt for ServeFuture
+E tower-serve/src/serve.rs:1078 test_serve_local_addr test:tower_serve::serve::tests::test_serve_local_addr
+E tower-serve/src/serve.rs:1089 test_with_graceful_shutdown_local_addr test:tower_serve::serve::tests::test_with_graceful_shutdown_local_addr
+E tower-serve/src/serve.rs:1101 test_with_graceful_shutdown_request_header_timeout test:tower_serve::serve::tests::test_with_graceful_shutdown_request_header_timeout
+E tower-serve/src/serve.rs:1128 test_hyper_header_read_timeout_is_enabled test:tower_serve::serve::tests::test_hyper_header_read_timeout_is_enabled
+E tower-serve/src/serve.rs:1159 into_future_outside_tokio test:tower_serve::serve::tests::into_future_outside_tokio
+E tower-serve/src/serve.rs:1174 serving_on_custom_io_type test:tower_serve::serve::tests::serving_on_custom_io_type
+E tower-serve/src/serve.rs:1201 graceful_shutdown_completes_inflight_request test:tower_serve::serve::tests::graceful_shutdown_completes_inflight_request
+E tower-serve/src/serve.rs:1273 tap_io_runs_on_each_accepted_connection test:tower_serve::serve::tests::tap_io_runs_on_each_accepted_connection
+E tower-serve/src/serve.rs:1311 serving_with_custom_executor test:tower_serve::serve::tests::serving_with_custom_executor
+E tower-serve/src/serve.rs:1342 serving_with_custom_executor_http2 test:tower_serve::serve::tests::serving_with_custom_executor_http2
+E tower-serve/src/serve.rs:1377 serving_with_custom_body_type test:tower_serve::serve::tests::serving_with_custom_body_type
+E tower-serve/src/serve.rs:1382 poll_frame trait-impl:Body::poll_frame for CustomBody
+E tower-serve/src/serve.rs:1413 random_duration_is_bounded_and_varies test:tower_serve::serve::tests::random_duration_is_bounded_and_varies
+E tower-serve/src/serve.rs:1435 max_connection_age_closes_idle_connection test:tower_serve::serve::tests::max_connection_age_closes_idle_connection
+E tower-serve/src/serve.rs:1472 max_connection_age_grace_force_closes_stuck_connection test:tower_serve::serve::tests::max_connection_age_grace_force_closes_stuck_connection
+E tower-serve/src/serve.rs:1528 max_connection_age_without_grace_lets_inflight_request_finish test:tower_serve::serve::tests::max_connection_age_without_grace_lets_inflight_request_finish
+E tower-serve/src/serve.rs:1590 max_connection_age_closes_idle_connection_http2 test:tower_serve::serve::tests::max_connection_age_closes_idle_connection_http2
+E tower-serve/src/serve.rs:1632 max_connection_age_grace_force_closes_stuck_connection_http2 test:tower_serve::serve::tests::max_connection_age_grace_force_closes_stuck_connection_http2
+E tower-serve/src/serve.rs:1691 max_connection_age_grace_lets_request_finish_in_time test:tower_serve::serve::tests::max_connection_age_grace_lets_request_finish_in_time
+E tower-serve/src/serve.rs:1729 max_connection_age_jitter_extends_deadline test:tower_serve::serve::tests::max_connection_age_jitter_extends_deadline
+E tower-serve/src/serve.rs:1806 max_connection_age_grace_unblocks_graceful_shutdown test:tower_serve::serve::tests::max_connection_age_grace_unblocks_graceful_shutdown
+▸ join
+✓ join (16.1s)
+JOIN {"from":83,"edges":83,"ms":14535}
+J axum/src/extension.rs:222 call_expression -> axum/src/extension.rs:205 function_item async fn requires_foo(Extension(foo): Extension<Fo
+J axum/src/extension.rs:223 call_expression -> axum/src/extension.rs:209 function_item async fn optional_foo(extension: Option<Extension<
+J axum/src/extension.rs:224 call_expression -> axum/src/extension.rs:213 function_item async fn requires_bar(Extension(bar): Extension<Ba
+J axum/src/extension.rs:225 call_expression -> axum/src/extension.rs:217 function_item async fn optional_bar(extension: Option<Extension<
+J axum/src/extract/connect_info.rs:318 call_expression -> axum/src/extract/connect_info.rs:309 function_item async fn handler(ConnectInfo(addr): ConnectInfo<So
+J axum/src/extract/connect_info.rs:359 call_expression -> axum/src/extract/connect_info.rs:350 function_item async fn handler(ConnectInfo(addr): ConnectInfo<My
+J axum/src/extract/connect_info.rs:383 call_expression -> axum/src/extract/connect_info.rs:378 function_item async fn handler(ConnectInfo(addr): ConnectInfo<So
+J axum/src/extract/connect_info.rs:404 call_expression -> axum/src/extract/connect_info.rs:395 function_item async fn handler(ConnectInfo(addr): ConnectInfo<So
+J axum/src/extract/query.rs:157 call_expression -> axum/src/extract/query.rs:155 function_item async fn handler(_: Query<Params>) {}
+J axum/src/middleware/from_extractor.rs:348 call_expression -> axum/src/handler/mod.rs:189 function_item fn layer<L>(self, layer: L) -> Layered<L, Self, T,
+J axum/src/middleware/from_fn.rs:412 call_expression -> axum/src/middleware/from_fn.rs:407 function_item async fn handle(headers: HeaderMap) -> String { he
+J axum/src/middleware/map_request.rs:410 call_expression -> axum/src/middleware/map_request.rs:401 function_item async fn handler(headers: HeaderMap) -> Response {
+J axum/src/middleware/map_request.rs:430 call_expression -> axum/src/middleware/map_request.rs:425 function_item async fn handler(_headers: HeaderMap) -> Response 
+J axum/src/response/mod.rs:128 call_expression -> axum/src/response/mod.rs:103 function_item async fn impl_trait_ok() -> Result<impl IntoRespon
+J axum/src/response/mod.rs:129 call_expression -> axum/src/response/mod.rs:107 function_item async fn impl_trait_err() -> Result<(), impl IntoR
+J axum/src/response/mod.rs:130 call_expression -> axum/src/response/mod.rs:111 function_item async fn impl_trait_both(uri: Uri) -> Result<impl 
+J axum/src/response/mod.rs:131 call_expression -> axum/src/response/mod.rs:119 function_item async fn impl_trait(uri: Uri) -> impl IntoResponse
+J axum/src/response/mod.rs:238 call_expression -> axum/src/response/mod.rs:137 function_item async fn status() -> impl IntoResponse { StatusCod
+J axum/src/response/mod.rs:239 call_expression -> axum/src/response/mod.rs:141 function_item async fn status_headermap() -> impl IntoResponse {
+J axum/src/response/mod.rs:240 call_expression -> axum/src/response/mod.rs:145 function_item async fn status_header_array() -> impl IntoRespons
+J axum/src/response/mod.rs:241 call_expression -> axum/src/response/mod.rs:149 function_item async fn status_headermap_body() -> impl IntoRespo
+J axum/src/response/mod.rs:242 call_expression -> axum/src/response/mod.rs:153 function_item async fn status_header_array_body() -> impl IntoRe
+J axum/src/response/mod.rs:243 call_expression -> axum/src/response/mod.rs:161 function_item async fn status_headermap_impl_into_response() -> 
+J axum/src/response/mod.rs:244 call_expression -> axum/src/response/mod.rs:165 function_item async fn status_header_array_impl_into_response() 
+J axum/src/response/mod.rs:245 call_expression -> axum/src/response/mod.rs:175 function_item async fn status_header_array_extension_body() -> i
+J axum/src/response/mod.rs:246 call_expression -> axum/src/response/mod.rs:184 function_item async fn status_header_array_extension_mixed_body(
+J axum/src/response/mod.rs:247 call_expression -> axum/src/response/mod.rs:196 function_item async fn headermap() -> impl IntoResponse { Header
+J axum/src/response/mod.rs:248 call_expression -> axum/src/response/mod.rs:200 function_item async fn header_array() -> impl IntoResponse { [("
+J axum/src/response/mod.rs:249 call_expression -> axum/src/response/mod.rs:204 function_item async fn headermap_body() -> impl IntoResponse { (
+J axum/src/response/mod.rs:250 call_expression -> axum/src/response/mod.rs:208 function_item async fn header_array_body() -> impl IntoResponse 
+J axum/src/response/mod.rs:251 call_expression -> axum/src/response/mod.rs:212 function_item async fn headermap_impl_into_response() -> impl In
+J axum/src/response/mod.rs:252 call_expression -> axum/src/response/mod.rs:216 function_item async fn header_array_impl_into_response() -> impl
+J axum/src/response/mod.rs:253 call_expression -> axum/src/response/mod.rs:220 function_item async fn header_array_extension_body() -> impl Int
+J axum/src/response/mod.rs:254 call_expression -> axum/src/response/mod.rs:228 function_item async fn header_array_extension_mixed_body() -> im
+J axum/src/routing/method_routing.rs:1484 call_expression -> axum/src/routing/method_routing.rs:1763 function_item async fn ok() -> (StatusCode, &'static str) { (Sta
+J axum/src/routing/method_routing.rs:1533 call_expression -> axum/src/routing/method_routing.rs:1763 function_item async fn ok() -> (StatusCode, &'static str) { (Sta
+J axum/src/routing/method_routing.rs:1576 call_expression -> axum/src/routing/method_routing.rs:1763 function_item async fn ok() -> (StatusCode, &'static str) { (Sta
+J axum/src/routing/method_routing.rs:1586 call_expression -> axum/src/routing/method_routing.rs:1763 function_item async fn ok() -> (StatusCode, &'static str) { (Sta
+J axum/src/routing/method_routing.rs:1659 call_expression -> axum/src/routing/method_routing.rs:1763 function_item async fn ok() -> (StatusCode, &'static str) { (Sta
+J axum/src/routing/method_routing.rs:1672 call_expression -> axum/src/routing/method_routing.rs:1763 function_item async fn ok() -> (StatusCode, &'static str) { (Sta
+J axum/src/routing/route.rs:318 call_expression -> axum/src/routing/route.rs:310 function_item async fn handler(method: http::Method) -> Response
+J axum/src/routing/route.rs:338 call_expression -> axum/src/routing/route.rs:334 function_item async fn handler() -> Response { BODY.into_respons
+J axum/src/routing/route.rs:357 call_expression -> axum/src/routing/route.rs:353 function_item async fn handler() -> Response { ().into_response(
+J axum/src/routing/tests/handle_error.rs:19 call_expression -> axum/src/handler/mod.rs:189 function_item fn layer<L>(self, layer: L) -> Layered<L, Self, T,
+J axum/src/routing/tests/handle_error.rs:35 call_expression -> axum/src/handler/mod.rs:189 function_item fn layer<L>(self, layer: L) -> Layered<L, Self, T,
+J axum/src/routing/tests/merge.rs:232 call_expression -> axum/src/routing/tests/merge.rs:217 function_item async fn all_the_uris( uri: Uri, OriginalUri(origi
+J axum/src/routing/tests/merge.rs:233 call_expression -> axum/src/routing/tests/merge.rs:217 function_item async fn all_the_uris( uri: Uri, OriginalUri(origi
+J axum/src/routing/tests/merge.rs:265 call_expression -> axum/src/routing/tests/merge.rs:217 function_item async fn all_the_uris( uri: Uri, OriginalUri(origi
+J axum/src/routing/tests/merge.rs:267 call_expression -> axum/src/routing/tests/merge.rs:217 function_item async fn all_the_uris( uri: Uri, OriginalUri(origi
+J axum/src/routing/tests/merge.rs:299 call_expression -> axum/src/routing/tests/merge.rs:217 function_item async fn all_the_uris( uri: Uri, OriginalUri(origi
+J axum/src/routing/tests/merge.rs:300 call_expression -> axum/src/routing/tests/merge.rs:217 function_item async fn all_the_uris( uri: Uri, OriginalUri(origi
+J axum/src/routing/tests/merge.rs:309 call_expression -> axum/src/routing/tests/merge.rs:217 function_item async fn all_the_uris( uri: Uri, OriginalUri(origi
+J axum/src/routing/tests/merge.rs:311 call_expression -> axum/src/routing/tests/merge.rs:217 function_item async fn all_the_uris( uri: Uri, OriginalUri(origi
+J axum/src/routing/tests/merge.rs:312 call_expression -> axum/src/routing/tests/merge.rs:217 function_item async fn all_the_uris( uri: Uri, OriginalUri(origi
+J axum/src/routing/tests/merge.rs:354 call_expression -> axum/src/routing/tests/merge.rs:217 function_item async fn all_the_uris( uri: Uri, OriginalUri(origi
+J axum/src/routing/tests/merge.rs:356 call_expression -> axum/src/routing/tests/merge.rs:217 function_item async fn all_the_uris( uri: Uri, OriginalUri(origi
+J axum/src/routing/tests/mod.rs:64 call_expression -> axum/src/routing/tests/mod.rs:51 function_item async fn root(_: Request) -> &'static str { "Hello
+J axum/src/routing/tests/mod.rs:192 call_expression -> axum/src/handler/mod.rs:189 function_item fn layer<L>(self, layer: L) -> Layered<L, Self, T,
+J axum/src/routing/tests/mod.rs:772 call_expression -> axum/src/routing/tests/mod.rs:770 function_item async fn handler() {}
+J axum/src/routing/tests/mod.rs:773 call_expression -> axum/src/routing/tests/mod.rs:770 function_item async fn handler() {}
+J axum/src/routing/tests/mod.rs:780 call_expression -> axum/src/routing/tests/mod.rs:779 function_item async fn handler() {}
+J axum/src/routing/tests/mod.rs:1072 call_expression -> axum/src/routing/tests/mod.rs:1062 function_item async fn handler(State(outer): State<AppState>, St
+J axum/src/routing/tests/mod.rs:1121 call_expression -> axum/src/routing/tests/mod.rs:1114 function_item async fn fallback(_: State<&'static str>) {}
+J axum/src/routing/tests/nest.rs:279 call_expression -> axum/src/routing/tests/nest.rs:274 function_item async fn handler(Extension(Uri(middleware_uri)): E
+J axum/src/routing/tests/nest.rs:280 call_expression -> axum/src/routing/tests/nest.rs:274 function_item async fn handler(Extension(Uri(middleware_uri)): E
+J axum/src/routing/tests/nest.rs:281 call_expression -> axum/src/routing/tests/nest.rs:274 function_item async fn handler(Extension(Uri(middleware_uri)): E
+J axum/src/routing/tests/nest.rs:282 call_expression -> axum/src/routing/tests/nest.rs:274 function_item async fn handler(Extension(Uri(middleware_uri)): E
+J axum/src/serve.rs:102 call_expression -> axum/src/serve.rs:210 function_item async fn handler() {}
+J axum/src/serve.rs:103 call_expression -> axum/src/serve.rs:210 function_item async fn handler() {}
+J axum/src/serve.rs:105 call_expression -> axum/src/serve.rs:210 function_item async fn handler() {}
+J axum/src/serve.rs:109 call_expression -> axum/src/serve.rs:210 function_item async fn handler() {}
+J axum/src/serve.rs:113 call_expression -> axum/src/serve.rs:210 function_item async fn handler() {}
+J axum/src/serve.rs:118 call_expression -> axum/src/serve.rs:210 function_item async fn handler() {}
+J axum/src/serve.rs:123 call_expression -> axum/src/serve.rs:210 function_item async fn handler() {}
+J axum/src/serve.rs:127 call_expression -> axum/src/serve.rs:210 function_item async fn handler() {}
+J axum/src/serve.rs:132 call_expression -> axum/src/serve.rs:210 function_item async fn handler() {}
+J axum/src/serve.rs:184 call_expression -> axum/src/serve.rs:210 function_item async fn handler() {}
+J axum/src/serve.rs:347 call_expression -> axum/src/serve.rs:343 function_item async fn handler(ConnectInfo(addr): ConnectInfo<So
+J axum/tests/panic_location.rs:26 call_expression -> axum/tests/panic_location.rs:23 function_item async fn handler() {}
+J axum/tests/panic_location.rs:27 call_expression -> axum/tests/panic_location.rs:23 function_item async fn handler() {}
+J axum-core/src/extract/request_parts.rs:194 call_expression -> axum-core/src/extract/request_parts.rs:186 function_item async fn handler(parts: http::request::Parts) { as
+J axum-extra/src/typed_header.rs:232 call_expression -> axum-extra/src/typed_header.rs:223 function_item async fn handle( TypedHeader(user_agent): TypedHea
+J axum-extra/src/typed_header.rs:267 call_expression -> axum-extra/src/typed_header.rs:259 function_item async fn handle(cookie: Option<TypedHeader<headers
+TIMING {"queriesMs":29153,"entryMs":48337,"totalMs":93571}
+Done
+# WALL 93.753032868 s  EXIT 0

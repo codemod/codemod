@@ -1,0 +1,14 @@
+# 2026-12-11T23:37:41Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-src-layout commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-src-layout --param spec=@specs/fx-py-src-layout.json --no-interactive --allow-dirty --disable-analytics
+Run e167dee0-d5b7-48a2-b5d9-3a736bd0c00a
+▸ point queries
+Experimental: symbols(lang).references may change in a minor release.
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"refs","at":"src/pkg/util.py:1 helper","node":"src/pkg/util.py:1:5 <identifier>","count":4,"ans":["src/pkg/util.py:1:5 helper","tests/test_util.py:2:22 helper","tests/test_util.py:6:12 helper","src/pkg/__init__.py:1:19 helper"],"ms":25}
+Q {"id":"q2","api":"def","at":"tests/test_util.py:6 helper","node":"tests/test_util.py:6:12 <identifier>","ans":["src/pkg/util.py:1:5 kind=external name=src/pkg/util.py:1:5 helper export=null | helper"],"ms":23}
+Q {"id":"q3","api":"def","at":"tests/test_util.py:7 helper","node":"tests/test_util.py:7:21 <identifier>","ans":[],"ms":1}
+Q {"id":"q4","api":"refs","at":"tests/test_util.py:6 helper","node":"tests/test_util.py:6:12 <identifier>","count":4,"ans":["src/pkg/util.py:1:5 helper","tests/test_util.py:2:22 helper","tests/test_util.py:6:12 helper","src/pkg/__init__.py:1:19 helper"],"ms":0}
+TIMING {"queriesMs":61,"entryMs":0,"totalMs":61}
+Done
+# WALL .079037254 s  EXIT 0

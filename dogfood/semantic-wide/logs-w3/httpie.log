@@ -1,0 +1,33 @@
+# 2026-12-11T23:20:55Z codemod 2.2.0 target=/home/user/wide/targets/httpie commit=5b604c37c6c67e18e7c3e9aee6c88a8c22b98345
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/httpie --param spec=@specs/httpie.json --no-interactive --allow-dirty --disable-analytics
+Run c2f067a1-4170-4cf1-8453-02a6eb064e85
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (0.3s)
+Q {"id":"q1","api":"entry","at":"httpie/__main__.py:6 main","node":"httpie/__main__.py:6:5 <identifier>","fn":"httpie/__main__.py:6:1 main","ans":[{"kind":"main","label":"python -m httpie"},{"kind":"main","label":"python extras/packaging/linux/scripts/http_cli.py"},{"kind":"script","label":"http"},{"kind":"script","label":"https"}],"ms":77}
+Q {"id":"q10","api":"def","at":"httpie/client.py:53 config","node":"httpie/client.py:53:28 <identifier>","ans":["httpie/context.py:140:9 kind=external name=httpie/context.py:140:9 config export=null | config"],"ms":41}
+Q {"id":"q2","api":"callers","at":"httpie/client.py:325 make_request_kwargs","node":"httpie/client.py:325:5 <identifier>","fn":"httpie/client.py:325:1 make_request_kwargs","count":1,"ans":["direct collect_messages @httpie/client.py:43:1 site=httpie/client.py:60:22 make_request_kwargs( env, args=args, base_headers=httpie_session_heade"],"ms":131}
+Q {"id":"q3","api":"callees","at":"httpie/client.py:325 make_request_kwargs","node":"httpie/client.py:325:5 <identifier>","fn":"httpie/client.py:325:1 make_request_kwargs","count":6,"ans":["direct json_dict_to_request_body @httpie/client.py:314:1 site=httpie/client.py:340:16 json_dict_to_request_body(data)","direct make_default_headers @httpie/client.py:263:1 site=httpie/client.py:343:15 make_default_headers(args)","direct finalize_headers @httpie/client.py:192:1 site=httpie/client.py:351:15 finalize_headers(headers)","callback lambda chunk: chunk @httpie/client.py:329:32 site=httpie/client.py:364:17 prepare_request_body( env, data, body_read_callback=request_body_read_","direct get_multipart_data_and_content_type @httpie/uploads.py:230:1 site=httpie/client.py:354:41 get_multipart_data_and_content_type( data=args.multipart_data, boundar","direct prepare_request_body @httpie/uploads.py:191:1 site=httpie/client.py:364:17 prepare_request_body( env, data, body_read_callback=request_body_read_"],"ms":6}
+Q {"id":"q4","api":"sources","at":"httpie/client.py:366 data","node":"httpie/client.py:366:13 <identifier>","ans":["variable/read name=data httpie/client.py:337:5 data","variable/read name=data httpie/client.py:340:9 data","variable/read name=data httpie/client.py:354:9 data"],"ms":0}
+Q {"id":"q5","api":"uses","at":"httpie/client.py:351 headers","node":"httpie/client.py:351:5 <identifier>","ans":["reference/read name=headers httpie/client.py:354:15 headers","reference/read name=headers httpie/client.py:363:20 headers","reference/read name=headers httpie/client.py:370:41 headers"],"ms":1}
+Q {"id":"q6","api":"def","at":"httpie/__main__.py:9 main","node":"httpie/__main__.py:9:23 <identifier>","ans":["httpie/core.py:146:5 kind=external name=httpie/core.py:146:5 main export=null | main"],"ms":27}
+Q {"id":"q7","api":"refs","at":"httpie/client.py:43 collect_messages","node":"httpie/client.py:43:5 <identifier>","count":3,"ans":["httpie/client.py:43:5 collect_messages","httpie/core.py:15:21 collect_messages","httpie/core.py:207:20 collect_messages"],"ms":35}
+Q {"id":"q8","api":"callers","at":"httpie/core.py:170 program","node":"httpie/core.py:170:5 <identifier>","fn":"httpie/core.py:170:1 program","count":1,"ans":["callback main @httpie/core.py:146:1 site=httpie/core.py:162:12 raw_main( parser=parser, main_program=program, args=args, env=env )"],"ms":131}
+Q {"id":"q9","api":"callers","at":"httpie/sessions.py:92 get_httpie_session","node":"httpie/sessions.py:92:5 <identifier>","fn":"httpie/sessions.py:92:1 get_httpie_session","count":2,"ans":["direct collect_messages @httpie/client.py:43:1 site=httpie/client.py:51:26 get_httpie_session( env=env, config_dir=env.config.directory, session_","direct upgrade_session @httpie/manager/tasks/sessions.py:30:1 site=httpie/manager/tasks/sessions.py:31:15 get_httpie_session( env=env, config_dir=env.config.directory, session_"],"ms":132}
+▸ entry points
+✓ entry points (0.1s)
+ENTRY {"size":10,"byKind":{"main":11,"script":3},"ms":60}
+E docs/contributors/fetch.py:44 main main:python docs/contributors/fetch.py
+E docs/contributors/generate.py:26 generate_snippets main:python docs/contributors/generate.py
+E docs/installation/generate.py:78 main main:python docs/installation/generate.py
+E extras/packaging/linux/build.py:98 main main:python extras/packaging/linux/build.py
+E extras/profiling/benchmarks.py:188 main main:python extras/profiling/benchmarks.py
+E extras/profiling/run.py:223 main main:python extras/profiling/run.py
+E extras/scripts/generate_man_pages.py:177 main main:python extras/scripts/generate_man_pages.py
+E httpie/__main__.py:6 main main:python -m httpie,main:python extras/packaging/linux/scripts/http_cli.py,script:http,script:https
+E httpie/manager/__main__.py:32 main main:python extras/packaging/linux/scripts/httpie_cli.py,script:httpie
+E httpie/manager/__main__.py:51 program main:python -m httpie.manager
+TIMING {"queriesMs":272,"entryMs":70,"totalMs":342}
+Done
+# WALL .361789068 s  EXIT 0

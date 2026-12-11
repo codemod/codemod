@@ -1,0 +1,13 @@
+# 2026-12-11T23:38:00Z codemod 2.2.0 target=/home/user/wide/targets/fx/ts-ns-member commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-ns-member --param spec=@specs/fx-ts-ns-member.json --no-interactive --allow-dirty --disable-analytics
+Run d24e4dd2-a2de-4498-bb11-a85f7e1216d3
+▸ point queries
+Experimental: symbols(lang).references may change in a minor release.
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"def","at":"src/main.ts:4 foo","node":"src/main.ts:4:3 <property_identifier>","ans":["src/a.ts:1:17 kind=external name=src/a.ts:1:17 foo export=foo | foo"],"ms":0}
+Q {"id":"q2","api":"def","at":"src/main.ts:5 foo","node":"src/main.ts:5:1 <identifier>","ans":["src/a.ts:1:17 kind=external name=src/a.ts:1:17 foo export=foo | foo"],"ms":1}
+Q {"id":"q3","api":"refs","at":"src/a.ts:1 foo","node":"src/a.ts:1:17 <identifier>","count":3,"ans":["src/main.ts:4:3 foo","src/main.ts:2:10 foo","src/main.ts:5:1 foo"],"ms":2}
+TIMING {"queriesMs":27,"entryMs":0,"totalMs":27}
+Done
+# WALL .042501139 s  EXIT 0

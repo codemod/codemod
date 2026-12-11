@@ -1,0 +1,12 @@
+{"lang":"rust","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"crates/mdbook-summary/src/lib.rs","line":59,"name":"parse_summary"},
+{"id":"q2","api":"callees","file":"crates/mdbook-driver/src/mdbook.rs","line":190,"name":"execute_build_process"},
+{"id":"q3","api":"callers","file":"crates/mdbook-renderer/src/lib.rs","line":34,"name":"render"},
+{"id":"q4","api":"callers","file":"crates/mdbook-driver/src/mdbook.rs","line":162,"name":"build"},
+{"id":"q5","api":"callers","file":"crates/mdbook-driver/src/mdbook.rs","line":48,"name":"load"},
+{"id":"q6","api":"entry","file":"crates/mdbook-summary/src/lib.rs","line":59,"name":"parse_summary"},
+{"id":"q7","api":"refs","file":"crates/mdbook-driver/src/mdbook.rs","line":405,"name":"determine_renderers"},
+{"id":"q8","api":"uses","file":"crates/mdbook-driver/src/mdbook.rs","line":194,"name":"build_dir"},
+{"id":"q9","api":"callers","file":"src/cmd/clean.rs","line":38,"name":"human_readable_bytes"},
+{"id":"q10","api":"callers","file":"crates/mdbook-preprocessor/src/lib.rs","line":36,"name":"run"}
+]}

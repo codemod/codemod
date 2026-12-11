@@ -1,0 +1,12 @@
+# 2026-12-11T23:55:43Z codemod 2.2.0 target=/home/user/wide/targets/fx/rs-nested-workspace commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/rs-nested-workspace --param spec=@specs/fx-rs-nested-workspace.json --no-interactive --allow-dirty --disable-analytics
+Run 951bd3c1-afac-4708-9160-149b40f7bd46
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (2.9s)
+Q {"id":"q1","api":"def","at":"src/lib.rs:6 handler","node":"src/lib.rs:6:11 <identifier>","ans":["src/lib.rs:3:4 kind=local name=src/lib.rs:3:4 handler export=null | handler"],"ms":2518}
+Q {"id":"q2","api":"def","at":"examples/hello/src/main.rs:6 handler","node":"examples/hello/src/main.rs:6:11 <identifier>","ans":[],"ms":2208}
+Q {"id":"q3","api":"callers","at":"examples/hello/src/main.rs:1 route","node":"examples/hello/src/main.rs:1:4 <identifier>","fn":"examples/hello/src/main.rs:1:1 route","count":0,"ans":[],"ms":310}
+TIMING {"queriesMs":2957,"entryMs":0,"totalMs":2957}
+Done
+# WALL 3.004247781 s  EXIT 0
