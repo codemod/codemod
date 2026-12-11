@@ -355,6 +355,8 @@ npx codemod <package-name>
 
 </CodeGroup>
 
+Official packages run by their short name: `npx codemod pqc-audit` runs `@codemod/pqc-audit`, and the full name works too. A name without a scope is looked up in `@codemod` first, then as an unscoped package. A path starting with `./`, `../` or `/` is always a local package and never goes to the registry.
+
 A registry run (`npx codemod <package-name>`, or `npx codemod run <package-name>`) takes the same run flags as `workflow run`: `--target`, `--param`, `--dry-run`, `--approve`, `--managed-git`, `--allow-dirty`, `--allow-ai`, `--no-interactive`, `--install-skill`, `--agent`, `--model` and `--format`. It picks one of the package's workflows with `--workflow <NAME>` instead of `--workflow-name`.
 
 Package runs use the 2.0 engine by default. `codemod run --v1 <package>` (or `CODEMOD_V1=on`) is a deprecated [opt-in fallback to codemod 1.18.7](/community/workflows/migrate#running-a-package-with-codemod-1x) for eligible 1.x YAML packages.
@@ -460,7 +462,7 @@ A run is unattended when you pass `--no-interactive`, when there is no terminal 
   npx codemod workflow run -w ./my-codemod -t /abs/path/to/repo
 
   # Specify a target directory
-  npx codemod @codemod/my-test-pkg -t /abs/path/to/repo
+  npx codemod my-test-pkg -t /abs/path/to/repo
   ```
 </ResponseField>
 

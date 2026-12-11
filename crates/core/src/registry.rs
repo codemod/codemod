@@ -277,17 +277,18 @@ impl RegistryClient {
 
         // It's a registry package
         let registry = registry_url.unwrap_or(&self.config.default_registry);
-        let package_spec = parse_package_spec(source)?;
+        let requested_spec = parse_package_spec(source)?;
 
         info!(
             "Resolving package: {} from registry: {}",
-            format_package_spec(&package_spec),
+            format_package_spec(&requested_spec),
             registry
         );
 
-        // Get package information
-        let package_info = self
-            .get_package_info(registry, &package_spec, !force_download)
+        // Get package information. A bare name may resolve to the official
+        // scope, so the spec used from here on is the one that was found.
+        let (package_spec, package_info) = self
+            .lookup_package_info(registry, requested_spec, !force_download)
             .await?;
 
         if package_info.is_legacy {
@@ -326,7 +327,10 @@ impl RegistryClient {
             || package_cache_dir.join(".dry_run_only").exists();
 
         let (package_dir, dry_run_only) = if should_download {
-            info!("Downloading package: {source}@{version}");
+            info!(
+                "Downloading package: {}@{version}",
+                registry_package_web_path(&package_spec)
+            );
             let (dir, dry_run_only) = self
                 .download_and_extract_package(
                     registry,
@@ -407,6 +411,48 @@ impl RegistryClient {
             dry_run_only: false,
             registry_metadata: None,
         })
+    }
+
+    /// Looks `spec` up in the registry. A bare name (`pqc-audit`) is tried
+    /// in the official scope first (`@codemod/pqc-audit`), so nobody else can
+    /// take an official short name; only when that package does not exist is
+    /// the unscoped name looked up. A scoped name is looked up as written.
+    async fn lookup_package_info(
+        &self,
+        registry_url: &str,
+        spec: PackageSpec,
+        use_cache: bool,
+    ) -> Result<(PackageSpec, Arc<PackageInfo>)> {
+        if spec.scope.is_none() {
+            let official = PackageSpec {
+                scope: Some(OFFICIAL_SCOPE.to_string()),
+                ..spec.clone()
+            };
+            match self
+                .get_package_info(registry_url, &official, use_cache)
+                .await
+            {
+                Ok(info) => {
+                    debug!(
+                        "Bare name {} resolved to {}",
+                        spec.name,
+                        format_package_spec(&official)
+                    );
+                    return Ok((official, info));
+                }
+                Err(RegistryError::PackageNotFound { .. }) => {
+                    debug!(
+                        "No {}/{}; looking up the unscoped package",
+                        OFFICIAL_SCOPE, spec.name
+                    );
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        let info = self
+            .get_package_info(registry_url, &spec, use_cache)
+            .await?;
+        Ok((spec, info))
     }
 
     async fn get_package_info(
@@ -755,6 +801,36 @@ impl Default for RegistryClient {
     fn default() -> Self {
         Self::new(RegistryConfig::default(), None)
     }
+}
+
+/// The scope of Codemod's official packages. A bare package name
+/// (`pqc-audit`) resolves here first: see [`RegistryClient::resolve_package`].
+pub const OFFICIAL_SCOPE: &str = "@codemod";
+
+/// The name to show a person: `pqc-audit` for `@codemod/pqc-audit`, since a
+/// bare name resolves to the official scope first; any other package keeps
+/// its full name. Logs, JSON and telemetry use [`format_package_spec`].
+pub fn display_package_spec(spec: &PackageSpec) -> String {
+    if spec.scope.as_deref().map(normalize_scope).as_deref() == Some(OFFICIAL_SCOPE) {
+        let short = PackageSpec {
+            scope: None,
+            ..spec.clone()
+        };
+        format_package_spec(&short)
+    } else {
+        format_package_spec(spec)
+    }
+}
+
+/// [`display_package_spec`] for a name as typed: `@codemod/x@1.0.0` shows
+/// as `x@1.0.0`. Local paths and names that do not parse are returned as is.
+pub fn display_package_name(source: &str) -> String {
+    if is_local_source(source) {
+        return source.to_string();
+    }
+    parse_package_spec(source)
+        .map(|spec| display_package_spec(&spec))
+        .unwrap_or_else(|_| source.to_string())
 }
 
 /// Whether `source` names a package directory on this machine (`./x`,
@@ -1692,6 +1768,176 @@ mod tests {
                 server.abort();
             }
         }
+    }
+
+    const UNSCOPED_INFO_PATH: &str = "/api/v1/registry/packages/example";
+    const UNSCOPED_DOWNLOAD_PATH: &str = "/api/v1/registry/packages/example/download/1.0.0";
+    const OTHER_INFO_PATH: &str = "/api/v1/registry/packages/@other/example";
+    const OTHER_DOWNLOAD_PATH: &str = "/api/v1/registry/packages/@other/example/download/1.0.0";
+
+    /// A registry holding `example` under each of `scopes` (`None` for the
+    /// unscoped package).
+    async fn registry_with(
+        scopes: &[Option<&'static str>],
+    ) -> (String, Arc<Mutex<Vec<String>>>, tokio::task::JoinHandle<()>) {
+        let scopes = scopes.to_vec();
+        spawn_routes(move |_| {
+            let mut routes = Vec::new();
+            for scope in scopes {
+                let (info, download) = match scope {
+                    Some("@codemod") => (INFO_PATH, DOWNLOAD_PATH),
+                    Some("@other") => (OTHER_INFO_PATH, OTHER_DOWNLOAD_PATH),
+                    None => (UNSCOPED_INFO_PATH, UNSCOPED_DOWNLOAD_PATH),
+                    Some(other) => panic!("no fixture for {other}"),
+                };
+                routes.push(Route {
+                    path: info,
+                    headers: vec![("Content-Type", "application/json")],
+                    body: package_info_response("example", scope).into_bytes(),
+                });
+                routes.push(archive_route(download, package_archive()));
+            }
+            routes
+        })
+        .await
+    }
+
+    async fn resolve_source(registry_url: &str, source: &str) -> Result<ResolvedPackage> {
+        let cache = tempfile::tempdir().unwrap();
+        RegistryClient::new(
+            RegistryConfig {
+                default_registry: registry_url.to_string(),
+                cache_dir: cache.path().to_path_buf(),
+            },
+            None,
+        )
+        .resolve_package(source, Some(registry_url), false, None)
+        .await
+    }
+
+    fn info_requests(heads: &Mutex<Vec<String>>) -> Vec<String> {
+        heads
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|head| {
+                let path = head.strip_prefix("GET ")?.split_whitespace().next()?;
+                (!path.contains("/download/")).then(|| path.to_string())
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn bare_name_resolves_to_the_official_scope_first() {
+        // An unscoped `example` exists too: the official one still wins.
+        let (url, heads, server) = registry_with(&[Some("@codemod"), None]).await;
+
+        let resolved = resolve_source(&url, "example@1.0.0").await.unwrap();
+
+        assert_eq!(resolved.spec.scope.as_deref(), Some("@codemod"));
+        assert_eq!(
+            format_package_spec(&resolved.spec),
+            "@codemod/example@1.0.0"
+        );
+        assert_eq!(display_package_spec(&resolved.spec), "example@1.0.0");
+        assert_eq!(
+            resolved.registry_metadata.unwrap().package_web_path,
+            "@codemod/example"
+        );
+        assert_eq!(info_requests(&heads), vec![INFO_PATH.to_string()]);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn bare_name_falls_back_to_the_unscoped_package() {
+        let (url, heads, server) = registry_with(&[None]).await;
+
+        let resolved = resolve_source(&url, "example").await.unwrap();
+
+        assert_eq!(resolved.spec.scope, None);
+        assert_eq!(resolved.version, "1.0.0");
+        assert_eq!(
+            resolved.registry_metadata.unwrap().package_web_path,
+            "example"
+        );
+        assert_eq!(
+            info_requests(&heads),
+            vec![INFO_PATH.to_string(), UNSCOPED_INFO_PATH.to_string()]
+        );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn bare_name_found_nowhere_is_not_found() {
+        let (url, _, server) = registry_with(&[]).await;
+
+        let error = resolve_source(&url, "example").await.unwrap_err();
+
+        assert!(
+            matches!(&error, RegistryError::PackageNotFound { package } if package == "example"),
+            "{error:?}"
+        );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn scoped_names_are_looked_up_as_written() {
+        let (url, heads, server) = registry_with(&[Some("@codemod"), Some("@other"), None]).await;
+
+        let official = resolve_source(&url, "@codemod/example").await.unwrap();
+        assert_eq!(format_package_spec(&official.spec), "@codemod/example");
+        let other = resolve_source(&url, "@other/example").await.unwrap();
+        assert_eq!(format_package_spec(&other.spec), "@other/example");
+        assert_eq!(display_package_spec(&other.spec), "@other/example");
+
+        assert_eq!(
+            info_requests(&heads),
+            vec![INFO_PATH.to_string(), OTHER_INFO_PATH.to_string()]
+        );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn local_paths_never_reach_the_registry() {
+        let (url, heads, server) = registry_with(&[Some("@codemod"), None]).await;
+        let package = write_package(&[
+            ("codemod.yaml", "name: example\n"),
+            ("workflow.yaml", "version: '1'\n"),
+        ]);
+
+        let absolute = package.path().to_str().unwrap();
+        let resolved = resolve_source(&url, absolute).await.unwrap();
+        assert!(resolved.registry_metadata.is_none());
+        assert_eq!(resolved.package_dir, package.path());
+        for missing in ["./example", "../example", "/example-does-not-exist"] {
+            let error = resolve_source(&url, missing).await.unwrap_err();
+            assert!(
+                matches!(error, RegistryError::LocalPackageNotFound { .. }),
+                "{missing}: {error:?}"
+            );
+        }
+
+        assert!(heads.lock().unwrap().is_empty(), "{:?}", heads.lock());
+        server.abort();
+    }
+
+    #[test]
+    fn display_names_drop_only_the_official_scope() {
+        for (typed, shown) in [
+            ("@codemod/pqc-audit", "pqc-audit"),
+            ("@codemod/pqc-audit@2.0.1", "pqc-audit@2.0.1"),
+            ("pqc-audit", "pqc-audit"),
+            ("@acme/pqc-audit", "@acme/pqc-audit"),
+            ("./pqc-audit", "./pqc-audit"),
+        ] {
+            assert_eq!(display_package_name(typed), shown, "{typed}");
+        }
+        let without_at = PackageSpec {
+            scope: Some("codemod".into()),
+            name: "pqc-audit".into(),
+            version: None,
+        };
+        assert_eq!(display_package_spec(&without_at), "pqc-audit");
     }
 
     async fn assert_resolve_package_downloads_from_resolved_path(
