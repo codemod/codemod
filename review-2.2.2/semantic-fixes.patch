@@ -1,0 +1,193 @@
+diff --git a/crates/language-rust/tests/dataflow.rs b/crates/language-rust/tests/dataflow.rs
+index 88317a5..593102d 100644
+--- a/crates/language-rust/tests/dataflow.rs
++++ b/crates/language-rust/tests/dataflow.rs
+@@ -269,3 +269,34 @@ fn a_call_to_a_mut_self_method_mutates_the_receiver() {
+         .collect();
+     assert_eq!(kinds, ["method-call likely"]);
+ }
++
++// Review (duet/review-2.2.2): 2.2.2 records calls inside macro arguments
++// in the call graph, but their arguments don't flow into the callee.
++#[test]
++fn review_an_argument_of_a_call_inside_a_macro_flows_into_the_callee() {
++    let shop = Project::new(&[(
++        "src/lib.rs",
++        "fn vat(net: u32) -> u32 { net / 5 }\npub fn f() { let base = 100; println!(\"{}\", vat(base)); }\n",
++    )]);
++    assert!(
++        has(&shop.sources("src/lib.rs", "net /"), "src/lib.rs:100"),
++        "{:?}",
++        shop.sources("src/lib.rs", "net /")
++    );
++}
++
++#[test]
++fn review_a_value_returned_by_a_call_inside_a_macro_flows_out_of_it() {
++    let shop = Project::new(&[(
++        "src/lib.rs",
++        "fn secret() -> String { String::from(\"pw\") }\npub fn f() -> usize { let s = format!(\"{}\", secret()); s.len() }\n",
++    )]);
++    assert!(
++        has(
++            &shop.uses("src/lib.rs", "String::from(\"pw\")"),
++            "src/lib.rs:s.len"
++        ),
++        "{:?}",
++        shop.uses("src/lib.rs", "String::from(\"pw\")")
++    );
++}
+diff --git a/crates/language-rust/tests/entry_points.rs b/crates/language-rust/tests/entry_points.rs
+index a69889a..160589c 100644
+--- a/crates/language-rust/tests/entry_points.rs
++++ b/crates/language-rust/tests/entry_points.rs
+@@ -83,3 +83,92 @@ fn a_no_mangle_function_is_called_from_c() {
+     )]);
+     assert_eq!(shop.entry_points(), ["ffi shop_init"]);
+ }
++
++// Review (duet/review-2.2.2): edges of `pub use` re-exports.
++#[test]
++fn review_a_pub_crate_re_export_is_not_an_export() {
++    let shop = Project::new(&[
++        ("Cargo.toml", LIB),
++        ("src/lib.rs", "mod tax;\npub(crate) use tax::vat;\n"),
++        ("src/tax.rs", "pub fn vat() {}\n"),
++    ]);
++    assert!(shop.entry_points().is_empty(), "{:?}", shop.entry_points());
++}
++
++#[test]
++fn review_a_re_exported_trait_and_a_hyphenated_crate() {
++    let shop = Project::new(&[
++        (
++            "Cargo.toml",
++            "[package]\nname = \"my-shop\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
++        ),
++        ("src/lib.rs", "mod t;\npub use t::Priced;\n"),
++        (
++            "src/t.rs",
++            "pub trait Priced { fn price(&self) -> u32 { 0 } }\n",
++        ),
++    ]);
++    assert_eq!(shop.entry_points(), ["export my_shop::Priced::price"]);
++}
++
++// How long entry points take on a crate of many files whose `pub fn`s live
++// in private modules re-exported from the root: the export map is rebuilt
++// for every file.
++#[test]
++fn review_timing_entry_points_for_many_re_exported_files() {
++    let n = 300;
++    let mut files: Vec<(String, String)> = vec![("Cargo.toml".into(), LIB.into())];
++    let mut lib = String::new();
++    for i in 0..n {
++        lib.push_str(&format!("mod m{i};\npub use m{i}::*;\n"));
++        let mut body = String::new();
++        for j in 0..20 {
++            body.push_str(&format!("pub fn f{i}_{j}() {{}}\n"));
++        }
++        files.push((format!("src/m{i}.rs"), body));
++    }
++    files.push(("src/lib.rs".into(), lib));
++    let refs: Vec<(&str, &str)> = files
++        .iter()
++        .map(|(a, b)| (a.as_str(), b.as_str()))
++        .collect();
++    let shop = Project::new(&refs);
++    let start = std::time::Instant::now();
++    let found = shop.entry_points();
++    eprintln!(
++        "REVIEW_TIMING {} entry points in {:?}",
++        found.len(),
++        start.elapsed()
++    );
++    assert_eq!(found.len(), n * 20);
++}
++
++// The same crate with `pub mod` (no export map needed), for comparison.
++#[test]
++fn review_timing_entry_points_for_many_public_modules() {
++    let n = 300;
++    let mut files: Vec<(String, String)> = vec![("Cargo.toml".into(), LIB.into())];
++    let mut lib = String::new();
++    for i in 0..n {
++        lib.push_str(&format!("pub mod m{i};\n"));
++        let mut body = String::new();
++        for j in 0..20 {
++            body.push_str(&format!("pub fn f{i}_{j}() {{}}\n"));
++        }
++        files.push((format!("src/m{i}.rs"), body));
++    }
++    files.push(("src/lib.rs".into(), lib));
++    let refs: Vec<(&str, &str)> = files
++        .iter()
++        .map(|(a, b)| (a.as_str(), b.as_str()))
++        .collect();
++    let shop = Project::new(&refs);
++    let start = std::time::Instant::now();
++    let found = shop.entry_points();
++    eprintln!(
++        "REVIEW_TIMING_PUB_MOD {} entry points in {:?}",
++        found.len(),
++        start.elapsed()
++    );
++    assert_eq!(found.len(), n * 20);
++}
+diff --git a/crates/workflow/tests/semantic_python.rs b/crates/workflow/tests/semantic_python.rs
+index 38ccfc8..6287998 100644
+--- a/crates/workflow/tests/semantic_python.rs
++++ b/crates/workflow/tests/semantic_python.rs
+@@ -568,3 +568,52 @@ export default async function main() {
+         })
+     );
+ }
++
++// Review (duet/review-2.2.2): what `definition`/`references` answer on an
++// attribute whose object the provider can't type, and on a module attribute
++// of a library. Probes: print what is answered.
++#[test]
++fn review_probe_attribute_on_untyped_receiver_and_library_module() {
++    let h = Harness::new();
++    h.write("app/__init__.py", "");
++    h.write(
++        "app/core.py",
++        "class A:\n    def run(self):\n        pass\n\nclass B:\n    def run(self):\n        pass\n",
++    );
++    h.write(
++        "app/main.py",
++        "import os\nfrom app.core import A, B\n\ndef go(x):\n    x.run()\n\nA().run()\nB().run()\nos.path.join(\"a\", \"b\")\n",
++    );
++    let report = h.start(
++        r#"
++import { step, forEachFile } from "codemod/workflow";
++import { parse } from "codemod/ast-grep";
++import { symbols } from "codemod/semantic";
++function where(n) {
++  return `${n.getRoot().filename().split("/").pop()}:${n.range().start.line + 1}:${n.text()}`;
++}
++export default async function main() {
++  const found = await step(forEachFile({ include: "app/main.py" }, (file) => {
++    const { definition, references } = symbols("python");
++    const root = parse(file).root();
++    const def = (node) => (definition.get(node) ?? []).map((e) => where(e.node));
++    const refs = (node) => (references.get(node) ?? []).map((e) => where(e.node)).sort();
++    return {
++      untypedDef: def(root.find("x.run()")),
++      untypedRefs: refs(root.find("x.run()")),
++      aRefs: refs(root.find("A().run()")),
++      osJoinDef: def(root.find("os.path.join(\"a\", \"b\")")),
++      osObjectDef: def(root.find("os.path.join(\"a\", \"b\")").field("function").field("object")),
++    };
++  }));
++  return found.outputs[0];
++}
++"#,
++        Value::Null,
++    );
++    let value = output(&report).unwrap();
++    eprintln!("REVIEW_PROBE {value:#}");
++    // A.run's references must not include B's `run` or the untyped `x.run`.
++    let a_refs = value["aRefs"].to_string();
++    assert!(!a_refs.contains("main.py:8:"), "{value:#}");
++}

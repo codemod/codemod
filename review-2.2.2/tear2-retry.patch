@@ -1,0 +1,124 @@
+diff --git a/crates/core/src/registry.rs b/crates/core/src/registry.rs
+index f26870e..7832148 100644
+--- a/crates/core/src/registry.rs
++++ b/crates/core/src/registry.rs
+@@ -1981,6 +1981,52 @@ mod tests {
+         server.abort();
+     }
+ 
++    // Review (duet/review-2.2.2): the download's HEAD is sent for its size,
++    // but `Response::content_length()` of a HEAD answer is the (empty)
++    // body's, so the size from HEAD is never used: a GET without
++    // Content-Length (chunked, as CDNs and proxies often answer) shows 0.
++    #[tokio::test]
++    async fn review_the_size_from_the_head_request_is_used_for_progress() {
++        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
++        let url = format!("http://{}/file", listener.local_addr().unwrap());
++        let server = tokio::spawn(async move {
++            while let Ok((mut stream, _)) = listener.accept().await {
++                tokio::spawn(async move {
++                    let Some(head) = read_request_head(&mut stream).await else {
++                        return;
++                    };
++                    let response: &[u8] = if head.starts_with("HEAD ") {
++                        b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\n"
++                    } else {
++                        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n5\r\nhello\r\n0\r\n\r\n"
++                    };
++                    let _ = stream.write_all(response).await;
++                    let _ = stream.shutdown().await;
++                });
++            }
++        });
++        let cache = tempfile::tempdir().unwrap();
++        let client = RegistryClient::new(
++            RegistryConfig {
++                default_registry: url.clone(),
++                cache_dir: cache.path().to_path_buf(),
++            },
++            None,
++        );
++        let seen = Arc::new(Mutex::new(Vec::new()));
++        let record = Arc::clone(&seen);
++        let progress: ProgressBarCallback = Arc::new(Box::new(move |done, total| {
++            record.lock().unwrap().push((done, total));
++        }));
++        let body = client
++            .download_from_url(&url, None, None, Some(progress))
++            .await
++            .expect("download");
++        assert_eq!(&body[..], b"hello");
++        assert_eq!(*seen.lock().unwrap(), vec![(5, 5)]);
++        server.abort();
++    }
++
+     #[tokio::test]
+     async fn every_registry_request_names_the_cli_version() {
+         let archive = package_archive();
+diff --git a/crates/workflow/src/tasks/merge.rs b/crates/workflow/src/tasks/merge.rs
+index 9700eeb..171ff31 100644
+--- a/crates/workflow/src/tasks/merge.rs
++++ b/crates/workflow/src/tasks/merge.rs
+@@ -703,4 +703,62 @@ mod tests {
+         ];
+         assert_eq!(merge(&units, &base).failed.len(), 3);
+     }
++
++    // Review (duet/review-2.2.2). The same insertion counts once only when
++    // no other insertion at that point sorts between the two copies.
++    #[test]
++    fn review_the_same_insertion_counts_once_even_with_another_between() {
++        let units = [
++            unit("A", vec![edit("x.ts", 0, 0, "// x\n")]),
++            unit("B", vec![edit("x.ts", 0, 0, "// y\n")]),
++            unit("C", vec![edit("x.ts", 0, 0, "// x\n")]),
++        ];
++        let merged = merge(&units, &base);
++        assert!(merged.failed.is_empty(), "{:?}", merged.failed);
++        assert_eq!(
++            texts(&merged),
++            [("x.ts".into(), Change::Edit(format!("// x\n// y\n{BASE}")))]
++        );
++    }
++
++    // Review: a whole-file `write` and another callback's insertion at the
++    // start of the file don't clash; both land, so the written text is not
++    // what the writer wrote.
++    #[test]
++    fn review_a_whole_file_write_clashes_with_an_insertion_at_its_start() {
++        let whole = Committed::Edits {
++            path: "x.ts".into(),
++            edits: vec![Resolved {
++                start: 0,
++                end: BASE.len(),
++                text: "rewritten;\n".into(),
++                origins: Vec::new(),
++            }],
++            check: false,
++        };
++        let units = [
++            unit("A", vec![whole]),
++            unit("B", vec![edit("x.ts", 0, 0, "import y;\n")]),
++        ];
++        let merged = merge(&units, &base);
++        assert_eq!(merged.failed.len(), 2, "{:?}", texts(&merged));
++    }
++
++    // Review: every pair is compared, so N callbacks making the same edit
++    // to one shared file cost N*N/2 comparisons.
++    #[test]
++    fn review_timing_many_callbacks_making_the_same_edit() {
++        for n in [1_000usize, 4_000, 16_000] {
++            let units: Vec<Unit> = (0..n)
++                .map(|i| unit(&format!("c{i}"), vec![edit("x.ts", 0, 5, "let ")]))
++                .collect();
++            let start = std::time::Instant::now();
++            let merged = merge(&units, &base);
++            eprintln!(
++                "REVIEW_TIMING merge of {n} identical edits: {:?}",
++                start.elapsed()
++            );
++            assert!(merged.failed.is_empty());
++        }
++    }
+ }
