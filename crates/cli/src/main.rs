@@ -551,7 +551,11 @@ async fn run_cli() -> Result<()> {
         commands::telemetry::maybe_print_notice(invocation_opt_out);
     }
 
-    let storage = (!invocation_opt_out).then(TokenStorage::new).transpose()?;
+    // Nowhere to keep settings (no config folder): no saved opt-out, no
+    // telemetry id, nobody logged in. Commands that need a login say so.
+    let storage = (!invocation_opt_out)
+        .then(TokenStorage::new)
+        .and_then(|storage| storage.inspect_err(|error| log::debug!("{error:#}")).ok());
     let saved_opt_out = storage
         .as_ref()
         .map(TokenStorage::telemetry_disabled)

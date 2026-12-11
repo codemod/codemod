@@ -90,6 +90,43 @@ fn write(dir: &Path, path: &str, text: &str) {
     fs::write(full, text).unwrap();
 }
 
+/// With nowhere to keep login and settings (on a Windows runner,
+/// `dirs::config_dir()` gave none), a local `workflow run` still runs, as
+/// for someone not logged in.
+#[test]
+fn workflow_run_needs_no_config_folder() {
+    let fixture = Fixture::new();
+    fixture.package_file(
+        "workflow.ts",
+        r#"import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  await step("Rename", forEachFile({ include: "src/*.ts" }, (file) => {
+    if (file.text.includes("var ")) file.write(file.text.replaceAll("var ", "let "));
+  }));
+}
+"#,
+    );
+    // A file where the home folder should be: no config folder can be made
+    // under it (Windows takes its config folder from the system instead).
+    let home = fixture.store.path().join("home-is-a-file");
+    fs::write(&home, "").unwrap();
+    let package = fixture.package.path().to_str().unwrap();
+    let target = fixture.target.path().to_str().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_codemod"))
+        .args(["workflow", "run", "-w", package, "--target", target])
+        .args(["--no-interactive", "--allow-dirty"])
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", home.join("config"))
+        .env("CODEMOD_RUN_STORE_DIR", fixture.store.path())
+        .env("XDG_DATA_HOME", fixture.store.path())
+        .env("DISABLE_ANALYTICS", "true")
+        .env_remove("CODEMOD_V1")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", text(&output));
+    assert_eq!(fixture.read("src/a.ts"), "let a = 1;\n");
+}
+
 #[test]
 fn experimental_apis_are_noticed_once_and_do_not_pollute_data() {
     let fixture = Fixture::new();
