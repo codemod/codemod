@@ -1,0 +1,13 @@
+[
+  {
+    "data": [
+      {
+        "blocks": true,
+        "line": 7,
+        "rule": "get()",
+        "skipped": "per-request-verify"
+      }
+    ],
+    "file": "app.py"
+  }
+]

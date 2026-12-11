@@ -1,0 +1,13 @@
+[
+  {
+    "data": [
+      {
+        "blocks": true,
+        "line": 5,
+        "rule": "get()",
+        "skipped": "stream-outside-with"
+      }
+    ],
+    "file": "app.py"
+  }
+]

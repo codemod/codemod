@@ -1,0 +1,23 @@
+[
+  {
+    "data": [
+      {
+        "line": 7,
+        "rule": "requests.get()"
+      },
+      {
+        "line": 17,
+        "rule": "Session()"
+      },
+      {
+        "line": 9,
+        "rule": "requests.HTTPError"
+      },
+      {
+        "line": 11,
+        "rule": "requests.ConnectionError"
+      }
+    ],
+    "file": "app.py"
+  }
+]

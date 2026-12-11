@@ -1,0 +1,13 @@
+[
+  {
+    "data": [
+      {
+        "blocks": true,
+        "line": 8,
+        "rule": "e.response",
+        "skipped": "only-HTTPStatusError-has-a-response"
+      }
+    ],
+    "file": "app.py"
+  }
+]

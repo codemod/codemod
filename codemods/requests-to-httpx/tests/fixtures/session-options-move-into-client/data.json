@@ -1,0 +1,15 @@
+[
+  {
+    "data": [
+      {
+        "line": 11,
+        "rule": "Session.get()"
+      },
+      {
+        "line": 3,
+        "rule": "Session()"
+      }
+    ],
+    "file": "app.py"
+  }
+]

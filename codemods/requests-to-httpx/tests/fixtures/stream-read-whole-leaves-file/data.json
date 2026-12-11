@@ -1,0 +1,13 @@
+[
+  {
+    "data": [
+      {
+        "blocks": true,
+        "line": 6,
+        "rule": "stream=True",
+        "skipped": "stream-read-whole"
+      }
+    ],
+    "file": "app.py"
+  }
+]

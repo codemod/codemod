@@ -1,0 +1,31 @@
+[
+  {
+    "data": [
+      {
+        "line": 6,
+        "rule": "requests.get()"
+      },
+      {
+        "line": 8,
+        "rule": "requests.HTTPError"
+      },
+      {
+        "line": 10,
+        "rule": "requests.ConnectionError"
+      },
+      {
+        "line": 10,
+        "rule": "requests.Timeout"
+      },
+      {
+        "line": 12,
+        "rule": "requests.RequestException"
+      },
+      {
+        "line": 16,
+        "rule": "requests.JSONDecodeError"
+      }
+    ],
+    "file": "app.py"
+  }
+]

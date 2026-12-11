@@ -1,0 +1,19 @@
+[
+  {
+    "data": [
+      {
+        "blocks": true,
+        "line": 6,
+        "rule": ".apparent_encoding",
+        "skipped": "no-apparent-encoding"
+      },
+      {
+        "blocks": true,
+        "line": 7,
+        "rule": ".apparent_encoding",
+        "skipped": "no-apparent-encoding"
+      }
+    ],
+    "file": "app.py"
+  }
+]

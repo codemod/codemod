@@ -1,0 +1,31 @@
+[
+  {
+    "data": [
+      {
+        "line": 5,
+        "rule": "requests.get()"
+      },
+      {
+        "line": 12,
+        "rule": "requests.get()"
+      },
+      {
+        "line": 6,
+        "rule": ".ok"
+      },
+      {
+        "line": 8,
+        "rule": ".ok"
+      },
+      {
+        "line": 13,
+        "rule": ".ok"
+      },
+      {
+        "line": 13,
+        "rule": ".reason"
+      }
+    ],
+    "file": "app.py"
+  }
+]

@@ -1,0 +1,13 @@
+[
+  {
+    "data": [
+      {
+        "blocks": true,
+        "line": 2,
+        "rule": "responses",
+        "skipped": "test-double-for-requests"
+      }
+    ],
+    "file": "test_app.py"
+  }
+]

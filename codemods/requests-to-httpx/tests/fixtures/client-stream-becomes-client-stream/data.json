@@ -1,0 +1,23 @@
+[
+  {
+    "data": [
+      {
+        "line": 6,
+        "rule": "Session.get()"
+      },
+      {
+        "line": 6,
+        "rule": "stream=True"
+      },
+      {
+        "line": 5,
+        "rule": "Session()"
+      },
+      {
+        "line": 8,
+        "rule": ".iter_content()"
+      }
+    ],
+    "file": "app.py"
+  }
+]

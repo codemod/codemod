@@ -1,0 +1,19 @@
+[
+  {
+    "data": [
+      {
+        "blocks": true,
+        "line": 5,
+        "rule": "requests.adapters.HTTPAdapter",
+        "skipped": "no-httpx-equivalent"
+      },
+      {
+        "blocks": true,
+        "line": 5,
+        "rule": "Session.mount",
+        "skipped": "no-httpx-equivalent"
+      }
+    ],
+    "file": "app.py"
+  }
+]

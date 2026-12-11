@@ -1,0 +1,31 @@
+[
+  {
+    "data": [
+      {
+        "line": 5,
+        "rule": "requests.get()"
+      },
+      {
+        "line": 5,
+        "rule": "stream=True"
+      },
+      {
+        "line": 13,
+        "rule": "requests.get()"
+      },
+      {
+        "line": 13,
+        "rule": "stream=True"
+      },
+      {
+        "line": 8,
+        "rule": ".iter_content()"
+      },
+      {
+        "line": 14,
+        "rule": ".iter_lines()"
+      }
+    ],
+    "file": "app.py"
+  }
+]

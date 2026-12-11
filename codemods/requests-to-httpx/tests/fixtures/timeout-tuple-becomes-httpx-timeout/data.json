@@ -1,0 +1,23 @@
+[
+  {
+    "data": [
+      {
+        "line": 5,
+        "rule": "requests.get()"
+      },
+      {
+        "line": 5,
+        "rule": "timeout tuple"
+      },
+      {
+        "line": 12,
+        "rule": "requests.get()"
+      },
+      {
+        "line": 12,
+        "rule": "timeout pair in a variable"
+      }
+    ],
+    "file": "app.py"
+  }
+]

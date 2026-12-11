@@ -1,0 +1,13 @@
+[
+  {
+    "data": [
+      {
+        "blocks": true,
+        "line": 7,
+        "rule": "Session.verify",
+        "skipped": "client-option-set-later"
+      }
+    ],
+    "file": "app.py"
+  }
+]

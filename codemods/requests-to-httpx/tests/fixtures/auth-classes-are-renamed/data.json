@@ -1,0 +1,23 @@
+[
+  {
+    "data": [
+      {
+        "line": 6,
+        "rule": "requests.get()"
+      },
+      {
+        "line": 7,
+        "rule": "requests.get()"
+      },
+      {
+        "line": 6,
+        "rule": "requests.auth.HTTPBasicAuth"
+      },
+      {
+        "line": 7,
+        "rule": "requests.auth.HTTPDigestAuth"
+      }
+    ],
+    "file": "app.py"
+  }
+]

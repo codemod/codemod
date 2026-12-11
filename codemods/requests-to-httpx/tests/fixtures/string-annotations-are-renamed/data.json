@@ -1,0 +1,11 @@
+[
+  {
+    "data": [
+      {
+        "line": 5,
+        "rule": "requests.post()"
+      }
+    ],
+    "file": "app.py"
+  }
+]

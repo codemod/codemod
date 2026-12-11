@@ -1,0 +1,15 @@
+[
+  {
+    "data": [
+      {
+        "line": 5,
+        "rule": "requests.get()"
+      },
+      {
+        "line": 5,
+        "rule": "get() with a body"
+      }
+    ],
+    "file": "app.py"
+  }
+]

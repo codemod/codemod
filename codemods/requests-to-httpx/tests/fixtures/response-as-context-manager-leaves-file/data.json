@@ -1,0 +1,13 @@
+[
+  {
+    "data": [
+      {
+        "blocks": true,
+        "line": 5,
+        "rule": "get()",
+        "skipped": "response-as-context-manager"
+      }
+    ],
+    "file": "app.py"
+  }
+]

@@ -1,0 +1,27 @@
+[
+  {
+    "data": [
+      {
+        "line": 7,
+        "rule": "requests.post()"
+      },
+      {
+        "line": 7,
+        "rule": "data= raw body"
+      },
+      {
+        "line": 8,
+        "rule": "requests.post()"
+      },
+      {
+        "line": 8,
+        "rule": "data= raw body"
+      },
+      {
+        "line": 9,
+        "rule": "requests.post()"
+      }
+    ],
+    "file": "app.py"
+  }
+]

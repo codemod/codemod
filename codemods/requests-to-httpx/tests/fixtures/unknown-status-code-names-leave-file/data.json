@@ -1,0 +1,13 @@
+[
+  {
+    "data": [
+      {
+        "blocks": true,
+        "line": 5,
+        "rule": "requests.codes",
+        "skipped": "status-code-name-not-in-httpx"
+      }
+    ],
+    "file": "app.py"
+  }
+]

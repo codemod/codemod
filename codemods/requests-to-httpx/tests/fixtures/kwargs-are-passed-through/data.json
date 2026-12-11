@@ -1,0 +1,16 @@
+[
+  {
+    "data": [
+      {
+        "line": 5,
+        "rule": "requests.get()"
+      },
+      {
+        "line": 5,
+        "rule": "get()",
+        "skipped": "kwargs-passed-through"
+      }
+    ],
+    "file": "app.py"
+  }
+]

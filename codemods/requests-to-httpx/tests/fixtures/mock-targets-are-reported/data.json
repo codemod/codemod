@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "line": 7,
+        "rule": "mock target",
+        "skipped": "patches-requests"
+      }
+    ],
+    "file": "test_app.py"
+  }
+]

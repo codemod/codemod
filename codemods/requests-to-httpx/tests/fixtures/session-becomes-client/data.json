@@ -1,0 +1,27 @@
+[
+  {
+    "data": [
+      {
+        "line": 7,
+        "rule": "Session.get()"
+      },
+      {
+        "line": 17,
+        "rule": "Session.get()"
+      },
+      {
+        "line": 20,
+        "rule": "Session.head()"
+      },
+      {
+        "line": 5,
+        "rule": "Session()"
+      },
+      {
+        "line": 13,
+        "rule": "Session()"
+      }
+    ],
+    "file": "app.py"
+  }
+]

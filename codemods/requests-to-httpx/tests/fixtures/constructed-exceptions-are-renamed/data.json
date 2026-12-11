@@ -1,0 +1,15 @@
+[
+  {
+    "data": [
+      {
+        "line": 6,
+        "rule": "requests.Timeout"
+      },
+      {
+        "line": 12,
+        "rule": "requests.Timeout"
+      }
+    ],
+    "file": "app.py"
+  }
+]

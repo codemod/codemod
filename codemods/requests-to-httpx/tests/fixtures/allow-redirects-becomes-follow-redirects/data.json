@@ -1,0 +1,23 @@
+[
+  {
+    "data": [
+      {
+        "line": 5,
+        "rule": "requests.get()"
+      },
+      {
+        "line": 5,
+        "rule": "allow_redirects"
+      },
+      {
+        "line": 10,
+        "rule": "requests.head()"
+      },
+      {
+        "line": 10,
+        "rule": "allow_redirects"
+      }
+    ],
+    "file": "app.py"
+  }
+]
