@@ -14,6 +14,7 @@
     "schemas/*.json",
     "crates/codemod-sandbox/src/ast_edit/grammars/*.json",
     "crates/codemod-sandbox/tests/integration/semantic/fixtures/javascript/codemods/*/expected/**",
-    "crates/codemod-sandbox/tests/integration/semantic/fixtures/typescript/side_effect_barrel/src/leading.ts"
+    "crates/codemod-sandbox/tests/integration/semantic/fixtures/typescript/side_effect_barrel/src/leading.ts",
+    "codemods/*/tests/fixtures/**"
   ]
 }
