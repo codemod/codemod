@@ -230,17 +230,20 @@ pub async fn handler(
     {
         Ok(package) => package,
         Err(RegistryError::LegacyPackage { package }) => {
+            // `package` is the name the registry found: a bare name may have
+            // resolved to the official scope, so codemod 1.x gets the full one.
             info!("Package {package} is legacy, running npx codemod@legacy");
+            let shown = butterflow_core::registry::display_package_name(&package);
             progress(format!(
                 "{}",
-                style(format!("⚠️ Package {package} is legacy")).yellow()
+                style(format!("⚠️ Package {shown} is legacy")).yellow()
             ));
             progress(format!(
                 "{} 🏁 Running codemod: {}",
                 style("[2/2]").bold().dim(),
-                args.package,
+                shown,
             ));
-            return run_legacy_codemod(args, disable_analytics).await;
+            return run_legacy_codemod(args, &package, disable_analytics).await;
         }
         Err(e) => {
             let error_msg = format!("Registry error: {}", e);
@@ -260,7 +263,7 @@ pub async fn handler(
     progress(format!(
         "{} 🏁 Running codemod: {}",
         style("[2/2]").bold().dim(),
-        args.package,
+        shown_package_name(&args.package, &resolved_package),
     ));
 
     let target_path = args
@@ -763,13 +766,26 @@ pub async fn run_legacy_codemod_with_raw_args(raw_args: &[String]) -> Result<()>
     Ok(())
 }
 
-async fn run_legacy_codemod(args: &Command, disable_analytics: bool) -> Result<()> {
+/// What `Running codemod:` shows: the path for a local package, else the
+/// name the registry resolved, short for an official package.
+fn shown_package_name(
+    requested: &str,
+    resolved: &butterflow_core::registry::ResolvedPackage,
+) -> String {
+    if resolved.registry_metadata.is_none() {
+        requested.to_string()
+    } else {
+        butterflow_core::registry::display_package_spec(&resolved.spec)
+    }
+}
+
+async fn run_legacy_codemod(args: &Command, package: &str, disable_analytics: bool) -> Result<()> {
     // If dry-run mode, use JSON output and generate diffs ourselves
     if args.dry_run {
-        return run_legacy_codemod_with_diff(args, disable_analytics).await;
+        return run_legacy_codemod_with_diff(args, package, disable_analytics).await;
     }
 
-    let mut legacy_args = vec![args.package.clone()];
+    let mut legacy_args = vec![package.to_string()];
     if let Some(target_path) = args.target_path.as_ref() {
         legacy_args.push("--target".to_string());
         legacy_args.push(target_path.to_string_lossy().to_string());
@@ -787,8 +803,12 @@ async fn run_legacy_codemod(args: &Command, disable_analytics: bool) -> Result<(
 }
 
 /// Run legacy codemod in dry-run mode with diff output
-async fn run_legacy_codemod_with_diff(args: &Command, disable_analytics: bool) -> Result<()> {
-    let mut legacy_args = vec![args.package.clone()];
+async fn run_legacy_codemod_with_diff(
+    args: &Command,
+    package: &str,
+    disable_analytics: bool,
+) -> Result<()> {
+    let mut legacy_args = vec![package.to_string()];
     if let Some(target_path) = args.target_path.as_ref() {
         legacy_args.push("--target".to_string());
         legacy_args.push(target_path.to_string_lossy().to_string());

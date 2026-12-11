@@ -49,7 +49,7 @@ npx codemod workflow run -w my-codemod -t ./path/to/project
 npx codemod publish my-codemod
 
 # 5) Run it from the Registry
-npx codemod @codemod/my-codemod
+npx codemod my-codemod
 ```
 
 In an interactive terminal, bare `npx codemod` opens a launcher for creating a package or running one from the registry. In non-interactive contexts, it prints next steps and exits with status `1`.

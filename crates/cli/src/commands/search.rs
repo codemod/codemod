@@ -130,10 +130,12 @@ fn print_table(result: &RegistrySearchResponse, args: &Command) -> Result<()> {
         .packages
         .iter()
         .map(|package| {
-            let name = match &package.scope {
-                Some(scope) => format!("@{}/{}", scope, package.name),
-                None => package.name.clone(),
-            };
+            let name = table_package_name(package.scope.as_deref(), &package.name, |name| {
+                result
+                    .packages
+                    .iter()
+                    .any(|other| other.scope.is_none() && other.name == name)
+            });
 
             let downloads = format_number(package.download_count);
             let stars = format_number(package.star_count);
@@ -165,6 +167,28 @@ fn print_table(result: &RegistrySearchResponse, args: &Command) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// The table's name for a package: `pqc-audit` for `@codemod/pqc-audit`
+/// (what `codemod pqc-audit` runs), unless an unscoped package of that name
+/// is listed too. JSON and YAML output keep the full name.
+fn table_package_name(
+    scope: Option<&str>,
+    name: &str,
+    unscoped_listed: impl Fn(&str) -> bool,
+) -> String {
+    match scope {
+        Some(scope) => {
+            let scope = scope.trim_start_matches('@');
+            let official = butterflow_core::registry::OFFICIAL_SCOPE.trim_start_matches('@');
+            if scope == official && !unscoped_listed(name) {
+                name.to_string()
+            } else {
+                format!("@{scope}/{name}")
+            }
+        }
+        None => name.to_string(),
+    }
 }
 
 fn build_search_output(result: &RegistrySearchResponse) -> SearchResponseOutput<'_> {
@@ -204,6 +228,32 @@ fn format_suffix(num: u32, divisor: f64, suffix: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn table_shows_official_packages_by_their_short_name() {
+        let none = |_: &str| false;
+        assert_eq!(
+            super::table_package_name(Some("codemod"), "pqc-audit", none),
+            "pqc-audit"
+        );
+        assert_eq!(
+            super::table_package_name(Some("@codemod"), "pqc-audit", none),
+            "pqc-audit"
+        );
+        assert_eq!(
+            super::table_package_name(Some("acme"), "pqc-audit", none),
+            "@acme/pqc-audit"
+        );
+        assert_eq!(
+            super::table_package_name(None, "pqc-audit", none),
+            "pqc-audit"
+        );
+        // Both listed: the official one keeps its scope so the rows differ.
+        assert_eq!(
+            super::table_package_name(Some("codemod"), "pqc-audit", |name| name == "pqc-audit"),
+            "@codemod/pqc-audit"
+        );
+    }
+
     use super::*;
     use crate::suitability::{RegistryPackageOrganization, RegistryPackageOwner};
 
