@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [2.2.2] - Unreleased
 
+- *(semantic)* Python `entryPoints` recognizes Flask routes when the framework is defined in the workspace, as well as when it's installed.
+
 - *(semantic)* Python `callGraph` can resolve a method on a later base of an annotated proxy type, even with a mixin listed first.
 
 - *(semantic)* Python `dataflow().sources` includes possible local reassignments inside `if` branches, alongside a parameter or earlier binding.
