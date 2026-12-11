@@ -1,0 +1,11 @@
+# 2026-12-11T22:31:47Z codemod 2.2.0 target=/home/user/wide/targets/serde commit=0233d417233589e5429d6235cacdb93d738d543a
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/serde --param spec=@specs/serde-x.json --no-interactive --allow-dirty --disable-analytics
+Run 28ec2ad7-b29f-4167-99d8-96ba5eb6b9bc
+▸ point queries
+✓ point queries (21.0s)
+Q {"id":"q8","api":"uses","at":"serde_derive/src/ser.rs:26 body","node":"serde_derive/src/ser.rs:26:9 <identifier>","ans":["reference/read name=body serde_derive/src/ser.rs:40:22 body","reference/read name=body serde_derive/src/ser.rs:53:22 body"],"ms":11835}
+Q {"id":"x1","api":"callers","at":"serde/src/private/ser.rs:165 serialize_str","node":"serde/src/private/ser.rs:165:8 <identifier>","fn":"serde/src/private/ser.rs:165:5 serialize_str","count":5,"ans":["type serialize @serde/src/private/ser.rs:471:9 site=serde/src/private/ser.rs:488:43 serializer.serialize_str(s)","type serialize @serde_core/src/ser/impls.rs:42:5 site=serde_core/src/ser/impls.rs:46:9 serializer.serialize_str(self)","type serialize @serde_core/src/ser/impls.rs:54:5 site=serde_core/src/ser/impls.rs:58:9 serializer.serialize_str(self)","type serialize @serde_core/src/ser/impls.rs:806:5 site=serde_core/src/ser/impls.rs:821:13 serializer.serialize_str(buf)","type collect_str @serde_core/src/ser/mod.rs:1373:5 site=serde_core/src/ser/mod.rs:1377:9 self.serialize_str(&value.to_string())"],"ms":18864}
+Q {"id":"x2","api":"callers","at":"serde/src/private/ser.rs:626 serialize_str","node":"serde/src/private/ser.rs:626:12 <identifier>","fn":"serde/src/private/ser.rs:626:9 serialize_str","count":5,"ans":["type serialize @serde/src/private/ser.rs:471:9 site=serde/src/private/ser.rs:488:43 serializer.serialize_str(s)","type serialize @serde_core/src/ser/impls.rs:42:5 site=serde_core/src/ser/impls.rs:46:9 serializer.serialize_str(self)","type serialize @serde_core/src/ser/impls.rs:54:5 site=serde_core/src/ser/impls.rs:58:9 serializer.serialize_str(self)","type serialize @serde_core/src/ser/impls.rs:806:5 site=serde_core/src/ser/impls.rs:821:13 serializer.serialize_str(buf)","type collect_str @serde_core/src/ser/mod.rs:1373:5 site=serde_core/src/ser/mod.rs:1377:9 self.serialize_str(&value.to_string())"],"ms":2}
+TIMING {"queriesMs":21027,"entryMs":0,"totalMs":21027}
+Done
+# WALL 21.129183458 s  EXIT 0

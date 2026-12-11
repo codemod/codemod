@@ -1,0 +1,14 @@
+# 2026-12-11T22:51:35Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-join-call-capture commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-join-call-capture --param spec=@specs/fx-py-join-call-capture.json --no-interactive --allow-dirty --disable-analytics
+Run bf66a41c-9012-4a2e-9f3a-16b14993afe7
+▸ point queries
+✓ point queries (0.0s)
+▸ join
+Experimental: symbols(lang).definition may change in a minor release.
+✓ join (0.0s)
+JOIN {"from":2,"edges":2,"ms":35}
+J app.py:14 call -> app.py:6 function_definition def handler(request): return Resp("ok")
+J app.py:22 call -> app.py:2 function_definition def __init__(self, body): self.body = body
+TIMING {"queriesMs":30,"entryMs":0,"totalMs":73}
+Done
+# WALL .085909986 s  EXIT 0

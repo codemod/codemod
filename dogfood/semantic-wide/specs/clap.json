@@ -1,0 +1,12 @@
+{"lang":"rust","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"clap_builder/src/builder/command.rs","line":4346,"name":"_do_parse"},
+{"id":"q2","api":"callees","file":"clap_builder/src/builder/command.rs","line":4346,"name":"_do_parse"},
+{"id":"q3","api":"refs","file":"clap_builder/src/parser/matches/arg_matches.rs","line":118,"name":"get_one"},
+{"id":"q4","api":"def","file":"examples/git.rs","line":8,"name":"new"},
+{"id":"q5","api":"entry","file":"clap_builder/src/builder/command.rs","line":663,"name":"get_matches"},
+{"id":"q6","api":"entry","file":"examples/git.rs","line":109,"name":"main"},
+{"id":"q7","api":"uses","file":"clap_builder/src/builder/command.rs","line":4357,"name":"matcher"},
+{"id":"q8","api":"sources","file":"clap_builder/src/builder/command.rs","line":4372,"name":"global_arg_vec"},
+{"id":"q9","api":"callers","file":"clap_builder/src/builder/arg.rs","line":122,"name":"new"},
+{"id":"q10","api":"callers","file":"clap_builder/src/derive.rs","line":31,"name":"parse"}
+]}

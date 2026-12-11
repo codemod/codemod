@@ -1,0 +1,12 @@
+{"lang":"rust","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/bin/bat/main.rs","line":315,"name":"run_controller"},
+{"id":"q2","api":"callees","file":"src/bin/bat/main.rs","line":315,"name":"run_controller"},
+{"id":"q3","api":"callers","file":"src/syntax_mapping/builtin.rs","line":156,"name":"build_matcher_fixed"},
+{"id":"q4","api":"def","file":"src/bin/bat/main.rs","line":323,"name":"new"},
+{"id":"q5","api":"entry","file":"src/controller.rs","line":39,"name":"run"},
+{"id":"q6","api":"entry","file":"src/bin/bat/main.rs","line":500,"name":"main"},
+{"id":"q7","api":"uses","file":"src/bin/bat/main.rs","line":321,"name":"assets"},
+{"id":"q8","api":"sources","file":"src/controller.rs","line":91,"name":"output_type_opt"},
+{"id":"q9","api":"refs","file":"src/pretty_printer.rs","line":292,"name":"print"},
+{"id":"q10","api":"callers","file":"src/controller.rs","line":47,"name":"run_with_error_handler"}
+]}

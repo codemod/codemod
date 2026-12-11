@@ -1,0 +1,41 @@
+{
+"lang": "python",
+"entry": false,
+"queries": [
+{
+"id": "callees_with_comment",
+"api": "callees",
+"file": "app.py",
+"line": 4,
+"name": "with_comment"
+},
+{
+"id": "callees_without_comment",
+"api": "callees",
+"file": "app.py",
+"line": 8,
+"name": "without_comment"
+},
+{
+"id": "callees_plain_ann_comment",
+"api": "callees",
+"file": "app.py",
+"line": 12,
+"name": "plain_ann_comment"
+},
+{
+"id": "callers_helper",
+"api": "callers",
+"file": "app.py",
+"line": 16,
+"name": "helper"
+},
+{
+"id": "callees_param_ann_comment",
+"api": "callees",
+"file": "app.py",
+"line": 20,
+"name": "with_param_ann"
+}
+]
+}

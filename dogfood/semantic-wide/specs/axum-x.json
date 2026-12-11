@@ -1,0 +1,1 @@
+{"lang":"rust","queries":[{"id":"d1","api":"def","file":"axum/src/extract/connect_info.rs","line":318,"name":"handler"},{"id":"d2","api":"def","file":"axum/src/extension.rs","line":222,"name":"requires_foo"},{"id":"d3","api":"def","file":"axum/src/routing/tests/mod.rs","line":64,"name":"root"}]}

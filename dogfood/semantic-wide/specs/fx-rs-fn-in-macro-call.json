@@ -1,0 +1,7 @@
+{"lang":"rust","entry":true,"queries":[
+{"id":"callers_inside","api":"callers","file":"src/lib.rs","line":6,"name":"inside"},
+{"id":"callers_helper","api":"callers","file":"src/lib.rs","line":11,"name":"helper"},
+{"id":"callees_outside","api":"callees","file":"src/lib.rs","line":15,"name":"outside"},
+{"id":"refs_inside","api":"refs","file":"src/lib.rs","line":6,"name":"inside"},
+{"id":"entry_helper","api":"entry","file":"src/lib.rs","line":11,"name":"helper"}
+]}

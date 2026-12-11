@@ -1,0 +1,211 @@
+# 2026-12-11T22:55:56Z codemod 2.2.0 target=/home/user/wide/targets/flask commit=49943b5a94413a530761350f04e896f76e8d620e
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/flask --param spec=@specs/flask.json --no-interactive --allow-dirty --disable-analytics
+Run 3fb05fc3-60b7-4f7b-828f-a4cbfeab6bfa
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (0.2s)
+Q {"id":"q1","api":"callees","at":"src/flask/app.py:1023 full_dispatch_request","node":"src/flask/app.py:1023:9 <identifier>","fn":"src/flask/app.py:1023:5 full_dispatch_request","count":5,"ans":["callback ensure_sync @src/flask/app.py:1108:5 site=src/flask/app.py:1048:13 request_started.send(self, _async_wrapper=self.ensure_sync)","method preprocess_request @src/flask/app.py:1409:5 site=src/flask/app.py:1049:18 self.preprocess_request(ctx)","method dispatch_request @src/flask/app.py:993:5 site=src/flask/app.py:1051:22 self.dispatch_request(ctx)","method handle_user_exception @src/flask/app.py:880:5 site=src/flask/app.py:1053:18 self.handle_user_exception(ctx, e)","method finalize_request @src/flask/app.py:1056:5 site=src/flask/app.py:1054:16 self.finalize_request(ctx, rv)"],"ms":12}
+Q {"id":"q10","api":"def","at":"examples/tutorial/flaskr/auth.py:53 request","node":"examples/tutorial/flaskr/auth.py:53:8 <identifier>","ans":["src/flask/globals.py:57:1 kind=external name=src/flask/globals.py:57:1 request export=null | request"],"ms":1}
+Q {"id":"q2","api":"callers","at":"src/flask/app.py:1145 url_for","node":"src/flask/app.py:1145:9 <identifier>","fn":"src/flask/app.py:1145:5 url_for","count":2,"ans":["callback create_jinja_environment @src/flask/app.py:467:5 site=src/flask/app.py:493:9 rv.globals.update( url_for=self.url_for, get_flashed_messages=get_flas","method url_for @src/flask/helpers.py:200:1 site=src/flask/helpers.py:244:12 current_app.url_for( endpoint, _anchor=_anchor, _method=_method, _sche"],"ms":191}
+Q {"id":"q3","api":"refs","at":"src/flask/globals.py:44 current_app","node":"src/flask/globals.py:44:1 <identifier>","count":63,"ans":["src/flask/cli.py:23:22 current_app","src/flask/cli.py:396:16 current_app","src/flask/cli.py:631:16 current_app","src/flask/cli.py:631:31 current_app","src/flask/cli.py:1012:17 current_app","src/flask/cli.py:1013:22 current_app","src/flask/cli.py:1024:16 current_app","src/flask/cli.py:1062:18 current_app","src/flask/cli.py:1069:21 current_app","src/flask/json/__init__.py:6:23 current_app","src/flask/json/__init__.py:40:8 current_app","src/flask/json/__init__.py:41:16 current_app","src/flask/json/__init__.py:70:8 current_app","src/flask/json/__init__.py:71:9 current_app","src/flask/json/__init__.py:102:8 current_app","src/flask/json/__init__.py:103:16 current_app","src/flask/json/__init__.py:132:8 current_app","src/flask/json/__init__.py:133:16 current_app","src/flask/json/__init__.py:170:12 current_app","tests/test_cli.py:291:21 current_app","tests/test_cli.py:298:20 current_app","tests/test_cli.py:310:20 current_app","tests/test_cli.py:326:20 current_app","tests/test_cli.py:334:20 current_app","tests/test_cli.py:357:20 current_app","tests/test_cli.py:377:24 current_app","tests/test_cli.py:391:20 current_app","src/flask/globals.py:44:1 current_app","examples/tutorial/flaskr/db.py:16:13 current_app","examples/tutorial/flaskr/db.py:37:10 current_app","tests/test_appctx.py:34:22 current_app","tests/test_appctx.py:35:22 current_app","tests/test_appctx.py:40:22 current_app","tests/test_appctx.py:41:22 current_app","tests/test_appctx.py:208:29 current_app","tests/test_appctx.py:211:22 current_app","src/flask/blueprints.py:8:22 current_app","src/flask/blueprints.py:72:17 current_app","src/flask/helpers.py:19:22 current_app","src/flask/helpers.py:194:16 current_app","src/flask/helpers.py:197:12 current_app","src/flask/helpers.py:244:12 current_app","src/flask/helpers.py:323:20 current_app","src/flask/helpers.py:351:11 current_app","src/flask/views.py:6:22 current_app","src/flask/views.py:110:24 current_app","src/flask/views.py:116:24 current_app","src/flask/views.py:191:16 current_app","tests/test_reqctx.py:160:26 current_app","tests/test_reqctx.py:198:22 current_app","src/flask/wrappers.py:11:22 current_app","src/flask/wrappers.py:83:16 current_app","src/flask/wrappers.py:86:16 current_app","src/flask/wrappers.py:110:16 current_app","src/flask/wrappers.py:113:16 current_app","src/flask/wrappers.py:137:16 current_app","src/flask/wrappers.py:140:16 current_app","src/flask/wrappers.py:203:13 current_app","src/flask/wrappers.py:204:17 current_app","src/flask/wrappers.py:216:16 current_app","src/flask/wrappers.py:216:32 current_app","src/flask/wrappers.py:251:12 current_app","src/flask/wrappers.py:252:20 current_app"],"ms":104}
+Q {"id":"q4","api":"def","at":"examples/tutorial/flaskr/auth.py:56 get_db","node":"examples/tutorial/flaskr/auth.py:56:14 <identifier>","ans":["examples/tutorial/flaskr/db.py:9:5 kind=external name=examples/tutorial/flaskr/db.py:9:5 get_db export=null | get_db"],"ms":55}
+Q {"id":"q5","api":"entry","at":"src/flask/helpers.py:200 url_for","node":"src/flask/helpers.py:200:5 <identifier>","fn":"src/flask/helpers.py:200:1 url_for","ans":null,"ms":158}
+Q {"id":"q6","api":"entry","at":"examples/tutorial/flaskr/auth.py:47 register","node":"examples/tutorial/flaskr/auth.py:47:5 <identifier>","fn":"examples/tutorial/flaskr/auth.py:47:1 register","ans":[{"kind":"http","label":"GET /auth/register"},{"kind":"http","label":"POST /auth/register"}],"ms":108}
+Q {"id":"q7","api":"reach","at":"examples/tutorial/flaskr/auth.py:54 request.form[\"username\"]","node":"examples/tutorial/flaskr/auth.py:54:20 <subscript>","count":18,"ans":["call/argument examples/tutorial/flaskr/auth.py:66:17 db.execute( \"INSERT INTO user (username, password) VALUES (?, ?)\", (us","call/argument examples/tutorial/flaskr/auth.py:79:9 flash(error)","call/argument src/flask/helpers.py:352:5 message_flashed.send( app, _async_wrapper=app.ensure_sync, message=mes","call/argument src/flask/helpers.py:349:5 flashes.append((category, message))"],"ms":5}
+Q {"id":"q8","api":"sources","at":"examples/tutorial/flaskr/auth.py:68 password","node":"examples/tutorial/flaskr/auth.py:68:55 <identifier>","ans":["variable/read name=password examples/tutorial/flaskr/auth.py:55:9 password"],"ms":1}
+Q {"id":"q9","api":"callers","at":"src/flask/app.py:1267 make_response","node":"src/flask/app.py:1267:9 <identifier>","fn":"src/flask/app.py:1267:5 make_response","count":2,"ans":["method finalize_request @src/flask/app.py:1056:5 site=src/flask/app.py:1078:20 self.make_response(rv)","method make_response @src/flask/helpers.py:151:1 site=src/flask/helpers.py:197:12 current_app.make_response(args)"],"ms":2}
+▸ entry points
+✓ entry points (0.1s)
+ENTRY {"size":176,"byKind":{"http":125,"task":3,"hook":48,"cli":14,"main":2,"script":1},"ms":55}
+E examples/celery/src/task_app/__init__.py:20 index http:GET /
+E examples/celery/src/task_app/tasks.py:8 add task:task_app.tasks.add
+E examples/celery/src/task_app/tasks.py:13 block task:task_app.tasks.block
+E examples/celery/src/task_app/tasks.py:18 process task:task_app.tasks.process
+E examples/celery/src/task_app/views.py:11 result http:GET /tasks/result/<id>
+E examples/celery/src/task_app/views.py:22 add http:POST /tasks/add
+E examples/celery/src/task_app/views.py:30 block http:POST /tasks/block
+E examples/celery/src/task_app/views.py:36 process http:POST /tasks/process
+E examples/javascript/js_example/views.py:10 index http:GET /,http:GET /<any(xhr, jquery, fetch):js>
+E examples/javascript/js_example/views.py:15 add http:POST /add
+E examples/tutorial/flaskr/__init__.py:27 hello http:GET /hello
+E examples/tutorial/flaskr/auth.py:33 load_logged_in_user hook:before_app_request
+E examples/tutorial/flaskr/auth.py:47 register http:GET /auth/register,http:POST /auth/register
+E examples/tutorial/flaskr/auth.py:85 login http:GET /auth/login,http:POST /auth/login
+E examples/tutorial/flaskr/auth.py:113 logout http:GET /auth/logout
+E examples/tutorial/flaskr/blog.py:17 index http:GET /
+E examples/tutorial/flaskr/blog.py:62 create http:GET /create,http:POST /create
+E examples/tutorial/flaskr/blog.py:88 update http:GET /<int:id>/update,http:POST /<int:id>/update
+E examples/tutorial/flaskr/blog.py:115 delete http:POST /<int:id>/delete
+E examples/tutorial/flaskr/db.py:42 init_db_command cli:click init-db
+E src/flask/cli.py:934 run_command cli:click run
+E src/flask/cli.py:1000 shell_command cli:click shell
+E src/flask/cli.py:1060 routes_command cli:click routes
+E src/flask/cli.py:1121 main main:python -m flask,main:python -m flask.cli,script:flask
+E src/flask/views.py:182 dispatch_request http:path /methodview
+E tests/test_apps/blueprintapp/apps/admin/__init__.py:14 index http:GET /admin/
+E tests/test_apps/blueprintapp/apps/admin/__init__.py:19 index2 http:GET /admin/index2
+E tests/test_apps/blueprintapp/apps/frontend/__init__.py:8 index http:GET /
+E tests/test_apps/blueprintapp/apps/frontend/__init__.py:13 missing_template http:GET /missing
+E tests/test_apps/helloworld/hello.py:7 hello http:GET /
+E tests/test_async.py:25 dispatch_request http:path /view
+E tests/test_async.py:31 get http:GET /methodview
+E tests/test_async.py:35 post http:POST /methodview
+E tests/test_async.py:46 index http:GET /,http:GET /home,http:POST /,http:POST /home
+E tests/test_async.py:51 handle hook:errorhandler AppError
+E tests/test_async.py:55 error http:GET /error
+E tests/test_async.py:61 bp_index http:GET /bp/,http:POST /bp/
+E tests/test_async.py:66 bp_handle hook:errorhandler BlueprintError
+E tests/test_async.py:70 bp_error http:GET /bp/error
+E tests/test_async.py:106 index http:GET /
+E tests/test_async.py:110 before hook:before_request
+E tests/test_async.py:115 after hook:after_request
+E tests/test_async.py:123 bp_index http:GET /bp/
+E tests/test_async.py:127 bp_before hook:before_request
+E tests/test_async.py:132 bp_after hook:after_request
+E tests/test_basic.py:1243 from_none http:GET /none
+E tests/test_basic.py:1247 from_small_tuple http:GET /small_tuple
+E tests/test_basic.py:1251 from_large_tuple http:GET /large_tuple
+E tests/test_basic.py:1255 from_bad_type http:GET /bad_type
+E tests/test_basic.py:1259 from_bad_wsgi http:GET /bad_wsgi
+E tests/test_basic.py:1484 catch_all http:GET /<path:path>
+E tests/test_basic.py:1545 index http:GET /
+E tests/test_basic.py:1570 index http:GET /
+E tests/test_basic.py:1574 subdomain http:GET /
+E tests/test_basic.py:1682 view http:GET /<page>
+E tests/test_basic.py:1789 normal_index http:GET /
+E tests/test_basic.py:1793 test_index http:GET /
+E tests/test_basic.py:1809 index http:GET /
+E tests/test_basic.py:1822 index http:GET /
+E tests/test_basic.py:1836 index http:GET /
+E tests/test_blueprints.py:13 frontend_forbidden hook:errorhandler 403
+E tests/test_blueprints.py:17 frontend_no http:GET /frontend-no
+E tests/test_blueprints.py:21 backend_forbidden hook:errorhandler 403
+E tests/test_blueprints.py:25 backend_no http:GET /backend-no
+E tests/test_blueprints.py:29 sideend_no http:GET /what-is-a-sideend
+E tests/test_blueprints.py:55 my_decorator_exception_handler hook:errorhandler MyDecoratorException
+E tests/test_blueprints.py:66 blue_deco_test http:GET /decorator
+E tests/test_blueprints.py:70 blue_func_test http:GET /function
+E tests/test_blueprints.py:83 forbidden_handler hook:app_errorhandler 403
+E tests/test_blueprints.py:93 bp_forbidden http:GET /nope
+E tests/test_blueprints.py:123 index http:GET /<prefix>/<rule>
+E tests/test_blueprints.py:134 foo http:GET /foo
+E tests/test_blueprints.py:138 bar http:GET /bar
+E tests/test_blueprints.py:162 index http:GET /<lang_code>/
+E tests/test_blueprints.py:166 about http:GET /<lang_code>/about
+E tests/test_blueprints.py:260 index http:GET /test/
+E tests/test_blueprints.py:274 something http:GET /,http:GET /page/<int:page>
+E tests/test_blueprints.py:287 foo http:GET /foo
+E tests/test_blueprints.py:291 foo_bar http:GET /bar
+E tests/test_blueprints.py:295 foo_bar_foo http:GET /bar/123
+E tests/test_blueprints.py:299 bar_foo http:GET /bar/foo
+E tests/test_blueprints.py:324 view http:GET /
+E tests/test_blueprints.py:686 answer_context_processor hook:context_processor
+E tests/test_blueprints.py:691 bp_page http:GET /bp
+E tests/test_blueprints.py:770 before_bp hook:before_request
+E tests/test_blueprints.py:774 after_bp hook:after_request
+E tests/test_blueprints.py:780 teardown_bp hook:teardown_request
+E tests/test_blueprints.py:785 bp_endpoint http:GET /bp
+E tests/test_blueprints.py:801 before_app hook:before_app_request
+E tests/test_blueprints.py:805 after_app hook:after_app_request
+E tests/test_blueprints.py:868 forbidden hook:errorhandler 403
+E tests/test_blueprints.py:872 parent_index http:GET /
+E tests/test_blueprints.py:876 parent_no http:GET /no
+E tests/test_blueprints.py:880 child_index http:GET /child/
+E tests/test_blueprints.py:884 child_no http:GET /child/no
+E tests/test_blueprints.py:888 grandchild_forbidden hook:errorhandler 403
+E tests/test_blueprints.py:892 grandchild_index http:GET /child/grandchild/
+E tests/test_blueprints.py:896 grandchild_no http:GET /child/grandchild/no
+E tests/test_blueprints.py:936 parent_before1 hook:before_request
+E tests/test_blueprints.py:940 parent_teardown1 hook:teardown_request
+E tests/test_blueprints.py:944 parent_before2 hook:before_request
+E tests/test_blueprints.py:948 parent_teardown2 hook:teardown_request
+E tests/test_blueprints.py:952 parent_ctx hook:context_processor
+E tests/test_blueprints.py:956 child_before1 hook:before_request
+E tests/test_blueprints.py:960 child_teardown1 hook:teardown_request
+E tests/test_blueprints.py:964 child_before2 hook:before_request
+E tests/test_blueprints.py:968 child_teardown2 hook:teardown_request
+E tests/test_blueprints.py:972 child_ctx hook:context_processor
+E tests/test_blueprints.py:976 a http:GET /a
+E tests/test_blueprints.py:980 b http:GET /b
+E tests/test_blueprints.py:1012 index http:GET /<parent_init>/<child_registration>/
+E tests/test_blueprints.py:1031 index http:GET /child/
+E tests/test_blueprints.py:1050 index http:GET /
+E tests/test_blueprints.py:1091 index http:GET /
+E tests/test_blueprints.py:1095 error http:GET /error
+E tests/test_blueprints.py:1099 forbidden hook:errorhandler 403
+E tests/test_blueprints.py:1103 index2 http:GET /a/
+E tests/test_cli.py:309 testcmd cli:click testcmd
+E tests/test_cli.py:321 cli cli:click cli
+E tests/test_cli.py:325 test cli:click cli test
+E tests/test_cli.py:329 subgroup cli:click cli subgroup
+E tests/test_cli.py:333 test2 cli:click cli subgroup test2
+E tests/test_cli.py:352 cli cli:click cli
+E tests/test_cli.py:356 test cli:click cli test
+E tests/test_cli.py:372 cli cli:click cli
+E tests/test_cli.py:376 test cli:click cli test
+E tests/test_cli.py:390 show cli:click cli flask show
+E tests/test_reqctx.py:191 index http:GET /
+E tests/test_reqctx.py:218 set http:POST /set
+E tests/test_reqctx.py:223 get http:GET /get
+E tests/test_reqctx.py:228 set_dynamic_cookie http:POST /set_dynamic_cookie
+E tests/test_reqctx.py:233 get_dynamic_cookie http:GET /get_dynamic_cookie
+E tests/test_session_interface.py:24 index http:GET /
+E tests/test_signals.py:29 index http:GET /
+E tests/test_signals.py:62 before_request_handler hook:before_request
+E tests/test_signals.py:66 after_request_handler hook:after_request
+E tests/test_signals.py:72 index http:GET /
+E tests/test_signals.py:100 index http:GET /
+E tests/test_subclassing.py:15 index http:GET /
+E tests/test_templating.py:415 index http:GET /
+E tests/test_testing.py:125 index http:GET /
+E tests/test_testing.py:310 view http:GET /
+E tests/test_user_error_handler.py:140 bp_exception_handler hook:errorhandler 500
+E tests/test_user_error_handler.py:144 bp_test http:GET /error
+E tests/test_user_error_handler.py:167 bp_exception_handler hook:errorhandler HTTPException
+E tests/test_user_error_handler.py:173 bp_forbidden_handler hook:errorhandler Forbidden
+E tests/test_user_error_handler.py:178 bp_registered_test http:GET /bp/undefined
+E tests/test_user_error_handler.py:182 bp_forbidden_test http:GET /bp/forbidden
+E tests/test_user_error_handler.py:188 catchall_exception_handler hook:errorhandler HTTPException
+E tests/test_user_error_handler.py:194 catchall_forbidden_handler hook:errorhandler Forbidden
+E tests/test_user_error_handler.py:199 forbidden http:GET /forbidden
+E tests/test_user_error_handler.py:203 slash http:GET /slash/
+E tests/type_check/typing_app_decorators.py:10 after_sync hook:after_request
+E tests/type_check/typing_app_decorators.py:15 after_async hook:after_request
+E tests/type_check/typing_app_decorators.py:20 before_sync hook:before_request
+E tests/type_check/typing_app_decorators.py:24 before_async hook:before_request
+E tests/type_check/typing_error_handler.py:16 handle_400 hook:errorhandler 400,hook:errorhandler BadRequest,hook:errorhandler HTTPStatus.BAD_REQUEST
+E tests/type_check/typing_error_handler.py:21 handle_custom hook:errorhandler ValueError
+E tests/type_check/typing_error_handler.py:26 handle_accept_base hook:errorhandler ValueError
+E tests/type_check/typing_error_handler.py:32 handle_multiple hook:errorhandler 404,hook:errorhandler BadRequest
+E tests/type_check/typing_route.py:17 hello_str http:GET /str
+E tests/type_check/typing_route.py:22 hello_bytes http:GET /bytes
+E tests/type_check/typing_route.py:27 hello_json http:GET /json
+E tests/type_check/typing_route.py:32 hello_json_dict http:GET /json/dict
+E tests/type_check/typing_route.py:37 hello_json_list http:GET /json/dict
+E tests/type_check/typing_route.py:46 typed_dict http:GET /typed-dict
+E tests/type_check/typing_route.py:51 hello_generator http:GET /generator
+E tests/type_check/typing_route.py:60 hello_generator_expression http:GET /generator-expression
+E tests/type_check/typing_route.py:65 hello_iterator http:GET /iterator
+E tests/type_check/typing_route.py:71 tuple_status http:GET /status,http:GET /status/<int:code>
+E tests/type_check/typing_route.py:76 tuple_status_enum http:GET /status-enum
+E tests/type_check/typing_route.py:81 tuple_headers http:GET /headers
+E tests/type_check/typing_route.py:87 return_template http:GET /template,http:GET /template/<name>
+E tests/type_check/typing_route.py:92 return_template_stream http:GET /template
+E tests/type_check/typing_route.py:97 async_route http:GET /async
+E tests/type_check/typing_route.py:105 dispatch_request http:path /about
+▸ join
+✓ join (0.2s)
+JOIN {"from":9,"edges":9,"ms":152}
+J examples/celery/src/task_app/__init__.py:25 call -> examples/celery/src/task_app/views.py:7 assignment bp = Blueprint("tasks", __name__, url_prefix="/tas
+J examples/tutorial/flaskr/__init__.py:39 call -> examples/tutorial/flaskr/auth.py:16 assignment bp = Blueprint("auth", __name__, url_prefix="/auth
+J examples/tutorial/flaskr/__init__.py:40 call -> examples/tutorial/flaskr/blog.py:13 assignment bp = Blueprint("blog", __name__)
+J tests/test_apps/blueprintapp/__init__.py:8 call -> tests/test_apps/blueprintapp/apps/admin/__init__.py:4 assignment admin = Blueprint( "admin", __name__, url_prefix="
+J tests/test_apps/blueprintapp/__init__.py:9 call -> tests/test_apps/blueprintapp/apps/frontend/__init__.py:4 assignment frontend = Blueprint("frontend", __name__, templat
+J tests/test_cli.py:672 call -> tests/test_cli.py:651 assignment custom = Blueprint("custom", __name__, cli_group="
+J tests/test_cli.py:673 call -> tests/test_cli.py:652 assignment nested = Blueprint("nested", __name__)
+J tests/test_cli.py:674 call -> tests/test_cli.py:653 assignment merged = Blueprint("merged", __name__, cli_group=N
+J tests/test_cli.py:695 call -> tests/test_cli.py:694 assignment bp = Blueprint("blue", __name__, cli_group="blue")
+TIMING {"queriesMs":280,"entryMs":64,"totalMs":511}
+Done
+# WALL .529361999 s  EXIT 0

@@ -1,0 +1,17 @@
+# 2026-12-11T22:24:49Z codemod 2.2.0 target=/home/user/wide/targets/fx/rs-proc-macro commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/rs-proc-macro --param spec=@specs/fx-rs-proc-macro.json --no-interactive --allow-dirty --disable-analytics
+Run 575639f7-2417-438b-829f-20557c0342bb
+▸ point queries
+✓ point queries (3.5s)
+Q {"id":"derive","api":"entry","at":"gen/src/lib.rs:9 derive_greet","node":"gen/src/lib.rs:9:8 <identifier>","fn":"gen/src/lib.rs:9:1 derive_greet","ans":[{"kind":"export","label":"gen::derive_greet"}],"ms":2938}
+Q {"id":"greet","api":"callers","at":"app/src/main.rs:4 greet","node":"app/src/main.rs:4:8 <identifier>","fn":"app/src/main.rs:4:5 greet","count":0,"ans":[],"ms":0}
+Q {"id":"helper","api":"callers","at":"app/src/main.rs:12 helper","node":"app/src/main.rs:12:8 <identifier>","fn":"app/src/main.rs:12:1 helper","count":1,"ans":["direct main @app/src/main.rs:16:1 site=app/src/main.rs:18:13 helper()"],"ms":2940}
+▸ entry points
+✓ entry points (3.5s)
+ENTRY {"size":3,"byKind":{"main":1,"export":2},"ms":3183}
+E app/src/main.rs:16 main main:app main
+E gen/src/lib.rs:4 include_hidden export:gen::include_hidden
+E gen/src/lib.rs:9 derive_greet export:gen::derive_greet
+TIMING {"queriesMs":3539,"entryMs":3520,"totalMs":7059}
+Done
+# WALL 7.110515729 s  EXIT 0

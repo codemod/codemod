@@ -1,0 +1,9 @@
+# 2026-12-11T22:35:18Z codemod 2.2.0 target=/home/user/wide/targets/tracing commit=501518429e224776e5b1d93f00f857d2ffd581a4
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/tracing --param spec=@specs/tracing-x.json --no-interactive --allow-dirty --disable-analytics
+Run 7f3ae6ec-1150-4552-be57-01ed51850512
+▸ point queries
+✓ point queries (35.0s)
+Q {"id":"q8","api":"sources","at":"tracing-subscriber/src/fmt/mod.rs:1236 subscriber","node":"tracing-subscriber/src/fmt/mod.rs:1236:5 <identifier>","ans":["variable/read name=subscriber tracing-subscriber/src/fmt/mod.rs:1214:9 subscriber"],"ms":30290}
+TIMING {"queriesMs":35024,"entryMs":0,"totalMs":35024}
+Done
+# WALL 35.156702812 s  EXIT 0

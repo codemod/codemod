@@ -1,0 +1,20 @@
+# 2026-12-11T23:07:48Z codemod 2.2.0 target=/home/user/wide/targets/fx/ts-export-const-cast commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-export-const-cast --param spec=@specs/fx-ts-export-const-cast.json --no-interactive --allow-dirty --disable-analytics
+Run f7224971-8cb5-4266-a55c-0c835355ed1c
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"entry","at":"src/a.ts:1 a","node":"src/a.ts:1:17 <identifier>","fn":"src/a.ts:1:8 a","ans":[{"kind":"export","label":"zz#a"}],"ms":7}
+Q {"id":"q2","api":"entry","at":"src/b.ts:1 b","node":"src/b.ts:1:17 <identifier>","fn":"src/b.ts:1:8 b","ans":[{"kind":"export","label":"zz#b"}],"ms":8}
+Q {"id":"q3","api":"entry","at":"src/c.ts:2 c","node":"src/c.ts:2:14 <identifier>","fn":"src/c.ts:2:19 () => 3","ans":null,"ms":3}
+Q {"id":"q4","api":"entry","at":"src/c.ts:3 d","node":"src/c.ts:3:14 <identifier>","fn":"src/c.ts:3:18 () => 4","ans":[{"kind":"export","label":"zz#d"}],"ms":3}
+Q {"id":"q5","api":"entry","at":"src/c.ts:4 e","node":"src/c.ts:4:14 <identifier>","fn":"src/c.ts:4:19 () => 5","ans":null,"ms":2}
+Q {"id":"q6","api":"entry","at":"src/mw/m.ts:1 m","node":"src/mw/m.ts:1:17 <identifier>","fn":"src/mw/m.ts:1:8 m","ans":null,"ms":4}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":3,"byKind":{"export":3},"ms":5}
+E src/a.ts:1 a export:zz#a
+E src/b.ts:1 b export:zz#b
+E src/c.ts:3 arrow_function export:zz#d
+TIMING {"queriesMs":49,"entryMs":11,"totalMs":60}
+Done
+# WALL .080235914 s  EXIT 0

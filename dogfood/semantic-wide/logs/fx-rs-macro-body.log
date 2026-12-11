@@ -1,10 +1,11 @@
-# 2026-12-11T21:57:26Z codemod 2.2.0 target=/home/user/wide/out/fixtures/rs-macro-body commit=
-Run cbe43192-db38-4cae-9f54-1cf4447aaaef
+# 2026-12-11T21:51:44Z codemod 2.2.0 target=/home/user/wide/targets/fx/rs-macro-body commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/rs-macro-body --param spec=@specs/fx-rs-macro-body.json --no-interactive --allow-dirty --disable-analytics
+Run 716cb545-f33f-4b2d-81bb-4f41c8f2e7a2
 ▸ point queries
 Experimental: symbols(lang).references may change in a minor release.
 ✓ point queries (3.0s)
-Q {"id":"q1","api":"callers","at":"src/lib.rs:1 helper","node":"src/lib.rs:1:4 <identifier>","fn":"src/lib.rs:1:1 helper","count":1,"ans":["direct direct @src/lib.rs:15:1 site=src/lib.rs:16:5 helper()"],"ms":2557}
-Q {"id":"q2","api":"refs","at":"src/lib.rs:1 helper","node":"src/lib.rs:1:4 <identifier>","count":1,"ans":["src/lib.rs:16:5 helper"],"ms":0}
-TIMING {"queriesMs":3010,"entryMs":0,"totalMs":3010}
+Q {"id":"q1","api":"callers","at":"src/lib.rs:1 helper","node":"src/lib.rs:1:4 <identifier>","fn":"src/lib.rs:1:1 helper","count":1,"ans":["direct direct @src/lib.rs:15:1 site=src/lib.rs:16:5 helper()"],"ms":2530}
+Q {"id":"q2","api":"refs","at":"src/lib.rs:1 helper","node":"src/lib.rs:1:4 <identifier>","count":1,"ans":["src/lib.rs:16:5 helper"],"ms":1}
+TIMING {"queriesMs":3072,"entryMs":0,"totalMs":3072}
 Done
-# WALL 3.042183907 s  EXIT 0
+# WALL 3.116976767 s  EXIT 0

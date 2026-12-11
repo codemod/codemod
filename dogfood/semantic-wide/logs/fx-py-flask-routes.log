@@ -1,14 +1,15 @@
-# 2026-12-11T21:57:17Z codemod 2.2.0 target=/home/user/wide/out/fixtures/py-flask-routes commit=
-Run 52b7be4b-b1f4-4fb7-941f-c13bc3f97c5d
+# 2026-12-11T21:53:52Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-flask-routes commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-flask-routes --param spec=@specs/fx-py-flask-routes.json --no-interactive --allow-dirty --disable-analytics
+Run 37f9f983-a594-4c50-84f7-0a23ff15a145
 ▸ point queries
 ✓ point queries (0.0s)
 Q {"id":"q1","api":"entry","at":"app.py:8 index","node":"app.py:8:5 <identifier>","fn":"app.py:8:1 index","ans":[{"kind":"http","label":"GET /"}],"ms":1}
-Q {"id":"q2","api":"entry","at":"app.py:13 login","node":"app.py:13:5 <identifier>","fn":"app.py:13:1 login","ans":[{"kind":"http","label":"POST /login"}],"ms":0}
+Q {"id":"q2","api":"entry","at":"app.py:13 login","node":"app.py:13:5 <identifier>","fn":"app.py:13:1 login","ans":[{"kind":"http","label":"POST /login"}],"ms":1}
 ▸ entry points
 ✓ entry points (0.0s)
-ENTRY {"size":2,"byKind":{"http":2},"ms":0}
+ENTRY {"size":2,"byKind":{"http":2},"ms":1}
 E app.py:8 index http:GET /
 E app.py:13 login http:POST /login
-TIMING {"queriesMs":37,"entryMs":5,"totalMs":42}
+TIMING {"queriesMs":33,"entryMs":6,"totalMs":39}
 Done
-# WALL .061554603 s  EXIT 0
+# WALL .060203907 s  EXIT 0

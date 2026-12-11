@@ -1,0 +1,1 @@
+{"lang":"python","queries":[{"id":"q1","api":"refs","file":"pkg/util.py","line":1,"name":"helper"},{"id":"q2","api":"refs","file":"pkg/util.py","line":5,"name":"other"},{"id":"q3","api":"def","file":"main.py","line":3,"name":"helper"}]}

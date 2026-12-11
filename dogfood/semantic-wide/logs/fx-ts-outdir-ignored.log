@@ -1,11 +1,12 @@
-# 2026-12-11T21:57:29Z codemod 2.2.0 target=/home/user/wide/out/fixtures/ts-outdir-ignored commit=
-Run ae9228a7-4d32-43e7-aed0-583d56c70ed0
+# 2026-12-11T21:54:52Z codemod 2.2.0 target=/home/user/wide/targets/fx/ts-outdir-ignored commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-outdir-ignored --param spec=@specs/fx-ts-outdir-ignored.json --no-interactive --allow-dirty --disable-analytics
+Run 923a820a-1be3-4ac6-8c10-a0bb27f1b0e5
 ▸ point queries
 ✓ point queries (0.0s)
 Q {"id":"q1","api":"entry","at":"source/index.ts:1 k","node":"source/index.ts:1:17 <identifier>","fn":"source/index.ts:1:8 k","ans":null,"ms":2}
 ▸ entry points
 ✓ entry points (0.0s)
-ENTRY {"size":0,"byKind":{},"ms":1}
-TIMING {"queriesMs":51,"entryMs":7,"totalMs":58}
+ENTRY {"size":0,"byKind":{},"ms":2}
+TIMING {"queriesMs":46,"entryMs":5,"totalMs":51}
 Done
-# WALL .072953428 s  EXIT 0
+# WALL .066472498 s  EXIT 0

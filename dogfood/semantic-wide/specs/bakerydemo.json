@@ -1,0 +1,12 @@
+{"lang":"python","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"bakerydemo/blog/models.py","line":234,"name":"get_posts"},
+{"id":"q2","api":"entry","file":"bakerydemo/search/views.py","line":13,"name":"search"},
+{"id":"q3","api":"entry","file":"bakerydemo/base/management/commands/load_initial_data.py","line":25,"name":"handle"},
+{"id":"q4","api":"refs","file":"bakerydemo/blog/models.py","line":234,"name":"get_posts"},
+{"id":"q5","api":"sources","file":"bakerydemo/blog/models.py","line":238,"name":"posts"},
+{"id":"q6","api":"def","file":"bakerydemo/search/views.py","line":26,"name":"BlogPage"},
+{"id":"q7","api":"callees","file":"bakerydemo/blog/models.py","line":241,"name":"get_child_tags"},
+{"id":"q8","api":"callers","file":"bakerydemo/blog/models.py","line":124,"name":"authors"},
+{"id":"q9","api":"entry","file":"bakerydemo/base/management/commands/reset_admin_password.py","line":7,"name":"handle"},
+{"id":"q10","api":"def","file":"bakerydemo/urls.py","line":29,"name":"api_router"}],
+"join":{"from":{"find":{"rule":{"pattern":"register_snippet($C)"}},"on":"$C"},"to":{"find":{"rule":{"kind":"class_definition","has":{"field":"name","pattern":"$C"}}},"on":"$C"},"meta":{"via":"snippet"}}}

@@ -1,0 +1,324 @@
+# 2026-12-11T22:29:15Z codemod 2.2.0 target=/home/user/wide/targets/hono commit=292f7462a2e2e4469110469f2428227413eaafa5
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/hono --param spec=@specs/hono.json --no-interactive --allow-dirty --disable-analytics
+Run 7a0773cb-a4ef-4a2f-839d-da1e9061d063
+▸ point queries
+Experimental: symbols(lang).references may change in a minor release.
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.9s)
+Q {"id":"q1","api":"callers","at":"src/hono-base.ts:335 #handleError","node":"src/hono-base.ts:335:3 <private_property_identifier>","fn":"src/hono-base.ts:335:3 #handleError","count":3,"ans":["method #dispatch @src/hono-base.ts:341:3 site=src/hono-base.ts:373:16 this.#handleError(err, c)","method (err: unknown) => this.#handleError(err, c) @src/hono-base.ts:382:20 site=src/hono-base.ts:382:38 this.#handleError(err, c)","method async () => { try { const context = await composed(c) if (!context.fin @src/hono-base.ts:388:13 site=src/hono-base.ts:399:16 this.#handleError(err, c)"],"ms":434}
+Q {"id":"q10","api":"def","at":"src/middleware/basic-auth/index.ts:114 auth","node":"src/middleware/basic-auth/index.ts:114:25 <identifier>","ans":["src/utils/basic-auth.ts:9:14 kind=external name=src/utils/basic-auth.ts:9:14 auth export=auth | auth: Auth = (req: Request) => { const match = CREDENTIALS_REGEXP.exec"],"ms":1}
+Q {"id":"q2","api":"callees","at":"src/hono-base.ts:341 #dispatch","node":"src/hono-base.ts:341:3 <private_property_identifier>","fn":"src/hono-base.ts:341:3 #dispatch","count":14,"ans":["direct async () => new Response(null, await this.#dispatch(request, execution @src/hono-base.ts:349:15 site=src/hono-base.ts:349:14 (async () => new Response(null, await this.#dispatch(request, executio","callback async () => { c.res = await this.#notFoundHandler(c) } @src/hono-base.ts:369:42 site=src/hono-base.ts:369:15 matchResult[0][0][0][0](c, async () => { c.res = await this.#notFoundH","method #handleError @src/hono-base.ts:335:3 site=src/hono-base.ts:373:16 this.#handleError(err, c)","callback (err: unknown) => this.#handleError(err, c) @src/hono-base.ts:382:20 site=src/hono-base.ts:377:11 res .then( (resolved: Response | undefined) => resolved || (c.finalize","callback (resolved: Response | undefined) => resolved || (c.finalized ? c.res : @src/hono-base.ts:379:15 site=src/hono-base.ts:377:11 res .then( (resolved: Response | undefined) => resolved || (c.finalize","method (c) => { return c.text('404 Not Found', 404) } @src/hono-base.ts:31:42 site=src/hono-base.ts:383:19 this.#notFoundHandler(c)","callback (err, c) => { if ('getResponse' in err) { const res = err.getResponse( @src/hono-base.ts:35:36 site=src/hono-base.ts:386:22 compose(matchResult[0], this.errorHandler, this.#notFoundHandler)","callback (c) => { return c.text('404 Not Found', 404) } @src/hono-base.ts:31:42 site=src/hono-base.ts:386:22 compose(matchResult[0], this.errorHandler, this.#notFoundHandler)","direct async () => { try { const context = await composed(c) if (!context.fin @src/hono-base.ts:388:13 site=src/hono-base.ts:388:12 (async () => { try { const context = await composed(c) if (!context.fi","method (request: Request): string => { const result = getPath(request) // if  @src/utils/url.ts:152:32 site=src/hono-base.ts:353:18 this.getPath(request, { env })","method (request: Request): string => { const url = request.url const start =  @src/utils/url.ts:109:24 site=src/hono-base.ts:353:18 this.getPath(request, { env })","method match @src/router.ts:51:3 site=src/hono-base.ts:354:25 this.router.match(method, path)","constructor constructor @src/context.ts:404:3 site=src/hono-base.ts:356:15 new Context(request, { path, matchResult, env, executionCtx, notFoundH","direct <E extends Env = Env>( middleware: [[Function, unknown], unknown][] |  @src/compose.ts:18:24 site=src/hono-base.ts:386:22 compose(matchResult[0], this.errorHandler, this.#notFoundHandler)"],"ms":7}
+Q {"id":"q3","api":"refs","at":"src/utils/url.ts:109 getPath","node":"src/utils/url.ts:109:14 <identifier>","count":61,"ans":["src/hono.test.ts:16:10 getPath","src/hono.test.ts:367:18 getPath","src/utils/url.ts:153:18 getPath","src/utils/url.test.ts:3:3 getPath","src/utils/url.test.ts:105:18 getPath","src/utils/url.test.ts:107:14 getPath","src/utils/url.test.ts:109:14 getPath","src/utils/url.test.ts:111:14 getPath","src/utils/url.test.ts:113:14 getPath","src/utils/url.test.ts:118:18 getPath","src/utils/url.test.ts:120:14 getPath","src/utils/url.test.ts:125:20 getPath","src/utils/url.test.ts:135:14 getPath","src/utils/url.test.ts:146:14 getPath","src/utils/url.test.ts:150:18 getPath","src/utils/url.test.ts:152:14 getPath","src/utils/url.test.ts:154:14 getPath","src/utils/url.test.ts:156:14 getPath","src/utils/url.test.ts:161:18 getPath","src/utils/url.test.ts:163:14 getPath","src/utils/url.test.ts:168:20 getPath","src/utils/url.test.ts:173:18 getPath","src/utils/url.test.ts:175:14 getPath","src/utils/url.test.ts:180:20 getPath","src/utils/url.test.ts:186:18 getPath","src/utils/url.test.ts:188:14 getPath","src/utils/url.test.ts:191:14 getPath","src/utils/url.test.ts:207:20 getPath","src/utils/url.test.ts:212:14 getPath","src/utils/url.test.ts:220:14 getPath","src/utils/mount.test.ts:5:10 getPath","src/utils/mount.test.ts:47:63 getPath","src/utils/mount.test.ts:49:57 getPath","src/utils/mount.test.ts:60:59 getPath","src/utils/mount.test.ts:74:42 getPath","src/utils/mount.test.ts:77:57 getPath","src/utils/mount.test.ts:85:57 getPath","src/utils/mount.test.ts:86:51 getPath","src/utils/mount.test.ts:135:58 getPath","src/utils/mount.test.ts:171:51 getPath","src/utils/mount.test.ts:220:51 getPath","src/utils/mount.test.ts:259:51 getPath","src/utils/mount.test.ts:314:53 getPath","src/utils/mount.test.ts:338:53 getPath","src/utils/mount.test.ts:352:53 getPath","src/utils/mount.test.ts:364:15 getPath","src/hono-base.ts:29:10 getPath","src/hono-base.ts:181:59 getPath","src/middleware/mount/index.test.ts:5:10 getPath","src/middleware/mount/index.test.ts:10:20 getPath","src/middleware/mount/index.test.ts:142:55 getPath","src/middleware/mount/index.test.ts:248:65 getPath","src/middleware/mount/index.test.ts:326:37 getPath","src/middleware/mount/index.test.ts:337:55 getPath","src/middleware/mount/index.test.ts:411:20 getPath","src/middleware/mount/index.test.ts:465:20 getPath","src/middleware/mount/index.test.ts:501:20 getPath","src/middleware/mount/index.test.ts:503:29 getPath","src/middleware/mount/index.test.ts:525:20 getPath","src/middleware/mount/index.test.ts:527:29 getPath","src/middleware/mount/index.test.ts:544:20 getPath"],"ms":132}
+Q {"id":"q4","api":"def","at":"src/hono-base.ts:181 getPath","node":"src/hono-base.ts:181:59 <identifier>","ans":["src/utils/url.ts:109:14 kind=external name=src/utils/url.ts:109:14 getPath export=getPath | getPath"],"ms":2}
+Q {"id":"q5","api":"entry","at":"src/middleware/basic-auth/index.ts:82 basicAuth","node":"src/middleware/basic-auth/index.ts:82:14 <identifier>","fn":"src/middleware/basic-auth/index.ts:82:26 ( options: BasicAuthOptions, ...users: { username: string; password: s","ans":[{"kind":"export","label":"hono/basic-auth#basicAuth"}],"ms":798}
+Q {"id":"q6","api":"entry","at":"src/utils/url.ts:109 getPath","node":"src/utils/url.ts:109:14 <identifier>","fn":"src/utils/url.ts:109:24 (request: Request): string => { const url = request.url const start = ","ans":null,"ms":665}
+Q {"id":"q7","api":"reach","at":"src/middleware/basic-auth/index.ts:114 requestUser","node":"src/middleware/basic-auth/index.ts:114:11 <identifier>","count":117,"ans":["call/argument src/middleware/basic-auth/index.ts:117:19 options.verifyUser(requestUser.username, requestUser.password, ctx)","call/argument src/middleware/basic-auth/index.ts:119:19 options.onAuthSuccess(ctx, requestUser.username)","call/argument src/middleware/basic-auth/index.ts:127:13 timingSafeEqual(user.username, requestUser.username, options.hashFunct","call/argument src/middleware/basic-auth/index.ts:128:13 timingSafeEqual(user.password, requestUser.password, options.hashFunct","call/argument src/middleware/basic-auth/index.ts:132:21 options.onAuthSuccess(ctx, requestUser.username)","call/argument src/middleware/basic-auth/index.ts:126:56 Promise.all([ timingSafeEqual(user.username, requestUser.username, opt","call/argument src/utils/buffer.ts:53:56 hashFunction(b)","call/argument src/utils/buffer.ts:60:25 constantTimeEqualString(a, b)","call/argument src/utils/buffer.ts:53:26 Promise.all([hashFunction(a), hashFunction(b)])","call/argument src/utils/crypto.ts:17:22 createHash(data, algorithm)","call/argument src/utils/buffer.ts:59:21 constantTimeEqualString(sa, sb)","call/argument src/utils/crypto.ts:36:7 ArrayBuffer.isView(data)","call/argument src/utils/crypto.ts:40:14 JSON.stringify(data)","call/argument src/utils/crypto.ts:42:45 String(data)","function/return src/utils/buffer.ts:44:32 async ( a: string, b: string, hashFunction?: StringHashFunction ): Pro","call/argument src/utils/crypto.ts:42:20 new TextEncoder().encode(String(data))","call/argument src/utils/buffer.ts:32:18 Math.max(aLen, bLen)","function/return src/utils/crypto.ts:15:23 async (data: Data): Promise<string | null> => { const algorithm: Algor","call/argument src/utils/crypto.ts:46:26 crypto.subtle.digest( { name: algorithm.name, }, sourceBuffer as Array"],"ms":29}
+Q {"id":"q8","api":"sources","at":"src/hono-base.ts:354 path","node":"src/hono-base.ts:354:51 <identifier>","ans":["variable/read name=path src/hono-base.ts:353:11 path"],"ms":0}
+Q {"id":"q9","api":"callers","at":"src/middleware/basic-auth/index.ts:82 basicAuth","node":"src/middleware/basic-auth/index.ts:82:14 <identifier>","fn":"src/middleware/basic-auth/index.ts:82:26 ( options: BasicAuthOptions, ...users: { username: string; password: s","count":26,"ans":["direct () => { const app = new Hono<{ Bindings: Bindings }>() app.get('/', (c @adapters/aws-lambda/test/index.test.ts:77:41 site=adapters/aws-lambda/test/index.test.ts:102:22 basicAuth({ username, password })","direct () => { const app = new Hono<{ Bindings: Bindings }>() app.get('/', (c @adapters/lambda-edge/test/index.test.ts:18:42 site=adapters/lambda-edge/test/index.test.ts:62:22 basicAuth({ username, password })","direct () => { const app = new Hono() const username = 'hono-user-a' const pa @runtime-tests/bun/index.test.tsx:52:35 site=runtime-tests/bun/index.test.tsx:59:5 basicAuth({ username, password, })","direct async () => { const app = new Hono() const username = 'hono' const pas @runtime-tests/deno/middleware.test.tsx:9:36 site=runtime-tests/deno/middleware.test.tsx:17:5 basicAuth({ username, password, })","direct () => { const app = new Hono() const username = 'hono-user-a' const pa @runtime-tests/fastly/index.test.ts:41:58 site=runtime-tests/fastly/index.test.ts:48:5 basicAuth({ username, password, })","direct () => { const app = new Hono() const username = 'hono-user-a' const pa @runtime-tests/fastly/index.test.ts:64:55 site=runtime-tests/fastly/index.test.ts:71:5 basicAuth({ username, password, hashFunction: (m: string) => createHas","direct () => { const app = new Hono() const username = 'hono-user-a' const pa @runtime-tests/node/index.test.ts:49:35 site=runtime-tests/node/index.test.ts:56:5 basicAuth({ username, password, })","direct () => { let handlerExecuted: boolean beforeEach(() => { handlerExecute @src/middleware/basic-auth/index.test.ts:5:38 site=src/middleware/basic-auth/index.test.ts:26:5 basicAuth({ username, password, })","direct () => { let handlerExecuted: boolean beforeEach(() => { handlerExecute @src/middleware/basic-auth/index.test.ts:5:38 site=src/middleware/basic-auth/index.test.ts:39:5 basicAuth({ username: username, password: unicodePassword, })","direct () => { let handlerExecuted: boolean beforeEach(() => { handlerExecute @src/middleware/basic-auth/index.test.ts:5:38 site=src/middleware/basic-auth/index.test.ts:47:5 basicAuth( { username: usernameB, password: passwordB, }, { username: ","direct () => { let handlerExecuted: boolean beforeEach(() => { handlerExecute @src/middleware/basic-auth/index.test.ts:5:38 site=src/middleware/basic-auth/index.test.ts:61:5 basicAuth({ username: username, password: password, hashFunction: (dat","direct async (c, next) => { const auth = basicAuth({ username: username, pass @src/middleware/basic-auth/index.test.ts:68:24 site=src/middleware/basic-auth/index.test.ts:69:18 basicAuth({ username: username, password: password })","direct async (c, next) => { const auth = basicAuth({ verifyUser: (username, p @src/middleware/basic-auth/index.test.ts:73:29 site=src/middleware/basic-auth/index.test.ts:74:18 basicAuth({ verifyUser: (username, password, c) => { return ( c.req.pa","direct () => { let handlerExecuted: boolean beforeEach(() => { handlerExecute @src/middleware/basic-auth/index.test.ts:5:38 site=src/middleware/basic-auth/index.test.ts:88:5 basicAuth({ username, password, invalidUserMessage: 'Custom unauthoriz","direct () => { let handlerExecuted: boolean beforeEach(() => { handlerExecute @src/middleware/basic-auth/index.test.ts:5:38 site=src/middleware/basic-auth/index.test.ts:97:5 basicAuth({ username, password, invalidUserMessage: { message: 'Custom","direct () => { let handlerExecuted: boolean beforeEach(() => { handlerExecute @src/middleware/basic-auth/index.test.ts:5:38 site=src/middleware/basic-auth/index.test.ts:106:5 basicAuth({ username, password, invalidUserMessage: () => 'Custom unau","direct () => { let handlerExecuted: boolean beforeEach(() => { handlerExecute @src/middleware/basic-auth/index.test.ts:5:38 site=src/middleware/basic-auth/index.test.ts:115:5 basicAuth({ username, password, invalidUserMessage: () => ({ message: ","direct async () => { type Env = { Variables: { custom: string } } const app = @src/middleware/basic-auth/index.test.ts:327:63 site=src/middleware/basic-auth/index.test.ts:335:7 basicAuth({ username, password, onAuthSuccess: (c, u) => { callbackCal","direct async () => { type Env = { Variables: { asyncValue: string } } const a @src/middleware/basic-auth/index.test.ts:358:53 site=src/middleware/basic-auth/index.test.ts:364:7 basicAuth({ username, password, onAuthSuccess: async (c) => { await ne","direct async () => { const app = new Hono() let callbackCalled = false app.us @src/middleware/basic-auth/index.test.ts:383:54 site=src/middleware/basic-auth/index.test.ts:389:7 basicAuth({ username, password, onAuthSuccess: () => { callbackCalled ","direct async () => { type Env = { Variables: { verified: string } } const app @src/middleware/basic-auth/index.test.ts:408:42 site=src/middleware/basic-auth/index.test.ts:415:7 basicAuth({ verifyUser: (u, p) => u === username && p === password, on","direct async () => { const app = new Hono() app.use('/auth/*', basicAuth({ us @src/middleware/basic-auth/index.test.ts:437:66 site=src/middleware/basic-auth/index.test.ts:439:24 basicAuth({ username: 'user', password: 'pass', realm: 'my \"api\"\\\\' })","direct () => basicAuth({ username: 'hono', password: password as unknown as s @src/middleware/basic-auth/index.test.ts:451:12 site=src/middleware/basic-auth/index.test.ts:451:18 basicAuth({ username: 'hono', password: password as unknown as string ","direct () => basicAuth({ username: undefined as unknown as string, password:  @src/middleware/basic-auth/index.test.ts:457:12 site=src/middleware/basic-auth/index.test.ts:458:7 basicAuth({ username: undefined as unknown as string, password: 'hono'","direct () => basicAuth( { username: 'hono', password: 'hono' }, { username: ' @src/middleware/basic-auth/index.test.ts:463:12 site=src/middleware/basic-auth/index.test.ts:464:7 basicAuth( { username: 'hono', password: 'hono' }, { username: 'hono-b","direct () => basicAuth({ username: 'hono', password: '' }) @src/middleware/basic-auth/index.test.ts:472:12 site=src/middleware/basic-auth/index.test.ts:472:18 basicAuth({ username: 'hono', password: '' })"],"ms":29}
+▸ entry points
+✓ entry points (0.7s)
+ENTRY {"size":166,"byKind":{"export":203},"ms":655}
+E adapters/ant/src/conninfo.ts:20 arrow_function export:@hono/ant#getConnInfo
+E adapters/ant/src/serve-static.ts:7 arrow_function export:@hono/ant#serveStatic
+E adapters/ant/src/server.ts:15 arrow_function export:@hono/ant#getAntServer
+E adapters/ant/src/ssg.ts:24 arrow_function export:@hono/ant#toSSG
+E adapters/aws-lambda/src/conninfo.ts:45 arrow_function export:@hono/aws-lambda#getConnInfo
+E adapters/aws-lambda/src/handler.ts:142 arrow_function export:@hono/aws-lambda#streamHandle
+E adapters/aws-lambda/src/handler.ts:243 arrow_function export:@hono/aws-lambda#handle
+E adapters/aws-lambda/src/handler.ts:672 arrow_function export:@hono/aws-lambda#defaultIsContentTypeBinary
+E adapters/bun/src/conninfo.ts:10 arrow_function export:@hono/bun#getConnInfo
+E adapters/bun/src/serve-static.ts:8 arrow_function export:@hono/bun#serveStatic
+E adapters/bun/src/server.ts:13 arrow_function export:@hono/bun#getBunServer
+E adapters/bun/src/ssg.ts:25 arrow_function export:@hono/bun#toSSG
+E adapters/bun/src/websocket.ts:137 arrow_function export:@hono/bun#createBunWebSocket
+E adapters/cloudflare-workers/src/conninfo.ts:3 arrow_function export:@hono/cloudflare-workers#getConnInfo
+E adapters/cloudflare-workers/src/serve-static-module.ts:6 arrow_function export:@hono/cloudflare-workers#serveStatic
+E adapters/deno/src/conninfo.ts:8 arrow_function export:@hono/deno#getConnInfo
+E adapters/deno/src/serve-static.ts:8 arrow_function export:@hono/deno#serveStatic
+E adapters/deno/src/ssg.ts:25 arrow_function export:@hono/deno#toSSG
+E adapters/lambda-edge/src/conninfo.ts:11 arrow_function export:@hono/lambda-edge#getConnInfo
+E adapters/lambda-edge/src/handler.ts:115 arrow_function export:@hono/lambda-edge#handle
+E adapters/service-worker/src/handler.ts:18 arrow_function export:@hono/service-worker#handle
+E adapters/service-worker/src/index.ts:28 arrow_function export:@hono/service-worker#fire
+E adapters/vercel/src/conninfo.ts:3 arrow_function export:@hono/vercel#getConnInfo
+E adapters/vercel/src/handler.ts:5 arrow_function export:@hono/vercel#handle
+E src/client/client.ts:151 arrow_function export:hono/client#hc
+E src/client/utils.ts:108 parseResponse export:hono/client#parseResponse
+E src/helper/accepts/accepts.ts:104 arrow_function export:hono/accepts#accepts
+E src/helper/adapter/index.ts:18 arrow_function export:hono/adapter#env
+E src/helper/adapter/index.ts:60 arrow_function export:hono/adapter#getRuntimeKey
+E src/helper/adapter/index.ts:96 arrow_function export:hono/adapter#checkUserAgentEquals
+E src/helper/cookie/index.ts:27 arrow_function export:hono/cookie#getCookie
+E src/helper/cookie/index.ts:50 arrow_function export:hono/cookie#getSignedCookie
+E src/helper/cookie/index.ts:78 arrow_function export:hono/cookie#generateCookie
+E src/helper/cookie/index.ts:99 arrow_function export:hono/cookie#setCookie
+E src/helper/cookie/index.ts:104 arrow_function export:hono/cookie#generateSignedCookie
+E src/helper/cookie/index.ts:130 arrow_function export:hono/cookie#setSignedCookie
+E src/helper/cookie/index.ts:141 arrow_function export:hono/cookie#deleteCookie
+E src/helper/css/common.ts:32 arrow_function export:hono/css#rawCssString,export:hono/jsx/dom/css#rawCssString
+E src/helper/css/index.ts:72 arrow_function export:hono/css#createCssContext
+E src/helper/dev/index.ts:27 arrow_function export:hono/dev#inspectRoutes
+E src/helper/dev/index.ts:39 arrow_function export:hono/dev#showRoutes
+E src/helper/dev/index.ts:76 arrow_function export:hono/dev#getRouterName
+E src/helper/factory/index.ts:372 ERROR export:hono/factory#createFactory
+E src/helper/handler/compose-handlers.ts:63 arrow_function export:hono/handler#composeHandlers
+E src/helper/handler/define-middleware.ts:16 arrow_function export:hono/handler#defineMiddleware
+E src/helper/html/index.ts:12 arrow_function export:hono/html#html
+E src/helper/proxy/index.ts:160 arrow_function export:hono/proxy#proxy
+E src/helper/route/index.ts:32 arrow_function export:hono/route#matchedRoutes
+E src/helper/route/index.ts:58 arrow_function export:hono/route#routePath
+E src/helper/route/index.ts:82 arrow_function export:hono/route#baseRoutePath
+E src/helper/route/index.ts:107 arrow_function export:hono/route#basePath
+E src/helper/ssg/middleware.ts:27 arrow_function export:hono/ssg#ssgParams
+E src/helper/ssg/middleware.ts:40 arrow_function export:hono/ssg#isSSGContext
+E src/helper/ssg/middleware.ts:47 arrow_function export:hono/ssg#disableSSG
+E src/helper/ssg/middleware.ts:61 arrow_function export:hono/ssg#onlySSG
+E src/helper/ssg/plugins.ts:11 arrow_function export:hono/ssg#defaultPlugin
+E src/helper/ssg/plugins.ts:55 arrow_function export:hono/ssg#redirectPlugin
+E src/helper/streaming/sse.ts:73 arrow_function export:hono/streaming#streamSSE
+E src/helper/streaming/stream.ts:7 arrow_function export:hono/streaming#stream
+E src/helper/streaming/text.ts:6 arrow_function export:hono/streaming#streamText
+E src/helper/testing/index.ts:17 arrow_function export:hono/testing#testClient
+E src/helper/websocket/index.ts:105 arrow_function export:hono/ws#createWSMessageEvent
+E src/helper/websocket/index.ts:121 arrow_function export:hono/ws#defineWebSocketHelper
+E src/jsx/base.ts:436 arrow_function export:hono/jsx#createElement,export:hono/jsx#jsx
+E src/jsx/base.ts:515 arrow_function export:hono/jsx#memo
+E src/jsx/base.ts:530 arrow_function export:hono/jsx#Fragment,export:hono/jsx#StrictMode,export:hono/jsx/jsx-dev-runtime#Fragment,export:hono/jsx/jsx-runtime#Fragment
+E src/jsx/base.ts:545 arrow_function export:hono/jsx#isValidElement,export:hono/jsx/dom#isValidElement
+E src/jsx/base.ts:549 arrow_function export:hono/jsx#cloneElement
+E src/jsx/components.ts:57 arrow_function export:hono/jsx#ErrorBoundary
+E src/jsx/context.ts:213 arrow_function export:hono/jsx#createContext
+E src/jsx/context.ts:285 arrow_function export:hono/jsx#useContext,export:hono/jsx/dom#useContext
+E src/jsx/dom/client.ts:23 arrow_function export:hono/jsx/dom/client#createRoot
+E src/jsx/dom/client.ts:76 arrow_function export:hono/jsx/dom/client#hydrateRoot
+E src/jsx/dom/context.ts:45 arrow_function export:hono/jsx/dom#createContext
+E src/jsx/dom/css.ts:77 arrow_function export:hono/jsx/dom/css#createCssJsxDomObjects
+E src/jsx/dom/css.ts:180 arrow_function export:hono/jsx/dom/css#createCssContext
+E src/jsx/dom/hooks/index.ts:45 arrow_function export:hono/jsx/dom#useFormStatus
+E src/jsx/dom/hooks/index.ts:56 arrow_function export:hono/jsx#useOptimistic,export:hono/jsx/dom#useOptimistic
+E src/jsx/dom/hooks/index.ts:86 arrow_function export:hono/jsx#useActionState,export:hono/jsx/dom#useActionState
+E src/jsx/dom/index.ts:41 arrow_function export:hono/jsx/dom#createElement,export:hono/jsx/dom#jsx
+E src/jsx/dom/index.ts:60 arrow_function export:hono/jsx/dom#cloneElement
+E src/jsx/dom/index.ts:76 arrow_function export:hono/jsx/dom#memo
+E src/jsx/dom/jsx-dev-runtime.ts:10 arrow_function export:hono/jsx/dom/jsx-dev-runtime#jsxDEV,export:hono/jsx/dom/jsx-runtime#jsx,export:hono/jsx/dom/jsx-runtime#jsxs
+E src/jsx/dom/jsx-dev-runtime.ts:23 arrow_function export:hono/jsx/dom#Fragment,export:hono/jsx/dom#StrictMode,export:hono/jsx/dom/jsx-dev-runtime#Fragment,export:hono/jsx/dom/jsx-runtime#Fragment
+E src/jsx/dom/render.ts:956 arrow_function export:hono/jsx/dom#render
+E src/jsx/dom/render.ts:961 arrow_function export:hono/jsx/dom#flushSync
+E src/jsx/dom/render.ts:975 arrow_function export:hono/jsx/dom#createPortal
+E src/jsx/dom/server.ts:25 arrow_function export:hono/jsx/dom/server#renderToString
+E src/jsx/dom/server.ts:55 arrow_function export:hono/jsx/dom/server#renderToReadableStream
+E src/jsx/hooks/index.ts:79 arrow_function export:hono/jsx#startViewTransition,export:hono/jsx/dom#startViewTransition
+E src/jsx/hooks/index.ts:89 arrow_function export:hono/jsx#useViewTransition,export:hono/jsx/dom#useViewTransition
+E src/jsx/hooks/index.ts:119 arrow_function export:hono/jsx#startTransition,export:hono/jsx/dom#startTransition
+E src/jsx/hooks/index.ts:126 arrow_function export:hono/jsx#useTransition,export:hono/jsx/dom#useTransition
+E src/jsx/hooks/index.ts:158 arrow_function export:hono/jsx#useDeferredValue,export:hono/jsx/dom#useDeferredValue
+E src/jsx/hooks/index.ts:182 arrow_function export:hono/jsx#useState,export:hono/jsx/dom#useState
+E src/jsx/hooks/index.ts:245 arrow_function export:hono/jsx#useReducer,export:hono/jsx/dom#useReducer
+E src/jsx/hooks/index.ts:288 arrow_function export:hono/jsx#useEffect,export:hono/jsx/dom#useEffect
+E src/jsx/hooks/index.ts:290 arrow_function export:hono/jsx#useLayoutEffect,export:hono/jsx/dom#useLayoutEffect
+E src/jsx/hooks/index.ts:294 arrow_function export:hono/jsx#useInsertionEffect,export:hono/jsx/dom#useInsertionEffect
+E src/jsx/hooks/index.ts:299 arrow_function export:hono/jsx#useCallback,export:hono/jsx/dom#useCallback
+E src/jsx/hooks/index.ts:336 arrow_function export:hono/jsx#use,export:hono/jsx/dom#use
+E src/jsx/hooks/index.ts:352 arrow_function export:hono/jsx#useMemo,export:hono/jsx/dom#useMemo
+E src/jsx/hooks/index.ts:370 arrow_function export:hono/jsx#useId,export:hono/jsx/dom#useId
+E src/jsx/hooks/index.ts:373 arrow_function export:hono/jsx#useDebugValue,export:hono/jsx/dom#useDebugValue
+E src/jsx/hooks/index.ts:375 arrow_function export:hono/jsx#createRef,export:hono/jsx/dom#createRef
+E src/jsx/hooks/index.ts:379 arrow_function export:hono/jsx#forwardRef,export:hono/jsx/dom#forwardRef
+E src/jsx/hooks/index.ts:388 arrow_function export:hono/jsx#useImperativeHandle,export:hono/jsx/dom#useImperativeHandle
+E src/jsx/hooks/index.ts:401 type_assertion export:hono/jsx#useSyncExternalStore,export:hono/jsx/dom#useSyncExternalStore
+E src/jsx/jsx-dev-runtime.ts:12 jsxDEV export:hono/jsx/jsx-dev-runtime#jsxDEV,export:hono/jsx/jsx-runtime#jsx,export:hono/jsx/jsx-runtime#jsxs
+E src/jsx/jsx-runtime.ts:17 arrow_function export:hono/jsx/jsx-runtime#jsxTemplate
+E src/jsx/jsx-runtime.ts:22 arrow_function export:hono/jsx/jsx-runtime#jsxAttr
+E src/jsx/jsx-runtime.ts:47 arrow_function export:hono/jsx/jsx-runtime#jsxEscape
+E src/jsx/signal/index.ts:341 arrow_function export:hono/jsx/signal#batch
+E src/jsx/signal/index.ts:435 arrow_function export:hono/jsx/signal#signal
+E src/jsx/signal/index.ts:450 arrow_function export:hono/jsx/signal#computed
+E src/jsx/signal/index.ts:482 arrow_function export:hono/jsx/signal#effect
+E src/jsx/signal/index.ts:492 arrow_function export:hono/jsx/signal#untracked
+E src/jsx/streaming.ts:51 arrow_function export:hono/jsx#Suspense,export:hono/jsx/streaming#Suspense
+E src/jsx/streaming.ts:157 arrow_function export:hono/jsx/streaming#renderToReadableStream
+E src/middleware/basic-auth/index.ts:82 arrow_function export:hono/basic-auth#basicAuth
+E src/middleware/bearer-auth/index.ts:82 arrow_function export:hono/bearer-auth#bearerAuth
+E src/middleware/body-limit/index.ts:50 arrow_function export:hono/body-limit#bodyLimit
+E src/middleware/cache/index.ts:177 arrow_function export:hono/cache#cache
+E src/middleware/combine/index.ts:38 arrow_function export:hono/combine#some
+E src/middleware/combine/index.ts:103 arrow_function export:hono/combine#every
+E src/middleware/combine/index.ts:157 arrow_function export:hono/combine#except
+E src/middleware/compress/index.ts:72 arrow_function export:hono/compress#compress
+E src/middleware/context-storage/index.ts:43 arrow_function export:hono/context-storage#contextStorage
+E src/middleware/context-storage/index.ts:49 arrow_function export:hono/context-storage#tryGetContext
+E src/middleware/context-storage/index.ts:53 arrow_function export:hono/context-storage#getContext
+E src/middleware/cors/index.ts:63 arrow_function export:hono/cors#cors
+E src/middleware/csrf/index.ts:94 arrow_function export:hono/csrf#csrf
+E src/middleware/etag/index.ts:78 arrow_function export:hono/etag#etag
+E src/middleware/ip-restriction/index.ts:218 arrow_function export:hono/ip-restriction#ipRestriction
+E src/middleware/jsx-renderer/index.ts:114 arrow_function export:hono/jsx-renderer#jsxRenderer
+E src/middleware/jsx-renderer/index.ts:153 arrow_function export:hono/jsx-renderer#useRequestContext
+E src/middleware/jwk/jwk.ts:49 arrow_function export:hono/jwk#jwk
+E src/middleware/jwt/jwt.ts:54 arrow_function export:hono/jwt#jwt
+E src/middleware/language/language.ts:137 arrow_function export:hono/language#detectFromQuery
+E src/middleware/language/language.ts:145 arrow_function export:hono/language#detectFromCookie
+E src/middleware/language/language.ts:153 detectFromHeader export:hono/language#detectFromHeader
+E src/middleware/language/language.ts:181 detectFromPath export:hono/language#detectFromPath
+E src/middleware/language/language.ts:297 arrow_function export:hono/language#languageDetector
+E src/middleware/logger/index.ts:65 arrow_function export:hono/logger#logger
+E src/middleware/method-not-allowed/index.ts:59 arrow_function export:hono/method-not-allowed#methodNotAllowed
+E src/middleware/method-override/index.ts:69 arrow_function export:hono/method-override#methodOverride
+E src/middleware/mount/index.ts:70 arrow_function export:hono/mount#mount
+E src/middleware/powered-by/index.ts:30 arrow_function export:hono/powered-by#poweredBy
+E src/middleware/pretty-json/index.ts:48 arrow_function export:hono/pretty-json#prettyJSON
+E src/middleware/request-id/request-id.ts:41 arrow_function export:hono/request-id#requestId
+E src/middleware/secure-headers/secure-headers.ts:139 arrow_function export:hono/secure-headers#NONCE
+E src/middleware/secure-headers/secure-headers.ts:182 arrow_function export:hono/secure-headers#secureHeaders
+E src/middleware/serve-static/index.ts:38 arrow_function export:hono/serve-static#serveStatic
+E src/middleware/timeout/index.ts:38 arrow_function export:hono/timeout#timeout
+E src/middleware/timing/timing.ts:76 arrow_function export:hono/timing#timing
+E src/middleware/timing/timing.ts:152 arrow_function export:hono/timing#setMetric
+E src/middleware/timing/timing.ts:192 arrow_function export:hono/timing#startTime
+E src/middleware/timing/timing.ts:213 arrow_function export:hono/timing#endTime
+E src/middleware/timing/timing.ts:249 wrapTime export:hono/timing#wrapTime
+E src/middleware/trailing-slash/index.ts:44 arrow_function export:hono/trailing-slash#trimTrailingSlash
+E src/middleware/trailing-slash/index.ts:128 arrow_function export:hono/trailing-slash#appendTrailingSlash
+E src/request.ts:438 arrow_function export:hono/request#cloneRawRequest
+E src/router/reg-exp-router/prepared-router.ts:97 arrow_function export:hono/router/reg-exp-router#buildInitParams
+E src/router/reg-exp-router/prepared-router.ts:159 arrow_function export:hono/router/reg-exp-router#serializeInitParams
+E src/utils/html.ts:40 arrow_function export:hono/html#raw
+E src/validator/validator.ts:122 arrow_function export:hono/validator#validator
+▸ join
+✓ join (0.6s)
+JOIN {"from":26,"edges":132,"ms":544}
+J runtime-tests/deno/middleware.test.tsx:73 arrow_function -> runtime-tests/deno/middleware.test.tsx:70 call_expression c.get('x-foo')
+J src/compose.test.ts:17 arrow_function -> src/compose.test.ts:36 call_expression c.get('log')
+J src/compose.test.ts:35 arrow_function -> src/compose.test.ts:36 call_expression c.get('log')
+J src/context.test.ts:177 arrow_function -> src/context.test.ts:179 call_expression c.get(sym)
+J src/context.test.ts:177 arrow_function -> src/context.test.ts:181 call_expression c.get(sym)
+J src/context.test.ts:184 arrow_function -> src/context.test.ts:185 call_expression c.get('foo')
+J src/context.test.ts:184 arrow_function -> src/context.test.ts:187 call_expression c.get('foo')
+J src/context.test.ts:184 arrow_function -> src/helper/handler/define-handler.test.ts:573 call_expression c.get('foo')
+J src/context.test.ts:184 arrow_function -> src/middleware/jsx-renderer/index.test.tsx:385 call_expression c.get('foo')
+J src/context.test.ts:184 arrow_function -> src/middleware/jsx-renderer/index.test.tsx:386 call_expression c.get('foo')
+J src/context.test.ts:184 arrow_function -> src/types.test.ts:42 call_expression c.get('foo')
+J src/context.test.ts:184 arrow_function -> src/types.test.ts:570 call_expression c.get('foo')
+J src/context.test.ts:184 arrow_function -> src/types.test.ts:584 call_expression c.get('foo')
+J src/context.test.ts:184 arrow_function -> src/types.test.ts:602 call_expression c.get('foo')
+J src/context.test.ts:191 arrow_function -> src/context.test.ts:185 call_expression c.get('foo')
+J src/context.test.ts:191 arrow_function -> src/context.test.ts:187 call_expression c.get('foo')
+J src/context.test.ts:191 arrow_function -> src/helper/handler/define-handler.test.ts:573 call_expression c.get('foo')
+J src/context.test.ts:191 arrow_function -> src/middleware/jsx-renderer/index.test.tsx:385 call_expression c.get('foo')
+J src/context.test.ts:191 arrow_function -> src/middleware/jsx-renderer/index.test.tsx:386 call_expression c.get('foo')
+J src/context.test.ts:191 arrow_function -> src/types.test.ts:42 call_expression c.get('foo')
+J src/context.test.ts:191 arrow_function -> src/types.test.ts:570 call_expression c.get('foo')
+J src/context.test.ts:191 arrow_function -> src/types.test.ts:584 call_expression c.get('foo')
+J src/context.test.ts:191 arrow_function -> src/types.test.ts:602 call_expression c.get('foo')
+J src/helper/factory/index.test.ts:17 arrow_function -> src/context.test.ts:185 call_expression c.get('foo')
+J src/helper/factory/index.test.ts:17 arrow_function -> src/context.test.ts:187 call_expression c.get('foo')
+J src/helper/factory/index.test.ts:17 arrow_function -> src/helper/handler/define-handler.test.ts:573 call_expression c.get('foo')
+J src/helper/factory/index.test.ts:17 arrow_function -> src/middleware/jsx-renderer/index.test.tsx:385 call_expression c.get('foo')
+J src/helper/factory/index.test.ts:17 arrow_function -> src/middleware/jsx-renderer/index.test.tsx:386 call_expression c.get('foo')
+J src/helper/factory/index.test.ts:17 arrow_function -> src/types.test.ts:42 call_expression c.get('foo')
+J src/helper/factory/index.test.ts:17 arrow_function -> src/types.test.ts:570 call_expression c.get('foo')
+J src/helper/factory/index.test.ts:17 arrow_function -> src/types.test.ts:584 call_expression c.get('foo')
+J src/helper/factory/index.test.ts:17 arrow_function -> src/types.test.ts:602 call_expression c.get('foo')
+J src/helper/factory/index.test.ts:383 arrow_function -> src/context.test.ts:185 call_expression c.get('foo')
+J src/helper/factory/index.test.ts:383 arrow_function -> src/context.test.ts:187 call_expression c.get('foo')
+J src/helper/factory/index.test.ts:383 arrow_function -> src/helper/handler/define-handler.test.ts:573 call_expression c.get('foo')
+J src/helper/factory/index.test.ts:383 arrow_function -> src/middleware/jsx-renderer/index.test.tsx:385 call_expression c.get('foo')
+J src/helper/factory/index.test.ts:383 arrow_function -> src/middleware/jsx-renderer/index.test.tsx:386 call_expression c.get('foo')
+J src/helper/factory/index.test.ts:383 arrow_function -> src/types.test.ts:42 call_expression c.get('foo')
+J src/helper/factory/index.test.ts:383 arrow_function -> src/types.test.ts:570 call_expression c.get('foo')
+J src/helper/factory/index.test.ts:383 arrow_function -> src/types.test.ts:584 call_expression c.get('foo')
+J src/helper/factory/index.test.ts:383 arrow_function -> src/types.test.ts:602 call_expression c.get('foo')
+J src/helper/handler/compose-handlers.test.ts:12 arrow_function -> src/helper/handler/define-handler.test.ts:452 call_expression c.get('user')
+J src/helper/handler/compose-handlers.test.ts:12 arrow_function -> src/helper/handler/define-handler.test.ts:507 call_expression c.get('user')
+J src/helper/handler/compose-handlers.test.ts:12 arrow_function -> src/helper/handler/define-handler.test.ts:510 call_expression c.get('user')
+J src/helper/handler/compose-handlers.test.ts:12 arrow_function -> src/helper/handler/define-handler.test.ts:516 call_expression c.get('user')
+J src/helper/handler/compose-handlers.test.ts:12 arrow_function -> src/helper/handler/define-handler.test.ts:517 call_expression c.get('user')
+J src/helper/handler/compose-handlers.test.ts:12 arrow_function -> src/helper/handler/define-handler.test.ts:529 call_expression c.get('user')
+J src/helper/handler/compose-handlers.test.ts:12 arrow_function -> src/helper/handler/define-handler.test.ts:549 call_expression c.get('user')
+J src/helper/handler/compose-handlers.test.ts:12 arrow_function -> src/helper/handler/define-handler.test.ts:552 call_expression c.get('user')
+J src/helper/handler/define-handler.test.ts:460 arrow_function -> src/helper/handler/define-handler.test.ts:471 call_expression c.get('userId')
+J src/helper/handler/define-handler.test.ts:460 arrow_function -> src/helper/handler/define-handler.test.ts:472 call_expression c.get('userId')
+J src/helper/handler/define-handler.test.ts:460 arrow_function -> src/helper/handler/define-handler.test.ts:571 call_expression c.get('userId')
+J src/helper/handler/define-handler.test.ts:460 arrow_function -> src/helper/handler/define-handler.test.ts:574 call_expression c.get('userId')
+J src/helper/handler/define-handler.test.ts:460 arrow_function -> src/helper/handler/define-handler.test.ts:590 call_expression c.get('userId')
+J src/helper/handler/define-handler.test.ts:460 arrow_function -> src/helper/handler/define-handler.test.ts:596 call_expression c.get('userId')
+J src/helper/handler/define-handler.test.ts:460 arrow_function -> src/helper/handler/define-handler.test.ts:751 call_expression c.get('userId')
+J src/helper/handler/define-handler.test.ts:500 arrow_function -> src/helper/handler/define-handler.test.ts:452 call_expression c.get('user')
+J src/helper/handler/define-handler.test.ts:500 arrow_function -> src/helper/handler/define-handler.test.ts:507 call_expression c.get('user')
+J src/helper/handler/define-handler.test.ts:500 arrow_function -> src/helper/handler/define-handler.test.ts:510 call_expression c.get('user')
+J src/helper/handler/define-handler.test.ts:500 arrow_function -> src/helper/handler/define-handler.test.ts:516 call_expression c.get('user')
+J src/helper/handler/define-handler.test.ts:500 arrow_function -> src/helper/handler/define-handler.test.ts:517 call_expression c.get('user')
+J src/helper/handler/define-handler.test.ts:500 arrow_function -> src/helper/handler/define-handler.test.ts:529 call_expression c.get('user')
+J src/helper/handler/define-handler.test.ts:500 arrow_function -> src/helper/handler/define-handler.test.ts:549 call_expression c.get('user')
+J src/helper/handler/define-handler.test.ts:500 arrow_function -> src/helper/handler/define-handler.test.ts:552 call_expression c.get('user')
+J src/helper/handler/define-handler.test.ts:525 arrow_function -> src/helper/handler/define-handler.test.ts:452 call_expression c.get('user')
+J src/helper/handler/define-handler.test.ts:525 arrow_function -> src/helper/handler/define-handler.test.ts:507 call_expression c.get('user')
+J src/helper/handler/define-handler.test.ts:525 arrow_function -> src/helper/handler/define-handler.test.ts:510 call_expression c.get('user')
+J src/helper/handler/define-handler.test.ts:525 arrow_function -> src/helper/handler/define-handler.test.ts:516 call_expression c.get('user')
+J src/helper/handler/define-handler.test.ts:525 arrow_function -> src/helper/handler/define-handler.test.ts:517 call_expression c.get('user')
+J src/helper/handler/define-handler.test.ts:525 arrow_function -> src/helper/handler/define-handler.test.ts:529 call_expression c.get('user')
+J src/helper/handler/define-handler.test.ts:525 arrow_function -> src/helper/handler/define-handler.test.ts:549 call_expression c.get('user')
+J src/helper/handler/define-handler.test.ts:525 arrow_function -> src/helper/handler/define-handler.test.ts:552 call_expression c.get('user')
+J src/helper/handler/define-handler.test.ts:539 arrow_function -> src/helper/handler/define-handler.test.ts:452 call_expression c.get('user')
+J src/helper/handler/define-handler.test.ts:539 arrow_function -> src/helper/handler/define-handler.test.ts:507 call_expression c.get('user')
+J src/helper/handler/define-handler.test.ts:539 arrow_function -> src/helper/handler/define-handler.test.ts:510 call_expression c.get('user')
+J src/helper/handler/define-handler.test.ts:539 arrow_function -> src/helper/handler/define-handler.test.ts:516 call_expression c.get('user')
+J src/helper/handler/define-handler.test.ts:539 arrow_function -> src/helper/handler/define-handler.test.ts:517 call_expression c.get('user')
+J src/helper/handler/define-handler.test.ts:539 arrow_function -> src/helper/handler/define-handler.test.ts:529 call_expression c.get('user')
+J src/helper/handler/define-handler.test.ts:539 arrow_function -> src/helper/handler/define-handler.test.ts:549 call_expression c.get('user')
+J src/helper/handler/define-handler.test.ts:539 arrow_function -> src/helper/handler/define-handler.test.ts:552 call_expression c.get('user')
+J src/helper/handler/define-handler.test.ts:562 arrow_function -> src/helper/handler/define-handler.test.ts:471 call_expression c.get('userId')
+J src/helper/handler/define-handler.test.ts:562 arrow_function -> src/helper/handler/define-handler.test.ts:472 call_expression c.get('userId')
+J src/helper/handler/define-handler.test.ts:562 arrow_function -> src/helper/handler/define-handler.test.ts:571 call_expression c.get('userId')
+J src/helper/handler/define-handler.test.ts:562 arrow_function -> src/helper/handler/define-handler.test.ts:574 call_expression c.get('userId')
+J src/helper/handler/define-handler.test.ts:562 arrow_function -> src/helper/handler/define-handler.test.ts:590 call_expression c.get('userId')
+J src/helper/handler/define-handler.test.ts:562 arrow_function -> src/helper/handler/define-handler.test.ts:596 call_expression c.get('userId')
+J src/helper/handler/define-handler.test.ts:562 arrow_function -> src/helper/handler/define-handler.test.ts:751 call_expression c.get('userId')
+J src/helper/handler/define-handler.test.ts:583 arrow_function -> src/helper/handler/define-handler.test.ts:591 call_expression c.get('role')
+J src/helper/handler/define-handler.test.ts:583 arrow_function -> src/helper/handler/define-handler.test.ts:597 call_expression c.get('role')
+J src/helper/handler/index.test.ts:7 arrow_function -> src/helper/handler/define-handler.test.ts:452 call_expression c.get('user')
+J src/helper/handler/index.test.ts:7 arrow_function -> src/helper/handler/define-handler.test.ts:507 call_expression c.get('user')
+J src/helper/handler/index.test.ts:7 arrow_function -> src/helper/handler/define-handler.test.ts:510 call_expression c.get('user')
+J src/helper/handler/index.test.ts:7 arrow_function -> src/helper/handler/define-handler.test.ts:516 call_expression c.get('user')
+J src/helper/handler/index.test.ts:7 arrow_function -> src/helper/handler/define-handler.test.ts:517 call_expression c.get('user')
+J src/helper/handler/index.test.ts:7 arrow_function -> src/helper/handler/define-handler.test.ts:529 call_expression c.get('user')
+J src/helper/handler/index.test.ts:7 arrow_function -> src/helper/handler/define-handler.test.ts:549 call_expression c.get('user')
+J src/helper/handler/index.test.ts:7 arrow_function -> src/helper/handler/define-handler.test.ts:552 call_expression c.get('user')
+J src/hono.test.ts:2600 arrow_function -> src/hono.test.ts:2606 call_expression c.get('id')
+J src/hono.test.ts:2600 arrow_function -> src/validator/validator.test.ts:971 call_expression c.get('id')
+J src/hono.test.ts:2600 arrow_function -> src/hono.test.ts:2607 call_expression c.get('title')
+J src/middleware/basic-auth/index.test.ts:338 arrow_function -> src/middleware/basic-auth/index.test.ts:345 call_expression c.get('custom')
+J src/middleware/basic-auth/index.test.ts:367 arrow_function -> src/middleware/basic-auth/index.test.ts:373 call_expression c.get('asyncValue')
+J src/middleware/basic-auth/index.test.ts:417 arrow_function -> src/middleware/basic-auth/index.test.ts:423 call_expression c.get('verified')
+J src/middleware/jsx-renderer/index.test.tsx:397 arrow_function -> src/context.test.ts:185 call_expression c.get('foo')
+J src/middleware/jsx-renderer/index.test.tsx:397 arrow_function -> src/context.test.ts:187 call_expression c.get('foo')
+J src/middleware/jsx-renderer/index.test.tsx:397 arrow_function -> src/helper/handler/define-handler.test.ts:573 call_expression c.get('foo')
+J src/middleware/jsx-renderer/index.test.tsx:397 arrow_function -> src/middleware/jsx-renderer/index.test.tsx:385 call_expression c.get('foo')
+J src/middleware/jsx-renderer/index.test.tsx:397 arrow_function -> src/middleware/jsx-renderer/index.test.tsx:386 call_expression c.get('foo')
+J src/middleware/jsx-renderer/index.test.tsx:397 arrow_function -> src/types.test.ts:42 call_expression c.get('foo')
+J src/middleware/jsx-renderer/index.test.tsx:397 arrow_function -> src/types.test.ts:570 call_expression c.get('foo')
+J src/middleware/jsx-renderer/index.test.tsx:397 arrow_function -> src/types.test.ts:584 call_expression c.get('foo')
+J src/middleware/jsx-renderer/index.test.tsx:397 arrow_function -> src/types.test.ts:602 call_expression c.get('foo')
+J src/middleware/request-id/request-id.ts:46 function_expression -> build/fixtures/module-augmentation/index.ts:13 call_expression c.get('requestId')
+J src/middleware/request-id/request-id.ts:46 function_expression -> src/middleware/request-id/index.test.ts:10 call_expression c.get('requestId')
+J src/middleware/request-id/request-id.ts:46 function_expression -> src/middleware/request-id/index.test.ts:73 call_expression c.get('requestId')
+J src/middleware/request-id/request-id.ts:46 function_expression -> src/middleware/request-id/index.test.ts:74 call_expression c.get('requestId')
+J src/middleware/request-id/request-id.ts:46 function_expression -> src/middleware/request-id/index.test.ts:104 call_expression c.get('requestId')
+J src/middleware/request-id/request-id.ts:46 function_expression -> src/middleware/request-id/index.test.ts:105 call_expression c.get('requestId')
+J src/middleware/request-id/request-id.ts:46 function_expression -> src/middleware/request-id/index.test.ts:146 call_expression c.get('requestId')
+J src/middleware/request-id/request-id.ts:46 function_expression -> src/middleware/request-id/index.test.ts:147 call_expression c.get('requestId')
+J src/middleware/timing/timing.ts:85 function_expression -> build/fixtures/module-augmentation/index.ts:15 call_expression c.get('metric')
+J src/middleware/timing/timing.ts:85 function_expression -> src/middleware/timing/timing.ts:89 call_expression c.get('metric')
+J src/middleware/timing/timing.ts:85 function_expression -> src/middleware/timing/timing.ts:159 call_expression c.get('metric')
+J src/middleware/timing/timing.ts:85 function_expression -> src/middleware/timing/timing.ts:193 call_expression c.get('metric')
+J src/middleware/timing/timing.ts:85 function_expression -> src/middleware/timing/timing.ts:214 call_expression c.get('metric')
+J src/types.test.ts:1956 arrow_function -> src/types.test.ts:1942 call_expression c.get('payload')
+J src/types.test.ts:1956 arrow_function -> src/types.test.ts:1962 call_expression c.get('payload')
+J src/types.test.ts:1956 arrow_function -> src/types.test.ts:1969 call_expression c.get('payload')
+J src/types.test.ts:1967 arrow_function -> src/types.test.ts:1942 call_expression c.get('payload')
+J src/types.test.ts:1967 arrow_function -> src/types.test.ts:1962 call_expression c.get('payload')
+J src/types.test.ts:1967 arrow_function -> src/types.test.ts:1969 call_expression c.get('payload')
+J src/types.test.ts:2501 arrow_function -> src/types.test.ts:2506 call_expression c.get('ok')
+TIMING {"queriesMs":921,"entryMs":683,"totalMs":2158}
+Done
+# WALL 2.184665050 s  EXIT 0

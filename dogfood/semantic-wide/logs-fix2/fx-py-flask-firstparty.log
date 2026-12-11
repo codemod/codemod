@@ -1,0 +1,14 @@
+# 2026-12-11T22:24:38Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-flask-firstparty commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-flask-firstparty --param spec=@specs/fx-py-flask-firstparty.json --no-interactive --allow-dirty --disable-analytics
+Run 911d4dd6-12fd-4a04-8163-5bb2fb30e2a2
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.1s)
+Q {"id":"q1","api":"entry","at":"examples/app.py:8 index","node":"examples/app.py:8:5 <identifier>","fn":"examples/app.py:8:1 index","ans":null,"ms":1}
+Q {"id":"q2","api":"def","at":"examples/app.py:3 Flask","node":"examples/app.py:3:7 <identifier>","ans":["src/flask/app.py:1:7 kind=external name=src/flask/app.py:1:7 Flask export=Flask | Flask"],"ms":33}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":1}
+TIMING {"queriesMs":88,"entryMs":8,"totalMs":96}
+Done
+# WALL .115135796 s  EXIT 0

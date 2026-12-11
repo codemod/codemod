@@ -1,0 +1,232 @@
+# 2026-12-11T22:37:44Z codemod 2.2.0 target=/home/user/wide/targets/bat commit=51f0085f39eb9898a4ff6b1a1ed05749cff7761f
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/bat --param spec=@specs/bat.json --no-interactive --allow-dirty --disable-analytics
+Run 2a231452-bf6c-4412-b719-0c28ee8bf7f6
+▸ point queries
+Experimental: symbols(lang).references may change in a minor release.
+
+thread '<unnamed>' (19182) panicked at /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ra_ap_base_db-0.0.349/src/lib.rs:82:17:
+Unable to fetch file text for `vfs::FileId`: FileId(850); this is a bug
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: <ra_ap_base_db::Files>::file_text
+   3: <language_rust::workspace::RaWorkspace>::text
+   4: <&mut <language_rust::workspace::RaWorkspace>::load_conditional_views::{closure#0} as core::ops::function::FnMut<(std::path::PathBuf,)>>::call_mut
+   5: <alloc::vec::Vec<(std::path::PathBuf, language_rust::cfg_views::ConditionalFile)> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<(std::path::PathBuf, language_rust::cfg_views::ConditionalFile), core::iter::adapters::filter_map::FilterMap<alloc::vec::into_iter::IntoIter<std::path::PathBuf>, <language_rust::workspace::RaWorkspace>::load_conditional_views::{closure#0}>>>::from_iter
+   6: <language_rust::workspace::RaWorkspace>::conditional_views
+   7: language_rust::facts::build
+   8: <language_rust::host::RsFlow>::built
+   9: <language_rust::host::RsFlow as language_flow::query::FlowHost>::flow
+  10: language_flow::query::all_entry_points
+  11: <language_rust::provider::RaSemanticProvider as language_core::provider::SemanticProvider>::list_entry_points
+  12: <semantic_factory::lazy::LazySemanticProvider as language_core::provider::SemanticProvider>::list_entry_points
+  13: <butterflow_core::confined_semantic::ConfinedProvider as language_core::provider::SemanticProvider>::list_entry_points
+  14: <codemod_sandbox::ast_grep::analysis::entry_points_rjs as rquickjs_core::value::function::IntoJsFunc<(rquickjs_core::context::ctx::Ctx, alloc::string::String, rquickjs_core::value::function::types::Opt<rquickjs_core::value::Value>)>>::call
+  15: <<rquickjs_core::value::function::Function>::new<(rquickjs_core::context::ctx::Ctx, alloc::string::String, rquickjs_core::value::function::types::Opt<rquickjs_core::value::Value>), codemod_sandbox::ast_grep::analysis::entry_points_rjs>::{closure#0} as rquickjs_core::value::function::ffi::RustFunc>::call
+  16: <rquickjs_core::value::function::ffi::RustFunction as rquickjs_core::class::JsClass>::call
+  17: <rquickjs_core::context::ctx::Ctx>::handle_panic::<core::panic::unwind_safe::AssertUnwindSafe<<rquickjs_core::class::ffi::VTable>::call_impl<rquickjs_core::value::function::ffi::RustFunction>::{closure#0}>>
+  18: <rquickjs_core::class::ffi::VTable>::call_impl::<rquickjs_core::value::function::ffi::RustFunction>
+  19: rquickjs_core::class::ffi::call
+  20: JS_CallInternal
+  21: JS_CallInternal
+  22: js_async_function_resume
+  23: js_async_function_call
+  24: JS_CallInternal
+  25: JS_CallInternal
+  26: js_async_function_resume
+  27: js_async_function_call
+  28: JS_CallInternal
+  29: JS_CallInternal
+  30: JS_Call
+  31: js_array_every
+  32: js_call_c_function
+  33: JS_CallInternal
+  34: JS_CallInternal
+  35: JS_Call
+  36: <rquickjs_core::value::function::args::Args>::apply::<rquickjs_core::value::promise::Promise>
+  37: <rquickjs_core::value::function::Function>::call::<(alloc::vec::Vec<&str>, alloc::vec::Vec<&str>), rquickjs_core::value::promise::Promise>
+  38: codemod_workflow::tasks::for_each_file::worker::{closure#0}::{closure#1}::{closure#0}
+  39: <rquickjs_core::context::async::future::WithFuture<codemod_workflow::tasks::for_each_file::worker::{closure#0}::{closure#1}, core::result::Result<alloc::vec::Vec<(usize, core::result::Result<codemod_workflow::tasks::for_each_file::Done, alloc::string::String>)>, alloc::string::String>> as core::future::future::Future>::poll
+  40: codemod_workflow::tasks::for_each_file::worker::{closure#0}
+  41: <tokio::runtime::scheduler::current_thread::Context>::enter::<core::task::poll::Poll<core::result::Result<alloc::vec::Vec<(usize, core::result::Result<codemod_workflow::tasks::for_each_file::Done, alloc::string::String>)>, alloc::string::String>>, <tokio::runtime::scheduler::current_thread::CoreGuard>::block_on<core::pin::Pin<&mut codemod_workflow::tasks::for_each_file::worker::{closure#0}>>::{closure#0}::{closure#0}>
+  42: <tokio::runtime::context::scoped::Scoped<tokio::runtime::scheduler::Context>>::set::<<tokio::runtime::scheduler::current_thread::CoreGuard>::enter<<tokio::runtime::scheduler::current_thread::CoreGuard>::block_on<core::pin::Pin<&mut codemod_workflow::tasks::for_each_file::worker::{closure#0}>>::{closure#0}, core::option::Option<core::result::Result<alloc::vec::Vec<(usize, core::result::Result<codemod_workflow::tasks::for_each_file::Done, alloc::string::String>)>, alloc::string::String>>>::{closure#0}, (alloc::boxed::Box<tokio::runtime::scheduler::current_thread::Core>, core::option::Option<core::result::Result<alloc::vec::Vec<(usize, core::result::Result<codemod_workflow::tasks::for_each_file::Done, alloc::string::String>)>, alloc::string::String>>)>
+  43: <tokio::runtime::scheduler::current_thread::CurrentThread>::block_on::<codemod_workflow::tasks::for_each_file::worker::{closure#0}>
+  44: codemod_workflow::tasks::block_on::<codemod_workflow::tasks::for_each_file::worker::{closure#0}>
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+thread '<unnamed>' (19180) panicked at /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ra_ap_base_db-0.0.349/src/lib.rs:82:17:
+Unable to fetch file text for `vfs::FileId`: FileId(850); this is a bug
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: <ra_ap_base_db::Files>::file_text
+   3: <ra_ap_ide_db::search::FindUsages>::search
+   4: <ra_ap_ide_db::search::FindUsages>::all
+   5: <alloc::vec::into_iter::IntoIter<ra_ap_ide_db::defs::Definition> as core::iter::traits::iterator::Iterator>::fold::<(), core::iter::adapters::map::map_fold<ra_ap_ide_db::defs::Definition, ra_ap_ide::references::ReferenceSearchResult, (), ra_ap_ide::references::find_all_refs::{closure#0}::{closure#0}, core::iter::traits::iterator::Iterator::for_each::call<ra_ap_ide::references::ReferenceSearchResult, <alloc::vec::Vec<ra_ap_ide::references::ReferenceSearchResult>>::extend_trusted<core::iter::adapters::map::Map<alloc::vec::into_iter::IntoIter<ra_ap_ide_db::defs::Definition>, ra_ap_ide::references::find_all_refs::{closure#0}::{closure#0}>>::{closure#0}>::{closure#0}>::{closure#0}>
+   6: <alloc::vec::Vec<ra_ap_ide::references::ReferenceSearchResult> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<ra_ap_ide::references::ReferenceSearchResult, core::iter::adapters::map::Map<alloc::vec::into_iter::IntoIter<ra_ap_ide_db::defs::Definition>, ra_ap_ide::references::find_all_refs::{closure#0}::{closure#0}>>>::from_iter
+   7: ra_ap_ide::references::find_all_refs
+   8: <salsa::cancelled::Cancelled>::catch::<<ra_ap_ide::Analysis>::with_db<<ra_ap_ide::Analysis>::find_all_refs::{closure#0}, core::option::Option<alloc::vec::Vec<ra_ap_ide::references::ReferenceSearchResult>>>::{closure#0}::{closure#0}, core::option::Option<alloc::vec::Vec<ra_ap_ide::references::ReferenceSearchResult>>>
+   9: <std::thread::local::LocalKey<ra_ap_hir_ty::next_solver::interner::tls_db::Attached>>::with::<ra_ap_hir_ty::next_solver::interner::tls_db::attach_db_allow_change<core::result::Result<core::option::Option<alloc::vec::Vec<ra_ap_ide::references::ReferenceSearchResult>>, salsa::cancelled::Cancelled>, <ra_ap_ide::Analysis>::with_db<<ra_ap_ide::Analysis>::find_all_refs::{closure#0}, core::option::Option<alloc::vec::Vec<ra_ap_ide::references::ReferenceSearchResult>>>::{closure#0}>::{closure#0}, core::result::Result<core::option::Option<alloc::vec::Vec<ra_ap_ide::references::ReferenceSearchResult>>, salsa::cancelled::Cancelled>>
+  10: <ra_ap_ide::Analysis>::find_all_refs
+  11: <language_rust::workspace::RaWorkspace>::ask::<core::option::Option<alloc::vec::Vec<ra_ap_ide::references::ReferenceSearchResult>>, language_rust::symbols::references::{closure#1}>
+  12: language_rust::symbols::references
+  13: <language_rust::host::RsFlow>::with_workspace::<language_core::types::ReferencesResult, <language_rust::provider::RaSemanticProvider as language_core::provider::SemanticProvider>::find_references::{closure#0}>
+  14: <language_rust::provider::RaSemanticProvider as language_core::provider::SemanticProvider>::find_references
+  15: <semantic_factory::lazy::LazySemanticProvider as language_core::provider::SemanticProvider>::find_references
+  16: <butterflow_core::confined_semantic::ConfinedProvider as language_core::provider::SemanticProvider>::find_references
+  17: codemod_sandbox::ast_grep::compat::symbol_query::<core::result::Result<language_core::types::ReferencesResult, language_core::error::SemanticError>, <codemod_sandbox::ast_grep::sg_node::SgNodeRjs>::find_references::{closure#1}>
+  18: <codemod_sandbox::ast_grep::sg_node::SgNodeRjs>::find_references
+  19: <codemod_sandbox::ast_grep::sg_node::SgNodeRjs>::references
+  20: <codemod_sandbox::ast_grep::analysis::Lookup>::edges_with
+  21: <codemod_sandbox::ast_grep::analysis::Lookup>::get
+  22: <codemod_sandbox::ast_grep::analysis::__impl_methods_Lookup__::__impl_get as rquickjs_core::value::function::IntoJsFunc<(rquickjs_core::value::function::types::This<rquickjs_core::class::cell::OwnedBorrow<codemod_sandbox::ast_grep::analysis::Lookup>>, rquickjs_core::context::ctx::Ctx, rquickjs_core::value::Value, rquickjs_core::value::function::types::Opt<rquickjs_core::value::Value>)>>::call
+  23: <<rquickjs_core::value::function::Function>::new<(rquickjs_core::value::function::types::This<rquickjs_core::class::cell::OwnedBorrow<codemod_sandbox::ast_grep::analysis::Lookup>>, rquickjs_core::context::ctx::Ctx, rquickjs_core::value::Value, rquickjs_core::value::function::types::Opt<rquickjs_core::value::Value>), codemod_sandbox::ast_grep::analysis::__impl_methods_Lookup__::__impl_get>::{closure#0} as rquickjs_core::value::function::ffi::RustFunc>::call
+  24: <rquickjs_core::value::function::ffi::RustFunction as rquickjs_core::class::JsClass>::call
+  25: <rquickjs_core::context::ctx::Ctx>::handle_panic::<core::panic::unwind_safe::AssertUnwindSafe<<rquickjs_core::class::ffi::VTable>::call_impl<rquickjs_core::value::function::ffi::RustFunction>::{closure#0}>>
+  26: <rquickjs_core::class::ffi::VTable>::call_impl::<rquickjs_core::value::function::ffi::RustFunction>
+  27: rquickjs_core::class::ffi::call
+  28: JS_CallInternal
+  29: JS_CallInternal
+  30: js_async_function_resume
+  31: js_async_function_call
+  32: JS_CallInternal
+  33: JS_CallInternal
+  34: js_async_function_resume
+  35: js_async_function_call
+  36: JS_CallInternal
+  37: JS_CallInternal
+  38: JS_Call
+  39: js_array_every
+  40: js_call_c_function
+  41: JS_CallInternal
+  42: JS_CallInternal
+  43: JS_Call
+  44: <rquickjs_core::value::function::args::Args>::apply::<rquickjs_core::value::promise::Promise>
+  45: <rquickjs_core::value::function::Function>::call::<(alloc::vec::Vec<&str>, alloc::vec::Vec<&str>), rquickjs_core::value::promise::Promise>
+  46: codemod_workflow::tasks::for_each_file::worker::{closure#0}::{closure#1}::{closure#0}
+  47: <rquickjs_core::context::async::future::WithFuture<codemod_workflow::tasks::for_each_file::worker::{closure#0}::{closure#1}, core::result::Result<alloc::vec::Vec<(usize, core::result::Result<codemod_workflow::tasks::for_each_file::Done, alloc::string::String>)>, alloc::string::String>> as core::future::future::Future>::poll
+  48: codemod_workflow::tasks::for_each_file::worker::{closure#0}
+  49: <tokio::runtime::scheduler::current_thread::Context>::enter::<core::task::poll::Poll<core::result::Result<alloc::vec::Vec<(usize, core::result::Result<codemod_workflow::tasks::for_each_file::Done, alloc::string::String>)>, alloc::string::String>>, <tokio::runtime::scheduler::current_thread::CoreGuard>::block_on<core::pin::Pin<&mut codemod_workflow::tasks::for_each_file::worker::{closure#0}>>::{closure#0}::{closure#0}>
+  50: <tokio::runtime::context::scoped::Scoped<tokio::runtime::scheduler::Context>>::set::<<tokio::runtime::scheduler::current_thread::CoreGuard>::enter<<tokio::runtime::scheduler::current_thread::CoreGuard>::block_on<core::pin::Pin<&mut codemod_workflow::tasks::for_each_file::worker::{closure#0}>>::{closure#0}, core::option::Option<core::result::Result<alloc::vec::Vec<(usize, core::result::Result<codemod_workflow::tasks::for_each_file::Done, alloc::string::String>)>, alloc::string::String>>>::{closure#0}, (alloc::boxed::Box<tokio::runtime::scheduler::current_thread::Core>, core::option::Option<core::result::Result<alloc::vec::Vec<(usize, core::result::Result<codemod_workflow::tasks::for_each_file::Done, alloc::string::String>)>, alloc::string::String>>)>
+  51: <tokio::runtime::scheduler::current_thread::CurrentThread>::block_on::<codemod_workflow::tasks::for_each_file::worker::{closure#0}>
+  52: codemod_workflow::tasks::block_on::<codemod_workflow::tasks::for_each_file::worker::{closure#0}>
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+thread '<unnamed>' (19183) panicked at /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ra_ap_base_db-0.0.349/src/lib.rs:82:17:
+Unable to fetch file text for `vfs::FileId`: FileId(850); this is a bug
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: <ra_ap_base_db::Files>::file_text
+   3: <language_rust::workspace::RaWorkspace>::text
+   4: <&mut <language_rust::workspace::RaWorkspace>::load_conditional_views::{closure#0} as core::ops::function::FnMut<(std::path::PathBuf,)>>::call_mut
+   5: <alloc::vec::Vec<(std::path::PathBuf, language_rust::cfg_views::ConditionalFile)> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<(std::path::PathBuf, language_rust::cfg_views::ConditionalFile), core::iter::adapters::filter_map::FilterMap<alloc::vec::into_iter::IntoIter<std::path::PathBuf>, <language_rust::workspace::RaWorkspace>::load_conditional_views::{closure#0}>>>::from_iter
+   6: <language_rust::workspace::RaWorkspace>::conditional_views
+   7: language_rust::facts::build
+   8: <language_rust::host::RsFlow>::built
+   9: <language_rust::host::RsFlow as language_flow::query::FlowHost>::flow
+  10: language_flow::query::applicable
+  11: <language_rust::provider::RaSemanticProvider as language_core::provider::SemanticProvider>::get_call_graph
+  12: <semantic_factory::lazy::LazySemanticProvider as language_core::provider::SemanticProvider>::get_call_graph
+  13: <butterflow_core::confined_semantic::ConfinedProvider as language_core::provider::SemanticProvider>::get_call_graph
+  14: <codemod_sandbox::ast_grep::sg_node::SgNodeRjs>::call_graph
+  15: <codemod_sandbox::ast_grep::analysis::Lookup>::edges_with
+  16: <codemod_sandbox::ast_grep::analysis::Lookup>::get
+  17: <codemod_sandbox::ast_grep::analysis::__impl_methods_Lookup__::__impl_get as rquickjs_core::value::function::IntoJsFunc<(rquickjs_core::value::function::types::This<rquickjs_core::class::cell::OwnedBorrow<codemod_sandbox::ast_grep::analysis::Lookup>>, rquickjs_core::context::ctx::Ctx, rquickjs_core::value::Value, rquickjs_core::value::function::types::Opt<rquickjs_core::value::Value>)>>::call
+  18: <<rquickjs_core::value::function::Function>::new<(rquickjs_core::value::function::types::This<rquickjs_core::class::cell::OwnedBorrow<codemod_sandbox::ast_grep::analysis::Lookup>>, rquickjs_core::context::ctx::Ctx, rquickjs_core::value::Value, rquickjs_core::value::function::types::Opt<rquickjs_core::value::Value>), codemod_sandbox::ast_grep::analysis::__impl_methods_Lookup__::__impl_get>::{closure#0} as rquickjs_core::value::function::ffi::RustFunc>::call
+  19: <rquickjs_core::value::function::ffi::RustFunction as rquickjs_core::class::JsClass>::call
+  20: <rquickjs_core::context::ctx::Ctx>::handle_panic::<core::panic::unwind_safe::AssertUnwindSafe<<rquickjs_core::class::ffi::VTable>::call_impl<rquickjs_core::value::function::ffi::RustFunction>::{closure#0}>>
+  21: <rquickjs_core::class::ffi::VTable>::call_impl::<rquickjs_core::value::function::ffi::RustFunction>
+  22: rquickjs_core::class::ffi::call
+  23: JS_CallInternal
+  24: JS_CallInternal
+  25: js_async_function_resume
+  26: js_async_function_call
+  27: JS_CallInternal
+  28: JS_CallInternal
+  29: js_async_function_resume
+  30: js_async_function_call
+  31: JS_CallInternal
+  32: JS_CallInternal
+  33: JS_Call
+  34: js_array_every
+  35: js_call_c_function
+  36: JS_CallInternal
+  37: JS_CallInternal
+  38: JS_Call
+  39: <rquickjs_core::value::function::args::Args>::apply::<rquickjs_core::value::promise::Promise>
+  40: <rquickjs_core::value::function::Function>::call::<(alloc::vec::Vec<&str>, alloc::vec::Vec<&str>), rquickjs_core::value::promise::Promise>
+  41: codemod_workflow::tasks::for_each_file::worker::{closure#0}::{closure#1}::{closure#0}
+  42: <rquickjs_core::context::async::future::WithFuture<codemod_workflow::tasks::for_each_file::worker::{closure#0}::{closure#1}, core::result::Result<alloc::vec::Vec<(usize, core::result::Result<codemod_workflow::tasks::for_each_file::Done, alloc::string::String>)>, alloc::string::String>> as core::future::future::Future>::poll
+  43: codemod_workflow::tasks::for_each_file::worker::{closure#0}
+  44: <tokio::runtime::scheduler::current_thread::Context>::enter::<core::task::poll::Poll<core::result::Result<alloc::vec::Vec<(usize, core::result::Result<codemod_workflow::tasks::for_each_file::Done, alloc::string::String>)>, alloc::string::String>>, <tokio::runtime::scheduler::current_thread::CoreGuard>::block_on<core::pin::Pin<&mut codemod_workflow::tasks::for_each_file::worker::{closure#0}>>::{closure#0}::{closure#0}>
+  45: <tokio::runtime::context::scoped::Scoped<tokio::runtime::scheduler::Context>>::set::<<tokio::runtime::scheduler::current_thread::CoreGuard>::enter<<tokio::runtime::scheduler::current_thread::CoreGuard>::block_on<core::pin::Pin<&mut codemod_workflow::tasks::for_each_file::worker::{closure#0}>>::{closure#0}, core::option::Option<core::result::Result<alloc::vec::Vec<(usize, core::result::Result<codemod_workflow::tasks::for_each_file::Done, alloc::string::String>)>, alloc::string::String>>>::{closure#0}, (alloc::boxed::Box<tokio::runtime::scheduler::current_thread::Core>, core::option::Option<core::result::Result<alloc::vec::Vec<(usize, core::result::Result<codemod_workflow::tasks::for_each_file::Done, alloc::string::String>)>, alloc::string::String>>)>
+  46: <tokio::runtime::scheduler::current_thread::CurrentThread>::block_on::<codemod_workflow::tasks::for_each_file::worker::{closure#0}>
+  47: codemod_workflow::tasks::block_on::<codemod_workflow::tasks::for_each_file::worker::{closure#0}>
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+thread '<unnamed>' (19181) panicked at /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ra_ap_base_db-0.0.349/src/lib.rs:82:17:
+Unable to fetch file text for `vfs::FileId`: FileId(850); this is a bug
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: <ra_ap_base_db::Files>::file_text
+   3: <language_rust::workspace::RaWorkspace>::text
+   4: <&mut <language_rust::workspace::RaWorkspace>::load_conditional_views::{closure#0} as core::ops::function::FnMut<(std::path::PathBuf,)>>::call_mut
+   5: <alloc::vec::Vec<(std::path::PathBuf, language_rust::cfg_views::ConditionalFile)> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<(std::path::PathBuf, language_rust::cfg_views::ConditionalFile), core::iter::adapters::filter_map::FilterMap<alloc::vec::into_iter::IntoIter<std::path::PathBuf>, <language_rust::workspace::RaWorkspace>::load_conditional_views::{closure#0}>>>::from_iter
+   6: <language_rust::workspace::RaWorkspace>::conditional_views
+   7: language_rust::facts::build
+   8: <language_rust::host::RsFlow>::built
+   9: <language_rust::host::RsFlow as language_flow::query::FlowHost>::flow
+  10: language_flow::query::applicable
+  11: <language_rust::provider::RaSemanticProvider as language_core::provider::SemanticProvider>::get_call_graph
+  12: <semantic_factory::lazy::LazySemanticProvider as language_core::provider::SemanticProvider>::get_call_graph
+  13: <butterflow_core::confined_semantic::ConfinedProvider as language_core::provider::SemanticProvider>::get_call_graph
+  14: <codemod_sandbox::ast_grep::sg_node::SgNodeRjs>::call_graph
+  15: <codemod_sandbox::ast_grep::analysis::Lookup>::edges_with
+  16: <codemod_sandbox::ast_grep::analysis::Lookup>::get
+  17: <codemod_sandbox::ast_grep::analysis::__impl_methods_Lookup__::__impl_get as rquickjs_core::value::function::IntoJsFunc<(rquickjs_core::value::function::types::This<rquickjs_core::class::cell::OwnedBorrow<codemod_sandbox::ast_grep::analysis::Lookup>>, rquickjs_core::context::ctx::Ctx, rquickjs_core::value::Value, rquickjs_core::value::function::types::Opt<rquickjs_core::value::Value>)>>::call
+  18: <<rquickjs_core::value::function::Function>::new<(rquickjs_core::value::function::types::This<rquickjs_core::class::cell::OwnedBorrow<codemod_sandbox::ast_grep::analysis::Lookup>>, rquickjs_core::context::ctx::Ctx, rquickjs_core::value::Value, rquickjs_core::value::function::types::Opt<rquickjs_core::value::Value>), codemod_sandbox::ast_grep::analysis::__impl_methods_Lookup__::__impl_get>::{closure#0} as rquickjs_core::value::function::ffi::RustFunc>::call
+  19: <rquickjs_core::value::function::ffi::RustFunction as rquickjs_core::class::JsClass>::call
+  20: <rquickjs_core::context::ctx::Ctx>::handle_panic::<core::panic::unwind_safe::AssertUnwindSafe<<rquickjs_core::class::ffi::VTable>::call_impl<rquickjs_core::value::function::ffi::RustFunction>::{closure#0}>>
+  21: <rquickjs_core::class::ffi::VTable>::call_impl::<rquickjs_core::value::function::ffi::RustFunction>
+  22: rquickjs_core::class::ffi::call
+  23: JS_CallInternal
+  24: JS_CallInternal
+  25: js_async_function_resume
+  26: js_async_function_call
+  27: JS_CallInternal
+  28: JS_CallInternal
+  29: js_async_function_resume
+  30: js_async_function_call
+  31: JS_CallInternal
+  32: JS_CallInternal
+  33: JS_Call
+  34: js_array_every
+  35: js_call_c_function
+  36: JS_CallInternal
+  37: JS_CallInternal
+  38: JS_Call
+  39: <rquickjs_core::value::function::args::Args>::apply::<rquickjs_core::value::promise::Promise>
+  40: <rquickjs_core::value::function::Function>::call::<(alloc::vec::Vec<&str>, alloc::vec::Vec<&str>), rquickjs_core::value::promise::Promise>
+  41: codemod_workflow::tasks::for_each_file::worker::{closure#0}::{closure#1}::{closure#0}
+  42: <rquickjs_core::context::async::future::WithFuture<codemod_workflow::tasks::for_each_file::worker::{closure#0}::{closure#1}, core::result::Result<alloc::vec::Vec<(usize, core::result::Result<codemod_workflow::tasks::for_each_file::Done, alloc::string::String>)>, alloc::string::String>> as core::future::future::Future>::poll
+  43: codemod_workflow::tasks::for_each_file::worker::{closure#0}
+  44: <tokio::runtime::scheduler::current_thread::Context>::enter::<core::task::poll::Poll<core::result::Result<alloc::vec::Vec<(usize, core::result::Result<codemod_workflow::tasks::for_each_file::Done, alloc::string::String>)>, alloc::string::String>>, <tokio::runtime::scheduler::current_thread::CoreGuard>::block_on<core::pin::Pin<&mut codemod_workflow::tasks::for_each_file::worker::{closure#0}>>::{closure#0}::{closure#0}>
+  45: <tokio::runtime::context::scoped::Scoped<tokio::runtime::scheduler::Context>>::set::<<tokio::runtime::scheduler::current_thread::CoreGuard>::enter<<tokio::runtime::scheduler::current_thread::CoreGuard>::block_on<core::pin::Pin<&mut codemod_workflow::tasks::for_each_file::worker::{closure#0}>>::{closure#0}, core::option::Option<core::result::Result<alloc::vec::Vec<(usize, core::result::Result<codemod_workflow::tasks::for_each_file::Done, alloc::string::String>)>, alloc::string::String>>>::{closure#0}, (alloc::boxed::Box<tokio::runtime::scheduler::current_thread::Core>, core::option::Option<core::result::Result<alloc::vec::Vec<(usize, core::result::Result<codemod_workflow::tasks::for_each_file::Done, alloc::string::String>)>, alloc::string::String>>)>
+  46: <tokio::runtime::scheduler::current_thread::CurrentThread>::block_on::<codemod_workflow::tasks::for_each_file::worker::{closure#0}>
+  47: codemod_workflow::tasks::block_on::<codemod_workflow::tasks::for_each_file::worker::{closure#0}>
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+  src/bin/bat/main.rs
+    [uninitialized]
+  src/controller.rs
+    [uninitialized]
+  src/pretty_printer.rs
+    [uninitialized]
+  src/syntax_mapping/builtin.rs
+    [uninitialized]
+✗ point queries: Error: 4 of 4 files failed: the callback failed on every file; first error: src/bin/bat/main.rs: [uninitialized]
+
+The run failed: step 'point queries' failed (see above)
+  Resume after fixing it with: codemod workflow resume --id 2a231452-bf6c-4412-b719-0c28ee8bf7f6
+# WALL 9.833730855 s  EXIT 1

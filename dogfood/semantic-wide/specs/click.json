@@ -1,0 +1,12 @@
+{"lang":"python","entry":true,"queries":[
+{"id":"q1","api":"refs","file":"src/click/utils.py","line":235,"name":"echo"},
+{"id":"q2","api":"callers","file":"src/click/utils.py","line":27,"name":"_posixify"},
+{"id":"q3","api":"callees","file":"src/click/utils.py","line":235,"name":"echo"},
+{"id":"q4","api":"sources","file":"src/click/utils.py","line":329,"name":"file"},
+{"id":"q5","api":"entry","file":"examples/repo/repo.py","line":44,"name":"cli"},
+{"id":"q6","api":"def","file":"examples/repo/repo.py","line":81,"name":"echo"},
+{"id":"q7","api":"callers","file":"src/click/core.py","line":748,"name":"find_root"},
+{"id":"q8","api":"refs","file":"src/click/utils.py","line":437,"name":"get_app_dir"},
+{"id":"q9","api":"uses","file":"src/click/utils.py","line":295,"name":"out"},
+{"id":"q10","api":"callers","file":"src/click/core.py","line":872,"name":"invoke"}],
+"join":{"from":{"find":{"rule":{"kind":"decorator","pattern":"@$G.command($$$A)"}},"on":"$G"},"to":{"find":{"rule":{"kind":"function_definition","has":{"field":"name","pattern":"$G"}}},"on":"$G"},"meta":{"via":"subcommand"}}}

@@ -1,0 +1,16 @@
+# 2026-12-11T22:57:34Z codemod 2.2.0 target=/home/user/wide/targets/requests commit=76dfda3dbbe33933fa68700320ad889a3b97aa6a
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/requests --param spec=@specs/requests-x.json --no-interactive --allow-dirty --disable-analytics
+Run c39de1d9-a547-4cb3-96ea-4f5eaa287ab4
+▸ point queries
+Experimental: symbols(lang).references may change in a minor release.
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.1s)
+Q {"id":"x1","api":"def","at":"tests/test_utils.py:162 get_netrc_auth","node":"tests/test_utils.py:162:16 <identifier>","ans":["src/requests/utils.py:231:5 kind=external name=src/requests/utils.py:231:5 get_netrc_auth export=null | get_netrc_auth"],"ms":48}
+Q {"id":"x2","api":"def","at":"tests/test_requests.py:688 get_netrc_auth","node":"tests/test_requests.py:688:38 <identifier>","ans":[],"ms":19}
+Q {"id":"x3","api":"refs","at":"src/requests/utils.py:231 get_netrc_auth","node":"src/requests/utils.py:231:5 <identifier>","count":8,"ans":["src/requests/sessions.py:53:5 get_netrc_auth","src/requests/sessions.py:330:20 get_netrc_auth","src/requests/sessions.py:538:20 get_netrc_auth","tests/test_utils.py:26:5 get_netrc_auth","tests/test_utils.py:162:16 get_netrc_auth","tests/test_utils.py:170:16 get_netrc_auth","tests/test_utils.py:180:16 get_netrc_auth","src/requests/utils.py:231:5 get_netrc_auth"],"ms":50}
+Q {"id":"x4","api":"refs","at":"tests/test_utils.py:162 get_netrc_auth","node":"tests/test_utils.py:162:16 <identifier>","count":8,"ans":["src/requests/sessions.py:53:5 get_netrc_auth","src/requests/sessions.py:330:20 get_netrc_auth","src/requests/sessions.py:538:20 get_netrc_auth","src/requests/utils.py:231:5 get_netrc_auth","tests/test_utils.py:26:5 get_netrc_auth","tests/test_utils.py:162:16 get_netrc_auth","tests/test_utils.py:170:16 get_netrc_auth","tests/test_utils.py:180:16 get_netrc_auth"],"ms":9}
+Q {"id":"x5","api":"sources","at":"src/requests/sessions.py:863 proxies","node":"src/requests/sessions.py:863:9 <identifier>","ans":["call/assign/boundary name=merge_setting src/requests/sessions.py:863:19 merge_setting(proxies, self.proxies)"],"ms":1}
+Q {"id":"x6","api":"sources","at":"src/requests/sessions.py:867 verify","error":"no node \"verify\" on line 867 (0 candidates)","ms":1}
+TIMING {"queriesMs":132,"entryMs":0,"totalMs":132}
+Done
+# WALL .147541049 s  EXIT 0

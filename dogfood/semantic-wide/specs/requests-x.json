@@ -1,0 +1,8 @@
+{"lang":"python","queries":[
+{"id":"x1","api":"def","file":"tests/test_utils.py","line":162,"name":"get_netrc_auth"},
+{"id":"x2","api":"def","file":"tests/test_requests.py","line":688,"name":"get_netrc_auth"},
+{"id":"x3","api":"refs","file":"src/requests/utils.py","line":231,"name":"get_netrc_auth"},
+{"id":"x4","api":"refs","file":"tests/test_utils.py","line":162,"name":"get_netrc_auth"},
+{"id":"x5","api":"sources","file":"src/requests/sessions.py","line":863,"name":"proxies"},
+{"id":"x6","api":"sources","file":"src/requests/sessions.py","line":867,"name":"verify"}
+]}

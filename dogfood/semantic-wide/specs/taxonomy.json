@@ -1,0 +1,13 @@
+{"lang":"typescript","entry":true,
+"entryRules":[{"files":"app/**/route.ts","exports":["GET","POST","PUT","PATCH","DELETE"],"kind":"http"},{"files":"app/**/page.tsx","exports":["default","generateMetadata","generateStaticParams"],"kind":"page"}],
+"queries":[
+{"id":"q1","api":"callers","file":"lib/subscription.ts","line":7,"name":"getUserSubscriptionPlan"},
+{"id":"q2","api":"callers","file":"lib/session.ts","line":5,"name":"getCurrentUser"},
+{"id":"q3","api":"callers","file":"lib/utils.ts","line":6,"name":"cn"},
+{"id":"q4","api":"entry","file":"app/api/posts/route.ts","line":41,"name":"POST"},
+{"id":"q5","api":"entry","file":"app/(dashboard)/dashboard/page.tsx","line":16,"name":"DashboardPage"},
+{"id":"q6","api":"def","file":"app/api/posts/route.ts","line":5,"name":"db"},
+{"id":"q7","api":"callees","file":"app/api/posts/route.ts","line":41,"name":"POST"},
+{"id":"q8","api":"uses","file":"app/api/posts/route.ts","line":67,"name":"body"},
+{"id":"q9","api":"callers","file":"lib/utils.ts","line":19,"name":"absoluteUrl"},
+{"id":"q10","api":"entry","file":"app/(docs)/docs/[[...slug]]/page.tsx","line":75,"name":"generateStaticParams"}]}

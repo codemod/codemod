@@ -1,0 +1,15 @@
+# 2026-12-11T22:25:33Z codemod 2.2.0 target=/home/user/wide/targets/fx/rs-include-out-dir commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/rs-include-out-dir --param spec=@specs/fx-rs-include-out-dir.json --no-interactive --allow-dirty --disable-analytics
+Run 7d51c48e-a593-4786-b8a1-6077089034a8
+▸ point queries
+✓ point queries (3.5s)
+Q {"id":"helper","api":"callers","at":"src/lib.rs:3 helper","node":"src/lib.rs:3:8 <identifier>","fn":"src/lib.rs:3:1 helper","count":1,"ans":["direct direct @src/lib.rs:7:1 site=src/lib.rs:8:5 helper()"],"ms":3017}
+▸ entry points
+✓ entry points (3.5s)
+ENTRY {"size":3,"byKind":{"main":1,"export":2},"ms":3138}
+E build.rs:1 main main:build_script_build main
+E src/lib.rs:3 helper export:outdir::helper
+E src/lib.rs:7 direct export:outdir::direct
+TIMING {"queriesMs":3567,"entryMs":3481,"totalMs":7048}
+Done
+# WALL 7.096215627 s  EXIT 0

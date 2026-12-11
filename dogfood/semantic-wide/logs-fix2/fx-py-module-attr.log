@@ -1,0 +1,13 @@
+# 2026-12-11T22:24:39Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-module-attr commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-module-attr --param spec=@specs/fx-py-module-attr.json --no-interactive --allow-dirty --disable-analytics
+Run 54b5d08f-db61-4abc-a7f8-6d7b5eb6a1c5
+▸ point queries
+Experimental: symbols(lang).references may change in a minor release.
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"def","at":"main.py:4 fn","node":"main.py:4:9 <identifier>","ans":["pkg/util.py:1:5 kind=external name=pkg/util.py:1:5 fn export=null | fn"],"ms":9}
+Q {"id":"q2","api":"def","at":"main.py:5 other","node":"main.py:5:13 <identifier>","ans":["pkg/mod.py:4:5 kind=external name=pkg/mod.py:4:5 other export=null | other"],"ms":0}
+Q {"id":"q3","api":"refs","at":"pkg/util.py:1 fn","node":"pkg/util.py:1:5 <identifier>","count":4,"ans":["pkg/mod.py:1:19 fn","pkg/mod.py:5:12 fn","main.py:4:9 fn","pkg/util.py:1:5 fn"],"ms":9}
+TIMING {"queriesMs":42,"entryMs":0,"totalMs":42}
+Done
+# WALL .061705197 s  EXIT 0

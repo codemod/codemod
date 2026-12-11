@@ -1,0 +1,61 @@
+# 2026-12-11T22:35:55Z codemod 2.2.0 target=/home/user/wide/targets/typer commit=2af372f774cbd108a2c00a2511701beaa8101325
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/typer --param spec=@specs/typer.json --no-interactive --allow-dirty --disable-analytics
+Run 5d9cce24-aac4-4ccb-bbbd-53c1cfda0484
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (0.5s)
+Q {"id":"q1","api":"callers","at":"typer/main.py:1162 get_command","node":"typer/main.py:1162:5 <identifier>","fn":"typer/main.py:1162:1 get_command","count":10,"ans":["method typer.main.get_command(broken_app) @tests/assets/type_error_normal_traceback.py:22:5 site=tests/assets/type_error_normal_traceback.py:22:5 typer.main.get_command(broken_app)","method test_passthrough_runtime_param_default @tests/test_coercion.py:170:1 site=tests/test_coercion.py:182:29 typer.main.get_command(app)","method test_widget_parsed_from_cli_with_parser @tests/test_coercion.py:198:1 site=tests/test_coercion.py:213:29 typer.main.get_command(app)","method test_duplicate_declaration_raises @tests/test_core.py:87:1 site=tests/test_core.py:95:9 typer.main.get_command(app)","method test_invalid_boolean_flag_declaration_raises @tests/test_core.py:98:1 site=tests/test_core.py:106:9 typer.main.get_command(app)","method test_default_infers_param_type @tests/test_type_conversion.py:475:1 site=tests/test_type_conversion.py:485:29 typer.main.get_command(app)","method maybe_add_run_to_cli @typer/cli.py:140:1 site=typer/cli.py:146:29 typer.main.get_command(obj)","method docs @typer/cli.py:279:1 site=typer/cli.py:306:17 typer.main.get_command(typer_obj)","direct __call__ @typer/main.py:1122:5 site=typer/main.py:1126:20 get_command(self)","direct invoke @typer/testing.py:275:5 site=typer/testing.py:285:15 _get_command(app)"],"ms":378}
+Q {"id":"q10","api":"entry","at":"typer/cli.py:316 main","node":"typer/cli.py:316:5 <identifier>","fn":"typer/cli.py:316:1 main","ans":[{"kind":"main","label":"python -m typer"},{"kind":"script","label":"typer"}],"ms":356}
+Q {"id":"q2","api":"callers","at":"typer/main.py:1272 get_group_from_info","node":"typer/main.py:1272:5 <identifier>","fn":"typer/main.py:1272:1 get_group_from_info","count":2,"ans":["direct get_group @typer/main.py:1152:1 site=typer/main.py:1153:13 get_group_from_info( TyperInfo(typer_instance), pretty_exceptions_shor","direct get_group_from_info @typer/main.py:1272:1 site=typer/main.py:1292:21 get_group_from_info( sub_group_info, pretty_exceptions_short=pretty_ex"],"ms":2}
+Q {"id":"q3","api":"refs","at":"typer/main.py:1451 _get_param","node":"typer/main.py:1451:5 <identifier>","count":4,"ans":["typer/main.py:103:27 _get_param","typer/main.py:104:24 _get_param","typer/main.py:1363:27 _get_param","typer/main.py:1451:5 _get_param"],"ms":47}
+Q {"id":"q4","api":"callees","at":"typer/main.py:1162 get_command","node":"typer/main.py:1162:5 <identifier>","fn":"typer/main.py:1162:1 get_command","count":0,"ans":[],"ms":2}
+Q {"id":"q5","api":"entry","at":"docs_src/commands/help/tutorial001.py:9 create","node":"docs_src/commands/help/tutorial001.py:9:5 <identifier>","fn":"docs_src/commands/help/tutorial001.py:9:1 create","ans":null,"ms":365}
+Q {"id":"q6","api":"def","at":"tests/test_launch.py:27 launch","node":"tests/test_launch.py:27:15 <identifier>","ans":["typer/main.py:1710:5 kind=external name=typer/main.py:1710:5 launch export=null | launch"],"ms":59}
+Q {"id":"q7","api":"callers","at":"typer/main.py:742 command","node":"typer/main.py:742:9 <identifier>","fn":"typer/main.py:742:5 command","count":1,"ans":["method run @typer/main.py:1669:1 site=typer/main.py:1695:5 app.command()"],"ms":2}
+Q {"id":"q8","api":"uses","at":"typer/main.py:1172 click_command","node":"typer/main.py:1172:9 <identifier>","ans":["reference/read name=click_command typer/main.py:1174:13 click_command","reference/read name=click_command typer/main.py:1175:13 click_command","reference/read name=click_command typer/main.py:1176:16 click_command","reference/read name=click_command typer/main.py:1192:13 click_command","reference/read name=click_command typer/main.py:1193:13 click_command","reference/read name=click_command typer/main.py:1194:16 click_command"],"ms":1}
+Q {"id":"q9","api":"refs","at":"typer/main.py:1710 launch","node":"typer/main.py:1710:5 <identifier>","count":15,"ans":["typer/main.py:1710:5 launch","tests/test_launch.py:27:15 launch","tests/test_launch.py:39:15 launch","tests/test_launch.py:50:15 launch","tests/test_launch.py:63:24 launch","tests/test_launch.py:81:24 launch","tests/test_launch.py:116:18 launch","tests/test_launch.py:131:18 launch","tests/test_launch.py:132:18 launch","tests/test_launch.py:137:18 launch","tests/test_launch.py:151:18 launch","tests/test_launch.py:168:18 launch","tests/test_launch.py:180:24 launch","docs_src/launch/tutorial001.py:9:11 launch","docs_src/launch/tutorial002.py:20:11 launch"],"ms":18}
+▸ entry points
+✓ entry points (0.1s)
+ENTRY {"size":5,"byKind":{"main":13,"script":1},"ms":129}
+E scripts/add_latest_release_date.py:11 main main:python scripts/add_latest_release_date.py
+E scripts/deploy_docs_status.py:26 main main:python scripts/deploy_docs_status.py
+E typer/cli.py:316 main main:python -m typer,script:typer
+E typer/main.py:1162 get_command main:python -m tests.assets.type_error_normal_traceback
+E typer/main.py:1669 run main:python -m arguments.optional.tutorial000,main:python -m arguments.optional.tutorial000_non_an,main:python -m first_steps.tutorial001,main:python -m first_steps.tutorial002,main:python -m first_steps.tutorial003,main:python -m first_steps.tutorial004,main:python -m first_steps.tutorial005,main:python -m first_steps.tutorial006,main:python -m testing.app03.main
+▸ join
+✓ join (0.4s)
+JOIN {"from":30,"edges":30,"ms":346}
+J docs_src/one_file_per_command/app/main.py:8 call -> docs_src/one_file_per_command/app/version.py:3 assignment app = typer.Typer()
+J docs_src/one_file_per_command/app/main.py:9 call -> docs_src/one_file_per_command/app/users/__init__.py:6 assignment app = typer.Typer()
+J docs_src/one_file_per_command/app/users/__init__.py:8 call -> docs_src/one_file_per_command/app/users/add.py:3 assignment app = typer.Typer()
+J docs_src/one_file_per_command/app/users/__init__.py:9 call -> docs_src/one_file_per_command/app/users/delete.py:3 assignment app = typer.Typer()
+J docs_src/subcommands/callback_override/tutorial001.py:6 call -> docs_src/subcommands/callback_override/tutorial001.py:5 assignment users_app = typer.Typer()
+J docs_src/subcommands/callback_override/tutorial002.py:11 call -> docs_src/subcommands/callback_override/tutorial002.py:10 assignment users_app = typer.Typer(callback=users_callback)
+J docs_src/subcommands/callback_override/tutorial003.py:11 call -> docs_src/subcommands/callback_override/tutorial003.py:10 assignment users_app = typer.Typer(callback=default_callback)
+J docs_src/subcommands/callback_override/tutorial004.py:17 call -> docs_src/subcommands/callback_override/tutorial004.py:10 assignment users_app = typer.Typer(callback=default_callback)
+J docs_src/subcommands/name_help/tutorial001.py:6 call -> docs_src/subcommands/name_help/tutorial001.py:5 assignment users_app = typer.Typer()
+J docs_src/subcommands/name_help/tutorial002.py:6 call -> docs_src/subcommands/name_help/tutorial002.py:5 assignment users_app = typer.Typer()
+J docs_src/subcommands/name_help/tutorial003.py:13 call -> docs_src/subcommands/name_help/tutorial003.py:12 assignment users_app = typer.Typer(callback=users, name="user
+J docs_src/subcommands/name_help/tutorial004.py:13 call -> docs_src/subcommands/name_help/tutorial004.py:12 assignment users_app = typer.Typer(callback=old_callback)
+J docs_src/subcommands/name_help/tutorial005.py:21 call -> docs_src/subcommands/name_help/tutorial005.py:12 assignment users_app = typer.Typer(callback=old_callback, nam
+J docs_src/subcommands/name_help/tutorial006.py:21 call -> docs_src/subcommands/name_help/tutorial006.py:12 assignment users_app = typer.Typer(callback=old_callback, nam
+J docs_src/subcommands/name_help/tutorial007.py:21 call -> docs_src/subcommands/name_help/tutorial007.py:12 assignment users_app = typer.Typer(callback=old_callback, nam
+J docs_src/subcommands/name_help/tutorial008.py:21 call -> docs_src/subcommands/name_help/tutorial008.py:12 assignment users_app = typer.Typer(callback=old_callback, nam
+J docs_src/subcommands/tutorial002/main.py:5 call -> docs_src/subcommands/tutorial002/main.py:4 assignment items_app = typer.Typer()
+J docs_src/subcommands/tutorial002/main.py:7 call -> docs_src/subcommands/tutorial002/main.py:6 assignment users_app = typer.Typer()
+J tests/assets/cli/extended_app_cli.py:12 call -> tests/assets/cli/extended_app_cli.py:3 assignment sub_sub_app = typer.Typer()
+J tests/assets/cli/extended_app_cli.py:26 call -> tests/assets/cli/extended_app_cli.py:11 assignment sub_app = typer.Typer()
+J tests/assets/cli/extended_empty_app_cli.py:5 call -> tests/assets/cli/extended_empty_app_cli.py:4 assignment sub_app = typer.Typer()
+J tests/assets/cli/multi_app.py:32 call -> tests/assets/cli/multi_app.py:3 assignment sub_app = typer.Typer()
+J tests/assets/cli/multi_app_cli.py:17 call -> tests/assets/cli/multi_app_cli.py:3 assignment sub_app = typer.Typer()
+J tests/assets/cli/multi_app_norich.py:30 call -> tests/assets/cli/multi_app_norich.py:3 assignment sub_app = typer.Typer()
+J tests/assets/hidden_commands.py:30 call -> tests/assets/hidden_commands.py:22 assignment hidden_subgroup = typer.Typer(hidden=True)
+J tests/test_callback_warning.py:17 call -> tests/test_callback_warning.py:11 assignment sub_app = typer.Typer()
+J tests/test_callback_warning.py:32 call -> tests/test_callback_warning.py:31 assignment sub_app = typer.Typer()
+J tests/test_core.py:239 call -> tests/test_core.py:233 assignment sub_app = typer.Typer()
+J tests/test_core.py:284 call -> tests/test_core.py:275 assignment sub_app = typer.Typer()
+J typer/cli.py:19 call -> typer/cli.py:18 assignment utils_app = typer.Typer(help="Extra utility comman
+TIMING {"queriesMs":544,"entryMs":148,"totalMs":1060}
+Done
+# WALL 1.081607157 s  EXIT 0

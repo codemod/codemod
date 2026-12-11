@@ -1,0 +1,12 @@
+{"lang":"typescript","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"packages/query-core/src/utils.ts","line":323,"name":"hashKey"},
+{"id":"q2","api":"callers","file":"packages/query-core/src/query.ts","line":961,"name":"#dispatch"},
+{"id":"q3","api":"callers","file":"packages/query-core/src/queryClient.ts","line":655,"name":"fetchQuery"},
+{"id":"q4","api":"def","file":"packages/react-query/src/useQuery.ts","line":296,"name":"useBaseQuery"},
+{"id":"q5","api":"callees","file":"packages/react-query/src/useQuery.ts","line":295,"name":"useQuery"},
+{"id":"q6","api":"refs","file":"packages/query-core/src/utils.ts","line":392,"name":"replaceEqualDeep"},
+{"id":"q7","api":"entry","file":"packages/query-core/src/utils.ts","line":323,"name":"hashKey"},
+{"id":"q8","api":"entry","file":"packages/react-query/src/useQuery.ts","line":295,"name":"useQuery"},
+{"id":"q9","api":"uses","file":"packages/query-core/src/queryClient.ts","line":670,"name":"defaultedOptions"},
+{"id":"q10","api":"sources","file":"packages/query-core/src/queryClient.ts","line":682,"name":"query"}
+]}

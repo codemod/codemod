@@ -1,0 +1,19 @@
+# 2026-12-11T22:37:51Z codemod 2.2.0 target=/home/user/wide/targets/fx/rs-fn-in-macro-call commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/rs-fn-in-macro-call --param spec=@specs/fx-rs-fn-in-macro-call.json --no-interactive --allow-dirty --disable-analytics
+Run 1942f62d-18c6-4fb3-bbf8-6cbe46c48c24
+▸ point queries
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (2.7s)
+Q {"id":"callees_outside","api":"callees","at":"src/lib.rs:15 outside","node":"src/lib.rs:15:8 <identifier>","fn":"src/lib.rs:15:1 outside","count":0,"ans":[],"ms":0}
+Q {"id":"callers_helper","api":"callers","at":"src/lib.rs:11 helper","node":"src/lib.rs:11:8 <identifier>","fn":"src/lib.rs:11:1 helper","count":0,"ans":[],"ms":2317}
+Q {"id":"callers_inside","api":"callers","at":"src/lib.rs:6 inside","node":"src/lib.rs:6:12 <identifier>","error":"no enclosing function","ms":0}
+Q {"id":"entry_helper","api":"entry","at":"src/lib.rs:11 helper","node":"src/lib.rs:11:8 <identifier>","fn":"src/lib.rs:11:1 helper","ans":[{"kind":"export","label":"fninmacro::helper"}],"ms":1}
+Q {"id":"refs_inside","api":"refs","at":"src/lib.rs:6 inside","node":"src/lib.rs:6:12 <identifier>","count":1,"ans":["src/lib.rs:16:5 inside"],"ms":0}
+▸ entry points
+✓ entry points (3.0s)
+ENTRY {"size":2,"byKind":{"export":2},"ms":2958}
+E src/lib.rs:11 helper export:fninmacro::helper
+E src/lib.rs:15 outside export:fninmacro::outside
+TIMING {"queriesMs":2738,"entryMs":3045,"totalMs":5783}
+Done
+# WALL 5.839701851 s  EXIT 0

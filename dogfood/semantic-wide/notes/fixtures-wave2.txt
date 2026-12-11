@@ -1,0 +1,6 @@
+py-alias-reexport P5 | py-overload-callers P6 | py-method-attr-ref P7 | py-join-call-capture P8 | py-loop-receiver P9 | py-string-annotation P10
+rs-proc-macro (R3): helper callers -> main only (misses hidden.rs:2, module declared by function-like proc macro); Greet::greet callers -> 0 (misses main.rs:17 Cli::greet(), impl from derive). Documented limitation (overview.mdx "procedural macros ... are not expanded").
+rs-trait-decl-callers (R4): callers of required trait method `Pay::pay` decl (lib.rs:2) -> 0; impl at lib.rs:8 -> charge:14, charge_dyn:18 (via type).
+rs-proc-macro derive entry (R5): entry of #[proc_macro_derive(Greet)] fn derive_greet -> `gen::derive_greet`, public name is derive `Greet`.
+rs-non-utf8-file (R7): tests/data/latin1.rs holds a Latin-1 byte; every Rust query fails with rust-analyzer panic "Unable to fetch file text for vfs::FileId". Also on 03a137a.
+rs-sources-if-assign (R8): sources of out@6 -> only line 2; misses `out = Some(7)` in if at line 4. Also on 03a137a.

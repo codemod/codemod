@@ -1,0 +1,14 @@
+# 2026-12-11T22:25:00Z codemod 2.2.0 target=/home/user/wide/targets/fx/ts-dist-wildcard commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-dist-wildcard --param spec=@specs/fx-ts-dist-wildcard.json --no-interactive --allow-dirty --disable-analytics
+Run cef58dab-e07f-4558-bdc5-795be011e88d
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"entry","at":"src/utils/u.ts:1 u","node":"src/utils/u.ts:1:17 <identifier>","fn":"src/utils/u.ts:1:8 u","ans":null,"ms":4}
+Q {"id":"q2","api":"entry","at":"src/x.ts:1 x","node":"src/x.ts:1:17 <identifier>","fn":"src/x.ts:1:8 x","ans":[{"kind":"export","label":"lib/x#x"}],"ms":3}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":1,"byKind":{"export":1},"ms":3}
+E src/x.ts:1 x export:lib/x#x
+TIMING {"queriesMs":78,"entryMs":12,"totalMs":90}
+Done
+# WALL .115626275 s  EXIT 0

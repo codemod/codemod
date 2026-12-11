@@ -1,0 +1,19 @@
+# 2026-12-11T22:51:36Z codemod 2.2.0 target=/home/user/wide/targets/fx/rs-join-default commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/rs-join-default --param spec=@specs/fx-rs-join-default.json --no-interactive --allow-dirty --disable-analytics
+Run 6792bece-4da9-46cb-aca3-9cd9a2f839fd
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (3.2s)
+Q {"id":"q1","api":"def","at":"src/a.rs:8 handler","node":"src/a.rs:8:9 <identifier>","ans":["src/a.rs:3:4 kind=local name=src/a.rs:3:4 handler export=null | handler"],"ms":2616}
+▸ join
+✓ join (3.1s)
+JOIN {"from":6,"edges":6,"ms":2946}
+J src/a.rs:8 call_expression -> src/a.rs:3 function_item fn handler() -> u32 { 1 }
+J src/a.rs:15 call_expression -> src/a.rs:12 function_item fn inner() -> u32 { 10 }
+J src/a.rs:22 call_expression -> src/a.rs:19 function_item fn deep() -> u32 { 11 }
+J src/b.rs:8 call_expression -> src/b.rs:3 function_item fn handler() -> u32 { 2 }
+J src/b.rs:15 call_expression -> src/b.rs:12 function_item fn inner() -> u32 { 20 }
+J src/b.rs:22 call_expression -> src/b.rs:19 function_item fn deep() -> u32 { 21 }
+TIMING {"queriesMs":3262,"entryMs":0,"totalMs":6383}
+Done
+# WALL 6.421266337 s  EXIT 0

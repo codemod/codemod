@@ -1,0 +1,10 @@
+# 2026-12-11T22:05:06Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-uses-sibling-branch commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-uses-sibling-branch --param spec=@specs/fx-py-uses-sibling-branch.json --no-interactive --allow-dirty --disable-analytics
+Run 7e983fb3-33d4-4402-86e9-6b708dafbd40
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"uses","at":"app.py:3 cmd","node":"app.py:3:9 <identifier>","ans":["reference/read name=cmd app.py:4:15 cmd","reference/read name=cmd app.py:5:16 cmd","reference/read name=cmd app.py:8:15 cmd","reference/read name=cmd app.py:9:16 cmd"],"ms":0}
+Q {"id":"q2","api":"uses","at":"app.py:7 cmd","node":"app.py:7:9 <identifier>","ans":["variable/assign name=build app.py:1:5 build"],"ms":0}
+TIMING {"queriesMs":46,"entryMs":0,"totalMs":46}
+Done
+# WALL .064121875 s  EXIT 0

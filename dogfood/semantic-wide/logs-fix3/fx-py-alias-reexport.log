@@ -1,0 +1,13 @@
+# 2026-12-11T22:51:35Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-alias-reexport commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-alias-reexport --param spec=@specs/fx-py-alias-reexport.json --no-interactive --allow-dirty --disable-analytics
+Run cb3033b5-1987-4351-956f-a528f372ef34
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"refs","at":"pkg/util.py:1 helper","node":"pkg/util.py:1:5 <identifier>","count":2,"ans":["pkg/util.py:1:5 helper","main.py:3:5 helper"],"ms":4}
+Q {"id":"q2","api":"refs","at":"pkg/util.py:5 other","node":"pkg/util.py:5:5 <identifier>","count":3,"ans":["main.py:4:5 other","pkg/util.py:5:5 other","pkg/__init__.py:2:19 other"],"ms":1}
+Q {"id":"q3","api":"def","at":"main.py:3 helper","node":"main.py:3:5 <identifier>","ans":["pkg/util.py:1:5 kind=external name=pkg/util.py:1:5 helper export=null | helper"],"ms":6}
+TIMING {"queriesMs":50,"entryMs":0,"totalMs":50}
+Done
+# WALL .065239030 s  EXIT 0

@@ -1,0 +1,11 @@
+# 2026-12-11T22:51:36Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-module-attr-ctor commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-module-attr-ctor --param spec=@specs/fx-py-module-attr-ctor.json --no-interactive --allow-dirty --disable-analytics
+Run c93f5ee8-c694-4bd3-ad69-d564b47fb0a2
+▸ point queries
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (0.1s)
+Q {"id":"q1","api":"callers","at":"pkg/main.py:2 command","node":"pkg/main.py:2:9 <identifier>","fn":"pkg/main.py:2:5 command","count":1,"ans":["method app.command() @use_from.py:4:1 site=use_from.py:4:1 app.command()"],"ms":2}
+Q {"id":"q2","api":"refs","at":"pkg/main.py:1 App","node":"pkg/main.py:1:7 <identifier>","count":4,"ans":["use_direct.py:3:16 App","pkg/main.py:1:7 App","use_from.py:3:7 App","use_module.py:3:11 App"],"ms":36}
+TIMING {"queriesMs":68,"entryMs":0,"totalMs":68}
+Done
+# WALL .082787269 s  EXIT 0

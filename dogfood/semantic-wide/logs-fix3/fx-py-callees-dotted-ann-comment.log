@@ -1,0 +1,13 @@
+# 2026-12-11T23:03:05Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-callees-dotted-ann-comment commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-callees-dotted-ann-comment --param spec=@specs/fx-py-callees-dotted-ann-comment.json --no-interactive --allow-dirty --disable-analytics
+Run af7c10b4-6762-468c-b090-2e249db8e1b3
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"callees_param_ann_comment","api":"callees","at":"app.py:20 with_param_ann","node":"app.py:20:5 <identifier>","fn":"app.py:20:1 with_param_ann","count":0,"ans":[],"ms":0}
+Q {"id":"callees_plain_ann_comment","api":"callees","at":"app.py:12 plain_ann_comment","node":"app.py:12:5 <identifier>","fn":"app.py:12:1 plain_ann_comment","count":1,"ans":["direct helper @app.py:16:1 site=app.py:13:5 helper()"],"ms":0}
+Q {"id":"callees_with_comment","api":"callees","at":"app.py:4 with_comment","node":"app.py:4:5 <identifier>","fn":"app.py:4:1 with_comment","count":0,"ans":[],"ms":1}
+Q {"id":"callees_without_comment","api":"callees","at":"app.py:8 without_comment","node":"app.py:8:5 <identifier>","fn":"app.py:8:1 without_comment","count":1,"ans":["direct helper @app.py:16:1 site=app.py:9:5 helper()"],"ms":0}
+Q {"id":"callers_helper","api":"callers","at":"app.py:16 helper","node":"app.py:16:5 <identifier>","fn":"app.py:16:1 helper","count":4,"ans":["direct with_comment @app.py:4:1 site=app.py:5:5 helper()","direct without_comment @app.py:8:1 site=app.py:9:5 helper()","direct plain_ann_comment @app.py:12:1 site=app.py:13:5 helper()","direct with_param_ann @app.py:20:1 site=app.py:21:5 helper()"],"ms":1}
+TIMING {"queriesMs":30,"entryMs":0,"totalMs":30}
+Done
+# WALL .045648888 s  EXIT 0

@@ -1,0 +1,10 @@
+# 2026-12-11T22:24:56Z codemod 2.2.0 target=/home/user/wide/targets/fx/rs-trait-decl-callers commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/rs-trait-decl-callers --param spec=@specs/fx-rs-trait-decl-callers.json --no-interactive --allow-dirty --disable-analytics
+Run d577b5d6-d47b-428a-b245-7bf75c187b7a
+▸ point queries
+✓ point queries (3.7s)
+Q {"id":"decl","api":"callers","at":"src/lib.rs:2 pay","node":"src/lib.rs:2:8 <identifier>","fn":"src/lib.rs:2:5 pay","count":2,"ans":["type charge @src/lib.rs:13:1 site=src/lib.rs:14:5 p.pay()","type charge_dyn @src/lib.rs:17:1 site=src/lib.rs:18:5 p.pay()"],"ms":3003}
+Q {"id":"impl","api":"callers","at":"src/lib.rs:8 pay","node":"src/lib.rs:8:8 <identifier>","fn":"src/lib.rs:8:5 pay","count":2,"ans":["type charge @src/lib.rs:13:1 site=src/lib.rs:14:5 p.pay()","type charge_dyn @src/lib.rs:17:1 site=src/lib.rs:18:5 p.pay()"],"ms":0}
+TIMING {"queriesMs":3763,"entryMs":0,"totalMs":3763}
+Done
+# WALL 3.799656098 s  EXIT 0

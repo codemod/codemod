@@ -1,0 +1,100 @@
+# 2026-12-11T22:29:17Z codemod 2.2.0 target=/home/user/wide/targets/httpx commit=e347fb5e93b91f7cf63a575f595f33db8d90fe20
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/httpx --param spec=@specs/httpx.json --no-interactive --allow-dirty --disable-analytics
+Run 63c48ab4-f2b2-4f5d-b3c6-3b54b472f9ee
+▸ point queries
+Experimental: symbols(lang).references may change in a minor release.
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.2s)
+Q {"id":"q1","api":"callers","at":"httpx/_client.py:1001 _send_single_request","node":"httpx/_client.py:1001:9 <identifier>","fn":"httpx/_client.py:1001:5 _send_single_request","count":1,"ans":["method _send_handling_redirects @httpx/_client.py:964:5 site=httpx/_client.py:979:24 self._send_single_request(request)"],"ms":180}
+Q {"id":"q10","api":"callers","at":"httpx/_api.py:39 request","node":"httpx/_api.py:39:5 <identifier>","fn":"httpx/_api.py:39:1 request","count":7,"ans":["direct get @httpx/_api.py:174:1 site=httpx/_api.py:195:12 request( \"GET\", url, params=params, headers=headers, cookies=cookies, ","direct options @httpx/_api.py:210:1 site=httpx/_api.py:231:12 request( \"OPTIONS\", url, params=params, headers=headers, cookies=cooki","direct head @httpx/_api.py:246:1 site=httpx/_api.py:267:12 request( \"HEAD\", url, params=params, headers=headers, cookies=cookies,","direct post @httpx/_api.py:282:1 site=httpx/_api.py:304:12 request( \"POST\", url, content=content, data=data, files=files, json=js","direct put @httpx/_api.py:323:1 site=httpx/_api.py:345:12 request( \"PUT\", url, content=content, data=data, files=files, json=jso","direct patch @httpx/_api.py:364:1 site=httpx/_api.py:386:12 request( \"PATCH\", url, content=content, data=data, files=files, json=j","direct delete @httpx/_api.py:405:1 site=httpx/_api.py:426:12 request( \"DELETE\", url, params=params, headers=headers, cookies=cookie"],"ms":91}
+Q {"id":"q2","api":"callees","at":"httpx/_client.py:930 _send_handling_auth","node":"httpx/_client.py:930:9 <identifier>","fn":"httpx/_client.py:930:5 _send_handling_auth","count":4,"ans":["method sync_auth_flow @httpx/_auth.py:62:5 site=httpx/_client.py:937:21 auth.sync_auth_flow(request)","method _send_handling_redirects @httpx/_client.py:964:5 site=httpx/_client.py:942:28 self._send_handling_redirects( request, follow_redirects=follow_redire","method read @httpx/_models.py:876:5 site=httpx/_client.py:954:21 response.read()","method close @httpx/_models.py:961:5 site=httpx/_client.py:959:21 response.close()"],"ms":11}
+Q {"id":"q3","api":"refs","at":"httpx/_utils.py:30 get_environment_proxies","node":"httpx/_utils.py:30:5 <identifier>","count":5,"ans":["httpx/_utils.py:30:5 get_environment_proxies","httpx/_client.py:49:33 get_environment_proxies","httpx/_client.py:246:37 get_environment_proxies","tests/test_utils.py:9:38 get_environment_proxies","tests/test_utils.py:112:12 get_environment_proxies"],"ms":186}
+Q {"id":"q4","api":"def","at":"httpx/_client.py:246 get_environment_proxies","node":"httpx/_client.py:246:37 <identifier>","ans":["httpx/_utils.py:30:5 kind=external name=httpx/_utils.py:30:5 get_environment_proxies export=null | get_environment_proxies"],"ms":3}
+Q {"id":"q5","api":"entry","at":"httpx/_api.py:174 get","node":"httpx/_api.py:174:5 <identifier>","fn":"httpx/_api.py:174:1 get","ans":null,"ms":99}
+Q {"id":"q6","api":"entry","at":"httpx/_utils.py:30 get_environment_proxies","node":"httpx/_utils.py:30:5 <identifier>","fn":"httpx/_utils.py:30:1 get_environment_proxies","ans":null,"ms":2}
+Q {"id":"q7","api":"sources","at":"httpx/_client.py:1014 transport","node":"httpx/_client.py:1014:24 <identifier>","ans":["variable/read name=transport httpx/_client.py:1005:9 transport"],"ms":3}
+Q {"id":"q8","api":"uses","at":"httpx/_client.py:1006 start","node":"httpx/_client.py:1006:9 <identifier>","ans":["reference/read name=start httpx/_client.py:1020:55 start"],"ms":1}
+Q {"id":"q9","api":"reach","at":"httpx/_utils.py:37 proxy_info","node":"httpx/_utils.py:37:5 <identifier>","count":88,"ans":["call/argument httpx/_utils.py:67:18 is_ipv4_hostname(hostname)","call/argument httpx/_utils.py:69:18 is_ipv6_hostname(hostname)","function/return httpx/_utils.py:30:1 def get_environment_proxies() -> dict[str, str | None]: \"\"\"Gets proxy ","call/return httpx/_client.py:246:37 get_environment_proxies()","call/return tests/test_utils.py:112:12 get_environment_proxies()","call/argument httpx/_utils.py:231:9 ipaddress.IPv4Address(hostname.split(\"/\")[0])","call/argument httpx/_utils.py:239:9 ipaddress.IPv6Address(hostname.split(\"/\")[0])","call/argument httpx/_client.py:245:51 Proxy(url=url)"],"ms":14}
+▸ entry points
+✓ entry points (0.1s)
+ENTRY {"size":2,"byKind":{"script":1,"cli":1},"ms":48}
+E httpx/__init__.py:18 main script:httpx
+E httpx/_main.py:452 main cli:click main
+▸ join
+✓ join (0.1s)
+JOIN {"from":72,"edges":72,"ms":86}
+J tests/client/test_async_client.py:12 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/client/test_async_client.py:33 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/client/test_async_client.py:40 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/client/test_async_client.py:55 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/client/test_async_client.py:63 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/client/test_async_client.py:71 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/client/test_async_client.py:82 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/client/test_async_client.py:93 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/client/test_async_client.py:104 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/client/test_async_client.py:115 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/client/test_async_client.py:131 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/client/test_async_client.py:139 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/client/test_async_client.py:147 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/client/test_async_client.py:154 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/client/test_async_client.py:161 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/client/test_async_client.py:169 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/client/test_async_client.py:370 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/client/test_client.py:16 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/client/test_client.py:41 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/client/test_client.py:47 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/client/test_client.py:62 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/client/test_client.py:78 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/client/test_client.py:85 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/client/test_client.py:92 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/client/test_client.py:100 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/client/test_client.py:112 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/client/test_client.py:124 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/client/test_client.py:134 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/client/test_client.py:149 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/client/test_client.py:156 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/client/test_client.py:163 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/client/test_client.py:170 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/client/test_client.py:177 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/client/test_client.py:184 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/client/test_client.py:402 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/client/test_event_hooks.py:51 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/test_api.py:8 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/test_api.py:16 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/test_api.py:22 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/test_api.py:33 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/test_api.py:45 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/test_api.py:51 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/test_api.py:57 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/test_api.py:63 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/test_api.py:69 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/test_api.py:75 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/test_api.py:91 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/test_config.py:43 identifier -> tests/conftest.py:196 function_definition def cert_pem_file(localhost_cert): with localhost_
+J tests/test_config.py:43 identifier -> tests/conftest.py:202 function_definition def cert_private_key_file(localhost_cert): with lo
+J tests/test_config.py:52 identifier -> tests/conftest.py:196 function_definition def cert_pem_file(localhost_cert): with localhost_
+J tests/test_config.py:52 identifier -> tests/conftest.py:208 function_definition def cert_encrypted_private_key_file(localhost_cert
+J tests/test_config.py:61 identifier -> tests/conftest.py:196 function_definition def cert_pem_file(localhost_cert): with localhost_
+J tests/test_config.py:61 identifier -> tests/conftest.py:208 function_definition def cert_encrypted_private_key_file(localhost_cert
+J tests/test_config.py:70 identifier -> tests/conftest.py:196 function_definition def cert_pem_file(localhost_cert): with localhost_
+J tests/test_config.py:82 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/test_config.py:82 identifier -> tests/conftest.py:196 function_definition def cert_pem_file(localhost_cert): with localhost_
+J tests/test_main.py:24 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/test_main.py:39 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/test_main.py:56 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/test_main.py:72 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/test_main.py:86 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/test_main.py:106 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/test_main.py:121 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/test_main.py:145 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/test_main.py:171 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/test_timeouts.py:7 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/test_timeouts.py:16 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/test_timeouts.py:27 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/test_timeouts.py:37 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/test_timeouts.py:48 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/test_utils.py:53 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+J tests/test_utils.py:68 identifier -> tests/conftest.py:284 function_definition def server() -> typing.Iterator[TestServer]: confi
+TIMING {"queriesMs":279,"entryMs":57,"totalMs":427}
+Done
+# WALL .447096687 s  EXIT 0

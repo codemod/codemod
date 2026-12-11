@@ -1,0 +1,1 @@
+{"lang":"python","queries":[],"join":{"from":{"find":"route($P, $E)","on":"$E"},"to":{"find":{"rule":{"kind":"function_definition","has":{"field":"name","pattern":"$E"}}},"on":"$E"},"meta":{"via":"route"}}}

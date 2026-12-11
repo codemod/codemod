@@ -65,7 +65,7 @@ export default async function main(ctx: WorkflowContext<{ spec: string }>) {
             } else {
               const rs = references.get(node) ?? [];
               row.count = rs.length;
-              row.ans = rs.slice(0, 400).map((r: any) => `${loc(r.node)} ${txt(r.node)}`);
+              row.ans = rs.slice(0, 2000).map((r: any) => `${loc(r.node)} ${txt(r.node)}`);
             }
           } else if (q.api === "callers" || q.api === "callees" || q.api === "entry") {
             const fn = fnOf(node);
@@ -78,7 +78,7 @@ export default async function main(ctx: WorkflowContext<{ spec: string }>) {
               const { callers, callees } = callGraph(L);
               const es = (q.api === "callers" ? callers : callees).get(fn) ?? [];
               row.count = es.length;
-              row.ans = es.slice(0, 400).map((e: any) => `${e.via} ${q.api === "callers" ? fnName(e.node) : fnName(e.node)} @${loc(e.node)} site=${loc(e.site)} ${txt(e.site)}`);
+              row.ans = es.slice(0, 2000).map((e: any) => `${e.via} ${q.api === "callers" ? fnName(e.node) : fnName(e.node)} @${loc(e.node)} site=${loc(e.site)} ${txt(e.site)}`);
             }
           } else if (q.api === "sources" || q.api === "uses") {
             const df = dataflow(L);
@@ -94,7 +94,7 @@ export default async function main(ctx: WorkflowContext<{ spec: string }>) {
               if (q.api === "reach" ? (e as any).via === "argument" || (e as any).via === "return" : (e as any).boundary || (e as any).kind === "literal")
                 ans.push(`${(e as any).kind}/${(e as any).via} ${loc(n)} ${txt(n)}`);
             }
-            row.ans = ans.slice(0, 400);
+            row.ans = ans.slice(0, 2000);
           } else throw new Error("unknown api " + q.api);
         } catch (err: any) {
           row.error = String(err?.message ?? err).slice(0, 300);
@@ -117,7 +117,7 @@ export default async function main(ctx: WorkflowContext<{ spec: string }>) {
       const sample: string[] = [];
       for (const [n, rs] of ep) {
         for (const x of rs) byKind[x.kind] = (byKind[x.kind] ?? 0) + 1;
-        if (sample.length < 400) sample.push(`${n.getRoot().relativeFilename()}:${n.range().start.line + 1} ${(n.field?.("name")?.text?.() ?? n.kind())} ${rs.map((x: any) => x.kind + ":" + x.label).join(",")}`);
+        if (sample.length < 3000) sample.push(`${n.getRoot().relativeFilename()}:${n.range().start.line + 1} ${(n.field?.("name")?.text?.() ?? n.kind())} ${rs.map((x: any) => x.kind + ":" + x.label).join(",")}`);
       }
       return { size: ep.size, byKind, ms: Date.now() - t, sample };
     });

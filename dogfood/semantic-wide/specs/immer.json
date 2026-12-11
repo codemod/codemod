@@ -1,0 +1,11 @@
+{"lang":"typescript","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/core/finalize.ts","line":28,"name":"processResult"},
+{"id":"q2","api":"callers","file":"src/utils/common.ts","line":46,"name":"isDraftable"},
+{"id":"q3","api":"refs","file":"src/utils/common.ts","line":288,"name":"freeze"},
+{"id":"q4","api":"callers","file":"src/core/immerClass.ts","line":235,"name":"createProxy"},
+{"id":"q5","api":"entry","file":"src/utils/common.ts","line":46,"name":"isDraftable"},
+{"id":"q6","api":"entry","file":"src/plugins/patches.ts","line":35,"name":"enablePatches"},
+{"id":"q7","api":"def","file":"__tests__/type-external.ts","line":3,"name":"produce"},
+{"id":"q8","api":"callees","file":"src/core/immerClass.ts","line":163,"name":"finishDraft"},
+{"id":"q9","api":"sources","file":"src/core/immerClass.ts","line":119,"name":"result"},
+{"id":"q10","api":"callers","file":"src/utils/common.ts","line":84,"name":"original"}]}

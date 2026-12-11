@@ -1,0 +1,11 @@
+{"lang":"typescript","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"packages/core/nest-factory.ts","line":116,"name":"create"},
+{"id":"q2","api":"def","file":"integration/security/e2e/csrf-protection.spec.ts","line":9,"name":"NestFactory"},
+{"id":"q3","api":"callers","file":"packages/common/decorators/core/injectable.decorator.ts","line":47,"name":"Injectable"},
+{"id":"q4","api":"entry","file":"packages/common/decorators/core/injectable.decorator.ts","line":47,"name":"Injectable"},
+{"id":"q5","api":"callers","file":"packages/core/router/router-explorer.ts","line":107,"name":"explore"},
+{"id":"q6","api":"def","file":"integration/hello-world/src/hello/hello.controller.ts","line":1,"name":"Get"},
+{"id":"q7","api":"callers","file":"packages/core/nest-factory.ts","line":392,"name":"createHttpAdapter"},
+{"id":"q8","api":"refs","file":"packages/core/nest-factory.ts","line":392,"name":"createHttpAdapter"},
+{"id":"q9","api":"callees","file":"packages/core/router/router-explorer.ts","line":140,"name":"applyPathsToRouterProxy"},
+{"id":"q10","api":"uses","file":"packages/core/nest-factory.ts","line":149,"name":"target"}]}

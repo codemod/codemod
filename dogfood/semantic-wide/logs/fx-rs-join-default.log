@@ -1,12 +1,13 @@
-# 2026-12-11T21:57:18Z codemod 2.2.0 target=/home/user/wide/out/fixtures/rs-join-default commit=
-Run 51c09c93-8814-4369-9eef-0f23220fd547
+# 2026-12-11T21:52:32Z codemod 2.2.0 target=/home/user/wide/targets/fx/rs-join-default commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/rs-join-default --param spec=@specs/fx-rs-join-default.json --no-interactive --allow-dirty --disable-analytics
+Run b15b46aa-b971-4b39-aef3-1d6836cd4e56
 ▸ point queries
 Experimental: symbols(lang).definition may change in a minor release.
-✓ point queries (3.7s)
-Q {"id":"q1","api":"def","at":"src/a.rs:8 handler","node":"src/a.rs:8:9 <identifier>","ans":["src/a.rs:3:4 kind=local name=src/a.rs:3:4 handler export=null | handler"],"ms":2823}
+✓ point queries (3.1s)
+Q {"id":"q1","api":"def","at":"src/a.rs:8 handler","node":"src/a.rs:8:9 <identifier>","ans":["src/a.rs:3:4 kind=local name=src/a.rs:3:4 handler export=null | handler"],"ms":2568}
 ▸ join
-✓ join (3.9s)
-JOIN {"from":6,"edges":10,"ms":3456}
+✓ join (3.3s)
+JOIN {"from":6,"edges":10,"ms":3124}
 J src/a.rs:8 call_expression -> src/a.rs:3 function_item fn handler() -> u32 { 1 }
 J src/a.rs:8 call_expression -> src/gated.rs:1 function_item fn handler() -> u32 { 4 }
 J src/a.rs:8 call_expression -> src/orphan.rs:2 function_item fn handler() -> u32 { 3 }
@@ -17,6 +18,6 @@ J src/b.rs:8 call_expression -> src/gated.rs:1 function_item fn handler() -> u32
 J src/b.rs:8 call_expression -> src/orphan.rs:2 function_item fn handler() -> u32 { 3 }
 J src/b.rs:15 call_expression -> src/b.rs:12 function_item fn inner() -> u32 { 20 }
 J src/b.rs:22 call_expression -> src/b.rs:19 function_item fn deep() -> u32 { 21 }
-TIMING {"queriesMs":3756,"entryMs":0,"totalMs":7703}
+TIMING {"queriesMs":3107,"entryMs":0,"totalMs":6415}
 Done
-# WALL 7.750061394 s  EXIT 0
+# WALL 6.454219496 s  EXIT 0

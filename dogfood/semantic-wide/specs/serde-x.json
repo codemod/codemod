@@ -1,0 +1,5 @@
+{"lang":"rust","queries":[
+{"id":"q8","api":"uses","file":"serde_derive/src/ser.rs","line":26,"name":"body"},
+{"id":"x1","api":"callers","file":"serde/src/private/ser.rs","line":165,"name":"serialize_str"},
+{"id":"x2","api":"callers","file":"serde/src/private/ser.rs","line":626,"name":"serialize_str"}
+]}

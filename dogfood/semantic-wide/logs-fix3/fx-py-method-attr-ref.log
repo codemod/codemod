@@ -1,0 +1,11 @@
+# 2026-12-11T22:51:36Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-method-attr-ref commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-method-attr-ref --param spec=@specs/fx-py-method-attr-ref.json --no-interactive --allow-dirty --disable-analytics
+Run 45d56044-ac96-430b-a23f-bd50ed4223c2
+▸ point queries
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"refs","at":"app.py:5 not_found","node":"app.py:5:9 <identifier>","count":1,"ans":["app.py:5:9 not_found"],"ms":22}
+Q {"id":"q2","api":"callers","at":"app.py:5 not_found","node":"app.py:5:9 <identifier>","fn":"app.py:5:5 not_found","count":1,"ans":["method run @app.py:8:5 site=app.py:9:16 self.not_found()"],"ms":1}
+TIMING {"queriesMs":58,"entryMs":0,"totalMs":58}
+Done
+# WALL .073377524 s  EXIT 0

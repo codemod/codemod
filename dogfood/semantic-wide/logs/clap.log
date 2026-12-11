@@ -1,0 +1,1013 @@
+# 2026-12-11T22:13:43Z codemod 2.2.0 target=/home/user/wide/targets/clap commit=275db34ea9ac56b0f07bba784ab77a535bb492cc
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/clap --param spec=@specs/clap.json --no-interactive --allow-dirty --disable-analytics
+Run 29308f10-6378-4737-9098-9f11de6752f2
+▸ point queries
+Experimental: symbols(lang).references may change in a minor release.
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (25.5s)
+Q {"id":"q1","api":"callers","at":"clap_builder/src/builder/command.rs:4346 _do_parse","node":"clap_builder/src/builder/command.rs:4346:8 <identifier>","fn":"clap_builder/src/builder/command.rs:4346:5 _do_parse","count":2,"ans":["method try_get_matches_from_mut @clap_builder/src/builder/command.rs:861:5 site=clap_builder/src/builder/command.rs:886:28 self._do_parse(&mut raw_args, cursor)","method try_get_matches_from_mut @clap_builder/src/builder/command.rs:861:5 site=clap_builder/src/builder/command.rs:912:9 self._do_parse(&mut raw_args, cursor)"],"ms":22317}
+Q {"id":"q10","api":"callers","at":"clap_builder/src/derive.rs:31 parse","node":"clap_builder/src/derive.rs:31:8 <identifier>","fn":"clap_builder/src/derive.rs:31:5 parse","count":1,"ans":["direct parse @clap_builder/src/derive.rs:317:5 site=clap_builder/src/derive.rs:318:19 <T as Parser>::parse()"],"ms":22337}
+Q {"id":"q2","api":"callees","at":"clap_builder/src/builder/command.rs:4346 _do_parse","node":"clap_builder/src/builder/command.rs:4346:8 <identifier>","fn":"clap_builder/src/builder/command.rs:4346:5 _do_parse","count":9,"ans":["method _build_self @clap_builder/src/builder/command.rs:4393:5 site=clap_builder/src/builder/command.rs:4355:9 self._build_self(false)","method is_set @clap_builder/src/builder/command.rs:3900:5 site=clap_builder/src/builder/command.rs:4362:16 self.is_set(AppSettings::IgnoreErrors)","method get_used_global_args @clap_builder/src/builder/command.rs:4332:5 site=clap_builder/src/builder/command.rs:4370:9 self.get_used_global_args(&matcher, &mut global_arg_vec)","direct new @clap_builder/src/parser/arg_matcher.rs:23:5 site=clap_builder/src/builder/command.rs:4357:27 ArgMatcher::new(self)","method propagate_globals @clap_builder/src/parser/arg_matcher.rs:47:5 site=clap_builder/src/builder/command.rs:4372:9 matcher.propagate_globals(&global_arg_vec)","method into_inner @clap_builder/src/parser/arg_matcher.rs:43:5 site=clap_builder/src/builder/command.rs:4374:12 matcher.into_inner()","direct new @clap_builder/src/parser/parser.rs:35:5 site=clap_builder/src/builder/command.rs:4360:26 Parser::new(self)","method get_matches_with @clap_builder/src/parser/parser.rs:49:5 site=clap_builder/src/builder/command.rs:4361:29 parser.get_matches_with(&mut matcher, raw_args, args_cursor)","method use_stderr @clap_builder/src/error/mod.rs:218:5 site=clap_builder/src/builder/command.rs:4362:58 error.use_stderr()"],"ms":34}
+Q {"id":"q3","api":"refs","at":"clap_builder/src/parser/matches/arg_matches.rs:118 get_one","node":"clap_builder/src/parser/matches/arg_matches.rs:118:12 <identifier>","count":24,"ans":["clap_builder/src/parser/matches/arg_matches.rs:149:15 get_one","clap_builder/src/parser/matches/arg_matches.rs:183:14 get_one","clap_builder/src/parser/parser.rs:1288:26 get_one","clap_complete/examples/completion.rs:104:38 get_one","clap_complete/examples/exhaustive.rs:12:38 get_one","examples/cargo-example.rs:17:33 get_one","examples/git.rs:116:29 get_one","examples/git.rs:121:18 get_one","examples/git.rs:125:40 get_one","examples/git.rs:126:40 get_one","examples/git.rs:127:40 get_one","examples/git.rs:144:29 get_one","examples/git.rs:159:45 get_one","examples/git.rs:163:45 get_one","examples/git.rs:167:47 get_one","examples/tutorial_builder/02_apps.rs:13:17 get_one","examples/tutorial_builder/02_apps.rs:17:17 get_one","examples/tutorial_builder/05_01_assert.rs:8:10 get_one","tests/macros.rs:290:22 get_one","tests/macros.rs:296:19 get_one","tests/macros.rs:302:22 get_one","tests/macros.rs:358:22 get_one","tests/macros.rs:378:22 get_one","tests/macros.rs:398:22 get_one"],"ms":5483}
+Q {"id":"q4","api":"def","at":"examples/git.rs:8 new","node":"examples/git.rs:8:14 <identifier>","ans":["clap_builder/src/builder/command.rs:133:12 kind=external name=clap_builder/src/builder/command.rs:133:12 new export=null | new"],"ms":59}
+Q {"id":"q5","api":"entry","at":"clap_builder/src/builder/command.rs:663 get_matches","node":"clap_builder/src/builder/command.rs:663:12 <identifier>","fn":"clap_builder/src/builder/command.rs:663:5 get_matches","ans":[{"kind":"export","label":"clap_builder::Command::get_matches"}],"ms":56}
+Q {"id":"q6","api":"entry","at":"examples/git.rs:109 main","node":"examples/git.rs:109:4 <identifier>","fn":"examples/git.rs:109:1 main","ans":[{"kind":"main","label":"git main"}],"ms":16875}
+Q {"id":"q7","api":"uses","at":"clap_builder/src/builder/command.rs:4357 matcher","node":"clap_builder/src/builder/command.rs:4357:17 <identifier>","ans":["reference/read name=matcher clap_builder/src/builder/command.rs:4361:58 matcher","reference/read name=matcher clap_builder/src/builder/command.rs:4370:36 matcher","reference/read name=matcher clap_builder/src/builder/command.rs:4372:9 matcher","reference/read name=matcher clap_builder/src/builder/command.rs:4374:12 matcher"],"ms":5}
+Q {"id":"q8","api":"sources","at":"clap_builder/src/builder/command.rs:4372 global_arg_vec","node":"clap_builder/src/builder/command.rs:4372:36 <identifier>","ans":["variable/read name=global_arg_vec clap_builder/src/builder/command.rs:4369:17 global_arg_vec"],"ms":4}
+Q {"id":"q9","api":"callers","at":"clap_builder/src/builder/arg.rs:122 new","node":"clap_builder/src/builder/arg.rs:122:12 <identifier>","fn":"clap_builder/src/builder/arg.rs:122:5 new","count":270,"ans":["direct |name| Arg::new(name).help(doc(name)) @clap_bench/benches/ripgrep.rs:292:15 site=clap_bench/benches/ripgrep.rs:292:22 Arg::new(name)","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:34:13 Arg::new(\"verbose\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:50:22 Arg::new(\"toolchain\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:56:22 Arg::new(\"toolchain\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:58:21 Arg::new(\"no-self-update\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:69:22 Arg::new(\"toolchain\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:79:30 Arg::new(\"toolchain\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:84:30 Arg::new(\"toolchain\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:89:30 Arg::new(\"toolchain\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:90:30 Arg::new(\"path\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:95:30 Arg::new(\"toolchain\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:100:30 Arg::new(\"toolchain\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:105:30 Arg::new(\"toolchain\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:115:29 Arg::new(\"toolchain\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:123:30 Arg::new(\"target\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:125:29 Arg::new(\"toolchain\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:133:30 Arg::new(\"target\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:135:29 Arg::new(\"toolchain\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:143:30 Arg::new(\"target\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:145:29 Arg::new(\"toolchain\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:153:30 Arg::new(\"target\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:155:29 Arg::new(\"toolchain\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:168:29 Arg::new(\"toolchain\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:176:30 Arg::new(\"component\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:178:29 Arg::new(\"toolchain\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:182:30 Arg::new(\"target\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:187:30 Arg::new(\"component\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:189:29 Arg::new(\"toolchain\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:193:30 Arg::new(\"target\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:204:30 Arg::new(\"toolchain\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:211:29 Arg::new(\"path\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:217:29 Arg::new(\"nonexistent\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:226:30 Arg::new(\"toolchain\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:232:30 Arg::new(\"path\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:234:29 Arg::new(\"nonexistent\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:245:22 Arg::new(\"toolchain\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:247:21 Arg::new(\"command\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:256:22 Arg::new(\"command\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:263:21 Arg::new(\"book\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:269:21 Arg::new(\"std\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:279:22 Arg::new(\"command\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:281:21 Arg::new(\"toolchain\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:293:30 Arg::new(\"no-prompt\")","direct build_cli @clap_bench/benches/rustup.rs:28:1 site=clap_bench/benches/rustup.rs:313:30 Arg::new(\"host_triple\")","direct flag_display_long @clap_builder/src/builder/arg.rs:4851:5 site=clap_builder/src/builder/arg.rs:4852:21 Arg::new(\"flg\")","direct flag_display_short @clap_builder/src/builder/arg.rs:4859:5 site=clap_builder/src/builder/arg.rs:4860:22 Arg::new(\"flg\")","direct flag_display_count @clap_builder/src/builder/arg.rs:4867:5 site=clap_builder/src/builder/arg.rs:4868:22 Arg::new(\"flg\")","direct flag_display_single_alias @clap_builder/src/builder/arg.rs:4875:5 site=clap_builder/src/builder/arg.rs:4876:21 Arg::new(\"flg\")","direct flag_display_multiple_aliases @clap_builder/src/builder/arg.rs:4886:5 site=clap_builder/src/builder/arg.rs:4887:21 Arg::new(\"flg\")","direct flag_display_single_short_alias @clap_builder/src/builder/arg.rs:4900:5 site=clap_builder/src/builder/arg.rs:4901:21 Arg::new(\"flg\")","direct flag_display_multiple_short_aliases @clap_builder/src/builder/arg.rs:4909:5 site=clap_builder/src/builder/arg.rs:4910:21 Arg::new(\"flg\")","direct option_display_multiple_occurrences @clap_builder/src/builder/arg.rs:4920:5 site=clap_builder/src/builder/arg.rs:4921:21 Arg::new(\"opt\")","direct option_display_multiple_values @clap_builder/src/builder/arg.rs:4928:5 site=clap_builder/src/builder/arg.rs:4929:21 Arg::new(\"opt\")","direct option_display_zero_or_more_values @clap_builder/src/builder/arg.rs:4939:5 site=clap_builder/src/builder/arg.rs:4940:21 Arg::new(\"opt\")","direct option_display_one_or_more_values @clap_builder/src/builder/arg.rs:4950:5 site=clap_builder/src/builder/arg.rs:4951:21 Arg::new(\"opt\")","direct option_display_zero_or_more_values_with_value_name @clap_builder/src/builder/arg.rs:4961:5 site=clap_builder/src/builder/arg.rs:4962:21 Arg::new(\"opt\")","direct option_display_one_or_more_values_with_value_name @clap_builder/src/builder/arg.rs:4973:5 site=clap_builder/src/builder/arg.rs:4974:21 Arg::new(\"opt\")","direct option_display_optional_value @clap_builder/src/builder/arg.rs:4985:5 site=clap_builder/src/builder/arg.rs:4986:21 Arg::new(\"opt\")","direct option_display_value_names @clap_builder/src/builder/arg.rs:4996:5 site=clap_builder/src/builder/arg.rs:4997:21 Arg::new(\"opt\")","direct option_display3 @clap_builder/src/builder/arg.rs:5007:5 site=clap_builder/src/builder/arg.rs:5008:21 Arg::new(\"opt\")","direct option_display_partially_optional_values @clap_builder/src/builder/arg.rs:5019:5 site=clap_builder/src/builder/arg.rs:5020:21 Arg::new(\"opt\")","direct option_display_partially_optional_values_require_equals @clap_builder/src/builder/arg.rs:5031:5 site=clap_builder/src/builder/arg.rs:5032:21 Arg::new(\"opt\")","direct option_display_partially_optional_values_with_extra_values @clap_builder/src/builder/arg.rs:5045:5 site=clap_builder/src/builder/arg.rs:5046:21 Arg::new(\"opt\")","direct option_display_single_alias @clap_builder/src/builder/arg.rs:5057:5 site=clap_builder/src/builder/arg.rs:5058:21 Arg::new(\"opt\")","direct option_display_multiple_aliases @clap_builder/src/builder/arg.rs:5068:5 site=clap_builder/src/builder/arg.rs:5069:21 Arg::new(\"opt\")","direct option_display_single_short_alias @clap_builder/src/builder/arg.rs:5080:5 site=clap_builder/src/builder/arg.rs:5081:21 Arg::new(\"opt\")","direct option_display_multiple_short_aliases @clap_builder/src/builder/arg.rs:5091:5 site=clap_builder/src/builder/arg.rs:5092:21 Arg::new(\"opt\")","direct positional_display_multiple_values @clap_builder/src/builder/arg.rs:5105:5 site=clap_builder/src/builder/arg.rs:5106:21 Arg::new(\"pos\")","direct positional_display_multiple_values_required @clap_builder/src/builder/arg.rs:5113:5 site=clap_builder/src/builder/arg.rs:5114:21 Arg::new(\"pos\")","direct positional_display_zero_or_more_values @clap_builder/src/builder/arg.rs:5121:5 site=clap_builder/src/builder/arg.rs:5122:21 Arg::new(\"pos\")","direct positional_display_zero_or_more_values_required @clap_builder/src/builder/arg.rs:5129:5 site=clap_builder/src/builder/arg.rs:5130:21 Arg::new(\"pos\")","direct positional_display_one_or_more_values @clap_builder/src/builder/arg.rs:5137:5 site=clap_builder/src/builder/arg.rs:5138:21 Arg::new(\"pos\")","direct positional_display_one_or_more_values_required @clap_builder/src/builder/arg.rs:5145:5 site=clap_builder/src/builder/arg.rs:5146:21 Arg::new(\"pos\")","direct positional_display_optional_value @clap_builder/src/builder/arg.rs:5153:5 site=clap_builder/src/builder/arg.rs:5154:21 Arg::new(\"pos\")","direct positional_display_multiple_occurrences @clap_builder/src/builder/arg.rs:5164:5 site=clap_builder/src/builder/arg.rs:5165:21 Arg::new(\"pos\")","direct positional_display_multiple_occurrences_required @clap_builder/src/builder/arg.rs:5172:5 site=clap_builder/src/builder/arg.rs:5173:21 Arg::new(\"pos\")","direct positional_display_required @clap_builder/src/builder/arg.rs:5183:5 site=clap_builder/src/builder/arg.rs:5184:21 Arg::new(\"pos\")","direct positional_display_val_names @clap_builder/src/builder/arg.rs:5191:5 site=clap_builder/src/builder/arg.rs:5192:21 Arg::new(\"pos\")","direct positional_display_val_names_required @clap_builder/src/builder/arg.rs:5199:5 site=clap_builder/src/builder/arg.rs:5200:21 Arg::new(\"pos\")","direct setting @clap_builder/src/builder/arg_settings.rs:78:5 site=clap_builder/src/builder/arg_settings.rs:79:17 Arg::new(\"setting\")","direct unset_setting @clap_builder/src/builder/arg_settings.rs:84:5 site=clap_builder/src/builder/arg_settings.rs:85:17 Arg::new(\"unset_setting\")","direct _check_help_and_version @clap_builder/src/builder/command.rs:4799:5 site=clap_builder/src/builder/command.rs:4809:27 Arg::new(Id::HELP)","direct _check_help_and_version @clap_builder/src/builder/command.rs:4799:5 site=clap_builder/src/builder/command.rs:4826:23 Arg::new(Id::VERSION)","direct _check_help_and_version @clap_builder/src/builder/command.rs:4799:5 site=clap_builder/src/builder/command.rs:4857:21 Arg::new(\"subcommand\")","direct arg_send_sync @clap_builder/src/builder/tests.rs:55:1 site=clap_builder/src/builder/tests.rs:57:9 Arg::new(\"test\")","direct values_exact_size @clap_builder/src/parser/matches/arg_matches.rs:1929:5 site=clap_builder/src/parser/matches/arg_matches.rs:1932:17 crate::Arg::new(\"POTATO\")","direct os_values_exact_size @clap_builder/src/parser/matches/arg_matches.rs:1946:5 site=clap_builder/src/parser/matches/arg_matches.rs:1949:17 crate::Arg::new(\"POTATO\")","direct indices_exact_size @clap_builder/src/parser/matches/arg_matches.rs:1964:5 site=clap_builder/src/parser/matches/arg_matches.rs:1967:17 crate::Arg::new(\"POTATO\")","direct rev_iter @clap_builder/src/parser/matches/arg_matches.rs:1981:5 site=clap_builder/src/parser/matches/arg_matches.rs:1983:18 crate::Arg::new(\"a\")","direct rev_iter @clap_builder/src/parser/matches/arg_matches.rs:1981:5 site=clap_builder/src/parser/matches/arg_matches.rs:1984:18 crate::Arg::new(\"b\")","direct delete_id_without_returning @clap_builder/src/parser/matches/arg_matches.rs:2014:5 site=clap_builder/src/parser/matches/arg_matches.rs:2016:18 crate::Arg::new(\"a\")","direct delete_id_without_returning @clap_builder/src/parser/matches/arg_matches.rs:2014:5 site=clap_builder/src/parser/matches/arg_matches.rs:2017:18 crate::Arg::new(\"b\")","direct delete_id_without_returning @clap_builder/src/parser/matches/arg_matches.rs:2014:5 site=clap_builder/src/parser/matches/arg_matches.rs:2018:18 crate::Arg::new(\"c\")","direct build_cli @clap_complete/examples/completion.rs:19:1 site=clap_complete/examples/completion.rs:23:13 Arg::new(\"unknown\")","direct build_cli @clap_complete/examples/completion.rs:19:1 site=clap_complete/examples/completion.rs:27:14 Arg::new(\"other\")","direct build_cli @clap_complete/examples/completion.rs:19:1 site=clap_complete/examples/completion.rs:29:13 Arg::new(\"path\")","direct build_cli @clap_complete/examples/completion.rs:19:1 site=clap_complete/examples/completion.rs:35:13 Arg::new(\"file\")","direct build_cli @clap_complete/examples/completion.rs:19:1 site=clap_complete/examples/completion.rs:41:13 Arg::new(\"dir\")","direct build_cli @clap_complete/examples/completion.rs:19:1 site=clap_complete/examples/completion.rs:47:13 Arg::new(\"exe\")","direct build_cli @clap_complete/examples/completion.rs:19:1 site=clap_complete/examples/completion.rs:53:13 Arg::new(\"cmd_name\")","direct build_cli @clap_complete/examples/completion.rs:19:1 site=clap_complete/examples/completion.rs:58:13 Arg::new(\"cmd\")","direct build_cli @clap_complete/examples/completion.rs:19:1 site=clap_complete/examples/completion.rs:64:13 Arg::new(\"command_with_args\")","direct build_cli @clap_complete/examples/completion.rs:19:1 site=clap_complete/examples/completion.rs:71:13 Arg::new(\"user\")","direct build_cli @clap_complete/examples/completion.rs:19:1 site=clap_complete/examples/completion.rs:77:13 Arg::new(\"host\")","direct build_cli @clap_complete/examples/completion.rs:19:1 site=clap_complete/examples/completion.rs:81:14 Arg::new(\"url\")","direct build_cli @clap_complete/examples/completion.rs:19:1 site=clap_complete/examples/completion.rs:83:13 Arg::new(\"email\")","direct build_cli @clap_complete/examples/completion.rs:19:1 site=clap_complete/examples/completion.rs:90:13 Arg::new(\"generator\")","direct command @clap_complete/examples/dynamic.rs:1:1 site=clap_complete/examples/dynamic.rs:4:13 clap::Arg::new(\"input\")","direct command @clap_complete/examples/dynamic.rs:1:1 site=clap_complete/examples/dynamic.rs:10:13 clap::Arg::new(\"format\")","direct cli @clap_complete/examples/exhaustive.rs:34:1 site=clap_complete/examples/exhaustive.rs:37:13 clap::Arg::new(\"generate\")","direct cli @clap_complete/examples/exhaustive.rs:34:1 site=clap_complete/examples/exhaustive.rs:42:13 clap::Arg::new(\"empty-choice\")","direct cli @clap_complete/examples/exhaustive.rs:34:1 site=clap_complete/examples/exhaustive.rs:53:24 clap::Arg::new(\"global\")","direct cli @clap_complete/examples/exhaustive.rs:34:1 site=clap_complete/examples/exhaustive.rs:63:17 clap::Arg::new(\"set-true\")","direct cli @clap_complete/examples/exhaustive.rs:34:1 site=clap_complete/examples/exhaustive.rs:67:17 clap::Arg::new(\"set\")","direct cli @clap_complete/examples/exhaustive.rs:34:1 site=clap_complete/examples/exhaustive.rs:71:17 clap::Arg::new(\"count\")","direct cli @clap_complete/examples/exhaustive.rs:34:1 site=clap_complete/examples/exhaustive.rs:75:17 clap::Arg::new(\"choice\")","direct cli @clap_complete/examples/exhaustive.rs:34:1 site=clap_complete/examples/exhaustive.rs:82:21 clap::Arg::new(\"single-quotes\")","direct cli @clap_complete/examples/exhaustive.rs:34:1 site=clap_complete/examples/exhaustive.rs:86:21 clap::Arg::new(\"double-quotes\")","direct cli @clap_complete/examples/exhaustive.rs:34:1 site=clap_complete/examples/exhaustive.rs:90:21 clap::Arg::new(\"backticks\")","direct cli @clap_complete/examples/exhaustive.rs:34:1 site=clap_complete/examples/exhaustive.rs:94:21 clap::Arg::new(\"backslash\")","direct cli @clap_complete/examples/exhaustive.rs:34:1 site=clap_complete/examples/exhaustive.rs:98:21 clap::Arg::new(\"brackets\")","direct cli @clap_complete/examples/exhaustive.rs:34:1 site=clap_complete/examples/exhaustive.rs:102:21 clap::Arg::new(\"expansions\")","direct cli @clap_complete/examples/exhaustive.rs:34:1 site=clap_complete/examples/exhaustive.rs:106:21 clap::Arg::new(\"choice\")","direct cli @clap_complete/examples/exhaustive.rs:34:1 site=clap_complete/examples/exhaustive.rs:130:17 clap::Arg::new(\"delim\")","direct cli @clap_complete/examples/exhaustive.rs:34:1 site=clap_complete/examples/exhaustive.rs:131:17 clap::Arg::new(\"tuple\")","direct cli @clap_complete/examples/exhaustive.rs:34:1 site=clap_complete/examples/exhaustive.rs:132:17 clap::Arg::new(\"require-eq\")","direct cli @clap_complete/examples/exhaustive.rs:34:1 site=clap_complete/examples/exhaustive.rs:135:17 clap::Arg::new(\"term\")","direct cli @clap_complete/examples/exhaustive.rs:34:1 site=clap_complete/examples/exhaustive.rs:142:24 clap::Arg::new(\"first\")","direct cli @clap_complete/examples/exhaustive.rs:34:1 site=clap_complete/examples/exhaustive.rs:142:49 clap::Arg::new(\"free\")","direct cli @clap_complete/examples/exhaustive.rs:34:1 site=clap_complete/examples/exhaustive.rs:144:17 clap::Arg::new(\"flag\")","direct cli @clap_complete/examples/exhaustive.rs:34:1 site=clap_complete/examples/exhaustive.rs:151:17 clap::Arg::new(\"option\")","direct cli @clap_complete/examples/exhaustive.rs:34:1 site=clap_complete/examples/exhaustive.rs:158:17 clap::Arg::new(\"positional\")","direct cli @clap_complete/examples/exhaustive.rs:34:1 site=clap_complete/examples/exhaustive.rs:161:17 clap::Arg::new(\"choice\")","direct cli @clap_complete/examples/exhaustive.rs:34:1 site=clap_complete/examples/exhaustive.rs:165:17 clap::Arg::new(\"unknown\")","direct cli @clap_complete/examples/exhaustive.rs:34:1 site=clap_complete/examples/exhaustive.rs:168:17 clap::Arg::new(\"other\")","direct cli @clap_complete/examples/exhaustive.rs:34:1 site=clap_complete/examples/exhaustive.rs:171:17 clap::Arg::new(\"path\")","direct cli @clap_complete/examples/exhaustive.rs:34:1 site=clap_complete/examples/exhaustive.rs:175:17 clap::Arg::new(\"file\")","direct cli @clap_complete/examples/exhaustive.rs:34:1 site=clap_complete/examples/exhaustive.rs:179:17 clap::Arg::new(\"dir\")","direct cli @clap_complete/examples/exhaustive.rs:34:1 site=clap_complete/examples/exhaustive.rs:183:17 clap::Arg::new(\"exe\")","direct cli @clap_complete/examples/exhaustive.rs:34:1 site=clap_complete/examples/exhaustive.rs:187:17 clap::Arg::new(\"cmd_name\")","direct cli @clap_complete/examples/exhaustive.rs:34:1 site=clap_complete/examples/exhaustive.rs:190:17 clap::Arg::new(\"cmd\")","direct cli @clap_complete/examples/exhaustive.rs:34:1 site=clap_complete/examples/exhaustive.rs:194:17 clap::Arg::new(\"command_with_args\")","direct cli @clap_complete/examples/exhaustive.rs:34:1 site=clap_complete/examples/exhaustive.rs:199:17 clap::Arg::new(\"user\")","direct cli @clap_complete/examples/exhaustive.rs:34:1 site=clap_complete/examples/exhaustive.rs:203:17 clap::Arg::new(\"host\")","direct cli @clap_complete/examples/exhaustive.rs:34:1 site=clap_complete/examples/exhaustive.rs:207:17 clap::Arg::new(\"url\")","direct cli @clap_complete/examples/exhaustive.rs:34:1 site=clap_complete/examples/exhaustive.rs:210:17 clap::Arg::new(\"email\")","direct common_app @clap_complete/src/aot/generator/utils.rs:150:5 site=clap_complete/src/aot/generator/utils.rs:154:21 Arg::new(\"file\")","direct main @clap_complete_nushell/examples/sub_subcommands.rs:6:1 site=clap_complete_nushell/examples/sub_subcommands.rs:12:13 Arg::new(\"file\")","direct main @clap_complete_nushell/examples/sub_subcommands.rs:6:1 site=clap_complete_nushell/examples/sub_subcommands.rs:17:13 Arg::new(\"config\")","direct main @clap_complete_nushell/examples/sub_subcommands.rs:6:1 site=clap_complete_nushell/examples/sub_subcommands.rs:25:14 Arg::new(\"choice\")","direct main @clap_complete_nushell/examples/sub_subcommands.rs:6:1 site=clap_complete_nushell/examples/sub_subcommands.rs:28:17 Arg::new(\"case\")","direct main @clap_complete_nushell/examples/sub_subcommands.rs:6:1 site=clap_complete_nushell/examples/sub_subcommands.rs:39:25 Arg::new(\"config\")","direct cli @clap_complete_nushell/examples/test.rs:14:1 site=clap_complete_nushell/examples/test.rs:19:13 clap::Arg::new(\"global\")","direct cli @clap_complete_nushell/examples/test.rs:14:1 site=clap_complete_nushell/examples/test.rs:24:13 clap::Arg::new(\"generate\")","direct cli @clap_complete_nushell/examples/test.rs:14:1 site=clap_complete_nushell/examples/test.rs:28:17 clap::Arg::new(\"set-true\")","direct cli @clap_complete_nushell/examples/test.rs:14:1 site=clap_complete_nushell/examples/test.rs:32:17 clap::Arg::new(\"set\")","direct cli @clap_complete_nushell/examples/test.rs:14:1 site=clap_complete_nushell/examples/test.rs:36:17 clap::Arg::new(\"count\")","direct cli @clap_complete_nushell/examples/test.rs:14:1 site=clap_complete_nushell/examples/test.rs:40:17 clap::Arg::new(\"choice\")","direct cli @clap_complete_nushell/examples/test.rs:14:1 site=clap_complete_nushell/examples/test.rs:47:21 clap::Arg::new(\"single-quotes\")","direct cli @clap_complete_nushell/examples/test.rs:14:1 site=clap_complete_nushell/examples/test.rs:51:21 clap::Arg::new(\"double-quotes\")","direct cli @clap_complete_nushell/examples/test.rs:14:1 site=clap_complete_nushell/examples/test.rs:55:21 clap::Arg::new(\"backticks\")","direct cli @clap_complete_nushell/examples/test.rs:14:1 site=clap_complete_nushell/examples/test.rs:59:21 clap::Arg::new(\"backslash\")","direct cli @clap_complete_nushell/examples/test.rs:14:1 site=clap_complete_nushell/examples/test.rs:63:21 clap::Arg::new(\"brackets\")","direct cli @clap_complete_nushell/examples/test.rs:14:1 site=clap_complete_nushell/examples/test.rs:67:21 clap::Arg::new(\"expansions\")","direct cli @clap_complete_nushell/examples/test.rs:14:1 site=clap_complete_nushell/examples/test.rs:85:17 clap::Arg::new(\"delim\")","direct cli @clap_complete_nushell/examples/test.rs:14:1 site=clap_complete_nushell/examples/test.rs:86:17 clap::Arg::new(\"tuple\")","direct cli @clap_complete_nushell/examples/test.rs:14:1 site=clap_complete_nushell/examples/test.rs:87:17 clap::Arg::new(\"require-eq\")","direct cli @clap_complete_nushell/examples/test.rs:14:1 site=clap_complete_nushell/examples/test.rs:90:17 clap::Arg::new(\"term\")","direct cli @clap_complete_nushell/examples/test.rs:14:1 site=clap_complete_nushell/examples/test.rs:97:24 clap::Arg::new(\"first\")","direct cli @clap_complete_nushell/examples/test.rs:14:1 site=clap_complete_nushell/examples/test.rs:97:49 clap::Arg::new(\"free\")","direct cli @clap_complete_nushell/examples/test.rs:14:1 site=clap_complete_nushell/examples/test.rs:99:17 clap::Arg::new(\"first\")","direct cli @clap_complete_nushell/examples/test.rs:14:1 site=clap_complete_nushell/examples/test.rs:102:17 clap::Arg::new(\"free\")","direct cli @clap_complete_nushell/examples/test.rs:14:1 site=clap_complete_nushell/examples/test.rs:108:17 clap::Arg::new(\"flag\")","direct cli @clap_complete_nushell/examples/test.rs:14:1 site=clap_complete_nushell/examples/test.rs:115:17 clap::Arg::new(\"option\")","direct cli @clap_complete_nushell/examples/test.rs:14:1 site=clap_complete_nushell/examples/test.rs:122:17 clap::Arg::new(\"positional\")","direct cli @clap_complete_nushell/examples/test.rs:14:1 site=clap_complete_nushell/examples/test.rs:125:17 clap::Arg::new(\"choice\")","direct cli @clap_complete_nushell/examples/test.rs:14:1 site=clap_complete_nushell/examples/test.rs:129:17 clap::Arg::new(\"unknown\")","direct cli @clap_complete_nushell/examples/test.rs:14:1 site=clap_complete_nushell/examples/test.rs:132:17 clap::Arg::new(\"other\")","direct cli @clap_complete_nushell/examples/test.rs:14:1 site=clap_complete_nushell/examples/test.rs:135:17 clap::Arg::new(\"path\")","direct cli @clap_complete_nushell/examples/test.rs:14:1 site=clap_complete_nushell/examples/test.rs:139:17 clap::Arg::new(\"file\")","direct cli @clap_complete_nushell/examples/test.rs:14:1 site=clap_complete_nushell/examples/test.rs:143:17 clap::Arg::new(\"dir\")","direct cli @clap_complete_nushell/examples/test.rs:14:1 site=clap_complete_nushell/examples/test.rs:147:17 clap::Arg::new(\"exe\")","direct cli @clap_complete_nushell/examples/test.rs:14:1 site=clap_complete_nushell/examples/test.rs:151:17 clap::Arg::new(\"cmd_name\")","direct cli @clap_complete_nushell/examples/test.rs:14:1 site=clap_complete_nushell/examples/test.rs:154:17 clap::Arg::new(\"cmd\")","direct cli @clap_complete_nushell/examples/test.rs:14:1 site=clap_complete_nushell/examples/test.rs:158:17 clap::Arg::new(\"command_with_args\")","direct cli @clap_complete_nushell/examples/test.rs:14:1 site=clap_complete_nushell/examples/test.rs:163:17 clap::Arg::new(\"user\")","direct cli @clap_complete_nushell/examples/test.rs:14:1 site=clap_complete_nushell/examples/test.rs:167:17 clap::Arg::new(\"host\")","direct cli @clap_complete_nushell/examples/test.rs:14:1 site=clap_complete_nushell/examples/test.rs:171:17 clap::Arg::new(\"url\")","direct cli @clap_complete_nushell/examples/test.rs:14:1 site=clap_complete_nushell/examples/test.rs:174:17 clap::Arg::new(\"email\")","direct basic_command @clap_complete_nushell/tests/common.rs:6:1 site=clap_complete_nushell/tests/common.rs:9:13 Arg::new(\"config\")","direct basic_command @clap_complete_nushell/tests/common.rs:6:1 site=clap_complete_nushell/tests/common.rs:15:13 Arg::new(\"v\")","direct basic_command @clap_complete_nushell/tests/common.rs:6:1 site=clap_complete_nushell/tests/common.rs:23:22 Arg::new(\"debug\")","direct feature_sample_command @clap_complete_nushell/tests/common.rs:27:1 site=clap_complete_nushell/tests/common.rs:33:13 Arg::new(\"file\")","direct feature_sample_command @clap_complete_nushell/tests/common.rs:27:1 site=clap_complete_nushell/tests/common.rs:38:13 Arg::new(\"config\")","direct feature_sample_command @clap_complete_nushell/tests/common.rs:27:1 site=clap_complete_nushell/tests/common.rs:46:14 Arg::new(\"choice\")","direct feature_sample_command @clap_complete_nushell/tests/common.rs:27:1 site=clap_complete_nushell/tests/common.rs:49:17 Arg::new(\"case\")","direct special_commands_command @clap_complete_nushell/tests/common.rs:57:1 site=clap_complete_nushell/tests/common.rs:63:21 Arg::new(\"config\")","direct special_commands_command @clap_complete_nushell/tests/common.rs:57:1 site=clap_complete_nushell/tests/common.rs:70:22 Arg::new(\"path\")","direct quoting_command @clap_complete_nushell/tests/common.rs:76:1 site=clap_complete_nushell/tests/common.rs:80:13 Arg::new(\"single-quotes\")","direct quoting_command @clap_complete_nushell/tests/common.rs:76:1 site=clap_complete_nushell/tests/common.rs:86:13 Arg::new(\"double-quotes\")","direct quoting_command @clap_complete_nushell/tests/common.rs:76:1 site=clap_complete_nushell/tests/common.rs:92:13 Arg::new(\"backticks\")","direct quoting_command @clap_complete_nushell/tests/common.rs:76:1 site=clap_complete_nushell/tests/common.rs:98:13 Arg::new(\"backslash\")","direct quoting_command @clap_complete_nushell/tests/common.rs:76:1 site=clap_complete_nushell/tests/common.rs:104:13 Arg::new(\"brackets\")","direct quoting_command @clap_complete_nushell/tests/common.rs:76:1 site=clap_complete_nushell/tests/common.rs:110:13 Arg::new(\"expansions\")","direct aliases_command @clap_complete_nushell/tests/common.rs:125:1 site=clap_complete_nushell/tests/common.rs:130:13 Arg::new(\"flag\")","direct aliases_command @clap_complete_nushell/tests/common.rs:125:1 site=clap_complete_nushell/tests/common.rs:139:13 Arg::new(\"option\")","direct aliases_command @clap_complete_nushell/tests/common.rs:125:1 site=clap_complete_nushell/tests/common.rs:147:14 Arg::new(\"positional\")","direct sub_subcommands_command @clap_complete_nushell/tests/common.rs:150:1 site=clap_complete_nushell/tests/common.rs:157:21 Arg::new(\"config\")","direct positional_index_command @clap_complete_nushell/tests/common.rs:171:1 site=clap_complete_nushell/tests/common.rs:176:13 Arg::new(\"flag\")","direct positional_index_command @clap_complete_nushell/tests/common.rs:171:1 site=clap_complete_nushell/tests/common.rs:182:14 Arg::new(\"third\")","direct positional_index_command @clap_complete_nushell/tests/common.rs:171:1 site=clap_complete_nushell/tests/common.rs:183:14 Arg::new(\"first\")","direct positional_index_command @clap_complete_nushell/tests/common.rs:171:1 site=clap_complete_nushell/tests/common.rs:185:13 Arg::new(\"option\")","direct positional_index_command @clap_complete_nushell/tests/common.rs:171:1 site=clap_complete_nushell/tests/common.rs:191:14 Arg::new(\"second\")","direct value_hint_command @clap_complete_nushell/tests/common.rs:194:1 site=clap_complete_nushell/tests/common.rs:197:13 Arg::new(\"choice\")","direct value_hint_command @clap_complete_nushell/tests/common.rs:194:1 site=clap_complete_nushell/tests/common.rs:203:13 Arg::new(\"unknown\")","direct value_hint_command @clap_complete_nushell/tests/common.rs:194:1 site=clap_complete_nushell/tests/common.rs:207:14 Arg::new(\"other\")","direct value_hint_command @clap_complete_nushell/tests/common.rs:194:1 site=clap_complete_nushell/tests/common.rs:209:13 Arg::new(\"path\")","direct value_hint_command @clap_complete_nushell/tests/common.rs:194:1 site=clap_complete_nushell/tests/common.rs:215:13 Arg::new(\"file\")","direct value_hint_command @clap_complete_nushell/tests/common.rs:194:1 site=clap_complete_nushell/tests/common.rs:221:13 Arg::new(\"dir\")","direct value_hint_command @clap_complete_nushell/tests/common.rs:194:1 site=clap_complete_nushell/tests/common.rs:227:13 Arg::new(\"exe\")","direct value_hint_command @clap_complete_nushell/tests/common.rs:194:1 site=clap_complete_nushell/tests/common.rs:233:13 Arg::new(\"cmd_name\")","direct value_hint_command @clap_complete_nushell/tests/common.rs:194:1 site=clap_complete_nushell/tests/common.rs:238:13 Arg::new(\"cmd\")","direct value_hint_command @clap_complete_nushell/tests/common.rs:194:1 site=clap_complete_nushell/tests/common.rs:244:13 Arg::new(\"command_with_args\")","direct value_hint_command @clap_complete_nushell/tests/common.rs:194:1 site=clap_complete_nushell/tests/common.rs:251:13 Arg::new(\"user\")","direct value_hint_command @clap_complete_nushell/tests/common.rs:194:1 site=clap_complete_nushell/tests/common.rs:257:13 Arg::new(\"host\")","direct value_hint_command @clap_complete_nushell/tests/common.rs:194:1 site=clap_complete_nushell/tests/common.rs:262:14 Arg::new(\"url\")","direct value_hint_command @clap_complete_nushell/tests/common.rs:194:1 site=clap_complete_nushell/tests/common.rs:264:13 Arg::new(\"email\")","direct last_args_command @clap_complete_nushell/tests/common.rs:270:1 site=clap_complete_nushell/tests/common.rs:273:18 Arg::new(\"arg\")","direct last_args_command @clap_complete_nushell/tests/common.rs:270:1 site=clap_complete_nushell/tests/common.rs:274:18 Arg::new(\"last_arg\")","direct last_args_command @clap_complete_nushell/tests/common.rs:270:1 site=clap_complete_nushell/tests/common.rs:276:18 Arg::new(\"args\")","direct last_args_command @clap_complete_nushell/tests/common.rs:270:1 site=clap_complete_nushell/tests/common.rs:277:18 Arg::new(\"last_args\")","direct last_args_command @clap_complete_nushell/tests/common.rs:270:1 site=clap_complete_nushell/tests/common.rs:280:17 Arg::new(\"arg\")","direct last_args_command @clap_complete_nushell/tests/common.rs:270:1 site=clap_complete_nushell/tests/common.rs:285:17 Arg::new(\"last_arg\")","direct last_args_command @clap_complete_nushell/tests/common.rs:270:1 site=clap_complete_nushell/tests/common.rs:292:17 Arg::new(\"args\")","direct last_args_command @clap_complete_nushell/tests/common.rs:270:1 site=clap_complete_nushell/tests/common.rs:297:17 Arg::new(\"last_args\")","direct last_args_command @clap_complete_nushell/tests/common.rs:270:1 site=clap_complete_nushell/tests/common.rs:304:17 Arg::new(\"arg\")","direct last_args_command @clap_complete_nushell/tests/common.rs:270:1 site=clap_complete_nushell/tests/common.rs:309:17 Arg::new(\"last_arg\")","direct last_args_command @clap_complete_nushell/tests/common.rs:270:1 site=clap_complete_nushell/tests/common.rs:316:17 Arg::new(\"args\")","direct last_args_command @clap_complete_nushell/tests/common.rs:270:1 site=clap_complete_nushell/tests/common.rs:321:17 Arg::new(\"last_args\")","direct augment_args @examples/derive_ref/flatten_hand_args.rs:38:5 site=examples/derive_ref/flatten_hand_args.rs:40:13 Arg::new(\"foo\")","direct augment_args @examples/derive_ref/flatten_hand_args.rs:38:5 site=examples/derive_ref/flatten_hand_args.rs:46:13 Arg::new(\"bar\")","direct augment_args @examples/derive_ref/flatten_hand_args.rs:38:5 site=examples/derive_ref/flatten_hand_args.rs:52:13 Arg::new(\"quuz\")","direct augment_args_for_update @examples/derive_ref/flatten_hand_args.rs:58:5 site=examples/derive_ref/flatten_hand_args.rs:60:13 Arg::new(\"foo\")","direct augment_args_for_update @examples/derive_ref/flatten_hand_args.rs:58:5 site=examples/derive_ref/flatten_hand_args.rs:66:13 Arg::new(\"bar\")","direct augment_args_for_update @examples/derive_ref/flatten_hand_args.rs:58:5 site=examples/derive_ref/flatten_hand_args.rs:72:13 Arg::new(\"quuz\")","direct cli @examples/find.rs:11:1 site=examples/find.rs:16:37 Arg::new(\"empty\")","direct cli @examples/find.rs:11:1 site=examples/find.rs:21:13 Arg::new(\"name\")","direct cli @examples/find.rs:11:1 site=examples/find.rs:30:37 Arg::new(\"or\")","direct cli @examples/find.rs:11:1 site=examples/find.rs:36:37 Arg::new(\"and\")","direct main @examples/multicall-busybox.rs:13:1 site=examples/multicall-busybox.rs:22:21 Arg::new(\"install\")","direct cli @examples/pacman.rs:3:1 site=examples/pacman.rs:18:21 Arg::new(\"search\")","direct cli @examples/pacman.rs:3:1 site=examples/pacman.rs:27:21 Arg::new(\"info\")","direct cli @examples/pacman.rs:3:1 site=examples/pacman.rs:45:21 Arg::new(\"search\")","direct cli @examples/pacman.rs:3:1 site=examples/pacman.rs:54:21 Arg::new(\"info\")","direct cli @examples/pacman.rs:3:1 site=examples/pacman.rs:62:21 Arg::new(\"package\")","direct main @examples/tutorial_builder/03_01_flag_bool.rs:3:1 site=examples/tutorial_builder/03_01_flag_bool.rs:6:13 Arg::new(\"verbose\")","direct main @examples/tutorial_builder/03_01_flag_count.rs:3:1 site=examples/tutorial_builder/03_01_flag_count.rs:6:13 Arg::new(\"verbose\")","direct main @examples/tutorial_builder/03_02_option.rs:3:1 site=examples/tutorial_builder/03_02_option.rs:5:14 Arg::new(\"name\")","direct main @examples/tutorial_builder/03_02_option_mult.rs:3:1 site=examples/tutorial_builder/03_02_option_mult.rs:6:13 Arg::new(\"name\")","direct main @examples/tutorial_builder/03_03_positional.rs:3:1 site=examples/tutorial_builder/03_03_positional.rs:5:14 Arg::new(\"name\")","direct main @examples/tutorial_builder/03_03_positional_mult.rs:3:1 site=examples/tutorial_builder/03_03_positional_mult.rs:5:14 Arg::new(\"name\")","direct main @examples/tutorial_builder/03_06_required.rs:3:1 site=examples/tutorial_builder/03_06_required.rs:5:14 Arg::new(\"name\")","direct main @src/bin/stdio-fixture.rs:3:1 site=src/bin/stdio-fixture.rs:45:13 Arg::new(\"verbose\")","direct main @src/bin/stdio-fixture.rs:3:1 site=src/bin/stdio-fixture.rs:52:13 Arg::new(\"config\")","direct main @src/bin/stdio-fixture.rs:3:1 site=src/bin/stdio-fixture.rs:66:13 Arg::new(\"name\")","direct main @src/bin/stdio-fixture.rs:3:1 site=src/bin/stdio-fixture.rs:75:13 Arg::new(\"fruits\")","direct main @src/bin/stdio-fixture.rs:3:1 site=src/bin/stdio-fixture.rs:86:13 Arg::new(\"env_arg\")","direct arg_name_dashed @tests/macros.rs:350:5 site=tests/macros.rs:352:36 new","direct arg_value_dashed_with_short_arg @tests/macros.rs:364:5 site=tests/macros.rs:368:24 new","direct arg_value_dashed_with_long_arg @tests/macros.rs:384:5 site=tests/macros.rs:388:24 new"],"ms":22377}
+▸ entry points
+✓ entry points (42.3s)
+ENTRY {"size":990,"byKind":{"bench":21,"trait-impl":258,"main":72,"export":512,"test":127},"ms":39104}
+E clap_bench/benches/complex.rs:45 build bench:complex::build
+E clap_bench/benches/complex.rs:50 startup bench:complex::startup
+E clap_bench/benches/complex.rs:55 render_help bench:complex::render_help
+E clap_bench/benches/complex.rs:131 fmt trait-impl:Display::fmt for Args
+E clap_bench/benches/complex.rs:136 main main:complex main
+E clap_bench/benches/empty.rs:11 build bench:empty::build
+E clap_bench/benches/empty.rs:16 startup bench:empty::startup
+E clap_bench/benches/empty.rs:21 render_help bench:empty::render_help
+E clap_bench/benches/empty.rs:31 main main:empty main
+E clap_bench/benches/ripgrep.rs:17 short_help bench:ripgrep::build::short_help
+E clap_bench/benches/ripgrep.rs:22 long_help bench:ripgrep::build::long_help
+E clap_bench/benches/ripgrep.rs:31 short_help bench:ripgrep::render_help::short_help
+E clap_bench/benches/ripgrep.rs:37 long_help bench:ripgrep::render_help::long_help
+E clap_bench/benches/ripgrep.rs:47 simple bench:ripgrep::startup::simple
+E clap_bench/benches/ripgrep.rs:52 complex bench:ripgrep::startup::complex
+E clap_bench/benches/ripgrep.rs:69 xargs bench:ripgrep::startup::xargs
+E clap_bench/benches/ripgrep.rs:926 main main:ripgrep main
+E clap_bench/benches/rustup.rs:10 build bench:rustup::build
+E clap_bench/benches/rustup.rs:18 empty bench:rustup::startup::empty
+E clap_bench/benches/rustup.rs:23 sc bench:rustup::startup::sc
+E clap_bench/benches/rustup.rs:442 main main:rustup main
+E clap_bench/benches/simple.rs:18 build bench:simple::build
+E clap_bench/benches/simple.rs:26 flag bench:simple::startup::flag
+E clap_bench/benches/simple.rs:31 opt bench:simple::startup::opt
+E clap_bench/benches/simple.rs:36 pos bench:simple::startup::pos
+E clap_bench/benches/simple.rs:42 render_help bench:simple::render_help
+E clap_bench/benches/simple.rs:52 main main:simple main
+E clap_builder/src/builder/action.rs:360 takes_values export:clap_builder::ArgAction::takes_values
+E clap_builder/src/builder/app_settings.rs:30 bitor trait-impl:BitOr::bitor for AppFlags
+E clap_builder/src/builder/arg.rs:122 new export:clap_builder::Arg::new
+E clap_builder/src/builder/arg.rs:130 id export:clap_builder::Arg::id
+E clap_builder/src/builder/arg.rs:182 short export:clap_builder::Arg::short
+E clap_builder/src/builder/arg.rs:228 long export:clap_builder::Arg::long
+E clap_builder/src/builder/arg.rs:254 alias export:clap_builder::Arg::alias
+E clap_builder/src/builder/arg.rs:284 short_alias export:clap_builder::Arg::short_alias
+E clap_builder/src/builder/arg.rs:317 aliases export:clap_builder::Arg::aliases
+E clap_builder/src/builder/arg.rs:346 short_aliases export:clap_builder::Arg::short_aliases
+E clap_builder/src/builder/arg.rs:375 visible_alias export:clap_builder::Arg::visible_alias
+E clap_builder/src/builder/arg.rs:404 visible_short_alias export:clap_builder::Arg::visible_short_alias
+E clap_builder/src/builder/arg.rs:435 visible_aliases export:clap_builder::Arg::visible_aliases
+E clap_builder/src/builder/arg.rs:461 visible_short_aliases export:clap_builder::Arg::visible_short_aliases
+E clap_builder/src/builder/arg.rs:539 index export:clap_builder::Arg::index
+E clap_builder/src/builder/arg.rs:580 trailing_var_arg export:clap_builder::Arg::trailing_var_arg
+E clap_builder/src/builder/arg.rs:689 last export:clap_builder::Arg::last
+E clap_builder/src/builder/arg.rs:755 required export:clap_builder::Arg::required
+E clap_builder/src/builder/arg.rs:825 requires export:clap_builder::Arg::requires
+E clap_builder/src/builder/arg.rs:869 exclusive export:clap_builder::Arg::exclusive
+E clap_builder/src/builder/arg.rs:917 global export:clap_builder::Arg::global
+E clap_builder/src/builder/arg.rs:986 action export:clap_builder::Arg::action
+E clap_builder/src/builder/arg.rs:1048 value_parser export:clap_builder::Arg::value_parser
+E clap_builder/src/builder/arg.rs:1209 num_args export:clap_builder::Arg::num_args
+E clap_builder/src/builder/arg.rs:1219 number_of_values export:clap_builder::Arg::number_of_values
+E clap_builder/src/builder/arg.rs:1277 value_name export:clap_builder::Arg::value_name
+E clap_builder/src/builder/arg.rs:1351 value_names export:clap_builder::Arg::value_names
+E clap_builder/src/builder/arg.rs:1392 value_hint export:clap_builder::Arg::value_hint
+E clap_builder/src/builder/arg.rs:1465 ignore_case export:clap_builder::Arg::ignore_case
+E clap_builder/src/builder/arg.rs:1541 allow_hyphen_values export:clap_builder::Arg::allow_hyphen_values
+E clap_builder/src/builder/arg.rs:1575 allow_negative_numbers export:clap_builder::Arg::allow_negative_numbers
+E clap_builder/src/builder/arg.rs:1633 require_equals export:clap_builder::Arg::require_equals
+E clap_builder/src/builder/arg.rs:1646 use_value_delimiter export:clap_builder::Arg::use_value_delimiter
+E clap_builder/src/builder/arg.rs:1682 value_delimiter export:clap_builder::Arg::value_delimiter
+E clap_builder/src/builder/arg.rs:1745 value_terminator export:clap_builder::Arg::value_terminator
+E clap_builder/src/builder/arg.rs:1778 raw export:clap_builder::Arg::raw
+E clap_builder/src/builder/arg.rs:1851 default_value export:clap_builder::Arg::default_value
+E clap_builder/src/builder/arg.rs:1867 default_value_os export:clap_builder::Arg::default_value_os
+E clap_builder/src/builder/arg.rs:1878 default_values export:clap_builder::Arg::default_values
+E clap_builder/src/builder/arg.rs:1890 default_values_os export:clap_builder::Arg::default_values_os
+E clap_builder/src/builder/arg.rs:1993 default_missing_value export:clap_builder::Arg::default_missing_value
+E clap_builder/src/builder/arg.rs:2010 default_missing_value_os export:clap_builder::Arg::default_missing_value_os
+E clap_builder/src/builder/arg.rs:2021 default_missing_values export:clap_builder::Arg::default_missing_values
+E clap_builder/src/builder/arg.rs:2033 default_missing_values_os export:clap_builder::Arg::default_missing_values_os
+E clap_builder/src/builder/arg.rs:2278 help export:clap_builder::Arg::help
+E clap_builder/src/builder/arg.rs:2346 long_help export:clap_builder::Arg::long_help
+E clap_builder/src/builder/arg.rs:2417 display_order export:clap_builder::Arg::display_order
+E clap_builder/src/builder/arg.rs:2428 help_heading export:clap_builder::Arg::help_heading
+E clap_builder/src/builder/arg.rs:2484 next_line_help export:clap_builder::Arg::next_line_help
+E clap_builder/src/builder/arg.rs:2532 hide export:clap_builder::Arg::hide
+E clap_builder/src/builder/arg.rs:2570 hide_possible_values export:clap_builder::Arg::hide_possible_values
+E clap_builder/src/builder/arg.rs:2606 hide_default_value export:clap_builder::Arg::hide_default_value
+E clap_builder/src/builder/arg.rs:2759 hide_short_help export:clap_builder::Arg::hide_short_help
+E clap_builder/src/builder/arg.rs:2844 hide_long_help export:clap_builder::Arg::hide_long_help
+E clap_builder/src/builder/arg.rs:2892 group export:clap_builder::Arg::group
+E clap_builder/src/builder/arg.rs:2939 groups export:clap_builder::Arg::groups
+E clap_builder/src/builder/arg.rs:3064 default_value_if export:clap_builder::Arg::default_value_if
+E clap_builder/src/builder/arg.rs:3110 default_values_if export:clap_builder::Arg::default_values_if
+E clap_builder/src/builder/arg.rs:3130 default_value_if_os export:clap_builder::Arg::default_value_if_os
+E clap_builder/src/builder/arg.rs:3230 default_value_ifs export:clap_builder::Arg::default_value_ifs
+E clap_builder/src/builder/arg.rs:3252 default_values_ifs export:clap_builder::Arg::default_values_ifs
+E clap_builder/src/builder/arg.rs:3274 default_value_ifs_os export:clap_builder::Arg::default_value_ifs_os
+E clap_builder/src/builder/arg.rs:3348 required_unless_present export:clap_builder::Arg::required_unless_present
+E clap_builder/src/builder/arg.rs:3432 required_unless_present_all export:clap_builder::Arg::required_unless_present_all
+E clap_builder/src/builder/arg.rs:3517 required_unless_present_any export:clap_builder::Arg::required_unless_present_any
+E clap_builder/src/builder/arg.rs:3607 required_if_eq export:clap_builder::Arg::required_if_eq
+E clap_builder/src/builder/arg.rs:3689 required_if_eq_any export:clap_builder::Arg::required_if_eq_any
+E clap_builder/src/builder/arg.rs:3773 required_if_eq_all export:clap_builder::Arg::required_if_eq_all
+E clap_builder/src/builder/arg.rs:3841 requires_if export:clap_builder::Arg::requires_if
+E clap_builder/src/builder/arg.rs:3920 requires_ifs export:clap_builder::Arg::requires_ifs
+E clap_builder/src/builder/arg.rs:3934 requires_all export:clap_builder::Arg::requires_all
+E clap_builder/src/builder/arg.rs:4007 conflicts_with export:clap_builder::Arg::conflicts_with
+E clap_builder/src/builder/arg.rs:4075 conflicts_with_all export:clap_builder::Arg::conflicts_with_all
+E clap_builder/src/builder/arg.rs:4120 overrides_with export:clap_builder::Arg::overrides_with
+E clap_builder/src/builder/arg.rs:4169 overrides_with_all export:clap_builder::Arg::overrides_with_all
+E clap_builder/src/builder/arg.rs:4179 get_id export:clap_builder::Arg::get_id
+E clap_builder/src/builder/arg.rs:4185 get_help export:clap_builder::Arg::get_help
+E clap_builder/src/builder/arg.rs:4201 get_long_help export:clap_builder::Arg::get_long_help
+E clap_builder/src/builder/arg.rs:4207 get_display_order export:clap_builder::Arg::get_display_order
+E clap_builder/src/builder/arg.rs:4213 get_help_heading export:clap_builder::Arg::get_help_heading
+E clap_builder/src/builder/arg.rs:4222 get_short export:clap_builder::Arg::get_short
+E clap_builder/src/builder/arg.rs:4228 get_visible_short_aliases export:clap_builder::Arg::get_visible_short_aliases
+E clap_builder/src/builder/arg.rs:4244 get_all_short_aliases export:clap_builder::Arg::get_all_short_aliases
+E clap_builder/src/builder/arg.rs:4254 get_short_and_visible_aliases export:clap_builder::Arg::get_short_and_visible_aliases
+E clap_builder/src/builder/arg.rs:4264 get_long export:clap_builder::Arg::get_long
+E clap_builder/src/builder/arg.rs:4270 get_visible_aliases export:clap_builder::Arg::get_visible_aliases
+E clap_builder/src/builder/arg.rs:4285 get_all_aliases export:clap_builder::Arg::get_all_aliases
+E clap_builder/src/builder/arg.rs:4295 get_long_and_visible_aliases export:clap_builder::Arg::get_long_and_visible_aliases
+E clap_builder/src/builder/arg.rs:4305 get_aliases export:clap_builder::Arg::get_aliases
+E clap_builder/src/builder/arg.rs:4320 get_possible_values export:clap_builder::Arg::get_possible_values
+E clap_builder/src/builder/arg.rs:4333 get_value_names export:clap_builder::Arg::get_value_names
+E clap_builder/src/builder/arg.rs:4343 get_num_args export:clap_builder::Arg::get_num_args
+E clap_builder/src/builder/arg.rs:4354 get_value_delimiter export:clap_builder::Arg::get_value_delimiter
+E clap_builder/src/builder/arg.rs:4361 get_value_terminator export:clap_builder::Arg::get_value_terminator
+E clap_builder/src/builder/arg.rs:4367 get_index export:clap_builder::Arg::get_index
+E clap_builder/src/builder/arg.rs:4372 get_value_hint export:clap_builder::Arg::get_value_hint
+E clap_builder/src/builder/arg.rs:4414 get_default_values export:clap_builder::Arg::get_default_values
+E clap_builder/src/builder/arg.rs:4431 is_positional export:clap_builder::Arg::is_positional
+E clap_builder/src/builder/arg.rs:4436 is_required_set export:clap_builder::Arg::is_required_set
+E clap_builder/src/builder/arg.rs:4451 is_allow_hyphen_values_set export:clap_builder::Arg::is_allow_hyphen_values_set
+E clap_builder/src/builder/arg.rs:4456 is_allow_negative_numbers_set export:clap_builder::Arg::is_allow_negative_numbers_set
+E clap_builder/src/builder/arg.rs:4461 get_action export:clap_builder::Arg::get_action
+E clap_builder/src/builder/arg.rs:4482 get_value_parser export:clap_builder::Arg::get_value_parser
+E clap_builder/src/builder/arg.rs:4492 is_global_set export:clap_builder::Arg::is_global_set
+E clap_builder/src/builder/arg.rs:4497 is_next_line_help_set export:clap_builder::Arg::is_next_line_help_set
+E clap_builder/src/builder/arg.rs:4502 is_hide_set export:clap_builder::Arg::is_hide_set
+E clap_builder/src/builder/arg.rs:4507 is_hide_default_value_set export:clap_builder::Arg::is_hide_default_value_set
+E clap_builder/src/builder/arg.rs:4512 is_hide_possible_values_set export:clap_builder::Arg::is_hide_possible_values_set
+E clap_builder/src/builder/arg.rs:4529 is_hide_short_help_set export:clap_builder::Arg::is_hide_short_help_set
+E clap_builder/src/builder/arg.rs:4534 is_hide_long_help_set export:clap_builder::Arg::is_hide_long_help_set
+E clap_builder/src/builder/arg.rs:4539 is_require_equals_set export:clap_builder::Arg::is_require_equals_set
+E clap_builder/src/builder/arg.rs:4544 is_exclusive_set export:clap_builder::Arg::is_exclusive_set
+E clap_builder/src/builder/arg.rs:4549 is_trailing_var_arg_set export:clap_builder::Arg::is_trailing_var_arg_set
+E clap_builder/src/builder/arg.rs:4554 is_last_set export:clap_builder::Arg::is_last_set
+E clap_builder/src/builder/arg.rs:4559 is_ignore_case_set export:clap_builder::Arg::is_ignore_case_set
+E clap_builder/src/builder/arg.rs:4765 from trait-impl:From::from for Arg
+E clap_builder/src/builder/arg.rs:4771 eq trait-impl:PartialEq::eq for Arg
+E clap_builder/src/builder/arg.rs:4777 partial_cmp trait-impl:PartialOrd::partial_cmp for Arg
+E clap_builder/src/builder/arg.rs:4783 cmp trait-impl:Ord::cmp for Arg
+E clap_builder/src/builder/arg.rs:4791 fmt trait-impl:Display::fmt for Arg
+E clap_builder/src/builder/arg.rs:4798 fmt trait-impl:Debug::fmt for Arg
+E clap_builder/src/builder/arg.rs:4851 flag_display_long test:clap_builder::builder::arg::test::flag_display_long
+E clap_builder/src/builder/arg.rs:4859 flag_display_short test:clap_builder::builder::arg::test::flag_display_short
+E clap_builder/src/builder/arg.rs:4867 flag_display_count test:clap_builder::builder::arg::test::flag_display_count
+E clap_builder/src/builder/arg.rs:4875 flag_display_single_alias test:clap_builder::builder::arg::test::flag_display_single_alias
+E clap_builder/src/builder/arg.rs:4886 flag_display_multiple_aliases test:clap_builder::builder::arg::test::flag_display_multiple_aliases
+E clap_builder/src/builder/arg.rs:4900 flag_display_single_short_alias test:clap_builder::builder::arg::test::flag_display_single_short_alias
+E clap_builder/src/builder/arg.rs:4909 flag_display_multiple_short_aliases test:clap_builder::builder::arg::test::flag_display_multiple_short_aliases
+E clap_builder/src/builder/arg.rs:4920 option_display_multiple_occurrences test:clap_builder::builder::arg::test::option_display_multiple_occurrences
+E clap_builder/src/builder/arg.rs:4928 option_display_multiple_values test:clap_builder::builder::arg::test::option_display_multiple_values
+E clap_builder/src/builder/arg.rs:4939 option_display_zero_or_more_values test:clap_builder::builder::arg::test::option_display_zero_or_more_values
+E clap_builder/src/builder/arg.rs:4950 option_display_one_or_more_values test:clap_builder::builder::arg::test::option_display_one_or_more_values
+E clap_builder/src/builder/arg.rs:4961 option_display_zero_or_more_values_with_value_name test:clap_builder::builder::arg::test::option_display_zero_or_more_values_with_value_name
+E clap_builder/src/builder/arg.rs:4973 option_display_one_or_more_values_with_value_name test:clap_builder::builder::arg::test::option_display_one_or_more_values_with_value_name
+E clap_builder/src/builder/arg.rs:4985 option_display_optional_value test:clap_builder::builder::arg::test::option_display_optional_value
+E clap_builder/src/builder/arg.rs:4996 option_display_value_names test:clap_builder::builder::arg::test::option_display_value_names
+E clap_builder/src/builder/arg.rs:5007 option_display3 test:clap_builder::builder::arg::test::option_display3
+E clap_builder/src/builder/arg.rs:5019 option_display_partially_optional_values test:clap_builder::builder::arg::test::option_display_partially_optional_values
+E clap_builder/src/builder/arg.rs:5031 option_display_partially_optional_values_require_equals test:clap_builder::builder::arg::test::option_display_partially_optional_values_require_equals
+E clap_builder/src/builder/arg.rs:5045 option_display_partially_optional_values_with_extra_values test:clap_builder::builder::arg::test::option_display_partially_optional_values_with_extra_values
+E clap_builder/src/builder/arg.rs:5057 option_display_single_alias test:clap_builder::builder::arg::test::option_display_single_alias
+E clap_builder/src/builder/arg.rs:5068 option_display_multiple_aliases test:clap_builder::builder::arg::test::option_display_multiple_aliases
+E clap_builder/src/builder/arg.rs:5080 option_display_single_short_alias test:clap_builder::builder::arg::test::option_display_single_short_alias
+E clap_builder/src/builder/arg.rs:5091 option_display_multiple_short_aliases test:clap_builder::builder::arg::test::option_display_multiple_short_aliases
+E clap_builder/src/builder/arg.rs:5105 positional_display_multiple_values test:clap_builder::builder::arg::test::positional_display_multiple_values
+E clap_builder/src/builder/arg.rs:5113 positional_display_multiple_values_required test:clap_builder::builder::arg::test::positional_display_multiple_values_required
+E clap_builder/src/builder/arg.rs:5121 positional_display_zero_or_more_values test:clap_builder::builder::arg::test::positional_display_zero_or_more_values
+E clap_builder/src/builder/arg.rs:5129 positional_display_zero_or_more_values_required test:clap_builder::builder::arg::test::positional_display_zero_or_more_values_required
+E clap_builder/src/builder/arg.rs:5137 positional_display_one_or_more_values test:clap_builder::builder::arg::test::positional_display_one_or_more_values
+E clap_builder/src/builder/arg.rs:5145 positional_display_one_or_more_values_required test:clap_builder::builder::arg::test::positional_display_one_or_more_values_required
+E clap_builder/src/builder/arg.rs:5153 positional_display_optional_value test:clap_builder::builder::arg::test::positional_display_optional_value
+E clap_builder/src/builder/arg.rs:5164 positional_display_multiple_occurrences test:clap_builder::builder::arg::test::positional_display_multiple_occurrences
+E clap_builder/src/builder/arg.rs:5172 positional_display_multiple_occurrences_required test:clap_builder::builder::arg::test::positional_display_multiple_occurrences_required
+E clap_builder/src/builder/arg.rs:5183 positional_display_required test:clap_builder::builder::arg::test::positional_display_required
+E clap_builder/src/builder/arg.rs:5191 positional_display_val_names test:clap_builder::builder::arg::test::positional_display_val_names
+E clap_builder/src/builder/arg.rs:5199 positional_display_val_names_required test:clap_builder::builder::arg::test::positional_display_val_names_required
+E clap_builder/src/builder/arg_group.rs:92 new export:clap_builder::ArgGroup::new
+E clap_builder/src/builder/arg_group.rs:107 id export:clap_builder::ArgGroup::id
+E clap_builder/src/builder/arg_group.rs:137 arg export:clap_builder::ArgGroup::arg
+E clap_builder/src/builder/arg_group.rs:170 args export:clap_builder::ArgGroup::args
+E clap_builder/src/builder/arg_group.rs:191 get_args export:clap_builder::ArgGroup::get_args
+E clap_builder/src/builder/arg_group.rs:244 multiple export:clap_builder::ArgGroup::multiple
+E clap_builder/src/builder/arg_group.rs:263 is_multiple export:clap_builder::ArgGroup::is_multiple
+E clap_builder/src/builder/arg_group.rs:315 required export:clap_builder::ArgGroup::required
+E clap_builder/src/builder/arg_group.rs:360 requires export:clap_builder::ArgGroup::requires
+E clap_builder/src/builder/arg_group.rs:412 requires_all export:clap_builder::ArgGroup::requires_all
+E clap_builder/src/builder/arg_group.rs:457 conflicts_with export:clap_builder::ArgGroup::conflicts_with
+E clap_builder/src/builder/arg_group.rs:508 conflicts_with_all export:clap_builder::ArgGroup::conflicts_with_all
+E clap_builder/src/builder/arg_group.rs:520 get_id export:clap_builder::ArgGroup::get_id
+E clap_builder/src/builder/arg_group.rs:526 is_required_set export:clap_builder::ArgGroup::is_required_set
+E clap_builder/src/builder/arg_group.rs:532 from trait-impl:From::from for ArgGroup
+E clap_builder/src/builder/arg_group.rs:542 groups test:clap_builder::builder::arg_group::test::groups
+E clap_builder/src/builder/arg_group.rs:565 test_from test:clap_builder::builder::arg_group::test::test_from
+E clap_builder/src/builder/arg_group.rs:590 arg_group_send_sync test:clap_builder::builder::arg_group::test::arg_group_send_sync
+E clap_builder/src/builder/arg_group.rs:596 arg_group_expose_is_multiple_helper test:clap_builder::builder::arg_group::test::arg_group_expose_is_multiple_helper
+E clap_builder/src/builder/arg_group.rs:607 arg_group_expose_get_args_helper test:clap_builder::builder::arg_group::test::arg_group_expose_get_args_helper
+E clap_builder/src/builder/arg_predicate.rs:16 from trait-impl:From::from for ArgPredicate
+E clap_builder/src/builder/arg_settings.rs:28 bitor trait-impl:BitOr::bitor for ArgFlags
+E clap_builder/src/builder/arg_settings.rs:78 setting test:clap_builder::builder::arg_settings::test::setting
+E clap_builder/src/builder/arg_settings.rs:84 unset_setting test:clap_builder::builder::arg_settings::test::unset_setting
+E clap_builder/src/builder/command.rs:133 new export:clap_builder::Command::new
+E clap_builder/src/builder/command.rs:171 arg export:clap_builder::Command::arg
+E clap_builder/src/builder/command.rs:207 args export:clap_builder::Command::args
+E clap_builder/src/builder/command.rs:244 mut_arg export:clap_builder::Command::mut_arg
+E clap_builder/src/builder/command.rs:296 mut_args export:clap_builder::Command::mut_args
+E clap_builder/src/builder/command.rs:328 mut_group export:clap_builder::Command::mut_group
+E clap_builder/src/builder/command.rs:372 mut_subcommand export:clap_builder::Command::mut_subcommand
+E clap_builder/src/builder/command.rs:426 mut_subcommands export:clap_builder::Command::mut_subcommands
+E clap_builder/src/builder/command.rs:468 group export:clap_builder::Command::group
+E clap_builder/src/builder/command.rs:497 groups export:clap_builder::Command::groups
+E clap_builder/src/builder/command.rs:527 subcommand export:clap_builder::Command::subcommand
+E clap_builder/src/builder/command.rs:558 subcommands export:clap_builder::Command::subcommands
+E clap_builder/src/builder/command.rs:584 defer export:clap_builder::Command::defer
+E clap_builder/src/builder/command.rs:620 debug_assert export:clap_builder::Command::debug_assert
+E clap_builder/src/builder/command.rs:641 error export:clap_builder::Command::error
+E clap_builder/src/builder/command.rs:663 get_matches export:clap_builder::Command::get_matches
+E clap_builder/src/builder/command.rs:687 get_matches_mut export:clap_builder::Command::get_matches_mut
+E clap_builder/src/builder/command.rs:726 try_get_matches export:clap_builder::Command::try_get_matches
+E clap_builder/src/builder/command.rs:758 get_matches_from export:clap_builder::Command::get_matches_from
+E clap_builder/src/builder/command.rs:813 try_get_matches_from export:clap_builder::Command::try_get_matches_from
+E clap_builder/src/builder/command.rs:861 try_get_matches_from_mut export:clap_builder::Command::try_get_matches_from_mut
+E clap_builder/src/builder/command.rs:934 print_help export:clap_builder::Command::print_help
+E clap_builder/src/builder/command.rs:968 print_long_help export:clap_builder::Command::print_long_help
+E clap_builder/src/builder/command.rs:1004 render_help export:clap_builder::Command::render_help
+E clap_builder/src/builder/command.rs:1037 render_long_help export:clap_builder::Command::render_long_help
+E clap_builder/src/builder/command.rs:1051 write_help export:clap_builder::Command::write_help
+E clap_builder/src/builder/command.rs:1066 write_long_help export:clap_builder::Command::write_long_help
+E clap_builder/src/builder/command.rs:1097 render_version export:clap_builder::Command::render_version
+E clap_builder/src/builder/command.rs:1122 render_long_version export:clap_builder::Command::render_long_version
+E clap_builder/src/builder/command.rs:1143 render_usage export:clap_builder::Command::render_usage
+E clap_builder/src/builder/command.rs:1189 no_binary_name export:clap_builder::Command::no_binary_name
+E clap_builder/src/builder/command.rs:1225 ignore_errors export:clap_builder::Command::ignore_errors
+E clap_builder/src/builder/command.rs:1249 args_override_self export:clap_builder::Command::args_override_self
+E clap_builder/src/builder/command.rs:1286 dont_delimit_trailing_values export:clap_builder::Command::dont_delimit_trailing_values
+E clap_builder/src/builder/command.rs:1323 color export:clap_builder::Command::color
+E clap_builder/src/builder/command.rs:1366 styles export:clap_builder::Command::styles
+E clap_builder/src/builder/command.rs:1405 term_width export:clap_builder::Command::term_width
+E clap_builder/src/builder/command.rs:1443 max_term_width export:clap_builder::Command::max_term_width
+E clap_builder/src/builder/command.rs:1493 disable_version_flag export:clap_builder::Command::disable_version_flag
+E clap_builder/src/builder/command.rs:1527 propagate_version export:clap_builder::Command::propagate_version
+E clap_builder/src/builder/command.rs:1553 next_line_help export:clap_builder::Command::next_line_help
+E clap_builder/src/builder/command.rs:1612 disable_help_flag export:clap_builder::Command::disable_help_flag
+E clap_builder/src/builder/command.rs:1647 disable_help_subcommand export:clap_builder::Command::disable_help_subcommand
+E clap_builder/src/builder/command.rs:1673 disable_colored_help export:clap_builder::Command::disable_colored_help
+E clap_builder/src/builder/command.rs:1727 help_expected export:clap_builder::Command::help_expected
+E clap_builder/src/builder/command.rs:1740 dont_collapse_args_in_usage export:clap_builder::Command::dont_collapse_args_in_usage
+E clap_builder/src/builder/command.rs:1757 hide_possible_values export:clap_builder::Command::hide_possible_values
+E clap_builder/src/builder/command.rs:1786 infer_long_args export:clap_builder::Command::infer_long_args
+E clap_builder/src/builder/command.rs:1840 infer_subcommands export:clap_builder::Command::infer_subcommands
+E clap_builder/src/builder/command.rs:1866 name export:clap_builder::Command::name
+E clap_builder/src/builder/command.rs:1901 bin_name export:clap_builder::Command::bin_name
+E clap_builder/src/builder/command.rs:1918 display_name export:clap_builder::Command::display_name
+E clap_builder/src/builder/command.rs:1950 author export:clap_builder::Command::author
+E clap_builder/src/builder/command.rs:1971 about export:clap_builder::Command::about
+E clap_builder/src/builder/command.rs:2002 long_about export:clap_builder::Command::long_about
+E clap_builder/src/builder/command.rs:2025 after_help export:clap_builder::Command::after_help
+E clap_builder/src/builder/command.rs:2049 after_long_help export:clap_builder::Command::after_long_help
+E clap_builder/src/builder/command.rs:2070 before_help export:clap_builder::Command::before_help
+E clap_builder/src/builder/command.rs:2092 before_long_help export:clap_builder::Command::before_long_help
+E clap_builder/src/builder/command.rs:2119 version export:clap_builder::Command::version
+E clap_builder/src/builder/command.rs:2151 long_version export:clap_builder::Command::long_version
+E clap_builder/src/builder/command.rs:2202 override_usage export:clap_builder::Command::override_usage
+E clap_builder/src/builder/command.rs:2244 override_help export:clap_builder::Command::override_help
+E clap_builder/src/builder/command.rs:2313 help_template export:clap_builder::Command::help_template
+E clap_builder/src/builder/command.rs:2355 flatten_help export:clap_builder::Command::flatten_help
+E clap_builder/src/builder/command.rs:2376 next_help_heading export:clap_builder::Command::next_help_heading
+E clap_builder/src/builder/command.rs:2386 next_display_order export:clap_builder::Command::next_display_order
+E clap_builder/src/builder/command.rs:2411 arg_required_else_help export:clap_builder::Command::arg_required_else_help
+E clap_builder/src/builder/command.rs:2424 allow_hyphen_values export:clap_builder::Command::allow_hyphen_values
+E clap_builder/src/builder/command.rs:2437 allow_negative_numbers export:clap_builder::Command::allow_negative_numbers
+E clap_builder/src/builder/command.rs:2450 trailing_var_arg export:clap_builder::Command::trailing_var_arg
+E clap_builder/src/builder/command.rs:2570 allow_missing_positional export:clap_builder::Command::allow_missing_positional
+E clap_builder/src/builder/command.rs:2608 short_flag export:clap_builder::Command::short_flag
+E clap_builder/src/builder/command.rs:2651 long_flag export:clap_builder::Command::long_flag
+E clap_builder/src/builder/command.rs:2691 alias export:clap_builder::Command::alias
+E clap_builder/src/builder/command.rs:2718 short_flag_alias export:clap_builder::Command::short_flag_alias
+E clap_builder/src/builder/command.rs:2746 long_flag_alias export:clap_builder::Command::long_flag_alias
+E clap_builder/src/builder/command.rs:2793 aliases export:clap_builder::Command::aliases
+E clap_builder/src/builder/command.rs:2820 short_flag_aliases export:clap_builder::Command::short_flag_aliases
+E clap_builder/src/builder/command.rs:2849 long_flag_aliases export:clap_builder::Command::long_flag_aliases
+E clap_builder/src/builder/command.rs:2893 visible_alias export:clap_builder::Command::visible_alias
+E clap_builder/src/builder/command.rs:2923 visible_short_flag_alias export:clap_builder::Command::visible_short_flag_alias
+E clap_builder/src/builder/command.rs:2954 visible_long_flag_alias export:clap_builder::Command::visible_long_flag_alias
+E clap_builder/src/builder/command.rs:3000 visible_aliases export:clap_builder::Command::visible_aliases
+E clap_builder/src/builder/command.rs:3023 visible_short_flag_aliases export:clap_builder::Command::visible_short_flag_aliases
+E clap_builder/src/builder/command.rs:3048 visible_long_flag_aliases export:clap_builder::Command::visible_long_flag_aliases
+E clap_builder/src/builder/command.rs:3105 display_order export:clap_builder::Command::display_order
+E clap_builder/src/builder/command.rs:3126 hide export:clap_builder::Command::hide
+E clap_builder/src/builder/command.rs:3153 subcommand_required export:clap_builder::Command::subcommand_required
+E clap_builder/src/builder/command.rs:3209 allow_external_subcommands export:clap_builder::Command::allow_external_subcommands
+E clap_builder/src/builder/command.rs:3280 external_subcommand_value_parser export:clap_builder::Command::external_subcommand_value_parser
+E clap_builder/src/builder/command.rs:3311 args_conflicts_with_subcommands export:clap_builder::Command::args_conflicts_with_subcommands
+E clap_builder/src/builder/command.rs:3371 subcommand_precedence_over_arg export:clap_builder::Command::subcommand_precedence_over_arg
+E clap_builder/src/builder/command.rs:3430 subcommand_negates_reqs export:clap_builder::Command::subcommand_negates_reqs
+E clap_builder/src/builder/command.rs:3568 multicall export:clap_builder::Command::multicall
+E clap_builder/src/builder/command.rs:3637 subcommand_value_name export:clap_builder::Command::subcommand_value_name
+E clap_builder/src/builder/command.rs:3703 subcommand_help_heading export:clap_builder::Command::subcommand_help_heading
+E clap_builder/src/builder/command.rs:3733 get_display_name export:clap_builder::Command::get_display_name
+E clap_builder/src/builder/command.rs:3739 get_bin_name export:clap_builder::Command::get_bin_name
+E clap_builder/src/builder/command.rs:3750 set_bin_name export:clap_builder::Command::set_bin_name
+E clap_builder/src/builder/command.rs:3756 get_name export:clap_builder::Command::get_name
+E clap_builder/src/builder/command.rs:3767 get_name_and_visible_aliases export:clap_builder::Command::get_name_and_visible_aliases
+E clap_builder/src/builder/command.rs:3775 get_version export:clap_builder::Command::get_version
+E clap_builder/src/builder/command.rs:3781 get_long_version export:clap_builder::Command::get_long_version
+E clap_builder/src/builder/command.rs:3787 get_display_order export:clap_builder::Command::get_display_order
+E clap_builder/src/builder/command.rs:3793 get_author export:clap_builder::Command::get_author
+E clap_builder/src/builder/command.rs:3799 get_short_flag export:clap_builder::Command::get_short_flag
+E clap_builder/src/builder/command.rs:3805 get_long_flag export:clap_builder::Command::get_long_flag
+E clap_builder/src/builder/command.rs:3813 get_about export:clap_builder::Command::get_about
+E clap_builder/src/builder/command.rs:3821 get_long_about export:clap_builder::Command::get_long_about
+E clap_builder/src/builder/command.rs:3829 get_overridden_usage export:clap_builder::Command::get_overridden_usage
+E clap_builder/src/builder/command.rs:3835 is_flatten_help_set export:clap_builder::Command::is_flatten_help_set
+E clap_builder/src/builder/command.rs:3841 get_next_help_heading export:clap_builder::Command::get_next_help_heading
+E clap_builder/src/builder/command.rs:3847 get_visible_aliases export:clap_builder::Command::get_visible_aliases
+E clap_builder/src/builder/command.rs:3856 get_visible_short_flag_aliases export:clap_builder::Command::get_visible_short_flag_aliases
+E clap_builder/src/builder/command.rs:3865 get_visible_long_flag_aliases export:clap_builder::Command::get_visible_long_flag_aliases
+E clap_builder/src/builder/command.rs:3874 get_all_aliases export:clap_builder::Command::get_all_aliases
+E clap_builder/src/builder/command.rs:3880 get_all_short_flag_aliases export:clap_builder::Command::get_all_short_flag_aliases
+E clap_builder/src/builder/command.rs:3886 get_all_long_flag_aliases export:clap_builder::Command::get_all_long_flag_aliases
+E clap_builder/src/builder/command.rs:3892 get_aliases export:clap_builder::Command::get_aliases
+E clap_builder/src/builder/command.rs:3905 get_color export:clap_builder::Command::get_color
+E clap_builder/src/builder/command.rs:3926 get_styles export:clap_builder::Command::get_styles
+E clap_builder/src/builder/command.rs:3932 get_subcommands export:clap_builder::Command::get_subcommands
+E clap_builder/src/builder/command.rs:3938 get_subcommands_mut export:clap_builder::Command::get_subcommands_mut
+E clap_builder/src/builder/command.rs:3944 has_subcommands export:clap_builder::Command::has_subcommands
+E clap_builder/src/builder/command.rs:3950 get_subcommand_help_heading export:clap_builder::Command::get_subcommand_help_heading
+E clap_builder/src/builder/command.rs:3956 get_subcommand_value_name export:clap_builder::Command::get_subcommand_value_name
+E clap_builder/src/builder/command.rs:3962 get_before_help export:clap_builder::Command::get_before_help
+E clap_builder/src/builder/command.rs:3968 get_before_long_help export:clap_builder::Command::get_before_long_help
+E clap_builder/src/builder/command.rs:3974 get_after_help export:clap_builder::Command::get_after_help
+E clap_builder/src/builder/command.rs:3980 get_after_long_help export:clap_builder::Command::get_after_long_help
+E clap_builder/src/builder/command.rs:3988 find_subcommand export:clap_builder::Command::find_subcommand
+E clap_builder/src/builder/command.rs:3998 find_subcommand_mut export:clap_builder::Command::find_subcommand_mut
+E clap_builder/src/builder/command.rs:4005 get_groups export:clap_builder::Command::get_groups
+E clap_builder/src/builder/command.rs:4011 get_arguments export:clap_builder::Command::get_arguments
+E clap_builder/src/builder/command.rs:4017 get_positionals export:clap_builder::Command::get_positionals
+E clap_builder/src/builder/command.rs:4022 get_opts export:clap_builder::Command::get_opts
+E clap_builder/src/builder/command.rs:4036 get_arg_conflicts_with export:clap_builder::Command::get_arg_conflicts_with
+E clap_builder/src/builder/command.rs:4121 is_no_binary_name_set export:clap_builder::Command::is_no_binary_name_set
+E clap_builder/src/builder/command.rs:4131 is_dont_delimit_trailing_values_set export:clap_builder::Command::is_dont_delimit_trailing_values_set
+E clap_builder/src/builder/command.rs:4136 is_disable_version_flag_set export:clap_builder::Command::is_disable_version_flag_set
+E clap_builder/src/builder/command.rs:4142 is_propagate_version_set export:clap_builder::Command::is_propagate_version_set
+E clap_builder/src/builder/command.rs:4147 is_next_line_help_set export:clap_builder::Command::is_next_line_help_set
+E clap_builder/src/builder/command.rs:4152 is_disable_help_flag_set export:clap_builder::Command::is_disable_help_flag_set
+E clap_builder/src/builder/command.rs:4157 is_disable_help_subcommand_set export:clap_builder::Command::is_disable_help_subcommand_set
+E clap_builder/src/builder/command.rs:4162 is_disable_colored_help_set export:clap_builder::Command::is_disable_colored_help_set
+E clap_builder/src/builder/command.rs:4177 is_dont_collapse_args_in_usage_set export:clap_builder::Command::is_dont_collapse_args_in_usage_set
+E clap_builder/src/builder/command.rs:4192 is_arg_required_else_help_set export:clap_builder::Command::is_arg_required_else_help_set
+E clap_builder/src/builder/command.rs:4216 is_allow_negative_numbers_set export:clap_builder::Command::is_allow_negative_numbers_set
+E clap_builder/src/builder/command.rs:4225 is_trailing_var_arg_set export:clap_builder::Command::is_trailing_var_arg_set
+E clap_builder/src/builder/command.rs:4230 is_allow_missing_positional_set export:clap_builder::Command::is_allow_missing_positional_set
+E clap_builder/src/builder/command.rs:4235 is_hide_set export:clap_builder::Command::is_hide_set
+E clap_builder/src/builder/command.rs:4240 is_subcommand_required_set export:clap_builder::Command::is_subcommand_required_set
+E clap_builder/src/builder/command.rs:4245 is_allow_external_subcommands_set export:clap_builder::Command::is_allow_external_subcommands_set
+E clap_builder/src/builder/command.rs:4260 get_external_subcommand_value_parser export:clap_builder::Command::get_external_subcommand_value_parser
+E clap_builder/src/builder/command.rs:4270 is_args_conflicts_with_subcommands_set export:clap_builder::Command::is_args_conflicts_with_subcommands_set
+E clap_builder/src/builder/command.rs:4275 is_args_override_self export:clap_builder::Command::is_args_override_self
+E clap_builder/src/builder/command.rs:4280 is_subcommand_precedence_over_arg_set export:clap_builder::Command::is_subcommand_precedence_over_arg_set
+E clap_builder/src/builder/command.rs:4285 is_subcommand_negates_reqs_set export:clap_builder::Command::is_subcommand_negates_reqs_set
+E clap_builder/src/builder/command.rs:4290 is_multicall_set export:clap_builder::Command::is_multicall_set
+E clap_builder/src/builder/command.rs:4381 build export:clap_builder::Command::build
+E clap_builder/src/builder/command.rs:5190 default trait-impl:Default::default for Command
+E clap_builder/src/builder/command.rs:5237 index trait-impl:Index::index for Command
+E clap_builder/src/builder/command.rs:5243 from trait-impl:From::from for Command
+E clap_builder/src/builder/command.rs:5249 fmt trait-impl:Display::fmt for Command
+E clap_builder/src/builder/command.rs:5290 check_auto_traits test:clap_builder::builder::command::check_auto_traits
+E clap_builder/src/builder/os_str.rs:40 as_os_str export:clap_builder::builder::OsStr::as_os_str
+E clap_builder/src/builder/os_str.rs:45 to_os_string export:clap_builder::builder::OsStr::to_os_string
+E clap_builder/src/builder/os_str.rs:51 from trait-impl:From::from for OsStr
+E clap_builder/src/builder/os_str.rs:68 from trait-impl:From::from for OsStr
+E clap_builder/src/builder/os_str.rs:74 from trait-impl:From::from for OsStr
+E clap_builder/src/builder/os_str.rs:108 from trait-impl:From::from for OsStr
+E clap_builder/src/builder/os_str.rs:114 from trait-impl:From::from for OsStr
+E clap_builder/src/builder/os_str.rs:120 from trait-impl:From::from for OsStr
+E clap_builder/src/builder/os_str.rs:126 from trait-impl:From::from for OsStr
+E clap_builder/src/builder/os_str.rs:142 from trait-impl:From::from for OsString
+E clap_builder/src/builder/os_str.rs:148 from trait-impl:From::from for PathBuf
+E clap_builder/src/builder/os_str.rs:155 fmt trait-impl:Debug::fmt for OsStr
+E clap_builder/src/builder/os_str.rs:164 deref trait-impl:Deref::deref for OsStr
+E clap_builder/src/builder/os_str.rs:171 as_ref trait-impl:AsRef::as_ref for OsStr
+E clap_builder/src/builder/os_str.rs:178 as_ref trait-impl:AsRef::as_ref for OsStr
+E clap_builder/src/builder/os_str.rs:185 borrow trait-impl:Borrow::borrow for OsStr
+E clap_builder/src/builder/os_str.rs:192 eq trait-impl:PartialEq::eq for OsStr
+E clap_builder/src/builder/os_str.rs:198 eq trait-impl:PartialEq::eq
+E clap_builder/src/builder/os_str.rs:205 eq trait-impl:PartialEq::eq for OsStr
+E clap_builder/src/builder/os_str.rs:211 eq trait-impl:PartialEq::eq
+E clap_builder/src/builder/os_str.rs:218 eq trait-impl:PartialEq::eq for OsStr
+E clap_builder/src/builder/os_str.rs:224 eq trait-impl:PartialEq::eq
+E clap_builder/src/builder/os_str.rs:231 eq trait-impl:PartialEq::eq for OsStr
+E clap_builder/src/builder/os_str.rs:237 eq trait-impl:PartialEq::eq for String
+E clap_builder/src/builder/os_str.rs:244 eq trait-impl:PartialEq::eq for OsStr
+E clap_builder/src/builder/os_str.rs:250 eq trait-impl:PartialEq::eq for OsString
+E clap_builder/src/builder/os_str.rs:312 default trait-impl:Default::default for Inner
+E clap_builder/src/builder/os_str.rs:318 eq trait-impl:PartialEq::eq for Inner
+E clap_builder/src/builder/os_str.rs:324 partial_cmp trait-impl:PartialOrd::partial_cmp for Inner
+E clap_builder/src/builder/os_str.rs:330 cmp trait-impl:Ord::cmp for Inner
+E clap_builder/src/builder/os_str.rs:339 hash trait-impl:Hash::hash for Inner
+E clap_builder/src/builder/possible_value.rs:72 new export:clap_builder::builder::PossibleValue::new
+E clap_builder/src/builder/possible_value.rs:95 help export:clap_builder::builder::PossibleValue::help
+E clap_builder/src/builder/possible_value.rs:117 hide export:clap_builder::builder::PossibleValue::hide
+E clap_builder/src/builder/possible_value.rs:134 alias export:clap_builder::builder::PossibleValue::alias
+E clap_builder/src/builder/possible_value.rs:155 aliases export:clap_builder::builder::PossibleValue::aliases
+E clap_builder/src/builder/possible_value.rs:165 get_name export:clap_builder::builder::PossibleValue::get_name
+E clap_builder/src/builder/possible_value.rs:171 get_help export:clap_builder::builder::PossibleValue::get_help
+E clap_builder/src/builder/possible_value.rs:177 is_hide_set export:clap_builder::builder::PossibleValue::is_hide_set
+E clap_builder/src/builder/possible_value.rs:200 get_name_and_aliases export:clap_builder::builder::PossibleValue::get_name_and_aliases
+E clap_builder/src/builder/possible_value.rs:221 matches export:clap_builder::builder::PossibleValue::matches
+E clap_builder/src/builder/possible_value.rs:232 from trait-impl:From::from for PossibleValue
+E clap_builder/src/builder/range.rs:64 new export:clap_builder::builder::ValueRange::new
+E clap_builder/src/builder/range.rs:77 min_values export:clap_builder::builder::ValueRange::min_values
+E clap_builder/src/builder/range.rs:82 max_values export:clap_builder::builder::ValueRange::max_values
+E clap_builder/src/builder/range.rs:99 takes_values export:clap_builder::builder::ValueRange::takes_values
+E clap_builder/src/builder/range.rs:125 start_bound trait-impl:RangeBounds::start_bound for ValueRange
+E clap_builder/src/builder/range.rs:129 end_bound trait-impl:RangeBounds::end_bound for ValueRange
+E clap_builder/src/builder/range.rs:135 default trait-impl:Default::default for ValueRange
+E clap_builder/src/builder/range.rs:141 from trait-impl:From::from for ValueRange
+E clap_builder/src/builder/range.rs:147 from trait-impl:From::from for ValueRange
+E clap_builder/src/builder/range.rs:155 from trait-impl:From::from for ValueRange
+E clap_builder/src/builder/range.rs:161 from trait-impl:From::from for ValueRange
+E clap_builder/src/builder/range.rs:169 from trait-impl:From::from for ValueRange
+E clap_builder/src/builder/range.rs:177 from trait-impl:From::from for ValueRange
+E clap_builder/src/builder/range.rs:185 from trait-impl:From::from for ValueRange
+E clap_builder/src/builder/range.rs:193 fmt trait-impl:Display::fmt for ValueRange
+E clap_builder/src/builder/range.rs:207 fmt trait-impl:Debug::fmt for ValueRange
+E clap_builder/src/builder/range.rs:219 from_fixed test:clap_builder::builder::range::test::from_fixed
+E clap_builder/src/builder/range.rs:230 from_fixed_empty test:clap_builder::builder::range::test::from_fixed_empty
+E clap_builder/src/builder/range.rs:241 from_range test:clap_builder::builder::range::test::from_range
+E clap_builder/src/builder/range.rs:252 from_range_inclusive test:clap_builder::builder::range::test::from_range_inclusive
+E clap_builder/src/builder/range.rs:263 from_range_full test:clap_builder::builder::range::test::from_range_full
+E clap_builder/src/builder/range.rs:274 from_range_from test:clap_builder::builder::range::test::from_range_from
+E clap_builder/src/builder/range.rs:285 from_range_to test:clap_builder::builder::range::test::from_range_to
+E clap_builder/src/builder/range.rs:296 from_range_to_inclusive test:clap_builder::builder::range::test::from_range_to_inclusive
+E clap_builder/src/builder/resettable.rs:50 from trait-impl:From::from for Resettable
+E clap_builder/src/builder/resettable.rs:56 from trait-impl:From::from for Resettable
+E clap_builder/src/builder/resettable.rs:67 into_resettable export:clap_builder::builder::IntoResettable::into_resettable
+E clap_builder/src/builder/str.rs:43 as_str export:clap_builder::builder::Str::as_str
+E clap_builder/src/builder/str.rs:49 from trait-impl:From::from for Str
+E clap_builder/src/builder/str.rs:69 from trait-impl:From::from for Str
+E clap_builder/src/builder/str.rs:75 from trait-impl:From::from for Str
+E clap_builder/src/builder/str.rs:91 from trait-impl:From::from for String
+E clap_builder/src/builder/str.rs:97 from trait-impl:From::from for Vec
+E clap_builder/src/builder/str.rs:103 from trait-impl:From::from for OsString
+E clap_builder/src/builder/str.rs:109 from trait-impl:From::from for PathBuf
+E clap_builder/src/builder/str.rs:116 fmt trait-impl:Display::fmt for Str
+E clap_builder/src/builder/str.rs:123 fmt trait-impl:Debug::fmt for Str
+E clap_builder/src/builder/str.rs:132 deref trait-impl:Deref::deref for Str
+E clap_builder/src/builder/str.rs:139 as_ref trait-impl:AsRef::as_ref for Str
+E clap_builder/src/builder/str.rs:146 as_ref trait-impl:AsRef::as_ref for Str
+E clap_builder/src/builder/str.rs:153 as_ref trait-impl:AsRef::as_ref for Str
+E clap_builder/src/builder/str.rs:160 as_ref trait-impl:AsRef::as_ref for Str
+E clap_builder/src/builder/str.rs:167 borrow trait-impl:Borrow::borrow for Str
+E clap_builder/src/builder/str.rs:174 eq trait-impl:PartialEq::eq for Str
+E clap_builder/src/builder/str.rs:180 eq trait-impl:PartialEq::eq
+E clap_builder/src/builder/str.rs:187 eq trait-impl:PartialEq::eq for Str
+E clap_builder/src/builder/str.rs:193 eq trait-impl:PartialEq::eq
+E clap_builder/src/builder/str.rs:200 eq trait-impl:PartialEq::eq for Str
+E clap_builder/src/builder/str.rs:206 eq trait-impl:PartialEq::eq for OsStr
+E clap_builder/src/builder/str.rs:213 eq trait-impl:PartialEq::eq for Str
+E clap_builder/src/builder/str.rs:219 eq trait-impl:PartialEq::eq
+E clap_builder/src/builder/str.rs:226 eq trait-impl:PartialEq::eq for Str
+E clap_builder/src/builder/str.rs:232 eq trait-impl:PartialEq::eq for String
+E clap_builder/src/builder/str.rs:297 default trait-impl:Default::default for Inner
+E clap_builder/src/builder/str.rs:303 eq trait-impl:PartialEq::eq for Inner
+E clap_builder/src/builder/str.rs:309 partial_cmp trait-impl:PartialOrd::partial_cmp for Inner
+E clap_builder/src/builder/str.rs:315 cmp trait-impl:Ord::cmp for Inner
+E clap_builder/src/builder/str.rs:324 hash trait-impl:Hash::hash for Inner
+E clap_builder/src/builder/styled_str.rs:29 new export:clap_builder::builder::StyledStr::new
+E clap_builder/src/builder/styled_str.rs:35 ansi export:clap_builder::builder::StyledStr::ansi
+E clap_builder/src/builder/styled_str.rs:46 push_str export:clap_builder::builder::StyledStr::push_str
+E clap_builder/src/builder/styled_str.rs:155 default trait-impl:Default::default
+E clap_builder/src/builder/styled_str.rs:162 from trait-impl:From::from for StyledStr
+E clap_builder/src/builder/styled_str.rs:168 from trait-impl:From::from for StyledStr
+E clap_builder/src/builder/styled_str.rs:176 from trait-impl:From::from for StyledStr
+E clap_builder/src/builder/styled_str.rs:184 from trait-impl:From::from for StyledStr
+E clap_builder/src/builder/styled_str.rs:190 from trait-impl:From::from for StyledStr
+E clap_builder/src/builder/styled_str.rs:200 write_str trait-impl:Write::write_str for StyledStr
+E clap_builder/src/builder/styled_str.rs:206 write_char trait-impl:Write::write_char for StyledStr
+E clap_builder/src/builder/styled_str.rs:214 fmt trait-impl:Display::fmt for StyledStr
+E clap_builder/src/builder/styled_str.rs:275 from_cow_borrowed test:clap_builder::builder::styled_str::tests::from_cow_borrowed
+E clap_builder/src/builder/styled_str.rs:282 from_cow_owned test:clap_builder::builder::styled_str::tests::from_cow_owned
+E clap_builder/src/builder/styling.rs:37 plain export:clap_builder::builder::styling::Styles::plain
+E clap_builder/src/builder/styling.rs:52 styled export:clap_builder::builder::styling::Styles::styled
+E clap_builder/src/builder/styling.rs:77 header export:clap_builder::builder::styling::Styles::header
+E clap_builder/src/builder/styling.rs:84 error export:clap_builder::builder::styling::Styles::error
+E clap_builder/src/builder/styling.rs:91 usage export:clap_builder::builder::styling::Styles::usage
+E clap_builder/src/builder/styling.rs:98 literal export:clap_builder::builder::styling::Styles::literal
+E clap_builder/src/builder/styling.rs:105 placeholder export:clap_builder::builder::styling::Styles::placeholder
+E clap_builder/src/builder/styling.rs:112 valid export:clap_builder::builder::styling::Styles::valid
+E clap_builder/src/builder/styling.rs:119 invalid export:clap_builder::builder::styling::Styles::invalid
+E clap_builder/src/builder/styling.rs:128 context export:clap_builder::builder::styling::Styles::context
+E clap_builder/src/builder/styling.rs:137 context_value export:clap_builder::builder::styling::Styles::context_value
+E clap_builder/src/builder/styling.rs:147 get_header export:clap_builder::builder::styling::Styles::get_header
+E clap_builder/src/builder/styling.rs:153 get_error export:clap_builder::builder::styling::Styles::get_error
+E clap_builder/src/builder/styling.rs:159 get_usage export:clap_builder::builder::styling::Styles::get_usage
+E clap_builder/src/builder/styling.rs:165 get_literal export:clap_builder::builder::styling::Styles::get_literal
+E clap_builder/src/builder/styling.rs:171 get_placeholder export:clap_builder::builder::styling::Styles::get_placeholder
+E clap_builder/src/builder/styling.rs:177 get_valid export:clap_builder::builder::styling::Styles::get_valid
+E clap_builder/src/builder/styling.rs:183 get_invalid export:clap_builder::builder::styling::Styles::get_invalid
+E clap_builder/src/builder/styling.rs:191 get_context export:clap_builder::builder::styling::Styles::get_context
+E clap_builder/src/builder/styling.rs:199 get_context_value export:clap_builder::builder::styling::Styles::get_context_value
+E clap_builder/src/builder/styling.rs:210 default trait-impl:Default::default for Styles
+E clap_builder/src/builder/styling.rs:216 default trait-impl:Default::default
+E clap_builder/src/builder/tests.rs:5 propagate_version test:clap_builder::builder::tests::propagate_version
+E clap_builder/src/builder/tests.rs:18 global_setting test:clap_builder::builder::tests::global_setting
+E clap_builder/src/builder/tests.rs:33 app_send_sync test:clap_builder::builder::tests::app_send_sync
+E clap_builder/src/builder/tests.rs:39 issue_2090 test:clap_builder::builder::tests::issue_2090
+E clap_builder/src/builder/tests.rs:55 arg_send_sync test:clap_builder::builder::tests::arg_send_sync
+E clap_builder/src/builder/value_hint.rs:75 from_str trait-impl:FromStr::from_str for ValueHint
+E clap_builder/src/builder/value_parser.rs:112 new export:clap_builder::builder::ValueParser::new
+E clap_builder/src/builder/value_parser.rs:143 bool export:clap_builder::builder::ValueParser::bool
+E clap_builder/src/builder/value_parser.rs:168 string export:clap_builder::builder::ValueParser::string
+E clap_builder/src/builder/value_parser.rs:200 os_string export:clap_builder::builder::ValueParser::os_string
+E clap_builder/src/builder/value_parser.rs:226 path_buf export:clap_builder::builder::ValueParser::path_buf
+E clap_builder/src/builder/value_parser.rs:246 type_id export:clap_builder::builder::ValueParser::type_id
+E clap_builder/src/builder/value_parser.rs:254 possible_values export:clap_builder::builder::ValueParser::possible_values
+E clap_builder/src/builder/value_parser.rs:298 from trait-impl:From::from for ValueParser
+E clap_builder/src/builder/value_parser.rs:304 from trait-impl:From::from for ValueParser
+E clap_builder/src/builder/value_parser.rs:334 from trait-impl:From::from for ValueParser
+E clap_builder/src/builder/value_parser.rs:365 from trait-impl:From::from for ValueParser
+E clap_builder/src/builder/value_parser.rs:396 from trait-impl:From::from for ValueParser
+E clap_builder/src/builder/value_parser.rs:427 from trait-impl:From::from for ValueParser
+E clap_builder/src/builder/value_parser.rs:458 from trait-impl:From::from for ValueParser
+E clap_builder/src/builder/value_parser.rs:489 from trait-impl:From::from for ValueParser
+E clap_builder/src/builder/value_parser.rs:524 from trait-impl:From::from for ValueParser
+E clap_builder/src/builder/value_parser.rs:560 from trait-impl:From::from for ValueParser
+E clap_builder/src/builder/value_parser.rs:567 fmt trait-impl:Debug::fmt for ValueParser
+E clap_builder/src/builder/value_parser.rs:579 clone trait-impl:Clone::clone for ValueParser
+E clap_builder/src/builder/value_parser.rs:718 parse_ref export:clap_builder::builder::TypedValueParser::parse_ref
+E clap_builder/src/builder/value_parser.rs:728 parse_ref_ export:clap_builder::builder::TypedValueParser::parse_ref_
+E clap_builder/src/builder/value_parser.rs:741 parse export:clap_builder::builder::TypedValueParser::parse
+E clap_builder/src/builder/value_parser.rs:753 parse_ export:clap_builder::builder::TypedValueParser::parse_
+E clap_builder/src/builder/value_parser.rs:767 possible_values export:clap_builder::builder::TypedValueParser::possible_values
+E clap_builder/src/builder/value_parser.rs:810 map export:clap_builder::builder::TypedValueParser::map
+E clap_builder/src/builder/value_parser.rs:860 try_map export:clap_builder::builder::TypedValueParser::try_map
+E clap_builder/src/builder/value_parser.rs:909 new export:clap_builder::builder::StringValueParser::new
+E clap_builder/src/builder/value_parser.rs:943 default trait-impl:Default::default for StringValueParser
+E clap_builder/src/builder/value_parser.rs:957 new export:clap_builder::builder::OsStringValueParser::new
+E clap_builder/src/builder/value_parser.rs:985 default trait-impl:Default::default for OsStringValueParser
+E clap_builder/src/builder/value_parser.rs:999 new export:clap_builder::builder::PathBufValueParser::new
+E clap_builder/src/builder/value_parser.rs:1035 default trait-impl:Default::default for PathBufValueParser
+E clap_builder/src/builder/value_parser.rs:1085 new export:clap_builder::builder::EnumValueParser::new
+E clap_builder/src/builder/value_parser.rs:1151 default trait-impl:Default::default for EnumValueParser
+E clap_builder/src/builder/value_parser.rs:1200 new export:clap_builder::builder::PossibleValuesParser::new
+E clap_builder/src/builder/value_parser.rs:1263 from trait-impl:From::from for PossibleValuesParser
+E clap_builder/src/builder/value_parser.rs:1322 new export:clap_builder::builder::RangedI64ValueParser::new
+E clap_builder/src/builder/value_parser.rs:1327 range export:clap_builder::builder::RangedI64ValueParser::range
+E clap_builder/src/builder/value_parser.rs:1461 from trait-impl:From::from for RangedI64ValueParser
+E clap_builder/src/builder/value_parser.rs:1470 default trait-impl:Default::default for RangedI64ValueParser
+E clap_builder/src/builder/value_parser.rs:1521 new export:clap_builder::builder::RangedU64ValueParser::new
+E clap_builder/src/builder/value_parser.rs:1526 range export:clap_builder::builder::RangedU64ValueParser::range
+E clap_builder/src/builder/value_parser.rs:1658 from trait-impl:From::from for RangedU64ValueParser
+E clap_builder/src/builder/value_parser.rs:1667 default trait-impl:Default::default for RangedU64ValueParser
+E clap_builder/src/builder/value_parser.rs:1681 new export:clap_builder::builder::BoolValueParser::new
+E clap_builder/src/builder/value_parser.rs:1731 default trait-impl:Default::default for BoolValueParser
+E clap_builder/src/builder/value_parser.rs:1782 new export:clap_builder::builder::FalseyValueParser::new
+E clap_builder/src/builder/value_parser.rs:1826 default trait-impl:Default::default for FalseyValueParser
+E clap_builder/src/builder/value_parser.rs:1881 new export:clap_builder::builder::BoolishValueParser::new
+E clap_builder/src/builder/value_parser.rs:1927 default trait-impl:Default::default for BoolishValueParser
+E clap_builder/src/builder/value_parser.rs:1972 new export:clap_builder::builder::NonEmptyStringValueParser::new
+E clap_builder/src/builder/value_parser.rs:2005 default trait-impl:Default::default for NonEmptyStringValueParser
+E clap_builder/src/builder/value_parser.rs:2166 suggest_arg export:clap_builder::builder::UnknownArgumentValueParser::suggest_arg
+E clap_builder/src/builder/value_parser.rs:2174 suggest export:clap_builder::builder::UnknownArgumentValueParser::suggest
+E clap_builder/src/builder/value_parser.rs:2182 and_suggest export:clap_builder::builder::UnknownArgumentValueParser::and_suggest
+E clap_builder/src/builder/value_parser.rs:2284 value_parser export:clap_builder::builder::ValueParserFactory::value_parser
+E clap_builder/src/builder/value_parser.rs:2441 new export:clap_builder::builder::_infer_ValueParser_for::new
+E clap_builder/src/builder/value_parser.rs:2461 value_parser export:clap_builder::builder::impl_prelude::_impls_ValueParserFactory::value_parser
+E clap_builder/src/builder/value_parser.rs:2475 value_parser export:clap_builder::builder::impl_prelude::_impls_ValueEnum::value_parser
+E clap_builder/src/builder/value_parser.rs:2490 value_parser export:clap_builder::builder::impl_prelude::_impls_From_OsString::value_parser
+E clap_builder/src/builder/value_parser.rs:2508 value_parser export:clap_builder::builder::impl_prelude::_impls_From_OsStr::value_parser
+E clap_builder/src/builder/value_parser.rs:2527 value_parser export:clap_builder::builder::impl_prelude::_impls_From_String::value_parser
+E clap_builder/src/builder/value_parser.rs:2541 value_parser export:clap_builder::builder::impl_prelude::_impls_From_str::value_parser
+E clap_builder/src/builder/value_parser.rs:2555 value_parser export:clap_builder::builder::impl_prelude::_impls_FromStr::value_parser
+E clap_builder/src/builder/value_parser.rs:2685 ensure_typed_applies_to_parse test:clap_builder::builder::value_parser::test::ensure_typed_applies_to_parse
+E clap_builder/src/derive.rs:31 parse export:clap_builder::Parser::parse
+E clap_builder/src/derive.rs:46 try_parse export:clap_builder::Parser::try_parse
+E clap_builder/src/derive.rs:52 parse_from export:clap_builder::Parser::parse_from
+E clap_builder/src/derive.rs:71 try_parse_from export:clap_builder::Parser::try_parse_from
+E clap_builder/src/derive.rs:85 update_from export:clap_builder::Parser::update_from
+E clap_builder/src/derive.rs:101 try_update_from export:clap_builder::Parser::try_update_from
+E clap_builder/src/derive.rs:120 command export:clap_builder::CommandFactory::command
+E clap_builder/src/derive.rs:124 command_for_update export:clap_builder::CommandFactory::command_for_update
+E clap_builder/src/derive.rs:165 from_arg_matches export:clap_builder::FromArgMatches::from_arg_matches
+E clap_builder/src/derive.rs:201 from_arg_matches_mut export:clap_builder::FromArgMatches::from_arg_matches_mut
+E clap_builder/src/derive.rs:206 update_from_arg_matches export:clap_builder::FromArgMatches::update_from_arg_matches
+E clap_builder/src/derive.rs:209 update_from_arg_matches_mut export:clap_builder::FromArgMatches::update_from_arg_matches_mut
+E clap_builder/src/derive.rs:229 group_id export:clap_builder::Args::group_id
+E clap_builder/src/derive.rs:238 augment_args export:clap_builder::Args::augment_args
+E clap_builder/src/derive.rs:245 augment_args_for_update export:clap_builder::Args::augment_args_for_update
+E clap_builder/src/derive.rs:269 augment_subcommands export:clap_builder::Subcommand::augment_subcommands
+E clap_builder/src/derive.rs:276 augment_subcommands_for_update export:clap_builder::Subcommand::augment_subcommands_for_update
+E clap_builder/src/derive.rs:278 has_subcommand export:clap_builder::Subcommand::has_subcommand
+E clap_builder/src/derive.rs:295 value_variants export:clap_builder::ValueEnum::value_variants
+E clap_builder/src/derive.rs:298 from_str export:clap_builder::ValueEnum::from_str
+E clap_builder/src/derive.rs:313 to_possible_value export:clap_builder::ValueEnum::to_possible_value
+E clap_builder/src/error/context.rs:44 as_str export:clap_builder::error::ContextKind::as_str
+E clap_builder/src/error/context.rs:68 fmt trait-impl:Display::fmt for ContextKind
+E clap_builder/src/error/context.rs:95 fmt trait-impl:Display::fmt for ContextValue
+E clap_builder/src/error/format.rs:23 format_error export:clap_builder::error::ErrorFormatter::format_error
+E clap_builder/src/error/kind.rs:334 as_str export:clap_builder::error::ErrorKind::as_str
+E clap_builder/src/error/kind.rs:362 fmt trait-impl:Display::fmt for ErrorKind
+E clap_builder/src/error/mod.rs:88 raw export:clap_builder::error::Error::raw
+E clap_builder/src/error/mod.rs:94 format export:clap_builder::error::Error::format
+E clap_builder/src/error/mod.rs:128 new export:clap_builder::error::Error::new
+E clap_builder/src/error/mod.rs:149 with_cmd export:clap_builder::error::Error::with_cmd
+E clap_builder/src/error/mod.rs:172 apply export:clap_builder::error::Error::apply
+E clap_builder/src/error/mod.rs:180 kind export:clap_builder::error::Error::kind
+E clap_builder/src/error/mod.rs:186 context export:clap_builder::error::Error::context
+E clap_builder/src/error/mod.rs:193 get export:clap_builder::error::Error::get
+E clap_builder/src/error/mod.rs:202 insert export:clap_builder::error::Error::insert
+E clap_builder/src/error/mod.rs:212 remove export:clap_builder::error::Error::remove
+E clap_builder/src/error/mod.rs:218 use_stderr export:clap_builder::error::Error::use_stderr
+E clap_builder/src/error/mod.rs:233 exit_code export:clap_builder::error::Error::exit_code
+E clap_builder/src/error/mod.rs:245 exit export:clap_builder::error::Error::exit
+E clap_builder/src/error/mod.rs:268 print export:clap_builder::error::Error::print
+E clap_builder/src/error/mod.rs:300 render export:clap_builder::error::Error::render
+E clap_builder/src/error/mod.rs:819 from trait-impl:From::from for Error
+E clap_builder/src/error/mod.rs:825 from trait-impl:From::from for Error
+E clap_builder/src/error/mod.rs:831 fmt trait-impl:Debug::fmt for Error
+E clap_builder/src/error/mod.rs:838 source trait-impl:Error::source for Error
+E clap_builder/src/error/mod.rs:844 fmt trait-impl:Display::fmt for Error
+E clap_builder/src/error/mod.rs:895 from trait-impl:From::from for Message
+E clap_builder/src/error/mod.rs:901 from trait-impl:From::from for Message
+E clap_builder/src/error/mod.rs:938 fmt trait-impl:Display::fmt for Backtrace
+E clap_builder/src/error/mod.rs:944 check_auto_traits test:clap_builder::error::check_auto_traits
+E clap_builder/src/mkeymap.rs:38 eq trait-impl:PartialEq::eq for KeyType
+E clap_builder/src/mkeymap.rs:47 eq trait-impl:PartialEq::eq for KeyType
+E clap_builder/src/mkeymap.rs:56 eq trait-impl:PartialEq::eq for KeyType
+E clap_builder/src/mkeymap.rs:65 eq trait-impl:PartialEq::eq for KeyType
+E clap_builder/src/mkeymap.rs:74 eq trait-impl:PartialEq::eq for KeyType
+E clap_builder/src/mkeymap.rs:159 index trait-impl:Index::index for MKeyMap
+E clap_builder/src/output/fmt.rs:80 fmt trait-impl:Display::fmt for Colorizer
+E clap_builder/src/output/textwrap/core.rs:94 emojis_have_correct_width test:clap_builder::output::textwrap::core::tests::emojis_have_correct_width
+E clap_builder/src/parser/arg_matcher.rs:235 deref trait-impl:Deref::deref for ArgMatcher
+E clap_builder/src/parser/error.rs:39 fmt trait-impl:Display::fmt for MatchesError
+E clap_builder/src/parser/error.rs:58 check_auto_traits test:clap_builder::parser::error::check_auto_traits
+E clap_builder/src/parser/features/suggestions.rs:93 missing_letter test:clap_builder::parser::features::suggestions::test::missing_letter
+E clap_builder/src/parser/features/suggestions.rs:99 ambiguous test:clap_builder::parser::features::suggestions::test::ambiguous
+E clap_builder/src/parser/features/suggestions.rs:105 unrelated test:clap_builder::parser::features::suggestions::test::unrelated
+E clap_builder/src/parser/features/suggestions.rs:114 best_fit test:clap_builder::parser::features::suggestions::test::best_fit
+E clap_builder/src/parser/features/suggestions.rs:129 best_fit_long_common_prefix_issue_4660 test:clap_builder::parser::features::suggestions::test::best_fit_long_common_prefix_issue_4660
+E clap_builder/src/parser/features/suggestions.rs:138 flag_missing_letter test:clap_builder::parser::features::suggestions::test::flag_missing_letter
+E clap_builder/src/parser/features/suggestions.rs:147 flag_ambiguous test:clap_builder::parser::features::suggestions::test::flag_ambiguous
+E clap_builder/src/parser/features/suggestions.rs:156 flag_unrelated test:clap_builder::parser::features::suggestions::test::flag_unrelated
+E clap_builder/src/parser/features/suggestions.rs:165 flag_best_fit test:clap_builder::parser::features::suggestions::test::flag_best_fit
+E clap_builder/src/parser/matches/arg_matches.rs:118 get_one export:clap_builder::ArgMatches::get_one
+E clap_builder/src/parser/matches/arg_matches.rs:148 get_count export:clap_builder::ArgMatches::get_count
+E clap_builder/src/parser/matches/arg_matches.rs:181 get_flag export:clap_builder::ArgMatches::get_flag
+E clap_builder/src/parser/matches/arg_matches.rs:225 get_many export:clap_builder::ArgMatches::get_many
+E clap_builder/src/parser/matches/arg_matches.rs:263 get_occurrences export:clap_builder::ArgMatches::get_occurrences
+E clap_builder/src/parser/matches/arg_matches.rs:313 get_raw export:clap_builder::ArgMatches::get_raw
+E clap_builder/src/parser/matches/arg_matches.rs:367 get_raw_occurrences export:clap_builder::ArgMatches::get_raw_occurrences
+E clap_builder/src/parser/matches/arg_matches.rs:410 remove_one export:clap_builder::ArgMatches::remove_one
+E clap_builder/src/parser/matches/arg_matches.rs:446 remove_many export:clap_builder::ArgMatches::remove_many
+E clap_builder/src/parser/matches/arg_matches.rs:485 remove_occurrences export:clap_builder::ArgMatches::remove_occurrences
+E clap_builder/src/parser/matches/arg_matches.rs:523 contains_id export:clap_builder::ArgMatches::contains_id
+E clap_builder/src/parser/matches/arg_matches.rs:549 ids export:clap_builder::ArgMatches::ids
+E clap_builder/src/parser/matches/arg_matches.rs:578 args_present export:clap_builder::ArgMatches::args_present
+E clap_builder/src/parser/matches/arg_matches.rs:609 value_source export:clap_builder::ArgMatches::value_source
+E clap_builder/src/parser/matches/arg_matches.rs:767 index_of export:clap_builder::ArgMatches::index_of
+E clap_builder/src/parser/matches/arg_matches.rs:855 indices_of export:clap_builder::ArgMatches::indices_of
+E clap_builder/src/parser/matches/arg_matches.rs:922 subcommand export:clap_builder::ArgMatches::subcommand
+E clap_builder/src/parser/matches/arg_matches.rs:982 remove_subcommand export:clap_builder::ArgMatches::remove_subcommand
+E clap_builder/src/parser/matches/arg_matches.rs:1026 subcommand_matches export:clap_builder::ArgMatches::subcommand_matches
+E clap_builder/src/parser/matches/arg_matches.rs:1055 subcommand_name export:clap_builder::ArgMatches::subcommand_name
+E clap_builder/src/parser/matches/arg_matches.rs:1066 is_valid_subcommand export:clap_builder::ArgMatches::is_valid_subcommand
+E clap_builder/src/parser/matches/arg_matches.rs:1081 try_get_one export:clap_builder::ArgMatches::try_get_one
+E clap_builder/src/parser/matches/arg_matches.rs:1099 try_get_many export:clap_builder::ArgMatches::try_get_many
+E clap_builder/src/parser/matches/arg_matches.rs:1118 try_get_occurrences export:clap_builder::ArgMatches::try_get_occurrences
+E clap_builder/src/parser/matches/arg_matches.rs:1135 try_get_raw export:clap_builder::ArgMatches::try_get_raw
+E clap_builder/src/parser/matches/arg_matches.rs:1150 try_get_raw_occurrences export:clap_builder::ArgMatches::try_get_raw_occurrences
+E clap_builder/src/parser/matches/arg_matches.rs:1168 try_remove_one export:clap_builder::ArgMatches::try_remove_one
+E clap_builder/src/parser/matches/arg_matches.rs:1183 try_remove_many export:clap_builder::ArgMatches::try_remove_many
+E clap_builder/src/parser/matches/arg_matches.rs:1202 try_remove_occurrences export:clap_builder::ArgMatches::try_remove_occurrences
+E clap_builder/src/parser/matches/arg_matches.rs:1220 try_contains_id export:clap_builder::ArgMatches::try_contains_id
+E clap_builder/src/parser/matches/arg_matches.rs:1234 try_clear_id export:clap_builder::ArgMatches::try_clear_id
+E clap_builder/src/parser/matches/arg_matches.rs:1391 next trait-impl:Iterator::next for IdsRef
+E clap_builder/src/parser/matches/arg_matches.rs:1394 size_hint trait-impl:Iterator::size_hint for IdsRef
+E clap_builder/src/parser/matches/arg_matches.rs:1400 next_back trait-impl:DoubleEndedIterator::next_back for IdsRef
+E clap_builder/src/parser/matches/arg_matches.rs:1437 next trait-impl:Iterator::next for Values
+E clap_builder/src/parser/matches/arg_matches.rs:1445 size_hint trait-impl:Iterator::size_hint for Values
+E clap_builder/src/parser/matches/arg_matches.rs:1451 next_back trait-impl:DoubleEndedIterator::next_back for Values
+E clap_builder/src/parser/matches/arg_matches.rs:1465 default trait-impl:Default::default for Values
+E clap_builder/src/parser/matches/arg_matches.rs:1505 next trait-impl:Iterator::next for ValuesRef
+E clap_builder/src/parser/matches/arg_matches.rs:1513 size_hint trait-impl:Iterator::size_hint for ValuesRef
+E clap_builder/src/parser/matches/arg_matches.rs:1519 next_back trait-impl:DoubleEndedIterator::next_back for ValuesRef
+E clap_builder/src/parser/matches/arg_matches.rs:1533 default trait-impl:Default::default for ValuesRef
+E clap_builder/src/parser/matches/arg_matches.rs:1578 next trait-impl:Iterator::next for RawValues
+E clap_builder/src/parser/matches/arg_matches.rs:1586 size_hint trait-impl:Iterator::size_hint for RawValues
+E clap_builder/src/parser/matches/arg_matches.rs:1592 next_back trait-impl:DoubleEndedIterator::next_back for RawValues
+E clap_builder/src/parser/matches/arg_matches.rs:1606 default trait-impl:Default::default for RawValues
+E clap_builder/src/parser/matches/arg_matches.rs:1629 next trait-impl:Iterator::next for Occurrences
+E clap_builder/src/parser/matches/arg_matches.rs:1633 size_hint trait-impl:Iterator::size_hint for Occurrences
+E clap_builder/src/parser/matches/arg_matches.rs:1639 next_back trait-impl:DoubleEndedIterator::next_back for Occurrences
+E clap_builder/src/parser/matches/arg_matches.rs:1647 default trait-impl:Default::default for Occurrences
+E clap_builder/src/parser/matches/arg_matches.rs:1664 next trait-impl:Iterator::next for OccurrenceValues
+E clap_builder/src/parser/matches/arg_matches.rs:1668 size_hint trait-impl:Iterator::size_hint for OccurrenceValues
+E clap_builder/src/parser/matches/arg_matches.rs:1674 next_back trait-impl:DoubleEndedIterator::next_back for OccurrenceValues
+E clap_builder/src/parser/matches/arg_matches.rs:1693 next trait-impl:Iterator::next for OccurrencesRef
+E clap_builder/src/parser/matches/arg_matches.rs:1697 size_hint trait-impl:Iterator::size_hint for OccurrencesRef
+E clap_builder/src/parser/matches/arg_matches.rs:1706 next_back trait-impl:DoubleEndedIterator::next_back for OccurrencesRef
+E clap_builder/src/parser/matches/arg_matches.rs:1713 default trait-impl:Default::default for OccurrencesRef
+E clap_builder/src/parser/matches/arg_matches.rs:1733 next trait-impl:Iterator::next for OccurrenceValuesRef
+E clap_builder/src/parser/matches/arg_matches.rs:1737 size_hint trait-impl:Iterator::size_hint for OccurrenceValuesRef
+E clap_builder/src/parser/matches/arg_matches.rs:1746 next_back trait-impl:DoubleEndedIterator::next_back for OccurrenceValuesRef
+E clap_builder/src/parser/matches/arg_matches.rs:1762 next trait-impl:Iterator::next for RawOccurrences
+E clap_builder/src/parser/matches/arg_matches.rs:1766 size_hint trait-impl:Iterator::size_hint for RawOccurrences
+E clap_builder/src/parser/matches/arg_matches.rs:1772 next_back trait-impl:DoubleEndedIterator::next_back for RawOccurrences
+E clap_builder/src/parser/matches/arg_matches.rs:1780 default trait-impl:Default::default for RawOccurrences
+E clap_builder/src/parser/matches/arg_matches.rs:1800 next trait-impl:Iterator::next for RawOccurrenceValues
+E clap_builder/src/parser/matches/arg_matches.rs:1804 size_hint trait-impl:Iterator::size_hint for RawOccurrenceValues
+E clap_builder/src/parser/matches/arg_matches.rs:1813 next_back trait-impl:DoubleEndedIterator::next_back for RawOccurrenceValues
+E clap_builder/src/parser/matches/arg_matches.rs:1850 next trait-impl:Iterator::next for Indices
+E clap_builder/src/parser/matches/arg_matches.rs:1858 size_hint trait-impl:Iterator::size_hint for Indices
+E clap_builder/src/parser/matches/arg_matches.rs:1864 next_back trait-impl:DoubleEndedIterator::next_back for Indices
+E clap_builder/src/parser/matches/arg_matches.rs:1878 default trait-impl:Default::default for Indices
+E clap_builder/src/parser/matches/arg_matches.rs:1905 check_auto_traits test:clap_builder::parser::matches::arg_matches::tests::check_auto_traits
+E clap_builder/src/parser/matches/arg_matches.rs:1910 test_default_raw_values test:clap_builder::parser::matches::arg_matches::tests::test_default_raw_values
+E clap_builder/src/parser/matches/arg_matches.rs:1916 test_default_indices test:clap_builder::parser::matches::arg_matches::tests::test_default_indices
+E clap_builder/src/parser/matches/arg_matches.rs:1922 test_default_indices_with_shorter_lifetime test:clap_builder::parser::matches::arg_matches::tests::test_default_indices_with_shorter_lifetime
+E clap_builder/src/parser/matches/arg_matches.rs:1929 values_exact_size test:clap_builder::parser::matches::arg_matches::tests::values_exact_size
+E clap_builder/src/parser/matches/arg_matches.rs:1946 os_values_exact_size test:clap_builder::parser::matches::arg_matches::tests::os_values_exact_size
+E clap_builder/src/parser/matches/arg_matches.rs:1964 indices_exact_size test:clap_builder::parser::matches::arg_matches::tests::indices_exact_size
+E clap_builder/src/parser/matches/arg_matches.rs:1981 rev_iter test:clap_builder::parser::matches::arg_matches::tests::rev_iter
+E clap_builder/src/parser/matches/arg_matches.rs:2014 delete_id_without_returning test:clap_builder::parser::matches::arg_matches::tests::delete_id_without_returning
+E clap_builder/src/parser/matches/matched_arg.rs:181 eq trait-impl:PartialEq::eq for MatchedArg
+E clap_builder/src/parser/matches/matched_arg.rs:213 test_grouped_vals_first test:clap_builder::parser::matches::matched_arg::tests::test_grouped_vals_first
+E clap_builder/src/util/any_value.rs:36 fmt trait-impl:Debug::fmt for AnyValue
+E clap_builder/src/util/any_value.rs:59 eq trait-impl:PartialEq::eq for AnyValueId
+E clap_builder/src/util/any_value.rs:67 partial_cmp trait-impl:PartialOrd::partial_cmp for AnyValueId
+E clap_builder/src/util/any_value.rs:73 eq trait-impl:PartialEq::eq for AnyValueId
+E clap_builder/src/util/any_value.rs:79 cmp trait-impl:Ord::cmp for AnyValueId
+E clap_builder/src/util/any_value.rs:85 hash trait-impl:Hash::hash for AnyValueId
+E clap_builder/src/util/any_value.rs:91 fmt trait-impl:Debug::fmt for AnyValueId
+E clap_builder/src/util/any_value.rs:104 from trait-impl:From::from for AnyValueId
+E clap_builder/src/util/any_value.rs:120 eq_to_type_id test:clap_builder::util::any_value::test::eq_to_type_id
+E clap_builder/src/util/color.rs:62 possible_values export:clap_builder::ColorChoice::possible_values
+E clap_builder/src/util/color.rs:70 fmt trait-impl:Display::fmt for ColorChoice
+E clap_builder/src/util/color.rs:81 from_str trait-impl:FromStr::from_str for ColorChoice
+E clap_builder/src/util/escape.rs:22 fmt trait-impl:Display::fmt for Escape
+E clap_builder/src/util/flat_map.rs:142 default trait-impl:Default::default for FlatMap
+E clap_builder/src/util/flat_map.rs:197 next trait-impl:Iterator::next for Iter
+E clap_builder/src/util/flat_map.rs:206 size_hint trait-impl:Iterator::size_hint for Iter
+E clap_builder/src/util/flat_map.rs:212 next_back trait-impl:DoubleEndedIterator::next_back for Iter
+E clap_builder/src/util/flat_map.rs:233 next trait-impl:Iterator::next for IterMut
+E clap_builder/src/util/flat_map.rs:242 size_hint trait-impl:Iterator::size_hint for IterMut
+E clap_builder/src/util/flat_map.rs:248 next_back trait-impl:DoubleEndedIterator::next_back for IterMut
+E clap_builder/src/util/flat_set.rs:70 default trait-impl:Default::default for FlatSet
+E clap_builder/src/util/flat_set.rs:81 into_iter trait-impl:IntoIterator::into_iter for FlatSet
+E clap_builder/src/util/flat_set.rs:90 into_iter trait-impl:IntoIterator::into_iter
+E clap_builder/src/util/flat_set.rs:96 extend trait-impl:Extend::extend for FlatSet
+E clap_builder/src/util/flat_set.rs:104 from_iter trait-impl:FromIterator::from_iter for FlatSet
+E clap_builder/src/util/id.rs:23 as_str export:clap_builder::Id::as_str
+E clap_builder/src/util/id.rs:33 from trait-impl:From::from for Id
+E clap_builder/src/util/id.rs:39 from trait-impl:From::from for Id
+E clap_builder/src/util/id.rs:45 from trait-impl:From::from for Id
+E clap_builder/src/util/id.rs:65 from trait-impl:From::from for Id
+E clap_builder/src/util/id.rs:71 from trait-impl:From::from for Id
+E clap_builder/src/util/id.rs:77 from trait-impl:From::from for Str
+E clap_builder/src/util/id.rs:90 from trait-impl:From::from for String
+E clap_builder/src/util/id.rs:97 fmt trait-impl:Display::fmt for Id
+E clap_builder/src/util/id.rs:104 fmt trait-impl:Debug::fmt for Id
+E clap_builder/src/util/id.rs:111 as_ref trait-impl:AsRef::as_ref for Id
+E clap_builder/src/util/id.rs:118 borrow trait-impl:Borrow::borrow for Id
+E clap_builder/src/util/id.rs:125 eq trait-impl:PartialEq::eq for Id
+E clap_builder/src/util/id.rs:131 eq trait-impl:PartialEq::eq
+E clap_builder/src/util/id.rs:138 eq trait-impl:PartialEq::eq for Id
+E clap_builder/src/util/id.rs:144 eq trait-impl:PartialEq::eq
+E clap_builder/src/util/id.rs:151 eq trait-impl:PartialEq::eq for Id
+E clap_builder/src/util/id.rs:157 eq trait-impl:PartialEq::eq for Str
+E clap_builder/src/util/id.rs:164 eq trait-impl:PartialEq::eq for Id
+E clap_builder/src/util/id.rs:170 eq trait-impl:PartialEq::eq for String
+E clap_complete/examples/completion-derive.rs:73 main main:completion_derive main
+E clap_complete/examples/completion.rs:101 main main:completion main
+E clap_complete/examples/dynamic.rs:18 main main:dynamic main
+E clap_complete/examples/dynamic.rs:27 verify_cli test:dynamic::verify_cli
+E clap_complete/examples/exhaustive.rs:4 main main:exhaustive main
+E clap_complete/src/aot/generator/mod.rs:38 file_name export:clap_complete::Generator::file_name
+E clap_complete/src/aot/generator/mod.rs:70 generate export:clap_complete::Generator::generate
+E clap_complete/src/aot/generator/mod.rs:99 try_generate export:clap_complete::Generator::try_generate
+E clap_complete/src/aot/generator/mod.rs:229 generate_to export:clap_complete::generate_to
+E clap_complete/src/aot/generator/mod.rs:284 generate export:clap_complete::generate
+E clap_complete/src/aot/generator/utils.rs:9 all_subcommands export:clap_complete::aot::utils::all_subcommands
+E clap_complete/src/aot/generator/utils.rs:26 find_subcommand_with_path export:clap_complete::aot::utils::find_subcommand_with_path
+E clap_complete/src/aot/generator/utils.rs:40 subcommands export:clap_complete::aot::utils::subcommands
+E clap_complete/src/aot/generator/utils.rs:70 shorts_and_visible_aliases export:clap_complete::aot::utils::shorts_and_visible_aliases
+E clap_complete/src/aot/generator/utils.rs:95 longs_and_visible_aliases export:clap_complete::aot::utils::longs_and_visible_aliases
+E clap_complete/src/aot/generator/utils.rs:125 flags export:clap_complete::aot::utils::flags
+E clap_complete/src/aot/generator/utils.rs:134 possible_values export:clap_complete::aot::utils::possible_values
+E clap_complete/src/aot/generator/utils.rs:182 test_subcommands test:clap_complete::aot::generator::utils::tests::test_subcommands
+E clap_complete/src/aot/generator/utils.rs:196 test_all_subcommands test:clap_complete::aot::generator::utils::tests::test_all_subcommands
+E clap_complete/src/aot/generator/utils.rs:218 test_find_subcommand_with_path test:clap_complete::aot::generator::utils::tests::test_find_subcommand_with_path
+E clap_complete/src/aot/generator/utils.rs:226 test_flags test:clap_complete::aot::generator::utils::tests::test_flags
+E clap_complete/src/aot/generator/utils.rs:242 test_flag_subcommand test:clap_complete::aot::generator::utils::tests::test_flag_subcommand
+E clap_complete/src/aot/generator/utils.rs:257 test_shorts test:clap_complete::aot::generator::utils::tests::test_shorts
+E clap_complete/src/aot/generator/utils.rs:274 test_longs test:clap_complete::aot::generator::utils::tests::test_longs
+E clap_complete/src/aot/shells/shell.rs:29 fmt trait-impl:Display::fmt for Shell
+E clap_complete/src/aot/shells/shell.rs:40 from_str trait-impl:FromStr::from_str for Shell
+E clap_complete/src/aot/shells/shell.rs:113 from_shell_path export:clap_complete::Shell::from_shell_path
+E clap_complete/src/aot/shells/shell.rs:139 from_env export:clap_complete::Shell::from_env
+E clap_complete/src/aot/shells/zsh.rs:688 test_escape_value test:clap_complete::aot::shells::zsh::tests::test_escape_value
+E clap_complete/src/aot/shells/zsh.rs:697 test_escape_help test:clap_complete::aot::shells::zsh::tests::test_escape_help
+E clap_complete/tests/examples.rs:2 example_tests test:examples::example_tests
+E clap_complete_nushell/examples/nushell_completion.rs:6 main main:nushell_completion main
+E clap_complete_nushell/examples/sub_subcommands.rs:6 main main:sub_subcommands main
+E clap_complete_nushell/examples/test.rs:4 main main:test main
+E clap_complete_nushell/tests/nushell.rs:4 basic test:nushell::basic
+E clap_complete_nushell/tests/nushell.rs:16 feature_sample test:nushell::feature_sample
+E clap_complete_nushell/tests/nushell.rs:28 special_commands test:nushell::special_commands
+E clap_complete_nushell/tests/nushell.rs:40 quoting test:nushell::quoting
+E clap_complete_nushell/tests/nushell.rs:52 aliases test:nushell::aliases
+E clap_complete_nushell/tests/nushell.rs:64 sub_subcommands test:nushell::sub_subcommands
+E clap_complete_nushell/tests/nushell.rs:76 value_hint test:nushell::value_hint
+E clap_complete_nushell/tests/nushell.rs:88 positional_index test:nushell::positional_index
+E clap_complete_nushell/tests/nushell.rs:100 last_args test:nushell::last_args
+E clap_derive/src/attr.rs:103 parse trait-impl:Parse::parse for ClapAttr
+E clap_derive/src/attr.rs:206 to_tokens trait-impl:ToTokens::to_tokens for AttrValue
+E clap_derive/src/item.rs:1311 to_tokens trait-impl:ToTokens::to_tokens for Method
+E clap_derive/src/item.rs:1344 to_tokens trait-impl:ToTokens::to_tokens for Deprecation
+E clap_derive/src/item.rs:1512 to_tokens trait-impl:ToTokens::to_tokens for Name
+E clap_derive/src/lib.rs:38 value_enum export:clap_derive::value_enum
+E clap_derive/src/lib.rs:55 parser export:clap_derive::parser
+E clap_derive/src/lib.rs:87 subcommand export:clap_derive::subcommand
+E clap_derive/src/lib.rs:99 args export:clap_derive::args
+E clap_derive/src/utils/spanned.rs:31 deref trait-impl:Deref::deref for Sp
+E clap_derive/src/utils/spanned.rs:37 deref_mut trait-impl:DerefMut::deref_mut for Sp
+E clap_derive/src/utils/spanned.rs:43 from trait-impl:From::from for Sp
+E clap_derive/src/utils/spanned.rs:52 from trait-impl:From::from for Sp
+E clap_derive/src/utils/spanned.rs:61 from trait-impl:From::from for Sp
+E clap_derive/src/utils/spanned.rs:67 eq trait-impl:PartialEq::eq for Sp
+E clap_derive/src/utils/spanned.rs:73 as_ref trait-impl:AsRef::as_ref for Sp
+E clap_derive/src/utils/spanned.rs:79 to_tokens trait-impl:ToTokens::to_tokens for Sp
+E clap_lex/src/ext.rs:9 try_str export:clap_lex::OsStrExt::try_str
+E clap_lex/src/ext.rs:24 contains export:clap_lex::OsStrExt::contains
+E clap_lex/src/ext.rs:49 find export:clap_lex::OsStrExt::find
+E clap_lex/src/ext.rs:66 strip_prefix export:clap_lex::OsStrExt::strip_prefix
+E clap_lex/src/ext.rs:81 starts_with export:clap_lex::OsStrExt::starts_with
+E clap_lex/src/ext.rs:168 split export:clap_lex::OsStrExt::split
+E clap_lex/src/ext.rs:182 split_once export:clap_lex::OsStrExt::split_once
+E clap_lex/src/ext.rs:255 next trait-impl:Iterator::next for Split
+E clap_lex/src/lib.rs:153 from_args export:clap_lex::RawArgs::from_args
+E clap_lex/src/lib.rs:170 new export:clap_lex::RawArgs::new
+E clap_lex/src/lib.rs:188 cursor export:clap_lex::RawArgs::cursor
+E clap_lex/src/lib.rs:193 next export:clap_lex::RawArgs::next
+E clap_lex/src/lib.rs:198 next_os export:clap_lex::RawArgs::next_os
+E clap_lex/src/lib.rs:205 peek export:clap_lex::RawArgs::peek
+E clap_lex/src/lib.rs:210 peek_os export:clap_lex::RawArgs::peek_os
+E clap_lex/src/lib.rs:227 remaining export:clap_lex::RawArgs::remaining
+E clap_lex/src/lib.rs:234 seek export:clap_lex::RawArgs::seek
+E clap_lex/src/lib.rs:245 insert export:clap_lex::RawArgs::insert
+E clap_lex/src/lib.rs:257 is_end export:clap_lex::RawArgs::is_end
+E clap_lex/src/lib.rs:267 from trait-impl:From::from for RawArgs
+E clap_lex/src/lib.rs:298 is_empty export:clap_lex::ParsedArg::is_empty
+E clap_lex/src/lib.rs:303 is_stdio export:clap_lex::ParsedArg::is_stdio
+E clap_lex/src/lib.rs:308 is_escape export:clap_lex::ParsedArg::is_escape
+E clap_lex/src/lib.rs:316 is_negative_number export:clap_lex::ParsedArg::is_negative_number
+E clap_lex/src/lib.rs:324 to_long export:clap_lex::ParsedArg::to_long
+E clap_lex/src/lib.rs:342 is_long export:clap_lex::ParsedArg::is_long
+E clap_lex/src/lib.rs:347 to_short export:clap_lex::ParsedArg::to_short
+E clap_lex/src/lib.rs:363 is_short export:clap_lex::ParsedArg::is_short
+E clap_lex/src/lib.rs:374 to_value_os export:clap_lex::ParsedArg::to_value_os
+E clap_lex/src/lib.rs:385 to_value export:clap_lex::ParsedArg::to_value
+E clap_lex/src/lib.rs:392 display export:clap_lex::ParsedArg::display
+E clap_lex/src/lib.rs:417 advance_by export:clap_lex::ShortFlags::advance_by
+E clap_lex/src/lib.rs:425 is_empty export:clap_lex::ShortFlags::is_empty
+E clap_lex/src/lib.rs:432 is_negative_number export:clap_lex::ShortFlags::is_negative_number
+E clap_lex/src/lib.rs:439 next_flag export:clap_lex::ShortFlags::next_flag
+E clap_lex/src/lib.rs:453 next_value_os export:clap_lex::ShortFlags::next_value_os
+E clap_lex/src/lib.rs:474 next trait-impl:Iterator::next for ShortFlags
+E clap_mangen/examples/man.rs:7 main main:man main
+E clap_mangen/src/lib.rs:30 new export:clap_mangen::Man::new
+E clap_mangen/src/lib.rs:55 title export:clap_mangen::Man::title
+E clap_mangen/src/lib.rs:72 section export:clap_mangen::Man::section
+E clap_mangen/src/lib.rs:80 date export:clap_mangen::Man::date
+E clap_mangen/src/lib.rs:88 source export:clap_mangen::Man::source
+E clap_mangen/src/lib.rs:94 manual export:clap_mangen::Man::manual
+E clap_mangen/src/lib.rs:104 get_filename export:clap_mangen::Man::get_filename
+E clap_mangen/src/lib.rs:115 generate_to export:clap_mangen::Man::generate_to
+E clap_mangen/src/lib.rs:128 generate_to export:clap_mangen::generate_to
+E clap_mangen/src/lib.rs:151 render export:clap_mangen::Man::render
+E clap_mangen/src/lib.rs:182 render_title export:clap_mangen::Man::render_title
+E clap_mangen/src/lib.rs:204 render_name_section export:clap_mangen::Man::render_name_section
+E clap_mangen/src/lib.rs:216 render_synopsis_section export:clap_mangen::Man::render_synopsis_section
+E clap_mangen/src/lib.rs:228 render_description_section export:clap_mangen::Man::render_description_section
+E clap_mangen/src/lib.rs:240 render_options_section export:clap_mangen::Man::render_options_section
+E clap_mangen/src/lib.rs:283 render_subcommands_section export:clap_mangen::Man::render_subcommands_section
+E clap_mangen/src/lib.rs:296 render_extra_section export:clap_mangen::Man::render_extra_section
+E clap_mangen/src/lib.rs:308 render_version_section export:clap_mangen::Man::render_version_section
+E clap_mangen/src/lib.rs:321 render_authors_section export:clap_mangen::Man::render_authors_section
+E examples/cargo-example-derive.rs:28 main main:cargo_example_derive main
+E examples/cargo-example.rs:1 main main:cargo_example main
+E examples/demo.rs:16 main main:demo main
+E examples/derive_ref/augment_args.rs:9 main main:interop_augment_args main
+E examples/derive_ref/augment_subcommands.rs:11 main main:interop_augment_subcommands main
+E examples/derive_ref/flatten_hand_args.rs:88 main main:interop_flatten_hand_args main
+E examples/derive_ref/hand_subcommand.rs:77 main main:interop_hand_subcommand main
+E examples/escaped-positional-derive.rs:16 main main:escaped_positional_derive main
+E examples/escaped-positional.rs:3 main main:escaped_positional main
+E examples/find.rs:5 main main:find main
+E examples/find.rs:117 from trait-impl:From::from for Value
+E examples/find.rs:123 from trait-impl:From::from for Value
+E examples/git-derive.rs:70 fmt trait-impl:Display::fmt for ColorWhen
+E examples/git-derive.rs:142 main main:git_derive main
+E examples/git.rs:109 main main:git main
+E examples/multicall-busybox.rs:13 main main:busybox main
+E examples/multicall-hostname.rs:3 main main:hostname main
+E examples/pacman.rs:71 main main:pacman main
+E examples/pacman.rs:120 help_output_is_stable test:pacman::tests::help_output_is_stable
+E examples/repl-derive.rs:5 main main:repl_derive main
+E examples/repl.rs:5 main main:repl main
+E examples/tutorial_builder/01_quick.rs:5 main main:01_quick main
+E examples/tutorial_builder/02_app_settings.rs:3 main main:02_app_settings main
+E examples/tutorial_builder/02_apps.rs:3 main main:02_apps main
+E examples/tutorial_builder/02_crate.rs:3 main main:02_crate main
+E examples/tutorial_builder/03_01_flag_bool.rs:3 main main:03_01_flag_bool main
+E examples/tutorial_builder/03_01_flag_count.rs:3 main main:03_01_flag_count main
+E examples/tutorial_builder/03_02_option.rs:3 main main:03_02_option main
+E examples/tutorial_builder/03_02_option_mult.rs:3 main main:03_02_option_mult main
+E examples/tutorial_builder/03_03_positional.rs:3 main main:03_03_positional main
+E examples/tutorial_builder/03_03_positional_mult.rs:3 main main:03_03_positional_mult main
+E examples/tutorial_builder/03_04_subcommands.rs:3 main main:03_04_subcommands main
+E examples/tutorial_builder/03_05_default_values.rs:3 main main:03_05_default_values main
+E examples/tutorial_builder/03_06_required.rs:3 main main:03_06_required main
+E examples/tutorial_builder/04_01_enum.rs:24 fmt trait-impl:Display::fmt for Mode
+E examples/tutorial_builder/04_01_enum.rs:35 from_str trait-impl:FromStr::from_str for Mode
+E examples/tutorial_builder/04_01_enum.rs:45 main main:04_01_enum main
+E examples/tutorial_builder/04_01_possible.rs:3 main main:04_01_possible main
+E examples/tutorial_builder/04_02_parse.rs:3 main main:04_02_parse main
+E examples/tutorial_builder/04_02_validate.rs:5 main main:04_02_validate main
+E examples/tutorial_builder/04_03_relations.rs:5 main main:04_03_relations main
+E examples/tutorial_builder/04_04_custom.rs:6 main main:04_04_custom main
+E examples/tutorial_builder/05_01_assert.rs:3 main main:05_01_assert main
+E examples/tutorial_builder/05_01_assert.rs:23 verify_cmd test:05_01_assert::verify_cmd
+E examples/tutorial_derive/01_quick.rs:33 main main:01_quick_derive main
+E examples/tutorial_derive/02_app_settings.rs:13 main main:02_app_settings_derive main
+E examples/tutorial_derive/02_apps.rs:14 main main:02_apps_derive main
+E examples/tutorial_derive/02_crate.rs:12 main main:02_crate_derive main
+E examples/tutorial_derive/03_01_flag_bool.rs:10 main main:03_01_flag_bool_derive main
+E examples/tutorial_derive/03_01_flag_count.rs:10 main main:03_01_flag_count_derive main
+E examples/tutorial_derive/03_02_option.rs:10 main main:03_02_option_derive main
+E examples/tutorial_derive/03_02_option_mult.rs:10 main main:03_02_option_mult_derive main
+E examples/tutorial_derive/03_03_positional.rs:9 main main:03_03_positional_derive main
+E examples/tutorial_derive/03_03_positional_mult.rs:9 main main:03_03_positional_mult_derive main
+E examples/tutorial_derive/03_04_subcommands.rs:17 main main:03_04_subcommands_derive main
+E examples/tutorial_derive/03_04_subcommands_alt.rs:22 main main:03_04_subcommands_alt_derive main
+E examples/tutorial_derive/03_05_default_values.rs:10 main main:03_05_default_values_derive main
+E examples/tutorial_derive/03_06_optional.rs:9 main main:03_06_optional_derive main
+E examples/tutorial_derive/04_01_enum.rs:21 main main:04_01_enum_derive main
+E examples/tutorial_derive/04_02_parse.rs:11 main main:04_02_parse_derive main
+E examples/tutorial_derive/04_02_validate.rs:13 main main:04_02_validate_derive main
+E examples/tutorial_derive/04_03_relations.rs:41 main main:04_03_relations_derive main
+E examples/tutorial_derive/04_04_custom.rs:34 main main:04_04_custom_derive main
+E examples/tutorial_derive/05_01_assert.rs:10 main main:05_01_assert_derive main
+E examples/tutorial_derive/05_01_assert.rs:17 verify_cli test:05_01_assert_derive::verify_cli
+E examples/typed-derive/custom.rs:20 fmt trait-impl:Display::fmt for TargetVersion
+E examples/typed-derive/custom.rs:35 from_str trait-impl:FromStr::from_str for TargetVersion
+E examples/typed-derive/foreign_crate.rs:11 fmt trait-impl:Display::fmt for LogLevel
+E examples/typed-derive/foreign_crate.rs:25 from_str trait-impl:FromStr::from_str for LogLevel
+E examples/typed-derive/implicit.rs:39 fmt trait-impl:Display::fmt for BumpLevel
+E examples/typed-derive/implicit.rs:52 from_str trait-impl:FromStr::from_str for BumpLevel
+E examples/typed-derive/main.rs:19 main main:typed_derive main
+E src/bin/stdio-fixture.rs:3 main main:stdio_fixture main
+E tests/examples.rs:5 example_tests test:examples::example_tests
+E tests/macros.rs:3 name_explicit test:macros::arg::name_explicit
+E tests/macros.rs:12 name_from_long test:macros::arg::name_from_long
+E tests/macros.rs:21 name_from_value test:macros::arg::name_from_value
+E tests/macros.rs:31 name_none_fails test:macros::arg::name_none_fails
+E tests/macros.rs:37 short_only_fails test:macros::arg::short_only_fails
+E tests/macros.rs:42 short test:macros::arg::short
+E tests/macros.rs:80 short_and_long test:macros::arg::short_and_long
+E tests/macros.rs:122 short_help test:macros::arg::short_help
+E tests/macros.rs:138 long_help test:macros::arg::long_help
+E tests/macros.rs:154 short_version test:macros::arg::short_version
+E tests/macros.rs:171 long_version test:macros::arg::long_version
+E tests/macros.rs:188 short_with_value test:macros::arg::short_with_value
+E tests/macros.rs:226 positional test:macros::arg::positional
+E tests/macros.rs:281 optional_value test:macros::arg::optional_value
+E tests/macros.rs:321 string_ident test:macros::arg_impl::string_ident
+E tests/macros.rs:328 string_literal test:macros::arg_impl::string_literal
+E tests/macros.rs:335 char_ident test:macros::arg_impl::char_ident
+E tests/macros.rs:342 char_literal test:macros::arg_impl::char_literal
+E tests/macros.rs:350 arg_name_dashed test:macros::arg_impl::arg_name_dashed
+E tests/macros.rs:364 arg_value_dashed_with_short_arg test:macros::arg_impl::arg_value_dashed_with_short_arg
+E tests/macros.rs:384 arg_value_dashed_with_long_arg test:macros::arg_impl::arg_value_dashed_with_long_arg
+TIMING {"queriesMs":25569,"entryMs":42273,"totalMs":67842}
+Done
+# WALL 68.024419769 s  EXIT 0

@@ -1,0 +1,15 @@
+# 2026-12-11T22:51:35Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-flask-editable commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-flask-editable --param spec=@specs/fx-py-flask-editable.json --no-interactive --allow-dirty --disable-analytics
+Run 1f48be55-4d96-45c6-b45e-aa734464c95e
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"entry","at":"app.py:8 index","node":"app.py:8:5 <identifier>","fn":"app.py:8:1 index","ans":[{"kind":"http","label":"GET /"}],"ms":0}
+Q {"id":"q2","api":"entry","at":"app.py:13 login","node":"app.py:13:5 <identifier>","fn":"app.py:13:1 login","ans":[{"kind":"http","label":"POST /login"}],"ms":0}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":2,"byKind":{"http":2},"ms":1}
+E app.py:8 index http:GET /
+E app.py:13 login http:POST /login
+TIMING {"queriesMs":52,"entryMs":5,"totalMs":57}
+Done
+# WALL .071985536 s  EXIT 0

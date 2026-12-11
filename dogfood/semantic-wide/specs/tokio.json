@@ -1,0 +1,12 @@
+{"lang":"rust","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"tokio/src/task/spawn.rs","line":174,"name":"spawn"},
+{"id":"q2","api":"entry","file":"tokio/src/task/spawn.rs","line":174,"name":"spawn"},
+{"id":"q3","api":"refs","file":"tokio/src/runtime/task/join.rs","line":227,"name":"abort"},
+{"id":"q4","api":"def","file":"examples/echo-tcp.rs","line":45,"name":"bind"},
+{"id":"q5","api":"entry","file":"examples/echo-tcp.rs","line":34,"name":"main"},
+{"id":"q6","api":"callees","file":"tokio/src/runtime/runtime.rs","line":342,"name":"block_on"},
+{"id":"q7","api":"uses","file":"tokio/src/runtime/runtime.rs","line":343,"name":"fut_size"},
+{"id":"q8","api":"sources","file":"tokio/src/runtime/runtime.rs","line":378,"name":"future"},
+{"id":"q9","api":"callers","file":"tokio/src/runtime/builder.rs","line":293,"name":"new_multi_thread"},
+{"id":"q10","api":"callers","file":"tokio/src/time/sleep.rs","line":123,"name":"sleep"}
+]}

@@ -1,0 +1,4 @@
+# shadcn taxonomy 298a885 (Next.js 13 app router app, tsconfig paths @/*, no node_modules) WALL 0.2s
+entry rules: app/**/route.ts GET..DELETE -> http; app/**/page.tsx default, generateMetadata, generateStaticParams -> page. ENTRY 29 = 7 http (all 7 handlers in the 5 route files) + 22 page (all 14 pages + 8 generate*), incl. `[[...slug]]` and `(group)` folders.
+all 10 ✓: q1 callers getUserSubscriptionPlan 3/3 | q2 callers getCurrentUser 5/5 | q3 callers cn 180/180 | q4 entry POST http "POST app/api/posts/route.ts" | q5 entry DashboardPage page:default (from the ENTRY list; the probe could not find the function node for `export default async function`, a probe limit) | q6 def `db` from "@/lib/db" -> lib/db.ts:18 | q7 callees POST (getUserSubscriptionPlan, RequiresProPlanError ctor) | q8 uses body 71,72 | q9 callers absoluteUrl 5/5 | q10 entry generateStaticParams in `[[...slug]]` page
+Tally 10/10.

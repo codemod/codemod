@@ -1,0 +1,153 @@
+# 2026-12-11T22:30:56Z codemod 2.2.0 target=/home/user/wide/targets/rich commit=3a109ccdffe5b2d0e30684a304fbd388e99ce57b
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/rich --param spec=@specs/rich.json --no-interactive --allow-dirty --disable-analytics
+Run 206c97df-0cd7-4ab2-851a-f3521e8f72b3
+▸ point queries
+Experimental: symbols(lang).references may change in a minor release.
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.4s)
+Q {"id":"q1","api":"callers","at":"rich/console.py:2126 _render_buffer","node":"rich/console.py:2126:9 <identifier>","fn":"rich/console.py:2126:5 _render_buffer","count":6,"ans":["method __exit__ @rich/console.py:377:5 site=rich/console.py:392:27 self._console._render_buffer(segments)","method end_capture @rich/console.py:864:5 site=rich/console.py:870:25 self._render_buffer(self._buffer)","method _write_buffer @rich/console.py:2053:5 site=rich/console.py:2065:43 self._render_buffer(self._buffer[:])","method _write_buffer @rich/console.py:2053:5 site=rich/console.py:2088:36 self._render_buffer(self._buffer[:])","method _write_buffer @rich/console.py:2053:5 site=rich/console.py:2116:32 self._render_buffer(self._buffer[:])","method _repr_mimebundle_ @rich/jupyter.py:41:5 site=rich/jupyter.py:50:16 console._render_buffer(segments)"],"ms":302}
+Q {"id":"q10","api":"callers","at":"rich/__init__.py:23 get_console","node":"rich/__init__.py:23:5 <identifier>","fn":"rich/__init__.py:23:1 get_console","count":20,"ans":["direct reconfigure @rich/__init__.py:39:1 site=rich/__init__.py:49:16 get_console()","direct print @rich/__init__.py:53:1 site=rich/__init__.py:73:21 get_console()","direct print_json @rich/__init__.py:77:1 site=rich/__init__.py:106:5 get_console()","direct inspect @rich/__init__.py:120:1 site=rich/__init__.py:155:27 get_console()","direct _repr_mimebundle_ @rich/jupyter.py:41:5 site=rich/jupyter.py:47:19 get_console()","direct print @rich/jupyter.py:98:1 site=rich/jupyter.py:100:15 get_console()","direct __init__ @rich/live.py:57:5 site=rich/live.py:73:60 get_console()","direct __init__ @rich/logging.py:71:5 site=rich/logging.py:98:35 get_console()","direct _ipy_display_hook @rich/pretty.py:99:1 site=rich/pretty.py:117:26 get_console()","direct install @rich/pretty.py:155:1 site=rich/pretty.py:181:26 get_console()","direct pprint @rich/pretty.py:902:1 site=rich/pretty.py:924:16 get_console()","direct __init__ @rich/progress.py:1070:5 site=rich/progress.py:1094:32 get_console()","direct __init__ @rich/prompt.py:54:5 site=rich/prompt.py:65:35 get_console()","method test_get_console @tests/test_rich_print.py:8:1 site=tests/test_rich_print.py:9:15 rich.get_console()","method test_reconfigure_console @tests/test_rich_print.py:13:1 site=tests/test_rich_print.py:15:12 rich.get_console()","method test_rich_print @tests/test_rich_print.py:18:1 site=tests/test_rich_print.py:19:15 rich.get_console()","method test_rich_print_json @tests/test_rich_print.py:32:1 site=tests/test_rich_print.py:33:15 rich.get_console()","method test_rich_print_json_round_trip @tests/test_rich_print.py:42:1 site=tests/test_rich_print.py:44:15 rich.get_console()","method test_rich_print_json_no_truncation @tests/test_rich_print.py:53:1 site=tests/test_rich_print.py:54:15 rich.get_console()","method test_rich_print_X @tests/test_rich_print.py:63:1 site=tests/test_rich_print.py:64:15 rich.get_console()"],"ms":8}
+Q {"id":"q2","api":"callees","at":"rich/__init__.py:53 print","node":"rich/__init__.py:53:5 <identifier>","fn":"rich/__init__.py:53:1 print","count":3,"ans":["direct get_console @rich/__init__.py:23:1 site=rich/__init__.py:73:21 get_console()","constructor __init__ @rich/console.py:613:5 site=rich/__init__.py:73:56 Console(file=file)","method print @rich/console.py:1646:5 site=rich/__init__.py:74:12 write_console.print(*objects, sep=sep, end=end)"],"ms":12}
+Q {"id":"q3","api":"refs","at":"rich/cells.py:98 cell_len","node":"rich/cells.py:98:5 <identifier>","count":58,"ans":["rich/cells.py:98:5 cell_len","rich/cells.py:317:17 cell_len","rich/syntax.py:36:20 cell_len","rich/syntax.py:624:20 cell_len","rich/segment.py:10:5 cell_len","rich/segment.py:73:34 cell_len","rich/segment.py:120:24 cell_len","rich/segment.py:395:21 cell_len","tests/test_cells.py:11:5 cell_len","tests/test_cells.py:36:18 cell_len","tests/test_cells.py:38:18 cell_len","tests/test_cells.py:43:18 cell_len","tests/test_cells.py:45:18 cell_len","tests/test_cells.py:66:19 cell_len","tests/test_cells.py:229:12 cell_len","tests/test_cells.py:237:12 cell_len","tests/test_cells.py:242:12 cell_len","tests/test_cells.py:243:12 cell_len","tests/test_cells.py:244:12 cell_len","tests/test_cells.py:247:12 cell_len","tests/test_cells.py:254:16 cell_len","rich/rule.py:2:20 cell_len","rich/rule.py:30:12 cell_len","rich/rule.py:58:21 cell_len","rich/rule.py:80:35 cell_len","rich/rule.py:83:36 cell_len","rich/rule.py:83:59 cell_len","rich/panel.py:5:20 cell_len","rich/panel.py:176:36 cell_len","rich/containers.py:15:20 cell_len","rich/containers.py:123:40 cell_len","rich/containers.py:124:40 cell_len","rich/containers.py:129:39 cell_len","rich/containers.py:135:34 cell_len","rich/_wrap.py:7:20 cell_len","rich/_wrap.py:42:17 cell_len","rich/console.py:2376:32 cell_len","rich/console.py:2504:31 cell_len","rich/console.py:2530:22 cell_len","rich/pretty.py:29:20 cell_len","rich/pretty.py:336:17 cell_len","rich/pretty.py:442:29 cell_len","rich/pretty.py:498:36 cell_len","rich/pretty.py:498:58 cell_len","tests/test_segment.py:5:24 cell_len","tests/test_segment.py:323:13 cell_len","tests/test_segment.py:325:16 cell_len","tests/test_segment.py:326:16 cell_len","tests/test_segment.py:334:16 cell_len","tests/test_segment.py:335:16 cell_len","tests/test_segment.py:343:16 cell_len","tests/test_segment.py:344:16 cell_len","rich/text.py:11:20 cell_len","rich/text.py:215:16 cell_len","rich/text.py:700:30 cell_len","rich/text.py:703:17 cell_len","rich/text.py:863:22 cell_len","rich/text.py:941:32 cell_len"],"ms":238}
+Q {"id":"q4","api":"def","at":"rich/console.py:283 Segment","node":"rich/console.py:283:15 <identifier>","ans":["rich/segment.py:48:7 kind=external name=rich/segment.py:48:7 Segment export=null | Segment"],"ms":9}
+Q {"id":"q5","api":"entry","at":"rich/__init__.py:53 print","node":"rich/__init__.py:53:5 <identifier>","fn":"rich/__init__.py:53:1 print","ans":[{"kind":"main","label":"python -m rich"},{"kind":"main","label":"python -m rich._windows"},{"kind":"main","label":"python -m rich.markup"},{"kind":"main","label":"python -m rich.padding"},{"kind":"main","label":"python -m rich.pretty"},{"kind":"main","label":"python -m rich.prompt"},{"kind":"main","label":"python -m rich.scope"},{"kind":"main","label":"python -m rich.styled"}],"ms":308}
+Q {"id":"q6","api":"entry","at":"rich/cells.py:98 cell_len","node":"rich/cells.py:98:5 <identifier>","fn":"rich/cells.py:98:1 cell_len","ans":null,"ms":80}
+Q {"id":"q7","api":"reach","at":"rich/console.py:1024 self._environ.get(\"COLUMNS\")","node":"rich/console.py:1024:19 <call>","count":19,"ans":["call/argument rich/console.py:1026:21 int(columns)","call/argument rich/console.py:1034:16 ConsoleDimensions( width - self.legacy_windows if self._width is None ","function/return rich/console.py:999:5 def size(self) -> ConsoleDimensions: \"\"\"Get the size of the console. R"],"ms":5}
+Q {"id":"q8","api":"sources","at":"rich/console.py:688 width","node":"rich/console.py:688:23 <identifier>","ans":["parameter/read/boundary name=width i=10 rich/console.py:627:9 width"],"ms":4}
+Q {"id":"q9","api":"uses","at":"rich/__init__.py:73 write_console","node":"rich/__init__.py:73:5 <identifier>","ans":["reference/read name=write_console rich/__init__.py:74:12 write_console"],"ms":1}
+▸ entry points
+✓ entry points (0.2s)
+ENTRY {"size":63,"byKind":{"main":125,"cli":1},"ms":173}
+E examples/downloader.py:63 download main:python examples/downloader.py
+E examples/print_calendar.py:21 print_calendar main:python examples/print_calendar.py
+E examples/suppress.py:15 hello cli:click hello,main:python examples/suppress.py
+E rich/__init__.py:53 print main:python -m rich,main:python -m rich._windows,main:python -m rich.markup,main:python -m rich.padding,main:python -m rich.pretty,main:python -m rich.prompt,main:python -m rich.scope,main:python -m rich.styled
+E rich/__main__.py:39 make_test_card main:python -m rich,main:python -m rich.pager,main:python -m tests.test_card
+E rich/_ratio.py:14 ratio_resolve main:python -m rich._ratio
+E rich/_timer.py:13 timer main:python -m rich.table
+E rich/_win32_console.py:78 GetStdHandle main:python -m rich._win32_console
+E rich/_win32_console.py:396 write_text main:python -m rich._win32_console
+E rich/_win32_console.py:405 write_styled main:python -m rich._win32_console
+E rich/_win32_console.py:454 erase_line main:python -m rich._win32_console
+E rich/_win32_console.py:470 erase_end_of_line main:python -m rich._win32_console
+E rich/_win32_console.py:484 erase_start_of_line main:python -m rich._win32_console
+E rich/_win32_console.py:493 move_cursor_up main:python -m rich._win32_console
+E rich/_win32_console.py:503 move_cursor_down main:python -m rich._win32_console
+E rich/_win32_console.py:526 move_cursor_to_column main:python -m rich._win32_console
+E rich/_win32_console.py:535 move_cursor_backward main:python -m rich._win32_console
+E rich/_win32_console.py:547 hide_cursor main:python -m rich._win32_console
+E rich/_win32_console.py:553 show_cursor main:python -m rich._win32_console
+E rich/_win32_console.py:559 set_title main:python -m rich._win32_console
+E rich/_windows.py:40 get_windows_console_features main:python -m rich._windows
+E rich/align.py:78 left main:python -m rich.align
+E rich/align.py:100 center main:python -m rich.align,main:python -m rich.live
+E rich/align.py:122 right main:python -m rich.align
+E rich/cells.py:326 chop_cells main:python -m rich._wrap
+E rich/columns.py:54 add_renderable main:python -m rich.box
+E rich/console.py:1107 pager main:python -m rich.pager
+E rich/console.py:1151 status main:python -m rich.status
+E rich/console.py:1184 show_cursor main:python -m rich.progress_bar
+E rich/console.py:1225 set_window_title main:python -m rich.control
+E rich/console.py:1288 render main:python -m rich.segment
+E rich/console.py:1583 rule main:python -m rich._win32_console,main:python -m rich._wrap,main:python -m rich.columns,main:python -m rich.repr,main:python -m rich.segment,main:python -m rich.text
+E rich/console.py:1646 print main:python -m rich,main:python -m rich._log_render,main:python -m rich._win32_console,main:python -m rich._wrap,main:python -m rich.align,main:python -m rich.box,main:python -m rich.color,main:python -m rich.columns,main:python -m rich.console,main:python -m rich.control,main:python -m rich.emoji,main:python -m rich.highlighter,main:python -m rich.json,main:python -m rich.layout,main:python -m rich.markdown,main:python -m rich.pager,main:python -m rich.palette,main:python -m rich.panel,main:python -m rich.progress_bar,main:python -m rich.repr,main:python -m rich.rule,main:python -m rich.segment,main:python -m rich.status,main:python -m rich.syntax,main:python -m rich.table,main:python -m rich.text,main:python -m rich.tree,main:python examples/attrs.py
+E rich/console.py:1752 print_json main:python -m rich.highlighter
+E rich/console.py:1941 log main:python -m rich._log_render,main:python -m rich.console,main:python -m rich.live,main:python -m rich.status
+E rich/console.py:2315 save_html main:python -m rich.emoji
+E rich/diagnose.py:10 report main:python -m rich.diagnose
+E rich/layout.py:297 split_column main:python -m rich.layout
+E rich/logging.py:291 divide main:python -m rich.logging
+E rich/panel.py:74 fit main:python -m rich.tree,main:python -m tests.test_syntax
+E rich/progress.py:1107 get_default_columns main:python -m rich.progress
+E rich/progress_bar.py:116 update main:python -m rich.progress_bar,main:python -m tests.test_bar
+E rich/scope.py:81 test main:python -m rich.scope
+E rich/style.py:498 parse main:python -m rich._win32_console
+E rich/syntax.py:307 from_path main:python -m rich.syntax
+E rich/table.py:354 add_column main:python -m rich.box,main:python -m rich.color,main:python -m rich.live,main:python -m rich.table,main:python -m rich.tree
+E rich/table.py:412 add_row main:python -m rich.box,main:python -m rich.color,main:python -m rich.default_styles,main:python -m rich.live,main:python -m rich.markup,main:python -m rich.progress,main:python -m rich.table,main:python -m rich.tree,main:python examples/attrs.py
+E rich/table.py:966 header main:python -m rich.table
+E rich/text.py:248 from_markup main:python -m rich.segment,main:python examples/attrs.py
+E rich/text.py:621 highlight_words main:python -m rich.text
+E rich/traceback.py:72 install main:python -m rich.traceback
+E rich/traceback.py:909 error main:python -m rich.traceback
+E rich/tree.py:55 add main:python -m rich.tree
+E tests/render.py:17 render main:python -m tests.test_bar,main:python -m tests.test_block_bar,main:python -m tests.test_syntax
+E tests/test_card.py:20 render main:python -m tests.test_card
+E tests/test_columns.py:31 render main:python -m tests.test_columns
+E tests/test_columns_align.py:11 render main:python -m tests.test_columns_align
+E tests/test_log.py:23 render_log main:python -m tests.test_log
+E tests/test_markdown.py:89 render main:python -m tests.test_markdown
+E tests/test_markdown_no_hyperlinks.py:83 render main:python -m tests.test_markdown_no_hyperlinks
+E tests/test_panel.py:32 render main:python -m tests.test_panel
+E tests/test_progress.py:213 render_progress main:python -m tests.test_progress
+E tests/test_table.py:16 render_tables main:python -m tests.test_table
+▸ join
+✓ join (0.3s)
+JOIN {"from":64,"edges":64,"ms":248}
+J tests/test_live_render.py:13 identifier -> tests/test_live_render.py:9 function_definition def live_render(): return LiveRender(renderable="m
+J tests/test_live_render.py:19 identifier -> tests/test_live_render.py:9 function_definition def live_render(): return LiveRender(renderable="m
+J tests/test_live_render.py:25 identifier -> tests/test_live_render.py:9 function_definition def live_render(): return LiveRender(renderable="m
+J tests/test_live_render.py:31 identifier -> tests/test_live_render.py:9 function_definition def live_render(): return LiveRender(renderable="m
+J tests/test_win32_console.py:64 identifier -> tests/test_win32_console.py:42 function_definition def win32_console_getters(): def stub_console_curs
+J tests/test_win32_console.py:68 identifier -> tests/test_win32_console.py:42 function_definition def win32_console_getters(): def stub_console_curs
+J tests/test_win32_console.py:74 identifier -> tests/test_win32_console.py:42 function_definition def win32_console_getters(): def stub_console_curs
+J tests/test_win32_console.py:74 identifier -> tests/test_win32_console.py:36 function_definition def win32_handle(): handle = mock.sentinel with mo
+J tests/test_win32_console.py:86 identifier -> tests/test_win32_console.py:42 function_definition def win32_console_getters(): def stub_console_curs
+J tests/test_win32_console.py:87 identifier -> tests/test_win32_console.py:36 function_definition def win32_handle(): handle = mock.sentinel with mo
+J tests/test_win32_console.py:112 identifier -> tests/test_win32_console.py:42 function_definition def win32_console_getters(): def stub_console_curs
+J tests/test_win32_console.py:112 identifier -> tests/test_win32_console.py:36 function_definition def win32_handle(): handle = mock.sentinel with mo
+J tests/test_win32_console.py:129 identifier -> tests/test_win32_console.py:42 function_definition def win32_console_getters(): def stub_console_curs
+J tests/test_win32_console.py:129 identifier -> tests/test_win32_console.py:36 function_definition def win32_handle(): handle = mock.sentinel with mo
+J tests/test_win32_console.py:146 identifier -> tests/test_win32_console.py:42 function_definition def win32_console_getters(): def stub_console_curs
+J tests/test_win32_console.py:146 identifier -> tests/test_win32_console.py:36 function_definition def win32_handle(): handle = mock.sentinel with mo
+J tests/test_win32_console.py:163 identifier -> tests/test_win32_console.py:42 function_definition def win32_console_getters(): def stub_console_curs
+J tests/test_win32_console.py:163 identifier -> tests/test_win32_console.py:36 function_definition def win32_handle(): handle = mock.sentinel with mo
+J tests/test_win32_console.py:180 identifier -> tests/test_win32_console.py:42 function_definition def win32_console_getters(): def stub_console_curs
+J tests/test_win32_console.py:180 identifier -> tests/test_win32_console.py:36 function_definition def win32_handle(): handle = mock.sentinel with mo
+J tests/test_win32_console.py:202 identifier -> tests/test_win32_console.py:42 function_definition def win32_console_getters(): def stub_console_curs
+J tests/test_win32_console.py:203 identifier -> tests/test_win32_console.py:36 function_definition def win32_handle(): handle = mock.sentinel with mo
+J tests/test_win32_console.py:220 identifier -> tests/test_win32_console.py:42 function_definition def win32_console_getters(): def stub_console_curs
+J tests/test_win32_console.py:221 identifier -> tests/test_win32_console.py:36 function_definition def win32_handle(): handle = mock.sentinel with mo
+J tests/test_win32_console.py:241 identifier -> tests/test_win32_console.py:42 function_definition def win32_console_getters(): def stub_console_curs
+J tests/test_win32_console.py:242 identifier -> tests/test_win32_console.py:36 function_definition def win32_handle(): handle = mock.sentinel with mo
+J tests/test_win32_console.py:258 identifier -> tests/test_win32_console.py:42 function_definition def win32_console_getters(): def stub_console_curs
+J tests/test_win32_console.py:258 identifier -> tests/test_win32_console.py:36 function_definition def win32_handle(): handle = mock.sentinel with mo
+J tests/test_win32_console.py:269 identifier -> tests/test_win32_console.py:42 function_definition def win32_console_getters(): def stub_console_curs
+J tests/test_win32_console.py:269 identifier -> tests/test_win32_console.py:36 function_definition def win32_handle(): handle = mock.sentinel with mo
+J tests/test_win32_console.py:280 identifier -> tests/test_win32_console.py:42 function_definition def win32_console_getters(): def stub_console_curs
+J tests/test_win32_console.py:280 identifier -> tests/test_win32_console.py:36 function_definition def win32_handle(): handle = mock.sentinel with mo
+J tests/test_win32_console.py:291 identifier -> tests/test_win32_console.py:42 function_definition def win32_console_getters(): def stub_console_curs
+J tests/test_win32_console.py:291 identifier -> tests/test_win32_console.py:36 function_definition def win32_handle(): handle = mock.sentinel with mo
+J tests/test_win32_console.py:303 identifier -> tests/test_win32_console.py:42 function_definition def win32_console_getters(): def stub_console_curs
+J tests/test_win32_console.py:303 identifier -> tests/test_win32_console.py:36 function_definition def win32_handle(): handle = mock.sentinel with mo
+J tests/test_win32_console.py:315 identifier -> tests/test_win32_console.py:42 function_definition def win32_console_getters(): def stub_console_curs
+J tests/test_win32_console.py:315 identifier -> tests/test_win32_console.py:36 function_definition def win32_handle(): handle = mock.sentinel with mo
+J tests/test_win32_console.py:327 identifier -> tests/test_win32_console.py:42 function_definition def win32_console_getters(): def stub_console_curs
+J tests/test_win32_console.py:327 identifier -> tests/test_win32_console.py:36 function_definition def win32_handle(): handle = mock.sentinel with mo
+J tests/test_win32_console.py:344 identifier -> tests/test_win32_console.py:42 function_definition def win32_console_getters(): def stub_console_curs
+J tests/test_win32_console.py:344 identifier -> tests/test_win32_console.py:36 function_definition def win32_handle(): handle = mock.sentinel with mo
+J tests/test_win32_console.py:354 identifier -> tests/test_win32_console.py:42 function_definition def win32_console_getters(): def stub_console_curs
+J tests/test_win32_console.py:354 identifier -> tests/test_win32_console.py:36 function_definition def win32_handle(): handle = mock.sentinel with mo
+J tests/test_win32_console.py:364 identifier -> tests/test_win32_console.py:42 function_definition def win32_console_getters(): def stub_console_curs
+J tests/test_win32_console.py:364 identifier -> tests/test_win32_console.py:36 function_definition def win32_handle(): handle = mock.sentinel with mo
+J tests/test_win32_console.py:380 identifier -> tests/test_win32_console.py:42 function_definition def win32_console_getters(): def stub_console_curs
+J tests/test_win32_console.py:380 identifier -> tests/test_win32_console.py:36 function_definition def win32_handle(): handle = mock.sentinel with mo
+J tests/test_win32_console.py:393 identifier -> tests/test_win32_console.py:42 function_definition def win32_console_getters(): def stub_console_curs
+J tests/test_win32_console.py:393 identifier -> tests/test_win32_console.py:36 function_definition def win32_handle(): handle = mock.sentinel with mo
+J tests/test_win32_console.py:406 identifier -> tests/test_win32_console.py:42 function_definition def win32_console_getters(): def stub_console_curs
+J tests/test_win32_console.py:413 identifier -> tests/test_win32_console.py:42 function_definition def win32_console_getters(): def stub_console_curs
+J tests/test_windows_renderer.py:23 identifier -> tests/test_windows_renderer.py:19 function_definition def legacy_term_mock(): return create_autospec(Leg
+J tests/test_windows_renderer.py:31 identifier -> tests/test_windows_renderer.py:19 function_definition def legacy_term_mock(): return create_autospec(Leg
+J tests/test_windows_renderer.py:41 identifier -> tests/test_windows_renderer.py:19 function_definition def legacy_term_mock(): return create_autospec(Leg
+J tests/test_windows_renderer.py:51 identifier -> tests/test_windows_renderer.py:19 function_definition def legacy_term_mock(): return create_autospec(Leg
+J tests/test_windows_renderer.py:61 identifier -> tests/test_windows_renderer.py:19 function_definition def legacy_term_mock(): return create_autospec(Leg
+J tests/test_windows_renderer.py:69 identifier -> tests/test_windows_renderer.py:19 function_definition def legacy_term_mock(): return create_autospec(Leg
+J tests/test_windows_renderer.py:87 identifier -> tests/test_windows_renderer.py:19 function_definition def legacy_term_mock(): return create_autospec(Leg
+J tests/test_windows_renderer.py:104 identifier -> tests/test_windows_renderer.py:19 function_definition def legacy_term_mock(): return create_autospec(Leg
+J tests/test_windows_renderer.py:112 identifier -> tests/test_windows_renderer.py:19 function_definition def legacy_term_mock(): return create_autospec(Leg
+J tests/test_windows_renderer.py:120 identifier -> tests/test_windows_renderer.py:19 function_definition def legacy_term_mock(): return create_autospec(Leg
+J tests/test_windows_renderer.py:128 identifier -> tests/test_windows_renderer.py:19 function_definition def legacy_term_mock(): return create_autospec(Leg
+J tests/test_windows_renderer.py:136 identifier -> tests/test_windows_renderer.py:19 function_definition def legacy_term_mock(): return create_autospec(Leg
+TIMING {"queriesMs":452,"entryMs":200,"totalMs":907}
+Done
+# WALL .934056066 s  EXIT 0

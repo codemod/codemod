@@ -1,0 +1,267 @@
+# 2026-12-11T22:32:48Z codemod 2.2.0 target=/home/user/wide/targets/starlette commit=3b1f01ec1e1900837158b08651377a41d25e9817
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/starlette --param spec=@specs/starlette.json --no-interactive --allow-dirty --disable-analytics
+Run 511a9f76-7458-4703-af24-4dc650076745
+▸ point queries
+Experimental: symbols(lang).references may change in a minor release.
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.4s)
+Q {"id":"q1","api":"callers","at":"starlette/routing.py:116 compile_path","node":"starlette/routing.py:116:5 <identifier>","fn":"starlette/routing.py:116:1 compile_path","count":4,"ans":["direct __init__ @starlette/routing.py:207:5 site=starlette/routing.py:249:68 compile_path(path)","direct __init__ @starlette/routing.py:307:5 site=starlette/routing.py:334:68 compile_path(path)","direct __init__ @starlette/routing.py:373:5 site=starlette/routing.py:397:68 compile_path(self.path + \"/{path:path}\")","direct __init__ @starlette/routing.py:476:5 site=starlette/routing.py:481:68 compile_path(host)"],"ms":338}
+Q {"id":"q10","api":"refs","at":"starlette/exceptions.py:7 HTTPException","node":"starlette/exceptions.py:7:7 <identifier>","count":59,"ans":["starlette/authentication.py:10:34 HTTPException","starlette/authentication.py:74:27 HTTPException","starlette/authentication.py:93:27 HTTPException","starlette/_exception_handler.py:7:34 HTTPException","starlette/_exception_handler.py:46:32 HTTPException","starlette/middleware/exceptions.py:11:34 HTTPException","starlette/middleware/exceptions.py:29:13 HTTPException","starlette/middleware/exceptions.py:66:32 HTTPException","starlette/requests.py:14:34 HTTPException","starlette/requests.py:297:31 HTTPException","starlette/requests.py:311:31 HTTPException","tests/middleware/test_body_limit.py:8:34 HTTPException","tests/middleware/test_body_limit.py:167:24 HTTPException","starlette/routing.py:21:34 HTTPException","starlette/routing.py:284:23 HTTPException","starlette/routing.py:639:19 HTTPException","tests/test_applications.py:15:34 HTTPException","tests/test_applications.py:28:44 HTTPException","tests/test_applications.py:32:53 HTTPException","tests/test_applications.py:36:49 HTTPException","tests/test_applications.py:82:11 HTTPException","tests/test_applications.py:133:5 HTTPException","tests/test_routing.py:13:34 HTTPException","tests/test_routing.py:1014:15 HTTPException","starlette/endpoints.py:10:34 HTTPException","starlette/endpoints.py:55:19 HTTPException","tests/test_staticfiles.py:12:34 HTTPException","tests/test_staticfiles.py:172:24 HTTPException","tests/test_staticfiles.py:177:24 HTTPException","tests/test_staticfiles.py:194:24 HTTPException","tests/test_staticfiles.py:384:24 HTTPException","tests/test_staticfiles.py:397:24 HTTPException","tests/test_staticfiles.py:600:24 HTTPException","tests/test_staticfiles.py:626:24 HTTPException","tests/test_staticfiles.py:633:24 HTTPException","starlette/staticfiles.py:15:34 HTTPException","starlette/staticfiles.py:120:19 HTTPException","starlette/staticfiles.py:125:19 HTTPException","starlette/staticfiles.py:129:23 HTTPException","starlette/staticfiles.py:134:19 HTTPException","starlette/staticfiles.py:158:15 HTTPException","starlette/exceptions.py:7:7 HTTPException","tests/test_exceptions.py:7:34 HTTPException","tests/test_exceptions.py:22:11 HTTPException","tests/test_exceptions.py:26:11 HTTPException","tests/test_exceptions.py:30:11 HTTPException","tests/test_exceptions.py:34:11 HTTPException","tests/test_exceptions.py:38:11 HTTPException","tests/test_exceptions.py:41:24 HTTPException","tests/test_exceptions.py:59:15 HTTPException","tests/test_exceptions.py:158:16 HTTPException","tests/test_exceptions.py:159:16 HTTPException","tests/test_exceptions.py:160:16 HTTPException","tests/test_exceptions.py:164:17 HTTPException","tests/test_exceptions.py:165:17 HTTPException","tests/test_exceptions.py:169:31 HTTPException","tests/test_exceptions.py:239:18 HTTPException","starlette/middleware/body_limit.py:6:34 HTTPException","starlette/middleware/body_limit.py:21:28 HTTPException"],"ms":197}
+Q {"id":"q2","api":"callers","at":"starlette/routing.py:89 get_name","node":"starlette/routing.py:89:5 <identifier>","fn":"starlette/routing.py:89:1 get_name","count":2,"ans":["direct __init__ @starlette/routing.py:207:5 site=starlette/routing.py:221:21 get_name(endpoint)","direct __init__ @starlette/routing.py:307:5 site=starlette/routing.py:318:21 get_name(endpoint)"],"ms":2}
+Q {"id":"q3","api":"refs","at":"starlette/routing.py:116 compile_path","node":"starlette/routing.py:116:5 <identifier>","count":5,"ans":["starlette/routing.py:116:5 compile_path","starlette/routing.py:249:68 compile_path","starlette/routing.py:334:68 compile_path","starlette/routing.py:397:68 compile_path","starlette/routing.py:481:68 compile_path"],"ms":11}
+Q {"id":"q4","api":"sources","at":"starlette/routing.py:227 endpoint_handler","node":"starlette/routing.py:227:31 <identifier>","ans":["variable/read name=endpoint_handler starlette/routing.py:224:9 endpoint_handler"],"ms":2}
+Q {"id":"q5","api":"entry","at":"tests/test_routing.py:185 test_router","node":"tests/test_routing.py:185:5 <identifier>","fn":"tests/test_routing.py:185:1 test_router","ans":null,"ms":119}
+Q {"id":"q6","api":"def","at":"tests/test_routing.py:125 Route","node":"tests/test_routing.py:125:9 <identifier>","ans":["starlette/routing.py:206:7 kind=external name=starlette/routing.py:206:7 Route export=null | Route"],"ms":9}
+Q {"id":"q7","api":"callees","at":"starlette/routing.py:207 __init__","node":"starlette/routing.py:207:9 <identifier>","fn":"starlette/routing.py:207:5 __init__","count":5,"ans":["direct get_name @starlette/routing.py:89:1 site=starlette/routing.py:221:21 get_name(endpoint)","direct request_response @starlette/routing.py:47:1 site=starlette/routing.py:229:24 request_response(endpoint)","callback app @starlette/routing.py:58:5 site=starlette/routing.py:238:28 cls(self.app, *args, **kwargs)","direct compile_path @starlette/routing.py:116:1 site=starlette/routing.py:249:68 compile_path(path)","constructor __init__ @starlette/middleware/body_limit.py:33:5 site=starlette/routing.py:240:24 RequestBodyLimitMiddleware(self.app, max_body_size=max_body_size)"],"ms":4}
+Q {"id":"q8","api":"refs","at":"starlette/routing.py:629 not_found","node":"starlette/routing.py:629:15 <identifier>","count":1,"ans":["starlette/routing.py:629:15 not_found"],"ms":7}
+Q {"id":"q9","api":"uses","at":"starlette/routing.py:128 is_host","node":"starlette/routing.py:128:5 <identifier>","ans":["reference/read name=is_host starlette/routing.py:160:8 is_host","reference/read name=is_host starlette/routing.py:172:30 is_host"],"ms":1}
+▸ entry points
+✓ entry points (0.1s)
+ENTRY {"size":0,"byKind":{},"ms":93}
+▸ join
+✓ join (1.5s)
+JOIN {"from":241,"edges":241,"ms":1472}
+J benchmarks/response_benchmark.py:44 call -> benchmarks/response_benchmark.py:19 function_definition async def endpoint(request: Request) -> Response: 
+J benchmarks/response_benchmark.py:45 call -> benchmarks/response_benchmark.py:19 function_definition async def endpoint(request: Request) -> Response: 
+J benchmarks/routing_benchmark.py:21 call -> benchmarks/routing_benchmark.py:12 function_definition async def endpoint(request: Request) -> PlainTextR
+J benchmarks/routing_benchmark.py:22 call -> benchmarks/routing_benchmark.py:12 function_definition async def endpoint(request: Request) -> PlainTextR
+J benchmarks/routing_benchmark.py:23 call -> benchmarks/routing_benchmark.py:12 function_definition async def endpoint(request: Request) -> PlainTextR
+J benchmarks/routing_benchmark.py:24 call -> benchmarks/routing_benchmark.py:12 function_definition async def endpoint(request: Request) -> PlainTextR
+J tests/middleware/test_base.py:82 call -> tests/middleware/test_base.py:37 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/middleware/test_base.py:83 call -> tests/middleware/test_base.py:41 function_definition def exc(request: Request) -> None: raise Exception
+J tests/middleware/test_base.py:84 call -> tests/middleware/test_base.py:45 function_definition def exc_group(request: Request) -> None: raise Exc
+J tests/middleware/test_base.py:85 call -> tests/middleware/test_base.py:49 function_definition def exc_stream(request: Request) -> StreamingRespo
+J tests/middleware/test_base.py:160 call -> tests/middleware/test_base.py:156 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/middleware/test_base.py:179 call -> tests/middleware/test_base.py:176 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/middleware/test_base.py:257 call -> tests/middleware/test_base.py:252 function_definition async def homepage(request: Request) -> PlainTextR
+J tests/middleware/test_base.py:288 call -> tests/middleware/test_base.py:277 function_definition async def endpoint_with_background_task(_: Request
+J tests/middleware/test_base.py:326 call -> tests/middleware/test_base.py:318 function_definition async def endpoint_with_background_task(_: Request
+J tests/middleware/test_base.py:346 call -> tests/middleware/test_base.py:335 function_definition async def error_endpoint(_: Request) -> None: rais
+J tests/middleware/test_base.py:373 call -> tests/middleware/test_base.py:365 function_definition async def endpoint_with_background_task(_: Request
+J tests/middleware/test_base.py:446 call -> tests/middleware/test_base.py:432 function_definition async def simple_endpoint(_: Request) -> PlainText
+J tests/middleware/test_base.py:618 call -> tests/middleware/test_base.py:598 function_definition async def homepage(request: Request) -> PlainTextR
+J tests/middleware/test_base.py:647 call -> tests/middleware/test_base.py:630 function_definition async def homepage(request: Request) -> PlainTextR
+J tests/middleware/test_base.py:676 call -> tests/middleware/test_base.py:659 function_definition async def homepage(request: Request) -> PlainTextR
+J tests/middleware/test_base.py:702 call -> tests/middleware/test_base.py:688 function_definition async def homepage(request: Request) -> PlainTextR
+J tests/middleware/test_base.py:734 call -> tests/middleware/test_base.py:714 function_definition async def homepage(request: Request) -> PlainTextR
+J tests/middleware/test_base.py:763 call -> tests/middleware/test_base.py:746 function_definition async def homepage(request: Request) -> PlainTextR
+J tests/middleware/test_base.py:854 call -> tests/middleware/test_base.py:836 function_definition async def homepage(request: Request) -> PlainTextR
+J tests/middleware/test_base.py:882 call -> tests/middleware/test_base.py:866 function_definition async def homepage(request: Request) -> PlainTextR
+J tests/middleware/test_base.py:1049 call -> tests/middleware/test_base.py:1044 function_definition async def endpoint(request: Request) -> Response: 
+J tests/middleware/test_base.py:1097 call -> tests/middleware/test_base.py:1087 function_definition async def sleepy(request: Request) -> Response: tr
+J tests/middleware/test_base.py:1275 call -> tests/middleware/test_base.py:1267 function_definition async def endpoint_with_pathsend(_: Request) -> Fi
+J tests/middleware/test_base.py:1328 call -> tests/middleware/test_base.py:1311 function_definition def exception_without_context(request: Request) ->
+J tests/middleware/test_base.py:1329 call -> tests/middleware/test_base.py:1314 function_definition def exception_with_context(request: Request) -> No
+J tests/middleware/test_base.py:1330 call -> tests/middleware/test_base.py:1320 function_definition def exception_with_cause(request: Request) -> None
+J tests/middleware/test_base.py:1375 call -> tests/middleware/test_base.py:1368 function_definition async def homepage(request: Request) -> PlainTextR
+J tests/middleware/test_body_limit.py:25 call -> tests/middleware/test_body_limit.py:19 function_definition async def echo(request: Request) -> Response: retu
+J tests/middleware/test_body_limit.py:46 call -> tests/middleware/test_body_limit.py:42 function_definition async def endpoint(request: Request) -> PlainTextR
+J tests/middleware/test_body_limit.py:64 call -> tests/middleware/test_body_limit.py:57 function_definition async def endpoint(request: Request) -> PlainTextR
+J tests/middleware/test_body_limit.py:130 call -> tests/middleware/test_body_limit.py:19 function_definition async def echo(request: Request) -> Response: retu
+J tests/middleware/test_body_limit.py:256 call -> tests/middleware/test_body_limit.py:19 function_definition async def echo(request: Request) -> Response: retu
+J tests/middleware/test_body_limit.py:269 call -> tests/middleware/test_body_limit.py:19 function_definition async def echo(request: Request) -> Response: retu
+J tests/middleware/test_body_limit.py:270 call -> tests/middleware/test_body_limit.py:19 function_definition async def echo(request: Request) -> Response: retu
+J tests/middleware/test_body_limit.py:286 call -> tests/middleware/test_body_limit.py:19 function_definition async def echo(request: Request) -> Response: retu
+J tests/middleware/test_body_limit.py:300 call -> tests/middleware/test_body_limit.py:19 function_definition async def echo(request: Request) -> Response: retu
+J tests/middleware/test_body_limit.py:314 call -> tests/middleware/test_body_limit.py:19 function_definition async def echo(request: Request) -> Response: retu
+J tests/middleware/test_body_limit.py:330 call -> tests/middleware/test_body_limit.py:19 function_definition async def echo(request: Request) -> Response: retu
+J tests/middleware/test_body_limit.py:347 call -> tests/middleware/test_body_limit.py:19 function_definition async def echo(request: Request) -> Response: retu
+J tests/middleware/test_body_limit.py:363 call -> tests/middleware/test_body_limit.py:358 function_definition async def upload(request: Request) -> PlainTextRes
+J tests/middleware/test_cors.py:18 call -> tests/middleware/test_cors.py:14 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/middleware/test_cors.py:83 call -> tests/middleware/test_cors.py:79 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/middleware/test_cors.py:141 call -> tests/middleware/test_cors.py:137 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/middleware/test_cors.py:191 call -> tests/middleware/test_cors.py:187 function_definition def homepage(request: Request) -> None: pass # pra
+J tests/middleware/test_cors.py:235 call -> tests/middleware/test_cors.py:231 function_definition def homepage(request: Request) -> None: return # p
+J tests/middleware/test_cors.py:272 call -> tests/middleware/test_cors.py:268 function_definition def homepage(request: Request) -> None: pass # pra
+J tests/middleware/test_cors.py:306 call -> tests/middleware/test_cors.py:301 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/middleware/test_cors.py:339 call -> tests/middleware/test_cors.py:335 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/middleware/test_cors.py:411 call -> tests/middleware/test_cors.py:407 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/middleware/test_cors.py:444 call -> tests/middleware/test_cors.py:440 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/middleware/test_cors.py:464 call -> tests/middleware/test_cors.py:458 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/middleware/test_cors.py:481 call -> tests/middleware/test_cors.py:475 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/middleware/test_cors.py:499 call -> tests/middleware/test_cors.py:494 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/middleware/test_cors.py:515 call -> tests/middleware/test_cors.py:511 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/middleware/test_cors.py:537 call -> tests/middleware/test_cors.py:533 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/middleware/test_cors.py:577 call -> tests/middleware/test_cors.py:574 function_definition def homepage(request: Request) -> None: ... # prag
+J tests/middleware/test_cors.py:612 call -> tests/middleware/test_cors.py:608 function_definition async def homepage(request: Request) -> PlainTextR
+J tests/middleware/test_errors.py:98 call -> tests/middleware/test_errors.py:93 function_definition async def endpoint(request: Request) -> Response: 
+J tests/middleware/test_gzip.py:25 call -> tests/middleware/test_gzip.py:21 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/middleware/test_gzip.py:45 call -> tests/middleware/test_gzip.py:39 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/middleware/test_gzip.py:60 call -> tests/middleware/test_gzip.py:56 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/middleware/test_gzip.py:80 call -> tests/middleware/test_gzip.py:76 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/middleware/test_gzip.py:103 call -> tests/middleware/test_gzip.py:94 function_definition def homepage(request: Request) -> StreamingRespons
+J tests/middleware/test_gzip.py:123 call -> tests/middleware/test_gzip.py:119 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/middleware/test_gzip.py:177 call -> tests/middleware/test_gzip.py:168 function_definition def homepage(request: Request) -> StreamingRespons
+J tests/middleware/test_gzip.py:202 call -> tests/middleware/test_gzip.py:193 function_definition def homepage(request: Request) -> StreamingRespons
+J tests/middleware/test_gzip.py:225 call -> tests/middleware/test_gzip.py:216 function_definition def homepage(request: Request) -> StreamingRespons
+J tests/middleware/test_gzip.py:284 call -> tests/middleware/test_gzip.py:279 function_definition async def endpoint_with_pathsend(request: Request)
+J tests/middleware/test_gzip.py:318 call -> tests/middleware/test_gzip.py:314 function_definition def homepage(request: Request) -> FileResponse: re
+J tests/middleware/test_https_redirect.py:20 call -> tests/middleware/test_https_redirect.py:16 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/middleware/test_opentelemetry.py:53 call -> tests/middleware/test_opentelemetry.py:44 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/middleware/test_opentelemetry.py:75 call -> tests/middleware/test_opentelemetry.py:44 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/middleware/test_opentelemetry.py:75 call -> tests/middleware/test_opentelemetry.py:44 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/middleware/test_opentelemetry.py:75 call -> tests/middleware/test_opentelemetry.py:44 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/middleware/test_opentelemetry.py:93 call -> tests/middleware/test_opentelemetry.py:44 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/middleware/test_opentelemetry.py:107 call -> tests/middleware/test_opentelemetry.py:44 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/middleware/test_opentelemetry.py:124 call -> tests/middleware/test_opentelemetry.py:44 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/middleware/test_opentelemetry.py:152 call -> tests/middleware/test_opentelemetry.py:44 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/middleware/test_opentelemetry.py:177 call -> tests/middleware/test_opentelemetry.py:44 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/middleware/test_opentelemetry.py:192 call -> tests/middleware/test_opentelemetry.py:44 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/middleware/test_opentelemetry.py:221 call -> tests/middleware/test_opentelemetry.py:44 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/middleware/test_opentelemetry.py:238 call -> tests/middleware/test_opentelemetry.py:44 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/middleware/test_opentelemetry.py:258 call -> tests/middleware/test_opentelemetry.py:44 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/middleware/test_opentelemetry.py:271 call -> tests/middleware/test_opentelemetry.py:262 function_definition async def call_inner(request: Request) -> PlainTex
+J tests/middleware/test_opentelemetry.py:318 call -> tests/middleware/test_opentelemetry.py:44 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/middleware/test_opentelemetry.py:335 call -> tests/middleware/test_opentelemetry.py:44 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/middleware/test_opentelemetry.py:367 call -> tests/middleware/test_opentelemetry.py:44 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/middleware/test_opentelemetry.py:422 call -> tests/middleware/test_opentelemetry.py:44 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/middleware/test_opentelemetry.py:446 call -> tests/middleware/test_opentelemetry.py:443 function_definition def error(request: Request) -> PlainTextResponse: 
+J tests/middleware/test_opentelemetry.py:464 call -> starlette/responses.py:34 function_definition def __init__( self, content: Any = None, status_co
+J tests/middleware/test_session.py:49 call -> tests/middleware/test_session.py:15 function_definition def view_session(request: Request) -> JSONResponse
+J tests/middleware/test_session.py:50 call -> tests/middleware/test_session.py:19 function_definition async def update_session(request: Request) -> JSON
+J tests/middleware/test_session.py:51 call -> tests/middleware/test_session.py:37 function_definition async def clear_session(request: Request) -> JSONR
+J tests/middleware/test_session.py:83 call -> tests/middleware/test_session.py:19 function_definition async def update_session(request: Request) -> JSON
+J tests/middleware/test_session.py:84 call -> tests/middleware/test_session.py:37 function_definition async def clear_session(request: Request) -> JSONR
+J tests/middleware/test_session.py:109 call -> tests/middleware/test_session.py:15 function_definition def view_session(request: Request) -> JSONResponse
+J tests/middleware/test_session.py:110 call -> tests/middleware/test_session.py:19 function_definition async def update_session(request: Request) -> JSON
+J tests/middleware/test_session.py:133 call -> tests/middleware/test_session.py:15 function_definition def view_session(request: Request) -> JSONResponse
+J tests/middleware/test_session.py:134 call -> tests/middleware/test_session.py:19 function_definition async def update_session(request: Request) -> JSON
+J tests/middleware/test_session.py:135 call -> tests/middleware/test_session.py:37 function_definition async def clear_session(request: Request) -> JSONR
+J tests/middleware/test_session.py:170 call -> tests/middleware/test_session.py:19 function_definition async def update_session(request: Request) -> JSON
+J tests/middleware/test_session.py:188 call -> tests/middleware/test_session.py:15 function_definition def view_session(request: Request) -> JSONResponse
+J tests/middleware/test_session.py:189 call -> tests/middleware/test_session.py:19 function_definition async def update_session(request: Request) -> JSON
+J tests/middleware/test_session.py:207 call -> tests/middleware/test_session.py:15 function_definition def view_session(request: Request) -> JSONResponse
+J tests/middleware/test_session.py:208 call -> tests/middleware/test_session.py:19 function_definition async def update_session(request: Request) -> JSON
+J tests/middleware/test_session.py:228 call -> tests/middleware/test_session.py:19 function_definition async def update_session(request: Request) -> JSON
+J tests/middleware/test_session.py:240 call -> tests/middleware/test_session.py:15 function_definition def view_session(request: Request) -> JSONResponse
+J tests/middleware/test_session.py:241 call -> tests/middleware/test_session.py:19 function_definition async def update_session(request: Request) -> JSON
+J tests/middleware/test_session.py:262 call -> tests/middleware/test_session.py:15 function_definition def view_session(request: Request) -> JSONResponse
+J tests/middleware/test_session.py:263 call -> tests/middleware/test_session.py:19 function_definition async def update_session(request: Request) -> JSON
+J tests/middleware/test_session.py:282 call -> tests/middleware/test_session.py:15 function_definition def view_session(request: Request) -> JSONResponse
+J tests/middleware/test_session.py:283 call -> tests/middleware/test_session.py:19 function_definition async def update_session(request: Request) -> JSON
+J tests/middleware/test_session.py:284 call -> tests/middleware/test_session.py:42 function_definition def no_session_access(request: Request) -> JSONRes
+J tests/middleware/test_session.py:359 call -> tests/middleware/test_session.py:15 function_definition def view_session(request: Request) -> JSONResponse
+J tests/middleware/test_session.py:360 call -> tests/middleware/test_session.py:19 function_definition async def update_session(request: Request) -> JSON
+J tests/middleware/test_session.py:361 call -> tests/middleware/test_session.py:25 function_definition async def inplace_update_session(request: Request)
+J tests/middleware/test_session.py:362 call -> tests/middleware/test_session.py:32 function_definition async def popitem_session(request: Request) -> JSO
+J tests/middleware/test_trusted_host.py:19 call -> tests/middleware/test_trusted_host.py:15 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/middleware/test_trusted_host.py:69 call -> tests/middleware/test_trusted_host.py:65 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/middleware/test_trusted_host.py:91 call -> tests/middleware/test_trusted_host.py:87 function_definition def homepage(request: Request) -> PlainTextRespons
+J tests/test_applications.py:119 call -> tests/test_applications.py:53 function_definition def all_users_page(request: Request) -> PlainTextR
+J tests/test_applications.py:120 call -> tests/test_applications.py:57 function_definition def user_page(request: Request) -> PlainTextRespon
+J tests/test_applications.py:126 call -> tests/test_applications.py:62 function_definition def custom_subdomain(request: Request) -> PlainTex
+J tests/test_applications.py:141 call -> tests/test_applications.py:40 function_definition def func_homepage(request: Request) -> PlainTextRe
+J tests/test_applications.py:142 call -> tests/test_applications.py:44 function_definition async def async_homepage(request: Request) -> Plai
+J tests/test_applications.py:144 call -> tests/test_applications.py:113 function_definition async def state_count(request: Request[CustomState
+J tests/test_applications.py:145 call -> tests/test_applications.py:66 function_definition def runtime_error(request: Request) -> None: raise
+J tests/test_applications.py:290 call -> tests/test_applications.py:40 function_definition def func_homepage(request: Request) -> PlainTextRe
+J tests/test_applications.py:291 call -> tests/test_applications.py:44 function_definition async def async_homepage(request: Request) -> Plai
+J tests/test_applications.py:293 call -> tests/test_applications.py:113 function_definition async def state_count(request: Request[CustomState
+J tests/test_applications.py:294 call -> tests/test_applications.py:66 function_definition def runtime_error(request: Request) -> None: raise
+J tests/test_applications.py:304 call -> tests/test_applications.py:53 function_definition def all_users_page(request: Request) -> PlainTextR
+J tests/test_applications.py:305 call -> tests/test_applications.py:57 function_definition def user_page(request: Request) -> PlainTextRespon
+J tests/test_applications.py:311 call -> tests/test_applications.py:62 function_definition def custom_subdomain(request: Request) -> PlainTex
+J tests/test_applications.py:344 call -> tests/test_applications.py:339 function_definition async def homepage(request: Request) -> None: rais
+J tests/test_applications.py:362 call -> tests/test_applications.py:357 function_definition async def homepage(request: Request) -> PlainTextR
+J tests/test_authentication.py:191 call -> tests/test_authentication.py:45 function_definition def homepage(request: Request) -> JSONResponse: re
+J tests/test_authentication.py:192 call -> tests/test_authentication.py:56 function_definition async def dashboard(request: Request) -> JSONRespo
+J tests/test_authentication.py:193 call -> tests/test_authentication.py:66 function_definition async def admin(request: Request) -> JSONResponse:
+J tests/test_authentication.py:194 call -> tests/test_authentication.py:76 function_definition def dashboard_sync(request: Request) -> JSONRespon
+J tests/test_authentication.py:196 call -> tests/test_authentication.py:97 function_definition def admin_sync(request: Request) -> JSONResponse: 
+J tests/test_authentication.py:197 call -> tests/test_authentication.py:131 function_definition async def decorated_async(request: Request, additi
+J tests/test_authentication.py:198 call -> tests/test_authentication.py:155 function_definition def decorated_sync(request: Request, additional: s
+J tests/test_authentication.py:343 call -> tests/test_authentication.py:333 function_definition def control_panel(request: Request) -> JSONRespons
+J tests/test_concurrency.py:42 call -> tests/test_concurrency.py:39 function_definition def endpoint(request: Request) -> Response: return
+J tests/test_convertors.py:43 call -> tests/test_convertors.py:36 function_definition def datetime_convertor(request: Request) -> JSONRe
+J tests/test_convertors.py:69 call -> tests/test_convertors.py:64 function_definition def float_convertor(request: Request) -> JSONRespo
+J tests/test_convertors.py:92 call -> tests/test_convertors.py:87 function_definition def uuid_convertor(request: Request) -> JSONRespon
+J tests/test_exceptions.py:64 call -> tests/test_exceptions.py:17 function_definition def raise_runtime_error(request: Request) -> None:
+J tests/test_exceptions.py:65 call -> tests/test_exceptions.py:21 function_definition def not_acceptable(request: Request) -> None: rais
+J tests/test_exceptions.py:66 call -> tests/test_exceptions.py:25 function_definition def no_content(request: Request) -> None: raise HT
+J tests/test_exceptions.py:67 call -> tests/test_exceptions.py:29 function_definition def not_modified(request: Request) -> None: raise 
+J tests/test_exceptions.py:68 call -> tests/test_exceptions.py:33 function_definition def with_headers(request: Request) -> None: raise 
+J tests/test_exceptions.py:69 call -> tests/test_exceptions.py:37 function_definition def non_standard_status_code(request: Request) -> 
+J tests/test_exceptions.py:72 call -> tests/test_exceptions.py:45 function_definition async def read_body_and_raise_exc(request: Request
+J tests/test_exceptions.py:244 call -> tests/test_exceptions.py:241 function_definition async def raise_shared_exc(request: Request) -> No
+J tests/test_requests.py:709 call -> tests/test_requests.py:696 function_definition async def homepage(request: Request) -> Response: 
+J tests/test_routing.py:125 call -> tests/test_routing.py:24 function_definition def homepage(request: Request) -> Response: return
+J tests/test_routing.py:129 call -> tests/test_routing.py:28 function_definition def users(request: Request) -> Response: return Re
+J tests/test_routing.py:130 call -> tests/test_routing.py:37 function_definition def user_me(request: Request) -> Response: content
+J tests/test_routing.py:131 call -> tests/test_routing.py:32 function_definition def user(request: Request) -> Response: content = 
+J tests/test_routing.py:132 call -> tests/test_routing.py:42 function_definition def disable_user(request: Request) -> Response: co
+J tests/test_routing.py:133 call -> tests/test_routing.py:47 function_definition def user_no_match(request: Request) -> Response: #
+J tests/test_routing.py:152 call -> tests/test_routing.py:74 function_definition def func_homepage(request: Request) -> Response: r
+J tests/test_routing.py:153 call -> tests/test_routing.py:78 function_definition def contact(request: Request) -> Response: return 
+J tests/test_routing.py:154 call -> tests/test_routing.py:82 function_definition def search(request: Request) -> Response: return R
+J tests/test_routing.py:155 call -> tests/test_routing.py:86 function_definition def int_convertor(request: Request) -> JSONRespons
+J tests/test_routing.py:156 call -> tests/test_routing.py:91 function_definition def float_convertor(request: Request) -> JSONRespo
+J tests/test_routing.py:157 call -> tests/test_routing.py:96 function_definition def path_convertor(request: Request) -> JSONRespon
+J tests/test_routing.py:158 call -> tests/test_routing.py:101 function_definition def uuid_converter(request: Request) -> JSONRespon
+J tests/test_routing.py:160 call -> tests/test_routing.py:106 function_definition def path_with_parentheses(request: Request) -> JSO
+J tests/test_routing.py:280 call -> tests/test_routing.py:24 function_definition def homepage(request: Request) -> Response: return
+J tests/test_routing.py:286 call -> tests/test_routing.py:24 function_definition def homepage(request: Request) -> Response: return
+J tests/test_routing.py:291 call -> tests/test_routing.py:24 function_definition def homepage(request: Request) -> Response: return
+J tests/test_routing.py:358 call -> tests/test_routing.py:24 function_definition def homepage(request: Request) -> Response: return
+J tests/test_routing.py:383 call -> tests/test_routing.py:368 function_definition def http_endpoint(request: Request) -> Response: u
+J tests/test_routing.py:451 call -> tests/test_routing.py:24 function_definition def homepage(request: Request) -> Response: return
+J tests/test_routing.py:452 call -> tests/test_routing.py:28 function_definition def users(request: Request) -> Response: return Re
+J tests/test_routing.py:459 call -> tests/test_routing.py:441 function_definition def users_api(request: Request) -> JSONResponse: r
+J tests/test_routing.py:464 call -> tests/test_routing.py:24 function_definition def homepage(request: Request) -> Response: return
+J tests/test_routing.py:604 call -> tests/test_routing.py:594 function_definition async def echo_urls(request: Request) -> JSONRespo
+J tests/test_routing.py:608 call -> tests/test_routing.py:594 function_definition async def echo_urls(request: Request) -> JSONRespo
+J tests/test_routing.py:647 call -> tests/test_routing.py:644 function_definition def homepage(request: Request) -> JSONResponse: re
+J tests/test_routing.py:656 call -> starlette/responses.py:34 function_definition def __init__( self, content: Any = None, status_co
+J tests/test_routing.py:666 call -> starlette/responses.py:34 function_definition def __init__( self, content: Any = None, status_co
+J tests/test_routing.py:751 call -> tests/test_routing.py:726 function_definition async def hello_world(request: Request) -> Respons
+J tests/test_routing.py:832 call -> tests/test_routing.py:32 function_definition def user(request: Request) -> Response: content = 
+J tests/test_routing.py:838 call -> tests/test_routing.py:32 function_definition def user(request: Request) -> Response: content = 
+J tests/test_routing.py:894 call -> tests/test_routing.py:887 function_definition def assert_middleware_header_route(request: Reques
+J tests/test_routing.py:900 call -> tests/test_routing.py:24 function_definition def homepage(request: Request) -> Response: return
+J tests/test_routing.py:909 call -> tests/test_routing.py:887 function_definition def assert_middleware_header_route(request: Reques
+J tests/test_routing.py:918 call -> tests/test_routing.py:24 function_definition def homepage(request: Request) -> Response: return
+J tests/test_routing.py:927 call -> tests/test_routing.py:887 function_definition def assert_middleware_header_route(request: Reques
+J tests/test_routing.py:935 call -> tests/test_routing.py:24 function_definition def homepage(request: Request) -> Response: return
+J tests/test_routing.py:1000 call -> tests/test_routing.py:997 function_definition def exc(request: Request) -> None: raise Exception
+J tests/test_routing.py:1034 call -> tests/test_routing.py:1013 function_definition def exc(request: Request) -> Response: raise HTTPE
+J tests/test_routing.py:1035 call -> tests/test_routing.py:24 function_definition def homepage(request: Request) -> Response: return
+J tests/test_routing.py:1039 call -> tests/test_routing.py:1013 function_definition def exc(request: Request) -> Response: raise HTTPE
+J tests/test_routing.py:1040 call -> tests/test_routing.py:24 function_definition def homepage(request: Request) -> Response: return
+J tests/test_routing.py:1103 call -> tests/test_routing.py:24 function_definition def homepage(request: Request) -> Response: return
+J tests/test_routing.py:1121 call -> tests/test_routing.py:24 function_definition def homepage(request: Request) -> Response: return
+J tests/test_routing.py:1133 call -> tests/test_routing.py:24 function_definition def homepage(request: Request) -> Response: return
+J tests/test_routing.py:1145 call -> tests/test_routing.py:24 function_definition def homepage(request: Request) -> Response: return
+J tests/test_routing.py:1159 call -> tests/test_routing.py:24 function_definition def homepage(request: Request) -> Response: return
+J tests/test_routing.py:1262 call -> tests/test_routing.py:1259 function_definition async def endpoint(request: Request) -> PlainTextR
+J tests/test_schemas.py:135 call -> tests/test_schemas.py:120 function_definition def subapp_endpoint(request: Request) -> None: """
+J tests/test_schemas.py:142 call -> tests/test_schemas.py:20 function_definition def get_user(request: Request) -> None: """ respon
+J tests/test_schemas.py:143 call -> tests/test_schemas.py:31 function_definition def list_users(request: Request) -> None: """ resp
+J tests/test_schemas.py:144 call -> tests/test_schemas.py:42 function_definition def create_user(request: Request) -> None: """ res
+J tests/test_schemas.py:145 call -> tests/test_schemas.py:53 function_definition def query_users(request: Request) -> None: """ res
+J tests/test_schemas.py:147 call -> tests/test_schemas.py:96 function_definition def regular_docstring_and_schema(request: Request)
+J tests/test_schemas.py:148 call -> tests/test_schemas.py:109 function_definition def regular_docstring(request: Request) -> None: "
+J tests/test_schemas.py:149 call -> tests/test_schemas.py:116 function_definition def no_docstring(request: Request) -> None: pass #
+J tests/test_schemas.py:150 call -> tests/test_schemas.py:129 function_definition def schema(request: Request) -> Response: return s
+J tests/test_schemas.py:242 call -> tests/test_schemas.py:31 function_definition def list_users(request: Request) -> None: """ resp
+J tests/test_templates.py:27 call -> tests/test_templates.py:24 function_definition def homepage(request: Request) -> Response: return
+J tests/test_templates.py:61 call -> tests/test_templates.py:53 function_definition def homepage(request: Request) -> Response: return
+J tests/test_templates.py:91 call -> tests/test_templates.py:82 function_definition def homepage(request: Request) -> Response: return
+J tests/test_templates.py:122 call -> tests/test_templates.py:109 function_definition def page_a(request: Request) -> Response: return t
+J tests/test_templates.py:122 call -> tests/test_templates.py:117 function_definition def page_b(request: Request) -> Response: return t
+J tests/test_templates.py:169 call -> tests/test_templates.py:163 function_definition def homepage(request: Request) -> Response: return
+J tests/test_testclient.py:33 call -> tests/test_testclient.py:29 function_definition def mock_service_endpoint(request: Request) -> JSO
+J tests/test_testclient.py:64 call -> tests/test_testclient.py:59 function_definition def homepage(request: Request) -> JSONResponse: cl
+J tests/test_testclient.py:127 call -> tests/test_testclient.py:122 function_definition async def loop_id(request: Request) -> JSONRespons
+J tests/test_testclient.py:244 call -> tests/test_testclient.py:241 function_definition async def homepage(request: Request) -> StreamingR
+J tests/test_testclient.py:261 call -> tests/test_testclient.py:258 function_definition async def homepage(request: Request) -> StreamingR
+J tests/test_testclient.py:301 call -> tests/test_testclient.py:290 function_definition async def mutable_chunks_endpoint(request: Request
+J tests/test_testclient.py:307 call -> tests/test_testclient.py:290 function_definition async def mutable_chunks_endpoint(request: Request
+J tests/test_testclient.py:344 call -> tests/test_testclient.py:340 function_definition async def homepage(request: Request) -> Response: 
+J tests/test_testclient.py:387 call -> tests/test_testclient.py:384 function_definition async def homepage(request: Request) -> Response: 
+J tests/test_testclient.py:417 call -> tests/test_testclient.py:414 function_definition async def homepage(request: Request) -> Response: 
+J tests/test_testclient.py:561 call -> tests/test_testclient.py:558 function_definition def homepage(request: Request) -> Response: return
+J tests/test_testclient.py:629 call -> tests/test_testclient.py:626 function_definition def homepage(request: Request) -> JSONResponse: re
+J tests/test_testclient.py:639 call -> tests/test_testclient.py:636 function_definition def homepage(request: Request) -> Response: return
+J tests/test_testclient.py:669 call -> tests/test_testclient.py:666 function_definition def homepage(request: Request) -> JSONResponse: re
+TIMING {"queriesMs":435,"entryMs":108,"totalMs":2049}
+Done
+# WALL 2.082741888 s  EXIT 0

@@ -1,0 +1,4 @@
+{"lang":"rust","queries":[
+{"id":"decl","api":"callers","file":"src/lib.rs","line":2,"name":"pay"},
+{"id":"impl","api":"callers","file":"src/lib.rs","line":8,"name":"pay"}
+]}

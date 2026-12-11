@@ -1,0 +1,25 @@
+diff --git a/crates/language-python/src/entry_points/django.rs b/crates/language-python/src/entry_points/django.rs
+index e76c713f9..7cea11d4a 100644
+--- a/crates/language-python/src/entry_points/django.rs
++++ b/crates/language-python/src/entry_points/django.rs
+@@ -6,6 +6,7 @@
+ use super::frameworks::django as table;
+ use super::summary::{Binding, Ex};
+ use super::{Build, Val};
++use language_flow::FlowHost;
+ use std::collections::HashSet;
+ use std::path::{Path, PathBuf};
+ 
+diff --git a/crates/language-python/src/entry_points/mod.rs b/crates/language-python/src/entry_points/mod.rs
+index 4b0b67140..d981e639f 100644
+--- a/crates/language-python/src/entry_points/mod.rs
++++ b/crates/language-python/src/entry_points/mod.rs
+@@ -1060,7 +1060,7 @@ impl<'a> Build<'a> {
+                 if !def.is_class || def.methods.is_empty() {
+                     continue;
+                 }
+-                let bases = self.external_bases(&path, class);
++                let bases = self.class_names(&path, class, false);
+                 for (prefixes, methods) in frameworks::OVERRIDES {
+                     let Some(base) = bases
+                         .iter()

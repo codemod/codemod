@@ -1,0 +1,718 @@
+# 2026-12-11T23:03:14Z codemod 2.2.0 target=/home/user/wide/targets/bat commit=51f0085f39eb9898a4ff6b1a1ed05749cff7761f
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/bat --param spec=@specs/bat.json --no-interactive --allow-dirty --disable-analytics
+Run 7520991f-370a-4f4c-8292-49e341fb9452
+▸ point queries
+Experimental: symbols(lang).references may change in a minor release.
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (24.3s)
+Q {"id":"q1","api":"callers","at":"src/bin/bat/main.rs:315 run_controller","node":"src/bin/bat/main.rs:315:4 <identifier>","fn":"src/bin/bat/main.rs:315:1 run_controller","count":2,"ans":["direct run @src/bin/bat/main.rs:416:1 site=src/bin/bat/main.rs:474:17 run_controller(inputs, &plain_config, config_dir, cache_dir)","direct run @src/bin/bat/main.rs:416:1 site=src/bin/bat/main.rs:494:17 run_controller(inputs, &config, config_dir, cache_dir)"],"ms":21860}
+Q {"id":"q10","api":"callers","at":"src/controller.rs:47 run_with_error_handler","node":"src/controller.rs:47:12 <identifier>","fn":"src/controller.rs:47:5 run_with_error_handler","count":1,"ans":["method run @src/controller.rs:39:5 site=src/controller.rs:44:9 self.run_with_error_handler(inputs, output_handle, default_error_handl"],"ms":1}
+Q {"id":"q2","api":"callees","at":"src/bin/bat/main.rs:315 run_controller","node":"src/bin/bat/main.rs:315:4 <identifier>","fn":"src/bin/bat/main.rs:315:1 run_controller","count":6,"ans":["direct assets_from_cache_or_binary @src/bin/bat/assets.rs:19:1 site=src/bin/bat/main.rs:321:18 assets_from_cache_or_binary(config.use_custom_assets, config_dir, cach","direct validate_requested_syntax @src/bin/bat/main.rs:298:1 site=src/bin/bat/main.rs:322:5 validate_requested_syntax(config, &assets)","direct get_new_terminal_title @src/bin/bat/main.rs:281:1 site=src/bin/bat/main.rs:325:31 get_new_terminal_title(&inputs)","direct set_terminal_title_to @src/bin/bat/main.rs:268:1 site=src/bin/bat/main.rs:325:9 set_terminal_title_to(get_new_terminal_title(&inputs))","direct new @src/controller.rs:30:5 site=src/bin/bat/main.rs:323:22 Controller::new(config, &assets)","method run @src/controller.rs:39:5 site=src/bin/bat/main.rs:327:5 controller.run(inputs, None)"],"ms":2}
+Q {"id":"q3","api":"callers","at":"src/syntax_mapping/builtin.rs:156 build_matcher_fixed","node":"src/syntax_mapping/builtin.rs:156:4 <identifier>","fn":"src/syntax_mapping/builtin.rs:156:1 build_matcher_fixed","count":0,"ans":[],"ms":21858}
+Q {"id":"q4","api":"def","at":"src/bin/bat/main.rs:323 new","node":"src/bin/bat/main.rs:323:34 <identifier>","ans":["src/controller.rs:30:12 kind=external name=src/controller.rs:30:12 new export=null | new"],"ms":4}
+Q {"id":"q5","api":"entry","at":"src/controller.rs:39 run","node":"src/controller.rs:39:12 <identifier>","fn":"src/controller.rs:39:5 run","ans":[{"kind":"export","label":"bat::controller::Controller::run"}],"ms":21914}
+Q {"id":"q6","api":"entry","at":"src/bin/bat/main.rs:500 main","node":"src/bin/bat/main.rs:500:4 <identifier>","fn":"src/bin/bat/main.rs:500:1 main","ans":[{"kind":"main","label":"bat main"}],"ms":47}
+Q {"id":"q7","api":"uses","at":"src/bin/bat/main.rs:321 assets","node":"src/bin/bat/main.rs:321:9 <identifier>","ans":["reference/read name=assets src/bin/bat/main.rs:322:40 assets","reference/read name=assets src/bin/bat/main.rs:323:47 assets"],"ms":1}
+Q {"id":"q8","api":"sources","at":"src/controller.rs:91 output_type_opt","node":"src/controller.rs:91:57 <identifier>","ans":["variable/read name=output_type_opt src/controller.rs:55:17 output_type_opt"],"ms":0}
+Q {"id":"q9","api":"refs","at":"src/pretty_printer.rs:292 print","node":"src/pretty_printer.rs:292:12 <identifier>","count":5,"ans":["examples/advanced.rs:16:10 print","examples/cat.rs:11:10 print","examples/inputs.rs:17:10 print","examples/simple.rs:5:46 print","examples/yaml.rs:34:10 print"],"ms":7880}
+▸ entry points
+✓ entry points (37.2s)
+ENTRY {"size":695,"byKind":{"main":9,"trait-impl":43,"export":118,"test":525},"ms":33613}
+E build/main.rs:6 main main:build_script_main main
+E build/syntax_mapping.rs:31 from_str trait-impl:FromStr::from_str for MappingTarget
+E build/syntax_mapping.rs:40 to_tokens trait-impl:ToTokens::to_tokens for MappingTarget
+E build/syntax_mapping.rs:71 to_tokens trait-impl:ToTokens::to_tokens for Case
+E build/syntax_mapping.rs:158 try_from trait-impl:TryFrom::try_from for Matcher
+E build/syntax_mapping.rs:160 assignment_expression trait-impl:ToTokens::to_tokens for Matcher
+E build/syntax_mapping.rs:160 assignment_expression trait-impl:ToTokens::to_tokens for MatcherSegment
+E build/syntax_mapping.rs:277 to_tokens trait-impl:ToTokens::to_tokens for FastMatcher
+E build/syntax_mapping.rs:479 to_tokens trait-impl:ToTokens::to_tokens for MappingList
+E examples/advanced.rs:4 main main:advanced main
+E examples/buffer.rs:5 main main:buffer main
+E examples/cat.rs:5 main main:cat main
+E examples/inputs.rs:5 main main:inputs main
+E examples/list_syntaxes_and_themes.rs:4 main main:list_syntaxes_and_themes main
+E examples/simple.rs:4 main main:simple main
+E examples/yaml.rs:13 main main:yaml main
+E src/assets/assets_metadata.rs:52 load_from_folder export:bat::assets_metadata::AssetsMetadata::load_from_folder
+E src/assets/assets_metadata.rs:67 is_compatible_with export:bat::assets_metadata::AssetsMetadata::is_compatible_with
+E src/assets/build_assets/acknowledgements.rs:166 test_normalize_license_text test:bat::assets::build_assets::acknowledgements::tests::test_normalize_license_text
+E src/assets/build_assets/acknowledgements.rs:178 test_normalize_license_text_with_windows_line_endings test:bat::assets::build_assets::acknowledgements::tests::test_normalize_license_text_with_windows_line_endings
+E src/assets/build_assets/acknowledgements.rs:190 test_append_to_acknowledgements_adds_newline_if_missing test:bat::assets::build_assets::acknowledgements::tests::test_append_to_acknowledgements_adds_newline_if_missing
+E src/assets/build_assets.rs:13 build export:bat::assets::build
+E src/assets/lazy_theme_set.rs:64 try_from trait-impl:TryFrom::try_from for ThemeSet
+E src/assets/lazy_theme_set.rs:83 try_from trait-impl:TryFrom::try_from for LazyThemeSet
+E src/assets.rs:76 from_cache export:bat::assets::HighlightingAssets::from_cache
+E src/assets.rs:85 from_binary export:bat::assets::HighlightingAssets::from_binary
+E src/assets.rs:92 set_fallback_theme export:bat::assets::HighlightingAssets::set_fallback_theme
+E src/assets.rs:97 get_syntax_set export:bat::assets::HighlightingAssets::get_syntax_set
+E src/assets.rs:104 syntaxes export:bat::assets::HighlightingAssets::syntaxes
+E src/assets.rs:110 get_syntaxes export:bat::assets::HighlightingAssets::get_syntaxes
+E src/assets.rs:118 themes export:bat::assets::HighlightingAssets::themes
+E src/assets.rs:124 syntax_for_file_name export:bat::assets::HighlightingAssets::syntax_for_file_name
+E src/assets.rs:156 get_syntax_for_path export:bat::assets::HighlightingAssets::get_syntax_for_path
+E src/assets.rs:200 get_theme export:bat::assets::HighlightingAssets::get_theme
+E src/assets.rs:393 get_acknowledgements export:bat::assets::get_acknowledgements
+E src/assets.rs:538 syntax_detection_basic test:bat::assets::tests::syntax_detection_basic
+E src/assets.rs:554 syntax_detection_invalid_utf8 test:bat::assets::tests::syntax_detection_invalid_utf8
+E src/assets.rs:566 syntax_detection_same_for_inputkinds test:bat::assets::tests::syntax_detection_same_for_inputkinds
+E src/assets.rs:587 syntax_detection_well_defined_mapping_for_duplicate_extensions test:bat::assets::tests::syntax_detection_well_defined_mapping_for_duplicate_extensions
+E src/assets.rs:598 syntax_detection_first_line test:bat::assets::tests::syntax_detection_first_line
+E src/assets.rs:616 syntax_detection_first_line_with_utf8_bom test:bat::assets::tests::syntax_detection_first_line_with_utf8_bom
+E src/assets.rs:651 syntax_detection_with_custom_mapping test:bat::assets::tests::syntax_detection_with_custom_mapping
+E src/assets.rs:662 syntax_detection_with_extension_mapping_to_unknown test:bat::assets::tests::syntax_detection_with_extension_mapping_to_unknown
+E src/assets.rs:698 syntax_detection_ignored_suffix_falls_back_to_first_line test:bat::assets::tests::syntax_detection_ignored_suffix_falls_back_to_first_line
+E src/assets.rs:740 syntax_detection_is_case_insensitive test:bat::assets::tests::syntax_detection_is_case_insensitive
+E src/assets.rs:760 syntax_detection_stdin_filename test:bat::assets::tests::syntax_detection_stdin_filename
+E src/assets.rs:774 syntax_detection_hidden_file_extensions test:bat::assets::tests::syntax_detection_hidden_file_extensions
+E src/assets.rs:824 syntax_detection_for_symlinked_file test:bat::assets::tests::syntax_detection_for_symlinked_file
+E src/assets.rs:850 syntax_detection_for_symlinked_file_by_target_extension test:bat::assets::tests::syntax_detection_for_symlinked_file_by_target_extension
+E src/bin/bat/clap_app.rs:836 verify_app test:bat::clap_app::verify_app
+E src/bin/bat/config.rs:183 empty test:bat::config::empty
+E src/bin/bat/config.rs:189 single test:bat::config::single
+E src/bin/bat/config.rs:194 multiple test:bat::config::multiple
+E src/bin/bat/config.rs:202 quotes test:bat::config::quotes
+E src/bin/bat/config.rs:219 multi_line test:bat::config::multi_line
+E src/bin/bat/config.rs:233 comments test:bat::config::comments
+E src/bin/bat/config.rs:251 same_file_identical_paths test:bat::config::same_file_identical_paths
+E src/bin/bat/config.rs:259 same_file_different_paths test:bat::config::same_file_different_paths
+E src/bin/bat/config.rs:269 same_file_nonexistent test:bat::config::same_file_nonexistent
+E src/bin/bat/config.rs:278 same_file_via_symlink test:bat::config::same_file_via_symlink
+E src/bin/bat/main.rs:337 description trait-impl:Collector::description for ColorSchemeCollector
+E src/bin/bat/main.rs:341 collect trait-impl:Collector::collect for ColorSchemeCollector
+E src/bin/bat/main.rs:500 main main:bat main
+E src/config.rs:21 diff_mode export:bat::config::VisibleLines::diff_mode
+E src/config.rs:31 default trait-impl:Default::default for VisibleLines
+E src/config.rs:129 get_pager_executable export:bat::config::get_pager_executable
+E src/config.rs:144 split_arguments export:bat::config::split_arguments
+E src/config.rs:149 default_config_should_include_all_lines test:bat::config::default_config_should_include_all_lines
+E src/config.rs:160 default_config_should_highlight_no_lines test:bat::config::default_config_should_highlight_no_lines
+E src/config.rs:175 get_pager_executable_with_config_pager_less test:bat::config::get_pager_executable_with_config_pager_less
+E src/config.rs:182 get_pager_executable_with_config_pager_builtin test:bat::config::get_pager_executable_with_config_pager_builtin
+E src/config.rs:189 get_pager_executable_with_config_pager_more test:bat::config::get_pager_executable_with_config_pager_more
+E src/config.rs:201 get_pager_executable_with_bat_pager test:bat::config::get_pager_executable_with_bat_pager
+E src/config.rs:211 get_pager_executable_with_pager_more_switches_to_less test:bat::config::get_pager_executable_with_pager_more_switches_to_less
+E src/config.rs:221 get_pager_executable_default test:bat::config::get_pager_executable_default
+E src/config.rs:231 get_pager_executable_name_ignoring_arguments test:bat::config::get_pager_executable_name_ignoring_arguments
+E src/config.rs:238 get_pager_executable_name_ignoring_path test:bat::config::get_pager_executable_name_ignoring_path
+E src/config.rs:245 get_pager_executable_invalid_command test:bat::config::get_pager_executable_invalid_command
+E src/config.rs:252 get_pager_executable_empty_config test:bat::config::get_pager_executable_empty_config
+E src/controller.rs:30 new export:bat::controller::Controller::new
+E src/controller.rs:39 run export:bat::controller::Controller::run
+E src/controller.rs:47 run_with_error_handler export:bat::controller::Controller::run_with_error_handler
+E src/diff.rs:144 not_a_git_repository test:bat::diff::tests::not_a_git_repository
+E src/diff.rs:153 diff_is_calculated_in_sha256_repository test:bat::diff::tests::diff_is_calculated_in_sha256_repository
+E src/diff.rs:179 diff_is_calculated_against_index test:bat::diff::tests::diff_is_calculated_against_index
+E src/diff.rs:191 diff_is_calculated_against_index_2 test:bat::diff::tests::diff_is_calculated_against_index_2
+E src/diff.rs:204 diff_is_calculated_correctly test:bat::diff::tests::diff_is_calculated_correctly
+E src/diff.rs:227 diff_is_calculated_in_cone_sparse_checkout test:bat::diff::tests::diff_is_calculated_in_cone_sparse_checkout
+E src/diff.rs:251 filter_from_repository_config_is_not_executed test:bat::diff::tests::filter_from_repository_config_is_not_executed
+E src/diff.rs:267 faulty_git_version_does_not_panic test:bat::diff::tests::faulty_git_version_does_not_panic
+E src/error.rs:43 from trait-impl:From::from for Error
+E src/error.rs:49 from trait-impl:From::from for Error
+E src/error.rs:60 paint_prefix export:bat::error::paint_prefix
+E src/error.rs:76 default_error_handler export:bat::error::default_error_handler
+E src/input.rs:34 new export:bat::input::InputDescription::new
+E src/input.rs:43 set_kind export:bat::input::InputDescription::set_kind
+E src/input.rs:47 set_summary export:bat::input::InputDescription::set_summary
+E src/input.rs:51 set_title export:bat::input::InputDescription::set_title
+E src/input.rs:55 title export:bat::input::InputDescription::title
+E src/input.rs:62 kind export:bat::input::InputDescription::kind
+E src/input.rs:66 summary export:bat::input::InputDescription::summary
+E src/input.rs:131 ordinary_file export:bat::input::Input::ordinary_file
+E src/input.rs:149 stdin export:bat::input::Input::stdin
+E src/input.rs:158 from_reader export:bat::input::Input::from_reader
+E src/input.rs:167 is_stdin export:bat::input::Input::is_stdin
+E src/input.rs:171 with_name export:bat::input::Input::with_name
+E src/input.rs:184 description export:bat::input::Input::description
+E src/input.rs:188 description_mut export:bat::input::Input::description_mut
+E src/input.rs:393 basic test:bat::input::basic
+E src/input.rs:422 zip_magic_headers_are_treated_as_binary test:bat::input::zip_magic_headers_are_treated_as_binary
+E src/input.rs:430 non_zip_pk_prefix_is_not_treated_as_binary test:bat::input::non_zip_pk_prefix_is_not_treated_as_binary
+E src/input.rs:438 binary_detection_scans_beyond_first_line_and_preserves_input test:bat::input::binary_detection_scans_beyond_first_line_and_preserves_input
+E src/input.rs:460 input_detection_inspects_the_first_line_when_the_buffer_is_small test:bat::input::input_detection_inspects_the_first_line_when_the_buffer_is_small
+E src/input.rs:472 input_detection_does_not_read_twice test:bat::input::input_detection_does_not_read_twice
+E src/input.rs:476 read trait-impl:Read::read for OneRead
+E src/input.rs:497 input_open_returns_initial_read_errors test:bat::input::input_open_returns_initial_read_errors
+E src/input.rs:501 read trait-impl:Read::read for FailingRead
+E src/input.rs:518 utf16le test:bat::input::utf16le
+E src/input.rs:547 unbuffered_returns_partial_data test:bat::input::unbuffered_returns_partial_data
+E src/input.rs:577 unbuffered_returns_complete_lines test:bat::input::unbuffered_returns_complete_lines
+E src/input.rs:607 unbuffered_eof_handling test:bat::input::unbuffered_eof_handling
+E src/input.rs:630 utf16_newlines_are_code_unit_aligned test:bat::input::utf16_newlines_are_code_unit_aligned
+E src/input.rs:663 utf16le_issue3367 test:bat::input::utf16le_issue3367
+E src/less.rs:41 test_parse_less_version_487 test:bat::less::test_parse_less_version_487
+E src/less.rs:54 test_parse_less_version_529 test:bat::less::test_parse_less_version_529
+E src/less.rs:67 test_parse_less_version_551 test:bat::less::test_parse_less_version_551
+E src/less.rs:80 test_parse_less_version_581_2 test:bat::less::test_parse_less_version_581_2
+E src/less.rs:93 test_parse_less_version_wrong_program test:bat::less::test_parse_less_version_wrong_program
+E src/less.rs:101 test_parse_less_version_busybox test:bat::less::test_parse_less_version_busybox
+E src/less.rs:126 test_parse_less_version_invalid_utf_8 test:bat::less::test_parse_less_version_invalid_utf_8
+E src/line_range.rs:20 default trait-impl:Default::default for LineRange
+E src/line_range.rs:29 new export:bat::line_range::LineRange::new
+E src/line_range.rs:36 from export:bat::line_range::LineRange::from
+E src/line_range.rs:195 test_parse_full test:bat::line_range::test_parse_full
+E src/line_range.rs:202 test_parse_partial_min test:bat::line_range::test_parse_partial_min
+E src/line_range.rs:209 test_parse_partial_relative_negative_from_back test:bat::line_range::test_parse_partial_relative_negative_from_back
+E src/line_range.rs:216 test_parse_relative_negative_from_back_partial test:bat::line_range::test_parse_relative_negative_from_back_partial
+E src/line_range.rs:223 test_parse_partial_max test:bat::line_range::test_parse_partial_max
+E src/line_range.rs:230 test_parse_single test:bat::line_range::test_parse_single
+E src/line_range.rs:237 test_parse_fail test:bat::line_range::test_parse_fail
+E src/line_range.rs:252 test_parse_plus test:bat::line_range::test_parse_plus
+E src/line_range.rs:259 test_parse_plus_overflow test:bat::line_range::test_parse_plus_overflow
+E src/line_range.rs:266 test_parse_plus_fail test:bat::line_range::test_parse_plus_fail
+E src/line_range.rs:276 test_parse_minus_success test:bat::line_range::test_parse_minus_success
+E src/line_range.rs:283 test_parse_minus_edge_cases_success test:bat::line_range::test_parse_minus_edge_cases_success
+E src/line_range.rs:296 test_parse_minus_fail test:bat::line_range::test_parse_minus_fail
+E src/line_range.rs:306 test_parse_context_single_line test:bat::line_range::test_parse_context_single_line
+E src/line_range.rs:313 test_parse_context_range test:bat::line_range::test_parse_context_range
+E src/line_range.rs:325 test_parse_context_edge_cases test:bat::line_range::test_parse_context_edge_cases
+E src/line_range.rs:343 test_parse_context_fail test:bat::line_range::test_parse_context_fail
+E src/line_range.rs:389 none export:bat::line_range::LineRanges::none
+E src/line_range.rs:393 all export:bat::line_range::LineRanges::all
+E src/line_range.rs:397 from export:bat::line_range::LineRanges::from
+E src/line_range.rs:457 default trait-impl:Default::default for LineRanges
+E src/line_range.rs:466 default trait-impl:Default::default for HighlightedLineRanges
+E src/line_range.rs:477 test_ranges_simple test:bat::line_range::test_ranges_simple
+E src/line_range.rs:495 test_ranges_advanced test:bat::line_range::test_ranges_advanced
+E src/line_range.rs:529 test_ranges_open_low test:bat::line_range::test_ranges_open_low
+E src/line_range.rs:551 test_ranges_open_high test:bat::line_range::test_ranges_open_high
+E src/line_range.rs:589 test_ranges_open_up_to_3_from_end test:bat::line_range::test_ranges_open_up_to_3_from_end
+E src/line_range.rs:630 test_ranges_multiple_negative_from_back test:bat::line_range::test_ranges_multiple_negative_from_back
+E src/line_range.rs:667 test_ranges_3_from_back_up_to_end test:bat::line_range::test_ranges_3_from_back_up_to_end
+E src/line_range.rs:705 test_ranges_multiple_negative_offsets_to_end test:bat::line_range::test_ranges_multiple_negative_offsets_to_end
+E src/line_range.rs:726 test_ranges_absolute_bound_and_offset test:bat::line_range::test_ranges_absolute_bound_and_offset
+E src/line_range.rs:751 test_ranges_all test:bat::line_range::test_ranges_all
+E src/line_range.rs:761 test_ranges_none test:bat::line_range::test_ranges_none
+E src/output.rs:51 fmt trait-impl:Debug::fmt for BuiltinPager
+E src/output.rs:77 from_mode export:bat::output::OutputType::from_mode
+E src/output.rs:217 handle export:bat::output::OutputType::handle
+E src/output.rs:235 drop trait-impl:Drop::drop for OutputType
+E src/output.rs:256 write_fmt export:bat::output::OutputHandle::write_fmt
+E src/output.rs:263 flush export:bat::output::OutputHandle::flush
+E src/pager.rs:193 split_command_windows_keeps_backslashes test:bat::pager::tests::split_command_windows_keeps_backslashes
+E src/pager.rs:215 split_command_windows_rejects_unclosed_quote test:bat::pager::tests::split_command_windows_rejects_unclosed_quote
+E src/preprocessor.rs:317 sanitize_for_terminal export:bat::sanitize_for_terminal
+E src/preprocessor.rs:389 test_try_parse_utf8_char test:bat::preprocessor::test_try_parse_utf8_char
+E src/preprocessor.rs:433 test_strip_ansi test:bat::preprocessor::test_strip_ansi
+E src/preprocessor.rs:444 test_strip_ansi_8bit_c1_introducers test:bat::preprocessor::test_strip_ansi_8bit_c1_introducers
+E src/preprocessor.rs:451 test_strip_ansi_single_char_esc test:bat::preprocessor::test_strip_ansi_single_char_esc
+E src/preprocessor.rs:460 test_strip_ansi_preserves_control_bytes test:bat::preprocessor::test_strip_ansi_preserves_control_bytes
+E src/preprocessor.rs:467 test_sanitize_substitutes_dangerous_bytes test:bat::preprocessor::test_sanitize_substitutes_dangerous_bytes
+E src/preprocessor.rs:481 test_sanitize_substitutes_bidi_and_zero_width test:bat::preprocessor::test_sanitize_substitutes_bidi_and_zero_width
+E src/preprocessor.rs:497 test_sanitize_substitutes_every_bidi_control test:bat::preprocessor::test_sanitize_substitutes_every_bidi_control
+E src/preprocessor.rs:515 test_sanitize_preserves_arabic_sharing_the_alm_lead_byte test:bat::preprocessor::test_sanitize_preserves_arabic_sharing_the_alm_lead_byte
+E src/preprocessor.rs:525 test_sanitize_preserves_legitimate_bytes test:bat::preprocessor::test_sanitize_preserves_legitimate_bytes
+E src/preprocessor.rs:541 test_sanitize_keeps_escape_sequence_text test:bat::preprocessor::test_sanitize_keeps_escape_sequence_text
+E src/preprocessor.rs:556 test_strip_overstrike test:bat::preprocessor::test_strip_overstrike
+E src/preprocessor.rs:577 test_sanitize_for_terminal_passthrough test:bat::preprocessor::test_sanitize_for_terminal_passthrough
+E src/preprocessor.rs:590 test_sanitize_for_terminal_c0_controls test:bat::preprocessor::test_sanitize_for_terminal_c0_controls
+E src/preprocessor.rs:605 test_sanitize_for_terminal_idempotent_on_sanitized test:bat::preprocessor::test_sanitize_for_terminal_idempotent_on_sanitized
+E src/pretty_printer.rs:49 new export:bat::PrettyPrinter::new
+E src/pretty_printer.rs:68 input export:bat::PrettyPrinter::input
+E src/pretty_printer.rs:74 inputs export:bat::PrettyPrinter::inputs
+E src/pretty_printer.rs:82 input_file export:bat::PrettyPrinter::input_file
+E src/pretty_printer.rs:87 input_files export:bat::PrettyPrinter::input_files
+E src/pretty_printer.rs:96 input_stdin export:bat::PrettyPrinter::input_stdin
+E src/pretty_printer.rs:102 input_from_bytes export:bat::PrettyPrinter::input_from_bytes
+E src/pretty_printer.rs:107 input_from_reader export:bat::PrettyPrinter::input_from_reader
+E src/pretty_printer.rs:113 language export:bat::PrettyPrinter::language
+E src/pretty_printer.rs:119 term_width export:bat::PrettyPrinter::term_width
+E src/pretty_printer.rs:125 tab_width export:bat::PrettyPrinter::tab_width
+E src/pretty_printer.rs:131 colored_output export:bat::PrettyPrinter::colored_output
+E src/pretty_printer.rs:137 true_color export:bat::PrettyPrinter::true_color
+E src/pretty_printer.rs:143 header export:bat::PrettyPrinter::header
+E src/pretty_printer.rs:149 line_numbers export:bat::PrettyPrinter::line_numbers
+E src/pretty_printer.rs:155 grid export:bat::PrettyPrinter::grid
+E src/pretty_printer.rs:161 rule export:bat::PrettyPrinter::rule
+E src/pretty_printer.rs:169 vcs_modification_markers export:bat::PrettyPrinter::vcs_modification_markers
+E src/pretty_printer.rs:175 show_nonprintable export:bat::PrettyPrinter::show_nonprintable
+E src/pretty_printer.rs:181 snip export:bat::PrettyPrinter::snip
+E src/pretty_printer.rs:190 strip_ansi export:bat::PrettyPrinter::strip_ansi
+E src/pretty_printer.rs:198 sanitize export:bat::PrettyPrinter::sanitize
+E src/pretty_printer.rs:204 wrapping_mode export:bat::PrettyPrinter::wrapping_mode
+E src/pretty_printer.rs:210 use_italics export:bat::PrettyPrinter::use_italics
+E src/pretty_printer.rs:217 paging_mode export:bat::PrettyPrinter::paging_mode
+E src/pretty_printer.rs:224 pager export:bat::PrettyPrinter::pager
+E src/pretty_printer.rs:230 line_ranges export:bat::PrettyPrinter::line_ranges
+E src/pretty_printer.rs:238 highlight export:bat::PrettyPrinter::highlight
+E src/pretty_printer.rs:246 highlight_range export:bat::PrettyPrinter::highlight_range
+E src/pretty_printer.rs:252 squeeze_empty_lines export:bat::PrettyPrinter::squeeze_empty_lines
+E src/pretty_printer.rs:260 theme export:bat::PrettyPrinter::theme
+E src/pretty_printer.rs:266 syntax_mapping export:bat::PrettyPrinter::syntax_mapping
+E src/pretty_printer.rs:271 themes export:bat::PrettyPrinter::themes
+E src/pretty_printer.rs:275 syntaxes export:bat::PrettyPrinter::syntaxes
+E src/pretty_printer.rs:292 print export:bat::PrettyPrinter::print
+E src/pretty_printer.rs:297 print_with_writer export:bat::PrettyPrinter::print_with_writer
+E src/pretty_printer.rs:348 default trait-impl:Default::default for PrettyPrinter
+E src/pretty_printer.rs:360 from_reader export:bat::Input::from_reader
+E src/pretty_printer.rs:365 from_file export:bat::Input::from_file
+E src/pretty_printer.rs:370 from_bytes export:bat::Input::from_bytes
+E src/pretty_printer.rs:375 from_stdin export:bat::Input::from_stdin
+E src/pretty_printer.rs:381 name export:bat::Input::name
+E src/pretty_printer.rs:387 kind export:bat::Input::kind
+E src/pretty_printer.rs:397 title export:bat::Input::title
+E src/pretty_printer.rs:404 from trait-impl:From::from for Input
+E src/pretty_printer.rs:410 from trait-impl:From::from for Input
+E src/style.rs:25 components export:bat::style::StyleComponent::components
+E src/style.rs:68 from_str trait-impl:FromStr::from_str for StyleComponent
+E src/style.rs:92 new export:bat::style::StyleComponents::new
+E src/style.rs:97 changes export:bat::style::StyleComponents::changes
+E src/style.rs:101 grid export:bat::style::StyleComponents::grid
+E src/style.rs:105 rule export:bat::style::StyleComponents::rule
+E src/style.rs:109 header export:bat::style::StyleComponents::header
+E src/style.rs:113 header_filename export:bat::style::StyleComponents::header_filename
+E src/style.rs:117 header_filesize export:bat::style::StyleComponents::header_filesize
+E src/style.rs:121 numbers export:bat::style::StyleComponents::numbers
+E src/style.rs:125 snip export:bat::style::StyleComponents::snip
+E src/style.rs:129 plain export:bat::style::StyleComponents::plain
+E src/style.rs:133 insert export:bat::style::StyleComponents::insert
+E src/style.rs:137 clear export:bat::style::StyleComponents::clear
+E src/style.rs:195 to_components export:bat::style::StyleComponentList::to_components
+E src/style.rs:217 default trait-impl:Default::default for StyleComponentList
+E src/style.rs:225 from_str trait-impl:FromStr::from_str for StyleComponentList
+E src/style.rs:246 style_component_list_parse test:bat::style::test::style_component_list_parse
+E src/style.rs:266 style_component_list_to_components test:bat::style::test::style_component_list_to_components
+E src/style.rs:279 style_component_list_to_components_removes_negated test:bat::style::test::style_component_list_to_components_removes_negated
+E src/style.rs:292 style_component_list_to_components_expands_subcomponents test:bat::style::test::style_component_list_to_components_expands_subcomponents
+E src/style.rs:305 style_component_list_expand_negates_subcomponents test:bat::style::test::style_component_list_expand_negates_subcomponents
+E src/style.rs:315 style_component_list_to_components_precedence_overrides_previous_lists test:bat::style::test::style_component_list_to_components_precedence_overrides_previous_lists
+E src/style.rs:331 style_component_list_to_components_precedence_merges_previous_lists test:bat::style::test::style_component_list_to_components_precedence_merges_previous_lists
+E src/style.rs:348 style_component_list_default_builds_on_auto test:bat::style::test::style_component_list_default_builds_on_auto
+E src/syntax_mapping/ignored_suffixes.rs:13 default trait-impl:Default::default for IgnoredSuffixes
+E src/syntax_mapping/ignored_suffixes.rs:72 internal_suffixes test:bat::syntax_mapping::ignored_suffixes::internal_suffixes
+E src/syntax_mapping/ignored_suffixes.rs:92 external_suffixes test:bat::syntax_mapping::ignored_suffixes::external_suffixes
+E src/syntax_mapping.rs:111 drop trait-impl:Drop::drop for SyntaxMapping
+E src/syntax_mapping.rs:118 new export:bat::SyntaxMapping::new
+E src/syntax_mapping.rs:128 start_offload_build_all export:bat::SyntaxMapping::start_offload_build_all
+E src/syntax_mapping.rs:145 insert export:bat::SyntaxMapping::insert
+E src/syntax_mapping.rs:152 insert_case_sensitive export:bat::SyntaxMapping::insert_case_sensitive
+E src/syntax_mapping.rs:165 all_mappings export:bat::SyntaxMapping::all_mappings
+E src/syntax_mapping.rs:188 builtin_mappings export:bat::SyntaxMapping::builtin_mappings
+E src/syntax_mapping.rs:199 all_mapping_patterns export:bat::SyntaxMapping::all_mapping_patterns
+E src/syntax_mapping.rs:213 custom_mappings export:bat::SyntaxMapping::custom_mappings
+E src/syntax_mapping.rs:217 get_syntax_for export:bat::SyntaxMapping::get_syntax_for
+E src/syntax_mapping.rs:325 insert_ignored_suffix export:bat::SyntaxMapping::insert_ignored_suffix
+E src/syntax_mapping.rs:335 builtin_mappings_work test:bat::syntax_mapping::tests::builtin_mappings_work
+E src/syntax_mapping.rs:345 builtin_mappings_map_clang_tooling_config_to_yaml test:bat::syntax_mapping::tests::builtin_mappings_map_clang_tooling_config_to_yaml
+E src/syntax_mapping.rs:359 builtin_mappings_map_extensionless_linter_configs_to_yaml test:bat::syntax_mapping::tests::builtin_mappings_map_extensionless_linter_configs_to_yaml
+E src/syntax_mapping.rs:379 builtin_mappings_map_json_lockfiles_to_json test:bat::syntax_mapping::tests::builtin_mappings_map_json_lockfiles_to_json
+E src/syntax_mapping.rs:394 builtin_mapping_for_grub_defaults test:bat::syntax_mapping::tests::builtin_mapping_for_grub_defaults
+E src/syntax_mapping.rs:407 builtin_mappings_map_python_tool_configs_to_ini test:bat::syntax_mapping::tests::builtin_mappings_map_python_tool_configs_to_ini
+E src/syntax_mapping.rs:426 builtin_mappings_map_dot_ignore_to_git_ignore test:bat::syntax_mapping::tests::builtin_mappings_map_dot_ignore_to_git_ignore
+E src/syntax_mapping.rs:445 all_mapping_patterns_matches_all_mappings test:bat::syntax_mapping::tests::all_mapping_patterns_matches_all_mappings
+E src/syntax_mapping.rs:460 all_fixed_builtin_mappings_can_compile test:bat::syntax_mapping::tests::all_fixed_builtin_mappings_can_compile
+E src/syntax_mapping.rs:469 builtin_mappings_matcher_only_compile_once test:bat::syntax_mapping::tests::builtin_mappings_matcher_only_compile_once
+E src/syntax_mapping.rs:486 custom_mappings_work test:bat::syntax_mapping::tests::custom_mappings_work
+E src/syntax_mapping.rs:534 custom_mappings_with_ignored_suffix_preserve_paths test:bat::syntax_mapping::tests::custom_mappings_with_ignored_suffix_preserve_paths
+E src/syntax_mapping.rs:558 custom_mappings_with_ignored_suffix_preserve_precedence test:bat::syntax_mapping::tests::custom_mappings_with_ignored_suffix_preserve_precedence
+E src/syntax_mapping.rs:577 custom_mappings_with_empty_stripped_filename test:bat::syntax_mapping::tests::custom_mappings_with_empty_stripped_filename
+E src/syntax_mapping.rs:605 custom_mappings_override_builtin test:bat::syntax_mapping::tests::custom_mappings_override_builtin
+E src/syntax_mapping.rs:621 custom_mappings_precedence test:bat::syntax_mapping::tests::custom_mappings_precedence
+E src/syntax_mapping.rs:635 case_sensitive_custom_mappings_work test:bat::syntax_mapping::tests::case_sensitive_custom_mappings_work
+E src/syntax_mapping.rs:651 builtin_mappings_build_is_case_sensitive test:bat::syntax_mapping::tests::builtin_mappings_build_is_case_sensitive
+E src/syntax_mapping.rs:672 fast_builtin_matcher_matches_globset_exactly test:bat::syntax_mapping::tests::fast_builtin_matcher_matches_globset_exactly
+E src/syntax_mapping.rs:808 fast_builtin_matcher_skips_unrelated_paths_without_glob_fallback test:bat::syntax_mapping::tests::fast_builtin_matcher_skips_unrelated_paths_without_glob_fallback
+E src/theme.rs:24 theme export:bat::theme::theme
+E src/theme.rs:30 default_theme export:bat::theme::default_theme
+E src/theme.rs:38 color_scheme export:bat::theme::color_scheme
+E src/theme.rs:80 default trait-impl:Default::default for ThemePreference
+E src/theme.rs:87 new export:bat::theme::ThemePreference::new
+E src/theme.rs:104 from_str trait-impl:FromStr::from_str for ThemePreference
+E src/theme.rs:110 fmt trait-impl:Display::fmt for ThemePreference
+E src/theme.rs:138 new export:bat::theme::ThemeName::new
+E src/theme.rs:151 from_str trait-impl:FromStr::from_str for ThemeName
+E src/theme.rs:157 fmt trait-impl:Display::fmt for ThemeName
+E src/theme.rs:196 fmt trait-impl:Display::fmt for ThemeResult
+E src/theme.rs:328 not_called_for_dark_or_light test:bat::theme::tests::color_scheme_detection::not_called_for_dark_or_light
+E src/theme.rs:341 called_for_always test:bat::theme::tests::color_scheme_detection::called_for_always
+E src/theme.rs:357 called_for_auto_if_should_detect test:bat::theme::tests::color_scheme_detection::called_for_auto_if_should_detect
+E src/theme.rs:364 not_called_for_auto_if_not_should_detect test:bat::theme::tests::color_scheme_detection::not_called_for_auto_if_not_should_detect
+E src/theme.rs:375 theme_is_preferred_over_light_or_dark_themes test:bat::theme::tests::precedence::theme_is_preferred_over_light_or_dark_themes
+E src/theme.rs:395 detector_is_not_called_if_theme_is_present test:bat::theme::tests::precedence::detector_is_not_called_if_theme_is_present
+E src/theme.rs:410 default_dark_if_unable_to_detect_color_scheme test:bat::theme::tests::default_theme::default_dark_if_unable_to_detect_color_scheme
+E src/theme.rs:421 default_dark_if_requested_explicitly_through_theme test:bat::theme::tests::default_theme::default_dark_if_requested_explicitly_through_theme
+E src/theme.rs:436 varies_depending_on_color_scheme test:bat::theme::tests::default_theme::varies_depending_on_color_scheme
+E src/theme.rs:460 chooses_default_theme_if_unknown test:bat::theme::tests::choosing::chooses_default_theme_if_unknown
+E src/theme.rs:474 chooses_dark_theme_if_dark_or_unknown test:bat::theme::tests::choosing::chooses_dark_theme_if_dark_or_unknown
+E src/theme.rs:485 chooses_light_theme_if_light test:bat::theme::tests::choosing::chooses_light_theme_if_light
+E src/theme.rs:500 values_roundtrip_via_display test:bat::theme::tests::theme_preference::values_roundtrip_via_display
+E src/vscreen.rs:41 fmt trait-impl:Display::fmt for AnsiStyle
+E src/vscreen.rs:364 fmt trait-impl:Display::fmt for Attributes
+E src/vscreen.rs:481 next trait-impl:Iterator::next for OffsetCharIndices
+E src/vscreen.rs:736 next trait-impl:Iterator::next for EscapeSequenceOffsetsIterator
+E src/vscreen.rs:786 next trait-impl:Iterator::next for EscapeSequenceIterator
+E src/vscreen.rs:871 test_escape_sequence_offsets_iterator_parses_text test:bat::vscreen::tests::test_escape_sequence_offsets_iterator_parses_text
+E src/vscreen.rs:880 test_escape_sequence_offsets_iterator_parses_text_stops_at_esc test:bat::vscreen::tests::test_escape_sequence_offsets_iterator_parses_text_stops_at_esc
+E src/vscreen.rs:889 test_escape_sequence_offsets_iterator_parses_osc_with_bel test:bat::vscreen::tests::test_escape_sequence_offsets_iterator_parses_osc_with_bel
+E src/vscreen.rs:903 test_escape_sequence_offsets_iterator_parses_osc_with_st test:bat::vscreen::tests::test_escape_sequence_offsets_iterator_parses_osc_with_st
+E src/vscreen.rs:917 test_escape_sequence_offsets_iterator_parses_osc_thats_broken test:bat::vscreen::tests::test_escape_sequence_offsets_iterator_parses_osc_thats_broken
+E src/vscreen.rs:931 test_escape_sequence_offsets_iterator_parses_8bit_csi test:bat::vscreen::tests::test_escape_sequence_offsets_iterator_parses_8bit_csi
+E src/vscreen.rs:947 test_escape_sequence_offsets_iterator_parses_8bit_osc_with_8bit_st test:bat::vscreen::tests::test_escape_sequence_offsets_iterator_parses_8bit_osc_with_8bit_st
+E src/vscreen.rs:962 test_escape_sequence_offsets_iterator_parses_7bit_dcs_consumes_body test:bat::vscreen::tests::test_escape_sequence_offsets_iterator_parses_7bit_dcs_consumes_body
+E src/vscreen.rs:976 test_escape_sequence_offsets_iterator_8bit_dcs_consumes_body test:bat::vscreen::tests::test_escape_sequence_offsets_iterator_8bit_dcs_consumes_body
+E src/vscreen.rs:989 test_escape_sequence_offsets_iterator_truncated_dcs_consumes_to_eof test:bat::vscreen::tests::test_escape_sequence_offsets_iterator_truncated_dcs_consumes_to_eof
+E src/vscreen.rs:1004 test_escape_sequence_offsets_iterator_parses_csi test:bat::vscreen::tests::test_escape_sequence_offsets_iterator_parses_csi
+E src/vscreen.rs:1019 test_escape_sequence_offsets_iterator_parses_csi_with_parameters test:bat::vscreen::tests::test_escape_sequence_offsets_iterator_parses_csi_with_parameters
+E src/vscreen.rs:1034 test_escape_sequence_offsets_iterator_parses_csi_with_intermediates test:bat::vscreen::tests::test_escape_sequence_offsets_iterator_parses_csi_with_intermediates
+E src/vscreen.rs:1049 test_escape_sequence_offsets_iterator_parses_csi_with_parameters_and_intermediates test:bat::vscreen::tests::test_escape_sequence_offsets_iterator_parses_csi_with_parameters_and_intermediates
+E src/vscreen.rs:1064 test_escape_sequence_offsets_iterator_parses_csi_thats_broken test:bat::vscreen::tests::test_escape_sequence_offsets_iterator_parses_csi_thats_broken
+E src/vscreen.rs:1103 test_escape_sequence_offsets_iterator_parses_nf test:bat::vscreen::tests::test_escape_sequence_offsets_iterator_parses_nf
+E src/vscreen.rs:1116 test_escape_sequence_offsets_iterator_parses_nf_thats_broken test:bat::vscreen::tests::test_escape_sequence_offsets_iterator_parses_nf_thats_broken
+E src/vscreen.rs:1129 test_escape_sequence_offsets_iterator_iterates test:bat::vscreen::tests::test_escape_sequence_offsets_iterator_iterates
+E src/vscreen.rs:1166 test_escape_sequence_iterator_iterates test:bat::vscreen::tests::test_escape_sequence_iterator_iterates
+E src/vscreen.rs:1205 test_sgr_attributes_do_not_leak_into_wrong_field test:bat::vscreen::tests::test_sgr_attributes_do_not_leak_into_wrong_field
+E src/vscreen.rs:1239 test_sgr_strike_is_tracked_and_cleared test:bat::vscreen::tests::test_sgr_strike_is_tracked_and_cleared
+E src/vscreen.rs:1262 test_has_ansi_introducer test:bat::vscreen::tests::test_has_ansi_introducer
+E src/vscreen.rs:1277 test_sgr_reverse_is_tracked_and_cleared test:bat::vscreen::tests::test_sgr_reverse_is_tracked_and_cleared
+E src/vscreen.rs:1300 test_sgr_blink_is_tracked_and_cleared test:bat::vscreen::tests::test_sgr_blink_is_tracked_and_cleared
+E src/vscreen.rs:1326 test_sgr_conceal_is_tracked_and_cleared test:bat::vscreen::tests::test_sgr_conceal_is_tracked_and_cleared
+E src/vscreen.rs:1349 test_sgr_overline_is_tracked_and_cleared test:bat::vscreen::tests::test_sgr_overline_is_tracked_and_cleared
+E src/vscreen.rs:1372 test_sgr_reset_clears_blink_conceal_and_overline test:bat::vscreen::tests::test_sgr_reset_clears_blink_conceal_and_overline
+E src/vscreen.rs:1398 test_sgr_colon_form_does_not_reset_attributes test:bat::vscreen::tests::test_sgr_colon_form_does_not_reset_attributes
+E src/vscreen.rs:1426 test_sgr_colon_form_underline_off_and_color test:bat::vscreen::tests::test_sgr_colon_form_underline_off_and_color
+E src/vscreen.rs:1470 test_sgr_colon_form_unknown_code_is_ignored test:bat::vscreen::tests::test_sgr_colon_form_unknown_code_is_ignored
+E src/vscreen.rs:1492 test_sgr_colon_form_survives_the_real_parser test:bat::vscreen::tests::test_sgr_colon_form_survives_the_real_parser
+E src/vscreen.rs:1503 test_osc8_hyperlink_is_tracked_and_closed test:bat::vscreen::tests::test_osc8_hyperlink_is_tracked_and_closed
+E src/wrapping.rs:10 default trait-impl:Default::default for WrappingMode
+E tests/assets.rs:7 all_themes_are_present test:assets::all_themes_are_present
+E tests/github-actions.rs:2 all_jobs_not_missing_any_jobs test:github_actions::all_jobs_not_missing_any_jobs
+E tests/integration_tests.rs:70 basic test:integration_tests::basic
+E tests/integration_tests.rs:80 stdin test:integration_tests::stdin
+E tests/integration_tests.rs:120 auxiliary_output_does_not_panic_on_closed_stdout test:integration_tests::auxiliary_output_does_not_panic_on_closed_stdout
+E tests/integration_tests.rs:143 completion_does_not_panic_on_closed_stdout test:integration_tests::completion_does_not_panic_on_closed_stdout
+E tests/integration_tests.rs:150 unknown_map_syntax_is_rejected_without_highlighting test:integration_tests::unknown_map_syntax_is_rejected_without_highlighting
+E tests/integration_tests.rs:168 known_map_syntax_still_applies test:integration_tests::known_map_syntax_still_applies
+E tests/integration_tests.rs:181 piped_output_rejects_unknown_language test:integration_tests::piped_output_rejects_unknown_language
+E tests/integration_tests.rs:192 piped_output_rejects_unknown_language_with_empty_input test:integration_tests::piped_output_rejects_unknown_language_with_empty_input
+E tests/integration_tests.rs:203 piped_output_with_language_preserves_input test:integration_tests::piped_output_with_language_preserves_input
+E tests/integration_tests.rs:218 piped_output_without_language_does_not_load_syntaxes test:integration_tests::piped_output_without_language_does_not_load_syntaxes
+E tests/integration_tests.rs:249 concatenate test:integration_tests::concatenate
+E tests/integration_tests.rs:259 concatenate_stdin test:integration_tests::concatenate_stdin
+E tests/integration_tests.rs:271 concatenate_empty_first test:integration_tests::concatenate_empty_first
+E tests/integration_tests.rs:281 concatenate_empty_last test:integration_tests::concatenate_empty_last
+E tests/integration_tests.rs:291 concatenate_empty_both test:integration_tests::concatenate_empty_both
+E tests/integration_tests.rs:301 concatenate_empty_between test:integration_tests::concatenate_empty_between
+E tests/integration_tests.rs:312 concatenate_empty_first_and_last test:integration_tests::concatenate_empty_first_and_last
+E tests/integration_tests.rs:323 concatenate_single_line test:integration_tests::concatenate_single_line
+E tests/integration_tests.rs:333 concatenate_single_line_empty test:integration_tests::concatenate_single_line_empty
+E tests/integration_tests.rs:344 line_numbers test:integration_tests::line_numbers
+E tests/integration_tests.rs:356 line_numbers_from_cli_in_loop_through_mode test:integration_tests::line_numbers_from_cli_in_loop_through_mode
+E tests/integration_tests.rs:366 style_from_env_var_ignored_and_line_numbers_from_cli_in_loop_through_mode test:integration_tests::style_from_env_var_ignored_and_line_numbers_from_cli_in_loop_through_mode
+E tests/integration_tests.rs:378 numbers_ignored_from_cli_when_followed_by_plain_in_loop_through_mode test:integration_tests::numbers_ignored_from_cli_when_followed_by_plain_in_loop_through_mode
+E tests/integration_tests.rs:391 numbers_honored_from_cli_when_preceeded_by_plain_in_loop_through_mode test:integration_tests::numbers_honored_from_cli_when_preceeded_by_plain_in_loop_through_mode
+E tests/integration_tests.rs:402 repeated_combined_flags_use_last_number_or_plain_flag test:integration_tests::repeated_combined_flags_use_last_number_or_plain_flag
+E tests/integration_tests.rs:439 option_terminator_keeps_filename_from_number_flags test:integration_tests::option_terminator_keeps_filename_from_number_flags
+E tests/integration_tests.rs:452 attached_short_option_values_are_not_treated_as_flags test:integration_tests::attached_short_option_values_are_not_treated_as_flags
+E tests/integration_tests.rs:467 number_nonblank_style test:integration_tests::number_nonblank_style
+E tests/integration_tests.rs:478 number_nonblank_utf16 test:integration_tests::number_nonblank_utf16
+E tests/integration_tests.rs:519 number_nonblank_from_cli_in_loop_through_mode test:integration_tests::number_nonblank_from_cli_in_loop_through_mode
+E tests/integration_tests.rs:529 number_nonblank_takes_precedence_over_number test:integration_tests::number_nonblank_takes_precedence_over_number
+E tests/integration_tests.rs:550 number_nonblank_ignored_when_followed_by_plain test:integration_tests::number_nonblank_ignored_when_followed_by_plain
+E tests/integration_tests.rs:561 number_nonblank_line_range_uses_file_line_numbers test:integration_tests::number_nonblank_line_range_uses_file_line_numbers
+E tests/integration_tests.rs:574 number_nonblank_skips_blank_utf16_lines test:integration_tests::number_nonblank_skips_blank_utf16_lines
+E tests/integration_tests.rs:619 number_nonblank_show_all_skips_blank_lines test:integration_tests::number_nonblank_show_all_skips_blank_lines
+E tests/integration_tests.rs:641 number_nonblank_highlight_line_uses_file_line_numbers test:integration_tests::number_nonblank_highlight_line_uses_file_line_numbers
+E tests/integration_tests.rs:657 piped_output_with_number_nonblank_flag test:integration_tests::piped_output_with_number_nonblank_flag
+E tests/integration_tests.rs:667 line_range_2_3 test:integration_tests::line_range_2_3
+E tests/integration_tests.rs:677 line_range_up_to_2_from_back test:integration_tests::line_range_up_to_2_from_back
+E tests/integration_tests.rs:687 line_range_up_to_2_from_back_single_line_is_empty test:integration_tests::line_range_up_to_2_from_back_single_line_is_empty
+E tests/integration_tests.rs:697 highlight_line_offset_from_end test:integration_tests::highlight_line_offset_from_end
+E tests/integration_tests.rs:722 line_range_from_back_last_two test:integration_tests::line_range_from_back_last_two
+E tests/integration_tests.rs:732 line_range_from_back_last_two_single_line_eq_sep test:integration_tests::line_range_from_back_last_two_single_line_eq_sep
+E tests/integration_tests.rs:742 line_range_from_back_last_two_single_line_no_sep test:integration_tests::line_range_from_back_last_two_single_line_no_sep
+E tests/integration_tests.rs:753 line_range_first_two test:integration_tests::line_range_first_two
+E tests/integration_tests.rs:763 line_range_last_3 test:integration_tests::line_range_last_3
+E tests/integration_tests.rs:773 line_range_multiple test:integration_tests::line_range_multiple
+E tests/integration_tests.rs:784 snip_at_terminal_width_one_does_not_panic test:integration_tests::snip_at_terminal_width_one_does_not_panic
+E tests/integration_tests.rs:797 wide_char_at_terminal_width_one_with_background_does_not_panic test:integration_tests::wide_char_at_terminal_width_one_with_background_does_not_panic
+E tests/integration_tests.rs:812 line_range_multiple_with_context test:integration_tests::line_range_multiple_with_context
+E tests/integration_tests.rs:823 line_range_context_around_single_line test:integration_tests::line_range_context_around_single_line
+E tests/integration_tests.rs:833 line_range_context_around_single_line_minimal test:integration_tests::line_range_context_around_single_line_minimal
+E tests/integration_tests.rs:843 line_range_context_around_range test:integration_tests::line_range_context_around_range
+E tests/integration_tests.rs:853 line_range_context_at_file_boundaries test:integration_tests::line_range_context_at_file_boundaries
+E tests/integration_tests.rs:863 line_range_context_at_end_of_file test:integration_tests::line_range_context_at_end_of_file
+E tests/integration_tests.rs:873 line_range_context_zero test:integration_tests::line_range_context_zero
+E tests/integration_tests.rs:883 line_range_context_negative_single_line test:integration_tests::line_range_context_negative_single_line
+E tests/integration_tests.rs:895 line_range_context_negative_range test:integration_tests::line_range_context_negative_range
+E tests/integration_tests.rs:907 line_range_context_non_numeric_single_line test:integration_tests::line_range_context_non_numeric_single_line
+E tests/integration_tests.rs:919 line_range_context_non_numeric_range test:integration_tests::line_range_context_non_numeric_range
+E tests/integration_tests.rs:931 line_range_context_very_large test:integration_tests::line_range_context_very_large
+E tests/integration_tests.rs:943 piped_output_with_implicit_auto_style test:integration_tests::piped_output_with_implicit_auto_style
+E tests/integration_tests.rs:952 piped_output_with_line_number_flag test:integration_tests::piped_output_with_line_number_flag
+E tests/integration_tests.rs:962 piped_output_with_line_numbers_style_flag test:integration_tests::piped_output_with_line_numbers_style_flag
+E tests/integration_tests.rs:972 piped_output_with_line_numbers_with_header_grid_style_flag test:integration_tests::piped_output_with_line_numbers_with_header_grid_style_flag
+E tests/integration_tests.rs:983 piped_output_with_color_always_and_auto_decorations_is_plain test:integration_tests::piped_output_with_color_always_and_auto_decorations_is_plain
+E tests/integration_tests.rs:998 piped_output_with_color_always_ignores_style_decorations_when_auto test:integration_tests::piped_output_with_color_always_ignores_style_decorations_when_auto
+E tests/integration_tests.rs:1011 piped_output_with_color_always_and_always_decorations_keeps_decorations test:integration_tests::piped_output_with_color_always_and_always_decorations_keeps_decorations
+E tests/integration_tests.rs:1022 piped_output_with_auto_style test:integration_tests::piped_output_with_auto_style
+E tests/integration_tests.rs:1033 piped_output_with_default_style_flag test:integration_tests::piped_output_with_default_style_flag
+E tests/integration_tests.rs:1052 repeated_boolean_flag_is_accepted test:integration_tests::repeated_boolean_flag_is_accepted
+E tests/integration_tests.rs:1065 boolean_flag_in_config_and_on_command_line test:integration_tests::boolean_flag_in_config_and_on_command_line
+E tests/integration_tests.rs:1076 repeated_valued_option_is_accepted test:integration_tests::repeated_valued_option_is_accepted
+E tests/integration_tests.rs:1100 valued_option_in_config_can_be_overridden_on_command_line test:integration_tests::valued_option_in_config_can_be_overridden_on_command_line
+E tests/integration_tests.rs:1121 binary_warning_prefix_follows_color_option test:integration_tests::binary_warning_prefix_follows_color_option
+E tests/integration_tests.rs:1142 squeeze_blank test:integration_tests::squeeze_blank
+E tests/integration_tests.rs:1152 squeeze_blank_line_numbers test:integration_tests::squeeze_blank_line_numbers
+E tests/integration_tests.rs:1164 squeeze_limit test:integration_tests::squeeze_limit
+E tests/integration_tests.rs:1183 squeeze_limit_line_numbers test:integration_tests::squeeze_limit_line_numbers
+E tests/integration_tests.rs:1206 list_themes_with_colors test:integration_tests::list_themes_with_colors
+E tests/integration_tests.rs:1222 list_themes_without_colors test:integration_tests::list_themes_without_colors
+E tests/integration_tests.rs:1238 list_themes_to_piped_output test:integration_tests::list_themes_to_piped_output
+E tests/integration_tests.rs:1249 list_languages test:integration_tests::list_languages
+E tests/integration_tests.rs:1267 short_help test:integration_tests::short_help
+E tests/integration_tests.rs:1276 long_help test:integration_tests::long_help
+E tests/integration_tests.rs:1287 short_help_with_highlighting test:integration_tests::short_help_with_highlighting
+E tests/integration_tests.rs:1300 long_help_with_highlighting test:integration_tests::long_help_with_highlighting
+E tests/integration_tests.rs:1313 help_uses_24bit_colors_only_on_truecolor_terminals test:integration_tests::help_uses_24bit_colors_only_on_truecolor_terminals
+E tests/integration_tests.rs:1335 help_with_color_never test:integration_tests::help_with_color_never
+E tests/integration_tests.rs:1348 help_respects_no_color_on_terminal test:integration_tests::help_respects_no_color_on_terminal
+E tests/integration_tests.rs:1413 basic_io_cycle test:integration_tests::basic_io_cycle
+E tests/integration_tests.rs:1429 first_file_cyclic_is_ok test:integration_tests::first_file_cyclic_is_ok
+E tests/integration_tests.rs:1445 empty_file_cycle_is_ok test:integration_tests::empty_file_cycle_is_ok
+E tests/integration_tests.rs:1461 stdin_to_stdout_cycle test:integration_tests::stdin_to_stdout_cycle
+E tests/integration_tests.rs:1478 bat_error_to_stderr test:integration_tests::bat_error_to_stderr
+E tests/integration_tests.rs:1488 bat_error_respects_no_color test:integration_tests::bat_error_respects_no_color
+E tests/integration_tests.rs:1498 bat_warning_respects_no_color test:integration_tests::bat_warning_respects_no_color
+E tests/integration_tests.rs:1514 bat_error_not_colored_when_stderr_is_not_a_terminal test:integration_tests::bat_error_not_colored_when_stderr_is_not_a_terminal
+E tests/integration_tests.rs:1523 bat_warning_not_colored_when_stderr_is_not_a_terminal test:integration_tests::bat_warning_not_colored_when_stderr_is_not_a_terminal
+E tests/integration_tests.rs:1565 bat_error_colored_when_stderr_is_a_terminal test:integration_tests::bat_error_colored_when_stderr_is_a_terminal
+E tests/integration_tests.rs:1572 bat_error_on_terminal_respects_no_color test:integration_tests::bat_error_on_terminal_respects_no_color
+E tests/integration_tests.rs:1580 no_args_doesnt_break test:integration_tests::no_args_doesnt_break
+E tests/integration_tests.rs:1626 tabs_numbers test:integration_tests::tabs_numbers
+E tests/integration_tests.rs:1649 tabs_passthrough_wrapped test:integration_tests::tabs_passthrough_wrapped
+E tests/integration_tests.rs:1672 tabs_4_wrapped test:integration_tests::tabs_4_wrapped
+E tests/integration_tests.rs:1695 tabs_8_wrapped test:integration_tests::tabs_8_wrapped
+E tests/integration_tests.rs:1718 tabs_passthrough test:integration_tests::tabs_passthrough
+E tests/integration_tests.rs:1741 tabs_4 test:integration_tests::tabs_4
+E tests/integration_tests.rs:1764 tabs_8 test:integration_tests::tabs_8
+E tests/integration_tests.rs:1787 tabs_4_env_overrides_config test:integration_tests::tabs_4_env_overrides_config
+E tests/integration_tests.rs:1811 tabs_4_arg_overrides_env test:integration_tests::tabs_4_arg_overrides_env
+E tests/integration_tests.rs:1836 tabs_4_arg_overrides_env_noconfig test:integration_tests::tabs_4_arg_overrides_env_noconfig
+E tests/integration_tests.rs:1860 terminal_width_env_var_is_respected test:integration_tests::terminal_width_env_var_is_respected
+E tests/integration_tests.rs:1884 terminal_width_arg_overrides_env test:integration_tests::terminal_width_arg_overrides_env
+E tests/integration_tests.rs:1911 fail_non_existing test:integration_tests::fail_non_existing
+E tests/integration_tests.rs:1916 fail_directory test:integration_tests::fail_directory
+E tests/integration_tests.rs:1921 do_not_exit_directory test:integration_tests::do_not_exit_directory
+E tests/integration_tests.rs:1932 pager_basic test:integration_tests::pager_basic
+E tests/integration_tests.rs:1946 pager_basic_arg test:integration_tests::pager_basic_arg
+E tests/integration_tests.rs:1963 pager_overwrite test:integration_tests::pager_overwrite
+E tests/integration_tests.rs:1993 pager_disable test:integration_tests::pager_disable
+E tests/integration_tests.rs:2006 pager_arg_override_env_withconfig test:integration_tests::pager_arg_override_env_withconfig
+E tests/integration_tests.rs:2026 pager_arg_override_env_noconfig test:integration_tests::pager_arg_override_env_noconfig
+E tests/integration_tests.rs:2045 pager_env_bat_pager_override_config test:integration_tests::pager_env_bat_pager_override_config
+E tests/integration_tests.rs:2061 pager_env_pager_nooverride_config test:integration_tests::pager_env_pager_nooverride_config
+E tests/integration_tests.rs:2075 env_var_pager_value_bat test:integration_tests::env_var_pager_value_bat
+E tests/integration_tests.rs:2086 env_var_bat_pager_value_bat test:integration_tests::env_var_bat_pager_value_bat
+E tests/integration_tests.rs:2097 pager_value_bat test:integration_tests::pager_value_bat
+E tests/integration_tests.rs:2111 pager_most_from_pager_env_var test:integration_tests::pager_most_from_pager_env_var
+E tests/integration_tests.rs:2128 pager_most_from_bat_pager_env_var test:integration_tests::pager_most_from_bat_pager_env_var
+E tests/integration_tests.rs:2143 pager_most_from_pager_arg test:integration_tests::pager_most_from_pager_arg
+E tests/integration_tests.rs:2158 pager_most_with_arg test:integration_tests::pager_most_with_arg
+E tests/integration_tests.rs:2173 pager_more test:integration_tests::pager_more
+E tests/integration_tests.rs:2186 alias_pager_disable test:integration_tests::alias_pager_disable
+E tests/integration_tests.rs:2198 alias_pager_disable_long_overrides_short test:integration_tests::alias_pager_disable_long_overrides_short
+E tests/integration_tests.rs:2212 disable_pager_if_disable_paging_flag_comes_after_paging test:integration_tests::disable_pager_if_disable_paging_flag_comes_after_paging
+E tests/integration_tests.rs:2224 disable_pager_if_pp_flag_comes_after_paging test:integration_tests::disable_pager_if_pp_flag_comes_after_paging
+E tests/integration_tests.rs:2237 enable_pager_if_disable_paging_flag_comes_before_paging test:integration_tests::enable_pager_if_disable_paging_flag_comes_before_paging
+E tests/integration_tests.rs:2252 enable_pager_if_pp_flag_comes_before_paging test:integration_tests::enable_pager_if_pp_flag_comes_before_paging
+E tests/integration_tests.rs:2266 paging_does_not_override_simple_plain test:integration_tests::paging_does_not_override_simple_plain
+E tests/integration_tests.rs:2280 simple_plain_does_not_override_paging test:integration_tests::simple_plain_does_not_override_paging
+E tests/integration_tests.rs:2294 pager_failed_to_parse test:integration_tests::pager_failed_to_parse
+E tests/integration_tests.rs:2306 pager_missing_warning test:integration_tests::pager_missing_warning
+E tests/integration_tests.rs:2321 env_var_bat_paging test:integration_tests::env_var_bat_paging
+E tests/integration_tests.rs:2334 basic_set_terminal_title test:integration_tests::basic_set_terminal_title
+E tests/integration_tests.rs:2347 diagnostic_sanity_check test:integration_tests::diagnostic_sanity_check
+E tests/integration_tests.rs:2378 config_terminator_filenames_preserve_config_and_bat_opts test:integration_tests::config_terminator_filenames_preserve_config_and_bat_opts
+E tests/integration_tests.rs:2418 config_terminator_help_filenames_preserve_config_errors test:integration_tests::config_terminator_help_filenames_preserve_config_errors
+E tests/integration_tests.rs:2453 config_terminator_escape_options_keep_working test:integration_tests::config_terminator_escape_options_keep_working
+E tests/integration_tests.rs:2511 help_works_with_invalid_config test:integration_tests::help_works_with_invalid_config
+E tests/integration_tests.rs:2538 config_file_with_utf8_bom test:integration_tests::config_file_with_utf8_bom
+E tests/integration_tests.rs:2560 help_uses_valid_config test:integration_tests::help_uses_valid_config
+E tests/integration_tests.rs:2582 version_works_with_invalid_config test:integration_tests::version_works_with_invalid_config
+E tests/integration_tests.rs:2607 diagnostic_works_with_invalid_config test:integration_tests::diagnostic_works_with_invalid_config
+E tests/integration_tests.rs:2632 config_location_test test:integration_tests::config_location_test
+E tests/integration_tests.rs:2649 config_location_when_generating test:integration_tests::config_location_when_generating
+E tests/integration_tests.rs:2669 config_location_from_bat_config_dir_variable test:integration_tests::config_location_from_bat_config_dir_variable
+E tests/integration_tests.rs:2680 config_read_arguments_from_file test:integration_tests::config_read_arguments_from_file
+E tests/integration_tests.rs:2693 cache_clear test:integration_tests::cache_clear
+E tests/integration_tests.rs:2741 cache_build_blank test:integration_tests::cache_build_blank
+E tests/integration_tests.rs:2786 cache_build test:integration_tests::cache_build
+E tests/integration_tests.rs:2829 cache_auto_build_on_first_run test:integration_tests::cache_auto_build_on_first_run
+E tests/integration_tests.rs:2869 cache_auto_build_plain_output_clean_stdout test:integration_tests::cache_auto_build_plain_output_clean_stdout
+E tests/integration_tests.rs:2901 cache_no_auto_build_with_no_custom_assets test:integration_tests::cache_no_auto_build_with_no_custom_assets
+E tests/integration_tests.rs:2931 cache_incompatible_metadata_ignored_with_no_custom_assets test:integration_tests::cache_incompatible_metadata_ignored_with_no_custom_assets
+E tests/integration_tests.rs:2964 cache_malformed_metadata_ignored_with_no_custom_assets test:integration_tests::cache_malformed_metadata_ignored_with_no_custom_assets
+E tests/integration_tests.rs:2991 utf16 test:integration_tests::utf16
+E tests/integration_tests.rs:3014 utf16le test:integration_tests::utf16le
+E tests/integration_tests.rs:3026 utf16be test:integration_tests::utf16be
+E tests/integration_tests.rs:3038 utf16_unaligned_newline_bytes_preserve_text_and_ranges test:integration_tests::utf16_unaligned_newline_bytes_preserve_text_and_ranges
+E tests/integration_tests.rs:3082 utf16be_first_line_not_merged_with_second test:integration_tests::utf16be_first_line_not_merged_with_second
+E tests/integration_tests.rs:3096 bom_not_stripped_in_loop_through_mode test:integration_tests::bom_not_stripped_in_loop_through_mode
+E tests/integration_tests.rs:3109 bom_stripped_when_colored_output test:integration_tests::bom_stripped_when_colored_output
+E tests/integration_tests.rs:3123 bom_stripped_when_no_color_and_not_loop_through test:integration_tests::bom_stripped_when_no_color_and_not_loop_through
+E tests/integration_tests.rs:3145 no_broken_osc_emit_with_line_wrapping test:integration_tests::no_broken_osc_emit_with_line_wrapping
+E tests/integration_tests.rs:3158 can_print_file_named_cache test:integration_tests::can_print_file_named_cache
+E tests/integration_tests.rs:3168 can_print_file_named_cache_with_additional_argument test:integration_tests::can_print_file_named_cache_with_additional_argument
+E tests/integration_tests.rs:3179 can_print_file_starting_with_cache test:integration_tests::can_print_file_starting_with_cache
+E tests/integration_tests.rs:3189 does_not_print_unwanted_file_named_cache test:integration_tests::does_not_print_unwanted_file_named_cache
+E tests/integration_tests.rs:3194 accepts_no_custom_assets_arg test:integration_tests::accepts_no_custom_assets_arg
+E tests/integration_tests.rs:3205 unicode_wrap test:integration_tests::unicode_wrap
+E tests/integration_tests.rs:3247 unicode_emoji_wrap test:integration_tests::unicode_emoji_wrap
+E tests/integration_tests.rs:3290 unicode_emoji_wrap_with_syntax_highlighting test:integration_tests::unicode_emoji_wrap_with_syntax_highlighting
+E tests/integration_tests.rs:3321 unicode_emoji_word_wrap_remainder test:integration_tests::unicode_emoji_word_wrap_remainder
+E tests/integration_tests.rs:3341 snip test:integration_tests::snip
+E tests/integration_tests.rs:3367 empty_file_leads_to_empty_output_with_grid_enabled test:integration_tests::empty_file_leads_to_empty_output_with_grid_enabled
+E tests/integration_tests.rs:3379 empty_file_leads_to_empty_output_with_rule_enabled test:integration_tests::empty_file_leads_to_empty_output_with_rule_enabled
+E tests/integration_tests.rs:3391 header_basic test:integration_tests::header_basic
+E tests/integration_tests.rs:3405 header_full_basic test:integration_tests::header_full_basic
+E tests/integration_tests.rs:3419 header_env_basic test:integration_tests::header_env_basic
+E tests/integration_tests.rs:3433 header_arg_overrides_env test:integration_tests::header_arg_overrides_env
+E tests/integration_tests.rs:3448 header_binary test:integration_tests::header_binary
+E tests/integration_tests.rs:3463 header_binary_with_null_after_first_line test:integration_tests::header_binary_with_null_after_first_line
+E tests/integration_tests.rs:3482 header_zip_file_is_binary test:integration_tests::header_zip_file_is_binary
+E tests/integration_tests.rs:3500 header_full_binary test:integration_tests::header_full_binary
+E tests/integration_tests.rs:3539 header_very_narrow_terminal test:integration_tests::header_very_narrow_terminal
+E tests/integration_tests.rs:3569 header_narrow_terminal_with_multibyte_chars test:integration_tests::header_narrow_terminal_with_multibyte_chars
+E tests/integration_tests.rs:3581 header_default test:integration_tests::header_default
+E tests/integration_tests.rs:3606 header_default_is_default test:integration_tests::header_default_is_default
+E tests/integration_tests.rs:3631 header_and_changes_only test:integration_tests::header_and_changes_only
+E tests/integration_tests.rs:3644 filename_stdin test:integration_tests::filename_stdin
+E tests/integration_tests.rs:3659 filename_stdin_binary test:integration_tests::filename_stdin_binary
+E tests/integration_tests.rs:3673 filename_multiple_ok test:integration_tests::filename_multiple_ok
+E tests/integration_tests.rs:3689 filename_multiple_err test:integration_tests::filename_multiple_err
+E tests/integration_tests.rs:3702 header_padding test:integration_tests::header_padding
+E tests/integration_tests.rs:3714 header_full_padding test:integration_tests::header_full_padding
+E tests/integration_tests.rs:3726 header_padding_rule test:integration_tests::header_padding_rule
+E tests/integration_tests.rs:3746 header_full_padding_rule test:integration_tests::header_full_padding_rule
+E tests/integration_tests.rs:3768 grid_overrides_rule test:integration_tests::grid_overrides_rule
+E tests/integration_tests.rs:3793 file_with_invalid_utf8_filename test:integration_tests::file_with_invalid_utf8_filename
+E tests/integration_tests.rs:3816 do_not_panic_regression_tests test:integration_tests::do_not_panic_regression_tests
+E tests/integration_tests.rs:3833 do_not_detect_different_syntax_for_stdin_and_files test:integration_tests::do_not_detect_different_syntax_for_stdin_and_files
+E tests/integration_tests.rs:3862 map_syntax_glob_may_contain_colons test:integration_tests::map_syntax_glob_may_contain_colons
+E tests/integration_tests.rs:3882 map_syntax_without_colon_is_rejected test:integration_tests::map_syntax_without_colon_is_rejected
+E tests/integration_tests.rs:3954 no_first_line_fallback_when_mapping_to_invalid_syntax test:integration_tests::no_first_line_fallback_when_mapping_to_invalid_syntax
+E tests/integration_tests.rs:3969 stdin_detects_bash_from_first_line test:integration_tests::stdin_detects_bash_from_first_line
+E tests/integration_tests.rs:4000 stdin_detects_diff_from_first_line test:integration_tests::stdin_detects_diff_from_first_line
+E tests/integration_tests.rs:4031 empty_stdin_does_not_detect_syntax test:integration_tests::empty_stdin_does_not_detect_syntax
+E tests/integration_tests.rs:4043 binary_stdin_does_not_detect_syntax_from_invalid_utf8_first_line test:integration_tests::binary_stdin_does_not_detect_syntax_from_invalid_utf8_first_line
+E tests/integration_tests.rs:4076 explicit_language_overrides_stdin_first_line_detection test:integration_tests::explicit_language_overrides_stdin_first_line_detection
+E tests/integration_tests.rs:4108 fallback_syntax_is_used_when_no_syntax_is_detected test:integration_tests::fallback_syntax_is_used_when_no_syntax_is_detected
+E tests/integration_tests.rs:4142 fallback_syntax_does_not_override_detected_syntax test:integration_tests::fallback_syntax_does_not_override_detected_syntax
+E tests/integration_tests.rs:4175 fallback_syntax_does_not_override_explicit_language test:integration_tests::fallback_syntax_does_not_override_explicit_language
+E tests/integration_tests.rs:4210 invalid_fallback_syntax_returns_error test:integration_tests::invalid_fallback_syntax_returns_error
+E tests/integration_tests.rs:4223 show_all_mode test:integration_tests::show_all_mode
+E tests/integration_tests.rs:4233 show_all_extends_tab_markers_to_next_tabstop test:integration_tests::show_all_extends_tab_markers_to_next_tabstop
+E tests/integration_tests.rs:4256 show_all_extends_tab_markers_to_next_tabstop_width_8 test:integration_tests::show_all_extends_tab_markers_to_next_tabstop_width_8
+E tests/integration_tests.rs:4279 show_all_with_caret_notation test:integration_tests::show_all_with_caret_notation
+E tests/integration_tests.rs:4298 show_all_with_unicode test:integration_tests::show_all_with_unicode
+E tests/integration_tests.rs:4309 binary_as_text test:integration_tests::binary_as_text
+E tests/integration_tests.rs:4319 binary_as_text_control_char_width test:integration_tests::binary_as_text_control_char_width
+E tests/integration_tests.rs:4338 no_strip_overstrike_for_plain_text test:integration_tests::no_strip_overstrike_for_plain_text
+E tests/integration_tests.rs:4351 strip_overstrike_with_syntax_highlighting test:integration_tests::strip_overstrike_with_syntax_highlighting
+E tests/integration_tests.rs:4364 strip_overstrike_for_manpage_syntax test:integration_tests::strip_overstrike_for_manpage_syntax
+E tests/integration_tests.rs:4378 no_strip_overstrike_for_other_syntax test:integration_tests::no_strip_overstrike_for_other_syntax
+E tests/integration_tests.rs:4391 show_all_shows_backspace_with_caret_notation test:integration_tests::show_all_shows_backspace_with_caret_notation
+E tests/integration_tests.rs:4405 no_paging_arg test:integration_tests::no_paging_arg
+E tests/integration_tests.rs:4417 no_paging_short_arg test:integration_tests::no_paging_short_arg
+E tests/integration_tests.rs:4429 no_pager_arg test:integration_tests::no_pager_arg
+E tests/integration_tests.rs:4441 plain_mode_does_not_add_nonexisting_newline test:integration_tests::plain_mode_does_not_add_nonexisting_newline
+E tests/integration_tests.rs:4456 grid_for_file_without_newline test:integration_tests::grid_for_file_without_newline
+E tests/integration_tests.rs:4482 ansi_highlight_underline test:integration_tests::ansi_highlight_underline
+E tests/integration_tests.rs:4501 highlight_line_without_colors test:integration_tests::highlight_line_without_colors
+E tests/integration_tests.rs:4526 highlight_line_respects_no_color_on_terminal test:integration_tests::highlight_line_respects_no_color_on_terminal
+E tests/integration_tests.rs:4581 ansi_highlight_json_keys test:integration_tests::ansi_highlight_json_keys
+E tests/integration_tests.rs:4598 ansi_passthrough_emit test:integration_tests::ansi_passthrough_emit
+E tests/integration_tests.rs:4619 ansi_sgr_colon_form_survives_wrapping test:integration_tests::ansi_sgr_colon_form_survives_wrapping
+E tests/integration_tests.rs:4640 ansi_sgr_emitted_when_wrapped test:integration_tests::ansi_sgr_emitted_when_wrapped
+E tests/integration_tests.rs:4659 ansi_hyperlink_emitted_when_wrapped test:integration_tests::ansi_hyperlink_emitted_when_wrapped
+E tests/integration_tests.rs:4677 ansi_sgr_joins_attributes_when_wrapped test:integration_tests::ansi_sgr_joins_attributes_when_wrapped
+E tests/integration_tests.rs:4696 ansi_sgr_strike_joins_attributes_when_wrapped test:integration_tests::ansi_sgr_strike_joins_attributes_when_wrapped
+E tests/integration_tests.rs:4715 ansi_sgr_reverse_joins_attributes_when_wrapped test:integration_tests::ansi_sgr_reverse_joins_attributes_when_wrapped
+E tests/integration_tests.rs:4734 ansi_sgr_blink_joins_attributes_when_wrapped test:integration_tests::ansi_sgr_blink_joins_attributes_when_wrapped
+E tests/integration_tests.rs:4753 ansi_sgr_conceal_joins_attributes_when_wrapped test:integration_tests::ansi_sgr_conceal_joins_attributes_when_wrapped
+E tests/integration_tests.rs:4772 ansi_sgr_overline_joins_attributes_when_wrapped test:integration_tests::ansi_sgr_overline_joins_attributes_when_wrapped
+E tests/integration_tests.rs:4789 ignored_suffix_arg test:integration_tests::ignored_suffix_arg
+E tests/integration_tests.rs:4826 ignored_suffix_arg_empty test:integration_tests::ignored_suffix_arg_empty
+E tests/integration_tests.rs:4862 no_line_wrapping_when_set_to_never test:integration_tests::no_line_wrapping_when_set_to_never
+E tests/integration_tests.rs:4867 line_wrapping_when_auto test:integration_tests::line_wrapping_when_auto
+E tests/integration_tests.rs:4872 no_line_wrapping_with_s_flag test:integration_tests::no_line_wrapping_with_s_flag
+E tests/integration_tests.rs:4877 no_wrapping_with_chop_long_lines test:integration_tests::no_wrapping_with_chop_long_lines
+E tests/integration_tests.rs:4883 wrap_never_flag_respected_with_paging_always test:integration_tests::wrap_never_flag_respected_with_paging_always
+E tests/integration_tests.rs:4902 s_flag_respected_with_paging_always test:integration_tests::s_flag_respected_with_paging_always
+E tests/integration_tests.rs:4920 theme_arg_overrides_env test:integration_tests::theme_arg_overrides_env
+E tests/integration_tests.rs:4939 theme_arg_overrides_env_withconfig test:integration_tests::theme_arg_overrides_env_withconfig
+E tests/integration_tests.rs:4959 theme_light_env_var_is_respected test:integration_tests::theme_light_env_var_is_respected
+E tests/integration_tests.rs:4979 theme_dark_env_var_is_respected test:integration_tests::theme_dark_env_var_is_respected
+E tests/integration_tests.rs:4999 theme_env_overrides_config test:integration_tests::theme_env_overrides_config
+E tests/integration_tests.rs:5018 highlighting_is_skipped_on_long_lines test:integration_tests::highlighting_is_skipped_on_long_lines
+E tests/integration_tests.rs:5037 all_global_git_config_locations_syntax_mapping_work test:integration_tests::all_global_git_config_locations_syntax_mapping_work
+E tests/integration_tests.rs:5082 map_syntax_and_ignored_suffix_work_together test:integration_tests::map_syntax_and_ignored_suffix_work_together
+E tests/integration_tests.rs:5113 map_syntax_paths_and_ignored_suffix_work_together test:integration_tests::map_syntax_paths_and_ignored_suffix_work_together
+E tests/integration_tests.rs:5167 acknowledgements test:integration_tests::acknowledgements
+E tests/integration_tests.rs:5474 highlighting_independant_from_map_syntax_case test:integration_tests::highlighting_independant_from_map_syntax_case
+E tests/integration_tests.rs:5495 map_syntax_target_syntax_case_insensitive test:integration_tests::map_syntax_target_syntax_case_insensitive
+E tests/integration_tests.rs:5516 strip_ansi_always_strips_ansi test:integration_tests::strip_ansi_always_strips_ansi
+E tests/integration_tests.rs:5529 strip_ansi_never_does_not_strip_ansi test:integration_tests::strip_ansi_never_does_not_strip_ansi
+E tests/integration_tests.rs:5549 strip_ansi_does_not_affect_simple_printer test:integration_tests::strip_ansi_does_not_affect_simple_printer
+E tests/integration_tests.rs:5569 strip_ansi_does_not_strip_when_show_nonprintable test:integration_tests::strip_ansi_does_not_strip_when_show_nonprintable
+E tests/integration_tests.rs:5590 strip_ansi_auto_strips_ansi_when_detected_syntax_by_filename test:integration_tests::strip_ansi_auto_strips_ansi_when_detected_syntax_by_filename
+E tests/integration_tests.rs:5604 strip_ansi_auto_strips_ansi_when_provided_syntax_by_option test:integration_tests::strip_ansi_auto_strips_ansi_when_provided_syntax_by_option
+E tests/integration_tests.rs:5618 strip_ansi_auto_does_not_strip_when_plain_text_by_filename test:integration_tests::strip_ansi_auto_does_not_strip_when_plain_text_by_filename
+E tests/integration_tests.rs:5639 strip_ansi_auto_does_not_strip_ansi_when_plain_text_by_option test:integration_tests::strip_ansi_auto_does_not_strip_ansi_when_plain_text_by_option
+E tests/integration_tests.rs:5660 sanitize_keeps_escape_sequence_text test:integration_tests::sanitize_keeps_escape_sequence_text
+E tests/integration_tests.rs:5673 sanitize_substitutes_osc_clipboard_hijack test:integration_tests::sanitize_substitutes_osc_clipboard_hijack
+E tests/integration_tests.rs:5688 sanitize_substitutes_osc_8_hyperlink_spoof test:integration_tests::sanitize_substitutes_osc_8_hyperlink_spoof
+E tests/integration_tests.rs:5702 sanitize_substitutes_window_title_injection test:integration_tests::sanitize_substitutes_window_title_injection
+E tests/integration_tests.rs:5716 sanitize_substitutes_8bit_csi test:integration_tests::sanitize_substitutes_8bit_csi
+E tests/integration_tests.rs:5730 sanitize_substitutes_bare_cr test:integration_tests::sanitize_substitutes_bare_cr
+E tests/integration_tests.rs:5744 sanitize_preserves_crlf test:integration_tests::sanitize_preserves_crlf
+E tests/integration_tests.rs:5757 sanitize_substitutes_bidi_controls test:integration_tests::sanitize_substitutes_bidi_controls
+E tests/integration_tests.rs:5771 sanitize_substitutes_zero_width test:integration_tests::sanitize_substitutes_zero_width
+E tests/integration_tests.rs:5785 sanitize_preserves_form_feed_in_source test:integration_tests::sanitize_preserves_form_feed_in_source
+E tests/integration_tests.rs:5799 sanitize_preserves_unicode_text test:integration_tests::sanitize_preserves_unicode_text
+E tests/integration_tests.rs:5812 sanitize_always_sanitizes_piped_output test:integration_tests::sanitize_always_sanitizes_piped_output
+E tests/integration_tests.rs:5822 sanitize_always_decodes_piped_output test:integration_tests::sanitize_always_decodes_piped_output
+E tests/integration_tests.rs:5834 sanitize_auto_does_not_sanitize_piped_output test:integration_tests::sanitize_auto_does_not_sanitize_piped_output
+E tests/integration_tests.rs:5845 sanitize_auto_sanitizes_plain_text_on_terminal test:integration_tests::sanitize_auto_sanitizes_plain_text_on_terminal
+E tests/integration_tests.rs:5884 style_components_can_be_removed test:integration_tests::style_components_can_be_removed
+E tests/integration_tests.rs:5907 style_components_can_be_overidden test:integration_tests::style_components_can_be_overidden
+E tests/integration_tests.rs:5922 style_components_will_merge test:integration_tests::style_components_will_merge
+E tests/integration_tests.rs:5937 style_components_will_merge_with_env_var test:integration_tests::style_components_will_merge_with_env_var
+E tests/integration_tests.rs:5952 plain_with_sized_terminal_width test:integration_tests::plain_with_sized_terminal_width
+E tests/integration_tests.rs:5965 quiet_empty_suppresses_output_on_empty_stdin test:integration_tests::quiet_empty_suppresses_output_on_empty_stdin
+E tests/integration_tests.rs:5975 quiet_empty_does_not_affect_non_empty_input test:integration_tests::quiet_empty_does_not_affect_non_empty_input
+E tests/integration_tests.rs:5985 quiet_empty_suppresses_output_on_empty_file test:integration_tests::quiet_empty_suppresses_output_on_empty_file
+E tests/integration_tests.rs:5995 quiet_empty_no_padding_before_first_printed_file test:integration_tests::quiet_empty_no_padding_before_first_printed_file
+E tests/integration_tests.rs:6009 quiet_empty_no_rule_before_first_printed_file test:integration_tests::quiet_empty_no_rule_before_first_printed_file
+E tests/integration_tests.rs:6024 quiet_empty_keeps_padding_between_printed_files test:integration_tests::quiet_empty_keeps_padding_between_printed_files
+E tests/integration_tests.rs:6039 cache_help_shows_help_message test:integration_tests::cache_help_shows_help_message
+E tests/integration_tests.rs:6056 unbuffered_flag_is_accepted test:integration_tests::unbuffered_flag_is_accepted
+E tests/integration_tests.rs:6066 unbuffered_mode_disables_line_numbers test:integration_tests::unbuffered_mode_disables_line_numbers
+E tests/integration_tests.rs:6080 unbuffered_mode_plain_output test:integration_tests::unbuffered_mode_plain_output
+E tests/integration_tests.rs:6092 word_wrap_breaks_at_word_boundaries test:integration_tests::word_wrap_breaks_at_word_boundaries
+E tests/integration_tests.rs:6115 word_wrap_with_line_numbers test:integration_tests::word_wrap_with_line_numbers
+E tests/integration_tests.rs:6137 word_wrap_short_line_no_wrap test:integration_tests::word_wrap_short_line_no_wrap
+E tests/integration_tests.rs:6163 word_wrap_breaks_at_whitespace_before_an_escape_sequence test:integration_tests::word_wrap_breaks_at_whitespace_before_an_escape_sequence
+E tests/integration_tests.rs:6181 word_wrap_breaks_at_whitespace_in_an_earlier_highlighted_token test:integration_tests::word_wrap_breaks_at_whitespace_in_an_earlier_highlighted_token
+E tests/integration_tests.rs:6200 word_wrap_drops_whitespace_that_overflows_the_line test:integration_tests::word_wrap_drops_whitespace_that_overflows_the_line
+E tests/integration_tests.rs:6214 word_wrap_drops_all_whitespace_at_the_break test:integration_tests::word_wrap_drops_all_whitespace_at_the_break
+E tests/integration_tests.rs:6228 word_wrap_breaks_a_wide_word_that_does_not_fit_after_the_whitespace test:integration_tests::word_wrap_breaks_a_wide_word_that_does_not_fit_after_the_whitespace
+E tests/integration_tests.rs:6295 diff_no_padding_before_first_changed_file test:integration_tests::diff_no_padding_before_first_changed_file
+E tests/integration_tests.rs:6328 diff_plain_preserves_change_markers test:integration_tests::diff_plain_preserves_change_markers
+E tests/integration_tests.rs:6368 diff_plain_does_not_show_grid_or_header test:integration_tests::diff_plain_does_not_show_grid_or_header
+E tests/integration_tests.rs:6407 plain_without_diff_still_works test:integration_tests::plain_without_diff_still_works
+E tests/integration_tests.rs:6425 diff_skips_files_without_git_information test:integration_tests::diff_skips_files_without_git_information
+E tests/integration_tests.rs:6463 tcl_shebang_detection_tclsh test:integration_tests::tcl_shebang_detection_tclsh
+E tests/integration_tests.rs:6474 tcl_shebang_detection_wish test:integration_tests::tcl_shebang_detection_wish
+E tests/integration_tests.rs:6485 tcl_shebang_detection_expect test:integration_tests::tcl_shebang_detection_expect
+E tests/integration_tests.rs:6496 ignored_suffix_enables_first_line_detection test:integration_tests::ignored_suffix_enables_first_line_detection
+E tests/no_duplicate_extensions.rs:6 no_duplicate_extensions test:no_duplicate_extensions::no_duplicate_extensions
+E tests/number_nonblank_changes.rs:56 number_nonblank_keeps_git_changes_on_file_lines test:number_nonblank_changes::number_nonblank_keeps_git_changes_on_file_lines
+E tests/system_wide_config.rs:10 use_systemwide_config test:system_wide_config::use_systemwide_config
+E tests/system_wide_config.rs:22 config_overrides_system_config test:system_wide_config::config_overrides_system_config
+E tests/test_pretty_printer.rs:4 syntaxes test:test_pretty_printer::syntaxes
+E tests/tester/mod.rs:55 default trait-impl:Default::default for BatTester
+TIMING {"queriesMs":24302,"entryMs":37200,"totalMs":61502}
+Done
+# WALL 61.706666940 s  EXIT 0

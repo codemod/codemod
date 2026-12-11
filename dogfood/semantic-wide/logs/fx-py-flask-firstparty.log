@@ -1,13 +1,14 @@
-# 2026-12-11T21:57:17Z codemod 2.2.0 target=/home/user/wide/out/fixtures/py-flask-firstparty commit=
-Run 97d454dc-8cf7-4d80-bf6e-3d911fe726e2
+# 2026-12-11T21:54:05Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-flask-firstparty commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-flask-firstparty --param spec=@specs/fx-py-flask-firstparty.json --no-interactive --allow-dirty --disable-analytics
+Run 3bc1e998-717b-4a4b-bae8-124476e6abfb
 ▸ point queries
 Experimental: symbols(lang).definition may change in a minor release.
 ✓ point queries (0.1s)
-Q {"id":"q1","api":"entry","at":"examples/app.py:8 index","node":"examples/app.py:8:5 <identifier>","fn":"examples/app.py:8:1 index","ans":null,"ms":1}
-Q {"id":"q2","api":"def","at":"examples/app.py:3 Flask","node":"examples/app.py:3:7 <identifier>","ans":["src/flask/app.py:1:7 kind=external name=src/flask/app.py:1:7 Flask export=Flask | Flask"],"ms":39}
+Q {"id":"q1","api":"entry","at":"examples/app.py:8 index","node":"examples/app.py:8:5 <identifier>","fn":"examples/app.py:8:1 index","ans":null,"ms":0}
+Q {"id":"q2","api":"def","at":"examples/app.py:3 Flask","node":"examples/app.py:3:7 <identifier>","ans":["src/flask/app.py:1:7 kind=external name=src/flask/app.py:1:7 Flask export=Flask | Flask"],"ms":35}
 ▸ entry points
 ✓ entry points (0.0s)
 ENTRY {"size":0,"byKind":{},"ms":1}
-TIMING {"queriesMs":84,"entryMs":9,"totalMs":93}
+TIMING {"queriesMs":72,"entryMs":6,"totalMs":78}
 Done
-# WALL .117165110 s  EXIT 0
+# WALL .096155367 s  EXIT 0

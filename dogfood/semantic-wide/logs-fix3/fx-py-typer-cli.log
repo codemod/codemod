@@ -1,0 +1,15 @@
+# 2026-12-11T22:51:36Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-typer-cli commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-typer-cli --param spec=@specs/fx-py-typer-cli.json --no-interactive --allow-dirty --disable-analytics
+Run b6605805-79c9-4500-b055-bc920d0e939a
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"entry","at":"cli.py:9 create","node":"cli.py:9:5 <identifier>","fn":"cli.py:9:1 create","ans":[{"kind":"cli","label":"typer create"}],"ms":0}
+Q {"id":"q2","api":"entry","at":"cli.py:14 delete","node":"cli.py:14:5 <identifier>","fn":"cli.py:14:1 delete","ans":[{"kind":"cli","label":"typer delete"}],"ms":0}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":2,"byKind":{"cli":2},"ms":0}
+E cli.py:9 create cli:typer create
+E cli.py:14 delete cli:typer delete
+TIMING {"queriesMs":33,"entryMs":6,"totalMs":39}
+Done
+# WALL .056308740 s  EXIT 0

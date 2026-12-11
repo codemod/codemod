@@ -1,0 +1,11 @@
+# 2026-12-11T22:00:07Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-overload-callers commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-overload-callers --param spec=@specs/fx-py-overload-callers.json --no-interactive --allow-dirty --disable-analytics
+Run 512c420e-954b-40ae-b53e-e4db8a962aa0
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"app.py:11 invoke","node":"app.py:11:9 <identifier>","fn":"app.py:11:5 invoke","count":0,"ans":[],"ms":1}
+Q {"id":"q2","api":"callers","at":"app.py:6 invoke","node":"app.py:6:9 <identifier>","fn":"app.py:6:5 invoke","count":2,"ans":["callback @t.overload @app.py:5:5 site=app.py:5:5 @t.overload","method run @app.py:18:1 site=app.py:19:5 ctx.invoke(1)"],"ms":0}
+Q {"id":"q3","api":"callers","at":"app.py:14 plain","node":"app.py:14:9 <identifier>","fn":"app.py:14:5 plain","count":1,"ans":["method run @app.py:18:1 site=app.py:20:5 ctx.plain()"],"ms":0}
+TIMING {"queriesMs":47,"entryMs":0,"totalMs":47}
+Done
+# WALL .062598986 s  EXIT 0

@@ -1,0 +1,1 @@
+{"lang": "rust", "queries": [{"id": "helper", "api": "callers", "file": "app/src/main.rs", "line": 12, "name": "helper"}, {"id": "greet", "api": "callers", "file": "app/src/main.rs", "line": 4, "name": "greet"}, {"id": "derive", "api": "entry", "file": "gen/src/lib.rs", "line": 9, "name": "derive_greet"}], "entry": true}

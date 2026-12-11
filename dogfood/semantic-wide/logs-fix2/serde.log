@@ -1,0 +1,729 @@
+# 2026-12-11T22:30:57Z codemod 2.2.0 target=/home/user/wide/targets/serde commit=0233d417233589e5429d6235cacdb93d738d543a
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/serde --param spec=@specs/serde.json --no-interactive --allow-dirty --disable-analytics
+Run 52d74aae-0438-4956-8ebb-9bb4f0052155
+▸ point queries
+Experimental: symbols(lang).references may change in a minor release.
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (19.8s)
+Q {"id":"q1","api":"callers","at":"serde_derive/src/ser.rs:13 expand_derive_serialize","node":"serde_derive/src/ser.rs:13:8 <identifier>","fn":"serde_derive/src/ser.rs:13:1 expand_derive_serialize","count":1,"ans":["direct derive_serialize @serde_derive/src/lib.rs:114:1 site=serde_derive/src/lib.rs:116:5 ser::expand_derive_serialize(&mut input)"],"ms":14443}
+Q {"id":"q10","api":"sources","at":"serde_derive/src/ser.rs:20 cont","node":"serde_derive/src/ser.rs:20:26 <identifier>","ans":["variable/read name=cont serde_derive/src/ser.rs:17:14 cont"],"ms":2}
+Q {"id":"q2","api":"callees","at":"serde_derive/src/ser.rs:13 expand_derive_serialize","node":"serde_derive/src/ser.rs:13:8 <identifier>","fn":"serde_derive/src/ser.rs:13:1 expand_derive_serialize","count":14,"ans":["direct replace_receiver @serde_derive/src/internals/receiver.rs:10:1 site=serde_derive/src/ser.rs:14:5 replace_receiver(input)","direct new @serde_derive/src/internals/ctxt.rs:22:5 site=serde_derive/src/ser.rs:16:16 Ctxt::new()","method check @serde_derive/src/internals/ctxt.rs:46:5 site=serde_derive/src/ser.rs:18:20 ctxt.check()","method check @serde_derive/src/internals/ctxt.rs:46:5 site=serde_derive/src/ser.rs:21:5 ctxt.check()","method ident @serde_derive/src/lib.rs:99:5 site=serde_derive/src/ser.rs:17:76 private.ident()","direct from_ast @serde_derive/src/internals/ast.rs:62:5 site=serde_derive/src/ser.rs:17:22 Container::from_ast(&ctxt, input, Derive::Serialize, &private.ident())","direct precondition @serde_derive/src/ser.rs:65:1 site=serde_derive/src/ser.rs:20:5 precondition(&ctxt, &cont)","direct new @serde_derive/src/ser.rs:102:5 site=serde_derive/src/ser.rs:24:18 Parameters::new(&cont)","direct serialize_body @serde_derive/src/ser.rs:170:1 site=serde_derive/src/ser.rs:26:22 serialize_body(&cont, &params)","direct allow_deprecated @serde_derive/src/deprecated.rs:4:1 site=serde_derive/src/ser.rs:27:28 allow_deprecated(input)","method remote @serde_derive/src/internals/attr.rs:595:5 site=serde_derive/src/ser.rs:29:44 cont.attrs.remote()","method custom_serde_path @serde_derive/src/internals/attr.rs:607:5 site=serde_derive/src/ser.rs:60:9 cont.attrs.custom_serde_path()","direct pretend_used @serde_derive/src/pretend.rs:23:1 site=serde_derive/src/ser.rs:31:20 pretend::pretend_used(&cont, params.is_packed)","direct wrap_in_const @serde_derive/src/dummy.rs:4:1 site=serde_derive/src/ser.rs:59:8 dummy::wrap_in_const( cont.attrs.custom_serde_path(), impl_block, )"],"ms":15}
+Q {"id":"q3","api":"refs","at":"serde_derive/src/internals/ctxt.rs:31 error_spanned_by","node":"serde_derive/src/internals/ctxt.rs:31:12 <identifier>","count":72,"ans":["serde_derive/src/de.rs:92:20 error_spanned_by","serde_derive/src/de.rs:105:20 error_spanned_by","serde_derive/src/internals/ast.rs:80:20 error_spanned_by","serde_derive/src/internals/ast.rs:166:20 error_spanned_by","serde_derive/src/internals/attr.rs:46:21 error_spanned_by","serde_derive/src/internals/attr.rs:121:21 error_spanned_by","serde_derive/src/internals/attr.rs:290:44 error_spanned_by","serde_derive/src/internals/attr.rs:298:40 error_spanned_by","serde_derive/src/internals/attr.rs:316:52 error_spanned_by","serde_derive/src/internals/attr.rs:326:48 error_spanned_by","serde_derive/src/internals/attr.rs:380:40 error_spanned_by","serde_derive/src/internals/attr.rs:646:36 error_spanned_by","serde_derive/src/internals/attr.rs:657:16 error_spanned_by","serde_derive/src/internals/attr.rs:658:16 error_spanned_by","serde_derive/src/internals/attr.rs:663:16 error_spanned_by","serde_derive/src/internals/attr.rs:668:16 error_spanned_by","serde_derive/src/internals/attr.rs:669:16 error_spanned_by","serde_derive/src/internals/attr.rs:675:16 error_spanned_by","serde_derive/src/internals/attr.rs:676:16 error_spanned_by","serde_derive/src/internals/attr.rs:677:16 error_spanned_by","serde_derive/src/internals/attr.rs:698:16 error_spanned_by","serde_derive/src/internals/attr.rs:699:16 error_spanned_by","serde_derive/src/internals/attr.rs:706:16 error_spanned_by","serde_derive/src/internals/attr.rs:711:16 error_spanned_by","serde_derive/src/internals/attr.rs:716:16 error_spanned_by","serde_derive/src/internals/attr.rs:721:16 error_spanned_by","serde_derive/src/internals/attr.rs:798:44 error_spanned_by","serde_derive/src/internals/attr.rs:806:40 error_spanned_by","serde_derive/src/internals/attr.rs:877:32 error_spanned_by","serde_derive/src/internals/attr.rs:1053:32 error_spanned_by","serde_derive/src/internals/attr.rs:1157:40 error_spanned_by","serde_derive/src/internals/attr.rs:1437:16 error_spanned_by","serde_derive/src/internals/attr.rs:1444:12 error_spanned_by","serde_derive/src/internals/attr.rs:1467:16 error_spanned_by","serde_derive/src/internals/attr.rs:1488:16 error_spanned_by","serde_derive/src/internals/attr.rs:1511:20 error_spanned_by","serde_derive/src/internals/attr.rs:1530:16 error_spanned_by","serde_derive/src/internals/attr.rs:1554:20 error_spanned_by","serde_derive/src/internals/attr.rs:1567:16 error_spanned_by","serde_derive/src/internals/attr.rs:1572:8 error_spanned_by","serde_derive/src/internals/attr.rs:1725:12 error_spanned_by","serde_derive/src/internals/check.rs:39:28 error_spanned_by","serde_derive/src/internals/check.rs:71:16 error_spanned_by","serde_derive/src/internals/check.rs:82:20 error_spanned_by","serde_derive/src/internals/check.rs:90:20 error_spanned_by","serde_derive/src/internals/check.rs:123:16 error_spanned_by","serde_derive/src/internals/check.rs:129:16 error_spanned_by","serde_derive/src/internals/check.rs:159:20 error_spanned_by","serde_derive/src/internals/check.rs:167:20 error_spanned_by","serde_derive/src/internals/check.rs:176:24 error_spanned_by","serde_derive/src/internals/check.rs:185:20 error_spanned_by","serde_derive/src/internals/check.rs:200:24 error_spanned_by","serde_derive/src/internals/check.rs:208:20 error_spanned_by","serde_derive/src/internals/check.rs:215:20 error_spanned_by","serde_derive/src/internals/check.rs:235:20 error_spanned_by","serde_derive/src/internals/check.rs:248:24 error_spanned_by","serde_derive/src/internals/check.rs:258:24 error_spanned_by","serde_derive/src/internals/check.rs:271:20 error_spanned_by","serde_derive/src/internals/check.rs:284:24 error_spanned_by","serde_derive/src/internals/check.rs:312:12 error_spanned_by","serde_derive/src/internals/check.rs:359:12 error_spanned_by","serde_derive/src/internals/check.rs:376:12 error_spanned_by","serde_derive/src/internals/check.rs:383:12 error_spanned_by","serde_derive/src/internals/check.rs:390:12 error_spanned_by","serde_derive/src/internals/check.rs:398:16 error_spanned_by","serde_derive/src/internals/check.rs:405:16 error_spanned_by","serde_derive/src/internals/check.rs:419:20 error_spanned_by","serde_derive/src/internals/check.rs:433:20 error_spanned_by","serde_derive/src/internals/check.rs:439:20 error_spanned_by","serde_derive/src/internals/check.rs:472:12 error_spanned_by","serde_derive/src/ser.rs:69:16 error_spanned_by","serde_derive/src/ser.rs:72:16 error_spanned_by"],"ms":3167}
+Q {"id":"q4","api":"def","at":"test_suite/tests/test_value.rs:4 IntoDeserializer","node":"test_suite/tests/test_value.rs:4:44 <identifier>","ans":["serde_core/src/de/mod.rs:2316:11 kind=external name=serde_core/src/de/mod.rs:2316:11 IntoDeserializer export=null | IntoDeserializer"],"ms":6}
+Q {"id":"q5","api":"entry","at":"serde_core/src/de/value.rs:465 new","node":"serde_core/src/de/value.rs:465:12 <identifier>","fn":"serde_core/src/de/value.rs:465:5 new","ans":[{"kind":"export","label":"serde_core::de::value::StrDeserializer::new"}],"ms":17586}
+Q {"id":"q6","api":"entry","at":"serde_derive/src/lib.rs:114 derive_serialize","node":"serde_derive/src/lib.rs:114:8 <identifier>","fn":"serde_derive/src/lib.rs:114:1 derive_serialize","ans":[{"kind":"export","label":"serde_derive::derive_serialize"}],"ms":17588}
+Q {"id":"q7","api":"uses","at":"serde_derive/src/ser.rs:16 ctxt","node":"serde_derive/src/ser.rs:16:9 <identifier>","ans":["reference/read name=ctxt serde_derive/src/ser.rs:17:43 ctxt","reference/read name=ctxt serde_derive/src/ser.rs:18:20 ctxt","reference/read name=ctxt serde_derive/src/ser.rs:20:19 ctxt","reference/read name=ctxt serde_derive/src/ser.rs:21:5 ctxt"],"ms":2}
+Q {"id":"q8","api":"uses","at":"serde_derive/src/ser.rs:26 body","node":"serde_derive/src/ser.rs:26:9 <identifier>","ans":["reference/read name=body serde_derive/src/ser.rs:40:22 body","reference/read name=body serde_derive/src/ser.rs:53:22 body"],"ms":1}
+Q {"id":"q9","api":"callers","at":"serde_core/src/ser/mod.rs:720 serialize_str","node":"serde_core/src/ser/mod.rs:720:8 <identifier>","fn":"serde_core/src/ser/mod.rs:720:5 serialize_str","count":5,"ans":["type serialize @serde/src/private/ser.rs:471:9 site=serde/src/private/ser.rs:488:43 serializer.serialize_str(s)","type serialize @serde_core/src/ser/impls.rs:42:5 site=serde_core/src/ser/impls.rs:46:9 serializer.serialize_str(self)","type serialize @serde_core/src/ser/impls.rs:54:5 site=serde_core/src/ser/impls.rs:58:9 serializer.serialize_str(self)","type serialize @serde_core/src/ser/impls.rs:806:5 site=serde_core/src/ser/impls.rs:821:13 serializer.serialize_str(buf)","type collect_str @serde_core/src/ser/mod.rs:1373:5 site=serde_core/src/ser/mod.rs:1377:9 self.serialize_str(&value.to_string())"],"ms":17616}
+▸ entry points
+✓ entry points (30.0s)
+ENTRY {"size":706,"byKind":{"main":4,"trait-impl":68,"export":227,"test":407},"ms":25907}
+E serde/build.rs:19 main main:build_script_build main
+E serde/src/private/de.rs:2457 clone trait-impl:Clone::clone for ContentRefDeserializer
+E serde/src/private/ser.rs:63 fmt trait-impl:Display::fmt for Unsupported
+E serde/src/private/ser.rs:1376 fmt trait-impl:Display::fmt for CannotSerializeVariant
+E serde_core/build.rs:18 main main:build_script_build main
+E serde_core/src/de/mod.rs:402 fmt trait-impl:Display::fmt for Unexpected
+E serde_core/src/de/mod.rs:487 fmt export:serde_core::de::Expected::fmt
+E serde_core/src/de/mod.rs:506 fmt trait-impl:Display::fmt
+E serde_core/src/de/mod.rs:561 deserialize export:serde_core::de::Deserialize::deserialize
+E serde_core/src/de/mod.rs:585 deserialize_in_place export:serde_core::de::Deserialize::deserialize_in_place
+E serde_core/src/de/mod.rs:809 deserialize export:serde_core::de::DeserializeSeed::deserialize
+E serde_core/src/de/mod.rs:959 deserialize_any export:serde_core::de::Deserializer::deserialize_any
+E serde_core/src/de/mod.rs:964 deserialize_bool export:serde_core::de::Deserializer::deserialize_bool
+E serde_core/src/de/mod.rs:969 deserialize_i8 export:serde_core::de::Deserializer::deserialize_i8
+E serde_core/src/de/mod.rs:974 deserialize_i16 export:serde_core::de::Deserializer::deserialize_i16
+E serde_core/src/de/mod.rs:979 deserialize_i32 export:serde_core::de::Deserializer::deserialize_i32
+E serde_core/src/de/mod.rs:984 deserialize_i64 export:serde_core::de::Deserializer::deserialize_i64
+E serde_core/src/de/mod.rs:991 deserialize_i128 export:serde_core::de::Deserializer::deserialize_i128
+E serde_core/src/de/mod.rs:1000 deserialize_u8 export:serde_core::de::Deserializer::deserialize_u8
+E serde_core/src/de/mod.rs:1005 deserialize_u16 export:serde_core::de::Deserializer::deserialize_u16
+E serde_core/src/de/mod.rs:1010 deserialize_u32 export:serde_core::de::Deserializer::deserialize_u32
+E serde_core/src/de/mod.rs:1015 deserialize_u64 export:serde_core::de::Deserializer::deserialize_u64
+E serde_core/src/de/mod.rs:1022 deserialize_u128 export:serde_core::de::Deserializer::deserialize_u128
+E serde_core/src/de/mod.rs:1031 deserialize_f32 export:serde_core::de::Deserializer::deserialize_f32
+E serde_core/src/de/mod.rs:1036 deserialize_f64 export:serde_core::de::Deserializer::deserialize_f64
+E serde_core/src/de/mod.rs:1041 deserialize_char export:serde_core::de::Deserializer::deserialize_char
+E serde_core/src/de/mod.rs:1052 deserialize_str export:serde_core::de::Deserializer::deserialize_str
+E serde_core/src/de/mod.rs:1063 deserialize_string export:serde_core::de::Deserializer::deserialize_string
+E serde_core/src/de/mod.rs:1074 deserialize_bytes export:serde_core::de::Deserializer::deserialize_bytes
+E serde_core/src/de/mod.rs:1085 deserialize_byte_buf export:serde_core::de::Deserializer::deserialize_byte_buf
+E serde_core/src/de/mod.rs:1094 deserialize_option export:serde_core::de::Deserializer::deserialize_option
+E serde_core/src/de/mod.rs:1099 deserialize_unit export:serde_core::de::Deserializer::deserialize_unit
+E serde_core/src/de/mod.rs:1105 deserialize_unit_struct export:serde_core::de::Deserializer::deserialize_unit_struct
+E serde_core/src/de/mod.rs:1115 deserialize_newtype_struct export:serde_core::de::Deserializer::deserialize_newtype_struct
+E serde_core/src/de/mod.rs:1124 deserialize_seq export:serde_core::de::Deserializer::deserialize_seq
+E serde_core/src/de/mod.rs:1130 deserialize_tuple export:serde_core::de::Deserializer::deserialize_tuple
+E serde_core/src/de/mod.rs:1136 deserialize_tuple_struct export:serde_core::de::Deserializer::deserialize_tuple_struct
+E serde_core/src/de/mod.rs:1146 deserialize_map export:serde_core::de::Deserializer::deserialize_map
+E serde_core/src/de/mod.rs:1152 deserialize_struct export:serde_core::de::Deserializer::deserialize_struct
+E serde_core/src/de/mod.rs:1163 deserialize_enum export:serde_core::de::Deserializer::deserialize_enum
+E serde_core/src/de/mod.rs:1174 deserialize_identifier export:serde_core::de::Deserializer::deserialize_identifier
+E serde_core/src/de/mod.rs:1182 deserialize_ignored_any export:serde_core::de::Deserializer::deserialize_ignored_any
+E serde_core/src/de/mod.rs:1253 is_human_readable export:serde_core::de::Deserializer::is_human_readable
+E serde_core/src/de/mod.rs:1260 __deserialize_content_v1 export:serde_core::de::Deserializer::__deserialize_content_v1
+E serde_core/src/de/mod.rs:1343 expecting export:serde_core::de::Visitor::expecting
+E serde_core/src/de/mod.rs:1348 visit_bool export:serde_core::de::Visitor::visit_bool
+E serde_core/src/de/mod.rs:1360 visit_i8 export:serde_core::de::Visitor::visit_i8
+E serde_core/src/de/mod.rs:1372 visit_i16 export:serde_core::de::Visitor::visit_i16
+E serde_core/src/de/mod.rs:1384 visit_i32 export:serde_core::de::Visitor::visit_i32
+E serde_core/src/de/mod.rs:1394 visit_i64 export:serde_core::de::Visitor::visit_i64
+E serde_core/src/de/mod.rs:1404 visit_i128 export:serde_core::de::Visitor::visit_i128
+E serde_core/src/de/mod.rs:1422 visit_u8 export:serde_core::de::Visitor::visit_u8
+E serde_core/src/de/mod.rs:1434 visit_u16 export:serde_core::de::Visitor::visit_u16
+E serde_core/src/de/mod.rs:1446 visit_u32 export:serde_core::de::Visitor::visit_u32
+E serde_core/src/de/mod.rs:1456 visit_u64 export:serde_core::de::Visitor::visit_u64
+E serde_core/src/de/mod.rs:1466 visit_u128 export:serde_core::de::Visitor::visit_u128
+E serde_core/src/de/mod.rs:1484 visit_f32 export:serde_core::de::Visitor::visit_f32
+E serde_core/src/de/mod.rs:1494 visit_f64 export:serde_core::de::Visitor::visit_f64
+E serde_core/src/de/mod.rs:1508 visit_char export:serde_core::de::Visitor::visit_char
+E serde_core/src/de/mod.rs:1526 visit_str export:serde_core::de::Visitor::visit_str
+E serde_core/src/de/mod.rs:1543 visit_borrowed_str export:serde_core::de::Visitor::visit_borrowed_str
+E serde_core/src/de/mod.rs:1568 visit_string export:serde_core::de::Visitor::visit_string
+E serde_core/src/de/mod.rs:1586 visit_bytes export:serde_core::de::Visitor::visit_bytes
+E serde_core/src/de/mod.rs:1602 visit_borrowed_bytes export:serde_core::de::Visitor::visit_borrowed_bytes
+E serde_core/src/de/mod.rs:1627 visit_byte_buf export:serde_core::de::Visitor::visit_byte_buf
+E serde_core/src/de/mod.rs:1637 visit_none export:serde_core::de::Visitor::visit_none
+E serde_core/src/de/mod.rs:1647 visit_some export:serde_core::de::Visitor::visit_some
+E serde_core/src/de/mod.rs:1658 visit_unit export:serde_core::de::Visitor::visit_unit
+E serde_core/src/de/mod.rs:1671 visit_newtype_struct export:serde_core::de::Visitor::visit_newtype_struct
+E serde_core/src/de/mod.rs:1682 visit_seq export:serde_core::de::Visitor::visit_seq
+E serde_core/src/de/mod.rs:1693 visit_map export:serde_core::de::Visitor::visit_map
+E serde_core/src/de/mod.rs:1704 visit_enum export:serde_core::de::Visitor::visit_enum
+E serde_core/src/de/mod.rs:1714 __private_visit_untagged_option export:serde_core::de::Visitor::__private_visit_untagged_option
+E serde_core/src/de/mod.rs:1759 next_element_seed export:serde_core::de::SeqAccess::next_element_seed
+E serde_core/src/de/mod.rs:1769 next_element export:serde_core::de::SeqAccess::next_element
+E serde_core/src/de/mod.rs:1778 size_hint export:serde_core::de::SeqAccess::size_hint
+E serde_core/src/de/mod.rs:1847 next_key_seed export:serde_core::de::MapAccess::next_key_seed
+E serde_core/src/de/mod.rs:1860 next_value_seed export:serde_core::de::MapAccess::next_value_seed
+E serde_core/src/de/mod.rs:1873 next_entry_seed export:serde_core::de::MapAccess::next_entry_seed
+E serde_core/src/de/mod.rs:1897 next_key export:serde_core::de::MapAccess::next_key
+E serde_core/src/de/mod.rs:1914 next_value export:serde_core::de::MapAccess::next_value
+E serde_core/src/de/mod.rs:1927 next_entry export:serde_core::de::MapAccess::next_entry
+E serde_core/src/de/mod.rs:1937 size_hint export:serde_core::de::MapAccess::size_hint
+E serde_core/src/de/mod.rs:2047 variant_seed export:serde_core::de::EnumAccess::variant_seed
+E serde_core/src/de/mod.rs:2056 variant export:serde_core::de::EnumAccess::variant
+E serde_core/src/de/mod.rs:2128 unit_variant export:serde_core::de::VariantAccess::unit_variant
+E serde_core/src/de/mod.rs:2170 newtype_variant_seed export:serde_core::de::VariantAccess::newtype_variant_seed
+E serde_core/src/de/mod.rs:2180 newtype_variant export:serde_core::de::VariantAccess::newtype_variant
+E serde_core/src/de/mod.rs:2226 tuple_variant export:serde_core::de::VariantAccess::tuple_variant
+E serde_core/src/de/mod.rs:2273 struct_variant export:serde_core::de::VariantAccess::struct_variant
+E serde_core/src/de/mod.rs:2321 into_deserializer export:serde_core::de::IntoDeserializer::into_deserializer
+E serde_core/src/de/mod.rs:2338 fmt trait-impl:Display::fmt for OneOf
+E serde_core/src/de/mod.rs:2360 fmt trait-impl:Display::fmt for WithDecimalPoint
+E serde_core/src/de/mod.rs:2367 write_str trait-impl:Write::write_str for LookForDecimalPoint
+E serde_core/src/de/mod.rs:2372 write_char trait-impl:Write::write_char for LookForDecimalPoint
+E serde_core/src/de/value.rs:96 fmt trait-impl:Display::fmt for Error
+E serde_core/src/de/value.rs:107 fmt trait-impl:Debug::fmt for Error
+E serde_core/src/de/value.rs:118 description trait-impl:Error::description for Error
+E serde_core/src/de/value.rs:145 new export:serde_core::de::value::UnitDeserializer::new
+E serde_core/src/de/value.rs:191 fmt trait-impl:Debug::fmt for UnitDeserializer
+E serde_core/src/de/value.rs:365 new export:serde_core::de::value::U32Deserializer::new
+E serde_core/src/de/value.rs:434 fmt trait-impl:Debug::fmt for U32Deserializer
+E serde_core/src/de/value.rs:465 new export:serde_core::de::value::StrDeserializer::new
+E serde_core/src/de/value.rs:534 fmt trait-impl:Debug::fmt for StrDeserializer
+E serde_core/src/de/value.rs:555 new export:serde_core::de::value::BorrowedStrDeserializer::new
+E serde_core/src/de/value.rs:624 fmt trait-impl:Debug::fmt for BorrowedStrDeserializer
+E serde_core/src/de/value.rs:644 clone trait-impl:Clone::clone for StringDeserializer
+E serde_core/src/de/value.rs:668 new export:serde_core::de::value::StringDeserializer::new
+E serde_core/src/de/value.rs:741 fmt trait-impl:Debug::fmt for StringDeserializer
+E serde_core/src/de/value.rs:761 clone trait-impl:Clone::clone for CowStrDeserializer
+E serde_core/src/de/value.rs:785 new export:serde_core::de::value::CowStrDeserializer::new
+E serde_core/src/de/value.rs:861 fmt trait-impl:Debug::fmt for CowStrDeserializer
+E serde_core/src/de/value.rs:879 new export:serde_core::de::value::BytesDeserializer::new
+E serde_core/src/de/value.rs:932 fmt trait-impl:Debug::fmt for BytesDeserializer
+E serde_core/src/de/value.rs:949 new export:serde_core::de::value::BorrowedBytesDeserializer::new
+E serde_core/src/de/value.rs:991 fmt trait-impl:Debug::fmt for BorrowedBytesDeserializer
+E serde_core/src/de/value.rs:1014 new export:serde_core::de::value::SeqDeserializer::new
+E serde_core/src/de/value.rs:1030 end export:serde_core::de::value::SeqDeserializer::end
+E serde_core/src/de/value.rs:1124 fmt trait-impl:Debug::fmt for SeqDeserializer
+E serde_core/src/de/value.rs:1188 new export:serde_core::de::value::SeqAccessDeserializer::new
+E serde_core/src/de/value.rs:1245 new export:serde_core::de::value::MapDeserializer::new
+E serde_core/src/de/value.rs:1264 end export:serde_core::de::value::MapDeserializer::end
+E serde_core/src/de/value.rs:1446 clone trait-impl:Clone::clone for MapDeserializer
+E serde_core/src/de/value.rs:1463 fmt trait-impl:Debug::fmt for MapDeserializer
+E serde_core/src/de/value.rs:1617 new export:serde_core::de::value::MapAccessDeserializer::new
+E serde_core/src/de/value.rs:1693 new export:serde_core::de::value::EnumAccessDeserializer::new
+E serde_core/src/format.rs:21 write_str trait-impl:Write::write_str for Buf
+E serde_core/src/private/doc.rs:24 description trait-impl:Error::description for Error
+E serde_core/src/private/doc.rs:31 fmt trait-impl:Display::fmt for Error
+E serde_core/src/ser/impls.rs:789 test_format_u8 test:serde_core::ser::impls::test_format_u8
+E serde_core/src/ser/mod.rs:265 serialize export:serde_core::ser::Serialize::serialize
+E serde_core/src/ser/mod.rs:427 serialize_bool export:serde_core::ser::Serializer::serialize_bool
+E serde_core/src/ser/mod.rs:449 serialize_i8 export:serde_core::ser::Serializer::serialize_i8
+E serde_core/src/ser/mod.rs:471 serialize_i16 export:serde_core::ser::Serializer::serialize_i16
+E serde_core/src/ser/mod.rs:493 serialize_i32 export:serde_core::ser::Serializer::serialize_i32
+E serde_core/src/ser/mod.rs:511 serialize_i64 export:serde_core::ser::Serializer::serialize_i64
+E serde_core/src/ser/mod.rs:531 serialize_i128 export:serde_core::ser::Serializer::serialize_i128
+E serde_core/src/ser/mod.rs:556 serialize_u8 export:serde_core::ser::Serializer::serialize_u8
+E serde_core/src/ser/mod.rs:578 serialize_u16 export:serde_core::ser::Serializer::serialize_u16
+E serde_core/src/ser/mod.rs:600 serialize_u32 export:serde_core::ser::Serializer::serialize_u32
+E serde_core/src/ser/mod.rs:618 serialize_u64 export:serde_core::ser::Serializer::serialize_u64
+E serde_core/src/ser/mod.rs:638 serialize_u128 export:serde_core::ser::Serializer::serialize_u128
+E serde_core/src/ser/mod.rs:663 serialize_f32 export:serde_core::ser::Serializer::serialize_f32
+E serde_core/src/ser/mod.rs:681 serialize_f64 export:serde_core::ser::Serializer::serialize_f64
+E serde_core/src/ser/mod.rs:702 serialize_char export:serde_core::ser::Serializer::serialize_char
+E serde_core/src/ser/mod.rs:720 serialize_str export:serde_core::ser::Serializer::serialize_str
+E serde_core/src/ser/mod.rs:755 serialize_bytes export:serde_core::ser::Serializer::serialize_bytes
+E serde_core/src/ser/mod.rs:788 serialize_none export:serde_core::ser::Serializer::serialize_none
+E serde_core/src/ser/mod.rs:821 serialize_some export:serde_core::ser::Serializer::serialize_some
+E serde_core/src/ser/mod.rs:841 serialize_unit export:serde_core::ser::Serializer::serialize_unit
+E serde_core/src/ser/mod.rs:861 serialize_unit_struct export:serde_core::ser::Serializer::serialize_unit_struct
+E serde_core/src/ser/mod.rs:889 serialize_unit_variant export:serde_core::ser::Serializer::serialize_unit_variant
+E serde_core/src/ser/mod.rs:916 serialize_newtype_struct export:serde_core::ser::Serializer::serialize_newtype_struct
+E serde_core/src/ser/mod.rs:950 serialize_newtype_variant export:serde_core::ser::Serializer::serialize_newtype_variant
+E serde_core/src/ser/mod.rs:1006 serialize_seq export:serde_core::ser::Serializer::serialize_seq
+E serde_core/src/ser/mod.rs:1062 serialize_tuple export:serde_core::ser::Serializer::serialize_tuple
+E serde_core/src/ser/mod.rs:1089 serialize_tuple_struct export:serde_core::ser::Serializer::serialize_tuple_struct
+E serde_core/src/ser/mod.rs:1134 serialize_tuple_variant export:serde_core::ser::Serializer::serialize_tuple_variant
+E serde_core/src/ser/mod.rs:1188 serialize_map export:serde_core::ser::Serializer::serialize_map
+E serde_core/src/ser/mod.rs:1220 serialize_struct export:serde_core::ser::Serializer::serialize_struct
+E serde_core/src/ser/mod.rs:1264 serialize_struct_variant export:serde_core::ser::Serializer::serialize_struct_variant
+E serde_core/src/ser/mod.rs:1296 collect_seq export:serde_core::ser::Serializer::collect_seq
+E serde_core/src/ser/mod.rs:1333 collect_map export:serde_core::ser::Serializer::collect_map
+E serde_core/src/ser/mod.rs:1373 collect_str export:serde_core::ser::Serializer::collect_str
+E serde_core/src/ser/mod.rs:1459 is_human_readable export:serde_core::ser::Serializer::is_human_readable
+E serde_core/src/ser/mod.rs:1526 serialize_element export:serde_core::ser::SerializeSeq::serialize_element
+E serde_core/src/ser/mod.rs:1531 end export:serde_core::ser::SerializeSeq::end
+E serde_core/src/ser/mod.rs:1632 serialize_element export:serde_core::ser::SerializeTuple::serialize_element
+E serde_core/src/ser/mod.rs:1637 end export:serde_core::ser::SerializeTuple::end
+E serde_core/src/ser/mod.rs:1683 serialize_field export:serde_core::ser::SerializeTupleStruct::serialize_field
+E serde_core/src/ser/mod.rs:1688 end export:serde_core::ser::SerializeTupleStruct::end
+E serde_core/src/ser/mod.rs:1747 serialize_field export:serde_core::ser::SerializeTupleVariant::serialize_field
+E serde_core/src/ser/mod.rs:1752 end export:serde_core::ser::SerializeTupleVariant::end
+E serde_core/src/ser/mod.rs:1824 serialize_key export:serde_core::ser::SerializeMap::serialize_key
+E serde_core/src/ser/mod.rs:1834 serialize_value export:serde_core::ser::SerializeMap::serialize_value
+E serde_core/src/ser/mod.rs:1855 serialize_entry export:serde_core::ser::SerializeMap::serialize_entry
+E serde_core/src/ser/mod.rs:1865 end export:serde_core::ser::SerializeMap::end
+E serde_core/src/ser/mod.rs:1915 serialize_field export:serde_core::ser::SerializeStruct::serialize_field
+E serde_core/src/ser/mod.rs:1923 skip_field export:serde_core::ser::SerializeStruct::skip_field
+E serde_core/src/ser/mod.rs:1929 end export:serde_core::ser::SerializeStruct::end
+E serde_core/src/ser/mod.rs:1985 serialize_field export:serde_core::ser::SerializeStructVariant::serialize_field
+E serde_core/src/ser/mod.rs:1993 skip_field export:serde_core::ser::SerializeStructVariant::skip_field
+E serde_core/src/ser/mod.rs:1999 end export:serde_core::ser::SerializeStructVariant::end
+E serde_derive/build.rs:1 main main:build_script_build main
+E serde_derive/src/de.rs:860 to_tokens trait-impl:ToTokens::to_tokens for DeImplGenerics
+E serde_derive/src/de.rs:875 to_tokens trait-impl:ToTokens::to_tokens for InPlaceImplGenerics
+E serde_derive/src/de.rs:942 to_tokens trait-impl:ToTokens::to_tokens for DeTypeGenerics
+E serde_derive/src/de.rs:949 to_tokens trait-impl:ToTokens::to_tokens for InPlaceTypeGenerics
+E serde_derive/src/fragment.rs:29 to_tokens trait-impl:ToTokens::to_tokens for Expr
+E serde_derive/src/fragment.rs:42 to_tokens trait-impl:ToTokens::to_tokens for Stmts
+E serde_derive/src/fragment.rs:54 to_tokens trait-impl:ToTokens::to_tokens for Match
+E serde_derive/src/fragment.rs:68 as_ref trait-impl:AsRef::as_ref for Fragment
+E serde_derive/src/internals/case.rs:125 fmt trait-impl:Display::fmt for ParseError
+E serde_derive/src/internals/case.rs:140 rename_variants test:serde_derive::internals::case::rename_variants
+E serde_derive/src/internals/case.rs:174 rename_fields test:serde_derive::internals::case::rename_fields
+E serde_derive/src/internals/ctxt.rs:62 drop trait-impl:Drop::drop for Ctxt
+E serde_derive/src/internals/name.rs:66 to_tokens trait-impl:ToTokens::to_tokens for Name
+E serde_derive/src/internals/name.rs:72 cmp trait-impl:Ord::cmp for Name
+E serde_derive/src/internals/name.rs:78 partial_cmp trait-impl:PartialOrd::partial_cmp for Name
+E serde_derive/src/internals/name.rs:86 eq trait-impl:PartialEq::eq for Name
+E serde_derive/src/internals/name.rs:92 from trait-impl:From::from for Name
+E serde_derive/src/internals/name.rs:101 from trait-impl:From::from for Name
+E serde_derive/src/internals/name.rs:110 fmt trait-impl:Display::fmt for Name
+E serde_derive/src/internals/symbol.rs:44 eq trait-impl:PartialEq::eq for Ident
+E serde_derive/src/internals/symbol.rs:50 eq trait-impl:PartialEq::eq
+E serde_derive/src/internals/symbol.rs:56 eq trait-impl:PartialEq::eq for Path
+E serde_derive/src/internals/symbol.rs:62 eq trait-impl:PartialEq::eq
+E serde_derive/src/internals/symbol.rs:68 fmt trait-impl:Display::fmt for Symbol
+E serde_derive/src/lib.rs:108 to_tokens trait-impl:ToTokens::to_tokens for private
+E serde_derive/src/lib.rs:114 derive_serialize export:serde_derive::derive_serialize
+E serde_derive/src/lib.rs:122 derive_deserialize export:serde_derive::derive_deserialize
+E serde_derive_internals/build.rs:3 main main:build_script_build main
+E serde_derive_internals/src/ast.rs:62 from_ast export:serde_derive_internals::ast::Container::from_ast
+E serde_derive_internals/src/ast.rs:119 all_fields export:serde_derive_internals::ast::Data::all_fields
+E serde_derive_internals/src/ast.rs:128 has_getter export:serde_derive_internals::ast::Data::has_getter
+E serde_derive_internals/src/attr.rs:146 or export:serde_derive_internals::attr::RenameAllRules::or
+E serde_derive_internals/src/attr.rs:237 from_ast export:serde_derive_internals::attr::Container::from_ast
+E serde_derive_internals/src/attr.rs:547 name export:serde_derive_internals::attr::Container::name
+E serde_derive_internals/src/attr.rs:551 rename_all_rules export:serde_derive_internals::attr::Container::rename_all_rules
+E serde_derive_internals/src/attr.rs:555 rename_all_fields_rules export:serde_derive_internals::attr::Container::rename_all_fields_rules
+E serde_derive_internals/src/attr.rs:559 transparent export:serde_derive_internals::attr::Container::transparent
+E serde_derive_internals/src/attr.rs:563 deny_unknown_fields export:serde_derive_internals::attr::Container::deny_unknown_fields
+E serde_derive_internals/src/attr.rs:567 default export:serde_derive_internals::attr::Container::default
+E serde_derive_internals/src/attr.rs:571 ser_bound export:serde_derive_internals::attr::Container::ser_bound
+E serde_derive_internals/src/attr.rs:575 de_bound export:serde_derive_internals::attr::Container::de_bound
+E serde_derive_internals/src/attr.rs:579 tag export:serde_derive_internals::attr::Container::tag
+E serde_derive_internals/src/attr.rs:583 type_from export:serde_derive_internals::attr::Container::type_from
+E serde_derive_internals/src/attr.rs:587 type_try_from export:serde_derive_internals::attr::Container::type_try_from
+E serde_derive_internals/src/attr.rs:591 type_into export:serde_derive_internals::attr::Container::type_into
+E serde_derive_internals/src/attr.rs:595 remote export:serde_derive_internals::attr::Container::remote
+E serde_derive_internals/src/attr.rs:599 is_packed export:serde_derive_internals::attr::Container::is_packed
+E serde_derive_internals/src/attr.rs:603 identifier export:serde_derive_internals::attr::Container::identifier
+E serde_derive_internals/src/attr.rs:607 custom_serde_path export:serde_derive_internals::attr::Container::custom_serde_path
+E serde_derive_internals/src/attr.rs:613 expecting export:serde_derive_internals::attr::Container::expecting
+E serde_derive_internals/src/attr.rs:617 non_exhaustive export:serde_derive_internals::attr::Container::non_exhaustive
+E serde_derive_internals/src/attr.rs:748 from_ast export:serde_derive_internals::attr::Variant::from_ast
+E serde_derive_internals/src/attr.rs:917 name export:serde_derive_internals::attr::Variant::name
+E serde_derive_internals/src/attr.rs:921 aliases export:serde_derive_internals::attr::Variant::aliases
+E serde_derive_internals/src/attr.rs:925 rename_by_rules export:serde_derive_internals::attr::Variant::rename_by_rules
+E serde_derive_internals/src/attr.rs:940 rename_all_rules export:serde_derive_internals::attr::Variant::rename_all_rules
+E serde_derive_internals/src/attr.rs:944 ser_bound export:serde_derive_internals::attr::Variant::ser_bound
+E serde_derive_internals/src/attr.rs:948 de_bound export:serde_derive_internals::attr::Variant::de_bound
+E serde_derive_internals/src/attr.rs:952 skip_deserializing export:serde_derive_internals::attr::Variant::skip_deserializing
+E serde_derive_internals/src/attr.rs:956 skip_serializing export:serde_derive_internals::attr::Variant::skip_serializing
+E serde_derive_internals/src/attr.rs:960 other export:serde_derive_internals::attr::Variant::other
+E serde_derive_internals/src/attr.rs:964 serialize_with export:serde_derive_internals::attr::Variant::serialize_with
+E serde_derive_internals/src/attr.rs:968 deserialize_with export:serde_derive_internals::attr::Variant::deserialize_with
+E serde_derive_internals/src/attr.rs:972 untagged export:serde_derive_internals::attr::Variant::untagged
+E serde_derive_internals/src/attr.rs:1005 is_none export:serde_derive_internals::attr::Default::is_none
+E serde_derive_internals/src/attr.rs:1015 from_ast export:serde_derive_internals::attr::Field::from_ast
+E serde_derive_internals/src/attr.rs:1264 name export:serde_derive_internals::attr::Field::name
+E serde_derive_internals/src/attr.rs:1268 aliases export:serde_derive_internals::attr::Field::aliases
+E serde_derive_internals/src/attr.rs:1272 rename_by_rules export:serde_derive_internals::attr::Field::rename_by_rules
+E serde_derive_internals/src/attr.rs:1286 skip_serializing export:serde_derive_internals::attr::Field::skip_serializing
+E serde_derive_internals/src/attr.rs:1290 skip_deserializing export:serde_derive_internals::attr::Field::skip_deserializing
+E serde_derive_internals/src/attr.rs:1294 skip_serializing_if export:serde_derive_internals::attr::Field::skip_serializing_if
+E serde_derive_internals/src/attr.rs:1298 default export:serde_derive_internals::attr::Field::default
+E serde_derive_internals/src/attr.rs:1302 serialize_with export:serde_derive_internals::attr::Field::serialize_with
+E serde_derive_internals/src/attr.rs:1306 deserialize_with export:serde_derive_internals::attr::Field::deserialize_with
+E serde_derive_internals/src/attr.rs:1310 ser_bound export:serde_derive_internals::attr::Field::ser_bound
+E serde_derive_internals/src/attr.rs:1314 de_bound export:serde_derive_internals::attr::Field::de_bound
+E serde_derive_internals/src/attr.rs:1318 borrowed_lifetimes export:serde_derive_internals::attr::Field::borrowed_lifetimes
+E serde_derive_internals/src/attr.rs:1322 getter export:serde_derive_internals::attr::Field::getter
+E serde_derive_internals/src/attr.rs:1326 flatten export:serde_derive_internals::attr::Field::flatten
+E serde_derive_internals/src/attr.rs:1330 transparent export:serde_derive_internals::attr::Field::transparent
+E serde_derive_internals/src/attr.rs:1334 mark_transparent export:serde_derive_internals::attr::Field::mark_transparent
+E serde_derive_internals/src/case.rs:45 from_str export:serde_derive_internals::attr::RenameRule::from_str
+E serde_derive_internals/src/case.rs:57 apply_to_variant export:serde_derive_internals::attr::RenameRule::apply_to_variant
+E serde_derive_internals/src/case.rs:82 apply_to_field export:serde_derive_internals::attr::RenameRule::apply_to_field
+E serde_derive_internals/src/case.rs:112 or export:serde_derive_internals::attr::RenameRule::or
+E serde_derive_internals/src/ctxt.rs:22 new export:serde_derive_internals::Ctxt::new
+E serde_derive_internals/src/ctxt.rs:31 error_spanned_by export:serde_derive_internals::Ctxt::error_spanned_by
+E serde_derive_internals/src/ctxt.rs:41 syn_error export:serde_derive_internals::Ctxt::syn_error
+E serde_derive_internals/src/ctxt.rs:46 check export:serde_derive_internals::Ctxt::check
+E serde_derive_internals/src/mod.rs:23 ungroup export:serde_derive_internals::ungroup
+E serde_derive_internals/src/name.rs:45 serialize_name export:serde_derive_internals::name::MultiName::serialize_name
+E serde_derive_internals/src/name.rs:50 deserialize_name export:serde_derive_internals::name::MultiName::deserialize_name
+E serde_derive_internals/src/receiver.rs:10 replace_receiver export:serde_derive_internals::replace_receiver
+E test_suite/tests/compiletest.rs:6 ui test:compiletest::ui
+E test_suite/tests/test_annotations.rs:118 test_default_struct test:test_annotations::test_default_struct
+E test_suite/tests/test_annotations.rs:167 test_default_tuple test:test_annotations::test_default_tuple
+E test_suite/tests/test_annotations.rs:227 test_default_struct_variant test:test_annotations::test_default_struct_variant
+E test_suite/tests/test_annotations.rs:278 test_default_tuple_variant test:test_annotations::test_default_tuple_variant
+E test_suite/tests/test_annotations.rs:327 test_no_std_default test:test_annotations::test_no_std_default
+E test_suite/tests/test_annotations.rs:363 default trait-impl:Default::default for NotDeserializeStruct
+E test_suite/tests/test_annotations.rs:405 test_elt_not_deserialize test:test_annotations::test_elt_not_deserialize
+E test_suite/tests/test_annotations.rs:430 test_ignore_unknown test:test_annotations::test_ignore_unknown
+E test_suite/tests/test_annotations.rs:504 test_rename_struct test:test_annotations::test_rename_struct
+E test_suite/tests/test_annotations.rs:594 test_unknown_field_rename_struct test:test_annotations::test_unknown_field_rename_struct
+E test_suite/tests/test_annotations.rs:654 test_rename_enum test:test_annotations::test_rename_enum
+E test_suite/tests/test_annotations.rs:778 test_unknown_field_rename_enum test:test_annotations::test_unknown_field_rename_enum
+E test_suite/tests/test_annotations.rs:819 test_skip_serializing_struct test:test_annotations::test_skip_serializing_struct
+E test_suite/tests/test_annotations.rs:864 test_skip_serializing_tuple_struct test:test_annotations::test_skip_serializing_tuple_struct
+E test_suite/tests/test_annotations.rs:900 test_skip_struct test:test_annotations::test_skip_struct
+E test_suite/tests/test_annotations.rs:948 test_skip_serializing_enum test:test_annotations::test_skip_serializing_enum
+E test_suite/tests/test_annotations.rs:1045 test_elt_not_serialize test:test_annotations::test_elt_not_serialize
+E test_suite/tests/test_annotations.rs:1080 test_serialize_with_struct test:test_annotations::test_serialize_with_struct
+E test_suite/tests/test_annotations.rs:1126 test_serialize_with_enum test:test_annotations::test_serialize_with_enum
+E test_suite/tests/test_annotations.rs:1227 test_serialize_with_variant test:test_annotations::test_serialize_with_variant
+E test_suite/tests/test_annotations.rs:1277 test_deserialize_with_variant test:test_annotations::test_deserialize_with_variant
+E test_suite/tests/test_annotations.rs:1337 test_deserialize_with_struct test:test_annotations::test_deserialize_with_struct
+E test_suite/tests/test_annotations.rs:1382 test_deserialize_with_enum test:test_annotations::test_deserialize_with_enum
+E test_suite/tests/test_annotations.rs:1417 test_missing_renamed_field_struct test:test_annotations::test_missing_renamed_field_struct
+E test_suite/tests/test_annotations.rs:1446 test_missing_renamed_field_enum test:test_annotations::test_missing_renamed_field_enum
+E test_suite/tests/test_annotations.rs:1481 test_invalid_length_enum test:test_annotations::test_invalid_length_enum
+E test_suite/tests/test_annotations.rs:1513 into trait-impl:Into::into for StructFromEnum
+E test_suite/tests/test_annotations.rs:1521 from trait-impl:From::from for StructFromEnum
+E test_suite/tests/test_annotations.rs:1537 into trait-impl:Into::into for EnumToU32
+E test_suite/tests/test_annotations.rs:1549 from trait-impl:From::from for EnumToU32
+E test_suite/tests/test_annotations.rs:1570 try_from trait-impl:TryFrom::try_from for TryFromU32
+E test_suite/tests/test_annotations.rs:1580 test_from_into_traits test:test_annotations::test_from_into_traits
+E test_suite/tests/test_annotations.rs:1592 test_collect_other test:test_annotations::test_collect_other
+E test_suite/tests/test_annotations.rs:1611 test_partially_untagged_enum test:test_annotations::test_partially_untagged_enum
+E test_suite/tests/test_annotations.rs:1642 test_partially_untagged_enum_generic test:test_annotations::test_partially_untagged_enum_generic
+E test_suite/tests/test_annotations.rs:1681 test_partially_untagged_enum_desugared test:test_annotations::test_partially_untagged_enum_desugared
+E test_suite/tests/test_annotations.rs:1712 from trait-impl:From::from for TestUntagged
+E test_suite/tests/test_annotations.rs:1767 test_partially_untagged_internally_tagged_enum test:test_annotations::test_partially_untagged_internally_tagged_enum
+E test_suite/tests/test_annotations.rs:1797 test_transparent_struct test:test_annotations::test_transparent_struct
+E test_suite/tests/test_annotations.rs:1821 test_transparent_tuple_struct test:test_annotations::test_transparent_tuple_struct
+E test_suite/tests/test_annotations.rs:1835 test_expecting_message test:test_annotations::test_expecting_message
+E test_suite/tests/test_annotations.rs:1879 test_expecting_message_externally_tagged_enum test:test_annotations::test_expecting_message_externally_tagged_enum
+E test_suite/tests/test_annotations.rs:1899 test_expecting_message_identifier_enum test:test_annotations::test_expecting_message_identifier_enum
+E test_suite/tests/test_annotations.rs:1949 complex test:test_annotations::flatten::complex
+E test_suite/tests/test_annotations.rs:2053 map_twice test:test_annotations::flatten::map_twice
+E test_suite/tests/test_annotations.rs:2096 unsupported_type test:test_annotations::flatten::unsupported_type
+E test_suite/tests/test_annotations.rs:2130 unknown_field test:test_annotations::flatten::unknown_field
+E test_suite/tests/test_annotations.rs:2168 non_string_keys test:test_annotations::flatten::non_string_keys
+E test_suite/tests/test_annotations.rs:2199 lifetime_propagation test:test_annotations::flatten::lifetime_propagation
+E test_suite/tests/test_annotations.rs:2283 enum_tuple_and_struct test:test_annotations::flatten::enum_tuple_and_struct
+E test_suite/tests/test_annotations.rs:2332 option test:test_annotations::flatten::option
+E test_suite/tests/test_annotations.rs:2402 ignored_any test:test_annotations::flatten::ignored_any
+E test_suite/tests/test_annotations.rs:2427 flatten_any_after_flatten_struct test:test_annotations::flatten::flatten_any_after_flatten_struct
+E test_suite/tests/test_annotations.rs:2488 alias test:test_annotations::flatten::alias
+E test_suite/tests/test_annotations.rs:2553 unit test:test_annotations::flatten::unit::unit
+E test_suite/tests/test_annotations.rs:2576 unit_struct test:test_annotations::flatten::unit::unit_struct
+E test_suite/tests/test_annotations.rs:2610 straightforward test:test_annotations::flatten::enum_::externally_tagged::straightforward
+E test_suite/tests/test_annotations.rs:2665 unit test:test_annotations::flatten::enum_::externally_tagged::unit
+E test_suite/tests/test_annotations.rs:2699 newtype test:test_annotations::flatten::enum_::externally_tagged::newtype
+E test_suite/tests/test_annotations.rs:2742 tuple test:test_annotations::flatten::enum_::externally_tagged::tuple
+E test_suite/tests/test_annotations.rs:2785 struct_from_seq test:test_annotations::flatten::enum_::externally_tagged::struct_from_seq
+E test_suite/tests/test_annotations.rs:2831 struct_from_map test:test_annotations::flatten::enum_::externally_tagged::struct_from_map
+E test_suite/tests/test_annotations.rs:2912 unit test:test_annotations::flatten::enum_::adjacently_tagged::unit
+E test_suite/tests/test_annotations.rs:3076 newtype test:test_annotations::flatten::enum_::adjacently_tagged::newtype
+E test_suite/tests/test_annotations.rs:3240 struct_ test:test_annotations::flatten::enum_::adjacently_tagged::struct_
+E test_suite/tests/test_annotations.rs:3423 structs test:test_annotations::flatten::enum_::internally_tagged::structs
+E test_suite/tests/test_annotations.rs:3487 unit_enum_with_unknown_fields test:test_annotations::flatten::enum_::internally_tagged::unit_enum_with_unknown_fields
+E test_suite/tests/test_annotations.rs:3561 struct_ test:test_annotations::flatten::enum_::untagged::struct_
+E test_suite/tests/test_borrow.rs:17 test_borrowed_str test:test_borrow::test_borrowed_str
+E test_suite/tests/test_borrow.rs:22 test_borrowed_str_from_string test:test_borrow::test_borrowed_str_from_string
+E test_suite/tests/test_borrow.rs:30 test_borrowed_str_from_str test:test_borrow::test_borrowed_str_from_str
+E test_suite/tests/test_borrow.rs:38 test_string_from_borrowed_str test:test_borrow::test_string_from_borrowed_str
+E test_suite/tests/test_borrow.rs:43 test_borrowed_bytes test:test_borrow::test_borrowed_bytes
+E test_suite/tests/test_borrow.rs:48 test_borrowed_bytes_from_bytebuf test:test_borrow::test_borrowed_bytes_from_bytebuf
+E test_suite/tests/test_borrow.rs:56 test_borrowed_bytes_from_bytes test:test_borrow::test_borrowed_bytes_from_bytes
+E test_suite/tests/test_borrow.rs:64 test_tuple test:test_borrow::test_tuple
+E test_suite/tests/test_borrow.rs:77 test_struct test:test_borrow::test_struct
+E test_suite/tests/test_borrow.rs:104 test_field_identifier test:test_borrow::test_field_identifier
+E test_suite/tests/test_borrow.rs:128 test_cow test:test_borrow::test_cow
+E test_suite/tests/test_borrow.rs:166 test_lifetimes test:test_borrow::test_lifetimes
+E test_suite/tests/test_de.rs:71 default trait-impl:Default::default for StructDefault
+E test_suite/tests/test_de.rs:100 default trait-impl:Default::default for StructSkipDefault
+E test_suite/tests/test_de.rs:181 eq trait-impl:PartialEq::eq for SkipPartialEq
+E test_suite/tests/test_de.rs:213 test_bool test:test_de::test_bool
+E test_suite/tests/test_de.rs:219 test_i8 test:test_de::test_i8
+E test_suite/tests/test_de.rs:244 test_i16 test:test_de::test_i16
+E test_suite/tests/test_de.rs:269 test_i32 test:test_de::test_i32
+E test_suite/tests/test_de.rs:294 test_i64 test:test_de::test_i64
+E test_suite/tests/test_de.rs:319 test_i128 test:test_de::test_i128
+E test_suite/tests/test_de.rs:344 test_isize test:test_de::test_isize
+E test_suite/tests/test_de.rs:369 test_u8 test:test_de::test_u8
+E test_suite/tests/test_de.rs:394 test_u16 test:test_de::test_u16
+E test_suite/tests/test_de.rs:419 test_u32 test:test_de::test_u32
+E test_suite/tests/test_de.rs:444 test_u64 test:test_de::test_u64
+E test_suite/tests/test_de.rs:469 test_u128 test:test_de::test_u128
+E test_suite/tests/test_de.rs:494 test_usize test:test_de::test_usize
+E test_suite/tests/test_de.rs:519 test_nonzero_i8 test:test_de::test_nonzero_i8
+E test_suite/tests/test_de.rs:544 test_nonzero_i16 test:test_de::test_nonzero_i16
+E test_suite/tests/test_de.rs:569 test_nonzero_i32 test:test_de::test_nonzero_i32
+E test_suite/tests/test_de.rs:594 test_nonzero_i64 test:test_de::test_nonzero_i64
+E test_suite/tests/test_de.rs:619 test_nonzero_i128 test:test_de::test_nonzero_i128
+E test_suite/tests/test_de.rs:644 test_nonzero_isize test:test_de::test_nonzero_isize
+E test_suite/tests/test_de.rs:669 test_nonzero_u8 test:test_de::test_nonzero_u8
+E test_suite/tests/test_de.rs:694 test_nonzero_u16 test:test_de::test_nonzero_u16
+E test_suite/tests/test_de.rs:719 test_nonzero_u32 test:test_de::test_nonzero_u32
+E test_suite/tests/test_de.rs:744 test_nonzero_u64 test:test_de::test_nonzero_u64
+E test_suite/tests/test_de.rs:769 test_nonzero_u128 test:test_de::test_nonzero_u128
+E test_suite/tests/test_de.rs:794 test_nonzero_usize test:test_de::test_nonzero_usize
+E test_suite/tests/test_de.rs:819 test_f32 test:test_de::test_f32
+E test_suite/tests/test_de.rs:827 test_f64 test:test_de::test_f64
+E test_suite/tests/test_de.rs:835 test_nan test:test_de::test_nan
+E test_suite/tests/test_de.rs:855 test_char test:test_de::test_char
+E test_suite/tests/test_de.rs:862 test_string test:test_de::test_string
+E test_suite/tests/test_de.rs:869 test_option test:test_de::test_option
+E test_suite/tests/test_de.rs:876 test_result test:test_de::test_result
+E test_suite/tests/test_de.rs:896 test_unit test:test_de::test_unit
+E test_suite/tests/test_de.rs:901 test_unit_struct test:test_de::test_unit_struct
+E test_suite/tests/test_de.rs:907 test_generic_unit_struct test:test_de::test_generic_unit_struct
+E test_suite/tests/test_de.rs:918 test_newtype_struct test:test_de::test_newtype_struct
+E test_suite/tests/test_de.rs:931 test_tuple_struct test:test_de::test_tuple_struct
+E test_suite/tests/test_de.rs:981 test_btreeset test:test_de::test_btreeset
+E test_suite/tests/test_de.rs:1015 test_hashset test:test_de::test_hashset
+E test_suite/tests/test_de.rs:1053 test_vec test:test_de::test_vec
+E test_suite/tests/test_de.rs:1088 test_array test:test_de::test_array
+E test_suite/tests/test_de.rs:1136 test_tuple test:test_de::test_tuple
+E test_suite/tests/test_de.rs:1168 test_btreemap test:test_de::test_btreemap
+E test_suite/tests/test_de.rs:1223 test_hashmap test:test_de::test_hashmap
+E test_suite/tests/test_de.rs:1289 test_struct test:test_de::test_struct
+E test_suite/tests/test_de.rs:1394 test_struct_borrowed_keys test:test_de::test_struct_borrowed_keys
+E test_suite/tests/test_de.rs:1423 test_struct_owned_keys test:test_de::test_struct_owned_keys
+E test_suite/tests/test_de.rs:1452 test_struct_with_skip test:test_de::test_struct_with_skip
+E test_suite/tests/test_de.rs:1504 test_struct_skip_all test:test_de::test_struct_skip_all
+E test_suite/tests/test_de.rs:1532 test_struct_skip_default test:test_de::test_struct_skip_default
+E test_suite/tests/test_de.rs:1546 test_struct_skip_all_deny_unknown test:test_de::test_struct_skip_all_deny_unknown
+E test_suite/tests/test_de.rs:1560 test_struct_default test:test_de::test_struct_default
+E test_suite/tests/test_de.rs:1594 test_enum_unit test:test_de::test_enum_unit
+E test_suite/tests/test_de.rs:1605 test_enum_simple test:test_de::test_enum_simple
+E test_suite/tests/test_de.rs:1619 test_enum_simple_with_skipped test:test_de::test_enum_simple_with_skipped
+E test_suite/tests/test_de.rs:1630 test_enum_seq test:test_de::test_enum_seq
+E test_suite/tests/test_de.rs:1648 test_enum_map test:test_de::test_enum_map
+E test_suite/tests/test_de.rs:1669 test_enum_unit_usize test:test_de::test_enum_unit_usize
+E test_suite/tests/test_de.rs:1677 test_enum_unit_bytes test:test_de::test_enum_unit_bytes
+E test_suite/tests/test_de.rs:1689 test_enum_other_unit test:test_de::test_enum_other_unit
+E test_suite/tests/test_de.rs:1729 test_enum_other test:test_de::test_enum_other
+E test_suite/tests/test_de.rs:1773 test_box test:test_de::test_box
+E test_suite/tests/test_de.rs:1778 test_boxed_slice test:test_de::test_boxed_slice
+E test_suite/tests/test_de.rs:1792 test_duration test:test_de::test_duration
+E test_suite/tests/test_de.rs:1819 test_system_time test:test_de::test_system_time
+E test_suite/tests/test_de.rs:1846 test_range test:test_de::test_range
+E test_suite/tests/test_de.rs:1873 test_range_inclusive test:test_de::test_range_inclusive
+E test_suite/tests/test_de.rs:1900 test_range_from test:test_de::test_range_from
+E test_suite/tests/test_de.rs:1920 test_range_to test:test_de::test_range_to
+E test_suite/tests/test_de.rs:1940 test_bound test:test_de::test_bound
+E test_suite/tests/test_de.rs:1968 test_path test:test_de::test_path
+E test_suite/tests/test_de.rs:1980 test_path_buf test:test_de::test_path_buf
+E test_suite/tests/test_de.rs:2000 test_boxed_path test:test_de::test_boxed_path
+E test_suite/tests/test_de.rs:2020 test_cstring test:test_de::test_cstring
+E test_suite/tests/test_de.rs:2025 test_rc test:test_de::test_rc
+E test_suite/tests/test_de.rs:2030 test_rc_weak_some test:test_de::test_rc_weak_some
+E test_suite/tests/test_de.rs:2038 test_rc_weak_none test:test_de::test_rc_weak_none
+E test_suite/tests/test_de.rs:2043 test_arc test:test_de::test_arc
+E test_suite/tests/test_de.rs:2048 test_arc_weak_some test:test_de::test_arc_weak_some
+E test_suite/tests/test_de.rs:2056 test_arc_weak_none test:test_de::test_arc_weak_none
+E test_suite/tests/test_de.rs:2061 test_wrapping test:test_de::test_wrapping
+E test_suite/tests/test_de.rs:2067 test_saturating test:test_de::test_saturating
+E test_suite/tests/test_de.rs:2104 test_rc_dst test:test_de::test_rc_dst
+E test_suite/tests/test_de.rs:2117 test_arc_dst test:test_de::test_arc_dst
+E test_suite/tests/test_de.rs:2130 test_ignored_any test:test_de::test_ignored_any
+E test_suite/tests/test_de.rs:2147 test_net_ipv4addr_readable test:test_de::test_net_ipv4addr_readable
+E test_suite/tests/test_de.rs:2155 test_net_ipv6addr_readable test:test_de::test_net_ipv6addr_readable
+E test_suite/tests/test_de.rs:2163 test_net_ipaddr_readable test:test_de::test_net_ipaddr_readable
+E test_suite/tests/test_de.rs:2171 test_net_socketaddr_readable test:test_de::test_net_socketaddr_readable
+E test_suite/tests/test_de.rs:2196 test_net_ipv4addr_compact test:test_de::test_net_ipv4addr_compact
+E test_suite/tests/test_de.rs:2208 test_net_ipv6addr_compact test:test_de::test_net_ipv6addr_compact
+E test_suite/tests/test_de.rs:2220 test_net_ipaddr_compact test:test_de::test_net_ipaddr_compact
+E test_suite/tests/test_de.rs:2236 test_net_socketaddr_compact test:test_de::test_net_socketaddr_compact
+E test_suite/tests/test_de.rs:2308 test_osstring test:test_de::test_osstring
+E test_suite/tests/test_de.rs:2347 test_cstr test:test_de::test_cstr
+E test_suite/tests/test_de.rs:2355 test_atomics test:test_de::test_atomics
+E test_suite/tests/test_de_error.rs:71 test_i8 test:test_de_error::test_i8
+E test_suite/tests/test_de_error.rs:120 test_i16 test:test_de_error::test_i16
+E test_suite/tests/test_de_error.rs:157 test_i32 test:test_de_error::test_i32
+E test_suite/tests/test_de_error.rs:182 test_i64 test:test_de_error::test_i64
+E test_suite/tests/test_de_error.rs:193 test_i128 test:test_de_error::test_i128
+E test_suite/tests/test_de_error.rs:203 test_u8 test:test_de_error::test_u8
+E test_suite/tests/test_de_error.rs:249 test_u16 test:test_de_error::test_u16
+E test_suite/tests/test_de_error.rs:290 test_u32 test:test_de_error::test_u32
+E test_suite/tests/test_de_error.rs:323 test_u64 test:test_de_error::test_u64
+E test_suite/tests/test_de_error.rs:353 test_u128 test:test_de_error::test_u128
+E test_suite/tests/test_de_error.rs:383 test_usize test:test_de_error::test_usize
+E test_suite/tests/test_de_error.rs:406 test_nonzero_i8 test:test_de_error::test_nonzero_i8
+E test_suite/tests/test_de_error.rs:489 test_nonzero_i16 test:test_de_error::test_nonzero_i16
+E test_suite/tests/test_de_error.rs:560 test_nonzero_i32 test:test_de_error::test_nonzero_i32
+E test_suite/tests/test_de_error.rs:619 test_nonzero_i64 test:test_de_error::test_nonzero_i64
+E test_suite/tests/test_de_error.rs:664 test_nonzero_i128 test:test_de_error::test_nonzero_i128
+E test_suite/tests/test_de_error.rs:703 test_nonzero_isize test:test_de_error::test_nonzero_isize
+E test_suite/tests/test_de_error.rs:742 test_nonzero_u8 test:test_de_error::test_nonzero_u8
+E test_suite/tests/test_de_error.rs:825 test_nonzero_u16 test:test_de_error::test_nonzero_u16
+E test_suite/tests/test_de_error.rs:900 test_nonzero_u32 test:test_de_error::test_nonzero_u32
+E test_suite/tests/test_de_error.rs:967 test_nonzero_u64 test:test_de_error::test_nonzero_u64
+E test_suite/tests/test_de_error.rs:1024 test_nonzero_u128 test:test_de_error::test_nonzero_u128
+E test_suite/tests/test_de_error.rs:1081 test_nonzero_usize test:test_de_error::test_nonzero_usize
+E test_suite/tests/test_de_error.rs:1138 test_unknown_field test:test_de_error::test_unknown_field
+E test_suite/tests/test_de_error.rs:1154 test_skipped_field_is_unknown test:test_de_error::test_skipped_field_is_unknown
+E test_suite/tests/test_de_error.rs:1168 test_skip_all_deny_unknown test:test_de_error::test_skip_all_deny_unknown
+E test_suite/tests/test_de_error.rs:1182 test_unknown_variant test:test_de_error::test_unknown_variant
+E test_suite/tests/test_de_error.rs:1192 test_enum_skipped_variant test:test_de_error::test_enum_skipped_variant
+E test_suite/tests/test_de_error.rs:1202 test_enum_skip_all test:test_de_error::test_enum_skip_all
+E test_suite/tests/test_de_error.rs:1213 test_duplicate_field_struct test:test_de_error::test_duplicate_field_struct
+E test_suite/tests/test_de_error.rs:1226 test_duplicate_field_enum test:test_de_error::test_duplicate_field_enum
+E test_suite/tests/test_de_error.rs:1243 test_enum_out_of_range test:test_de_error::test_enum_out_of_range
+E test_suite/tests/test_de_error.rs:1251 test_short_tuple test:test_de_error::test_short_tuple
+E test_suite/tests/test_de_error.rs:1259 test_short_array test:test_de_error::test_short_array
+E test_suite/tests/test_de_error.rs:1267 test_cstring_internal_null test:test_de_error::test_cstring_internal_null
+E test_suite/tests/test_de_error.rs:1275 test_cstring_internal_null_end test:test_de_error::test_cstring_internal_null_end
+E test_suite/tests/test_de_error.rs:1283 test_unit_from_empty_seq test:test_de_error::test_unit_from_empty_seq
+E test_suite/tests/test_de_error.rs:1291 test_unit_from_empty_seq_without_len test:test_de_error::test_unit_from_empty_seq_without_len
+E test_suite/tests/test_de_error.rs:1299 test_unit_from_tuple_struct test:test_de_error::test_unit_from_tuple_struct
+E test_suite/tests/test_de_error.rs:1313 test_string_from_unit test:test_de_error::test_string_from_unit
+E test_suite/tests/test_de_error.rs:1321 test_btreeset_from_unit test:test_de_error::test_btreeset_from_unit
+E test_suite/tests/test_de_error.rs:1329 test_btreeset_from_unit_struct test:test_de_error::test_btreeset_from_unit_struct
+E test_suite/tests/test_de_error.rs:1337 test_hashset_from_unit test:test_de_error::test_hashset_from_unit
+E test_suite/tests/test_de_error.rs:1345 test_hashset_from_unit_struct test:test_de_error::test_hashset_from_unit_struct
+E test_suite/tests/test_de_error.rs:1353 test_vec_from_unit test:test_de_error::test_vec_from_unit
+E test_suite/tests/test_de_error.rs:1361 test_vec_from_unit_struct test:test_de_error::test_vec_from_unit_struct
+E test_suite/tests/test_de_error.rs:1369 test_zero_array_from_unit test:test_de_error::test_zero_array_from_unit
+E test_suite/tests/test_de_error.rs:1377 test_zero_array_from_unit_struct test:test_de_error::test_zero_array_from_unit_struct
+E test_suite/tests/test_de_error.rs:1385 test_btreemap_from_unit test:test_de_error::test_btreemap_from_unit
+E test_suite/tests/test_de_error.rs:1393 test_btreemap_from_unit_struct test:test_de_error::test_btreemap_from_unit_struct
+E test_suite/tests/test_de_error.rs:1401 test_hashmap_from_unit test:test_de_error::test_hashmap_from_unit
+E test_suite/tests/test_de_error.rs:1409 test_hashmap_from_unit_struct test:test_de_error::test_hashmap_from_unit_struct
+E test_suite/tests/test_de_error.rs:1417 test_bool_from_string test:test_de_error::test_bool_from_string
+E test_suite/tests/test_de_error.rs:1425 test_number_from_string test:test_de_error::test_number_from_string
+E test_suite/tests/test_de_error.rs:1433 test_integer_from_float test:test_de_error::test_integer_from_float
+E test_suite/tests/test_de_error.rs:1441 test_nan_no_decimal_point test:test_de_error::test_nan_no_decimal_point
+E test_suite/tests/test_de_error.rs:1449 test_unit_struct_from_seq test:test_de_error::test_unit_struct_from_seq
+E test_suite/tests/test_de_error.rs:1457 test_wrapping_overflow test:test_de_error::test_wrapping_overflow
+E test_suite/tests/test_de_error.rs:1465 test_duration_overflow_seq test:test_de_error::test_duration_overflow_seq
+E test_suite/tests/test_de_error.rs:1478 test_duration_overflow_struct test:test_de_error::test_duration_overflow_struct
+E test_suite/tests/test_de_error.rs:1496 test_systemtime_overflow_seq test:test_de_error::test_systemtime_overflow_seq
+E test_suite/tests/test_de_error.rs:1509 test_systemtime_overflow_struct test:test_de_error::test_systemtime_overflow_struct
+E test_suite/tests/test_de_error.rs:1527 test_systemtime_overflow test:test_de_error::test_systemtime_overflow
+E test_suite/tests/test_de_error.rs:1540 test_cstr_internal_null test:test_de_error::test_cstr_internal_null
+E test_suite/tests/test_de_error.rs:1548 test_cstr_internal_null_end test:test_de_error::test_cstr_internal_null_end
+E test_suite/tests/test_enum_adjacently_tagged.rs:25 map_str_tag_only test:test_enum_adjacently_tagged::unit::map_str_tag_only
+E test_suite/tests/test_enum_adjacently_tagged.rs:62 map_int_tag_only test:test_enum_adjacently_tagged::unit::map_int_tag_only
+E test_suite/tests/test_enum_adjacently_tagged.rs:82 map_bytes_tag_only test:test_enum_adjacently_tagged::unit::map_bytes_tag_only
+E test_suite/tests/test_enum_adjacently_tagged.rs:119 map_str_tag_content test:test_enum_adjacently_tagged::unit::map_str_tag_content
+E test_suite/tests/test_enum_adjacently_tagged.rs:184 map_int_tag_content test:test_enum_adjacently_tagged::unit::map_int_tag_content
+E test_suite/tests/test_enum_adjacently_tagged.rs:225 map_bytes_tag_content test:test_enum_adjacently_tagged::unit::map_bytes_tag_content
+E test_suite/tests/test_enum_adjacently_tagged.rs:266 seq_tag_content test:test_enum_adjacently_tagged::unit::seq_tag_content
+E test_suite/tests/test_enum_adjacently_tagged.rs:309 map_tag_only test:test_enum_adjacently_tagged::newtype::map_tag_only
+E test_suite/tests/test_enum_adjacently_tagged.rs:329 map_tag_content test:test_enum_adjacently_tagged::newtype::map_tag_content
+E test_suite/tests/test_enum_adjacently_tagged.rs:372 seq test:test_enum_adjacently_tagged::newtype::seq
+E test_suite/tests/test_enum_adjacently_tagged.rs:414 newtype_with_newtype test:test_enum_adjacently_tagged::newtype_with_newtype
+E test_suite/tests/test_enum_adjacently_tagged.rs:444 map test:test_enum_adjacently_tagged::tuple::map
+E test_suite/tests/test_enum_adjacently_tagged.rs:493 seq test:test_enum_adjacently_tagged::tuple::seq
+E test_suite/tests/test_enum_adjacently_tagged.rs:519 map test:test_enum_adjacently_tagged::struct_::map
+E test_suite/tests/test_enum_adjacently_tagged.rs:574 seq test:test_enum_adjacently_tagged::struct_::seq
+E test_suite/tests/test_enum_adjacently_tagged.rs:600 struct_with_flatten test:test_enum_adjacently_tagged::struct_with_flatten
+E test_suite/tests/test_enum_adjacently_tagged.rs:646 expecting_message test:test_enum_adjacently_tagged::expecting_message
+E test_suite/tests/test_enum_adjacently_tagged.rs:672 partially_untagged test:test_enum_adjacently_tagged::partially_untagged
+E test_suite/tests/test_enum_adjacently_tagged.rs:704 deny_unknown_fields test:test_enum_adjacently_tagged::deny_unknown_fields
+E test_suite/tests/test_enum_internally_tagged.rs:50 unit test:test_enum_internally_tagged::unit
+E test_suite/tests/test_enum_internally_tagged.rs:114 newtype_unit test:test_enum_internally_tagged::newtype_unit
+E test_suite/tests/test_enum_internally_tagged.rs:163 newtype_unit_struct test:test_enum_internally_tagged::newtype_unit_struct
+E test_suite/tests/test_enum_internally_tagged.rs:229 newtype_newtype test:test_enum_internally_tagged::newtype_newtype
+E test_suite/tests/test_enum_internally_tagged.rs:242 newtype_map test:test_enum_internally_tagged::newtype_map
+E test_suite/tests/test_enum_internally_tagged.rs:331 newtype_struct test:test_enum_internally_tagged::newtype_struct
+E test_suite/tests/test_enum_internally_tagged.rs:418 unit test:test_enum_internally_tagged::newtype_enum::unit
+E test_suite/tests/test_enum_internally_tagged.rs:471 newtype test:test_enum_internally_tagged::newtype_enum::newtype
+E test_suite/tests/test_enum_internally_tagged.rs:524 tuple test:test_enum_internally_tagged::newtype_enum::tuple
+E test_suite/tests/test_enum_internally_tagged.rs:604 struct_ test:test_enum_internally_tagged::newtype_enum::struct_
+E test_suite/tests/test_enum_internally_tagged.rs:744 struct_ test:test_enum_internally_tagged::struct_
+E test_suite/tests/test_enum_internally_tagged.rs:879 unit test:test_enum_internally_tagged::struct_enum::unit
+E test_suite/tests/test_enum_internally_tagged.rs:1041 wrong_tag test:test_enum_internally_tagged::wrong_tag
+E test_suite/tests/test_enum_internally_tagged.rs:1068 untagged_variant test:test_enum_internally_tagged::untagged_variant
+E test_suite/tests/test_enum_internally_tagged.rs:1177 string_from_string test:test_enum_internally_tagged::string_and_bytes::string_from_string
+E test_suite/tests/test_enum_internally_tagged.rs:1214 string_from_bytes test:test_enum_internally_tagged::string_and_bytes::string_from_bytes
+E test_suite/tests/test_enum_internally_tagged.rs:1251 bytes_from_string test:test_enum_internally_tagged::string_and_bytes::bytes_from_string
+E test_suite/tests/test_enum_internally_tagged.rs:1284 bytes_from_bytes test:test_enum_internally_tagged::string_and_bytes::bytes_from_bytes
+E test_suite/tests/test_enum_internally_tagged.rs:1317 bytes_from_seq test:test_enum_internally_tagged::string_and_bytes::bytes_from_seq
+E test_suite/tests/test_enum_internally_tagged.rs:1338 borrow test:test_enum_internally_tagged::borrow
+E test_suite/tests/test_enum_internally_tagged.rs:1362 with_skipped_conflict test:test_enum_internally_tagged::with_skipped_conflict
+E test_suite/tests/test_enum_internally_tagged.rs:1395 containing_flatten test:test_enum_internally_tagged::containing_flatten
+E test_suite/tests/test_enum_internally_tagged.rs:1432 unit_variant_with_unknown_fields test:test_enum_internally_tagged::unit_variant_with_unknown_fields
+E test_suite/tests/test_enum_internally_tagged.rs:1460 expecting_message test:test_enum_internally_tagged::expecting_message
+E test_suite/tests/test_enum_untagged.rs:16 complex test:test_enum_untagged::complex
+E test_suite/tests/test_enum_untagged.rs:90 newtype_unit_and_empty_map test:test_enum_untagged::newtype_unit_and_empty_map
+E test_suite/tests/test_enum_untagged.rs:109 newtype_struct test:test_enum_untagged::newtype_struct
+E test_suite/tests/test_enum_untagged.rs:158 unit test:test_enum_untagged::newtype_enum::unit
+E test_suite/tests/test_enum_untagged.rs:170 newtype test:test_enum_untagged::newtype_enum::newtype
+E test_suite/tests/test_enum_untagged.rs:185 tuple0 test:test_enum_untagged::newtype_enum::tuple0
+E test_suite/tests/test_enum_untagged.rs:201 tuple2 test:test_enum_untagged::newtype_enum::tuple2
+E test_suite/tests/test_enum_untagged.rs:220 struct_from_map test:test_enum_untagged::newtype_enum::struct_from_map
+E test_suite/tests/test_enum_untagged.rs:239 struct_from_seq test:test_enum_untagged::newtype_enum::struct_from_seq
+E test_suite/tests/test_enum_untagged.rs:259 empty_struct_from_map test:test_enum_untagged::newtype_enum::empty_struct_from_map
+E test_suite/tests/test_enum_untagged.rs:278 empty_struct_from_seq test:test_enum_untagged::newtype_enum::empty_struct_from_seq
+E test_suite/tests/test_enum_untagged.rs:306 some test:test_enum_untagged::with_optional_field::some
+E test_suite/tests/test_enum_untagged.rs:323 some_without_marker test:test_enum_untagged::with_optional_field::some_without_marker
+E test_suite/tests/test_enum_untagged.rs:339 none test:test_enum_untagged::with_optional_field::none
+E test_suite/tests/test_enum_untagged.rs:355 unit test:test_enum_untagged::with_optional_field::unit
+E test_suite/tests/test_enum_untagged.rs:369 string_and_bytes test:test_enum_untagged::string_and_bytes
+E test_suite/tests/test_enum_untagged.rs:511 contains_flatten test:test_enum_untagged::contains_flatten
+E test_suite/tests/test_enum_untagged.rs:546 contains_flatten_with_integer_key test:test_enum_untagged::contains_flatten_with_integer_key
+E test_suite/tests/test_enum_untagged.rs:574 expecting_message test:test_enum_untagged::expecting_message
+E test_suite/tests/test_gen.rs:53 test_gen test:test_gen::test_gen
+E test_suite/tests/test_gen.rs:837 ser_x export:test_gen::ser_x
+E test_suite/tests/test_gen.rs:841 de_x export:test_gen::de_x
+E test_suite/tests/test_gen.rs:861 serialize_some_unit_variant export:test_gen::serialize_some_unit_variant
+E test_suite/tests/test_gen.rs:868 deserialize_some_unit_variant export:test_gen::deserialize_some_unit_variant
+E test_suite/tests/test_gen.rs:875 serialize_some_other_variant export:test_gen::serialize_some_other_variant
+E test_suite/tests/test_gen.rs:882 deserialize_some_other_variant export:test_gen::deserialize_some_other_variant
+E test_suite/tests/test_gen.rs:889 is_zero export:test_gen::is_zero
+E test_suite/tests/test_gen.rs:941 drop trait-impl:Drop::drop for RemotePackedDef
+E test_suite/tests/test_gen.rs:959 drop trait-impl:Drop::drop for RemotePackedNonCopyDef
+E test_suite/tests/test_identifier.rs:20 variant1 test:test_identifier::variant_identifier::variant1
+E test_suite/tests/test_identifier.rs:30 aliases test:test_identifier::variant_identifier::aliases
+E test_suite/tests/test_identifier.rs:47 unknown test:test_identifier::variant_identifier::unknown
+E test_suite/tests/test_identifier.rs:87 field1 test:test_identifier::field_identifier::field1
+E test_suite/tests/test_identifier.rs:97 aliases test:test_identifier::field_identifier::aliases
+E test_suite/tests/test_identifier.rs:114 unknown test:test_identifier::field_identifier::unknown
+E test_suite/tests/test_identifier.rs:142 unit_fallthrough test:test_identifier::field_identifier::unit_fallthrough
+E test_suite/tests/test_identifier.rs:160 newtype_fallthrough test:test_identifier::field_identifier::newtype_fallthrough
+E test_suite/tests/test_identifier.rs:173 newtype_fallthrough_generic test:test_identifier::field_identifier::newtype_fallthrough_generic
+E test_suite/tests/test_ignored_any.rs:87 test_deserialize_enum test:test_ignored_any::test_deserialize_enum
+E test_suite/tests/test_macros.rs:111 test_named_unit test:test_macros::test_named_unit
+E test_suite/tests/test_macros.rs:116 test_ser_named_tuple test:test_macros::test_ser_named_tuple
+E test_suite/tests/test_macros.rs:136 test_de_named_tuple test:test_macros::test_de_named_tuple
+E test_suite/tests/test_macros.rs:164 test_ser_named_map test:test_macros::test_ser_named_map
+E test_suite/tests/test_macros.rs:192 test_de_named_map test:test_macros::test_de_named_map
+E test_suite/tests/test_macros.rs:212 test_ser_enum_unit test:test_macros::test_ser_enum_unit
+E test_suite/tests/test_macros.rs:223 test_ser_enum_seq test:test_macros::test_ser_enum_seq
+E test_suite/tests/test_macros.rs:247 test_ser_enum_map test:test_macros::test_ser_enum_map
+E test_suite/tests/test_macros.rs:280 test_de_enum_unit test:test_macros::test_de_enum_unit
+E test_suite/tests/test_macros.rs:291 test_de_enum_seq test:test_macros::test_de_enum_seq
+E test_suite/tests/test_macros.rs:315 test_de_enum_map test:test_macros::test_de_enum_map
+E test_suite/tests/test_macros.rs:348 test_lifetimes test:test_macros::test_lifetimes
+E test_suite/tests/test_macros.rs:403 test_generic_struct test:test_macros::test_generic_struct
+E test_suite/tests/test_macros.rs:419 test_generic_newtype_struct test:test_macros::test_generic_newtype_struct
+E test_suite/tests/test_macros.rs:432 test_generic_tuple_struct test:test_macros::test_generic_tuple_struct
+E test_suite/tests/test_macros.rs:448 test_generic_enum_unit test:test_macros::test_generic_enum_unit
+E test_suite/tests/test_macros.rs:459 test_generic_enum_newtype test:test_macros::test_generic_enum_newtype
+E test_suite/tests/test_macros.rs:473 test_generic_enum_seq test:test_macros::test_generic_enum_seq
+E test_suite/tests/test_macros.rs:490 test_generic_enum_map test:test_macros::test_generic_enum_map
+E test_suite/tests/test_macros.rs:509 test_default_ty_param test:test_macros::test_default_ty_param
+E test_suite/tests/test_macros.rs:529 test_enum_state_field test:test_macros::test_enum_state_field
+E test_suite/tests/test_macros.rs:556 test_internally_tagged_struct test:test_macros::test_internally_tagged_struct
+E test_suite/tests/test_macros.rs:593 test_internally_tagged_braced_struct_with_zero_fields test:test_macros::test_internally_tagged_braced_struct_with_zero_fields
+E test_suite/tests/test_macros.rs:610 test_internally_tagged_struct_with_flattened_field test:test_macros::test_internally_tagged_struct_with_flattened_field
+E test_suite/tests/test_macros.rs:655 test_rename_all test:test_macros::test_rename_all
+E test_suite/tests/test_macros.rs:782 test_rename_all_fields test:test_macros::test_rename_all_fields
+E test_suite/tests/test_macros.rs:838 test_packed_struct_can_derive_serialize test:test_macros::test_packed_struct_can_derive_serialize
+E test_suite/tests/test_remote.rs:236 from trait-impl:From::from for PrimitivePriv
+E test_suite/tests/test_remote.rs:242 from trait-impl:From::from for NewtypePriv
+E test_suite/tests/test_remote.rs:248 from trait-impl:From::from for TuplePriv
+E test_suite/tests/test_remote.rs:254 from trait-impl:From::from for StructPriv
+E test_suite/tests/test_remote.rs:260 from trait-impl:From::from for StructGeneric
+E test_suite/tests/test_roundtrip.rs:9 ip_addr_roundtrip test:test_roundtrip::ip_addr_roundtrip
+E test_suite/tests/test_roundtrip.rs:25 socket_addr_roundtrip test:test_roundtrip::socket_addr_roundtrip
+E test_suite/tests/test_self.rs:6 test_self test:test_self::test_self
+E test_suite/tests/test_ser.rs:71 test_unit test:test_ser::test_unit
+E test_suite/tests/test_ser.rs:76 test_bool test:test_ser::test_bool
+E test_suite/tests/test_ser.rs:82 test_isizes test:test_ser::test_isizes
+E test_suite/tests/test_ser.rs:90 test_usizes test:test_ser::test_usizes
+E test_suite/tests/test_ser.rs:98 test_floats test:test_ser::test_floats
+E test_suite/tests/test_ser.rs:104 test_char test:test_ser::test_char
+E test_suite/tests/test_ser.rs:109 test_str test:test_ser::test_str
+E test_suite/tests/test_ser.rs:115 test_option test:test_ser::test_option
+E test_suite/tests/test_ser.rs:121 test_result test:test_ser::test_result
+E test_suite/tests/test_ser.rs:145 test_slice test:test_ser::test_slice
+E test_suite/tests/test_ser.rs:160 test_array test:test_ser::test_array
+E test_suite/tests/test_ser.rs:175 test_vec test:test_ser::test_vec
+E test_suite/tests/test_ser.rs:199 test_btreeset test:test_ser::test_btreeset
+E test_suite/tests/test_ser.rs:211 test_hashset test:test_ser::test_hashset
+E test_suite/tests/test_ser.rs:227 test_tuple test:test_ser::test_tuple
+E test_suite/tests/test_ser.rs:245 test_btreemap test:test_ser::test_btreemap
+E test_suite/tests/test_ser.rs:286 test_hashmap test:test_ser::test_hashmap
+E test_suite/tests/test_ser.rs:312 test_unit_struct test:test_ser::test_unit_struct
+E test_suite/tests/test_ser.rs:317 test_tuple_struct test:test_ser::test_tuple_struct
+E test_suite/tests/test_ser.rs:334 test_struct test:test_ser::test_struct
+E test_suite/tests/test_ser.rs:354 test_enum test:test_ser::test_enum
+E test_suite/tests/test_ser.rs:410 test_box test:test_ser::test_box
+E test_suite/tests/test_ser.rs:415 test_boxed_slice test:test_ser::test_boxed_slice
+E test_suite/tests/test_ser.rs:429 test_duration test:test_ser::test_duration
+E test_suite/tests/test_ser.rs:447 test_system_time test:test_ser::test_system_time
+E test_suite/tests/test_ser.rs:466 test_range test:test_ser::test_range
+E test_suite/tests/test_ser.rs:484 test_range_inclusive test:test_ser::test_range_inclusive
+E test_suite/tests/test_ser.rs:502 test_range_from test:test_ser::test_range_from
+E test_suite/tests/test_ser.rs:518 test_range_to test:test_ser::test_range_to
+E test_suite/tests/test_ser.rs:534 test_bound test:test_ser::test_bound
+E test_suite/tests/test_ser.rs:562 test_path test:test_ser::test_path
+E test_suite/tests/test_ser.rs:570 test_path_buf test:test_ser::test_path_buf
+E test_suite/tests/test_ser.rs:578 test_cstring test:test_ser::test_cstring
+E test_suite/tests/test_ser.rs:583 test_cstr test:test_ser::test_cstr
+E test_suite/tests/test_ser.rs:589 test_rc test:test_ser::test_rc
+E test_suite/tests/test_ser.rs:594 test_rc_weak_some test:test_ser::test_rc_weak_some
+E test_suite/tests/test_ser.rs:600 test_rc_weak_none test:test_ser::test_rc_weak_none
+E test_suite/tests/test_ser.rs:605 test_arc test:test_ser::test_arc
+E test_suite/tests/test_ser.rs:610 test_arc_weak_some test:test_ser::test_arc_weak_some
+E test_suite/tests/test_ser.rs:616 test_arc_weak_none test:test_ser::test_arc_weak_none
+E test_suite/tests/test_ser.rs:621 test_wrapping test:test_ser::test_wrapping
+E test_suite/tests/test_ser.rs:626 test_saturating test:test_ser::test_saturating
+E test_suite/tests/test_ser.rs:631 test_rc_dst test:test_ser::test_rc_dst
+E test_suite/tests/test_ser.rs:644 test_arc_dst test:test_ser::test_arc_dst
+E test_suite/tests/test_ser.rs:657 test_fmt_arguments test:test_ser::test_fmt_arguments
+E test_suite/tests/test_ser.rs:662 test_atomic test:test_ser::test_atomic
+E test_suite/tests/test_ser.rs:677 test_atomic64 test:test_ser::test_atomic64
+E test_suite/tests/test_ser.rs:689 test_net_ipv4addr_readable test:test_ser::test_net_ipv4addr_readable
+E test_suite/tests/test_ser.rs:697 test_net_ipv6addr_readable test:test_ser::test_net_ipv6addr_readable
+E test_suite/tests/test_ser.rs:705 test_net_ipaddr_readable test:test_ser::test_net_ipaddr_readable
+E test_suite/tests/test_ser.rs:713 test_net_socketaddr_readable test:test_ser::test_net_socketaddr_readable
+E test_suite/tests/test_ser.rs:738 test_net_ipv4addr_compact test:test_ser::test_net_ipv4addr_compact
+E test_suite/tests/test_ser.rs:750 test_net_ipv6addr_compact test:test_ser::test_net_ipv6addr_compact
+E test_suite/tests/test_ser.rs:762 test_net_ipaddr_compact test:test_ser::test_net_ipaddr_compact
+E test_suite/tests/test_ser.rs:778 test_net_socketaddr_compact test:test_ser::test_net_socketaddr_compact
+E test_suite/tests/test_ser.rs:835 test_cannot_serialize_paths test:test_ser::test_cannot_serialize_paths
+E test_suite/tests/test_ser.rs:847 test_cannot_serialize_mutably_borrowed_ref_cell test:test_ser::test_cannot_serialize_mutably_borrowed_ref_cell
+E test_suite/tests/test_ser.rs:854 test_enum_skipped test:test_ser::test_enum_skipped
+E test_suite/tests/test_ser.rs:878 test_integer128 test:test_ser::test_integer128
+E test_suite/tests/test_ser.rs:885 test_refcell_dst test:test_ser::test_refcell_dst
+E test_suite/tests/test_ser.rs:897 test_mutex_dst test:test_ser::test_mutex_dst
+E test_suite/tests/test_ser.rs:909 test_rwlock_dst test:test_ser::test_rwlock_dst
+E test_suite/tests/test_serde_path.rs:9 test_gen_custom_serde test:test_serde_path::test_gen_custom_serde
+E test_suite/tests/test_value.rs:10 test_u32_to_enum test:test_value::test_u32_to_enum
+E test_suite/tests/test_value.rs:23 test_integer128 test:test_value::test_integer128
+E test_suite/tests/test_value.rs:41 test_map_access_to_enum test:test_value::test_map_access_to_enum
+TIMING {"queriesMs":19838,"entryMs":30010,"totalMs":49848}
+Done
+# WALL 50.014716670 s  EXIT 0

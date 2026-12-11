@@ -1,0 +1,29 @@
+# 2026-12-11T22:24:37Z codemod 2.2.0 target=/home/user/wide/targets/flask commit=49943b5a94413a530761350f04e896f76e8d620e
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/flask --param spec=@specs/fx-flask-inrepo.json --no-interactive --allow-dirty --disable-analytics
+Run 260b4661-3c31-4b3e-b904-2452802c9bcf
+▸ point queries
+✓ point queries (0.0s)
+▸ entry points
+✓ entry points (0.1s)
+ENTRY {"size":18,"byKind":{"task":3,"cli":14,"main":2,"script":1},"ms":69}
+E examples/celery/src/task_app/tasks.py:8 add task:task_app.tasks.add
+E examples/celery/src/task_app/tasks.py:13 block task:task_app.tasks.block
+E examples/celery/src/task_app/tasks.py:18 process task:task_app.tasks.process
+E examples/tutorial/flaskr/db.py:42 init_db_command cli:click init-db
+E src/flask/cli.py:934 run_command cli:click run
+E src/flask/cli.py:1000 shell_command cli:click shell
+E src/flask/cli.py:1060 routes_command cli:click routes
+E src/flask/cli.py:1121 main main:python -m flask,main:python -m flask.cli,script:flask
+E tests/test_cli.py:309 testcmd cli:click testcmd
+E tests/test_cli.py:321 cli cli:click cli
+E tests/test_cli.py:325 test cli:click cli test
+E tests/test_cli.py:329 subgroup cli:click cli subgroup
+E tests/test_cli.py:333 test2 cli:click cli subgroup test2
+E tests/test_cli.py:352 cli cli:click cli
+E tests/test_cli.py:356 test cli:click cli test
+E tests/test_cli.py:372 cli cli:click cli
+E tests/test_cli.py:376 test cli:click cli test
+E tests/test_cli.py:390 show cli:click cli flask show
+TIMING {"queriesMs":49,"entryMs":78,"totalMs":127}
+Done
+# WALL .150930233 s  EXIT 0

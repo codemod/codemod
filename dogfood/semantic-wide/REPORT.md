@@ -1,5 +1,9 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
+> **Update, Dec 11:** 15 more repos (wave 2) and reruns on two newer builds are appended at the end. On
+> `dev/2.2.2-semantic-fixes-3` (7460b88, which needs a 2-line patch to compile) the 300 answers come to **254 right**
+> (wave 1 136, wave 2 118), up from 234 on 81d2c95.
+
 Binary: `cargo build --release -p codemod` at **81d2c95** (branch `dev/2.2.2-semantic-fixes`, prints `codemod 2.2.0`).
 Run on Dec 11, 2026, Linux, 4 vCPU. 15 repos pinned to a commit: 5 TypeScript, 5 Python (deps installed in a
 `.venv` with uv), 5 Rust. Every repo answered 10 point queries across `symbols` (definition, references),
@@ -207,3 +211,259 @@ grep '^J ' logs/fx-rs-join-default.log                            # join edges
 queries used on each repo, `logs/` the raw answers, `notes/` the hand-check per repo. Real-repo specs expect the
 repo checked out at the commit in the table (`./run.sh <checkout> specs/<repo>.json`); for Python, a `.venv` in the
 target root made with `uv venv && uv sync` (or `uv pip install -e .`). full-stack-fastapi-template runs on `backend/`.
+
+
+---
+
+# Second wave: 15 more repos, and a rerun on dev/2.2.2-semantic-fixes-2
+
+Same method as above: 10 point queries per repo checked by hand against the source, plus a `join` where the repo
+has an obvious registration pattern. Rust repos run with default features; Python repos with deps in a `.venv`
+(uv). Per-repo hand checks are in `notes/<repo>.md`, raw answers in `logs/` (81d2c95), `logs-fix2/` (03a137a) and `logs-fix3/` (7460b88).
+
+## Right/wrong per build
+
+Every repo and fixture was rerun on `dev/2.2.2-semantic-fixes-2` at **03a137a** and diffed with `compare.py`
+(answers sorted, timings ignored). `dev/2.2.2-semantic-fixes-3` came later; its rerun is in "Third build" at the
+end of this section (wave 1 136 right, wave 2 118 right).
+
+| Set | 81d2c95 (fixes) | 03a137a (fixes-2) |
+|---|---|---|
+| Wave 1, 15 repos (150 answers) | 123 right, 22 wrong, 5 gaps | 123 right, 22 wrong, 5 gaps (no answer changed) |
+| Wave 2, 15 repos (150 answers) | 111 right, 37 wrong, 2 gaps | 110 right, 38 wrong, 2 gaps |
+| Wave 2 joins | 4 of 5 right | 4 of 5 right |
+| Fixtures (26 repros + 6 controls) | all repros reproduce | R4 fixed; new regression X1; the rest still reproduce |
+
+What changed on fixes-2:
+
+- **Fixed: R4** (callers on a required trait method declaration). serde q9 now gets the 5 impl-side calls, but is
+  still wrong because of R2 (impls.rs:730 sits in a `macro_rules!` body).
+- **New regression X1** (typer q4, right on 81d2c95, wrong on 03a137a), below.
+- The other four fixes-2 commits (Python factory results, static methods through `self`, property getters,
+  descriptor decorators) touch patterns none of these 300 answers or fixtures exercise, so no other answer moved.
+
+| Repo | Lang | Commit | 81d2c95 | 03a137a | 7460b88 | Wall (81d) | Entries | Wrong answers |
+|---|---|---|---|---|---|---|---|---|
+| click | py | 656c391 | 5/10 | 5/10 | 7/10 | 4.0s | 10 | P1, P2, P5, P6 |
+| starlette | py | 3b1f01e | 7/10 + 1 gap | same | same | 1.9s | 0 | P2, P7; join 3 of 241 edges P8 |
+| fastapi | py | db70c3c | 6/10 | 6/10 | 7/10 | 5.5s | 43 | P4 ×2, P9, P5+P10 |
+| typer | py | 2af372f | 6/10 | **5/10** | 5/10 | 1.0s | 5 | P4, P11, P12, P5; X1 on fixes-2 |
+| wagtail bakerydemo | py | b9db427 | 7/10 + 1 gap | same | 8/10 + 1 gap | 0.3s | 6 | P7, P2 |
+| immer | ts | b80ac34 | 8/10 | 8/10 | 8/10 | 0.5s | 8 | T6, T7 |
+| trpc | ts | a2f63c8 | 8/10 | 8/10 | **10/10** | 1.5s | 436 | T1 ×2 |
+| nest | ts | bfebc75 | 9/10 | 9/10 | **10/10** | 30.6s | 286 | T1 |
+| taxonomy | tsx | 298a885 | 10/10 | 10/10 | 10/10 | 0.2s | 29 | |
+| TanStack query | ts | fa0f5a9 | 9/10 | 9/10 | 9/10 | 2.2s | 129 | T6 |
+| clap | rs | 275db34 | 7/10 | 7/10 | 7/10 | 68s | 990 | R3 ×3 |
+| serde | rs | 0233d41 | 8/10 | 8/10 | 9/10 | 49s | 706 | R5, R4 (R2 on fixes-2) |
+| tracing | rs | 5015184 | 8/10 | 8/10 | 8/10 | 165s | 1675 | R3, one unexplained miss |
+| bat | rs | 51f0085 | 0/10 as cloned, 8/10 with one file moved | same | same | 62s | 695 | R7; then build script, R8 |
+| tokio | rs | 8c208b1 | 5/10 | 5/10 | 5/10 | 251s | 4039 | R9 ×3, R2 ×2 |
+
+## New wrong answers
+
+### Regression on fixes-2
+
+- **X1 high. Python `callees` returns nothing when the function has a dotted type annotation and a comment in its
+  body.** typer `callees` of `get_command` (typer/main.py:1162, `-> _click.Command`, body ends with
+  `)  # pragma: no cover`): 81d2c95 gives get_install_completion_arguments, get_group, get_command_from_info;
+  03a137a gives 0. `callers` of the same functions still list it. Fixture `py-callees-dotted-ann-comment`:
+  `def f() -> json.JSONDecoder:\n    helper()  # note` callees 0 on 03a137a, 1 on 81d2c95; also with a dotted
+  parameter annotation or a comment on its own line; `-> int` with a comment, or the dotted annotation without a
+  comment, are fine. Likely from the getter-read change (2cd6253), not bisected.
+
+### Rust
+
+- **R3 high (documented cause, undocumented consequences). Procedural macros are not expanded**, and that hides more
+  than derives: overview.mdx:361 says proc macros aren't expanded, but not that
+  - modules a function-like proc macro declares are never loaded. clap `references` of `ArgMatches::get_one`:
+    24 of ~510; tests/builder/*.rs are pulled in by `automod::dir!` and never seen. Same for clap q9
+    `callers` of `Arg::new` (270, misses 168 in those test suites).
+  - calls of trait methods that a derive implements have no callers. clap `callers` of `Parser::parse`: 1, misses
+    54 `Cli::parse()` calls on `#[derive(Parser)]` types.
+  - expressions in attribute arguments are invisible. tracing `references` of `Span::current` misses
+    `#[instrument(follows_from = [&Span::current()])]`.
+  Fixture `rs-proc-macro`: `callers` of `helper` gives `main` only, misses `hidden.rs:2` (module declared by
+  `include_hidden!`); `callers` of `Greet::greet` 0, misses main.rs:17 `Cli::greet()` (impl from `#[derive(Greet)]`).
+- **R4 medium (fixed in fixes-2). `callers` of a required trait method declaration is empty.** serde `callers` of
+  `Serializer::serialize_str` (ser/mod.rs) 0; from an impl it works. Fixture `rs-trait-decl-callers`: decl 0,
+  impl `charge`, `charge_dyn`. 03a137a: decl gives both.
+- **R5 low. A `#[proc_macro_derive]` entry point is labelled by its function, not the derive.** serde: entry of
+  `derive_serialize` (serde_derive/src/lib.rs) is `export serde_derive::derive_serialize`; users write
+  `#[derive(Serialize)]`. Fixture `rs-proc-macro`: `gen::derive_greet`, expected derive `Greet`.
+- **R7 high. One non-UTF-8 `.rs` file anywhere in the workspace makes every Rust query fail.** bat as cloned: all
+  10 queries and entry points error with rust-analyzer's panic `Unable to fetch file text for vfs::FileId(…); this
+  is a bug` (in `RaWorkspace::load_conditional_views`), because tests/snapshots/sample.modified.rs holds Latin-1
+  bytes. With that one file moved aside bat answers 8/10. Fixture `rs-non-utf8-file` (tests/data/latin1.rs with one
+  `\xe9` byte): every query fails. Same on 03a137a.
+- **R8 high. Rust `sources` drops an assignment inside `if`** (the Rust twin of P2). bat `sources` of
+  `output_type_opt` at src/bin/bat/app.rs:91 gives only :55, misses the assignment at :79 inside `if`. Fixture
+  `rs-sources-if-assign`: `let mut out = None; if flag { out = Some(7); } out` sources of `out` = line 2 only.
+- **R9 high for macro-heavy crates. A function defined inside a macro call (`cfg_rt! { pub fn spawn … }`) has no
+  function node.** tokio `callers` and `entryPoints` of `tokio::spawn` (task/spawn.rs:174): "no enclosing
+  function"; `callees` of `Runtime::block_on` misses `SpawnMeta::new_unnamed` (util/trace.rs:35, also inside
+  `cfg_rt!`). Much of tokio's public API is written this way. `references` work. Fixture `rs-fn-in-macro-call`:
+  `wrap! { pub fn inside() -> u32 { helper() } }` gives callers of `inside` "no enclosing function", `callees` of
+  `outside` 0 (expected `inside`), `callers` of `helper` 0, and `inside` is missing from entry points.
+- **R2 again** (macro_rules bodies): tokio `callers` of `Builder::new_multi_thread` 114 of 127 and of
+  `time::sleep` 191, missing the calls in tests/rt_common.rs and rt_handle_block_on.rs, which sit inside
+  `macro_rules! rt_test` bodies; clap `callers` of `Arg::new` misses 2 in the `arg!` macro.
+- tracing `callers` of `Span::in_scope`: 81, misses tracing/tests/span.rs:513 and :542 (both right after
+  `span.record("baz", &true)`). Cause not isolated, no fixture.
+- bat `callers` of `build_matcher_fixed`: 0, the calls are in code written by build.rs. Documented ("Build scripts
+  are not run"), counted wrong because a codemod would miss them. Control fixture `rs-include-out-dir`: no crash.
+
+### TypeScript
+
+- **T6 high. Overloaded functions: `references` from the implementation line are empty and entry points drop the
+  export.** immer `references` of `freeze` on its implementation (common.ts:288, overload at :287): 0; from :287 it
+  works. immer entry points list 8 exports and leave out exactly the overloaded ones (`original`, `current`,
+  `freeze`). TanStack query: `entryPoints` on `useQuery` null; 6 of 15 functions exported by @tanstack/react-query
+  are missing (useQuery, useInfiniteQuery, useSuspenseQueries, queryOptions, infiniteQueryOptions, mutationOptions).
+  Fixture `ts-overload-impl`: refs from the implementation 0, from the overload 3; entry null.
+- **T7 high. TS `sources` drops an assignment inside `try` or `if`** (P2 is not Python-only). immer `sources` of
+  `result` at core/immerClass.ts:119: only `let result` (:103), misses `result = recipe(proxy)` (:111, in `try`).
+  Fixture `ts-sources-try-assign`.
+- **T1 again**: trpc `entryPoints` on `getTRPCErrorFromUnknown` null and `httpBatchLink` only under the deep
+  subpath; nest `Injectable` only under wildcard subpaths, not `@nestjs/common#Injectable`. All `export *` barrels.
+
+### Python
+
+- **P5 high. A redundant-alias re-export (`from .utils import echo as echo`) is not a reference.** click
+  `references` of `get_app_dir`: only the def, misses `__init__.py:73`; same for typer `launch`
+  (`__init__.py:24`) and fastapi `APIRouter` (`__init__.py:23`). Plain `from .utils import echo` is found.
+  Fixture `py-alias-reexport`: refs of `helper` miss `pkg/__init__.py:1`, refs of `other` (no alias) include it.
+- **P6 high. `callers` of a method with `@overload` stubs are empty on the implementation.** click `callers` of
+  `Context.invoke` (core.py:872, after stubs at 865/870): 0, expected core.py:941, 1852, 2432, decorators.py:63 and
+  tests. From the stub it lists the calls plus a bogus `callback @t.overload` edge. Fixture `py-overload-callers`.
+- **P7 medium. `references` of a method miss every `self.m` use**, even calls that `callers` finds. starlette
+  `references` of `Router.not_found` misses routing.py:601; bakerydemo `references` of `get_posts` misses
+  `self.get_posts(...)` at :224, :243. Fixture `py-method-attr-ref`.
+- **P8 low. `join` on a call capture joins the inherited constructor.** starlette `Route("/", PlainTextResponse("…"))`
+  joins `responses.py:34 def __init__` (3 of 241 edges). Fixture `py-join-call-capture`: `route("/c", Plain("text"))`
+  (Plain inherits Resp's constructor) joins `def __init__`; `Resp("static")` correctly joins nothing.
+- **P9 medium. A method call on a loop variable over a list of instances is not a caller.** fastapi `callers` of
+  `FastAPI.include_router` misses tests/test_dependency_concurrency.py:740 (`for app in [FastAPI(), FastAPI()]`).
+  Fixture `py-loop-receiver`.
+- **P10 medium. String annotations are not references.** fastapi `references` of `APIRouter` misses
+  `router: "APIRouter"` in routing.py (285, 1386, …). Fixture `py-string-annotation`.
+- **P11 high. A method call on an instance made with `pkg.App()` is not a caller.** typer `callers` of
+  `Typer.command`: 1, misses ~590 `@app.command()` calls where `app = typer.Typer()`. Fixture
+  `py-module-attr-ctor`: `from pkg import App; App().command()` found, `pkg.App()` and `pkg.main.App()` not.
+- **P12 medium. `uses` crosses into a sibling branch.** typer `uses` of `click_command` at main.py:1172 also lists
+  1192-1194 in the `elif` branch, which only the :1186 assignment reaches; `uses` from :1186 gives a bogus
+  `variable/assign get_command` edge. Fixture `py-uses-sibling-branch`.
+- **P2 again**: click `sources` of `file` (utils.py:329), starlette `endpoint_handler` (reassigned in `while`),
+  bakerydemo `posts` (in `if tag:`).
+- **P4 again**: fastapi docs_src routers (`@router.get("/")` with `APIRouter(prefix=…)`) and `Depends(...)`
+  dependencies get no entry, typer docs_src commands no `cli` entry, because the framework is first-party in the
+  workspace. Controls `py-flask-editable`, `py-typer-cli` (framework installed in `.venv`) find them.
+- **P1 again**: click `references` of `echo` miss every `click.echo(` user; `definition` of `click.echo` [].
+
+## Gaps seen in wave 2
+
+- Python has no `test` entry kind (starlette: 0 entry points in the whole repo; Rust has `test`).
+- Untyped ORM managers: bakerydemo `page.authors()` on `BlogPage.objects.filter(...).first()` has no caller
+  without django-stubs.
+- Re-export labels: serde's 706 entries have no `serde::` label (all `serde_core::`, re-exported by
+  `macro_rules`); clap entries are `clap_builder::…`, not `clap::…`.
+- Rust `sources` has no edge for a `&mut x` out-parameter fill (clap `global_arg_vec`).
+
+## Performance, wave 2
+
+- **PF3 medium. nest `callGraph` takes 27-30s for the first query** (2.3k files); TanStack query, 2.1k files,
+  answers in 1.7s, so it's nest-specific (decorators or the class hierarchy), not file count.
+- **PF4 medium. Large Rust workspaces: each `callers` query on tokio takes 90-100s** (`new_multi_thread` 99.6s,
+  `time::sleep` 92.4s), entry points 93-148s, the whole tokio run 241-251s; tracing's is 165s. The rust-analyzer load (PF2) is part of it.
+- Memory: two rust-analyzer runs at once on a 15 GiB box got the tokio run OOM-killed (exit 137). Running one at a
+  time is fine.
+
+## Fixtures added in wave 2
+
+| Fixture | Finding | Expected | 81d2c95 | 03a137a |
+|---|---|---|---|---|
+| py-callees-dotted-ann-comment | X1 | callees of `with_comment` = `helper` | `helper` | **0** |
+| py-alias-reexport | P5 | refs of `helper` include `pkg/__init__.py:1` | missing | missing |
+| py-overload-callers | P6 | callers of `invoke` (impl) = `run` | 0 | 0 |
+| py-method-attr-ref | P7 | refs of `not_found` include `self.not_found()` | def only | def only |
+| py-join-call-capture | P8 | `Plain("text")` joins nothing | joins `def __init__` | same |
+| py-loop-receiver | P9 | callers of `include` include the loop call | missing | missing |
+| py-string-annotation | P10 | refs of `Router` include the string annotation | missing | missing |
+| py-module-attr-ctor | P11 | callers of `command` from all three files | `use_from.py` only | same |
+| py-uses-sibling-branch | P12 | uses of `cmd`@3 = 4, 5 | also 8, 9 | same |
+| ts-overload-impl | T6 | refs of `freeze` from the implementation = 3; entry `export` | 0; null | same |
+| ts-sources-try-assign | T7 | sources of `result` include the `try` assignment | missing | missing |
+| rs-proc-macro | R3, R5 | callers of `helper` include hidden.rs; `Greet::greet` callers main.rs:17; derive label `Greet` | missing; 0; `gen::derive_greet` | same |
+| rs-trait-decl-callers | R4 | decl callers = `charge`, `charge_dyn` | 0 | **fixed** |
+| rs-non-utf8-file | R7 | queries answer | rust-analyzer panic | same |
+| rs-sources-if-assign | R8 | sources of `out` = lines 2, 4 | line 2 | line 2 |
+| rs-fn-in-macro-call | R9 | callers of `inside` = `outside` | "no enclosing function" | same |
+
+Controls (expected to work, and do on both builds): `py-flask-editable`, `py-typer-cli`, `py-module-attr`,
+`py-decorator-call-caller`, `rs-include-out-dir`. Run them like the wave-1 fixtures:
+`./run.sh fixtures/<name> specs/fx-<name>.json`. `compare.py [--a logs] [--b logs-fix2] <spec>…` diffs two log folders; `qdiff.py <dirA> <dirB> <spec> <q>…` prints
+the added and removed answers of one query.
+
+## Third build: dev/2.2.2-semantic-fixes-3
+
+`dev/2.2.2-semantic-fixes-3` appeared on origin at **7460b88** (12 commits on top of fixes-2). Every repo and
+fixture was rerun on it, raw answers are in `logs-fix3/`, and every answer that changed was checked by hand again.
+
+**fixes-3 doesn't compile as pushed.** `cargo build --release -p codemod` at 7460b88 fails in `language-python`
+with two errors:
+
+- `entry_points/django.rs:411`: `build.host.relative_path(...)`, E0599, the `FlowHost` trait isn't imported there.
+- `entry_points/mod.rs:1063`: `self.external_bases(&path, class)`, but 2330147 ("recognize Flask receivers defined
+  in the workspace") replaced `external_bases` with `class_names(path, class, include_workspace)`.
+
+The numbers below are from 7460b88 plus a 2-line local patch (`fix3-build.patch`: import
+`language_flow::FlowHost` in django.rs, call `self.class_names(&path, class, false)`). The patch was not pushed.
+
+| Set | 81d2c95 (fixes) | 03a137a (fixes-2) | 7460b88 (fixes-3) |
+|---|---|---|---|
+| Wave 1, 15 repos (150 answers) | 123 right, 22 wrong, 5 gaps | 123, 22, 5 | **136 right, 9 wrong, 5 gaps** |
+| Wave 2, 15 repos (150 answers) | 111 right, 37 wrong, 2 gaps | 110, 38, 2 | **118 right, 30 wrong, 2 gaps** |
+| Joins (wave 1 + wave 2) | 12 of 14 | 12 of 14 | 12 of 14 (axum smaller, still wrong) |
+| All 300 answers | 234 right | 233 right | **254 right** |
+
+Wave 2 counts bat with its one non-UTF-8 file moved aside; as cloned, bat still answers 0/10 on every build (R7).
+
+Per repo on fixes-3, where it moved: requests 7 + 2 gaps, rich 10, flask 8 + 1 gap, hono 10, zod 9, ky 9, anyhow 10,
+axum 10 (wave 1); click 7, fastapi 7, bakerydemo 8 + 1 gap, trpc 10, nest 10, serde 9 (wave 2). Every other repo
+is unchanged from fixes-2.
+
+### Repros on fixes-3
+
+| Finding | fixes-3 | Evidence |
+|---|---|---|
+| R1 default `join` crosses into unresolved declarations | **Half fixed.** Fixture right (6 edges). axum 6,586 → 2,804 edges; `connect_info.rs:318` now joins only its own :309. Still wrong: 57 `get($H)` sources in feature-off code (e.g. axum-extra/src/extract/cached.rs:155 behind `#[cfg(feature = "cached")]`) don't resolve either, and still join every same-named `fn` by text (2,644 cross-file edges). | rs-join-default, axum join |
+| R2 calls inside `macro_rules!` bodies | **Fixed** where the body is an expression: anyhow q1 0 → 12 (= the 12 literal `anyhow!` invocations), q9 5 → 114; axum q1 2 → 15 (all 13 macro sites); serde q9 5 → 8 (impls.rs 837, 877, 896); fixture right. Still missed when the macro *generates the fn* that holds the call: tokio q9, q10 (`rt_test!` test fns), serde_json q9 (`deserialize_numeric_key!` fns at de.rs:2311). That is R9. | rs-macro-body |
+| R3, R5 proc macros | Still (documented: proc macros aren't expanded). clap q9 270 → 297 (+`arg!` sites) but still misses the derive-generated calls. | rs-proc-macro |
+| R4 trait declaration callers | Fixed since fixes-2. | rs-trait-decl-callers |
+| R7 non-UTF-8 file | Still: bat as cloned and the fixture exit 1, rust-analyzer panic. | rs-non-utf8-file |
+| R8 Rust `sources` misses `if` reassignment | Still. | rs-sources-if-assign |
+| R9 fns defined inside a macro invocation | Still ("no enclosing function"). tokio 5/10 unchanged. | rs-fn-in-macro-call |
+| T1 `export *` | **Fixed.** zod ENTRY 1 → 370, trpc q4, q5, nest q4 right; fixture right. | ts-export-star |
+| T2 tsconfig `outDir` | **Fixed** on the fixture and ky q6. ky q5 still null: `createInstance` isn't exported itself, and ky's default export `ky` gets no entry (ENTRY 7, no default). | ts-outdir-ignored |
+| T3 wildcard subpath exports | **Fixed** for `"./utils/*": "./dist/utils/*.js"` (hono q6, fixture). Not for a package published from its root (`"./*": "./*.js"`, sources mapped by tsconfig `paths`): zustand `createJSONStorage` (via `zustand/middleware`) still null. | ts-dist-wildcard, ts-export-const-cast q6 |
+| T4 namespace-member `definition` | **Fixed.** zod q2 → core/parse.ts:71, q9 → classic/schemas.ts:617 (the first overload signature of `string`). | ts-ns-member |
+| T5 conditional return | **Fixed** on the fixture; zustand q1 104 → 76, still about 50 calls of the returned hook (`useBoundStore()` in tests/persistAsync.test.tsx:84, middlewareTypes.test.tsx:133 …). A smaller fixture with the same shape (`create()(2)`, hook called in a nested function) is right, so the zustand case isn't isolated yet. Repo-only. | ts-cond-return, ts-cond-return-curried (control) |
+| T6 overloads | Still. Now the main reason zod q5 (`string`, overloaded) is null: zod's other 370 exports are found, the 4 overloaded ones (`string`, `tuple`, `literal`, `function`) are not. | ts-overload-impl |
+| T7 TS `sources` in `try` | Still. | ts-sources-try-assign |
+| P1 `src/` layout references | **Half fixed.** Fixture refs now include tests/test_util.py:2, 6; click q6 right; requests q1 now has tests/test_utils.py:26, 162, 170, 180. Still missing module-attribute uses: `pkg.util.helper` (fixture :7, def `[]`), requests test_requests.py:688, 695, 716 (`requests.sessions.get_netrc_auth`). | py-src-layout |
+| P2 `sources` drops `if` reassignment | **Fixed.** requests q8, rich q8, click q4, bakerydemo q5, fixture. | py-cond-reassign |
+| P3 calls through a typed proxy | **Fixed.** flask q2 (`current_app.url_for`), q9. | repo-only |
+| P4 first-party Flask/FastAPI routes | **Fixed** for Flask (flask q6, fixture) and FastAPI routes (fastapi q5; ENTRY 43 → 1,950). Still: FastAPI `Depends(...)` dependencies (fastapi q6) and typer commands (typer q5) when the framework is in the workspace. | py-flask-firstparty |
+| P5 redundant-alias re-export | Still (click q1, q8; flask q3; typer q9; fastapi q10). | py-alias-reexport |
+| P6, P7, P8, P9, P10, P11 | Still. | wave-2 fixtures |
+| P12 `uses` into a sibling branch | **Half fixed.** The bogus `variable/assign` edge from :1186 is gone; uses of `cmd`@3 still list 8, 9. | py-uses-sibling-branch |
+| X1 callees empty with dotted annotation + comment | Still (regression since fixes-2; typer q4). | py-callees-dotted-ann-comment |
+
+### New on fixes-3
+
+- **T8 medium. An exported `const` whose function is wrapped in parentheses or a cast gets no entry point.**
+  zustand `create` (src/react.ts:63, `export const create = (<T>(…) => …) as Create`) and `createStore`
+  (vanilla.ts:99) are null, so zustand ENTRY is still 0 after the T1 fix. Fixture `ts-export-const-cast`:
+  `export const d = () => 4` → `export zz#d`; `export const c = (() => 3) as F` and `export const e = (() => 5)` → null.
+  On 81d2c95/03a137a the fixture was masked by T1.
+

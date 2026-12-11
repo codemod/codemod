@@ -1,0 +1,12 @@
+{"lang":"python","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"starlette/routing.py","line":116,"name":"compile_path"},
+{"id":"q2","api":"callers","file":"starlette/routing.py","line":89,"name":"get_name"},
+{"id":"q3","api":"refs","file":"starlette/routing.py","line":116,"name":"compile_path"},
+{"id":"q4","api":"sources","file":"starlette/routing.py","line":227,"name":"endpoint_handler","nth":0},
+{"id":"q5","api":"entry","file":"tests/test_routing.py","line":185,"name":"test_router"},
+{"id":"q6","api":"def","file":"tests/test_routing.py","line":125,"name":"Route"},
+{"id":"q7","api":"callees","file":"starlette/routing.py","line":207,"name":"__init__"},
+{"id":"q8","api":"refs","file":"starlette/routing.py","line":629,"name":"not_found"},
+{"id":"q9","api":"uses","file":"starlette/routing.py","line":128,"name":"is_host"},
+{"id":"q10","api":"refs","file":"starlette/exceptions.py","line":7,"name":"HTTPException"}],
+"join":{"from":{"find":{"rule":{"any":[{"pattern":"Route($P, endpoint=$E, $$$R)"},{"pattern":"Route($P, $E, $$$R)"},{"pattern":"Route($P, endpoint=$E)"},{"pattern":"Route($P, $E)"}]}},"on":"$E"},"to":{"find":{"rule":{"kind":"function_definition","has":{"field":"name","pattern":"$E"}}},"on":"$E"},"meta":{"via":"route"}}}

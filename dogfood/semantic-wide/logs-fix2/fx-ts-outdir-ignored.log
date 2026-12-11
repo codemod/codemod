@@ -1,0 +1,12 @@
+# 2026-12-11T22:25:01Z codemod 2.2.0 target=/home/user/wide/targets/fx/ts-outdir-ignored commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-outdir-ignored --param spec=@specs/fx-ts-outdir-ignored.json --no-interactive --allow-dirty --disable-analytics
+Run 96e6641d-391d-464c-9bf2-a27b1ce5eb0c
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"entry","at":"source/index.ts:1 k","node":"source/index.ts:1:17 <identifier>","fn":"source/index.ts:1:8 k","ans":null,"ms":3}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":3}
+TIMING {"queriesMs":44,"entryMs":9,"totalMs":53}
+Done
+# WALL .072470430 s  EXIT 0

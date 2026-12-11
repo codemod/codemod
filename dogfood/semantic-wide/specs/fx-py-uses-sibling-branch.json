@@ -1,0 +1,1 @@
+{"lang":"python","queries":[{"id":"q1","api":"uses","file":"app.py","line":3,"name":"cmd"},{"id":"q2","api":"uses","file":"app.py","line":7,"name":"cmd"}]}

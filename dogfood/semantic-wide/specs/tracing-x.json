@@ -1,0 +1,1 @@
+{"lang": "rust", "queries": [{"id": "q8", "api": "sources", "file": "tracing-subscriber/src/fmt/mod.rs", "line": 1236, "name": "subscriber"}]}

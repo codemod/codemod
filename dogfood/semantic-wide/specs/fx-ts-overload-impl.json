@@ -1,0 +1,5 @@
+{"lang":"typescript","entry":true,"queries":[
+{"id":"q1","api":"refs","file":"src/index.ts","line":2,"name":"freeze"},
+{"id":"q2","api":"refs","file":"src/index.ts","line":1,"name":"freeze"},
+{"id":"q3","api":"callers","file":"src/index.ts","line":2,"name":"freeze"},
+{"id":"q4","api":"entry","file":"src/index.ts","line":2,"name":"freeze"}]}

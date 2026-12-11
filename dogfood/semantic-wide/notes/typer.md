@@ -1,0 +1,8 @@
+# typer 2af372f (python library + docs_src apps, venv -e . pytest) WALL 0.8s
+q1 callers get_command ✓ 10/10 (incl. testing.py:285 `_get_command(app)` import alias, `typer.main.get_command(...)` in tests) | q2 callers get_group_from_info ✓ 2 incl. recursion | q3 refs _get_param ✓ 4 | q4 callees get_command ✓ (get_install_completion_arguments, get_group, get_command_from_info) | q6 def `typer.launch` in tests -> main.py:1710 ✓ | q10 entry typer/cli.py main ✓ (main "python -m typer", script "typer")
+q5 entry docs_src/commands/help/tutorial001.py create (`@app.command()`, app = typer.Typer()) -> null. WRONG, P4: ENTRY has 0 cli in the repo. Control fixture py-typer-cli (typer installed in .venv) gives cli "typer create", so it is the first-party framework case.
+q7 callers Typer.command (main.py:742) = 1 (main.py:1695 inside `run`). WRONG: ~590 `@app.command()` / `app.command()` calls in docs_src and tests, where `app = typer.Typer()`. Fixture py-module-attr-ctor: a method call on an instance made with `pkg.App()` or `pkg.main.App()` is not a caller; `from pkg import App; App()` is (P11). refs of App finds all three constructor sites, so only the receiver type is lost.
+q8 uses click_command@1172 WRONG: 1174-1176 right, plus 1192-1194 from the `elif` branch, which only the 1186 assignment reaches. uses of click_command@1186 gives one edge `variable/assign get_command` (main.py:1162), nothing else. Fixture py-uses-sibling-branch (P12).
+q9 refs launch WRONG: 14 uses right, misses typer/__init__.py:24 `from .main import launch as launch` (P5).
+join `$A.add_typer($S)` -> `$S = typer.Typer()`: 30 edges ✓ incl. 4 cross-file through `from .version import app as version_app`; the 2 skipped rg sites are inside a docstring.
+Tally 6/10.

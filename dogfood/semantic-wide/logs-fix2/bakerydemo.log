@@ -1,0 +1,34 @@
+# 2026-12-11T22:27:13Z codemod 2.2.0 target=/home/user/wide/targets/bakerydemo commit=b9db42707b62473786a4583d491ecb36aa327972
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/bakerydemo --param spec=@specs/bakerydemo.json --no-interactive --allow-dirty --disable-analytics
+Run c71910ac-c2d5-4c2b-b6ee-517041eefd4d
+▸ point queries
+Experimental: symbols(lang).references may change in a minor release.
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.1s)
+Q {"id":"q1","api":"callers","at":"bakerydemo/blog/models.py:234 get_posts","node":"bakerydemo/blog/models.py:234:9 <identifier>","fn":"bakerydemo/blog/models.py:234:5 get_posts","count":2,"ans":["method tag_archive @bakerydemo/blog/models.py:215:5 site=bakerydemo/blog/models.py:224:17 self.get_posts(tag=tag)","method get_child_tags @bakerydemo/blog/models.py:241:5 site=bakerydemo/blog/models.py:243:21 self.get_posts()"],"ms":48}
+Q {"id":"q10","api":"def","at":"bakerydemo/urls.py:29 api_router","node":"bakerydemo/urls.py:29:21 <identifier>","ans":["bakerydemo/api.py:10:1 kind=external name=bakerydemo/api.py:10:1 api_router export=null | api_router"],"ms":6}
+Q {"id":"q2","api":"entry","at":"bakerydemo/search/views.py:13 search","node":"bakerydemo/search/views.py:13:5 <identifier>","fn":"bakerydemo/search/views.py:13:1 search","ans":[{"kind":"http","label":"path search/"}],"ms":51}
+Q {"id":"q3","api":"entry","at":"bakerydemo/base/management/commands/load_initial_data.py:25 handle","node":"bakerydemo/base/management/commands/load_initial_data.py:25:9 <identifier>","fn":"bakerydemo/base/management/commands/load_initial_data.py:25:5 handle","ans":[{"kind":"cli","label":"manage.py load_initial_data"}],"ms":52}
+Q {"id":"q4","api":"refs","at":"bakerydemo/blog/models.py:234 get_posts","node":"bakerydemo/blog/models.py:234:9 <identifier>","count":1,"ans":["bakerydemo/blog/models.py:234:9 get_posts"],"ms":41}
+Q {"id":"q5","api":"sources","at":"bakerydemo/blog/models.py:238 posts","node":"bakerydemo/blog/models.py:238:16 <identifier>","ans":["variable/read name=posts bakerydemo/blog/models.py:235:9 posts"],"ms":0}
+Q {"id":"q6","api":"def","at":"bakerydemo/search/views.py:26 BlogPage","node":"bakerydemo/search/views.py:26:28 <identifier>","ans":["bakerydemo/blog/models.py:54:7 kind=external name=bakerydemo/blog/models.py:54:7 BlogPage export=null | BlogPage"],"ms":9}
+Q {"id":"q7","api":"callees","at":"bakerydemo/blog/models.py:241 get_child_tags","node":"bakerydemo/blog/models.py:241:9 <identifier>","fn":"bakerydemo/blog/models.py:241:5 get_child_tags","count":1,"ans":["method get_posts @bakerydemo/blog/models.py:234:5 site=bakerydemo/blog/models.py:243:21 self.get_posts()"],"ms":1}
+Q {"id":"q8","api":"callers","at":"bakerydemo/blog/models.py:124 authors","node":"bakerydemo/blog/models.py:124:9 <identifier>","fn":"bakerydemo/blog/models.py:124:5 authors","count":0,"ans":[],"ms":0}
+Q {"id":"q9","api":"entry","at":"bakerydemo/base/management/commands/reset_admin_password.py:7 handle","node":"bakerydemo/base/management/commands/reset_admin_password.py:7:9 <identifier>","fn":"bakerydemo/base/management/commands/reset_admin_password.py:7:5 handle","ans":[{"kind":"cli","label":"manage.py reset_admin_password"}],"ms":52}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":6,"byKind":{"cli":5,"http":1},"ms":28}
+E bakerydemo/base/management/commands/create_random_data.py:29 add_arguments cli:manage.py create_random_data
+E bakerydemo/base/management/commands/create_random_data.py:172 handle cli:manage.py create_random_data
+E bakerydemo/base/management/commands/load_initial_data.py:25 handle cli:manage.py load_initial_data
+E bakerydemo/base/management/commands/reset_admin_password.py:7 handle cli:manage.py reset_admin_password
+E bakerydemo/base/management/commands/reset_demo.py:13 handle cli:manage.py reset_demo
+E bakerydemo/search/views.py:13 search http:path search/
+▸ join
+✓ join (0.1s)
+JOIN {"from":2,"edges":2,"ms":94}
+J bakerydemo/base/wagtail_hooks.py:94 call -> bakerydemo/base/wagtail_hooks.py:85 class_definition class BakerySnippetViewSetGroup(SnippetViewSetGrou
+J bakerydemo/breads/wagtail_hooks.py:112 call -> bakerydemo/breads/wagtail_hooks.py:100 class_definition class BreadMenuGroup(SnippetViewSetGroup): menu_la
+TIMING {"queriesMs":157,"entryMs":37,"totalMs":297}
+Done
+# WALL .319559884 s  EXIT 0

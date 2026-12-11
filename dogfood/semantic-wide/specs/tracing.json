@@ -1,0 +1,12 @@
+{"lang":"rust","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"tracing-core/src/dispatcher.rs","line":472,"name":"new"},
+{"id":"q2","api":"callees","file":"tracing-subscriber/src/fmt/mod.rs","line":1200,"name":"try_init"},
+{"id":"q3","api":"refs","file":"tracing/src/span.rs","line":550,"name":"current"},
+{"id":"q4","api":"def","file":"examples/examples/fmt-stderr.rs","line":8,"name":"with_default"},
+{"id":"q5","api":"entry","file":"tracing-subscriber/src/fmt/mod.rs","line":1200,"name":"try_init"},
+{"id":"q6","api":"entry","file":"examples/examples/fmt-stderr.rs","line":5,"name":"main"},
+{"id":"q7","api":"uses","file":"tracing-subscriber/src/fmt/mod.rs","line":1201,"name":"builder"},
+{"id":"q8","api":"sources","file":"tracing-subscriber/src/fmt/mod.rs","line":1235,"name":"subscriber"},
+{"id":"q9","api":"callers","file":"tracing/src/span.rs","line":1114,"name":"in_scope"},
+{"id":"q10","api":"callers","file":"examples/examples/futures-proxy-server.rs","line":40,"name":"transfer"}
+]}
