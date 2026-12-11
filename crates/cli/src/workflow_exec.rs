@@ -747,7 +747,7 @@ fn engine(
     settings: &ExecSettings,
     journal: Option<String>,
 ) -> Result<(Engine, Arc<Renderer>, Arc<Summary>)> {
-    let renderer = Arc::new(Renderer::new(settings.format));
+    let renderer = Arc::new(Renderer::new(settings.format, settings.trusted));
     let events = Arc::new(crate::journal::Recorder::new(
         store(),
         journal,
@@ -999,10 +999,13 @@ pub struct Renderer {
     agent_text: Mutex<HashMap<u64, String>>,
     /// A dry run's diff has begun.
     diffs_shown: AtomicBool,
+    /// The workflow is the person's own (`ExecSettings::trusted`): only then
+    /// is the compatibility notice's `workflow upgrade` hint theirs to act on.
+    own_workflow: bool,
 }
 
 impl Renderer {
-    fn new(format: OutputFormat) -> Self {
+    fn new(format: OutputFormat, own_workflow: bool) -> Self {
         let multi = MultiProgress::new();
         if format == OutputFormat::Jsonl {
             multi.set_draw_target(ProgressDrawTarget::hidden());
@@ -1013,6 +1016,7 @@ impl Renderer {
             bars: Mutex::new(HashMap::new()),
             agent_text: Mutex::new(HashMap::new()),
             diffs_shown: AtomicBool::new(false),
+            own_workflow,
         }
     }
 
@@ -1075,7 +1079,12 @@ impl crate::journal::Stamped for Renderer {
             Event::Deprecated { api, instead } => {
                 self.line(crate::deprecated_notice(&api, &instead))
             }
-            Event::Compat { package } => self.line(crate::compat_notice(&package)),
+            // Someone else's package (from a registry): they can't upgrade
+            // it, so the hint is left out; `--format jsonl` still has the event.
+            Event::Compat { package } if self.own_workflow => {
+                self.line(crate::compat_notice(&package))
+            }
+            Event::Compat { .. } => {}
             // A dry run is not saved, so its id names nothing to look up.
             Event::RunStarted { dry_run: true, .. } => self.line(format!(
                 "{} {}",

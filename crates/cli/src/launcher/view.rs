@@ -135,6 +135,9 @@ pub struct RunView {
     pub modal: Option<Modal>,
     /// A finished dry run may be applied for real.
     pub can_apply: bool,
+    /// The workflow is the person's own, not a registry package: only then
+    /// does the compatibility notice suggest `workflow upgrade`.
+    pub own_workflow: bool,
     pub stopping: bool,
     pub tick: usize,
     /// Streamed agent text not yet followed by a full line, per step.
@@ -160,6 +163,7 @@ impl RunView {
             scroll: 0,
             modal: None,
             can_apply: dry_run,
+            own_workflow: false,
             stopping: false,
             tick: 0,
             agent_text: HashMap::new(),
@@ -233,11 +237,13 @@ impl RunView {
                 self.log(None, notice.clone());
                 self.experimental_notices.push(notice);
             }
-            Event::Compat { package } => {
+            Event::Compat { package } if self.own_workflow => {
                 let notice = crate::compat_notice(&package);
                 self.log(None, notice.clone());
                 self.experimental_notices.push(notice);
             }
+            // A registry package's author upgrades it, not the person running it.
+            Event::Compat { .. } => {}
             Event::RunStarted {
                 run_id, resumed, ..
             } => {
@@ -686,6 +692,27 @@ mod tests {
                 host: None,
             },
         });
+    }
+
+    /// The `workflow upgrade` hint is for the package's author: a registry
+    /// package run by someone else shows no compatibility notice.
+    #[test]
+    fn only_an_own_workflow_shows_the_upgrade_hint() {
+        let compat = || Event::Compat {
+            package: "@nodejs/x".into(),
+        };
+        let mut registry = RunView::new("demo", false);
+        registry.apply(compat());
+        assert!(registry.experimental_notices.is_empty());
+        assert!(registry.output.is_empty());
+
+        let mut own = RunView::new("demo", false);
+        own.own_workflow = true;
+        own.apply(compat());
+        assert_eq!(
+            own.experimental_notices,
+            [crate::compat_notice("@nodejs/x")]
+        );
     }
 
     /// A withdrawn approval leaves the screen; asked whether to stop over
