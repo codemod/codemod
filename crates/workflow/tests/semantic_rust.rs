@@ -61,7 +61,10 @@ fn shop() -> Harness {
     );
     h.write("src/lib.rs", LIB);
     h.write("src/tax.rs", TAX);
-    h.write("src/orphan.rs", "fn vat(amount: u32) -> u32 { amount }");
+    h.write(
+        "src/orphan.rs",
+        "fn vat(amount: u32) -> u32 { amount }\nfn unused() { vat(100); }",
+    );
     h
 }
 
@@ -152,7 +155,9 @@ test("Rust join does not link a resolved name to an orphan declaration", { file:
     .filter(([call]) => call.text() === "vat(10)")
     .flatMap(([, edges]) => edges.map((e) => where(e.node).split(" ")[0]))
     .sort();
-  expect(paths(join(spec)), ["src/tax.rs"]);
+  const byResolution = join(spec);
+  expect(paths(byResolution), ["src/tax.rs"]);
+  expect([...byResolution.keys()].some((call) => call.text() === "vat(100)"), false);
   expect(paths(join({ ...spec, by: "text" })), ["src/orphan.rs", "src/tax.rs"]);
 });
 
