@@ -1,0 +1,1341 @@
+diff --git a/crates/cli/npm/tests/testing.test.mjs b/crates/cli/npm/tests/testing.test.mjs
+index 08bd440..117dd35 100644
+--- a/crates/cli/npm/tests/testing.test.mjs
++++ b/crates/cli/npm/tests/testing.test.mjs
+@@ -2378,3 +2378,37 @@ export default async function main() {
+     },
+   );
+ }
++
++// `root.edited(edits)` takes the same overlaps option as commitEdits, and
++// on the CLI (QuickJS) compatibility mode makes it first-wins too. The
++// Node.js host only patches commitEdits, so edited() still throws there.
++for (const host of Object.keys(HOSTS)) {
++  test(
++    `${host}: review_compat_edited_keeps_the_first_of_two_overlapping_edits`,
++    HOSTS[host],
++    async () => {
++      const workflowTs = `
++import { step, forEachFile } from "codemod/workflow";
++import { parse } from "codemod/ast-grep";
++export default async function main() {
++  await step("Overlap", forEachFile("**/*.ts", (file) => {
++    const root = parse(file).root();
++    const call = root.find({ rule: { pattern: "f($A)" } })!;
++    file.write(root.edited([call.replace("g(1)"), call.getMatch("A")!.replace("2")]).text());
++  }));
++}
++`;
++      const dir = scratch({
++        "workflow.ts": workflowTs,
++        "codemod.yaml": `schema_version: "1.0"\nname: p\nversion: 0.1.0\nworkflow: workflow.ts\n`,
++      });
++      const result = await run(join(dir, "workflow.ts"), {
++        target: { "a.ts": "f(0);\n" },
++        host,
++      });
++      const step = result.steps[0];
++      assert.equal(step?.status, "succeeded", `${step?.error}`);
++      assert.equal(result.files["a.ts"], "g(1);\n");
++    },
++  );
++}
+diff --git a/crates/cli/src/commands/harness_adapter.rs b/crates/cli/src/commands/harness_adapter.rs
+index 9317c49..3e15db7 100644
+--- a/crates/cli/src/commands/harness_adapter.rs
++++ b/crates/cli/src/commands/harness_adapter.rs
+@@ -8438,4 +8438,231 @@ codemod-skill-version: 0.1.0
+                 .unwrap();
+         assert!(user_antigravity.ends_with(".gemini/antigravity/skills"));
+     }
++
++    // ---- review tests (uncommitted) ----
++
++    /// docs/community/model-context-protocol.mdx tells users to add this exact
++    /// entry to run the MCP server locally and says `npx codemod ai` leaves it
++    /// as it is.
++    #[test]
++    fn review_docs_local_mcp_entry_is_left_as_is() {
++        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
++        let config_path = runtime_paths.cwd.join(".cursor/mcp.json");
++        let committed = write_claude_mcp_config(
++            &config_path,
++            json!({ "command": "npx", "args": ["codemod", "mcp"] }),
++        );
++        install_mcp(Harness::Cursor, InstallScope::Project, &runtime_paths);
++        assert_eq!(fs::read_to_string(&config_path).unwrap(), committed);
++    }
++
++    /// Earlier `codemod ai` never wrote Goose's config.yaml (it wrote
++    /// ~/.config/goose/mcp.json), so a `codemod` extension there is the user's.
++    #[test]
++    fn review_users_own_goose_stdio_extension_is_left_as_is() {
++        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
++        let config_path = runtime_paths
++            .home_dir
++            .as_ref()
++            .unwrap()
++            .join(GOOSE_CONFIG_RELATIVE_PATH);
++        fs::create_dir_all(config_path.parent().unwrap()).unwrap();
++        let own = "extensions:\n  codemod:\n    type: stdio\n    name: codemod\n    cmd: npx\n    args:\n    - codemod\n    - mcp\n    enabled: false\n    envs:\n      CODEMOD_TOKEN_FILE: /secure/token\n    timeout: 900\n";
++        fs::write(&config_path, own).unwrap();
++        install_mcp(Harness::Goose, InstallScope::User, &runtime_paths);
++        assert_eq!(fs::read_to_string(&config_path).unwrap(), own);
++    }
++
++    #[test]
++    fn review_goose_config_comments_survive_mcp_install() {
++        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
++        let config_path = runtime_paths
++            .home_dir
++            .as_ref()
++            .unwrap()
++            .join(GOOSE_CONFIG_RELATIVE_PATH);
++        fs::create_dir_all(config_path.parent().unwrap()).unwrap();
++        fs::write(
++            &config_path,
++            "# provider picked by goose configure\nGOOSE_PROVIDER: openai\nGOOSE_MODEL: gpt-4o # keep\n",
++        )
++        .unwrap();
++        install_mcp(Harness::Goose, InstallScope::User, &runtime_paths);
++        let content = fs::read_to_string(&config_path).unwrap();
++        assert!(
++            content.contains("# provider picked by goose configure"),
++            "{content}"
++        );
++    }
++
++    /// `codemod ai update` (state present) persists the managed state without
++    /// writing files, so it records the fingerprint of whatever is on disk.
++    /// A later `codemod ai` (e.g. the update check) then treats a hand edit
++    /// as pristine and overwrites it without --force.
++    #[test]
++    fn review_hand_edit_survives_state_refresh_by_ai_update() {
++        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
++        let request = InstallRequest {
++            scope: InstallScope::Project,
++            force: false,
++        };
++        let installed =
++            install_mcs_skill_bundle_with_runtime(Harness::Cursor, &request, &runtime_paths)
++                .unwrap();
++        let snapshots = installed
++            .iter()
++            .map(|entry| ManagedComponentSnapshot {
++                id: entry.name.clone(),
++                kind: ManagedComponentKind::Skill,
++                path: entry.path.clone(),
++                version: entry.version.clone(),
++            })
++            .collect::<Vec<_>>();
++        persist_managed_install_state_with_runtime(
++            Harness::Cursor,
++            InstallScope::Project,
++            &snapshots,
++            &runtime_paths,
++        )
++        .unwrap();
++        let skill_md = installed[0].path.clone();
++        fs::write(&skill_md, "my team's edits\n").unwrap();
++
++        // What `codemod ai update` does when managed state exists.
++        let loaded = read_managed_install_state_with_runtime(
++            Harness::Cursor,
++            InstallScope::Project,
++            &runtime_paths,
++        )
++        .unwrap()
++        .unwrap();
++        persist_managed_install_state_with_runtime(
++            Harness::Cursor,
++            InstallScope::Project,
++            &loaded.components,
++            &runtime_paths,
++        )
++        .unwrap();
++
++        // What the update check's `codemod ai --no-force` does next.
++        let _ = install_mcs_skill_bundle_with_runtime(Harness::Cursor, &request, &runtime_paths);
++        assert_eq!(fs::read_to_string(&skill_md).unwrap(), "my team's edits\n");
++    }
++
++    /// Only SKILL.md is fingerprinted; an edit to a file next to it is neither
++    /// listed in the overwrite prompt nor protected.
++    #[test]
++    fn review_edit_next_to_pristine_sdk_migration_skill_md_is_kept() {
++        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
++        let request = InstallRequest {
++            scope: InstallScope::Project,
++            force: false,
++        };
++        let SdkMigrationInstall::Installed { skill, .. } =
++            install_sdk_migration_skill_with_runtime(Harness::Cursor, &request, &runtime_paths)
++                .unwrap()
++        else {
++            panic!("expected install");
++        };
++        persist_managed_install_state_with_runtime(
++            Harness::Cursor,
++            InstallScope::Project,
++            &[ManagedComponentSnapshot {
++                id: skill.name.clone(),
++                kind: ManagedComponentKind::Skill,
++                path: skill.path.clone(),
++                version: skill.version.clone(),
++            }],
++            &runtime_paths,
++        )
++        .unwrap();
++        let sibling = skill
++            .path
++            .parent()
++            .unwrap()
++            .join(SDK_MIGRATION_SKILL_COMMAND_RELATIVE_PATH);
++        fs::write(&sibling, "my edited command\n").unwrap();
++
++        let listed = mcs_install_files_to_overwrite_with_runtime(
++            Harness::Cursor,
++            InstallScope::Project,
++            true,
++            &runtime_paths,
++        )
++        .unwrap();
++        let _ = install_sdk_migration_skill_with_runtime(Harness::Cursor, &request, &runtime_paths);
++        assert!(
++            listed.contains(&sibling)
++                || fs::read_to_string(&sibling).unwrap() == "my edited command\n",
++            "edit was neither listed for the prompt nor kept"
++        );
++    }
++
++    /// The overwrite list skips a pristine Goose recipe, but the Goose writer
++    /// ignores the managed state, so an outdated recipe is never refreshed
++    /// without --force.
++    #[test]
++    fn review_pristine_goose_recipe_is_refreshed_without_force() {
++        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
++        let (recipe_path, _config_path) =
++            goose_mcs_command_paths(InstallScope::User, &runtime_paths)
++                .unwrap()
++                .unwrap();
++        fs::create_dir_all(recipe_path.parent().unwrap()).unwrap();
++        fs::write(
++            &recipe_path,
++            "version: 1.0.0\ntitle: codemod\ninstructions: old\n",
++        )
++        .unwrap();
++        persist_managed_install_state_with_runtime(
++            Harness::Goose,
++            InstallScope::User,
++            &[ManagedComponentSnapshot {
++                id: "command:codemod".to_string(),
++                kind: ManagedComponentKind::Command,
++                path: recipe_path.clone(),
++                version: None,
++            }],
++            &runtime_paths,
++        )
++        .unwrap();
++        assert!(!mcs_install_files_to_overwrite_with_runtime(
++            Harness::Goose,
++            InstallScope::User,
++            false,
++            &runtime_paths
++        )
++        .unwrap()
++        .contains(&recipe_path));
++        upsert_mcs_command_entrypoints_with_runtime(
++            Harness::Goose,
++            InstallScope::User,
++            false,
++            &runtime_paths,
++        )
++        .expect("pristine recipe should be replaced without --force");
++    }
++
++    /// The reference docs say that without a yes or --agents-md, install never
++    /// creates or edits AGENTS.md / .goosehints (Goose's guide files).
++    #[test]
++    fn review_goose_project_setup_does_not_create_goosehints_without_consent() {
++        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
++        upsert_skill_discovery_guides_with_runtime_and_command_status(
++            Harness::Goose,
++            InstallScope::Project,
++            false,
++            false,
++            &runtime_paths,
++        )
++        .unwrap();
++        upsert_periodic_update_trigger_with_runtime(
++            Harness::Goose,
++            InstallScope::Project,
++            PeriodicUpdatePolicy::AutoSafe,
++            &runtime_paths,
++        )
++        .unwrap();
++        assert!(!runtime_paths.cwd.join(".goosehints").exists());
++    }
+ }
+diff --git a/crates/cli/src/commands/publish.rs b/crates/cli/src/commands/publish.rs
+index 51ac984..4b5de7f 100644
+--- a/crates/cli/src/commands/publish.rs
++++ b/crates/cli/src/commands/publish.rs
+@@ -1097,6 +1097,18 @@ codemod-skill-version: 0.1.0
+ 
+     /// pqc-audit: `name: pqc-audit` with `registry.scope: codemod` was
+     /// uploaded as `codemod/pqc-audit`, which the registry refused (400).
++    /// Review: the 50-character limit is the registry's limit on the name
++    /// alone (PackageNameSchema); before this change `registry.scope:
++    /// "@acme"` with a 45-character name published. Now the limit counts
++    /// `@acme/` too, and the next version of that package is refused
++    /// before upload.
++    #[test]
++    fn review_scope_does_not_count_toward_the_name_length_limit() {
++        let name = "a".repeat(45);
++        let result = published_name(&scoped(&name, Some("@acme")));
++        assert!(result.is_ok(), "{}", result.unwrap_err());
++    }
++
+     #[test]
+     fn published_name_puts_the_scope_in_front_with_its_at() {
+         let name = |name, scope| published_name(&scoped(name, scope));
+diff --git a/crates/cli/src/commands/run_telemetry.rs b/crates/cli/src/commands/run_telemetry.rs
+index b7d9fc2..c0e332e 100644
+--- a/crates/cli/src/commands/run_telemetry.rs
++++ b/crates/cli/src/commands/run_telemetry.rs
+@@ -526,6 +526,36 @@ mod tests {
+         assert_eq!(crate::run_notices::take(), Default::default());
+     }
+ 
++    /// `codemod workflow run` names its package "local package" because a
++    /// local package's name may be private, but the compat event carries the
++    /// name from that same package's codemod.yaml.
++    #[test]
++    fn review_local_package_name_not_sent_in_compat_event() {
++        let dir = tempfile::tempdir().unwrap();
++        std::fs::write(
++            dir.path().join("codemod.yaml"),
++            "name: acme-internal-billing-migration\nversion: 0.1.0\n",
++        )
++        .unwrap();
++        crate::run_notices::take();
++        crate::run_notices::record(&codemod_workflow::events::Event::Compat {
++            package: codemod_workflow::api_compat::package_name(dir.path()),
++            pinned: false,
++        });
++        let run = CodemodRunTelemetry::new(
++            "local package".into(),
++            "0.1.0".into(),
++            "exec".into(),
++            None,
++            false,
++        );
++
++        let sent = run.notice_events(&crate::run_notices::take());
++
++        assert_eq!(sent[0].properties["codemodName"], "local package");
++        assert_eq!(sent[0].properties["compatPackage"], "local package");
++    }
++
+     #[test]
+     fn a_failure_is_sent_as_its_kind_never_its_text() {
+         use butterflow_state::run_store::{StepRecord, StepStatus};
+diff --git a/crates/cli/src/commands/search.rs b/crates/cli/src/commands/search.rs
+index 979a600..1c34a57 100644
+--- a/crates/cli/src/commands/search.rs
++++ b/crates/cli/src/commands/search.rs
+@@ -254,6 +254,23 @@ mod tests {
+         );
+     }
+ 
++    /// Review: with `@codemod/pqc-audit` and an unscoped `pqc-audit` on the
++    /// same page, the unscoped row reads `pqc-audit`, but `codemod run
++    /// pqc-audit` runs the official row. The table names that row with
++    /// something that runs a different package.
++    #[test]
++    fn review_unscoped_row_is_not_labelled_with_a_name_that_runs_the_official_package() {
++        let both_listed = |name: &str| name == "pqc-audit";
++        let official_row = super::table_package_name(Some("codemod"), "pqc-audit", both_listed);
++        let unscoped_row = super::table_package_name(None, "pqc-audit", both_listed);
++        // `codemod run <unscoped_row>` resolves to the official package.
++        let runs_official = |shown: &str| shown == "pqc-audit" || shown == official_row;
++        assert!(
++            !runs_official(&unscoped_row),
++            "unscoped row shown as {unscoped_row:?}, which runs @codemod/pqc-audit"
++        );
++    }
++
+     use super::*;
+     use crate::suitability::{RegistryPackageOrganization, RegistryPackageOwner};
+ 
+diff --git a/crates/cli/tests/workflow_e2e.rs b/crates/cli/tests/workflow_e2e.rs
+index e083c66..47ef1fa 100644
+--- a/crates/cli/tests/workflow_e2e.rs
++++ b/crates/cli/tests/workflow_e2e.rs
+@@ -127,6 +127,65 @@ export default async function main() {
+     assert_eq!(fixture.read("src/a.ts"), "let a = 1;\n");
+ }
+ 
++/// Review: on Windows `dirs::config_dir()` and `dirs::data_dir()` are the
++/// same known folder, so the runner `workflow_run_needs_no_config_folder`
++/// is for has no data folder either. Reproduced on Linux with no HOME and a
++/// user with no passwd entry (both dirs calls answer None) and APPDATA set:
++/// the run still panics in `RegistryConfig::default()`. Needs root and
++/// setpriv; skipped otherwise.
++#[test]
++fn review_workflow_run_needs_no_data_folder() {
++    let is_root = Command::new("id")
++        .arg("-u")
++        .output()
++        .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).trim() == "0");
++    if !is_root || !Path::new("/usr/bin/setpriv").exists() {
++        eprintln!("skipped: needs root and setpriv");
++        return;
++    }
++    let fixture = Fixture::new();
++    fixture.package_file(
++        "workflow.ts",
++        r#"import { step, forEachFile } from "codemod/workflow";
++export default async function main() {
++  await step("Rename", forEachFile({ include: "src/*.ts" }, (file) => {
++    if (file.text.includes("var ")) file.write(file.text.replaceAll("var ", "let "));
++  }));
++}
++"#,
++    );
++    let appdata = fixture.store.path().join("appdata");
++    fs::create_dir_all(&appdata).unwrap();
++    for dir in [
++        fixture.package.path(),
++        fixture.target.path(),
++        fixture.store.path(),
++    ] {
++        Command::new("chmod")
++            .args(["-R", "a+rwX"])
++            .arg(dir)
++            .status()
++            .unwrap();
++    }
++    let output = Command::new("/usr/bin/setpriv")
++        .args(["--reuid=54321", "--regid=54321", "--clear-groups"])
++        .arg(env!("CARGO_BIN_EXE_codemod"))
++        .args(["workflow", "run", "-w"])
++        .arg(fixture.package.path())
++        .arg("--target")
++        .arg(fixture.target.path())
++        .args(["--no-interactive", "--allow-dirty"])
++        .env_clear()
++        .env("PATH", "/usr/bin:/bin")
++        .env("APPDATA", &appdata)
++        .env("CODEMOD_RUN_STORE_DIR", fixture.store.path())
++        .env("DISABLE_ANALYTICS", "true")
++        .output()
++        .unwrap();
++    assert!(output.status.success(), "{}", text(&output));
++    assert_eq!(fixture.read("src/a.ts"), "let a = 1;\n");
++}
++
+ #[test]
+ fn experimental_apis_are_noticed_once_and_do_not_pollute_data() {
+     let fixture = Fixture::new();
+@@ -2913,3 +2972,92 @@ export default async function main() {
+         text(&output)
+     );
+ }
++
++/// `semanticAnalysis: { mode: "workspace", root: "packages/app" }`: 2.1
++/// analyzed only the files under `root`, so `references()` never listed a
++/// file outside it. Compat mode limits `definition()` to `root`, but not
++/// `references()`: a codemod that edits every reference now also edits
++/// `packages/lib`.
++#[test]
++fn review_compat_semantic_root_limits_references() {
++    let fixture = Fixture::new();
++    fixture.package_file(
++        "codemod.yaml",
++        &format!("{YAML_PACKAGE_MANIFEST}workflow: workflow.ts\n"),
++    );
++    fixture.package_file(
++        "workflow.ts",
++        r#"
++import { forEachFile, step } from "codemod/workflow";
++import { parse } from "codemod/ast-grep";
++export default async function main() {
++  const { outputs } = await step("probe", forEachFile({ include: "packages/**/*.ts", semanticAnalysis: { mode: "workspace", root: "packages/app" } }, (file) => {
++    if (!file.path.endsWith("near.ts")) return null;
++    const root = parse(file, { language: "typescript" }).root() as any;
++    const name = root.find({ rule: { kind: "identifier", regex: "^near$", inside: { kind: "lexical_declaration", stopBy: "end" } } });
++    return name.references().map((f: any) => f.root.filename().split("/").slice(-3).join("/")).sort();
++  }));
++  return outputs.filter((o: any) => o !== null);
++}
++"#,
++    );
++    fixture.target_file(
++        "packages/app/src/a.ts",
++        "import { near } from \"./near\";\nexport const a = near();\n",
++    );
++    fixture.target_file("packages/app/src/near.ts", "export const near = () => 1;\n");
++    fixture.target_file(
++        "packages/lib/src/uses.ts",
++        "import { near } from \"../../app/src/near\";\nexport const b = near();\n",
++    );
++    let output = fixture.run(&["--format", "jsonl", "--dry-run"]);
++    assert!(output.status.success(), "{}", text(&output));
++    let finished = String::from_utf8_lossy(&output.stdout)
++        .lines()
++        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
++        .find(|event| event["event"] == "run_finished")
++        .unwrap();
++    let files = finished["output"][0].clone();
++    assert!(
++        !files.to_string().contains("lib/src/uses.ts"),
++        "references() outside semanticAnalysis.root: {files}\n{}",
++        text(&output)
++    );
++}
++
++/// `commitEdits([...edits])` is one array element, but a spread of any
++/// number of edits: `workflow upgrade` treats it as "at most one edit" and
++/// drops 2.1's first-wins, so overlapping edits that 2.1 (and compat mode)
++/// resolved now fail the file in 2.2 mode.
++#[test]
++fn review_upgrade_keeps_first_wins_for_a_spread_array() {
++    let fixture = Fixture::new();
++    fixture.package_file(
++        "lib/rewrite.ts",
++        r#"import { parse } from "codemod/ast-grep";
++export function rewrite(file: { path: string; text: string }) {
++  const root = parse(file).root();
++  const edits = [];
++  for (const call of root.findAll({ rule: { pattern: "f($A)" } })) edits.push(call.replace("g()"));
++  return root.commitEdits([...edits]);
++}
++"#,
++    );
++    fixture.package_file(
++        "workflow.ts",
++        r#"import { step, forEachFile } from "codemod/workflow";
++import { rewrite } from "./lib/rewrite.ts";
++
++export default async function workflow() {
++  await step("Rewrite", forEachFile("src/*.ts", (file) => {
++    file.write(rewrite(file));
++  }));
++}
++"#,
++    );
++
++    let output = upgrade(&fixture, &[]);
++    assert!(output.status.success(), "{}", text(&output));
++    let rewrite = fs::read_to_string(fixture.package.path().join("lib/rewrite.ts")).unwrap();
++    assert!(rewrite.contains("first-wins"), "{rewrite}");
++}
+diff --git a/crates/codemod-sandbox/tests/integration/semantic/fixtures/codemods/js_dataflow.js b/crates/codemod-sandbox/tests/integration/semantic/fixtures/codemods/js_dataflow.js
+index cb01fbe..648c93b 100644
+--- a/crates/codemod-sandbox/tests/integration/semantic/fixtures/codemods/js_dataflow.js
++++ b/crates/codemod-sandbox/tests/integration/semantic/fixtures/codemods/js_dataflow.js
+@@ -305,6 +305,19 @@ onFile("server.js", () => {
+   const limit = (root) => argsOf(root, "query($$$ARGS)")[1];
+   const sql = (root) => argsOf(root, "query($$$ARGS)")[0];
+ 
++  test("review: a two-language crawl reaches what the JavaScript lookup alone reaches", async (root) => {
++    // The cart.js test only checks reached.size >= 1, which the start alone
++    // satisfies: pin that the JS lookup still answers next to a Python one.
++    const alone = await crawl(callGraph("javascript").callees, handler(root));
++    const mixed = await crawl(
++      [callGraph("python").callers, callGraph("javascript").callees],
++      handler(root),
++    );
++    equal(alone.size > 1, true, "handler has workspace callees");
++    equal([...mixed.keys()].map((n) => n.text().split("\n")[0]).sort(),
++      [...alone.keys()].map((n) => n.text().split("\n")[0]).sort());
++  });
++
+   test("sources of a reassigned variable include every value assigned to it", async (root) => {
+     const found = describe(await sourcesOf(limit(root)));
+     includes(found, "variable:limit");
+diff --git a/crates/core/src/registry.rs b/crates/core/src/registry.rs
+index 848786c..63ed92a 100644
+--- a/crates/core/src/registry.rs
++++ b/crates/core/src/registry.rs
+@@ -2057,6 +2057,52 @@ mod tests {
+         server.abort();
+     }
+ 
++    // Review (duet/review-2.2.2): the download's HEAD is sent for its size,
++    // but `Response::content_length()` of a HEAD answer is the (empty)
++    // body's, so the size from HEAD is never used: a GET without
++    // Content-Length (chunked, as CDNs and proxies often answer) shows 0.
++    #[tokio::test]
++    async fn review_the_size_from_the_head_request_is_used_for_progress() {
++        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
++        let url = format!("http://{}/file", listener.local_addr().unwrap());
++        let server = tokio::spawn(async move {
++            while let Ok((mut stream, _)) = listener.accept().await {
++                tokio::spawn(async move {
++                    let Some(head) = read_request_head(&mut stream).await else {
++                        return;
++                    };
++                    let response: &[u8] = if head.starts_with("HEAD ") {
++                        b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\n"
++                    } else {
++                        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n5\r\nhello\r\n0\r\n\r\n"
++                    };
++                    let _ = stream.write_all(response).await;
++                    let _ = stream.shutdown().await;
++                });
++            }
++        });
++        let cache = tempfile::tempdir().unwrap();
++        let client = RegistryClient::new(
++            RegistryConfig {
++                default_registry: url.clone(),
++                cache_dir: cache.path().to_path_buf(),
++            },
++            None,
++        );
++        let seen = Arc::new(Mutex::new(Vec::new()));
++        let record = Arc::clone(&seen);
++        let progress: ProgressBarCallback = Arc::new(Box::new(move |done, total| {
++            record.lock().unwrap().push((done, total));
++        }));
++        let body = client
++            .download_from_url(&url, None, None, Some(progress))
++            .await
++            .expect("download");
++        assert_eq!(&body[..], b"hello");
++        assert_eq!(*seen.lock().unwrap(), vec![(5, 5)]);
++        server.abort();
++    }
++
+     #[tokio::test]
+     async fn every_registry_request_names_the_cli_version() {
+         let archive = package_archive();
+@@ -2234,6 +2280,68 @@ mod tests {
+         server.abort();
+     }
+ 
++    /// Review: a workflow that pins its own unscoped `example@2.0.0` stops
++    /// working once `@codemod/example` exists without that version: the
++    /// lookup stops at the official package and reports the version missing
++    /// there, though the package the user named has it.
++    #[tokio::test]
++    async fn review_pinned_unscoped_version_survives_an_official_package_of_that_name() {
++        let unscoped_v2 = serde_json::json!({
++            "id": "pkg_2",
++            "name": "example",
++            "scope": null,
++            "is_legacy": false,
++            "latest_version": "2.0.0",
++            "versions": { "2.0.0": {
++                "version": "2.0.0",
++                "description": null,
++                "checksum": format!("sha256:{:x}", Sha256::digest(package_archive())),
++                "size": package_archive().len()
++            }}
++        })
++        .to_string();
++        let (url, _, server) = spawn_routes(move |_| {
++            vec![
++                Route {
++                    path: INFO_PATH,
++                    headers: vec![("Content-Type", "application/json")],
++                    body: package_info_response("example", Some("@codemod")).into_bytes(),
++                },
++                archive_route(DOWNLOAD_PATH, package_archive()),
++                Route {
++                    path: UNSCOPED_INFO_PATH,
++                    headers: vec![("Content-Type", "application/json")],
++                    body: unscoped_v2.into_bytes(),
++                },
++                archive_route(
++                    "/api/v1/registry/packages/example/download/2.0.0",
++                    package_archive(),
++                ),
++            ]
++        })
++        .await;
++
++        let resolved = resolve_source(&url, "example@2.0.0").await;
++
++        server.abort();
++        let resolved = resolved.expect("the unscoped package has 2.0.0");
++        assert_eq!(resolved.spec.scope, None);
++        assert_eq!(resolved.version, "2.0.0");
++    }
++
++    /// Review: `Running codemod:` shows the same text whether a bare name
++    /// ran the official package or the user's own unscoped one, so a user
++    /// who owns `example` cannot see that `@codemod/example` ran instead.
++    #[test]
++    fn review_shown_name_tells_official_and_unscoped_packages_apart() {
++        let official = parse_package_spec("@codemod/example").unwrap();
++        let unscoped = parse_package_spec("example").unwrap();
++        assert_ne!(
++            display_package_spec(&official),
++            display_package_spec(&unscoped)
++        );
++    }
++
+     #[tokio::test]
+     async fn scoped_names_are_looked_up_as_written() {
+         let (url, heads, server) = registry_with(&[Some("@codemod"), Some("@other"), None]).await;
+diff --git a/crates/language-javascript/src/accurate.rs b/crates/language-javascript/src/accurate.rs
+index 94953e0..0daa388 100644
+--- a/crates/language-javascript/src/accurate.rs
++++ b/crates/language-javascript/src/accurate.rs
+@@ -4003,6 +4003,104 @@ console.log(x);
+         );
+     }
+ 
++    /// The doc says a rename that replaces every reference of `sign` renames
++    /// the property `Jwt.sign` with it. A consumer that destructures the
++    /// property (`const { sign } = Jwt`) must then be a reference too, or the
++    /// rename leaves it reading a property that no longer exists.
++    #[test]
++    fn review_shorthand_references_include_destructured_reads() {
++        let dir = TempDir::new().unwrap();
++        let jwt = dir.path().join("jwt.ts");
++        let source = "export const sign = (x: string) => x;\n";
++        fs::write(&jwt, source).unwrap();
++        fs::write(
++            dir.path().join("index.ts"),
++            "import { sign } from './jwt';\nexport const Jwt = { sign };\n",
++        )
++        .unwrap();
++        fs::write(
++            dir.path().join("use.ts"),
++            "import { Jwt } from './index';\nconst { sign } = Jwt;\nexport const a = sign('a');\nexport const b = Jwt.sign('b');\n",
++        )
++        .unwrap();
++        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
++
++        let found = references_outside(&analyzer, &jwt, source, "sign");
++        // `Jwt.sign` is found; the destructured read on line 2 must be too.
++        let use_ts = fs::read_to_string(dir.path().join("use.ts")).unwrap();
++        let destructured = use_ts.find("{ sign }").unwrap() as u32 + 2;
++        let result = analyzer
++            .find_references(&jwt, source, range_of(source, "sign"))
++            .unwrap();
++        let in_use: Vec<u32> = result
++            .files
++            .iter()
++            .filter(|f| f.file_path.ends_with("use.ts"))
++            .flat_map(|f| f.locations.iter().map(|l| l.range.start))
++            .collect();
++        assert!(
++            in_use.contains(&destructured),
++            "the destructured `sign` in use.ts is not a reference: {found:?}"
++        );
++    }
++
++    /// `const { render = fallback } = await import('./lib')`: the reference
++    /// is the name `render`, not the whole property with its default; a
++    /// rename that replaces the reference would drop `= fallback`.
++    #[test]
++    fn review_dynamic_import_reference_is_the_name_not_its_default() {
++        let dir = TempDir::new().unwrap();
++        let lib = dir.path().join("lib.ts");
++        let source = "export const render = (x: string) => x;\n";
++        fs::write(&lib, source).unwrap();
++        fs::write(
++            dir.path().join("use.ts"),
++            "export async function a() {\n  const { render = (x: string) => x } = await import('./lib');\n  return render('a');\n}\n",
++        )
++        .unwrap();
++        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
++
++        assert_eq!(
++            references_outside(&analyzer, &lib, source, "render"),
++            ["use.ts:render", "use.ts:render"]
++        );
++    }
++
++    /// `const { render } = await import('./lib')` counts as a named import
++    /// for references; go-to-definition on that name should land in lib.ts
++    /// as it does for `import { render } from './lib'`.
++    #[test]
++    fn review_definition_follows_destructured_dynamic_import() {
++        let dir = TempDir::new().unwrap();
++        fs::write(
++            dir.path().join("lib.ts"),
++            "export const render = (x: string) => x;\n",
++        )
++        .unwrap();
++        let use_ts = dir.path().join("use.ts");
++        let source = "export async function a() {\n  const { render } = await import('./lib');\n  return render('a');\n}\n";
++        fs::write(&use_ts, source).unwrap();
++        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
++
++        let def = analyzer
++            .get_definition(
++                &use_ts,
++                source,
++                range_of(source, "render"),
++                DefinitionOptions::default(),
++            )
++            .unwrap();
++        let file = def.as_ref().map(|d| {
++            d.location
++                .file_path
++                .file_name()
++                .unwrap()
++                .to_string_lossy()
++                .to_string()
++        });
++        assert_eq!(file.as_deref(), Some("lib.ts"), "{def:?}");
++    }
++
+     /// The `export:` entry points of every function, as `file:label`.
+     fn export_entries(analyzer: &AccurateAnalyzer) -> Vec<String> {
+         let mut found: Vec<String> = analyzer
+@@ -4038,6 +4136,39 @@ console.log(x);
+         package_entry_points(true);
+     }
+ 
++    /// `"types": "./dist/types/index.d.ts"` is where the declarations of
++    /// `src/index.ts` go (outDir dist/types), not build output of
++    /// `src/types/index.ts`. The unbuilt-dist fallback (4fc6e02) maps it to
++    /// `src/types/index` and calls that file public as the package root.
++    #[test]
++    fn review_declaration_target_is_not_a_source_twin() {
++        let dir = TempDir::new().unwrap();
++        fs::write(
++            dir.path().join("package.json"),
++            r#"{ "name": "pkg", "exports": { ".": { "types": "./dist/types/index.d.ts", "default": "./dist/esm/index.js" } } }"#,
++        )
++        .unwrap();
++        fs::create_dir_all(dir.path().join("src/types")).unwrap();
++        fs::write(
++            dir.path().join("src/index.ts"),
++            "export * from './types';\n",
++        )
++        .unwrap();
++        let types = dir.path().join("src/types/index.ts");
++        fs::write(&types, "export type Id = string;\n").unwrap();
++        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
++
++        assert_eq!(
++            analyzer.public_specifiers_of(&dir.path().join("src/index.ts")),
++            ["pkg"]
++        );
++        assert_eq!(
++            analyzer.public_specifiers_of(&types),
++            Vec::<String>::new(),
++            "src/types/index.ts is not the package root"
++        );
++    }
++
+     fn package_entry_points(workspace_config: bool) {
+         let dir = TempDir::new().unwrap();
+         if workspace_config {
+diff --git a/crates/language-javascript/src/property_flow_tests.rs b/crates/language-javascript/src/property_flow_tests.rs
+index af552d6..0ca85e9 100644
+--- a/crates/language-javascript/src/property_flow_tests.rs
++++ b/crates/language-javascript/src/property_flow_tests.rs
+@@ -655,3 +655,68 @@ export function bracket(secret: string) {
+         );
+     }
+ }
++
++/// Walks one-hop `uses` from `start` as `crawl(dataflow(lang).uses, start)`
++/// does (stopping at `stop` steps), within app.ts; the texts it reaches.
++fn review_walk_uses(analyzer: &AccurateAnalyzer, dir: &TempDir, start: ByteRange) -> Vec<String> {
++    let path = dir.path().join("app.ts");
++    let content = fs::read_to_string(&path).unwrap();
++    let options = FlowOptions {
++        direction: FlowDirection::Forward,
++        one_hop: true,
++        across_calls: true,
++        ..Default::default()
++    };
++    let mut seen = std::collections::HashSet::new();
++    let mut queue = vec![start];
++    let mut reached = Vec::new();
++    while let Some(range) = queue.pop() {
++        if !seen.insert((range.start, range.end)) || seen.len() > 200 {
++            continue;
++        }
++        let result = analyzer.data_flow(&path, &content, range, options).unwrap();
++        for file in result
++            .files
++            .iter()
++            .filter(|f| f.file_path.ends_with("app.ts"))
++        {
++            for step in &file.steps {
++                reached
++                    .push(content[step.range.start as usize..step.range.end as usize].to_string());
++                if !step.stop {
++                    queue.push(step.range);
++                }
++            }
++        }
++    }
++    reached.sort();
++    reached.dedup();
++    reached
++}
++
++/// `opts.password = secret` then `log(opts.user)`: only `user` is logged,
++/// which never held the secret. The store-into-object hop (d7db3c1) is
++/// meant for `log(opts)` (the object passed whole); a read of another field
++/// should not carry the secret.
++#[test]
++fn review_store_into_object_does_not_taint_other_fields() {
++    let dir = TempDir::new().unwrap();
++    let source = r#"declare function log(x: unknown): void;
++export function f(secret: string, user: string) {
++  const opts: any = { user };
++  opts.password = secret;
++  log(opts.user);
++}
++"#;
++    fs::write(dir.path().join("app.ts"), source).unwrap();
++    let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
++    let reached = review_walk_uses(
++        &analyzer,
++        &dir,
++        range_in(source, "opts.password = secret", "secret"),
++    );
++    assert!(
++        !reached.iter().any(|text| text == "opts.user"),
++        "the secret reaches `opts.user`: {reached:?}"
++    );
++}
+diff --git a/crates/language-python/src/property_flow_tests.rs b/crates/language-python/src/property_flow_tests.rs
+index 6473661..b11d903 100644
+--- a/crates/language-python/src/property_flow_tests.rs
++++ b/crates/language-python/src/property_flow_tests.rs
+@@ -276,3 +276,49 @@ fn a_store_into_a_dict_or_object_carries_on_at_it() {
+         );
+     }
+ }
++
++/// `self.password = secret` then `print(self.username)`: since d7db3c1 the
++/// store steps to `self` (a parameter), and every use of `self` carries on,
++/// so every attribute read in the method reads as holding the secret.
++#[test]
++fn review_store_into_self_does_not_taint_other_attributes() {
++    let dir = TempDir::new().unwrap();
++    let root = dir.path().canonicalize().unwrap();
++    let source = "import os\n\n\nclass Client:\n    def connect(self):\n        self.password = os.environ[\"S\"]\n        print(self.username)\n";
++    fs::write(root.join("app.py"), source).unwrap();
++    let flow = PyFlow::new(Some(root.clone()));
++    let path = root.join("app.py");
++    let options = FlowOptions {
++        direction: FlowDirection::Forward,
++        one_hop: true,
++        across_calls: true,
++        ..Default::default()
++    };
++    let mut seen = std::collections::HashSet::new();
++    let mut queue = vec![range_in(
++        source,
++        "self.password = os.environ[\"S\"]",
++        "os.environ[\"S\"]",
++    )];
++    let mut reached = Vec::new();
++    while let Some(range) = queue.pop() {
++        if !seen.insert((range.start, range.end)) || seen.len() > 200 {
++            continue;
++        }
++        let result = flow.data_flow(&path, source, range, options).unwrap();
++        for file in &result.files {
++            for step in &file.steps {
++                reached.push(
++                    file.content[step.range.start as usize..step.range.end as usize].to_string(),
++                );
++                if !step.stop {
++                    queue.push(step.range);
++                }
++            }
++        }
++    }
++    assert!(
++        !reached.iter().any(|text| text == "self.username"),
++        "the secret reaches `self.username`: {reached:?}"
++    );
++}
+diff --git a/crates/language-rust/tests/dataflow.rs b/crates/language-rust/tests/dataflow.rs
+index 88317a5..593102d 100644
+--- a/crates/language-rust/tests/dataflow.rs
++++ b/crates/language-rust/tests/dataflow.rs
+@@ -269,3 +269,34 @@ fn a_call_to_a_mut_self_method_mutates_the_receiver() {
+         .collect();
+     assert_eq!(kinds, ["method-call likely"]);
+ }
++
++// Review (duet/review-2.2.2): 2.2.2 records calls inside macro arguments
++// in the call graph, but their arguments don't flow into the callee.
++#[test]
++fn review_an_argument_of_a_call_inside_a_macro_flows_into_the_callee() {
++    let shop = Project::new(&[(
++        "src/lib.rs",
++        "fn vat(net: u32) -> u32 { net / 5 }\npub fn f() { let base = 100; println!(\"{}\", vat(base)); }\n",
++    )]);
++    assert!(
++        has(&shop.sources("src/lib.rs", "net /"), "src/lib.rs:100"),
++        "{:?}",
++        shop.sources("src/lib.rs", "net /")
++    );
++}
++
++#[test]
++fn review_a_value_returned_by_a_call_inside_a_macro_flows_out_of_it() {
++    let shop = Project::new(&[(
++        "src/lib.rs",
++        "fn secret() -> String { String::from(\"pw\") }\npub fn f() -> usize { let s = format!(\"{}\", secret()); s.len() }\n",
++    )]);
++    assert!(
++        has(
++            &shop.uses("src/lib.rs", "String::from(\"pw\")"),
++            "src/lib.rs:s.len"
++        ),
++        "{:?}",
++        shop.uses("src/lib.rs", "String::from(\"pw\")")
++    );
++}
+diff --git a/crates/language-rust/tests/entry_points.rs b/crates/language-rust/tests/entry_points.rs
+index a69889a..160589c 100644
+--- a/crates/language-rust/tests/entry_points.rs
++++ b/crates/language-rust/tests/entry_points.rs
+@@ -83,3 +83,92 @@ fn a_no_mangle_function_is_called_from_c() {
+     )]);
+     assert_eq!(shop.entry_points(), ["ffi shop_init"]);
+ }
++
++// Review (duet/review-2.2.2): edges of `pub use` re-exports.
++#[test]
++fn review_a_pub_crate_re_export_is_not_an_export() {
++    let shop = Project::new(&[
++        ("Cargo.toml", LIB),
++        ("src/lib.rs", "mod tax;\npub(crate) use tax::vat;\n"),
++        ("src/tax.rs", "pub fn vat() {}\n"),
++    ]);
++    assert!(shop.entry_points().is_empty(), "{:?}", shop.entry_points());
++}
++
++#[test]
++fn review_a_re_exported_trait_and_a_hyphenated_crate() {
++    let shop = Project::new(&[
++        (
++            "Cargo.toml",
++            "[package]\nname = \"my-shop\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
++        ),
++        ("src/lib.rs", "mod t;\npub use t::Priced;\n"),
++        (
++            "src/t.rs",
++            "pub trait Priced { fn price(&self) -> u32 { 0 } }\n",
++        ),
++    ]);
++    assert_eq!(shop.entry_points(), ["export my_shop::Priced::price"]);
++}
++
++// How long entry points take on a crate of many files whose `pub fn`s live
++// in private modules re-exported from the root: the export map is rebuilt
++// for every file.
++#[test]
++fn review_timing_entry_points_for_many_re_exported_files() {
++    let n = 300;
++    let mut files: Vec<(String, String)> = vec![("Cargo.toml".into(), LIB.into())];
++    let mut lib = String::new();
++    for i in 0..n {
++        lib.push_str(&format!("mod m{i};\npub use m{i}::*;\n"));
++        let mut body = String::new();
++        for j in 0..20 {
++            body.push_str(&format!("pub fn f{i}_{j}() {{}}\n"));
++        }
++        files.push((format!("src/m{i}.rs"), body));
++    }
++    files.push(("src/lib.rs".into(), lib));
++    let refs: Vec<(&str, &str)> = files
++        .iter()
++        .map(|(a, b)| (a.as_str(), b.as_str()))
++        .collect();
++    let shop = Project::new(&refs);
++    let start = std::time::Instant::now();
++    let found = shop.entry_points();
++    eprintln!(
++        "REVIEW_TIMING {} entry points in {:?}",
++        found.len(),
++        start.elapsed()
++    );
++    assert_eq!(found.len(), n * 20);
++}
++
++// The same crate with `pub mod` (no export map needed), for comparison.
++#[test]
++fn review_timing_entry_points_for_many_public_modules() {
++    let n = 300;
++    let mut files: Vec<(String, String)> = vec![("Cargo.toml".into(), LIB.into())];
++    let mut lib = String::new();
++    for i in 0..n {
++        lib.push_str(&format!("pub mod m{i};\n"));
++        let mut body = String::new();
++        for j in 0..20 {
++            body.push_str(&format!("pub fn f{i}_{j}() {{}}\n"));
++        }
++        files.push((format!("src/m{i}.rs"), body));
++    }
++    files.push(("src/lib.rs".into(), lib));
++    let refs: Vec<(&str, &str)> = files
++        .iter()
++        .map(|(a, b)| (a.as_str(), b.as_str()))
++        .collect();
++    let shop = Project::new(&refs);
++    let start = std::time::Instant::now();
++    let found = shop.entry_points();
++    eprintln!(
++        "REVIEW_TIMING_PUB_MOD {} entry points in {:?}",
++        found.len(),
++        start.elapsed()
++    );
++    assert_eq!(found.len(), n * 20);
++}
+diff --git a/crates/workflow/src/compat/files.rs b/crates/workflow/src/compat/files.rs
+index b07d096..f778948 100644
+--- a/crates/workflow/src/compat/files.rs
++++ b/crates/workflow/src/compat/files.rs
+@@ -223,6 +223,15 @@ mod tests {
+         assert_eq!(rewrite(Path::new("workflow.ts"), direct), None);
+     }
+ 
++    /// The path is built from `process.cwd()` through two variables, a
++    /// common shape (`const cwd = process.cwd(); const pkg = join(cwd, ...)`):
++    /// the read is still outside the target, so `fs` should stay.
++    #[test]
++    fn review_a_read_from_outside_the_target_through_two_variables_keeps_fs() {
++        let text = "import { readFileSync } from 'node:fs';\nimport { join } from 'node:path';\nexport default function t() {\n  const cwd = process.cwd();\n  const packageJsonPath = join(cwd, 'package.json');\n  return JSON.parse(readFileSync(packageJsonPath, 'utf8'));\n}\n";
++        assert_eq!(rewrite(Path::new("workflow.ts"), text), None);
++    }
++
+     #[test]
+     fn a_read_of_a_target_file_moves_to_codemod_files() {
+         let text = "import { readFileSync } from 'node:fs';\nexport const t = (p: string) => readFileSync(p, 'utf8');\n";
+diff --git a/crates/workflow/src/tasks/merge.rs b/crates/workflow/src/tasks/merge.rs
+index 9700eeb..171ff31 100644
+--- a/crates/workflow/src/tasks/merge.rs
++++ b/crates/workflow/src/tasks/merge.rs
+@@ -703,4 +703,62 @@ mod tests {
+         ];
+         assert_eq!(merge(&units, &base).failed.len(), 3);
+     }
++
++    // Review (duet/review-2.2.2). The same insertion counts once only when
++    // no other insertion at that point sorts between the two copies.
++    #[test]
++    fn review_the_same_insertion_counts_once_even_with_another_between() {
++        let units = [
++            unit("A", vec![edit("x.ts", 0, 0, "// x\n")]),
++            unit("B", vec![edit("x.ts", 0, 0, "// y\n")]),
++            unit("C", vec![edit("x.ts", 0, 0, "// x\n")]),
++        ];
++        let merged = merge(&units, &base);
++        assert!(merged.failed.is_empty(), "{:?}", merged.failed);
++        assert_eq!(
++            texts(&merged),
++            [("x.ts".into(), Change::Edit(format!("// x\n// y\n{BASE}")))]
++        );
++    }
++
++    // Review: a whole-file `write` and another callback's insertion at the
++    // start of the file don't clash; both land, so the written text is not
++    // what the writer wrote.
++    #[test]
++    fn review_a_whole_file_write_clashes_with_an_insertion_at_its_start() {
++        let whole = Committed::Edits {
++            path: "x.ts".into(),
++            edits: vec![Resolved {
++                start: 0,
++                end: BASE.len(),
++                text: "rewritten;\n".into(),
++                origins: Vec::new(),
++            }],
++            check: false,
++        };
++        let units = [
++            unit("A", vec![whole]),
++            unit("B", vec![edit("x.ts", 0, 0, "import y;\n")]),
++        ];
++        let merged = merge(&units, &base);
++        assert_eq!(merged.failed.len(), 2, "{:?}", texts(&merged));
++    }
++
++    // Review: every pair is compared, so N callbacks making the same edit
++    // to one shared file cost N*N/2 comparisons.
++    #[test]
++    fn review_timing_many_callbacks_making_the_same_edit() {
++        for n in [1_000usize, 4_000, 16_000] {
++            let units: Vec<Unit> = (0..n)
++                .map(|i| unit(&format!("c{i}"), vec![edit("x.ts", 0, 5, "let ")]))
++                .collect();
++            let start = std::time::Instant::now();
++            let merged = merge(&units, &base);
++            eprintln!(
++                "REVIEW_TIMING merge of {n} identical edits: {:?}",
++                start.elapsed()
++            );
++            assert!(merged.failed.is_empty());
++        }
++    }
+ }
+diff --git a/crates/workflow/tests/commit_order.rs b/crates/workflow/tests/commit_order.rs
+index 13631e8..d2ce25c 100644
+--- a/crates/workflow/tests/commit_order.rs
++++ b/crates/workflow/tests/commit_order.rs
+@@ -111,3 +111,45 @@ fn the_same_insertion_from_two_callbacks_does_not_depend_on_finish_order() {
+         assert_eq!(shrunk(Some(2), waits), sequential, "waits {waits:?}");
+     }
+ }
++
++/// When the batch runs again one callback at a time, every callback of the
++/// batch runs twice: whatever a callback does besides committing happens
++/// twice. Here a counter on globalThis numbers the inserted imports; a run
++/// with `concurrency` should number them as a run without it does.
++const COUNTED: &str = r#"
++import { step, forEachFile, commitChanges } from "codemod/workflow";
++import { parse } from "codemod/ast-grep";
++import { files } from "codemod/files";
++import { code, insertBefore } from "codemod/ast-edit";
++
++export default async function main() {
++  await step(forEachFile({ include: "src/*.js" SELECTOR }, async (file) => {
++    const g = globalThis as any;
++    g.calls = (g.calls ?? 0) + 1;
++    const calls = g.calls;
++    const shared = parse({ path: "lib/shared.js", text: files.read("lib/shared.js") }).root();
++    commitChanges([insertBefore(shared.find("main()"), code(`import "call-${calls}";\n`))]);
++  }));
++}
++"#;
++
++fn counted(concurrency: Option<usize>) -> String {
++    let h = Harness::new();
++    h.write("src/a.js", "a;\n");
++    h.write("src/b.js", "b;\n");
++    h.write("lib/shared.js", "main();\n");
++    let selector = concurrency.map_or(String::new(), |n| format!(", concurrency: {n}"));
++    let report = h.start(&COUNTED.replace("SELECTOR", &selector), json!({}));
++    output(&report).unwrap_or_else(|error| panic!("the workflow failed: {error}"));
++    h.read("lib/shared.js")
++}
++
++#[test]
++fn review_batch_rerun_runs_each_callback_once() {
++    // The batch's two callbacks share an isolate: run once each, they are
++    // calls 1 and 2.
++    assert_eq!(
++        counted(Some(2)),
++        "import \"call-1\";\nimport \"call-2\";\nmain();\n"
++    );
++}
+diff --git a/crates/workflow/tests/outcome.rs b/crates/workflow/tests/outcome.rs
+index 70016ae..268a79c 100644
+--- a/crates/workflow/tests/outcome.rs
++++ b/crates/workflow/tests/outcome.rs
+@@ -465,3 +465,47 @@ fn resuming_with_allow_dirty_skips_the_check() {
+     assert_eq!(answer.asked.lock().unwrap().len(), 1);
+     assert!(!resumed.run.settings.check_uncommitted);
+ }
++
++/// A run that already wrote is not checked again on resume ("the changes a
++/// run made itself don't count"). A step that writes only clean files now
++/// passes the check without that being kept, so the resume checks again and
++/// counts the run's own write to `b.ts` as the person's uncommitted change.
++#[test]
++fn review_a_resumed_run_that_wrote_clean_files_is_not_checked_again() {
++    let answer = Arc::new(Answer {
++        yes: false,
++        asked: Mutex::default(),
++    });
++    let harness = Harness::with(Arc::new(MemoryStore::default()), answer.clone());
++    dirty(&harness);
++    // b.ts is untracked in `dirty`; commit it so the run writes a clean file.
++    git(harness.target.path(), &["add", "b.ts"]);
++    git(harness.target.path(), &["commit", "-qm", "b"]);
++    let failing = r#"
++import { forEachFile, step } from "codemod/workflow";
++export default async function main() {
++  await step("Write b", forEachFile("b.ts", (file) => file.write("first\n")));
++  await step("Check", () => { throw new Error("not yet"); });
++  await step("Write b again", forEachFile("b.ts", (file) => file.write(file.text + "second\n")));
++}
++"#;
++    let report = checked_start(&harness, failing);
++    assert!(
++        matches!(report.ending, Ending::Failed(_)),
++        "{:?}",
++        report.ending
++    );
++    assert_eq!(harness.read("b.ts"), "first\n");
++    assert!(answer.asked.lock().unwrap().is_empty());
++
++    let resumed = harness.resume(
++        &report,
++        Some(&failing.replace("throw new Error(\"not yet\");", "return 1;")),
++    );
++    assert!(
++        matches!(resumed.ending, Ending::Succeeded(_)),
++        "{:?}",
++        resumed.ending
++    );
++    assert_eq!(harness.read("b.ts"), "first\nsecond\n");
++}
+diff --git a/crates/workflow/tests/semantic_python.rs b/crates/workflow/tests/semantic_python.rs
+index 38ccfc8..6287998 100644
+--- a/crates/workflow/tests/semantic_python.rs
++++ b/crates/workflow/tests/semantic_python.rs
+@@ -568,3 +568,52 @@ export default async function main() {
+         })
+     );
+ }
++
++// Review (duet/review-2.2.2): what `definition`/`references` answer on an
++// attribute whose object the provider can't type, and on a module attribute
++// of a library. Probes: print what is answered.
++#[test]
++fn review_probe_attribute_on_untyped_receiver_and_library_module() {
++    let h = Harness::new();
++    h.write("app/__init__.py", "");
++    h.write(
++        "app/core.py",
++        "class A:\n    def run(self):\n        pass\n\nclass B:\n    def run(self):\n        pass\n",
++    );
++    h.write(
++        "app/main.py",
++        "import os\nfrom app.core import A, B\n\ndef go(x):\n    x.run()\n\nA().run()\nB().run()\nos.path.join(\"a\", \"b\")\n",
++    );
++    let report = h.start(
++        r#"
++import { step, forEachFile } from "codemod/workflow";
++import { parse } from "codemod/ast-grep";
++import { symbols } from "codemod/semantic";
++function where(n) {
++  return `${n.getRoot().filename().split("/").pop()}:${n.range().start.line + 1}:${n.text()}`;
++}
++export default async function main() {
++  const found = await step(forEachFile({ include: "app/main.py" }, (file) => {
++    const { definition, references } = symbols("python");
++    const root = parse(file).root();
++    const def = (node) => (definition.get(node) ?? []).map((e) => where(e.node));
++    const refs = (node) => (references.get(node) ?? []).map((e) => where(e.node)).sort();
++    return {
++      untypedDef: def(root.find("x.run()")),
++      untypedRefs: refs(root.find("x.run()")),
++      aRefs: refs(root.find("A().run()")),
++      osJoinDef: def(root.find("os.path.join(\"a\", \"b\")")),
++      osObjectDef: def(root.find("os.path.join(\"a\", \"b\")").field("function").field("object")),
++    };
++  }));
++  return found.outputs[0];
++}
++"#,
++        Value::Null,
++    );
++    let value = output(&report).unwrap();
++    eprintln!("REVIEW_PROBE {value:#}");
++    // A.run's references must not include B's `run` or the untyped `x.run`.
++    let a_refs = value["aRefs"].to_string();
++    assert!(!a_refs.contains("main.py:8:"), "{value:#}");
++}
