@@ -185,6 +185,7 @@ fn build_in(
         fn_nodes: FxHashMap::default(),
         resolved: Resolved::default(),
         pending_fn_reads: Vec::new(),
+        exports: crate::entry::Exports::default(),
     };
     builder.items(source.syntax());
     Some(builder.finish())
@@ -211,6 +212,8 @@ struct Builder<'a> {
     /// Reads of a function of this file by name (`helper` passed as a
     /// value), joined once every function has its node.
     pending_fn_reads: Vec<(u32, (u32, u32))>,
+    /// What each crate exports, for entry points re-exported with `pub use`.
+    exports: crate::entry::Exports,
 }
 
 impl<'a> Builder<'a> {
@@ -419,7 +422,7 @@ impl<'a> Builder<'a> {
             .insert((range.start().into(), range.end().into()), node);
         let attrs = attributes(function);
         if let Some(def) = self.sema.to_def(function) {
-            let found = crate::entry::entry_points(self.db, def, &attrs);
+            let found = crate::entry::entry_points(self.db, def, &attrs, &mut self.exports);
             if !found.is_empty() {
                 self.resolved.entry_points.insert(index, found);
             }

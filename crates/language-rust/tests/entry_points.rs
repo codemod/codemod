@@ -28,6 +28,27 @@ fn a_pub_fn_inside_a_private_module_is_not_an_export() {
 }
 
 #[test]
+fn a_pub_fn_re_exported_with_pub_use_is_an_export_at_its_public_path() {
+    let shop = Project::new(&[
+        ("Cargo.toml", LIB),
+        (
+            "src/lib.rs",
+            "mod tax;\nmod model;\nmod hidden;\npub mod api { pub use crate::tax::*; }\npub use model::Cart;\npub use tax::vat as value_added;\n",
+        ),
+        ("src/tax.rs", "pub fn vat() {}\npub(crate) fn internal() {}\n"),
+        (
+            "src/model.rs",
+            "pub struct Cart;\nimpl Cart { pub fn sum(&self) {} }\n",
+        ),
+        ("src/hidden.rs", "pub fn nobody() {}\n"),
+    ]);
+    assert_eq!(
+        shop.entry_points(),
+        ["export shop::Cart::sum", "export shop::value_added"]
+    );
+}
+
+#[test]
 fn a_pub_method_of_a_pub_type_is_an_export() {
     let shop = Project::new(&[(
         "src/lib.rs",
