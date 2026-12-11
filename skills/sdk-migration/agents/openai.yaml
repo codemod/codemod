@@ -1,4 +1,4 @@
 interface:
   display_name: "SDK Migration Codemods"
-  short_description: "Plan, build, test, and publish SDK version-migration codemods"
-  default_prompt: "Use $sdk-migration to plan, build, test, and publish public Codemod packages for an SDK upgrade. I already ran npx codemod login. Source version, target version, and changelog/migration guide: $ARGUMENTS"
+  short_description: "Plan, build, and test SDK version-migration codemods"
+  default_prompt: "Use $sdk-migration to plan, build, and test codemods for an SDK upgrade. Source version, target version, and changelog or migration guide: $ARGUMENTS"

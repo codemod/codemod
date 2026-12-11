@@ -6,13 +6,12 @@ use super::types::{
 use crate::commands::ai::PreviousFiles;
 use crate::commands::harness_adapter::{
     Harness, InstallScope, InstalledSkill, ManagedStateWriteResult, OutputFormat,
+    UPDATE_CHECK_NOTE_PREFIX,
 };
 use crate::commands::output::format_output_path;
 use anyhow::Result;
 use console::style;
 use serde::Serialize;
-use std::fs;
-use std::path::Path;
 use tabled::settings::{object::Columns, Alignment, Modify, Style};
 use tabled::{Table, Tabled};
 
@@ -199,31 +198,7 @@ fn installed_component_version_for_output(skill: &InstalledSkill) -> Option<Stri
     if skill.version.is_some() {
         return skill.version.clone();
     }
-    if skill.name == "codemod-mcp" {
-        return codemod_mcp_configured_package_version(&skill.path)
-            .or_else(|| Some("latest".to_string()));
-    }
     None
-}
-
-fn codemod_mcp_configured_package_version(config_path: &Path) -> Option<String> {
-    let content = fs::read_to_string(config_path).ok()?;
-    let root: serde_json::Value = serde_json::from_str(&content).ok()?;
-    let version = root
-        .get("mcpServers")
-        .and_then(|servers| servers.get("codemod"))
-        .and_then(|entry| entry.get("args"))
-        .and_then(|args| args.as_array())
-        .and_then(|args| {
-            args.iter()
-                .filter_map(|value| value.as_str())
-                .find_map(|arg| arg.strip_prefix("codemod@"))
-        })?
-        .trim();
-    if version.is_empty() {
-        return None;
-    }
-    Some(version.to_string())
 }
 
 pub(in crate::commands::ai) fn print_install_output(
@@ -360,12 +335,14 @@ fn humanize_note(note: &str) -> Option<String> {
             return Some(format!("{verb} /codemod command ({})", style(paths).dim()));
         }
     }
-    if note.starts_with("Updated discovery hints in: ") {
-        let paths = note.trim_start_matches("Updated discovery hints in: ");
+    if let Some(paths) = note.strip_prefix("Updated discovery hints in: ") {
         return Some(format!(
-            "Pointed your agent to the Codemod skill in {}",
+            "Added the Codemod section to {}",
             style(paths).dim()
         ));
+    }
+    if note.starts_with(UPDATE_CHECK_NOTE_PREFIX) {
+        return Some(note.to_string());
     }
     // Suppress internal/noisy messages
     None

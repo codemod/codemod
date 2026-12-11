@@ -1,15 +1,17 @@
 use crate::commands::harness_adapter::{
-    install_next_steps, mcs_install_requires_force, persist_managed_install_state,
-    read_managed_install_state, resolve_adapter, resolve_install_scope,
-    runtime_paths_for_execution, skill_discovery_guide_paths,
-    upsert_mcs_command_entrypoints_with_runtime, upsert_periodic_update_trigger,
-    upsert_skill_discovery_guides_with_command_status, Harness, HarnessAdapterError,
-    InstallRequest, InstallScope, InstalledSkill, ManagedComponentKind, ManagedComponentSnapshot,
-    OutputFormat, PeriodicUpdatePolicy, PeriodicUpdateTriggerUpsertResult, ResolvedAdapter,
-    VerificationCheck, VerificationStatus,
+    install_next_steps, install_sdk_migration_skill, mcp_config_path,
+    mcs_install_files_to_overwrite, persist_managed_install_state, read_managed_install_state,
+    resolve_adapter, resolve_install_scope, runtime_paths_for_execution,
+    sdk_migration_previously_installed, skill_discovery_guide_paths,
+    skill_discovery_guides_missing_section, upsert_mcs_command_entrypoints_with_runtime,
+    upsert_periodic_update_trigger, upsert_skill_discovery_guides_with_command_status, Harness,
+    HarnessAdapterError, InstallRequest, InstallScope, InstalledSkill, ManagedComponentKind,
+    ManagedComponentSnapshot, OutputFormat, PeriodicUpdatePolicy,
+    PeriodicUpdateTriggerUpsertResult, ResolvedAdapter, SdkMigrationInstall, VerificationCheck,
+    VerificationStatus, CODEMOD_MCP_COMPONENT_ID, CODEMOD_REMOTE_MCP_URL,
 };
 use crate::commands::output::{
-    exit_adapter_error, format_output_path, prompt_for_overwrite_confirmation,
+    exit_adapter_error, format_output_path, prompt_for_overwrite_confirmation, prompt_yes_no,
     KEPT_EXISTING_SKILL_FILES,
 };
 use crate::commands::TelemetrySenderExt;
@@ -96,6 +98,12 @@ struct InstallCommand {
     /// Overwrite existing skill files
     #[arg(long)]
     force: bool,
+    /// Also install the sdk-migration skill, for authoring codemods for an SDK upgrade
+    #[arg(long)]
+    sdk_migration: bool,
+    /// Add the Codemod section to AGENTS.md (CLAUDE.md for Claude Code) without asking
+    #[arg(long)]
+    agents_md: bool,
     /// Internal mode switch used by `ai update`
     #[arg(skip)]
     update: bool,
@@ -158,6 +166,8 @@ impl From<&UpdateCommand> for InstallCommand {
             project: value.project,
             user: value.user,
             force: value.force,
+            sdk_migration: false,
+            agents_md: false,
             update: true,
             update_policy: value.update_policy,
             update_source: value.update_source.clone(),
@@ -333,12 +343,46 @@ async fn handle_install_like_action(
     let resolved_adapter = resolve_adapter(install_inputs.harness).unwrap_or_else(|error| {
         exit_adapter_error(error, command.format);
     });
-    if install_inputs.interactive && !install_inputs.force && !command.update {
-        let overwrite_required =
-            mcs_install_requires_force(resolved_adapter.harness, install_inputs.scope)
-                .unwrap_or_else(|error| exit_adapter_error(error, command.format));
-        if overwrite_required {
-            install_inputs.force = prompt_for_overwrite_confirmation()
+    let ask = install_inputs.interactive && !command.update;
+    install_inputs.sdk_migration = command.sdk_migration
+        || sdk_migration_previously_installed(resolved_adapter.harness, install_inputs.scope)
+        || (ask
+            && prompt_yes_no(
+                "Also add the sdk-migration skill? It helps write codemods for an SDK upgrade.",
+                false,
+            )
+            .unwrap_or_else(|error| exit_adapter_error(error, command.format)));
+    install_inputs.create_agent_guides = command.agents_md || {
+        let missing = if ask {
+            skill_discovery_guides_missing_section(resolved_adapter.harness, install_inputs.scope)
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        !missing.is_empty()
+            && prompt_yes_no(
+                &format!(
+                    "Add a short Codemod section to {} so {} finds the skill?",
+                    missing
+                        .iter()
+                        .map(|path| format_output_path(path))
+                        .collect::<Vec<_>>()
+                        .join(" and "),
+                    resolved_adapter.harness.display_name()
+                ),
+                true,
+            )
+            .unwrap_or_else(|error| exit_adapter_error(error, command.format))
+    };
+    if ask && !install_inputs.force {
+        let files_to_overwrite = mcs_install_files_to_overwrite(
+            resolved_adapter.harness,
+            install_inputs.scope,
+            install_inputs.sdk_migration,
+        )
+        .unwrap_or_else(|error| exit_adapter_error(error, command.format));
+        if !files_to_overwrite.is_empty() {
+            install_inputs.force = prompt_for_overwrite_confirmation(&files_to_overwrite)
                 .unwrap_or_else(|error| exit_adapter_error(error, command.format));
             if !install_inputs.force {
                 eprintln!("{KEPT_EXISTING_SKILL_FILES}");
@@ -784,8 +828,43 @@ fn run_install_flow(
         Err(owned_failure) => exit_adapter_error(owned_failure, format),
         Ok(foreign_warnings) => warnings.extend(foreign_warnings),
     }
+    let mut installed = installed;
 
-    let command_paths = match runtime_paths_for_execution(None, None) {
+    if !installed
+        .iter()
+        .any(|entry| entry.name == CODEMOD_MCP_COMPONENT_ID)
+    {
+        if let Ok(Some(config_path)) =
+            mcp_config_path(resolved_adapter.harness, install_inputs.scope)
+        {
+            warnings.push(format!(
+                "Kept your own `codemod` MCP entry in {}. To use Codemod's hosted MCP instead, point it at {CODEMOD_REMOTE_MCP_URL}.",
+                format_output_path(&config_path)
+            ));
+        }
+    }
+
+    let mut sdk_migration_command_paths = Vec::new();
+    if install_inputs.sdk_migration {
+        match install_sdk_migration_skill(resolved_adapter.harness, &request) {
+            Ok(SdkMigrationInstall::Installed {
+                skill,
+                command_paths,
+            }) => {
+                installed.push(skill);
+                sdk_migration_command_paths = command_paths;
+            }
+            Ok(SdkMigrationInstall::SkippedUserSkill(path)) => warnings.push(format!(
+                "Skipped the sdk-migration skill: {} is already there and codemod ai didn't install it, so it stays as it is.",
+                format_output_path(&path)
+            )),
+            Err(error) => warnings.push(format!(
+                "Installed the Codemod skill, but not sdk-migration: {error}"
+            )),
+        }
+    }
+
+    let mut command_paths = match runtime_paths_for_execution(None, None) {
         Ok(runtime_paths) => match upsert_mcs_command_entrypoints_with_runtime(
             resolved_adapter.harness,
             install_inputs.scope,
@@ -825,10 +904,13 @@ fn run_install_flow(
         }
     };
 
+    command_paths.extend(sdk_migration_command_paths);
+
     match upsert_skill_discovery_guides_with_command_status(
         resolved_adapter.harness,
         install_inputs.scope,
         !command_paths.is_empty(),
+        install_inputs.create_agent_guides,
     ) {
         Ok(updated_files) if !updated_files.is_empty() => messages.push(format!(
             "Updated discovery hints in: {}",
@@ -897,7 +979,7 @@ fn record_periodic_trigger_result(
 }
 
 fn managed_component_kind_from_install_entry(entry: &InstalledSkill) -> ManagedComponentKind {
-    if entry.name == "codemod-mcp" {
+    if entry.name == CODEMOD_MCP_COMPONENT_ID {
         ManagedComponentKind::McpConfig
     } else {
         ManagedComponentKind::Skill
@@ -983,6 +1065,10 @@ struct InstallInputs {
     update_policy: UpdatePolicyMode,
     update_source: String,
     require_signed_manifest: Option<bool>,
+    /// Install the opt-in sdk-migration skill.
+    sdk_migration: bool,
+    /// Add the Codemod section to guide files that don't have it yet.
+    create_agent_guides: bool,
 }
 
 #[derive(Clone)]
@@ -1030,6 +1116,8 @@ fn resolve_install_inputs(
                 command.require_signed_manifest,
                 command.allow_unsigned_manifest,
             ),
+            sdk_migration: command.sdk_migration,
+            create_agent_guides: command.agents_md,
         });
     }
 
@@ -1097,6 +1185,8 @@ fn resolve_install_inputs(
             command.require_signed_manifest,
             command.allow_unsigned_manifest,
         ),
+        sdk_migration: command.sdk_migration,
+        create_agent_guides: command.agents_md,
     })
 }
 
@@ -1185,7 +1275,7 @@ fn scope_prompt_options(harness: Harness) -> (Vec<ScopePromptOption>, usize) {
 fn goose_project_scope_command_warning(harness: Harness, scope: InstallScope) -> Option<String> {
     if harness == Harness::Goose && scope == InstallScope::Project {
         return Some(
-            "Goose /codemod is only documented via user config (`~/.config/goose/config.yaml`); project scope installed skills only. Re-run with `--user` to enable the slash command.".to_string(),
+            "Goose reads /codemod and MCP extensions only from `~/.config/goose/config.yaml`, so this project setup installed the skill only. Run `npx codemod ai --harness goose --user` to add the /codemod command and Codemod MCP.".to_string(),
         );
     }
 
