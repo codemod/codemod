@@ -1,0 +1,11 @@
+[
+  {
+    "data": [
+      {
+        "line": 9,
+        "rule": "module.exports ="
+      }
+    ],
+    "file": "index.js"
+  }
+]

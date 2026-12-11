@@ -1,0 +1,34 @@
+[
+  {
+    "data": [
+      {
+        "line": 2,
+        "rule": "require",
+        "skipped": "dynamic-require"
+      },
+      {
+        "line": 6,
+        "rule": "require",
+        "skipped": "require-in-function"
+      },
+      {
+        "line": 9,
+        "rule": "module.exports ="
+      },
+      {
+        "line": 1,
+        "rule": "createRequire"
+      }
+    ],
+    "file": "index.js"
+  },
+  {
+    "data": [
+      {
+        "line": 1,
+        "rule": "module.exports ="
+      }
+    ],
+    "file": "plugin.js"
+  }
+]

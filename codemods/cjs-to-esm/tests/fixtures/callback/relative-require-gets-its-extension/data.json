@@ -1,0 +1,20 @@
+[
+  {
+    "data": [
+      {
+        "line": 1,
+        "rule": "require"
+      }
+    ],
+    "file": "index.js"
+  },
+  {
+    "data": [
+      {
+        "line": 1,
+        "rule": "exports.name ="
+      }
+    ],
+    "file": "slug.js"
+  }
+]

@@ -1,0 +1,25 @@
+[
+  {
+    "data": [
+      {
+        "line": 2,
+        "rule": "require in CommonJS file"
+      },
+      {
+        "line": 1,
+        "rule": "stays CommonJS, renamed to .cjs",
+        "skipped": "require.main === module"
+      }
+    ],
+    "file": "cli.js"
+  },
+  {
+    "data": [
+      {
+        "line": 1,
+        "rule": "module.exports ="
+      }
+    ],
+    "file": "index.js"
+  }
+]
