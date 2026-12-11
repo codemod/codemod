@@ -1,0 +1,296 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 44be129..9b50ea2 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1407,6 +1407,7 @@ dependencies = [
+  "dirs",
+  "dunce",
+  "ignore",
++ "language-rust",
+  "oxc 0.99.0",
+  "regex",
+  "reqwest 0.12.23",
+diff --git a/crates/language-rust/tests/review_file_scope_parallel.rs b/crates/language-rust/tests/review_file_scope_parallel.rs
+new file mode 100644
+index 0000000..dcfec73
+--- /dev/null
++++ b/crates/language-rust/tests/review_file_scope_parallel.rs
+@@ -0,0 +1,58 @@
++//! Measures whether file-scope lookups on two files load in parallel when
++//! two workers share one provider. Prints timings, asserts nothing.
++
++use language_core::{ByteRange, SemanticProvider};
++use language_rust::RaSemanticProvider;
++use std::sync::Arc;
++use std::time::Instant;
++
++fn ask(provider: &RaSemanticProvider, path: &std::path::Path) {
++    let text = std::fs::read_to_string(path).unwrap();
++    let start = text.find("go").unwrap() as u32;
++    let _ = provider.find_references(path, ByteRange::new(start, start + 2));
++}
++
++#[test]
++fn review_timing_file_scope_loads_two_files_at_once() {
++    let dir = tempfile::tempdir().unwrap();
++    let files: Vec<_> = ["a", "b", "c"]
++        .iter()
++        .map(|name| {
++            let path = dir
++                .path()
++                .canonicalize()
++                .unwrap()
++                .join(format!("{name}.rs"));
++            std::fs::write(
++                &path,
++                "fn go() -> String { String::new() }\nfn main() { go(); }\n",
++            )
++            .unwrap();
++            path
++        })
++        .collect();
++
++    let alone = RaSemanticProvider::file_scope();
++    let t = Instant::now();
++    ask(&alone, &files[2]);
++    let one = t.elapsed();
++
++    let shared = Arc::new(RaSemanticProvider::file_scope());
++    let t = Instant::now();
++    let workers: Vec<_> = files[..2]
++        .iter()
++        .cloned()
++        .map(|path| {
++            let shared = Arc::clone(&shared);
++            std::thread::spawn(move || ask(&shared, &path))
++        })
++        .collect();
++    for worker in workers {
++        worker.join().unwrap();
++    }
++    let two = t.elapsed();
++    eprintln!(
++        "file scope: one file {one:?}, two files on two threads {two:?} ({:.2}x)",
++        two.as_secs_f64() / one.as_secs_f64()
++    );
++}
+diff --git a/crates/language-rust/tests/review_reuse.rs b/crates/language-rust/tests/review_reuse.rs
+new file mode 100644
+index 0000000..4014682
+--- /dev/null
++++ b/crates/language-rust/tests/review_reuse.rs
+@@ -0,0 +1,185 @@
++//! Review tests for reusing the rust-analyzer workspace across steps.
++//! The kept workspace is per process, so the tests take turns.
++
++mod support;
++use language_rust::{clear_workspace_cache, workspace_loads, RaSemanticProvider};
++use std::sync::Mutex;
++use support::Project;
++
++static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
++
++const LIB_MANIFEST: &str = "[package]\nname = \"lib\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
++const APP_MANIFEST: &str = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nlib = { path = \"../lib\" }\n";
++
++/// Two steps, so the Cargo.lock the first load writes is already there and
++/// the step under test reuses the workspace.
++fn settle(project: &mut Project, ask: impl Fn(&Project)) {
++    for _ in 0..2 {
++        ask(project);
++        project.next_step();
++    }
++    ask(project);
++}
++
++#[test]
++fn review_an_edit_to_a_path_dependency_outside_the_root_is_seen_by_the_next_step() {
++    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
++    clear_workspace_cache();
++    let mut app = Project::with_root(
++        "app",
++        &[
++            ("lib/Cargo.toml", LIB_MANIFEST),
++            (
++                "lib/src/lib.rs",
++                "pub fn vat(net: u32) -> u32 { net / 5 }\n",
++            ),
++            ("app/Cargo.toml", APP_MANIFEST),
++            (
++                "app/src/lib.rs",
++                "pub fn total(net: u32) -> u32 { net + lib::vat(net) }\n",
++            ),
++        ],
++    );
++    settle(&mut app, |p| {
++        assert!(p.definition("src/lib.rs", "vat(net)").is_some());
++    });
++
++    // A shell step renames `vat` in the dependency and its use in the app.
++    app.write(
++        "../lib/src/lib.rs",
++        "pub fn levy(net: u32) -> u32 { net / 5 }\n",
++    );
++    app.write(
++        "src/lib.rs",
++        "pub fn total(net: u32) -> u32 { net + lib::levy(net) }\n",
++    );
++    let loads = workspace_loads();
++    app.next_step();
++    let found = app.definition("src/lib.rs", "levy(net)");
++    let reused = workspace_loads() == loads;
++    // The same question after a fresh load, as before this change. The
++    // provider being replaced keeps its workspace when dropped, so clear the
++    // cache after the switch.
++    app.next_step();
++    clear_workspace_cache();
++    let fresh = app.definition("src/lib.rs", "levy(net)");
++    assert!(fresh.is_some(), "a fresh load answers too");
++    eprintln!("path dependency: reused = {reused}, definition = {found:?}, fresh load = {fresh:?}");
++    assert_eq!(
++        found, fresh,
++        "the next step still sees the old text of ../lib/src/lib.rs"
++    );
++}
++
++#[test]
++fn review_a_new_module_in_a_sibling_workspace_member_is_seen_by_the_next_step() {
++    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
++    clear_workspace_cache();
++    let mut app = Project::with_root(
++        "app",
++        &[
++            (
++                "Cargo.toml",
++                "[workspace]\nmembers = [\"app\", \"lib\"]\nresolver = \"2\"\n",
++            ),
++            ("lib/Cargo.toml", LIB_MANIFEST),
++            (
++                "lib/src/lib.rs",
++                "pub fn vat(net: u32) -> u32 { net / 5 }\n",
++            ),
++            ("app/Cargo.toml", APP_MANIFEST),
++            (
++                "app/src/lib.rs",
++                "pub fn total(net: u32) -> u32 { net + lib::vat(net) }\n",
++            ),
++        ],
++    );
++    settle(&mut app, |p| {
++        assert!(p.definition("src/lib.rs", "vat(net)").is_some());
++    });
++
++    // A step adds a module to the sibling crate and calls it from the app.
++    app.write("../lib/src/extra.rs", "pub fn more() -> u32 { 2 }\n");
++    app.write(
++        "../lib/src/lib.rs",
++        "pub mod extra;\npub fn vat(net: u32) -> u32 { net / 5 }\n",
++    );
++    app.write(
++        "src/lib.rs",
++        "pub fn total(net: u32) -> u32 { net + lib::vat(net) + lib::extra::more() }\n",
++    );
++    let loads = workspace_loads();
++    app.next_step();
++    let found = app.definition("src/lib.rs", "more()");
++    let reused = workspace_loads() == loads;
++    // The same question after a fresh load, as before this change. The
++    // provider being replaced keeps its workspace when dropped, so clear the
++    // cache after the switch.
++    app.next_step();
++    clear_workspace_cache();
++    let fresh = app.definition("src/lib.rs", "more()");
++    assert!(fresh.is_some(), "a fresh load answers too");
++    eprintln!("sibling member: reused = {reused}, definition = {found:?}, fresh load = {fresh:?}");
++    assert_eq!(found, fresh, "the next step doesn't see lib/src/extra.rs");
++}
++
++fn rss_mib() -> f64 {
++    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
++    status
++        .lines()
++        .find_map(|l| l.strip_prefix("VmRSS:"))
++        .and_then(|v| v.trim().trim_end_matches("kB").trim().parse::<f64>().ok())
++        .map_or(0.0, |kb| kb / 1024.0)
++}
++
++/// Measures memory, prints it, and asserts nothing.
++#[test]
++fn review_timing_memory_across_reused_steps() {
++    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
++    clear_workspace_cache();
++    let mut files: Vec<(String, String)> = (0..40)
++        .map(|i| {
++            (
++                format!("src/m{i}.rs"),
++                format!("pub fn f{i}(x: u32) -> u32 {{ x + {i} }}\n"),
++            )
++        })
++        .collect();
++    let lib: String = (0..40)
++        .map(|i| format!("pub mod m{i};\n"))
++        .collect::<String>()
++        + "pub fn total(x: u32) -> u32 { m0::f0(x) + m1::f1(x) }\n";
++    files.push(("src/lib.rs".to_string(), lib));
++    let borrowed: Vec<(&str, &str)> = files
++        .iter()
++        .map(|(a, b)| (a.as_str(), b.as_str()))
++        .collect();
++    let mut shop = Project::new(&borrowed);
++    let start = rss_mib();
++    shop.references("src/m0.rs", "f0");
++    let loaded = rss_mib();
++    let loads = workspace_loads();
++    let mut per_step = Vec::new();
++    for step in 0..20 {
++        for i in 0..40 {
++            shop.write(
++                &format!("src/m{i}.rs"),
++                &format!("pub fn f{i}(x: u32) -> u32 {{ x + {i} + {step} }}\n"),
++            );
++        }
++        shop.next_step();
++        shop.references("src/m0.rs", "f0");
++        per_step.push(rss_mib());
++    }
++    let reused = workspace_loads() == loads;
++    // The last provider goes away: the workspace stays in the process.
++    shop.provider = RaSemanticProvider::file_scope();
++    let after_drop = rss_mib();
++    clear_workspace_cache();
++    let after_clear = rss_mib();
++    eprintln!(
++        "RSS MiB: before {start:.0}, loaded {loaded:.0}, after steps 1/10/20 {:.0}/{:.0}/{:.0} (reused every step: {reused}), \
++         after the last provider is dropped {after_drop:.0}, after clear_workspace_cache {after_clear:.0}",
++        per_step[0], per_step[9], per_step[19]
++    );
++}
+diff --git a/crates/workflow/Cargo.toml b/crates/workflow/Cargo.toml
+index 74494b8..b7b4250 100644
+--- a/crates/workflow/Cargo.toml
++++ b/crates/workflow/Cargo.toml
+@@ -37,4 +37,5 @@ tokio = { workspace = true }
+ uuid = { workspace = true }
+ 
+ [dev-dependencies]
++language-rust = { workspace = true }
+ tempfile = { workspace = true }
+diff --git a/crates/workflow/tests/semantic_rust.rs b/crates/workflow/tests/semantic_rust.rs
+index 42c5455..9fb10f8 100644
+--- a/crates/workflow/tests/semantic_rust.rs
++++ b/crates/workflow/tests/semantic_rust.rs
+@@ -314,3 +314,14 @@ cases! {
+     join_anchored_on_the_function_starts_at_the_function_around_the_call => "join anchored on the function starts at the function around the call",
+     crawling_callees_from_the_entry_points_leaves_out_dead_code => "crawling callees from the entry points leaves out dead code",
+ }
++
++/// The point of keeping the workspace: the three steps of a workflow load
++/// it once. Run alone, since the load count is per process:
++/// `cargo test -p codemod-workflow --test semantic_rust review_ -- --test-threads=1`
++#[test]
++fn review_a_workflow_loads_the_rust_workspace_once_across_steps() {
++    let h = shop();
++    let loads = language_rust::workspace_loads();
++    output(&h.start(RENAME_THEN_REFERENCES, Value::Null)).unwrap();
++    assert_eq!(language_rust::workspace_loads() - loads, 1);
++}

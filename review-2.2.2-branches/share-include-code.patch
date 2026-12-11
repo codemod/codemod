@@ -1,0 +1,327 @@
+diff --git a/crates/cli/tests/workflow_e2e.rs b/crates/cli/tests/workflow_e2e.rs
+index e083c66..cbdab68 100644
+--- a/crates/cli/tests/workflow_e2e.rs
++++ b/crates/cli/tests/workflow_e2e.rs
+@@ -2913,3 +2913,200 @@ export default async function main() {
+         text(&output)
+     );
+ }
++
++/// A registry on localhost that keeps the body of each report upload.
++struct FakeRegistry {
++    url: String,
++    uploads: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
++    home: TempDir,
++}
++
++impl FakeRegistry {
++    fn start() -> Self {
++        use std::io::{BufRead, BufReader, Read, Write};
++        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
++        let url = format!("http://{}", listener.local_addr().unwrap());
++        let uploads = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
++        let kept = std::sync::Arc::clone(&uploads);
++        std::thread::spawn(move || {
++            for stream in listener.incoming().flatten() {
++                let mut reader = BufReader::new(stream);
++                let mut request_line = String::new();
++                let _ = reader.read_line(&mut request_line);
++                let mut length = 0;
++                loop {
++                    let mut line = String::new();
++                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
++                        break;
++                    }
++                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
++                        length = value.trim().parse().unwrap_or(0);
++                    }
++                }
++                let mut body = vec![0; length];
++                let _ = reader.read_exact(&mut body);
++                let (status, reply) = if request_line.starts_with("POST /api/v1/reports") {
++                    kept.lock()
++                        .unwrap()
++                        .push(String::from_utf8_lossy(&body).into_owned());
++                    (
++                        "201 Created",
++                        r#"{"shareId":"1","url":"http://127.0.0.1/reports/1"}"#,
++                    )
++                } else {
++                    ("404 Not Found", "{}")
++                };
++                let mut stream = reader.into_inner();
++                let _ = write!(
++                    stream,
++                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
++                    reply.len()
++                );
++            }
++        });
++        // Logged in to that registry.
++        let home = TempDir::new().unwrap();
++        let sanitized = url.replace("://", "_").replace(['/', ':'], "_");
++        write(
++            home.path(),
++            &format!(".config/codemod/auth/{sanitized}.json"),
++            &format!(
++                r#"{{"tokens":{{"access_token":"fake","refresh_token":null,"expires_at":null,"scope":[],"token_type":"Bearer"}},"user":{{"id":"u1","username":"someone","email":"someone@example.com","organizations":null}},"registry":"{url}"}}"#
++            ),
++        );
++        FakeRegistry { url, uploads, home }
++    }
++
++    /// Runs codemod as that logged-in user and returns what it uploaded.
++    fn share(&self, fixture: &Fixture, args: &[&str]) -> String {
++        let output = Command::new(env!("CARGO_BIN_EXE_codemod"))
++            .args(args)
++            .env("HOME", self.home.path())
++            .env("XDG_CONFIG_HOME", self.home.path().join(".config"))
++            .env("CODEMOD_REGISTRY_URL", &self.url)
++            .env("NO_PROXY", "127.0.0.1")
++            .env("no_proxy", "127.0.0.1")
++            .env("CODEMOD_RUN_STORE_DIR", fixture.store.path())
++            .env("XDG_DATA_HOME", fixture.store.path())
++            .env("DISABLE_ANALYTICS", "true")
++            .env_remove("CODEMOD_V1")
++            .output()
++            .expect("failed to run codemod");
++        let stderr = String::from_utf8_lossy(&output.stderr);
++        assert!(stderr.contains("Shared report"), "{stderr}");
++        self.uploads
++            .lock()
++            .unwrap()
++            .pop()
++            .expect("nothing was uploaded")
++    }
++}
++
++/// Secret parameters are never stored, the docs say; a shared report with
++/// code changes uploads the value a step wrote into a file.
++#[test]
++fn review_share_keeps_secret_params_out_of_the_upload() {
++    let fixture = Fixture::new();
++    fixture.package_file(
++        "workflow.ts",
++        r#"import { step, forEachFile } from "codemod/workflow";
++import type { WorkflowContext } from "codemod/workflow";
++interface Params {
++  /**
++   * A deploy token.
++   * @secret
++   */
++  token: string;
++}
++export default async function main({ params }: WorkflowContext<Params>) {
++  await step("Set token", forEachFile({ include: "src/*.ts" }, (file) => {
++    if (file.text.includes("TOKEN_HERE")) file.write(file.text.replaceAll("TOKEN_HERE", params.token));
++  }));
++}
++"#,
++    );
++    fixture.target_file("src/deploy.ts", "const token = \"TOKEN_HERE\";\n");
++    let registry = FakeRegistry::start();
++    let package = fixture.package.path().to_str().unwrap();
++    let target = fixture.target.path().to_str().unwrap();
++    let upload = registry.share(
++        &fixture,
++        &[
++            "workflow",
++            "run",
++            "-w",
++            package,
++            "--target",
++            target,
++            "--no-interactive",
++            "--allow-dirty",
++            "--share",
++            "--param",
++            "token=secret_param_value_987654",
++        ],
++    );
++    assert_eq!(
++        fixture.read("src/deploy.ts"),
++        "const token = \"secret_param_value_987654\";\n"
++    );
++    assert!(!upload.contains("secret_param_value_987654"), "{upload}");
++}
++
++/// `jssg run --share` on a real (not dry) run shares its changes.
++#[test]
++fn review_jssg_share_of_a_real_run_includes_its_changes() {
++    let fixture = Fixture::new();
++    let registry = FakeRegistry::start();
++    let transform = fixture.package.path().join("scripts/codemod.ts");
++    let upload = registry.share(
++        &fixture,
++        &[
++            "jssg",
++            "run",
++            transform.to_str().unwrap(),
++            "--language",
++            "typescript",
++            "--target",
++            fixture.target.path().to_str().unwrap(),
++            "--no-interactive",
++            "--allow-dirty",
++            "--share",
++        ],
++    );
++    assert_eq!(fixture.read("src/a.ts"), "let a = 1;\n");
++    let report: serde_json::Value = serde_json::from_str(&upload).unwrap();
++    assert_eq!(report["stats"]["filesModified"], 1, "{upload}");
++    assert_eq!(report["diffs"].as_array().unwrap().len(), 1, "{upload}");
++}
++
++/// A shared report keeps no local folder: not in the diff headers, not as
++/// the codemod's name.
++#[test]
++fn review_share_sends_no_local_paths() {
++    let fixture = Fixture::new();
++    let registry = FakeRegistry::start();
++    let transform = fixture.package.path().join("scripts/codemod.ts");
++    let upload = registry.share(
++        &fixture,
++        &[
++            "jssg",
++            "run",
++            transform.to_str().unwrap(),
++            "--language",
++            "typescript",
++            "--target",
++            fixture.target.path().to_str().unwrap(),
++            "--no-interactive",
++            "--allow-dirty",
++            "--dry-run",
++            "--share",
++        ],
++    );
++    for local in [fixture.target.path(), fixture.package.path()] {
++        let local = local.to_str().unwrap();
++        assert!(
++            !upload.contains(local),
++            "{local} is in the upload: {upload}"
++        );
++    }
++}
+diff --git a/crates/core/src/report.rs b/crates/core/src/report.rs
+index a717ced..4abb9ae 100644
+--- a/crates/core/src/report.rs
++++ b/crates/core/src/report.rs
+@@ -839,4 +839,117 @@ mod tests {
+             .sum();
+         assert!(total <= SHARE_TOTAL_DIFF_LIMIT + 64 * 1024);
+     }
++
++    /// `jssg run` makes its diffs from absolute paths; the shared copy must
++    /// not carry the local folder in the diff headers.
++    #[test]
++    fn review_shared_diff_text_has_no_local_paths() {
++        use crate::diff::{generate_unified_diff, DiffConfig, DiffMetadata};
++        let target = "/Users/alice/work/acme-repo";
++        let diff = generate_unified_diff(
++            Path::new(&format!("{target}/src/app.ts")),
++            "var a = 1;\n",
++            "let a = 1;\n",
++            &DiffConfig {
++                color: false,
++                ..DiffConfig::default()
++            },
++            DiffMetadata::default(),
++        );
++        let report = ExecutionReport::build(
++            "demo".to_string(),
++            None,
++            1.0,
++            false,
++            target.to_string(),
++            "1.0.0".to_string(),
++            1,
++            0,
++            0,
++            convert_diffs(&[diff], target),
++        );
++        let shared = share(&report, ShareLevel::WithFiles, true);
++        let json = serde_json::to_string(&shared).unwrap();
++        assert!(!json.contains("/Users/alice"), "{json}");
++    }
++
++    #[test]
++    fn review_more_files_that_hold_secrets_are_withheld() {
++        let missed: Vec<&str> = [
++            ".envrc",
++            "worker/.dev.vars",
++            ".streamlit/secrets.toml",
++            "infra/terraform.tfstate.backup",
++            "keys/AuthKey_ABC123.p8",
++            "putty/server.ppk",
++            ".yarnrc.yml",
++            ".vault-token",
++            ".s3cfg",
++            "firebase-adminsdk-abc12.json",
++        ]
++        .into_iter()
++        .filter(|path| !is_sensitive_share_path(path))
++        .collect();
++        assert!(missed.is_empty(), "shared in full: {missed:?}");
++    }
++
++    /// Redaction only knows the values of environment variables; a key
++    /// written in the code itself is uploaded as is.
++    #[test]
++    fn review_well_known_secret_formats_in_a_diff_are_not_shared() {
++        // Fake keys, joined at run time so secret scanners don't flag this file.
++        let keys = [
++            ["sk", "_live_", "51HxQ8a2eZvKYlo2C0123456789abcdef"].concat(),
++            ["AKIA", "Z7EXAMPLEKEY1234"].concat(),
++            ["ghp", "_abcdefghijklmnopqrstuvwxyz0123456789"].concat(),
++        ];
++        let diff = format!(
++            "@@ -1,4 +1,4 @@\n export const STRIPE_KEY = \"{}\";\n \
++             export const AWS_ACCESS_KEY_ID = \"{}\";\n-var old = 1;\n+let old = 1;\n \
++             export const GITHUB_PAT = \"{}\";\n",
++            keys[0], keys[1], keys[2]
++        );
++        let report = report_with(vec![file("src/config.ts", &diff)]);
++        let shared = share(&report, ShareLevel::WithFiles, true);
++        let text = shared.diffs[0].diff_text.as_deref().unwrap();
++        for key in &keys {
++            assert!(!text.contains(key.as_str()), "{key} is shared: {text}");
++        }
++    }
++
++    /// The same diff is in the file list and in its step group; it should
++    /// use the 4 MiB once, not twice.
++    #[test]
++    fn review_a_shared_diff_counts_once_toward_the_total() {
++        let line = format!("+{}\n", "x".repeat(1022));
++        let mib = line.repeat(1024);
++        let files: Vec<_> = (0..12)
++            .map(|i| file(&format!("src/{i}.ts"), &mib[..SHARE_FILE_DIFF_LIMIT]))
++            .collect();
++        let shared = share(&report_with(files), ShareLevel::WithFiles, true);
++        let by_step: Vec<bool> = shared.diff_groups[0]
++            .diffs
++            .iter()
++            .map(|d| {
++                !d.diff_text
++                    .as_deref()
++                    .unwrap()
++                    .starts_with("\\ Diff not shared")
++            })
++            .collect();
++        let listed: Vec<bool> = shared
++            .diffs
++            .iter()
++            .map(|d| {
++                !d.diff_text
++                    .as_deref()
++                    .unwrap()
++                    .starts_with("\\ Diff not shared")
++            })
++            .collect();
++        assert_eq!(
++            by_step, listed,
++            "the step view loses diffs the file list kept"
++        );
++    }
+ }
