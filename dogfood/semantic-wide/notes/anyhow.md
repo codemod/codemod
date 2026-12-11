@@ -1,0 +1,4 @@
+# anyhow @d31ea48 (rust lib) WALL 25.6s queries 11.8s entry 13.8s
+q1 callers __private::format_err (lib.rs:684): WRONG 0. Only callers are macro_rules expansions: `anyhow!("lit")` expands to `$crate::__private::format_err(...)` (macros.rs:207, 232); expected e.g. tests/test_source.rs:29 `anyhow!("oh no!")`, tests/test_ensure.rs:480 `anyhow!("")`
+q9 callers Error::msg ✓ the 5 plain calls (ensure.rs:31,97,100; lib.rs:687,690) but same gap: misses expansions of macros.rs:132/221/243 and ensure.rs:915 bodies (anyhow!/bail!/ensure! with format args)
+q2 callees format_err ✓ Error::msg x2; q3 refs construct_from_adhoc ✓ 2; q4 def Error from `use crate::{Context, Error}` ✓ lib.rs:390; q5 entry anyhow::Ok export ✓; q6 entry anyhow::__private::format_err export ✓ (doc(hidden) but pub); q7 uses message ✓ 81; q8 sources message ✓ 685; q10 callers construct_from_adhoc ✓ 2

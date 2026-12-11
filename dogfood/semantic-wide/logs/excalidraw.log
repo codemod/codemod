@@ -1,0 +1,596 @@
+# 2026-12-11T21:48:03Z codemod 2.2.0 target=/home/user/wide/targets/excalidraw commit=1a5b7f4e99f65895865e79f2aeb9e8d73d3d9518
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/excalidraw --param spec=@specs/excalidraw.json --no-interactive --allow-dirty --disable-analytics
+Run e3f7f2b4-dada-4be7-9e02-2df0617ee057
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (1.6s)
+Q {"id":"q1","api":"refs","at":"packages/element/src/sceneElements.ts:38 hashString","node":"packages/element/src/sceneElements.ts:38:14 <identifier>","count":7,"ans":["packages/excalidraw/data/library.ts:20:31 hashString","packages/excalidraw/data/library.ts:599:10 hashString","packages/excalidraw/index.tsx:432:3 hashString","packages/history/src/storeSnapshot.ts:8:3 hashString","packages/history/src/storeSnapshot.ts:275:33 hashString","packages/excalidraw/renderer/staticSvgScene.ts:20:10 hashString","packages/excalidraw/renderer/staticSvgScene.ts:602:51 hashString"],"ms":299}
+Q {"id":"q10","api":"def","at":"packages/common/src/random.ts:16 nanoid","node":"packages/common/src/random.ts:16:68 <identifier>","ans":["packages/common/src/random.ts:1:10 kind=local name=packages/common/src/random.ts:1:10 nanoid export=null | nanoid"],"ms":1}
+Q {"id":"q2","api":"def","at":"packages/excalidraw/data/library.ts:599 hashString","node":"packages/excalidraw/data/library.ts:599:10 <identifier>","ans":["packages/element/src/sceneElements.ts:38:14 kind=external name=packages/element/src/sceneElements.ts:38:14 hashString export=hashString | hashString"],"ms":62}
+Q {"id":"q3","api":"callers","at":"packages/element/src/sceneElements.ts:38 hashString","node":"packages/element/src/sceneElements.ts:38:14 <identifier>","fn":"packages/element/src/sceneElements.ts:38:27 (s: string): number => { let hash: number = 5381; for (let i = 0; i < ","count":3,"ans":["direct (items: LibraryItems) => { return hashString( items .map((item) => get @packages/excalidraw/data/library.ts:598:36 site=packages/excalidraw/data/library.ts:599:10 hashString( items .map((item) => getLibraryItemHash(item)) .sort() .jo","direct ( element: Readonly<NonDeletedExcalidrawElement>, elementsMap: Rendera @packages/excalidraw/renderer/staticSvgScene.ts:103:28 site=packages/excalidraw/renderer/staticSvgScene.ts:602:51 hashString( `${uncroppedWidth}x${uncroppedHeight}`, )","direct detectChangedAppState @packages/history/src/storeSnapshot.ts:254:3 site=packages/history/src/storeSnapshot.ts:275:33 hashString( JSON.stringify(nextObservedAppState), )"],"ms":874}
+Q {"id":"q4","api":"callees","at":"packages/element/src/bounds.ts:1324 getCommonBounds","node":"packages/element/src/bounds.ts:1324:14 <identifier>","fn":"packages/element/src/bounds.ts:1324:32 ( elements: ElementsMapOrArray, elementsMap?: ElementsMap, ): Bounds =","count":3,"ans":["direct ( value: | readonly unknown[] | Readonly<Map<string, unknown>> | Reado @packages/common/src/utils.ts:1263:23 site=packages/element/src/bounds.ts:1328:8 sizeOf(elements)","direct <T extends { id: string } | string>( items: readonly T[] | Map<string, @packages/common/src/utils.ts:554:27 site=packages/element/src/bounds.ts:1337:39 arrayToMap(elements)","callback (element) => { const [x1, y1, x2, y2] = getElementBounds(element, _ele @packages/element/src/bounds.ts:1339:20 site=packages/element/src/bounds.ts:1339:3 elements.forEach((element) => { const [x1, y1, x2, y2] = getElementBou"],"ms":46}
+Q {"id":"q5","api":"entry","at":"packages/element/src/sceneElements.ts:38 hashString","node":"packages/element/src/sceneElements.ts:38:14 <identifier>","fn":"packages/element/src/sceneElements.ts:38:27 (s: string): number => { let hash: number = 5381; for (let i = 0; i < ","ans":[{"kind":"export","label":"@excalidraw/element/sceneElements#hashString"}],"ms":320}
+Q {"id":"q6","api":"entry","at":"packages/excalidraw/data/restore.ts:999 restoreElements","node":"packages/excalidraw/data/restore.ts:999:14 <identifier>","fn":"packages/excalidraw/data/restore.ts:999:32 <T extends ExcalidrawElement>( targetElements: readonly T[] | undefine","ans":[{"kind":"export","label":"@excalidraw/excalidraw#restoreElements"},{"kind":"export","label":"@excalidraw/excalidraw/data/restore#restoreElements"},{"kind":"export","label":"@excalidraw/excalidraw/index#restoreElements"}],"ms":953}
+Q {"id":"q7","api":"sources","at":"packages/element/src/sceneElements.ts:42 char","node":"packages/element/src/sceneElements.ts:42:33 <identifier>","ans":["variable/read name=char packages/element/src/sceneElements.ts:41:11 char"],"ms":0}
+Q {"id":"q8","api":"uses","at":"packages/element/src/sceneElements.ts:39 hash","node":"packages/element/src/sceneElements.ts:39:7 <identifier>","ans":["reference/read name=hash packages/element/src/sceneElements.ts:42:13 hash","reference/read name=hash packages/element/src/sceneElements.ts:42:26 hash","reference/read name=hash packages/element/src/sceneElements.ts:44:10 hash"],"ms":0}
+Q {"id":"q9","api":"callers","at":"packages/element/src/bounds.ts:1324 getCommonBounds","node":"packages/element/src/bounds.ts:1324:14 <identifier>","fn":"packages/element/src/bounds.ts:1324:32 ( elements: ElementsMapOrArray, elementsMap?: ElementsMap, ): Bounds =","count":53,"ans":["direct () => { const elements = convertToExcalidrawElements( [ { type: \"recta @packages/element/src/__tests__/transform.test.ts:1293:76 site=packages/element/src/__tests__/transform.test.ts:1320:30 getCommonBounds( elements.filter((element) => element.frameId === fram","direct () => { const elements = convertToExcalidrawElements( [ { type: \"recta @packages/element/src/__tests__/transform.test.ts:1742:71 site=packages/element/src/__tests__/transform.test.ts:1769:26 getCommonBounds([arrow])","direct ( elements: readonly NonDeletedExcalidrawElement[], dragOffset: { x: n @packages/element/src/bounds.ts:1350:41 site=packages/element/src/bounds.ts:1354:36 getCommonBounds(elements)","direct ( elements: | readonly ExcalidrawElement[] | readonly NonDeleted<Excal @packages/element/src/bounds.ts:1447:37 site=packages/element/src/bounds.ts:1452:36 getCommonBounds(elements)","direct ( pointerDownState: { originalElements: OriginalElementsMap }, _select @packages/element/src/dragElements.ts:39:37 site=packages/element/src/dragElements.ts:106:5 getCommonBounds(origElements)","direct ( selectedElements: NonDeletedExcalidrawElement[], x: number, y: numbe @packages/element/src/dragElements.ts:232:32 site=packages/element/src/dragElements.ts:237:20 getCommonBounds(selectedElements)","direct ( elements: readonly ExcalidrawElement[], frame: ExcalidrawFrameLikeEl @packages/element/src/frame.ts:153:41 site=packages/element/src/frame.ts:164:5 getCommonBounds(elements)","direct (unit) => { const [minX, minY, maxX, maxY] = getCommonBounds(unit); re @packages/element/src/positionElementsOnGrid.ts:44:37 site=packages/element/src/positionElementsOnGrid.ts:45:40 getCommonBounds(unit)","direct ( transformHandleType: MaybeTransformHandleType, selectedElements: Non @packages/element/src/resizeElements.ts:530:34 site=packages/element/src/resizeElements.ts:540:9 getCommonBounds(selectedElements)","direct ( elementsSkeleton: ExcalidrawElementSkeleton[] | null, opts?: { regen @packages/element/src/transform.ts:708:44 site=packages/element/src/transform.ts:1217:36 getCommonBounds(childrenElements)","direct ( elements: ExcalidrawElement[], width: number, height: number, viewTr @packages/element/src/viewport.ts:50:46 site=packages/element/src/viewport.ts:64:28 getCommonBounds(elements, elementsMap)","direct (elements, appState, _, app) => { app.requestUnfollow(); const selecte @packages/excalidraw/actions/actionCanvas.tsx:335:12 site=packages/excalidraw/actions/actionCanvas.tsx:339:9 getCommonBounds(getNonDeletedElements(selectedElements))","direct (elements, appState, _, app) => { app.requestUnfollow(); const selecte @packages/excalidraw/actions/actionCanvas.tsx:335:12 site=packages/excalidraw/actions/actionCanvas.tsx:342:9 getCommonBounds(getNonDeletedElements(elements))","direct (elements, appState, _, app) => { app.requestUnfollow(); const selecte @packages/excalidraw/actions/actionCanvas.tsx:378:12 site=packages/excalidraw/actions/actionCanvas.tsx:382:9 getCommonBounds(getNonDeletedElements(selectedElements))","direct (elements, appState, _, app) => { app.requestUnfollow(); const selecte @packages/excalidraw/actions/actionCanvas.tsx:378:12 site=packages/excalidraw/actions/actionCanvas.tsx:385:9 getCommonBounds(getNonDeletedElements(elements))","direct (elements, appState, _, app) => { app.requestUnfollow(); // under a vi @packages/excalidraw/actions/actionCanvas.tsx:417:12 site=packages/excalidraw/actions/actionCanvas.tsx:422:9 getCommonBounds(getNonDeletedElements(elements))","direct ( elements: readonly ExcalidrawElement[], appState: AppState, selected @packages/excalidraw/actions/actionFrame.ts:264:28 site=packages/excalidraw/actions/actionFrame.ts:272:27 getCommonBounds(selectedElements, elementsMap)","direct ( elements: readonly ExcalidrawElement[], appState: AppState, selected @packages/excalidraw/actions/actionFrame.ts:264:28 site=packages/excalidraw/actions/actionFrame.ts:290:19 getCommonBounds([...children], elementsMap)","direct (maxTextWidth: number) => { if (!originalText.length) { return []; } c @packages/excalidraw/components/App.clipboard.ts:489:32 site=packages/excalidraw/components/App.clipboard.ts:536:32 getCommonBounds(lines)","direct (offsets: Required<Offsets>) => { const textElements = createTextEleme @packages/excalidraw/components/App.clipboard.ts:550:25 site=packages/excalidraw/components/App.clipboard.ts:557:23 getCommonBounds(textElements)","direct addTextFromPaste @packages/excalidraw/components/App.clipboard.ts:445:3 site=packages/excalidraw/components/App.clipboard.ts:604:9 getCommonBounds(textElements)","direct ( elements: readonly ExcalidrawElement[], { x, y }: { x: number; y: nu @packages/excalidraw/components/App.duplicate.ts:284:28 site=packages/excalidraw/components/App.duplicate.ts:292:38 getCommonBounds(elements)","direct isHittingCommonBoundingBoxOfSelectedElements @packages/excalidraw/components/App.selection.ts:712:3 site=packages/excalidraw/components/App.selection.ts:727:30 getCommonBounds(selectedElements)","direct getTransformHandleAt @packages/excalidraw/components/App.selectionTool.ts:1242:3 site=packages/excalidraw/components/App.selectionTool.ts:1293:9 getCommonBounds(selectedElements)","direct () => { const selectedElements = this.scene.getSelectedElements({ sele @packages/excalidraw/components/App.tsx:2923:35 site=packages/excalidraw/components/App.tsx:2959:42 getCommonBounds(selectedElements)","direct (elements: NonDeletedExcalidrawElement[]) => { if ( !elements.length | @packages/excalidraw/components/App.tsx:4772:20 site=packages/excalidraw/components/App.tsx:4794:15 getCommonBounds(elements)","direct initialPointerDownState @packages/excalidraw/components/App.tsx:8136:3 site=packages/excalidraw/components/App.tsx:8141:38 getCommonBounds(selectedElements)","direct ( target: SetViewportOptions[\"target\"], elementsMap: NonDeletedSceneEl @packages/excalidraw/components/App.viewport.ts:119:31 site=packages/excalidraw/components/App.viewport.ts:134:22 getCommonBounds(resolved, elementsMap)","direct ( target: SetViewportOptions[\"target\"], elementsMap: NonDeletedSceneEl @packages/excalidraw/components/App.viewport.ts:119:31 site=packages/excalidraw/components/App.viewport.ts:178:20 getCommonBounds(elements, elementsMap)","direct () => { if (searchMatches.items.length > 0 && focusIndex !== null) { c @packages/excalidraw/components/SearchMenu.tsx:195:13 site=packages/excalidraw/components/SearchMenu.tsx:247:21 getCommonBounds([matchAsElement])","direct ({ accumulatedChange, originalElements, originalElementsMap, originalA @packages/excalidraw/components/Stats/MultiDimension.tsx:192:5 site=packages/excalidraw/components/Stats/MultiDimension.tsx:217:34 getCommonBounds(originalElements)","direct ({ accumulatedChange, originalElements, originalElementsMap, originalA @packages/excalidraw/components/Stats/MultiDimension.tsx:192:5 site=packages/excalidraw/components/Stats/MultiDimension.tsx:333:32 getCommonBounds(originalElements)","direct (atomicUnit) => { const elementsInUnit = getElementsInAtomicUnit(atomi @packages/excalidraw/components/Stats/MultiDimension.tsx:481:23 site=packages/excalidraw/components/Stats/MultiDimension.tsx:485:36 getCommonBounds( elementsInUnit.map((el) => el.latest), )","direct ( nextX: number, nextY: number, originalElements: readonly NonDeletedE @packages/excalidraw/components/Stats/MultiPosition.tsx:80:21 site=packages/excalidraw/components/Stats/MultiPosition.tsx:90:23 getCommonBounds(originalElements)","direct ({ accumulatedChange, originalElements, originalElementsMap, shouldCha @packages/excalidraw/components/Stats/MultiPosition.tsx:131:5 site=packages/excalidraw/components/Stats/MultiPosition.tsx:156:29 getCommonBounds( elementsInUnit.map((el) => el.latest!), )","direct (atomicUnit) => { const elementsInUnit = Object.keys(atomicUnit) .map( @packages/excalidraw/components/Stats/MultiPosition.tsx:240:23 site=packages/excalidraw/components/Stats/MultiPosition.tsx:247:28 getCommonBounds(elementsInUnit)","direct (elements: readonly NonDeletedExcalidrawElement[]) => { const bounding @packages/excalidraw/components/Stats/index.tsx:162:18 site=packages/excalidraw/components/Stats/index.tsx:163:31 getCommonBounds(elements)","direct () => { const createAndSelectGroup = () => { UI.clickTool(\"rectangle\") @packages/excalidraw/components/Stats/stats.test.tsx:1012:45 site=packages/excalidraw/components/Stats/stats.test.tsx:1034:28 getCommonBounds(elementsInGroup)","direct () => { const createAndSelectGroup = () => { UI.clickTool(\"rectangle\") @packages/excalidraw/components/Stats/stats.test.tsx:1012:45 site=packages/excalidraw/components/Stats/stats.test.tsx:1078:24 getCommonBounds(elementsInGroup)","direct () => { const createAndSelectGroup = () => { UI.clickTool(\"rectangle\") @packages/excalidraw/components/Stats/stats.test.tsx:1012:45 site=packages/excalidraw/components/Stats/stats.test.tsx:1085:24 getCommonBounds(elementsInGroup)","direct () => { const createAndSelectGroup = () => { UI.clickTool(\"rectangle\") @packages/excalidraw/components/Stats/stats.test.tsx:1012:45 site=packages/excalidraw/components/Stats/stats.test.tsx:1091:24 getCommonBounds(elementsInGroup)","direct ({ app, activeLockedId, }: { app: App; activeLockedId: NonNullable<App @packages/excalidraw/components/UnlockPopup.tsx:24:21 site=packages/excalidraw/components/UnlockPopup.tsx:54:18 getCommonBounds(elements)","direct (elements: ExcalidrawElement[]) => { const [x1, y1, x2, y2] = getCommo @packages/excalidraw/renderer/interactiveScene.ts:1051:36 site=packages/excalidraw/renderer/interactiveScene.ts:1052:30 getCommonBounds(elements)","direct (groupId: GroupId) => { const groupElements = getElementsInGroup(eleme @packages/excalidraw/renderer/interactiveScene.ts:1977:38 site=packages/excalidraw/renderer/interactiveScene.ts:1979:34 getCommonBounds(groupElements)","direct ({ app, canvas, elementsMap, visibleElements, selectedElements, allEle @packages/excalidraw/renderer/interactiveScene.ts:1642:33 site=packages/excalidraw/renderer/interactiveScene.ts:2082:32 getCommonBounds(selectedElements, elementsMap)","direct ( elements: readonly NonDeletedExcalidrawElement[], ): [x: number, y:  @packages/excalidraw/scene/export.ts:1282:23 site=packages/excalidraw/scene/export.ts:1285:36 getCommonBounds(elements)","direct ( elements: RenderableElementsMap, viewportWidth: number, viewportHeig @packages/excalidraw/scene/scrollbars.ts:15:30 site=packages/excalidraw/scene/scrollbars.ts:29:5 getCommonBounds(elements)","direct (group) => getCommonBounds(group).map((bound) => round(bound), ) as un @packages/excalidraw/snapping.ts:347:7 site=packages/excalidraw/snapping.ts:348:9 getCommonBounds(group)","direct ( // use the latest elements to create snap lines selectedElements: re @packages/excalidraw/snapping.ts:1108:37 site=packages/excalidraw/snapping.ts:1130:34 getCommonBounds(selectedOriginalElements)","direct ( // use the latest elements to create snap lines selectedElements: re @packages/excalidraw/snapping.ts:1108:37 site=packages/excalidraw/snapping.ts:1217:28 getCommonBounds(selectedElements)","direct async () => { API.setAppState({ splitOnPaste: true }); h.app.viewport. @packages/excalidraw/tests/clipboard.test.tsx:384:104 site=packages/excalidraw/tests/clipboard.test.tsx:392:30 getCommonBounds(h.elements)","direct ( element: ExcalidrawElement | ExcalidrawElement[], handle: TransformH @packages/excalidraw/tests/helpers/ui.ts:350:19 site=packages/excalidraw/tests/helpers/ui.ts:378:30 getCommonBounds(elements)","direct ( elements: readonly ExcalidrawElement[], appState: AppState, ): { scr @packages/excalidraw/viewport.ts:484:40 site=packages/excalidraw/viewport.ts:496:26 getCommonBounds(elements)"],"ms":1170}
+▸ entry points
+✓ entry points (0.5s)
+ENTRY {"size":1239,"byKind":{"export":1344},"ms":469}
+E packages/common/src/bounds.ts:15 arrow_function export:@excalidraw/common/bounds#isBounds
+E packages/common/src/bounds.ts:23 arrow_function export:@excalidraw/common/bounds#getCenterForBounds
+E packages/common/src/colors.ts:86 arrow_function export:@excalidraw/common/colors#applyDarkModeFilter
+E packages/common/src/colors.ts:141 arrow_function export:@excalidraw/common/colors#removeDarkModeFilter
+E packages/common/src/colors.ts:325 arrow_function export:@excalidraw/common/colors#getAllColorsSpecificShade
+E packages/common/src/colors.ts:345 arrow_function export:@excalidraw/common/colors#rgbToHex
+E packages/common/src/colors.ts:367 arrow_function export:@excalidraw/common/colors#setColorAlpha
+E packages/common/src/colors.ts:380 arrow_function export:@excalidraw/common/colors#colorToHex
+E packages/common/src/colors.ts:389 arrow_function export:@excalidraw/common/colors#isTransparent
+E packages/common/src/colors.ts:400 arrow_function export:@excalidraw/common/colors#isOpaqueColor
+E packages/common/src/colors.ts:420 arrow_function export:@excalidraw/common/colors#getMostReadableColor
+E packages/common/src/colors.ts:425 arrow_function export:@excalidraw/common/colors#isColorDark
+E packages/common/src/colors.ts:453 arrow_function export:@excalidraw/common/colors#normalizeInputColor
+E packages/common/src/constants.ts:181 arrow_function export:@excalidraw/common/constants#isCustomFontFamily
+E packages/common/src/constants.ts:186 arrow_function export:@excalidraw/common/constants#isBuiltInFontFamily
+E packages/common/src/constants.ts:197 arrow_function export:@excalidraw/common/constants#parseProviderFontFamily
+E packages/common/src/constants.ts:216 arrow_function export:@excalidraw/common/constants#isProviderQualifiedFontFamily
+E packages/common/src/constants.ts:222 arrow_function export:@excalidraw/common/constants#createProviderFontFamily
+E packages/common/src/constants.ts:262 arrow_function export:@excalidraw/common/constants#getCustomFontCSSFamily
+E packages/common/src/constants.ts:299 getGenericFontFamilyFallback export:@excalidraw/common/constants#getGenericFontFamilyFallback
+E packages/common/src/constants.ts:312 arrow_function export:@excalidraw/common/constants#getFontFamilyFallbacks
+E packages/common/src/constants.ts:502 arrow_function export:@excalidraw/common/constants#getExportSource
+E packages/common/src/constants.ts:634 arrow_function export:@excalidraw/common/constants#getStrokeWidthByKey
+E packages/common/src/editorInterface.ts:62 arrow_function export:@excalidraw/common/editorInterface#isBrave
+E packages/common/src/editorInterface.ts:72 arrow_function export:@excalidraw/common/editorInterface#isMobileBreakpoint
+E packages/common/src/editorInterface.ts:79 arrow_function export:@excalidraw/common/editorInterface#isTabletBreakpoint
+E packages/common/src/editorInterface.ts:145 arrow_function export:@excalidraw/common/editorInterface#getFormFactor
+E packages/common/src/editorInterface.ts:160 arrow_function export:@excalidraw/common/editorInterface#deriveStylesPanelMode
+E packages/common/src/editorInterface.ts:174 arrow_function export:@excalidraw/common/editorInterface#createUserAgentDescriptor
+E packages/common/src/editorInterface.ts:194 arrow_function export:@excalidraw/common/editorInterface#loadDesktopUIModePreference
+E packages/common/src/editorInterface.ts:222 arrow_function export:@excalidraw/common/editorInterface#setDesktopUIMode
+E packages/common/src/font-metadata.ts:158 arrow_function export:@excalidraw/common/font-metadata#setCustomFontMetadata
+E packages/common/src/font-metadata.ts:165 arrow_function export:@excalidraw/common/font-metadata#getFontMetadata
+E packages/common/src/font-metadata.ts:175 arrow_function export:@excalidraw/common/font-metadata#isFontMetadataAvailable
+E packages/common/src/font-metadata.ts:197 arrow_function export:@excalidraw/common/font-metadata#getVerticalOffset
+E packages/common/src/font-metadata.ts:216 arrow_function export:@excalidraw/common/font-metadata#getLineHeight
+E packages/common/src/font-metadata.ts:238 arrow_function export:@excalidraw/common/font-metadata#reconcileLineHeight
+E packages/common/src/keys.ts:100 arrow_function export:@excalidraw/common/keys#isLatinChar
+E packages/common/src/keys.ts:128 arrow_function export:@excalidraw/common/keys#matchKey
+E packages/common/src/keys.ts:142 arrow_function export:@excalidraw/common/keys#isArrowKey
+E packages/common/src/keys.ts:148 arrow_function export:@excalidraw/common/keys#shouldResizeFromCenter
+E packages/common/src/keys.ts:151 arrow_function export:@excalidraw/common/keys#shouldMaintainAspectRatio
+E packages/common/src/keys.ts:154 arrow_function export:@excalidraw/common/keys#shouldRotateWithDiscreteAngle
+E packages/common/src/points.ts:10 arrow_function export:@excalidraw/common/points#getSizeFromPoints
+E packages/common/src/points.ts:22 arrow_function export:@excalidraw/common/points#rescalePoints
+E packages/common/src/points.ts:69 arrow_function export:@excalidraw/common/points#getGridPoint
+E packages/common/src/random.ts:9 arrow_function export:@excalidraw/common/random#randomInteger
+E packages/common/src/random.ts:11 arrow_function export:@excalidraw/common/random#reseed
+E packages/common/src/random.ts:16 arrow_function export:@excalidraw/common/random#randomId
+E packages/common/src/random.ts:24 arrow_function export:@excalidraw/common/random#seededRandom
+E packages/common/src/url.ts:5 arrow_function export:@excalidraw/common/url#normalizeLink
+E packages/common/src/url.ts:13 arrow_function export:@excalidraw/common/url#isLocalLink
+E packages/common/src/url.ts:21 arrow_function export:@excalidraw/common/url#toValidURL
+E packages/common/src/utils.ts:22 arrow_function export:@excalidraw/common/utils#setDateTimeForTests
+E packages/common/src/utils.ts:26 arrow_function export:@excalidraw/common/utils#getDateTime
+E packages/common/src/utils.ts:41 arrow_function export:@excalidraw/common/utils#capitalizeString
+E packages/common/src/utils.ts:49 arrow_function export:@excalidraw/common/utils#getTargetWindow
+E packages/common/src/utils.ts:65 arrow_function export:@excalidraw/common/utils#isToolIcon
+E packages/common/src/utils.ts:76 arrow_function export:@excalidraw/common/utils#isInputLike
+E packages/common/src/utils.ts:96 arrow_function export:@excalidraw/common/utils#isInteractive
+E packages/common/src/utils.ts:106 arrow_function export:@excalidraw/common/utils#isWritableElement
+E packages/common/src/utils.ts:130 arrow_function export:@excalidraw/common/utils#getFontFamilyString
+E packages/common/src/utils.ts:158 arrow_function export:@excalidraw/common/utils#getFontString
+E packages/common/src/utils.ts:169 arrow_function export:@excalidraw/common/utils#nextAnimationFrame
+E packages/common/src/utils.ts:173 arrow_function export:@excalidraw/common/utils#debounce
+E packages/common/src/utils.ts:203 arrow_function export:@excalidraw/common/utils#throttleRAF
+E packages/common/src/utils.ts:258 arrow_function export:@excalidraw/common/utils#easeOut
+E packages/common/src/utils.ts:263 arrow_function export:@excalidraw/common/utils#chunk
+E packages/common/src/utils.ts:279 arrow_function export:@excalidraw/common/utils#selectNode
+E packages/common/src/utils.ts:289 arrow_function export:@excalidraw/common/utils#removeSelection
+E packages/common/src/utils.ts:296 arrow_function export:@excalidraw/common/utils#distance
+E packages/common/src/utils.ts:298 arrow_function export:@excalidraw/common/utils#isFullScreen
+E packages/common/src/utils.ts:301 arrow_function export:@excalidraw/common/utils#allowFullScreen
+E packages/common/src/utils.ts:304 arrow_function export:@excalidraw/common/utils#exitFullScreen
+E packages/common/src/utils.ts:306 arrow_function export:@excalidraw/common/utils#viewportCoordsToSceneCoords
+E packages/common/src/utils.ts:328 arrow_function export:@excalidraw/common/utils#sceneCoordsToViewportCoords
+E packages/common/src/utils.ts:349 arrow_function export:@excalidraw/common/utils#getGlobalCSSVariable
+E packages/common/src/utils.ts:363 arrow_function export:@excalidraw/common/utils#isRTL
+E packages/common/src/utils.ts:370 arrow_function export:@excalidraw/common/utils#hasRTLChars
+E packages/common/src/utils.ts:372 arrow_function export:@excalidraw/common/utils#tupleToCoors
+E packages/common/src/utils.ts:380 arrow_function export:@excalidraw/common/utils#muteFSAbortError
+E packages/common/src/utils.ts:388 arrow_function export:@excalidraw/common/utils#findIndex
+E packages/common/src/utils.ts:406 arrow_function export:@excalidraw/common/utils#findLastIndex
+E packages/common/src/utils.ts:425 arrow_function export:@excalidraw/common/utils#mapFind
+E packages/common/src/utils.ts:444 arrow_function export:@excalidraw/common/utils#resolvablePromise
+E packages/common/src/utils.ts:457 arrow_function export:@excalidraw/common/utils#nFormatter
+E packages/common/src/utils.ts:476 arrow_function export:@excalidraw/common/utils#getVersion
+E packages/common/src/utils.ts:484 arrow_function export:@excalidraw/common/utils#supportsEmoji
+E packages/common/src/utils.ts:500 arrow_function export:@excalidraw/common/utils#getNearestScrollableContainer
+E packages/common/src/utils.ts:525 arrow_function export:@excalidraw/common/utils#focusNearestParent
+E packages/common/src/utils.ts:536 arrow_function export:@excalidraw/common/utils#preventUnload
+E packages/common/src/utils.ts:542 arrow_function export:@excalidraw/common/utils#bytesToHexString
+E packages/common/src/utils.ts:548 arrow_function export:@excalidraw/common/utils#getUpdatedTimestamp
+E packages/common/src/utils.ts:554 arrow_function export:@excalidraw/common/utils#arrayToMap
+E packages/common/src/utils.ts:566 arrow_function export:@excalidraw/common/utils#arrayToMapWithIndex
+E packages/common/src/utils.ts:577 arrow_function export:@excalidraw/common/utils#arrayToObject
+E packages/common/src/utils.ts:595 arrow_function export:@excalidraw/common/utils#arrayToList
+E packages/common/src/utils.ts:622 arrow_function export:@excalidraw/common/utils#toIterable
+E packages/common/src/utils.ts:631 arrow_function export:@excalidraw/common/utils#toArray
+E packages/common/src/utils.ts:637 arrow_function export:@excalidraw/common/utils#isTestEnv
+E packages/common/src/utils.ts:639 arrow_function export:@excalidraw/common/utils#isDevEnv
+E packages/common/src/utils.ts:641 arrow_function export:@excalidraw/common/utils#isProdEnv
+E packages/common/src/utils.ts:643 arrow_function export:@excalidraw/common/utils#isServerEnv
+E packages/common/src/utils.ts:646 arrow_function export:@excalidraw/common/utils#wrapEvent
+E packages/common/src/utils.ts:655 arrow_function export:@excalidraw/common/utils#updateObject
+E packages/common/src/utils.ts:684 arrow_function export:@excalidraw/common/utils#isPrimitive
+E packages/common/src/utils.ts:689 arrow_function export:@excalidraw/common/utils#getFrame
+E packages/common/src/utils.ts:697 arrow_function export:@excalidraw/common/utils#isRunningInIframe
+E packages/common/src/utils.ts:699 arrow_function export:@excalidraw/common/utils#isPromiseLike
+E packages/common/src/utils.ts:711 arrow_function export:@excalidraw/common/utils#queryFocusableElements
+E packages/common/src/utils.ts:742 arrow_function export:@excalidraw/common/utils#isShallowEqual
+E packages/common/src/utils.ts:828 arrow_function export:@excalidraw/common/utils#isDeepEqual
+E packages/common/src/utils.ts:939 arrow_function export:@excalidraw/common/utils#composeEventHandlers
+E packages/common/src/utils.ts:960 arrow_function export:@excalidraw/common/utils#assertNever
+E packages/common/src/utils.ts:976 invariant export:@excalidraw/common/utils#invariant
+E packages/common/src/utils.ts:985 arrow_function export:@excalidraw/common/utils#memoize
+E packages/common/src/utils.ts:1024 arrow_function export:@excalidraw/common/utils#isMemberOf
+E packages/common/src/utils.ts:1037 arrow_function export:@excalidraw/common/utils#cloneJSON
+E packages/common/src/utils.ts:1039 arrow_function export:@excalidraw/common/utils#updateStable
+E packages/common/src/utils.ts:1122 getSvgPathFromStroke export:@excalidraw/common/utils#getSvgPathFromStroke
+E packages/common/src/utils.ts:1155 arrow_function export:@excalidraw/common/utils#normalizeEOL
+E packages/common/src/utils.ts:1227 arrow_function export:@excalidraw/common/utils#promiseTry
+E packages/common/src/utils.ts:1236 arrow_function export:@excalidraw/common/utils#isAnyTrue
+E packages/common/src/utils.ts:1239 arrow_function export:@excalidraw/common/utils#safelyParseJSON
+E packages/common/src/utils.ts:1251 arrow_function export:@excalidraw/common/utils#escapeDoubleQuotes
+E packages/common/src/utils.ts:1255 arrow_function export:@excalidraw/common/utils#castArray
+E packages/common/src/utils.ts:1259 arrow_function export:@excalidraw/common/utils#isReadonlyArray
+E packages/common/src/utils.ts:1263 arrow_function export:@excalidraw/common/utils#sizeOf
+E packages/common/src/utils.ts:1277 arrow_function export:@excalidraw/common/utils#reduceToCommonValue
+E packages/common/src/utils.ts:1311 arrow_function export:@excalidraw/common/utils#getFeatureFlag
+E packages/common/src/utils.ts:1327 arrow_function export:@excalidraw/common/utils#setFeatureFlag
+E packages/common/src/utils.ts:1345 arrow_function export:@excalidraw/common/utils#oneOf
+E packages/element/src/align.ts:19 arrow_function export:@excalidraw/element/align#alignElements
+E packages/element/src/arrowEndpointText.ts:60 arrow_function export:@excalidraw/element/arrowEndpointText#getUnboundArrowEndpointAtPoint
+E packages/element/src/arrowEndpointText.ts:132 arrow_function export:@excalidraw/element/arrowEndpointText#getTextBindingForArrowEndpoint
+E packages/element/src/arrowEndpointText.ts:259 arrow_function export:@excalidraw/element/arrowEndpointText#isEndpointBoundText
+E packages/element/src/arrowEndpointText.ts:278 arrow_function export:@excalidraw/element/arrowEndpointText#getEndpointBoundTextDragAnchor
+E packages/element/src/arrowStacking.ts:20 arrow_function export:@excalidraw/element/arrowStacking#moveArrowAboveBindable
+E packages/element/src/arrowheads.ts:3 arrow_function export:@excalidraw/element/arrowheads#normalizeArrowhead
+E packages/element/src/arrowheads.ts:23 arrow_function export:@excalidraw/element/arrowheads#getArrowheadForPicker
+E packages/element/src/arrows/focus.ts:38 arrow_function export:@excalidraw/element/arrows/focus#isFocusPointVisible
+E packages/element/src/arrows/focus.ts:212 arrow_function export:@excalidraw/element/arrows/focus#handleFocusPointDrag
+E packages/element/src/arrows/focus.ts:346 arrow_function export:@excalidraw/element/arrows/focus#handleFocusPointPointerDown
+E packages/element/src/arrows/focus.ts:441 arrow_function export:@excalidraw/element/arrows/focus#handleFocusPointPointerUp
+E packages/element/src/arrows/focus.ts:508 arrow_function export:@excalidraw/element/arrows/focus#handleFocusPointHover
+E packages/element/src/arrows/helpers.ts:22 arrow_function export:@excalidraw/element/arrows/helpers#maybeHandleArrowPointlikeDrag
+E packages/element/src/binding.ts:139 arrow_function export:@excalidraw/element/binding#getBindingGap
+E packages/element/src/binding.ts:147 arrow_function export:@excalidraw/element/binding#maxBindingDistance_simple
+E packages/element/src/binding.ts:161 arrow_function export:@excalidraw/element/binding#isBindingEnabled
+E packages/element/src/binding.ts:167 arrow_function export:@excalidraw/element/binding#bindOrUnbindBindingElement
+E packages/element/src/binding.ts:692 arrow_function export:@excalidraw/element/binding#getBindingStrategyForDraggingBindingElementEndpoints
+E packages/element/src/binding.ts:1203 arrow_function export:@excalidraw/element/binding#bindOrUnbindBindingElements
+E packages/element/src/binding.ts:1272 arrow_function export:@excalidraw/element/binding#bindBindingElement
+E packages/element/src/binding.ts:1325 arrow_function export:@excalidraw/element/binding#isEndBoundBeyondBindingArea
+E packages/element/src/binding.ts:1362 arrow_function export:@excalidraw/element/binding#getBoundEndExtension
+E packages/element/src/binding.ts:1414 arrow_function export:@excalidraw/element/binding#unbindBindingElement
+E packages/element/src/binding.ts:1452 arrow_function export:@excalidraw/element/binding#flipBindingsToElement
+E packages/element/src/binding.ts:1486 arrow_function export:@excalidraw/element/binding#reanchorBindingsToOutline
+E packages/element/src/binding.ts:1656 arrow_function export:@excalidraw/element/binding#updateBoundArrow
+E packages/element/src/binding.ts:1758 arrow_function export:@excalidraw/element/binding#isBoundToElementNotIn
+E packages/element/src/binding.ts:1773 arrow_function export:@excalidraw/element/binding#getFrameArrowIdsToReattach
+E packages/element/src/binding.ts:1798 arrow_function export:@excalidraw/element/binding#moveFrameArrows
+E packages/element/src/binding.ts:1862 arrow_function export:@excalidraw/element/binding#updateBoundElements
+E packages/element/src/binding.ts:1991 arrow_function export:@excalidraw/element/binding#updateBindings
+E packages/element/src/binding.ts:2065 arrow_function export:@excalidraw/element/binding#getSimultaneouslyUpdatedElementIds
+E packages/element/src/binding.ts:2079 arrow_function export:@excalidraw/element/binding#getHeadingForElbowArrowSnap
+E packages/element/src/binding.ts:2174 arrow_function export:@excalidraw/element/binding#bindPointToSnapToElementOutline
+E packages/element/src/binding.ts:2329 arrow_function export:@excalidraw/element/binding#avoidRectangularCorner
+E packages/element/src/binding.ts:2536 arrow_function export:@excalidraw/element/binding#updateBoundPoint
+E packages/element/src/binding.ts:2694 arrow_function export:@excalidraw/element/binding#calculateFixedPointForElbowArrowBinding
+E packages/element/src/binding.ts:2760 arrow_function export:@excalidraw/element/binding#calculateFixedPointForNonElbowArrowBinding
+E packages/element/src/binding.ts:2813 arrow_function export:@excalidraw/element/binding#fixDuplicatedBindingsAfterDuplication
+E packages/element/src/binding.ts:2885 arrow_function export:@excalidraw/element/binding#fixBindingsAfterDeletion
+E packages/element/src/binding.ts:3234 arrow_function export:@excalidraw/element/binding#getGlobalFixedPointForBindableElement
+E packages/element/src/binding.ts:3251 arrow_function export:@excalidraw/element/binding#getGlobalFixedPoints
+E packages/element/src/binding.ts:3291 arrow_function export:@excalidraw/element/binding#getArrowLocalFixedPoints
+E packages/element/src/binding.ts:3303 arrow_function export:@excalidraw/element/binding#isFixedPoint
+E packages/element/src/binding.ts:3316 arrow_function export:@excalidraw/element/binding#normalizeFixedPoint
+E packages/element/src/binding.ts:3477 arrow_function export:@excalidraw/element/binding#getBindingSideMidPoint
+E packages/element/src/binding.ts:3780 arrow_function export:@excalidraw/element/binding#bindBindingElementToFixedPoint
+E packages/element/src/boundText.ts:15 arrow_function export:@excalidraw/element/boundText#getBoundTextElementId
+E packages/element/src/boundText.ts:21 arrow_function export:@excalidraw/element/boundText#getBoundTextElement
+E packages/element/src/boundText.ts:46 arrow_function export:@excalidraw/element/boundText#getContainerElement
+E packages/element/src/bounds.ts:277 arrow_function export:@excalidraw/element/bounds#getElementAbsoluteCoords
+E packages/element/src/bounds.ts:330 arrow_function export:@excalidraw/element/bounds#getElementLineSegments
+E packages/element/src/bounds.ts:512 arrow_function export:@excalidraw/element/bounds#getElementVisibleBounds
+E packages/element/src/bounds.ts:581 arrow_function export:@excalidraw/element/bounds#getRectangleBoxAbsoluteCoords
+E packages/element/src/bounds.ts:592 arrow_function export:@excalidraw/element/bounds#getDiamondPoints
+E packages/element/src/bounds.ts:669 arrow_function export:@excalidraw/element/bounds#getCubicBezierCurveBound
+E packages/element/src/bounds.ts:697 arrow_function export:@excalidraw/element/bounds#getMinMaxXYFromCurvePathOps
+E packages/element/src/bounds.ts:750 arrow_function export:@excalidraw/element/bounds#getBoundsFromPoints
+E packages/element/src/bounds.ts:791 arrow_function export:@excalidraw/element/bounds#getArrowheadSize
+E packages/element/src/bounds.ts:818 arrow_function export:@excalidraw/element/bounds#getArrowheadAngle
+E packages/element/src/bounds.ts:1056 arrow_function export:@excalidraw/element/bounds#getArrowheadPoints
+E packages/element/src/bounds.ts:1316 arrow_function export:@excalidraw/element/bounds#getElementBounds
+E packages/element/src/bounds.ts:1324 arrow_function export:@excalidraw/element/bounds#getCommonBounds
+E packages/element/src/bounds.ts:1350 arrow_function export:@excalidraw/element/bounds#getDraggedElementsBounds
+E packages/element/src/bounds.ts:1363 arrow_function export:@excalidraw/element/bounds#getResizedElementAbsoluteCoords
+E packages/element/src/bounds.ts:1413 arrow_function export:@excalidraw/element/bounds#getElementPointsCoords
+E packages/element/src/bounds.ts:1447 arrow_function export:@excalidraw/element/bounds#getCommonBoundingBox
+E packages/element/src/bounds.ts:1468 arrow_function export:@excalidraw/element/bounds#getVisibleSceneBounds
+E packages/element/src/bounds.ts:1489 arrow_function export:@excalidraw/element/bounds#aabbForElement
+E packages/element/src/bounds.ts:1563 arrow_function export:@excalidraw/element/bounds#pointInsideBounds
+E packages/element/src/bounds.ts:1571 arrow_function export:@excalidraw/element/bounds#pointInsideBoundsInclusive
+E packages/element/src/bounds.ts:1580 arrow_function export:@excalidraw/element/bounds#doBoundsIntersect
+E packages/element/src/bounds.ts:1594 arrow_function export:@excalidraw/element/bounds#boundsContainBounds
+E packages/element/src/bounds.ts:1607 arrow_function export:@excalidraw/element/bounds#elementsOverlappingBBox
+E packages/element/src/bounds.ts:1903 arrow_function export:@excalidraw/element/bounds#elementCenterPoint
+E packages/element/src/bounds.ts:1922 arrow_function export:@excalidraw/element/bounds#getSelectionBoxShape
+E packages/element/src/bucketFill.ts:550 arrow_function export:@excalidraw/element/bucketFill#rendersOpaqueFill
+E packages/element/src/bucketFill.ts:608 arrow_function export:@excalidraw/element/bucketFill#isBucketFillCompatible
+E packages/element/src/bucketFill.ts:1468 arrow_function export:@excalidraw/element/bucketFill#computeBucketFillPolygon
+E packages/element/src/bucketFill.ts:1883 arrow_function export:@excalidraw/element/bucketFill#isRestylableFill
+E packages/element/src/collision.ts:90 arrow_function export:@excalidraw/element/collision#shouldTestInside
+E packages/element/src/collision.ts:144 arrow_function export:@excalidraw/element/collision#hitElementItself
+E packages/element/src/collision.ts:253 arrow_function export:@excalidraw/element/collision#hitElementBoundingBox
+E packages/element/src/collision.ts:263 arrow_function export:@excalidraw/element/collision#hitElementBoundingBoxOnly
+E packages/element/src/collision.ts:277 arrow_function export:@excalidraw/element/collision#hitElementBoundText
+E packages/element/src/collision.ts:354 arrow_function export:@excalidraw/element/collision#isPointInBindingArea
+E packages/element/src/collision.ts:382 arrow_function export:@excalidraw/element/collision#isOpaqueForBinding
+E packages/element/src/collision.ts:460 arrow_function export:@excalidraw/element/collision#isPointInsideBindable
+E packages/element/src/collision.ts:515 arrow_function export:@excalidraw/element/collision#getElbowDragEnclosingIds
+E packages/element/src/collision.ts:550 arrow_function export:@excalidraw/element/collision#getAllHoveredElementAtPoint
+E packages/element/src/collision.ts:560 arrow_function export:@excalidraw/element/collision#getHoveredElementForBinding
+E packages/element/src/collision.ts:618 arrow_function export:@excalidraw/element/collision#intersectElementWithLineSegment
+E packages/element/src/collision.ts:1013 arrow_function export:@excalidraw/element/collision#isPointInElement
+E packages/element/src/collision.ts:1083 arrow_function export:@excalidraw/element/collision#isBindableElementInsideOtherBindable
+E packages/element/src/comparisons.ts:2 arrow_function export:@excalidraw/element/comparisons#hasBackground
+E packages/element/src/comparisons.ts:15 arrow_function export:@excalidraw/element/comparisons#hasFillStyle
+E packages/element/src/comparisons.ts:18 arrow_function export:@excalidraw/element/comparisons#hasStrokeColor
+E packages/element/src/comparisons.ts:30 arrow_function export:@excalidraw/element/comparisons#hasStrokeWidth
+E packages/element/src/comparisons.ts:41 arrow_function export:@excalidraw/element/comparisons#hasStrokeStyle
+E packages/element/src/comparisons.ts:51 arrow_function export:@excalidraw/element/comparisons#hasRoughness
+E packages/element/src/comparisons.ts:54 arrow_function export:@excalidraw/element/comparisons#hasFreedrawMode
+E packages/element/src/comparisons.ts:56 arrow_function export:@excalidraw/element/comparisons#canChangeRoundness
+E packages/element/src/comparisons.ts:65 arrow_function export:@excalidraw/element/comparisons#toolIsArrow
+E packages/element/src/comparisons.ts:67 arrow_function export:@excalidraw/element/comparisons#canHaveArrowheads
+E packages/element/src/containerCache.ts:11 arrow_function export:@excalidraw/element/containerCache#updateOriginalContainerCache
+E packages/element/src/containerCache.ts:21 arrow_function export:@excalidraw/element/containerCache#resetOriginalContainerCache
+E packages/element/src/containerCache.ts:29 arrow_function export:@excalidraw/element/containerCache#getOriginalContainerHeightFromCache
+E packages/element/src/convertToShape.ts:497 arrow_function export:@excalidraw/element/convertToShape#recognizeShape
+E packages/element/src/convertToShape.ts:530 arrow_function export:@excalidraw/element/convertToShape#convertToShape
+E packages/element/src/convertToShape.ts:789 arrow_function export:@excalidraw/element/convertToShape#convertToShapeHandlePointerMoveFromPointerDown
+E packages/element/src/cropElement.ts:29 arrow_function export:@excalidraw/element/cropElement#cropElement
+E packages/element/src/cropElement.ts:180 arrow_function export:@excalidraw/element/cropElement#uncropElementSides
+E packages/element/src/cropElement.ts:209 arrow_function export:@excalidraw/element/cropElement#getUncroppedImageElement
+E packages/element/src/cropElement.ts:280 arrow_function export:@excalidraw/element/cropElement#getUncroppedWidthAndHeight
+E packages/element/src/cropElement.ts:323 arrow_function export:@excalidraw/element/cropElement#getFlipAdjustedCropPosition
+E packages/element/src/distance.ts:33 arrow_function export:@excalidraw/element/distance#distanceToElement
+E packages/element/src/distribute.ts:19 arrow_function export:@excalidraw/element/distribute#distributeElements
+E packages/element/src/dragElements.ts:39 arrow_function export:@excalidraw/element/dragElements#dragSelectedElements
+E packages/element/src/dragElements.ts:232 arrow_function export:@excalidraw/element/dragElements#getDragOffsetXY
+E packages/element/src/dragElements.ts:255 arrow_function export:@excalidraw/element/dragElements#dragNewTextElement
+E packages/element/src/dragElements.ts:310 arrow_function export:@excalidraw/element/dragElements#dragNewElement
+E packages/element/src/duplicate.ts:100 arrow_function export:@excalidraw/element/duplicate#duplicateElement
+E packages/element/src/duplicate.ts:133 arrow_function export:@excalidraw/element/duplicate#duplicateElements
+E packages/element/src/duplicate.ts:502 arrow_function export:@excalidraw/element/duplicate#reconcileDuplicatedElements
+E packages/element/src/duplicate.ts:686 arrow_function export:@excalidraw/element/duplicate#deepCopyElement
+E packages/element/src/elbowArrow.ts:889 arrow_function export:@excalidraw/element/elbowArrow#updateElbowArrowPoints
+E packages/element/src/elbowArrow.ts:1145 arrow_function export:@excalidraw/element/elbowArrow#updateElbowArrowRoute
+E packages/element/src/elbowArrow.ts:2472 arrow_function export:@excalidraw/element/elbowArrow#validateElbowPoints
+E packages/element/src/elementLink.ts:12 arrow_function export:@excalidraw/element/elementLink#defaultGetElementLinkFromSelection
+E packages/element/src/elementLink.ts:30 arrow_function export:@excalidraw/element/elementLink#getLinkIdAndTypeFromSelection
+E packages/element/src/elementLink.ts:67 arrow_function export:@excalidraw/element/elementLink#canCreateLinkFromElements
+E packages/element/src/elementLink.ts:81 arrow_function export:@excalidraw/element/elementLink#isElementLink
+E packages/element/src/elementLink.ts:93 arrow_function export:@excalidraw/element/elementLink#parseElementLinkFromURL
+E packages/element/src/ellipseArc.ts:24 arrow_function export:@excalidraw/element/ellipseArc#getEllipseArc
+E packages/element/src/ellipseArc.ts:34 arrow_function export:@excalidraw/element/ellipseArc#getEllipseArcPoint
+E packages/element/src/ellipseArc.ts:53 arrow_function export:@excalidraw/element/ellipseArc#isPartialEllipseArc
+E packages/element/src/ellipseArc.ts:63 arrow_function export:@excalidraw/element/ellipseArc#normalizeEllipseArc
+E packages/element/src/ellipseArc.ts:85 arrow_function export:@excalidraw/element/ellipseArc#flipEllipseArc
+E packages/element/src/ellipseArc.ts:105 arrow_function export:@excalidraw/element/ellipseArc#ellipseArcIncludesAngle
+E packages/element/src/embeddable.ts:175 arrow_function export:@excalidraw/element/embeddable#createSrcDoc
+E packages/element/src/embeddable.ts:179 arrow_function export:@excalidraw/element/embeddable#getEmbedLink
+E packages/element/src/embeddable.ts:434 arrow_function export:@excalidraw/element/embeddable#createPlaceholderEmbeddableLabel
+E packages/element/src/embeddable.ts:508 arrow_function export:@excalidraw/element/embeddable#maybeParseEmbedSrc
+E packages/element/src/embeddable.ts:536 arrow_function export:@excalidraw/element/embeddable#embeddableURLValidator
+E packages/element/src/flowchart.ts:273 arrow_function export:@excalidraw/element/flowchart#addNewNodes
+E packages/element/src/flowchart.ts:690 arrow_function export:@excalidraw/element/flowchart#isNodeInFlowchart
+E packages/element/src/fractionalIndex.ts:49 arrow_function export:@excalidraw/element/fractionalIndex#validateFractionalIndices
+E packages/element/src/fractionalIndex.ts:150 arrow_function export:@excalidraw/element/fractionalIndex#orderByFractionalIndex
+E packages/element/src/fractionalIndex.ts:175 arrow_function export:@excalidraw/element/fractionalIndex#syncMovedIndices
+E packages/element/src/fractionalIndex.ts:223 arrow_function export:@excalidraw/element/fractionalIndex#syncInvalidIndices
+E packages/element/src/fractionalIndex.ts:242 arrow_function export:@excalidraw/element/fractionalIndex#syncInvalidIndicesImmutable
+E packages/element/src/frame.ts:55 arrow_function export:@excalidraw/element/frame#bindElementsToFramesAfterDuplication
+E packages/element/src/frame.ts:80 isElementIntersectingFrame export:@excalidraw/element/frame#isElementIntersectingFrame
+E packages/element/src/frame.ts:110 arrow_function export:@excalidraw/element/frame#getElementsCompletelyInFrame
+E packages/element/src/frame.ts:132 arrow_function export:@excalidraw/element/frame#isElementContainingFrame
+E packages/element/src/frame.ts:143 arrow_function export:@excalidraw/element/frame#getElementsIntersectingFrame
+E packages/element/src/frame.ts:153 arrow_function export:@excalidraw/element/frame#elementsAreInFrameBounds
+E packages/element/src/frame.ts:174 arrow_function export:@excalidraw/element/frame#elementOverlapsWithFrame
+E packages/element/src/frame.ts:186 arrow_function export:@excalidraw/element/frame#isCursorInFrame
+E packages/element/src/frame.ts:203 arrow_function export:@excalidraw/element/frame#groupsAreAtLeastIntersectingTheFrame
+E packages/element/src/frame.ts:224 arrow_function export:@excalidraw/element/frame#groupsAreCompletelyOutOfFrame
+E packages/element/src/frame.ts:252 arrow_function export:@excalidraw/element/frame#groupByFrameLikes
+E packages/element/src/frame.ts:268 arrow_function export:@excalidraw/element/frame#getFrameLikeElements
+E packages/element/src/frame.ts:284 arrow_function export:@excalidraw/element/frame#getRootElements
+E packages/element/src/frame.ts:296 arrow_function export:@excalidraw/element/frame#getElementsInResizingFrame
+E packages/element/src/frame.ts:396 arrow_function export:@excalidraw/element/frame#getElementsInNewFrame
+E packages/element/src/frame.ts:411 arrow_function export:@excalidraw/element/frame#omitPartialGroups
+E packages/element/src/frame.ts:452 arrow_function export:@excalidraw/element/frame#getContainingFrame
+E packages/element/src/frame.ts:468 arrow_function export:@excalidraw/element/frame#isFrameClippable
+E packages/element/src/frame.ts:484 arrow_function export:@excalidraw/element/frame#filterElementsEligibleAsFrameChildren
+E packages/element/src/frame.ts:537 arrow_function export:@excalidraw/element/frame#getCommonFrameId
+E packages/element/src/frame.ts:555 arrow_function export:@excalidraw/element/frame#getFrameChildrenInsertionIndex
+E packages/element/src/frame.ts:580 arrow_function export:@excalidraw/element/frame#addElementsToFrame
+E packages/element/src/frame.ts:673 arrow_function export:@excalidraw/element/frame#removeElementsFromFrame
+E packages/element/src/frame.ts:715 arrow_function export:@excalidraw/element/frame#isArrowEndInFrame
+E packages/element/src/frame.ts:742 arrow_function export:@excalidraw/element/frame#removeArrowsWithoutEndInFrame
+E packages/element/src/frame.ts:775 arrow_function export:@excalidraw/element/frame#removeAllElementsFromFrame
+E packages/element/src/frame.ts:784 arrow_function export:@excalidraw/element/frame#replaceAllElementsInFrame
+E packages/element/src/frame.ts:799 arrow_function export:@excalidraw/element/frame#updateFrameMembershipOfSelectedElements
+E packages/element/src/frame.ts:855 arrow_function export:@excalidraw/element/frame#omitGroupsContainingFrameLikes
+E packages/element/src/frame.ts:898 arrow_function export:@excalidraw/element/frame#getTargetFrame
+E packages/element/src/frame.ts:930 arrow_function export:@excalidraw/element/frame#isElementInFrame
+E packages/element/src/frame.ts:1030 arrow_function export:@excalidraw/element/frame#shouldApplyFrameClip
+E packages/element/src/frame.ts:1108 arrow_function export:@excalidraw/element/frame#getDefaultFrameName
+E packages/element/src/frame.ts:1113 arrow_function export:@excalidraw/element/frame#getFrameLikeTitle
+E packages/element/src/frame.ts:1117 arrow_function export:@excalidraw/element/frame#getElementsOverlappingFrame
+E packages/element/src/frame.ts:1143 arrow_function export:@excalidraw/element/frame#frameAndChildrenSelectedTogether
+E packages/element/src/frameChildren.ts:5 arrow_function export:@excalidraw/element/frameChildren#getFrameChildren
+E packages/element/src/geometricShapes.ts:115 arrow_function export:@excalidraw/element/geometricShapes#getPolygonShape
+E packages/element/src/geometricShapes.ts:150 arrow_function export:@excalidraw/element/geometricShapes#getEllipseShape
+E packages/element/src/geometricShapes.ts:166 arrow_function export:@excalidraw/element/geometricShapes#getCurvePathOps
+E packages/element/src/geometricShapes.ts:181 arrow_function export:@excalidraw/element/geometricShapes#getCurveShape
+E packages/element/src/geometricShapes.ts:234 arrow_function export:@excalidraw/element/geometricShapes#getFreedrawShape
+E packages/element/src/geometricShapes.ts:265 arrow_function export:@excalidraw/element/geometricShapes#getClosedCurveShape
+E packages/element/src/geometricShapes.ts:331 arrow_function export:@excalidraw/element/geometricShapes#segmentIntersectRectangleElement
+E packages/element/src/geometricShapes.ts:428 arrow_function export:@excalidraw/element/geometricShapes#pointOnEllipse
+E packages/element/src/geometricShapes.ts:436 arrow_function export:@excalidraw/element/geometricShapes#pointInEllipse
+E packages/element/src/geometricShapes.ts:458 arrow_function export:@excalidraw/element/geometricShapes#ellipseAxes
+E packages/element/src/geometricShapes.ts:476 arrow_function export:@excalidraw/element/geometricShapes#ellipseFocusToCenter
+E packages/element/src/geometricShapes.ts:484 arrow_function export:@excalidraw/element/geometricShapes#ellipseExtremes
+E packages/element/src/groups.ts:16 arrow_function export:@excalidraw/element/groups#selectGroup
+E packages/element/src/groups.ts:65 arrow_function export:@excalidraw/element/groups#isSelectedViaGroup
+E packages/element/src/groups.ts:70 arrow_function export:@excalidraw/element/groups#getSelectedGroupForElement
+E packages/element/src/groups.ts:78 arrow_function export:@excalidraw/element/groups#getSelectedGroupIds
+E packages/element/src/groups.ts:87 arrow_function export:@excalidraw/element/groups#selectGroupsFromGivenElements
+E packages/element/src/groups.ts:125 arrow_function export:@excalidraw/element/groups#editGroupForSelectedElement
+E packages/element/src/groups.ts:144 arrow_function export:@excalidraw/element/groups#isElementInGroup
+E packages/element/src/groups.ts:147 arrow_function export:@excalidraw/element/groups#getElementsInGroup
+E packages/element/src/groups.ts:164 arrow_function export:@excalidraw/element/groups#getSelectedGroupIdForElement
+E packages/element/src/groups.ts:169 arrow_function export:@excalidraw/element/groups#addToGroup
+E packages/element/src/groups.ts:185 arrow_function export:@excalidraw/element/groups#removeFromSelectedGroups
+E packages/element/src/groups.ts:190 arrow_function export:@excalidraw/element/groups#getMaximumGroups
+E packages/element/src/groups.ts:216 arrow_function export:@excalidraw/element/groups#getNonDeletedGroupIds
+E packages/element/src/groups.ts:234 arrow_function export:@excalidraw/element/groups#elementsAreInSameGroup
+E packages/element/src/groups.ts:251 arrow_function export:@excalidraw/element/groups#isInGroup
+E packages/element/src/groups.ts:255 arrow_function export:@excalidraw/element/groups#getNewGroupIdsForDuplication
+E packages/element/src/groups.ts:275 arrow_function export:@excalidraw/element/groups#getSelectedElementsByGroup
+E packages/element/src/heading.ts:37 arrow_function export:@excalidraw/element/heading#vectorToHeading
+E packages/element/src/heading.ts:51 arrow_function export:@excalidraw/element/heading#headingForPoint
+E packages/element/src/heading.ts:56 arrow_function export:@excalidraw/element/heading#headingForPointIsHorizontal
+E packages/element/src/heading.ts:61 arrow_function export:@excalidraw/element/heading#compareHeading
+E packages/element/src/heading.ts:64 arrow_function export:@excalidraw/element/heading#headingIsHorizontal
+E packages/element/src/heading.ts:67 arrow_function export:@excalidraw/element/heading#headingIsVertical
+E packages/element/src/heading.ts:231 arrow_function export:@excalidraw/element/heading#headingForPointFromElement
+E packages/element/src/heading.ts:283 arrow_function export:@excalidraw/element/heading#flipHeading
+E packages/element/src/image.ts:17 arrow_function export:@excalidraw/element/image#loadHTMLImageElement
+E packages/element/src/image.ts:36 arrow_function export:@excalidraw/element/image#updateImageCache
+E packages/element/src/image.ts:98 arrow_function export:@excalidraw/element/image#getInitializedImageElements
+E packages/element/src/image.ts:105 arrow_function export:@excalidraw/element/image#isHTMLSVGElement
+E packages/element/src/image.ts:111 arrow_function export:@excalidraw/element/image#normalizeSVG
+E packages/element/src/listMarker.ts:242 arrow_function export:@excalidraw/element/listMarker#advanceDuplicatedListMarkers
+E packages/element/src/listMarker.ts:339 arrow_function export:@excalidraw/element/listMarker#applyListMarkerAdvances
+E packages/element/src/mutateElement.ts:40 arrow_function export:@excalidraw/element/mutateElement#mutateElement
+E packages/element/src/mutateElement.ts:152 arrow_function export:@excalidraw/element/mutateElement#newElementWith
+E packages/element/src/mutateElement.ts:191 arrow_function export:@excalidraw/element/mutateElement#bumpVersion
+E packages/element/src/newElement.ts:179 arrow_function export:@excalidraw/element/newElement#newElement
+E packages/element/src/newElement.ts:200 arrow_function export:@excalidraw/element/newElement#normalizeStickyNoteStyle
+E packages/element/src/newElement.ts:219 arrow_function export:@excalidraw/element/newElement#normalizeStickyNoteGeometry
+E packages/element/src/newElement.ts:238 arrow_function export:@excalidraw/element/newElement#normalizeStickyNote
+E packages/element/src/newElement.ts:244 arrow_function export:@excalidraw/element/newElement#newStickyNoteElement
+E packages/element/src/newElement.ts:259 arrow_function export:@excalidraw/element/newElement#newEmbeddableElement
+E packages/element/src/newElement.ts:267 arrow_function export:@excalidraw/element/newElement#newIframeElement
+E packages/element/src/newElement.ts:277 arrow_function export:@excalidraw/element/newElement#newFrameElement
+E packages/element/src/newElement.ts:294 arrow_function export:@excalidraw/element/newElement#newMagicFrameElement
+E packages/element/src/newElement.ts:317 arrow_function export:@excalidraw/element/newElement#getTextAnchorRatios
+E packages/element/src/newElement.ts:349 arrow_function export:@excalidraw/element/newElement#newTextElement
+E packages/element/src/newElement.ts:552 arrow_function export:@excalidraw/element/newElement#refreshTextDimensions
+E packages/element/src/newElement.ts:614 arrow_function export:@excalidraw/element/newElement#newFreeDrawElement
+E packages/element/src/newElement.ts:635 arrow_function export:@excalidraw/element/newElement#newLinearElement
+E packages/element/src/newElement.ts:664 arrow_function export:@excalidraw/element/newElement#newArrowElement
+E packages/element/src/newElement.ts:704 arrow_function export:@excalidraw/element/newElement#newImageElement
+E packages/element/src/positionElementsOnGrid.ts:7 arrow_function export:@excalidraw/element/positionElementsOnGrid#positionElementsOnGrid
+E packages/element/src/renderElement.ts:135 arrow_function export:@excalidraw/element/renderElement#getElementRenderOffset
+E packages/element/src/renderElement.ts:146 arrow_function export:@excalidraw/element/renderElement#getRenderElementWithPositionOverride
+E packages/element/src/renderElement.ts:170 arrow_function export:@excalidraw/element/renderElement#resolveElementRenderState
+E packages/element/src/renderElement.ts:442 arrow_function export:@excalidraw/element/renderElement#withSavedContext
+E packages/element/src/renderElement.ts:994 arrow_function export:@excalidraw/element/renderElement#renderSelectionElement
+E packages/element/src/renderElement.ts:1021 arrow_function export:@excalidraw/element/renderElement#renderElement
+E packages/element/src/renderElement.ts:1394 getFreedrawOutlineAsSegments export:@excalidraw/element/renderElement#getFreedrawOutlineAsSegments
+E packages/element/src/renderEnvironment.ts:108 arrow_function export:@excalidraw/element/renderEnvironment#getRenderEnvironment
+E packages/element/src/renderEnvironment.ts:117 arrow_function export:@excalidraw/element/renderEnvironment#getCreatePath
+E packages/element/src/resizeElements.ts:104 arrow_function export:@excalidraw/element/resizeElements#transformElements
+E packages/element/src/resizeElements.ts:289 arrow_function export:@excalidraw/element/resizeElements#rescalePointsInElement
+E packages/element/src/resizeElements.ts:306 arrow_function export:@excalidraw/element/resizeElements#measureFontSizeFromWidth
+E packages/element/src/resizeElements.ts:331 arrow_function export:@excalidraw/element/resizeElements#resizeSingleTextElement
+E packages/element/src/resizeElements.ts:530 arrow_function export:@excalidraw/element/resizeElements#getResizeOffsetXY
+E packages/element/src/resizeElements.ts:589 arrow_function export:@excalidraw/element/resizeElements#getResizeArrowDirection
+▸ join
+✓ join (1.4s)
+JOIN {"from":150,"edges":170,"ms":1431}
+J excalidraw-app/tests/collabPointers.test.tsx:131 arrow_function -> packages/excalidraw/actions/actionCanvas.tsx:84 export_statement export const actionClearCanvas = register({ name: 
+J packages/excalidraw/actions/actionDuplicateSelection.test.tsx:34 arrow_function -> packages/excalidraw/actions/actionDuplicateSelection.tsx:39 export_statement export const actionDuplicateSelection = register({
+J packages/excalidraw/actions/actionDuplicateSelection.test.tsx:66 arrow_function -> packages/excalidraw/actions/actionDuplicateSelection.tsx:39 export_statement export const actionDuplicateSelection = register({
+J packages/excalidraw/actions/actionDuplicateSelection.test.tsx:101 arrow_function -> packages/excalidraw/actions/actionDuplicateSelection.tsx:39 export_statement export const actionDuplicateSelection = register({
+J packages/excalidraw/actions/actionDuplicateSelection.test.tsx:129 arrow_function -> packages/excalidraw/actions/actionDuplicateSelection.tsx:39 export_statement export const actionDuplicateSelection = register({
+J packages/excalidraw/actions/actionDuplicateSelection.test.tsx:163 arrow_function -> packages/excalidraw/actions/actionDuplicateSelection.tsx:39 export_statement export const actionDuplicateSelection = register({
+J packages/excalidraw/actions/actionDuplicateSelection.test.tsx:200 arrow_function -> packages/excalidraw/actions/actionDuplicateSelection.tsx:39 export_statement export const actionDuplicateSelection = register({
+J packages/excalidraw/actions/actionDuplicateSelection.test.tsx:221 arrow_function -> packages/excalidraw/actions/actionDuplicateSelection.tsx:39 export_statement export const actionDuplicateSelection = register({
+J packages/excalidraw/actions/actionDuplicateSelection.test.tsx:248 arrow_function -> packages/excalidraw/actions/actionDuplicateSelection.tsx:39 export_statement export const actionDuplicateSelection = register({
+J packages/excalidraw/actions/actionDuplicateSelection.test.tsx:275 arrow_function -> packages/excalidraw/actions/actionDuplicateSelection.tsx:39 export_statement export const actionDuplicateSelection = register({
+J packages/excalidraw/actions/actionDuplicateSelection.test.tsx:297 arrow_function -> packages/excalidraw/actions/actionDuplicateSelection.tsx:39 export_statement export const actionDuplicateSelection = register({
+J packages/excalidraw/actions/actionDuplicateSelection.test.tsx:321 arrow_function -> packages/excalidraw/actions/actionDuplicateSelection.tsx:39 export_statement export const actionDuplicateSelection = register({
+J packages/excalidraw/actions/actionDuplicateSelection.test.tsx:365 arrow_function -> packages/excalidraw/actions/actionDuplicateSelection.tsx:39 export_statement export const actionDuplicateSelection = register({
+J packages/excalidraw/actions/actionDuplicateSelection.test.tsx:391 arrow_function -> packages/excalidraw/actions/actionDuplicateSelection.tsx:39 export_statement export const actionDuplicateSelection = register({
+J packages/excalidraw/actions/actionDuplicateSelection.test.tsx:410 arrow_function -> packages/excalidraw/actions/actionDuplicateSelection.tsx:39 export_statement export const actionDuplicateSelection = register({
+J packages/excalidraw/actions/actionDuplicateSelection.test.tsx:442 arrow_function -> packages/excalidraw/actions/actionDuplicateSelection.tsx:39 export_statement export const actionDuplicateSelection = register({
+J packages/excalidraw/actions/actionDuplicateSelection.test.tsx:477 arrow_function -> packages/excalidraw/actions/actionDuplicateSelection.tsx:39 export_statement export const actionDuplicateSelection = register({
+J packages/excalidraw/actions/actionDuplicateSelection.test.tsx:520 arrow_function -> packages/excalidraw/actions/actionDuplicateSelection.tsx:39 export_statement export const actionDuplicateSelection = register({
+J packages/excalidraw/actions/actionDuplicateSelection.test.tsx:577 arrow_function -> packages/excalidraw/actions/actionDuplicateSelection.tsx:39 export_statement export const actionDuplicateSelection = register({
+J packages/excalidraw/actions/actionFlip.test.tsx:12 arrow_function -> packages/excalidraw/actions/actionFlip.ts:33 export_statement export const actionFlipHorizontal = register({ nam
+J packages/excalidraw/actions/actionFlip.test.tsx:88 arrow_function -> packages/excalidraw/actions/actionFlip.ts:33 export_statement export const actionFlipHorizontal = register({ nam
+J packages/excalidraw/actions/actionFlip.test.tsx:88 arrow_function -> packages/excalidraw/actions/actionFlip.ts:58 export_statement export const actionFlipVertical = register({ name:
+J packages/excalidraw/actions/actionFlip.test.tsx:124 arrow_function -> packages/excalidraw/actions/actionFlip.ts:33 export_statement export const actionFlipHorizontal = register({ nam
+J packages/excalidraw/actions/actionFlip.test.tsx:124 arrow_function -> packages/excalidraw/actions/actionFlip.ts:58 export_statement export const actionFlipVertical = register({ name:
+J packages/excalidraw/actions/actionFlip.test.tsx:165 arrow_function -> packages/excalidraw/actions/actionFlip.ts:33 export_statement export const actionFlipHorizontal = register({ nam
+J packages/excalidraw/actions/actionFlip.test.tsx:184 arrow_function -> packages/excalidraw/actions/actionFlip.ts:33 export_statement export const actionFlipHorizontal = register({ nam
+J packages/excalidraw/components/Actions.tsx:1033 arrow_function -> packages/excalidraw/actions/actionToggleZenMode.tsx:9 export_statement export const actionToggleZenMode = register({ name
+J packages/excalidraw/components/Actions.tsx:1047 arrow_function -> packages/excalidraw/actions/actionToggleViewMode.tsx:9 export_statement export const actionToggleViewMode = register({ nam
+J packages/excalidraw/components/ActiveConfirmDialog.tsx:23 arrow_function -> packages/excalidraw/actions/actionCanvas.tsx:84 export_statement export const actionClearCanvas = register({ name: 
+J packages/excalidraw/components/App.selectionTool.ts:1314 arrow_function -> packages/excalidraw/actions/actionLinearEditor.tsx:25 export_statement export const actionToggleLinearEditor = register({
+J packages/excalidraw/components/App.text.ts:560 arrow_function -> packages/excalidraw/actions/actionTextAutoResize.ts:124 export_statement export const actionTextAutoResize = register({ nam
+J packages/excalidraw/components/App.tsx:5078 arrow_function -> packages/excalidraw/actions/actionLinearEditor.tsx:25 export_statement export const actionToggleLinearEditor = register({
+J packages/excalidraw/components/App.tsx:6199 arrow_function -> packages/excalidraw/actions/actionLinearEditor.tsx:25 export_statement export const actionToggleLinearEditor = register({
+J packages/excalidraw/components/CommandPalette/CommandPalette.tsx:511 arrow_function -> packages/excalidraw/actions/actionToggleSearchMenu.ts:14 export_statement export const actionToggleSearchMenu = register({ n
+J packages/excalidraw/components/CommandPalette/CommandPalette.tsx:521 arrow_function -> packages/excalidraw/actions/actionToggleShapeSwitch.tsx:11 export_statement export const actionToggleShapeSwitch = register({ 
+J packages/excalidraw/components/JSONExportDialog.tsx:67 arrow_function -> packages/excalidraw/actions/actionExport.tsx:336 export_statement export const actionSaveFileToDisk = register({ nam
+J packages/excalidraw/components/LayerUI.tsx:602 arrow_function -> packages/excalidraw/actions/actionToggleStats.tsx:9 export_statement export const actionToggleStats = register({ name: 
+J packages/excalidraw/components/LayerUI.tsx:693 arrow_function -> packages/excalidraw/actions/actionMenu.tsx:9 export_statement export const actionShortcuts = register({ name: "t
+J packages/excalidraw/components/OverwriteConfirm/OverwriteConfirmActions.tsx:70 arrow_function -> packages/excalidraw/actions/actionExport.tsx:336 export_statement export const actionSaveFileToDisk = register({ nam
+J packages/excalidraw/components/Stats/stats.test.tsx:1013 arrow_function -> packages/excalidraw/actions/actionGroup.tsx:87 export_statement export const actionGroup = register({ name: "group
+J packages/excalidraw/components/UnlockPopup.tsx:67 arrow_function -> packages/excalidraw/actions/actionElementLock.ts:25 export_statement export const actionToggleElementLock = register({ 
+J packages/excalidraw/components/main-menu/DefaultItems.tsx:80 arrow_function -> packages/excalidraw/actions/actionExport.tsx:406 export_statement export const actionLoadScene = register({ name: "l
+J packages/excalidraw/components/main-menu/DefaultItems.tsx:103 arrow_function -> packages/excalidraw/actions/actionExport.tsx:260 export_statement export const actionSaveToActiveFile = register({ n
+J packages/excalidraw/components/main-menu/DefaultItems.tsx:158 arrow_function -> packages/excalidraw/actions/actionToggleSearchMenu.ts:14 export_statement export const actionToggleSearchMenu = register({ n
+J packages/excalidraw/components/main-menu/DefaultItems.tsx:180 arrow_function -> packages/excalidraw/actions/actionMenu.tsx:9 export_statement export const actionShortcuts = register({ name: "t
+J packages/excalidraw/components/main-menu/DefaultItems.tsx:500 arrow_function -> packages/excalidraw/actions/actionToggleObjectsSnapMode.tsx:9 export_statement export const actionToggleObjectsSnapMode = registe
+J packages/excalidraw/components/main-menu/DefaultItems.tsx:517 arrow_function -> packages/excalidraw/actions/actionToggleArrowBinding.tsx:7 export_statement export const actionToggleArrowBinding = register({
+J packages/excalidraw/components/main-menu/DefaultItems.tsx:534 arrow_function -> packages/excalidraw/actions/actionToggleMidpointSnapping.tsx:7 export_statement export const actionToggleMidpointSnapping = regist
+J packages/excalidraw/components/main-menu/DefaultItems.tsx:551 arrow_function -> packages/excalidraw/actions/actionToggleShowHints.tsx:7 export_statement export const actionToggleShowHints = register({ na
+J packages/excalidraw/components/main-menu/DefaultItems.tsx:570 arrow_function -> packages/excalidraw/actions/actionToggleGridMode.tsx:9 export_statement export const actionToggleGridMode = register({ nam
+J packages/excalidraw/components/main-menu/DefaultItems.tsx:588 arrow_function -> packages/excalidraw/actions/actionToggleZenMode.tsx:9 export_statement export const actionToggleZenMode = register({ name
+J packages/excalidraw/components/main-menu/DefaultItems.tsx:609 arrow_function -> packages/excalidraw/actions/actionToggleViewMode.tsx:9 export_statement export const actionToggleViewMode = register({ nam
+J packages/excalidraw/components/main-menu/DefaultItems.tsx:629 arrow_function -> packages/excalidraw/actions/actionToggleMinimap.tsx:12 export_statement export const actionToggleMinimap = register({ name
+J packages/excalidraw/components/main-menu/DefaultItems.tsx:647 arrow_function -> packages/excalidraw/actions/actionToggleStats.tsx:9 export_statement export const actionToggleStats = register({ name: 
+J packages/excalidraw/components/welcome-screen/WelcomeScreen.Center.tsx:140 arrow_function -> packages/excalidraw/actions/actionMenu.tsx:9 export_statement export const actionShortcuts = register({ name: "t
+J packages/excalidraw/components/welcome-screen/WelcomeScreen.Center.tsx:160 arrow_function -> packages/excalidraw/actions/actionExport.tsx:406 export_statement export const actionLoadScene = register({ name: "l
+J packages/excalidraw/tests/arrowBinding.test.tsx:96 arrow_function -> packages/excalidraw/actions/actionToggleArrowBinding.tsx:7 export_statement export const actionToggleArrowBinding = register({
+J packages/excalidraw/tests/arrowBinding.test.tsx:103 arrow_function -> packages/excalidraw/actions/actionToggleArrowBinding.tsx:7 export_statement export const actionToggleArrowBinding = register({
+J packages/excalidraw/tests/arrowBinding.test.tsx:215 arrow_function -> packages/excalidraw/actions/actionToggleArrowBinding.tsx:7 export_statement export const actionToggleArrowBinding = register({
+J packages/excalidraw/tests/arrowEndpointTextBinding.test.tsx:550 arrow_function -> packages/excalidraw/actions/actionTextAutoResize.ts:124 export_statement export const actionTextAutoResize = register({ nam
+J packages/excalidraw/tests/arrowEndpointTextBinding.test.tsx:573 arrow_function -> packages/excalidraw/actions/actionTextAutoResize.ts:124 export_statement export const actionTextAutoResize = register({ nam
+J packages/excalidraw/tests/element/align.test.tsx:151 arrow_function -> packages/excalidraw/actions/actionAlign.tsx:216 export_statement export const actionAlignVerticallyCentered = regis
+J packages/excalidraw/tests/element/align.test.tsx:170 arrow_function -> packages/excalidraw/actions/actionAlign.tsx:246 export_statement export const actionAlignHorizontallyCentered = reg
+J packages/excalidraw/tests/element/align.test.tsx:189 arrow_function -> packages/excalidraw/actions/actionGroup.tsx:87 export_statement export const actionGroup = register({ name: "group
+J packages/excalidraw/tests/element/align.test.tsx:221 arrow_function -> packages/excalidraw/actions/actionAlign.tsx:114 export_statement export const actionAlignBottom = register({ name: 
+J packages/excalidraw/tests/element/align.test.tsx:235 arrow_function -> packages/excalidraw/actions/actionAlign.tsx:246 export_statement export const actionAlignHorizontallyCentered = reg
+J packages/excalidraw/tests/element/align.test.tsx:249 arrow_function -> packages/excalidraw/actions/actionGroup.tsx:87 export_statement export const actionGroup = register({ name: "group
+J packages/excalidraw/tests/element/align.test.tsx:293 arrow_function -> packages/excalidraw/actions/actionAlign.tsx:114 export_statement export const actionAlignBottom = register({ name: 
+J packages/excalidraw/tests/element/align.test.tsx:309 arrow_function -> packages/excalidraw/actions/actionAlign.tsx:246 export_statement export const actionAlignHorizontallyCentered = reg
+J packages/excalidraw/tests/element/align.test.tsx:325 arrow_function -> packages/excalidraw/actions/actionGroup.tsx:87 export_statement export const actionGroup = register({ name: "group
+J packages/excalidraw/tests/element/align.test.tsx:372 arrow_function -> packages/excalidraw/actions/actionAlign.tsx:114 export_statement export const actionAlignBottom = register({ name: 
+J packages/excalidraw/tests/element/align.test.tsx:388 arrow_function -> packages/excalidraw/actions/actionAlign.tsx:246 export_statement export const actionAlignHorizontallyCentered = reg
+J packages/excalidraw/tests/element/align.test.tsx:404 arrow_function -> packages/excalidraw/actions/actionGroup.tsx:87 export_statement export const actionGroup = register({ name: "group
+J packages/excalidraw/tests/element/align.test.tsx:433 arrow_function -> packages/excalidraw/actions/actionAlign.tsx:114 export_statement export const actionAlignBottom = register({ name: 
+J packages/excalidraw/tests/element/align.test.tsx:444 arrow_function -> packages/excalidraw/actions/actionAlign.tsx:246 export_statement export const actionAlignHorizontallyCentered = reg
+J packages/excalidraw/tests/element/align.test.tsx:456 arrow_function -> packages/excalidraw/actions/actionGroup.tsx:87 export_statement export const actionGroup = register({ name: "group
+J packages/excalidraw/tests/element/align.test.tsx:502 arrow_function -> packages/excalidraw/actions/actionAlign.tsx:114 export_statement export const actionAlignBottom = register({ name: 
+J packages/excalidraw/tests/element/align.test.tsx:515 arrow_function -> packages/excalidraw/actions/actionAlign.tsx:246 export_statement export const actionAlignHorizontallyCentered = reg
+J packages/excalidraw/tests/element/align.test.tsx:529 arrow_function -> packages/excalidraw/actions/actionGroup.tsx:87 export_statement export const actionGroup = register({ name: "group
+J packages/excalidraw/tests/element/align.test.tsx:549 arrow_function -> packages/excalidraw/actions/actionAlign.tsx:114 export_statement export const actionAlignBottom = register({ name: 
+J packages/excalidraw/tests/element/align.test.tsx:560 arrow_function -> packages/excalidraw/actions/actionAlign.tsx:246 export_statement export const actionAlignHorizontallyCentered = reg
+J packages/excalidraw/tests/element/align.test.tsx:572 arrow_function -> packages/excalidraw/actions/actionGroup.tsx:87 export_statement export const actionGroup = register({ name: "group
+J packages/excalidraw/tests/element/align.test.tsx:605 arrow_function -> packages/excalidraw/actions/actionAlign.tsx:114 export_statement export const actionAlignBottom = register({ name: 
+J packages/excalidraw/tests/element/align.test.tsx:618 arrow_function -> packages/excalidraw/actions/actionAlign.tsx:246 export_statement export const actionAlignHorizontallyCentered = reg
+J packages/excalidraw/tests/element/align.test.tsx:689 arrow_function -> packages/excalidraw/actions/actionAlign.tsx:80 export_statement export const actionAlignTop = register({ name: "al
+J packages/excalidraw/tests/element/align.test.tsx:703 arrow_function -> packages/excalidraw/actions/actionAlign.tsx:148 export_statement export const actionAlignLeft = register({ name: "a
+J packages/excalidraw/tests/element/binding.test.tsx:874 arrow_function -> packages/excalidraw/actions/actionBoundText.tsx:322 export_statement export const actionWrapTextInContainer = register(
+J packages/excalidraw/tests/element/cropElement.test.tsx:472 arrow_function -> packages/excalidraw/actions/actionFlip.ts:33 export_statement export const actionFlipHorizontal = register({ nam
+J packages/excalidraw/tests/element/cropElement.test.tsx:472 arrow_function -> packages/excalidraw/actions/actionFlip.ts:58 export_statement export const actionFlipVertical = register({ name:
+J packages/excalidraw/tests/element/distribute.test.tsx:73 arrow_function -> packages/excalidraw/actions/actionDistribute.tsx:74 export_statement export const distributeHorizontally = register({ n
+J packages/excalidraw/tests/element/distribute.test.tsx:86 arrow_function -> packages/excalidraw/actions/actionDistribute.tsx:107 export_statement export const distributeVertically = register({ nam
+J packages/excalidraw/tests/element/distribute.test.tsx:99 arrow_function -> packages/excalidraw/actions/actionDistribute.tsx:107 export_statement export const distributeVertically = register({ nam
+J packages/excalidraw/tests/element/duplicate.test.tsx:459 arrow_function -> packages/excalidraw/actions/actionDuplicateSelection.tsx:39 export_statement export const actionDuplicateSelection = register({
+J packages/excalidraw/tests/element/duplicate.test.tsx:571 arrow_function -> packages/excalidraw/actions/actionDuplicateSelection.tsx:39 export_statement export const actionDuplicateSelection = register({
+J packages/excalidraw/tests/element/duplicate.test.tsx:603 arrow_function -> packages/excalidraw/actions/actionDuplicateSelection.tsx:39 export_statement export const actionDuplicateSelection = register({
+J packages/excalidraw/tests/element/duplicate.test.tsx:836 arrow_function -> packages/excalidraw/actions/actionDuplicateSelection.tsx:39 export_statement export const actionDuplicateSelection = register({
+J packages/excalidraw/tests/element/duplicate.test.tsx:951 arrow_function -> packages/excalidraw/actions/actionDuplicateSelection.tsx:39 export_statement export const actionDuplicateSelection = register({
+J packages/excalidraw/tests/element/duplicate.test.tsx:988 arrow_function -> packages/excalidraw/actions/actionDuplicateSelection.tsx:39 export_statement export const actionDuplicateSelection = register({
+J packages/excalidraw/tests/element/duplicate.test.tsx:1010 arrow_function -> packages/excalidraw/actions/actionDuplicateSelection.tsx:39 export_statement export const actionDuplicateSelection = register({
+J packages/excalidraw/tests/element/duplicate.test.tsx:1118 arrow_function -> packages/excalidraw/actions/actionDuplicateSelection.tsx:39 export_statement export const actionDuplicateSelection = register({
+J packages/excalidraw/tests/element/elbowArrow.test.tsx:1766 arrow_function -> packages/excalidraw/actions/actionSelectAll.ts:21 export_statement export const actionSelectAll = register({ name: "s
+J packages/excalidraw/tests/element/elbowArrow.test.tsx:1770 arrow_function -> packages/excalidraw/actions/actionDuplicateSelection.tsx:39 export_statement export const actionDuplicateSelection = register({
+J packages/excalidraw/tests/element/elbowArrow.test.tsx:1824 arrow_function -> packages/excalidraw/actions/actionDuplicateSelection.tsx:39 export_statement export const actionDuplicateSelection = register({
+J packages/excalidraw/tests/element/zindex.test.tsx:914 arrow_function -> packages/excalidraw/actions/actionDuplicateSelection.tsx:39 export_statement export const actionDuplicateSelection = register({
+J packages/excalidraw/tests/element/zindex.test.tsx:1121 arrow_function -> packages/excalidraw/actions/actionDuplicateSelection.tsx:39 export_statement export const actionDuplicateSelection = register({
+J packages/excalidraw/tests/element/zindex.test.tsx:1137 arrow_function -> packages/excalidraw/actions/actionDuplicateSelection.tsx:39 export_statement export const actionDuplicateSelection = register({
+J packages/excalidraw/tests/elementLocking.test.tsx:77 arrow_function -> packages/excalidraw/actions/actionSelectAll.ts:21 export_statement export const actionSelectAll = register({ name: "s
+J packages/excalidraw/tests/ellipseArc.test.tsx:519 arrow_function -> packages/excalidraw/actions/actionFlip.ts:33 export_statement export const actionFlipHorizontal = register({ nam
+J packages/excalidraw/tests/ellipseArc.test.tsx:553 arrow_function -> packages/excalidraw/actions/actionFlip.ts:33 export_statement export const actionFlipHorizontal = register({ nam
+J packages/excalidraw/tests/flip.test.tsx:217 arrow_function -> packages/excalidraw/actions/actionFlip.ts:33 export_statement export const actionFlipHorizontal = register({ nam
+J packages/excalidraw/tests/flip.test.tsx:224 arrow_function -> packages/excalidraw/actions/actionFlip.ts:33 export_statement export const actionFlipHorizontal = register({ nam
+J packages/excalidraw/tests/flip.test.tsx:248 arrow_function -> packages/excalidraw/actions/actionFlip.ts:58 export_statement export const actionFlipVertical = register({ name:
+J packages/excalidraw/tests/flip.test.tsx:272 arrow_function -> packages/excalidraw/actions/actionFlip.ts:33 export_statement export const actionFlipHorizontal = register({ nam
+J packages/excalidraw/tests/flip.test.tsx:285 arrow_function -> packages/excalidraw/actions/actionFlip.ts:58 export_statement export const actionFlipVertical = register({ name:
+J packages/excalidraw/tests/flip.test.tsx:298 arrow_function -> packages/excalidraw/actions/actionFlip.ts:58 export_statement export const actionFlipVertical = register({ name:
+J packages/excalidraw/tests/flip.test.tsx:307 arrow_function -> packages/excalidraw/actions/actionFlip.ts:33 export_statement export const actionFlipHorizontal = register({ nam
+J packages/excalidraw/tests/flip.test.tsx:307 arrow_function -> packages/excalidraw/actions/actionFlip.ts:58 export_statement export const actionFlipVertical = register({ name:
+J packages/excalidraw/tests/flip.test.tsx:736 arrow_function -> packages/excalidraw/actions/actionFlip.ts:33 export_statement export const actionFlipHorizontal = register({ nam
+J packages/excalidraw/tests/flip.test.tsx:736 arrow_function -> packages/excalidraw/actions/actionFlip.ts:58 export_statement export const actionFlipVertical = register({ name:
+J packages/excalidraw/tests/history.test.tsx:1578 arrow_function -> packages/excalidraw/actions/actionZindex.tsx:23 export_statement export const actionSendBackward = register({ name:
+J packages/excalidraw/tests/history.test.tsx:1578 arrow_function -> packages/excalidraw/actions/actionZindex.tsx:53 export_statement export const actionBringForward = register({ name:
+J packages/excalidraw/tests/history.test.tsx:2202 arrow_function -> packages/excalidraw/actions/actionToggleViewMode.tsx:9 export_statement export const actionToggleViewMode = register({ nam
+J packages/excalidraw/tests/history.test.tsx:3259 arrow_function -> packages/excalidraw/actions/actionZindex.tsx:83 export_statement export const actionSendToBack = register({ name: "
+J packages/excalidraw/tests/history.test.tsx:3349 arrow_function -> packages/excalidraw/actions/actionZindex.tsx:83 export_statement export const actionSendToBack = register({ name: "
+J packages/excalidraw/tests/interactivity.test.tsx:171 arrow_function -> packages/excalidraw/actions/actionCanvas.tsx:145 export_statement export const actionZoomIn = register({ name: "zoom
+J packages/excalidraw/tests/interactivity.test.tsx:242 arrow_function -> packages/excalidraw/actions/actionCanvas.tsx:145 export_statement export const actionZoomIn = register({ name: "zoom
+J packages/excalidraw/tests/interactivity.test.tsx:247 arrow_function -> packages/excalidraw/actions/actionCanvas.tsx:145 export_statement export const actionZoomIn = register({ name: "zoom
+J packages/excalidraw/tests/interactivity.test.tsx:252 arrow_function -> packages/excalidraw/actions/actionCanvas.tsx:145 export_statement export const actionZoomIn = register({ name: "zoom
+J packages/excalidraw/tests/onDuplicate.test.tsx:151 arrow_function -> packages/excalidraw/actions/actionDuplicateSelection.tsx:39 export_statement export const actionDuplicateSelection = register({
+J packages/excalidraw/tests/onDuplicate.test.tsx:333 arrow_function -> packages/excalidraw/actions/actionDuplicateSelection.tsx:39 export_statement export const actionDuplicateSelection = register({
+J packages/excalidraw/tests/onDuplicate.test.tsx:390 arrow_function -> packages/excalidraw/actions/actionDuplicateSelection.tsx:39 export_statement export const actionDuplicateSelection = register({
+J packages/excalidraw/tests/onDuplicate.test.tsx:454 arrow_function -> packages/excalidraw/actions/actionDuplicateSelection.tsx:39 export_statement export const actionDuplicateSelection = register({
+J packages/excalidraw/tests/renderEnvironmentLabels.test.tsx:120 arrow_function -> packages/excalidraw/actions/actionAlign.tsx:80 export_statement export const actionAlignTop = register({ name: "al
+J packages/excalidraw/tests/scrollConstraints.test.tsx:535 arrow_function -> packages/excalidraw/actions/actionCanvas.tsx:145 export_statement export const actionZoomIn = register({ name: "zoom
+J packages/excalidraw/tests/scrollConstraints.test.tsx:535 arrow_function -> packages/excalidraw/actions/actionCanvas.tsx:251 export_statement export const actionResetZoom = register({ name: "r
+J packages/excalidraw/tests/scrollConstraints.test.tsx:535 arrow_function -> packages/excalidraw/actions/actionCanvas.tsx:409 export_statement export const actionZoomToFit = register({ name: "z
+J packages/excalidraw/tests/scrollConstraints.test.tsx:535 arrow_function -> packages/excalidraw/actions/actionCanvas.tsx:367 export_statement export const actionZoomToFitSelection = register({
+J packages/excalidraw/tests/scrollConstraints.test.tsx:887 arrow_function -> packages/excalidraw/actions/actionCanvas.tsx:145 export_statement export const actionZoomIn = register({ name: "zoom
+J packages/excalidraw/tests/scrollConstraints.test.tsx:895 arrow_function -> packages/excalidraw/actions/actionCanvas.tsx:409 export_statement export const actionZoomToFit = register({ name: "z
+J packages/excalidraw/tests/scrollConstraints.test.tsx:930 arrow_function -> packages/excalidraw/actions/actionCanvas.tsx:145 export_statement export const actionZoomIn = register({ name: "zoom
+J packages/excalidraw/tests/scrollConstraints.test.tsx:935 arrow_function -> packages/excalidraw/actions/actionCanvas.tsx:251 export_statement export const actionResetZoom = register({ name: "r
+J packages/excalidraw/tests/scrollConstraints.test.tsx:968 arrow_function -> packages/excalidraw/actions/actionCanvas.tsx:198 export_statement export const actionZoomOut = register({ name: "zoo
+J packages/excalidraw/tests/stickyNotes.test.tsx:191 arrow_function -> packages/excalidraw/actions/actionBoundText.tsx:177 export_statement export const actionBindText = register({ name: "bi
+J packages/excalidraw/tests/stickyNotes.test.tsx:191 arrow_function -> packages/excalidraw/actions/actionBoundText.tsx:111 export_statement export const actionUnbindText = register({ name: "
+J packages/excalidraw/tests/stickyNotes.test.tsx:234 arrow_function -> packages/excalidraw/actions/actionStyles.ts:53 export_statement export const actionCopyStyles = register({ name: "
+J packages/excalidraw/tests/stickyNotes.test.tsx:234 arrow_function -> packages/excalidraw/actions/actionStyles.ts:84 export_statement export const actionPasteStyles = register({ name: 
+J packages/excalidraw/tests/stickyNotes.test.tsx:382 arrow_function -> packages/excalidraw/actions/actionBoundText.tsx:177 export_statement export const actionBindText = register({ name: "bi
+J packages/excalidraw/tests/stickyNotes.test.tsx:412 arrow_function -> packages/excalidraw/actions/actionBoundText.tsx:177 export_statement export const actionBindText = register({ name: "bi
+J packages/excalidraw/tests/stickyNotes.test.tsx:499 arrow_function -> packages/excalidraw/actions/actionBoundText.tsx:111 export_statement export const actionUnbindText = register({ name: "
+J packages/excalidraw/tests/stickyNotes.test.tsx:718 arrow_function -> packages/excalidraw/actions/actionStyles.ts:53 export_statement export const actionCopyStyles = register({ name: "
+J packages/excalidraw/tests/stickyNotes.test.tsx:718 arrow_function -> packages/excalidraw/actions/actionStyles.ts:84 export_statement export const actionPasteStyles = register({ name: 
+J packages/excalidraw/tests/stickyNotes.test.tsx:743 arrow_function -> packages/excalidraw/actions/actionStyles.ts:53 export_statement export const actionCopyStyles = register({ name: "
+J packages/excalidraw/tests/stickyNotes.test.tsx:743 arrow_function -> packages/excalidraw/actions/actionStyles.ts:84 export_statement export const actionPasteStyles = register({ name: 
+J packages/excalidraw/tests/stickyNotes.test.tsx:781 arrow_function -> packages/excalidraw/actions/actionProperties.tsx:1146 export_statement export const actionIncreaseFontSize = register({ n
+J packages/excalidraw/tests/stickyNotes.test.tsx:1104 arrow_function -> packages/excalidraw/actions/actionGroup.tsx:87 export_statement export const actionGroup = register({ name: "group
+J packages/excalidraw/tests/wrap.test.tsx:495 arrow_function -> packages/excalidraw/actions/actionFrame.ts:343 export_statement export const actionWrapSelectionInFrame = register
+J packages/excalidraw/wysiwyg/textWysiwyg.test.tsx:3195 arrow_function -> packages/excalidraw/actions/actionBoundText.tsx:177 export_statement export const actionBindText = register({ name: "bi
+J packages/excalidraw/wysiwyg/textWysiwyg.test.tsx:3218 arrow_function -> packages/excalidraw/actions/actionBoundText.tsx:177 export_statement export const actionBindText = register({ name: "bi
+J packages/excalidraw/wysiwyg/textWysiwyg.test.tsx:3390 arrow_function -> packages/excalidraw/actions/actionTextAutoResize.ts:124 export_statement export const actionTextAutoResize = register({ nam
+J packages/excalidraw/wysiwyg/textWysiwyg.test.tsx:3420 arrow_function -> packages/excalidraw/actions/actionTextAutoResize.ts:124 export_statement export const actionTextAutoResize = register({ nam
+J packages/excalidraw/wysiwyg/textWysiwyg.test.tsx:3437 arrow_function -> packages/excalidraw/actions/actionTextAutoResize.ts:124 export_statement export const actionTextAutoResize = register({ nam
+J packages/excalidraw/wysiwyg/textWysiwyg.test.tsx:3593 arrow_function -> packages/excalidraw/actions/actionTextAutoResize.ts:124 export_statement export const actionTextAutoResize = register({ nam
+J packages/excalidraw/wysiwyg/textWysiwyg.tsx:949 arrow_function -> packages/excalidraw/actions/actionCanvas.tsx:145 export_statement export const actionZoomIn = register({ name: "zoom
+J packages/excalidraw/wysiwyg/textWysiwyg.tsx:949 arrow_function -> packages/excalidraw/actions/actionCanvas.tsx:198 export_statement export const actionZoomOut = register({ name: "zoo
+J packages/excalidraw/wysiwyg/textWysiwyg.tsx:949 arrow_function -> packages/excalidraw/actions/actionCanvas.tsx:251 export_statement export const actionResetZoom = register({ name: "r
+J packages/excalidraw/wysiwyg/textWysiwyg.tsx:949 arrow_function -> packages/excalidraw/actions/actionTextAutoResize.ts:124 export_statement export const actionTextAutoResize = register({ nam
+J packages/excalidraw/wysiwyg/textWysiwyg.tsx:949 arrow_function -> packages/excalidraw/actions/actionProperties.tsx:1120 export_statement export const actionDecreaseFontSize = register({ n
+J packages/excalidraw/wysiwyg/textWysiwyg.tsx:949 arrow_function -> packages/excalidraw/actions/actionProperties.tsx:1146 export_statement export const actionIncreaseFontSize = register({ n
+J packages/excalidraw/wysiwyg/textWysiwyg.tsx:949 arrow_function -> packages/excalidraw/actions/actionExport.tsx:260 export_statement export const actionSaveToActiveFile = register({ n
+J packages/excalidraw/wysiwyg/textWysiwyg.tsx:949 arrow_function -> packages/excalidraw/actions/actionExport.tsx:336 export_statement export const actionSaveFileToDisk = register({ nam
+TIMING {"queriesMs":1612,"entryMs":536,"totalMs":3593}
+Done
+# WALL 3.630006693 s  EXIT 0

@@ -1,0 +1,12 @@
+{"lang":"typescript","entry":true,"queries":[
+{"id":"q1","api":"refs","file":"packages/zod/src/v4/core/parse.ts","line":71,"name":"_safeParse"},
+{"id":"q2","api":"def","file":"packages/zod/src/v4/classic/parse.ts","line":27,"name":"_safeParse"},
+{"id":"q3","api":"callers","file":"packages/zod/src/v4/classic/schemas.ts","line":619,"name":"string"},
+{"id":"q4","api":"callees","file":"packages/zod/src/v4/classic/schemas.ts","line":619,"name":"string"},
+{"id":"q5","api":"entry","file":"packages/zod/src/v4/classic/schemas.ts","line":619,"name":"string"},
+{"id":"q6","api":"entry","file":"packages/zod/src/v4/core/api.ts","line":70,"name":"_string"},
+{"id":"q7","api":"sources","file":"packages/zod/src/v4/core/parse.ts","line":74,"name":"result"},
+{"id":"q8","api":"callers","file":"packages/zod/src/v4/core/api.ts","line":70,"name":"_string"},
+{"id":"q9","api":"def","file":"packages/zod/src/v4/classic/tests/string.test.ts","line":6,"name":"string"},
+{"id":"q10","api":"uses","file":"packages/zod/src/v4/core/parse.ts","line":73,"name":"result"}
+]}

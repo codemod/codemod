@@ -1,0 +1,1 @@
+{"lang":"python","queries":[{"id":"q1","api":"entry","file":"examples/app.py","line":8,"name":"index"},{"id":"q2","api":"def","file":"examples/app.py","line":3,"name":"Flask"}],"entry":true}

@@ -1,0 +1,12 @@
+{"lang":"rust","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/lib.rs","line":684,"name":"format_err"},
+{"id":"q2","api":"callees","file":"src/lib.rs","line":684,"name":"format_err"},
+{"id":"q3","api":"refs","file":"src/error.rs","line":167,"name":"construct_from_adhoc"},
+{"id":"q4","api":"def","file":"src/context.rs","line":2,"name":"Error"},
+{"id":"q5","api":"entry","file":"src/lib.rs","line":650,"name":"Ok"},
+{"id":"q6","api":"entry","file":"src/lib.rs","line":684,"name":"format_err"},
+{"id":"q7","api":"uses","file":"src/error.rs","line":77,"name":"message"},
+{"id":"q8","api":"sources","file":"src/lib.rs","line":687,"name":"message"},
+{"id":"q9","api":"callers","file":"src/error.rs","line":77,"name":"msg"},
+{"id":"q10","api":"callers","file":"src/error.rs","line":167,"name":"construct_from_adhoc"}
+]}

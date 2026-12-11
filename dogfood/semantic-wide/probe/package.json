@@ -1,0 +1,22 @@
+{
+  "name": "semantic-probe",
+  "version": "0.1.0",
+  "description": "Dogfood codemod/semantic: semantic-probe",
+  "packageManager": "npm@10.9.9",
+  "type": "module",
+  "scripts": {
+    "test": "node --test \"tests/**/*.test.ts\"",
+    "validate": "codemod workflow validate -w src/workflow.ts",
+    "check-types": "tsc --noEmit && tsc --noEmit -p tests"
+  },
+  "dependencies": {
+    "codemod": "^2.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "latest",
+    "typescript": "latest"
+  },
+  "engines": {
+    "node": ">=22.18"
+  }
+}

@@ -1,0 +1,61 @@
+# 2026-12-11T21:38:36Z codemod 2.2.0 target=/home/user/wide/targets/full-stack-fastapi-template/backend commit=a79cf1cd4c4b3884b24a9361844726736ae423fb
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/full-stack-fastapi-template/backend --param spec=@specs/fastapi-template.json --no-interactive --allow-dirty --disable-analytics
+Run ecfccd44-c73c-4d01-bdba-149ea662fcfe
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (0.1s)
+Q {"id":"q1","api":"callers","at":"app/crud.py:45 authenticate","node":"app/crud.py:45:5 <identifier>","fn":"app/crud.py:45:1 authenticate","count":4,"ans":["method login_access_token @app/api/routes/login.py:24:1 site=app/api/routes/login.py:30:12 crud.authenticate( session=session, email=form_data.username, password","method test_authenticate_user @tests/crud/test_user.py:20:1 site=tests/crud/test_user.py:25:26 crud.authenticate(session=db, email=email, password=password)","method test_not_authenticate_user @tests/crud/test_user.py:30:1 site=tests/crud/test_user.py:33:12 crud.authenticate(session=db, email=email, password=password)","method test_authenticate_user_with_bcrypt_upgrades_to_argon2 @tests/crud/test_user.py:96:1 site=tests/crud/test_user.py:116:26 crud.authenticate(session=db, email=email, password=password)"],"ms":37}
+Q {"id":"q10","api":"def","at":"app/api/deps.py:33 security","node":"app/api/deps.py:33:53 <identifier>","ans":["app/core/security.py:1:1 kind=external name=null export=null | from datetime import UTC, datetime, timedelta from typing import Any i"],"ms":2}
+Q {"id":"q2","api":"callees","at":"app/api/routes/login.py:24 login_access_token","node":"app/api/routes/login.py:24:5 <identifier>","fn":"app/api/routes/login.py:24:1 login_access_token","count":2,"ans":["method authenticate @app/crud.py:45:1 site=app/api/routes/login.py:30:12 crud.authenticate( session=session, email=form_data.username, password","method create_access_token @app/core/security.py:22:1 site=app/api/routes/login.py:39:22 security.create_access_token( user.id, expires_delta=access_token_expi"],"ms":5}
+Q {"id":"q3","api":"refs","at":"app/crud.py:34 get_user_by_email","node":"app/crud.py:34:5 <identifier>","count":14,"ans":["app/crud.py:34:5 get_user_by_email","app/crud.py:46:15 get_user_by_email","tests/api/routes/test_users.py:55:21 get_user_by_email","tests/api/routes/test_users.py:74:26 get_user_by_email","tests/api/routes/test_users.py:112:26 get_user_by_email","tests/api/routes/test_users.py:496:23 get_user_by_email","app/api/routes/users.py:61:17 get_user_by_email","app/api/routes/users.py:90:30 get_user_by_email","app/api/routes/users.py:151:17 get_user_by_email","app/api/routes/users.py:204:30 get_user_by_email","tests/utils/user.py:39:17 get_user_by_email","app/api/routes/login.py:58:17 get_user_by_email","app/api/routes/login.py:85:17 get_user_by_email","app/api/routes/login.py:109:17 get_user_by_email"],"ms":66}
+Q {"id":"q4","api":"def","at":"app/api/deps.py:33 settings","node":"app/api/deps.py:33:20 <identifier>","ans":["app/core/config.py:91:1 kind=external name=app/core/config.py:91:1 settings export=null | settings"],"ms":3}
+Q {"id":"q5","api":"entry","at":"app/api/routes/login.py:24 login_access_token","node":"app/api/routes/login.py:24:5 <identifier>","fn":"app/api/routes/login.py:24:1 login_access_token","ans":[{"kind":"http","label":"POST /api/v1/login/access-token"}],"ms":14}
+Q {"id":"q6","api":"entry","at":"app/api/deps.py:30 get_current_user","node":"app/api/deps.py:30:5 <identifier>","fn":"app/api/deps.py:30:1 get_current_user","ans":[{"kind":"dependency","label":"Depends app.api.deps:CurrentUser"}],"ms":17}
+Q {"id":"q7","api":"reach","at":"app/api/routes/login.py:31 form_data.password","node":"app/api/routes/login.py:31:61 <attribute>","count":51,"ans":["call/argument app/api/routes/login.py:30:12 crud.authenticate( session=session, email=form_data.username, password","call/argument app/crud.py:50:9 verify_password(password, DUMMY_HASH)","call/argument app/crud.py:52:39 verify_password(password, db_user.hashed_password)","call/argument app/api/routes/login.py:39:22 security.create_access_token( user.id, expires_delta=access_token_expi","call/argument app/core/security.py:32:12 password_hash.verify_and_update(plain_password, hashed_password)","call/argument app/api/routes/login.py:38:12 Token( access_token=security.create_access_token( user.id, expires_del","function/return app/core/security.py:29:1 def verify_password( plain_password: str, hashed_password: str ) -> tu","function/return app/api/routes/login.py:24:1 def login_access_token( session: SessionDep, form_data: Annotated[OAut","call/argument app/core/security.py:24:40 str(subject)","call/argument app/crud.py:57:9 session.add(db_user)","call/argument app/crud.py:59:9 session.refresh(db_user)","function/return app/crud.py:45:1 def authenticate(*, session: Session, email: str, password: str) -> Us","call/argument app/core/security.py:25:19 jwt.encode(to_encode, settings.SECRET_KEY, algorithm=ALGORITHM)"],"ms":27}
+Q {"id":"q8","api":"sources","at":"app/api/deps.py:33 token","node":"app/api/deps.py:33:13 <identifier>","ans":["parameter/read/boundary name=token i=1 app/api/deps.py:30:43 token"],"ms":0}
+Q {"id":"q9","api":"callers","at":"app/core/security.py:35 get_password_hash","node":"app/core/security.py:35:5 <identifier>","fn":"app/core/security.py:35:1 get_password_hash","count":5,"ans":["direct create_user @app/api/routes/private.py:24:1 site=app/api/routes/private.py:32:25 get_password_hash(user_in.password)","direct update_password_me @app/api/routes/users.py:104:1 site=app/api/routes/users.py:117:23 get_password_hash(body.new_password)","direct create_user @app/crud.py:10:1 site=app/crud.py:12:49 get_password_hash(user_create.password)","direct update_user @app/crud.py:20:1 site=app/crud.py:25:27 get_password_hash(password)","direct test_login_with_argon2_password_keeps_hash @tests/api/routes/test_login.py:165:1 site=tests/api/routes/test_login.py:171:19 get_password_hash(password)"],"ms":41}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":27,"byKind":{"dependency":8,"http":23,"main":1},"ms":18}
+E app/api/deps.py:21 get_db dependency:Depends app.api.deps:SessionDep
+E app/api/deps.py:30 get_current_user dependency:Depends app.api.deps:CurrentUser
+E app/api/deps.py:52 get_current_active_superuser dependency:Depends app.api.routes.login:recover_password_html_content,dependency:Depends app.api.routes.users:create_user,dependency:Depends app.api.routes.users:delete_user,dependency:Depends app.api.routes.users:read_users,dependency:Depends app.api.routes.users:update_user,dependency:Depends app.api.routes.utils:test_email
+E app/api/routes/items.py:14 read_items http:GET /api/v1/items/
+E app/api/routes/items.py:49 read_item http:GET /api/v1/items/{id}
+E app/api/routes/items.py:62 create_item http:POST /api/v1/items/
+E app/api/routes/items.py:76 update_item http:PUT /api/v1/items/{id}
+E app/api/routes/items.py:100 delete_item http:DELETE /api/v1/items/{id}
+E app/api/routes/login.py:24 login_access_token http:POST /api/v1/login/access-token
+E app/api/routes/login.py:46 test_token http:POST /api/v1/login/test-token
+E app/api/routes/login.py:54 recover_password http:POST /api/v1/password-recovery/{email}
+E app/api/routes/login.py:78 reset_password http:POST /api/v1/reset-password/
+E app/api/routes/login.py:105 recover_password_html_content http:POST /api/v1/password-recovery-html-content/{email}
+E app/api/routes/private.py:24 create_user http:POST /api/v1/private/users/
+E app/api/routes/users.py:37 read_users http:GET /api/v1/users/
+E app/api/routes/users.py:57 create_user http:POST /api/v1/users/
+E app/api/routes/users.py:82 update_user_me http:PATCH /api/v1/users/me
+E app/api/routes/users.py:104 update_password_me http:PATCH /api/v1/users/me/password
+E app/api/routes/users.py:125 read_user_me http:GET /api/v1/users/me
+E app/api/routes/users.py:133 delete_user_me http:DELETE /api/v1/users/me
+E app/api/routes/users.py:147 register_user http:POST /api/v1/users/signup
+E app/api/routes/users.py:163 read_user_by_id http:GET /api/v1/users/{user_id}
+E app/api/routes/users.py:187 update_user http:PATCH /api/v1/users/{user_id}
+E app/api/routes/users.py:215 delete_user http:DELETE /api/v1/users/{user_id}
+E app/api/routes/utils.py:16 test_email http:POST /api/v1/utils/test-email/
+E app/api/routes/utils.py:30 health_check http:GET /api/v1/utils/health-check/
+E app/initial_data.py:16 main main:python -m app.initial_data
+▸ join
+✓ join (0.1s)
+JOIN {"from":8,"edges":8,"ms":74}
+J app/api/deps.py:26 call -> app/api/deps.py:21 function_definition def get_db() -> Generator[Session]: with Session(e
+J app/api/deps.py:49 call -> app/api/deps.py:30 function_definition def get_current_user(session: SessionDep, token: T
+J app/api/routes/login.py:102 call -> app/api/deps.py:52 function_definition def get_current_active_superuser(current_user: Cur
+J app/api/routes/users.py:34 call -> app/api/deps.py:52 function_definition def get_current_active_superuser(current_user: Cur
+J app/api/routes/users.py:55 call -> app/api/deps.py:52 function_definition def get_current_active_superuser(current_user: Cur
+J app/api/routes/users.py:184 call -> app/api/deps.py:52 function_definition def get_current_active_superuser(current_user: Cur
+J app/api/routes/users.py:214 call -> app/api/deps.py:52 function_definition def get_current_active_superuser(current_user: Cur
+J app/api/routes/utils.py:13 call -> app/api/deps.py:52 function_definition def get_current_active_superuser(current_user: Cur
+TIMING {"queriesMs":161,"entryMs":27,"totalMs":273}
+Done
+# WALL .294175251 s  EXIT 0

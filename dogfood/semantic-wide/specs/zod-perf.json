@@ -1,0 +1,6 @@
+{"lang":"typescript","queries":[
+{"id":"p1","api":"callers","file":"packages/zod/src/v4/core/api.ts","line":70,"name":"_string"},
+{"id":"p2","api":"callers","file":"packages/zod/src/v4/core/api.ts","line":70,"name":"_string"},
+{"id":"p3","api":"callers","file":"packages/zod/src/v4/core/parse.ts","line":71,"name":"_safeParse"},
+{"id":"p4","api":"callees","file":"packages/zod/src/v4/core/parse.ts","line":71,"name":"_safeParse"}
+]}

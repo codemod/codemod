@@ -1,0 +1,3 @@
+# fd @5c8c805 (rust bin) WALL 40s queries 19.1s entry 21.0s (RA loads twice: once per step)
+all 10 ✓: q1 callers print_entry walk.rs:251; q2 callees scan (WorkerState::new, .scan); q3 refs sanitize_for_term 7/7 incl. use + tests; q4 def is_block_device -> filesystem.rs:122 (unix cfg); q5 entry main "fd main"; q6 entry #[test] fn; q7 reach NO_COLOR -> is_some_and -> extract_command(colored_output); q8 sources msystem 173; q9 callers default_path_separator via `.or_else(fn)` callback; q10 callers sanitize_for_term 6 incl. `.map(sanitize_for_term)` value use
+timing: per-query cost lands on the first query in each file (q1 17.0s, q4 4.7s, q6 12.3s, q8 15.3s)

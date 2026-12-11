@@ -1,0 +1,13 @@
+# 2026-12-11T21:57:29Z codemod 2.2.0 target=/home/user/wide/out/fixtures/ts-dist-wildcard commit=
+Run 6525f81c-18a1-4dc8-95e6-d01a93c64c4f
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"entry","at":"src/utils/u.ts:1 u","node":"src/utils/u.ts:1:17 <identifier>","fn":"src/utils/u.ts:1:8 u","ans":null,"ms":4}
+Q {"id":"q2","api":"entry","at":"src/x.ts:1 x","node":"src/x.ts:1:17 <identifier>","fn":"src/x.ts:1:8 x","ans":[{"kind":"export","label":"lib/x#x"}],"ms":3}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":1,"byKind":{"export":1},"ms":2}
+E src/x.ts:1 x export:lib/x#x
+TIMING {"queriesMs":40,"entryMs":8,"totalMs":48}
+Done
+# WALL .064196053 s  EXIT 0

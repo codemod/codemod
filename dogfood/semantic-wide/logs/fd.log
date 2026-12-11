@@ -1,0 +1,223 @@
+# 2026-12-11T21:38:36Z codemod 2.2.0 target=/home/user/wide/targets/fd commit=5c8c8050820e7d52294023dacbf1b93b8be119ca
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fd --param spec=@specs/fd.json --no-interactive --allow-dirty --disable-analytics
+Run 49076494-7787-42fe-b4df-237204f88bc5
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (19.1s)
+Q {"id":"q1","api":"callers","at":"src/output.rs:25 print_entry","node":"src/output.rs:25:8 <identifier>","fn":"src/output.rs:25:1 print_entry","count":1,"ans":["direct print @src/walk.rs:250:5 site=src/walk.rs:251:25 output::print_entry(&mut self.stdout, entry, self.config)"],"ms":16975}
+Q {"id":"q10","api":"callers","at":"src/sanitize.rs:67 sanitize_for_term","node":"src/sanitize.rs:67:8 <identifier>","fn":"src/sanitize.rs:67:1 sanitize_for_term","count":6,"ans":["direct print_entry_format_base @src/output.rs:104:1 site=src/output.rs:113:9 sanitize_for_term","direct print_entry_colorized @src/output.rs:118:1 site=src/output.rs:149:27 sanitize_for_term(&parent_str, config.interactive_terminal)","direct print_entry_colorized @src/output.rs:118:1 site=src/output.rs:164:25 sanitize_for_term(&path_str[offset..], config.interactive_terminal)","direct print_entry_uncolorized_base @src/output.rs:185:1 site=src/output.rs:196:16 sanitize_for_term(&path_string, config.interactive_terminal)","direct maybe_sanitize_passthrough_when_not_terminal @src/sanitize.rs:175:5 site=src/sanitize.rs:178:19 sanitize_for_term(attack, false)","direct maybe_sanitize_passthrough_when_not_terminal @src/sanitize.rs:175:5 site=src/sanitize.rs:181:20 sanitize_for_term"],"ms":2}
+Q {"id":"q2","api":"callees","at":"src/walk.rs:713 scan","node":"src/walk.rs:713:8 <identifier>","fn":"src/walk.rs:713:1 scan","count":2,"ans":["direct new @src/walk.rs:316:5 site=src/walk.rs:714:5 WorkerState::new(patterns, config)","method scan @src/walk.rs:602:5 site=src/walk.rs:714:5 WorkerState::new(patterns, config).scan(paths)"],"ms":1}
+Q {"id":"q3","api":"refs","at":"src/sanitize.rs:67 sanitize_for_term","node":"src/sanitize.rs:67:8 <identifier>","count":7,"ans":["src/output.rs:10:22 sanitize_for_term","src/output.rs:113:9 sanitize_for_term","src/output.rs:149:27 sanitize_for_term","src/output.rs:164:25 sanitize_for_term","src/output.rs:196:16 sanitize_for_term","src/sanitize.rs:178:19 sanitize_for_term","src/sanitize.rs:181:20 sanitize_for_term"],"ms":2}
+Q {"id":"q4","api":"def","at":"src/filetypes.rs:55 is_block_device","node":"src/filetypes.rs:55:56 <identifier>","ans":["src/filesystem.rs:122:8 kind=external name=src/filesystem.rs:122:8 is_block_device export=null | is_block_device"],"ms":4706}
+Q {"id":"q5","api":"entry","at":"src/main.rs:68 main","node":"src/main.rs:68:4 <identifier>","fn":"src/main.rs:68:1 main","ans":[{"kind":"main","label":"fd main"}],"ms":16997}
+Q {"id":"q6","api":"entry","at":"src/regex_helper.rs:91 pattern_has_uppercase_char_simple","node":"src/regex_helper.rs:91:4 <identifier>","fn":"src/regex_helper.rs:91:1 pattern_has_uppercase_char_simple","ans":[{"kind":"test","label":"fd::regex_helper::pattern_has_uppercase_char_simple"}],"ms":12293}
+Q {"id":"q7","api":"reach","at":"src/main.rs:279 env::var_os(\"NO_COLOR\")","node":"src/main.rs:279:28 <call_expression>","count":19,"ans":["call/argument src/main.rs:279:28 env::var_os(\"NO_COLOR\").is_some_and(|x| !x.is_empty())","call/argument src/main.rs:294:19 extract_command(&mut opts, colored_output)"],"ms":2}
+Q {"id":"q8","api":"sources","at":"src/filesystem.rs:174 msystem","node":"src/filesystem.rs:174:13 <identifier>","ans":["variable/read name=msystem src/filesystem.rs:173:13 msystem"],"ms":15307}
+Q {"id":"q9","api":"callers","at":"src/filesystem.rs:171 default_path_separator","node":"src/filesystem.rs:171:8 <identifier>","fn":"src/filesystem.rs:171:1 default_path_separator","count":1,"ans":["callback construct_config @src/main.rs:252:1 site=src/main.rs:253:26 opts .path_separator .take() .or_else(filesystem::default_path_separat"],"ms":1668}
+▸ entry points
+✓ entry points (21.0s)
+ENTRY {"size":200,"byKind":{"trait-impl":22,"test":177,"main":1},"ms":18181}
+E src/cli.rs:883 from_arg_matches trait-impl:FromArgMatches::from_arg_matches for Exec
+E src/cli.rs:897 update_from_arg_matches trait-impl:FromArgMatches::update_from_arg_matches for Exec
+E src/cli.rs:904 augment_args trait-impl:Args::augment_args for Exec
+E src/cli.rs:982 augment_args_for_update trait-impl:Args::augment_args_for_update for Exec
+E src/cli.rs:1024 test_parse_threads test:fd::cli::test_parse_threads
+E src/dir_entry.rs:120 eq trait-impl:PartialEq::eq for DirEntry
+E src/dir_entry.rs:129 partial_cmp trait-impl:PartialOrd::partial_cmp for DirEntry
+E src/dir_entry.rs:136 cmp trait-impl:Ord::cmp for DirEntry
+E src/dir_entry.rs:142 path trait-impl:Colorable::path for DirEntry
+E src/dir_entry.rs:146 file_name trait-impl:Colorable::file_name for DirEntry
+E src/dir_entry.rs:162 file_type trait-impl:Colorable::file_type for DirEntry
+E src/dir_entry.rs:166 metadata trait-impl:Colorable::metadata for DirEntry
+E src/dir_entry.rs:177 dash_prefixed_paths_detected test:fd::dir_entry::tests::dash_prefixed_paths_detected
+E src/dir_entry.rs:184 safe_paths_not_flagged test:fd::dir_entry::tests::safe_paths_not_flagged
+E src/error.rs:47 fmt trait-impl:Display::fmt for SanitizedError
+E src/exec/mod.rs:288 tokens_with_placeholder test:fd::exec::tests::tokens_with_placeholder
+E src/exec/mod.rs:305 tokens_with_no_extension test:fd::exec::tests::tokens_with_no_extension
+E src/exec/mod.rs:321 tokens_with_basename test:fd::exec::tests::tokens_with_basename
+E src/exec/mod.rs:337 tokens_with_parent test:fd::exec::tests::tokens_with_parent
+E src/exec/mod.rs:353 tokens_with_basename_no_extension test:fd::exec::tests::tokens_with_basename_no_extension
+E src/exec/mod.rs:369 tokens_with_literal_braces test:fd::exec::tests::tokens_with_literal_braces
+E src/exec/mod.rs:379 tokens_with_literal_braces_and_placeholder test:fd::exec::tests::tokens_with_literal_braces_and_placeholder
+E src/exec/mod.rs:386 tokens_multiple test:fd::exec::tests::tokens_multiple
+E src/exec/mod.rs:406 tokens_single_batch test:fd::exec::tests::tokens_single_batch
+E src/exec/mod.rs:422 tokens_multiple_batch test:fd::exec::tests::tokens_multiple_batch
+E src/exec/mod.rs:427 template_no_args test:fd::exec::tests::template_no_args
+E src/exec/mod.rs:434 command_set_no_args test:fd::exec::tests::command_set_no_args
+E src/exec/mod.rs:439 placeholder_as_executable_rejected test:fd::exec::tests::placeholder_as_executable_rejected
+E src/exec/mod.rs:446 generate_custom_path_separator test:fd::exec::tests::generate_custom_path_separator
+E src/exit_codes.rs:15 from trait-impl:From::from
+E src/exit_codes.rs:58 success_when_no_results test:fd::exit_codes::tests::success_when_no_results
+E src/exit_codes.rs:63 general_error_if_at_least_one_error test:fd::exit_codes::tests::general_error_if_at_least_one_error
+E src/exit_codes.rs:87 success_if_no_error test:fd::exit_codes::tests::success_if_no_error
+E src/filesystem.rs:187 strip_current_dir_basic test:fd::filesystem::tests::strip_current_dir_basic
+E src/filetypes.rs:86 empty_only_implies_files_and_directories test:fd::filetypes::tests::empty_only_implies_files_and_directories
+E src/filetypes.rs:94 empty_with_explicit_file_keeps_directories_off test:fd::filetypes::tests::empty_with_explicit_file_keeps_directories_off
+E src/filetypes.rs:102 executable_implies_files test:fd::filetypes::tests::executable_implies_files
+E src/filetypes.rs:110 union_of_multiple_types test:fd::filetypes::tests::union_of_multiple_types
+E src/filter/size.rs:198 is_within_less_than test:fd::filter::size::tests::is_within_less_than
+E src/filter/size.rs:204 is_within_less_than_equal test:fd::filter::size::tests::is_within_less_than_equal
+E src/filter/size.rs:210 is_within_greater_than test:fd::filter::size::tests::is_within_greater_than
+E src/filter/size.rs:216 is_within_greater_than_equal test:fd::filter::size::tests::is_within_greater_than_equal
+E src/filter/size.rs:222 ensure_size_multiplication_overflow_returns_error test:fd::filter::size::tests::ensure_size_multiplication_overflow_returns_error
+E src/filter/size.rs:240 ensure_size_multiplication_boundary test:fd::filter::size::tests::ensure_size_multiplication_boundary
+E src/filter/size.rs:252 ensure_max_u64_does_not_overflow test:fd::filter::size::tests::ensure_max_u64_does_not_overflow
+E src/filter/time.rs:126 drop trait-impl:Drop::drop for TestTime
+E src/filter/time.rs:133 is_time_filter_applicable test:fd::filter::time::tests::is_time_filter_applicable
+E src/filter/time.rs:241 out_of_range_unix_timestamp_is_rejected test:fd::filter::time::tests::out_of_range_unix_timestamp_is_rejected
+E src/filter/time.rs:262 use_applicable_error_messages test:fd::filter::time::tests::use_applicable_error_messages
+E src/fmt/input.rs:95 dirname_root test:fd::fmt::input::path_tests::dirname_root
+E src/fmt/mod.rs:28 fmt trait-impl:Display::fmt for Token
+E src/fmt/mod.rs:219 parse_no_placeholders test:fd::fmt::fmt_tests::parse_no_placeholders
+E src/fmt/mod.rs:228 parse_only_brace_escapes test:fd::fmt::fmt_tests::parse_only_brace_escapes
+E src/fmt/mod.rs:237 all_placeholders test:fd::fmt::fmt_tests::all_placeholders
+E src/hyperlink.rs:14 fmt trait-impl:Display::fmt for PathUrl
+E src/hyperlink.rs:72 fmt trait-impl:Display::fmt for Encoded
+E src/hyperlink.rs:81 test_unicode_encoding test:fd::hyperlink::test::test_unicode_encoding
+E src/main.rs:68 main main:fd main
+E src/patterns.rs:170 empty_matches_all test:fd::patterns::empty_matches_all
+E src/regex_helper.rs:20 finish trait-impl:Visitor::finish for UppercaseVisitor
+E src/regex_helper.rs:24 visit_pre trait-impl:Visitor::visit_pre for UppercaseVisitor
+E src/regex_helper.rs:31 visit_class_set_item_pre trait-impl:Visitor::visit_class_set_item_pre for UppercaseVisitor
+E src/regex_helper.rs:91 pattern_has_uppercase_char_simple test:fd::regex_helper::pattern_has_uppercase_char_simple
+E src/regex_helper.rs:100 pattern_has_uppercase_char_advanced test:fd::regex_helper::pattern_has_uppercase_char_advanced
+E src/regex_helper.rs:108 matches_strings_with_leading_dot_simple test:fd::regex_helper::matches_strings_with_leading_dot_simple
+E src/regex_helper.rs:117 pattern_has_uppercase_char_inline_flags test:fd::regex_helper::pattern_has_uppercase_char_inline_flags
+E src/sanitize.rs:56 fmt trait-impl:Display::fmt for SanitizedStr
+E src/sanitize.rs:87 preserves_safe_content test:fd::sanitize::tests::preserves_safe_content
+E src/sanitize.rs:101 strips_osc52_clipboard_payload test:fd::sanitize::tests::strips_osc52_clipboard_payload
+E src/sanitize.rs:109 strips_cr_output_forgery test:fd::sanitize::tests::strips_cr_output_forgery
+E src/sanitize.rs:114 strips_osc8_hyperlink_injection test:fd::sanitize::tests::strips_osc8_hyperlink_injection
+E src/sanitize.rs:120 strips_del test:fd::sanitize::tests::strips_del
+E src/sanitize.rs:125 strips_bel_and_null test:fd::sanitize::tests::strips_bel_and_null
+E src/sanitize.rs:131 escape_preserves_information test:fd::sanitize::tests::escape_preserves_information
+E src/sanitize.rs:137 strips_c1_csi_and_osc_initiators test:fd::sanitize::tests::strips_c1_csi_and_osc_initiators
+E src/sanitize.rs:144 strips_bidi_overrides_and_zero_width test:fd::sanitize::tests::strips_bidi_overrides_and_zero_width
+E src/sanitize.rs:156 strips_unicode_line_separators test:fd::sanitize::tests::strips_unicode_line_separators
+E src/sanitize.rs:162 keeps_legitimate_unicode_features test:fd::sanitize::tests::keeps_legitimate_unicode_features
+E src/sanitize.rs:175 maybe_sanitize_passthrough_when_not_terminal test:fd::sanitize::tests::maybe_sanitize_passthrough_when_not_terminal
+E src/walk.rs:67 into_iter trait-impl:IntoIterator::into_iter for Batch
+E src/walk.rs:723 search_str_for_entry_with_relative_path test:fd::walk::tests::search_str_for_entry_with_relative_path
+E src/walk.rs:732 search_str_for_entry_strips_dot_prefix test:fd::walk::tests::search_str_for_entry_strips_dot_prefix
+E src/walk.rs:741 search_str_for_entry_with_absolute_path test:fd::walk::tests::search_str_for_entry_with_absolute_path
+E src/walk.rs:750 search_str_no_base_dir test:fd::walk::tests::search_str_no_base_dir
+E src/walk.rs:758 search_str_no_base_dir_with_plain_relative_path test:fd::walk::tests::search_str_no_base_dir_with_plain_relative_path
+E src/walk.rs:766 search_str_no_base_dir_with_file_in_current_dir test:fd::walk::tests::search_str_no_base_dir_with_file_in_current_dir
+E tests/tests.rs:64 test_simple test:tests::test_simple
+E tests/tests.rs:104 test_and_basic test:tests::test_and_basic
+E tests/tests.rs:131 test_and_empty_pattern test:tests::test_and_empty_pattern
+E tests/tests.rs:137 test_and_bad_pattern test:tests::test_and_bad_pattern
+E tests/tests.rs:147 test_and_pattern_starts_with_dash test:tests::test_and_pattern_starts_with_dash
+E tests/tests.rs:167 test_and_plus_extension test:tests::test_and_plus_extension
+E tests/tests.rs:200 test_and_plus_type test:tests::test_and_plus_type
+E tests/tests.rs:216 test_and_plus_glob test:tests::test_and_plus_glob
+E tests/tests.rs:223 test_and_plus_fixed_strings test:tests::test_and_plus_fixed_strings
+E tests/tests.rs:244 test_and_plus_ignore_case test:tests::test_and_plus_ignore_case
+E tests/tests.rs:255 test_and_plus_case_sensitive test:tests::test_and_plus_case_sensitive
+E tests/tests.rs:265 test_and_plus_full_path test:tests::test_and_plus_full_path
+E tests/tests.rs:295 test_empty_pattern test:tests::test_empty_pattern
+E tests/tests.rs:316 test_multi_file test:tests::test_multi_file
+E tests/tests.rs:340 test_multi_file_with_missing test:tests::test_multi_file_with_missing
+E tests/tests.rs:383 test_pattern_with_forward_slash_is_rejected test:tests::test_pattern_with_forward_slash_is_rejected
+E tests/tests.rs:410 test_pattern_with_forward_slash_allowed_with_full_path test:tests::test_pattern_with_forward_slash_allowed_with_full_path
+E tests/tests.rs:425 test_and_pattern_with_forward_slash_is_rejected test:tests::test_and_pattern_with_forward_slash_is_rejected
+E tests/tests.rs:447 test_explicit_root_path test:tests::test_explicit_root_path
+E tests/tests.rs:488 test_single_dash_root_path test:tests::test_single_dash_root_path
+E tests/tests.rs:496 test_regex_searches test:tests::test_regex_searches
+E tests/tests.rs:517 test_smart_case test:tests::test_smart_case
+E tests/tests.rs:540 test_smart_case_inline_flags_and_patterns test:tests::test_smart_case_inline_flags_and_patterns
+E tests/tests.rs:558 test_case_sensitive test:tests::test_case_sensitive
+E tests/tests.rs:573 test_case_insensitive test:tests::test_case_insensitive
+E tests/tests.rs:591 test_glob_searches test:tests::test_glob_searches
+E tests/tests.rs:620 test_full_path_glob_searches test:tests::test_full_path_glob_searches
+E tests/tests.rs:642 test_smart_case_glob_searches test:tests::test_smart_case_glob_searches
+E tests/tests.rs:657 test_case_sensitive_glob_searches test:tests::test_case_sensitive_glob_searches
+E tests/tests.rs:665 test_glob_searches_with_extension test:tests::test_glob_searches_with_extension
+E tests/tests.rs:676 test_regex_overrides_glob test:tests::test_regex_overrides_glob
+E tests/tests.rs:684 test_full_path test:tests::test_full_path
+E tests/tests.rs:699 test_hidden test:tests::test_hidden
+E tests/tests.rs:738 test_no_ignore test:tests::test_no_ignore
+E tests/tests.rs:769 test_gitignore_and_fdignore test:tests::test_gitignore_and_fdignore
+E tests/tests.rs:807 test_no_ignore_parent test:tests::test_no_ignore_parent
+E tests/tests.rs:839 test_no_ignore_parent_inner_git test:tests::test_no_ignore_parent_inner_git
+E tests/tests.rs:879 test_custom_ignore_precedence test:tests::test_custom_ignore_precedence
+E tests/tests.rs:905 test_respect_ignore_files test:tests::test_respect_ignore_files
+E tests/tests.rs:961 test_no_ignore_vcs test:tests::test_no_ignore_vcs
+E tests/tests.rs:978 test_no_ignore_vcs_child_dir test:tests::test_no_ignore_vcs_child_dir
+E tests/tests.rs:994 test_custom_ignore_files test:tests::test_custom_ignore_files
+E tests/tests.rs:1013 test_no_ignore_aliases test:tests::test_no_ignore_aliases
+E tests/tests.rs:1032 test_global_ignore test:tests::test_global_ignore
+E tests/tests.rs:1073 test_follow test:tests::test_follow
+E tests/tests.rs:1091 test_file_system_boundaries test:tests::test_file_system_boundaries
+E tests/tests.rs:1129 test_follow_broken_symlink test:tests::test_follow_broken_symlink
+E tests/tests.rs:1156 test_print0 test:tests::test_print0
+E tests/tests.rs:1172 test_max_depth test:tests::test_max_depth
+E tests/tests.rs:1209 test_min_depth test:tests::test_min_depth
+E tests/tests.rs:1233 test_min_depth_broken_symlink test:tests::test_min_depth_broken_symlink
+E tests/tests.rs:1271 test_min_depth_broken_symlink_absolute_path test:tests::test_min_depth_broken_symlink_absolute_path
+E tests/tests.rs:1314 test_min_depth_broken_symlink_overlapping_roots test:tests::test_min_depth_broken_symlink_overlapping_roots
+E tests/tests.rs:1357 test_max_depth_broken_symlink test:tests::test_max_depth_broken_symlink
+E tests/tests.rs:1396 test_exact_depth_broken_symlink test:tests::test_exact_depth_broken_symlink
+E tests/tests.rs:1431 test_exact_depth test:tests::test_exact_depth
+E tests/tests.rs:1444 test_prune test:tests::test_prune
+E tests/tests.rs:1478 test_absolute_path test:tests::test_absolute_path
+E tests/tests.rs:1515 test_implicit_absolute_path test:tests::test_implicit_absolute_path
+E tests/tests.rs:1534 test_normalized_absolute_path test:tests::test_normalized_absolute_path
+E tests/tests.rs:1554 test_type test:tests::test_type
+E tests/tests.rs:1592 test_type_executable test:tests::test_type_executable
+E tests/tests.rs:1634 test_type_empty test:tests::test_type_empty
+E tests/tests.rs:1664 test_type_executable_combined_with_symlink test:tests::test_type_executable_combined_with_symlink
+E tests/tests.rs:1706 test_type_empty_combined_with_symlink test:tests::test_type_empty_combined_with_symlink
+E tests/tests.rs:1736 test_extension test:tests::test_extension
+E tests/tests.rs:1793 test_no_extension test:tests::test_no_extension
+E tests/tests.rs:1821 test_symlink_as_root test:tests::test_symlink_as_root
+E tests/tests.rs:1862 test_symlink_and_absolute_path test:tests::test_symlink_and_absolute_path
+E tests/tests.rs:1883 test_symlink_as_absolute_root test:tests::test_symlink_as_absolute_root
+E tests/tests.rs:1900 test_symlink_and_full_path test:tests::test_symlink_and_full_path
+E tests/tests.rs:1925 test_symlink_and_full_path_abs_path test:tests::test_symlink_and_full_path_abs_path
+E tests/tests.rs:1945 test_excludes test:tests::test_excludes
+E tests/tests.rs:1994 format test:tests::format
+E tests/tests.rs:2066 test_exec test:tests::test_exec
+E tests/tests.rs:2149 test_exec_no_extension_placeholder_keeps_dash_prefix test:tests::test_exec_no_extension_placeholder_keeps_dash_prefix
+E tests/tests.rs:2161 test_exec_multi test:tests::test_exec_multi
+E tests/tests.rs:2221 test_exec_nulls test:tests::test_exec_nulls
+E tests/tests.rs:2235 test_exec_batch test:tests::test_exec_batch
+E tests/tests.rs:2312 test_exec_batch_multi test:tests::test_exec_batch_multi
+E tests/tests.rs:2380 test_exec_batch_with_limit test:tests::test_exec_batch_with_limit
+E tests/tests.rs:2418 test_exec_with_separator test:tests::test_exec_with_separator
+E tests/tests.rs:2502 test_quiet test:tests::test_quiet
+E tests/tests.rs:2515 test_fixed_strings test:tests::test_fixed_strings
+E tests/tests.rs:2551 test_exact_literal_nonsubstring test:tests::test_exact_literal_nonsubstring
+E tests/tests.rs:2589 test_invalid_utf8 test:tests::test_invalid_utf8
+E tests/tests.rs:2613 test_size test:tests::test_size
+E tests/tests.rs:2711 test_modified_relative test:tests::test_modified_relative
+E tests/tests.rs:2754 test_modified_absolute test:tests::test_modified_absolute
+E tests/tests.rs:2772 test_owner_ignore_all test:tests::test_owner_ignore_all
+E tests/tests.rs:2780 test_owner_current_user test:tests::test_owner_current_user
+E tests/tests.rs:2791 test_owner_current_group test:tests::test_owner_current_group
+E tests/tests.rs:2802 test_owner_root test:tests::test_owner_root
+E tests/tests.rs:2815 test_custom_path_separator test:tests::test_custom_path_separator
+E tests/tests.rs:2870 test_base_directory test:tests::test_base_directory
+E tests/tests.rs:2919 test_max_results test:tests::test_max_results
+E tests/tests.rs:2962 test_exec_invalid_utf8 test:tests::test_exec_invalid_utf8
+E tests/tests.rs:3008 test_format_invalid_utf8 test:tests::test_format_invalid_utf8
+E tests/tests.rs:3054 test_list_details test:tests::test_list_details
+E tests/tests.rs:3076 test_single_and_multithreaded_execution test:tests::test_single_and_multithreaded_execution
+E tests/tests.rs:3085 test_number_parsing_errors test:tests::test_number_parsing_errors
+E tests/tests.rs:3155 test_error_if_hidden_not_set_and_pattern_starts_with_dot test:tests::test_error_if_hidden_not_set_and_pattern_starts_with_dot
+E tests/tests.rs:3167 test_strip_cwd_prefix_search_paths test:tests::test_strip_cwd_prefix_search_paths
+E tests/tests.rs:3218 test_strip_cwd_prefix test:tests::test_strip_cwd_prefix
+E tests/tests.rs:3241 test_invalid_cwd test:tests::test_invalid_cwd
+E tests/tests.rs:3262 test_git_dir test:tests::test_git_dir
+E tests/tests.rs:3302 test_gitignore_parent test:tests::test_gitignore_parent
+E tests/tests.rs:3315 test_hyperlink test:tests::test_hyperlink
+E tests/tests.rs:3333 test_ignore_contain test:tests::test_ignore_contain
+E tests/tests.rs:3359 test_ignore_contain_precedence_over_depth_check test:tests::test_ignore_contain_precedence_over_depth_check
+E tests/tests.rs:3377 test_ignore_contain_precedence_over_root_check test:tests::test_ignore_contain_precedence_over_root_check
+E tests/tests.rs:3389 test_sanitize_exec_error_msg test:tests::test_sanitize_exec_error_msg
+E tests/tests.rs:3402 test_sanitize_recursive_link_msg test:tests::test_sanitize_recursive_link_msg
+E tests/tests.rs:3414 test_size_symlinks test:tests::test_size_symlinks
+TIMING {"queriesMs":19139,"entryMs":21019,"totalMs":40158}
+Done
+# WALL 40.331107751 s  EXIT 0

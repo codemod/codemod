@@ -1,0 +1,12 @@
+{"lang":"typescript","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"source/core/Ky.ts","line":1110,"name":"#retryFromError"},
+{"id":"q2","api":"callees","file":"source/core/Ky.ts","line":1102,"name":"#retry"},
+{"id":"q3","api":"refs","file":"source/utils/normalize.ts","line":31,"name":"normalizeRetryOptions"},
+{"id":"q4","api":"def","file":"source/core/Ky.ts","line":623,"name":"normalizeRetryOptions"},
+{"id":"q5","api":"entry","file":"source/index.ts","line":33,"name":"createInstance"},
+{"id":"q6","api":"entry","file":"source/utils/merge.ts","line":53,"name":"replaceOption"},
+{"id":"q7","api":"sources","file":"source/core/Ky.ts","line":1122,"name":"retryDelay"},
+{"id":"q8","api":"reach","file":"source/core/Ky.ts","line":1113,"name":"retryDelay"},
+{"id":"q9","api":"callers","file":"source/utils/normalize.ts","line":31,"name":"normalizeRetryOptions"},
+{"id":"q10","api":"def","file":"source/core/Ky.ts","line":658,"name":"HTTPError","nth":1}
+]}

@@ -1,0 +1,89 @@
+{
+"lang": "python",
+"entry": true,
+"queries": [
+{
+"id": "q1",
+"api": "callees",
+"file": "src/flask/app.py",
+"line": 1023,
+"name": "full_dispatch_request"
+},
+{
+"id": "q2",
+"api": "callers",
+"file": "src/flask/app.py",
+"line": 1145,
+"name": "url_for"
+},
+{
+"id": "q3",
+"api": "refs",
+"file": "src/flask/globals.py",
+"line": 44,
+"name": "current_app"
+},
+{
+"id": "q4",
+"api": "def",
+"file": "examples/tutorial/flaskr/auth.py",
+"line": 56,
+"name": "get_db"
+},
+{
+"id": "q5",
+"api": "entry",
+"file": "src/flask/helpers.py",
+"line": 200,
+"name": "url_for"
+},
+{
+"id": "q6",
+"api": "entry",
+"file": "examples/tutorial/flaskr/auth.py",
+"line": 47,
+"name": "register"
+},
+{
+"id": "q7",
+"api": "reach",
+"file": "examples/tutorial/flaskr/auth.py",
+"line": 54,
+"expr": "request.form[\"username\"]"
+},
+{
+"id": "q8",
+"api": "sources",
+"file": "examples/tutorial/flaskr/auth.py",
+"line": 68,
+"name": "password"
+},
+{
+"id": "q9",
+"api": "callers",
+"file": "src/flask/app.py",
+"line": 1267,
+"name": "make_response"
+},
+{
+"id": "q10",
+"api": "def",
+"file": "examples/tutorial/flaskr/auth.py",
+"line": 53,
+"name": "request"
+}
+],
+"join": {
+"from": {
+"find": "$A.register_blueprint($B)",
+"on": "$B"
+},
+"to": {
+"find": "$B = Blueprint($$$)",
+"on": "$B"
+},
+"meta": {
+"via": "blueprint"
+}
+}
+}

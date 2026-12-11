@@ -1,0 +1,1 @@
+{"name":"lib","type":"module","exports":{"./utils/*":"./dist/utils/*.js","./x":"./dist/x.js"}}

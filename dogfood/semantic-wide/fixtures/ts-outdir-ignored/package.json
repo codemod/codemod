@@ -1,0 +1,1 @@
+{"name":"lib","type":"module","exports":{"types":"./distribution/index.d.ts","default":"./distribution/index.js"}}

@@ -1,0 +1,13 @@
+{"lang":"rust","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"axum/src/routing/mod.rs","line":166,"name":"into_inner"},
+{"id":"q2","api":"callees","file":"axum/src/routing/mod.rs","line":179,"name":"route"},
+{"id":"q3","api":"refs","file":"axum/src/routing/mod.rs","line":629,"name":"into_make_service"},
+{"id":"q4","api":"def","file":"axum/src/lib.rs","line":600,"name":"serve","nth":1},
+{"id":"q5","api":"entry","file":"tower-serve/src/serve.rs","line":108,"name":"serve"},
+{"id":"q6","api":"entry","file":"axum/src/routing/mod.rs","line":166,"name":"into_inner"},
+{"id":"q7","api":"uses","file":"axum/src/routing/mod.rs","line":179,"name":"path"},
+{"id":"q8","api":"callers","file":"axum/src/routing/path_router.rs","line":35,"name":"route"},
+{"id":"q9","api":"def","file":"axum/src/routing/tests/mod.rs","line":64,"name":"get"},
+{"id":"q10","api":"def","file":"axum/src/routing/tests/mod.rs","line":64,"name":"root"}
+],
+"join":{"from":{"find":"get($H)","on":"$H"},"to":{"find":{"rule":{"kind":"function_item","has":{"field":"name","pattern":"$H"}}},"on":"$H"},"meta":{"via":"route"}}}

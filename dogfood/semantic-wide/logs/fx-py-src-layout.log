@@ -1,0 +1,13 @@
+# 2026-12-11T21:57:18Z codemod 2.2.0 target=/home/user/wide/out/fixtures/py-src-layout commit=
+Run 2979c797-d55b-486e-98ac-1f8d21a4d87f
+▸ point queries
+Experimental: symbols(lang).references may change in a minor release.
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"refs","at":"src/pkg/util.py:1 helper","node":"src/pkg/util.py:1:5 <identifier>","count":2,"ans":["src/pkg/util.py:1:5 helper","src/pkg/__init__.py:1:19 helper"],"ms":4}
+Q {"id":"q2","api":"def","at":"tests/test_util.py:6 helper","node":"tests/test_util.py:6:12 <identifier>","ans":["src/pkg/util.py:1:5 kind=external name=src/pkg/util.py:1:5 helper export=helper | helper"],"ms":2}
+Q {"id":"q3","api":"def","at":"tests/test_util.py:7 helper","node":"tests/test_util.py:7:21 <identifier>","ans":[],"ms":0}
+Q {"id":"q4","api":"refs","at":"tests/test_util.py:6 helper","node":"tests/test_util.py:6:12 <identifier>","count":1,"ans":["tests/test_util.py:6:12 helper"],"ms":1}
+TIMING {"queriesMs":39,"entryMs":0,"totalMs":39}
+Done
+# WALL .057425630 s  EXIT 0

@@ -1,0 +1,87 @@
+# 2026-12-11T21:36:48Z codemod 2.2.0 target=/home/user/wide/targets/requests commit=76dfda3dbbe33933fa68700320ad889a3b97aa6a
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/requests --param spec=@specs/requests.json --no-interactive --allow-dirty --disable-analytics
+Run 7de24d13-c759-436c-a065-8ea1ce5d6eb3
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (0.2s)
+Q {"id":"q1","api":"refs","at":"src/requests/utils.py:231 get_netrc_auth","node":"src/requests/utils.py:231:5 <identifier>","count":4,"ans":["src/requests/utils.py:231:5 get_netrc_auth","src/requests/sessions.py:53:5 get_netrc_auth","src/requests/sessions.py:330:20 get_netrc_auth","src/requests/sessions.py:538:20 get_netrc_auth"],"ms":78}
+Q {"id":"q10","api":"callers","at":"src/requests/sessions.py:76 merge_setting","node":"src/requests/sessions.py:76:5 <identifier>","fn":"src/requests/sessions.py:76:1 merge_setting","count":8,"ans":["direct merge_hooks @src/requests/sessions.py:108:1 site=src/requests/sessions.py:124:12 merge_setting(request_hooks, session_hooks, dict_class)","direct prepare_request @src/requests/sessions.py:511:5 site=src/requests/sessions.py:547:21 merge_setting( request.headers, self.headers, dict_class=CaseInsensiti","direct prepare_request @src/requests/sessions.py:511:5 site=src/requests/sessions.py:550:20 merge_setting(request.params, self.params)","direct prepare_request @src/requests/sessions.py:511:5 site=src/requests/sessions.py:551:18 merge_setting(auth, self.auth)","direct merge_environment_settings @src/requests/sessions.py:831:5 site=src/requests/sessions.py:863:19 merge_setting(proxies, self.proxies)","direct merge_environment_settings @src/requests/sessions.py:831:5 site=src/requests/sessions.py:864:18 merge_setting(stream, self.stream)","direct merge_environment_settings @src/requests/sessions.py:831:5 site=src/requests/sessions.py:865:18 merge_setting(verify, self.verify)","direct merge_environment_settings @src/requests/sessions.py:831:5 site=src/requests/sessions.py:866:16 merge_setting(cert, self.cert)"],"ms":2}
+Q {"id":"q2","api":"def","at":"src/requests/sessions.py:863 merge_setting","node":"src/requests/sessions.py:863:19 <identifier>","ans":["src/requests/sessions.py:76:5 kind=local name=src/requests/sessions.py:76:5 merge_setting export=null | merge_setting"],"ms":74}
+Q {"id":"q3","api":"callers","at":"src/requests/api.py:24 request","node":"src/requests/api.py:24:5 <identifier>","fn":"src/requests/api.py:24:1 request","count":9,"ans":["direct get @src/requests/api.py:74:1 site=src/requests/api.py:87:12 request(\"get\", url, params=params, **kwargs)","direct options @src/requests/api.py:90:1 site=src/requests/api.py:99:12 request(\"options\", url, **kwargs)","direct head @src/requests/api.py:102:1 site=src/requests/api.py:114:12 request(\"head\", url, **kwargs)","direct post @src/requests/api.py:117:1 site=src/requests/api.py:134:12 request(\"post\", url, data=data, json=json, **kwargs)","direct put @src/requests/api.py:137:1 site=src/requests/api.py:151:12 request(\"put\", url, data=data, **kwargs)","direct patch @src/requests/api.py:154:1 site=src/requests/api.py:168:12 request(\"patch\", url, data=data, **kwargs)","direct delete @src/requests/api.py:171:1 site=src/requests/api.py:180:12 request(\"delete\", url, **kwargs)","method test_unicode_method_name @tests/test_requests.py:1148:5 site=tests/test_requests.py:1151:17 requests.request( method=\"POST\", url=httpbin(\"post\"), files=files, )","method test_encoded_methods @tests/test_requests.py:2599:5 site=tests/test_requests.py:2601:13 requests.request(b\"GET\", httpbin(\"get\"))"],"ms":101}
+Q {"id":"q4","api":"callees","at":"src/requests/sessions.py:557 request","node":"src/requests/sessions.py:557:9 <identifier>","fn":"src/requests/sessions.py:557:5 request","count":5,"ans":["method prepare_request @src/requests/sessions.py:511:5 site=src/requests/sessions.py:635:16 self.prepare_request(req)","method merge_environment_settings @src/requests/sessions.py:831:5 site=src/requests/sessions.py:641:20 self.merge_environment_settings( prep.url, proxies, stream, verify, ce","method send @src/requests/sessions.py:752:5 site=src/requests/sessions.py:651:16 self.send(prep, **send_kwargs)","constructor __init__ @src/requests/models.py:323:5 site=src/requests/sessions.py:623:15 Request( method=method.upper(), url=url, headers=headers, files=files,","direct is_prepared @src/requests/_types.py:47:1 site=src/requests/sessions.py:637:16 _is_prepared(prep)"],"ms":8}
+Q {"id":"q5","api":"entry","at":"src/requests/api.py:74 get","node":"src/requests/api.py:74:5 <identifier>","fn":"src/requests/api.py:74:1 get","ans":null,"ms":0}
+Q {"id":"q6","api":"entry","at":"src/requests/sessions.py:908 session","node":"src/requests/sessions.py:908:5 <identifier>","fn":"src/requests/sessions.py:908:1 session","ans":null,"ms":17}
+Q {"id":"q7","api":"def","at":"src/requests/sessions.py:330 get_netrc_auth","node":"src/requests/sessions.py:330:20 <identifier>","ans":["src/requests/utils.py:231:5 kind=external name=src/requests/utils.py:231:5 get_netrc_auth export=null | get_netrc_auth"],"ms":5}
+Q {"id":"q8","api":"sources","at":"src/requests/sessions.py:865 verify","node":"src/requests/sessions.py:865:32 <identifier>","ans":["parameter/read/boundary name=verify i=4 src/requests/sessions.py:836:9 verify"],"ms":2}
+Q {"id":"q9","api":"reach","at":"src/requests/sessions.py:857 os.environ.get(\"REQUESTS_CA_BUNDLE\")","node":"src/requests/sessions.py:857:21 <call>","count":48,"ans":["call/argument src/requests/sessions.py:865:18 merge_setting(verify, self.verify)","function/return src/requests/sessions.py:76:1 def merge_setting( request_setting: Any, session_setting: Any, dict_cl","call/argument src/requests/sessions.py:92:50 isinstance(request_setting, Mapping)","call/argument src/requests/sessions.py:97:27 to_key_val_list(request_setting)","call/argument src/requests/sessions.py:97:5 merged_setting.update(to_key_val_list(request_setting))","function/return src/requests/sessions.py:831:5 def merge_environment_settings( self, url: str, proxies: dict[str, str","call/return src/requests/sessions.py:641:20 self.merge_environment_settings( prep.url, proxies, stream, verify, ce","call/argument src/requests/utils.py:398:8 isinstance(value, (str, bytes, bool, int))","call/argument src/requests/utils.py:401:8 isinstance(value, _SupportsItems)","call/argument src/requests/utils.py:404:12 list(value)","call/argument src/requests/utils.py:402:16 list(value.items())","function/return src/requests/utils.py:376:1 def to_key_val_list( value: _t.SupportsItems[_KT, _VT] | Iterable[tupl","call/argument src/requests/sessions.py:650:9 send_kwargs.update(settings)"],"ms":9}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":1,"byKind":{"main":1},"ms":37}
+E src/requests/help.py:126 main main:python -m requests.help
+▸ join
+✓ join (0.1s)
+JOIN {"from":146,"edges":146,"ms":53}
+J tests/test_lowlevel.py:290 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:125 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:130 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:135 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:139 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:196 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:205 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:214 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:220 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:228 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:239 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:251 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:262 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:277 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:284 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:292 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:299 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:306 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:313 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:320 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:337 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:360 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:368 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:376 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:384 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:390 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:396 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:406 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:411 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:417 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:425 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:431 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:442 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:450 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:482 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:488 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:496 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:504 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:525 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:531 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:535 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:539 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:563 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:604 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:604 identifier -> tests/conftest.py:40 function_definition def httpbin_secure(httpbin_secure): return prepare
+J tests/test_requests.py:617 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:624 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:632 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:641 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:647 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:653 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:683 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:718 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:748 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:765 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:775 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:783 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:794 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:810 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+J tests/test_requests.py:818 identifier -> tests/conftest.py:35 function_definition def httpbin(httpbin): return prepare_url(httpbin)
+TIMING {"queriesMs":194,"entryMs":45,"totalMs":297}
+Done
+# WALL .318427017 s  EXIT 0

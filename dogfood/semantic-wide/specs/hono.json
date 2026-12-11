@@ -1,0 +1,92 @@
+{
+ "lang": "typescript",
+ "entry": true,
+ "queries": [
+  {
+   "id": "q1",
+   "api": "callers",
+   "file": "src/hono-base.ts",
+   "line": 335,
+   "name": "#handleError"
+  },
+  {
+   "id": "q2",
+   "api": "callees",
+   "file": "src/hono-base.ts",
+   "line": 341,
+   "name": "#dispatch"
+  },
+  {
+   "id": "q3",
+   "api": "refs",
+   "file": "src/utils/url.ts",
+   "line": 109,
+   "name": "getPath"
+  },
+  {
+   "id": "q4",
+   "api": "def",
+   "file": "src/hono-base.ts",
+   "line": 181,
+   "name": "getPath",
+   "nth": 2
+  },
+  {
+   "id": "q5",
+   "api": "entry",
+   "file": "src/middleware/basic-auth/index.ts",
+   "line": 82,
+   "name": "basicAuth"
+  },
+  {
+   "id": "q6",
+   "api": "entry",
+   "file": "src/utils/url.ts",
+   "line": 109,
+   "name": "getPath"
+  },
+  {
+   "id": "q7",
+   "api": "reach",
+   "file": "src/middleware/basic-auth/index.ts",
+   "line": 114,
+   "name": "requestUser"
+  },
+  {
+   "id": "q8",
+   "api": "sources",
+   "file": "src/hono-base.ts",
+   "line": 354,
+   "name": "path"
+  },
+  {
+   "id": "q9",
+   "api": "callers",
+   "file": "src/middleware/basic-auth/index.ts",
+   "line": 82,
+   "name": "basicAuth"
+  },
+  {
+   "id": "q10",
+   "api": "def",
+   "file": "src/middleware/basic-auth/index.ts",
+   "line": 114,
+   "name": "auth"
+  }
+ ],
+ "join": {
+  "from": {
+   "find": "c.set($K, $$$V)",
+   "anchor": "function",
+   "on": "$K"
+  },
+  "to": {
+   "find": "c.get($K)",
+   "on": "$K"
+  },
+  "by": "text",
+  "meta": {
+   "via": "context-var"
+  }
+ }
+}

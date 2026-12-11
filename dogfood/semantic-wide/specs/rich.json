@@ -1,0 +1,120 @@
+{
+ "lang": "python",
+ "entry": true,
+ "queries": [
+  {
+   "id": "q1",
+   "api": "callers",
+   "file": "rich/console.py",
+   "line": 2126,
+   "name": "_render_buffer"
+  },
+  {
+   "id": "q2",
+   "api": "callees",
+   "file": "rich/__init__.py",
+   "line": 53,
+   "name": "print"
+  },
+  {
+   "id": "q3",
+   "api": "refs",
+   "file": "rich/cells.py",
+   "line": 98,
+   "name": "cell_len"
+  },
+  {
+   "id": "q4",
+   "api": "def",
+   "file": "rich/console.py",
+   "line": 283,
+   "name": "Segment"
+  },
+  {
+   "id": "q5",
+   "api": "entry",
+   "file": "rich/__init__.py",
+   "line": 53,
+   "name": "print"
+  },
+  {
+   "id": "q6",
+   "api": "entry",
+   "file": "rich/cells.py",
+   "line": 98,
+   "name": "cell_len"
+  },
+  {
+   "id": "q7",
+   "api": "reach",
+   "file": "rich/console.py",
+   "line": 1024,
+   "expr": "self._environ.get(\"COLUMNS\")"
+  },
+  {
+   "id": "q8",
+   "api": "sources",
+   "file": "rich/console.py",
+   "line": 688,
+   "name": "width"
+  },
+  {
+   "id": "q9",
+   "api": "uses",
+   "file": "rich/__init__.py",
+   "line": 73,
+   "name": "write_console"
+  },
+  {
+   "id": "q10",
+   "api": "callers",
+   "file": "rich/__init__.py",
+   "line": 23,
+   "name": "get_console"
+  }
+ ],
+ "join": {
+  "from": {
+   "find": {
+    "rule": {
+     "kind": "identifier",
+     "pattern": "$F",
+     "inside": {
+      "kind": "parameters",
+      "inside": {
+       "kind": "function_definition",
+       "has": {
+        "field": "name",
+        "regex": "^test_"
+       }
+      }
+     }
+    }
+   },
+   "on": "$F"
+  },
+  "to": {
+   "find": {
+    "rule": {
+     "kind": "function_definition",
+     "has": {
+      "field": "name",
+      "pattern": "$F"
+     },
+     "inside": {
+      "kind": "decorated_definition",
+      "has": {
+       "kind": "decorator",
+       "regex": "pytest\\.fixture"
+      }
+     }
+    }
+   },
+   "on": "$F"
+  },
+  "by": "text",
+  "meta": {
+   "via": "fixture"
+  }
+ }
+}

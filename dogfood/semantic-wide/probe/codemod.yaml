@@ -1,0 +1,18 @@
+schema_version: "1.0"
+engine: "2.2"
+name: "semantic-probe"
+version: "0.1.0"
+description: "Dogfood codemod/semantic: answer a list of point queries for hand-checking"
+author: "Dev Agrawal <devagrawal09@gmail.com>"
+license: "MIT"
+targets:
+  languages: ["typescript", "tsx", "python", "rust"]
+keywords: ["dogfood"]
+registry:
+  access: "public"
+  visibility: "public"
+capabilities: []
+workflows:
+  - name: main
+    default: true
+    path: src/workflow.ts

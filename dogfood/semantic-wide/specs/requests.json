@@ -1,0 +1,121 @@
+{
+"lang": "python",
+"entry": true,
+"queries": [
+{
+"id": "q1",
+"api": "refs",
+"file": "src/requests/utils.py",
+"line": 231,
+"name": "get_netrc_auth"
+},
+{
+"id": "q2",
+"api": "def",
+"file": "src/requests/sessions.py",
+"line": 863,
+"name": "merge_setting"
+},
+{
+"id": "q3",
+"api": "callers",
+"file": "src/requests/api.py",
+"line": 24,
+"name": "request"
+},
+{
+"id": "q4",
+"api": "callees",
+"file": "src/requests/sessions.py",
+"line": 557,
+"name": "request"
+},
+{
+"id": "q5",
+"api": "entry",
+"file": "src/requests/api.py",
+"line": 74,
+"name": "get"
+},
+{
+"id": "q6",
+"api": "entry",
+"file": "src/requests/sessions.py",
+"line": 908,
+"name": "session"
+},
+{
+"id": "q7",
+"api": "def",
+"file": "src/requests/sessions.py",
+"line": 330,
+"name": "get_netrc_auth"
+},
+{
+"id": "q8",
+"api": "sources",
+"file": "src/requests/sessions.py",
+"line": 865,
+"name": "verify",
+"nth": 1
+},
+{
+"id": "q9",
+"api": "reach",
+"file": "src/requests/sessions.py",
+"line": 857,
+"expr": "os.environ.get(\"REQUESTS_CA_BUNDLE\")"
+},
+{
+"id": "q10",
+"api": "callers",
+"file": "src/requests/sessions.py",
+"line": 76,
+"name": "merge_setting"
+}
+],
+"join": {
+"from": {
+"find": {
+"rule": {
+"kind": "identifier",
+"pattern": "$F",
+"inside": {
+"kind": "parameters",
+"inside": {
+"kind": "function_definition",
+"has": {
+"field": "name",
+"regex": "^test_"
+}
+}
+}
+}
+},
+"on": "$F"
+},
+"to": {
+"find": {
+"rule": {
+"kind": "function_definition",
+"has": {
+"field": "name",
+"pattern": "$F"
+},
+"inside": {
+"kind": "decorated_definition",
+"has": {
+"kind": "decorator",
+"regex": "pytest\\.fixture"
+}
+}
+}
+},
+"on": "$F"
+},
+"by": "text",
+"meta": {
+"via": "fixture"
+}
+}
+}

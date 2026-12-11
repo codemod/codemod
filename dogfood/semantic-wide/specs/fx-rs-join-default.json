@@ -1,0 +1,1 @@
+{"lang":"rust","queries":[{"id":"q1","api":"def","file":"src/a.rs","line":8,"name":"handler"}],"join":{"from":{"find":"get($H)","on":"$H"},"to":{"find":{"rule":{"kind":"function_item","has":{"field":"name","pattern":"$H"}}},"on":"$H"},"meta":{"via":"route"}}}

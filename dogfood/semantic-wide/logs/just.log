@@ -1,0 +1,423 @@
+# 2026-12-11T21:39:42Z codemod 2.2.0 target=/home/user/wide/targets/just commit=c03e6340d3f31a789d3a7d7beb68a28130a35c26
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/just --param spec=@specs/just.json --no-interactive --allow-dirty --disable-analytics
+Run ecbf343f-631f-4a3e-a73f-156f60ab460c
+▸ point queries
+Experimental: symbols(lang).references may change in a minor release.
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (27.0s)
+Q {"id":"q1","api":"callers","at":"src/run.rs:5 run","node":"src/run.rs:5:8 <identifier>","fn":"src/run.rs:5:1 run","count":3,"ans":["direct main @src/main.rs:8:1 site=src/main.rs:23:22 just::run(env::args_os())","direct run_can_be_called_more_than_once @src/run.rs:47:3 site=src/run.rs:51:5 run([\"just\", &search_directory].iter())","direct run_can_be_called_more_than_once @src/run.rs:47:3 site=src/run.rs:52:5 run([\"just\", &search_directory].iter())"],"ms":23902}
+Q {"id":"q10","api":"callers","at":"src/function.rs:313 env","node":"src/function.rs:313:4 <identifier>","fn":"src/function.rs:313:1 env","count":2,"ans":["direct env_var @src/function.rs:346:1 site=src/function.rs:347:3 env(context, keys, None)","direct env_var_or_default @src/function.rs:350:1 site=src/function.rs:351:3 env(context, keys, Some(default))"],"ms":2}
+Q {"id":"q2","api":"callees","at":"src/main.rs:8 main","node":"src/main.rs:8:4 <identifier>","fn":"src/main.rs:8:1 main","count":2,"ans":["callback |value| value == \"bash\" @src/main.rs:9:47 site=src/main.rs:9:6 env::var_os(\"JUST_COMPLETE\").is_some_and(|value| value == \"bash\")","direct run @src/run.rs:5:1 site=src/main.rs:23:22 just::run(env::args_os())"],"ms":19816}
+Q {"id":"q3","api":"refs","at":"src/function.rs:346 env_var","node":"src/function.rs:346:4 <identifier>","count":1,"ans":["src/function.rs:88:29 env_var"],"ms":6159}
+Q {"id":"q4","api":"def","at":"src/main.rs:23 run","node":"src/main.rs:23:28 <identifier>","ans":["src/run.rs:5:8 kind=external name=src/run.rs:5:8 run export=null | run"],"ms":1}
+Q {"id":"q5","api":"entry","at":"src/main.rs:8 main","node":"src/main.rs:8:4 <identifier>","fn":"src/main.rs:8:1 main","ans":[{"kind":"main","label":"just main"}],"ms":3778}
+Q {"id":"q6","api":"entry","at":"src/run.rs:5 run","node":"src/run.rs:5:8 <identifier>","fn":"src/run.rs:5:1 run","ans":[{"kind":"export","label":"just::run"}],"ms":38}
+Q {"id":"q7","api":"reach","at":"src/main.rs:9 env::var_os(\"JUST_COMPLETE\")","node":"src/main.rs:9:6 <call_expression>","count":4,"ans":["call/argument src/main.rs:9:6 env::var_os(\"JUST_COMPLETE\").is_some_and(|value| value == \"bash\")"],"ms":0}
+Q {"id":"q8","api":"sources","at":"src/run.rs:14 config","node":"src/run.rs:14:7 <identifier>","ans":["call/assign/boundary name=Config::from_arguments(arguments).map_err src/run.rs:14:16 Config::from_arguments(arguments).map_err(Error::from)"],"ms":0}
+Q {"id":"q9","api":"callers","at":"src/function.rs:346 env_var","node":"src/function.rs:346:4 <identifier>","fn":"src/function.rs:346:1 env_var","count":0,"ans":[],"ms":17741}
+▸ entry points
+✓ entry points (35.2s)
+ENTRY {"size":2166,"byKind":{"main":4,"trait-impl":100,"test":2060,"export":2},"ms":32143}
+E build.rs:1 main main:build_script_build main
+E crates/action-versions/src/main.rs:150 main main:action_versions main
+E crates/generate-book/src/main.rs:98 main main:generate_book main
+E src/alias.rs:41 fmt trait-impl:Display::fmt for Alias
+E src/alias.rs:47 fmt trait-impl:Display::fmt for Alias
+E src/assignment.rs:7 fmt trait-impl:Display::fmt for Binding
+E src/attribute.rs:504 fmt trait-impl:Display::fmt for Attribute
+E src/attribute.rs:659 name test:just::attribute::tests::name
+E src/attribute_set.rs:120 eq trait-impl:PartialEq::eq for AttributeSet
+E src/attribute_set.rs:126 serialize trait-impl:Serialize::serialize for AttributeSet
+E src/attribute_set.rs:135 from_iter trait-impl:FromIterator::from_iter for AttributeSet
+E src/attribute_set.rs:145 into_iter trait-impl:IntoIterator::into_iter
+E src/attribute_set.rs:155 into_iter trait-impl:IntoIterator::into_iter for AttributeSet
+E src/clean.rs:46 empty_path_maps_to_current_dir test:just::clean::tests::empty_path_maps_to_current_dir
+E src/clean.rs:51 single_current_dir_is_preserved test:just::clean::tests::single_current_dir_is_preserved
+E src/clean.rs:56 multiple_current_dirs_are_collapsed test:just::clean::tests::multiple_current_dirs_are_collapsed
+E src/clean.rs:61 leading_parent_dir_is_preserved test:just::clean::tests::leading_parent_dir_is_preserved
+E src/clean.rs:66 multiple_parent_dirs_are_preserved test:just::clean::tests::multiple_parent_dirs_are_preserved
+E src/clean.rs:71 trailing_slash_is_removed test:just::clean::tests::trailing_slash_is_removed
+E src/clean.rs:76 leading_current_dir_is_removed test:just::clean::tests::leading_current_dir_is_removed
+E src/clean.rs:81 trailing_parent_dir_after_current_dir_is_preserved test:just::clean::tests::trailing_parent_dir_after_current_dir_is_preserved
+E src/clean.rs:86 trailing_current_dir_is_removed test:just::clean::tests::trailing_current_dir_is_removed
+E src/clean.rs:91 intermediate_current_dir_is_removed test:just::clean::tests::intermediate_current_dir_is_removed
+E src/clean.rs:96 multiple_current_dirs_are_removed test:just::clean::tests::multiple_current_dirs_are_removed
+E src/clean.rs:101 parent_dir_after_root_is_removed test:just::clean::tests::parent_dir_after_root_is_removed
+E src/clean.rs:106 current_dir_after_root_is_removed test:just::clean::tests::current_dir_after_root_is_removed
+E src/clean.rs:111 multiple_slashes_are_removed test:just::clean::tests::multiple_slashes_are_removed
+E src/clean.rs:116 normal_after_root_is_preserved test:just::clean::tests::normal_after_root_is_preserved
+E src/clean.rs:121 intermediate_parent_dir_is_removed test:just::clean::tests::intermediate_parent_dir_is_removed
+E src/clean.rs:126 trailing_parent_dir_pops_normal test:just::clean::tests::trailing_parent_dir_pops_normal
+E src/clean.rs:131 trailing_parent_dir_pops_normal_before_current test:just::clean::tests::trailing_parent_dir_pops_normal_before_current
+E src/clean.rs:136 normal_is_preserved test:just::clean::tests::normal_is_preserved
+E src/clean.rs:141 parent_dir_after_normal_is_current test:just::clean::tests::parent_dir_after_normal_is_current
+E src/color_display.rs:17 fmt trait-impl:Display::fmt for Wrapper
+E src/command_color.rs:15 from trait-impl:From::from for Color
+E src/compile_error.rs:30 fmt trait-impl:Display::fmt for CompileError
+E src/compiler.rs:292 recursive_includes_fail test:just::compiler::tests::recursive_includes_fail
+E src/compiler.rs:309 find_module_file test:just::compiler::tests::find_module_file
+E src/conditional_operator.rs:17 fmt trait-impl:Display::fmt for ConditionalOperator
+E src/config.rs:1446 default_config_matches_parsed_config test:just::config::tests::default_config_matches_parsed_config
+E src/const_error.rs:20 fmt trait-impl:Display::fmt for ConstError
+E src/const_eval_error.rs:46 fmt trait-impl:Display::fmt for ConstEvalError
+E src/constants.rs:61 readme_table test:just::constants::tests::readme_table
+E src/count.rs:44 fmt trait-impl:Display::fmt for Count
+E src/count.rs:71 count test:just::count::tests::count
+E src/dependency.rs:20 serialize trait-impl:Serialize::serialize for Dependency
+E src/dependency.rs:46 fmt trait-impl:Display::fmt for Dependency
+E src/dependency_argument.rs:10 fmt trait-impl:Display::fmt for DependencyArgument
+E src/enclosure.rs:12 fmt trait-impl:Display::fmt for Enclosure
+E src/enclosure.rs:22 tick test:just::enclosure::tests::tick
+E src/error.rs:507 from trait-impl:From::from for Error
+E src/error.rs:513 from trait-impl:From::from for Error
+E src/error.rs:519 from trait-impl:From::from for Error
+E src/error.rs:525 from trait-impl:From::from for Error
+E src/error.rs:1186 from trait-impl:From::from for Error
+E src/executor.rs:144 shebang_script_filename test:just::executor::tests::shebang_script_filename
+E src/executor.rs:175 needs_bom test:just::executor::tests::needs_bom
+E src/expression.rs:152 fmt trait-impl:Display::fmt for Expression
+E src/expression.rs:230 serialize trait-impl:Serialize::serialize for Expression
+E src/expression_context.rs:19 from trait-impl:From::from for ExpressionContext
+E src/expression_context.rs:30 from trait-impl:From::from for ExpressionContext
+E src/fragment.rs:13 serialize trait-impl:Serialize::serialize for Fragment
+E src/function.rs:872 dir_not_found test:just::function::tests::dir_not_found
+E src/function.rs:881 dir_not_unicode test:just::function::tests::dir_not_unicode
+E src/hash.rs:30 fmt trait-impl:Display::fmt for Hash
+E src/hash.rs:36 serialize trait-impl:Serialize::serialize for Hash
+E src/hash.rs:45 deserialize trait-impl:Deserialize::deserialize for Hash
+E src/indentation.rs:10 default trait-impl:Default::default for Indentation
+E src/indentation.rs:19 fmt trait-impl:Display::fmt for Indentation
+E src/indentation.rs:28 serialize trait-impl:Serialize::serialize for Indentation
+E src/indentation.rs:39 from_str trait-impl:FromStr::from_str for Indentation
+E src/indentation.rs:66 from_str test:just::indentation::tests::from_str
+E src/indentation.rs:82 from_str_error test:just::indentation::tests::from_str_error
+E src/interpreter.rs:21 fmt trait-impl:Display::fmt for Interpreter
+E src/invocation_parser.rs:338 single_no_arguments test:just::invocation_parser::tests::single_no_arguments
+E src/invocation_parser.rs:349 single_with_argument test:just::invocation_parser::tests::single_with_argument
+E src/invocation_parser.rs:360 single_argument_count_mismatch test:just::invocation_parser::tests::single_argument_count_mismatch
+E src/invocation_parser.rs:376 single_unknown test:just::invocation_parser::tests::single_unknown
+E src/invocation_parser.rs:389 multiple_unknown test:just::invocation_parser::tests::multiple_unknown
+E src/invocation_parser.rs:402 recipe_in_submodule test:just::invocation_parser::tests::recipe_in_submodule
+E src/invocation_parser.rs:419 module_alias test:just::invocation_parser::tests::module_alias
+E src/invocation_parser.rs:439 recipe_in_submodule_unknown test:just::invocation_parser::tests::recipe_in_submodule_unknown
+E src/invocation_parser.rs:457 recipe_in_submodule_path_unknown test:just::invocation_parser::tests::recipe_in_submodule_path_unknown
+E src/invocation_parser.rs:478 recipe_in_absent_optional_module test:just::invocation_parser::tests::recipe_in_absent_optional_module
+E src/invocation_parser.rs:495 module_path_not_consumed test:just::invocation_parser::tests::module_path_not_consumed
+E src/invocation_parser.rs:515 no_recipes test:just::invocation_parser::tests::no_recipes
+E src/invocation_parser.rs:532 default_recipe_requires_arguments test:just::invocation_parser::tests::default_recipe_requires_arguments
+E src/invocation_parser.rs:552 no_default_recipe test:just::invocation_parser::tests::no_default_recipe
+E src/invocation_parser.rs:570 complex_grouping test:just::invocation_parser::tests::complex_grouping
+E src/invocation_parser.rs:606 long_argument test:just::invocation_parser::tests::long_argument
+E src/invocation_parser.rs:623 repeatable_long_option test:just::invocation_parser::tests::repeatable_long_option
+E src/invocation_parser.rs:643 long_argument_with_positional test:just::invocation_parser::tests::long_argument_with_positional
+E src/invocation_parser.rs:663 long_argument_terminator test:just::invocation_parser::tests::long_argument_terminator
+E src/invocation_parser.rs:683 trailing_separator_runs_default_recipe test:just::invocation_parser::tests::trailing_separator_runs_default_recipe
+E src/invocation_parser.rs:703 trailing_separator_not_last_argument test:just::invocation_parser::tests::trailing_separator_not_last_argument
+E src/item.rs:172 fmt trait-impl:Display::fmt
+E src/justfile.rs:1084 parse_empty test:just::justfile::tests::parse_empty
+E src/justfile.rs:1097 parse_string_default test:just::justfile::tests::parse_string_default
+E src/justfile.rs:1110 parse_multiple test:just::justfile::tests::parse_multiple
+E src/justfile.rs:1122 parse_variadic test:just::justfile::tests::parse_variadic
+E src/justfile.rs:1135 parse_variadic_string_default test:just::justfile::tests::parse_variadic_string_default
+E src/justfile.rs:1148 parse_raw_string_default test:just::justfile::tests::parse_raw_string_default
+E src/justfile.rs:1161 parse_export test:just::justfile::tests::parse_export
+E src/justfile.rs:1172 parse_alias_after_target test:just::justfile::tests::parse_alias_after_target
+E src/justfile.rs:1187 parse_alias_before_target test:just::justfile::tests::parse_alias_before_target
+E src/justfile.rs:1202 parse_alias_with_comment test:just::justfile::tests::parse_alias_with_comment
+E src/justfile.rs:1217 parse_complex test:just::justfile::tests::parse_complex
+E src/justfile.rs:1257 parse_shebang test:just::justfile::tests::parse_shebang
+E src/justfile.rs:1278 parse_simple_shebang test:just::justfile::tests::parse_simple_shebang
+E src/justfile.rs:1283 parse_assignments test:just::justfile::tests::parse_assignments
+E src/justfile.rs:1298 parse_assignment_backticks test:just::justfile::tests::parse_assignment_backticks
+E src/justfile.rs:1312 parse_interpolation_backticks test:just::justfile::tests::parse_interpolation_backticks
+E src/justfile.rs:1322 eof_test test:just::justfile::tests::eof_test
+E src/justfile.rs:1327 string_quote_escape test:just::justfile::tests::string_quote_escape
+E src/justfile.rs:1332 string_escapes test:just::justfile::tests::string_escapes
+E src/justfile.rs:1337 parameters test:just::justfile::tests::parameters
+E src/justfile.rs:1347 unary_functions test:just::justfile::tests::unary_functions
+E src/justfile.rs:1362 env_functions test:just::justfile::tests::env_functions
+E src/justfile.rs:1377 parameter_default_string test:just::justfile::tests::parameter_default_string
+E src/justfile.rs:1387 parameter_default_raw_string test:just::justfile::tests::parameter_default_raw_string
+E src/justfile.rs:1397 parameter_default_backtick test:just::justfile::tests::parameter_default_backtick
+E src/justfile.rs:1407 parameter_default_concatenation_string test:just::justfile::tests::parameter_default_concatenation_string
+E src/justfile.rs:1417 parameter_default_concatenation_variable test:just::justfile::tests::parameter_default_concatenation_variable
+E src/justfile.rs:1430 parameter_default_multiple test:just::justfile::tests::parameter_default_multiple
+E src/justfile.rs:1443 concatenation_in_group test:just::justfile::tests::concatenation_in_group
+E src/justfile.rs:1448 string_in_group test:just::justfile::tests::string_in_group
+E src/justfile.rs:1454 escaped_dos_newlines test:just::justfile::tests::escaped_dos_newlines
+E src/keyword.rs:62 eq trait-impl:PartialEq::eq for Keyword
+E src/keyword.rs:72 keyword_case test:just::keyword::tests::keyword_case
+E src/lexer.rs:2515 presume_error test:just::lexer::tests::presume_error
+E src/list.rs:37 fmt trait-impl:Display::fmt for List
+E src/list.rs:84 or test:just::list::tests::or
+E src/list.rs:92 and test:just::list::tests::and
+E src/list.rs:100 or_ticked test:just::list::tests::or_ticked
+E src/list.rs:111 and_ticked test:just::list::tests::and_ticked
+E src/list_feature.rs:49 fmt trait-impl:Display::fmt for ListFeature
+E src/list_operator.rs:19 fmt trait-impl:Display::fmt for ListOperator
+E src/main.rs:8 main main:just main
+E src/modulepath.rs:32 serialize trait-impl:Serialize::serialize for Modulepath
+E src/modulepath.rs:41 deserialize trait-impl:Deserialize::deserialize for Modulepath
+E src/modulepath.rs:52 from trait-impl:From::from for Modulepath
+E src/modulepath.rs:63 try_from trait-impl:TryFrom::try_from for Modulepath
+E src/modulepath.rs:102 fmt trait-impl:Display::fmt for Modulepath
+E src/modulepath.rs:122 try_from_ok test:just::modulepath::tests::try_from_ok
+E src/modulepath.rs:138 try_from_err test:just::modulepath::tests::try_from_err
+E src/name.rs:20 deref trait-impl:Deref::deref for Name
+E src/name.rs:26 fmt trait-impl:Display::fmt for Name
+E src/name.rs:38 serialize trait-impl:Serialize::serialize for Name
+E src/namepath.rs:33 fmt trait-impl:Display::fmt for Namepath
+E src/namepath.rs:45 from trait-impl:From::from for Namepath
+E src/namepath.rs:51 serialize trait-impl:Serialize::serialize for Namepath
+E src/output_error.rs:33 fmt trait-impl:Display::fmt for OutputError
+E src/pattern.rs:46 cmp trait-impl:Ord::cmp for Pattern
+E src/pattern.rs:56 eq trait-impl:PartialEq::eq for Pattern
+E src/pattern.rs:66 partial_cmp trait-impl:PartialOrd::partial_cmp for Pattern
+E src/pattern.rs:72 serialize trait-impl:Serialize::serialize for Pattern
+E src/range_ext.rs:12 fmt trait-impl:Display::fmt for DisplayRange
+E src/range_ext.rs:31 display test:just::range_ext::tests::display
+E src/references.rs:16 next trait-impl:Iterator::next for References
+E src/run.rs:5 run export:just::run
+E src/run.rs:47 run_can_be_called_more_than_once test:just::run::tests::run_can_be_called_more_than_once
+E src/search.rs:366 clean test:just::search::tests::clean
+E src/search_error.rs:44 multiple_candidates_formatting test:just::search_error::tests::multiple_candidates_formatting
+E src/semaphore.rs:8 drop trait-impl:Drop::drop for Guard
+E src/set.rs:17 fmt trait-impl:Display::fmt for Set
+E src/setting.rs:106 fmt trait-impl:Display::fmt for Setting
+E src/settings.rs:123 default_shell test:just::settings::tests::default_shell
+E src/settings.rs:135 default_shell_powershell test:just::settings::tests::default_shell_powershell
+E src/settings.rs:157 overwrite_shell test:just::settings::tests::overwrite_shell
+E src/settings.rs:171 overwrite_shell_powershell test:just::settings::tests::overwrite_shell_powershell
+E src/settings.rs:188 shell_cooked test:just::settings::tests::shell_cooked
+E src/settings.rs:206 shell_present_but_not_shell_args test:just::settings::tests::shell_present_but_not_shell_args
+E src/settings.rs:221 shell_args_present_but_not_shell test:just::settings::tests::shell_args_present_but_not_shell
+E src/shebang.rs:46 split_shebang test:just::shebang::tests::split_shebang
+E src/shebang.rs:106 interpreter_filename_with_forward_slash test:just::shebang::tests::interpreter_filename_with_forward_slash
+E src/shebang.rs:116 interpreter_filename_with_backslash test:just::shebang::tests::interpreter_filename_with_backslash
+E src/shebang.rs:126 dont_include_shebang_line_cmd test:just::shebang::tests::dont_include_shebang_line_cmd
+E src/shebang.rs:131 dont_include_shebang_line_cmd_exe test:just::shebang::tests::dont_include_shebang_line_cmd_exe
+E src/shebang.rs:136 include_shebang_line_other test:just::shebang::tests::include_shebang_line_other
+E src/shell_kind.rs:28 from trait-impl:From::from for ShellKind
+E src/shell_kind.rs:38 from trait-impl:From::from for ShellKind
+E src/shell_kind.rs:55 from_str test:just::shell_kind::tests::from_str
+E src/show_whitespace.rs:7 fmt trait-impl:Display::fmt for ShowWhitespace
+E src/signal.rs:73 serialize trait-impl:Serialize::serialize for Signal
+E src/signal.rs:82 fmt trait-impl:Display::fmt for Signal
+E src/signal.rs:107 from trait-impl:From::from for Signal
+E src/signal.rs:129 try_from trait-impl:TryFrom::try_from for Signal
+E src/signal.rs:155 signals_fit_in_u8 test:just::signal::tests::signals_fit_in_u8
+E src/signal.rs:162 signals_have_valid_exit_codes test:just::signal::tests::signals_have_valid_exit_codes
+E src/signal.rs:169 signal_numbers_are_correct test:just::signal::tests::signal_numbers_are_correct
+E src/signals.rs:133 next trait-impl:Iterator::next for Signals
+E src/string_context.rs:16 fmt trait-impl:Display::fmt for StringContext
+E src/string_literal.rs:13 fmt trait-impl:Display::fmt for StringLiteral
+E src/string_literal.rs:27 serialize trait-impl:Serialize::serialize for StringLiteral
+E src/subcommand.rs:66 default trait-impl:Default::default for Subcommand
+E src/subcommand.rs:1212 init_justfile test:just::subcommand::tests::init_justfile
+E src/suggestion.rs:10 fmt trait-impl:Display::fmt for Suggestion
+E src/switch.rs:96 fmt trait-impl:Display::fmt for Switch
+E src/table.rs:70 default trait-impl:Default::default for Table
+E src/table.rs:76 from_iter trait-impl:FromIterator::from_iter for Table
+E src/table.rs:90 index trait-impl:Index::index for Table
+E src/table.rs:99 into_iter trait-impl:IntoIterator::into_iter for Table
+E src/table.rs:108 into_iter trait-impl:IntoIterator::into_iter
+E src/tangle.rs:56 blocks test:just::tangle::tests::blocks
+E src/tangle.rs:135 info_strings test:just::tangle::tests::info_strings
+E src/tangle.rs:201 fences test:just::tangle::tests::fences
+E src/tangle.rs:312 nested test:just::tangle::tests::nested
+E src/tangle.rs:362 invisible test:just::tangle::tests::invisible
+E src/token.rs:97 fmt trait-impl:Display::fmt for Token
+E src/token_kind.rs:50 fmt trait-impl:Display::fmt for TokenKind
+E src/tree.rs:126 fmt trait-impl:Display::fmt for Tree
+E src/tree.rs:149 from trait-impl:From::from for Tree
+E src/unindent.rs:2 unindent export:just::unindent
+E src/unindent.rs:70 unindents test:just::unindent::tests::unindents
+E src/unindent.rs:104 indentations test:just::unindent::tests::indentations
+E src/unindent.rs:113 blanks test:just::unindent::tests::blanks
+E src/unindent.rs:120 commons test:just::unindent::tests::commons
+E src/unresolved_dependency.rs:16 fmt trait-impl:Display::fmt for UnresolvedDependency
+E src/unstable_feature.rs:11 fmt trait-impl:Display::fmt for UnstableFeature
+E src/value.rs:102 from trait-impl:From::from for Value
+E src/value.rs:110 from trait-impl:From::from for Value
+E src/value.rs:120 from trait-impl:From::from for Value
+E src/value.rs:126 from trait-impl:From::from for Value
+E src/value.rs:134 from trait-impl:From::from for Value
+E src/value.rs:140 from_iter trait-impl:FromIterator::from_iter for Value
+E src/value.rs:151 into_iter trait-impl:IntoIterator::into_iter
+E src/value.rs:160 into_iter trait-impl:IntoIterator::into_iter for Value
+E src/value.rs:170 join test:just::value::tests::join
+E src/value.rs:186 display test:just::value::tests::display
+E src/value.rs:201 color_display test:just::value::tests::color_display
+E src/value.rs:211 is_truthy test:just::value::tests::is_truthy
+E src/value.rs:226 from_str test:just::value::tests::from_str
+E src/value.rs:233 apply test:just::value::tests::apply
+E src/variable_resolver.rs:354 function_parameters_shadow_variables test:just::variable_resolver::tests::function_parameters_shadow_variables
+E src/version.rs:17 fmt trait-impl:Display::fmt for Version
+E src/version.rs:25 from_str trait-impl:FromStr::from_str for Version
+E src/version.rs:41 current_version_is_valid test:just::version::tests::current_version_is_valid
+E src/version.rs:46 parse test:just::version::tests::parse
+E src/version.rs:61 compare test:just::version::tests::compare
+E src/warning.rs:32 serialize trait-impl:Serialize::serialize for Warning
+E tests/alias.rs:4 alias_nested_module test:integration::alias::alias_nested_module
+E tests/alias.rs:37 unknown_nested_alias test:integration::alias::unknown_nested_alias
+E tests/alias.rs:67 alias_in_submodule test:integration::alias::alias_in_submodule
+E tests/alias.rs:89 module_alias test:integration::alias::module_alias
+E tests/alias.rs:106 alias_to_absent_optional_module_is_disabled test:integration::alias::alias_to_absent_optional_module_is_disabled
+E tests/alias.rs:121 module_alias_resolves_in_show test:integration::alias::module_alias_resolves_in_show
+E tests/alias.rs:137 module_alias_resolves_in_list test:integration::alias::module_alias_resolves_in_list
+E tests/alias.rs:158 module_alias_resolves_in_usage test:integration::alias::module_alias_resolves_in_usage
+E tests/alias_style.rs:4 default test:integration::alias_style::default
+E tests/alias_style.rs:28 multiple test:integration::alias_style::multiple
+E tests/alias_style.rs:53 right test:integration::alias_style::right
+E tests/alias_style.rs:77 left test:integration::alias_style::left
+E tests/alias_style.rs:101 separate test:integration::alias_style::separate
+E tests/allow_duplicate_recipes.rs:4 allow_duplicate_recipes test:integration::allow_duplicate_recipes::allow_duplicate_recipes
+E tests/allow_duplicate_recipes.rs:22 allow_duplicate_recipes_with_args test:integration::allow_duplicate_recipes::allow_duplicate_recipes_with_args
+E tests/allow_duplicate_variables.rs:4 allow_duplicate_variables test:integration::allow_duplicate_variables::allow_duplicate_variables
+E tests/allow_missing.rs:4 allow_missing_recipes_in_run_invocation test:integration::allow_missing::allow_missing_recipes_in_run_invocation
+E tests/allow_missing.rs:18 allow_missing_modules_in_run_invocation test:integration::allow_missing::allow_missing_modules_in_run_invocation
+E tests/allow_missing.rs:32 allow_missing_does_not_apply_to_compilation_errors test:integration::allow_missing::allow_missing_does_not_apply_to_compilation_errors
+E tests/allow_missing.rs:49 allow_missing_does_not_apply_to_other_subcommands test:integration::allow_missing::allow_missing_does_not_apply_to_other_subcommands
+E tests/allow_missing.rs:58 allow_missing_ignores_absent_optional_module test:integration::allow_missing::allow_missing_ignores_absent_optional_module
+E tests/arg_attribute.rs:4 pattern_match test:integration::arg_attribute::pattern_match
+E tests/arg_attribute.rs:17 pattern_mismatch test:integration::arg_attribute::pattern_mismatch
+E tests/arg_attribute.rs:35 patterns_are_regular_expressions test:integration::arg_attribute::patterns_are_regular_expressions
+E tests/arg_attribute.rs:53 pattern_must_match_entire_string test:integration::arg_attribute::pattern_must_match_entire_string
+E tests/arg_attribute.rs:71 pattern_invalid_regex_error test:integration::arg_attribute::pattern_invalid_regex_error
+E tests/arg_attribute.rs:96 pattern_may_be_expression test:integration::arg_attribute::pattern_may_be_expression
+E tests/arg_attribute.rs:115 pattern_cannot_reference_parameter test:integration::arg_attribute::pattern_cannot_reference_parameter
+E tests/arg_attribute.rs:136 pattern_cannot_reference_undefined_variable test:integration::arg_attribute::pattern_cannot_reference_undefined_variable
+E tests/arg_attribute.rs:157 pattern_list_match test:integration::arg_attribute::pattern_list_match
+E tests/arg_attribute.rs:176 pattern_list_mismatch test:integration::arg_attribute::pattern_list_mismatch
+E tests/arg_attribute.rs:196 pattern_empty_list_accepts_all_arguments test:integration::arg_attribute::pattern_empty_list_accepts_all_arguments
+E tests/arg_attribute.rs:211 pattern_cannot_reference_non_const_variable test:integration::arg_attribute::pattern_cannot_reference_non_const_variable
+E tests/arg_attribute.rs:233 dump test:integration::arg_attribute::dump
+E tests/arg_attribute.rs:252 duplicate_attribute_error test:integration::arg_attribute::duplicate_attribute_error
+E tests/arg_attribute.rs:275 unknown_argument_error test:integration::arg_attribute::unknown_argument_error
+E tests/arg_attribute.rs:297 pattern_mismatches_are_caught_before_running_dependencies test:integration::arg_attribute::pattern_mismatches_are_caught_before_running_dependencies
+E tests/arg_attribute.rs:318 pattern_mismatches_are_caught_before_running_invocation test:integration::arg_attribute::pattern_mismatches_are_caught_before_running_invocation
+E tests/arg_attribute.rs:339 pattern_mismatches_are_caught_in_evaluated_arguments test:integration::arg_attribute::pattern_mismatches_are_caught_in_evaluated_arguments
+E tests/arg_attribute.rs:358 alternates_do_not_bind_to_anchors test:integration::arg_attribute::alternates_do_not_bind_to_anchors
+E tests/arg_attribute.rs:376 pattern_match_variadic test:integration::arg_attribute::pattern_match_variadic
+E tests/arg_attribute.rs:389 pattern_mismatch_variadic test:integration::arg_attribute::pattern_mismatch_variadic
+E tests/arg_attribute.rs:407 pattern_mismatch_repeatable_option test:integration::arg_attribute::pattern_mismatch_repeatable_option
+E tests/arg_attribute.rs:425 pattern_requires_value test:integration::arg_attribute::pattern_requires_value
+E tests/arg_attribute.rs:446 value_requires_value test:integration::arg_attribute::value_requires_value
+E tests/arg_attribute.rs:467 help_cannot_reference_parameter test:integration::arg_attribute::help_cannot_reference_parameter
+E tests/arg_attribute.rs:488 help_cannot_reference_undefined_variable test:integration::arg_attribute::help_cannot_reference_undefined_variable
+E tests/arg_attribute.rs:509 help_cannot_reference_non_const_variable test:integration::arg_attribute::help_cannot_reference_non_const_variable
+E tests/arg_attribute.rs:531 help_may_be_expression test:integration::arg_attribute::help_may_be_expression
+E tests/arg_attribute.rs:553 help_list_is_joined test:integration::arg_attribute::help_list_is_joined
+E tests/arg_attribute.rs:576 help_empty_list_is_no_help test:integration::arg_attribute::help_empty_list_is_no_help
+E tests/arg_attribute.rs:599 variadic_arguments_up_to_max_are_accepted test:integration::arg_attribute::variadic_arguments_up_to_max_are_accepted
+E tests/arg_attribute.rs:621 multiple_arguments_up_to_max_are_accepted test:integration::arg_attribute::multiple_arguments_up_to_max_are_accepted
+E tests/arg_attribute.rs:643 variadic_arguments_exceeding_max_are_an_error test:integration::arg_attribute::variadic_arguments_exceeding_max_are_an_error
+E tests/arg_attribute.rs:660 max_zero_rejects_all_elements test:integration::arg_attribute::max_zero_rejects_all_elements
+E tests/arg_attribute.rs:677 max_requires_multiple_or_variadic test:integration::arg_attribute::max_requires_multiple_or_variadic
+E tests/arg_attribute.rs:701 max_requires_value test:integration::arg_attribute::max_requires_value
+E tests/arg_attribute.rs:725 max_value_must_be_string_literal test:integration::arg_attribute::max_value_must_be_string_literal
+E tests/arg_attribute.rs:749 invalid_max_value_error test:integration::arg_attribute::invalid_max_value_error
+E tests/arg_attribute.rs:774 max_overflow_error test:integration::arg_attribute::max_overflow_error
+E tests/arg_attribute.rs:795 dependency_list_argument_exceeding_max_is_an_error test:integration::arg_attribute::dependency_list_argument_exceeding_max_is_an_error
+E tests/arg_attribute.rs:814 dump_max test:integration::arg_attribute::dump_max
+E tests/arg_attribute.rs:838 variadic_arguments_meeting_min_are_accepted test:integration::arg_attribute::variadic_arguments_meeting_min_are_accepted
+E tests/arg_attribute.rs:860 multiple_arguments_meeting_min_are_accepted test:integration::arg_attribute::multiple_arguments_meeting_min_are_accepted
+E tests/arg_attribute.rs:882 variadic_arguments_below_min_are_an_error test:integration::arg_attribute::variadic_arguments_below_min_are_an_error
+E tests/arg_attribute.rs:899 star_variadic_without_arguments_below_min_is_an_error test:integration::arg_attribute::star_variadic_without_arguments_below_min_is_an_error
+E tests/arg_attribute.rs:916 star_variadic_with_min_cannot_be_default_recipe test:integration::arg_attribute::star_variadic_with_min_cannot_be_default_recipe
+E tests/arg_attribute.rs:935 default_satisfying_min_is_accepted test:integration::arg_attribute::default_satisfying_min_is_accepted
+E tests/arg_attribute.rs:957 default_violating_min_is_an_error test:integration::arg_attribute::default_violating_min_is_an_error
+E tests/arg_attribute.rs:974 default_violating_max_is_an_error test:integration::arg_attribute::default_violating_max_is_an_error
+E tests/arg_attribute.rs:991 min_requires_set_lists test:integration::arg_attribute::min_requires_set_lists
+E tests/arg_attribute.rs:1012 min_requires_multiple_or_variadic test:integration::arg_attribute::min_requires_multiple_or_variadic
+E tests/arg_attribute.rs:1036 min_requires_value test:integration::arg_attribute::min_requires_value
+E tests/arg_attribute.rs:1060 min_value_must_be_string_literal test:integration::arg_attribute::min_value_must_be_string_literal
+E tests/arg_attribute.rs:1084 invalid_min_value_error test:integration::arg_attribute::invalid_min_value_error
+E tests/arg_attribute.rs:1109 min_overflow_error test:integration::arg_attribute::min_overflow_error
+E tests/arg_attribute.rs:1130 min_exceeding_max_is_an_error test:integration::arg_attribute::min_exceeding_max_is_an_error
+E tests/arg_attribute.rs:1151 dependency_list_argument_below_min_is_an_error test:integration::arg_attribute::dependency_list_argument_below_min_is_an_error
+E tests/arg_attribute.rs:1170 dump_min test:integration::arg_attribute::dump_min
+E tests/assertions.rs:4 assert_pass test:integration::assertions::assert_pass
+E tests/assertions.rs:16 assert_fail test:integration::assertions::assert_fail
+E tests/assertions.rs:37 assert_evaluates_to_condition_with_lists test:integration::assertions::assert_evaluates_to_condition_with_lists
+E tests/assertions.rs:42 assert_message_may_be_omitted test:integration::assertions::assert_message_may_be_omitted
+E tests/assertions.rs:47 assert_without_message_reports_condition test:integration::assertions::assert_without_message_reports_condition
+E tests/assertions.rs:68 assert_without_message_evaluates_to_condition_with_lists test:integration::assertions::assert_without_message_evaluates_to_condition_with_lists
+E tests/assertions.rs:73 assert_empty_string_without_lists test:integration::assertions::assert_empty_string_without_lists
+E tests/assertions.rs:78 assert_true_in_setting_with_lists test:integration::assertions::assert_true_in_setting_with_lists
+E tests/assignment.rs:4 set_export_parse_error test:integration::assignment::set_export_parse_error
+E tests/assignment.rs:24 set_export_parse_error_eol test:integration::assignment::set_export_parse_error_eol
+E tests/assignment.rs:44 invalid_attributes_are_an_error test:integration::assignment::invalid_attributes_are_an_error
+E tests/assignment.rs:66 local_variables_can_shadow_constants test:integration::assignment::local_variables_can_shadow_constants
+E tests/assignment.rs:81 non_const_variables_shadowing_constants_are_an_error_in_const_contexts test:integration::assignment::non_const_variables_shadowing_constants_are_an_error_in_const_contexts
+E tests/assignment.rs:103 variables_shadowing_constants_can_be_overridden test:integration::assignment::variables_shadowing_constants_can_be_overridden
+E tests/attributes.rs:4 all test:integration::attributes::all
+E tests/attributes.rs:27 duplicate_attributes_are_disallowed test:integration::attributes::duplicate_attributes_are_disallowed
+E tests/attributes.rs:50 continue_attribute_rejects_invalid_signal test:integration::attributes::continue_attribute_rejects_invalid_signal
+E tests/attributes.rs:71 multiple_attributes_one_line test:integration::attributes::multiple_attributes_one_line
+E tests/attributes.rs:86 multiple_attributes_one_line_error_message test:integration::attributes::multiple_attributes_one_line_error_message
+E tests/attributes.rs:109 multiple_attributes_one_line_duplicate_check test:integration::attributes::multiple_attributes_one_line_duplicate_check
+E tests/attributes.rs:132 unexpected_attribute_argument test:integration::attributes::unexpected_attribute_argument
+E tests/attributes.rs:154 multiple_metadata_attributes test:integration::attributes::multiple_metadata_attributes
+E tests/attributes.rs:170 multiple_metadata_attributes_with_multiple_args test:integration::attributes::multiple_metadata_attributes_with_multiple_args
+E tests/attributes.rs:186 expected_metadata_attribute_argument test:integration::attributes::expected_metadata_attribute_argument
+E tests/attributes.rs:208 doc_attribute test:integration::attributes::doc_attribute
+E tests/attributes.rs:229 doc_attribute_suppress test:integration::attributes::doc_attribute_suppress
+E tests/attributes.rs:250 doc_multiline test:integration::attributes::doc_multiline
+E tests/attributes.rs:272 doc_attribute_may_be_expression test:integration::attributes::doc_attribute_may_be_expression
+E tests/attributes.rs:292 doc_attribute_may_reference_variable_transitively test:integration::attributes::doc_attribute_may_reference_variable_transitively
+E tests/attributes.rs:313 doc_attribute_list_is_joined test:integration::attributes::doc_attribute_list_is_joined
+E tests/attributes.rs:334 doc_attribute_empty_list_is_no_doc test:integration::attributes::doc_attribute_empty_list_is_no_doc
+E tests/attributes.rs:355 doc_attribute_cannot_reference_undefined_variable test:integration::attributes::doc_attribute_cannot_reference_undefined_variable
+E tests/attributes.rs:376 doc_attribute_cannot_reference_non_const_variable test:integration::attributes::doc_attribute_cannot_reference_non_const_variable
+E tests/attributes.rs:398 extension test:integration::attributes::extension
+E tests/attributes.rs:413 extension_on_shell_error test:integration::attributes::extension_on_shell_error
+E tests/attributes.rs:434 duplicate_non_repeatable_attributes_are_forbidden test:integration::attributes::duplicate_non_repeatable_attributes_are_forbidden
+E tests/attributes.rs:456 shell_expanded_strings_can_be_used_in_attributes test:integration::attributes::shell_expanded_strings_can_be_used_in_attributes
+E tests/attributes.rs:468 env_attribute_single test:integration::attributes::env_attribute_single
+E tests/attributes.rs:482 env_attribute_multiple test:integration::attributes::env_attribute_multiple
+E tests/attributes.rs:497 env_attribute_is_visible_to_shell_function test:integration::attributes::env_attribute_is_visible_to_shell_function
+E tests/attributes.rs:512 env_attribute_with_expression test:integration::attributes::env_attribute_with_expression
+E tests/attributes.rs:528 env_attribute_name_with_expression test:integration::attributes::env_attribute_name_with_expression
+E tests/attributes.rs:544 env_attribute_with_expression_in_script test:integration::attributes::env_attribute_with_expression_in_script
+E tests/attributes.rs:561 env_attribute_in_recipe_params test:integration::attributes::env_attribute_in_recipe_params
+E tests/attributes.rs:575 env_attribute_value_cannot_reference_parameter test:integration::attributes::env_attribute_value_cannot_reference_parameter
+E tests/attributes.rs:596 env_attribute_name_cannot_reference_parameter test:integration::attributes::env_attribute_name_cannot_reference_parameter
+E tests/attributes.rs:617 env_attribute_expression_dump test:integration::attributes::env_attribute_expression_dump
+E tests/attributes.rs:642 env_attribute_not_in_env_function test:integration::attributes::env_attribute_not_in_env_function
+E tests/attributes.rs:666 env_attribute_too_few_arguments test:integration::attributes::env_attribute_too_few_arguments
+E tests/attributes.rs:688 env_attribute_too_many_arguments test:integration::attributes::env_attribute_too_many_arguments
+E tests/attributes.rs:710 env_attribute_overrides_export test:integration::attributes::env_attribute_overrides_export
+E tests/attributes.rs:726 env_attribute_overrides_export_in_script test:integration::attributes::env_attribute_overrides_export_in_script
+E tests/attributes.rs:743 cache_extra_dump test:integration::attributes::cache_extra_dump
+E tests/attributes.rs:771 cache_inputs_dump test:integration::attributes::cache_inputs_dump
+E tests/attributes.rs:799 cache_outputs_dump test:integration::attributes::cache_outputs_dump
+E tests/attributes.rs:827 unknown_keyword test:integration::attributes::unknown_keyword
+E tests/attributes.rs:851 duplicate_keyword_argument test:integration::attributes::duplicate_keyword_argument
+E tests/attributes.rs:871 env_attribute_duplicate_last_wins test:integration::attributes::env_attribute_duplicate_last_wins
+E tests/attributes.rs:886 extra_keyword_error test:integration::attributes::extra_keyword_error
+E tests/attributes.rs:908 split_across_multiple_lines test:integration::attributes::split_across_multiple_lines
+E tests/attributes.rs:924 optional_trailing_comma test:integration::attributes::optional_trailing_comma
+E tests/attributes.rs:940 positional_arguments_cannot_follow_keyword_arguments test:integration::attributes::positional_arguments_cannot_follow_keyword_arguments
+E tests/attributes.rs:962 env_attribute_visible_to_backticks_in_body test:integration::attributes::env_attribute_visible_to_backticks_in_body
+E tests/backticks.rs:4 trailing_newlines_are_stripped test:integration::backticks::trailing_newlines_are_stripped
+E tests/backticks.rs:20 backtick_with_powershell test:integration::backticks::backtick_with_powershell
+E tests/booleans.rs:4 bool_true_values test:integration::booleans::bool_true_values
+E tests/booleans.rs:10 bool_false_values test:integration::booleans::bool_false_values
+E tests/booleans.rs:18 bool_invalid_value test:integration::booleans::bool_invalid_value
+E tests/booleans.rs:42 bool_requires_lists_setting test:integration::booleans::bool_requires_lists_setting
+E tests/booleans.rs:59 bool_multiple_elements test:integration::booleans::bool_multiple_elements
+E tests/booleans.rs:83 path_exists_true_is_true_string test:integration::booleans::path_exists_true_is_true_string
+E tests/booleans.rs:88 path_exists_false_is_empty_list test:integration::booleans::path_exists_false_is_empty_list
+E tests/booleans.rs:93 path_exists_false_falls_through_or test:integration::booleans::path_exists_false_falls_through_or
+E tests/booleans.rs:110 path_exists_without_lists_returns_string test:integration::booleans::path_exists_without_lists_returns_string
+E tests/booleans.rs:124 is_dependency_false_falls_through_or test:integration::booleans::is_dependency_false_falls_through_or
+E tests/booleans.rs:141 semver_matches_true_is_truthy test:integration::booleans::semver_matches_true_is_truthy
+E tests/booleans.rs:158 semver_matches_false_falls_through_or test:integration::booleans::semver_matches_false_falls_through_or
+E tests/booleans.rs:175 which_missing_falls_through_or test:integration::booleans::which_missing_falls_through_or
+E tests/byte_order_mark.rs:4 ignore_leading_byte_order_mark test:integration::byte_order_mark::ignore_leading_byte_order_mark
+E tests/byte_order_mark.rs:18 non_leading_byte_order_mark_produces_error test:integration::byte_order_mark::non_leading_byte_order_mark_produces_error
+E tests/byte_order_mark.rs:39 dont_mention_byte_order_mark_in_errors test:integration::byte_order_mark::dont_mention_byte_order_mark_in_errors
+TIMING {"queriesMs":27049,"entryMs":35178,"totalMs":62227}
+Done
+# WALL 62.417298302 s  EXIT 0

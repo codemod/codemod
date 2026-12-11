@@ -1,0 +1,13 @@
+{"lang":"python","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"app/crud.py","line":45,"name":"authenticate"},
+{"id":"q2","api":"callees","file":"app/api/routes/login.py","line":24,"name":"login_access_token"},
+{"id":"q3","api":"refs","file":"app/crud.py","line":34,"name":"get_user_by_email"},
+{"id":"q4","api":"def","file":"app/api/deps.py","line":33,"name":"settings"},
+{"id":"q5","api":"entry","file":"app/api/routes/login.py","line":24,"name":"login_access_token"},
+{"id":"q6","api":"entry","file":"app/api/deps.py","line":30,"name":"get_current_user"},
+{"id":"q7","api":"reach","file":"app/api/routes/login.py","line":31,"expr":"form_data.password"},
+{"id":"q8","api":"sources","file":"app/api/deps.py","line":33,"name":"token"},
+{"id":"q9","api":"callers","file":"app/core/security.py","line":35,"name":"get_password_hash"},
+{"id":"q10","api":"def","file":"app/api/deps.py","line":33,"name":"security"}
+],
+"join":{"from":{"find":"Depends($F)","on":"$F"},"to":{"find":{"rule":{"kind":"function_definition","has":{"field":"name","pattern":"$F"}}},"on":"$F"},"meta":{"via":"depends"}}}
