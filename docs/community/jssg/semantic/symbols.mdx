@@ -47,6 +47,8 @@ covers private members (`this.#value`), `accessor` fields and TypeScript paramet
 (`constructor(private value: number)`). A getter and setter pair, or a method's overloads, count
 as one member. A member overridden in a subclass is a separate declaration. An access whose
 receiver can't be resolved, such as `x.value` on an `any`, is never matched by name.
+For a namespace import such as `import * as ns from "./api"`, `definition.get()` on `ns.fn`
+follows that module's exports and re-exports to the declaration of `fn`.
 
 Without `types`, a member of a call's result is also found from what the callee is declared to
 return: a return type, a callable interface, a method returning `this`, or a `declare class`.

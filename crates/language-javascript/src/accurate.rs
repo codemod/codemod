@@ -844,7 +844,37 @@ impl AccurateAnalyzer {
             )));
         }
 
+        if options.resolve_external && !self.resolver.is_2_1_compatible() {
+            if let Some(found) = self.namespace_member_definition(&canonical, range) {
+                return Ok(Some(found));
+            }
+        }
         Ok(crate::members::definition(self, &canonical, range, options))
+    }
+
+    /// A member of `import * as ns` names an ESM export, not a class or
+    /// object property declaration. Use the receiver's actual binding so
+    /// another value shadowing `ns` does not resolve through the import.
+    fn namespace_member_definition(
+        &self,
+        path: &Path,
+        range: ByteRange,
+    ) -> Option<DefinitionResult> {
+        let flow = FlowHost::flow(self, path)?;
+        let access = flow
+            .member_accesses
+            .iter()
+            .find(|access| access.range == range || range.is_within(&access.name_range))?;
+        let binding = flow.in_edges[access.receiver as usize]
+            .iter()
+            .find_map(|(binding, via)| {
+                (*via == language_core::FlowEdgeKind::Read)
+                    .then(|| flow.imports.get(binding))
+                    .flatten()
+            })
+            .filter(|import| import.namespace)?;
+        let module = self.resolve_module_path(path, &binding.module)?;
+        self.resolve_export_definition(&module, &access.name)
     }
 
     /// Find all references to a symbol at the given range.
@@ -4378,6 +4408,32 @@ console.log(x);
                 d.location.name
             )
         })
+    }
+
+    #[test]
+    fn definition_resolves_namespace_members_through_star_exports() {
+        let dir = TempDir::new().unwrap();
+        fs::write(dir.path().join("lib.ts"), "export function foo() {}").unwrap();
+        fs::write(dir.path().join("index.ts"), "export * from './lib';").unwrap();
+        let path = dir.path().join("use.ts");
+        let source = "import * as ns from './index';\nns.foo();\nns['foo']();\nfunction local(ns: any) { ns.foo(); }";
+        fs::write(&path, source).unwrap();
+
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        let mut compat = AccurateAnalyzer::new(dir.path().to_path_buf());
+        compat.use_2_1_resolution();
+        for (index, (start, _)) in source.match_indices("foo").enumerate() {
+            let range = ByteRange::new(start as u32, start as u32 + 3);
+            let query = |analyzer: &AccurateAnalyzer, resolve_external| {
+                analyzer
+                    .get_definition(&path, source, range, DefinitionOptions { resolve_external })
+                    .unwrap()
+            };
+            let expected = (index < 2).then(|| "lib.ts:foo".to_string());
+            assert_eq!(landed(&query(&analyzer, true)), expected);
+            assert!(query(&analyzer, false).is_none());
+            assert!(query(&compat, true).is_none());
+        }
     }
 
     /// `export =` and `import x = require()` go through the same re-export

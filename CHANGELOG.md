@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [2.2.2] - Unreleased
 
+- *(semantic)* TypeScript symbol definitions resolve members of namespace imports (`ns.fn`) through their module's exports.
+
 - *(semantic)* TypeScript `entryPoints` expands wildcard package subpaths that point at build outputs and honors more specific export entries.
 
 - *(semantic)* TypeScript maps package build outputs to sources using `rootDir` and `outDir` in `tsconfig.json` or `tsconfig.dist.json`.
