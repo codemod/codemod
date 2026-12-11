@@ -253,3 +253,104 @@ export default async function main() {
     }).await.unwrap();
     server.abort();
 }
+
+/// `publish --dry-run` validates and bundles like a publish, lists the files,
+/// and makes no request: not logged in, against a registry that counts every
+/// request it gets.
+#[tokio::test]
+async fn publish_dry_run_lists_files_without_login_or_upload() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    let requests = Arc::new(AtomicUsize::new(0));
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let registry = format!("http://{}", listener.local_addr().unwrap());
+    let counter = requests.clone();
+    let registry_server = Server::from_tcp(listener)
+        .unwrap()
+        .serve(make_service_fn(move |_| {
+            let counter = counter.clone();
+            async move {
+                Ok::<_, Infallible>(service_fn(move |_request| {
+                    counter.fetch_add(1, Ordering::SeqCst);
+                    async {
+                        Ok::<_, Infallible>(
+                            Response::builder()
+                                .status(StatusCode::INTERNAL_SERVER_ERROR)
+                                .body(Body::empty())
+                                .unwrap(),
+                        )
+                    }
+                }))
+            }
+        }));
+    let server = tokio::spawn(registry_server);
+    tokio::task::spawn_blocking(move || {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("home")).unwrap();
+        let cli = |args: &[&str], code| run(root, &registry, args, code);
+
+        write(root, "package/codemod.yaml", "schema_version: \"1.0\"\nname: dry-fixture\nversion: 1.2.3\ndescription: Fixture\nauthor: Test\nworkflow: workflow.ts\n");
+        write(root, "package/workflow.ts", r#"
+import { step, forEachFile } from "codemod/workflow";
+import rewrite from "./src/rewrite.ts";
+export default async function main() {
+  await step("Rewrite", forEachFile("*.ts", rewrite));
+}
+"#);
+        write(root, "package/src/rewrite.ts", "import { marker } from \"./helper.ts\";\nexport default function rewrite(file: { write(text: string): void }) { file.write(marker); }\n");
+        write(root, "package/src/helper.ts", "export const marker = \"bundled\";\n");
+        write(root, "package/node_modules/dep/index.js", "module.exports = 1;\n");
+
+        let result = document(&cli(
+            &["publish", "package", "--dry-run", "--tag", "next", "--format", "json"],
+            0,
+        ));
+        assert_eq!(result["success"], true);
+        assert_eq!(result["dry_run"], true);
+        assert_eq!(result["tag"], "next");
+        assert_eq!(result["registry"], registry);
+        assert_eq!(result["package"]["name"], "dry-fixture");
+        assert_eq!(result["package"]["version"], "1.2.3");
+        let files = result["files"].as_array().unwrap();
+        let paths: Vec<&str> = files.iter().map(|file| file["path"].as_str().unwrap()).collect();
+        assert_eq!(
+            paths,
+            ["codemod.yaml", "src/helper.ts", "src/rewrite.ts", "workflow.ts"]
+        );
+        let bundled: Vec<&str> = files
+            .iter()
+            .filter(|file| file["bundled"] == true)
+            .map(|file| file["path"].as_str().unwrap())
+            .collect();
+        assert_eq!(bundled, ["src/rewrite.ts", "workflow.ts"]);
+        assert_eq!(result["file_count"], 4);
+        let unpacked: u64 = files.iter().map(|file| file["size"].as_u64().unwrap()).sum();
+        assert_eq!(result["unpacked_size"], unpacked);
+        assert!(result["bundle_size"].as_u64().unwrap() > 0);
+
+        let text = String::from_utf8(cli(&["publish", "package", "--dry-run"], 0).stdout).unwrap();
+        assert!(text.contains("nothing was uploaded"), "{text}");
+        assert!(text.contains("dry-fixture"), "{text}");
+        assert!(text.contains("src/rewrite.ts (bundled)"), "{text}");
+
+        // It fails as a publish would, still without a request.
+        write(root, "package/src/helper.ts", "export { marker } from \"@fixture/not-installed\";\n");
+        let failed = cli(&["publish", "package", "--dry-run", "--format", "json"], 1);
+        assert!(
+            String::from_utf8_lossy(&failed.stderr).contains("could not be resolved"),
+            "{}",
+            String::from_utf8_lossy(&failed.stderr)
+        );
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        requests.load(Ordering::SeqCst),
+        0,
+        "dry run contacted the registry"
+    );
+    server.abort();
+}

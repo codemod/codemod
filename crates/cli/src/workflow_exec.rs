@@ -241,6 +241,7 @@ impl RunFlags {
             rerun_steps: Vec::new(),
             skip_steps: Vec::new(),
             secret_params: serde_json::Map::new(),
+            show_output: true,
         }
     }
 }
@@ -293,6 +294,9 @@ pub struct ExecSettings {
     pub skip_steps: Vec<u64>,
     /// `workflow resume --param`: the secret parameters a run does not store.
     pub secret_params: serde_json::Map<String, Value>,
+    /// Print the run's `Output:` after it ends (text format). A command
+    /// that reports the output its own way (`workflow upgrade`) turns it off.
+    pub show_output: bool,
 }
 
 impl ExecSettings {
@@ -608,6 +612,7 @@ pub async fn start(mut request: ExecRequest) -> Result<ExecOutcome> {
     let format = request.settings.format;
     let dry_run = request.dry_run;
     let allow_dirty = request.settings.allow_dirty;
+    let show_output = request.settings.show_output;
     // Picked here, so `hello` can name the run before it starts.
     let run_id = uuid::Uuid::new_v4().to_string();
     if request.settings.control.is_some() {
@@ -653,7 +658,7 @@ pub async fn start(mut request: ExecRequest) -> Result<ExecOutcome> {
         format,
     };
     // A dry run is not saved, so there is nothing to resume.
-    print_ending(&outcome, format, !dry_run);
+    print_ending(&outcome, format, !dry_run, show_output);
     Ok(outcome)
 }
 
@@ -736,7 +741,7 @@ pub async fn resume(run_id: &str, mut settings: ExecSettings) -> Result<ExecOutc
         dry_run: false,
         format,
     };
-    print_ending(&outcome, format, true);
+    print_ending(&outcome, format, true, true);
     Ok(outcome)
 }
 
@@ -747,7 +752,7 @@ fn engine(
     settings: &ExecSettings,
     journal: Option<String>,
 ) -> Result<(Engine, Arc<Renderer>, Arc<Summary>)> {
-    let renderer = Arc::new(Renderer::new(settings.format));
+    let renderer = Arc::new(Renderer::new(settings.format, settings.trusted));
     let events = Arc::new(crate::journal::Recorder::new(
         store(),
         journal,
@@ -861,7 +866,12 @@ pub(crate) async fn stop_requested() {
     }
 }
 
-pub(crate) fn print_ending(outcome: &ExecOutcome, format: OutputFormat, resumable: bool) {
+pub(crate) fn print_ending(
+    outcome: &ExecOutcome,
+    format: OutputFormat,
+    resumable: bool,
+    show_output: bool,
+) {
     if format == OutputFormat::Jsonl {
         return;
     }
@@ -945,6 +955,9 @@ pub(crate) fn print_ending(outcome: &ExecOutcome, format: OutputFormat, resumabl
             eprintln!("\n{}", style("The run was canceled.").yellow().bold());
         }
     }
+    if !show_output {
+        return;
+    }
     if let Some(line) = output_summary(outcome.report.ending.output(), &run.id, resumable) {
         eprintln!("{line}");
     }
@@ -999,10 +1012,13 @@ pub struct Renderer {
     agent_text: Mutex<HashMap<u64, String>>,
     /// A dry run's diff has begun.
     diffs_shown: AtomicBool,
+    /// The workflow is the person's own (`ExecSettings::trusted`): only then
+    /// is the compatibility notice's `workflow upgrade` hint theirs to act on.
+    own_workflow: bool,
 }
 
 impl Renderer {
-    fn new(format: OutputFormat) -> Self {
+    fn new(format: OutputFormat, own_workflow: bool) -> Self {
         let multi = MultiProgress::new();
         if format == OutputFormat::Jsonl {
             multi.set_draw_target(ProgressDrawTarget::hidden());
@@ -1013,6 +1029,7 @@ impl Renderer {
             bars: Mutex::new(HashMap::new()),
             agent_text: Mutex::new(HashMap::new()),
             diffs_shown: AtomicBool::new(false),
+            own_workflow,
         }
     }
 
@@ -1022,6 +1039,16 @@ impl Renderer {
             eprintln!("{text}");
         } else {
             let _ = self.multi.println(text);
+        }
+    }
+
+    /// The run's output, not its progress: the codemod's `console.log` and
+    /// a dry run's diff go to stdout, so they can be piped or redirected.
+    fn out(&self, text: String) {
+        if self.multi.is_hidden() {
+            println!("{text}");
+        } else {
+            self.multi.suspend(|| println!("{text}"));
         }
     }
 
@@ -1075,7 +1102,12 @@ impl crate::journal::Stamped for Renderer {
             Event::Deprecated { api, instead } => {
                 self.line(crate::deprecated_notice(&api, &instead))
             }
-            Event::Compat { package } => self.line(crate::compat_notice(&package)),
+            // Someone else's package (from a registry): they can't upgrade
+            // it, so the hint is left out; `--format jsonl` still has the event.
+            Event::Compat { package, pinned } if self.own_workflow => {
+                self.line(crate::compat_notice(&package, pinned))
+            }
+            Event::Compat { .. } => {}
             // A dry run is not saved, so its id names nothing to look up.
             Event::RunStarted { dry_run: true, .. } => self.line(format!(
                 "{} {}",
@@ -1114,6 +1146,12 @@ impl crate::journal::Stamped for Renderer {
                 bar.set_length(total as u64);
                 bar.set_position(processed as u64);
             }
+            Event::StepLog {
+                line, stdout: true, ..
+            }
+            | Event::RunLog {
+                line, stdout: true, ..
+            } => self.out(line),
             Event::StepLog { line, .. } => self.line(format!("  {}", style(line).dim())),
             Event::RunLog { line, .. } => self.line(style(line).dim().to_string()),
             Event::StepAgent { at, activity, .. } => {
@@ -1199,7 +1237,7 @@ impl crate::journal::Stamped for Renderer {
                         style("Dry run: these changes were not written").bold()
                     ));
                 }
-                self.line(color_diff(&diff));
+                self.out(color_diff(&diff));
             }
             Event::RunFinished {
                 status,

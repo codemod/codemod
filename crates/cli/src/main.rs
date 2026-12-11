@@ -23,6 +23,7 @@ mod person_telemetry;
 mod pro_dry_run;
 mod progress_bar;
 mod report_server;
+mod run_notices;
 mod self_update;
 mod suitability;
 mod user_settings;
@@ -44,10 +45,17 @@ pub(crate) fn experimental_notice(api: &str) -> String {
     format!("Experimental: {api} may change in a minor release.")
 }
 
-/// The notice for a package that runs in 2.1 compatibility mode.
-pub(crate) fn compat_notice(package: &str) -> String {
-    format!(
+/// The notice for a package that runs in 2.1 compatibility mode. `pinned`:
+/// it says `engine: "2.1"`, so 2.3 keeps running it this way.
+pub(crate) fn compat_notice(package: &str, pinned: bool) -> String {
+    let notice = format!(
         "Running {package} in 2.1 compatibility mode. Run 'codemod workflow upgrade' to move it to the 2.2 API."
+    );
+    if pinned {
+        return notice;
+    }
+    format!(
+        "{notice}\nFrom 2.3, packages without an engine marker run on the latest engine. Add engine: \"2.1\" to codemod.yaml to keep this behavior, or run codemod workflow upgrade."
     )
 }
 
@@ -175,7 +183,7 @@ enum WorkflowCommands {
     /// Describe a workflow without running it: params, imports, capabilities, steps (experimental)
     Inspect(commands::workflow::inspect::Command),
 
-    /// Convert workflow.yaml files to workflow.ts
+    /// Move a package to the 2.2 API: workflow.yaml to workflow.ts, 2.1 APIs to 2.2, and engine: "2.2"
     Upgrade(commands::workflow::upgrade::Command),
 
     /// Run one workflow test from a JSON spec on stdin (used by `codemod/testing`)
@@ -543,7 +551,11 @@ async fn run_cli() -> Result<()> {
         commands::telemetry::maybe_print_notice(invocation_opt_out);
     }
 
-    let storage = (!invocation_opt_out).then(TokenStorage::new).transpose()?;
+    // Nowhere to keep settings (no config folder): no saved opt-out, no
+    // telemetry id, nobody logged in. Commands that need a login say so.
+    let storage = (!invocation_opt_out)
+        .then(TokenStorage::new)
+        .and_then(|storage| storage.inspect_err(|error| log::debug!("{error:#}")).ok());
     let saved_opt_out = storage
         .as_ref()
         .map(TokenStorage::telemetry_disabled)

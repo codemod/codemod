@@ -64,6 +64,11 @@ pub(super) async fn handler(args: &Command, telemetry: crate::TelemetrySenderMut
             approve_all: true,
             // The CLI's own workflow.
             trusted: true,
+            // Written for this engine; it has no codemod.yaml to say so, and
+            // the compatibility notice would tell the user to upgrade it.
+            compat: Some(false),
+            // print_outcome below says what the output means.
+            show_output: false,
             // The Rust upgrade never checked for uncommitted changes.
             allow_dirty: true,
             ..flags.settings(Default::default(), registry, &telemetry)
@@ -87,6 +92,14 @@ fn target_of(path: &Path) -> (PathBuf, Option<String>) {
         .ancestors()
         .find(|dir| dir.join("codemod.yaml").is_file())
         .unwrap_or(parent);
+    // A workflow.ts is upgraded as its package is: moved to the 2.2 API, not
+    // converted from YAML.
+    if matches!(
+        path.extension().and_then(|e| e.to_str()),
+        Some("ts" | "mts" | "js" | "mjs")
+    ) {
+        return (package.to_path_buf(), None);
+    }
     let relative = path
         .strip_prefix(package)
         .unwrap_or(path)

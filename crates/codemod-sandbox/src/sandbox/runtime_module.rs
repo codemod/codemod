@@ -172,6 +172,21 @@ pub fn experimental(ctx: &Ctx<'_>, api: &'static str) {
     }
 }
 
+/// A warning about how the analysis answers (not the codemod's own
+/// output): the host shows each one once per run, in the step's log.
+pub fn notice(ctx: &Ctx<'_>, message: String) {
+    if let Some(hooks) = ctx.userdata::<RuntimeHooksContext>() {
+        hooks.emit(RuntimeEvent {
+            kind: RuntimeEventKind::Warn,
+            message,
+            meta: Some(NOTICE_META.to_string()),
+        });
+    }
+}
+
+/// The `meta` of a [`notice`].
+pub const NOTICE_META: &str = "notice";
+
 fn runtime_hooks_context<'js>(ctx: &Ctx<'js>) -> Result<RuntimeHooksContext> {
     ctx.userdata::<RuntimeHooksContext>()
         .ok_or_else(|| Exception::throw_message(ctx, "RuntimeHooksContext not found in userdata"))

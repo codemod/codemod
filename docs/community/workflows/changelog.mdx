@@ -19,17 +19,42 @@ Look for `@experimental` in TypeScript, an **Experimental** badge or callout in 
 The entries below 2.0.0 are the 2.0 prereleases, kept for anyone updating a workflow written against one.
 
 <Note>
-Codemod 2.0 is published on npm under the `next` tag, and `latest` is still 1.x. Run it with `npx codemod@next`, or pin a version:
+Codemod 2.2 is published on npm as `latest`. Run it with `npx codemod`, or pin a version:
 
 ```bash
-npx codemod@next workflow run -w workflow.ts --target .
-npx codemod@2.0.0 workflow run -w workflow.ts --target .
+npx codemod workflow run -w workflow.ts --target .
+npx codemod@2.2.0 workflow run -w workflow.ts --target .
 ```
 
-To turn a `workflow.yaml` package into `workflow.ts`, run `npx codemod@next workflow upgrade ./my-package --dry-run`. See [Migrate from workflow.yaml](/community/workflows/migrate).
+To turn a `workflow.yaml` package into `workflow.ts`, run `npx codemod workflow upgrade ./my-package --dry-run`. See [Migrate from workflow.yaml](/community/workflows/migrate).
 </Note>
 
 Dates are the npm publish dates (UTC). Each release is also on [GitHub](https://github.com/codemod/codemod/releases).
+
+<Update label="2.2.1" description="Not published yet">
+**New**
+
+- **`engine: "2.1"` pins 2.1 compatibility mode.** A package without an engine marker still runs in it, and the notice now says that from 2.3 such packages run on the latest engine. See [Compatibility mode](/community/workflows/upgrade-from-1x#compatibility-mode).
+- **`codemod publish --dry-run`** validates and bundles the package as a publish would and lists the files the upload would contain, without uploading or logging in.
+- **Text output puts the run's output on stdout.** `workflow run` writes the codemod's `console.log`, `console.info` and `console.debug` lines and a dry run's diff to stdout; step lines, progress, warnings and notices stay on stderr. `step_log` and `run_log` events mark those lines `stdout: true`.
+
+**Fixes**
+
+- **`codemod/semantic` works on the Node.js host.** `symbols`, `dataflow`, `callGraph`, `types`, `entryPoints`, `lookup`, `join`, `crawl` and the node and file queries answer in `forEachFile` callbacks and function steps that run in Node.js (`codemod/host`, `codemod/testing`'s default), with the same analysis as the CLI. Before, they threw and asked for `{ host: "quickjs" }`. See [Node.js host](/community/workflows/node#how-it-differs-from-the-cli).
+- **Semantic analysis:** references follow object-literal shorthand and destructured dynamic imports; `crawl()` over lookups of several languages asks each node only its own; `entryPoints` finds exports of an unbuilt `dist/` and re-exported entries; a value stored into `o.p` flows on at `o`; lookups take nodes parsed with language types (`SgNode<TSX>`).
+- **Types without a checker:** `typeOf` throws and names what to install when `types` is imported and no TypeScript 7 checker is found; `callers` and `callees` still answer, without the `via: "type"` edges, and the step's log says so once per run.
+- **2.1 compatibility mode:** `semanticAnalysis.root` narrows lookups again, and on the Node.js host the first of two overlapping edits wins, as in 2.1.
+- **`workflow upgrade`:** `node.definition()` and `node.references()` are rewritten on loop variables, callback parameters and `def.node`, and in TypeScript files `definition()` keeps its `DefinitionResult<M>` type; `overlaps: "first-wins"` is added only where edits may overlap; a `readFileSync` of a path outside the target (`process.cwd()`, `__dirname`) keeps `fs`; `workflow upgrade ./workflow.ts` upgrades its package; it prints a summary.
+- **`commitChanges()` with `concurrency` no longer depends on finish order.** When callbacks of one batch edited the same place in a shared file (two imports inserted before one line, say), the text written followed the order they finished in. Now it follows file order, as without `concurrency`.
+- **`codemod publish` with `registry.scope`** publishes `@scope/name`. It sent `scope/name`, without the `@`, which the registry refused with "Package name is not valid". A name that already has a scope next to `registry.scope` is now refused before uploading, and the full name is checked locally first.
+- **No config folder (some Windows runners and service accounts):** every command failed with "Could not determine config directory". The CLI now falls back to `%APPDATA%`, `%LOCALAPPDATA%`, `%USERPROFILE%\AppData\Roaming`, then `~/.config`, and commands that need no login (`workflow run`, `jssg run`) run as for someone not logged in when there is still nowhere to keep settings.
+- **`workflow validate`** accepts a workflow whose steps are `http`, `dependencyGraph` or git steps.
+- **`workflow run`:** uncommitted changes stop a step only when it writes those files; files parsed with syntax errors are named in the step's log; the upgrade hint shows only for your own package.
+- **`jssg test`** infers the language, finds `codemod init`'s fixtures, and treats `.ts` as TypeScript. `codemod/testing`'s `fixtures()` reads cases at the fixtures root and fails when there are none.
+- **`findAll()` with a rule ast-grep refuses** says why (`Rule must have one positive matcher`), not only that the rule is wrong.
+- **Telemetry** reports runs in compatibility mode and uses of deprecated APIs. See [Telemetry](/community/cli/telemetry).
+- **Docs** run plain `npx codemod`, now that 2.2 is `latest` on npm.
+</Update>
 
 <Update label="2.2.0" description="Not published yet">
 **Breaking changes**
@@ -62,7 +87,7 @@ Older packages keep running: a package that doesn't declare `engine: "2.2"` in i
   file.write(root.commitEdits(edits, { overlaps: "first-wins" }));
   ```
 
-- **`node.definition()` and `node.references()` are now `symbols(lang).definition` and `.references`**. In 2.2's API, calling them throws, naming `symbols(lang)`; compatibility mode still has them, as in 2.1, and `workflow upgrade` rewrites them. `definition` always follows imports to the declaration (the old `{ follow: true }`; `resolveExternal` is gone), and `references` gives one edge per use instead of files with nodes. `symbols(lang)` follows the step's scope: one file by default, the workspace with `semanticAnalysis: "workspace"`. Without semantic analysis, `get(node)` answers `undefined`. `@jssg/utils`'s binding helpers use the lookups and keep working on older CLIs.
+- **`node.definition()` and `node.references()` are now `symbols(lang).definition` and `.references`**. In 2.2's API, calling them throws, naming `symbols(lang)`; compatibility mode still has them, as in 2.1, and `workflow upgrade` rewrites them. `definition` always follows imports to the declaration (the old `{ follow: true }`; `resolveExternal` is gone), and `references` gives one edge per use instead of files with nodes. `symbols(lang)` sees the whole target (in compatibility mode, the step's scope, as in 2.1). `@jssg/utils`'s binding helpers use the lookups and keep working on older CLIs.
 
   ```ts
   // before
@@ -88,7 +113,7 @@ Older packages keep running: a package that doesn't declare `engine: "2.2"` in i
   });
 
   // after: root and rules move to the lookups; importing types turns the checker on
-  import { symbols, entryPoints, types } from "codemod/ast-grep";
+  import { symbols, entryPoints, types } from "codemod/semantic";
   forEachFile({ include: "packages/app/**/*.ts" }, (file) => {
     const { references } = symbols("typescript", { root: "packages/app" });
     const outside = entryPoints("typescript", { rules: routes });
@@ -100,7 +125,7 @@ Older packages keep running: a package that doesn't declare `engine: "2.2"` in i
 
 **New**
 
-- **Compatibility mode for packages written before 2.2.** A package runs on the 2.2 API when its `codemod.yaml` says `engine: "2.2"` (`codemod init` writes it). Any other package, every `workflow.yaml`, and a transform `jssg run` or `jssg test` finds no 2.2 package for, runs as 2.1 ran it: overlapping edits keep the first, writes aren't checked for syntax errors, nodes have `definition()` and `references()`, and lookups stay in the file unless the step asks for the workspace. The run says so once per package, `Running <package> in 2.1 compatibility mode. Run 'codemod workflow upgrade' to move it to the 2.2 API.` on stderr, or a `compat` event (`{ "event": "compat", "package" }`) with `--format jsonl`. `--compat 2.1` or `--compat off` on `workflow run`, `codemod <package>`, `jssg run` and `jssg test` overrides it.
+- **Compatibility mode for packages written before 2.2.** A package runs on the 2.2 API when its `codemod.yaml` says `engine: "2.2"` (`codemod init` writes it). Any other package, every `workflow.yaml`, and a transform `jssg run` or `jssg test` finds no 2.2 package for, runs as 2.1 ran it: overlapping edits keep the first, writes aren't checked for syntax errors, nodes have `definition()` and `references()`, and lookups stay in the file unless the step asks for the workspace. For your own package (a local path), the run says so once per package, `Running <package> in 2.1 compatibility mode. Run 'codemod workflow upgrade' to move it to the 2.2 API.` on stderr; a registry package's run doesn't, since only its author can upgrade it. `--format jsonl` has a `compat` event for both (`{ "event": "compat", "package" }`) with `--format jsonl`. `--compat 2.1` or `--compat off` on `workflow run`, `codemod <package>`, `jssg run` and `jssg test` overrides it.
 
   `codemod workflow upgrade` rewrites what 2.2 changed, so the package gives the same output on the 2.2 API, then adds `engine: "2.2"`. A package with TODOs left stays in compatibility mode, and the upgrade says so.
 - **One module per part of the API.** The analyses are in `codemod/semantic`, whole-file changes in `codemod/files`, and `generate` in `codemod/ai` (see the breaking change above). Three 2.0 APIs are deprecated: they keep working in 2.x, TypeScript marks them `@deprecated`, and `codemod workflow upgrade` rewrites them:

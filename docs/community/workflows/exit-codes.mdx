@@ -27,7 +27,7 @@ A dry run is never saved, so it can't wait at an approval: a dry run that reache
 ## Read the result in a script
 
 ```bash
-npx codemod@next workflow run -w workflow.ts --target . --no-interactive
+npx codemod workflow run -w workflow.ts --target . --no-interactive
 code=$?
 case $code in
   0) echo "done" ;;
@@ -40,8 +40,8 @@ esac
 To read the run itself, get its id from `workflow list --format json` (newest first) and its status from `workflow status`:
 
 ```bash
-id=$(npx codemod@next workflow list --format json | jq -r '.[0].id')
-npx codemod@next workflow status --id "$id" --format json | jq '{status, exitCode, question, output}'
+id=$(npx codemod workflow list --format json | jq -r '.[0].id')
+npx codemod workflow status --id "$id" --format json | jq '{status, exitCode, question, output}'
 ```
 
 ```json

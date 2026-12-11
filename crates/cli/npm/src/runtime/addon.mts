@@ -95,11 +95,33 @@ export interface NativeFiles {
   created(): [path: string, text: string][];
 }
 
+/** `SemanticOptions` in crates/node/src/run.rs. */
+export interface SemanticOptions {
+  position: number;
+  label: string;
+  /** A `forEachFile` step's files, relative to the target. */
+  files?: string[];
+  language?: string;
+  /** The step's function, as source. */
+  callback: string;
+  /** Turn the TypeScript 7 checker on whatever the callback reads like. */
+  types?: boolean;
+}
+
+/** A step's semantic analysis: `SemanticSession` in crates/node/src/run.rs. */
+export interface NativeSemantic {
+  /** One `codemod/semantic` request, as JSON; answers with JSON. */
+  call(request: string): string;
+  close(): void;
+}
+
 /** One run in the engine: `Run` in crates/node/src/run.rs. */
 export interface NativeRun {
   readonly target: string;
   readonly params: Record<string, Json>;
   readonly dryRun: boolean;
+  /** The run is in 2.1 compatibility mode (overlapping edits: first wins). */
+  readonly compat: boolean;
   /** The run's id; the body's random numbers are seeded by it. */
   readonly runId: string;
   /** When the run started (ms since the epoch), also on a resume. */
@@ -115,7 +137,7 @@ export interface NativeRun {
   /** The first use of a deprecated API in the run. */
   deprecated(api: string): void;
   /** A line the body (`null`) or the step at `position` wrote. */
-  log(position: number | null, line: string): void;
+  log(position: number | null, line: string, stdout?: boolean): void;
   progress(position: number, processed: number, total: number): void;
   canceled(): boolean;
   /** Whether a step about to start must not, because the run was canceled. */
@@ -148,6 +170,8 @@ export interface NativeRun {
   /** Drop what an `astGrep` step run with `stage` planned. */
   discardStaged(position: number): void;
   targetFiles(): NativeFiles;
+  /** The semantic analysis of a step that runs here. */
+  semantic(options: SemanticOptions): NativeSemantic;
   /** Answer an `ask()` call of the step at `position`: `{ ok, value | error }` as JSON. */
   assess(position: number, request: string): Promise<string>;
   /** Events since the last call. */

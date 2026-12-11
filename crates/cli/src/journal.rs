@@ -115,13 +115,14 @@ impl EventSink for Recorder {
         let notice = match &event {
             Event::Experimental { api } => Some(api.clone()),
             Event::Deprecated { api, .. } => Some(format!("deprecated:{api}")),
-            Event::Compat { package } => Some(format!("compat:{package}")),
+            Event::Compat { package, .. } => Some(format!("compat:{package}")),
             _ => None,
         };
         if let Some(key) = notice {
             if !state.experimental.insert(key) {
                 return;
             }
+            crate::run_notices::record(&event);
         }
         let mut record = serde_json::to_value(&event).unwrap_or(Value::Null);
         if let Value::Object(map) = &mut record {
@@ -183,6 +184,7 @@ mod tests {
         Event::RunLog {
             line: line.into(),
             step: None,
+            stdout: false,
         }
     }
 

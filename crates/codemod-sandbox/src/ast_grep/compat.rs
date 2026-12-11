@@ -15,10 +15,13 @@ use rquickjs::{Ctx, Result};
 
 /// A context in 2.1 compatibility mode. `workspace`: the step asked for
 /// semantic analysis of the workspace; otherwise `references()` answers
-/// for the node's own file, as 2.1's file scope did.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// for the node's own file, as 2.1's file scope did. `root`: the step's
+/// `semanticAnalysis.root`, as an absolute directory: 2.1 analyzed only the
+/// files under it, so a definition outside it was not followed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ApiCompat {
     pub workspace: bool,
+    pub root: Option<std::path::PathBuf>,
 }
 
 unsafe impl<'js> rquickjs::JsLifetime<'js> for ApiCompat {
@@ -27,7 +30,7 @@ unsafe impl<'js> rquickjs::JsLifetime<'js> for ApiCompat {
 
 /// The context's compatibility mode, if it is in one.
 pub fn of(ctx: &Ctx<'_>) -> Option<ApiCompat> {
-    ctx.userdata::<ApiCompat>().map(|compat| *compat)
+    ctx.userdata::<ApiCompat>().map(|compat| compat.clone())
 }
 
 /// Switch `ctx` to 2.1 compatibility mode. Call it before the codemod's
@@ -67,8 +70,50 @@ fn definition<'js>(
     options: rquickjs::function::Opt<rquickjs::Object<'js>>,
 ) -> Result<rquickjs::Value<'js>> {
     let node = this.0.borrow();
-    let found = node.find_definition(ctx.clone(), options, false)?;
+    let root = of(&ctx).and_then(|compat| compat.root);
+    let found = node.find_definition(
+        ctx.clone(),
+        rquickjs::function::Opt(options.0.clone()),
+        false,
+    )?;
+    let found = match root {
+        // Outside `semanticAnalysis.root`, 2.1 had not analyzed the file: it
+        // answered as for an import it could not follow.
+        Some(root) if lands_outside(&found, &root)? => {
+            let local = rquickjs::Object::new(ctx.clone())?;
+            if let Some(options) = &options.0 {
+                for key in options.keys::<String>() {
+                    let key = key?;
+                    local.set(&key, options.get::<_, rquickjs::Value>(&key)?)?;
+                }
+            }
+            local.set("resolveExternal", false)?;
+            local.set("follow", false)?;
+            let fallback =
+                node.find_definition(ctx.clone(), rquickjs::function::Opt(Some(local)), false)?;
+            if lands_outside(&fallback, &root)? {
+                rquickjs::Value::new_null(ctx.clone())
+            } else {
+                fallback
+            }
+        }
+        _ => found,
+    };
     node.python_2_1_definition(&ctx, found)
+}
+
+/// Whether a `{ node, root, kind }` definition is in a file outside `dir`.
+#[cfg(feature = "native")]
+fn lands_outside(found: &rquickjs::Value<'_>, dir: &std::path::Path) -> Result<bool> {
+    use rquickjs::Class;
+    let Some(found) = found.as_object() else {
+        return Ok(false);
+    };
+    let Some(root) = found.get::<_, Option<Class<super::sg_node::SgRootRjs>>>("root")? else {
+        return Ok(false);
+    };
+    let file = std::path::PathBuf::from(root.borrow().inner.canonical_filename());
+    Ok(!file.starts_with(dir))
 }
 
 /// `node.references()`: 2.1's `[{ root, nodes }]`, one entry per file.

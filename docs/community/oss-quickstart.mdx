@@ -5,20 +5,22 @@ sidebarTitle: "Quickstart"
 
 import Experimental from "/snippets/experimental.mdx";
 
-This guide walks you through setting up Codemod in your agent, building a JSSG codemod, and testing and publishing it to the registry. It assumes you are familiar with codemods. If not, check out this [intro to codemods](https://codemod.com/blog/what-are-codemods#what-is-a-codemod).
+This guide walks you through building a JSSG codemod, testing it, running it, and publishing it to the registry. New to codemods? Start with this [intro to codemods](https://codemod.com/blog/what-are-codemods).
 
 <Note>
-Codemod 2.0 is published on npm under the `next` tag, and `latest` is still 1.x. That is why the commands in these docs run `npx codemod@next`: a plain `npx codemod` runs 1.x.
+Inside a package from `codemod init`, `npx codemod` runs the version in its `package.json`.
 </Note>
 
-## 1. Set up Codemod in your coding agent
+## 1. Set up Codemod in your coding agent (optional)
 
 <Experimental />
+
+Skip this step if you don't use a coding agent: the rest of this guide works without one.
 
 Start by installing Codemod Master Skill and Codemod MCP for your preferred coding agent:
 
 ```bash
-npx codemod@next ai
+npx codemod ai
 ```
 
 This is the main setup path for Codemod's AI-native CLI. It installs Codemod Master Skill and Codemod MCP so your agent can use Codemod CLI with built-in best practices for building, running, testing, and publishing codemods.
@@ -28,14 +30,14 @@ This is the main setup path for Codemod's AI-native CLI. It installs Codemod Mas
 Create a dedicated folder or repo for your codemod work, then scaffold a starter package:
 
 ```bash
-npx codemod@next init
+npx codemod init
 ```
 
 The starter package gives your agent a concrete structure to refine or replace while keeping the workflow, tests, and publishing flow in place.
 
 Once the package is scaffolded, you can ask your AI agent to help you build codemods for things like framework upgrades, design system migrations, i18n work, code-mining tasks, and more.
 
-Tell the agent to follow [Performant codemods](/community/jssg/advanced/performance#performant-codemods) in `jssg-gotchas`: use discriminating selectors or token gates, avoid per-file full-repo walks, and time a no-op vs. a real run on the same entry path before publishing. For JavaScript, TypeScript, or Java packages, prefer [`@jssg/utils`](/community/jssg/utils) over hand-written import, style, and rename helpers. Use [semantic analysis](/community/jssg/semantic/overview) when symbol origin matters, such as for generic method names, renames, or aliases.
+Tell the agent to follow [Performant codemods](/community/jssg/advanced/performance#performant-codemods): use discriminating selectors or token gates, avoid per-file full-repo walks, and time a no-op vs. a real run on the same entry path before publishing. For JavaScript, TypeScript, or Java packages, prefer [`@jssg/utils`](/community/jssg/utils) over hand-written import, style, and rename helpers. Use [semantic analysis](/community/jssg/semantic/overview) when symbol origin matters, such as for generic method names, renames, or aliases.
 
 To count edits, [return `{ edit, data }`](/community/jssg/metrics) with an entry per real edit and a field such as `kind` so the workflow can group by variant. For **read-only mining**, return `{ edit: null, data }`. Use `codemod jssg test` to snapshot the data in `data.json` beside the standalone fixtures.
 
@@ -61,6 +63,7 @@ You will end up with a [Codemod package](/community/workflows/package):
   <Tree.Folder name="my-codemod" defaultOpen>
     <Tree.File name="codemod.yaml" />
     <Tree.File name="package.json" />
+    <Tree.File name="tsconfig.json" />
     <Tree.Folder name="src" defaultOpen>
       <Tree.File name="workflow.ts" />
       <Tree.Folder name="scripts" defaultOpen>
@@ -68,9 +71,13 @@ You will end up with a [Codemod package](/community/workflows/package):
       </Tree.Folder>
     </Tree.Folder>
     <Tree.Folder name="tests" defaultOpen>
+      <Tree.File name="workflow.test.ts" />
+      <Tree.File name="tsconfig.json" />
       <Tree.Folder name="fixtures" defaultOpen>
-        <Tree.File name="input.tsx" />
-        <Tree.File name="expected.tsx" />
+        <Tree.Folder name="basic" defaultOpen>
+          <Tree.File name="input.tsx" />
+          <Tree.File name="expected.tsx" />
+        </Tree.Folder>
       </Tree.Folder>
     </Tree.Folder>
   </Tree.Folder>
@@ -86,6 +93,9 @@ version: "0.1.0"
 description: "Simplify JSX disabled={true} attributes to disabled"
 author: "Your Name <you@example.com>"
 license: "MIT"
+
+# Written for the 2.2 API. Without it, the package runs in 2.1 compatibility mode.
+engine: "2.2"
 
 targets:
   languages: ["tsx"]
@@ -150,48 +160,63 @@ export default simplifyDisabled;
 
 ## 3. Validate and test
 
-From your scaffolded codemod package directory, validate the workflow and run the generated tests.
+From your scaffolded codemod package directory, check the package and run the generated tests.
 
-Validate the workflow schema:
+Check the package. This builds the workflow and checks its callbacks:
 
 ```bash
-npx codemod@next workflow validate -w src/workflow.ts
+npx codemod workflow validate -w .
 ```
 
-Run the tests, which run the workflow against your input/expected fixtures:
+Install the dependencies (`init` does this, unless it failed or you cloned the package), then run the tests, which run the workflow against your input/expected fixtures:
 
 ```bash
+npm install
 npm test
 ```
 
-The tests are in `tests/workflow.test.ts`: it runs the workflow on each fixture in `tests/fixtures` and compares the files it leaves with the expected ones. A fixture is a directory with simple `input.*`/`expected.*` file pairs, or `input/` + `expected/` directory snapshots when your codemod creates or deletes files. Fixtures you add there, including ones MCP generates, are picked up by the test file.
+The tests are in `tests/workflow.test.ts`: it runs the workflow on each fixture in `tests/fixtures` and compares the files it leaves with the expected ones. Each fixture is a directory, such as `tests/fixtures/basic`, with simple `input.*`/`expected.*` file pairs, or `input/` + `expected/` directory snapshots when your codemod creates or deletes files. Fixtures you add there, including ones MCP generates, are picked up by the test file, and a fixtures directory with no cases fails the tests instead of passing with none.
 
 For test structure, CI integration, and debugging strategies, see [Testing workflows](/community/workflows/testing).
 
 ## 4. Run your codemod
 
-From the same package directory, run your codemod on a target codebase:
+From the same package directory, run your codemod on a target codebase. The target must be a Git repository with its changes committed, so you can review and undo what the codemod does. Start with a dry run, which prints the diff and writes nothing:
 
 ```bash
-npx codemod@next workflow run -w . -t /path/to/your/project
+npx codemod workflow run -w . -t /path/to/your/project --dry-run
+```
+
+Then run it for real, and review the changes:
+
+```bash
+npx codemod workflow run -w . -t /path/to/your/project
+git -C /path/to/your/project diff
 ```
 
 For all CLI options, see [CLI reference](/community/cli/reference#codemod-workflow).
 
 ## 5. Publish
 
-When you're happy with the result, publish from the package directory:
-
-Share your codemod with your team or the community:
+When you're happy with the result, check the package and run the tests once more (`workflow validate -w .` and `npm test`), then publish from the package directory to share your codemod with your team or the community:
 
 ```bash
-npx codemod@next login
-npx codemod@next publish
+npx codemod login
+npx codemod publish
 ```
 
-Your codemod is now in the [Codemod Registry](https://go.codemod.com/registry) and runnable by anyone via `npx codemod@next @your-scope/codemod-name`.
+Your codemod is now in the [Codemod Registry](https://go.codemod.com/registry) and runnable by anyone via `npx codemod @your-scope/codemod-name`.
 
 For CI/CD automation, trusted publishers, and API keys, see the [Publishing guide](/community/publishing).
+
+## Already have a codemod?
+
+Packages written for earlier versions keep running, in [2.1 compatibility mode](/community/workflows/upgrade-from-1x#compatibility-mode). To move one to the 2.2 API, preview the upgrade, then apply it from the package directory:
+
+```bash
+npx codemod workflow upgrade . --dry-run
+npx codemod workflow upgrade .
+```
 
 ## Next steps
 

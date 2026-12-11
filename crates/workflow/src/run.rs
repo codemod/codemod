@@ -357,6 +357,13 @@ impl RunContext {
         self.events.emit(Event::Experimental { api: api.into() });
     }
 
+    /// Whether this is the first time in the run that `message` is said:
+    /// warnings about the analysis are shown once per run.
+    pub(crate) fn first_notice(&self, message: &str) -> bool {
+        let mut seen = self.experimental.lock().unwrap_or_else(|e| e.into_inner());
+        seen.insert(format!("notice:{message}"))
+    }
+
     /// Report the first use in the run of a deprecated API (one of
     /// `codemod_sandbox::sandbox::runtime_module::DEPRECATED`). Shares the
     /// experimental notices' set, under its own keys.
@@ -468,10 +475,13 @@ impl RunContext {
     }
 
     /// Call before changing the target: `Err` when it has uncommitted
-    /// changes nobody agreed to write over (see `write_gate`).
-    pub fn before_write(&self) -> Result<(), String> {
+    /// changes nobody agreed to write over (see `write_gate`). `files`: the
+    /// files (from the target) about to change, or `None` for any.
+    pub fn before_write(&self, files: Option<&[&str]>) -> Result<(), String> {
         match &self.write_gate {
-            Some(gate) if !self.dry_run => gate.check(self.interaction.as_ref(), &self.cancel),
+            Some(gate) if !self.dry_run => {
+                gate.check(self.interaction.as_ref(), &self.cancel, files)
+            }
             _ => Ok(()),
         }
     }
@@ -977,6 +987,7 @@ pub(crate) fn replay_history(
                 });
                 if !left.is_empty() {
                     run.events.emit(Event::RunLog {
+                        stdout: false,
                         line: format!(
                             "step '{}' replays its recorded result, in which {} stands for a value that was not kept",
                             restored.label,
@@ -1072,12 +1083,16 @@ fn install_host<'js>(
     let logger = Arc::clone(run);
     object.set(
         "log",
-        Function::new(ctx.clone(), move |line: String| {
-            logger.events.emit(Event::RunLog {
-                line,
-                step: logger.key_prefix.clone(),
-            });
-        })?,
+        Function::new(
+            ctx.clone(),
+            move |line: String, stdout: rquickjs::function::Opt<bool>| {
+                logger.events.emit(Event::RunLog {
+                    line,
+                    step: logger.key_prefix.clone(),
+                    stdout: stdout.0.unwrap_or(false),
+                });
+            },
+        )?,
     )?;
 
     let plan = match &run.test {

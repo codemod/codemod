@@ -218,6 +218,19 @@ impl<'js> Lookup<'js> {
         )
     }
 
+    /// Whether this lookup answers for nodes of `node`'s language: a
+    /// built-in lookup only covers its own language family (and, for
+    /// `imports` and `importers`, files no analysis covers).
+    fn covers(&self, ctx: &Ctx<'js>, node: &Value<'js>) -> Result<bool> {
+        let Some((kind, family)) = self.builtin else {
+            return Ok(true);
+        };
+        let class = as_node(ctx, node, kind.name())?;
+        let node_family = Family::from_lang(&class.borrow().language_name());
+        Ok(node_family == Some(family)
+            || (matches!(kind, Builtin::Imports | Builtin::Importers) && node_family.is_none()))
+    }
+
     /// The edges leaving `node`: an array (or the type, for `typeOf`), or
     /// undefined when there are none.
     fn edges(&self, ctx: &Ctx<'js>, node: &Value<'js>) -> Result<Value<'js>> {
@@ -278,6 +291,20 @@ impl<'js> Lookup<'js> {
         let push = |edge: Object<'js>| -> Result<()> { edges.set(edges.len(), edge) };
         match kind {
             Builtin::Callers | Builtin::Callees => {
+                // Types were asked for, but there is no checker: the edges
+                // found through types (`via: "type"`) are missing. Not an
+                // error: the other edges still answer.
+                #[cfg(feature = "native")]
+                if let (Some(provider), Some(file)) =
+                    (&sg.root.semantic_provider, sg.root.filename())
+                {
+                    if let Some(reason) = provider.types_unavailable(std::path::Path::new(file)) {
+                        crate::sandbox::runtime_module::notice(
+                            ctx,
+                            format!("callGraph: call edges through types (via: \"type\") are left out: {reason}"),
+                        );
+                    }
+                }
                 let found = if kind == Builtin::Callers {
                     renamed(ctx, sg.callers(ctx.clone(), Opt(None)), "callers()", kind)?
                 } else {
@@ -447,6 +474,11 @@ impl<'js> Lookup<'js> {
             return Ok((Value::new_undefined(ctx.clone()), crossings));
         }
         Ok((edges.into_js(ctx)?, crossings))
+    }
+
+    /// Whether this is a built-in lookup, answered node by node.
+    pub(crate) fn is_builtin(&self) -> bool {
+        self.builtin.is_some()
     }
 
     fn list(&self, ctx: &Ctx<'js>, method: &str) -> Result<&[Stored<'js>]> {
@@ -746,12 +778,17 @@ fn step_text(ctx: &Ctx<'_>, path: &std::path::Path) -> Option<String> {
 
 /// Turns keys back into nodes, parsing each file once.
 #[derive(Default)]
-struct Nodes {
+pub(crate) struct Nodes {
     roots: HashMap<String, Option<Arc<SgRootInner>>>,
 }
 
 impl Nodes {
-    fn resolve<'js>(&mut self, ctx: &Ctx<'js>, key: &str, what: &str) -> Result<SgNodeRjs<'js>> {
+    pub(crate) fn resolve<'js>(
+        &mut self,
+        ctx: &Ctx<'js>,
+        key: &str,
+        what: &str,
+    ) -> Result<SgNodeRjs<'js>> {
         let Some((file, start, end, kind)) = parse_node_key(key) else {
             return Err(not_a_key(ctx, key, what));
         };
@@ -1699,7 +1736,19 @@ fn crawl<'js>(
         if max_depth.is_some_and(|max| depth >= max) {
             continue;
         }
+        // Lookups of several languages join across them (a TS client call
+        // to a Python route): each answers only the nodes of its own
+        // language. A node none of them covers is still an error.
+        let mut covering = Vec::with_capacity(walk.len());
         for lookup in &walk {
+            if lookup.covers(ctx, &node)? {
+                covering.push(lookup);
+            }
+        }
+        if covering.is_empty() {
+            covering.extend(walk.first());
+        }
+        for lookup in covering {
             let (edges, crossings) = lookup.edges_crossing(ctx, &node, inside)?;
             for (at, edge) in array_items(&edges)?.into_iter().enumerate() {
                 let crossing = crossings.get(at).copied().flatten();

@@ -44,6 +44,7 @@ pub(crate) fn evaluate(
                 evaluate_condition(expression, &scope.params, &scope.state, matrix, None, None)
                     .unwrap_or_else(|error| {
                         run.events.emit(Event::RunLog {
+                            stdout: false,
                             line: format!(
                                 "warning: skipping a step: its condition '{expression}' cannot be evaluated: {error}"
                             ),

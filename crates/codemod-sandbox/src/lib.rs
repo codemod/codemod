@@ -19,6 +19,9 @@ pub use ast_grep::compat::ApiCompat;
 pub mod api_compat {
     pub use crate::ast_grep::compat::{install, of, ApiCompat};
 }
+/// `codemod/semantic` for hosts that bind the ast-grep API themselves.
+#[cfg(feature = "native")]
+pub use ast_grep::bridge::SemanticBridge;
 #[cfg(feature = "native")]
 pub use ast_grep::semantic::SemanticModule;
 /// `commitChanges()` from `codemod/workflow` and what it keeps for the host.
@@ -32,7 +35,7 @@ pub use ast_grep::{
     scan_file_with_combined_scan, scan_pass, scan_pass_as, scan_rules_as,
     scan_text_with_combined_scan, with_combined_scan, with_combined_scan_of, AstGrepModule,
     DefaultParseLanguage, LanguageScan, MatchOutcome, ParseSemanticProvider, RuleMatch, RulePass,
-    ScanPass,
+    ScanPass, SyntaxErrorFiles,
 };
 /// What hosts that bind the ast-grep API themselves (the Node.js addon)
 /// share with this one.

@@ -1,5 +1,7 @@
 #[cfg(feature = "native")]
 pub(crate) mod analysis;
+#[cfg(feature = "native")]
+pub(crate) mod bridge;
 mod builders;
 pub mod check;
 #[cfg(feature = "native")]
@@ -129,11 +131,55 @@ unsafe impl<'js> rquickjs::JsLifetime<'js> for ParseSemanticProvider {
     type Changed<'to> = ParseSemanticProvider;
 }
 
+/// The files `parse(file)` and `parseFile()` made a syntax tree with errors
+/// for, as the code named them. The parser recovers, but code it could not
+/// read ends up in error nodes, where patterns and lookups do not see it.
+/// Hosts that store this as userdata (a workflow's isolates do) take the
+/// paths and name them in the step's log.
+#[derive(Debug, Clone, Default)]
+pub struct SyntaxErrorFiles(std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>);
+
+impl SyntaxErrorFiles {
+    #[cfg_attr(not(feature = "native"), allow(dead_code))]
+    fn record(&self, path: String) {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(path);
+    }
+
+    /// The paths recorded since the last call, sorted.
+    pub fn take(&self) -> Vec<String> {
+        std::mem::take(&mut *self.0.lock().unwrap_or_else(|e| e.into_inner()))
+            .into_iter()
+            .collect()
+    }
+}
+
+unsafe impl<'js> rquickjs::JsLifetime<'js> for SyntaxErrorFiles {
+    type Changed<'to> = SyntaxErrorFiles;
+}
+
+/// Records `path` when `root` has a syntax error and the host keeps a
+/// [`SyntaxErrorFiles`].
+#[cfg(feature = "native")]
+fn note_syntax_errors(ctx: &Ctx<'_>, root: &SgRootRjs<'_>, path: Option<&str>) {
+    let Some(path) = path else { return };
+    let Some(files) = ctx.userdata::<SyntaxErrorFiles>() else {
+        return;
+    };
+    if root.inner.grep.root().get_inner_node().has_error() {
+        files.record(path.to_string());
+    }
+}
+
 /// What a `parse(...)` call asks for, after sorting out its forms.
 struct ParseRequest {
     language: String,
     text: String,
     filename: Option<String>,
+    /// The file's path as the code gave it, for [`SyntaxErrorFiles`].
+    path: Option<String>,
 }
 
 /// `parse` accepts:
@@ -167,6 +213,7 @@ fn parse_request<'js>(
                 language: text,
                 text: second.to_string()?,
                 filename: None,
+                path: None,
             });
         }
         let language = match &second {
@@ -184,6 +231,7 @@ fn parse_request<'js>(
             language,
             text,
             filename: None,
+            path: None,
         });
     }
 
@@ -222,7 +270,8 @@ fn parse_request<'js>(
     Ok(ParseRequest {
         language,
         text,
-        filename: path.map(|path| absolute_filename(ctx, path)),
+        filename: path.clone().map(|path| absolute_filename(ctx, path)),
+        path,
     })
 }
 
@@ -267,6 +316,16 @@ fn parse_with<'js>(
     second: Opt<Value<'js>>,
 ) -> Result<SgRootRjs<'js>> {
     let request = parse_request(&ctx, source, second.0)?;
+    let path = request.path.clone();
+    let root = parse_request_root(&ctx, request)?;
+    #[cfg(feature = "native")]
+    note_syntax_errors(&ctx, &root, path.as_deref());
+    #[cfg(not(feature = "native"))]
+    let _ = path;
+    Ok(root)
+}
+
+fn parse_request_root<'js>(ctx: &Ctx<'js>, request: ParseRequest) -> Result<SgRootRjs<'js>> {
     #[cfg(feature = "native")]
     let target_directory = request.filename.as_ref().and_then(|_| {
         ctx.userdata::<crate::sandbox::engine::execution_engine::TargetDirectory>()
@@ -281,7 +340,7 @@ fn parse_with<'js>(
     {
         let language = CodemodLang::from_str(&request.language).map_err(|e| {
             Exception::throw_message(
-                &ctx,
+                ctx,
                 &format!(
                     "Failed to parse: unsupported language {}: {e}",
                     request.language
@@ -296,7 +355,7 @@ fn parse_with<'js>(
             None,
             target_directory.as_deref(),
         )
-        .map_err(|e| Exception::throw_message(&ctx, &format!("Failed to parse: {e}")));
+        .map_err(|e| Exception::throw_message(ctx, &format!("Failed to parse: {e}")));
     }
     SgRootRjs::try_new(
         request.language,
@@ -304,7 +363,7 @@ fn parse_with<'js>(
         request.filename,
         target_directory.as_deref(),
     )
-    .map_err(|e| Exception::throw_message(&ctx, &format!("Failed to parse: {e}")))
+    .map_err(|e| Exception::throw_message(ctx, &format!("Failed to parse: {e}")))
 }
 
 pub(crate) fn parse_rjs<'js>(
@@ -354,8 +413,10 @@ fn parse_file_rjs(ctx: Ctx<'_>, lang: String, file_path: String) -> Result<SgRoo
         std::fs::read_to_string(&file_path)
             .map_err(|e| Exception::throw_message(&ctx, &format!("Failed to read file: {e}")))?
     };
-    SgRootRjs::try_new(lang, file_content, Some(file_path), None)
-        .map_err(|e| Exception::throw_message(&ctx, &format!("Failed to parse: {e}")))
+    let root = SgRootRjs::try_new(lang, file_content, Some(file_path.clone()), None)
+        .map_err(|e| Exception::throw_message(&ctx, &format!("Failed to parse: {e}")))?;
+    note_syntax_errors(&ctx, &root, Some(&file_path));
+    Ok(root)
 }
 
 // Corresponds to the `kind` function in wasm/lib.rs

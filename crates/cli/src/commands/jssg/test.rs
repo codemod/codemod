@@ -150,6 +150,150 @@ pub struct Command {
     pub compat: Option<String>,
 }
 
+/// The default test directory: `tests/fixtures` where `codemod init` puts
+/// cases, when it exists; else `tests`.
+fn default_test_directory(root: &Path) -> PathBuf {
+    let fixtures = Path::new("tests").join("fixtures");
+    if root.join(&fixtures).is_dir() {
+        fixtures
+    } else {
+        PathBuf::from("tests")
+    }
+}
+
+/// A 2.x workflow file rather than a transform or a callback.
+///
+/// Not by its name: 1.x packages (nodejs/userland-migrations) keep their
+/// transform in `src/workflow.ts` and test it with `jssg test`. A 2.x
+/// workflow imports `step` or `forEachFile` from `codemod/workflow`, which
+/// never loaded as a transform.
+fn is_workflow_file(path: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    text.split("import").skip(1).any(|import| {
+        let Some((clause, rest)) = import.split_once("from") else {
+            return false;
+        };
+        let module = rest.trim_start();
+        let from_workflow = [
+            "\"codemod/workflow\"",
+            "'codemod/workflow'",
+            "\"codemod:workflow\"",
+            "'codemod:workflow'",
+        ]
+        .iter()
+        .any(|name| module.starts_with(name));
+        let clause = clause.trim_start();
+        from_workflow
+            && !clause.starts_with("type ")
+            && clause.starts_with('{')
+            && clause
+                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                .any(|name| name == "step" || name == "forEachFile")
+    })
+}
+
+/// The language when neither `--language` nor a test config names one: the
+/// one language the transform's codemod.yaml targets, else the one the
+/// test inputs' extensions agree on.
+fn infer_language(codemod_path: &Path, test_directory: &Path) -> Option<String> {
+    let start = std::fs::canonicalize(codemod_path).unwrap_or_else(|_| codemod_path.to_path_buf());
+    for dir in start.ancestors().skip(1) {
+        if let Ok(text) = std::fs::read_to_string(dir.join("codemod.yaml")) {
+            let yaml: serde_yaml::Value = serde_yaml::from_str(&text).unwrap_or_default();
+            let languages: Vec<&str> = yaml
+                .get("targets")
+                .and_then(|targets| targets.get("languages"))
+                .and_then(serde_yaml::Value::as_sequence)
+                .map(|list| list.iter().filter_map(serde_yaml::Value::as_str).collect())
+                .unwrap_or_default();
+            if let [language] = languages.as_slice() {
+                return Some(language.to_string());
+            }
+            break;
+        }
+        if dir.join(".git").exists() {
+            break;
+        }
+    }
+    let mut found = std::collections::BTreeSet::new();
+    collect_input_languages(test_directory, 0, &mut found);
+    match found.len() {
+        1 => found.into_iter().next(),
+        _ => None,
+    }
+}
+
+/// The languages of the test inputs under `dir`, by extension: `input.<ext>`
+/// files and the files in `input/` directories.
+fn collect_input_languages(
+    dir: &Path,
+    depth: usize,
+    found: &mut std::collections::BTreeSet<String>,
+) {
+    if depth > 6 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_input = path.file_stem().is_some_and(|stem| stem == "input");
+        if path.is_dir() {
+            if is_input {
+                collect_file_languages(&path, 0, found);
+            } else {
+                collect_input_languages(&path, depth + 1, found);
+            }
+        } else if is_input {
+            add_language(&path, found);
+        }
+    }
+}
+
+fn collect_file_languages(
+    dir: &Path,
+    depth: usize,
+    found: &mut std::collections::BTreeSet<String>,
+) {
+    if depth > 6 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_file_languages(&path, depth + 1, found);
+        } else {
+            add_language(&path, found);
+        }
+    }
+}
+
+fn add_language(path: &Path, found: &mut std::collections::BTreeSet<String>) {
+    let Some(extension) = path.extension().and_then(|ext| ext.to_str()) else {
+        return;
+    };
+    // The extension map lists `.ts` and `.js` under more than one parser.
+    let javascript_family = match extension {
+        "ts" | "mts" | "cts" => Some("typescript"),
+        "tsx" => Some("tsx"),
+        "js" | "mjs" | "cjs" | "jsx" => Some("javascript"),
+        _ => None,
+    };
+    if let Some(language) = javascript_family {
+        found.insert(language.to_string());
+    } else if let Some(language) =
+        codemod_sandbox::sandbox::engine::language_data::get_language_from_extension(extension)
+    {
+        found.insert(language.to_string());
+    }
+}
+
 async fn send_failure_event(
     telemetry: &TelemetrySenderMutex,
     error_category: &str,
@@ -192,15 +336,29 @@ async fn handler_impl(args: &Command) -> Result<()> {
     }
 
     let current_dir = std::env::current_dir()?;
-    let base_config = TestConfig::load_hierarchical(&current_dir, None)?;
+    let mut base_config = TestConfig::load_hierarchical(&current_dir, None)?;
 
-    let test_directory = PathBuf::from(args.test_directory.as_deref().unwrap_or("tests"));
+    if is_workflow_file(codemod_path) {
+        anyhow::bail!(
+            "{} is a workflow, not a transform: test it with codemod/testing (npm test in a package from codemod init), or pass a forEachFile callback file with --callback",
+            codemod_path.display()
+        );
+    }
 
+    let test_directory = match args.test_directory.as_deref() {
+        Some(dir) => PathBuf::from(dir),
+        None => default_test_directory(Path::new(".")),
+    };
+
+    // Every case falls back to it, as to a language in the test config.
+    if args.language.is_none() && base_config.language.is_none() {
+        base_config.language = infer_language(codemod_path, &test_directory);
+    }
     let global_config = ResolvedTestConfig::resolve(args, &base_config, None)?;
 
     let default_language_str = global_config.language.as_ref().ok_or_else(|| {
         anyhow::anyhow!(
-            "Language must be specified either via --language argument or in a config file"
+            "cannot tell the language of the tests: pass --language (for example -l typescript), list one language in codemod.yaml's targets.languages, or set language in a test.config.json"
         )
     })?;
 
@@ -400,6 +558,7 @@ async fn handler_impl(args: &Command) -> Result<()> {
                         options,
                         compat.then_some(codemod_sandbox::ApiCompat {
                             workspace: test_config.semantic_workspace,
+                            root: None,
                         }),
                     )
                     .await
@@ -723,10 +882,90 @@ fn generate_data_diff(expected: &str, actual: &str) -> String {
 mod tests {
     use super::{
         classify_and_sanitize_error, data_case_hook, data_file_name, data_to_canonical_json,
-        generate_data_diff, handle_data_snapshot, normalize_line_endings, DataCollection,
-        PendingDataSnapshot, SharedData,
+        default_test_directory, generate_data_diff, handle_data_snapshot, infer_language,
+        is_workflow_file, normalize_line_endings, DataCollection, PendingDataSnapshot, SharedData,
     };
     use serde_json::json;
+
+    /// `-l` can be left out for a package from `codemod init`: its
+    /// codemod.yaml targets one language, and its fixtures have its extension.
+    #[test]
+    fn the_language_comes_from_codemod_yaml_or_the_fixtures() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::create_dir_all(root.join("src/scripts")).unwrap();
+        std::fs::create_dir_all(root.join("tests/fixtures/basic")).unwrap();
+        std::fs::write(root.join("src/scripts/x.ts"), "export default () => {}").unwrap();
+        std::fs::write(root.join("tests/fixtures/basic/input.tsx"), "a").unwrap();
+        let script = root.join("src/scripts/x.ts");
+        let fixtures = root.join("tests/fixtures");
+
+        // From the fixtures' extensions, without a codemod.yaml.
+        assert_eq!(infer_language(&script, &fixtures).as_deref(), Some("tsx"));
+        // `.ts` is TypeScript every time, though the parsers' extension
+        // lists give it to tsx too.
+        std::fs::create_dir_all(root.join("ts-only/a")).unwrap();
+        std::fs::create_dir_all(root.join("ts-only/b")).unwrap();
+        std::fs::write(root.join("ts-only/a/input.ts"), "a").unwrap();
+        std::fs::write(root.join("ts-only/b/input.ts"), "a").unwrap();
+        for _ in 0..20 {
+            assert_eq!(
+                infer_language(&script, &root.join("ts-only")).as_deref(),
+                Some("typescript")
+            );
+        }
+
+        // codemod.yaml's one target language wins.
+        std::fs::write(
+            root.join("codemod.yaml"),
+            "name: x\ntargets:\n  languages: [\"typescript\"]\n",
+        )
+        .unwrap();
+        assert_eq!(
+            infer_language(&script, &fixtures).as_deref(),
+            Some("typescript")
+        );
+
+        // Two languages and mixed fixtures: no guess.
+        std::fs::write(
+            root.join("codemod.yaml"),
+            "name: x\ntargets:\n  languages: [\"typescript\", \"python\"]\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(root.join("tests/fixtures/py/input")).unwrap();
+        std::fs::write(root.join("tests/fixtures/py/input/a.py"), "a").unwrap();
+        assert_eq!(infer_language(&script, &fixtures), None);
+
+        assert_eq!(
+            default_test_directory(root),
+            std::path::Path::new("tests/fixtures")
+        );
+        // By what it imports, not its name: 1.x packages keep their
+        // transform in src/workflow.ts.
+        let transform = root.join("src/workflow.ts");
+        std::fs::write(
+            &transform,
+            "import type { SgRoot } from \"codemod:ast-grep\";\nexport default function transform(root: SgRoot) { return null; }\n",
+        )
+        .unwrap();
+        assert!(!is_workflow_file(&transform));
+        let workflow = root.join("workflow.ts");
+        std::fs::write(
+            &workflow,
+            "import {\n  forEachFile,\n  step,\n} from \"codemod/workflow\";\nexport default async function main() {}\n",
+        )
+        .unwrap();
+        assert!(is_workflow_file(&workflow));
+        let callback = root.join("cb.ts");
+        std::fs::write(
+            &callback,
+            "import type { FileCallback } from \"codemod/workflow\";\nconst cb: FileCallback = () => {};\nexport default cb;\n",
+        )
+        .unwrap();
+        assert!(!is_workflow_file(&callback));
+        assert!(!is_workflow_file(&script));
+    }
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
     use tempfile::tempdir;

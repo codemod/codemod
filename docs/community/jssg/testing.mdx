@@ -65,39 +65,39 @@ The test directory must be the **parent** folder that contains your test case su
 ### Basic syntax
 
 ```bash
-npx codemod@next jssg test -l <language> <codemod-file> [test-directory]
+npx codemod jssg test -l <language> <codemod-file> [test-directory]
 ```
 
-<ParamField path="-l, --language" type="string" required>Language parser to use (e.g., "tsx", "javascript", "typescript").</ParamField>
+<ParamField path="-l, --language" type="string">Language parser to use (e.g., "tsx", "javascript", "typescript"). Without it, the one language in the package's `codemod.yaml` `targets.languages`, else the one the test inputs' extensions agree on.</ParamField>
 <ParamField path="codemod-file" type="string" required>Path to your transform file (e.g., "./scripts/codemod.ts").</ParamField>
-<ParamField path="test-directory" type="string">Path to test directory (defaults to "./tests").</ParamField>
+<ParamField path="test-directory" type="string">Path to test directory (defaults to "./tests/fixtures" when it exists, where `codemod init` puts cases, else "./tests").</ParamField>
 
 Common parser-backed config formats are supported directly:
 
 ```bash
-npx codemod@next jssg test -l json ./scripts/codemod.ts
-npx codemod@next jssg test -l yaml ./scripts/codemod.ts
-npx codemod@next jssg test -l xml ./scripts/codemod.ts
-npx codemod@next jssg test -l toml ./scripts/codemod.ts
+npx codemod jssg test -l json ./scripts/codemod.ts
+npx codemod jssg test -l yaml ./scripts/codemod.ts
+npx codemod jssg test -l xml ./scripts/codemod.ts
+npx codemod jssg test -l toml ./scripts/codemod.ts
 ```
 
 ### Common options
 
 ```bash
 # Update expected outputs when changes are intentional
-npx codemod@next jssg test -l tsx ./scripts/codemod.ts -u
+npx codemod jssg test -l tsx ./scripts/codemod.ts -u
 
 # Run only tests matching a pattern (matches reported test names)
-npx codemod@next jssg test -l tsx ./scripts/codemod.ts --filter "edge-cases"
+npx codemod jssg test -l tsx ./scripts/codemod.ts --filter "edge-cases"
 
 # Show detailed output for debugging
-npx codemod@next jssg test -l tsx ./scripts/codemod.ts -v
+npx codemod jssg test -l tsx ./scripts/codemod.ts -v
 
 # Run tests one at a time (helpful for debugging)
-npx codemod@next jssg test -l tsx ./scripts/codemod.ts --sequential
+npx codemod jssg test -l tsx ./scripts/codemod.ts --sequential
 
 # Use loose comparison (ignores formatting and property ordering)
-npx codemod@next jssg test -l tsx ./scripts/codemod.ts --strictness loose
+npx codemod jssg test -l tsx ./scripts/codemod.ts --strictness loose
 ```
 
 <Info>
@@ -123,7 +123,13 @@ export default migrate;
 ```
 
 ```bash
-npx codemod@next jssg test --callback -l typescript ./scripts/migrate.ts
+npx codemod jssg test --callback -l typescript ./scripts/migrate.ts
+```
+
+In a package from `codemod init`, callbacks are in `src/scripts/` and cases in `tests/fixtures/<case>`, which `jssg test` reads by default:
+
+```bash
+npx codemod jssg test --callback src/scripts/migrate.ts
 ```
 
 The callback runs on each input as a `forEachFile` step with that `language` runs it: `file.path` is the file's path from the case (`input.ts`, or `src/a.ts` in an `input/` directory), `parse(file)` has file-level semantic analysis (`--semantic-workspace` gives it the whole case), and `file.write()` and `file.rename()` make the output compared with `expected`. What the callback returns is snapshotted in `data.json`, in the shape a transform's `data` is. A callback file takes no `params`: a test config that sets them is an error.
@@ -169,12 +175,25 @@ function Component() {
 
 ### Reading test output
 
-```bash
-✓ tests/basic-transform
-✗ tests/edge-cases
-  Expected: logger.log("test")
-  Actual:   console.log("test")
+```text
+running 2 tests
+test basic ... ok
+test edge  ... FAILED
+
+failures:
+
+---- edge ----
+Output mismatch for test 'edge':
+-console.log("b");
++logger.log("b");
+
+failures:
+    edge
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 ```
+
+Each failure shows a diff of the expected output (`-`) and what the transform produced (`+`).
 
 <Check>
 **Pro tip:** Use `-v` flag for detailed output when debugging test failures.
@@ -219,8 +238,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v3
-      - uses: actions/setup-node@v3
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: '24' # Use current LTS
       - run: npm test
@@ -231,7 +250,7 @@ jobs:
 Use the `--strictness` flag to control how expected and actual outputs are compared. This helps tests pass when outputs are semantically equivalent but differ in formatting.
 
 ```bash
-npx codemod@next jssg test -l tsx ./scripts/codemod.ts --strictness <LEVEL>
+npx codemod jssg test -l tsx ./scripts/codemod.ts --strictness <LEVEL>
 ```
 
 ### Strictness levels

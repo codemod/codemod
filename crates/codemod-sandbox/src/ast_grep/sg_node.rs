@@ -90,6 +90,16 @@ impl SgRootInner {
         ))
     }
 
+    /// The file this root was parsed from, as given.
+    pub(crate) fn filename(&self) -> Option<&str> {
+        self.filename.as_deref()
+    }
+
+    /// The file's path inside the target, when it has one.
+    pub(crate) fn relative_filename(&self) -> Option<&str> {
+        self.relative_filename.as_deref()
+    }
+
     pub(crate) fn text_id(&self) -> usize {
         *self
             .text_id
@@ -2053,6 +2063,10 @@ impl<'js> SgNodeRjs<'js> {
             match provider.get_type(&file_path, range) {
                 Ok(Some(type_str)) => type_str.into_js(&ctx),
                 Ok(None) => Ok(Value::new_null(ctx)),
+                // Says itself what to change.
+                Err(e @ language_core::SemanticError::Unsupported { .. }) => {
+                    Err(Exception::throw_message(&ctx, &e.to_string()))
+                }
                 Err(e) => Err(Exception::throw_message(
                     &ctx,
                     &format!("Failed to get type: {}", e),

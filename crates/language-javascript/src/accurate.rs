@@ -188,6 +188,8 @@ pub struct AccurateAnalyzer {
     types: std::sync::OnceLock<Option<TsTypes>>,
     /// Types were turned on (`types: "ts7"`).
     types_enabled: AtomicBool,
+    /// Why types are on but no checker answers, for `get_type` to say.
+    types_unavailable: std::sync::OnceLock<String>,
     /// Texts the run told this analyzer about, for the TypeScript checker.
     type_texts: Arc<ts_api::FileTexts>,
     /// The rules given to `entryPoints(lang, { rules })`.
@@ -261,6 +263,7 @@ impl AccurateAnalyzer {
             module_paths: RwLock::new(HashMap::new()),
             types: std::sync::OnceLock::new(),
             types_enabled: AtomicBool::new(false),
+            types_unavailable: std::sync::OnceLock::new(),
             type_texts: Default::default(),
             entry_point_rules: Default::default(),
             package_exports: Default::default(),
@@ -884,7 +887,13 @@ impl AccurateAnalyzer {
                         continue;
                     };
 
-                    for import in &other_symbols.imports {
+                    // `const { a } = await import('./x')` binds `a` as
+                    // `import { a } from './x'` does.
+                    for import in other_symbols
+                        .imports
+                        .iter()
+                        .chain(&other_symbols.dynamic_imports)
+                    {
                         let Ok(module) =
                             self.resolve_module(&import.module_specifier, &cached_path)
                         else {
@@ -991,6 +1000,34 @@ impl AccurateAnalyzer {
         if symbol.is_some() && crate::members::declares_member(self, &canonical, range) {
             for (path, locations) in crate::members::accesses(self, &canonical, range) {
                 files_map.entry(path).or_default().extend(locations);
+            }
+        }
+
+        // `{ a }` in an object literal: the use is also the property `a`, so
+        // `obj.a` reaches the symbol through it, and renaming the use renames
+        // the property.
+        if symbol.is_some() {
+            let uses: Vec<(PathBuf, ByteRange)> = files_map
+                .iter()
+                .flat_map(|(path, locations)| {
+                    locations
+                        .iter()
+                        .filter(|location| location.range != range)
+                        .map(|location| (path.clone(), location.range))
+                })
+                .collect();
+            for (path, use_range) in uses {
+                if !crate::members::declares_member(self, &path, use_range) {
+                    continue;
+                }
+                for (file, locations) in crate::members::accesses(self, &path, use_range) {
+                    let known = files_map.entry(file).or_default();
+                    for location in locations {
+                        if !known.iter().any(|seen| seen.range == location.range) {
+                            known.push(location);
+                        }
+                    }
+                }
             }
         }
 
@@ -1435,6 +1472,21 @@ impl AccurateAnalyzer {
         if declared && package.exports.is_none() {
             out.push(name.clone());
         }
+        // An `exports` entry pointing at build output (`./dist/index.js`)
+        // names its source (`src/index.ts`) on a clone with no build: public
+        // by declaration too.
+        for (subpath, target) in export_targets(&package) {
+            if target.contains('*') {
+                continue;
+            }
+            let Some(source) = workspace_packages::source_of_build_target(target) else {
+                continue;
+            };
+            let path = normalize_lexically(&package.dir.join(source));
+            if forms.contains(&path.to_string_lossy().replace('\\', "/")) {
+                out.push(format!("{name}{subpath}"));
+            }
+        }
         out.sort();
         out.dedup();
         out
@@ -1777,9 +1829,27 @@ impl AccurateAnalyzer {
         range: ByteRange,
     ) -> SemanticResult<Option<String>> {
         let Some(types) = self.types() else {
+            // Types were asked for and cannot be answered: an empty answer
+            // would read as "no type", and a codemod might act on it.
+            if let Some(reason) = self.types_unavailable.get() {
+                return Err(language_core::SemanticError::Unsupported {
+                    operation: "typeOf".to_string(),
+                    reason: reason.clone(),
+                });
+            }
             return Ok(None);
         };
         Ok(types.type_at(&self.canonical_path(file_path), content, range))
+    }
+
+    /// Why types are on but no checker answers (none found, or the wrong
+    /// version); `None` when types are off or a checker answers.
+    pub fn types_unavailable(&self) -> Option<String> {
+        if !self.types_enabled.load(Ordering::Relaxed) {
+            return None;
+        }
+        let _ = self.types();
+        self.types_unavailable.get().cloned()
     }
 
     /// Turn types on: the TypeScript 7 checker answers `typeInfo()` and
@@ -1793,23 +1863,31 @@ impl AccurateAnalyzer {
         self.types
             .get_or_init(|| {
                 let enabled = self.types_enabled.load(Ordering::Relaxed);
-                match TsTypes::discover(&self.workspace_root, enabled, Arc::clone(&self.type_texts)) {
+                match TsTypes::discover(&self.workspace_root, enabled, Arc::clone(&self.type_texts))
+                {
                     Ok(types) => Some(types),
                     Err(ts_api::NoChecker::Off) => None,
                     Err(ts_api::NoChecker::NotFound) => {
-                        log::warn!(
-                            "types: \"ts7\" is on but no TypeScript 7 checker was found: install \
-                             typescript@{}.x in the workspace or set CODEMOD_TS_API",
+                        let reason = format!(
+                            "no TypeScript 7 checker was found: install typescript@{}.x in the \
+                             target (npm install -D typescript@{}) or set CODEMOD_TS_API to its \
+                             tsc",
+                            ts_api::PINNED_VERSION,
                             ts_api::PINNED_VERSION
                         );
+                        log::warn!("types: {reason}");
+                        let _ = self.types_unavailable.set(reason);
                         None
                     }
                     Err(ts_api::NoChecker::WrongVersion { exe, version }) => {
-                        log::warn!(
-                            "types: {} is TypeScript {version}, this codemod speaks {}.x; types are off",
+                        let reason = format!(
+                            "{} is TypeScript {version}, and types need {}.x: install that \
+                             version in the target or set CODEMOD_TS_API to its tsc",
                             exe.display(),
                             ts_api::PINNED_VERSION
                         );
+                        log::warn!("types: {reason}");
+                        let _ = self.types_unavailable.set(reason);
                         None
                     }
                 }
@@ -2019,7 +2097,11 @@ impl AccurateAnalyzer {
             .filter(|target| !target.contains('*') && !target.ends_with(".d.ts"))
             .filter_map(|target| {
                 let relative = format!("./{}", target.trim_start_matches("./"));
-                self.resolve_module_path(&manifest, &relative)
+                self.resolve_module_path(&manifest, &relative).or_else(|| {
+                    // Build output not built yet: its source.
+                    let source = workspace_packages::source_of_build_target(target)?;
+                    self.resolve_module_path(&manifest, &format!("./{source}"))
+                })
             })
             .collect();
         modules.sort();
@@ -2800,6 +2882,32 @@ fn public_specifiers(name: &str, package: &PackageInfo, forms: &[String]) -> Vec
     out
 }
 
+/// Each `exports` subpath (`""` for `"."`, `"/button"`) with every target
+/// it names.
+fn export_targets(package: &PackageInfo) -> Vec<(&str, &str)> {
+    let mut out = Vec::new();
+    let entries: Vec<(&str, &serde_json::Value)> = match &package.exports {
+        Some(exports @ serde_json::Value::Object(map)) => {
+            if map.keys().any(|k| k.starts_with('.')) {
+                map.iter().map(|(k, v)| (k.as_str(), v)).collect()
+            } else {
+                vec![(".", exports)]
+            }
+        }
+        Some(exports @ serde_json::Value::String(_)) => vec![(".", exports)],
+        _ => Vec::new(),
+    };
+    for (key, value) in entries {
+        let Some(subpath) = key.strip_prefix('.') else {
+            continue;
+        };
+        let mut targets = Vec::new();
+        string_leaves(value, &mut targets);
+        out.extend(targets.into_iter().map(|target| (subpath, target)));
+    }
+    out
+}
+
 /// Every string in an `exports` value (conditions and fallbacks included).
 fn string_leaves<'a>(value: &'a serde_json::Value, out: &mut Vec<&'a str>) {
     match value {
@@ -3096,6 +3204,32 @@ console.log(x);
         } else {
             assert!(result.is_none());
         }
+    }
+
+    /// Types turned on with no checker to answer: typeOf says so instead of
+    /// answering nothing, which read as "no floating promises".
+    #[test]
+    fn types_on_without_a_checker_is_an_error() {
+        if std::env::var_os("CODEMOD_TS_API").is_some() {
+            return;
+        }
+        let workspace = create_test_workspace();
+        let analyzer = AccurateAnalyzer::new(workspace.path().to_path_buf());
+        analyzer.enable_types();
+        let file_path = workspace.path().join("utils.ts");
+        let content = fs::read_to_string(&file_path).unwrap();
+        let pi_pos = content.find("PI").unwrap() as u32;
+
+        let error = analyzer
+            .get_type(&file_path, &content, ByteRange::new(pi_pos, pi_pos + 2))
+            .unwrap_err();
+
+        let message = error.to_string();
+        assert!(
+            message.starts_with("typeOf: no TypeScript 7 checker was found"),
+            "{message}"
+        );
+        assert!(message.contains("CODEMOD_TS_API"), "{message}");
     }
 
     #[test]
@@ -3735,6 +3869,175 @@ console.log(x);
             expected.sort();
             assert_eq!(found, expected, "references of {name}");
         }
+    }
+
+    /// Each reference to `name` outside `file`, as `file:text`, sorted.
+    fn references_outside(
+        analyzer: &AccurateAnalyzer,
+        path: &Path,
+        source: &str,
+        name: &str,
+    ) -> Vec<String> {
+        let result = analyzer
+            .find_references(path, source, range_of(source, name))
+            .unwrap();
+        let mut found: Vec<String> = result
+            .files
+            .iter()
+            .filter(|f| f.file_path != path)
+            .flat_map(|f| {
+                let file = f
+                    .file_path
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .to_string();
+                f.locations.iter().map(move |l| {
+                    format!(
+                        "{file}:{}",
+                        &f.content[l.range.start as usize..l.range.end as usize]
+                    )
+                })
+            })
+            .collect();
+        found.sort();
+        found
+    }
+
+    /// `export const Jwt = { sign }` (hono): `Jwt.sign(...)` uses `sign`
+    /// through the shorthand, and a rename that missed it broke every call.
+    #[test]
+    fn references_follow_object_literal_shorthand() {
+        let dir = TempDir::new().unwrap();
+        let jwt = dir.path().join("jwt.ts");
+        let source = "export const sign = (x: string) => x;\n";
+        fs::write(&jwt, source).unwrap();
+        fs::write(
+            dir.path().join("index.ts"),
+            "import { sign } from './jwt';\nexport const Jwt = { sign, other: 1 };\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("use.ts"),
+            "import { Jwt } from './index';\nJwt.sign('a');\nJwt.other;\nexport const s = Jwt.sign;\n",
+        )
+        .unwrap();
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+
+        assert_eq!(
+            references_outside(&analyzer, &jwt, source, "sign"),
+            [
+                "index.ts:sign",
+                "index.ts:sign",
+                "use.ts:sign",
+                "use.ts:sign"
+            ]
+        );
+    }
+
+    /// `const { render } = await import('./lib')`, also through a helper
+    /// that returns the import: hono's tests load renderers this way.
+    #[test]
+    fn references_follow_destructured_dynamic_imports() {
+        let dir = TempDir::new().unwrap();
+        let lib = dir.path().join("lib.ts");
+        let source = "export const render = (x: string) => x;\nexport const other = 1;\n";
+        fs::write(&lib, source).unwrap();
+        fs::write(
+            dir.path().join("use.ts"),
+            "const load = () => import('./lib');\nasync function loader() { return import('./lib'); }\nexport async function a() {\n  const { render } = await import('./lib');\n  return render('a');\n}\nexport async function b() {\n  const { render: r, other } = await load();\n  return r('b') + other;\n}\nexport async function c() {\n  const { render } = await loader();\n  return render('c');\n}\n",
+        )
+        .unwrap();
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+
+        assert_eq!(
+            references_outside(&analyzer, &lib, source, "render"),
+            [
+                "use.ts:r",
+                "use.ts:render",
+                "use.ts:render",
+                "use.ts:render",
+                "use.ts:render",
+                "use.ts:render: r"
+            ]
+        );
+    }
+
+    /// The `export:` entry points of every function, as `file:label`.
+    fn export_entries(analyzer: &AccurateAnalyzer) -> Vec<String> {
+        let mut found: Vec<String> = analyzer
+            .all_entry_points()
+            .into_iter()
+            .flat_map(|function| {
+                let file = function
+                    .file_path
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .to_string();
+                function
+                    .entry_points
+                    .into_iter()
+                    .map(move |entry| format!("{file}:{}:{}", entry.kind, entry.label))
+            })
+            .collect();
+        found.sort();
+        found
+    }
+
+    /// A single-package library (hono's shape): `exports` names build
+    /// output that is not there, an entry re-exports from another module,
+    /// and a parameter elsewhere has an export's name.
+    #[test]
+    fn package_entry_points_without_a_build_or_workspace_config() {
+        package_entry_points(false);
+    }
+
+    #[test]
+    fn package_entry_points_with_a_workspace_config() {
+        package_entry_points(true);
+    }
+
+    fn package_entry_points(workspace_config: bool) {
+        let dir = TempDir::new().unwrap();
+        if workspace_config {
+            fs::write(
+                dir.path().join("pnpm-workspace.yaml"),
+                "packages:\n  - '.'\n",
+            )
+            .unwrap();
+        }
+        fs::write(
+            dir.path().join("package.json"),
+            r#"{ "name": "pkg", "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } } }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("tsconfig.json"),
+            r#"{ "compilerOptions": { "rootDir": "./src", "outDir": "./dist" } }"#,
+        )
+        .unwrap();
+        fs::create_dir_all(dir.path().join("src")).unwrap();
+        fs::write(
+            dir.path().join("src/index.ts"),
+            "function check(run: string) { return run.length }\nexport const run = () => check(\"x\")\nexport const stop = () => 0\nexport { viaBarrel } from './impl'\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("src/impl.ts"),
+            "export const viaBarrel = () => 1\nexport const internal = () => 2\n",
+        )
+        .unwrap();
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+
+        assert_eq!(
+            export_entries(&analyzer),
+            [
+                "impl.ts:export:pkg#viaBarrel",
+                "index.ts:export:pkg#run",
+                "index.ts:export:pkg#stop"
+            ]
+        );
     }
 
     fn entry_names(result: &CallGraphResult) -> Vec<String> {

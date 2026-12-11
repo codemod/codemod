@@ -168,7 +168,8 @@ pub(crate) fn compat_mode(flag: Option<&str>, script: &Path) -> bool {
     };
     if compat {
         let package = codemod_workflow::api_compat::script_package_name(script);
-        eprintln!("{}", crate::compat_notice(&package));
+        let pinned = codemod_workflow::api_compat::script_pins_compat(script);
+        eprintln!("{}", crate::compat_notice(&package, pinned));
     }
     compat
 }

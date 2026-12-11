@@ -919,10 +919,12 @@ declare module "codemod/protocol" {
     } & StepAt) | ({
         event: "step_log";
         line: string;
+        stdout?: true;
     } & StepAt) | {
         event: "run_log";
         line: string;
         step: string | null;
+        stdout?: true;
     } | ({
         event: "step_agent";
         agent: string;

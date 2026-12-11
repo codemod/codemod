@@ -768,6 +768,7 @@ mod tests {
         view.apply(Event::RunLog {
             step: None,
             line: "moment@2.30.1".into(),
+            stdout: false,
         });
         view.apply(Event::StepFinished {
             at: StepAt::top(0),
@@ -790,6 +791,7 @@ mod tests {
         view.apply(Event::StepLog {
             at: StepAt::top(1),
             line: "orders.ts: 3 calls".into(),
+            stdout: false,
         });
         view
     }

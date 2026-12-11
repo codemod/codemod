@@ -149,6 +149,12 @@ import it through barrels, plus the source-side name of each named re-export (`a
 `export { a as b } from "./a"`). An `export *` is followed but has no edge of its own. On a name
 inside a re-export, it answers for the declaration being re-exported.
 
+Two more kinds of use are found. A name destructured from a dynamic import
+(`const { a } = await import("./a")`, also through a local helper such as
+`const load = () => import("./a")`) counts as a named import. A use in object-literal shorthand
+(`export const api = { a }`) is also the property `a`, so `api.a` in other files is a reference
+too, and a rename that replaces every reference renames the property with it.
+
 <Note>
   When a symbol comes from an import that can't be followed (for example,
   `import x from "some-external-module"`), `definition.get()` returns one edge with
@@ -339,74 +345,52 @@ export function Dashboard({ events }) {
 
 </CodeGroup>
 
-**Workflow:**
+**Workflow:** the first step finds the declaration and every reference to it, and returns them as
+node keys. The second renames the nodes with those keys, each in its own file. A name that only
+happens to be `formatDate` (a local, another module's function) has a different key and stays.
 
-<CodeGroup>
-```typescript scripts/rename-format-date.ts
-import { symbols } from "codemod:semantic";
-
-export default function transform(root) {
-  const rootNode = root.root();
-  const currentFile = root.filename();
-  const { references } = symbols("typescript");
-
-  // Find the function declaration we want to rename
-  const funcDeclName = rootNode.find({
-    rule: {
-      pattern: "formatDate",
-      inside: {
-        pattern: "export function formatDate($$$PARAMS) { $$$BODY }",
-        stopBy: {
-          kind: "export_statement",
-        },
-      },
-    },
-  });
-
-  if (!funcDeclName) return null;
-
-  // Find all references across the workspace, grouped by file
-  const editsByFile = new Map(); // filename -> { file, edits }
-  for (const { node } of references.get(funcDeclName) ?? []) {
-    const file = node.getRoot();
-    const entry = editsByFile.get(file.filename()) ?? { file, edits: [] };
-    entry.edits.push(node.replace("formatDateTime"));
-    editsByFile.set(file.filename(), entry);
-  }
-
-  // Write changes to other files
-  for (const [filename, { file, edits }] of editsByFile) {
-    if (filename === currentFile) continue;
-    file.write(file.root().commitEdits(edits));
-  }
-
-  return rootNode.commitEdits(editsByFile.get(currentFile)?.edits ?? []);
-}
+```typescript workflow.ts
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+import { forEachFile, step } from "codemod/workflow";
 
 export default async function main() {
+  const found = await step(
+    "Find formatDate and its references",
+    forEachFile({ include: "src/utils/date.ts", language: "typescript" }, (file) => {
+      const name = parse(file)
+        .root()
+        .find({ rule: { kind: "identifier", regex: "^formatDate$", inside: { kind: "function_declaration" } } });
+      if (!name) return undefined;
+      const references = symbols("typescript").references.get(name) ?? [];
+      // An import's edge is the whole `import { formatDate }` specifier: rename its name.
+      const nodes = references.map(({ node }) =>
+        node.kind() === "import_specifier" ? node.field("name") : node,
+      );
+      return [name, ...nodes].map((node) => node?.key());
+    }),
+  );
+  // Captured values cross into callbacks as JSON: an array of keys.
+  const keys = found.outputs.flat();
+
   await step(
-    "Rename formatDate",
-    forEachFile(
-      { include: "**/*.{ts,tsx}", language: "tsx" },
-      (file) => {
-        const root = parse(file).root();
-        const edits = root
-          .findAll({ rule: { kind: "identifier", regex: "^formatDate$" } })
-          .filter(isDateUtil)
-          .map((node) => node.replace("formatDateTime"));
-        if (edits.length > 0) file.write(root.commitEdits(edits));
-      },
-    ),
+    "Rename to formatDateTime",
+    forEachFile({ include: "src/**/*.{ts,tsx}", language: "tsx" }, (file) => {
+      const root = parse(file).root();
+      const edits = root
+        .findAll({ rule: { kind: "identifier", regex: "^formatDate$" } })
+        .filter((node) => keys.includes(node.key()))
+        .map((node) => node.replace("formatDateTime"));
+      if (edits.length > 0) file.write(root.commitEdits(edits));
+    }),
   );
 }
 ```
 
-</CodeGroup>
-
-**Run the workflow:**
+**Run the workflow** from the project's root (the globs are relative to the target):
 
 ```bash
-npx codemod@next workflow run -w /path/to/codemod/workflow.ts -t ./src
+npx codemod workflow run -w ./workflow.ts
 ```
 
 **Result:**
@@ -568,7 +552,7 @@ export default async function main() {
 **Run the workflow:**
 
 ```bash
-npx codemod@next workflow run -w /path/to/codemod/workflow.ts -t ./
+npx codemod workflow run -w /path/to/codemod/workflow.ts -t ./
 ```
 
 **Output:**
@@ -690,7 +674,7 @@ export default async function main() {
 **Run the workflow:**
 
 ```bash
-npx codemod@next workflow run -w /path/to/codemod/workflow.ts -t ./src
+npx codemod workflow run -w /path/to/codemod/workflow.ts -t ./src
 ```
 
 **Output:**
@@ -794,7 +778,7 @@ export default function transform(root) {
 **Run it** with workspace-wide semantic analysis:
 
 ```bash
-npx codemod@next jssg run scripts/rename-constant.ts ./src --language typescript --semantic-workspace ./src
+npx codemod jssg run scripts/rename-constant.ts ./src --language typescript --semantic-workspace ./src
 ```
 
 **Result:**

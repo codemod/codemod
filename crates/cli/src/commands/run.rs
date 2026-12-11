@@ -400,6 +400,7 @@ pub async fn handler(
         },
     })
     .await;
+    super::run_telemetry::send_notice_events(&telemetry, &run_telemetry).await;
     let run_result = if is_yaml {
         v1_delegate::with_refusal_hint(run_result, &args.package)
     } else {

@@ -224,6 +224,7 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
     let compat = super::compat_mode(args.compat.as_deref(), js_file_path).then(|| {
         codemod_sandbox::ApiCompat {
             workspace: args.semantic_workspace.is_some(),
+            root: None,
         }
     });
     let capabilities_for_closure = config.capabilities.clone();
@@ -332,7 +333,8 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
                 target_directory: &target_directory,
                 pending_files: Some(pending.clone()),
             };
-            let result = runtime.block_on(execute_codemod_with_quickjs_compat(options, compat));
+            let result =
+                runtime.block_on(execute_codemod_with_quickjs_compat(options, compat.clone()));
 
             // It gave way to another file's transform that was waiting for a
             // file it held, so what it did is incomplete: drop it and run it

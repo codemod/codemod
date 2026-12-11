@@ -121,6 +121,10 @@ impl SemanticProvider for ConfinedProvider {
         self.inner.get_type(file_path, range)
     }
 
+    fn types_unavailable(&self, file_path: &Path) -> Option<String> {
+        self.inner.types_unavailable(file_path)
+    }
+
     fn notify_file_processed(&self, file_path: &Path, content: &str) -> SemanticResult<()> {
         if !self.contains(file_path) {
             return Ok(());

@@ -208,11 +208,15 @@ fn git(dir: &std::path::Path, args: &[&str]) {
     assert!(output.status.success(), "git {args:?}");
 }
 
+/// A repository with uncommitted changes to `a.ts`, the file `WRITES`
+/// writes (changes to other files don't stop a step that only writes its
+/// own), and an untracked file it doesn't.
 fn dirty(harness: &Harness) {
-    harness.write("a.ts", "var a = 1;\n");
+    harness.write("a.ts", "var a = 0;\n");
     git(harness.target.path(), &["init", "-q"]);
     git(harness.target.path(), &["add", "."]);
     git(harness.target.path(), &["commit", "-qm", "init"]);
+    harness.write("a.ts", "var a = 1;\n");
     harness.write("b.ts", "uncommitted\n");
 }
 
@@ -336,6 +340,7 @@ fn a_clean_tree_is_written_without_asking() {
     let harness = Harness::with(Arc::new(MemoryStore::default()), answer.clone());
     dirty(&harness);
     std::fs::remove_file(harness.target.path().join("b.ts")).unwrap();
+    harness.write("a.ts", "var a = 0;\n");
     let report = checked_start(&harness, WRITES);
     assert!(
         matches!(report.ending, Ending::Succeeded(_)),

@@ -339,6 +339,13 @@ impl SemanticProvider for OxcSemanticProvider {
     /// The TypeScript checker's type for the expression at range. Workspace
     /// scope only, and only when a TypeScript 7 checker is installed in the
     /// workspace or named by `CODEMOD_TS_API` (spike).
+    fn types_unavailable(&self, _file_path: &Path) -> Option<String> {
+        match &self.analyzer {
+            AnalyzerKind::FileScope(_) => None,
+            AnalyzerKind::WorkspaceScope(analyzer) => analyzer.types_unavailable(),
+        }
+    }
+
     fn get_type(&self, file_path: &Path, range: ByteRange) -> SemanticResult<Option<String>> {
         match &self.analyzer {
             AnalyzerKind::FileScope(_) => Ok(None),

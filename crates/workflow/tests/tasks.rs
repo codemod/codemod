@@ -2725,12 +2725,17 @@ export default async function main() {
         Value::Null,
     );
     let checker = std::env::var("CODEMOD_TS_API").is_ok_and(|v| !v.is_empty() && v != "off");
-    let checked = if checker {
-        json!(["number"])
+    if checker {
+        assert_eq!(output(&report).unwrap(), json!(["number"]));
     } else {
-        json!([null])
-    };
-    assert_eq!(output(&report).unwrap(), checked);
+        // Types are on and no checker answers: typeOf says so instead of
+        // answering nothing.
+        assert!(
+            format!("{:?}", report.ending).contains("no TypeScript 7 checker was found"),
+            "{:?}",
+            report.ending
+        );
+    }
 }
 
 /// Semantic analysis reads only the target: `symbols(lang, { root })`

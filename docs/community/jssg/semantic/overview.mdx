@@ -127,10 +127,9 @@ inside one file unless you pass `--semantic-workspace <dir>`.
 <Note>
   The queries **throw** instead of answering "nothing" when they cannot run: semantic analysis is
   off, the file is not one the analysis covers, the root was parsed from a string, or the codemod
-  runs on the Node.js host (`codemod/host`, `codemod/testing`'s default) or in WebAssembly. An empty
-  answer would read as "no callers" or "no sources", and a codemod might act on it. Unknown options
-  throw too, so a typo cannot silently change an answer. On the Node.js host, test with
-  `{ host: "quickjs" }`.
+  runs in WebAssembly. An empty answer would read as "no callers" or "no sources", and a codemod
+  might act on it. Unknown options throw too, so a typo cannot silently change an answer. On the
+  Node.js host (`codemod/host`, `codemod/testing`'s default), the analyses answer as in the CLI.
 
   A query on a node it does not apply to throws a `TypeError` that names the node's kind and what
   to ask instead: `dataflow(lang)` on a statement or declaration, `mutations()` on
@@ -248,7 +247,7 @@ Lookups answer only with files inside the target, also when a symbolic link insi
 **Run the workflow:**
 
 ```bash
-npx codemod@next workflow run -w /path/to/codemod/workflow.ts -t /path/to/target
+npx codemod workflow run -w /path/to/codemod/workflow.ts -t /path/to/target
 ```
 
 <ParamField path="-w, --workflow" type="PATH">
@@ -271,13 +270,13 @@ For quick testing or simple use cases, you can also use the `JSSG` CLI directly:
 <Tab title="jssg run">
 ```bash
 # File scope (default)
-npx codemod@next jssg run ./scripts/codemod.ts \
+npx codemod jssg run ./scripts/codemod.ts \
   --language tsx \
   --target /path/to/target
 
 # Workspace scope
 
-npx codemod@next jssg run ./scripts/codemod.ts \
+npx codemod jssg run ./scripts/codemod.ts \
  --language tsx \
  --target /path/to/target \
  --semantic-workspace /path/to/target
@@ -292,10 +291,10 @@ Enable workspace-wide semantic analysis using the provided path as the workspace
 <Tab title="jssg test">
 ```bash
 # File scope (default)
-npx codemod@next jssg test ./scripts/codemod.ts --language tsx
+npx codemod jssg test ./scripts/codemod.ts --language tsx
 
 # Workspace scope
-npx codemod@next jssg test ./scripts/codemod.ts \
+npx codemod jssg test ./scripts/codemod.ts \
   --language tsx \
   --semantic-workspace
 ```
@@ -429,13 +428,16 @@ it models and says where it stops. Build automatic rewrites only on complete ans
 | Values from outside the module: parameters, imports, globals, `this` | `boundary: true` on the step |
 | Calls it cannot resolve (libraries, builtins, dynamic calls) | No `callees` edge. Flow treats the result as derived from the arguments, so taint is not lost |
 | Order of execution | Flow-insensitive: both values of a `let` assigned twice are sources. `mutations({ after })` uses text order plus "same loop" |
-| Heap: `o.p = x`, then `o.p` read elsewhere | `uses` reports the write (`via: "store"`) and stops |
+| Heap: `o.p = x`, then `o.p` read elsewhere | `uses` reports the write (`via: "store"`) and stops there; `calls` links it to reads of the same member |
+| Heap: `o.p = x` or `o["p"] = x`, then `o` passed whole (`log(o)`) | `uses` also steps to the variable `o` (`via: "store"`), and goes on from it: every use of `o` counts, before and after the write |
 | Closures: a callback that reads `x` | Not a flow edge. A mutation inside a nested function is `deferred` and always counts as "after" |
 | Control dependence: `c ? a : b` | `a` and `b` are sources, `c` is not |
 | Whether an unknown method mutates | `confidence: "maybe"` |
 | Callbacks handed to unknown code | Assumed called: `via: "callback"`. Can be a false edge |
+| A function a function returns (a middleware factory's `return async (c, next) => ...`) | Not a `callees` edge of the factory: nothing calls it in the workspace. A dead-code walk from `entryPoints` stops there, so functions only a returned closure calls look dead. Add the returned functions to the start, or flag rather than delete |
 | Namespace members (`ns.fn` stored or passed as a value) | `symbols(lang).references` finds `ns.fn` uses through `import * as ns`; check it alongside `callers` before deleting |
-| Files that do not parse | Their calls are not in the call graph; asking about one throws |
+| Files that do not parse | Their calls are not in the call graph (`callers`/`callees` results list them in `unparsed`); asking about one throws |
+| Files the syntax tree only partly reads (the parser recovered from an error, sometimes on code the compiler accepts) | Code inside the error is invisible to patterns and to the nodes lookups return. The step's log names each such file once: `1 file has syntax errors; patterns and lookups may miss code in it: src/types.ts`. Covers files a step's code parses with `parse(file)` or `parseFile()` |
 | Edits during a run | Every answer describes the workspace when the step started: a step sees earlier steps' edits, never its own. A query on a root parsed from text the step produced throws |
 | Callers from outside the workspace | `callers` lists call sites only. Package exports and declared rules are in `entryPoints(lang)` |
 | Types (with `types` imported) | `via: "type"` edges trust the declared type: a value cast with `as` or typed `any` is followed as declared, or not at all |

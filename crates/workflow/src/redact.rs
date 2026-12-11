@@ -947,10 +947,15 @@ impl Redactor {
                 label: t(label),
                 kind,
             },
-            Event::StepLog { at, line } => Event::StepLog { at, line: t(line) },
-            Event::RunLog { line, step } => Event::RunLog {
+            Event::StepLog { at, line, stdout } => Event::StepLog {
+                at,
+                line: t(line),
+                stdout,
+            },
+            Event::RunLog { line, step, stdout } => Event::RunLog {
                 line: t(line),
                 step,
+                stdout,
             },
             Event::StepAgent {
                 at,

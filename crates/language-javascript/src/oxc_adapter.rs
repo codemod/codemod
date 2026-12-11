@@ -10,7 +10,7 @@ use language_core::{ByteRange, SymbolKind};
 use oxc::allocator::Allocator;
 use oxc::ast::ast::{
     Argument, Declaration, ExportDefaultDeclarationKind, ExportNamedDeclaration, Expression,
-    ImportDeclaration, ImportDeclarationSpecifier, ModuleDeclaration, Statement,
+    ImportDeclaration, ImportDeclarationSpecifier, ModuleDeclaration, ModuleExportName, Statement,
     TSExportAssignment, TSModuleReference,
 };
 use oxc::parser::Parser;
@@ -123,19 +123,23 @@ pub fn analyze(
                     extract_imports(import_decl, &mut file_symbols);
                 }
                 ModuleDeclaration::ExportNamedDeclaration(export_decl) => {
-                    extract_named_exports(export_decl, &mut file_symbols);
+                    extract_named_exports(export_decl, &mut file_symbols, scoping);
                 }
                 ModuleDeclaration::ExportDefaultDeclaration(export_decl) => {
                     let range = span_to_byte_range(export_decl.span);
                     let local_symbol_id = match &export_decl.declaration {
-                        ExportDefaultDeclarationKind::Identifier(id) => {
-                            // Find the symbol ID for this identifier
-                            file_symbols
-                                .symbols
-                                .iter()
-                                .find(|s| s.name == id.name.as_str())
-                                .map(|s| s.symbol_id)
-                        }
+                        ExportDefaultDeclarationKind::Identifier(id) => id
+                            .reference_id
+                            .get()
+                            .and_then(|reference| scoping.get_reference(reference).symbol_id())
+                            .map(|symbol| symbol.index() as u32)
+                            .or_else(|| {
+                                file_symbols
+                                    .symbols
+                                    .iter()
+                                    .find(|s| s.name == id.name.as_str())
+                                    .map(|s| s.symbol_id)
+                            }),
                         // `export default function Name() {}` / `class Name {}`:
                         // the default export is that binding, so uses through
                         // default imports are its references.
@@ -202,8 +206,125 @@ pub fn analyze(
         }
     }
 
+    file_symbols.dynamic_imports = destructured_dynamic_imports(&semantic);
+
     let flow = with_flow.then(|| facts_from_semantic(&semantic, content));
     Ok((file_symbols, flow))
+}
+
+/// `const { a, b: c } = await import("./m")`, also through a local helper
+/// such as `const load = () => import("./m")` (`await load()`): each
+/// destructured name binds that export of the module, as a named import does.
+fn destructured_dynamic_imports(semantic: &oxc::semantic::Semantic) -> Vec<ImportedSymbol> {
+    use oxc::ast::ast::{BindingPatternKind, FunctionBody};
+    use oxc::ast::AstKind;
+
+    /// The module a returned `import("m")` loads.
+    fn returned_import(body: &FunctionBody, expression: bool) -> Option<String> {
+        let returned = match body.statements.as_slice() {
+            [Statement::ExpressionStatement(statement)] if expression => &statement.expression,
+            [Statement::ReturnStatement(statement)] => statement.argument.as_ref()?,
+            _ => return None,
+        };
+        imported_module(returned)
+    }
+    fn imported_module(expression: &Expression) -> Option<String> {
+        match expression.without_parentheses() {
+            Expression::ImportExpression(import) => match &import.source {
+                Expression::StringLiteral(source) => Some(source.value.to_string()),
+                _ => None,
+            },
+            Expression::AwaitExpression(inner) => imported_module(&inner.argument),
+            _ => None,
+        }
+    }
+
+    let scoping = semantic.scoping();
+    // Local helpers that only return `import("m")`, by binding.
+    let mut loaders: std::collections::HashMap<oxc::semantic::SymbolId, String> =
+        std::collections::HashMap::new();
+    for node in semantic.nodes().iter() {
+        let (id, module) = match node.kind() {
+            AstKind::VariableDeclarator(decl) => {
+                let BindingPatternKind::BindingIdentifier(id) = &decl.id.kind else {
+                    continue;
+                };
+                let module = match decl.init.as_ref().map(|init| init.without_parentheses()) {
+                    Some(Expression::ArrowFunctionExpression(arrow)) => {
+                        returned_import(&arrow.body, arrow.expression)
+                    }
+                    Some(Expression::FunctionExpression(function)) => function
+                        .body
+                        .as_ref()
+                        .and_then(|body| returned_import(body, false)),
+                    _ => None,
+                };
+                (&**id, module)
+            }
+            AstKind::Function(function) => {
+                let Some(id) = &function.id else { continue };
+                let module = function
+                    .body
+                    .as_ref()
+                    .and_then(|body| returned_import(body, false));
+                (id, module)
+            }
+            _ => continue,
+        };
+        if let (Some(symbol), Some(module)) = (id.symbol_id.get(), module) {
+            loaders.insert(symbol, module);
+        }
+    }
+
+    let mut imports = Vec::new();
+    for node in semantic.nodes().iter() {
+        let AstKind::VariableDeclarator(decl) = node.kind() else {
+            continue;
+        };
+        let BindingPatternKind::ObjectPattern(object) = &decl.id.kind else {
+            continue;
+        };
+        let Some(init) = &decl.init else { continue };
+        let mut init = init.without_parentheses();
+        if let Expression::AwaitExpression(inner) = init {
+            init = inner.argument.without_parentheses();
+        }
+        let module = match init {
+            Expression::ImportExpression(_) => imported_module(init),
+            Expression::CallExpression(call) if call.arguments.is_empty() => {
+                match call.callee.without_parentheses() {
+                    Expression::Identifier(callee) => callee
+                        .reference_id
+                        .get()
+                        .and_then(|reference| scoping.get_reference(reference).symbol_id())
+                        .and_then(|symbol| loaders.get(&symbol).cloned()),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let Some(module) = module else { continue };
+        for property in &object.properties {
+            let leaf = match &property.value.kind {
+                BindingPatternKind::AssignmentPattern(assignment) => &assignment.left.kind,
+                other => other,
+            };
+            let (BindingPatternKind::BindingIdentifier(local), Some(key)) =
+                (leaf, property.key.static_name())
+            else {
+                continue;
+            };
+            imports.push(ImportedSymbol {
+                local_name: local.name.to_string(),
+                imported_name: Some(key.to_string()),
+                module_specifier: module.clone(),
+                range: span_to_byte_range(property.span),
+                is_default: false,
+                is_namespace: false,
+            });
+        }
+    }
+    imports
 }
 
 /// `export = x` as an export named [`EXPORT_EQUALS`]: `x` is the local
@@ -316,7 +437,24 @@ fn extract_imports(import_decl: &ImportDeclaration, file_symbols: &mut FileSymbo
 }
 
 /// Extract named export information.
-fn extract_named_exports(export_decl: &ExportNamedDeclaration, file_symbols: &mut FileSymbols) {
+/// The symbol a declaration binds at `span`; by name only when no symbol is
+/// there. A name alone could find a parameter or a nested local of the same
+/// name declared earlier in the file.
+fn declared_symbol(file_symbols: &FileSymbols, name: &str, span: Span) -> Option<u32> {
+    let range = span_to_byte_range(span);
+    file_symbols
+        .symbols
+        .iter()
+        .find(|s| s.range == range)
+        .or_else(|| file_symbols.symbols.iter().find(|s| s.name == name))
+        .map(|s| s.symbol_id)
+}
+
+fn extract_named_exports(
+    export_decl: &ExportNamedDeclaration,
+    file_symbols: &mut FileSymbols,
+    scoping: &Scoping,
+) {
     let range = span_to_byte_range(export_decl.span);
     let re_export_from = export_decl.source.as_ref().map(|s| s.value.to_string());
 
@@ -330,11 +468,23 @@ fn extract_named_exports(export_decl: &ExportNamedDeclaration, file_symbols: &mu
         let local_symbol_id = if re_export_from.is_some() {
             None
         } else {
-            file_symbols
-                .symbols
-                .iter()
-                .find(|s| s.name == local_name)
-                .map(|s| s.symbol_id)
+            // The binding the name refers to here, not the first symbol
+            // with that name.
+            let resolved = match &spec.local {
+                ModuleExportName::IdentifierReference(id) => id
+                    .reference_id
+                    .get()
+                    .and_then(|reference| scoping.get_reference(reference).symbol_id())
+                    .map(|symbol| symbol.index() as u32),
+                _ => None,
+            };
+            resolved.or_else(|| {
+                file_symbols
+                    .symbols
+                    .iter()
+                    .find(|s| s.name == local_name)
+                    .map(|s| s.symbol_id)
+            })
         };
 
         file_symbols.exports.push(ExportedSymbol {
@@ -354,13 +504,9 @@ fn extract_named_exports(export_decl: &ExportNamedDeclaration, file_symbols: &mu
         match decl {
             Declaration::VariableDeclaration(var_decl) => {
                 for declarator in &var_decl.declarations {
-                    if let Some(name) = declarator.id.get_identifier_name() {
-                        let name_str = name.to_string();
-                        let local_symbol_id = file_symbols
-                            .symbols
-                            .iter()
-                            .find(|s| s.name == name_str)
-                            .map(|s| s.symbol_id);
+                    if let Some(id) = declarator.id.get_binding_identifier() {
+                        let name_str = id.name.to_string();
+                        let local_symbol_id = declared_symbol(file_symbols, &name_str, id.span);
 
                         file_symbols.exports.push(ExportedSymbol {
                             name: name_str,
@@ -378,11 +524,7 @@ fn extract_named_exports(export_decl: &ExportNamedDeclaration, file_symbols: &mu
             Declaration::FunctionDeclaration(func_decl) => {
                 if let Some(id) = &func_decl.id {
                     let name = id.name.to_string();
-                    let local_symbol_id = file_symbols
-                        .symbols
-                        .iter()
-                        .find(|s| s.name == name)
-                        .map(|s| s.symbol_id);
+                    let local_symbol_id = declared_symbol(file_symbols, &name, id.span);
 
                     file_symbols.exports.push(ExportedSymbol {
                         name,
@@ -399,11 +541,7 @@ fn extract_named_exports(export_decl: &ExportNamedDeclaration, file_symbols: &mu
             Declaration::ClassDeclaration(class_decl) => {
                 if let Some(id) = &class_decl.id {
                     let name = id.name.to_string();
-                    let local_symbol_id = file_symbols
-                        .symbols
-                        .iter()
-                        .find(|s| s.name == name)
-                        .map(|s| s.symbol_id);
+                    let local_symbol_id = declared_symbol(file_symbols, &name, id.span);
 
                     file_symbols.exports.push(ExportedSymbol {
                         name,
@@ -419,11 +557,7 @@ fn extract_named_exports(export_decl: &ExportNamedDeclaration, file_symbols: &mu
             }
             Declaration::TSTypeAliasDeclaration(type_alias) => {
                 let name = type_alias.id.name.to_string();
-                let local_symbol_id = file_symbols
-                    .symbols
-                    .iter()
-                    .find(|s| s.name == name)
-                    .map(|s| s.symbol_id);
+                let local_symbol_id = declared_symbol(file_symbols, &name, type_alias.id.span);
 
                 file_symbols.exports.push(ExportedSymbol {
                     name,
@@ -438,11 +572,7 @@ fn extract_named_exports(export_decl: &ExportNamedDeclaration, file_symbols: &mu
             }
             Declaration::TSInterfaceDeclaration(interface_decl) => {
                 let name = interface_decl.id.name.to_string();
-                let local_symbol_id = file_symbols
-                    .symbols
-                    .iter()
-                    .find(|s| s.name == name)
-                    .map(|s| s.symbol_id);
+                let local_symbol_id = declared_symbol(file_symbols, &name, interface_decl.id.span);
 
                 file_symbols.exports.push(ExportedSymbol {
                     name,
@@ -457,11 +587,7 @@ fn extract_named_exports(export_decl: &ExportNamedDeclaration, file_symbols: &mu
             }
             Declaration::TSEnumDeclaration(enum_decl) => {
                 let name = enum_decl.id.name.to_string();
-                let local_symbol_id = file_symbols
-                    .symbols
-                    .iter()
-                    .find(|s| s.name == name)
-                    .map(|s| s.symbol_id);
+                let local_symbol_id = declared_symbol(file_symbols, &name, enum_decl.id.span);
 
                 file_symbols.exports.push(ExportedSymbol {
                     name,

@@ -227,6 +227,31 @@ impl CodemodRunTelemetry {
         }
     }
 
+    /// One event per package the run ran in 2.1 compatibility mode
+    /// (`codemodCompatMode`) and per deprecated API it used
+    /// (`codemodDeprecatedApi`), with the run's package and version, so we
+    /// can see which published codemods still need an upgrade.
+    pub(super) fn notice_events(&self, notices: &crate::run_notices::Notices) -> Vec<BaseEvent> {
+        let mut events = Vec::new();
+        for package in &notices.compat {
+            let mut properties = self.common_properties();
+            properties.insert("compatPackage".to_string(), telemetry_package_name(package));
+            events.push(BaseEvent {
+                kind: "codemodCompatMode".to_string(),
+                properties,
+            });
+        }
+        for api in &notices.deprecated {
+            let mut properties = self.common_properties();
+            properties.insert("api".to_string(), api.clone());
+            events.push(BaseEvent {
+                kind: "codemodDeprecatedApi".to_string(),
+                properties,
+            });
+        }
+        events
+    }
+
     fn legacy_executed_event(
         &self,
         stats: Option<CodemodRunStats>,
@@ -246,6 +271,19 @@ impl CodemodRunTelemetry {
 
 pub(super) async fn send_event(telemetry: &TelemetrySenderMutex, event: BaseEvent) {
     telemetry.send_event_logged(event, None).await;
+}
+
+/// The run's compatibility-mode and deprecated-API events (see
+/// [`CodemodRunTelemetry::notice_events`]), for the notices recorded since
+/// the last call. With analytics off the sender drops them.
+pub(super) async fn send_notice_events(
+    telemetry: &TelemetrySenderMutex,
+    run_telemetry: &CodemodRunTelemetry,
+) {
+    let notices = crate::run_notices::take();
+    for event in run_telemetry.notice_events(&notices) {
+        send_event(telemetry, event).await;
+    }
 }
 
 pub(super) async fn send_started_event(
@@ -417,6 +455,75 @@ mod tests {
             dry_run: false,
             format: butterflow_core::structured_log::OutputFormat::Text,
         }
+    }
+
+    /// A run that used compatibility mode or a deprecated API says which,
+    /// with its package and version; a local package's path is not sent.
+    #[test]
+    fn compat_mode_and_deprecated_apis_are_sent_with_the_package() {
+        crate::run_notices::take();
+        let events = [
+            codemod_workflow::events::Event::Compat {
+                package: "@nodejs/slow-buffer".into(),
+                pinned: false,
+            },
+            codemod_workflow::events::Event::Compat {
+                package: "/Users/me/private/pkg".into(),
+                pinned: false,
+            },
+            codemod_workflow::events::Event::Deprecated {
+                api: "SgNode#definition".into(),
+                instead: "symbols(lang).definition".into(),
+            },
+        ];
+        for event in &events {
+            crate::run_notices::record(event);
+        }
+        let run = CodemodRunTelemetry::new(
+            "@nodejs/slow-buffer".into(),
+            "1.2.0".into(),
+            "exec".into(),
+            None,
+            false,
+        );
+
+        let sent = run.notice_events(&crate::run_notices::take());
+
+        let summary: Vec<(String, String, String, String)> = sent
+            .iter()
+            .map(|event| {
+                let detail = event
+                    .properties
+                    .get("compatPackage")
+                    .or_else(|| event.properties.get("api"))
+                    .cloned()
+                    .unwrap_or_default();
+                (
+                    event.kind.clone(),
+                    event.properties["codemodName"].clone(),
+                    event.properties["packageVersion"].clone(),
+                    detail,
+                )
+            })
+            .collect();
+        let row = |kind: &str, detail: &str| {
+            (
+                kind.to_string(),
+                "@nodejs/slow-buffer".to_string(),
+                "1.2.0".to_string(),
+                detail.to_string(),
+            )
+        };
+        assert_eq!(
+            summary,
+            [
+                row("codemodCompatMode", "local package"),
+                row("codemodCompatMode", "@nodejs/slow-buffer"),
+                row("codemodDeprecatedApi", "SgNode#definition"),
+            ]
+        );
+        // Taken once.
+        assert_eq!(crate::run_notices::take(), Default::default());
     }
 
     #[test]

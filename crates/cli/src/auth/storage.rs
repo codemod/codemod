@@ -35,7 +35,42 @@ impl Default for Config {
     }
 }
 
+/// Where codemod's config folder goes: the platform's config folder, else
+/// (on a Windows runner or service account without one) `%APPDATA%`,
+/// `%LOCALAPPDATA%`, `%USERPROFILE%\\AppData\\Roaming`, then `~/.config`.
+fn config_base(
+    platform: Option<PathBuf>,
+    env: impl Fn(&str) -> Option<std::ffi::OsString>,
+    home: Option<PathBuf>,
+) -> Option<PathBuf> {
+    let set = |name: &str| {
+        env(name)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+    };
+    platform
+        .or_else(|| set("APPDATA"))
+        .or_else(|| set("LOCALAPPDATA"))
+        .or_else(|| set("USERPROFILE").map(|profile| profile.join("AppData").join("Roaming")))
+        .or_else(|| home.map(|home| home.join(".config")))
+}
+
 impl Config {
+    /// The config when there is nowhere to keep one: the default registry
+    /// (or `CODEMOD_REGISTRY_URL`), nobody logged in.
+    pub fn without_storage(env: Option<&HashMap<String, String>>) -> Self {
+        let from_env = match env {
+            Some(vars) => vars.get("CODEMOD_REGISTRY_URL").cloned(),
+            None => std::env::var("CODEMOD_REGISTRY_URL").ok(),
+        };
+        Self::with_default_registry(
+            from_env
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+                .unwrap_or_else(|| RegistryConfig::default().default_registry),
+        )
+    }
+
     fn with_default_registry(registry_url: String) -> Self {
         let mut registries = HashMap::new();
 
@@ -91,10 +126,16 @@ pub struct TokenStorage {
 
 impl TokenStorage {
     pub fn new() -> Result<Self> {
-        let config_dir = config_dir()
-            .context("Could not determine config directory")?
-            .join("codemod");
-        Self::with_config_dir(config_dir)
+        let base = config_base(
+            config_dir(),
+            |name| std::env::var_os(name),
+            dirs::home_dir(),
+        )
+        .context(
+            "Could not find a folder to keep codemod's login and settings in: \
+                 set APPDATA (Windows) or HOME",
+        )?;
+        Self::with_config_dir(base.join("codemod"))
     }
 
     pub fn with_config_dir(config_dir: PathBuf) -> Result<Self> {
@@ -429,6 +470,42 @@ fn write_auth_file(path: &std::path::Path, content: &[u8]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn config_base_falls_back_when_the_platform_has_no_config_folder() {
+        use std::ffi::OsString;
+        use std::path::PathBuf;
+        let vars = |pairs: &'static [(&'static str, &'static str)]| {
+            move |name: &str| {
+                pairs
+                    .iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| OsString::from(value))
+            }
+        };
+        let home = Some(PathBuf::from("/home/u"));
+        let base = |platform: Option<&str>, env: &'static [(&'static str, &'static str)]| {
+            super::config_base(platform.map(PathBuf::from), vars(env), home.clone())
+        };
+        assert_eq!(
+            base(Some("/cfg"), &[("APPDATA", "/a")]),
+            Some(PathBuf::from("/cfg"))
+        );
+        assert_eq!(
+            base(None, &[("APPDATA", "/a"), ("LOCALAPPDATA", "/l")]),
+            Some(PathBuf::from("/a"))
+        );
+        assert_eq!(
+            base(None, &[("APPDATA", ""), ("LOCALAPPDATA", "/l")]),
+            Some(PathBuf::from("/l"))
+        );
+        assert_eq!(
+            base(None, &[("USERPROFILE", "/p")]),
+            Some(PathBuf::from("/p").join("AppData").join("Roaming"))
+        );
+        assert_eq!(base(None, &[]), Some(PathBuf::from("/home/u/.config")));
+        assert_eq!(super::config_base(None, vars(&[]), None), None);
+    }
+
     use super::*;
     use crate::auth::types::{AuthTokens, UserInfo};
     use std::collections::HashSet;

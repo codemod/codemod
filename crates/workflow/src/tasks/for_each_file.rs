@@ -10,7 +10,7 @@
 //! (the commit needs it to check the file did not change on disk meanwhile,
 //! and for the diff).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -116,6 +116,7 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
         other_changes,
         reduced,
         v1,
+        mut syntax_errors,
     } = run_callback(
         task,
         &request.callback,
@@ -133,7 +134,6 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
     }
 
     let mut total = 0;
-    let mut recovered = 0;
     // Files the callback ran on, for the run summary's unmodified count.
     let mut ran: Vec<String> = Vec::new();
     let mut not_text: Vec<String> = Vec::new();
@@ -166,7 +166,9 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
             Ok(Done::Skipped | Done::NotText) => {}
             Err(error) => failures.push((path, error)),
             Ok(Done::Ran { outcome, original }) => {
-                recovered += usize::from(outcome.recovered_syntax);
+                if outcome.recovered_syntax {
+                    syntax_errors.insert(path.clone());
+                }
                 // A file the callback left alone is not part of the commit, so
                 // steps over other files may change it meanwhile.
                 ran.push(path.clone());
@@ -279,10 +281,9 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
         .filter(|(entry, _)| !failed_entries.contains(entry))
         .filter_map(|(_, (_, output))| output)
         .collect();
-    if recovered > 0 {
-        task.log(format!(
-            "{recovered} files had syntax errors; transformed with error recovery"
-        ));
+    let syntax_errors: Vec<String> = syntax_errors.into_iter().collect();
+    if let Some(line) = isolate::syntax_errors_line(&syntax_errors) {
+        task.log(line);
     }
     if !not_text.is_empty() {
         const NAMED: usize = 5;
@@ -391,6 +392,26 @@ fn attach_commits(
     }
 }
 
+/// Whether the order of `committed` (one `commitChanges()` call's changes
+/// to one file per entry) could change what the merge writes: two entries
+/// edit one file at the same place, both inserting or both replacing. The
+/// merge keeps those in the order given.
+fn order_matters(committed: &[Committed]) -> bool {
+    let mut seen: std::collections::HashMap<(&str, usize, bool), usize> = Default::default();
+    for (entry, change) in committed.iter().enumerate() {
+        let Committed::Edits { path, edits, .. } = change else {
+            continue;
+        };
+        for edit in edits {
+            let key = (path.as_str(), edit.start, edit.end > edit.start);
+            if *seen.entry(key).or_insert(entry) != entry {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 const BATCH_COMMIT: &str = "a callback in the batch failed; with `concurrency`, the batch's commitChanges() calls are kept together or not at all, so none were kept";
 
 fn hard_file_failure(message: String, total: usize) -> TaskError {
@@ -434,6 +455,49 @@ struct Ran {
     /// In a run of a workflow.yaml: what its 1.x transforms set and counted
     /// (see [`V1Host::finish`]).
     v1: Option<Value>,
+    /// The files parsed with syntax errors (see [`OtherFiles::syntax_errors`]).
+    syntax_errors: BTreeSet<String>,
+}
+
+/// The semantic analysis of a `forEachFile` step over `files` (as the walk
+/// found them). With `up_front` (code that asks about the workspace), a
+/// workspace analysis gets the step's files at once; otherwise it reads
+/// them only if a lookup asks.
+pub(crate) fn step_provider(
+    task: &TaskContext<'_>,
+    mode: &SemanticMode,
+    files: &[PathBuf],
+    up_front: bool,
+) -> Option<Arc<dyn codemod_sandbox::SemanticProvider>> {
+    let canonical = |file: &PathBuf| file.canonicalize().unwrap_or_else(|_| file.clone());
+    let paths: Vec<_> = match mode {
+        SemanticMode::Workspace(..) if up_front => files.iter().map(canonical).collect(),
+        _ => Vec::new(),
+    };
+    let provider = butterflow_core::jssg_runner::semantic_provider(mode, &paths, &task.run.target);
+    // A dry run: answers describe what earlier steps left, not the disk (a
+    // removed file has no references left in it). The workspace index takes
+    // every changed file; a file-scope provider only reads the files this
+    // call visits.
+    if let (Some(provider), Some(overlay)) = (&provider, &task.run.overlay) {
+        let visited: std::collections::HashSet<_> = match mode {
+            SemanticMode::File => files.iter().map(canonical).collect(),
+            _ => Default::default(),
+        };
+        for (path, text) in overlay.snapshot() {
+            let seed = match mode {
+                SemanticMode::Workspace(..) => true,
+                SemanticMode::File => {
+                    visited.contains(&path.canonicalize().unwrap_or_else(|_| path.clone()))
+                }
+                SemanticMode::None => false,
+            };
+            if seed {
+                let _ = provider.notify_file_processed(&path, text.as_deref().unwrap_or(""));
+            }
+        }
+    }
+    provider
 }
 
 /// Run the extracted callback `callback` on the selected `files`, in
@@ -472,63 +536,22 @@ fn run_callback(
         // imported an analysis.
         compat.workspace = isolate::workspace_scope(selector.semantic_analysis.as_ref())
             || !isolate::imported_analyses(module).is_empty();
+        compat.root = isolate::semantic_root(selector.semantic_analysis.as_ref())
+            .map(|root| task.run.target.join(root))
+            .map(|root| std::fs::canonicalize(&root).unwrap_or(root));
     }
     isolate::ignore_capabilities(task, &selector.capabilities)?;
     isolate::warn_semantic_analysis(task, selector.semantic_analysis.as_ref());
     let mode = isolate::semantic_mode_for(task, module)?;
-    // Code that asks about the workspace gets the step's files up front;
-    // anything else reads them only if a lookup asks.
-    let paths: Vec<_> = match mode {
-        // In 2.1 compatibility mode a workspace step had its files indexed
-        // up front, so references() found uses in files not yet visited.
-        SemanticMode::Workspace(..)
-            if !isolate::imported_analyses(module).is_empty()
-                || isolates.compat.is_some_and(|compat| compat.workspace) =>
-        {
-            files
-                .iter()
-                .map(|selected| {
-                    selected
-                        .file
-                        .canonicalize()
-                        .unwrap_or_else(|_| selected.file.clone())
-                })
-                .collect()
-        }
-        _ => Vec::new(),
-    };
-    isolates.semantic_provider =
-        butterflow_core::jssg_runner::semantic_provider(&mode, &paths, &task.run.target);
-    // A dry run: answers describe what earlier steps left, not the disk (a
-    // removed file has no references left in it). The workspace index takes
-    // every changed file; a file-scope provider only reads the files this
-    // call visits.
-    if let (Some(provider), Some(overlay)) = (&isolates.semantic_provider, &run.overlay) {
-        let visited: std::collections::HashSet<_> = match mode {
-            SemanticMode::File => files
-                .iter()
-                .map(|selected| {
-                    selected
-                        .file
-                        .canonicalize()
-                        .unwrap_or_else(|_| selected.file.clone())
-                })
-                .collect(),
-            _ => Default::default(),
-        };
-        for (path, text) in overlay.snapshot() {
-            let seed = match mode {
-                SemanticMode::Workspace(..) => true,
-                SemanticMode::File => {
-                    visited.contains(&path.canonicalize().unwrap_or_else(|_| path.clone()))
-                }
-                SemanticMode::None => false,
-            };
-            if seed {
-                let _ = provider.notify_file_processed(&path, text.as_deref().unwrap_or(""));
-            }
-        }
-    }
+    // In 2.1 compatibility mode a workspace step had its files indexed up
+    // front, so references() found uses in files not yet visited.
+    let up_front = !isolate::imported_analyses(module).is_empty()
+        || isolates
+            .compat
+            .as_ref()
+            .is_some_and(|compat| compat.workspace);
+    let selected: Vec<PathBuf> = files.iter().map(|selected| selected.file.clone()).collect();
+    isolates.semantic_provider = step_provider(task, &mode, &selected, up_front);
     let name = module_name(task, callback);
     let v1_host = isolates.v1.then(V1Host::new);
     let next = AtomicUsize::new(0);
@@ -546,6 +569,7 @@ fn run_callback(
             .map(Overlay::pending_files)
             .unwrap_or_default(),
         renames: Mutex::default(),
+        syntax_errors: Mutex::default(),
     };
 
     // With a reducer, outputs are folded in their own isolate as files
@@ -624,11 +648,18 @@ fn run_callback(
             outcomes[index] = Some(outcome);
         }
     }
+    let syntax_errors = std::mem::take(
+        &mut *other_files
+            .syntax_errors
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()),
+    );
     Ok(Ran {
         outcomes,
         other_changes: other_files.into_changes(run.overlay.as_deref()),
         reduced,
         v1: v1_host.and_then(|host| host.finish()),
+        syntax_errors,
     })
 }
 
@@ -1064,8 +1095,15 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                     continue;
                 }
                 let mut attempts = 0;
+                // With `concurrency`, a batch's commits are kept in the order
+                // its callbacks made them, which is the order they finished
+                // in. When that order could change what is written, the
+                // batch runs again one callback at a time, so its commits
+                // are in file order, as without `concurrency`.
+                let mut one_at_a_time = false;
                 let outcomes = loop {
                     let transaction = other_files.pending.begin();
+                    let mut in_file_order: Option<Vec<Committed>> = None;
                     if concurrency == 1 {
                         // The one file the adapter may take for this callback.
                         let selected = &files[indices[0]];
@@ -1073,6 +1111,20 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                             Some((selected.path.clone(), selected.file.clone()));
                     }
                     let settled = async {
+                        if one_at_a_time {
+                            let mut each = Vec::with_capacity(indices.len());
+                            let mut kept = Vec::new();
+                            for (&index, text) in indices.iter().zip(&texts) {
+                                let promise: Promise = run_batch
+                                    .call((vec![files[index].path.as_str()], vec![text.as_str()]))?;
+                                let json = isolate::unless_stopped(&ctx, cancel, promise.into_future::<String>()).await?;
+                                kept.extend(sandbox.take_committed());
+                                // `[outcome]`: one file's.
+                                each.push(json.trim().trim_start_matches('[').trim_end_matches(']').to_string());
+                            }
+                            in_file_order = Some(kept);
+                            return Ok(format!("[{}]", each.join(",")));
+                        }
                         let paths: Vec<&str> = indices.iter().map(|&index| files[index].path.as_str()).collect();
                         let batch: Vec<&str> = texts.iter().map(String::as_str).collect();
                         let promise: Promise = run_batch.call((paths, batch))?;
@@ -1087,7 +1139,13 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                         .map_err(|e| e.to_string())
                         .and_then(|json| serde_json::from_str(&json).map_err(|e| e.to_string()));
                     let effects = sandbox.take_side_effects();
-                    let committed = effects.committed;
+                    let committed = match in_file_order.take() {
+                        Some(mut kept) => {
+                            kept.extend(effects.committed);
+                            kept
+                        }
+                        None => effects.committed,
+                    };
                     let compat = {
                         let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
                         slot.current = None;
@@ -1123,6 +1181,17 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                             .collect(),
                         Err(error) => indices.iter().map(|_| Err(error.clone())).collect(),
                     };
+                    if !one_at_a_time
+                        && outcomes.len() > 1
+                        && outcomes.iter().all(Result::is_ok)
+                        && effects.other_files.is_empty()
+                        && order_matters(&committed)
+                    {
+                        drop(compat);
+                        transaction.finish(false);
+                        one_at_a_time = true;
+                        continue;
+                    }
                     match outcomes.as_mut_slice() {
                         // One file, in its own transaction.
                         [outcome] => {
@@ -1208,6 +1277,11 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
             Ok(results)
         })
         .await;
+        other_files
+            .syntax_errors
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .extend(worker.take_syntax_errors());
         worker.shutdown(isolate::SHUTDOWN_GRACE).await;
         results
     })
@@ -1239,6 +1313,9 @@ struct OtherFiles {
     pending: PendingFiles,
     /// By the renamed file's canonical path: where it goes, absolute.
     renames: Mutex<BTreeMap<PathBuf, PathBuf>>,
+    /// The files `parse(file)` gave a syntax tree with errors, in any
+    /// worker; with the files 1.x transforms recovered from.
+    syntax_errors: Mutex<BTreeSet<String>>,
 }
 
 impl OtherFiles {

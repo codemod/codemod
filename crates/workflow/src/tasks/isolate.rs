@@ -109,9 +109,16 @@ impl StepIsolates {
                 RuntimeEventKind::Experimental(api) => notices.experimental(api),
                 RuntimeEventKind::Deprecated(api) => notices.deprecated(api),
                 RuntimeEventKind::SetCurrentUnit => {}
+                // Once per run, not per file.
+                RuntimeEventKind::Warn
+                    if event.meta.as_deref()
+                        == Some(codemod_sandbox::sandbox::runtime_module::NOTICE_META)
+                        && !notices.first_notice(&event.message) => {}
                 _ => notices.events.emit(Event::StepLog {
                     at: at.clone(),
                     line: butterflow_core::jssg_runner::format_runtime_event(&event),
+                    stdout: event.kind == RuntimeEventKind::Progress
+                        && event.meta.as_deref() == Some("console"),
                 }),
             })),
             cancel: Arc::clone(&task.cancel),
@@ -129,9 +136,39 @@ impl StepIsolates {
             // How the build's callback modules import the 1.x transforms
             // `jssgFile` runs (build.rs).
             compat_entry: Some(crate::build::compat_entry().to_string()),
-            compat: self.compat,
+            compat: self.compat.clone(),
         }
     }
+}
+
+/// The step's log line naming the files whose syntax tree had errors
+/// (`paths` sorted, without repeats), or `None` when there are none. The
+/// parser recovers, but code it could not read is in error nodes, where
+/// patterns and lookups do not see it: such a file can drop out of a step
+/// with no other sign. Node.js host: `syntaxErrorsLine` in
+/// `crates/cli/npm/src/runtime/host.mts`.
+pub(crate) fn syntax_errors_line(paths: &[String]) -> Option<String> {
+    const NAMED: usize = 10;
+    if paths.is_empty() {
+        return None;
+    }
+    let more = paths.len().saturating_sub(NAMED);
+    Some(format!(
+        "{} {} syntax errors; patterns and lookups may miss code in {}: {}{}",
+        paths.len(),
+        if paths.len() == 1 {
+            "file has"
+        } else {
+            "files have"
+        },
+        if paths.len() == 1 { "it" } else { "them" },
+        paths[..paths.len().min(NAMED)].join(", "),
+        if more > 0 {
+            format!(" and {more} more")
+        } else {
+            String::new()
+        }
+    ))
 }
 
 /// The in-memory modules every isolate has. The callback prelude takes its
@@ -261,7 +298,13 @@ pub(crate) fn semantic_mode_for(
     task: &TaskContext<'_>,
     code: &str,
 ) -> Result<SemanticMode, String> {
-    let types = if imported_analyses(code).contains(&"types") {
+    workspace_mode(task, imported_analyses(code).contains(&"types"))
+}
+
+/// The whole target, read only when a lookup asks; `types` turns the
+/// TypeScript 7 checker on.
+pub(crate) fn workspace_mode(task: &TaskContext<'_>, types: bool) -> Result<SemanticMode, String> {
+    let types = if types {
         SemanticTypes::Ts7
     } else {
         SemanticTypes::Off
@@ -316,6 +359,19 @@ pub(crate) fn workspace_scope(option: Option<&Value>) -> bool {
     }
 }
 
+/// `semanticAnalysis: { root }`: the directory, from the target, that 2.1
+/// analyzed instead of the whole target.
+pub(crate) fn semantic_root(option: Option<&Value>) -> Option<String> {
+    match option {
+        Some(Value::Object(detail)) => detail
+            .get("root")
+            .and_then(Value::as_str)
+            .map(|root| root.trim_start_matches("./").to_string())
+            .filter(|root| !root.is_empty() && root != "."),
+        _ => None,
+    }
+}
+
 /// The analyses `code` imports from `codemod/semantic`, by name or through
 /// a namespace (`semantic.callGraph(...)`).
 pub(crate) fn imported_analyses(code: &str) -> Vec<&'static str> {
@@ -356,6 +412,59 @@ pub(crate) fn imported_analyses(code: &str) -> Vec<&'static str> {
     found.sort_unstable();
     found.dedup();
     found
+}
+
+/// Whether `callback`, a function from `module`'s source, calls `types`
+/// from `codemod/semantic`: by its name (`types(` or what `module` imported
+/// it as) or through a namespace (`semantic.types(`). For a host that runs
+/// callbacks in place, where no build extracted the callback with its
+/// imports for [`imported_analyses`] to read.
+pub(crate) fn calls_types(module: &str, callback: &str) -> bool {
+    static IMPORT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"import\s+(?:type\s+)?([^;]*?)\s*from\s*["']codemod[/:]semantic["']"#)
+            .expect("a valid pattern")
+    });
+    let calls = |name: &str| {
+        let Ok(call) = regex::Regex::new(&format!(r"(?:^|[^\w$.]){}\s*\(", regex::escape(name)))
+        else {
+            return false;
+        };
+        call.is_match(callback)
+    };
+    for clause in IMPORT
+        .captures_iter(module)
+        .map(|c| c.get(1).map_or("", |m| m.as_str()))
+    {
+        if let Some((named, _)) = clause
+            .split_once('{')
+            .and_then(|(_, rest)| rest.split_once('}'))
+        {
+            for name in named.split(',') {
+                let name = name.trim().trim_start_matches("type ").trim();
+                let mut parts = name.split_whitespace();
+                if parts.next() != Some("types") {
+                    continue;
+                }
+                let local = match (parts.next(), parts.next()) {
+                    (Some("as"), Some(local)) => local,
+                    _ => "types",
+                };
+                if calls(local) {
+                    return true;
+                }
+            }
+        }
+        let namespace = clause
+            .split_once("* as ")
+            .map(|(_, rest)| rest.trim())
+            .or_else(|| (!clause.contains('{')).then(|| clause.trim()))
+            .or_else(|| clause.split_once(',').map(|(default, _)| default.trim()))
+            .filter(|n| !n.is_empty() && !n.contains('{'));
+        if namespace.is_some_and(|namespace| callback.contains(&format!("{namespace}.types("))) {
+            return true;
+        }
+    }
+    false
 }
 
 /// A name for an in-memory module that resolves relative imports against
@@ -481,4 +590,30 @@ fn install_write_check(ctx: &rquickjs::Ctx<'_>, compat: bool) -> rquickjs::Resul
         },
     )?;
     ctx.globals().set("__codemodCheckWrite", check)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::calls_types;
+
+    #[test]
+    fn a_callback_calls_types_by_its_name_an_alias_or_a_namespace() {
+        let named = "import { symbols, types } from \"codemod/semantic\";";
+        assert!(calls_types(named, "(file) => types(\"typescript\")"));
+        assert!(!calls_types(named, "(file) => symbols(\"typescript\")"));
+        assert!(!calls_types(named, "(file) => file.types(1)"));
+
+        let aliased = "import { types as t } from 'codemod:semantic';";
+        assert!(calls_types(aliased, "(file) => t (\"python\").typeOf"));
+        assert!(!calls_types(aliased, "(file) => types(\"python\")"));
+
+        let namespace = "import * as semantic from \"codemod/semantic\";";
+        assert!(calls_types(namespace, "() => semantic.types(\"tsx\")"));
+        assert!(!calls_types(namespace, "() => semantic.symbols(\"tsx\")"));
+
+        assert!(!calls_types(
+            "import { types } from \"other\";",
+            "() => types()"
+        ));
+    }
 }

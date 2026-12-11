@@ -531,6 +531,28 @@ const REMOVED = "__codemod_upgrade_removed_import__";
 const NODE_CALL =
   /(?:^|[^\w$.])parse\s*(?:<[^>]*>)?\(|\.(?:root|find|findAll|field|parent|getRoot|getMatch|getMultipleMatches|children|ancestors|next|prev|nodeByKey)\(/;
 
+/** A 2.1 definition, before or after the upgrade rewrites it. */
+const DEFINITION_CALL = /\.definition\s*\(|\.definition\.get\s*\(/;
+
+/** Array methods whose callback gets the array's elements first. */
+const ITERATORS = ["map", "flatMap", "forEach", "filter", "find", "some", "every", "findLast"];
+
+/** What `name` is declared or assigned with, anywhere in the file. */
+function valuesOf(root: SgNode, name: string): SgNode[] {
+  const values: SgNode[] = [];
+  for (const declarator of root.findAll({ rule: { kind: "variable_declarator" } })) {
+    if (declarator.field("name")?.text() !== name) continue;
+    const value = declarator.field("value");
+    if (value) values.push(value);
+  }
+  for (const assignment of root.findAll({ rule: { kind: "assignment_expression" } })) {
+    if (assignment.field("left")?.text() !== name) continue;
+    const value = assignment.field("right");
+    if (value) values.push(value);
+  }
+  return values;
+}
+
 /**
  * Whether `object` is a Codemod node or root, as far as the file shows: an
  * expression that makes or walks nodes, a variable initialised with one, or a
@@ -538,12 +560,44 @@ const NODE_CALL =
  */
 function codemodNode(root: SgNode, object: SgNode): boolean {
   if (NODE_CALL.test(object.text())) return true;
+  // `def.node` / `def.nameNode` of a definition: `const def = x.definition()`.
+  if (object.kind() === "member_expression") {
+    const property = object.field("property")?.text();
+    const base = object.field("object");
+    if ((property === "node" || property === "nameNode") && base?.kind() === "identifier") {
+      return valuesOf(root, base.text()).some((value) => DEFINITION_CALL.test(value.text()));
+    }
+    return false;
+  }
   if (object.kind() !== "identifier") return false;
   const name = object.text();
-  for (const declarator of root.findAll({ rule: { kind: "variable_declarator" } })) {
-    if (declarator.field("name")?.text() !== name) continue;
-    const value = declarator.field("value");
-    if (value && NODE_CALL.test(value.text())) return true;
+  if (valuesOf(root, name).some((value) => NODE_CALL.test(value.text()))) return true;
+  // `for (const id of node.findAll(...))`.
+  for (const loop of root.findAll({ rule: { kind: "for_in_statement" } })) {
+    const left = loop.field("left");
+    const bound =
+      left?.kind() === "identifier" ? left : left?.find({ rule: { kind: "identifier" } });
+    if (bound?.text() !== name) continue;
+    if (NODE_CALL.test(loop.field("right")?.text() ?? "")) return true;
+  }
+  // `node.findAll(...).map((id) => ...)` and the like.
+  for (const arrow of root.findAll({ rule: { kind: "arrow_function" } })) {
+    const single = arrow.field("parameter");
+    const params = single
+      ? [single]
+      : (arrow
+          .field("parameters")
+          ?.children()
+          .filter((child) => child.isNamed()) ?? []);
+    const first = params[0];
+    const firstName =
+      first?.kind() === "identifier" ? first.text() : first?.field("pattern")?.text();
+    if (firstName !== name) continue;
+    const call = arrow.parent()?.parent();
+    const callee = call?.kind() === "call_expression" ? call.field("function") : null;
+    const method = callee?.field("property")?.text() ?? "";
+    if (!ITERATORS.includes(method)) continue;
+    if (NODE_CALL.test(callee?.field("object")?.text() ?? "")) return true;
   }
   for (const kind of ["required_parameter", "optional_parameter"]) {
     for (const parameter of root.findAll({ rule: { kind } })) {
@@ -552,6 +606,93 @@ function codemodNode(root: SgNode, object: SgNode): boolean {
     }
   }
   return false;
+}
+
+/**
+ * Node kinds a match can't be nested in another match of: a rule that
+ * selects only these gives `findAll` results that never contain each other.
+ */
+const LEAF_KINDS = new Set([
+  "identifier",
+  "property_identifier",
+  "shorthand_property_identifier",
+  "type_identifier",
+  "string_fragment",
+  "number",
+  "this",
+  "true",
+  "false",
+  "null",
+  "undefined",
+  "string",
+  "comment",
+  "jsx_text",
+]);
+
+/**
+ * Whether the edits a `commitEdits(edits)` call is given can't overlap, so
+ * 2.1's first-wins changes nothing there: an array of at most one edit, or
+ * `xs.findAll({ rule: { kind: <leaf> } }).map((x) => x.replace(...))`.
+ */
+function cannotOverlap(edits: SgNode, root: SgNode): boolean {
+  // `const edits = <expression>`, never pushed to: that expression.
+  if (edits.kind() === "identifier") {
+    const name = edits.text();
+    const declared = root
+      .findAll({ rule: { kind: "variable_declarator" } })
+      .filter((d) => d.field("name")?.text() === name);
+    const value = declared.length === 1 ? declared[0]!.field("value") : null;
+    const constant = declared[0]?.parent()?.text().startsWith("const ");
+    const mutated = new RegExp(`\\b${name}\\s*\\.\\s*(push|unshift|splice)\\s*\\(`).test(
+      root.text(),
+    );
+    return !!value && !!constant && !mutated && cannotOverlap(value, root);
+  }
+  if (edits.kind() === "array") {
+    return edits.children().filter((child) => child.isNamed()).length <= 1;
+  }
+  if (edits.kind() !== "call_expression") return false;
+  const callee = edits.field("function");
+  if (callee?.kind() !== "member_expression" || callee.field("property")?.text() !== "map") {
+    return false;
+  }
+  const source = callee.field("object");
+  const mapper = edits
+    .field("arguments")
+    ?.children()
+    .find((child) => child.isNamed());
+  if (!source || !mapper || mapper.kind() !== "arrow_function") return false;
+  // The mapped node itself is replaced: `(x) => x.replace(...)`.
+  const single = mapper.field("parameter");
+  const listed = mapper
+    .field("parameters")
+    ?.children()
+    .filter((child) => child.isNamed());
+  const param = single ?? (listed?.length === 1 ? listed[0] : undefined);
+  const name = param?.kind() === "identifier" ? param.text() : param?.field("pattern")?.text();
+  const body = mapper.field("body");
+  if (!name || !body || !new RegExp(`^${name}\\s*\\.\\s*replace\\s*\\(`).test(body.text())) {
+    return false;
+  }
+  // Of a findAll whose rule selects one leaf kind, and nothing else.
+  const sourceCallee = source.kind() === "call_expression" ? source.field("function") : null;
+  if (sourceCallee?.field("property")?.text() !== "findAll") return false;
+  const kinds = [...source.text().matchAll(/\bkind\s*:\s*["'](\w+)["']/g)].map((m) => m[1]!);
+  return (
+    kinds.length === 1 &&
+    LEAF_KINDS.has(kinds[0]!) &&
+    !/\b(pattern|has|inside|any|all|not|matches)\s*:/.test(source.text())
+  );
+}
+
+/**
+ * Whether a module was written for the 2.2 API: it uses what 2.1 doesn't
+ * have, so its `commitEdits` calls never relied on 2.1's first-wins.
+ */
+function writtenFor22(text: string, imports: CodemodImport[]): boolean {
+  if (imports.some((entry) => entry.module === "semantic")) return true;
+  if (/\bcommitEdits\s*\([^()]*,\s*\{[^}]*\boverlaps\s*:/.test(text)) return true;
+  return /\bcommitChanges\s*\(\s*\[\s*createFile\s*\(/.test(text);
 }
 
 /**
@@ -623,10 +764,16 @@ function moduleLayout(
       for (const name of ["SgNode", "SgRoot", "TypesMap"]) needed.types.add(name);
       needed.semanticTypes.add("AnalysisLanguage");
     }
+    if (symbolic.definitionHelper) {
+      for (const name of ["SgNode", "TypesMap"]) needed.types.add(name);
+      for (const name of ["AnalysisLanguage", "DefinitionResult"]) needed.semanticTypes.add(name);
+    }
   }
 
-  // commitEdits(edits) / edited(edits): 2.1's first-wins, which 2.2 has to be asked for.
-  {
+  // commitEdits(edits) / edited(edits): 2.1's first-wins, which 2.2 has to be
+  // asked for. Only where edits may overlap: not in code already written for
+  // 2.2, and not where the edits provably can't overlap.
+  if (!writtenFor22(text, imports)) {
     const root = parse(language, current).root();
     const edits = [];
     for (const call of root.findAll({ rule: { kind: "call_expression" } })) {
@@ -637,6 +784,7 @@ function moduleLayout(
       const args = call.field("arguments");
       const given = args?.children().filter((child) => child.isNamed()) ?? [];
       if (!args || given.length !== 1 || given[0]!.kind() === "spread_element") continue;
+      if (cannotOverlap(given[0]!, root)) continue;
       edits.push(args.replace(`(${given[0]!.text()}, { overlaps: "first-wins" })`));
     }
     if (edits.length > 0) {
@@ -713,7 +861,10 @@ function moduleLayout(
     current = root.commitEdits(edits, { overlaps: "first-wins" });
   }
   todos.push(...ambiguous);
-  for (const name of needed.semantic) changes.push(`.${name}() -> ${name}() from codemod/semantic`);
+  for (const name of needed.semantic) {
+    // symbols(lang) has its own line, for .definition()/.references().
+    if (name !== "symbols") changes.push(`.${name}() -> ${name}() from codemod/semantic`);
+  }
   if (needed.createFile)
     changes.push(`files.create(path, text) -> ${commitLocal}([createFile(path, text)])`);
 
@@ -943,13 +1094,15 @@ function symbolQueries(
   info: PackageInfo | undefined,
   v1Types: boolean,
   todos: string[],
-): { text: string; used: boolean; helper: boolean } {
+): { text: string; used: boolean; helper: boolean; definitionHelper: boolean } {
+  const typed = language !== "javascript";
   const lang = analysedLanguage(text, info);
   const root = parse(language, text).root();
   const edits = [];
   const commented = new Set<number>();
   let used = false;
   let helper = false;
+  let definitionHelper = false;
   for (const call of root.findAll({ rule: { kind: "call_expression" } })) {
     const callee = call.field("function");
     if (callee?.kind() !== "member_expression") continue;
@@ -962,7 +1115,12 @@ function symbolQueries(
     const known = v1Types || codemodNode(root, object);
     if (lang && known) {
       used = true;
-      if (property === "definition") {
+      if (property === "definition" && typed) {
+        // The lookup's edge is typed for any language; 2.1's result was
+        // DefinitionResult<M> of the node's language types.
+        definitionHelper = true;
+        edits.push(call.replace(`definitionByNode(${node}, ${JSON.stringify(lang)})`));
+      } else if (property === "definition") {
         edits.push(
           call.replace(`(symbols(${JSON.stringify(lang)}).definition.get(${node})?.[0] ?? null)`),
         );
@@ -997,13 +1155,25 @@ function symbolQueries(
       insertedText: `${indent}${TODO_MARK}: ${note}\n`,
     });
   }
-  if (edits.length === 0) return { text, used, helper };
+  if (edits.length === 0) return { text, used, helper, definitionHelper };
   let next = root.commitEdits(edits, { overlaps: "first-wins" });
-  if (helper && !/\bfunction referencesByFile\b/.test(next)) {
-    next = `${next.replace(/\n*$/, "\n")}\n${referencesHelper(language !== "javascript")}`;
+  if (definitionHelper && !/\bfunction definitionByNode\b/.test(next)) {
+    next = `${next.replace(/\n*$/, "\n")}\n${DEFINITION_HELPER}`;
   }
-  return { text: next, used, helper };
+  if (helper && !/\bfunction referencesByFile\b/.test(next)) {
+    next = `${next.replace(/\n*$/, "\n")}\n${referencesHelper(typed)}`;
+  }
+  return { text: next, used, helper, definitionHelper };
 }
+
+/** 2.1's `node.definition()` over `symbols(lang).definition`, for typed files. */
+const DEFINITION_HELPER = [
+  "/** `node.definition()` as in 2.1: the declaration a name means, or null (written by `codemod workflow upgrade`). */",
+  "function definitionByNode<M extends TypesMap>(node: SgNode<M>, lang: AnalysisLanguage): DefinitionResult<M> | null {",
+  "  return (symbols(lang).definition.get(node)?.[0] ?? null) as unknown as DefinitionResult<M> | null;",
+  "}",
+  "",
+].join("\n");
 
 /** 2.1's `node.references()` over `symbols(lang).references`, as the upgrade writes it. */
 function referencesHelper(typed: boolean): string {

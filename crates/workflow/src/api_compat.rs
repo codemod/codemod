@@ -103,6 +103,22 @@ pub fn script_wants_compat(script: &Path) -> bool {
     true
 }
 
+/// Whether the package of the transform at `script` asks for 2.1
+/// compatibility mode with an engine below 2.2 (`engine: "2.1"`), rather
+/// than having no engine marker.
+pub fn script_pins_compat(script: &Path) -> bool {
+    let start = std::fs::canonicalize(script).unwrap_or_else(|_| script.to_path_buf());
+    for dir in start.ancestors().skip(1) {
+        if let Some(manifest) = manifest(dir) {
+            return manifest.engine.is_some_and(|engine| !is_current(&engine));
+        }
+        if dir.join(".git").exists() {
+            break;
+        }
+    }
+    false
+}
+
 /// How the compatibility notice names the transform at `script`: its
 /// package's name, or the script.
 pub fn script_package_name(script: &Path) -> String {
@@ -145,7 +161,10 @@ pub(crate) fn decide(
             .unwrap_or_else(|e| e.into_inner())
             .insert(format!("compat:{package}"));
         if first {
-            events.emit(Event::Compat { package });
+            let pinned = manifest(package_dir)
+                .and_then(|manifest| manifest.engine)
+                .is_some_and(|engine| !is_current(&engine));
+            events.emit(Event::Compat { package, pinned });
         }
     }
     compat

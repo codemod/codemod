@@ -135,6 +135,9 @@ pub struct RunView {
     pub modal: Option<Modal>,
     /// A finished dry run may be applied for real.
     pub can_apply: bool,
+    /// The workflow is the person's own, not a registry package: only then
+    /// does the compatibility notice suggest `workflow upgrade`.
+    pub own_workflow: bool,
     pub stopping: bool,
     pub tick: usize,
     /// Streamed agent text not yet followed by a full line, per step.
@@ -160,6 +163,7 @@ impl RunView {
             scroll: 0,
             modal: None,
             can_apply: dry_run,
+            own_workflow: false,
             stopping: false,
             tick: 0,
             agent_text: HashMap::new(),
@@ -233,11 +237,13 @@ impl RunView {
                 self.log(None, notice.clone());
                 self.experimental_notices.push(notice);
             }
-            Event::Compat { package } => {
-                let notice = crate::compat_notice(&package);
+            Event::Compat { package, pinned } if self.own_workflow => {
+                let notice = crate::compat_notice(&package, pinned);
                 self.log(None, notice.clone());
                 self.experimental_notices.push(notice);
             }
+            // A registry package's author upgrades it, not the person running it.
+            Event::Compat { .. } => {}
             Event::RunStarted {
                 run_id, resumed, ..
             } => {
@@ -261,7 +267,7 @@ impl RunView {
                     step.total = total;
                 }
             }
-            Event::StepLog { at, line } => self.log(Some(at.position), line),
+            Event::StepLog { at, line, .. } => self.log(Some(at.position), line),
             Event::RunLog { line, .. } => self.log(None, line),
             Event::StepAgent {
                 at: StepAt { position, .. },
@@ -688,6 +694,28 @@ mod tests {
         });
     }
 
+    /// The `workflow upgrade` hint is for the package's author: a registry
+    /// package run by someone else shows no compatibility notice.
+    #[test]
+    fn only_an_own_workflow_shows_the_upgrade_hint() {
+        let compat = || Event::Compat {
+            package: "@nodejs/x".into(),
+            pinned: false,
+        };
+        let mut registry = RunView::new("demo", false);
+        registry.apply(compat());
+        assert!(registry.experimental_notices.is_empty());
+        assert!(registry.output.is_empty());
+
+        let mut own = RunView::new("demo", false);
+        own.own_workflow = true;
+        own.apply(compat());
+        assert_eq!(
+            own.experimental_notices,
+            [crate::compat_notice("@nodejs/x", false)]
+        );
+    }
+
     /// A withdrawn approval leaves the screen; asked whether to stop over
     /// it, the question whether to stop stays.
     #[test]
@@ -744,10 +772,12 @@ mod tests {
         view.apply(Event::StepLog {
             at: StepAt::top(1),
             line: "renamed 2× in a.ts".into(),
+            stdout: false,
         });
         view.apply(Event::RunLog {
             step: None,
             line: "hello\n  world\n".into(),
+            stdout: false,
         });
 
         assert_eq!(view.run_id.as_deref(), Some("run-1"));

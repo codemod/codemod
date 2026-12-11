@@ -1475,6 +1475,22 @@ fn next_steps_workflow_path(project_path: &Path, config: &ProjectConfig) -> Path
     package_path.join(workflow_file(config))
 }
 
+/// `path` from the current directory when it is under it
+/// (`my-codemod/src/workflow.ts`), else as given.
+fn shown_path(path: &Path) -> String {
+    std::env::current_dir()
+        .ok()
+        .and_then(|cwd| {
+            let cwd = cwd.canonicalize().unwrap_or(cwd);
+            let full = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+            full.strip_prefix(&cwd).ok().map(Path::to_path_buf)
+        })
+        .filter(|relative| !relative.as_os_str().is_empty())
+        .unwrap_or_else(|| path.to_path_buf())
+        .display()
+        .to_string()
+}
+
 fn print_next_steps(project_path: &Path, config: &ProjectConfig) -> Result<()> {
     let codemod_dir_name = get_codemod_dir_name(&config.name);
     let package_manager = selected_package_manager(config);
@@ -1549,9 +1565,7 @@ fn print_next_steps(project_path: &Path, config: &ProjectConfig) -> Result<()> {
             style("Use your harness to execute the installed skill instructions.").dim()
         );
     } else {
-        let workflow_path = next_steps_workflow_path(project_path, config)
-            .display()
-            .to_string();
+        let workflow_path = shown_path(&next_steps_workflow_path(project_path, config));
 
         println!();
         println!("  {}", style("Validate your workflow").bold().cyan());
@@ -1564,17 +1578,16 @@ fn print_next_steps(project_path: &Path, config: &ProjectConfig) -> Result<()> {
             .dim()
         );
         println!();
-        println!("  {}", style("Run your codemod locally").bold().cyan());
         println!(
             "  {}",
-            style("Warning: Target path is where you are and please run it on git tracked path")
-                .yellow()
+            style("Run it on a Git repository (--dry-run shows the diff first)")
                 .bold()
+                .cyan()
         );
         println!(
             "  {}",
             style(format!(
-                "{} workflow run -w {} --target ./some/target/path",
+                "{} workflow run -w {} --target path/to/repo --dry-run",
                 codemod_command, workflow_path
             ))
             .dim()
@@ -2012,6 +2025,15 @@ mod tests {
         assert!(package_json["devDependencies"].get("codemod").is_none());
         assert!(readme.contains("yarn test"));
         assert!(!readme.contains("npm test"));
+    }
+
+    #[test]
+    fn next_steps_name_the_workflow_from_the_current_directory() {
+        let cwd = std::env::current_dir().unwrap();
+        let inside = cwd.join("Cargo.toml");
+        assert_eq!(shown_path(&inside), "Cargo.toml");
+        let outside = Path::new("/definitely/not/here/workflow.ts");
+        assert_eq!(shown_path(outside), outside.display().to_string());
     }
 
     #[test]

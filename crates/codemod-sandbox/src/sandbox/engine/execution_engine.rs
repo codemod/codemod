@@ -653,7 +653,7 @@ where
                 message: format!("Failed to attach console bridge: {e}"),
             },
         })?;
-        if let Some(compat) = compat {
+        if let Some(compat) = compat.clone() {
             crate::ast_grep::compat::install(&ctx, compat).map_err(|e| ExecutionError::Runtime {
                 source: crate::sandbox::errors::RuntimeError::InitializationFailed {
                     message: format!("Failed to start 2.1 compatibility mode: {e}"),

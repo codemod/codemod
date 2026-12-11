@@ -183,6 +183,24 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
         },
     })
     .await;
+    // Which packages ran in compatibility mode, and which deprecated APIs
+    // they used. A local package is not named: its name may be private.
+    let package_version = std::fs::read_to_string(workflow_dir.join("codemod.yaml"))
+        .ok()
+        .and_then(|text| serde_yaml::from_str::<serde_yaml::Value>(&text).ok())
+        .and_then(|yaml| yaml.get("version")?.as_str().map(str::to_string))
+        .unwrap_or_default();
+    crate::commands::run_telemetry::send_notice_events(
+        &telemetry,
+        &crate::commands::run_telemetry::CodemodRunTelemetry::new(
+            "local package".to_string(),
+            package_version,
+            execution_id.clone(),
+            None,
+            dry_run,
+        ),
+    )
+    .await;
     let outcome = if is_yaml {
         crate::commands::run::v1_delegate::with_refusal_hint(
             outcome,
@@ -239,8 +257,11 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
         )
         .await;
 
-    // Not after a run that failed: upgrading would not fix it.
-    if format == OutputFormat::Text && is_yaml && outcome.result().is_ok() {
+    // Not after a run that failed: upgrading would not fix it. Not when the
+    // compatibility notice already said to upgrade (every workflow.yaml run
+    // but `--compat off`): one hint for one action.
+    let compat_notice_shown = args.start.compat.as_deref() != Some("off");
+    if format == OutputFormat::Text && is_yaml && !compat_notice_shown && outcome.result().is_ok() {
         upgrade_hint(&workflow_dir);
     }
     outcome.result()

@@ -27,6 +27,7 @@ use crate::utils::package_validation::DEFAULT_WORKFLOW_FILE_NAME;
 use crate::utils::skill_layout::expected_authored_skill_file;
 
 use crate::auth::TokenStorage;
+use crate::commands::cache::format_size;
 use crate::commands::output::TextOrJson;
 use crate::commands::TelemetrySenderExt;
 use crate::{TelemetrySenderMutex, CLI_VERSION};
@@ -44,6 +45,28 @@ pub struct Command {
     /// Output format
     #[arg(long, default_value = "text")]
     format: TextOrJson,
+
+    /// Validate and bundle the package, list what would be uploaded, and
+    /// upload nothing. Needs no login.
+    #[arg(long)]
+    dry_run: bool,
+}
+
+/// The archive a publish uploads, and what is in it.
+struct PackageBundle {
+    path: PathBuf,
+    files: Vec<BundleFile>,
+    /// Size of the compressed archive, in bytes.
+    size: u64,
+}
+
+/// One file in a [`PackageBundle`]. `size` is what the archive holds: for a
+/// bundled script, the size of the bundled code.
+#[derive(serde::Serialize, Debug)]
+struct BundleFile {
+    path: String,
+    size: u64,
+    bundled: bool,
 }
 
 #[derive(Deserialize, serde::Serialize, Debug)]
@@ -79,13 +102,21 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
     let js_files_to_bundle = validate_package_structure(&package_path, &manifest)?;
 
     // Create package bundle with bundled JS files
-    let bundle_path = create_package_bundle(&package_path, &manifest, &js_files_to_bundle).await?;
+    let bundle = create_package_bundle(&package_path, &manifest, &js_files_to_bundle).await?;
+    let bundle_path = bundle.path.clone();
 
     // Get registry configuration
     let storage = TokenStorage::new()?;
     let config = storage.load_config()?;
     let registry_url = config.default_registry.clone();
-    let storage = TokenStorage::new()?;
+
+    if args.dry_run {
+        if let Err(e) = fs::remove_file(&bundle_path) {
+            warn!("Failed to clean up temporary bundle: {e}");
+        }
+        print_dry_run(args, &manifest, &registry_url, &bundle);
+        return Ok(());
+    }
 
     let access_token = match std::env::var("CODEMOD_AUTH_TOKEN") {
         Ok(token) if !token.trim().is_empty() => {
@@ -163,6 +194,75 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
     }
 
     Ok(())
+}
+
+fn print_dry_run(
+    args: &Command,
+    manifest: &CodemodManifest,
+    registry_url: &str,
+    bundle: &PackageBundle,
+) {
+    let scope = manifest
+        .registry
+        .as_ref()
+        .and_then(|registry| registry.scope.clone());
+    let unpacked_size: u64 = bundle.files.iter().map(|file| file.size).sum();
+    if args.format == TextOrJson::Json {
+        println!(
+            "{}",
+            serde_json::json!({
+                "success": true,
+                "dry_run": true,
+                "registry": registry_url,
+                "tag": args.tag,
+                "package": {
+                    "name": manifest.name,
+                    "version": manifest.version,
+                    "scope": scope,
+                },
+                "files": bundle.files,
+                "file_count": bundle.files.len(),
+                "unpacked_size": unpacked_size,
+                "bundle_size": bundle.size,
+            })
+        );
+        return;
+    }
+    let name = published_name(manifest).unwrap_or_else(|_| manifest.name.clone());
+    println!(
+        "{} Dry run: package is ready to publish (nothing was uploaded)",
+        style("✓").green().bold()
+    );
+    println!("  {} {}", style("Package:").dim(), style(&name).cyan());
+    println!(
+        "  {} {}",
+        style("Version:").dim(),
+        style(&manifest.version).cyan()
+    );
+    println!("  {} {}", style("Tag:").dim(), style(&args.tag).cyan());
+    println!(
+        "  {} {}",
+        style("Registry:").dim(),
+        style(registry_url).cyan()
+    );
+    println!(
+        "  {}",
+        style(format!("Files ({}):", bundle.files.len())).dim()
+    );
+    for file in &bundle.files {
+        println!(
+            "    {:>10}  {}{}",
+            format_size(file.size),
+            file.path,
+            if file.bundled { " (bundled)" } else { "" }
+        );
+    }
+    println!(
+        "  {} {} unpacked, {} compressed",
+        style("Total:").dim(),
+        format_size(unpacked_size),
+        format_size(bundle.size)
+    );
 }
 
 fn load_manifest(package_path: &Path) -> Result<CodemodManifest> {
@@ -392,7 +492,7 @@ fn validate_common_package_metadata(package_path: &Path, manifest: &CodemodManif
         }
     }
 
-    validate_package_name(&manifest.name)?;
+    published_name(manifest)?;
 
     // Validate version format (semver)
     if !is_valid_semver(&manifest.version) {
@@ -440,7 +540,7 @@ async fn create_package_bundle(
     package_path: &Path,
     manifest: &CodemodManifest,
     js_files_to_bundle: &[String],
-) -> Result<PathBuf> {
+) -> Result<PackageBundle> {
     let temp_dir = TempDir::new()?;
     let bundle_name = format!(
         "{}-{}.tar.gz",
@@ -465,7 +565,7 @@ async fn create_package_bundle(
     let mut tar = tar::Builder::new(enc);
 
     // Add files to archive
-    let mut file_count = 0;
+    let mut files = Vec::new();
     for path in package_files(package_path)? {
         let relative_path = path.strip_prefix(package_path)?;
         let relative_path_str = package_relative(package_path, &path);
@@ -486,14 +586,23 @@ async fn create_package_bundle(
                 relative_path_str,
                 bundled_code.len()
             );
+            files.push(BundleFile {
+                path: relative_path_str,
+                size: bundled_code.len() as u64,
+                bundled: true,
+            });
         } else {
             // Add original file
             tar.append_path_with_name(&path, relative_path)?;
+            files.push(BundleFile {
+                path: relative_path_str,
+                size: fs::metadata(&path)?.len(),
+                bundled: false,
+            });
         }
-        file_count += 1;
     }
 
-    info!("Added {file_count} files to bundle");
+    info!("Added {} files to bundle", files.len());
     // A bundle that replaced no file would ship the unbundled original.
     if let Some(missed) = bundled_files.keys().next() {
         return Err(anyhow!(
@@ -523,7 +632,11 @@ async fn create_package_bundle(
     let output_path = system_temp.join(&bundle_name);
 
     fs::copy(&temp_bundle_path, &output_path)?;
-    Ok(output_path)
+    Ok(PackageBundle {
+        path: output_path,
+        files,
+        size: bundle_size,
+    })
 }
 
 /// Directories never published, at any depth.
@@ -627,15 +740,7 @@ async fn upload_package(
 ) -> Result<PublishResponse> {
     let client = reqwest::Client::new();
 
-    let package_name = if let Some(registry) = &manifest.registry {
-        if let Some(scope) = &registry.scope {
-            format!("{}/{}", scope, manifest.name)
-        } else {
-            manifest.name.clone()
-        }
-    } else {
-        manifest.name.clone()
-    };
+    let package_name = published_name(manifest)?;
 
     let url = format!("{registry_url}/api/v1/registry/packages/{package_name}");
 
@@ -695,6 +800,30 @@ fn calculate_package_size(package_path: &Path) -> Result<u64> {
     }
 
     Ok(total_size)
+}
+
+/// The name the package is published under: `name`, or `@scope/name`
+/// with `registry.scope` (with or without its `@`). Checked against the
+/// registry's rules here, so a bad name fails before anything is uploaded.
+pub(crate) fn published_name(manifest: &CodemodManifest) -> Result<String> {
+    let scope = manifest
+        .registry
+        .as_ref()
+        .and_then(|registry| registry.scope.as_deref())
+        .map(str::trim)
+        .filter(|scope| !scope.is_empty());
+    let name = match scope {
+        None => manifest.name.clone(),
+        Some(scope) if manifest.name.starts_with('@') => {
+            return Err(anyhow!(
+                "codemod.yaml: name \"{}\" already has a scope, and registry.scope is \"{scope}\". Keep one: an unscoped name with registry.scope, or the scoped name without registry.scope.",
+                manifest.name
+            ));
+        }
+        Some(scope) => format!("@{}/{}", scope.trim_start_matches('@'), manifest.name),
+    };
+    validate_package_name(&name)?;
+    Ok(name)
 }
 
 const MAX_PACKAGE_NAME_LENGTH: usize = 50;
@@ -956,6 +1085,44 @@ codemod-skill-version: 0.1.0
         }
     }
 
+    fn scoped(name: &str, scope: Option<&str>) -> CodemodManifest {
+        let mut manifest = manifest_with("workflow.ts", name);
+        manifest.registry = scope.map(|scope| crate::utils::manifest::RegistryConfig {
+            access: None,
+            scope: Some(scope.to_string()),
+            visibility: None,
+        });
+        manifest
+    }
+
+    /// pqc-audit: `name: pqc-audit` with `registry.scope: codemod` was
+    /// uploaded as `codemod/pqc-audit`, which the registry refused (400).
+    #[test]
+    fn published_name_puts_the_scope_in_front_with_its_at() {
+        let name = |name, scope| published_name(&scoped(name, scope));
+        assert_eq!(
+            name("pqc-audit", Some("codemod")).unwrap(),
+            "@codemod/pqc-audit"
+        );
+        assert_eq!(
+            name("pqc-audit", Some("@codemod")).unwrap(),
+            "@codemod/pqc-audit"
+        );
+        assert_eq!(name("pqc-audit", None).unwrap(), "pqc-audit");
+        assert_eq!(
+            name("@codemod/pqc-audit", None).unwrap(),
+            "@codemod/pqc-audit"
+        );
+        let both = name("@codemod/pqc-audit", Some("codemod")).unwrap_err();
+        assert!(both.to_string().contains("already has a scope"), "{both}");
+        let bad = name("pqc audit", Some("codemod")).unwrap_err();
+        assert!(
+            bad.to_string()
+                .contains("Invalid package name: @codemod/pqc audit"),
+            "{bad}"
+        );
+    }
+
     #[test]
     fn skill_only_package_validates_with_install_skill_workflow() {
         let temp_dir = tempdir().unwrap();
@@ -1044,7 +1211,7 @@ export default async function main() {
         let bundle = create_package_bundle(temp_dir.path(), &manifest, &files)
             .await
             .unwrap();
-        let archive = flate2::read::GzDecoder::new(fs::File::open(&bundle).unwrap());
+        let archive = flate2::read::GzDecoder::new(fs::File::open(&bundle.path).unwrap());
         let mut tar = tar::Archive::new(archive);
         let mut transform = String::new();
         let mut workflow = String::new();
@@ -1074,7 +1241,7 @@ export default async function main() {
 
         // What a consumer installs runs: the callback comes from its own file.
         let installed = tempdir().unwrap();
-        let archive = flate2::read::GzDecoder::new(fs::File::open(&bundle).unwrap());
+        let archive = flate2::read::GzDecoder::new(fs::File::open(&bundle.path).unwrap());
         tar::Archive::new(archive).unpack(installed.path()).unwrap();
         let target = tempdir().unwrap();
         fs::write(target.path().join("a.ts"), "const a = 1;\n").unwrap();
@@ -1190,7 +1357,7 @@ export default async function main() {
             .await
             .unwrap();
         let installed = tempdir().unwrap();
-        let archive = flate2::read::GzDecoder::new(fs::File::open(&bundle).unwrap());
+        let archive = flate2::read::GzDecoder::new(fs::File::open(&bundle.path).unwrap());
         tar::Archive::new(archive).unpack(installed.path()).unwrap();
         assert!(installed.path().join("rules/config.yml").is_file());
         let workflow = fs::read_to_string(installed.path().join("workflow.ts")).unwrap();
@@ -1522,7 +1689,7 @@ nodes:
 
         let manifest = manifest_with("workflow.ts", "example");
         let bundle = create_package_bundle(root, &manifest, &[]).await.unwrap();
-        let archive = flate2::read::GzDecoder::new(fs::File::open(&bundle).unwrap());
+        let archive = flate2::read::GzDecoder::new(fs::File::open(&bundle.path).unwrap());
         let mut names: Vec<String> = tar::Archive::new(archive)
             .entries()
             .unwrap()

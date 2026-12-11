@@ -704,6 +704,23 @@ onFile("cart.js", () => {
     );
   });
 
+  test("crawl over lookups of two languages answers each node with its own", async (root) => {
+    // A join from a TS client to a Python route walks both call graphs:
+    // the Python lookup has no answer for a JavaScript node, not an error.
+    const reached = await crawl(
+      [callGraph("python").callers, callGraph("javascript").callees],
+      root.root().find({ rule: { kind: "function_declaration" } }),
+    );
+    equal(reached.size >= 1, true, "crawled from the start");
+    const go = parse("go", "package a\nfunc a() { b() }")
+      .root()
+      .find({ rule: { kind: "identifier" } });
+    await throws(
+      () => crawl([callGraph("python").callers, callGraph("javascript").callers], go),
+      "callers.get(node): this lookup is for Python, and the node is Go",
+    );
+  });
+
   test("an unsupported language has no lookups", async () => {
     await throws(
       () => callGraph("go"),

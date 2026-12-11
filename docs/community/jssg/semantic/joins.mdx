@@ -30,6 +30,11 @@ importing `types` turns on the checker too. Nodes match by syntax node (`key()`)
 Built-in lookups are answered node by node and can't be listed: `size`, `keys()` and `for...of`
 throw. Like every answer, they describe the workspace when the step started.
 
+A built-in lookup is for one language family: `get(node)` on a node of another throws a
+`TypeError`. In `crawl()`, each node is asked only of the lookups for its language, so one crawl
+can cross languages, for example
+`crawl([callGraph("python").callers, lookup(routeToClient), callGraph("tsx").callers], start)`.
+
 ### Edges you know: `lookup()`
 
 When you know edges the analysis can't see, build a lookup from `[from, to, meta?]` pairs. Both ends
@@ -47,6 +52,7 @@ name is equal: a tRPC call to its procedure, `emit("x")` to `on("x")`, a Django 
 
 ```ts
 const procedures = join({
+  language: "tsx",
   from: { find: "trpc.$R.$P.$M($$$)", anchor: "function", on: "$P" }, // the edge starts at the calling function
   to: { find: { rule: { pattern: { context: "({ $P: publicProcedure.$M($$$) })", selector: "pair" } } }, on: "$P" },
   meta: { via: "trpc" },
@@ -55,8 +61,14 @@ procedures.get(Profile);
 // [{ node: <getUser: publicProcedure.query(...)>, site: <trpc.user.getUser.useQuery()>, name: "getUser", via: "trpc" }]
 ```
 
-`find` is a pattern, or a rule as `findAll()` takes. `anchor: "function"` puts the edge on the
-function around the match instead of the match.
+`language` is required: one join matches in one language's files. To connect two languages (a TS
+client to a Python route), join or `lookup()` each side and [crawl](#walk-the-workspace-lookups-join-and-crawl)
+over both. `find` is a pattern, or a rule as `findAll()` takes. With
+`pattern: { context, selector }`, only the selected node has to match: the rest of `context` only
+says how to parse it, so `({ queryKey: [$K], queryFn: $F })` with `selector: "pair"` matches every
+`queryKey` pair, including one in `invalidateQueries({ queryKey: [...] })`. Add `inside` or `has`
+to the rule when the surroundings matter. `anchor: "function"` puts the edge on the function around
+the match instead of the match.
 
 Two captures join when they name the same thing. Where both resolve (an imported function, a
 variable), that means the same declaration, so two files that each register their own `handler`
@@ -84,7 +96,7 @@ so it can't be returned or captured: ask for it inside the step or callback that
 result a lookup again:
 
 ```ts
-const routes = await step(() => join({ /* ... */ }));          // a lookup, as JSON
+const routes = await step(() => join({ language: "tsx", /* ... */ }));          // a lookup, as JSON
 const reached = await step(() => crawl([lookup(routes), callees], startKey));
 
 await step(forEachFile({ language: "typescript" }, (file) => {

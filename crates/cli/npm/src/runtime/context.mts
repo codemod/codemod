@@ -10,6 +10,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 
 import type { NativeFiles, NativeRun } from "./addon.mts";
 import type { Runtime } from "./orchestrator.mts";
+import type { StepSemantic } from "./semantic.mts";
 
 /** What a step or `forEachFile` callback sees and leaves behind. */
 export interface StepScope {
@@ -19,6 +20,10 @@ export interface StepScope {
   failure: string | undefined;
   /** `parse()`'s default language. */
   language: string | undefined;
+  /** The files `parse(file)` and `parseFile()` gave a syntax tree with errors. */
+  syntaxErrors: Set<string>;
+  /** The step's semantic analysis, for `codemod/semantic`. */
+  semantic?: StepSemantic;
 }
 
 /** The run the code running now belongs to, and its step when it is in one. */
@@ -77,5 +82,5 @@ export function current(what: string): RunScope {
 
 /** A fresh step scope. */
 export function stepScope(position: number, label: string, language?: string): StepScope {
-  return { position, label, failure: undefined, language };
+  return { position, label, failure: undefined, language, syntaxErrors: new Set() };
 }
