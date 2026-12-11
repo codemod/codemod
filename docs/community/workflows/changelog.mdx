@@ -35,6 +35,7 @@ Dates are the npm publish dates (UTC). Each release is also on [GitHub](https://
 **Fixes**
 
 - **`commitChanges()` with `concurrency` no longer depends on finish order.** When callbacks of one batch edited the same place in a shared file (two imports inserted before one line, say), the text written followed the order they finished in. Now it follows file order, as without `concurrency`.
+- **Registry requests are retried.** Fetching a package's details and downloading it retry connection errors, timeouts and 5xx answers three times, after 0.5, 1 and 2 seconds; 4xx answers are never retried. A first run on a fresh machine could fail with `Registry error: HTTP request failed` on a passing network blip. When every try fails, the error names the URL (without a signed query), the HTTP status or what went wrong, and the number of attempts.
 - **`codemod publish` with `registry.scope`** publishes `@scope/name`. It sent `scope/name`, without the `@`, which the registry refused with "Package name is not valid". A name that already has a scope next to `registry.scope` is now refused before uploading, and the full name is checked locally first.
 - **No config folder (some Windows runners and service accounts):** every command failed with "Could not determine config directory". The CLI now falls back to `%APPDATA%`, `%LOCALAPPDATA%`, `%USERPROFILE%\AppData\Roaming`, then `~/.config`, and commands that need no login (`workflow run`, `jssg run`) run as for someone not logged in when there is still nowhere to keep settings.
 </Update>
