@@ -39,3 +39,7 @@ Describe the tests you ran to verify your changes. Provide instructions so we ca
 <!--
 Please identify the existing or missing docs for your feature and update or create them if needed.
 -->
+
+---
+
+By submitting this pull request, you agree to the [Contribution Terms](../CONTRIBUTING.md#contribution-terms).
