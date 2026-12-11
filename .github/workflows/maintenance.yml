@@ -2,6 +2,7 @@ name: Maintenance
 
 # Repo checks written as codemod workflows (.codemod/), run with the codemod
 # CLI built from this commit: the checks dogfood the CLI they ship with.
+# Skip when the PR/push cannot affect those checks (e.g. CONTRIBUTING-only).
 on:
   push:
     branches: ["main", "engine/code-first"]
@@ -11,8 +12,36 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Detect Changes
+    runs-on: ubuntu-latest
+    outputs:
+      health: ${{ steps.filter.outputs.health }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            health:
+              # Health workflow + its fixture tests
+              - '.codemod/**'
+              - '.github/workflows/maintenance.yml'
+              # single-version-crates reads Cargo.lock / workspace manifests
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'crates/**/Cargo.toml'
+              - 'rust-toolchain.toml'
+              # latest-pins surfaces (see .codemod/workflows/health.ts USER_FACING)
+              - 'docs/**/*.mdx'
+              - 'crates/cli/src/**'
+              - 'crates/mcp/src/**'
+              - 'crates/cli/npm/README.md'
+
   repo-health:
     name: Repo health
+    needs: changes
+    if: needs.changes.outputs.health == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
