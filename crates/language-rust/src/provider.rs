@@ -51,6 +51,12 @@ impl RaSemanticProvider {
         }
     }
 
+    /// Keep pre-2.2 call graph behavior in compatibility mode.
+    pub fn with_2_1_resolution(mut self, enabled: bool) -> Self {
+        self.flow.resolution_2_1 = enabled;
+        self
+    }
+
     pub fn clear_cache(&self) {
         self.flow.clear();
     }

@@ -95,12 +95,13 @@ impl SemanticFactory {
             // Rust: rust-analyzer reads the Cargo project from disk, so a
             // virtual filesystem has no Rust analysis.
             "rust" | "rs" => match (&config.scope, config.fs_root) {
-                (SemanticScope::FileScope, None) => {
-                    Some(Arc::new(RaSemanticProvider::file_scope()))
-                }
-                (SemanticScope::WorkspaceScope { root }, None) => {
-                    Some(Arc::new(RaSemanticProvider::workspace_scope(root.clone())))
-                }
+                (SemanticScope::FileScope, None) => Some(Arc::new(
+                    RaSemanticProvider::file_scope().with_2_1_resolution(resolution_2_1),
+                )),
+                (SemanticScope::WorkspaceScope { root }, None) => Some(Arc::new(
+                    RaSemanticProvider::workspace_scope(root.clone())
+                        .with_2_1_resolution(resolution_2_1),
+                )),
                 (_, Some(_)) => {
                     log::debug!("Rust semantic analysis needs the real filesystem");
                     None

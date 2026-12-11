@@ -13,8 +13,8 @@ use language_flow::{
     ImportFact, MutationFact, Name,
 };
 use ra_ap_hir::{
-    Access, AsAssocItem, AssocItem, AssocItemContainer, CallableKind, HasSource, ModuleDef,
-    PathResolution, Semantics,
+    Access, AsAssocItem, AssocItem, AssocItemContainer, CallableKind, Function, HasSource,
+    MacroKind, ModuleDef, PathResolution, Semantics,
 };
 use ra_ap_ide_db::RootDatabase;
 use ra_ap_syntax::{
@@ -113,8 +113,13 @@ pub(crate) struct Built {
 }
 
 /// Facts for `path` (a file rust-analyzer knows).
-pub(crate) fn build(workspace: &RaWorkspace, path: &Path, root: &Path) -> Option<Built> {
-    let mut built = build_view(workspace, path)?;
+pub(crate) fn build(
+    workspace: &RaWorkspace,
+    path: &Path,
+    root: &Path,
+    resolution_2_1: bool,
+) -> Option<Built> {
+    let mut built = build_view(workspace, path, resolution_2_1)?;
     let views = workspace.conditional_views(root);
     if !views.is_empty() && !built.flow.calls.is_empty() {
         let indices: FxHashMap<_, _> = built
@@ -125,7 +130,7 @@ pub(crate) fn build(workspace: &RaWorkspace, path: &Path, root: &Path) -> Option
             .map(|(index, call)| (call.range, index))
             .collect();
         for view in views.iter() {
-            if let Some(other) = build_view(view, path) {
+            if let Some(other) = build_view(view, path, resolution_2_1) {
                 built.merge_calls(&indices, other);
             }
         }
@@ -165,9 +170,9 @@ impl Built {
     }
 }
 
-fn build_view(workspace: &RaWorkspace, path: &Path) -> Option<Built> {
+fn build_view(workspace: &RaWorkspace, path: &Path, resolution_2_1: bool) -> Option<Built> {
     let file_id = workspace.file_id(path)?;
-    workspace.with_db(|db| build_in(db, workspace, file_id, path))
+    workspace.with_db(|db| build_in(db, workspace, file_id, path, resolution_2_1))
 }
 
 fn build_in(
@@ -175,6 +180,7 @@ fn build_in(
     workspace: &RaWorkspace,
     file_id: ra_ap_ide::FileId,
     path: &Path,
+    resolution_2_1: bool,
 ) -> Option<Built> {
     let sema = Semantics::new(db);
     let source = sema.parse_guess_edition(file_id);
@@ -182,6 +188,8 @@ fn build_in(
     let mut builder = Builder {
         sema: &sema,
         db,
+        file_id,
+        resolution_2_1,
         workspace,
         path,
         source: &text,
@@ -204,6 +212,8 @@ fn build_in(
 struct Builder<'a> {
     sema: &'a Semantics<'a, RootDatabase>,
     db: &'a RootDatabase,
+    file_id: ra_ap_ide::FileId,
+    resolution_2_1: bool,
     workspace: &'a RaWorkspace,
     path: &'a Path,
     source: &'a str,
@@ -370,6 +380,9 @@ impl<'a> Builder<'a> {
             }
             ast::Item::Static(stat) => {
                 self.global(stat.name(), stat.body(), stat.ty());
+            }
+            ast::Item::MacroCall(call) if !self.resolution_2_1 => {
+                self.macro_body_calls(call);
             }
             _ => {}
         }
@@ -1740,7 +1753,127 @@ impl<'a> Builder<'a> {
         if !seen_any && !tokens.syntax().text().is_empty() {
             self.skip("macro without locals");
         }
+        if !self.resolution_2_1 {
+            self.macro_body_calls(call);
+        }
         node
+    }
+
+    /// A hygienic macro-body call runs in the function invoking the macro.
+    /// That invocation is the only editable call site in this file.
+    fn macro_body_calls(&mut self, call: &ast::MacroCall) {
+        let Some(name) = call.path().and_then(|p| p.segment()?.name_ref()) else {
+            return;
+        };
+        let range = name.syntax().text_range();
+        let invocation = call.syntax().text_range();
+        let mut queue = vec![call.clone()];
+        let mut seen = FxHashSet::default();
+        let mut targets = Vec::new();
+        let index = self.resolved.calls.len();
+        let mut signatures = Vec::new();
+        // A malformed or very deep recursive expansion must not dominate a file query.
+        for _ in 0..64 {
+            let Some(call) = queue.pop() else { break };
+            if !self
+                .sema
+                .resolve_macro_call(&call)
+                .is_some_and(|m| m.kind(self.db) == MacroKind::Declarative)
+            {
+                continue;
+            }
+            let Some(expanded) = self.sema.expand_macro_call(&call) else {
+                continue;
+            };
+            let mut nodes = expanded.value.preorder();
+            while let Some(event) = nodes.next() {
+                let ra_ap_syntax::WalkEvent::Enter(syntax) = event else {
+                    continue;
+                };
+                // A generated item defines code; it doesn't execute it here.
+                if ast::Fn::can_cast(syntax.kind()) || ast::MacroRules::can_cast(syntax.kind()) {
+                    nodes.skip_subtree();
+                    continue;
+                }
+                if let Some(nested) = ast::MacroCall::cast(syntax.clone()) {
+                    if queue.len() < 64 {
+                        queue.push(nested);
+                    }
+                    continue;
+                }
+                let Some(name) = ast::NameRef::cast(syntax) else {
+                    continue;
+                };
+                // The argument walker already records explicitly written calls.
+                if self
+                    .sema
+                    .original_range_opt(name.syntax())
+                    .is_some_and(|source| {
+                        source.file_id.file_id(self.db) == self.file_id
+                            && invocation.contains_range(source.range)
+                    })
+                {
+                    continue;
+                }
+                let Some((function, via)) = self.macro_callee(&name) else {
+                    continue;
+                };
+                if !seen.insert(function) {
+                    continue;
+                }
+                targets.extend(self.resolve_call_targets(function, via, None));
+                // We put multiple expanded calls at one source range.
+                if let Some(found) = self.resolved.trait_signatures.remove(&index) {
+                    signatures.extend(found);
+                }
+            }
+        }
+        if targets.is_empty() && signatures.is_empty() {
+            self.resolved.declarations.remove(&index);
+            return;
+        }
+        if !signatures.is_empty() {
+            self.resolved.trait_signatures.insert(index, signatures);
+        }
+        let text = name.text().to_string();
+        let node = self.describe(range, FlowNodeKind::Call, Some(&text));
+        self.record_call(
+            range,
+            node,
+            CalleeFact::Node(node),
+            &text,
+            Vec::new(),
+            Some(targets),
+        );
+    }
+
+    fn macro_callee(&self, name_ref: &ast::NameRef) -> Option<(Function, CallEdgeKind)> {
+        let parent = name_ref.syntax().parent()?;
+        if let Some(method) = ast::MethodCallExpr::cast(parent.clone()) {
+            if method.name_ref().as_ref() != Some(name_ref) {
+                return None;
+            }
+            let function = self.sema.resolve_method_call(&method)?;
+            return Some((function, CallEdgeKind::Method));
+        }
+        let segment = ast::PathSegment::cast(parent)?;
+        let path = segment.parent_path();
+        let path_expr = path.syntax().parent().and_then(ast::PathExpr::cast)?;
+        let call = path_expr.syntax().parent().and_then(ast::CallExpr::cast)?;
+        if call.expr().as_ref().map(AstNode::syntax) != Some(path_expr.syntax()) {
+            return None;
+        }
+        match self.sema.resolve_path(&path)? {
+            PathResolution::Def(ModuleDef::Function(function)) => {
+                let via = if function.self_param(self.db).is_some() {
+                    CallEdgeKind::Method
+                } else {
+                    CallEdgeKind::Direct
+                };
+                Some((function, via))
+            }
+            _ => None,
+        }
     }
 
     /// A call whose callee is `token` in the macro's expansion
@@ -1751,36 +1884,9 @@ impl<'a> Builder<'a> {
         token: &ra_ap_syntax::SyntaxToken,
         descended: &[ra_ap_syntax::SyntaxToken],
     ) -> bool {
-        let resolved = descended.iter().find_map(|t| {
-            let name_ref = t.parent().and_then(ast::NameRef::cast)?;
-            let parent = name_ref.syntax().parent()?;
-            if let Some(method) = ast::MethodCallExpr::cast(parent.clone()) {
-                if method.name_ref().as_ref() != Some(&name_ref) {
-                    return None;
-                }
-                let function = self.sema.resolve_method_call(&method)?;
-                return Some((function, CallEdgeKind::Method));
-            }
-            // `foo()`, `a::foo()`: the name ends the path the call calls.
-            let segment = ast::PathSegment::cast(parent)?;
-            let path = segment.parent_path();
-            let path_expr = path.syntax().parent().and_then(ast::PathExpr::cast)?;
-            let call = path_expr.syntax().parent().and_then(ast::CallExpr::cast)?;
-            if call.expr().map(|e| e.syntax().clone()) != Some(path_expr.syntax().clone()) {
-                return None;
-            }
-            match self.sema.resolve_path(&path)? {
-                PathResolution::Def(ModuleDef::Function(function)) => {
-                    let via = if function.self_param(self.db).is_some() {
-                        CallEdgeKind::Method
-                    } else {
-                        CallEdgeKind::Direct
-                    };
-                    Some((function, via))
-                }
-                _ => None,
-            }
-        });
+        let resolved = descended
+            .iter()
+            .find_map(|t| self.macro_callee(&t.parent().and_then(ast::NameRef::cast)?));
         let Some((function, via)) = resolved else {
             return false;
         };

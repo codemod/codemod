@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [2.2.2] - Unreleased
 
+- *(semantic)* Rust `callGraph` includes function and method calls from declarative macro expansions, with the macro invocation as the call site.
+
 - *(semantic)* Rust `join` no longer matches a resolved name to an unresolved same-named capture (for example, a function in an inactive or orphaned module). Use `by: "text"` for name-only matching.
 
 - *(semantic)* Rust `join` with `anchor: "function"` starts (or ends) at the `fn` or closure around the match; it used to return no edges.

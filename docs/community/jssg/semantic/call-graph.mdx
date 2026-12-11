@@ -13,7 +13,10 @@ analysis, which importing `callGraph` turns on.
 
 In Rust, asking for callers of a required trait method (a signature without a body) includes
 calls through any implementation of that method, marked `via: "type"`. Asking for callees at
-those call sites still points to the possible implementation bodies.
+those call sites still points to the possible implementation bodies. Rust also follows resolvable
+calls inside a declarative macro body to the function that invokes the macro. The edge's `site`
+is the macro name at the invocation. Calls written in the macro's arguments still point to
+the called name in the argument.
 
 ```ts
 // loadConfig() becomes async: await every call and make every caller async, across files.

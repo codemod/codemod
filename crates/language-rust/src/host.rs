@@ -21,6 +21,7 @@ use std::sync::Arc;
 pub struct RsFlow {
     /// The workspace root. None in file scope: each file stands alone.
     root: Option<PathBuf>,
+    pub(crate) resolution_2_1: bool,
     /// rust-analyzer databases by the root they were loaded from (the
     /// workspace root, or in file scope the file itself).
     workspaces: RwLock<HashMap<PathBuf, Arc<Result<RaWorkspace, String>>>>,
@@ -47,6 +48,7 @@ impl RsFlow {
     pub fn new(root: Option<PathBuf>) -> Self {
         RsFlow {
             root: root.map(|r| canonical(&r)),
+            resolution_2_1: false,
             workspaces: RwLock::default(),
             files: RwLock::default(),
             callers: CallerIndexSlot::default(),
@@ -136,7 +138,7 @@ impl RsFlow {
             .root
             .as_deref()
             .unwrap_or_else(|| path.parent().unwrap_or(path));
-        let built = Arc::new(facts::build(ws, path, root)?);
+        let built = Arc::new(facts::build(ws, path, root, self.resolution_2_1)?);
         self.files
             .write()
             .entry(path.to_path_buf())
