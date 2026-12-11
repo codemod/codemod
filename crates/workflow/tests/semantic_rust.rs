@@ -141,6 +141,18 @@ test("join links a call to its function through the definition", { file: "src/li
   );
 });
 
+test("join anchored on the function starts at the function around the call", { file: "src/lib.rs" }, () => {
+  const linked = join({
+    language: "rust",
+    from: { find: "$F($$$ARGS)", on: "$F", anchor: "function" },
+    to: { find: "pub fn $F($$$PARAMS) -> $R { $$$BODY }", on: "$F", anchor: "function" },
+  });
+  expect(
+    [...linked.entries()].map(([fn, edges]) => fn.field("name").text() + " -> " + edges.map((e) => e.node.field("name").text()).join(", ")),
+    ["price -> vat", "unused -> vat"],
+  );
+});
+
 test("crawling callees from the entry points leaves out dead code", { file: "src/lib.rs" }, async (root) => {
   const { callees } = callGraph("rust");
   const reached = await crawl(callees, entryPoints("rust").keys());
@@ -248,5 +260,6 @@ cases! {
     types_are_what_rust_analyzer_infers => "types are what rust-analyzer infers",
     entry_points_are_the_public_api_of_the_library_with_its_path => "entry points are the public api of the library with its path",
     join_links_a_call_to_its_function_through_the_definition => "join links a call to its function through the definition",
+    join_anchored_on_the_function_starts_at_the_function_around_the_call => "join anchored on the function starts at the function around the call",
     crawling_callees_from_the_entry_points_leaves_out_dead_code => "crawling callees from the entry points leaves out dead code",
 }

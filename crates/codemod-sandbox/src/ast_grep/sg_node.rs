@@ -2810,6 +2810,9 @@ impl<'js> SgNodeRjs<'js> {
             "method_definition",
             "function_definition",
             "lambda",
+            // Rust
+            "function_item",
+            "closure_expression",
         ];
         if FUNCTIONS.contains(&&*self.inner_node.kind()) {
             return Some(self.clone());
