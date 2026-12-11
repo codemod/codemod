@@ -2814,6 +2814,29 @@ impl<'js> SgNodeRjs<'js> {
         Some(Self::from_match(&self.root, name.into()))
     }
 
+    /// The Python static method declared by this function or its name.
+    pub(crate) fn python_static_method(&self) -> Option<Self> {
+        let node = self.inner_node.get_node();
+        let function = if node.kind() == "identifier" {
+            let parent = node.parent()?;
+            if parent.field("name")?.range() != node.range() {
+                return None;
+            }
+            parent
+        } else {
+            node.clone()
+        };
+        if function.kind() != "function_definition" {
+            return None;
+        }
+        let decorated = function.parent()?;
+        (decorated.kind() == "decorated_definition"
+            && decorated
+                .children()
+                .any(|child| child.kind() == "decorator" && child.text().trim() == "@staticmethod"))
+        .then(|| Self::from_match(&self.root, function.into()))
+    }
+
     /// The nearest function around this node, or the node itself when it is one.
     pub(crate) fn enclosing_function(&self) -> Option<Self> {
         const FUNCTIONS: &[&str] = &[

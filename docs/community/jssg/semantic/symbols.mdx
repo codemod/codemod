@@ -163,7 +163,8 @@ too, and a rename that replaces every reference renames the property with it.
 </Note>
 
 **Python.** Use `symbols("python")`. Definitions and references work the same way, with the
-same edge shape. In workspace scope they resolve across modules.
+same edge shape. In workspace scope they resolve across modules. References to a static method
+include calls through `self` when the call graph resolves them to that method.
 
 **Rust.** Use `symbols("rust")`. In workspace scope the Cargo workspace is loaded, so a name
 resolves across modules and crates (`use crate::tax::vat`, a dependency's item), and

@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file.
 - *(semantic)* Rust `callGraph().callers` on a required trait method includes calls through any implementation, marked `via: "type"`.
 - *(semantic)* Python `callGraph` marks built-in `@classmethod`, `@staticmethod`, and `@property` applications as `via: "decorator"`, not runtime callbacks. Crawls still see the decorator sites.
 - *(semantic)* Python `callGraph` connects a resolved instance property read (`s.size`) to its getter with `via: "getter"`, in both directions.
+- *(semantic)* Python `references` includes calls to a static method through `self` (`self.helper()`).
 
 ## [2.2.0] - Unreleased
 
