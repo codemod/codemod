@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "kind": "raises",
+        "line": 8,
+        "method": "assertRaises"
+      }
+    ],
+    "file": "input.py"
+  }
+]

@@ -1,0 +1,37 @@
+[
+  {
+    "data": [
+      {
+        "kind": "compare",
+        "line": 6,
+        "method": "assertEquals"
+      },
+      {
+        "kind": "compare",
+        "line": 7,
+        "method": "assertNotEquals"
+      },
+      {
+        "kind": "truthy",
+        "line": 8,
+        "method": "assert_"
+      },
+      {
+        "kind": "truthy",
+        "line": 9,
+        "method": "failUnless"
+      },
+      {
+        "kind": "falsy",
+        "line": 10,
+        "method": "failIf"
+      },
+      {
+        "kind": "compare",
+        "line": 11,
+        "method": "failUnlessEqual"
+      }
+    ],
+    "file": "input.py"
+  }
+]

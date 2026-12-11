@@ -1,0 +1,17 @@
+[
+  {
+    "data": [
+      {
+        "kind": "raises",
+        "line": 5,
+        "method": "assertRaises"
+      },
+      {
+        "kind": "compare",
+        "line": 4,
+        "method": "assertEqual"
+      }
+    ],
+    "file": "input.py"
+  }
+]

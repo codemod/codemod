@@ -1,0 +1,22 @@
+[
+  {
+    "data": [
+      {
+        "kind": "raises",
+        "line": 6,
+        "method": "assertRaises"
+      },
+      {
+        "kind": "raises",
+        "line": 7,
+        "method": "assertRaisesRegex"
+      },
+      {
+        "kind": "raises",
+        "line": 9,
+        "method": "assertRaises"
+      }
+    ],
+    "file": "input.py"
+  }
+]

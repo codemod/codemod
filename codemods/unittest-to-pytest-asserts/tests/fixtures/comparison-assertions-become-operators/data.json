@@ -1,0 +1,67 @@
+[
+  {
+    "data": [
+      {
+        "kind": "compare",
+        "line": 6,
+        "method": "assertEqual"
+      },
+      {
+        "kind": "compare",
+        "line": 7,
+        "method": "assertNotEqual"
+      },
+      {
+        "kind": "compare",
+        "line": 8,
+        "method": "assertIs"
+      },
+      {
+        "kind": "compare",
+        "line": 9,
+        "method": "assertIsNot"
+      },
+      {
+        "kind": "compare",
+        "line": 10,
+        "method": "assertIn"
+      },
+      {
+        "kind": "compare",
+        "line": 11,
+        "method": "assertNotIn"
+      },
+      {
+        "kind": "compare",
+        "line": 12,
+        "method": "assertGreater"
+      },
+      {
+        "kind": "compare",
+        "line": 13,
+        "method": "assertGreaterEqual"
+      },
+      {
+        "kind": "compare",
+        "line": 14,
+        "method": "assertLess"
+      },
+      {
+        "kind": "compare",
+        "line": 15,
+        "method": "assertLessEqual"
+      },
+      {
+        "kind": "compare",
+        "line": 16,
+        "method": "assertDictEqual"
+      },
+      {
+        "kind": "compare",
+        "line": 17,
+        "method": "assertListEqual"
+      }
+    ],
+    "file": "input.py"
+  }
+]

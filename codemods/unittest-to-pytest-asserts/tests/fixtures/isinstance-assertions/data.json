@@ -1,0 +1,17 @@
+[
+  {
+    "data": [
+      {
+        "kind": "isinstance",
+        "line": 6,
+        "method": "assertIsInstance"
+      },
+      {
+        "kind": "isinstance",
+        "line": 7,
+        "method": "assertNotIsInstance"
+      }
+    ],
+    "file": "input.py"
+  }
+]

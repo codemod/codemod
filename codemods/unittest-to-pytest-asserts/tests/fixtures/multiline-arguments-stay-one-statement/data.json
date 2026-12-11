@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "kind": "compare",
+        "line": 6,
+        "method": "assertEqual"
+      }
+    ],
+    "file": "input.py"
+  }
+]

@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "kind": "fail",
+        "line": 7,
+        "method": "fail"
+      }
+    ],
+    "file": "input.py"
+  }
+]

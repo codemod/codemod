@@ -1,0 +1,22 @@
+[
+  {
+    "data": [
+      {
+        "kind": "compare",
+        "line": 6,
+        "method": "assertEqual"
+      },
+      {
+        "kind": "truthy",
+        "line": 9,
+        "method": "assertTrue"
+      },
+      {
+        "kind": "compare",
+        "line": 11,
+        "method": "assertEqual"
+      }
+    ],
+    "file": "input.py"
+  }
+]

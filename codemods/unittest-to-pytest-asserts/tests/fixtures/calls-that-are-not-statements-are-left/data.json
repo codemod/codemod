@@ -1,0 +1,37 @@
+[
+  {
+    "data": [
+      {
+        "kind": "skipped",
+        "line": 6,
+        "method": "assertTrue",
+        "skipped": "not-a-statement"
+      },
+      {
+        "kind": "skipped",
+        "line": 7,
+        "method": "assertEqual",
+        "skipped": "not-a-statement"
+      },
+      {
+        "kind": "skipped",
+        "line": 8,
+        "method": "assertCountEqual",
+        "skipped": "no-plain-assert-equivalent"
+      },
+      {
+        "kind": "skipped",
+        "line": 9,
+        "method": "assertEqual",
+        "skipped": "comment-in-arguments"
+      },
+      {
+        "kind": "skipped",
+        "line": 11,
+        "method": "assertEqual",
+        "skipped": "star-arguments"
+      }
+    ],
+    "file": "input.py"
+  }
+]

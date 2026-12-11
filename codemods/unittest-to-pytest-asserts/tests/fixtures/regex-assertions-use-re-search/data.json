@@ -1,0 +1,17 @@
+[
+  {
+    "data": [
+      {
+        "kind": "regex",
+        "line": 6,
+        "method": "assertRegex"
+      },
+      {
+        "kind": "regex",
+        "line": 7,
+        "method": "assertNotRegex"
+      }
+    ],
+    "file": "input.py"
+  }
+]

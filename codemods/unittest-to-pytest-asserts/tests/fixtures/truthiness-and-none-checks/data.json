@@ -1,0 +1,27 @@
+[
+  {
+    "data": [
+      {
+        "kind": "truthy",
+        "line": 6,
+        "method": "assertTrue"
+      },
+      {
+        "kind": "falsy",
+        "line": 7,
+        "method": "assertFalse"
+      },
+      {
+        "kind": "none",
+        "line": 8,
+        "method": "assertIsNone"
+      },
+      {
+        "kind": "none",
+        "line": 9,
+        "method": "assertIsNotNone"
+      }
+    ],
+    "file": "input.py"
+  }
+]

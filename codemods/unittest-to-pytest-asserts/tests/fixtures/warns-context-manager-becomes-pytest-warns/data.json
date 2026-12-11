@@ -1,0 +1,23 @@
+[
+  {
+    "data": [
+      {
+        "kind": "raises",
+        "line": 6,
+        "method": "assertWarns"
+      },
+      {
+        "kind": "skipped",
+        "line": 8,
+        "method": "assertWarns",
+        "skipped": "warns-context-object"
+      },
+      {
+        "kind": "compare",
+        "line": 10,
+        "method": "assertIn"
+      }
+    ],
+    "file": "input.py"
+  }
+]
