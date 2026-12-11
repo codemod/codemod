@@ -569,12 +569,18 @@ impl<'a> Build<'a> {
                     let Binding::Value(call @ Ex::Call { func, .. }) = binding else {
                         continue;
                     };
-                    let Some(constructor) = self.external(&path, scope_index, func) else {
-                        continue;
+                    // The framework's class, or a workspace class that
+                    // inherits from it: `class MyRouter(APIRouter)`.
+                    let constructors = match self.resolve(&path, scope_index, func, 0) {
+                        Val::External(name) => vec![name],
+                        Val::Def(class_path, class) => self.external_bases(&class_path, class),
+                        _ => continue,
                     };
                     for framework in FRAMEWORKS {
-                        let Some((_, arg, kw)) =
-                            framework.receivers.iter().find(|(c, ..)| *c == constructor)
+                        let Some((_, arg, kw)) = framework
+                            .receivers
+                            .iter()
+                            .find(|(c, ..)| constructors.iter().any(|name| name == c))
                         else {
                             continue;
                         };

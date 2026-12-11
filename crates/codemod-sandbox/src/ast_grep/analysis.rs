@@ -289,6 +289,16 @@ impl<'js> Lookup<'js> {
         }
         let edges = Array::new(ctx.clone())?;
         let push = |edge: Object<'js>| -> Result<()> { edges.set(edges.len(), edge) };
+        // Python: a definition or references of an attribute (`s.run`) or a
+        // method call (`s.run()`) are those of the attribute, as TypeScript
+        // answers, not of its object.
+        let attribute = match kind {
+            Builtin::Definition | Builtin::References if family == Family::Python => {
+                sg.python_attribute()
+            }
+            _ => None,
+        };
+        let sg: &SgNodeRjs<'js> = attribute.as_ref().unwrap_or(&sg);
         match kind {
             Builtin::Callers | Builtin::Callees => {
                 // Types were asked for, but there is no checker: the edges
@@ -425,7 +435,7 @@ impl<'js> Lookup<'js> {
                 }
             }
             Builtin::Imports | Builtin::Importers => {
-                for edge in module_edges(ctx, &sg, kind)? {
+                for edge in module_edges(ctx, sg, kind)? {
                     push(edge)?;
                 }
             }

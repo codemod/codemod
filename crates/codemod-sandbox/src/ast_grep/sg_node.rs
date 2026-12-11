@@ -2798,6 +2798,22 @@ impl<'js> SgNodeRjs<'js> {
         Some(Self::from_match(&self.root, node.into()))
     }
 
+    /// Python: the name of the attribute this node is (`run` of `s.run`) or
+    /// calls (`run` of `s.run()`).
+    pub(crate) fn python_attribute(&self) -> Option<Self> {
+        let node = self.inner_node.get_node();
+        let node = if node.kind() == "call" {
+            node.field("function")?
+        } else {
+            node.clone()
+        };
+        if node.kind() != "attribute" {
+            return None;
+        }
+        let name = node.field("attribute")?;
+        Some(Self::from_match(&self.root, name.into()))
+    }
+
     /// The nearest function around this node, or the node itself when it is one.
     pub(crate) fn enclosing_function(&self) -> Option<Self> {
         const FUNCTIONS: &[&str] = &[
@@ -2810,6 +2826,9 @@ impl<'js> SgNodeRjs<'js> {
             "method_definition",
             "function_definition",
             "lambda",
+            // Rust
+            "function_item",
+            "closure_expression",
         ];
         if FUNCTIONS.contains(&&*self.inner_node.kind()) {
             return Some(self.clone());

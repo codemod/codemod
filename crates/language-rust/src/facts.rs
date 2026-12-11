@@ -185,6 +185,7 @@ fn build_in(
         fn_nodes: FxHashMap::default(),
         resolved: Resolved::default(),
         pending_fn_reads: Vec::new(),
+        exports: crate::entry::Exports::default(),
     };
     builder.items(source.syntax());
     Some(builder.finish())
@@ -211,6 +212,8 @@ struct Builder<'a> {
     /// Reads of a function of this file by name (`helper` passed as a
     /// value), joined once every function has its node.
     pending_fn_reads: Vec<(u32, (u32, u32))>,
+    /// What each crate exports, for entry points re-exported with `pub use`.
+    exports: crate::entry::Exports,
 }
 
 impl<'a> Builder<'a> {
@@ -419,7 +422,7 @@ impl<'a> Builder<'a> {
             .insert((range.start().into(), range.end().into()), node);
         let attrs = attributes(function);
         if let Some(def) = self.sema.to_def(function) {
-            let found = crate::entry::entry_points(self.db, def, &attrs);
+            let found = crate::entry::entry_points(self.db, def, &attrs, &mut self.exports);
             if !found.is_empty() {
                 self.resolved.entry_points.insert(index, found);
             }
@@ -1659,6 +1662,13 @@ impl<'a> Builder<'a> {
             .filter_map(|t| t.into_token())
             .filter(|t| t.kind() == SyntaxKind::IDENT)
         {
+            let descended = self.sema.descend_into_macros(token.clone());
+            // `foo()` and `x.bar()` inside the macro: calls of their own,
+            // at the callee's name (the macro's arguments are tokens to
+            // ast-grep, so the name is the node a codemod finds there).
+            if self.macro_inner_call(&token, &descended) {
+                seen_any = true;
+            }
             // Skip `x` in `a.x` (a field name, not a variable).
             if token
                 .prev_token()
@@ -1666,17 +1676,13 @@ impl<'a> Builder<'a> {
             {
                 continue;
             }
-            let found = self
-                .sema
-                .descend_into_macros(token.clone())
-                .into_iter()
-                .find_map(|t| {
-                    let path = t.parent_ancestors().find_map(ast::Path::cast)?;
-                    match self.sema.resolve_path(&path)? {
-                        PathResolution::Local(local) => Some(local),
-                        _ => None,
-                    }
-                });
+            let found = descended.into_iter().find_map(|t| {
+                let path = t.parent_ancestors().find_map(ast::Path::cast)?;
+                match self.sema.resolve_path(&path)? {
+                    PathResolution::Local(local) => Some(local),
+                    _ => None,
+                }
+            });
             let Some(local) = found else {
                 continue;
             };
@@ -1699,5 +1705,67 @@ impl<'a> Builder<'a> {
             self.skip("macro without locals");
         }
         node
+    }
+
+    /// A call whose callee is `token` in the macro's expansion
+    /// (`descended`): recorded at `token`, resolved as the expansion
+    /// resolves it. Whether there was one.
+    fn macro_inner_call(
+        &mut self,
+        token: &ra_ap_syntax::SyntaxToken,
+        descended: &[ra_ap_syntax::SyntaxToken],
+    ) -> bool {
+        let resolved = descended.iter().find_map(|t| {
+            let name_ref = t.parent().and_then(ast::NameRef::cast)?;
+            let parent = name_ref.syntax().parent()?;
+            if let Some(method) = ast::MethodCallExpr::cast(parent.clone()) {
+                if method.name_ref().as_ref() != Some(&name_ref) {
+                    return None;
+                }
+                let function = self.sema.resolve_method_call(&method)?;
+                return Some((function, CallEdgeKind::Method));
+            }
+            // `foo()`, `a::foo()`: the name ends the path the call calls.
+            let segment = ast::PathSegment::cast(parent)?;
+            let path = segment.parent_path();
+            let path_expr = path.syntax().parent().and_then(ast::PathExpr::cast)?;
+            let call = path_expr.syntax().parent().and_then(ast::CallExpr::cast)?;
+            if call.expr().map(|e| e.syntax().clone()) != Some(path_expr.syntax().clone()) {
+                return None;
+            }
+            match self.sema.resolve_path(&path)? {
+                PathResolution::Def(ModuleDef::Function(function)) => {
+                    let via = if function.self_param(self.db).is_some() {
+                        CallEdgeKind::Method
+                    } else {
+                        CallEdgeKind::Direct
+                    };
+                    Some((function, via))
+                }
+                _ => None,
+            }
+        });
+        let Some((function, via)) = resolved else {
+            return false;
+        };
+        let range = token.text_range();
+        let text = token.text().to_string();
+        let node = self.describe(range, FlowNodeKind::Call, Some(&text));
+        if self.flow.call_by_node.contains_key(&node) {
+            return true;
+        }
+        let targets = self.targets_of(function, via, None);
+        if targets.is_empty() {
+            self.record_trait_declaration(function);
+        }
+        self.record_call(
+            range,
+            node,
+            CalleeFact::Node(node),
+            &text,
+            Vec::new(),
+            Some(targets),
+        );
+        true
     }
 }

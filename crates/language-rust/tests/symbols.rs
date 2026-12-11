@@ -46,6 +46,36 @@ fn a_local_is_declared_at_its_let() {
 }
 
 #[test]
+fn references_follow_use_as_aliases() {
+    let shop = Project::new(&[
+        (
+            "src/lib.rs",
+            "mod util;\nmod other;\npub use util::helper as exported;\nuse util::helper as h;\npub fn a() -> u32 { h() + exported() }\n",
+        ),
+        ("src/util.rs", "pub fn helper() -> u32 { 1 }\n"),
+        (
+            "src/other.rs",
+            "use crate::exported as again;\npub fn b() -> u32 { again() + crate::exported() }\n",
+        ),
+    ]);
+    let expected = [
+        "src/lib.rs:helper",
+        "src/lib.rs:exported",
+        "src/lib.rs:helper",
+        "src/lib.rs:h",
+        "src/lib.rs:h",
+        "src/lib.rs:exported",
+        "src/other.rs:exported",
+        "src/other.rs:again",
+        "src/other.rs:again",
+        "src/other.rs:exported",
+    ];
+    assert_eq!(shop.references("src/util.rs", "helper"), expected);
+    // Asked at a use of the alias, the answer is the same.
+    assert_eq!(shop.references("src/lib.rs", "h()"), expected);
+}
+
+#[test]
 fn references_cover_every_file_of_the_crate() {
     let shop = Project::new(&[
         (

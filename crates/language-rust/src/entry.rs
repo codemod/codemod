@@ -14,9 +14,64 @@
 
 use language_core::EntryPoint;
 use ra_ap_hir::{
-    AsAssocItem, AssocItemContainer, Crate, Function, HasVisibility, Module, ModuleDef, Visibility,
+    AsAssocItem, AssocItemContainer, Crate, Function, HasVisibility, Module, ModuleDef, ScopeDef,
+    Visibility,
 };
 use ra_ap_ide_db::RootDatabase;
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::VecDeque;
+use std::rc::Rc;
+
+/// What each crate exports, by the path another crate names it with,
+/// built on first need: `pub use` re-exports included.
+#[derive(Default)]
+pub(crate) struct Exports(FxHashMap<Crate, Rc<FxHashMap<ModuleDef, String>>>);
+
+impl Exports {
+    fn path(&mut self, db: &RootDatabase, def: ModuleDef) -> Option<String> {
+        let krate = def.module(db)?.krate(db);
+        let exports = self
+            .0
+            .entry(krate)
+            .or_insert_with(|| Rc::new(public_items(db, krate)));
+        exports.get(&def).cloned()
+    }
+}
+
+/// Every item another crate can name in `krate`, with the shortest path
+/// it can name it by: walked from the crate root through what is visible
+/// from outside the crate (`pub` items, `pub use` and `pub use x::*`).
+fn public_items(db: &RootDatabase, krate: Crate) -> FxHashMap<ModuleDef, String> {
+    let mut out = FxHashMap::default();
+    // Seen from a crate it depends on (core or std): only what is `pub`.
+    let Some(outside) = krate
+        .dependencies(db)
+        .into_iter()
+        .map(|dependency| dependency.krate.root_module(db))
+        .next()
+    else {
+        return out;
+    };
+    let root = krate.root_module(db);
+    let mut seen = FxHashSet::default();
+    seen.insert(root);
+    let mut queue = VecDeque::from([(root, crate_name(db, krate))]);
+    while let Some((module, path)) = queue.pop_front() {
+        for (name, def) in module.scope(db, Some(outside)) {
+            let ScopeDef::ModuleDef(def) = def else {
+                continue;
+            };
+            let item = format!("{path}::{}", name.as_str());
+            if let ModuleDef::Module(inner) = def {
+                if inner.krate(db) == krate && seen.insert(inner) {
+                    queue.push_back((inner, item.clone()));
+                }
+            }
+            out.entry(def).or_insert(item);
+        }
+    }
+    out
+}
 
 fn entry(kind: &str, label: String) -> EntryPoint {
     EntryPoint {
@@ -71,6 +126,7 @@ pub(crate) fn entry_points(
     db: &RootDatabase,
     function: Function,
     attrs: &[String],
+    exports: &mut Exports,
 ) -> Vec<EntryPoint> {
     let mut out = Vec::new();
     let name = function.name(db).as_str().to_string();
@@ -123,36 +179,42 @@ pub(crate) fn entry_points(
                     if !is_binary(db, krate)
                         && function.visibility(db) == Visibility::Public
                         && adt.visibility(db) == Visibility::Public
-                        && public_path(db, adt.module(db))
                     {
-                        let owner = adt.name(db).as_str().to_string();
-                        out.push(entry(
-                            "export",
-                            item_path(db, adt.module(db), &owner) + "::" + &name,
-                        ));
+                        let owner = if public_path(db, adt.module(db)) {
+                            let owner = adt.name(db).as_str().to_string();
+                            Some(item_path(db, adt.module(db), &owner))
+                        } else {
+                            exports.path(db, ModuleDef::Adt(adt))
+                        };
+                        if let Some(owner) = owner {
+                            out.push(entry("export", owner + "::" + &name));
+                        }
                     }
                 }
             }
         },
         Some(AssocItemContainer::Trait(tr)) => {
             // A provided method of a public trait.
-            if !is_binary(db, krate)
-                && tr.visibility(db) == Visibility::Public
-                && public_path(db, tr.module(db))
-            {
-                let owner = tr.name(db).as_str().to_string();
-                out.push(entry(
-                    "export",
-                    item_path(db, tr.module(db), &owner) + "::" + &name,
-                ));
+            if !is_binary(db, krate) && tr.visibility(db) == Visibility::Public {
+                let owner = if public_path(db, tr.module(db)) {
+                    let owner = tr.name(db).as_str().to_string();
+                    Some(item_path(db, tr.module(db), &owner))
+                } else {
+                    exports.path(db, ModuleDef::Trait(tr))
+                };
+                if let Some(owner) = owner {
+                    out.push(entry("export", owner + "::" + &name));
+                }
             }
         }
         None => {
-            if !is_binary(db, krate)
-                && function.visibility(db) == Visibility::Public
-                && public_path(db, module)
-            {
-                out.push(entry("export", path));
+            if !is_binary(db, krate) && function.visibility(db) == Visibility::Public {
+                if public_path(db, module) {
+                    out.push(entry("export", path));
+                } else if let Some(path) = exports.path(db, ModuleDef::Function(function)) {
+                    // `mod inner; pub use inner::f;`
+                    out.push(entry("export", path));
+                }
             }
         }
     }

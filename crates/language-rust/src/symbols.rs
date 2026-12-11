@@ -179,6 +179,7 @@ pub(crate) fn references(ws: &RaWorkspace, path: &Path, range: ByteRange) -> Ref
             }
         }
     }
+    add_alias_uses(ws, &mut by_file);
     for (file_path, mut locations) in by_file {
         locations.sort_by_key(|l| (l.range.start, l.range.end));
         locations.dedup_by_key(|l| (l.range.start, l.range.end));
@@ -189,6 +190,113 @@ pub(crate) fn references(ws: &RaWorkspace, path: &Path, range: ByteRange) -> Ref
         result.add_file(FileReferences::new(file_path, content, locations));
     }
     result
+}
+
+/// rust-analyzer's references stop at `use a::b as c`: the uses of `c` are
+/// uses of `b`'s declaration, so they are added, with the alias itself, for
+/// each reference that is the renamed path of a `use` (followed through
+/// aliases of aliases, a few levels deep).
+fn add_alias_uses(ws: &RaWorkspace, by_file: &mut BTreeMap<PathBuf, Vec<SymbolLocation>>) {
+    const MAX_ALIASES: usize = 32;
+    let mut queue: Vec<(PathBuf, SymbolLocation)> = by_file
+        .iter()
+        .flat_map(|(path, locations)| locations.iter().map(|l| (path.clone(), l.clone())))
+        .collect();
+    let mut followed = 0;
+    while let Some((path, location)) = queue.pop() {
+        if followed >= MAX_ALIASES {
+            break;
+        }
+        let Some(file_id) = ws.file_id(&path) else {
+            continue;
+        };
+        let range = TextRange::new(location.range.start.into(), location.range.end.into());
+        let found = ws.with_db(|db| alias_uses(db, ws, file_id, range));
+        if found.is_empty() {
+            continue;
+        }
+        followed += 1;
+        for (file_path, range) in found {
+            let locations = by_file.entry(file_path.clone()).or_default();
+            if locations
+                .iter()
+                .any(|l| l.range.start == range.start && l.range.end == range.end)
+            {
+                continue;
+            }
+            let found = SymbolLocation::new(
+                file_path.clone(),
+                range,
+                location.kind,
+                location.name.clone(),
+            );
+            locations.push(found.clone());
+            queue.push((file_path, found));
+        }
+    }
+}
+
+/// When the name at `range` is the path a `use ... as alias` renames: the
+/// alias, and every use of it in the workspace's files.
+fn alias_uses(
+    db: &RootDatabase,
+    ws: &RaWorkspace,
+    file_id: ra_ap_ide::FileId,
+    range: TextRange,
+) -> Vec<(PathBuf, ByteRange)> {
+    use ra_ap_ide_db::{base_db::SourceDatabase, defs::NameRefClass};
+    use ra_ap_syntax::ast::HasName;
+    let sema = Semantics::new(db);
+    let source = sema.parse_guess_edition(file_id);
+    let Some(name_ref) = source
+        .syntax()
+        .token_at_offset(range.start())
+        .right_biased()
+        .and_then(|token| token.parent_ancestors().find_map(ast::NameRef::cast))
+    else {
+        return Vec::new();
+    };
+    let Some(use_tree) = name_ref.syntax().ancestors().find_map(ast::UseTree::cast) else {
+        return Vec::new();
+    };
+    let renamed = use_tree
+        .path()
+        .and_then(|path| path.segment())
+        .and_then(|segment| segment.name_ref());
+    let alias = use_tree.rename().and_then(|rename| rename.name());
+    let (Some(alias), true) = (alias, renamed.as_ref() == Some(&name_ref)) else {
+        return Vec::new();
+    };
+    let Some(NameRefClass::Definition(target, _)) = NameRefClass::classify(&sema, &name_ref) else {
+        return Vec::new();
+    };
+    let alias_text = alias.text().to_string();
+    let mut found = Vec::new();
+    if let Some(path) = ws.path(file_id) {
+        found.push((path, range_of(alias.syntax().text_range())));
+    }
+    for path in ws.local_files() {
+        let Some(id) = ws.file_id(&path) else {
+            continue;
+        };
+        if !db.file_text(id).text(db).contains(alias_text.as_str()) {
+            continue;
+        }
+        let root = sema.parse_guess_edition(id);
+        for candidate in root.syntax().descendants().filter_map(ast::NameRef::cast) {
+            if candidate.text() != alias_text.as_str() {
+                continue;
+            }
+            let same = match NameRefClass::classify(&sema, &candidate) {
+                Some(NameRefClass::Definition(def, _)) => def == target,
+                _ => false,
+            };
+            if same {
+                found.push((path.clone(), range_of(candidate.syntax().text_range())));
+            }
+        }
+    }
+    found
 }
 
 /// The type of the expression, pattern, name or type at `range`, as
