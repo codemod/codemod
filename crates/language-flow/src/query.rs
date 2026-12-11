@@ -2750,9 +2750,14 @@ fn callback_targets_local(
             }
         }
     }
+    let via = if flow.descriptor_decorators.contains(&call.range) {
+        CallEdgeKind::Decorator
+    } else {
+        CallEdgeKind::Callback
+    };
     functions
         .into_iter()
-        .map(|(path, function)| (path, function, CallEdgeKind::Callback))
+        .map(|(path, function)| (path, function, via))
         .collect()
 }
 
@@ -3739,7 +3744,7 @@ fn visit_call_sites(
     let mut current_file = None;
     let mut current_flow = None;
     for (file_id, call_index, via) in index.calls_to(host, &key) {
-        if via == CallEdgeKind::Callback {
+        if matches!(via, CallEdgeKind::Callback | CallEdgeKind::Decorator) {
             continue;
         }
         let site = &index.paths[file_id as usize];
@@ -3995,7 +4000,7 @@ impl<'h> Walk<'h> {
         };
         let mut sites = Vec::new();
         for (file_id, call_index, via) in index.calls_to(self.host, &key).iter() {
-            if matches!(via, CallEdgeKind::Callback) {
+            if matches!(via, CallEdgeKind::Callback | CallEdgeKind::Decorator) {
                 continue;
             }
             let path = index.paths[*file_id as usize].clone();

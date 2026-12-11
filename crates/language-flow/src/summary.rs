@@ -240,7 +240,7 @@ impl<'h> Summaries<'h> {
         invocations(self.host, path, flow, call, true)
             .into_iter()
             .filter(|(target, _, via, _, _)| {
-                *via != CallEdgeKind::Callback
+                !matches!(via, CallEdgeKind::Callback | CallEdgeKind::Decorator)
                     && (!self.single || target == path)
                     && !self.host.is_installed_file(target)
             })

@@ -254,6 +254,8 @@ pub struct FileFlow {
     pub functions: Vec<FunctionFact>,
     pub fn_by_node: FxHashMap<u32, u32>,
     pub calls: Vec<CallFact>,
+    /// Python descriptor decorator applications, by call range.
+    pub descriptor_decorators: FxHashSet<ByteRange>,
     pub call_by_node: FxHashMap<u32, u32>,
     /// Direct array literal elements in the argument list of a potential JS `.apply`.
     pub apply_arguments: FxHashMap<ByteRange, Box<[u32]>>,

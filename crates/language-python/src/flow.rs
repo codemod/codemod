@@ -893,6 +893,13 @@ impl<'s> Builder<'s> {
             let text = self.text(decorator.expression.range());
             let call = self.describe(decorator.range, FlowNodeKind::Call, Some(text));
             self.edge(node, call, FlowEdgeKind::Argument);
+            if matches!(text, "classmethod" | "staticmethod" | "property")
+                && self.flow.nodes[callee as usize].kind == FlowNodeKind::Global
+            {
+                self.flow
+                    .descriptor_decorators
+                    .insert(range_of(decorator.range));
+            }
             let callee_text = self.intern(text);
             self.flow
                 .call_by_node

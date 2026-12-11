@@ -336,6 +336,8 @@ str_enum! {
         /// The function is passed to a call the analysis cannot see into
         /// (`items.map(f)`, `setTimeout(f)`) and is assumed to be called.
         Callback => "callback",
+        /// A Python descriptor decorator receives a function but does not call it.
+        Decorator => "decorator",
         /// `<Component />`.
         Jsx => "jsx",
         /// `x.m()` the analysis could not follow by values, resolved by the

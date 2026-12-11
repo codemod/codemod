@@ -38,6 +38,8 @@
 //! ```
 
 mod analyzer;
+#[cfg(test)]
+mod call_graph_tests;
 mod db;
 mod entry_points;
 mod error;
