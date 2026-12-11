@@ -598,6 +598,43 @@ fn a_call_through_use_lands_in_the_other_file() {
 }
 
 #[test]
+fn calls_inside_macro_arguments_are_calls() {
+    let shop = Project::new(&[(
+        "src/lib.rs",
+        r#"pub struct Cart;
+impl Cart {
+    pub fn sum(&self) -> u32 { 1 }
+}
+macro_rules! twice { ($e:expr) => { $e + $e }; }
+pub fn foo() -> u32 { 1 }
+pub fn bar() -> u32 { 2 }
+pub fn baz() -> u32 { 3 }
+pub fn qux() -> u32 { 4 }
+pub fn report(cart: &Cart) {
+    println!("{} {}", foo(), cart.sum());
+    let v = vec![bar()];
+    assert_eq!(crate::baz(), 3);
+    let _ = (v, twice!(qux()));
+}
+"#,
+    )]);
+    assert_eq!(
+        shop.callees("src/lib.rs", "report"),
+        [
+            "src/lib.rs:pub fn bar() -> u32 (direct)",
+            "src/lib.rs:pub fn baz() -> u32 (direct)",
+            "src/lib.rs:pub fn foo() -> u32 (direct)",
+            "src/lib.rs:pub fn qux() -> u32 (direct)",
+            "src/lib.rs:pub fn sum(&self) -> u32 (method)",
+        ]
+    );
+    assert_eq!(
+        shop.callers("src/lib.rs", "foo"),
+        ["src/lib.rs:pub fn report(cart: &Cart) (direct)"]
+    );
+}
+
+#[test]
 fn a_method_call_lands_on_the_impl_method() {
     let shop = Project::new(&[(
         "src/lib.rs",

@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 - *(semantic)* Rust `join` with `anchor: "function"` starts (or ends) at the `fn` or closure around the match; it used to return no edges.
 - *(semantic)* Python `entryPoints` finds FastAPI routes on a router made from a workspace subclass of `APIRouter` (`class UserRouter(APIRouter)`, then `@router.get(...)`), through any depth of subclasses.
+- *(semantic)* Rust `callGraph` sees calls written inside macro arguments (`println!("{}", foo())`, `vec![bar()]`, `assert_eq!(baz(), 3)`, `x.method()` in a macro); the edge's site is the callee's name.
 
 ## [2.2.0] - Unreleased
 
