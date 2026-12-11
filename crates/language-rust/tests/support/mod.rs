@@ -44,6 +44,18 @@ impl Project {
         }
     }
 
+    /// A new provider for the same root, as the next workflow step makes.
+    pub fn next_step(&mut self) {
+        self.provider = RaSemanticProvider::workspace_scope(self.root.clone());
+    }
+
+    /// Write `text` to `file` on disk, as a step's edit does.
+    pub fn write(&self, file: &str, text: &str) {
+        let path = self.path(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
     pub fn path(&self, file: &str) -> PathBuf {
         self.root.join(file)
     }
