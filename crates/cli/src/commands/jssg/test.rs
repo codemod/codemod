@@ -1,10 +1,11 @@
 use anyhow::Result;
 use clap::Args;
 use codemod_sandbox::sandbox::engine::{CodemodOutput, JssgExecutionOptions};
+use codemod_sandbox::v1_metrics::{MetricsContext, MetricsData};
 use codemod_telemetry::send_event::BaseEvent;
 use language_core::SemanticProvider;
 use semantic_factory::{LazySemanticProvider, SemanticConfig};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -48,6 +49,10 @@ struct SharedDataState {
     path: PathBuf,
     /// A file stopped early (an error, a timeout): the data is incomplete.
     skip_snapshot: bool,
+    /// 2.1 compatibility mode: what codemod 1.x's `codemod:metrics` counted,
+    /// by the `metrics.json` 1.x checked it against (next to the inputs of
+    /// one directory).
+    v1_metrics: BTreeMap<PathBuf, MetricsContext>,
 }
 
 /// What each case's files returned as `data`, by the case's root.
@@ -392,7 +397,10 @@ async fn handler_impl(args: &Command) -> Result<()> {
         super::RuntimeEventOutput::stderr()
     } else {
         super::RuntimeEventOutput::stdout()
-    };
+    }
+    .for_package(codemod_workflow::api_compat::script_package_name(
+        codemod_path,
+    ));
 
     let script_base_dir = codemod_path
         .parent()
@@ -463,6 +471,14 @@ async fn handler_impl(args: &Command) -> Result<()> {
                 // early (an error, a timeout), the case's data is not checked.
                 let collection =
                     DataCollection::start(shared_data.clone(), test_case_root, data_path)?;
+                // 2.1 compatibility mode: codemod 1.x's `codemod:metrics`
+                // counts across the files next to each other, checked as 1.x
+                // did against the `metrics.json` there.
+                let v1_metrics = if compat {
+                    Some(collection.v1_metrics(test_case_dir.join("metrics.json"))?)
+                } else {
+                    None
+                };
                 let per_test_config =
                     match TestConfig::load_hierarchical(test_case_dir, Some(current_dir.as_path()))
                     {
@@ -560,9 +576,10 @@ async fn handler_impl(args: &Command) -> Result<()> {
                     };
                     execute_codemod_with_quickjs_compat(
                         options,
-                        compat.then_some(codemod_sandbox::ApiCompat {
+                        compat.then(|| codemod_sandbox::ApiCompat {
                             workspace: test_config.semantic_workspace,
                             root: None,
+                            metrics: v1_metrics.clone(),
                         }),
                     )
                     .await
@@ -632,8 +649,25 @@ fn data_case_hook(shared_data: SharedData, update_snapshots: bool) -> CaseHook<'
         if case.stopped_early || state.skip_snapshot {
             return None;
         }
+        // Codemod 1.x's metrics.json first: a 1.x package's tests check it.
+        let mut metrics_checked = false;
+        for (path, metrics) in &state.v1_metrics {
+            // A package that never imports `codemod:metrics` may have a
+            // metrics.json of its own among its inputs.
+            if !metrics.loaded() {
+                continue;
+            }
+            let data = metrics.get_all();
+            if data.is_empty() && !path.exists() {
+                continue;
+            }
+            metrics_checked = true;
+            if let Err(error) = handle_metrics_snapshot(&data, path, update_snapshots) {
+                return Some((format!("{}: metrics.json", case.name), Err(error)));
+            }
+        }
         if state.entries.is_empty() && !state.path.exists() {
-            return None;
+            return metrics_checked.then(|| (format!("{}: metrics.json", case.name), Ok(())));
         }
         let snapshot = PendingDataSnapshot {
             entries: state.entries,
@@ -742,12 +776,26 @@ impl DataCollection {
                 entries: Vec::new(),
                 path: data_path,
                 skip_snapshot: false,
+                v1_metrics: BTreeMap::new(),
             });
         Ok(Self {
             shared,
             case,
             finished: false,
         })
+    }
+
+    /// Where this file's codemod 1.x `codemod:metrics` counts go: shared
+    /// with the case's other files checked against the same `metrics.json`.
+    fn v1_metrics(&self, snapshot: PathBuf) -> Result<MetricsContext> {
+        let mut shared = self
+            .shared
+            .lock()
+            .map_err(|_| anyhow::anyhow!("shared data lock poisoned"))?;
+        let state = shared
+            .get_mut(&self.case)
+            .ok_or_else(|| anyhow::anyhow!("test case data missing"))?;
+        Ok(state.v1_metrics.entry(snapshot).or_default().clone())
     }
 
     fn finish(
@@ -819,6 +867,57 @@ fn handle_data_snapshot(snapshot: &PendingDataSnapshot, update_snapshots: bool) 
     Ok(())
 }
 
+/// Codemod 1.x's metrics snapshot, as 1.x's `jssg test` checked it: written
+/// when missing, a mismatch or a stale snapshot fails the case, and
+/// `--update-snapshots` rewrites or removes it.
+fn handle_metrics_snapshot(
+    metrics: &MetricsData,
+    path: &Path,
+    update_snapshots: bool,
+) -> Result<()> {
+    if metrics.is_empty() {
+        if path.exists() {
+            if update_snapshots {
+                std::fs::remove_file(path)?;
+            } else {
+                anyhow::bail!(
+                    "Metrics snapshot exists at {} but the codemod counted no metrics. \
+                     Run with --update-snapshots to remove the stale snapshot.",
+                    path.display()
+                );
+            }
+        }
+        return Ok(());
+    }
+    let actual = metrics_to_canonical_json(metrics)?;
+    if !path.exists() {
+        std::fs::write(path, &actual)?;
+        return Ok(());
+    }
+    let expected = normalize_line_endings(&std::fs::read_to_string(path)?);
+    let actual = normalize_line_endings(&actual);
+    if expected != actual {
+        if update_snapshots {
+            std::fs::write(path, &actual)?;
+        } else {
+            anyhow::bail!(
+                "Metrics mismatch:\n--- expected\n+++ actual\n{}",
+                generate_data_diff(&expected, &actual)
+            );
+        }
+    }
+    Ok(())
+}
+
+/// 1.x's `metrics.json`: `{ name: [{ cardinality, count }] }`, entries by
+/// their labels, as canonical JSON (RFC 8785) printed readably.
+fn metrics_to_canonical_json(metrics: &MetricsData) -> Result<String> {
+    let value = serde_json::to_value(metrics)?;
+    let canonical = String::from_utf8(serde_json_canonicalizer::to_vec(&value)?)?;
+    let reparsed: serde_json::Value = serde_json::from_str(&canonical)?;
+    Ok(serde_json::to_string_pretty(&reparsed)?)
+}
+
 fn normalize_line_endings(content: &str) -> String {
     content.replace("\r\n", "\n").replace('\r', "\n")
 }
@@ -826,6 +925,17 @@ fn normalize_line_endings(content: &str) -> String {
 fn classify_and_sanitize_error(error_message: &str) -> (&'static str, String) {
     if error_message.contains("Data mismatch:") {
         return ("data_mismatch", "Data snapshot mismatch".to_string());
+    }
+
+    if error_message.contains("Metrics mismatch:") {
+        return ("metrics_mismatch", "Metrics snapshot mismatch".to_string());
+    }
+
+    if error_message.contains("Metrics snapshot exists at") {
+        return (
+            "stale_metrics_snapshot",
+            "Stale metrics snapshot".to_string(),
+        );
     }
 
     if error_message.contains("Data snapshot exists at") {

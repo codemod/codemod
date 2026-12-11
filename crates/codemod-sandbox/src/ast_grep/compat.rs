@@ -22,10 +22,16 @@ use rquickjs::{Ctx, Result};
 /// for the node's own file, as 2.1's file scope did. `root`: the step's
 /// `semanticAnalysis.root`, as an absolute directory: 2.1 analyzed only the
 /// files under it, so a definition outside it was not followed.
+///
+/// `metrics`: where codemod 1.x's `codemod:metrics` (which compatibility
+/// mode gives transforms again, see `crate::v1_metrics`) counts, shared by
+/// the files the host groups; `None`: a context of the run's own.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ApiCompat {
     pub workspace: bool,
     pub root: Option<std::path::PathBuf>,
+    #[cfg(feature = "native")]
+    pub metrics: Option<crate::v1_metrics::MetricsContext>,
 }
 
 unsafe impl<'js> rquickjs::JsLifetime<'js> for ApiCompat {

@@ -224,9 +224,13 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
         }
     }
 
+    // 2.1 compatibility mode: what codemod 1.x's `codemod:metrics` counts
+    // in any file of the run, for the report's `metrics`.
+    let v1_metrics = codemod_sandbox::v1_metrics::MetricsContext::new();
     let compat = compat_mode.then(|| codemod_sandbox::ApiCompat {
         workspace: args.semantic_workspace.is_some(),
         root: None,
+        metrics: Some(v1_metrics.clone()),
     });
     let capabilities_for_closure = config.capabilities.clone();
     let language: codemod_sandbox::CodemodLang = args
@@ -234,7 +238,9 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
         .clone()
         .parse()
         .unwrap_or_else(|_| panic!("Invalid language: {}", args.language));
-    let runtime_event_output = super::RuntimeEventOutput::stdout();
+    let runtime_event_output = super::RuntimeEventOutput::stdout().for_package(
+        codemod_workflow::api_compat::script_package_name(js_file_path),
+    );
 
     // Create diff config for dry-run mode
     let diff_config = DiffConfig::with_color_control(args.no_color);
@@ -590,7 +596,7 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
         files_modified,
     ) {
         let registry_client = create_registry_client(None)?;
-        let report = ExecutionReport::build(
+        let mut report = ExecutionReport::build(
             args.js_file.clone(),
             None,
             duration_ms,
@@ -610,6 +616,7 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
                 &registry_client.config.default_registry,
             ),
         ));
+        report.metrics = report_metrics(&v1_metrics);
 
         crate::report_server::serve_report(report).await?;
     }
@@ -637,6 +644,27 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
         .await;
 
     Ok(())
+}
+
+/// What codemod 1.x's `codemod:metrics` counted (2.1 compatibility mode), as
+/// the report's `metrics`.
+fn report_metrics(
+    metrics: &codemod_sandbox::v1_metrics::MetricsContext,
+) -> HashMap<String, Vec<butterflow_core::report::ReportMetricEntry>> {
+    metrics
+        .get_all()
+        .into_iter()
+        .map(|(name, entries)| {
+            let entries = entries
+                .into_iter()
+                .map(|entry| butterflow_core::report::ReportMetricEntry {
+                    cardinality: entry.cardinality.into_iter().collect(),
+                    count: entry.count,
+                })
+                .collect();
+            (name, entries)
+        })
+        .collect()
 }
 
 fn target_file_create(path: &Path, content: &str) -> std::io::Result<()> {

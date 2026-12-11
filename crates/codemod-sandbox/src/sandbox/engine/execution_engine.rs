@@ -490,8 +490,26 @@ where
 
     let (mut built_in_resolver, built_in_loader, global_attachment) =
         module_builder.builder.build();
-    let (codemod_resolver, mut built_in_loader) =
+    let (mut codemod_resolver, mut built_in_loader) =
         crate::with_codemod_modules!(built_in_loader, llm: llm_capability_enabled);
+    // 2.1 compatibility mode gives codemod 1.x's `codemod:metrics` back;
+    // otherwise importing it says what replaced it.
+    let v1_metrics = compat.as_ref().map(|compat| {
+        compat
+            .metrics
+            .clone()
+            .unwrap_or_else(crate::v1_metrics::MetricsContext::new)
+    });
+    if v1_metrics.is_some() {
+        codemod_resolver = codemod_resolver.providing(vec![(
+            "metrics",
+            crate::v1_metrics::MODULE_NAME.to_string(),
+        )]);
+        built_in_loader = built_in_loader.with_module(
+            crate::v1_metrics::MODULE_NAME,
+            crate::v1_metrics::MetricsV1Module,
+        );
+    }
 
     if curated_fs_target.is_some() {
         built_in_resolver = built_in_resolver.add_name("fs").add_name("fs/promises");
@@ -657,6 +675,13 @@ where
             crate::ast_grep::compat::install(&ctx, compat).map_err(|e| ExecutionError::Runtime {
                 source: crate::sandbox::errors::RuntimeError::InitializationFailed {
                     message: format!("Failed to start 2.1 compatibility mode: {e}"),
+                },
+            })?;
+        }
+        if let Some(metrics) = v1_metrics.clone() {
+            ctx.store_userdata(metrics).map_err(|e| ExecutionError::Runtime {
+                source: crate::sandbox::errors::RuntimeError::InitializationFailed {
+                    message: format!("Failed to store the codemod:metrics counts: {e:?}"),
                 },
             })?;
         }
@@ -2106,6 +2131,104 @@ export default function transform() { return null; }"#;
         assert!(
             error.to_string().contains("returning `{ edit, data }`"),
             "{error}"
+        );
+    }
+
+    /// 2.1 compatibility mode gives codemod 1.x's `codemod:metrics` back:
+    /// counts go to the host's context, shared by the files it runs, and the
+    /// first load reports the deprecated API.
+    #[tokio::test]
+    async fn compatibility_mode_counts_with_the_removed_metrics_module() {
+        use crate::v1_metrics::{MetricEntry, MetricsContext};
+
+        let script = r#"import { useMetricAtom } from "codemod:metrics";
+import metrics from "codemod/metrics";
+const seen = useMetricAtom("seen");
+export default function transform(root) {
+  seen.increment({ kind: "call", file: root.filename().endsWith("a.js") ? "a" : "b", none: null });
+  seen.increment({ kind: "call", file: "x" }, 2);
+  metrics.useMetricAtom("other").increment();
+  return JSON.stringify(seen.getEntries().map((e) => e.count));
+}"#;
+        let (temp_dir, codemod_path) = setup_test_codemod(script);
+        let shared = MetricsContext::new();
+        let events = Arc::new(Mutex::new(Vec::<RuntimeEvent>::new()));
+        let mut outputs = Vec::new();
+        for file in ["a.js", "b.js"] {
+            let resolver = Arc::new(OxcResolver::new(temp_dir.path().to_path_buf(), None).unwrap());
+            let recorded = Arc::clone(&events);
+            let output = execute_codemod_with_quickjs_compat(
+                JssgExecutionOptions {
+                    script_path: &codemod_path,
+                    resolver,
+                    language: js_lang(),
+                    file_path: Path::new(file),
+                    content: "x",
+                    selector_config: None,
+                    params: None,
+                    matrix_values: None,
+                    capabilities: None,
+                    semantic_provider: None,
+                    llm_request_handler: None,
+                    runtime_event_callback: Some(Arc::new(move |event| {
+                        recorded.lock().unwrap().push(event)
+                    })),
+                    cancellation_flag: None,
+                    test_mode: false,
+                    dry_run: false,
+                    target_directory: Path::new("."),
+                    pending_files: None,
+                },
+                Some(crate::ast_grep::compat::ApiCompat {
+                    metrics: Some(shared.clone()),
+                    ..Default::default()
+                }),
+            )
+            .await
+            .unwrap();
+            outputs.push(output);
+        }
+        // `getEntries()` sees the earlier file's counts, as in 1.x.
+        let texts: Vec<_> = outputs
+            .iter()
+            .map(|output| match &output.primary {
+                ExecutionResult::Modified(modified) => modified.content.clone(),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(texts, ["[1,2]", "[1,1,4]"]);
+        // The transform's data is its own: nothing is added to it.
+        assert!(outputs.iter().all(|output| output.data.is_none()));
+        assert!(shared.loaded());
+        let entry = |pairs: &[(&str, &str)], count| MetricEntry {
+            cardinality: pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            count,
+        };
+        assert_eq!(
+            shared.get("seen"),
+            vec![
+                entry(&[("file", "a"), ("kind", "call")], 1),
+                entry(&[("file", "b"), ("kind", "call")], 1),
+                entry(&[("file", "x"), ("kind", "call")], 4),
+            ]
+        );
+        assert_eq!(shared.get("other"), vec![entry(&[], 2)]);
+        let deprecated: Vec<_> = events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|event| match event.kind {
+                RuntimeEventKind::Deprecated(api) => Some(api),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(deprecated, ["codemod/metrics", "codemod/metrics"]);
+        assert!(
+            crate::sandbox::runtime_module::deprecation_hint("codemod/metrics")
+                .is_some_and(|hint| hint.contains("{ edit, data }"))
         );
     }
 
