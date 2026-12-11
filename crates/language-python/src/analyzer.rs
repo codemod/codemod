@@ -572,27 +572,30 @@ fn append_missing_module_references(
                 refs.push((candidate, range));
             }
         }
-        // For `from m import x as x`, ty's alias-preserving reference
-        // search can hide both spellings even when downstream reads resolve.
+        // ty's alias-preserving search can omit the import token when
+        // `x` is re-exported, even when downstream reads resolve.
         for stmt in &module.body {
             let Stmt::ImportFrom(import) = stmt else {
                 continue;
             };
             for alias in &import.names {
-                let Some(asname) = alias
-                    .asname
-                    .as_ref()
-                    .filter(|asname| asname.id == alias.name.id && alias.name.as_str() == name)
-                else {
+                if alias.name.as_str() != name
+                    || alias
+                        .asname
+                        .as_ref()
+                        .is_some_and(|asname| asname.id != alias.name.id)
+                {
                     continue;
-                };
+                }
                 let bound = goto_definition(db, candidate, alias.name.start())
                     .and_then(|found| unique_target(found.value));
                 if bound != Some(target) {
                     continue;
                 }
                 let refs = refs.get_or_insert_with(Vec::new);
-                for range in [alias.name.range(), asname.range()] {
+                for range in std::iter::once(alias.name.range())
+                    .chain(alias.asname.as_ref().map(Ranged::range))
+                {
                     if !refs.contains(&(candidate, range)) {
                         refs.push((candidate, range));
                     }

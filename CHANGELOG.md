@@ -4,6 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## [2.2.2] - Unreleased
 
+- *(semantic)* Python `references` includes ordinary `from` imports that point at a re-export, not only the uses of the imported name.
 - *(semantic)* Python definitions and references find qualified uses of submodules loaded by a preceding `from` import.
 - *(semantic)* Python `references` finds explicit same-name re-exports such as `from .mod import f as f`.
 - *(semantic)* TypeScript `entryPoints` follows matching package-name `paths` aliases for root wildcard exports.

@@ -165,6 +165,36 @@ fn redundant_reexports_are_references_to_the_resolved_original() {
 }
 
 #[test]
+fn plain_imports_through_reexports_include_the_import_token() {
+    let path = "main.py";
+    let (_dir, root) = workspace(&[
+        (path, "from pkg import helper\nhelper()\n"),
+        ("pkg/__init__.py", "from .util import helper as helper\n"),
+        ("pkg/util.py", "def helper(): pass\n"),
+        ("other.py", "from other_util import helper\n"),
+        ("other_util.py", "def helper(): pass\n"),
+    ]);
+    let provider = RuffSemanticProvider::workspace_scope(root.clone());
+    let refs = provider
+        .find_references(&root.join("pkg/util.py"), ByteRange::new(4, 10))
+        .unwrap()
+        .files;
+    let mut starts: Vec<_> = refs
+        .iter()
+        .find(|file| file.file_path == root.join(path))
+        .unwrap()
+        .locations
+        .iter()
+        .map(|loc| loc.range.start)
+        .collect();
+    starts.sort_unstable();
+    assert_eq!(starts, [16, 23]);
+    assert!(!refs
+        .iter()
+        .any(|file| file.file_path == root.join("other.py")));
+}
+
+#[test]
 fn a_text_the_run_tells_the_provider_about_after_a_query_is_what_the_next_query_sees() {
     let (_dir, root) = workspace(&[("utils.py", UTILS), ("main.py", MAIN)]);
     let provider = RuffSemanticProvider::workspace_scope(root.clone());
