@@ -1,0 +1,11 @@
+[
+  {
+    "data": [
+      {
+        "line": 3,
+        "rule": "class component"
+      }
+    ],
+    "file": "src/Toggle.jsx"
+  }
+]

@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "line": 5,
+        "rule": "class component",
+        "skipped": "decorators"
+      }
+    ],
+    "file": "src/Store.tsx"
+  }
+]

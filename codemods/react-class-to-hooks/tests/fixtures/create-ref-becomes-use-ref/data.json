@@ -1,0 +1,16 @@
+[
+  {
+    "data": [
+      {
+        "line": 7,
+        "rule": "class component"
+      },
+      {
+        "check": "componentDidMount-reads-a-DOM-ref",
+        "line": 7,
+        "rule": "class component"
+      }
+    ],
+    "file": "src/AutoFocus.tsx"
+  }
+]

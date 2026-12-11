@@ -1,0 +1,11 @@
+[
+  {
+    "data": [
+      {
+        "line": 6,
+        "rule": "class component"
+      }
+    ],
+    "file": "src/Pager.tsx"
+  }
+]

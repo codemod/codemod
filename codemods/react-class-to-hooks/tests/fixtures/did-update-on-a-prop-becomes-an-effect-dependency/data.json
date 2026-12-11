@@ -1,0 +1,11 @@
+[
+  {
+    "data": [
+      {
+        "line": 12,
+        "rule": "class component"
+      }
+    ],
+    "file": "src/User.tsx"
+  }
+]

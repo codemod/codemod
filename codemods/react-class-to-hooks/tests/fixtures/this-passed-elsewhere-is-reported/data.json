@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "line": 4,
+        "rule": "class component",
+        "skipped": "this-passed-elsewhere"
+      }
+    ],
+    "file": "src/Measure.jsx"
+  }
+]

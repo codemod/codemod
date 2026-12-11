@@ -1,0 +1,27 @@
+[
+  {
+    "data": [
+      {
+        "line": 3,
+        "rule": "class component",
+        "skipped": "shouldComponentUpdate"
+      },
+      {
+        "line": 13,
+        "rule": "class component",
+        "skipped": "getDerivedStateFromProps"
+      },
+      {
+        "line": 25,
+        "rule": "class component",
+        "skipped": "getSnapshotBeforeUpdate"
+      },
+      {
+        "line": 39,
+        "rule": "class component",
+        "skipped": "legacy-lifecycle:UNSAFE_componentWillReceiveProps"
+      }
+    ],
+    "file": "src/Lifecycles.jsx"
+  }
+]
