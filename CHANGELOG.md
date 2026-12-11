@@ -14,12 +14,17 @@ All notable changes to this project will be documented in this file.
 - *(ai)* The update check runs `npx -y codemod@latest`; unchanged files `codemod ai` wrote are replaced without `--force`.
 - *(ai)* `sdk-migration` is opt-in (`--sdk-migration`), `AGENTS.md`/`CLAUDE.md` sections are asked for (`--agents-md`), Cursor's hook uses a project-relative path, and a skill `codemod ai` didn't install only warns instead of failing with `E_SKILL_INVALID`.
 - *(semantic)* Rust `join` with `anchor: "function"` starts (or ends) at the `fn` or closure around the match; it used to return no edges.
+- *(semantic)* Python `definition` and `references` resolve instance methods on same-file class factory results (`s = Svc.make(1); s.run()`) when the class method directly returns `cls(...)` or `Self(...)`.
 - *(semantic)* Python `entryPoints` finds FastAPI routes on a router made from a workspace subclass of `APIRouter` (`class UserRouter(APIRouter)`, then `@router.get(...)`), through any depth of subclasses.
 - *(semantic)* Rust `callGraph` sees calls written inside macro arguments (`println!("{}", foo())`, `vec![bar()]`, `assert_eq!(baz(), 3)`, `x.method()` in a macro); the edge's site is the callee's name.
 - *(semantic)* Rust `references` follow `use a::b as c` and `pub use a::b as c`: the alias and every use of it count, across files and through aliases of aliases.
 - *(semantic)* Rust `entryPoints` counts a `pub fn` (or a `pub` type's methods, or a `pub` trait's) in a private module as an export when `pub use` re-exports it, labelled with the shortest public path (`mod tax; pub use tax::vat as value_added;` → `export shop::value_added`).
 - *(semantic)* Python `definition` and `references` asked on an attribute (`s.run`) or a method call (`s.run()`, `Service.make()`) answer for the attribute, as TypeScript does; they used to answer for the object (`s`, `Service`, or the whole module for `pkg.compute`). 2.1 compatibility mode's `node.definition()` is unchanged.
 - *(jssg)* 2.1 compatibility mode behaves as 2.1 for cross-file lookups: `root.write()` on a file `definition()`/`references()` found updates the semantic index, so later lookups in the step see it (a second write to the same file no longer overwrites the first), and modules resolve as in 2.1 (`./a.js` doesn't name `a.ts`). Fixes `remove-statsig-feature-flag@1.1.0` (71/75 → 75/75 tests).
+- *(semantic)* Rust `callGraph().callers` on a required trait method includes calls through any implementation, marked `via: "type"`.
+- *(semantic)* Python `callGraph` marks built-in `@classmethod`, `@staticmethod`, and `@property` applications as `via: "decorator"`, not runtime callbacks. Crawls still see the decorator sites.
+- *(semantic)* Python `callGraph` connects a resolved instance property read (`s.size`) to its getter with `via: "getter"`, in both directions.
+- *(semantic)* Python `references` includes calls to a static method through `self` (`self.helper()`).
 
 ## [2.2.1] - 2026-12-11
 

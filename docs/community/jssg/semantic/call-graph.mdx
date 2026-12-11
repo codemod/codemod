@@ -11,6 +11,10 @@ One edge per call. `node` is the calling function (or the call, for module top-l
 is the call to edit, and `via` says why the edge exists. Callers in other files need workspace
 analysis, which importing `callGraph` turns on.
 
+In Rust, asking for callers of a required trait method (a signature without a body) includes
+calls through any implementation of that method, marked `via: "type"`. Asking for callees at
+those call sites still points to the possible implementation bodies.
+
 ```ts
 // loadConfig() becomes async: await every call and make every caller async, across files.
 // A function handed to unknown code (names.map(getSetting)) gets a TODO and is not followed.
@@ -29,8 +33,9 @@ for (const [fn, edge] of reached) {
 <Warning>
   **No callers does not mean unused.** `callers` holds call sites in the workspace, nothing else.
   A function its package exports, or a route handler, is called from outside: see
-  [`entryPoints(lang)`](/community/jssg/semantic/entry-points#called-from-outside-entrypoints-lang). Getters and setters run on property
-  reads and writes (`obj.value`), which are not calls, so they have no callers either. A function
+  [`entryPoints(lang)`](/community/jssg/semantic/entry-points#called-from-outside-entrypoints-lang).
+  A Python instance property read can reach its getter (`via: "getter"`); property writes and other
+  languages' accessor reads are not shown as calls. A function
   stored as a value (`{ round: fn }`, `export default fn`) or called dynamically has no callers the
   graph can see. Before deleting, also check that `symbols(lang).references` finds nothing but
   the declaration.
@@ -64,6 +69,8 @@ call includes a function assigned to that property (`JWT.sign = function ...`) a
 `this` in a method (and in an arrow inside it) is an instance of that class, so `this.Box` follows
 a getter the same way `new C().Box` does. A private field is one slot: `this.#box ||= make()` is a
 source of a later `this.#box`, including when a getter returns the field.
+
+Python's `@classmethod`, `@staticmethod`, and `@property` appear as `via: "decorator"` edges. These record where the descriptor is installed, not an invocation of the decorated method. A crawl can still follow them.
 
 ### Callbacks and higher-order calls
 

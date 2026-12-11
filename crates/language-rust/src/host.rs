@@ -9,7 +9,7 @@ use language_core::{
     EntryPointRule, FlowOptions, FlowResult, FunctionEntry, FunctionEntryPoints, FunctionRef,
     MutationOptions, MutationsResult, SemanticError, SemanticResult, UnparsedFile,
 };
-use language_flow::query::{self, CallerIndexSlot, FlowHost, QueryKind};
+use language_flow::query::{self, CallerAlias, CallerIndexSlot, FlowHost, QueryKind};
 use language_flow::{CallFact, FieldIndexSlot, FileFlow};
 use parking_lot::RwLock;
 use std::collections::HashMap;
@@ -311,6 +311,30 @@ impl FlowHost for RsFlow {
         let node = flow.exact(call.range)?;
         let index = *flow.call_by_node.get(&node)? as usize;
         self.built(path)?.resolved.declarations.get(&index).cloned()
+    }
+
+    fn caller_aliases(&self, path: &Path) -> Vec<CallerAlias> {
+        let Some(built) = self.built(path) else {
+            return Vec::new();
+        };
+        let mut aliases = Vec::new();
+        for (&call_index, signatures) in &built.resolved.trait_signatures {
+            for (target_path, range) in signatures {
+                let Some(flow) = self.flow(target_path) else {
+                    continue;
+                };
+                if let Some(target_function) = Self::function_at(&flow, *range) {
+                    aliases.push(CallerAlias {
+                        call_index: call_index as u32,
+                        target_path: target_path.clone(),
+                        target_function,
+                        via: CallEdgeKind::Type,
+                    });
+                }
+            }
+        }
+        aliases.sort_by_key(|alias| alias.call_index);
+        aliases
     }
 
     fn entry_points_of(&self, path: &Path, flow: &FileFlow, function: u32) -> Vec<EntryPoint> {

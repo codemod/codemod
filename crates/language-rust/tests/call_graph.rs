@@ -755,6 +755,51 @@ fn a_generic_trait_call_reaches_the_impl_and_the_impl_lists_the_call() {
 }
 
 #[test]
+fn a_required_trait_method_lists_callers_of_its_implementations() {
+    let shop = Project::new(&[
+        (
+            "src/lib.rs",
+            "pub trait Signer { fn sign(&self); }\nmod callers;",
+        ),
+        (
+            "src/callers.rs",
+            r#"
+use crate::Signer;
+struct First;
+struct Second;
+struct Decoy;
+impl Signer for First { fn sign(&self) {} }
+impl Signer for Second { fn sign(&self) {} }
+impl Decoy { fn sign(&self) {} }
+fn first(key: &First) { key.sign(); }
+fn second(key: &Second) { <Second as Signer>::sign(key); }
+fn generic<T: Signer>(key: &T) { key.sign(); }
+fn unrelated(key: &Decoy) { key.sign(); }
+"#,
+        ),
+    ]);
+    assert_eq!(
+        shop.callers("src/lib.rs", "fn sign(&self);"),
+        [
+            "src/callers.rs:fn first(key: &First) (type)",
+            "src/callers.rs:fn generic<T: Signer>(key: &T) (type)",
+            "src/callers.rs:fn second(key: &Second) (type)",
+        ],
+    );
+    assert_eq!(
+        shop.callees("src/callers.rs", "second"),
+        ["src/callers.rs:fn sign(&self) (method)"],
+    );
+    assert_eq!(
+        shop.callers("src/callers.rs", "fn sign(&self)#2"),
+        [
+            "src/callers.rs:fn generic<T: Signer>(key: &T) (type)",
+            "src/callers.rs:fn second(key: &Second) (method)",
+        ],
+    );
+}
+
+#[test]
 fn a_generic_trait_function_call_reaches_the_impl() {
     let shop = Project::new(&[
         (

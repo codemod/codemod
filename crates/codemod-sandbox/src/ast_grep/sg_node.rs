@@ -1688,11 +1688,12 @@ impl<'js> SgNodeRjs<'js> {
                 language_core::ByteRange::new(byte_range.start as u32, byte_range.end as u32);
 
             let get = |path: &std::path::Path, range| {
-                provider
-                    .get_definition(path, range, def_options)
-                    .map_err(|e| {
-                        Exception::throw_message(&ctx, &format!("Failed to get definition: {}", e))
-                    })
+                super::compat::symbol_query(&ctx, || {
+                    provider.get_definition(path, range, def_options)
+                })
+                .map_err(|e| {
+                    Exception::throw_message(&ctx, &format!("Failed to get definition: {}", e))
+                })
             };
             let mut found = get(&file_path, range)?;
             // `follow`: a use of an imported name lands on its import binding
@@ -1778,7 +1779,8 @@ impl<'js> SgNodeRjs<'js> {
             let range =
                 language_core::ByteRange::new(byte_range.start as u32, byte_range.end as u32);
 
-            match provider.find_references(&file_path, range) {
+            match super::compat::symbol_query(&ctx, || provider.find_references(&file_path, range))
+            {
                 Ok(refs_result) => {
                     let result_array = rquickjs::Array::new(ctx.clone())?;
 
@@ -2824,6 +2826,29 @@ impl<'js> SgNodeRjs<'js> {
         }
         let name = node.field("attribute")?;
         Some(Self::from_match(&self.root, name.into()))
+    }
+
+    /// The Python static method declared by this function or its name.
+    pub(crate) fn python_static_method(&self) -> Option<Self> {
+        let node = self.inner_node.get_node();
+        let function = if node.kind() == "identifier" {
+            let parent = node.parent()?;
+            if parent.field("name")?.range() != node.range() {
+                return None;
+            }
+            parent
+        } else {
+            node.clone()
+        };
+        if function.kind() != "function_definition" {
+            return None;
+        }
+        let decorated = function.parent()?;
+        (decorated.kind() == "decorated_definition"
+            && decorated
+                .children()
+                .any(|child| child.kind() == "decorator" && child.text().trim() == "@staticmethod"))
+        .then(|| Self::from_match(&self.root, function.into()))
     }
 
     /// The nearest function around this node, or the node itself when it is one.

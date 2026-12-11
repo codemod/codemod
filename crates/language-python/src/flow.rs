@@ -692,6 +692,24 @@ impl<'s> Builder<'s> {
         });
     }
 
+    /// An attribute read may invoke a getter. Keep this candidate in the
+    /// call graph, but not in call_by_node: the attribute is a value read.
+    fn getter_read(&mut self, attribute: &ast::ExprAttribute, object: u32) {
+        let range = range_of(attribute.range);
+        let property = self.intern(attribute.attr.as_str());
+        let callee_text = self.intern(self.text(attribute.range));
+        self.flow.getter_reads.push(CallFact {
+            range,
+            function: self.function(),
+            callee: CalleeFact::Member { object, property },
+            callee_text,
+            args: Box::default(),
+            arg_names: Box::default(),
+            is_new: false,
+            is_jsx: false,
+        });
+    }
+
     /// Edges from a value into an assignment target.
     fn bind_target(&mut self, target: &Expr, value: u32, kind: FlowEdgeKind, whole: TextRange) {
         match target {
@@ -893,6 +911,13 @@ impl<'s> Builder<'s> {
             let text = self.text(decorator.expression.range());
             let call = self.describe(decorator.range, FlowNodeKind::Call, Some(text));
             self.edge(node, call, FlowEdgeKind::Argument);
+            if matches!(text, "classmethod" | "staticmethod" | "property")
+                && self.flow.nodes[callee as usize].kind == FlowNodeKind::Global
+            {
+                self.flow
+                    .descriptor_decorators
+                    .insert(range_of(decorator.range));
+            }
             let callee_text = self.intern(text);
             self.flow
                 .call_by_node
@@ -1033,6 +1058,7 @@ impl<'s> Builder<'s> {
                     self.describe(range, FlowNodeKind::Member, Some(attribute.attr.as_str()));
                 self.edge(object, index, FlowEdgeKind::Property);
                 self.member_access(attribute, object);
+                self.getter_read(attribute, object);
                 index
             }
             Expr::Subscript(subscript) => {
@@ -1442,6 +1468,7 @@ impl<'s> Builder<'s> {
                 );
                 self.edge(object, member, FlowEdgeKind::Property);
                 self.member_access(attribute, object);
+                self.getter_read(attribute, object);
                 self.edge(object, call_node, FlowEdgeKind::Receiver);
                 let name = attribute.attr.as_str();
                 if !PURE_METHODS.contains(&name) && !TASK_CALLS.contains(&name) {

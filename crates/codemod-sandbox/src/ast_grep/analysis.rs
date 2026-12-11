@@ -399,7 +399,11 @@ impl<'js> Lookup<'js> {
             }
             Builtin::References => {
                 let mut found = renamed(ctx, sg.references(ctx.clone()), "references()", kind)?;
-                if array_items(&found)?.is_empty() {
+                let modern_python =
+                    family == Family::Python && crate::ast_grep::compat::of(ctx).is_none();
+                let mut static_method = modern_python.then(|| sg.python_static_method()).flatten();
+                let no_refs = array_items(&found)?.is_empty();
+                if no_refs || (modern_python && static_method.is_none() && attribute.is_some()) {
                     // A use (`add` in `add(1, 2)`) has no references of its
                     // own: answer for the declaration it names.
                     let options = Object::new(ctx.clone())?;
@@ -416,21 +420,60 @@ impl<'js> Lookup<'js> {
                     };
                     if let Some(declared) = declared.filter(|n| n.is_object()) {
                         let declared = as_node(ctx, &declared, kind.name())?;
-                        found = renamed(
-                            ctx,
-                            declared.borrow().references(ctx.clone()),
-                            "references()",
-                            kind,
-                        )?;
+                        if modern_python {
+                            static_method = declared.borrow().python_static_method();
+                        }
+                        if no_refs {
+                            found = renamed(
+                                ctx,
+                                declared.borrow().references(ctx.clone()),
+                                "references()",
+                                kind,
+                            )?;
+                        }
                     }
                 }
+                let mut seen = HashSet::new();
                 for file in array_items(&found)? {
                     let file: Object = file.get()?;
                     let nodes: Value = file.get("nodes")?;
                     for node in array_items(&nodes)? {
+                        if static_method.is_some() {
+                            seen.insert(key_of(ctx, &node, kind.name())?);
+                        }
                         let edge = Object::new(ctx.clone())?;
                         edge.set("node", node)?;
                         push(edge)?;
+                    }
+                }
+                // ty can see calls through the class but miss calls through
+                // an unannotated self. Merge only call sites that resolve to
+                // the actual static method in Python's call graph.
+                if let Some(method) = static_method {
+                    let callers = renamed(
+                        ctx,
+                        method.callers(ctx.clone(), Opt(None)),
+                        "callers()",
+                        kind,
+                    )?;
+                    for caller in array_items(&callers)? {
+                        let caller: Object = caller.get()?;
+                        if caller.get::<_, String>("via")? != "method" {
+                            continue;
+                        }
+                        let Some(site) = caller.get::<_, Option<Object>>("callSite")? else {
+                            continue;
+                        };
+                        let site = as_node(ctx, &site.get("node")?, kind.name())?;
+                        let Some(name) = site.borrow().python_attribute() else {
+                            continue;
+                        };
+                        let node = name.into_js(ctx)?;
+                        if seen.insert(key_of(ctx, &node, kind.name())?) {
+                            let edge = Object::new(ctx.clone())?;
+                            edge.set("node", node)?;
+                            push(edge)?;
+                        }
                     }
                 }
             }

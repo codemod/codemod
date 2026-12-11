@@ -6,6 +6,49 @@ mod common;
 use common::{output, Harness};
 use serde_json::{json, Value};
 
+#[test]
+fn static_method_references_include_calls_through_self() {
+    let h = Harness::new();
+    h.write(
+        "service.py",
+        r#"class Service:
+    @staticmethod
+    def helper():
+        return 1
+
+    def run(self):
+        return self.helper()
+
+class Other:
+    def helper(self):
+        return 2
+
+    def run(self):
+        return self.helper()
+
+Service.helper()
+"#,
+    );
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+export default async function main() {
+  const found = await step(forEachFile({ include: "service.py" }, (file) => {
+    const root = parse(file).root();
+    const name = root.find({ rule: { kind: "function_definition", has: { field: "name", regex: "^helper$" } } }).field("name");
+    const refs = symbols("python").references.get(name) ?? [];
+    return refs.map(({ node }) => node.range().start.line + 1).sort((a, b) => a - b);
+  }));
+  return found.outputs;
+}
+"#,
+        Value::Null,
+    );
+    assert_eq!(output(&report).unwrap(), json!([[3, 7, 16]]));
+}
+
 fn shop() -> Harness {
     let h = Harness::new();
     h.write(

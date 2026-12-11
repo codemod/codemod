@@ -37,6 +37,8 @@ pub(crate) struct Resolved {
     pub calls: Vec<Option<Vec<Target>>>,
     /// Trait call sites without a local body to walk, by call index.
     pub declarations: FxHashMap<usize, FunctionRef>,
+    /// Required trait signatures reached through dispatch, by call index.
+    pub trait_signatures: FxHashMap<usize, Vec<(PathBuf, ByteRange)>>,
     /// By function index: why something outside the workspace calls it.
     pub entry_points: FxHashMap<u32, Vec<language_core::EntryPoint>>,
 }
@@ -150,6 +152,14 @@ impl Built {
                     .declarations
                     .entry(original)
                     .or_insert_with(|| declaration.clone());
+            }
+            if let Some(signatures) = other.resolved.trait_signatures.get(&index) {
+                let all = self.resolved.trait_signatures.entry(original).or_default();
+                for signature in signatures {
+                    if !all.contains(signature) {
+                        all.push(signature.clone());
+                    }
+                }
             }
         }
     }
@@ -1308,11 +1318,34 @@ impl<'a> Builder<'a> {
         }
     }
 
+    fn required_trait_signature(
+        &self,
+        function: ra_ap_hir::Function,
+    ) -> Option<(PathBuf, ByteRange)> {
+        let assoc = function.as_assoc_item(self.db)?;
+        let declaration = match assoc.container(self.db) {
+            AssocItemContainer::Trait(_) => function,
+            AssocItemContainer::Impl(implementation) => {
+                let tr = implementation.trait_(self.db)?;
+                let name = function.name(self.db);
+                tr.items(self.db)
+                    .into_iter()
+                    .filter_map(AssocItem::as_function)
+                    .find(|item| item.name(self.db) == name)?
+            }
+        };
+        if declaration.has_body(self.db) {
+            return None;
+        }
+        self.function_location(declaration)
+    }
+
     /// The workspace functions `function` stands for when called: itself,
     /// and for an unresolved dispatch to a trait item, the corresponding
-    /// methods in the workspace's impls of that trait.
-    fn targets_of(
-        &self,
+    /// methods in the workspace's impls of that trait. A required signature
+    /// is recorded separately: it has callers but no body to walk.
+    fn resolve_call_targets(
+        &mut self,
         function: ra_ap_hir::Function,
         via: CallEdgeKind,
         projection: Option<ra_ap_hir::TypeAlias>,
@@ -1352,6 +1385,14 @@ impl<'a> Builder<'a> {
                     }
                 }
             }
+        }
+        if let Some(signature) = self.required_trait_signature(function) {
+            self.resolved
+                .trait_signatures
+                .insert(self.resolved.calls.len(), vec![signature]);
+        }
+        if targets.is_empty() {
+            self.record_trait_declaration(function);
         }
         targets
     }
@@ -1465,11 +1506,10 @@ impl<'a> Builder<'a> {
                 } else {
                     None
                 };
-                let targets = self.targets_of(function, via, projection);
-                if targets.is_empty() {
-                    self.record_trait_declaration(function);
-                }
-                (Some(targets), via)
+                (
+                    Some(self.resolve_call_targets(function, via, projection)),
+                    via,
+                )
             }
             Some(CallableKind::TupleStruct(_) | CallableKind::TupleEnumVariant(_)) => {
                 (Some(Vec::new()), CallEdgeKind::Constructor)
@@ -1566,11 +1606,7 @@ impl<'a> Builder<'a> {
                 .and_then(|item| item.container_trait(self.db))
                 .and_then(|_| self.sema.type_of_expr(&receiver))
                 .and_then(|info| projections::associated_type(self.db, &info.original));
-            let targets = self.targets_of(function, CallEdgeKind::Method, projection);
-            if targets.is_empty() {
-                self.record_trait_declaration(function);
-            }
-            targets
+            self.resolve_call_targets(function, CallEdgeKind::Method, projection)
         });
         let callee_text = self.text(member_range).to_string();
         self.describe(range, FlowNodeKind::Call, Some(&callee_text));
@@ -1754,10 +1790,7 @@ impl<'a> Builder<'a> {
         if self.flow.call_by_node.contains_key(&node) {
             return true;
         }
-        let targets = self.targets_of(function, via, None);
-        if targets.is_empty() {
-            self.record_trait_declaration(function);
-        }
+        let targets = self.resolve_call_targets(function, via, None);
         self.record_call(
             range,
             node,

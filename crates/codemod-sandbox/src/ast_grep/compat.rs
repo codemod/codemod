@@ -37,6 +37,16 @@ pub fn of(ctx: &Ctx<'_>) -> Option<ApiCompat> {
     ctx.userdata::<ApiCompat>().map(|compat| compat.clone())
 }
 
+/// Keep 2.1 symbol answers even when a provider is shared by different contexts.
+#[cfg(feature = "native")]
+pub(crate) fn symbol_query<T>(ctx: &Ctx<'_>, query: impl FnOnce() -> T) -> T {
+    if of(ctx).is_some() {
+        language_python::with_2_1_symbols(query)
+    } else {
+        query()
+    }
+}
+
 /// Switch `ctx` to 2.1 compatibility mode. Call it before the codemod's
 /// code runs.
 pub fn install(ctx: &Ctx<'_>, compat: ApiCompat) -> Result<()> {
