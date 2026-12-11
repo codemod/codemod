@@ -216,7 +216,8 @@ fn goose_project_scope_warning_is_explicit() {
     let warning = goose_project_scope_command_warning(Harness::Goose, InstallScope::Project)
         .expect("expected goose project warning");
     assert!(warning.contains("/codemod"));
-    assert!(warning.contains("project scope installed skills only"));
+    assert!(warning.contains("installed the skill only"));
+    assert!(warning.contains("MCP"));
     assert!(warning.contains("--user"));
     assert!(goose_project_scope_command_warning(Harness::Goose, InstallScope::User).is_none());
 }
@@ -332,10 +333,8 @@ fn install_output_json_includes_codemod_mcp_entry() {
         Some("Restart now")
     );
     assert!(codemod_mcp.get("path").and_then(Value::as_str).is_some());
-    assert_eq!(
-        codemod_mcp.get("version").and_then(Value::as_str),
-        Some("latest")
-    );
+    // The hosted MCP server has no CLI version to report.
+    assert_eq!(codemod_mcp.get("version"), Some(&Value::Null));
 }
 
 #[test]

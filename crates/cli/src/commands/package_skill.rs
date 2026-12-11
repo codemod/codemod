@@ -1,7 +1,7 @@
 use crate::commands::harness_adapter::{
     install_package_skill_bundle_with_runtime, install_restart_hint,
-    package_skill_install_requires_force_with_runtime, resolve_adapter_with_runtime,
-    runtime_paths_for_execution, skill_root_hint_for_scope,
+    package_skill_install_dir_with_runtime, package_skill_install_requires_force_with_runtime,
+    resolve_adapter_with_runtime, runtime_paths_for_execution, skill_root_hint_for_scope,
     upsert_skill_discovery_guides_with_runtime, Harness, HarnessAdapterError, InstallRequest,
     InstallScope, InstalledSkill, OutputFormat, SkillPackageInstallSpec,
 };
@@ -210,7 +210,13 @@ async fn execute_install_package_skill(
             &runtime_paths,
         )?;
         if overwrite_required {
-            force = prompt_for_overwrite_confirmation()?;
+            let skill_dir = package_skill_install_dir_with_runtime(
+                resolved_adapter.harness,
+                selected_scope,
+                &package,
+                &runtime_paths,
+            )?;
+            force = prompt_for_overwrite_confirmation(&[skill_dir])?;
             if !force {
                 return Ok(PackageSkillInstallExecution {
                     rendered_output: KEPT_EXISTING_SKILL_FILES.to_string(),

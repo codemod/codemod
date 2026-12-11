@@ -45,18 +45,30 @@ pub(crate) fn exit_adapter_error(error: HarnessAdapterError, format: OutputForma
     std::process::exit(envelope.exit_code);
 }
 
-/// Asks whether to overwrite skill files that already exist. Declining or
-/// interrupting the prompt returns `Ok(false)`.
-pub(crate) fn prompt_for_overwrite_confirmation() -> std::result::Result<bool, HarnessAdapterError>
-{
-    match Confirm::new("Codemod skill files already exist here. Overwrite them?")
-        .with_default(false)
-        .prompt()
-    {
+/// Asks whether to overwrite the listed files. Declining or interrupting the
+/// prompt returns `Ok(false)`.
+pub(crate) fn prompt_for_overwrite_confirmation(
+    files: &[std::path::PathBuf],
+) -> std::result::Result<bool, HarnessAdapterError> {
+    let listed = files
+        .iter()
+        .map(|path| format!("  {}", format_output_path(path)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    eprintln!("These files differ from Codemod's versions:\n{listed}");
+    prompt_yes_no("Overwrite them?", false)
+}
+
+/// A yes/no question. Interrupting it counts as no.
+pub(crate) fn prompt_yes_no(
+    question: &str,
+    default: bool,
+) -> std::result::Result<bool, HarnessAdapterError> {
+    match Confirm::new(question).with_default(default).prompt() {
         Ok(confirmed) => Ok(confirmed),
         Err(InquireError::OperationCanceled | InquireError::OperationInterrupted) => Ok(false),
         Err(error) => Err(HarnessAdapterError::InstallFailed(format!(
-            "interactive overwrite prompt failed: {error}"
+            "interactive prompt failed: {error}"
         ))),
     }
 }
