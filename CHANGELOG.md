@@ -4,6 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## [2.2.2] - Unreleased
 
+- *(semantic)* TypeScript `entryPoints` finds exported functions assigned through parentheses or a type assertion.
 - *(semantic)* TypeScript `entryPoints` labels the implementation body of an exported overload set.
 - *(semantic)* Rust `references` includes the written name of a function or method in an expanded declarative macro template, once per source location.
 - *(semantic)* TypeScript `callGraph` excludes impossible branches of a conditional function return when the argument's truthiness is known.

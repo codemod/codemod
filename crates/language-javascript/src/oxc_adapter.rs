@@ -224,6 +224,35 @@ pub fn analyze(
         }
     }
 
+    if source_type.is_typescript() {
+        // Parentheses and type assertions do not stop the initializer from
+        // being the exported binding's function. Record its binding only
+        // for entry-point queries; call graph names and symbol spans are
+        // unchanged.
+        for node in semantic.nodes().iter() {
+            let AstKind::VariableDeclarator(declaration) = node.kind() else {
+                continue;
+            };
+            let (Some(binding), Some(init)) =
+                (declaration.id.get_binding_identifier(), &declaration.init)
+            else {
+                continue;
+            };
+            let function = init.get_inner_expression();
+            if function.span() != init.span()
+                && matches!(
+                    function,
+                    Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)
+                )
+            {
+                file_symbols.entry_function_bindings.insert(
+                    span_to_byte_range(function.span()),
+                    binding.symbol_id().index() as u32,
+                );
+            }
+        }
+    }
+
     file_symbols.dynamic_imports = destructured_dynamic_imports(&semantic);
 
     let flow = with_flow.then(|| facts_from_semantic(&semantic, content));

@@ -4406,6 +4406,39 @@ console.log(x);
         assert!(export_entries(&compat).is_empty());
     }
 
+    #[test]
+    fn package_entry_points_name_functions_under_parentheses_and_casts() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("index.ts");
+        let source = "type F = () => number;\nexport const cast = (() => 3) as F;\nexport const direct = () => 4;\nexport const grouped = (() => 5);\nexport const called = invoke(() => 6);\ndeclare function invoke(f: F): F;";
+        fs::write(
+            dir.path().join("package.json"),
+            r#"{ "name": "pkg", "exports": "./index.ts" }"#,
+        )
+        .unwrap();
+        fs::write(&path, source).unwrap();
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        assert_eq!(
+            export_entries(&analyzer),
+            [
+                "index.ts:export:pkg#cast",
+                "index.ts:export:pkg#direct",
+                "index.ts:export:pkg#grouped"
+            ]
+        );
+        for binding in ["cast", "grouped"] {
+            let found = analyzer
+                .entry_points(&path, source, range_of(source, binding))
+                .unwrap();
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[0].label, format!("pkg#{binding}"));
+        }
+
+        let mut compat = AccurateAnalyzer::new(dir.path().to_path_buf());
+        compat.use_2_1_resolution();
+        assert_eq!(export_entries(&compat), ["index.ts:export:pkg#direct"]);
+    }
+
     fn entry_names(result: &CallGraphResult) -> Vec<String> {
         result
             .files
