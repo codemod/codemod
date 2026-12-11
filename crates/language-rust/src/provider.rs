@@ -99,7 +99,9 @@ impl SemanticProvider for RaSemanticProvider {
         file_path: &Path,
         range: ByteRange,
     ) -> SemanticResult<ReferencesResult> {
-        self.ask(file_path, |ws, path| symbols::references(ws, path, range))
+        self.ask(file_path, |ws, path| {
+            symbols::references(ws, path, range, self.flow.resolution_2_1)
+        })
     }
 
     fn get_type(&self, file_path: &Path, range: ByteRange) -> SemanticResult<Option<String>> {

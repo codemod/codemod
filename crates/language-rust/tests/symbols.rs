@@ -5,6 +5,39 @@ mod support;
 use support::{has, Project};
 
 #[test]
+fn references_point_to_the_template_token_not_each_macro_invocation() {
+    use language_core::SemanticProvider;
+
+    let file = "src/lib.rs";
+    let source = r#"fn helper() {}
+macro_rules! invoke { () => { helper() }; }
+fn direct() { helper(); }
+fn generated() { invoke!(); invoke!(); }
+"#;
+    let project = Project::new(&[(file, source)]);
+    let ranges = |provider: &language_rust::RaSemanticProvider| {
+        provider
+            .find_references(&project.path(file), project.range(file, "helper"))
+            .unwrap()
+            .files
+            .into_iter()
+            .flat_map(|f| f.locations)
+            .map(|location| location.range)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        ranges(&project.provider),
+        [
+            project.range(file, "helper#2"),
+            project.range(file, "helper#3"),
+        ]
+    );
+    let compat = language_rust::RaSemanticProvider::workspace_scope(project.path(""))
+        .with_2_1_resolution(true);
+    assert_eq!(ranges(&compat), [project.range(file, "helper#3")]);
+}
+
+#[test]
 fn a_name_imported_with_use_is_declared_in_its_module() {
     let shop = Project::new(&[
         (

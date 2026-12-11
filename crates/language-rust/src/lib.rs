@@ -10,6 +10,7 @@ mod cfg_views;
 mod entry;
 mod facts;
 mod host;
+mod macro_expansions;
 mod manifest_graph;
 mod modules;
 mod projections;

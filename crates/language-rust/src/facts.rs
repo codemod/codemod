@@ -3,7 +3,7 @@
 //! parameter, or pattern) that binds that `x`, and every call is resolved to
 //! the function it calls, so [`language_flow`]'s queries can walk them.
 
-use crate::{projections, workspace::RaWorkspace};
+use crate::{macro_expansions, projections, workspace::RaWorkspace};
 use language_core::{
     ByteRange, CallEdgeKind, FlowEdgeKind, FlowNodeKind, FunctionRef, MutationConfidence,
     MutationKind,
@@ -13,8 +13,8 @@ use language_flow::{
     ImportFact, MutationFact, Name,
 };
 use ra_ap_hir::{
-    Access, AsAssocItem, AssocItem, AssocItemContainer, CallableKind, Function, HasSource,
-    MacroKind, ModuleDef, PathResolution, Semantics,
+    Access, AsAssocItem, AssocItem, AssocItemContainer, CallableKind, HasSource, ModuleDef,
+    PathResolution, Semantics,
 };
 use ra_ap_ide_db::RootDatabase;
 use ra_ap_syntax::{
@@ -1766,66 +1766,18 @@ impl<'a> Builder<'a> {
             return;
         };
         let range = name.syntax().text_range();
-        let invocation = call.syntax().text_range();
-        let mut queue = vec![call.clone()];
         let mut seen = FxHashSet::default();
         let mut targets = Vec::new();
         let index = self.resolved.calls.len();
         let mut signatures = Vec::new();
-        // A malformed or very deep recursive expansion must not dominate a file query.
-        for _ in 0..64 {
-            let Some(call) = queue.pop() else { break };
-            if !self
-                .sema
-                .resolve_macro_call(&call)
-                .is_some_and(|m| m.kind(self.db) == MacroKind::Declarative)
-            {
+        for (_, function, via) in macro_expansions::body_calls(self.sema, self.file_id, call) {
+            if !seen.insert(function) {
                 continue;
             }
-            let Some(expanded) = self.sema.expand_macro_call(&call) else {
-                continue;
-            };
-            let mut nodes = expanded.value.preorder();
-            while let Some(event) = nodes.next() {
-                let ra_ap_syntax::WalkEvent::Enter(syntax) = event else {
-                    continue;
-                };
-                // A generated item defines code; it doesn't execute it here.
-                if ast::Fn::can_cast(syntax.kind()) || ast::MacroRules::can_cast(syntax.kind()) {
-                    nodes.skip_subtree();
-                    continue;
-                }
-                if let Some(nested) = ast::MacroCall::cast(syntax.clone()) {
-                    if queue.len() < 64 {
-                        queue.push(nested);
-                    }
-                    continue;
-                }
-                let Some(name) = ast::NameRef::cast(syntax) else {
-                    continue;
-                };
-                // The argument walker already records explicitly written calls.
-                if self
-                    .sema
-                    .original_range_opt(name.syntax())
-                    .is_some_and(|source| {
-                        source.file_id.file_id(self.db) == self.file_id
-                            && invocation.contains_range(source.range)
-                    })
-                {
-                    continue;
-                }
-                let Some((function, via)) = self.macro_callee(&name) else {
-                    continue;
-                };
-                if !seen.insert(function) {
-                    continue;
-                }
-                targets.extend(self.resolve_call_targets(function, via, None));
-                // We put multiple expanded calls at one source range.
-                if let Some(found) = self.resolved.trait_signatures.remove(&index) {
-                    signatures.extend(found);
-                }
+            targets.extend(self.resolve_call_targets(function, via, None));
+            // We put multiple expanded calls at one source range.
+            if let Some(found) = self.resolved.trait_signatures.remove(&index) {
+                signatures.extend(found);
             }
         }
         if targets.is_empty() && signatures.is_empty() {
@@ -1847,35 +1799,6 @@ impl<'a> Builder<'a> {
         );
     }
 
-    fn macro_callee(&self, name_ref: &ast::NameRef) -> Option<(Function, CallEdgeKind)> {
-        let parent = name_ref.syntax().parent()?;
-        if let Some(method) = ast::MethodCallExpr::cast(parent.clone()) {
-            if method.name_ref().as_ref() != Some(name_ref) {
-                return None;
-            }
-            let function = self.sema.resolve_method_call(&method)?;
-            return Some((function, CallEdgeKind::Method));
-        }
-        let segment = ast::PathSegment::cast(parent)?;
-        let path = segment.parent_path();
-        let path_expr = path.syntax().parent().and_then(ast::PathExpr::cast)?;
-        let call = path_expr.syntax().parent().and_then(ast::CallExpr::cast)?;
-        if call.expr().as_ref().map(AstNode::syntax) != Some(path_expr.syntax()) {
-            return None;
-        }
-        match self.sema.resolve_path(&path)? {
-            PathResolution::Def(ModuleDef::Function(function)) => {
-                let via = if function.self_param(self.db).is_some() {
-                    CallEdgeKind::Method
-                } else {
-                    CallEdgeKind::Direct
-                };
-                Some((function, via))
-            }
-            _ => None,
-        }
-    }
-
     /// A call whose callee is `token` in the macro's expansion
     /// (`descended`): recorded at `token`, resolved as the expansion
     /// resolves it. Whether there was one.
@@ -1884,9 +1807,9 @@ impl<'a> Builder<'a> {
         token: &ra_ap_syntax::SyntaxToken,
         descended: &[ra_ap_syntax::SyntaxToken],
     ) -> bool {
-        let resolved = descended
-            .iter()
-            .find_map(|t| self.macro_callee(&t.parent().and_then(ast::NameRef::cast)?));
+        let resolved = descended.iter().find_map(|t| {
+            macro_expansions::callee(self.sema, &t.parent().and_then(ast::NameRef::cast)?)
+        });
         let Some((function, via)) = resolved else {
             return false;
         };

@@ -134,7 +134,12 @@ pub(crate) fn definition(
 }
 
 /// Every use of the name at `range` of `path`, in the workspace's files.
-pub(crate) fn references(ws: &RaWorkspace, path: &Path, range: ByteRange) -> ReferencesResult {
+pub(crate) fn references(
+    ws: &RaWorkspace,
+    path: &Path,
+    range: ByteRange,
+    resolution_2_1: bool,
+) -> ReferencesResult {
     let mut result = ReferencesResult::new();
     let Some(file_id) = ws.file_id(path) else {
         return result;
@@ -159,6 +164,27 @@ pub(crate) fn references(ws: &RaWorkspace, path: &Path, range: ByteRange) -> Ref
             .map(|d| d.nav.name.as_str().to_string())
             .unwrap_or_default();
         let kind = symbol_kind(search.declaration.as_ref().and_then(|d| d.nav.kind));
+        if !resolution_2_1 && matches!(kind, SymbolKind::Function | SymbolKind::Method) {
+            if let Some(declaration) = search.declaration.as_ref() {
+                let nav = &declaration.nav;
+                if let Some(range) = nav.focus_range {
+                    if let Some(uses) = ws.macro_references().get(&(nav.file_id, range)) {
+                        for &(file_id, range) in uses {
+                            if let Some(file_path) = ws.path(file_id) {
+                                by_file.entry(file_path.clone()).or_default().push(
+                                    SymbolLocation::new(
+                                        file_path,
+                                        range_of(range),
+                                        kind,
+                                        name.clone(),
+                                    ),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
         for (file, ranges) in search.references {
             let Some(file_path) = ws.path(file) else {
                 continue;

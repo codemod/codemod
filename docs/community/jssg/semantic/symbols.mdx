@@ -175,7 +175,9 @@ include calls through `self` when the call graph resolves them to that method.
 
 **Rust.** Use `symbols("rust")`. In workspace scope the Cargo workspace is loaded, so a name
 resolves across modules and crates (`use crate::tax::vat`, a dependency's item), and
-`references` includes the `use` items that import it. When you query a method call such as
+`references` includes the `use` items that import it. For calls contributed by expanded
+declarative macros, references point to the written name in the macro template, not each
+invocation. When you query a method call such as
 `key.sign(msg)`, the lookup uses `sign`, not `key`. A trait-dispatched call can resolve to the
 trait declaration, including when the receiver's type is an alias for an associated type.
 Use `callGraph("rust")` to find possible implementation bodies, including candidates
