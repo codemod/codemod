@@ -7,9 +7,12 @@
 //! callbacks' files: identical edits count once, insertions at one point are
 //! all kept, and the same file created with the same text counts once. A
 //! whole-file `write` is an edit of the whole file. Anything else that
-//! collides fails both callbacks, naming the file and the other callback;
-//! the merge then runs again without them, so the others' changes are kept.
+//! collides fails both callbacks, naming the file, the range and every
+//! other callback it collides with; each change is checked against every
+//! other, so the outcome doesn't depend on file order. The merge then runs
+//! again without them, so the others' changes are kept.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use codemod_sandbox::commit::{apply_resolved, Committed, Resolved};
@@ -163,48 +166,63 @@ fn attempt(
         }
     }
 
-    let mut clashes = Clashes::new();
-    let mut broken = Clashes::new();
-    let mut clash = |a: usize, b: usize, path: &str, what: &str| {
-        if a == b {
-            clashes.push((
-                a,
-                format!("{path}: {what} by this callback itself; none of its changes were written"),
-            ));
+    // Every pair of changes that can't both land, by unit; each unit
+    // then fails naming everyone it clashed with. Checking each change
+    // against only the first or last one kept let a third callback through
+    // that clashed with a failed one, so the result hung on file order.
+    let found: RefCell<BTreeMap<usize, Vec<String>>> = RefCell::default();
+    let clash = |a: usize, b: usize, path: &str, what: &str| {
+        let pairs: Vec<(usize, String)> = if a == b {
+            vec![(a, format!("{path}: {what} by this callback itself"))]
         } else {
-            for (one, other) in [(a, b), (b, a)] {
-                clashes.push((
-                    one,
-                    format!(
-                        "{path}: {what}, with {}; neither callback's changes were written",
-                        units[other].label
-                    ),
-                ));
+            vec![
+                (a, format!("{path}: {what}, with {}", units[b].label)),
+                (b, format!("{path}: {what}, with {}", units[a].label)),
+            ]
+        };
+        let mut found = found.borrow_mut();
+        for (unit, message) in pairs {
+            let messages = found.entry(unit).or_default();
+            if !messages.contains(&message) {
+                messages.push(message);
             }
         }
     };
+    let mut broken = Clashes::new();
 
     // Where files move to, to catch two files moving to one place.
-    let mut destinations: BTreeMap<&str, (usize, &str)> = BTreeMap::new();
+    let mut destinations: BTreeMap<&str, Vec<(usize, &str)>> = BTreeMap::new();
+    for path in &order {
+        for &(unit, to) in &files[path].moves {
+            destinations.entry(to).or_default().push((unit, path));
+        }
+    }
+    for (to, movers) in &destinations {
+        for (n, &(a, from)) in movers.iter().enumerate() {
+            for &(b, other) in &movers[n + 1..] {
+                if from != other {
+                    clash(a, b, to, "two files move to this path");
+                }
+            }
+            if let Some(file) = files.get(to) {
+                for &(creator, _) in &file.creates {
+                    clash(a, creator, to, "a file moves where the file is created");
+                }
+            }
+        }
+    }
+
     let mut planned = Vec::new();
     for path in order {
         let file = &files[path];
-        if let Some(&(first, text)) = file.creates.first() {
-            for &(unit, other) in &file.creates[1..] {
+        for (n, &(a, text)) in file.creates.iter().enumerate() {
+            for &(b, other) in &file.creates[n + 1..] {
                 if other != text {
-                    clash(first, unit, path, "the file is created with different text");
+                    clash(a, b, path, "the file is created with different text");
                 }
             }
-            if let Some(&(unit, _)) = destinations.get(path) {
-                clash(
-                    first,
-                    unit,
-                    path,
-                    "the file is created where another file moves",
-                );
-            }
         }
-        if let Some(&deleter) = file.deletes.first() {
+        for &deleter in &file.deletes {
             let others = file
                 .edits
                 .iter()
@@ -214,28 +232,16 @@ fn attempt(
                 clash(deleter, unit, path, "the file is deleted and changed");
             }
         }
-        if let Some(&(first, to)) = file.moves.first() {
-            for &(unit, other) in &file.moves[1..] {
+        for (n, &(a, to)) in file.moves.iter().enumerate() {
+            for &(b, other) in &file.moves[n + 1..] {
                 if other != to {
-                    clash(first, unit, path, "the file is moved to two places");
-                }
-            }
-            match destinations.get(to) {
-                Some(&(unit, from)) if from != path => {
-                    clash(first, unit, to, "two files move to this path")
-                }
-                _ => {
-                    destinations.insert(to, (first, path));
-                }
-            }
-            if let Some(files_to) = files.get(to) {
-                if let Some(&(unit, _)) = files_to.creates.first() {
-                    clash(first, unit, to, "a file moves where the file is created");
+                    clash(a, b, path, "the file is moved to two places");
                 }
             }
         }
 
-        // One strict splice, in the order of the callbacks' files.
+        // In the order of the callbacks' files: at one place, insertions
+        // before a replacement.
         let mut edits: Vec<&Placed<'_>> = file.edits.iter().collect();
         edits.sort_by_key(|placed| {
             (
@@ -244,36 +250,57 @@ fn attempt(
                 placed.unit,
             )
         });
-        let mut kept: Vec<&Placed<'_>> = Vec::new();
-        let mut done = 0;
         let text = base(path);
         let line = |at: usize| {
             text.as_deref().map_or(1, |text| {
                 text[..at.min(text.len())].matches('\n').count() + 1
             })
         };
+        let range = |edit: &Resolved| {
+            if edit.start == edit.end {
+                format!("{} (line {})", edit.start, line(edit.start))
+            } else {
+                format!("{}..{} (line {})", edit.start, edit.end, line(edit.start))
+            }
+        };
+        // Each edit against every later one it reaches into: sorted by
+        // start, the first that starts at or after its end ends the search.
+        for (n, a) in edits.iter().enumerate() {
+            for b in &edits[n + 1..] {
+                if b.edit.start >= a.edit.end {
+                    break;
+                }
+                let (x, y) = (a.edit, b.edit);
+                if (x.start, x.end, &x.text) == (y.start, y.end, &y.text) {
+                    continue;
+                }
+                let whole = |placed: &Placed<'_>| {
+                    !placed.check
+                        && placed.edit.start == 0
+                        && text.as_ref().is_some_and(|t| placed.edit.end == t.len())
+                };
+                let what = if whole(a) || whole(b) {
+                    "the whole file is written (file.write) and also edited".to_string()
+                } else {
+                    format!("edits overlap at {} and {}", range(x), range(y))
+                };
+                clash(a.unit, b.unit, path, &what);
+            }
+        }
+        // One splice; the same edit from two callbacks lands once.
+        let mut kept: Vec<&Placed<'_>> = Vec::new();
         for placed in edits {
             if let Some(last) = kept.last() {
                 let (a, b) = (last.edit, placed.edit);
                 if (a.start, a.end, &a.text) == (b.start, b.end, &b.text) {
                     continue;
                 }
-                if b.start < done {
-                    let what = if a.start == 0 && text.as_ref().is_some_and(|t| a.end == t.len()) {
-                        "the whole file is written (file.write) and also edited".to_string()
-                    } else {
-                        format!(
-                            "edits overlap at line {} and line {}",
-                            line(a.start),
-                            line(b.start)
-                        )
-                    };
-                    clash(last.unit, placed.unit, path, &what);
-                    continue;
-                }
             }
-            done = placed.edit.end;
             kept.push(placed);
+        }
+        if !found.borrow().is_empty() {
+            // The step fails these callbacks and merges again without them.
+            continue;
         }
 
         if file.creates.is_empty()
@@ -332,6 +359,23 @@ fn attempt(
             planned.push(plan);
         }
     }
+    let mut clashes: Clashes = found
+        .into_inner()
+        .into_iter()
+        .map(|(unit, messages)| {
+            let alone = messages
+                .iter()
+                .all(|m| m.ends_with("by this callback itself"));
+            let end = if alone {
+                "none of its changes were written"
+            } else if messages.len() == 1 {
+                "neither callback's changes were written"
+            } else {
+                "none of these callbacks' changes were written"
+            };
+            (unit, format!("{}; {end}", messages.join("; ")))
+        })
+        .collect();
     clashes.extend(broken);
     if clashes.is_empty() {
         Ok(planned)
@@ -432,7 +476,7 @@ mod tests {
         assert_eq!(merged.failed.keys().copied().collect::<Vec<_>>(), [0, 1]);
         assert!(
             merged.failed[&0]
-                .contains("x.ts: edits overlap at line 1 and line 1, with the callback for b.ts"),
+                .contains("x.ts: edits overlap at 6..7 (line 1) and 6..11 (line 1), with the callback for b.ts; neither callback's changes were written"),
             "{}",
             merged.failed[&0]
         );
@@ -544,5 +588,119 @@ mod tests {
         let merged = merge(&units, &base);
         assert_eq!(merged.failed.len(), 2, "{:?}", merged.planned);
         assert!(merged.failed[&0].contains("together make a syntax error"));
+    }
+    // Bug 2 from the tear tests (dev/2.3-tear-engine-tests): every clash
+    // counts, not only the one with the first or last change kept.
+
+    #[test]
+    fn a_callback_that_clashes_with_two_others_fails_all_three() {
+        // A and C make the same edit; B replaces the same text. A and C
+        // don't clash with each other, but each clashes with B.
+        let units = [
+            unit("the callback for c0.js", vec![edit("x.ts", 0, 12, "")]),
+            unit(
+                "the callback for c1.js",
+                vec![edit("x.ts", 0, 12, "let q;")],
+            ),
+            unit("the callback for c2.js", vec![edit("x.ts", 0, 12, "")]),
+        ];
+        let merged = merge(&units, &base);
+        assert_eq!(
+            merged.failed.keys().copied().collect::<Vec<_>>(),
+            [0, 1, 2],
+            "{:?}",
+            merged.failed
+        );
+        assert!(merged.planned.is_empty(), "{:?}", texts(&merged));
+        let b = &merged.failed[&1];
+        assert!(
+            b.contains("x.ts: edits overlap at 0..12 (line 1) and 0..12 (line 1), with the callback for c0.js")
+                && b.contains("with the callback for c2.js")
+                && b.ends_with("none of these callbacks' changes were written"),
+            "{b}"
+        );
+        assert!(merged.failed[&2].contains("with the callback for c1.js"));
+    }
+
+    #[test]
+    fn the_outcome_does_not_depend_on_which_file_comes_first() {
+        let a = || edit("x.ts", 0, 12, "");
+        let b = || edit("x.ts", 0, 12, "let q;");
+        for order in [[a(), b(), a()], [b(), a(), a()], [a(), a(), b()]] {
+            let units: Vec<Unit> = order
+                .into_iter()
+                .enumerate()
+                .map(|(i, change)| unit(&format!("c{i}"), vec![change]))
+                .collect();
+            let merged = merge(&units, &base);
+            assert_eq!(merged.failed.len(), 3, "{:?}", merged.failed);
+            assert!(merged.planned.is_empty());
+        }
+    }
+
+    #[test]
+    fn an_insertion_inside_a_later_callbacks_removal_fails_both() {
+        // tear's chain: c0 removes byte 0, c1 inserts at byte 1, c2 removes
+        // bytes 0..2. c1's insertion is inside c2's removal.
+        let units = [
+            unit("c0", vec![edit("x.ts", 0, 1, "")]),
+            unit("c1", vec![edit("x.ts", 1, 1, "q")]),
+            unit("c2", vec![edit("x.ts", 0, 2, "")]),
+        ];
+        let merged = merge(&units, &base);
+        assert_eq!(
+            merged.failed.keys().copied().collect::<Vec<_>>(),
+            [0, 1, 2],
+            "{:?}",
+            merged.failed
+        );
+        assert!(
+            merged.failed[&1].contains("edits overlap at 0..2 (line 1) and 1 (line 1), with c2"),
+            "{}",
+            merged.failed[&1]
+        );
+    }
+
+    #[test]
+    fn a_file_two_callbacks_delete_and_a_third_edits_fails_all_three() {
+        let delete = || Committed::Delete {
+            path: "x.ts".into(),
+        };
+        let units = [
+            unit("c0", vec![delete()]),
+            unit("c1", vec![delete()]),
+            unit("c2", vec![edit("x.ts", 0, 0, "q")]),
+        ];
+        let merged = merge(&units, &base);
+        assert_eq!(merged.failed.len(), 3, "{:?}", merged.failed);
+        assert!(merged.planned.is_empty());
+        assert!(merged.failed[&2].contains("with c0") && merged.failed[&2].contains("with c1"));
+    }
+
+    #[test]
+    fn moves_and_creates_are_checked_against_every_other_one() {
+        let mv = |from: &str, to: &str| Committed::Move {
+            from: from.into(),
+            to: to.into(),
+        };
+        let create = |text: &str| Committed::Create {
+            path: "new.ts".into(),
+            text: text.into(),
+        };
+        // Same file moved to one place twice is fine; to a second place
+        // clashes with both.
+        let units = [
+            unit("c0", vec![mv("x.ts", "y.ts")]),
+            unit("c1", vec![mv("x.ts", "y.ts")]),
+            unit("c2", vec![mv("x.ts", "z.ts")]),
+        ];
+        assert_eq!(merge(&units, &base).failed.len(), 3);
+        // Two creates with the same text, and a third with other text.
+        let units = [
+            unit("c0", vec![create("a")]),
+            unit("c1", vec![create("a")]),
+            unit("c2", vec![create("b")]),
+        ];
+        assert_eq!(merge(&units, &base).failed.len(), 3);
     }
 }

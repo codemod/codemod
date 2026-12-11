@@ -322,7 +322,7 @@ At the end of the step, every callback's commits are merged with what the callba
 
 - The same edit from two callbacks counts once, and so does the same new file with the same text.
 - Insertions at one point from several callbacks are all kept, in file order.
-- When two callbacks' changes clash (edits that overlap, a file one writes with `file.write()` while another edits it, a file deleted by one and edited by another, different text for one new file, or edits that parse alone but not together), both callbacks fail, naming the file and the other callback. Everything else is written.
+- When two callbacks' changes clash (edits that overlap, a file one writes with `file.write()` while another edits it, a file deleted by one and edited by another, different text for one new file, or edits that parse alone but not together), both callbacks fail, naming the file, the range and the other callback. Each change is checked against every other callback's, so a callback that clashes with two others names both, and which callbacks fail doesn't depend on file order. Everything else is written.
 
 With `concurrency`, callbacks of a batch run together and share their commits: when one of them fails, the others fail too and none of the batch's commits are kept. What is written doesn't depend on the order they finish in: when two of the batch's commits edit one place in a file, the batch runs again one callback at a time, so its commits merge in file order, as without `concurrency`. A clash in the reducer's commits fails the step. Shard functions and `dependencyGraph` callbacks can't commit.
 
