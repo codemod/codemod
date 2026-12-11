@@ -1,0 +1,22 @@
+{
+  "name": "setup-py-to-pyproject",
+  "version": "0.1.0",
+  "description": "Move setup.py and setup.cfg metadata to pyproject.toml (PEP 621)",
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/workflow.test.ts",
+    "validate": "codemod workflow validate -w src/workflow.ts",
+    "check-types": "tsc --noEmit && tsc --noEmit -p tests"
+  },
+  "dependencies": {
+    "codemod": "^2.2.1"
+  },
+  "devDependencies": {
+    "@types/node": "latest",
+    "typescript": "latest"
+  },
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=22.18"
+  }
+}

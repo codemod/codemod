@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tidy"
+version = "1.2.0"
+authors = [
+    { name = "Ada Lovelace", email = "ada@example.com" },
+    { name = "Grace Hopper", email = "grace@example.com" },
+]
+maintainers = [
+    { name = "Tidy team" },
+]
+keywords = [
+    "text",
+    "tidy",
+    "cleanup",
+]
+
+[project.urls]
+Homepage = "https://example.com/tidy"
+Source = "https://example.com/tidy/src"
+
+[tool.setuptools]
+packages = ["tidy"]
+include-package-data = false

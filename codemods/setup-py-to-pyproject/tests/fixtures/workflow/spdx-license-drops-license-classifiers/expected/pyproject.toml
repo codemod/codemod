@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=77.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tidy"
+version = "1.2.0"
+requires-python = ">=3.9"
+license = "MIT"
+classifiers = ["Programming Language :: Python :: 3"]
+
+[tool.setuptools]
+packages = ["tidy"]
+include-package-data = false

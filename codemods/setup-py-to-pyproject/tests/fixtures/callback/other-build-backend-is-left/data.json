@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "line": 1,
+        "rule": "pyproject.toml",
+        "skipped": "other-build-backend"
+      }
+    ],
+    "file": "setup.py"
+  }
+]

@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tidy"
+version = "1.2.0"
+
+[project.scripts]
+tidy = "tidy.cli:main"
+
+[project.gui-scripts]
+tidy-gui = "tidy.gui:run"
+
+[project.entry-points."flake8.extension"]
+TDY = "tidy.lint:Checker"
+
+[tool.setuptools]
+packages = ["tidy"]
+include-package-data = false

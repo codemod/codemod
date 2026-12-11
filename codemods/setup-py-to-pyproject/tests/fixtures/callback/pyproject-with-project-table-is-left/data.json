@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "line": 1,
+        "rule": "pyproject.toml",
+        "skipped": "pyproject-has-project-table"
+      }
+    ],
+    "file": "setup.py"
+  }
+]

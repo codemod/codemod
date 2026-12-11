@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "line": 5,
+        "rule": "setup.py",
+        "skipped": "setup-call-has-positional-or-unpacked-arguments"
+      }
+    ],
+    "file": "setup.py"
+  }
+]

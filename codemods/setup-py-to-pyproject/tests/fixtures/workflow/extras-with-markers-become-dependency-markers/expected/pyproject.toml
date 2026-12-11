@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tidy"
+version = "1.2.0"
+dependencies = [
+    "click>=8",
+    'tomli; python_version < "3.11"',
+]
+
+[project.optional-dependencies]
+yaml = [
+    "pyyaml",
+    'colorama; sys_platform == "win32"',
+]
+
+[tool.setuptools]
+packages = ["tidy"]
+include-package-data = false
