@@ -15,7 +15,7 @@ All notable changes to this project will be documented in this file.
 - *(semantic)* Python `dataflow().sources` includes possible local reassignments inside `if` branches, alongside a parameter or earlier binding.
 - *(semantic)* Python workspace definitions and references resolve absolute imports of packages under `src/` under the same name as relative imports.
 - *(semantic)* Rust `callGraph` includes function and method calls from declarative macro expansions, with the macro invocation as the call site.
-- *(semantic)* Rust `join` no longer matches a resolved name to an unresolved same-named capture (for example, a function in an inactive or orphaned module). Use `by: "text"` for name-only matching.
+- *(semantic)* Rust `join` no longer matches unresolved names by text (for example, functions in inactive or orphaned modules); literal keys still match by text. Use `by: "text"` for name-only matching.
 - *(semantic)* Rust `join` with `anchor: "function"` starts (or ends) at the `fn` or closure around the match; it used to return no edges.
 - *(semantic)* Python `definition` and `references` resolve instance methods on same-file class factory results (`s = Svc.make(1); s.run()`) when the class method directly returns `cls(...)` or `Self(...)`.
 - *(semantic)* Python `entryPoints` finds FastAPI routes on a router made from a workspace subclass of `APIRouter` (`class UserRouter(APIRouter)`, then `@router.get(...)`), through any depth of subclasses.

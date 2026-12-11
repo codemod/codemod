@@ -2226,14 +2226,17 @@ pub(crate) fn join_rjs<'js>(ctx: Ctx<'js>, spec: Object<'js>) -> Result<Lookup<'
                 candidates.extend(same.iter().map(|&i| all_ends[i]));
             }
         }
-        // A resolved Rust name must not cross into an unrelated declaration
-        // in an inactive module or a file outside the crate. Other languages
-        // and 2.1 packages retain their existing one-sided text fallback.
+        // A Rust name must not cross into an unrelated declaration, even
+        // if both are in inactive modules. Literal keys can still join on
+        // text; other languages and 2.1 packages keep the old fallback.
+        let rust_literal = rust_requires_both_unresolved && capture.kind()?.ends_with("_literal");
         for (end, end_capture) in targets.get(&text).unwrap_or(&no_ends) {
             let joined = match &by {
                 By::Text => true,
                 By::Resolve(_) if rust_requires_both_unresolved => {
-                    from_declaration.is_none()
+                    rust_literal
+                        && end_capture.kind()?.ends_with("_literal")
+                        && from_declaration.is_none()
                         && by.resolve(&ctx, end_capture, &mut resolved)?.is_none()
                 }
                 By::Resolve(_) => {
