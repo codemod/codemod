@@ -58,6 +58,11 @@ import { callGraph, dataflow, mutations, symbols } from "codemod/semantic";
   `codemod workflow upgrade` moves the imports and rewrites the method calls.
 </Note>
 
+## What's improved in 2.2.2
+
+- **Python:** `entryPoints` finds FastAPI routes on routers created from workspace subclasses of `APIRouter`, including indirect subclasses. `symbols().definition` and `symbols().references` resolve the attribute in `service.run` or `service.run()`, rather than the receiver. In 2.1 compatibility mode, `node.definition()` is unchanged.
+- **Rust:** `callGraph` sees calls inside macro arguments. `symbols().references` follows chained `use` and `pub use` aliases across files. `entryPoints` lists public re-exports from private modules using the shortest public path. `join` with `anchor: "function"` finds the surrounding function or closure.
+
 ## When to enable it
 
 Pattern matching alone is not enough when **symbol origin** matters. In a `workflow.ts` `forEachFile` callback (or a legacy YAML `js-ast-grep` step), call `symbols(lang)` on roots made with `parse(file)`: the lookups see the whole target, and run only when you ask. Check symbol origin before you ship if any of these are true:

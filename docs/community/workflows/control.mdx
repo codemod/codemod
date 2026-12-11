@@ -75,6 +75,8 @@ An interrupted-step question comes before `run_started`. Answer `"approve"` to r
 
 ## How a run ends
 
+Press Ctrl-C during a workflow run to stop it cleanly. A saved run pauses and can be resumed with `npx codemod workflow resume --id <ID>`. Dry runs are not saved.
+
 | Status | How | Resume |
 | --- | --- | --- |
 | `succeeded` | | nothing left to run |

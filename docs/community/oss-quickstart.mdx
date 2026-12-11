@@ -23,7 +23,9 @@ Start by installing Codemod Master Skill and Codemod MCP for your preferred codi
 npx codemod ai
 ```
 
-This is the main setup path for Codemod's AI-native CLI. It installs Codemod Master Skill and Codemod MCP so your agent can use Codemod CLI with built-in best practices for building, running, testing, and publishing codemods.
+Setup installs the `codemod` skill. Where supported, it adds the remote MCP server at `https://app.codemod.com/api/v1/mcp` to your agent's existing config and sets up update hooks. Project hooks check for skill updates using `npx -y codemod@latest`.
+
+Add the optional `sdk-migration` skill at the prompt or with `--sdk-migration`. If setup finds a broken existing Codemod skill it did not write, it warns and continues. Restart or reload your agent after setup. See the [`codemod ai` reference](/community/cli/reference#codemod-ai) for agent-specific details.
 
 ## 2. Scaffold and build your codemod
 
