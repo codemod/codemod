@@ -32,6 +32,15 @@ use std::sync::Arc;
 /// Most steps or call-graph entries one query returns.
 const RESULT_LIMIT: usize = 50_000;
 
+/// A target visible to `callers` but not an executable callee, such as the
+/// signature implemented by a method at a call site.
+pub struct CallerAlias {
+    pub call_index: u32,
+    pub target_path: PathBuf,
+    pub target_function: u32,
+    pub via: CallEdgeKind,
+}
+
 /// What the queries need from an analyzer.
 pub trait FlowHost: Sync {
     /// The path files are cached under.
@@ -129,6 +138,11 @@ pub trait FlowHost: Sync {
         _call: &CallFact,
     ) -> Option<Vec<(PathBuf, u32, CallEdgeKind)>> {
         None
+    }
+    /// Additional targets to index for `callers` in this file, not for forward
+    /// call resolution or interprocedural data flow.
+    fn caller_aliases(&self, _path: &Path) -> Vec<CallerAlias> {
+        Vec::new()
     }
     /// Why the function at index `function` of `path` is called from outside
     /// the workspace's code: its package exports it, or a rule on the
@@ -3521,6 +3535,7 @@ pub struct CallerIndex {
     /// By called function (file id, function index): calling file id, call
     /// index, how.
     calls_of: FxHashMap<(u32, u32), Vec<CallSiteRef>>,
+    caller_aliases: FxHashMap<(u32, u32), Vec<CallSiteRef>>,
     /// Files by id: the workspace files in path order, then files only
     /// called into.
     paths: Vec<PathBuf>,
@@ -3548,6 +3563,7 @@ impl CallerIndex {
             sites: HashMap::new(),
             contents: HashMap::new(),
             calls_of: FxHashMap::default(),
+            caller_aliases: FxHashMap::default(),
             paths: Vec::new(),
             file_ids: HashMap::new(),
             unresolved_members: HashMap::new(),
@@ -3571,13 +3587,14 @@ impl CallerIndex {
                 };
                 let (calls, unresolved) = receiver::lexical(|| file_calls(host, &file, &flow));
                 let sites = FileSites::of(&flow);
-                Some((file, sites, content, calls, unresolved))
+                let aliases = host.caller_aliases(&file);
+                Some((file, sites, content, calls, unresolved, aliases))
             })
             .collect();
         for (file, ..) in &contributions {
             index.file_id(file);
         }
-        for (file, sites, content, calls, unresolved) in contributions {
+        for (file, sites, content, calls, unresolved, aliases) in contributions {
             let file_id = index.file_ids[&file];
             for (name, call_index) in unresolved {
                 index
@@ -3596,6 +3613,14 @@ impl CallerIndex {
                     .entry((target_file, target))
                     .or_default()
                     .push((file_id, call_index, via));
+            }
+            for alias in aliases {
+                let target_file = index.file_id(&alias.target_path);
+                index
+                    .caller_aliases
+                    .entry((target_file, alias.target_function))
+                    .or_default()
+                    .push((file_id, alias.call_index, alias.via));
             }
             index.sites.insert(file.clone(), sites);
             index.contents.insert(file, content);
@@ -3643,6 +3668,14 @@ impl CallerIndex {
             }
         }
         out
+    }
+
+    fn alias_calls_to(&self, key: &FunctionKey) -> &[CallSiteRef] {
+        self.file_ids
+            .get(&key.0)
+            .zip(key.1)
+            .and_then(|(file, function)| self.caller_aliases.get(&(*file, function)))
+            .map_or(&[], Vec::as_slice)
     }
 
     fn resolve_typed(&self, host: &dyn FlowHost, name: &Name) {
@@ -3939,7 +3972,11 @@ fn callers(
         if options.max_depth.is_some_and(|max| depth >= max) {
             continue;
         }
-        for (file_id, call_index, via) in index.calls_to(host, &key).iter() {
+        for (file_id, call_index, via) in index
+            .calls_to(host, &key)
+            .iter()
+            .chain(index.alias_calls_to(&key))
+        {
             if !reported.insert((*file_id, *call_index)) {
                 continue;
             }

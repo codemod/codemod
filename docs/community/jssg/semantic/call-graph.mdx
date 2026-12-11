@@ -11,6 +11,10 @@ One edge per call. `node` is the calling function (or the call, for module top-l
 is the call to edit, and `via` says why the edge exists. Callers in other files need workspace
 analysis, which importing `callGraph` turns on.
 
+In Rust, asking for callers of a required trait method (a signature without a body) includes
+calls through any implementation of that method, marked `via: "type"`. Asking for callees at
+those call sites still points to the possible implementation bodies.
+
 ```ts
 // loadConfig() becomes async: await every call and make every caller async, across files.
 // A function handed to unknown code (names.map(getSetting)) gets a TODO and is not followed.
