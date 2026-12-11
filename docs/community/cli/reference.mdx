@@ -383,6 +383,14 @@ Package runs use the 2.0 engine by default. `codemod run --v1 <package>` (or `CO
   Open a report of the run in the browser when it finishes.
 </ResponseField>
 
+<ResponseField name="--share" type="boolean">
+  Share a report of the run on app.codemod.com without opening the browser, and print its link. Needs `codemod login`. Anyone with the link can see the report. A failed upload is reported but doesn't change the run's exit code.
+</ResponseField>
+
+<ResponseField name="--share-code / --no-share-code" type="boolean">
+  Whether the shared report includes code changes (default: included). With them, each file's diff shows on the shared page, as in the local report: diffs of `.env`, key and credential files are withheld, credential-like environment variables are redacted, and diff text is cut at 256 KiB per file and 4 MiB in all, with a note. `--no-share-code` shares file paths and line counts only. The report's **Share** dialog has the same choice as **Include code changes**.
+</ResponseField>
+
 <ResponseField name="--allow-dirty" type="boolean">
   Let the run change a target that has uncommitted changes, or that is not in a git repository. Without it, the run checks just before it first changes the target: before a step writes, renames or deletes a file, and before a `shell` or `agent` step, a `workflow.yaml` `install-skill` step, or a git step with `--managed-git`. A step that writes, renames or deletes files only checks those files: uncommitted changes elsewhere, such as the untracked `package-lock.json` an `npm install` leaves, don't stop it. A `shell` or `agent` step may change any file, so any uncommitted change stops it. An interactive run asks; an unattended one fails that step, names the changed files, and writes nothing. A run that only reads (a check or a report) is never stopped by uncommitted changes. Dry runs are not checked. `workflow resume` checks only a run that stopped before it first wrote (the changes a run made itself don't count); `workflow resume --allow-dirty` skips that.
 </ResponseField>
@@ -869,6 +877,14 @@ npx codemod jssg run <codemod_file> --language <LANG> [--target <PATH>] [options
 
 <ResponseField name="--report" type="boolean">
   Open a report of the run in the browser when it finishes.
+</ResponseField>
+
+<ResponseField name="--share" type="boolean">
+  Share a report of the run on app.codemod.com without opening the browser, and print its link. Needs `codemod login`. Anyone with the link can see the report. A failed upload is reported but doesn't change the run's exit code.
+</ResponseField>
+
+<ResponseField name="--share-code / --no-share-code" type="boolean">
+  Whether the shared report includes code changes (default: included). With them, each file's diff shows on the shared page, as in the local report: diffs of `.env`, key and credential files are withheld, credential-like environment variables are redacted, and diff text is cut at 256 KiB per file and 4 MiB in all, with a note. `--no-share-code` shares file paths and line counts only. The report's **Share** dialog has the same choice as **Include code changes**.
 </ResponseField>
 
 **`jssg bundle`**

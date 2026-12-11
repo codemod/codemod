@@ -33,6 +33,8 @@ export function ShareButton({ report: _report }: ShareButtonProps) {
 
   const [open, setOpen] = useState(false);
   const [level, setLevel] = useState<ShareLevel>(defaultLevel);
+  const [includeCode, setIncludeCode] = useState(true);
+  const sharesCode = level === "withFiles" && includeCode;
   const [state, setState] = useState<"idle" | "publishing" | "published" | "error">("idle");
   const [errorMsg, setErrorMsg] = useState("");
   const [shareUrl, setShareUrl] = useState("");
@@ -48,6 +50,14 @@ export function ShareButton({ report: _report }: ShareButtonProps) {
       : []),
     { label: "Metrics only", value: "metricsOnly" as ShareLevel },
   ];
+
+  function resetPublished() {
+    if (state === "published") {
+      setState("idle");
+      setShareUrl("");
+      setCopied(false);
+    }
+  }
 
   async function fetchAuthStatus() {
     setAuthState("checking");
@@ -92,7 +102,7 @@ export function ShareButton({ report: _report }: ShareButtonProps) {
     setState("publishing");
     setErrorMsg("");
     try {
-      const resp = await apiPost("/api/share", { level });
+      const resp = await apiPost("/api/share", { level, includeCode: sharesCode });
       if (!resp.ok) {
         const data = await resp.json().catch(() => ({}));
         if (resp.status === 401) setAuthState("unauthenticated");
@@ -180,11 +190,7 @@ export function ShareButton({ report: _report }: ShareButtonProps) {
                     onValueChange={(v: ShareLevel) => {
                       if (v === level) return;
                       setLevel(v);
-                      if (state === "published") {
-                        setState("idle");
-                        setShareUrl("");
-                        setCopied(false);
-                      }
+                      resetPublished();
                     }}
                   >
                     <SelectTrigger className="h-11 w-full rounded-lg border-border bg-background">
@@ -199,6 +205,29 @@ export function ShareButton({ report: _report }: ShareButtonProps) {
                     </SelectContent>
                   </Select>
                 </div>
+
+                {level === "withFiles" && (
+                  <label className="mb-4 flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-background p-3">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5 size-4 accent-primary"
+                      checked={includeCode}
+                      onChange={(e) => {
+                        setIncludeCode(e.currentTarget.checked);
+                        resetPublished();
+                      }}
+                    />
+                    <span>
+                      <span className="block text-sm font-medium text-foreground">
+                        Include code changes
+                      </span>
+                      <span className="block text-xs text-muted-foreground">
+                        Show each file's diff on the shared page. Environment and key files are
+                        never included.
+                      </span>
+                    </span>
+                  </label>
+                )}
 
                 {state === "published" && shareUrl && (
                   <div className="mb-4">
@@ -225,7 +254,9 @@ export function ShareButton({ report: _report }: ShareButtonProps) {
 
                 <div className="mb-4 border-t border-border/60 pt-4">
                   <p className="text-sm text-muted-foreground">
-                    Sharing uploads stats and results to Codemod servers. No source code is stored.
+                    {sharesCode
+                      ? "Sharing uploads stats, file paths and code changes to Codemod servers. Anyone with the link can see them."
+                      : "Sharing uploads stats and results to Codemod servers. No source code is stored."}
                   </p>
                 </div>
 

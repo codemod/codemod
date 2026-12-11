@@ -115,6 +115,9 @@ pub struct Command {
     #[arg(long)]
     report: bool,
 
+    #[command(flatten)]
+    share: crate::utils::report_prompt::ShareFlags,
+
     /// Write provider-reported nested LLM usage JSON to this path
     #[arg(long, value_name = "PATH")]
     llm_usage_output: Option<PathBuf>,
@@ -490,11 +493,10 @@ pub async fn handler(
         }
     }
 
-    if crate::utils::report_prompt::should_show_report(
-        args.report,
-        flags.no_interactive,
-        files_modified,
-    ) {
+    let show_report =
+        args.share
+            .should_show_report(args.report, flags.no_interactive, files_modified);
+    if show_report || args.share.share {
         let report = ExecutionReport::build(
             args.package.clone(),
             Some(resolved_package.version.clone()),
@@ -514,7 +516,7 @@ pub async fn handler(
             ),
         ));
 
-        crate::report_server::serve_report(report).await?;
+        crate::utils::report_prompt::share_and_show(report, &args.share, show_report).await?;
     }
 
     // Some files failed: exit code 2, after the summary.
