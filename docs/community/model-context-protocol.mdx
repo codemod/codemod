@@ -28,7 +28,7 @@ Codemod MCP (Model Context Protocol) provides AI assistants with tools for code 
 Run the bootstrap command from anywhere:
 
 ```bash
-npx codemod@next ai
+npx codemod ai
 ```
 
 This is the main setup path for the AI-native CLI experience. It installs Codemod Master Skill and Codemod MCP for your coding agent so it can use Codemod CLI with built-in best practices for building, running, testing, and publishing codemods.
@@ -44,13 +44,13 @@ This is the main setup path for the AI-native CLI experience. It installs Codemo
     "mcpServers": {
       "codemod": {
         "command": "npx",
-        "args": ["codemod@next", "mcp"]
+        "args": ["codemod", "mcp"]
       }
     }
   }
   ```
 
-  `npx codemod@next ai` writes this entry for you, pinned to the version that ran it.
+  `npx codemod ai` writes this entry for you, pinned to the version that ran it.
 
   For Cursor IDE:
   - Open Cursor Settings
@@ -90,10 +90,10 @@ For codemod authoring, start by reading `codemod-creation-workflow-instructions`
 
 Follow the Performant codemods section inside `jssg-gotchas`: avoid per-file full-repo walks and time a no-op against the real package on the same entry path. To count edits, [return `{ edit, data }`](/community/jssg/metrics) with an entry per real edit and a field such as `kind` so the workflow can group by variant. Snapshot `data.json` for standalone JSSG fixtures that produce data. For read-only mining, return `{ edit: null, data }`.
 
-If registry discovery does not find an appropriate package, scaffold one with `npx codemod@next init`. For a non-interactive workflow package, supply the project type and metadata explicitly; the CLI does not infer the author from your login:
+If registry discovery does not find an appropriate package, scaffold one with `npx codemod init`. For a non-interactive workflow package, supply the project type and metadata explicitly; the CLI does not infer the author from your login:
 
 ```bash
-npx codemod@next init my-codemod --no-interactive --project-type ast-grep-js \
+npx codemod init my-codemod --no-interactive --project-type ast-grep-js \
   --description "Describe your migration" --author "Your Name" \
   --license MIT --language typescript --package-manager npm
 ```
@@ -142,7 +142,7 @@ Codemod AI and MCP can submit short anonymous platform feedback when the user ha
 After the user consents, submit categorized feedback with:
 
 ```bash
-npx codemod@next ai feedback --category <category> --message <message>
+npx codemod ai feedback --category <category> --message <message>
 ```
 
 Use short, thematic feedback only. Recommended categories are:
