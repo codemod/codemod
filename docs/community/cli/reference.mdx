@@ -377,6 +377,14 @@ Package runs use the 2.0 engine by default. `codemod run --v1 <package>` (or `CO
   Open a report of the run in the browser when it finishes.
 </ResponseField>
 
+<ResponseField name="--share" type="boolean">
+  Share a report of the run on app.codemod.com without opening the browser, and print its link. Needs `codemod login`. Anyone with the link can see the report. A failed upload is reported but doesn't change the run's exit code.
+</ResponseField>
+
+<ResponseField name="--share-code / --no-share-code" type="boolean">
+  Whether the shared report includes code changes (default: included). With them, each file's diff shows on the shared page, as in the local report: diffs of `.env`, key and credential files are withheld, credential-like environment variables are redacted, and diff text is cut at 256 KiB per file and 4 MiB in all, with a note. `--no-share-code` shares file paths and line counts only. The report's **Share** dialog has the same choice as **Include code changes**.
+</ResponseField>
+
 <ResponseField name="--allow-dirty" type="boolean">
   Let the run change a target that has uncommitted changes, or that is not in a git repository. Without it, the run checks just before it first changes the target: before a step writes, renames or deletes a file, and before a `shell` or `agent` step, a `workflow.yaml` `install-skill` step, or a git step with `--managed-git`. A step that writes, renames or deletes files only checks those files: uncommitted changes elsewhere, such as the untracked `package-lock.json` an `npm install` leaves, don't stop it. A `shell` or `agent` step may change any file, so any uncommitted change stops it. An interactive run asks; an unattended one fails that step, names the changed files, and writes nothing. A run that only reads (a check or a report) is never stopped by uncommitted changes. Dry runs are not checked. `workflow resume` checks only a run that stopped before it first wrote (the changes a run made itself don't count); `workflow resume --allow-dirty` skips that.
 </ResponseField>
@@ -517,6 +525,24 @@ A run is unattended when you pass `--no-interactive`, when there is no terminal 
 
   The CLI creates parent directories as needed and overwrites the file with the current run's data.
 </ResponseField>
+
+#### Share a run report
+
+After `codemod login`, use `--share` with `codemod run`, `codemod workflow run`, or `codemod jssg run` to upload the report and print a link on stderr. Add `--report` if you also want to open the local report.
+
+```bash
+npx codemod workflow run -w workflow.ts --share --no-share-code
+```
+
+`--share-code` explicitly enables diffs, which are included by default. Use `--no-share-code` to leave them out. If you pass both flags, the last one wins. Neither flag starts an upload on its own or changes the setting in the local report's **Share** dialog.
+
+To share from the local report instead, open **Share**. With **Metrics + Stats** selected, **Include code changes** is checked by default. Clear it to keep file paths and line counts but leave out code and the step-by-step breakdown. Select **Metrics only** to omit the file list altogether. Then select **Publish & copy link**.
+
+<Warning>
+Anyone with the link can see the report, including its code changes if you include them. Redaction does not catch every secret. If you can't share a diff publicly, clear **Include code changes** or use `--no-share-code`.
+</Warning>
+
+The upload leaves out the local target directory. When you include code, it keeps the diffs and step groups but redacts known credential-like environment variable values from the diff text. It withholds diffs for recognized sensitive file names such as `.env`, `.env.local`, `.npmrc`, and `credentials.json`, and for key and keystore files. Paths and line counts still appear for those files. The limit is 256 KiB per diff and 4 MiB of diff text across the report, including the step groups. The report notes where it truncates or omits diff text.
 
 #### Exit codes
 
@@ -863,6 +889,14 @@ npx codemod jssg run <codemod_file> --language <LANG> [--target <PATH>] [options
 
 <ResponseField name="--report" type="boolean">
   Open a report of the run in the browser when it finishes.
+</ResponseField>
+
+<ResponseField name="--share" type="boolean">
+  Share a report of the run on app.codemod.com without opening the browser, and print its link. Needs `codemod login`. Anyone with the link can see the report. A failed upload is reported but doesn't change the run's exit code.
+</ResponseField>
+
+<ResponseField name="--share-code / --no-share-code" type="boolean">
+  Whether the shared report includes code changes (default: included). With them, each file's diff shows on the shared page, as in the local report: diffs of `.env`, key and credential files are withheld, credential-like environment variables are redacted, and diff text is cut at 256 KiB per file and 4 MiB in all, with a note. `--no-share-code` shares file paths and line counts only. The report's **Share** dialog has the same choice as **Include code changes**.
 </ResponseField>
 
 **`jssg bundle`**
@@ -1263,11 +1297,11 @@ npx codemod unpublish <PACKAGE> [options]
 Search for packages in the registry.
 
 ```bash
-npx codemod search [OPTIONS] [QUERY]
+npx codemod search [OPTIONS] [QUERY]...
 ```
 
-<ResponseField name="[QUERY]" type="string">
-  Search query
+<ResponseField name="[QUERY]..." type="string">
+  Search query. Several words are one query: `codemod search legacy logger` searches for "legacy logger". Connection errors, timeouts and 5xx answers are retried three times, as for package downloads.
 </ResponseField>
 
 <ResponseField name="--language <LANGUAGE>" type="string">
@@ -1301,6 +1335,8 @@ npx codemod search [OPTIONS] [QUERY]
 <ResponseField name="--format <FORMAT>" type="string">
   Output format (default: table). Possible values: table, json, yaml
 </ResponseField>
+
+Each search attempt allows 10 seconds to connect and 30 seconds for the whole request. Retries wait 0.5, 1, then 2 seconds (up to four attempts total). HTTP 4xx responses are not retried.
 
 <Accordion title="Examples">
   Search for codemods related to React:

@@ -32,9 +32,13 @@ To turn a `workflow.yaml` package into `workflow.ts`, run `npx codemod workflow 
 Dates are the npm publish dates (UTC). Each release is also on [GitHub](https://github.com/codemod/codemod/releases).
 
 <Update label="2.2.2" description="Not published yet">
+In this release: [share run reports](/community/cli/reference#share-a-run-report), [search the registry with several words](/community/cli/reference#codemod-search), and run [multi-step Rust analysis](/community/jssg/semantic/overview#rust) without reloading an unchanged workspace at every step.
+
 **New**
 
 - **Official packages run without the scope.** `npx codemod pqc-audit` runs `@codemod/pqc-audit`. A name without a scope looks in `@codemod` first and falls back to the unscoped package only when there is no `@codemod` one, so another publisher can't take an official package's short name. `@codemod/pqc-audit` still works, and so do local paths (`./my-codemod`), which never go to the registry. This also applies to `codemod run` and to `codemod` steps in a workflow. Run output shows the short name; logs, JSON output and telemetry keep the full one. `codemod cache clear pqc-audit` clears the cached `@codemod/pqc-audit` the same way, and the unscoped package only when no `@codemod` one is cached.
+- **Report sharing can include diffs.** Use `--share` to publish from the terminal, or **Share** in the local report. Anyone with the link can see included code changes. Use `--no-share-code` or clear **Include code changes** to publish without them.
+- **Multi-step Rust workflows load less.** Later steps can reuse rust-analyzer's workspace while picking up edits made by earlier steps, with no workflow changes.
 
 **Fixes**
 
