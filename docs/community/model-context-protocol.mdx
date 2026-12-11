@@ -31,10 +31,10 @@ Run the bootstrap command from anywhere:
 npx codemod ai
 ```
 
-This is the main setup path for the AI-native CLI experience. It installs Codemod Master Skill and Codemod MCP for your coding agent so it can use Codemod CLI with built-in best practices for building, running, testing, and publishing codemods.
+This is the main setup path for the AI-native CLI experience. It installs Codemod Master Skill for your coding agent and adds Codemod's hosted MCP server (`https://app.codemod.com/api/v1/mcp`, see [Codemod MCP](/enterprise/codemod-mcp)), so the agent can use Codemod CLI with built-in best practices for building, running, testing, and publishing codemods. Your agent asks you to sign in the first time it connects. See the [CLI reference](/community/cli/reference) for the files it writes per agent.
 
-<Accordion title="Manual MCP setup">
-  If you prefer to configure MCP yourself:
+<Accordion title="Run the MCP server locally">
+  `npx codemod ai` points your agent at the hosted server. To run the Codemod MCP server on your machine instead, add it yourself:
 
   - Open your IDE MCP settings.
   - Add the following MCP server entry:
@@ -50,7 +50,7 @@ This is the main setup path for the AI-native CLI experience. It installs Codemo
   }
   ```
 
-  `npx codemod ai` writes this entry for you, pinned to the version that ran it.
+  `npx codemod ai` leaves a `codemod` entry like this one as it is.
 
   For Cursor IDE:
   - Open Cursor Settings
