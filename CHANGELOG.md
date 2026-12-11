@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [2.2.2] - Unreleased
 
+- *(semantic)* TypeScript maps package build outputs to sources using `rootDir` and `outDir` in `tsconfig.json` or `tsconfig.dist.json`.
+
 - *(semantic)* TypeScript `entryPoints` follows `export * from` through package barrels, skipping ambiguous names and default exports that aren't explicitly forwarded.
 
 - *(semantic)* Python `entryPoints` recognizes Flask routes when the framework is defined in the workspace, as well as when it's installed.

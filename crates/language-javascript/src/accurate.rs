@@ -9,7 +9,7 @@ use crate::flow_query::{self, CallerIndexSlot, FlowHost};
 use crate::oxc_adapter::{analyze, find_symbol_at_range};
 use crate::ts_api::{self, TsDecl, TsTypes};
 use crate::vfs_fs::VfsFileSystem;
-use crate::workspace_packages::{self, WorkspacePackages};
+use crate::workspace_packages::{self, normalize_lexically, BuildLayout, WorkspacePackages};
 use language_core::{
     filesystem, ByteRange, CallGraphOptions, CallGraphResult, DefinitionKind, DefinitionOptions,
     DefinitionResult, EntryPoint, EntryPointRule, FileReferences, FlowOptions, FlowResult,
@@ -188,6 +188,7 @@ pub struct AccurateAnalyzer {
     /// Workspace packages by name, read on the first bare specifier the
     /// resolver cannot find (no `node_modules`, or an unbuilt `dist/`).
     workspace_packages: RwLock<Option<Arc<WorkspacePackages>>>,
+    build_layouts: RwLock<HashMap<PathBuf, BuildLayout>>,
     /// `resolve_import` answers by (importing directory, specifier, name). Emptied
     /// whenever a file gets new content, since exports may have moved.
     import_targets: RwLock<HashMap<ImportKey, Option<(PathBuf, ByteRange)>>>,
@@ -265,6 +266,7 @@ impl AccurateAnalyzer {
             canonical_paths: RwLock::new(HashMap::new()),
             unreadable_files: RwLock::new(HashSet::new()),
             workspace_packages: RwLock::new(None),
+            build_layouts: RwLock::new(HashMap::new()),
             import_targets: RwLock::new(HashMap::new()),
             module_paths: RwLock::new(HashMap::new()),
             types: std::sync::OnceLock::new(),
@@ -603,7 +605,8 @@ impl AccurateAnalyzer {
         let packages = self.workspace_packages();
         let (dir, subpath) = packages.find(specifier)?;
         let read = |path: &Path| self.read_file(path).ok();
-        workspace_packages::entry_candidates(dir, subpath, &read)
+        let layout = self.build_layout(dir);
+        workspace_packages::entry_candidates(dir, subpath, &read, layout.as_ref())
             .into_iter()
             .find_map(|candidate| {
                 self.resolver
@@ -611,6 +614,20 @@ impl AccurateAnalyzer {
                     .ok()
                     .map(|resolution| resolution.into_path_buf())
             })
+    }
+
+    fn build_layout(&self, dir: &Path) -> Option<BuildLayout> {
+        if self.resolver.is_2_1_compatible() {
+            return None;
+        }
+        if let Some(layout) = self.build_layouts.read().get(dir) {
+            return Some(layout.clone());
+        }
+        let layout = BuildLayout::read(dir, &|path| self.read_file(path).ok());
+        self.build_layouts
+            .write()
+            .insert(dir.to_path_buf(), layout.clone());
+        Some(layout)
     }
 
     fn workspace_packages(&self) -> Arc<WorkspacePackages> {
@@ -1499,7 +1516,19 @@ impl AccurateAnalyzer {
             let path = path.to_string_lossy().replace('\\', "/");
             forms.contains(&path)
         });
-        if declared && package.exports.is_none() {
+        let layout = self.build_layout(&package.dir);
+        let matches_source = |target| {
+            workspace_packages::source_of_build_target(&package.dir, target, layout.as_ref())
+                .is_some_and(|source| {
+                    let path = normalize_lexically(&package.dir.join(source));
+                    forms.contains(&path.to_string_lossy().replace('\\', "/"))
+                })
+        };
+        if package.exports.is_none()
+            && (declared
+                || (layout.is_some()
+                    && package.entries.iter().any(|target| matches_source(target))))
+        {
             out.push(name.clone());
         }
         // An `exports` entry pointing at build output (`./dist/index.js`)
@@ -1509,11 +1538,7 @@ impl AccurateAnalyzer {
             if target.contains('*') {
                 continue;
             }
-            let Some(source) = workspace_packages::source_of_build_target(target) else {
-                continue;
-            };
-            let path = normalize_lexically(&package.dir.join(source));
-            if forms.contains(&path.to_string_lossy().replace('\\', "/")) {
+            if matches_source(target) {
                 out.push(format!("{name}{subpath}"));
             }
         }
@@ -1847,6 +1872,7 @@ impl AccurateAnalyzer {
         self.import_targets.write().clear();
         self.module_paths.write().clear();
         *self.workspace_packages.write() = None;
+        self.build_layouts.write().clear();
     }
 
     /// The type of the expression or declaration name at exactly this
@@ -2138,6 +2164,7 @@ impl AccurateAnalyzer {
             None => targets.extend(package.entries.iter().map(String::as_str)),
         }
         let manifest = package.dir.join("package.json");
+        let layout = self.build_layout(&package.dir);
         let mut modules: Vec<PathBuf> = targets
             .iter()
             .filter(|target| !target.contains('*') && !target.ends_with(".d.ts"))
@@ -2145,7 +2172,11 @@ impl AccurateAnalyzer {
                 let relative = format!("./{}", target.trim_start_matches("./"));
                 self.resolve_module_path(&manifest, &relative).or_else(|| {
                     // Build output not built yet: its source.
-                    let source = workspace_packages::source_of_build_target(target)?;
+                    let source = workspace_packages::source_of_build_target(
+                        &package.dir,
+                        target,
+                        layout.as_ref(),
+                    )?;
                     self.resolve_module_path(&manifest, &format!("./{source}"))
                 })
             })
@@ -2844,22 +2875,6 @@ fn side_effect_imports(content: &str) -> Vec<(ByteRange, String)> {
             }
         }
         offset += line.len();
-    }
-    out
-}
-
-/// `a/./b/../c` as `a/c`, without touching the filesystem (a `paths` or
-/// `exports` pattern holds a `*` and does not exist on disk).
-fn normalize_lexically(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for component in path.components() {
-        match component {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other),
-        }
     }
     out
 }
@@ -4131,6 +4146,43 @@ console.log(x);
         let mut compat = AccurateAnalyzer::new(dir.path().to_path_buf());
         compat.use_2_1_resolution();
         assert_eq!(export_entries(&compat), ["impl.ts:export:pkg#picked"]);
+    }
+
+    #[test]
+    fn package_entry_points_map_tsconfig_output_to_source() {
+        let dir = TempDir::new().unwrap();
+        fs::create_dir(dir.path().join("source")).unwrap();
+        fs::write(
+            dir.path().join("package.json"),
+            r#"{ "name": "pkg", "exports": "./distribution/index.js" }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("source/index.ts"),
+            "export function fromSource() {}",
+        )
+        .unwrap();
+        for config in ["tsconfig.json", "tsconfig.dist.json"] {
+            let path = dir.path().join(config);
+            fs::write(
+                &path,
+                r#"{
+                    // Build options can live in the distribution config.
+                    "compilerOptions": { "rootDir": "./source", "outDir": "./distribution", },
+                }"#,
+            )
+            .unwrap();
+            let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+            assert_eq!(
+                export_entries(&analyzer),
+                ["index.ts:export:pkg#fromSource"]
+            );
+
+            let mut compat = AccurateAnalyzer::new(dir.path().to_path_buf());
+            compat.use_2_1_resolution();
+            assert!(export_entries(&compat).is_empty());
+            fs::remove_file(path).unwrap();
+        }
     }
 
     fn entry_names(result: &CallGraphResult) -> Vec<String> {
