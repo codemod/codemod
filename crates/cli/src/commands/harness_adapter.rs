@@ -196,6 +196,10 @@ impl InstallScope {
 pub struct InstallRequest {
     pub scope: InstallScope,
     pub force: bool,
+    /// Replace a `codemod` MCP entry that isn't Codemod's hosted one. Only an
+    /// explicit `--force` sets this: accepting the skill overwrite prompt
+    /// doesn't, and neither does the update check.
+    pub replace_mcp_entry: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1309,9 +1313,26 @@ fn upsert_claude_session_start_periodic_hook(
     settings_path: &Path,
     runner_path: &Path,
 ) -> AdapterResult<bool> {
-    upsert_claude_session_start_hook_command(settings_path, &runner_path.to_string_lossy(), |_| {
-        false
-    })
+    let unquoted = runner_path.to_string_lossy().to_string();
+    upsert_claude_session_start_hook_command(
+        settings_path,
+        &shell_quote_if_needed(&unquoted),
+        |command| command == unquoted,
+    )
+}
+
+/// A path as a shell word: as it is when it has only safe characters, else
+/// single-quoted (a home folder with a space would split it otherwise).
+fn shell_quote_if_needed(value: &str) -> String {
+    if !value.is_empty()
+        && value
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || "/._-+:@%,=".contains(character))
+    {
+        value.to_string()
+    } else {
+        shell_single_quote(value)
+    }
 }
 
 /// Project settings are shared through version control, so the hook resolves the
@@ -1369,23 +1390,9 @@ fn upsert_claude_session_start_hook_command(
     command: &str,
     is_legacy_command: impl Fn(&str) -> bool,
 ) -> AdapterResult<bool> {
-    let existing = if settings_path.exists() {
-        fs::read_to_string(settings_path).map_err(|error| {
-            HarnessAdapterError::InstallFailed(format!(
-                "Failed to read Claude settings {}: {error}",
-                settings_path.display()
-            ))
-        })?
-    } else {
-        "{}".to_string()
-    };
-
-    let mut settings: Value = serde_json::from_str(&existing).map_err(|error| {
-        HarnessAdapterError::InstallFailed(format!(
-            "Claude settings {} are not valid JSON: {error}",
-            settings_path.display()
-        ))
-    })?;
+    let original = read_optional_config(settings_path, "Claude settings")?;
+    let current = parse_json_config(original.as_deref(), settings_path, "Claude settings")?;
+    let mut settings = current.clone();
 
     let Some(root_object) = settings.as_object_mut() else {
         return Err(HarnessAdapterError::InstallFailed(format!(
@@ -1478,13 +1485,7 @@ fn upsert_claude_session_start_hook_command(
         }));
     }
 
-    let serialized = serde_json::to_string_pretty(&settings).map_err(|error| {
-        HarnessAdapterError::InstallFailed(format!(
-            "Failed to serialize Claude settings {}: {error}",
-            settings_path.display()
-        ))
-    })?;
-    write_file_if_changed(settings_path, format!("{serialized}\n").as_bytes())
+    write_json_config(settings_path, original.as_deref(), &current, &settings)
 }
 
 fn upsert_goose_periodic_update_hints(
@@ -1532,7 +1533,10 @@ fn upsert_cursor_periodic_update_hook(
     hooks_path: &Path,
     runner_path: &Path,
 ) -> AdapterResult<bool> {
-    upsert_cursor_hook_command(hooks_path, &runner_path.to_string_lossy(), |_| false)
+    let unquoted = runner_path.to_string_lossy().to_string();
+    upsert_cursor_hook_command(hooks_path, &shell_quote_if_needed(&unquoted), |command| {
+        command == unquoted
+    })
 }
 
 /// Cursor runs project hooks from the project root, so a project hook names the
@@ -1564,22 +1568,9 @@ fn upsert_cursor_hook_command(
     command: &str,
     is_legacy_command: impl Fn(&str) -> bool,
 ) -> AdapterResult<bool> {
-    let mut hooks = if hooks_path.exists() {
-        let content = fs::read_to_string(hooks_path).map_err(|error| {
-            HarnessAdapterError::InstallFailed(format!(
-                "Failed to read Cursor hooks {}: {error}",
-                hooks_path.display()
-            ))
-        })?;
-        serde_json::from_str::<Value>(&content).map_err(|error| {
-            HarnessAdapterError::InstallFailed(format!(
-                "Cursor hooks {} are not valid JSON: {error}",
-                hooks_path.display()
-            ))
-        })?
-    } else {
-        json!({})
-    };
+    let original = read_optional_config(hooks_path, "Cursor hooks")?;
+    let current = parse_json_config(original.as_deref(), hooks_path, "Cursor hooks")?;
+    let mut hooks = current.clone();
 
     let Some(root_object) = hooks.as_object_mut() else {
         return Err(HarnessAdapterError::InstallFailed(format!(
@@ -1641,13 +1632,7 @@ fn upsert_cursor_hook_command(
         event_hooks.push(json!({ "command": command }));
     }
 
-    let serialized = serde_json::to_string_pretty(&hooks).map_err(|error| {
-        HarnessAdapterError::InstallFailed(format!(
-            "Failed to serialize Cursor hooks {}: {error}",
-            hooks_path.display()
-        ))
-    })?;
-    write_file_if_changed(hooks_path, format!("{serialized}\n").as_bytes())
+    write_json_config(hooks_path, original.as_deref(), &current, &hooks)
 }
 
 fn upsert_opencode_periodic_update_plugin(
@@ -1734,7 +1719,7 @@ fn upsert_codex_periodic_update_notify(
     }
     document["notify"] = value(notify);
 
-    write_file_if_changed(
+    write_user_config_file(
         config_path,
         toml_document_with_trailing_newline(&document).as_bytes(),
     )
@@ -1766,7 +1751,7 @@ fn remove_codex_managed_notify(config_path: &Path, runner_path: &Path) -> Adapte
     }
 
     document.remove("notify");
-    write_file_if_changed(config_path, document.to_string().as_bytes())
+    write_user_config_file(config_path, document.to_string().as_bytes())
 }
 
 /// Codex layers a project `.codex/config.toml` on top of the user config, so a
@@ -1962,6 +1947,220 @@ fn write_file_if_changed(path: &Path, bytes: &[u8]) -> AdapterResult<bool> {
         HarnessAdapterError::InstallFailed(format!("Failed to write {}: {error}", path.display()))
     })?;
     Ok(true)
+}
+
+/// Suffix of the copy `codemod ai` keeps of a harness config file before it
+/// changes it: `~/.claude.json` is backed up to `~/.claude.json.codemod-backup`.
+pub const CONFIG_BACKUP_SUFFIX: &str = ".codemod-backup";
+
+fn config_backup_path(path: &Path) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(CONFIG_BACKUP_SUFFIX);
+    path.with_file_name(name)
+}
+
+/// Writes a harness config file that the user (or the harness) also edits,
+/// such as `~/.claude.json`, `.cursor/mcp.json` or `~/.codex/config.toml`.
+/// Unchanged content isn't written. Otherwise the current file is first copied
+/// next to it (see [`CONFIG_BACKUP_SUFFIX`]), then replaced atomically, so a
+/// crash mid-write can't leave half a file. A symlinked config (dotfiles) is
+/// written through to its target.
+fn write_user_config_file(path: &Path, bytes: &[u8]) -> AdapterResult<bool> {
+    let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    match fs::read(&path) {
+        Ok(existing) if existing == bytes => return Ok(false),
+        Ok(existing) => {
+            let backup_path = config_backup_path(&path);
+            fs::write(&backup_path, existing).map_err(|error| {
+                HarnessAdapterError::InstallFailed(format!(
+                    "Failed to back up {} to {} before changing it: {error}",
+                    path.display(),
+                    backup_path.display()
+                ))
+            })?;
+            if let Ok(metadata) = fs::metadata(&path) {
+                let _ = fs::set_permissions(&backup_path, metadata.permissions());
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(HarnessAdapterError::InstallFailed(format!(
+                "Failed to read {}: {error}",
+                path.display()
+            )))
+        }
+    }
+    write_atomic(&path, bytes)?;
+    Ok(true)
+}
+
+/// Reads a config file, or `None` when it doesn't exist yet.
+fn read_optional_config(path: &Path, label: &str) -> AdapterResult<Option<String>> {
+    match fs::read_to_string(path) {
+        Ok(content) => Ok(Some(content)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(HarnessAdapterError::InstallFailed(format!(
+            "Failed to read {label} {}: {error}",
+            path.display()
+        ))),
+    }
+}
+
+/// Parses a JSON config file (comments and trailing commas allowed, as Cursor
+/// and OpenCode accept them). A missing or empty file is an empty object. A
+/// file that doesn't parse is an error, and nothing is written.
+fn parse_json_config(content: Option<&str>, path: &Path, label: &str) -> AdapterResult<Value> {
+    let Some(content) = content else {
+        return Ok(json!({}));
+    };
+    let value = parse_jsonc_value(content).map_err(|error| {
+        HarnessAdapterError::InstallFailed(format!(
+            "{label} {} is not valid JSON, so codemod ai left it as it is: {error}",
+            path.display()
+        ))
+    })?;
+    match value {
+        None => Ok(json!({})),
+        Some(value @ Value::Object(_)) => Ok(value),
+        Some(_) => Err(HarnessAdapterError::InstallFailed(format!(
+            "{label} {} must contain a top-level JSON object",
+            path.display()
+        ))),
+    }
+}
+
+/// Writes `updated` to a JSON config file that held `current` (parsed from
+/// `original`). Only the values that differ are edited in the file's text, so
+/// the user's formatting, key order, comments and every other key stay as
+/// they are. A new file is written pretty-printed.
+fn write_json_config(
+    path: &Path,
+    original: Option<&str>,
+    current: &Value,
+    updated: &Value,
+) -> AdapterResult<bool> {
+    if original.is_some() && current == updated {
+        return Ok(false);
+    }
+    let edited = original
+        .filter(|text| !text.trim().is_empty())
+        .and_then(|text| edit_json_text(text, current, updated));
+    let content = match edited {
+        Some(content) => content,
+        None => {
+            let serialized = serde_json::to_string_pretty(updated).map_err(|error| {
+                HarnessAdapterError::InstallFailed(format!(
+                    "Failed to serialize {}: {error}",
+                    path.display()
+                ))
+            })?;
+            format!("{serialized}\n")
+        }
+    };
+    write_user_config_file(path, content.as_bytes())
+}
+
+/// Edits the JSON(C) text `original`, which parses to `current`, so it parses
+/// to `updated`, touching only what differs. `None` when the text can't be
+/// edited in place; the result is checked by parsing it again.
+fn edit_json_text(original: &str, current: &Value, updated: &Value) -> Option<String> {
+    let (Value::Object(current), Value::Object(updated)) = (current, updated) else {
+        return None;
+    };
+    let root = CstRootNode::parse(original, &jsonc_parser::ParseOptions::default()).ok()?;
+    sync_json_object(&root.object_value()?, current, updated)?;
+    let mut edited = root.to_string();
+    if original.ends_with('\n') && !edited.ends_with('\n') {
+        edited.push('\n');
+    }
+    (parse_jsonc_value(&edited).ok()?.as_ref() == Some(&Value::Object(updated.clone())))
+        .then_some(edited)
+}
+
+fn sync_json_object(
+    object: &jsonc_parser::cst::CstObject,
+    current: &serde_json::Map<String, Value>,
+    updated: &serde_json::Map<String, Value>,
+) -> Option<()> {
+    for key in current.keys().filter(|key| !updated.contains_key(*key)) {
+        object.get(key)?.remove();
+    }
+    for (key, new_value) in updated {
+        match current.get(key) {
+            None => {
+                object.append(key, json_value_to_cst_input(new_value));
+            }
+            Some(old_value) if old_value == new_value => {}
+            Some(old_value) => {
+                let prop = object.get(key)?;
+                match (old_value, new_value, prop.value()?) {
+                    (Value::Object(old), Value::Object(new), node)
+                        if node.as_object().is_some() =>
+                    {
+                        sync_json_object(&node.as_object()?, old, new)?
+                    }
+                    (Value::Array(old), Value::Array(new), node) if node.as_array().is_some() => {
+                        sync_json_array(&node.as_array()?, old, new)?
+                    }
+                    _ => prop.set_value(json_value_to_cst_input(new_value)),
+                }
+            }
+        }
+    }
+    Some(())
+}
+
+/// Edits an array element by element: changed elements in place, removed ones
+/// dropped and new ones appended, so the user's other elements keep their
+/// formatting and comments.
+fn sync_json_array(
+    array: &jsonc_parser::cst::CstArray,
+    current: &[Value],
+    updated: &[Value],
+) -> Option<()> {
+    let elements = array.elements();
+    if elements.len() != current.len() {
+        return None;
+    }
+    if current.len() == updated.len() {
+        for (index, (old, new)) in current.iter().zip(updated).enumerate() {
+            if old == new {
+                continue;
+            }
+            let element = elements[index].clone();
+            match (old, new) {
+                (Value::Object(old), Value::Object(new)) if element.as_object().is_some() => {
+                    sync_json_object(&element.as_object()?, old, new)?
+                }
+                (Value::Array(old), Value::Array(new)) if element.as_array().is_some() => {
+                    sync_json_array(&element.as_array()?, old, new)?
+                }
+                _ => {
+                    element.remove();
+                    array.insert(index, json_value_to_cst_input(new));
+                }
+            }
+        }
+        return Some(());
+    }
+    // Keep the elements `updated` starts with, in order; drop the others and
+    // append the rest of `updated`.
+    let mut kept = 0;
+    let mut removed = Vec::new();
+    for (index, old) in current.iter().enumerate() {
+        if updated.get(kept) == Some(old) {
+            kept += 1;
+        } else {
+            removed.push(index);
+        }
+    }
+    for index in removed.into_iter().rev() {
+        elements[index].clone().remove();
+    }
+    for new in &updated[kept..] {
+        array.append(json_value_to_cst_input(new));
+    }
+    Some(())
 }
 
 #[cfg(unix)]
@@ -2175,18 +2374,37 @@ fn upsert_managed_block(
     end_marker: &str,
     block: &str,
 ) -> String {
-    if let (Some(begin_index), Some(end_start)) =
-        (existing.find(begin_marker), existing.find(end_marker))
-    {
-        if end_start >= begin_index {
-            let end_index = end_start + end_marker.len();
-            let mut updated = String::new();
-            updated.push_str(&existing[..begin_index]);
-            updated.push_str(block);
-            updated.push_str(&existing[end_index..]);
-            return updated;
+    let mut existing = std::borrow::Cow::Borrowed(existing);
+    if let Some(begin_index) = existing.find(begin_marker) {
+        let after_begin = begin_index + begin_marker.len();
+        match existing[after_begin..].find(end_marker) {
+            Some(relative_end) => {
+                let end_start = after_begin + relative_end;
+                // A begin marker whose end marker was deleted, followed by a
+                // complete block: replace only the complete one.
+                let begin_index = existing[after_begin..end_start]
+                    .rfind(begin_marker)
+                    .map_or(begin_index, |nested| after_begin + nested);
+                let end_index = end_start + end_marker.len();
+                let mut updated = String::new();
+                updated.push_str(&existing[..begin_index]);
+                updated.push_str(block);
+                updated.push_str(&existing[end_index..]);
+                return updated;
+            }
+            None => {
+                // The end marker was deleted by hand: drop the stray begin
+                // marker line and add a fresh block, keeping the text after it.
+                let line_end = existing[after_begin..]
+                    .find('\n')
+                    .map_or(existing.len(), |offset| after_begin + offset + 1);
+                let mut without_marker = existing[..begin_index].to_string();
+                without_marker.push_str(&existing[line_end..]);
+                existing = std::borrow::Cow::Owned(without_marker);
+            }
         }
     }
+    let existing: &str = &existing;
 
     if existing.trim().is_empty() {
         return format!("{block}\n");
@@ -2199,13 +2417,25 @@ fn upsert_managed_block(
     updated
 }
 
+/// Records the components `codemod ai` manages. `files_written` says whether
+/// this run wrote them: only then does a component get the fingerprint of
+/// what is on disk now. Otherwise (`codemod ai update` writes nothing) the
+/// recorded fingerprint is kept, so a hand edit made since isn't recorded as
+/// Codemod's and later replaced without asking.
 pub fn persist_managed_install_state(
     harness: Harness,
     scope: InstallScope,
     components: &[ManagedComponentSnapshot],
+    files_written: bool,
 ) -> AdapterResult<ManagedStateWriteResult> {
     let runtime_paths = RuntimePaths::current()?;
-    persist_managed_install_state_with_runtime(harness, scope, components, &runtime_paths)
+    persist_managed_install_state_with_options(
+        harness,
+        scope,
+        components,
+        files_written,
+        &runtime_paths,
+    )
 }
 
 pub fn read_managed_install_state(
@@ -2222,9 +2452,32 @@ fn persist_managed_install_state_with_runtime(
     components: &[ManagedComponentSnapshot],
     runtime_paths: &RuntimePaths,
 ) -> AdapterResult<ManagedStateWriteResult> {
+    persist_managed_install_state_with_options(harness, scope, components, true, runtime_paths)
+}
+
+fn persist_managed_install_state_with_options(
+    harness: Harness,
+    scope: InstallScope,
+    components: &[ManagedComponentSnapshot],
+    files_written: bool,
+    runtime_paths: &RuntimePaths,
+) -> AdapterResult<ManagedStateWriteResult> {
     let state_path = managed_state_path_for_harness(harness, scope, runtime_paths)?;
     let lock_guard = acquire_managed_state_lock(&state_path)?;
-    let expected_state = build_managed_install_state(harness, scope, components);
+    let mut expected_state = build_managed_install_state(harness, scope, components);
+    if !files_written {
+        if let Ok(Some(previous)) = read_managed_install_state_if_present(&state_path) {
+            for component in &mut expected_state.components {
+                if let Some(recorded) = previous
+                    .components
+                    .iter()
+                    .find(|recorded| recorded.id == component.id && recorded.path == component.path)
+                {
+                    component.fingerprint = recorded.fingerprint.clone();
+                }
+            }
+        }
+    }
     let result = persist_managed_install_state_locked(&state_path, &expected_state);
     lock_guard.release();
     result
@@ -2509,11 +2762,14 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> AdapterResult<()> {
         )));
     }
     drop(file);
+    if let Ok(metadata) = fs::metadata(path) {
+        let _ = fs::set_permissions(&temp_path, metadata.permissions());
+    }
 
     fs::rename(&temp_path, path).map_err(|error| {
         let _ = fs::remove_file(&temp_path);
         HarnessAdapterError::InstallFailed(format!(
-            "Failed to atomically replace managed state file {}: {error}",
+            "Failed to atomically replace {}: {error}",
             path.display()
         ))
     })?;
@@ -2746,6 +3002,9 @@ pub enum SdkMigrationInstall {
     Installed {
         skill: InstalledSkill,
         command_paths: Vec<PathBuf>,
+        /// The skill's other files, recorded so an edit to one of them is
+        /// noticed on its own.
+        other_files: Vec<PathBuf>,
     },
     /// A skill with that name is already there and codemod ai didn't install
     /// it, so it was left alone.
@@ -2834,11 +3093,27 @@ fn install_sdk_migration_skill_with_runtime(
     }
 
     let pristine = pristine_managed_paths(harness, request.scope, runtime_paths);
-    // Only SKILL.md is fingerprinted; the files next to it follow it.
-    let folder_pristine = pristine.contains(&paths.skill_md);
-    for (path, content) in sdk_migration_skill_files(harness, &paths.skill_root) {
-        write_skill_file(&path, content, request.force || folder_pristine)?;
+    // Each file of the skill is checked on its own: an edit next to an
+    // untouched SKILL.md is kept too. Check them all before writing any.
+    let files = sdk_migration_skill_files(harness, &paths.skill_root);
+    if !request.force {
+        for (path, content) in &files {
+            if !pristine.contains(path) && managed_text_file_requires_force(path, content)? {
+                return Err(HarnessAdapterError::InstallFailed(format!(
+                    "Skill file already exists at {}. Re-run with --force to overwrite.",
+                    path.display()
+                )));
+            }
+        }
     }
+    for (path, content) in &files {
+        write_skill_file(path, content, true)?;
+    }
+    let other_files = files
+        .iter()
+        .map(|(path, _)| path.clone())
+        .filter(|path| path != &paths.skill_md)
+        .collect::<Vec<_>>();
 
     // Earlier installs copied Codex's `agents/openai.yaml` into every agent's
     // folder. Drop that copy from the other agents.
@@ -2874,6 +3149,7 @@ fn install_sdk_migration_skill_with_runtime(
             scope: Some(request.scope),
         },
         command_paths,
+        other_files,
     })
 }
 
@@ -2885,7 +3161,12 @@ pub(crate) fn upsert_mcs_command_entrypoints_with_runtime(
 ) -> AdapterResult<Vec<PathBuf>> {
     let pristine = pristine_managed_paths(harness, scope, runtime_paths);
     match harness {
-        Harness::Goose => upsert_goose_mcs_command_with_runtime(scope, force, runtime_paths),
+        Harness::Goose => {
+            let force = force
+                || goose_mcs_command_paths(scope, runtime_paths)?
+                    .is_some_and(|(recipe_path, _)| pristine.contains(&recipe_path));
+            upsert_goose_mcs_command_with_runtime(scope, force, runtime_paths)
+        }
         _ => {
             let Some(command_path) = mcs_command_entrypoint_path_for_harness(
                 harness,
@@ -2941,8 +3222,9 @@ fn mcs_install_files_to_overwrite_with_runtime(
 
     if include_sdk_migration {
         let paths = sdk_migration_paths(harness, scope, runtime_paths)?;
-        // A user's own `sdk-migration` is skipped, never overwritten.
-        if paths.owned && !pristine.contains(&paths.skill_md) {
+        // A user's own `sdk-migration` is skipped, never overwritten. Each
+        // file is listed on its own (pristine ones are filtered out below).
+        if paths.owned {
             for (path, content) in sdk_migration_skill_files(harness, &paths.skill_root) {
                 candidates.push((path, content.to_string()));
             }
@@ -3159,7 +3441,7 @@ fn install_mcp_server_config(
     else {
         return Ok(None);
     };
-    match upsert_codemod_mcp_server(harness, &config_path)? {
+    match upsert_codemod_mcp_server(harness, &config_path, request.replace_mcp_entry)? {
         McpEntryOutcome::Hosted => Ok(Some(config_path)),
         McpEntryOutcome::KeptExisting => Ok(None),
     }
@@ -3248,32 +3530,6 @@ fn mcp_config_path_for_harness(
     Ok(Some(path))
 }
 
-/// Whether `command args` is one of the local launchers earlier `codemod ai`
-/// versions wrote for the `codemod` MCP server: `npx [-y] codemod[@<any>] mcp`,
-/// a bare `codemod mcp`, or a path to a `codemod` executable with `mcp` (the
-/// npx-cache launcher, or the CLI that ran a user-scope install).
-fn is_codemod_local_mcp_launcher(command: &str, args: &[String]) -> bool {
-    let file_name = command.rsplit(['/', '\\']).next().unwrap_or(command);
-    let stem = [".exe", ".EXE", ".cmd", ".CMD"]
-        .iter()
-        .find_map(|suffix| file_name.strip_suffix(suffix))
-        .unwrap_or(file_name);
-    if stem == NPX_COMMAND {
-        let rest = match args {
-            [first, rest @ ..] if first == NPX_YES_ARG || first == "--yes" => rest,
-            _ => args,
-        };
-        return matches!(
-            rest,
-            [package, subcommand]
-                if subcommand == MCP_SERVER_ARG_COMMAND
-                    && (package == CODEMOD_NPM_PACKAGE
-                        || package.starts_with(&format!("{CODEMOD_NPM_PACKAGE}@")))
-        );
-    }
-    stem == CODEMOD_CLI_COMMAND && args == [MCP_SERVER_ARG_COMMAND]
-}
-
 /// Claude Code: `type: "http"` plus `url`. Cursor: a `url` entry.
 fn expected_codemod_mcp_server_entry_json(harness: Harness) -> Value {
     match harness {
@@ -3292,71 +3548,29 @@ fn expected_codemod_mcp_server_entry_opencode() -> Value {
     })
 }
 
-/// Whether a JSON `mcpServers.codemod` entry is a local launcher an earlier
-/// `codemod ai` wrote: only `command` and `args` (and at most `type: "stdio"`).
-fn is_local_mcp_entry_json(entry: &Value) -> bool {
-    let Some(entry) = entry.as_object() else {
-        return false;
-    };
-    let only_launcher_keys = entry.iter().all(|(key, value)| match key.as_str() {
-        "command" | "args" => true,
-        "type" => value.as_str() == Some("stdio"),
-        _ => false,
-    });
-    let command = entry.get("command").and_then(Value::as_str);
-    let args = entry
-        .get("args")
-        .map(json_string_array)
-        .unwrap_or(Some(Vec::new()));
-    match (only_launcher_keys, command, args) {
-        (true, Some(command), Some(args)) => is_codemod_local_mcp_launcher(command, &args),
-        _ => false,
-    }
-}
-
-/// Whether an OpenCode `mcp.codemod` entry is a local launcher an earlier
-/// `codemod ai` wrote.
-fn is_local_mcp_entry_opencode(entry: &Value) -> bool {
-    let Some(entry) = entry.as_object() else {
-        return false;
-    };
-    let only_launcher_keys = entry.iter().all(|(key, value)| match key.as_str() {
-        "command" => true,
-        "type" => value.as_str() == Some("local"),
-        "enabled" => value.as_bool() == Some(true),
-        _ => false,
-    });
-    let command = entry.get("command").and_then(json_string_array);
-    match (only_launcher_keys, command.as_deref()) {
-        (true, Some([command, args @ ..])) => is_codemod_local_mcp_launcher(command, args),
-        _ => false,
-    }
-}
-
 fn entry_points_at_hosted_mcp(entry: &Value) -> bool {
     entry.get("url").and_then(Value::as_str) == Some(CODEMOD_REMOTE_MCP_URL)
-}
-
-fn json_string_array(value: &Value) -> Option<Vec<String>> {
-    value
-        .as_array()?
-        .iter()
-        .map(|item| item.as_str().map(str::to_string))
-        .collect()
 }
 
 const OPENCODE_CONFIG_SCHEMA_URL: &str = "https://opencode.ai/config.json";
 const OPENCODE_CONFIG_FILE_NAMES: [&str; 2] = ["opencode.json", "opencode.jsonc"];
 
+/// Adds the hosted `codemod` MCP entry to a harness config. Every other entry,
+/// key, comment and the file's order are kept. A `codemod` entry that isn't
+/// the hosted one (a local `npx codemod mcp`, a fork, extra settings) is the
+/// user's and is left alone unless `replace_existing` (an explicit `--force`).
 fn upsert_codemod_mcp_server(
     harness: Harness,
     config_path: &Path,
+    replace_existing: bool,
 ) -> AdapterResult<McpEntryOutcome> {
     match harness {
-        Harness::Codex => upsert_codemod_mcp_server_toml(config_path),
-        Harness::Opencode => upsert_codemod_mcp_server_opencode_json(config_path),
-        Harness::Goose => upsert_codemod_mcp_extension_goose(config_path),
-        Harness::Claude | Harness::Cursor => upsert_codemod_mcp_server_json(harness, config_path),
+        Harness::Codex => upsert_codemod_mcp_server_toml(config_path, replace_existing),
+        Harness::Opencode => upsert_codemod_mcp_server_opencode_json(config_path, replace_existing),
+        Harness::Goose => upsert_codemod_mcp_extension_goose(config_path, replace_existing),
+        Harness::Claude | Harness::Cursor => {
+            upsert_codemod_mcp_server_json(harness, config_path, replace_existing)
+        }
         Harness::Antigravity => Err(HarnessAdapterError::UnsupportedHarness(
             "antigravity does not support Codemod MCP configuration yet".to_string(),
         )),
@@ -3364,67 +3578,46 @@ fn upsert_codemod_mcp_server(
     }
 }
 
+/// Claude Code and Cursor: `mcpServers.codemod`. Only that entry is added (or,
+/// with `replace_existing`, replaced); the rest of the file stays as it is.
 fn upsert_codemod_mcp_server_json(
     harness: Harness,
     config_path: &Path,
+    replace_existing: bool,
 ) -> AdapterResult<McpEntryOutcome> {
-    let mut config_root = if config_path.exists() {
-        let existing_content = fs::read_to_string(config_path).map_err(|error| {
-            HarnessAdapterError::InstallFailed(format!(
-                "Failed to read MCP config {}: {error}",
-                config_path.display()
-            ))
-        })?;
+    let original = read_optional_config(config_path, "MCP config")?;
+    let current = parse_json_config(original.as_deref(), config_path, "MCP config")?;
 
-        serde_json::from_str::<Value>(&existing_content).map_err(|error| {
-            HarnessAdapterError::InstallFailed(format!(
-                "MCP config {} is not valid JSON: {error}",
-                config_path.display()
-            ))
-        })?
-    } else {
-        json!({})
-    };
-
-    let Some(root_object) = config_root.as_object_mut() else {
-        return Err(HarnessAdapterError::InstallFailed(format!(
-            "MCP config {} must contain a top-level JSON object",
-            config_path.display()
-        )));
-    };
-
-    let mcp_servers_value = root_object
-        .entry("mcpServers".to_string())
-        .or_insert_with(|| json!({}));
-
-    let Some(mcp_servers) = mcp_servers_value.as_object_mut() else {
+    let mcp_servers = current.get("mcpServers");
+    if mcp_servers.is_some_and(|servers| !servers.is_object()) {
         return Err(HarnessAdapterError::InstallFailed(format!(
             "MCP config {} has non-object `mcpServers`; fix the JSON and run codemod ai again",
             config_path.display()
         )));
-    };
-
-    if let Some(existing_entry) = mcp_servers.get(MCP_SERVER_NAME) {
+    }
+    if let Some(existing_entry) = mcp_servers.and_then(|servers| servers.get(MCP_SERVER_NAME)) {
         if entry_points_at_hosted_mcp(existing_entry) {
             return Ok(McpEntryOutcome::Hosted);
         }
-        if !is_local_mcp_entry_json(existing_entry) {
+        if !replace_existing {
             return Ok(McpEntryOutcome::KeptExisting);
         }
     }
 
-    mcp_servers.insert(
-        MCP_SERVER_NAME.to_string(),
-        expected_codemod_mcp_server_entry_json(harness),
-    );
-
-    let serialized = serde_json::to_string_pretty(&config_root).map_err(|error| {
-        HarnessAdapterError::InstallFailed(format!(
-            "Failed to serialize MCP config {}: {error}",
-            config_path.display()
-        ))
-    })?;
-    write_file_if_changed(config_path, format!("{serialized}\n").as_bytes())?;
+    let mut updated = current.clone();
+    if let Some(root) = updated.as_object_mut() {
+        if let Some(servers) = root
+            .entry("mcpServers".to_string())
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+        {
+            servers.insert(
+                MCP_SERVER_NAME.to_string(),
+                expected_codemod_mcp_server_entry_json(harness),
+            );
+        }
+    }
+    write_json_config(config_path, original.as_deref(), &current, &updated)?;
     Ok(McpEntryOutcome::Hosted)
 }
 
@@ -3477,7 +3670,10 @@ fn json_value_to_cst_input(value: &Value) -> CstInputValue {
     }
 }
 
-fn upsert_codemod_mcp_server_opencode_json(config_path: &Path) -> AdapterResult<McpEntryOutcome> {
+fn upsert_codemod_mcp_server_opencode_json(
+    config_path: &Path,
+    replace_existing: bool,
+) -> AdapterResult<McpEntryOutcome> {
     let expected_entry = expected_codemod_mcp_server_entry_opencode();
 
     // OpenCode merges `opencode.json` and `opencode.jsonc`, so a Codemod entry in
@@ -3499,7 +3695,7 @@ fn upsert_codemod_mcp_server_opencode_json(config_path: &Path) -> AdapterResult<
     // Check every file before writing any of them: one custom entry keeps all.
     let mut updates = Vec::new();
     for path in &config_paths {
-        match render_opencode_config_update(path, &expected_entry)? {
+        match render_opencode_config_update(path, &expected_entry, replace_existing)? {
             OpencodeConfigUpdate::KeptExisting => return Ok(McpEntryOutcome::KeptExisting),
             OpencodeConfigUpdate::Unchanged => {}
             OpencodeConfigUpdate::Write(content) => updates.push((path, content)),
@@ -3507,7 +3703,7 @@ fn upsert_codemod_mcp_server_opencode_json(config_path: &Path) -> AdapterResult<
     }
 
     for (path, content) in updates {
-        write_file_if_changed(path, content.as_bytes())?;
+        write_user_config_file(path, content.as_bytes())?;
     }
 
     Ok(McpEntryOutcome::Hosted)
@@ -3525,6 +3721,7 @@ enum OpencodeConfigUpdate {
 fn render_opencode_config_update(
     config_path: &Path,
     expected_entry: &Value,
+    replace_existing: bool,
 ) -> AdapterResult<OpencodeConfigUpdate> {
     if !config_path.exists() {
         let mut mcp = serde_json::Map::new();
@@ -3597,28 +3794,28 @@ fn render_opencode_config_update(
 
     let existing_entry = mcp_value.and_then(|mcp| mcp.get(MCP_SERVER_NAME));
     let entry_is_hosted = existing_entry.is_some_and(entry_points_at_hosted_mcp);
-    if existing_entry.is_some_and(|entry| !entry_is_hosted && !is_local_mcp_entry_opencode(entry)) {
+    if existing_entry.is_some() && !entry_is_hosted && !replace_existing {
         return Ok(OpencodeConfigUpdate::KeptExisting);
     }
-    if entry_is_hosted && has_schema {
+    if entry_is_hosted {
         return Ok(OpencodeConfigUpdate::Unchanged);
     }
 
-    if !has_schema {
+    // Only the `codemod` entry is written; `$schema` is added to a new or
+    // empty file only.
+    if config_object.is_none() && !has_schema {
         root_object.insert(
             0,
             "$schema",
             CstInputValue::String(OPENCODE_CONFIG_SCHEMA_URL.to_string()),
         );
     }
-    if !entry_is_hosted {
-        let mcp_object = root_object.object_value_or_set("mcp");
-        let entry_value = json_value_to_cst_input(expected_entry);
-        match mcp_object.get(MCP_SERVER_NAME) {
-            Some(entry_prop) => entry_prop.set_value(entry_value),
-            None => {
-                mcp_object.append(MCP_SERVER_NAME, entry_value);
-            }
+    let mcp_object = root_object.object_value_or_set("mcp");
+    let entry_value = json_value_to_cst_input(expected_entry);
+    match mcp_object.get(MCP_SERVER_NAME) {
+        Some(entry_prop) => entry_prop.set_value(entry_value),
+        None => {
+            mcp_object.append(MCP_SERVER_NAME, entry_value);
         }
     }
 
@@ -3630,7 +3827,10 @@ fn render_opencode_config_update(
 }
 
 /// Codex: `[mcp_servers.codemod]` with `url`, Codex's streamable HTTP form.
-fn upsert_codemod_mcp_server_toml(config_path: &Path) -> AdapterResult<McpEntryOutcome> {
+fn upsert_codemod_mcp_server_toml(
+    config_path: &Path,
+    replace_existing: bool,
+) -> AdapterResult<McpEntryOutcome> {
     let existing_content = if config_path.exists() {
         fs::read_to_string(config_path).map_err(|error| {
             HarnessAdapterError::InstallFailed(format!(
@@ -3672,24 +3872,7 @@ fn upsert_codemod_mcp_server_toml(config_path: &Path) -> AdapterResult<McpEntryO
         if server.get("url").and_then(Item::as_str) == Some(CODEMOD_REMOTE_MCP_URL) {
             return Ok(McpEntryOutcome::Hosted);
         }
-        let only_launcher_keys = server
-            .iter()
-            .all(|(key, _)| key == "command" || key == "args");
-        let command = server.get("command").and_then(Item::as_str);
-        let args = match server.get("args") {
-            None => Some(Vec::new()),
-            Some(item) => item.as_array().and_then(|array| {
-                array
-                    .iter()
-                    .map(|value| value.as_str().map(str::to_string))
-                    .collect::<Option<Vec<_>>>()
-            }),
-        };
-        let is_local = match (only_launcher_keys, command, args) {
-            (true, Some(command), Some(args)) => is_codemod_local_mcp_launcher(command, &args),
-            _ => false,
-        };
-        if !is_local {
+        if !replace_existing {
             return Ok(McpEntryOutcome::KeptExisting);
         }
         mcp_servers.remove(MCP_SERVER_NAME);
@@ -3699,7 +3882,7 @@ fn upsert_codemod_mcp_server_toml(config_path: &Path) -> AdapterResult<McpEntryO
     server["url"] = value(CODEMOD_REMOTE_MCP_URL);
     mcp_servers.insert(MCP_SERVER_NAME, Item::Table(server));
 
-    write_file_if_changed(
+    write_user_config_file(
         config_path,
         toml_document_with_trailing_newline(&document).as_bytes(),
     )?;
@@ -3750,28 +3933,23 @@ fn expected_codemod_goose_extension() -> serde_yaml::Value {
     serde_yaml::Value::Mapping(mapping)
 }
 
-fn upsert_codemod_mcp_extension_goose(config_path: &Path) -> AdapterResult<McpEntryOutcome> {
-    let existing = if config_path.exists() {
-        fs::read_to_string(config_path).map_err(|error| {
-            HarnessAdapterError::InstallFailed(format!(
-                "Failed to read Goose config {}: {error}",
-                config_path.display()
-            ))
-        })?
-    } else {
-        String::new()
-    };
+fn upsert_codemod_mcp_extension_goose(
+    config_path: &Path,
+    replace_existing: bool,
+) -> AdapterResult<McpEntryOutcome> {
+    let existing = read_optional_config(config_path, "Goose config")?.unwrap_or_default();
 
-    let mut document = if existing.trim().is_empty() {
+    let current = if existing.trim().is_empty() {
         serde_yaml::Value::Mapping(serde_yaml::Mapping::new())
     } else {
         serde_yaml::from_str::<serde_yaml::Value>(&existing).map_err(|error| {
             HarnessAdapterError::InstallFailed(format!(
-                "Goose config {} is not valid YAML: {error}",
+                "Goose config {} is not valid YAML, so codemod ai left it as it is: {error}",
                 config_path.display()
             ))
         })?
     };
+    let mut document = current.clone();
 
     let Some(root) = document.as_mapping_mut() else {
         return Err(HarnessAdapterError::InstallFailed(format!(
@@ -3796,31 +3974,142 @@ fn upsert_codemod_mcp_extension_goose(config_path: &Path) -> AdapterResult<McpEn
         {
             return Ok(McpEntryOutcome::Hosted);
         }
-        let args = existing_entry
-            .get("args")
-            .and_then(serde_yaml::Value::as_sequence)
-            .and_then(|args| {
-                args.iter()
-                    .map(|arg| arg.as_str().map(str::to_string))
-                    .collect::<Option<Vec<_>>>()
-            });
-        let is_local = field("type") == Some("stdio")
-            && matches!((field("cmd"), args), (Some(cmd), Some(args)) if is_codemod_local_mcp_launcher(cmd, &args));
-        if !is_local {
+        if !replace_existing {
             return Ok(McpEntryOutcome::KeptExisting);
         }
     }
 
     extensions.insert(key, expected_codemod_goose_extension());
 
-    let serialized = serde_yaml::to_string(&document).map_err(|error| {
-        HarnessAdapterError::InstallFailed(format!(
-            "Failed to serialize Goose config {}: {error}",
-            config_path.display()
-        ))
-    })?;
-    write_file_if_changed(config_path, serialized.as_bytes())?;
+    // Edit the text so the user's comments and layout stay; fall back to
+    // writing the whole document only when the edit doesn't parse back to it.
+    let edited = goose_config_text_with_extension(&existing).filter(|text| {
+        serde_yaml::from_str::<serde_yaml::Value>(text)
+            .ok()
+            .as_ref()
+            == Some(&document)
+    });
+    let content = match edited {
+        Some(text) => text,
+        None => serde_yaml::to_string(&document).map_err(|error| {
+            HarnessAdapterError::InstallFailed(format!(
+                "Failed to serialize Goose config {}: {error}",
+                config_path.display()
+            ))
+        })?,
+    };
+    write_user_config_file(config_path, content.as_bytes())?;
     Ok(McpEntryOutcome::Hosted)
+}
+
+/// Goose's `config.yaml` text with `extensions.codemod` set to the hosted
+/// entry: inserted at the end of a block-style `extensions:` mapping (or
+/// replacing the `codemod:` entry in it), or a new `extensions:` at the end of
+/// the file. Every other line is kept as it is. `None` when `extensions` is
+/// written in a form this can't edit (flow style, anchors, ...).
+fn goose_config_text_with_extension(existing: &str) -> Option<String> {
+    let render = |indent: &str| -> Option<String> {
+        let mut mapping = serde_yaml::Mapping::new();
+        mapping.insert(
+            serde_yaml::Value::String(MCP_SERVER_NAME.to_string()),
+            expected_codemod_goose_extension(),
+        );
+        let text = serde_yaml::to_string(&serde_yaml::Value::Mapping(mapping)).ok()?;
+        Some(
+            text.lines()
+                .map(|line| format!("{indent}{line}\n"))
+                .collect(),
+        )
+    };
+    let indent_of = |line: &str| line.len() - line.trim_start().len();
+    let is_content = |line: &str| {
+        let trimmed = line.trim();
+        !trimmed.is_empty() && !trimmed.starts_with('#')
+    };
+    let is_key_line = |line: &str, key: &str| {
+        line.strip_prefix(key)
+            .and_then(|rest| rest.strip_prefix(':'))
+            .is_some_and(|rest| {
+                let rest = rest.trim();
+                rest.is_empty() || rest.starts_with('#')
+            })
+    };
+    let with_newline = |mut text: String| {
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text
+    };
+
+    let lines: Vec<&str> = existing.split_inclusive('\n').collect();
+    let Some(start) = lines
+        .iter()
+        .position(|line| is_key_line(line, "extensions"))
+    else {
+        if lines
+            .iter()
+            .any(|line| line.trim_start().starts_with("extensions") && indent_of(line) == 0)
+        {
+            return None;
+        }
+        let mut text = with_newline(existing.to_string());
+        text.push_str("extensions:\n");
+        text.push_str(&render("  ")?);
+        return Some(text);
+    };
+
+    // The block runs until the next line with content at column 0.
+    let end = lines
+        .iter()
+        .enumerate()
+        .skip(start + 1)
+        .find(|(_, line)| is_content(line) && indent_of(line) == 0)
+        .map_or(lines.len(), |(index, _)| index);
+    let children = &lines[start + 1..end];
+    let indent_width = children
+        .iter()
+        .find(|line| is_content(line))
+        .map(|line| indent_of(line))
+        .unwrap_or(2);
+    let indent = " ".repeat(indent_width);
+    if children
+        .iter()
+        .filter(|line| is_content(line))
+        .any(|line| !line.starts_with(&indent) || line.starts_with('\t'))
+    {
+        return None;
+    }
+    let block = render(&indent)?;
+
+    let child_key = children.iter().position(|line| {
+        indent_of(line) == indent_width && is_key_line(&line[indent_width..], MCP_SERVER_NAME)
+    });
+    let (replace_from, replace_to) = match child_key {
+        Some(offset) => {
+            let from = start + 1 + offset;
+            let mut to = from + 1;
+            while to < end && (!is_content(lines[to]) || indent_of(lines[to]) > indent_width) {
+                to += 1;
+            }
+            while to > from + 1 && lines[to - 1].trim().is_empty() {
+                to -= 1;
+            }
+            (from, to)
+        }
+        None => {
+            // After the last child, before blank lines and comments that lead
+            // into the next top-level key.
+            let mut at = end;
+            while at > start + 1 && !is_content(lines[at - 1]) {
+                at -= 1;
+            }
+            (at, at)
+        }
+    };
+    let mut text = with_newline(lines[..replace_from].concat());
+    text.push_str(&block);
+    text.push_str(&lines[replace_to..].concat());
+    Some(text)
 }
 
 fn list_skills_with_runtime(
@@ -4423,6 +4712,7 @@ fn upsert_goose_slash_command_config(
 
     let recipe_path_str = recipe_path.to_string_lossy().to_string();
     let mut found = false;
+    let original_document = document_before_slash_command(&existing);
 
     for command in commands.iter_mut() {
         let Some(mapping) = command.as_mapping_mut() else {
@@ -4465,7 +4755,21 @@ fn upsert_goose_slash_command_config(
             serde_yaml::Value::String("recipe_path".to_string()),
             serde_yaml::Value::String(recipe_path_str),
         );
-        commands.push(serde_yaml::Value::Mapping(mapping));
+        commands.push(serde_yaml::Value::Mapping(mapping.clone()));
+        // Append the entry to the text so comments and layout stay.
+        let appended = goose_config_text_with_slash_command(&existing, &mapping).filter(|text| {
+            serde_yaml::from_str::<serde_yaml::Value>(text)
+                .ok()
+                .as_ref()
+                == Some(&document)
+        });
+        if let Some(text) = appended {
+            write_user_config_file(config_path, text.as_bytes())?;
+            return Ok(());
+        }
+    }
+    if original_document.as_ref() == Some(&document) {
+        return Ok(());
     }
 
     let serialized = serde_yaml::to_string(&document).map_err(|error| {
@@ -4474,8 +4778,82 @@ fn upsert_goose_slash_command_config(
             config_path.display()
         ))
     })?;
-    write_file_if_changed(config_path, serialized.as_bytes())?;
+    write_user_config_file(config_path, serialized.as_bytes())?;
     Ok(())
+}
+
+fn document_before_slash_command(existing: &str) -> Option<serde_yaml::Value> {
+    if existing.trim().is_empty() {
+        return None;
+    }
+    serde_yaml::from_str(existing).ok()
+}
+
+/// Goose's `config.yaml` text with `entry` appended to the block-style
+/// `slash_commands:` list (or a new list at the end of the file). `None` when
+/// the list is written in a form this can't edit.
+fn goose_config_text_with_slash_command(
+    existing: &str,
+    entry: &serde_yaml::Mapping,
+) -> Option<String> {
+    let rendered = serde_yaml::to_string(&serde_yaml::Value::Mapping(entry.clone())).ok()?;
+    let render = |indent: &str| -> String {
+        rendered
+            .lines()
+            .enumerate()
+            .map(|(index, line)| {
+                let marker = if index == 0 { "- " } else { "  " };
+                format!("{indent}{marker}{line}\n")
+            })
+            .collect()
+    };
+    let indent_of = |line: &str| line.len() - line.trim_start().len();
+    let is_content = |line: &str| {
+        let trimmed = line.trim();
+        !trimmed.is_empty() && !trimmed.starts_with('#')
+    };
+    let lines: Vec<&str> = existing.split_inclusive('\n').collect();
+    let start = lines.iter().position(|line| {
+        line.strip_prefix("slash_commands:")
+            .is_some_and(|rest| rest.trim().is_empty() || rest.trim().starts_with('#'))
+    });
+    let text = |prefix: String, insert: String, rest: String| {
+        let mut prefix = prefix;
+        if !prefix.is_empty() && !prefix.ends_with('\n') {
+            prefix.push('\n');
+        }
+        prefix + &insert + &rest
+    };
+    let Some(start) = start else {
+        if lines.iter().any(|line| line.starts_with("slash_commands")) {
+            return None;
+        }
+        return Some(text(
+            existing.to_string(),
+            format!("slash_commands:\n{}", render("")),
+            String::new(),
+        ));
+    };
+    let end = lines
+        .iter()
+        .enumerate()
+        .skip(start + 1)
+        .find(|(_, line)| is_content(line) && indent_of(line) == 0 && !line.starts_with('-'))
+        .map_or(lines.len(), |(index, _)| index);
+    let first_item = lines[start + 1..end].iter().find(|line| is_content(line))?;
+    if !first_item.trim_start().starts_with("- ") {
+        return None;
+    }
+    let indent = " ".repeat(indent_of(first_item));
+    let mut at = end;
+    while at > start + 1 && !is_content(lines[at - 1]) {
+        at -= 1;
+    }
+    Some(text(
+        lines[..at].concat(),
+        render(&indent),
+        lines[at..].concat(),
+    ))
 }
 
 fn goose_slash_command_entry(
@@ -5127,77 +5505,543 @@ mod tests {
         assert!(leaks.is_empty(), "machine paths leaked into {leaks:?}");
     }
 
+    fn install_mcp_forced(
+        harness: Harness,
+        scope: InstallScope,
+        runtime_paths: &RuntimePaths,
+    ) -> Option<PathBuf> {
+        install_mcp_server_config(
+            harness,
+            &InstallRequest {
+                scope,
+                force: true,
+                replace_mcp_entry: true,
+            },
+            runtime_paths,
+        )
+        .unwrap()
+    }
+
     #[test]
-    fn local_mcp_entries_from_earlier_installs_move_to_the_hosted_server() {
+    fn local_mcp_entries_are_kept_unless_forced() {
+        // codemod ai can't tell whether it or the user wrote these, so it
+        // leaves them; an explicit --force moves them to the hosted server.
         for local in [
             json!({ "command": "npx", "args": ["-y", "codemod@2.1.0", "mcp"] }),
-            json!({ "command": "npx", "args": ["codemod@latest", "mcp"] }),
-            json!({ "command": "npx", "args": ["-y", "codemod", "mcp"] }),
+            json!({ "command": "npx", "args": ["codemod", "mcp"] }),
             json!({ "command": "codemod", "args": ["mcp"] }),
             json!({ "command": LEGACY_UNIX_NPX_LAUNCHER, "args": ["mcp"] }),
             json!({ "command": LEGACY_WINDOWS_NPX_LAUNCHER, "args": ["mcp"] }),
-            json!({ "command": "/usr/local/bin/codemod", "args": ["mcp"] }),
         ] {
-            for scope in [InstallScope::Project, InstallScope::User] {
-                let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
-                let config_path =
-                    mcp_config_path_for_harness(Harness::Claude, scope, &runtime_paths)
+            for harness in [Harness::Claude, Harness::Cursor] {
+                for scope in [InstallScope::Project, InstallScope::User] {
+                    let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+                    let config_path = mcp_config_path_for_harness(harness, scope, &runtime_paths)
                         .unwrap()
                         .unwrap();
-                let committed = write_claude_mcp_config(&config_path, local.clone());
-                assert_eq!(
-                    install_mcp(Harness::Claude, scope, &runtime_paths),
-                    Some(config_path.clone()),
-                    "{local}"
-                );
-                let before: Value = serde_json::from_str(&committed).unwrap();
-                let after = read_json(&config_path);
-                assert_eq!(
-                    after["mcpServers"]["codemod"],
-                    json!({ "type": "http", "url": CODEMOD_REMOTE_MCP_URL }),
-                    "{local}"
-                );
-                assert_eq!(
-                    after["mcpServers"]["custom"],
-                    before["mcpServers"]["custom"]
-                );
+                    let committed = write_claude_mcp_config(&config_path, local.clone());
+                    assert_eq!(install_mcp(harness, scope, &runtime_paths), None, "{local}");
+                    assert_eq!(fs::read_to_string(&config_path).unwrap(), committed);
+                    assert!(!config_backup_path(&config_path).exists());
+
+                    assert_eq!(
+                        install_mcp_forced(harness, scope, &runtime_paths),
+                        Some(config_path.clone())
+                    );
+                    let after = read_json(&config_path);
+                    assert_eq!(
+                        after["mcpServers"]["codemod"],
+                        expected_codemod_mcp_server_entry_json(harness),
+                        "{local}"
+                    );
+                    assert_eq!(
+                        after["mcpServers"]["custom"],
+                        json!({ "command": "node", "args": ["server.js"] })
+                    );
+                    assert_eq!(
+                        fs::read_to_string(config_backup_path(&config_path)).unwrap(),
+                        committed
+                    );
+                }
             }
         }
     }
 
     #[test]
-    fn local_codex_and_opencode_entries_move_to_the_hosted_server() {
+    fn local_codex_and_opencode_entries_are_kept_unless_forced() {
         let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
         let codex_path = runtime_paths.cwd.join(".codex/config.toml");
         fs::create_dir_all(codex_path.parent().unwrap()).unwrap();
-        fs::write(
-            &codex_path,
-            "model = \"o3\"\n\n[mcp_servers.codemod]\ncommand = \"npx\"\nargs = [\"-y\", \"codemod@2.1.0\", \"mcp\"]\n",
-        )
-        .unwrap();
-        install_mcp(Harness::Codex, InstallScope::Project, &runtime_paths).unwrap();
+        let codex = "# my settings\nmodel = \"o3\"\n\n[mcp_servers.codemod]\ncommand = \"npx\"\nargs = [\"-y\", \"codemod@2.1.0\", \"mcp\"]\n";
+        fs::write(&codex_path, codex).unwrap();
+        assert_eq!(
+            install_mcp(Harness::Codex, InstallScope::Project, &runtime_paths),
+            None
+        );
+        assert_eq!(fs::read_to_string(&codex_path).unwrap(), codex);
+        install_mcp_forced(Harness::Codex, InstallScope::Project, &runtime_paths).unwrap();
         assert_eq!(
             fs::read_to_string(&codex_path).unwrap(),
             format!(
-                "model = \"o3\"\n\n[mcp_servers.codemod]\nurl = \"{CODEMOD_REMOTE_MCP_URL}\"\n"
+                "# my settings\nmodel = \"o3\"\n\n[mcp_servers.codemod]\nurl = \"{CODEMOD_REMOTE_MCP_URL}\"\n"
             )
         );
 
         let opencode_path = runtime_paths.cwd.join("opencode.json");
-        fs::write(
-            &opencode_path,
-            json!({ "$schema": OPENCODE_CONFIG_SCHEMA_URL, "mcp": { "codemod": {
-                "type": "local", "enabled": true,
-                "command": ["npx", "-y", "codemod@2.1.0", "mcp"]
-            } } })
-            .to_string(),
-        )
-        .unwrap();
-        install_mcp(Harness::Opencode, InstallScope::Project, &runtime_paths).unwrap();
+        let opencode = json!({ "$schema": OPENCODE_CONFIG_SCHEMA_URL, "mcp": { "codemod": {
+            "type": "local", "enabled": true,
+            "command": ["npx", "-y", "codemod@2.1.0", "mcp"]
+        } } })
+        .to_string();
+        fs::write(&opencode_path, &opencode).unwrap();
+        assert_eq!(
+            install_mcp(Harness::Opencode, InstallScope::Project, &runtime_paths),
+            None
+        );
+        assert_eq!(fs::read_to_string(&opencode_path).unwrap(), opencode);
+        install_mcp_forced(Harness::Opencode, InstallScope::Project, &runtime_paths).unwrap();
         assert_eq!(
             read_json(&opencode_path)["mcp"]["codemod"],
             json!({ "type": "remote", "url": CODEMOD_REMOTE_MCP_URL, "enabled": true })
         );
+    }
+
+    /// docs/community/model-context-protocol.mdx shows this entry and says
+    /// codemod ai leaves it as it is.
+    #[test]
+    fn the_docs_local_mcp_entry_is_left_as_is() {
+        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+        let config_path = runtime_paths.cwd.join(".cursor/mcp.json");
+        let committed = write_claude_mcp_config(
+            &config_path,
+            json!({ "command": "npx", "args": ["codemod", "mcp"] }),
+        );
+        assert_eq!(
+            install_mcp(Harness::Cursor, InstallScope::Project, &runtime_paths),
+            None
+        );
+        assert_eq!(fs::read_to_string(&config_path).unwrap(), committed);
+    }
+
+    #[test]
+    fn other_mcp_servers_keys_comments_and_formatting_are_kept() {
+        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+        let home = runtime_paths.home_dir.clone().unwrap();
+
+        // ~/.claude.json holds much more than MCP servers, in Claude's order.
+        let claude_path = home.join(".claude.json");
+        fs::write(
+            &claude_path,
+            "{\n    \"numStartups\": 12,\n    \"theme\": \"dark\",\n    \"mcpServers\": {\n        \"github\": { \"type\": \"http\", \"url\": \"https://api.githubcopilot.com/mcp/\" },\n        \"local\": {\n            \"command\": \"node\",\n            \"args\": [\"server.js\"]\n        }\n    },\n    \"autoUpdates\": false\n}\n",
+        )
+        .unwrap();
+        install_mcp(Harness::Claude, InstallScope::User, &runtime_paths).unwrap();
+        assert_eq!(
+            fs::read_to_string(&claude_path).unwrap(),
+            format!("{{\n    \"numStartups\": 12,\n    \"theme\": \"dark\",\n    \"mcpServers\": {{\n        \"github\": {{ \"type\": \"http\", \"url\": \"https://api.githubcopilot.com/mcp/\" }},\n        \"local\": {{\n            \"command\": \"node\",\n            \"args\": [\"server.js\"]\n        }},\n        \"codemod\": {{\n            \"type\": \"http\",\n            \"url\": \"{CODEMOD_REMOTE_MCP_URL}\"\n        }}\n    }},\n    \"autoUpdates\": false\n}}\n")
+        );
+
+        // Cursor accepts comments and trailing commas.
+        let cursor_path = runtime_paths.cwd.join(".cursor/mcp.json");
+        fs::create_dir_all(cursor_path.parent().unwrap()).unwrap();
+        fs::write(
+            &cursor_path,
+            "{\n  // team servers\n  \"mcpServers\": {\n    \"linear\": { \"url\": \"https://mcp.linear.app/sse\" }, // keep\n  },\n}\n",
+        )
+        .unwrap();
+        install_mcp(Harness::Cursor, InstallScope::Project, &runtime_paths).unwrap();
+        let cursor = fs::read_to_string(&cursor_path).unwrap();
+        assert!(cursor.contains("// team servers"), "{cursor}");
+        assert!(
+            cursor.contains("\"linear\": { \"url\": \"https://mcp.linear.app/sse\" }, // keep"),
+            "{cursor}"
+        );
+        let parsed = parse_jsonc_value(&cursor).unwrap().unwrap();
+        assert_eq!(
+            parsed["mcpServers"]["codemod"],
+            json!({ "url": CODEMOD_REMOTE_MCP_URL })
+        );
+        assert_eq!(
+            parsed["mcpServers"]["linear"],
+            json!({ "url": "https://mcp.linear.app/sse" })
+        );
+
+        // Codex: comments and the order of tables stay.
+        let codex_path = home.join(".codex/config.toml");
+        fs::create_dir_all(codex_path.parent().unwrap()).unwrap();
+        let codex = "# picked by me\nmodel = \"o3\" # fast\n\n[mcp_servers.github]\nurl = \"https://api.githubcopilot.com/mcp/\"\n\n[profiles.work]\nmodel = \"gpt-5\"\n";
+        fs::write(&codex_path, codex).unwrap();
+        install_mcp(Harness::Codex, InstallScope::User, &runtime_paths).unwrap();
+        let after = fs::read_to_string(&codex_path).unwrap();
+        assert!(
+            after.starts_with("# picked by me\nmodel = \"o3\" # fast\n\n[mcp_servers.github]\n"),
+            "{after}"
+        );
+        assert!(
+            after.contains("[profiles.work]\nmodel = \"gpt-5\"\n"),
+            "{after}"
+        );
+        assert!(
+            after.contains(&format!(
+                "[mcp_servers.codemod]\nurl = \"{CODEMOD_REMOTE_MCP_URL}\"\n"
+            )),
+            "{after}"
+        );
+
+        // OpenCode: no $schema is added to the user's file.
+        let opencode_path = runtime_paths.cwd.join("opencode.jsonc");
+        let opencode = "{\n  // mine\n  \"model\": \"anthropic/claude\",\n  \"mcp\": {\n    \"jira\": { \"type\": \"remote\", \"url\": \"https://jira.example/mcp\" }\n  }\n}\n";
+        fs::write(&opencode_path, opencode).unwrap();
+        install_mcp(Harness::Opencode, InstallScope::Project, &runtime_paths).unwrap();
+        let after = fs::read_to_string(&opencode_path).unwrap();
+        assert!(after.starts_with("{\n  // mine\n  \"model\": \"anthropic/claude\",\n  \"mcp\": {\n    \"jira\": { \"type\": \"remote\", \"url\": \"https://jira.example/mcp\" },\n"), "{after}");
+        assert!(!after.contains("$schema"), "{after}");
+
+        // Every changed file was backed up first.
+        for path in [&claude_path, &cursor_path, &codex_path, &opencode_path] {
+            assert!(config_backup_path(path).is_file(), "{}", path.display());
+        }
+        assert_eq!(
+            fs::read_to_string(config_backup_path(&codex_path)).unwrap(),
+            codex
+        );
+    }
+
+    #[test]
+    fn a_user_modified_codemod_entry_is_kept_in_every_harness() {
+        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+        let home = runtime_paths.home_dir.clone().unwrap();
+        let goose_path = home.join(GOOSE_CONFIG_RELATIVE_PATH);
+        fs::create_dir_all(goose_path.parent().unwrap()).unwrap();
+        let goose = "extensions:\n  codemod:\n    type: stdio\n    name: codemod\n    cmd: npx\n    args:\n    - codemod\n    - mcp\n    enabled: false\n    envs:\n      CODEMOD_TOKEN_FILE: /secure/token\n    timeout: 900\n";
+        fs::write(&goose_path, goose).unwrap();
+        let claude_path = home.join(".claude.json");
+        let claude = json!({ "mcpServers": { "codemod": {
+            "type": "http", "url": CODEMOD_REMOTE_MCP_URL.replace("app.", "staging."),
+        } } })
+        .to_string();
+        fs::write(&claude_path, &claude).unwrap();
+        let codex_path = home.join(".codex/config.toml");
+        fs::create_dir_all(codex_path.parent().unwrap()).unwrap();
+        let codex = "[mcp_servers.codemod]\nurl = \"https://codemod.internal.example/mcp\"\nbearer_token_env_var = \"TOKEN\"\n";
+        fs::write(&codex_path, codex).unwrap();
+
+        for (harness, path, content) in [
+            (Harness::Goose, &goose_path, goose.to_string()),
+            (Harness::Claude, &claude_path, claude.clone()),
+            (Harness::Codex, &codex_path, codex.to_string()),
+        ] {
+            assert_eq!(
+                install_mcp(harness, InstallScope::User, &runtime_paths),
+                None
+            );
+            assert_eq!(fs::read_to_string(path).unwrap(), content, "{harness:?}");
+            assert!(!config_backup_path(path).exists(), "{harness:?}");
+        }
+    }
+
+    #[test]
+    fn installing_twice_changes_nothing_the_second_time() {
+        for harness in MCP_CAPABLE_HARNESSES {
+            for scope in [InstallScope::Project, InstallScope::User] {
+                let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+                let Some(path) = install_mcp(harness, scope, &runtime_paths) else {
+                    continue;
+                };
+                let first = fs::read_to_string(&path).unwrap();
+                assert_eq!(
+                    install_mcp(harness, scope, &runtime_paths),
+                    Some(path.clone())
+                );
+                assert_eq!(
+                    fs::read_to_string(&path).unwrap(),
+                    first,
+                    "{harness:?} {scope:?}"
+                );
+                assert!(!config_backup_path(&path).exists(), "{harness:?} {scope:?}");
+            }
+        }
+
+        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+        install_claude_project_hook(&runtime_paths);
+        let settings_path = runtime_paths.cwd.join(".claude/settings.json");
+        let first = fs::read_to_string(&settings_path).unwrap();
+        install_claude_project_hook(&runtime_paths);
+        assert_eq!(fs::read_to_string(&settings_path).unwrap(), first);
+    }
+
+    #[test]
+    fn malformed_config_fails_without_writing() {
+        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+        let home = runtime_paths.home_dir.clone().unwrap();
+        let broken_json = "{ \"mcpServers\": { \"github\": { \"url\": \"https://x\" }\n";
+        let cases = [
+            (
+                Harness::Claude,
+                InstallScope::User,
+                home.join(".claude.json"),
+                broken_json,
+            ),
+            (
+                Harness::Claude,
+                InstallScope::Project,
+                runtime_paths.cwd.join(".mcp.json"),
+                broken_json,
+            ),
+            (
+                Harness::Cursor,
+                InstallScope::Project,
+                runtime_paths.cwd.join(".cursor/mcp.json"),
+                broken_json,
+            ),
+            (
+                Harness::Opencode,
+                InstallScope::Project,
+                runtime_paths.cwd.join("opencode.json"),
+                broken_json,
+            ),
+            (
+                Harness::Codex,
+                InstallScope::User,
+                home.join(".codex/config.toml"),
+                "[mcp_servers\nurl = 1\n",
+            ),
+            (
+                Harness::Goose,
+                InstallScope::User,
+                home.join(GOOSE_CONFIG_RELATIVE_PATH),
+                "extensions:\n  a: [1\n",
+            ),
+        ];
+        for (harness, scope, path, content) in cases {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, content).unwrap();
+            let request = InstallRequest {
+                scope,
+                force: true,
+                replace_mcp_entry: true,
+            };
+            assert!(
+                install_mcp_server_config(harness, &request, &runtime_paths).is_err(),
+                "{harness:?}"
+            );
+            assert_eq!(fs::read_to_string(&path).unwrap(), content, "{harness:?}");
+            assert!(!config_backup_path(&path).exists(), "{harness:?}");
+        }
+
+        let settings_path = runtime_paths.cwd.join(".claude/settings.json");
+        fs::create_dir_all(settings_path.parent().unwrap()).unwrap();
+        fs::write(&settings_path, broken_json).unwrap();
+        assert!(upsert_periodic_update_trigger_with_runtime(
+            Harness::Claude,
+            InstallScope::Project,
+            PeriodicUpdatePolicy::AutoSafe,
+            &runtime_paths,
+        )
+        .is_err());
+        assert_eq!(fs::read_to_string(&settings_path).unwrap(), broken_json);
+    }
+
+    #[test]
+    fn claude_hook_keeps_the_settings_file_layout() {
+        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+        let settings_path = runtime_paths.cwd.join(".claude/settings.json");
+        fs::create_dir_all(settings_path.parent().unwrap()).unwrap();
+        let settings = "{\n    \"permissions\": { \"allow\": [\"Bash(npm test)\"] },\n    \"model\": \"opus\",\n    \"hooks\": {\n        \"PreToolUse\": [{ \"matcher\": \"Bash\", \"hooks\": [{ \"type\": \"command\", \"command\": \"./guard.sh\" }] }]\n    }\n}\n";
+        fs::write(&settings_path, settings).unwrap();
+        install_claude_project_hook(&runtime_paths);
+        let after = fs::read_to_string(&settings_path).unwrap();
+        assert!(
+            after.starts_with("{\n    \"permissions\": { \"allow\": [\"Bash(npm test)\"] },\n    \"model\": \"opus\",\n    \"hooks\": {\n        \"PreToolUse\": [{ \"matcher\": \"Bash\", \"hooks\": [{ \"type\": \"command\", \"command\": \"./guard.sh\" }] }],\n"),
+            "{after}"
+        );
+        assert_eq!(claude_session_start_commands(&after).len(), 1, "{after}");
+        assert_eq!(
+            fs::read_to_string(config_backup_path(&settings_path)).unwrap(),
+            settings
+        );
+    }
+
+    #[test]
+    fn goose_config_comments_survive_mcp_install() {
+        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+        let config_path = runtime_paths
+            .home_dir
+            .as_ref()
+            .unwrap()
+            .join(GOOSE_CONFIG_RELATIVE_PATH);
+        fs::create_dir_all(config_path.parent().unwrap()).unwrap();
+        for existing in [
+            "# provider picked by goose configure\nGOOSE_PROVIDER: openai\nGOOSE_MODEL: gpt-4o # keep\n",
+            "GOOSE_PROVIDER: openai\nextensions:\n  # dev tools\n  developer:\n    type: builtin\n    enabled: true # on\n\n# trailing note\nGOOSE_MODEL: gpt-4o\n",
+        ] {
+            fs::write(&config_path, existing).unwrap();
+            install_mcp(Harness::Goose, InstallScope::User, &runtime_paths).unwrap();
+            let content = fs::read_to_string(&config_path).unwrap();
+            for line in existing.lines() {
+                assert!(content.contains(line), "lost {line:?}:\n{content}");
+            }
+            let config: serde_yaml::Value = serde_yaml::from_str(&content).unwrap();
+            assert_eq!(
+                config["extensions"]["codemod"],
+                expected_codemod_goose_extension()
+            );
+            let first = content.clone();
+            install_mcp(Harness::Goose, InstallScope::User, &runtime_paths).unwrap();
+            assert_eq!(fs::read_to_string(&config_path).unwrap(), first);
+        }
+    }
+
+    #[test]
+    fn goose_slash_command_keeps_config_comments() {
+        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+        let (_recipe_path, config_path) =
+            goose_mcs_command_paths(InstallScope::User, &runtime_paths)
+                .unwrap()
+                .unwrap();
+        fs::create_dir_all(config_path.parent().unwrap()).unwrap();
+        let existing = "# mine\nGOOSE_MODEL: gpt-4o # keep\nslash_commands:\n- command: review\n  recipe_path: /recipes/review.yaml\n";
+        fs::write(&config_path, existing).unwrap();
+        upsert_mcs_command_entrypoints_with_runtime(
+            Harness::Goose,
+            InstallScope::User,
+            false,
+            &runtime_paths,
+        )
+        .unwrap();
+        let content = fs::read_to_string(&config_path).unwrap();
+        assert!(content.starts_with(existing), "{content}");
+        let first = content.clone();
+        upsert_mcs_command_entrypoints_with_runtime(
+            Harness::Goose,
+            InstallScope::User,
+            false,
+            &runtime_paths,
+        )
+        .unwrap();
+        assert_eq!(fs::read_to_string(&config_path).unwrap(), first);
+    }
+
+    #[test]
+    fn json_text_edits_touch_only_what_changed() {
+        let original = "{\n  // c\n  \"a\": [1, 2, 3], \"b\": { \"x\": 1 },\n  \"c\": true\n}\n";
+        let current = parse_jsonc_value(original).unwrap().unwrap();
+        for updated in [
+            json!({ "a": [1, 3], "b": { "x": 1 }, "c": true }),
+            json!({ "a": [1, 2, 3, 4], "b": { "x": 2, "y": [] }, "c": true }),
+            json!({ "a": [9, 2, 3], "b": { "x": 1 } }),
+            json!({ "a": [2], "b": { "x": 1 }, "c": true, "d": null }),
+        ] {
+            let edited = edit_json_text(original, &current, &updated).unwrap();
+            assert!(edited.contains("// c"), "{edited}");
+            assert_eq!(parse_jsonc_value(&edited).unwrap().unwrap(), updated);
+        }
+    }
+
+    #[test]
+    fn a_hand_edit_survives_a_state_refresh_by_ai_update() {
+        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+        let request = InstallRequest {
+            scope: InstallScope::Project,
+            force: false,
+            replace_mcp_entry: false,
+        };
+        let installed =
+            install_mcs_skill_bundle_with_runtime(Harness::Cursor, &request, &runtime_paths)
+                .unwrap();
+        let snapshots = installed
+            .iter()
+            .map(|entry| ManagedComponentSnapshot {
+                id: entry.name.clone(),
+                kind: ManagedComponentKind::Skill,
+                path: entry.path.clone(),
+                version: entry.version.clone(),
+            })
+            .collect::<Vec<_>>();
+        persist_managed_install_state_with_runtime(
+            Harness::Cursor,
+            InstallScope::Project,
+            &snapshots,
+            &runtime_paths,
+        )
+        .unwrap();
+        let skill_md = installed[0].path.clone();
+        fs::write(&skill_md, "my team's edits\n").unwrap();
+
+        // codemod ai update with managed state writes no files, then records
+        // the state again.
+        let loaded = read_managed_install_state_with_runtime(
+            Harness::Cursor,
+            InstallScope::Project,
+            &runtime_paths,
+        )
+        .unwrap()
+        .unwrap();
+        persist_managed_install_state_with_options(
+            Harness::Cursor,
+            InstallScope::Project,
+            &loaded.components,
+            false,
+            &runtime_paths,
+        )
+        .unwrap();
+
+        // Then the update check runs codemod ai.
+        let _ = install_mcs_skill_bundle_with_runtime(Harness::Cursor, &request, &runtime_paths);
+        assert_eq!(fs::read_to_string(&skill_md).unwrap(), "my team's edits\n");
+    }
+
+    #[test]
+    fn a_pristine_goose_recipe_is_refreshed_without_force() {
+        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+        let (recipe_path, _config_path) =
+            goose_mcs_command_paths(InstallScope::User, &runtime_paths)
+                .unwrap()
+                .unwrap();
+        fs::create_dir_all(recipe_path.parent().unwrap()).unwrap();
+        fs::write(
+            &recipe_path,
+            "version: 1.0.0\ntitle: codemod\ninstructions: old\n",
+        )
+        .unwrap();
+        persist_managed_install_state_with_runtime(
+            Harness::Goose,
+            InstallScope::User,
+            &[ManagedComponentSnapshot {
+                id: "command:codemod".to_string(),
+                kind: ManagedComponentKind::Command,
+                path: recipe_path.clone(),
+                version: None,
+            }],
+            &runtime_paths,
+        )
+        .unwrap();
+        upsert_mcs_command_entrypoints_with_runtime(
+            Harness::Goose,
+            InstallScope::User,
+            false,
+            &runtime_paths,
+        )
+        .expect("pristine recipe should be replaced without --force");
+        assert_eq!(
+            fs::read_to_string(&recipe_path).unwrap(),
+            goose_mcs_recipe_content()
+        );
+    }
+
+    #[test]
+    fn a_managed_block_with_its_end_marker_deleted_keeps_the_text_after_it() {
+        let block = "<!-- b -->\nnew\n<!-- e -->";
+        let existing = "intro\n<!-- b -->\nold block\nuser notes\n";
+        let once = upsert_managed_block(existing, "<!-- b -->", "<!-- e -->", block);
+        assert!(once.contains("user notes"), "{once}");
+        assert_eq!(once.matches("<!-- b -->").count(), 1, "{once}");
+        let twice = upsert_managed_block(&once, "<!-- b -->", "<!-- e -->", block);
+        assert_eq!(twice, once);
+
+        let orphan_then_block = "<!-- b -->\nuser notes\n\n<!-- b -->\nold\n<!-- e -->\n";
+        let updated = upsert_managed_block(orphan_then_block, "<!-- b -->", "<!-- e -->", block);
+        assert!(updated.contains("user notes"), "{updated}");
     }
 
     #[test]
@@ -6640,6 +7484,7 @@ codemod-skill-version: 0.1.0
         let install_request = InstallRequest {
             scope: InstallScope::Project,
             force: false,
+            replace_mcp_entry: false,
         };
 
         let installed = install_mcs_skill_bundle_with_runtime(
@@ -6683,6 +7528,7 @@ codemod-skill-version: 0.1.0
         let install_request = InstallRequest {
             scope: InstallScope::Project,
             force: false,
+            replace_mcp_entry: false,
         };
 
         for harness in ALL_HARNESSES {
@@ -6727,6 +7573,7 @@ codemod-skill-version: 0.1.0
         let request = InstallRequest {
             scope: InstallScope::Project,
             force: false,
+            replace_mcp_entry: false,
         };
         for harness in ALL_HARNESSES {
             let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
@@ -6763,6 +7610,7 @@ codemod-skill-version: 0.1.0
         let request = InstallRequest {
             scope: InstallScope::Project,
             force: false,
+            replace_mcp_entry: false,
         };
         install_sdk_migration_skill_with_runtime(Harness::Cursor, &request, &runtime_paths)
             .unwrap();
@@ -6783,6 +7631,7 @@ codemod-skill-version: 0.1.0
             let request = InstallRequest {
                 scope: InstallScope::Project,
                 force,
+                replace_mcp_entry: force,
             };
             let result =
                 install_sdk_migration_skill_with_runtime(Harness::Cursor, &request, &runtime_paths)
@@ -6810,6 +7659,7 @@ codemod-skill-version: 0.1.0
         let request = InstallRequest {
             scope: InstallScope::Project,
             force: false,
+            replace_mcp_entry: false,
         };
         let installed =
             install_mcs_skill_bundle_with_runtime(Harness::Cursor, &request, &runtime_paths)
@@ -6867,6 +7717,7 @@ codemod-skill-version: 0.1.0
         let install_request = InstallRequest {
             scope: InstallScope::Project,
             force: false,
+            replace_mcp_entry: false,
         };
 
         let installed = install_mcs_skill_bundle_with_runtime(
@@ -6917,6 +7768,7 @@ codemod-skill-version: 0.1.0
         let install_request = InstallRequest {
             scope: InstallScope::Project,
             force: false,
+            replace_mcp_entry: false,
         };
 
         let installed = install_mcs_skill_bundle_with_runtime(
@@ -7018,6 +7870,7 @@ codemod-skill-version: 0.1.0
         let install_request = InstallRequest {
             scope: InstallScope::Project,
             force: false,
+            replace_mcp_entry: false,
         };
 
         let installed = install_mcs_skill_bundle_with_runtime(
@@ -7215,6 +8068,7 @@ codemod-skill-version: 0.1.0
         let install_request = InstallRequest {
             scope: InstallScope::Project,
             force: false,
+            replace_mcp_entry: false,
         };
         install_mcs_skill_bundle_with_runtime(Harness::Claude, &install_request, &runtime_paths)
             .unwrap();
@@ -7233,10 +8087,12 @@ codemod-skill-version: 0.1.0
         let first_install_request = InstallRequest {
             scope: InstallScope::Project,
             force: false,
+            replace_mcp_entry: false,
         };
         let forced_install_request = InstallRequest {
             scope: InstallScope::Project,
             force: true,
+            replace_mcp_entry: true,
         };
 
         install_mcs_skill_bundle_with_runtime(
@@ -7261,6 +8117,7 @@ codemod-skill-version: 0.1.0
         let install_request = InstallRequest {
             scope: InstallScope::Project,
             force: false,
+            replace_mcp_entry: false,
         };
         let source_dir = create_authored_skill_source(temp_dir.path(), "jest-to-vitest");
         let package_skill = SkillPackageInstallSpec {
@@ -7295,6 +8152,7 @@ codemod-skill-version: 0.1.0
         let install_request = InstallRequest {
             scope: InstallScope::Project,
             force: false,
+            replace_mcp_entry: false,
         };
         let source_dir = create_authored_skill_source(temp_dir.path(), "jest-to-vitest");
         fs::create_dir_all(source_dir.join("references/deep")).unwrap();
@@ -7346,6 +8204,7 @@ codemod-skill-version: 0.1.0
         let install_request = InstallRequest {
             scope: InstallScope::Project,
             force: false,
+            replace_mcp_entry: false,
         };
 
         for harness in ALL_HARNESSES {
@@ -7379,6 +8238,7 @@ codemod-skill-version: 0.1.0
         let install_request = InstallRequest {
             scope: InstallScope::User,
             force: false,
+            replace_mcp_entry: false,
         };
         let source_dir = create_authored_skill_source(temp_dir.path(), "debarrel");
         let package_skill = SkillPackageInstallSpec {
@@ -7421,6 +8281,7 @@ codemod-skill-version: 0.1.0
         let install_request = InstallRequest {
             scope: InstallScope::Project,
             force: false,
+            replace_mcp_entry: false,
         };
         let package_skill = SkillPackageInstallSpec {
             id: "sample-skill".to_string(),
@@ -7455,6 +8316,7 @@ codemod-skill-version: 0.1.0
         let install_request = InstallRequest {
             scope: InstallScope::Project,
             force: false,
+            replace_mcp_entry: false,
         };
         let source_dir = create_authored_skill_source(temp_dir.path(), "jest-to-vitest");
         let package_skill = SkillPackageInstallSpec {
@@ -7490,6 +8352,7 @@ codemod-skill-version: 0.1.0
         let install_request = InstallRequest {
             scope: InstallScope::Project,
             force: false,
+            replace_mcp_entry: false,
         };
         let source_dir = create_authored_skill_source(temp_dir.path(), "jest-to-vitest");
         let package_skill = SkillPackageInstallSpec {
@@ -7529,6 +8392,7 @@ codemod-skill-version: 0.1.0
         let install_request = InstallRequest {
             scope: InstallScope::Project,
             force: false,
+            replace_mcp_entry: false,
         };
 
         install_mcs_skill_bundle_with_runtime(Harness::Claude, &install_request, &runtime_paths)
@@ -7558,6 +8422,7 @@ codemod-skill-version: 0.1.0
         let install_request = InstallRequest {
             scope: InstallScope::Project,
             force: false,
+            replace_mcp_entry: false,
         };
 
         install_mcs_skill_bundle_with_runtime(Harness::Claude, &install_request, &runtime_paths)
@@ -7598,6 +8463,7 @@ codemod-skill-version: 0.1.0
         let install_request = InstallRequest {
             scope: InstallScope::Project,
             force: false,
+            replace_mcp_entry: false,
         };
         let source_dir = create_authored_skill_source(temp_dir.path(), "jest-to-vitest");
         let package_skill = SkillPackageInstallSpec {
@@ -7716,10 +8582,12 @@ codemod-skill-version: 0.1.0
         let project_request = InstallRequest {
             scope: InstallScope::Project,
             force: false,
+            replace_mcp_entry: false,
         };
         let user_request = InstallRequest {
             scope: InstallScope::User,
             force: false,
+            replace_mcp_entry: false,
         };
 
         install_mcs_skill_bundle_with_runtime(Harness::Claude, &project_request, &runtime_paths)
@@ -7744,6 +8612,7 @@ codemod-skill-version: 0.1.0
         let user_request = InstallRequest {
             scope: InstallScope::User,
             force: false,
+            replace_mcp_entry: false,
         };
 
         for harness in ALL_HARNESSES {
@@ -7776,6 +8645,7 @@ codemod-skill-version: 0.1.0
         let user_request = InstallRequest {
             scope: InstallScope::User,
             force: false,
+            replace_mcp_entry: false,
         };
 
         install_mcs_skill_bundle_with_runtime(Harness::Claude, &user_request, &runtime_paths)
@@ -7808,6 +8678,7 @@ codemod-skill-version: 0.1.0
         let install_request = InstallRequest {
             scope: InstallScope::Project,
             force: false,
+            replace_mcp_entry: false,
         };
 
         install_mcs_skill_bundle_with_runtime(Harness::Claude, &install_request, &runtime_paths)
@@ -7828,6 +8699,7 @@ codemod-skill-version: 0.1.0
         let install_request = InstallRequest {
             scope: InstallScope::Project,
             force: false,
+            replace_mcp_entry: false,
         };
 
         for harness in ALL_HARNESSES {
@@ -7852,6 +8724,7 @@ codemod-skill-version: 0.1.0
         let install_request = InstallRequest {
             scope: InstallScope::Project,
             force: false,
+            replace_mcp_entry: false,
         };
 
         let installed = install_mcs_skill_bundle_with_runtime(
@@ -7906,6 +8779,7 @@ codemod-skill-version: 0.1.0
             &InstallRequest {
                 scope: InstallScope::Project,
                 force: true,
+                replace_mcp_entry: true,
             },
             &runtime_paths,
         )
@@ -7950,6 +8824,7 @@ codemod-skill-version: 0.1.0
             &InstallRequest {
                 scope: InstallScope::Project,
                 force: false,
+                replace_mcp_entry: false,
             },
             &runtime_paths,
         )
@@ -8051,6 +8926,7 @@ codemod-skill-version: 0.1.0
         let install_request = InstallRequest {
             scope: InstallScope::Project,
             force: false,
+            replace_mcp_entry: false,
         };
 
         let installed = install_mcs_skill_bundle_with_runtime(
@@ -8088,6 +8964,7 @@ codemod-skill-version: 0.1.0
         let install_request = InstallRequest {
             scope: InstallScope::Project,
             force: false,
+            replace_mcp_entry: false,
         };
         let invalid_package_skill = SkillPackageInstallSpec {
             id: " ".to_string(),
@@ -8177,6 +9054,7 @@ codemod-skill-version: 0.1.0
         let request = InstallRequest {
             scope: InstallScope::Project,
             force: false,
+            replace_mcp_entry: false,
         };
         install_mcs_skill_bundle_with_runtime(harness, &request, &runtime_paths).unwrap();
 
@@ -8249,6 +9127,7 @@ codemod-skill-version: 0.1.0
         let install_request = InstallRequest {
             scope: InstallScope::Project,
             force: false,
+            replace_mcp_entry: false,
         };
 
         let installed = install_mcs_skill_bundle_with_runtime(

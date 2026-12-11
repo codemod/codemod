@@ -51,7 +51,7 @@ Along with skill files, install adds Codemod's hosted MCP server, `https://app.c
 
 Goose reads extensions only from its user config, so a project install for Goose adds the skill only; run `npx codemod ai --harness goose --user` for the MCP server and `/codemod`.
 
-If a `codemod` entry is already there, install replaces it only when it is one of the local launchers earlier versions of `codemod ai` wrote: `npx [-y] codemod[@<version>] mcp`, `codemod mcp`, or a path to a `codemod` executable (such as one in npm's npx cache) with `mcp`. Any other `codemod` entry is left as it is, even with `--force`, and install prints a one-line note saying so. Other MCP servers in the file are never touched. To run the MCP server locally instead, see [Codemod MCP (CLI)](/community/model-context-protocol).
+Install only adds the `codemod` entry. Other MCP servers, other settings, comments, formatting and the order of keys in the file stay as they are, and a file that doesn't parse is left alone with an error. If a `codemod` entry is already there and isn't the hosted one (a local `npx codemod mcp`, a fork, extra settings), it is yours: install leaves it as it is and prints a one-line note on how to switch. `--force` replaces it. Before changing an agent's config file, install copies it next to itself as `<file>.codemod-backup` (for example `~/.claude.json.codemod-backup`); a re-run that changes nothing writes nothing. To run the MCP server locally instead, see [Codemod MCP (CLI)](/community/model-context-protocol).
 
 Prerequisites for project installs:
 - The update check (below) runs `npx`, so it needs Node.js and npm on every machine that uses the committed hook.
@@ -93,7 +93,7 @@ The installed skill also points users to CLI fallbacks when MCP is unavailable o
 - `goose`: managed `codemod-periodic-update` block in `./.goosehints` (project) or `~/.config/goose/.goosehints` (user) as fallback guidance
 - `codex`: `notify = ["sh", "<runner>"]` in `./.codex/config.toml` (project) or `~/.codex/config.toml` (user)
 Managed update policy is install-flag driven and shared by install-time reconciliation and periodic checks:
-- `--update-policy <manual|notify|auto-safe>` (default: `auto-safe`)
+- `--update-policy <manual|notify|auto-safe>` (default: `auto-safe`). With `manual`, install adds no update check; run `npx codemod ai update` yourself.
 - `--update-source <local|registry|URL>` (default: `registry`)
 - `--require-signed-manifest` or `--allow-unsigned-manifest` (optional override)
   `--update-source` only accepts `local`, `registry`, or an absolute `http(s)` URL (legacy `registry:`/`url:` aliases are rejected).
