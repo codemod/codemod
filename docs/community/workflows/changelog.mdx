@@ -31,7 +31,15 @@ To turn a `workflow.yaml` package into `workflow.ts`, run `npx codemod workflow 
 
 Dates are the npm publish dates (UTC). Each release is also on [GitHub](https://github.com/codemod/codemod/releases).
 
-<Update label="2.2.1" description="Not published yet">
+<Update label="2.2.2" description="Not published yet">
+**Fixes**
+
+- **`commitChanges()` with `concurrency` no longer depends on finish order.** When callbacks of one batch edited the same place in a shared file (two imports inserted before one line, say), the text written followed the order they finished in. Now it follows file order, as without `concurrency`.
+- **`codemod publish` with `registry.scope`** publishes `@scope/name`. It sent `scope/name`, without the `@`, which the registry refused with "Package name is not valid". A name that already has a scope next to `registry.scope` is now refused before uploading, and the full name is checked locally first.
+- **No config folder (some Windows runners and service accounts):** every command failed with "Could not determine config directory". The CLI now falls back to `%APPDATA%`, `%LOCALAPPDATA%`, `%USERPROFILE%\AppData\Roaming`, then `~/.config`, and commands that need no login (`workflow run`, `jssg run`) run as for someone not logged in when there is still nowhere to keep settings.
+</Update>
+
+<Update label="2.2.1" description="December 11, 2026">
 **New**
 
 - **`engine: "2.1"` pins 2.1 compatibility mode.** A package without an engine marker still runs in it, and the notice now says that from 2.3 such packages run on the latest engine. See [Compatibility mode](/community/workflows/upgrade-from-1x#compatibility-mode).
@@ -45,9 +53,6 @@ Dates are the npm publish dates (UTC). Each release is also on [GitHub](https://
 - **Types without a checker:** `typeOf` throws and names what to install when `types` is imported and no TypeScript 7 checker is found; `callers` and `callees` still answer, without the `via: "type"` edges, and the step's log says so once per run.
 - **2.1 compatibility mode:** `semanticAnalysis.root` narrows lookups again, and on the Node.js host the first of two overlapping edits wins, as in 2.1.
 - **`workflow upgrade`:** `node.definition()` and `node.references()` are rewritten on loop variables, callback parameters and `def.node`, and in TypeScript files `definition()` keeps its `DefinitionResult<M>` type; `overlaps: "first-wins"` is added only where edits may overlap; a `readFileSync` of a path outside the target (`process.cwd()`, `__dirname`) keeps `fs`; `workflow upgrade ./workflow.ts` upgrades its package; it prints a summary.
-- **`commitChanges()` with `concurrency` no longer depends on finish order.** When callbacks of one batch edited the same place in a shared file (two imports inserted before one line, say), the text written followed the order they finished in. Now it follows file order, as without `concurrency`.
-- **`codemod publish` with `registry.scope`** publishes `@scope/name`. It sent `scope/name`, without the `@`, which the registry refused with "Package name is not valid". A name that already has a scope next to `registry.scope` is now refused before uploading, and the full name is checked locally first.
-- **No config folder (some Windows runners and service accounts):** every command failed with "Could not determine config directory". The CLI now falls back to `%APPDATA%`, `%LOCALAPPDATA%`, `%USERPROFILE%\AppData\Roaming`, then `~/.config`, and commands that need no login (`workflow run`, `jssg run`) run as for someone not logged in when there is still nowhere to keep settings.
 - **`workflow validate`** accepts a workflow whose steps are `http`, `dependencyGraph` or git steps.
 - **`workflow run`:** uncommitted changes stop a step only when it writes those files; files parsed with syntax errors are named in the step's log; the upgrade hint shows only for your own package.
 - **`jssg test`** infers the language, finds `codemod init`'s fixtures, and treats `.ts` as TypeScript. `codemod/testing`'s `fixtures()` reads cases at the fixtures root and fails when there are none.
