@@ -1,0 +1,28 @@
+[
+  {
+    "data": [
+      {
+        "line": 5,
+        "rule": "typing.Optional"
+      },
+      {
+        "line": 8,
+        "rule": "typing.Union"
+      },
+      {
+        "line": 11,
+        "rule": "typing.Union"
+      },
+      {
+        "line": 11,
+        "rule": "typing.Callable"
+      },
+      {
+        "line": 15,
+        "rule": "typing.Optional",
+        "skipped": "string-operand"
+      }
+    ],
+    "file": "example.py"
+  }
+]

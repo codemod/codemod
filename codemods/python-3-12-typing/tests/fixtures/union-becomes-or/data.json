@@ -1,0 +1,39 @@
+[
+  {
+    "data": [
+      {
+        "line": 3,
+        "rule": "typing.Union"
+      },
+      {
+        "line": 4,
+        "rule": "typing.Optional"
+      },
+      {
+        "line": 4,
+        "rule": "typing.Union"
+      },
+      {
+        "line": 4,
+        "rule": "typing.List"
+      },
+      {
+        "line": 5,
+        "rule": "typing.Union"
+      },
+      {
+        "line": 6,
+        "rule": "typing.Optional"
+      },
+      {
+        "line": 6,
+        "rule": "typing.Union"
+      },
+      {
+        "line": 7,
+        "rule": "typing.Union"
+      }
+    ],
+    "file": "example.py"
+  }
+]

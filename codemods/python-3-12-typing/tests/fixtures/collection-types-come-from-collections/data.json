@@ -1,0 +1,35 @@
+[
+  {
+    "data": [
+      {
+        "line": 5,
+        "rule": "typing.Deque"
+      },
+      {
+        "line": 5,
+        "rule": "typing.Counter"
+      },
+      {
+        "line": 6,
+        "rule": "typing.DefaultDict"
+      },
+      {
+        "line": 6,
+        "rule": "typing.DefaultDict"
+      },
+      {
+        "line": 7,
+        "rule": "typing.OrderedDict"
+      },
+      {
+        "line": 7,
+        "rule": "typing.OrderedDict"
+      },
+      {
+        "line": 8,
+        "rule": "typing.Counter"
+      }
+    ],
+    "file": "example.py"
+  }
+]

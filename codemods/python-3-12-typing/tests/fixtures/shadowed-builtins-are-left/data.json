@@ -1,0 +1,29 @@
+[
+  {
+    "data": [
+      {
+        "line": 7,
+        "rule": "typing.Type",
+        "skipped": "type-shadowed"
+      },
+      {
+        "line": 11,
+        "rule": "typing.List"
+      },
+      {
+        "line": 11,
+        "rule": "typing.List"
+      },
+      {
+        "line": 12,
+        "rule": "typing.List",
+        "skipped": "list-shadowed"
+      },
+      {
+        "line": 16,
+        "rule": "typing.Type"
+      }
+    ],
+    "file": "example.py"
+  }
+]

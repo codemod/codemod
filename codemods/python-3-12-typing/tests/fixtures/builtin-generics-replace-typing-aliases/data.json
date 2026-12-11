@@ -1,0 +1,47 @@
+[
+  {
+    "data": [
+      {
+        "line": 4,
+        "rule": "typing.List"
+      },
+      {
+        "line": 4,
+        "rule": "typing.Tuple"
+      },
+      {
+        "line": 4,
+        "rule": "typing.Dict"
+      },
+      {
+        "line": 4,
+        "rule": "typing.Set"
+      },
+      {
+        "line": 5,
+        "rule": "typing.Dict"
+      },
+      {
+        "line": 5,
+        "rule": "typing.Set"
+      },
+      {
+        "line": 9,
+        "rule": "typing.FrozenSet"
+      },
+      {
+        "line": 9,
+        "rule": "typing.Type"
+      },
+      {
+        "line": 9,
+        "rule": "typing.Text"
+      },
+      {
+        "line": 9,
+        "rule": "typing.Tuple"
+      }
+    ],
+    "file": "example.py"
+  }
+]

@@ -1,0 +1,22 @@
+{
+  "name": "python-3-12-typing",
+  "version": "0.1.0",
+  "description": "Move Python typing annotations to Python 3.9+ builtins and 3.10+ X | None unions",
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/workflow.test.ts",
+    "validate": "codemod workflow validate -w src/workflow.ts",
+    "check-types": "tsc --noEmit && tsc --noEmit -p tests"
+  },
+  "dependencies": {
+    "codemod": "^2.2.1"
+  },
+  "devDependencies": {
+    "@types/node": "latest",
+    "typescript": "latest"
+  },
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=22.18"
+  }
+}

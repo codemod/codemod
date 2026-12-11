@@ -1,0 +1,21 @@
+[
+  {
+    "data": [
+      {
+        "line": 6,
+        "rule": "typing.Dict",
+        "skipped": "base-class"
+      },
+      {
+        "line": 10,
+        "rule": "typing.List",
+        "skipped": "base-class"
+      },
+      {
+        "line": 14,
+        "rule": "typing.List"
+      }
+    ],
+    "file": "example.py"
+  }
+]

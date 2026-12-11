@@ -1,0 +1,31 @@
+[
+  {
+    "data": [
+      {
+        "line": 6,
+        "rule": "typing.Callable"
+      },
+      {
+        "line": 6,
+        "rule": "typing.Iterable"
+      },
+      {
+        "line": 6,
+        "rule": "typing.Iterator"
+      },
+      {
+        "line": 10,
+        "rule": "typing.Sequence"
+      },
+      {
+        "line": 10,
+        "rule": "typing.Mapping"
+      },
+      {
+        "line": 10,
+        "rule": "typing.Mapping"
+      }
+    ],
+    "file": "example.py"
+  }
+]

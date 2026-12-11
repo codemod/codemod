@@ -1,0 +1,19 @@
+[
+  {
+    "data": [
+      {
+        "line": 4,
+        "rule": "typing.Optional"
+      },
+      {
+        "line": 4,
+        "rule": "typing.Optional"
+      },
+      {
+        "line": 4,
+        "rule": "typing.Dict"
+      }
+    ],
+    "file": "example.py"
+  }
+]

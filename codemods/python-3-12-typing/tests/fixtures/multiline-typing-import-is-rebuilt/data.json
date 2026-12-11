@@ -1,0 +1,23 @@
+[
+  {
+    "data": [
+      {
+        "line": 13,
+        "rule": "typing.List"
+      },
+      {
+        "line": 13,
+        "rule": "typing.Dict"
+      },
+      {
+        "line": 13,
+        "rule": "typing.Optional"
+      },
+      {
+        "line": 13,
+        "rule": "typing.Dict"
+      }
+    ],
+    "file": "example.py"
+  }
+]

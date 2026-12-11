@@ -1,0 +1,11 @@
+[
+  {
+    "data": [
+      {
+        "line": 3,
+        "rule": "typing.Union"
+      }
+    ],
+    "file": "example.py"
+  }
+]

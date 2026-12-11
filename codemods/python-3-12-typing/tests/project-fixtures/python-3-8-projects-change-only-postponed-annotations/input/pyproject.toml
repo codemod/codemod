@@ -1,0 +1,3 @@
+[project]
+name = "legacy"
+requires-python = ">=3.8"

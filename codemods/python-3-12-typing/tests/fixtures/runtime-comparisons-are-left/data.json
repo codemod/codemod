@@ -1,0 +1,16 @@
+[
+  {
+    "data": [
+      {
+        "line": 5,
+        "rule": "typing.List",
+        "skipped": "compared-at-runtime"
+      },
+      {
+        "line": 9,
+        "rule": "typing.Dict"
+      }
+    ],
+    "file": "example.py"
+  }
+]
