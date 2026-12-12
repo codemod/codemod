@@ -1,0 +1,6 @@
+cookie-parser cookie-parser cookie-parser
+db0 db0 db0
+pkg-types pkg-types pkg-types
+pyproject-hooks pyproject-hooks pyproject-hooks
+sqlite-utils sqlite-utils sqlite-utils
+getopts getopts getopts

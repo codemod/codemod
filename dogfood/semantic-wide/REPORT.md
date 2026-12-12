@@ -1,13 +1,15 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
 > **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more), wave 6 (8 more),
-> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more), wave 35 (6 more), wave 36 (6 more), wave 37 (6 more), wave 38 (6 more), wave 39 (6 more), wave 40 (6 more), wave 41 (6 more), wave 42 (6 more), wave 43 (6 more), wave 44 (6 more), wave 45 (6 more), wave 46 (6 more), wave 47 (6 more), wave 48 (6 more), wave 49 (6 more)
+> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more), wave 35 (6 more), wave 36 (6 more), wave 37 (6 more), wave 38 (6 more), wave 39 (6 more), wave 40 (6 more), wave 41 (6 more), wave 42 (6 more), wave 43 (6 more), wave 44 (6 more), wave 45 (6 more), wave 46 (6 more), wave 47 (6 more), wave 48 (6 more), wave 49 (6 more), wave 50 (6 more)
 > and reruns on newer builds are appended at the end.
 > Wave 19 (6 more, on 666ca9d44) is **40 right of 60**, with 4 new Python findings (P38: a nested `def` is not a source of its name; P39: `def` of a function redefined under `if` answers only the first; P40 low; P41: a `-stubs` package sends `def` to an optional C-extension import) and PF6 (memchr runs out of memory on 24b7326 and takes 325s on 666ca9d44). The other misses are P2, T7, T9 and R8.
 > Wave 20 (6 more, on 666ca9d44 and 06c07e503) is **50 right of 60**, with 3 new findings (P42: Python `def` of `self.<member>` is empty unless the member is called, so properties, class attributes and passed methods give `[]`; P43: Python `sources` of `self.<attr>` stops at `self`; T30: JavaScript ignores JSDoc types even with `checkJs`). The other misses are P11, T7 and R2.
 > Wave 21 (6 more, on 06c07e503) is **58 right of 60** with no new findings; the misses are P31 and T7. It also records cases that work and had no fixture (package.json `imports` maps, `fn.call(this)`, TS overloads, Rust UFCS and `#[cfg]` re-exports).
 > Wave 22 (6 harder repos, on 06c07e503) is **45 right of 60**, with 4 new findings (T31: JavaScript `def` stops at a CommonJS `require`; T32: JavaScript methods assigned as `X.prototype.m = function` or `obj.m = function` have no call edges through `this` or an instance, so express scores 1 of 10; T33: calls through a TypeScript constructor parameter property don't use its type; R23 low: Rust `callees` through a generic bound skips the trait method) and P21 wider (a plain module's `from mod import *`). The other misses are P11 and T7.
 > Wave 23 (6 more, on 06c07e503) is **51 right of 60**, with 1 new finding (P44: Python `callers`/`callees` ignore a receiver typed by a TypeVar bound, though `def` uses it). T32 is wider (`this` has no type in any object-literal method, TypeScript too, so koa scores 4 of 10), and T33 is narrower (only calls through a parameter property are lost). The other misses are T31, T7, P2 and P19.
+> Wave 50 (6 more, on 06c07e503) is **51 right of 60** with no new finding: T7 six times in three JS/TS repos, P30 once, and P21 twice in sqlite-utils, where `db = sqlite_utils.Database(...)` through a package re-export leaves `db` untyped (`fixtures/py-pkg-reexport`). See `wave50.md`.
+
 > Wave 49 (6 more, on 06c07e503) is **47 right of 60**, with one new finding, **P57**: Python files under a folder named `build/` or `dist/` are left out of `callers`, so pypa/build (package in `src/build/`) scores 4/10. The other misses are T7 x4, P9, P52 and P50. See `wave49.md`.
 
 > Wave 48 (6 more, on 06c07e503) is **46 right of 60**, with one new finding (P56: Python `x[k]` does not take the return type of `__getitem__`) and a wider P21 (`from . import m; m.g()` has no edge). The other misses are T32 x3, T7 x3, T14 x2, P51 x2, P6 and P53. See `wave48.md`.
@@ -4414,3 +4416,64 @@ P52 in pydantic-settings.
   `callers` of `resolveSchema` finds the loader call and all 17 test calls.
 - pypa-build q7: `sources` of `outdir` right after `outdir = os.path.abspath(outdir)` gives that line only, which
   is right.
+
+# Fiftieth wave: 6 more repos on 06c07e503
+
+Binary: **06c07e503** (`dev/2.2.2-integration`, still the tip). Logs in `logs-w50/` (db0 q3 rerun with the
+right line in `logs-w50b/`, fixture in `logs-w50fx/`). Specs in
+`specs/{cookie-parser,db0,pkg-types,pyproject-hooks,sqlite-utils,getopts}.json`.
+
+**Result: 51 right of 60**, with no new finding. Most misses are T7 again (six of nine, in all three JS/TS repos).
+sqlite-utils adds one P30 and two misses from P21: `import sqlite_utils; db = sqlite_utils.Database(path)` leaves
+`db` untyped, so method calls on it get no edge. `fixtures/py-pkg-reexport` shows it.
+
+| Repo | Lang | Commit | Right | Wrong | Wall |
+|---|---|---|---|---|---|
+| cookie-parser | js (CJS) | 1f2a3a2 | 7/10 | T7 x3 | 0.1s |
+| db0 | ts | 61c6624 | 9/10 | T7 | 0.2s |
+| pkg-types | ts | 9be578d | 8/10 | T7 x2 | 0.1s |
+| pyproject-hooks | py | 184c9f5 | 10/10 | | 0.2s |
+| sqlite-utils | py | 024097b | 7/10 | P21 x2, P30 | 0.7s |
+| getopts | rust | a8dba8a | 10/10 | | 9.8s |
+
+## New findings
+
+None.
+
+## Known findings seen again
+
+- **T7 (cookie-parser q6, q7, q9; db0 q8; pkg-types q4, q5).** `var key; var val` then `key = cookies[i]` and
+  `val = JSONCookie(obj[key])` in a loop (index.js:105-110): `sources` of `val` gives only the `var`. Same for
+  `dec` and `key` in `signedCookies` (index.js:165-173). In db0 `withTracing`, `let tracingChannel` then two
+  assignments in `try`/`catch` (tracing.ts:101-109): only the `let`. In pkg-types `readPackage`, `let parsed`
+  then four branch assignments (utils.ts:76-90), and in `findFile`, `let root` then `root = 0` (resolve/utils.ts:48,
+  :50): only the `let`.
+- **P21 (sqlite-utils q3, q4).** `callers` of `Table.count_where` misses `db[table].count_where(...)` (cli.py:3381)
+  and `callers` of `Table.populate_fts` misses `db.table(table).populate_fts(column)` (cli.py:849). In both
+  `db = sqlite_utils.Database(...)` (cli.py:3341, :845), with `import sqlite_utils` and
+  `from .db import Database` in `sqlite_utils/__init__.py`. Repro `fixtures/py-pkg-reexport`: `pkg/__init__.py`
+  re-exports `Db` from `pkg/core.py`; in `s.py`, `db = pkg.Db(); db.table(path).fill()` gives no edges (`callees`
+  of `via_module` is empty), while `from pkg import Db; db = Db(); db.table(path).fill()` gives both. `def` of
+  `pkg.Db` does go to `core.py:1`. q3 would also need P56 (`db[table]` through `Database.__getitem__`).
+- **P30 (sqlite-utils q9).** In `Queryable.rows_where`, `sources` of `sql` at db.py:2190 gives only the first
+  assignment (:2177) and misses the five `sql += ...` lines (:2179-2189).
+
+## Notes on judging
+
+- getopts q1 and q10: chained builder calls spread over lines (`Options::new()\n.optflag(...)\n.optflag(...)`)
+  are reported at the line where the chain starts (tests/mod.rs:564 twice for :566 and :568). All call sites are
+  there. Calls in `///` and `//!` doc examples (lib.rs:75, :80, :213, :216) are left out, which is right.
+- db0 q3 (`callers` of the local arrow `checkDisposed`) lists `Error.captureStackTrace?.(err, checkDisposed)` as an
+  argument edge, as usual.
+- pyproject-hooks q10: `subprocess_runner` in `_impl.py:188` is in a docstring and is not listed; right.
+
+## Cases that worked (no fixture)
+
+- pyproject-hooks: `write_json`, `read_json` and `HookMissing` exist with the same name in `_impl.py` and
+  `_in_process/_in_process.py`; `callers` and `def` keep the two apart.
+- cookie-parser: `module.exports.JSONCookie = JSONCookie` then `cookieParser.JSONCookie(...)` in the tests is
+  found (13 callers), as is `cookieParser.signedCookie(...)` (15).
+- db0: `callers` of `createDatabase` gives all 57 calls (55 tests, 2 examples). In pkg-types, `callers` of
+  `findFile` includes the calls inside object-literal arrows (packagejson/utils.ts:188-191).
+- getopts: `callers` of the local trait method `UnicodeWidthStr::width` on `str` (lib.rs:129) finds the five uses,
+  two of them on one line (:1272), and `Name::from_str` is told apart from `str::from`.

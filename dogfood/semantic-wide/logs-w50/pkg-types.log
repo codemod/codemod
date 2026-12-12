@@ -1,0 +1,47 @@
+# 2026-12-12T12:27:28Z codemod 2.2.2 target=/home/user/wide/targets/pkg-types commit=9be578de7d4efdd36c189c0fc988571a769db08f
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/pkg-types --param spec=@specs/pkg-types.json --no-interactive --allow-dirty --disable-analytics
+Run 4e093bf0-09e3-48d8-8dc7-869b811024ef
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"src/resolve/utils.ts:27 findFile","node":"src/resolve/utils.ts:27:23 <identifier>","fn":"src/resolve/utils.ts:27:8 findFile","count":6,"ans":["direct (opts) => findFile(workspaceFiles, opts).then((r) => dirname(r)) @src/packagejson/utils.ts:188:18 site=src/packagejson/utils.ts:188:28 findFile(workspaceFiles, opts)","direct (opts) => findFile(\".git/config\", opts).then((r) => resolve(r, \"../..\" @src/packagejson/utils.ts:189:14 site=src/packagejson/utils.ts:189:24 findFile(\".git/config\", opts)","direct (opts) => findFile(lockFiles, opts).then((r) => dirname(r)) @src/packagejson/utils.ts:190:13 site=src/packagejson/utils.ts:190:23 findFile(lockFiles, opts)","direct (opts) => findFile(packageFiles, opts).then((r) => dirname(r)) @src/packagejson/utils.ts:191:16 site=src/packagejson/utils.ts:191:26 findFile(packageFiles, opts)","direct findNearestFile @src/resolve/utils.ts:85:8 site=src/resolve/utils.ts:89:10 findFile(filename, options)","direct findFarthestFile @src/resolve/utils.ts:99:8 site=src/resolve/utils.ts:103:10 findFile(filename, { ...options, reverse: true })"],"ms":12}
+Q {"id":"q10","api":"def","at":"src/packagejson/utils.ts:54 findNearestFile","node":"src/packagejson/utils.ts:54:10 <identifier>","ans":["src/resolve/utils.ts:85:17 kind=external name=src/resolve/utils.ts:85:17 findNearestFile export=findNearestFile | findNearestFile"],"ms":0}
+Q {"id":"q2","api":"callees","at":"src/packagejson/utils.ts:50 findPackage","node":"src/packagejson/utils.ts:50:23 <identifier>","fn":"src/packagejson/utils.ts:50:8 findPackage","count":2,"ans":["direct findNearestFile @src/resolve/utils.ts:85:8 site=src/packagejson/utils.ts:54:10 findNearestFile(packageFiles, { ...options, startingFrom: _resolvePath","direct _resolvePath @src/resolve/internal.ts:6:8 site=src/packagejson/utils.ts:56:19 _resolvePath(id, options)"],"ms":3}
+Q {"id":"q3","api":"callers","at":"src/packagejson/utils.ts:50 findPackage","node":"src/packagejson/utils.ts:50:23 <identifier>","fn":"src/packagejson/utils.ts:50:8 findPackage","count":3,"ans":["direct readPackage @src/packagejson/utils.ts:66:8 site=src/packagejson/utils.ts:70:30 findPackage(id, options)","direct updatePackage @src/packagejson/utils.ts:239:8 site=src/packagejson/utils.ts:244:30 findPackage(id, options)","direct async () => { const packagePath = await findPackage(rFixture(\".\")); ex @test/index.test.ts:136:32 site=test/index.test.ts:137:31 findPackage(rFixture(\".\"))"],"ms":8}
+Q {"id":"q4","api":"sources","at":"src/packagejson/utils.ts:92 parsed","node":"src/packagejson/utils.ts:92:27 <identifier>","ans":["variable/read name=parsed src/packagejson/utils.ts:76:7 parsed"],"ms":1}
+Q {"id":"q5","api":"sources","at":"src/resolve/utils.ts:54 root","node":"src/resolve/utils.ts:54:22 <identifier>","ans":["variable/read name=root src/resolve/utils.ts:48:7 root"],"ms":0}
+Q {"id":"q6","api":"callees","at":"src/packagejson/utils.ts:239 updatePackage","node":"src/packagejson/utils.ts:239:23 <identifier>","fn":"src/packagejson/utils.ts:239:8 updatePackage","count":3,"ans":["direct findPackage @src/packagejson/utils.ts:50:8 site=src/packagejson/utils.ts:244:30 findPackage(id, options)","direct readPackage @src/packagejson/utils.ts:66:8 site=src/packagejson/utils.ts:245:21 readPackage(id, options)","direct writePackage @src/packagejson/utils.ts:101:8 site=src/packagejson/utils.ts:255:9 writePackage(resolvedPath, updated)"],"ms":1}
+Q {"id":"q7","api":"callers","at":"src/packagejson/utils.ts:267 sortPackage","node":"src/packagejson/utils.ts:267:17 <identifier>","fn":"src/packagejson/utils.ts:267:8 sortPackage","count":4,"ans":["direct normalizePackage @src/packagejson/utils.ts:307:8 site=src/packagejson/utils.ts:309:35 sortPackage(pkg)","direct () => { const input: PackageJson = { dependencies: { bar: \"^1.0.0\" },  @test/index.test.ts:535:38 site=test/index.test.ts:543:27 sortPackage(input)","direct () => { const input: PackageJson = { dependencies: { b: \"1\", a: \"1\", c @test/index.test.ts:553:33 site=test/index.test.ts:557:27 sortPackage(input)","direct () => { const input: PackageJson = { customField0: \"customValue\", vers @test/index.test.ts:561:45 site=test/index.test.ts:570:27 sortPackage(input)"],"ms":0}
+Q {"id":"q8","api":"callers","at":"src/packagejson/utils.ts:325 isObject","node":"src/packagejson/utils.ts:325:10 <identifier>","fn":"src/packagejson/utils.ts:325:1 isObject","count":2,"ans":["direct sortPackage @src/packagejson/utils.ts:267:8 site=src/packagejson/utils.ts:290:9 isObject(value)","direct normalizePackage @src/packagejson/utils.ts:307:8 site=src/packagejson/utils.ts:316:10 isObject(value)"],"ms":1}
+Q {"id":"q9","api":"callers","at":"src/resolve/internal.ts:6 _resolvePath","node":"src/resolve/internal.ts:6:17 <identifier>","fn":"src/resolve/internal.ts:6:8 _resolvePath","count":6,"ans":["direct resolveGitConfig @src/gitconfig/utils.ts:18:8 site=src/gitconfig/utils.ts:21:19 _resolvePath(dir, opts)","direct findPackage @src/packagejson/utils.ts:50:8 site=src/packagejson/utils.ts:56:19 _resolvePath(id, options)","direct resolvePackageJSON @src/packagejson/utils.ts:158:8 site=src/packagejson/utils.ts:164:19 _resolvePath(id, options)","direct resolveLockfile @src/packagejson/utils.ts:174:8 site=src/packagejson/utils.ts:180:19 _resolvePath(id, options)","direct findWorkspaceDir @src/packagejson/utils.ts:202:8 site=src/packagejson/utils.ts:209:24 _resolvePath(id, options)","direct resolveTSConfig @src/tsconfig/utils.ts:57:8 site=src/tsconfig/utils.ts:63:19 _resolvePath(id, options)"],"ms":13}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":25,"byKind":{"export":25},"ms":6}
+E src/gitconfig/utils.ts:11 defineGitConfig export:pkg-types#defineGitConfig
+E src/gitconfig/utils.ts:18 resolveGitConfig export:pkg-types#resolveGitConfig
+E src/gitconfig/utils.ts:28 readGitConfig export:pkg-types#readGitConfig
+E src/gitconfig/utils.ts:37 writeGitConfig export:pkg-types#writeGitConfig
+E src/gitconfig/utils.ts:65 parseGitConfig export:pkg-types#parseGitConfig
+E src/gitconfig/utils.ts:78 stringifyGitConfig export:pkg-types#stringifyGitConfig
+E src/packagejson/utils.ts:40 definePackageJSON export:pkg-types#definePackageJSON
+E src/packagejson/utils.ts:50 findPackage export:pkg-types#findPackage
+E src/packagejson/utils.ts:66 readPackage export:pkg-types#readPackage
+E src/packagejson/utils.ts:101 writePackage export:pkg-types#writePackage
+E src/packagejson/utils.ts:123 readPackageJSON export:pkg-types#readPackageJSON
+E src/packagejson/utils.ts:148 writePackageJSON export:pkg-types#writePackageJSON
+E src/packagejson/utils.ts:158 resolvePackageJSON export:pkg-types#resolvePackageJSON
+E src/packagejson/utils.ts:174 resolveLockfile export:pkg-types#resolveLockfile
+E src/packagejson/utils.ts:202 findWorkspaceDir export:pkg-types#findWorkspaceDir
+E src/packagejson/utils.ts:239 updatePackage export:pkg-types#updatePackage
+E src/packagejson/utils.ts:267 sortPackage export:pkg-types#sortPackage
+E src/packagejson/utils.ts:307 normalizePackage export:pkg-types#normalizePackage
+E src/resolve/utils.ts:27 findFile export:pkg-types#findFile
+E src/resolve/utils.ts:85 findNearestFile export:pkg-types#findNearestFile
+E src/resolve/utils.ts:99 findFarthestFile export:pkg-types#findFarthestFile
+E src/tsconfig/utils.ts:17 defineTSConfig export:pkg-types#defineTSConfig
+E src/tsconfig/utils.ts:27 readTSConfig export:pkg-types#readTSConfig
+E src/tsconfig/utils.ts:47 writeTSConfig export:pkg-types#writeTSConfig
+E src/tsconfig/utils.ts:57 resolveTSConfig export:pkg-types#resolveTSConfig
+TIMING {"queriesMs":62,"entryMs":13,"totalMs":75}
+Done
+# WALL .096488985 s  EXIT 0

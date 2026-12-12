@@ -1,0 +1,72 @@
+# 2026-12-12T12:27:28Z codemod 2.2.2 target=/home/user/wide/targets/sqlite-utils commit=024097b465128c28b87a114fff6aee88ffecb116
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/sqlite-utils --param spec=@specs/sqlite-utils.json --no-interactive --allow-dirty --disable-analytics
+Run c1572171-f4b9-4be9-8705-38b3d45a9424
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.5s)
+Q {"id":"q1","api":"callers","at":"sqlite_utils/db.py:3567 guess_foreign_table","node":"sqlite_utils/db.py:3567:9 <identifier>","fn":"sqlite_utils/db.py:3567:5 guess_foreign_table","count":2,"ans":["method resolve_foreign_keys @sqlite_utils/db.py:1294:5 site=sqlite_utils/db.py:1318:31 table.guess_foreign_table(fk)","method add_foreign_key @sqlite_utils/db.py:3606:5 site=sqlite_utils/db.py:3643:27 self.guess_foreign_table(next(iter(columns)))"],"ms":320}
+Q {"id":"q10","api":"def","at":"sqlite_utils/db.py:2652 quote_identifier","node":"sqlite_utils/db.py:2652:35 <identifier>","ans":["sqlite_utils/db.py:94:5 kind=local name=sqlite_utils/db.py:94:5 quote_identifier export=null | quote_identifier"],"ms":10}
+Q {"id":"q2","api":"callers","at":"sqlite_utils/db.py:1234 _ensure_no_open_transaction","node":"sqlite_utils/db.py:1234:9 <identifier>","fn":"sqlite_utils/db.py:1234:5 _ensure_no_open_transaction","count":2,"ans":["method enable_wal @sqlite_utils/db.py:1210:5 site=sqlite_utils/db.py:1218:13 self._ensure_no_open_transaction(\"enable_wal()\")","method disable_wal @sqlite_utils/db.py:1222:5 site=sqlite_utils/db.py:1230:13 self._ensure_no_open_transaction(\"disable_wal()\")"],"ms":8}
+Q {"id":"q3","api":"callers","at":"sqlite_utils/db.py:2122 count_where","node":"sqlite_utils/db.py:2122:9 <identifier>","fn":"sqlite_utils/db.py:2122:5 count_where","count":4,"ans":["method execute_count @sqlite_utils/db.py:2139:5 site=sqlite_utils/db.py:2141:16 self.count_where()","method count @sqlite_utils/db.py:2144:5 site=sqlite_utils/db.py:2146:16 self.count_where()","method count @sqlite_utils/db.py:2348:5 site=sqlite_utils/db.py:2354:16 self.count_where()","method convert @sqlite_utils/db.py:4258:5 site=sqlite_utils/db.py:4309:22 self.count_where(where, where_args)"],"ms":7}
+Q {"id":"q4","api":"callers","at":"sqlite_utils/db.py:3909 populate_fts","node":"sqlite_utils/db.py:3909:9 <identifier>","fn":"sqlite_utils/db.py:3909:5 populate_fts","count":1,"ans":["method enable_fts @sqlite_utils/db.py:3775:5 site=sqlite_utils/db.py:3842:9 self.populate_fts(columns)"],"ms":6}
+Q {"id":"q5","api":"callees","at":"sqlite_utils/db.py:2643 duplicate","node":"sqlite_utils/db.py:2643:9 <identifier>","fn":"sqlite_utils/db.py:2643:5 duplicate","count":6,"ans":["method exists @sqlite_utils/db.py:2356:5 site=sqlite_utils/db.py:2649:16 self.exists()","method atomic @sqlite_utils/db.py:656:5 site=sqlite_utils/db.py:2651:14 self.db.atomic()","direct quote_identifier @sqlite_utils/db.py:94:1 site=sqlite_utils/db.py:2652:35 quote_identifier(new_name)","direct quote_identifier @sqlite_utils/db.py:94:1 site=sqlite_utils/db.py:2652:81 quote_identifier(self.name)","method execute @sqlite_utils/db.py:947:5 site=sqlite_utils/db.py:2653:13 self.db.execute(sql)","method table @sqlite_utils/db.py:1008:5 site=sqlite_utils/db.py:2654:16 self.db.table(new_name)"],"ms":6}
+Q {"id":"q6","api":"callees","at":"sqlite_utils/db.py:3484 drop_index","node":"sqlite_utils/db.py:3484:9 <identifier>","fn":"sqlite_utils/db.py:3484:5 drop_index","count":3,"ans":["direct quote_identifier @sqlite_utils/db.py:94:1 site=sqlite_utils/db.py:3495:39 quote_identifier(index_name)","method execute @sqlite_utils/db.py:947:5 site=sqlite_utils/db.py:3495:9 self.db.execute(f\"DROP INDEX {quote_identifier(index_name)}\")","getter indexes @sqlite_utils/db.py:2488:5 site=sqlite_utils/db.py:3491:55 self.indexes"],"ms":5}
+Q {"id":"q7","api":"def","at":"sqlite_utils/db.py:3495 execute","node":"sqlite_utils/db.py:3495:17 <identifier>","ans":["sqlite_utils/db.py:947:9 kind=local name=sqlite_utils/db.py:947:9 execute export=null | execute"],"ms":69}
+Q {"id":"q8","api":"callers","at":"sqlite_utils/db.py:4150 value_or_default","node":"sqlite_utils/db.py:4150:9 <identifier>","fn":"sqlite_utils/db.py:4150:5 value_or_default","count":24,"ans":["method create @sqlite_utils/db.py:2553:5 site=sqlite_utils/db.py:2591:14 self.value_or_default(\"pk\", pk)","method create @sqlite_utils/db.py:2553:5 site=sqlite_utils/db.py:2592:24 self.value_or_default(\"foreign_keys\", foreign_keys)","method create @sqlite_utils/db.py:2553:5 site=sqlite_utils/db.py:2593:24 self.value_or_default(\"column_order\", column_order)","method create @sqlite_utils/db.py:2553:5 site=sqlite_utils/db.py:2594:20 self.value_or_default(\"not_null\", not_null)","method create @sqlite_utils/db.py:2553:5 site=sqlite_utils/db.py:2595:20 self.value_or_default(\"defaults\", defaults)","method create @sqlite_utils/db.py:2553:5 site=sqlite_utils/db.py:2596:19 self.value_or_default(\"hash_id\", hash_id)","method create @sqlite_utils/db.py:2553:5 site=sqlite_utils/db.py:2597:27 self.value_or_default(\"hash_id_columns\", hash_id_columns)","method create @sqlite_utils/db.py:2553:5 site=sqlite_utils/db.py:2598:20 self.value_or_default(\"extracts\", extracts)","method create @sqlite_utils/db.py:2553:5 site=sqlite_utils/db.py:2599:18 self.value_or_default(\"strict\", strict)","method insert_all @sqlite_utils/db.py:4837:5 site=sqlite_utils/db.py:4865:14 self.value_or_default(\"pk\", pk)","method insert_all @sqlite_utils/db.py:4837:5 site=sqlite_utils/db.py:4866:24 self.value_or_default(\"foreign_keys\", foreign_keys)","method insert_all @sqlite_utils/db.py:4837:5 site=sqlite_utils/db.py:4867:24 self.value_or_default(\"column_order\", column_order)","method insert_all @sqlite_utils/db.py:4837:5 site=sqlite_utils/db.py:4868:20 self.value_or_default(\"not_null\", not_null)","method insert_all @sqlite_utils/db.py:4837:5 site=sqlite_utils/db.py:4869:20 self.value_or_default(\"defaults\", defaults)","method insert_all @sqlite_utils/db.py:4837:5 site=sqlite_utils/db.py:4870:22 self.value_or_default(\"batch_size\", batch_size)","method insert_all @sqlite_utils/db.py:4837:5 site=sqlite_utils/db.py:4871:19 self.value_or_default(\"hash_id\", hash_id)","method insert_all @sqlite_utils/db.py:4837:5 site=sqlite_utils/db.py:4872:27 self.value_or_default(\"hash_id_columns\", hash_id_columns)","method insert_all @sqlite_utils/db.py:4837:5 site=sqlite_utils/db.py:4873:17 self.value_or_default(\"alter\", alter)","method insert_all @sqlite_utils/db.py:4837:5 site=sqlite_utils/db.py:4874:18 self.value_or_default(\"ignore\", ignore)","method insert_all @sqlite_utils/db.py:4837:5 site=sqlite_utils/db.py:4875:19 self.value_or_default(\"replace\", replace)","method insert_all @sqlite_utils/db.py:4837:5 site=sqlite_utils/db.py:4876:20 self.value_or_default(\"extracts\", extracts)","method insert_all @sqlite_utils/db.py:4837:5 site=sqlite_utils/db.py:4877:23 self.value_or_default(\"conversions\", conversions)","method insert_all @sqlite_utils/db.py:4837:5 site=sqlite_utils/db.py:4878:19 self.value_or_default(\"columns\", columns)","method insert_all @sqlite_utils/db.py:4837:5 site=sqlite_utils/db.py:4879:18 self.value_or_default(\"strict\", strict)"],"ms":8}
+Q {"id":"q9","api":"sources","at":"sqlite_utils/db.py:2190 sql","node":"sqlite_utils/db.py:2190:34 <identifier>","ans":["variable/read name=sql sqlite_utils/db.py:2177:9 sql"],"ms":7}
+▸ entry points
+✓ entry points (0.1s)
+ENTRY {"size":50,"byKind":{"cli":50,"main":1,"script":1},"ms":127}
+E sqlite_utils/cli.py:172 cli cli:click cli,main:python -m sqlite_utils,script:sqlite-utils
+E sqlite_utils/cli.py:205 tables cli:click cli tables
+E sqlite_utils/cli.py:305 views cli:click cli views
+E sqlite_utils/cli.py:359 optimize cli:click cli optimize
+E sqlite_utils/cli.py:387 rebuild_fts cli:click cli rebuild-fts
+E sqlite_utils/cli.py:412 analyze cli:click cli analyze
+E sqlite_utils/cli.py:438 vacuum cli:click cli vacuum
+E sqlite_utils/cli.py:458 dump cli:click cli dump
+E sqlite_utils/cli.py:521 add_column cli:click cli add-column
+E sqlite_utils/cli.py:594 add_foreign_key cli:click cli add-foreign-key
+E sqlite_utils/cli.py:623 add_foreign_keys cli:click cli add-foreign-keys
+E sqlite_utils/cli.py:657 index_foreign_keys cli:click cli index-foreign-keys
+E sqlite_utils/cli.py:696 create_index cli:click cli create-index
+E sqlite_utils/cli.py:756 drop_index cli:click cli drop-index
+E sqlite_utils/cli.py:797 enable_fts cli:click cli enable-fts
+E sqlite_utils/cli.py:838 populate_fts cli:click cli populate-fts
+E sqlite_utils/cli.py:860 disable_fts cli:click cli disable-fts
+E sqlite_utils/cli.py:882 enable_wal cli:click cli enable-wal
+E sqlite_utils/cli.py:905 disable_wal cli:click cli disable-wal
+E sqlite_utils/cli.py:928 enable_counts cli:click cli enable-counts
+E sqlite_utils/cli.py:957 reset_counts cli:click cli reset-counts
+E sqlite_utils/cli.py:1404 insert cli:click cli insert
+E sqlite_utils/cli.py:1540 upsert cli:click cli upsert
+E sqlite_utils/cli.py:1640 bulk cli:click cli bulk
+E sqlite_utils/cli.py:1724 create_database cli:click cli create-database
+E sqlite_utils/cli.py:1796 create_table cli:click cli create-table
+E sqlite_utils/cli.py:1877 duplicate cli:click cli duplicate
+E sqlite_utils/cli.py:1901 rename_table cli:click cli rename-table
+E sqlite_utils/cli.py:1925 drop_table cli:click cli drop-table
+E sqlite_utils/cli.py:1973 create_view cli:click cli create-view
+E sqlite_utils/cli.py:2007 drop_view cli:click cli drop-view
+E sqlite_utils/cli.py:2055 query cli:click cli query
+E sqlite_utils/cli.py:2171 memory cli:click cli memory
+E sqlite_utils/cli.py:2412 search cli:click cli search
+E sqlite_utils/cli.py:2518 rows cli:click cli rows
+E sqlite_utils/cli.py:2588 triggers cli:click cli triggers
+E sqlite_utils/cli.py:2646 indexes cli:click cli indexes
+E sqlite_utils/cli.py:2714 schema cli:click cli schema
+E sqlite_utils/cli.py:2796 transform cli:click cli transform
+E sqlite_utils/cli.py:2916 extract cli:click cli extract
+E sqlite_utils/cli.py:2980 insert_files cli:click cli insert-files
+E sqlite_utils/cli.py:3125 analyze_tables cli:click cli analyze-tables
+E sqlite_utils/cli.py:3224 install cli:click cli install
+E sqlite_utils/cli.py:3239 uninstall cli:click cli uninstall
+E sqlite_utils/cli.py:3324 convert cli:click cli convert
+E sqlite_utils/cli.py:3463 add_geometry_column cli:click cli add-geometry-column
+E sqlite_utils/cli.py:3504 create_spatial_index cli:click cli create-spatial-index
+E sqlite_utils/cli.py:3531 plugins_list cli:click cli plugins
+E sqlite_utils/cli_migrations.py:484 migrate cli:click migrate
+E sqlite_utils/cli_migrations.py:683 create_migration cli:click create-migration
+TIMING {"queriesMs":543,"entryMs":142,"totalMs":685}
+Done
+# WALL .703894315 s  EXIT 0

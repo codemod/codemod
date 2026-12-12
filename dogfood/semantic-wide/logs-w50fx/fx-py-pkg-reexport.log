@@ -1,0 +1,16 @@
+# 2026-12-12T12:29:05Z codemod 2.2.2 target=/home/user/wide/targets/fx/py-pkg-reexport commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-pkg-reexport --param spec=@specs/fx-py-pkg-reexport.json --no-interactive --allow-dirty --disable-analytics
+Run 316c7576-dd7f-419e-8d17-10357135b480
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.1s)
+Q {"id":"q1","api":"callers","at":"pkg/core.py:2 table","node":"pkg/core.py:2:9 <identifier>","fn":"pkg/core.py:2:5 table","count":1,"ans":["method via_name @s.py:10:1 site=s.py:12:5 db.table(path)"],"ms":4}
+Q {"id":"q2","api":"callers","at":"pkg/core.py:7 fill","node":"pkg/core.py:7:9 <identifier>","fn":"pkg/core.py:7:5 fill","count":1,"ans":["method via_name @s.py:10:1 site=s.py:12:5 db.table(path).fill()"],"ms":1}
+Q {"id":"q3","api":"def","at":"s.py:6 Db","node":"s.py:6:14 <identifier>","ans":["pkg/core.py:1:7 kind=external name=pkg/core.py:1:7 Db export=null | Db"],"ms":43}
+Q {"id":"q4","api":"callees","at":"s.py:5 via_module","node":"s.py:5:5 <identifier>","fn":"s.py:5:1 via_module","count":0,"ans":[],"ms":1}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":0}
+TIMING {"queriesMs":113,"entryMs":7,"totalMs":120}
+Done
+# WALL .159160011 s  EXIT 0
