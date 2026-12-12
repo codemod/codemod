@@ -1,0 +1,11 @@
+{"lang":"typescript","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"atom/index.js","line":60,"name":"atom"},
+ {"id":"q2","api":"callers","file":"atom/index.js","line":15,"name":"drainQueue"},
+ {"id":"q3","api":"def","file":"atom/index.test.ts","line":20,"name":"atom"},
+ {"id":"q4","api":"callers","file":"computed/index.js","line":6,"name":"computedStore"},
+ {"id":"q5","api":"callees","file":"lifecycle/index.js","line":119,"name":"onMount"},
+ {"id":"q6","api":"callers","file":"lifecycle/index.js","line":11,"name":"on"},
+ {"id":"q7","api":"sources","file":"computed/index.js","line":14,"name":"stores"},
+ {"id":"q8","api":"callers","file":"listen-keys/index.js","line":3,"name":"listenKeys"},
+ {"id":"q9","api":"callers","file":"lifecycle/index.js","line":119,"name":"onMount"},
+ {"id":"q10","api":"def","file":"computed/index.js","line":61,"name":"onMount"}]}

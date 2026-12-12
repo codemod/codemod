@@ -1,0 +1,5 @@
+# petgraph (926546c, petgraph-core trait rewrite) on 24b7326: 8/10
+Same result offline with an empty CARGO_HOME (the optional git dep `petgraph-old` doesn't block loading).
+q2 callers DirectedGraph::outgoing_edges ✓ 5: `self.` calls, `G::outgoing_edges(self, node)` in the `impl<G: DirectedGraph> DirectedGraph for &mut G`, `<G as DirectedGraph>::outgoing_edges` in adjacent.rs, and testing/directed.rs:781. q3 callers successors ✓ 4 (same shapes). q4 def `self.outgoing_edges` ✓ directed.rs:106. q5 callees degree ✓ in_degree, out_degree (each listed twice). q6 refs DensityHint ✓ 8. q7 def `G::in_degree` ✓ :75. q8 def `<G as DirectedGraph>::outgoing_edges` ✓ :106. q9 callers DirectedGraph::node keeps UndirectedGraph::node calls out. q10 refs Cardinality ✓ 8.
+q1 callers in_degree ✗ R13: 88, 229, 310 found; misses utils/testing/directed.rs:676, `assert_eq!(DirectedGraph::in_degree(&graph, node), ...)`. utils is behind the `test-utils` feature, which nothing enables.
+q9 callers DirectedGraph::node ✗ R13: finds :206, :290 and testing :568 (a plain `let`), misses :581 inside `assert!(...)`.

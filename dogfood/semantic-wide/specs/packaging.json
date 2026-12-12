@@ -1,0 +1,11 @@
+{"lang":"python","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"src/packaging/version.py","line":1112,"name":"_trim_release"},
+ {"id":"q2","api":"callers","file":"src/packaging/version.py","line":483,"name":"from_parts"},
+ {"id":"q3","api":"callers","file":"src/packaging/utils.py","line":84,"name":"canonicalize_name"},
+ {"id":"q4","api":"callers","file":"src/packaging/_parser.py","line":378,"name":"parse_marker"},
+ {"id":"q5","api":"callees","file":"src/packaging/_parser.py","line":116,"name":"_parse_requirement"},
+ {"id":"q6","api":"def","file":"tests/test_utils.py","line":103,"name":"canonicalize_version"},
+ {"id":"q7","api":"sources","file":"src/packaging/utils.py","line":199,"name":"version"},
+ {"id":"q8","api":"uses","file":"src/packaging/utils.py","line":157,"name":"version"},
+ {"id":"q9","api":"refs","file":"src/packaging/version.py","line":121,"name":"InvalidVersion"},
+ {"id":"q10","api":"def","file":"src/packaging/specifiers.py","line":741,"name":"is_prerelease"}]}

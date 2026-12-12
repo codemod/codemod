@@ -1,0 +1,11 @@
+{"lang":"typescript","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"src/vanilla.ts","line":354,"name":"snapshot"},
+ {"id":"q2","api":"sources","file":"src/vanilla.ts","line":360,"name":"createSnapshot"},
+ {"id":"q3","api":"callers","file":"src/vanilla/utils/subscribeKey.ts","line":14,"name":"subscribeKey"},
+ {"id":"q4","api":"def","file":"tests/utils/proxyMap.test.tsx","line":117,"name":"proxyMap"},
+ {"id":"q5","api":"callees","file":"src/vanilla.ts","line":186,"name":"proxy"},
+ {"id":"q6","api":"refs","file":"src/vanilla.ts","line":167,"name":"proxyStateMap"},
+ {"id":"q7","api":"callers","file":"src/vanilla.ts","line":305,"name":"getVersion"},
+ {"id":"q8","api":"callers","file":"src/vanilla.ts","line":3,"name":"isObject"},
+ {"id":"q9","api":"callers","file":"src/react.ts","line":119,"name":"useSnapshot"},
+ {"id":"q10","api":"callers","file":"src/vanilla.ts","line":186,"name":"proxy"}]}

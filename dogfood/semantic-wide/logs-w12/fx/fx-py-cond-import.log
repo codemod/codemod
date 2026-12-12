@@ -1,0 +1,13 @@
+# 2026-12-12T03:48:46Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-cond-import commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-cond-import --param spec=@specs/fx-py-cond-import.json --no-interactive --allow-dirty --disable-analytics
+Run 6df90b8f-56fb-43ec-9d52-39a387809d00
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"pkg/_b.py:1 f","node":"pkg/_b.py:1:5 <identifier>","fn":"pkg/_b.py:1:1 f","count":2,"ans":["direct use_plain @pkg/plain.py:4:1 site=pkg/plain.py:5:12 f(2)","direct use_try @pkg/tryexc.py:7:1 site=pkg/tryexc.py:8:12 f(3)"],"ms":1}
+Q {"id":"q2","api":"def","at":"pkg/cond.py:10 f","node":"pkg/cond.py:10:12 <identifier>","ans":["pkg/_b.py:1:5 kind=external name=pkg/_b.py:1:5 f export=null | f"],"ms":7}
+Q {"id":"q3","api":"def","at":"pkg/plain.py:5 f","node":"pkg/plain.py:5:12 <identifier>","ans":["pkg/_b.py:1:5 kind=external name=pkg/_b.py:1:5 f export=null | f"],"ms":7}
+Q {"id":"q4","api":"callers","at":"pkg/_a.py:1 f","node":"pkg/_a.py:1:5 <identifier>","fn":"pkg/_a.py:1:1 f","count":1,"ans":["direct use_cond @pkg/cond.py:9:1 site=pkg/cond.py:10:12 f(1)"],"ms":1}
+TIMING {"queriesMs":48,"entryMs":0,"totalMs":48}
+Done
+# WALL .065132857 s  EXIT 0

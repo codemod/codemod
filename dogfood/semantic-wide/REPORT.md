@@ -1,7 +1,7 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
 > **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more), wave 6 (8 more),
-> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more)
+> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more)
 > and reruns on newer builds are appended at the end.
 > On `dev/2.2.2-semantic-fixes-3` at **5023488** (builds with no patch) the 300 wave 1 and 2 answers come to
 > **254 right** (wave 1 136, wave 2 118), up from 234 on 81d2c95; wave 3 is **66 right of 80**; 15 of 16 joins
@@ -20,6 +20,7 @@
 > over 171cd09, nothing worse): P15, P16, T15, T16 and the as-cloned R14 cases are fixed; hyper (R13) is unchanged; one
 > new as-cloned finding (R18). Wave 11 (5 more, on 24b7326) is **37 right of 50**, with 5 new findings (P27, P28,
 > T24, T25, R20), a wider P21 and R13 narrowed to two small fixtures; T25 alone costs swr 6 of 10.
+> Wave 12 (6 more, on 24b7326) is **54 right of 60**, with 1 new finding (P29); the other 5 misses are T7 and R13.
 
 Binary: `cargo build --release -p codemod` at **81d2c95** (branch `dev/2.2.2-semantic-fixes`, prints `codemod 2.2.0`).
 Run on Dec 11, 2026, Linux, 4 vCPU. 15 repos pinned to a commit: 5 TypeScript, 5 Python (deps installed in a
@@ -1679,3 +1680,69 @@ wherever a store is passed on (`vi.spyOn(api, 'setState')`, `Object.assign(useBo
 - zustand-2 q8: callers of `persistImpl` go through `export const persist = persistImpl as unknown as Persist`
   (64 of 64).
 - swr q6: callers of the overloaded `internalMutate` from its implementation line are right (T6 is not hit here).
+
+# Twelfth wave: 6 more repos on the fixes-4 tip (24b7326)
+
+Logs in `logs-w12/` (Rust with an empty CARGO_HOME in `logs-w12/offline/`, the Python and TS repos on 171cd09 in
+`logs-w12/r171cd09/`), fixture logs in `logs-w12/fx/`. Per-repo notes in `notes/`.
+
+**Result: 54 right of 60.** One new finding (P29). The other 5 wrong answers are known: T7 twice and R13 three
+times. Both Rust repos give the same answers offline. On 171cd09 the Python and TS answers are identical.
+
+| Repo | Lang | Commit | Right | Wrong | Wall |
+|---|---|---|---|---|---|
+| packaging | Python | 08c75d0 | 10 | | 0.3s |
+| filelock | Python | a1408db | 9 | q10 **P29** | 1.6s |
+| valtio (tsconfig `paths` to src) | TS | 26d8ca8 | 9 | q2 T7 | 0.2s |
+| nanostores (JS with hand-written .d.ts) | TS/JS | 7b86b32 | 9 | q7 T7 | 0.1s |
+| petgraph (core trait rewrite) | Rust | 926546c | 8 | q1, q9 R13 | 13s |
+| glob | Rust | 057cef2 | 9 | q9 R13 | 23s |
+
+## New finding in wave 12
+
+- **P29 medium. With `if/else` imports of the same name, `callers` and `definition` pick different branches.**
+  filelock `_native/_descriptor.py` does `if sys.platform == "win32": from ._windows import lock_fd_nonblocking`
+  `else: from ._unix import lock_fd_nonblocking`. `callers` of the `_unix` function misses `_descriptor.py:52, 57`.
+  Fixture `py-cond-import`:
+
+  ```python
+  # pkg/cond.py
+  if sys.platform == "win32":
+      from ._a import f
+  else:
+      from ._b import f
+
+  def use_cond():
+      return f(1)   # definition: pkg/_b.py (last branch)
+                    # callers of _b.f: misses this line; callers of _a.f: lists it (first branch)
+  ```
+
+  Plain `from ._b import f` and `try: from ._b import f / except ImportError: f = None` are both right. Expected:
+  the call counts for both branches, or at least for the same one that `definition` picks. Same on 171cd09.
+
+## Known findings seen again
+
+- **T7** (TS `sources` drops reassignments). valtio `sources` of `createSnapshot` at vanilla.ts:360 gives only
+  `let createSnapshot = createSnapshotDefault` (:179) and misses `createSnapshot = fn(createSnapshot)` (:437, in
+  another function). nanostores (plain JS) `sources` of `stores` at computed/index.js:14 gives the parameter and
+  misses `if (!Array.isArray(stores)) stores = [stores]` (:7).
+- **R13** (code behind an off feature or cfg: calls inside macro arguments are missed). petgraph-core's
+  `utils/testing` sits behind the `test-utils` feature, which nothing enables: `let node = DirectedGraph::node(...)`
+  (:568) is found, `assert!(DirectedGraph::node(&graph, last_node).is_none())` (:581) and
+  `assert_eq!(DirectedGraph::in_degree(&graph, node), ...)` (:676) are not. glob misses
+  `assert!(glob(...)...)` inside a `#[cfg(windows)] fn win()` test helper (lib.rs:1198). Same shape as fixture
+  `rs-call-in-assert-feature`.
+
+## Passing, worth noting
+
+- valtio: every test imports `valtio` or `valtio/utils`, mapped by tsconfig `paths` to src and then through two
+  `export *` barrels; all callers found (proxy 407, useSnapshot 194).
+- nanostores: TS tests import `../index.js`, typed by a hand-written `index.d.ts`; `callers` and `definition` land
+  on the JS implementation, not the .d.ts.
+- petgraph: trait default methods called as `self.x()`, `G::x(self)` under a `G: DirectedGraph` bound, and
+  `<G as DirectedGraph>::x(self)` are all callers; `DirectedGraph::node` and `UndirectedGraph::node` stay apart.
+  The optional git dependency doesn't stop loading offline.
+- filelock: `definition` through `lock: Final[BaseFileLock]` and through a `TYPE_CHECKING` import plus lazy
+  `__getattr__` export.
+- packaging: `callers` through `import parse_marker as _parse_marker` leaves the tests' own `_parse_marker` out.
+- glob: the `#[cfg(not(windows))]` copy of a nested fn gets its caller.

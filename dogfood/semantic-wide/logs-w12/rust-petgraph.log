@@ -1,0 +1,138 @@
+# 2026-12-12T03:53:18Z codemod 2.2.0 target=/home/user/wide/targets/petgraph commit=926546ca7a02c4c9d4cc8608ca9fa708816f5db7
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/petgraph --param spec=@specs/rust-petgraph.json --no-interactive --allow-dirty --disable-analytics
+Run 0d653025-ec96-4abb-9c79-94187dd6a0e6
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (6.3s)
+Q {"id":"q1","api":"callers","at":"crates/core/src/graph/directed.rs:75 in_degree","node":"crates/core/src/graph/directed.rs:75:8 <identifier>","fn":"crates/core/src/graph/directed.rs:75:5 in_degree","count":3,"ans":["method degree @crates/core/src/graph/directed.rs:87:5 site=crates/core/src/graph/directed.rs:88:9 self.in_degree(node)","method |node| self.in_degree(node.id) == 0 @crates/core/src/graph/directed.rs:229:29 site=crates/core/src/graph/directed.rs:229:36 self.in_degree(node.id)","method in_degree @crates/core/src/graph/directed.rs:309:5 site=crates/core/src/graph/directed.rs:310:9 G::in_degree(self, node)"],"ms":5645}
+Q {"id":"q10","api":"refs","at":"crates/core/src/graph/mod.rs:20 Cardinality","node":"crates/core/src/graph/mod.rs:20:12 <type_identifier>","count":8,"ans":["crates/core/src/graph/directed.rs:1:13 Cardinality","crates/core/src/graph/directed.rs:18:30 Cardinality","crates/core/src/graph/directed.rs:19:9 Cardinality","crates/core/src/graph/directed.rs:249:30 Cardinality","crates/core/src/graph/undirected.rs:1:13 Cardinality","crates/core/src/graph/undirected.rs:18:30 Cardinality","crates/core/src/graph/undirected.rs:19:9 Cardinality","crates/core/src/graph/undirected.rs:169:30 Cardinality"],"ms":5}
+Q {"id":"q2","api":"callers","at":"crates/core/src/graph/directed.rs:106 outgoing_edges","node":"crates/core/src/graph/directed.rs:106:8 <identifier>","fn":"crates/core/src/graph/directed.rs:106:5 outgoing_edges","count":5,"ans":["method outgoing_edges @crates/core/src/graph/adjacent.rs:41:5 site=crates/core/src/graph/adjacent.rs:42:9 <G as DirectedGraph>::outgoing_edges(self, node)","method out_degree @crates/core/src/graph/directed.rs:81:5 site=crates/core/src/graph/directed.rs:82:9 self.outgoing_edges(node)","method successors @crates/core/src/graph/directed.rs:142:5 site=crates/core/src/graph/directed.rs:143:9 self.outgoing_edges(node)","method outgoing_edges @crates/core/src/graph/directed.rs:337:5 site=crates/core/src/graph/directed.rs:338:9 G::outgoing_edges(self, node)","method test_outgoing_edges_inner @crates/core/src/utils/testing/directed.rs:768:5 site=crates/core/src/utils/testing/directed.rs:781:17 DirectedGraph::outgoing_edges(&graph, node)"],"ms":4}
+Q {"id":"q3","api":"callers","at":"crates/core/src/graph/directed.rs:142 successors","node":"crates/core/src/graph/directed.rs:142:8 <identifier>","fn":"crates/core/src/graph/directed.rs:142:5 successors","count":4,"ans":["method successors @crates/core/src/graph/adjacent.rs:36:5 site=crates/core/src/graph/adjacent.rs:37:9 <G as DirectedGraph>::successors(self, node)","method adjacencies @crates/core/src/graph/directed.rs:149:5 site=crates/core/src/graph/directed.rs:151:13 self.successors(node)","method successors @crates/core/src/graph/directed.rs:368:5 site=crates/core/src/graph/directed.rs:369:9 G::successors(self, node)","method test_successors_inner @crates/core/src/utils/testing/directed.rs:879:5 site=crates/core/src/utils/testing/directed.rs:894:17 DirectedGraph::successors(&graph, node)"],"ms":1}
+Q {"id":"q4","api":"def","at":"crates/core/src/graph/directed.rs:143 outgoing_edges","node":"crates/core/src/graph/directed.rs:143:14 <field_identifier>","ans":["crates/core/src/graph/directed.rs:106:8 kind=local name=crates/core/src/graph/directed.rs:106:8 outgoing_edges export=null | outgoing_edges"],"ms":1}
+Q {"id":"q5","api":"callees","at":"crates/core/src/graph/directed.rs:87 degree","node":"crates/core/src/graph/directed.rs:87:8 <identifier>","fn":"crates/core/src/graph/directed.rs:87:5 degree","count":4,"ans":["method in_degree @crates/core/src/graph/directed.rs:75:5 site=crates/core/src/graph/directed.rs:88:9 self.in_degree(node)","type in_degree @crates/core/src/graph/directed.rs:309:5 site=crates/core/src/graph/directed.rs:88:9 self.in_degree(node)","method out_degree @crates/core/src/graph/directed.rs:81:5 site=crates/core/src/graph/directed.rs:88:32 self.out_degree(node)","type out_degree @crates/core/src/graph/directed.rs:314:5 site=crates/core/src/graph/directed.rs:88:32 self.out_degree(node)"],"ms":0}
+Q {"id":"q6","api":"refs","at":"crates/core/src/graph/mod.rs:28 DensityHint","node":"crates/core/src/graph/mod.rs:28:10 <type_identifier>","count":8,"ans":["crates/core/src/graph/directed.rs:1:26 DensityHint","crates/core/src/graph/directed.rs:12:31 DensityHint","crates/core/src/graph/directed.rs:13:9 DensityHint","crates/core/src/graph/directed.rs:244:31 DensityHint","crates/core/src/graph/undirected.rs:1:26 DensityHint","crates/core/src/graph/undirected.rs:12:31 DensityHint","crates/core/src/graph/undirected.rs:13:9 DensityHint","crates/core/src/graph/undirected.rs:164:31 DensityHint"],"ms":2501}
+Q {"id":"q7","api":"def","at":"crates/core/src/graph/directed.rs:310 in_degree","node":"crates/core/src/graph/directed.rs:310:12 <identifier>","ans":["crates/core/src/graph/directed.rs:75:8 kind=local name=crates/core/src/graph/directed.rs:75:8 in_degree export=null | in_degree"],"ms":1}
+Q {"id":"q8","api":"def","at":"crates/core/src/graph/adjacent.rs:42 outgoing_edges","node":"crates/core/src/graph/adjacent.rs:42:31 <identifier>","ans":["crates/core/src/graph/directed.rs:106:8 kind=external name=crates/core/src/graph/directed.rs:106:8 outgoing_edges export=null | outgoing_edges"],"ms":2478}
+Q {"id":"q9","api":"callers","at":"crates/core/src/graph/directed.rs:53 node","node":"crates/core/src/graph/directed.rs:53:8 <identifier>","fn":"crates/core/src/graph/directed.rs:53:5 node","count":3,"ans":["method contains_node @crates/core/src/graph/directed.rs:205:5 site=crates/core/src/graph/directed.rs:206:9 self.node(node)","method node @crates/core/src/graph/directed.rs:289:5 site=crates/core/src/graph/directed.rs:290:9 G::node(self, id)","method test_node_inner @crates/core/src/utils/testing/directed.rs:559:5 site=crates/core/src/utils/testing/directed.rs:568:17 DirectedGraph::node(&graph, node_id)"],"ms":1}
+▸ entry points
+✓ entry points (7.1s)
+ENTRY {"size":115,"byKind":{"export":112,"trait-impl":1,"test":2},"ms":6483}
+E crates/core/src/edge.rs:20 opposite_endpoint export:petgraph_core::edge::Edge::opposite_endpoint
+E crates/core/src/graph/adjacent.rs:5 predecessors export:petgraph_core::graph::Predecessors::predecessors
+E crates/core/src/graph/adjacent.rs:7 incoming_edges export:petgraph_core::graph::Predecessors::incoming_edges
+E crates/core/src/graph/adjacent.rs:11 successors export:petgraph_core::graph::Successors::successors
+E crates/core/src/graph/adjacent.rs:13 outgoing_edges export:petgraph_core::graph::Successors::outgoing_edges
+E crates/core/src/graph/directed.rs:12 density_hint export:petgraph_core::graph::DirectedGraph::density_hint
+E crates/core/src/graph/directed.rs:18 cardinality export:petgraph_core::graph::DirectedGraph::cardinality
+E crates/core/src/graph/directed.rs:26 node_count export:petgraph_core::graph::DirectedGraph::node_count
+E crates/core/src/graph/directed.rs:31 edge_count export:petgraph_core::graph::DirectedGraph::edge_count
+E crates/core/src/graph/directed.rs:37 nodes export:petgraph_core::graph::DirectedGraph::nodes
+E crates/core/src/graph/directed.rs:38 nodes_mut export:petgraph_core::graph::DirectedGraph::nodes_mut
+E crates/core/src/graph/directed.rs:42 isolated_nodes export:petgraph_core::graph::DirectedGraph::isolated_nodes
+E crates/core/src/graph/directed.rs:48 edges export:petgraph_core::graph::DirectedGraph::edges
+E crates/core/src/graph/directed.rs:49 edges_mut export:petgraph_core::graph::DirectedGraph::edges_mut
+E crates/core/src/graph/directed.rs:53 node export:petgraph_core::graph::DirectedGraph::node
+E crates/core/src/graph/directed.rs:58 node_mut export:petgraph_core::graph::DirectedGraph::node_mut
+E crates/core/src/graph/directed.rs:63 edge export:petgraph_core::graph::DirectedGraph::edge
+E crates/core/src/graph/directed.rs:68 edge_mut export:petgraph_core::graph::DirectedGraph::edge_mut
+E crates/core/src/graph/directed.rs:75 in_degree export:petgraph_core::graph::DirectedGraph::in_degree
+E crates/core/src/graph/directed.rs:81 out_degree export:petgraph_core::graph::DirectedGraph::out_degree
+E crates/core/src/graph/directed.rs:87 degree export:petgraph_core::graph::DirectedGraph::degree
+E crates/core/src/graph/directed.rs:93 incoming_edges export:petgraph_core::graph::DirectedGraph::incoming_edges
+E crates/core/src/graph/directed.rs:98 incoming_edges_mut export:petgraph_core::graph::DirectedGraph::incoming_edges_mut
+E crates/core/src/graph/directed.rs:106 outgoing_edges export:petgraph_core::graph::DirectedGraph::outgoing_edges
+E crates/core/src/graph/directed.rs:111 outgoing_edges_mut export:petgraph_core::graph::DirectedGraph::outgoing_edges_mut
+E crates/core/src/graph/directed.rs:120 incident_edges export:petgraph_core::graph::DirectedGraph::incident_edges
+E crates/core/src/graph/directed.rs:127 incident_edges_mut export:petgraph_core::graph::DirectedGraph::incident_edges_mut
+E crates/core/src/graph/directed.rs:137 predecessors export:petgraph_core::graph::DirectedGraph::predecessors
+E crates/core/src/graph/directed.rs:142 successors export:petgraph_core::graph::DirectedGraph::successors
+E crates/core/src/graph/directed.rs:149 adjacencies export:petgraph_core::graph::DirectedGraph::adjacencies
+E crates/core/src/graph/directed.rs:159 edges_between export:petgraph_core::graph::DirectedGraph::edges_between
+E crates/core/src/graph/directed.rs:170 edges_between_mut export:petgraph_core::graph::DirectedGraph::edges_between_mut
+E crates/core/src/graph/directed.rs:181 edges_connecting export:petgraph_core::graph::DirectedGraph::edges_connecting
+E crates/core/src/graph/directed.rs:193 edges_connecting_mut export:petgraph_core::graph::DirectedGraph::edges_connecting_mut
+E crates/core/src/graph/directed.rs:205 contains_node export:petgraph_core::graph::DirectedGraph::contains_node
+E crates/core/src/graph/directed.rs:210 contains_edge export:petgraph_core::graph::DirectedGraph::contains_edge
+E crates/core/src/graph/directed.rs:215 is_adjacent export:petgraph_core::graph::DirectedGraph::is_adjacent
+E crates/core/src/graph/directed.rs:220 is_empty export:petgraph_core::graph::DirectedGraph::is_empty
+E crates/core/src/graph/directed.rs:228 sources export:petgraph_core::graph::DirectedGraph::sources
+E crates/core/src/graph/directed.rs:234 sinks export:petgraph_core::graph::DirectedGraph::sinks
+E crates/core/src/graph/disjoint.rs:15 get_disjoint_nodes_mut export:petgraph_core::graph::disjoint::DisjointMutGraph::get_disjoint_nodes_mut
+E crates/core/src/graph/disjoint.rs:20 get_disjoint_edges_mut export:petgraph_core::graph::disjoint::DisjointMutGraph::get_disjoint_edges_mut
+E crates/core/src/graph/editable.rs:22 add_node export:petgraph_core::graph::EditableGraph::add_node
+E crates/core/src/graph/editable.rs:31 add_edge export:petgraph_core::graph::EditableGraph::add_edge
+E crates/core/src/graph/editable.rs:42 remove_node export:petgraph_core::graph::EditableGraph::remove_node
+E crates/core/src/graph/editable.rs:51 remove_edge export:petgraph_core::graph::EditableGraph::remove_edge
+E crates/core/src/graph/storable/containers.rs:36 new_with_capacity export:petgraph_core::graph::storable::containers::DefaultVec::new_with_capacity
+E crates/core/src/graph/storable/mod.rs:13 get export:petgraph_core::graph::storable::DataContainer::get
+E crates/core/src/graph/storable/mod.rs:19 get_mut export:petgraph_core::graph::storable::DataContainer::get_mut
+E crates/core/src/graph/storable/mod.rs:23 insert export:petgraph_core::graph::storable::DataContainer::insert
+E crates/core/src/graph/storable/mod.rs:26 remove export:petgraph_core::graph::storable::DataContainer::remove
+E crates/core/src/graph/storable/mod.rs:29 clear export:petgraph_core::graph::storable::DataContainer::clear
+E crates/core/src/graph/storable/mod.rs:46 mark_visited export:petgraph_core::graph::storable::VisitContainer::mark_visited
+E crates/core/src/graph/storable/mod.rs:49 mark_unvisited export:petgraph_core::graph::storable::VisitContainer::mark_unvisited
+E crates/core/src/graph/storable/mod.rs:52 is_visited export:petgraph_core::graph::storable::VisitContainer::is_visited
+E crates/core/src/graph/storable/mod.rs:55 clear export:petgraph_core::graph::storable::VisitContainer::clear
+E crates/core/src/graph/storable/mod.rs:61 push export:petgraph_core::graph::storable::StackContainer::push
+E crates/core/src/graph/storable/mod.rs:64 pop export:petgraph_core::graph::storable::StackContainer::pop
+E crates/core/src/graph/storable/mod.rs:70 swap_remove export:petgraph_core::graph::storable::StackContainer::swap_remove
+E crates/core/src/graph/storable/mod.rs:74 peek_last export:petgraph_core::graph::storable::StackContainer::peek_last
+E crates/core/src/graph/storable/mod.rs:78 get export:petgraph_core::graph::storable::StackContainer::get
+E crates/core/src/graph/storable/mod.rs:81 len export:petgraph_core::graph::storable::StackContainer::len
+E crates/core/src/graph/storable/mod.rs:83 is_empty export:petgraph_core::graph::storable::StackContainer::is_empty
+E crates/core/src/graph/storable/mod.rs:88 clear export:petgraph_core::graph::storable::StackContainer::clear
+E crates/core/src/graph/storable/mod.rs:94 push_back export:petgraph_core::graph::storable::QueueContainer::push_back
+E crates/core/src/graph/storable/mod.rs:97 pop_front export:petgraph_core::graph::storable::QueueContainer::pop_front
+E crates/core/src/graph/storable/mod.rs:101 peek_first export:petgraph_core::graph::storable::QueueContainer::peek_first
+E crates/core/src/graph/storable/mod.rs:105 get export:petgraph_core::graph::storable::QueueContainer::get
+E crates/core/src/graph/storable/mod.rs:108 len export:petgraph_core::graph::storable::QueueContainer::len
+E crates/core/src/graph/storable/mod.rs:110 is_empty export:petgraph_core::graph::storable::QueueContainer::is_empty
+E crates/core/src/graph/storable/mod.rs:115 clear export:petgraph_core::graph::storable::QueueContainer::clear
+E crates/core/src/graph/storable/mod.rs:136 node_visit_container export:petgraph_core::graph::storable::StorableGraph::node_visit_container
+E crates/core/src/graph/storable/mod.rs:140 node_data_container export:petgraph_core::graph::storable::StorableGraph::node_data_container
+E crates/core/src/graph/storable/mod.rs:148 edge_visit_container export:petgraph_core::graph::storable::StorableGraph::edge_visit_container
+E crates/core/src/graph/storable/mod.rs:152 edge_data_container export:petgraph_core::graph::storable::StorableGraph::edge_data_container
+E crates/core/src/graph/undirected.rs:12 density_hint export:petgraph_core::graph::UndirectedGraph::density_hint
+E crates/core/src/graph/undirected.rs:18 cardinality export:petgraph_core::graph::UndirectedGraph::cardinality
+E crates/core/src/graph/undirected.rs:26 node_count export:petgraph_core::graph::UndirectedGraph::node_count
+E crates/core/src/graph/undirected.rs:31 edge_count export:petgraph_core::graph::UndirectedGraph::edge_count
+E crates/core/src/graph/undirected.rs:37 nodes export:petgraph_core::graph::UndirectedGraph::nodes
+E crates/core/src/graph/undirected.rs:38 nodes_mut export:petgraph_core::graph::UndirectedGraph::nodes_mut
+E crates/core/src/graph/undirected.rs:41 isolated_nodes export:petgraph_core::graph::UndirectedGraph::isolated_nodes
+E crates/core/src/graph/undirected.rs:47 edges export:petgraph_core::graph::UndirectedGraph::edges
+E crates/core/src/graph/undirected.rs:48 edges_mut export:petgraph_core::graph::UndirectedGraph::edges_mut
+E crates/core/src/graph/undirected.rs:52 node export:petgraph_core::graph::UndirectedGraph::node
+E crates/core/src/graph/undirected.rs:57 node_mut export:petgraph_core::graph::UndirectedGraph::node_mut
+E crates/core/src/graph/undirected.rs:62 edge export:petgraph_core::graph::UndirectedGraph::edge
+E crates/core/src/graph/undirected.rs:67 edge_mut export:petgraph_core::graph::UndirectedGraph::edge_mut
+E crates/core/src/graph/undirected.rs:74 degree export:petgraph_core::graph::UndirectedGraph::degree
+E crates/core/src/graph/undirected.rs:83 incident_edges export:petgraph_core::graph::UndirectedGraph::incident_edges
+E crates/core/src/graph/undirected.rs:90 incident_edges_mut export:petgraph_core::graph::UndirectedGraph::incident_edges_mut
+E crates/core/src/graph/undirected.rs:102 adjacencies export:petgraph_core::graph::UndirectedGraph::adjacencies
+E crates/core/src/graph/undirected.rs:115 edges_connecting export:petgraph_core::graph::UndirectedGraph::edges_connecting
+E crates/core/src/graph/undirected.rs:127 edges_connecting_mut export:petgraph_core::graph::UndirectedGraph::edges_connecting_mut
+E crates/core/src/graph/undirected.rs:139 contains_node export:petgraph_core::graph::UndirectedGraph::contains_node
+E crates/core/src/graph/undirected.rs:144 contains_edge export:petgraph_core::graph::UndirectedGraph::contains_edge
+E crates/core/src/graph/undirected.rs:149 is_adjacent export:petgraph_core::graph::UndirectedGraph::is_adjacent
+E crates/core/src/graph/undirected.rs:154 is_empty export:petgraph_core::graph::UndirectedGraph::is_empty
+E crates/core/src/id.rs:14 fmt trait-impl:Display::fmt for IndexIdTryFromIntError
+E crates/core/src/id.rs:45 from_u16 export:petgraph_core::id::IndexId::from_u16
+E crates/core/src/id.rs:51 from_u32 export:petgraph_core::id::IndexId::from_u32
+E crates/core/src/id.rs:57 from_u64 export:petgraph_core::id::IndexId::from_u64
+E crates/core/src/id.rs:63 from_usize export:petgraph_core::id::IndexId::from_usize
+E crates/core/src/id.rs:67 as_u16 export:petgraph_core::id::IndexId::as_u16
+E crates/core/src/id.rs:68 as_u32 export:petgraph_core::id::IndexId::as_u32
+E crates/core/src/id.rs:69 as_u64 export:petgraph_core::id::IndexId::as_u64
+E crates/core/src/id.rs:70 as_usize export:petgraph_core::id::IndexId::as_usize
+E crates/core/src/id.rs:74 plus export:petgraph_core::id::IndexId::plus
+E crates/core/src/id.rs:80 minus export:petgraph_core::id::IndexId::minus
+E crates/core/src/id.rs:85 increment_by export:petgraph_core::id::IndexId::increment_by
+E crates/core/src/id.rs:90 decrement_by export:petgraph_core::id::IndexId::decrement_by
+E crates/core/src/lib.rs:18 add export:petgraph_core::add
+E crates/core/src/lib.rs:27 it_works test:petgraph_core::tests::it_works
+E crates/petgraph/src/lib.rs:27 add export:petgraph::add
+E crates/petgraph/src/lib.rs:36 it_works test:petgraph::tests::it_works
+TIMING {"queriesMs":6312,"entryMs":7104,"totalMs":13416}
+Done
+# WALL 13.490759685 s  EXIT 0

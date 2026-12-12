@@ -1,0 +1,4 @@
+# valtio (26d8ca8) on 24b7326: 9/10
+tsconfig `paths` maps `valtio` and `valtio/*` to src; every test import goes through it and resolves.
+q1 callers snapshot ✓ 88 (rg extra: docs/README, a JSDoc line). q3 callers subscribeKey ✓ 7 through `valtio/utils` → src/utils.ts → `export *` → `export { subscribeKey }`. q4 def proxyMap from a test ✓ proxyMap.ts:55. q5 callees proxy ✓ (isObject, createHandler + its 4 closure args as callback edges, newProxy, forEach callback). q6 refs proxyStateMap ✓ 10 in vanilla.ts (proxyMap/proxySet destructure their own binding from unstable_getInternalStates()). q7 callers getVersion ✓ 12. q8 callers isObject ✓ 3; deepClone.ts's own isObject correctly left out. q9 callers useSnapshot ✓ 194. q10 callers proxy ✓ 407 (rg misses multi-line `proxy<{` generics).
+q2 sources createSnapshot at vanilla.ts:360 ✗ T7: only `let createSnapshot = createSnapshotDefault` (:179), misses `createSnapshot = fn(createSnapshot)` (:437).
