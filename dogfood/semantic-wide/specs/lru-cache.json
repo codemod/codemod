@@ -1,0 +1,11 @@
+{"lang":"typescript","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"src/index.ts","line":2459,"name":"#evict"},
+ {"id":"q2","api":"callers","file":"src/index.ts","line":3292,"name":"#moveToTail"},
+ {"id":"q3","api":"callers","file":"src/index.ts","line":3325,"name":"#delete"},
+ {"id":"q4","api":"callers","file":"src/index.ts","line":3287,"name":"#connect"},
+ {"id":"q5","api":"def","file":"src/index.ts","line":2546,"name":"#updateItemAge"},
+ {"id":"q6","api":"callers","file":"src/index.ts","line":1954,"name":"#isValidIndex"},
+ {"id":"q7","api":"sources","file":"src/index.ts","line":2416,"name":"noUpdateTTL"},
+ {"id":"q8","api":"sources","file":"src/index.ts","line":2352,"name":"index"},
+ {"id":"q9","api":"def","file":"src/index.ts","line":2577,"name":"#peek"},
+ {"id":"q10","api":"callers","file":"src/index.ts","line":1780,"name":"#updateItemAge"}]}

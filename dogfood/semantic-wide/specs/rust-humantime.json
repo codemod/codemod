@@ -1,0 +1,11 @@
+{"lang":"rust","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"src/duration.rs","line":95,"name":"add"},
+ {"id":"q2","api":"def","file":"src/duration.rs","line":297,"name":"add"},
+ {"id":"q3","api":"callers","file":"src/date.rs","line":108,"name":"parse_rfc3339_weak"},
+ {"id":"q4","api":"callers","file":"src/date.rs","line":66,"name":"two_digits"},
+ {"id":"q5","api":"callees","file":"src/duration.rs","line":294,"name":"add_current"},
+ {"id":"q6","api":"sources","file":"src/duration.rs","line":301,"name":"nsec"},
+ {"id":"q7","api":"sources","file":"src/duration.rs","line":165,"name":"start"},
+ {"id":"q8","api":"callers","file":"src/duration.rs","line":118,"name":"parse"},
+ {"id":"q9","api":"def","file":"src/duration.rs","line":165,"name":"parse_unit"},
+ {"id":"q10","api":"callers","file":"src/duration.rs","line":98,"name":"div"}]}

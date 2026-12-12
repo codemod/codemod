@@ -1,0 +1,133 @@
+# 2026-12-12T04:59:04Z codemod 2.2.0 target=/home/user/wide/targets/slab commit=0b674073e4599f7f30b83ee4e5a6ffe1338eed62
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/slab --param spec=@specs/rust-slab.json --no-interactive --allow-dirty --disable-analytics
+Run 23f527f8-f7b5-478c-8949-29ecd47901bd
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (6.8s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:1096 insert_at","node":"src/lib.rs:1096:8 <identifier>","fn":"src/lib.rs:1096:5 insert_at","count":2,"ans":["method insert @src/lib.rs:1034:5 site=src/lib.rs:1037:9 self.insert_at(key, val)","method insert @src/lib.rs:1449:5 site=src/lib.rs:1450:9 self.slab.insert_at(self.key, val)"],"ms":6035}
+Q {"id":"q10","api":"def","at":"src/serde.rs:48 build","node":"src/serde.rs:48:20 <field_identifier>","ans":[],"ms":2219}
+Q {"id":"q2","api":"callers","at":"src/lib.rs:481 recreate_vacant_list","node":"src/lib.rs:481:8 <identifier>","fn":"src/lib.rs:481:5 recreate_vacant_list","count":3,"ans":["method build @src/builder.rs:45:5 site=src/builder.rs:51:13 slab.recreate_vacant_list()","method shrink_to_fit @src/lib.rs:452:5 site=src/lib.rs:468:13 self.recreate_vacant_list()","method drop @src/lib.rs:555:13 site=src/lib.rs:560:17 self.slab.recreate_vacant_list()"],"ms":2}
+Q {"id":"q3","api":"callers","at":"src/lib.rs:1128 try_remove","node":"src/lib.rs:1128:12 <identifier>","fn":"src/lib.rs:1128:5 try_remove","count":3,"ans":["method remove @src/lib.rs:1171:5 site=src/lib.rs:1172:9 self.try_remove(key)","method try_remove @tests/slab.rs:701:1 site=tests/slab.rs:706:21 try_remove","method try_remove @tests/slab.rs:701:1 site=tests/slab.rs:707:21 try_remove"],"ms":5}
+Q {"id":"q4","api":"callers","at":"src/lib.rs:1000 key_of","node":"src/lib.rs:1000:12 <identifier>","fn":"src/lib.rs:1000:5 key_of","count":3,"ans":["method key_of_tagged @tests/slab.rs:132:1 site=tests/slab.rs:135:21 key_of","method key_of_layout_optimizable @tests/slab.rs:139:1 site=tests/slab.rs:147:21 key_of","method key_of_zst @tests/slab.rs:151:1 site=tests/slab.rs:156:21 key_of"],"ms":1}
+Q {"id":"q5","api":"def","at":"src/lib.rs:576 get","node":"src/lib.rs:576:74 <field_identifier>","ans":[],"ms":3}
+Q {"id":"q6","api":"sources","at":"src/builder.rs:51 slab","node":"src/builder.rs:51:13 <identifier>","ans":["variable/read name=slab src/builder.rs:46:17 slab"],"ms":5718}
+Q {"id":"q7","api":"callees","at":"src/lib.rs:555 drop","node":"src/lib.rs:555:16 <identifier>","fn":"src/lib.rs:555:13 drop","count":1,"ans":["method recreate_vacant_list @src/lib.rs:481:5 site=src/lib.rs:560:17 self.slab.recreate_vacant_list()"],"ms":1}
+Q {"id":"q8","api":"def","at":"src/builder.rs:51 recreate_vacant_list","node":"src/builder.rs:51:18 <field_identifier>","ans":["src/lib.rs:481:8 kind=external name=src/lib.rs:481:8 recreate_vacant_list export=null | recreate_vacant_list"],"ms":5}
+Q {"id":"q9","api":"callers","at":"src/builder.rs:18 pair","node":"src/builder.rs:18:19 <identifier>","fn":"src/builder.rs:18:5 pair","count":2,"ans":["method from_iter @src/lib.rs:1355:5 site=src/lib.rs:1363:13 builder.pair(key, value)","method visit_map @src/serde.rs:38:5 site=src/serde.rs:45:13 builder.pair(key, value)"],"ms":319}
+▸ entry points
+✓ entry points (7.2s)
+ENTRY {"size":111,"byKind":{"trait-impl":33,"export":30,"test":48},"ms":6564}
+E src/lib.rs:160 clone trait-impl:Clone::clone for Slab
+E src/lib.rs:168 clone_from trait-impl:Clone::clone_from for Slab
+E src/lib.rs:176 default trait-impl:Default::default for Slab
+E src/lib.rs:195 fmt trait-impl:Display::fmt for GetDisjointMutError
+E src/lib.rs:249 clone trait-impl:Clone::clone for Iter
+E src/lib.rs:287 new export:slab::Slab::new
+E src/lib.rs:322 with_capacity export:slab::Slab::with_capacity
+E src/lib.rs:339 capacity export:slab::Slab::capacity
+E src/lib.rs:369 reserve export:slab::Slab::reserve
+E src/lib.rs:403 reserve_exact export:slab::Slab::reserve_exact
+E src/lib.rs:452 shrink_to_fit export:slab::Slab::shrink_to_fit
+E src/lib.rs:545 compact export:slab::Slab::compact
+E src/lib.rs:555 drop trait-impl:Drop::drop for CleanupGuard
+E src/lib.rs:615 clear export:slab::Slab::clear
+E src/lib.rs:635 len export:slab::Slab::len
+E src/lib.rs:651 is_empty export:slab::Slab::is_empty
+E src/lib.rs:679 iter export:slab::Slab::iter
+E src/lib.rs:711 iter_mut export:slab::Slab::iter_mut
+E src/lib.rs:733 get export:slab::Slab::get
+E src/lib.rs:757 get_mut export:slab::Slab::get_mut
+E src/lib.rs:791 get2_mut export:slab::Slab::get2_mut
+E src/lib.rs:823 get_disjoint_mut export:slab::Slab::get_disjoint_mut
+E src/lib.rs:885 get_unchecked export:slab::Slab::get_unchecked
+E src/lib.rs:917 get_unchecked_mut export:slab::Slab::get_unchecked_mut
+E src/lib.rs:951 get2_unchecked_mut export:slab::Slab::get2_unchecked_mut
+E src/lib.rs:1000 key_of export:slab::Slab::key_of
+E src/lib.rs:1034 insert export:slab::Slab::insert
+E src/lib.rs:1062 vacant_key export:slab::Slab::vacant_key
+E src/lib.rs:1089 vacant_entry export:slab::Slab::vacant_entry
+E src/lib.rs:1128 try_remove export:slab::Slab::try_remove
+E src/lib.rs:1171 remove export:slab::Slab::remove
+E src/lib.rs:1190 contains export:slab::Slab::contains
+E src/lib.rs:1218 retain export:slab::Slab::retain
+E src/lib.rs:1261 drain export:slab::Slab::drain
+E src/lib.rs:1276 index trait-impl:Index::index for Slab
+E src/lib.rs:1286 index_mut trait-impl:IndexMut::index_mut for Slab
+E src/lib.rs:1298 into_iter trait-impl:IntoIterator::into_iter for Slab
+E src/lib.rs:1310 into_iter trait-impl:IntoIterator::into_iter
+E src/lib.rs:1319 into_iter trait-impl:IntoIterator::into_iter
+E src/lib.rs:1355 from_iter trait-impl:FromIterator::from_iter for Slab
+E src/lib.rs:1373 fmt trait-impl:Debug::fmt for Slab
+E src/lib.rs:1389 fmt trait-impl:Debug::fmt for IntoIter
+E src/lib.rs:1400 fmt trait-impl:Debug::fmt for Iter
+E src/lib.rs:1411 fmt trait-impl:Debug::fmt for IterMut
+E src/lib.rs:1419 fmt trait-impl:Debug::fmt for Drain
+E src/lib.rs:1449 insert export:slab::VacantEntry::insert
+E src/lib.rs:1479 key export:slab::VacantEntry::key
+E src/lib.rs:1489 next trait-impl:Iterator::next for IntoIter
+E src/lib.rs:1501 size_hint trait-impl:Iterator::size_hint for IntoIter
+E src/lib.rs:1507 next_back trait-impl:DoubleEndedIterator::next_back for IntoIter
+E src/lib.rs:1521 len trait-impl:ExactSizeIterator::len for IntoIter
+E src/lib.rs:1533 next trait-impl:Iterator::next for Iter
+E src/lib.rs:1545 size_hint trait-impl:Iterator::size_hint for Iter
+E src/lib.rs:1551 next_back trait-impl:DoubleEndedIterator::next_back for Iter
+E src/lib.rs:1565 len trait-impl:ExactSizeIterator::len for Iter
+E src/lib.rs:1577 next trait-impl:Iterator::next for IterMut
+E src/lib.rs:1589 size_hint trait-impl:Iterator::size_hint for IterMut
+E src/lib.rs:1595 next_back trait-impl:DoubleEndedIterator::next_back for IterMut
+E src/lib.rs:1609 len trait-impl:ExactSizeIterator::len for IterMut
+E src/lib.rs:1621 next trait-impl:Iterator::next for Drain
+E src/lib.rs:1633 size_hint trait-impl:Iterator::size_hint for Drain
+E src/lib.rs:1639 next_back trait-impl:DoubleEndedIterator::next_back for Drain
+E src/lib.rs:1653 len trait-impl:ExactSizeIterator::len for Drain
+E tests/slab.rs:11 insert_get_remove_one test:slab::insert_get_remove_one
+E tests/slab.rs:28 insert_get_many test:slab::insert_get_many
+E tests/slab.rs:47 insert_get_remove_many test:slab::insert_get_remove_many
+E tests/slab.rs:69 insert_with_vacant_entry test:slab::insert_with_vacant_entry
+E tests/slab.rs:83 get_vacant_entry_without_using test:slab::get_vacant_entry_without_using
+E tests/slab.rs:91 invalid_get_panics test:slab::invalid_get_panics
+E tests/slab.rs:98 invalid_get_mut_panics test:slab::invalid_get_mut_panics
+E tests/slab.rs:105 double_remove_panics test:slab::double_remove_panics
+E tests/slab.rs:114 invalid_remove_panics test:slab::invalid_remove_panics
+E tests/slab.rs:120 slab_get_mut test:slab::slab_get_mut
+E tests/slab.rs:132 key_of_tagged test:slab::key_of_tagged
+E tests/slab.rs:139 key_of_layout_optimizable test:slab::key_of_layout_optimizable
+E tests/slab.rs:151 key_of_zst test:slab::key_of_zst
+E tests/slab.rs:160 reserve_does_not_allocate_if_available test:slab::reserve_does_not_allocate_if_available
+E tests/slab.rs:179 reserve_exact_does_not_allocate_if_available test:slab::reserve_exact_does_not_allocate_if_available
+E tests/slab.rs:199 reserve_does_panic_with_capacity_overflow test:slab::reserve_does_panic_with_capacity_overflow
+E tests/slab.rs:207 reserve_does_panic_with_capacity_overflow_bytes test:slab::reserve_does_panic_with_capacity_overflow_bytes
+E tests/slab.rs:215 reserve_exact_does_panic_with_capacity_overflow test:slab::reserve_exact_does_panic_with_capacity_overflow
+E tests/slab.rs:222 retain test:slab::retain
+E tests/slab.rs:252 into_iter test:slab::into_iter
+E tests/slab.rs:272 into_iter_rev test:slab::into_iter_rev
+E tests/slab.rs:289 iter test:slab::iter
+E tests/slab.rs:313 iter_rev test:slab::iter_rev
+E tests/slab.rs:326 iter_mut test:slab::iter_mut
+E tests/slab.rs:352 iter_mut_rev test:slab::iter_mut_rev
+E tests/slab.rs:378 from_iterator_sorted test:slab::from_iterator_sorted
+E tests/slab.rs:388 from_iterator_new_in_order test:slab::from_iterator_new_in_order
+E tests/slab.rs:403 from_iterator_unordered test:slab::from_iterator_unordered
+E tests/slab.rs:419 from_iterator_issue_100 test:slab::from_iterator_issue_100
+E tests/slab.rs:448 clear test:slab::clear
+E tests/slab.rs:475 shrink_to_fit_empty test:slab::shrink_to_fit_empty
+E tests/slab.rs:482 shrink_to_fit_no_vacant test:slab::shrink_to_fit_no_vacant
+E tests/slab.rs:490 shrink_to_fit_doesnt_move test:slab::shrink_to_fit_doesnt_move
+E tests/slab.rs:507 shrink_to_fit_doesnt_recreate_list_when_nothing_can_be_done test:slab::shrink_to_fit_doesnt_recreate_list_when_nothing_can_be_done
+E tests/slab.rs:523 compact_empty test:slab::compact_empty
+E tests/slab.rs:544 compact_no_moves_needed test:slab::compact_no_moves_needed
+E tests/slab.rs:563 compact_moves_successfully test:slab::compact_moves_successfully
+E tests/slab.rs:594 compact_doesnt_move_if_closure_errors test:slab::compact_doesnt_move_if_closure_errors
+E tests/slab.rs:620 compact_handles_closure_panic test:slab::compact_handles_closure_panic
+E tests/slab.rs:654 fully_consumed_drain test:slab::fully_consumed_drain
+E tests/slab.rs:673 partially_consumed_drain test:slab::partially_consumed_drain
+E tests/slab.rs:689 drain_rev test:slab::drain_rev
+E tests/slab.rs:701 try_remove test:slab::try_remove
+E tests/slab.rs:712 const_new test:slab::const_new
+E tests/slab.rs:717 clone_from test:slab::clone_from
+E tests/slab.rs:738 get_disjoint_mut test:slab::get_disjoint_mut
+E tests/slab.rs:772 get_disjoint_mut_out_of_bounds_index_error test:slab::get_disjoint_mut_out_of_bounds_index_error
+E tests/slab.rs:785 get2_mut_out_of_bounds_returns_none test:slab::get2_mut_out_of_bounds_returns_none
+TIMING {"queriesMs":6860,"entryMs":7173,"totalMs":14033}
+Done
+# WALL 14.104866373 s  EXIT 0

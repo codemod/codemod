@@ -1,0 +1,11 @@
+{"lang":"rust","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"src/lib.rs","line":1096,"name":"insert_at"},
+ {"id":"q2","api":"callers","file":"src/lib.rs","line":481,"name":"recreate_vacant_list"},
+ {"id":"q3","api":"callers","file":"src/lib.rs","line":1128,"name":"try_remove"},
+ {"id":"q4","api":"callers","file":"src/lib.rs","line":1000,"name":"key_of"},
+ {"id":"q5","api":"def","file":"src/lib.rs","line":576,"name":"get"},
+ {"id":"q6","api":"sources","file":"src/builder.rs","line":51,"name":"slab"},
+ {"id":"q7","api":"callees","file":"src/lib.rs","line":555,"name":"drop"},
+ {"id":"q8","api":"def","file":"src/builder.rs","line":51,"name":"recreate_vacant_list"},
+ {"id":"q9","api":"callers","file":"src/builder.rs","line":18,"name":"pair"},
+ {"id":"q10","api":"def","file":"src/serde.rs","line":48,"name":"build"}]}

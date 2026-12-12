@@ -1,0 +1,7 @@
+{"lang":"python","queries":[
+ {"id":"q1","api":"sources","file":"m.py","line":9,"name":"op"},
+ {"id":"q2","api":"sources","file":"m.py","line":10,"name":"op"},
+ {"id":"q3","api":"sources","file":"m.py","line":17,"name":"op"},
+ {"id":"q4","api":"sources","file":"m.py","line":18,"name":"op"},
+ {"id":"q5","api":"sources","file":"m.py","line":27,"name":"op"},
+ {"id":"q6","api":"sources","file":"m.py","line":28,"name":"op"}]}

@@ -1,7 +1,7 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
 > **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more), wave 6 (8 more),
-> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more)
+> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more)
 > and reruns on newer builds are appended at the end.
 > On `dev/2.2.2-semantic-fixes-3` at **5023488** (builds with no patch) the 300 wave 1 and 2 answers come to
 > **254 right** (wave 1 136, wave 2 118), up from 234 on 81d2c95; wave 3 is **66 right of 80**; 15 of 16 joins
@@ -25,6 +25,7 @@
 > Wave 14 (6 more, on 24b7326) is **49 right of 60**, with 3 new Python findings (P33: a class with a subscripted base like `Base[int]` inherits nothing; P31: callers of an override leave out the base class's `self.` call; P32: `sources` keeps definitions an `if/else` always overwrites, and bare annotations) and a low TS parser warning (T26). Rust `uses` also lists `x = ...` writes as reads (R8).
 > Wave 15 (6 more, on 24b7326) is **53 right of 60**, with 2 new Python findings (P34: an annotated assignment in one branch reaches reads in sibling branches; P35: once a nested `def` captures a variable, later plain assignments are dropped). P2 is still open for loops and `try`; the other misses are T7 and R8.
 > Wave 16 (6 more, on 24b7326) is **46 right of 60**, with 4 new findings (P36: Python `sources` keeps an assignment a later one in the same `if` body overwrites; T27: a `const` sharing its name with an `interface` resolves to the interface; T28: `def` through `export * as X` is empty; R22: `def` and `sources` are empty in a Rust module behind a non-default cargo feature) and PF5 (typebox `callers` takes about 140s). The other misses are P11, P23, P30, P33 and T7.
+> Wave 17 (6 more, on 24b7326) is **51 right of 60**, with 1 new finding (T29: `callers` of a class field that holds an arrow function is empty) and a wider P36 (inside a Python `if` body nothing is overwritten). The other misses are P30, T7, T21, R8 and R22.
 
 Binary: `cargo build --release -p codemod` at **81d2c95** (branch `dev/2.2.2-semantic-fixes`, prints `codemod 2.2.0`).
 Run on Dec 11, 2026, Linux, 4 vCPU. 15 repos pinned to a commit: 5 TypeScript, 5 Python (deps installed in a
@@ -2179,3 +2180,78 @@ answers above it come from the first run, which took about 141s.
 - tinyvec keeps `ArrayVec::try_push` apart from `Vec::push`, and finds the call to a nested `fn` item.
 - schedule `callers` of the module-level `every` finds all 201 calls, matching an AST count.
 - typebox answers 9 of 10 on a 100k-line repo, including calls through `export * as` namespaces.
+
+
+# Seventeenth wave: 6 more repos on the fixes-4 tip (24b7326)
+
+Logs in `logs-w17/` (Rust with an empty CARGO_HOME in `logs-w17/offline/`, every repo on 171cd09 in
+`logs-w17/r171cd09/`), fixture logs in `logs-w17/fx/`. Per-repo notes in `notes/`.
+
+**Result: 51 right of 60.** One new TS finding (T29), and P36 turns out to be wider than wave 16 said. The other
+misses are known: P30, T7, T21, R8 and R22 (wave 16's feature-gated module bug, seen again in slab). Both Rust repos
+give the same answers offline, and 171cd09 gives the same answers as 24b7326 on all 6 repos.
+
+| Repo | Lang | Commit | Right | Wrong | Wall |
+|---|---|---|---|---|---|
+| sortedcontainers | Python | 3ac3586 | 10 | | 0.3s |
+| glom | Python | fd70d30 | 8 | q6 P30, q8 **P36** | 0.2s |
+| node-lru-cache | TS | d8a9a5b | 8 | q7 T7, q10 **T29** | 0.2s |
+| p-queue | TS | 7f272ab | 7 | q6 T7; q9, q10 T21 | 0.1s |
+| humantime | Rust | 997ff56 | 9 | q6 R8 | 19s |
+| slab | Rust | 0b67407 | 9 | q10 R22 | 14s |
+
+## New findings in wave 17
+
+- **T29 medium. `callers` of a class field that holds an arrow function is empty.** node-lru-cache keeps
+  `#updateItemAge: (index: Index) => void = () => {}` and swaps it at runtime; `callers` of the field gives 0 instead
+  of its 3 calls. Fixture `ts-field-arrow-callers` (same on both binaries):
+
+  ```ts
+  export class C {
+    #pf: (n: number) => number = n => n   // callers: 0   expected run()
+    pub: (n: number) => number = n => n   // callers: 0   expected run(), outside()
+    arrow = (n: number) => n + 1          // callers: 0   expected run(), outside()
+    #pm(n: number) { return n }           // callers: run()  right
+    run() { this.#pf(1); this.pub(2); this.arrow(3); this.#pm(4) }
+  }
+  export function outside(c: C) { c.pub(5); c.arrow(6) }
+  ```
+
+  `def` of `this.#pf` and `c.pub` finds the field, and `callees` of `run` lists all four calls. Public and private
+  fields fail the same way.
+
+- **P36 is wider: inside an `if` body nothing is overwritten.** glom `sources` of `op` at core.py:1657 lists 1569
+  from the loop above, though `op, arg = t_path[-2:]` at 1654 always runs first in the same `if root is A:` body.
+  Fixture `py-sources-if-read` (same on both binaries):
+
+  ```python
+  def p(t):
+      op = 0          # line 6
+      if t:
+          op = 2      # line 8
+          use(op)     # sources: 6, 8   expected 8
+      return op       # sources: 6, 8   right
+  ```
+
+  Tuple assignment (`op, arg = 1, 2`) and a nested `if` before the assignment give the same wrong answer.
+
+## Known findings seen again
+
+- **T21.** p-queue `export default class PQueue` merges with `export default interface PQueue` (for typed event
+  listeners), so `callers` of `onIdle` is 0 (about 100 test calls) and `def` of `queue.add` is empty. The wave 12
+  fixture `ts-class-interface-merge` still fails on 24b7326.
+- **R22.** slab loads `serde.rs` behind the optional `serde` feature; `def` of `builder.build()` there is empty,
+  while `callers` of `Builder::pair` finds the call in the same file.
+- **T7.** lru-cache misses `noUpdateTTL = false`; p-queue misses `isStarted = this.#startNextTask()` in a `do` body.
+- **P30.** glom misses `fetch_till -= 2`. **R8.** humantime misses `nsec %= 1_000_000_000`.
+
+## What worked well
+
+- sortedcontainers keeps `SortedList._expand` and `SortedKeyList._expand` apart, follows `_pos, _delete =
+  self._pos, self._delete` aliases, and finds a benchmark subclass's `super()._expand(pos)`.
+- glom `callers` of `arg_val` and `_assign_op` include calls inside lambdas; `sources` of `pae` finds all 4
+  assignments in `except` blocks.
+- lru-cache and p-queue resolve every `#private` method, including `c.#moveToTail(...)` on a parameter and calls
+  inside nested arrows.
+- humantime's own `OverflowOp` trait on `u64` is kept apart from `std::ops`: `callers` of `div` finds all 9
+  `n.mul(x)?.div(d)?` chains.

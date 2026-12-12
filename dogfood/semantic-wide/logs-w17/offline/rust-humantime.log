@@ -1,0 +1,89 @@
+# 2026-12-12T04:57:15Z codemod 2.2.0 target=/home/user/wide/targets/humantime commit=997ff566cc731e3ece5c792c8b83dd78e459f202
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/humantime --param spec=@specs/rust-humantime.json --no-interactive --allow-dirty --disable-analytics
+Run c71b7d4d-d84c-4c50-9a12-270b22975b69
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (9.1s)
+Q {"id":"q1","api":"callers","at":"src/duration.rs:95 add","node":"src/duration.rs:95:8 <identifier>","fn":"src/duration.rs:95:5 add","count":3,"ans":["method add_current @src/duration.rs:294:1 site=src/duration.rs:295:20 (out.subsec_nanos() as u64).add(nsec)","method add_current @src/duration.rs:294:1 site=src/duration.rs:297:15 sec.add(nsec / 1_000_000_000)","method add_current @src/duration.rs:294:1 site=src/duration.rs:300:11 out.as_secs().add(sec)"],"ms":8158}
+Q {"id":"q10","api":"callers","at":"src/duration.rs:98 div","node":"src/duration.rs:98:8 <identifier>","fn":"src/duration.rs:98:5 div","count":9,"ans":["method parse_unit @src/duration.rs:234:5 site=src/duration.rs:277:42 n.mul(1000)?.div(d)","method parse_unit @src/duration.rs:234:5 site=src/duration.rs:278:42 n.mul(1_000_000)?.div(d)","method parse_unit @src/duration.rs:234:5 site=src/duration.rs:279:37 n.mul(1_000_000_000)?.div(d)","method parse_unit @src/duration.rs:234:5 site=src/duration.rs:280:37 n.mul(60_000_000_000)?.div(d)","method parse_unit @src/duration.rs:234:5 site=src/duration.rs:281:32 n.mul(3600)?.div(d)","method parse_unit @src/duration.rs:234:5 site=src/duration.rs:282:31 n.mul(86400)?.div(d)","method parse_unit @src/duration.rs:234:5 site=src/duration.rs:283:32 n.mul(86400 * 7)?.div(d)","method parse_unit @src/duration.rs:234:5 site=src/duration.rs:284:33 n.mul(2_630_016)?.div(d)","method parse_unit @src/duration.rs:234:5 site=src/duration.rs:285:32 n.mul(31_557_600)?.div(d)"],"ms":1}
+Q {"id":"q2","api":"def","at":"src/duration.rs:297 add","node":"src/duration.rs:297:19 <field_identifier>","ans":["src/duration.rs:95:8 kind=local name=src/duration.rs:95:8 add export=null | add"],"ms":3}
+Q {"id":"q3","api":"callers","at":"src/date.rs:108 parse_rfc3339_weak","node":"src/date.rs:108:8 <identifier>","fn":"src/date.rs:108:1 parse_rfc3339_weak","count":10,"ans":["direct parse_rfc3339 @src/date.rs:84:1 site=src/date.rs:92:5 parse_rfc3339_weak(s)","direct weak_smoke_tests @src/date.rs:657:5 site=src/date.rs:659:13 parse_rfc3339_weak","direct weak_smoke_tests @src/date.rs:657:5 site=src/date.rs:665:13 parse_rfc3339_weak","direct weak_smoke_tests @src/date.rs:657:5 site=src/date.rs:671:13 parse_rfc3339_weak","direct weak_smoke_tests @src/date.rs:657:5 site=src/date.rs:677:13 parse_rfc3339_weak","direct weak_smoke_tests @src/date.rs:657:5 site=src/date.rs:683:13 parse_rfc3339_weak","direct weak_parse_offset_00 @src/date.rs:720:5 site=src/date.rs:722:13 parse_rfc3339_weak","direct weak_parse_offset_00 @src/date.rs:720:5 site=src/date.rs:726:13 parse_rfc3339_weak","direct weak_parse_offset_00 @src/date.rs:720:5 site=src/date.rs:730:13 parse_rfc3339_weak","direct from_str @src/wrapper.rs:126:5 site=src/wrapper.rs:127:9 parse_rfc3339_weak(s)"],"ms":8159}
+Q {"id":"q4","api":"callers","at":"src/date.rs:66 two_digits","node":"src/date.rs:66:4 <identifier>","fn":"src/date.rs:66:1 two_digits","count":7,"ans":["direct parse_rfc3339_weak @src/date.rs:108:1 site=src/date.rs:121:16 two_digits(b[0], b[1])","direct parse_rfc3339_weak @src/date.rs:108:1 site=src/date.rs:121:48 two_digits(b[2], b[3])","direct parse_rfc3339_weak @src/date.rs:108:1 site=src/date.rs:122:17 two_digits(b[5], b[6])","direct parse_rfc3339_weak @src/date.rs:108:1 site=src/date.rs:123:15 two_digits(b[8], b[9])","direct parse_rfc3339_weak @src/date.rs:108:1 site=src/date.rs:124:16 two_digits(b[11], b[12])","direct parse_rfc3339_weak @src/date.rs:108:1 site=src/date.rs:125:18 two_digits(b[14], b[15])","direct parse_rfc3339_weak @src/date.rs:108:1 site=src/date.rs:126:22 two_digits(b[17], b[18])"],"ms":2}
+Q {"id":"q5","api":"callees","at":"src/duration.rs:294 add_current","node":"src/duration.rs:294:4 <identifier>","fn":"src/duration.rs:294:1 add_current","count":3,"ans":["method add @src/duration.rs:95:5 site=src/duration.rs:295:20 (out.subsec_nanos() as u64).add(nsec)","method add @src/duration.rs:95:5 site=src/duration.rs:297:15 sec.add(nsec / 1_000_000_000)","method add @src/duration.rs:95:5 site=src/duration.rs:300:11 out.as_secs().add(sec)"],"ms":1}
+Q {"id":"q6","api":"sources","at":"src/duration.rs:301 nsec","node":"src/duration.rs:301:31 <identifier>","ans":["variable/read name=nsec src/duration.rs:295:13 nsec"],"ms":1}
+Q {"id":"q7","api":"sources","at":"src/duration.rs:165 start","node":"src/duration.rs:165:38 <identifier>","ans":["variable/read name=start src/duration.rs:147:17 start"],"ms":1}
+Q {"id":"q8","api":"callers","at":"src/duration.rs:118 parse","node":"src/duration.rs:118:8 <identifier>","fn":"src/duration.rs:118:5 parse","count":1,"ans":["method parse_duration @src/duration.rs:364:1 site=src/duration.rs:368:5 Parser { iter: s.chars(), src: s, } .parse()"],"ms":2}
+Q {"id":"q9","api":"def","at":"src/duration.rs:165 parse_unit","node":"src/duration.rs:165:18 <field_identifier>","ans":["src/duration.rs:234:8 kind=local name=src/duration.rs:234:8 parse_unit export=null | parse_unit"],"ms":1}
+▸ entry points
+✓ entry points (10.1s)
+ENTRY {"size":67,"byKind":{"trait-impl":17,"export":12,"test":38},"ms":8896}
+E src/date.rs:42 fmt trait-impl:Display::fmt for Error
+E src/date.rs:84 parse_rfc3339 export:humantime::parse_rfc3339
+E src/date.rs:108 parse_rfc3339_weak export:humantime::parse_rfc3339_weak
+E src/date.rs:210 format_rfc3339 export:humantime::format_rfc3339
+E src/date.rs:219 format_rfc3339_seconds export:humantime::format_rfc3339_seconds
+E src/date.rs:228 format_rfc3339_millis export:humantime::format_rfc3339_millis
+E src/date.rs:237 format_rfc3339_micros export:humantime::format_rfc3339_micros
+E src/date.rs:246 format_rfc3339_nanos export:humantime::format_rfc3339_nanos
+E src/date.rs:252 get_ref export:humantime::Rfc3339Timestamp::get_ref
+E src/date.rs:258 fmt trait-impl:Display::fmt for Rfc3339Timestamp
+E src/date.rs:420 smoke_tests_parse test:humantime::date::test::smoke_tests_parse
+E src/date.rs:440 smoke_tests_format test:humantime::date::test::smoke_tests_format
+E src/date.rs:460 smoke_tests_format_millis test:humantime::date::test::smoke_tests_format_millis
+E src/date.rs:473 smoke_tests_format_micros test:humantime::date::test::smoke_tests_format_micros
+E src/date.rs:491 smoke_tests_format_nanos test:humantime::date::test::smoke_tests_format_nanos
+E src/date.rs:516 upper_bound test:humantime::date::test::upper_bound
+E src/date.rs:523 leap_second test:humantime::date::test::leap_second
+E src/date.rs:531 first_731_days test:humantime::date::test::first_731_days
+E src/date.rs:542 the_731_consecutive_days test:humantime::date::test::the_731_consecutive_days
+E src/date.rs:553 all_86400_seconds test:humantime::date::test::all_86400_seconds
+E src/date.rs:564 random_past test:humantime::date::test::random_past
+E src/date.rs:578 random_wide_range test:humantime::date::test::random_wide_range
+E src/date.rs:588 milliseconds test:humantime::date::test::milliseconds
+E src/date.rs:601 zero_month test:humantime::date::test::zero_month
+E src/date.rs:607 big_month test:humantime::date::test::big_month
+E src/date.rs:613 zero_day test:humantime::date::test::zero_day
+E src/date.rs:619 big_day test:humantime::date::test::big_day
+E src/date.rs:625 big_day2 test:humantime::date::test::big_day2
+E src/date.rs:631 big_second test:humantime::date::test::big_second
+E src/date.rs:637 big_minute test:humantime::date::test::big_minute
+E src/date.rs:643 big_hour test:humantime::date::test::big_hour
+E src/date.rs:648 break_data test:humantime::date::test::break_data
+E src/date.rs:657 weak_smoke_tests test:humantime::date::test::weak_smoke_tests
+E src/date.rs:690 parse_offset_00 test:humantime::date::test::parse_offset_00
+E src/date.rs:720 weak_parse_offset_00 test:humantime::date::test::weak_parse_offset_00
+E src/duration.rs:59 fmt trait-impl:Display::fmt for Error
+E src/duration.rs:321 from_str trait-impl:FromStr::from_str for Unit
+E src/duration.rs:364 parse_duration export:humantime::parse_duration
+E src/duration.rs:392 format_duration export:humantime::format_duration
+E src/duration.rs:422 get_ref export:humantime::FormattedDuration::get_ref
+E src/duration.rs:428 fmt trait-impl:Display::fmt for FormattedDuration
+E src/duration.rs:479 test_units test:humantime::duration::test::test_units
+E src/duration.rs:538 test_fractional_bad_input test:humantime::duration::test::test_fractional_bad_input
+E src/duration.rs:559 test_fractional_units test:humantime::duration::test::test_fractional_units
+E src/duration.rs:672 test_fractional_combined test:humantime::duration::test::test_fractional_combined
+E src/duration.rs:702 allow_0_with_no_unit test:humantime::duration::test::allow_0_with_no_unit
+E src/duration.rs:707 test_combo test:humantime::duration::test::test_combo
+E src/duration.rs:716 all_86400_seconds test:humantime::duration::test::all_86400_seconds
+E src/duration.rs:725 random_second test:humantime::duration::test::random_second
+E src/duration.rs:734 random_any test:humantime::duration::test::random_any
+E src/duration.rs:744 test_overlow test:humantime::duration::test::test_overlow
+E src/duration.rs:799 test_nice_error_message test:humantime::duration::test::test_nice_error_message
+E src/duration.rs:827 test_format_micros test:humantime::duration::test::test_format_micros
+E src/duration.rs:835 test_error_cases test:humantime::duration::test::test_error_cases
+E src/wrapper.rs:56 new export:humantime::Duration::new
+E src/wrapper.rs:62 as_ref trait-impl:AsRef::as_ref for Duration
+E src/wrapper.rs:69 deref trait-impl:Deref::deref for Duration
+E src/wrapper.rs:75 from trait-impl:From::from for Duration
+E src/wrapper.rs:81 from trait-impl:From::from for Duration
+E src/wrapper.rs:88 from_str trait-impl:FromStr::from_str for Duration
+E src/wrapper.rs:94 fmt trait-impl:Display::fmt for Duration
+E src/wrapper.rs:100 as_ref trait-impl:AsRef::as_ref for Timestamp
+E src/wrapper.rs:107 deref trait-impl:Deref::deref for Timestamp
+E src/wrapper.rs:113 from trait-impl:From::from for SystemTime
+E src/wrapper.rs:119 from trait-impl:From::from for Timestamp
+E src/wrapper.rs:126 from_str trait-impl:FromStr::from_str for Timestamp
+E src/wrapper.rs:132 fmt trait-impl:Display::fmt for Timestamp
+TIMING {"queriesMs":9184,"entryMs":10110,"totalMs":19294}
+Done
+# WALL 19.381984798 s  EXIT 0

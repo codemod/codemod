@@ -1,0 +1,11 @@
+{"lang":"python","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"src/sortedcontainers/sortedlist.py","line":533,"name":"_pos"},
+ {"id":"q2","api":"callers","file":"src/sortedcontainers/sortedlist.py","line":228,"name":"_expand"},
+ {"id":"q3","api":"callers","file":"src/sortedcontainers/sortedlist.py","line":1721,"name":"_expand"},
+ {"id":"q4","api":"callers","file":"src/sortedcontainers/sortedlist.py","line":400,"name":"_delete"},
+ {"id":"q5","api":"def","file":"src/sortedcontainers/sortedlist.py","line":740,"name":"_delete"},
+ {"id":"q6","api":"sources","file":"src/sortedcontainers/sortedlist.py","line":739,"name":"_pos"},
+ {"id":"q7","api":"sources","file":"src/sortedcontainers/sortedlist.py","line":929,"name":"max_pos"},
+ {"id":"q8","api":"callees","file":"src/sortedcontainers/sortedlist.py","line":886,"name":"islice"},
+ {"id":"q9","api":"uses","file":"src/sortedcontainers/sortedlist.py","line":919,"name":"_pos"},
+ {"id":"q10","api":"def","file":"tests/test_coverage_sortedkeylist_modulo.py","line":13,"name":"_check"}]}

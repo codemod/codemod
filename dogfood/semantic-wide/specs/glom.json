@@ -1,0 +1,11 @@
+{"lang":"python","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"glom/core.py","line":549,"name":"format_invocation"},
+ {"id":"q2","api":"callers","file":"glom/core.py","line":1541,"name":"_t_eval"},
+ {"id":"q3","api":"callers","file":"glom/core.py","line":2586,"name":"arg_val"},
+ {"id":"q4","api":"callers","file":"glom/core.py","line":1662,"name":"_assign_op"},
+ {"id":"q5","api":"callers","file":"glom/core.py","line":1727,"name":"_format_t"},
+ {"id":"q6","api":"sources","file":"glom/core.py","line":1568,"name":"fetch_till"},
+ {"id":"q7","api":"sources","file":"glom/core.py","line":1650,"name":"pae"},
+ {"id":"q8","api":"sources","file":"glom/core.py","line":1657,"name":"op","nth":1},
+ {"id":"q9","api":"def","file":"glom/core.py","line":1556,"name":"_s_first_magic"},
+ {"id":"q10","api":"uses","file":"glom/core.py","line":1604,"name":"todo"}]}

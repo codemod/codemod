@@ -1,0 +1,16 @@
+# 2026-12-12T04:55:33Z codemod 2.2.0 target=/home/user/wide/targets/fx/ts-field-arrow-callers commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-field-arrow-callers --param spec=@specs/fx-ts-field-arrow-callers.json --no-interactive --allow-dirty --disable-analytics
+Run f18ec47e-ed67-4531-ba9d-944b189d5287
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"a.ts:2 #pf","node":"a.ts:2:3 <private_property_identifier>","error":"no enclosing function","ms":0}
+Q {"id":"q2","api":"callers","at":"a.ts:3 pub","node":"a.ts:3:3 <property_identifier>","error":"no enclosing function","ms":0}
+Q {"id":"q3","api":"callers","at":"a.ts:4 arrow","node":"a.ts:4:3 <property_identifier>","error":"no enclosing function","ms":0}
+Q {"id":"q4","api":"callers","at":"a.ts:5 #pm","node":"a.ts:5:3 <private_property_identifier>","fn":"a.ts:5:3 #pm","count":1,"ans":["method run @a.ts:6:3 site=a.ts:10:5 this.#pm(4)"],"ms":4}
+Q {"id":"q5","api":"def","at":"a.ts:7 #pf","node":"a.ts:7:10 <private_property_identifier>","ans":["a.ts:2:3 kind=local name=a.ts:2:3 #pf export=null | #pf"],"ms":0}
+Q {"id":"q6","api":"def","at":"a.ts:14 pub","node":"a.ts:14:5 <property_identifier>","ans":["a.ts:3:3 kind=local name=a.ts:3:3 pub export=null | pub"],"ms":0}
+Q {"id":"q7","api":"callees","at":"a.ts:6 run","node":"a.ts:6:3 <property_identifier>","fn":"a.ts:6:3 run","count":4,"ans":["method n => n @a.ts:2:32 site=a.ts:7:5 this.#pf(1)","method n => n @a.ts:3:32 site=a.ts:8:5 this.pub(2)","method (n: number) => n + 1 @a.ts:4:11 site=a.ts:9:5 this.arrow(3)","method #pm @a.ts:5:3 site=a.ts:10:5 this.#pm(4)"],"ms":1}
+TIMING {"queriesMs":27,"entryMs":0,"totalMs":27}
+Done
+# WALL .041039526 s  EXIT 0

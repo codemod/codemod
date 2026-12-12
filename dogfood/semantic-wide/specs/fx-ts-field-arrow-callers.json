@@ -1,0 +1,8 @@
+{"lang":"typescript","queries":[
+ {"id":"q1","api":"callers","file":"a.ts","line":2,"name":"#pf"},
+ {"id":"q2","api":"callers","file":"a.ts","line":3,"name":"pub"},
+ {"id":"q3","api":"callers","file":"a.ts","line":4,"name":"arrow"},
+ {"id":"q4","api":"callers","file":"a.ts","line":5,"name":"#pm"},
+ {"id":"q5","api":"def","file":"a.ts","line":7,"name":"#pf"},
+ {"id":"q6","api":"def","file":"a.ts","line":14,"name":"pub"},
+ {"id":"q7","api":"callees","file":"a.ts","line":6,"name":"run"}]}

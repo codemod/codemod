@@ -1,0 +1,47 @@
+# 2026-12-12T04:53:43Z codemod 2.2.0 target=/home/user/wide/targets/sortedcontainers commit=3ac358631f58c1347f1d6d2d92784117db0f38ed
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/sortedcontainers --param spec=@specs/sortedcontainers.json --no-interactive --allow-dirty --disable-analytics
+Run 67e34cc9-3f18-41c5-ab8c-9b0015775e3c
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.1s)
+Q {"id":"q1","api":"callers","at":"src/sortedcontainers/sortedlist.py:533 _pos","node":"src/sortedcontainers/sortedlist.py:533:9 <identifier>","fn":"src/sortedcontainers/sortedlist.py:533:5 _pos","count":8,"ans":["direct __delitem__ @src/sortedcontainers/sortedlist.py:694:5 site=src/sortedcontainers/sortedlist.py:739:28 _pos(index)","method __delitem__ @src/sortedcontainers/sortedlist.py:694:5 site=src/sortedcontainers/sortedlist.py:742:24 self._pos(index)","method __getitem__ @src/sortedcontainers/sortedlist.py:745:5 site=src/sortedcontainers/sortedlist.py:779:40 self._pos(start)","method __getitem__ @src/sortedcontainers/sortedlist.py:745:5 site=src/sortedcontainers/sortedlist.py:793:42 self._pos(stop)","method __getitem__ @src/sortedcontainers/sortedlist.py:745:5 site=src/sortedcontainers/sortedlist.py:830:24 self._pos(index)","direct islice @src/sortedcontainers/sortedlist.py:886:5 site=src/sortedcontainers/sortedlist.py:921:28 _pos(start)","direct islice @src/sortedcontainers/sortedlist.py:886:5 site=src/sortedcontainers/sortedlist.py:927:32 _pos(stop)","method pop @src/sortedcontainers/sortedlist.py:1231:5 site=src/sortedcontainers/sortedlist.py:1285:20 self._pos(index)"],"ms":97}
+Q {"id":"q10","api":"def","at":"tests/test_coverage_sortedkeylist_modulo.py:13 _check","node":"tests/test_coverage_sortedkeylist_modulo.py:13:9 <identifier>","ans":["src/sortedcontainers/sortedlist.py:2446:9 kind=external name=src/sortedcontainers/sortedlist.py:2446:9 _check export=null | _check"],"ms":73}
+Q {"id":"q2","api":"callers","at":"src/sortedcontainers/sortedlist.py:228 _expand","node":"src/sortedcontainers/sortedlist.py:228:9 <identifier>","fn":"src/sortedcontainers/sortedlist.py:228:5 _expand","count":3,"ans":["method add @src/sortedcontainers/sortedlist.py:193:5 site=src/sortedcontainers/sortedlist.py:221:13 self._expand(pos)","method _delete @src/sortedcontainers/sortedlist.py:400:5 site=src/sortedcontainers/sortedlist.py:446:13 self._expand(prev)","method _expand @tests/benchmark_splits_fill.py:75:5 site=tests/benchmark_splits_fill.py:78:9 super()._expand(pos)"],"ms":3}
+Q {"id":"q3","api":"callers","at":"src/sortedcontainers/sortedlist.py:1721 _expand","node":"src/sortedcontainers/sortedlist.py:1721:9 <identifier>","fn":"src/sortedcontainers/sortedlist.py:1721:5 _expand","count":2,"ans":["method add @src/sortedcontainers/sortedlist.py:1678:5 site=src/sortedcontainers/sortedlist.py:1713:13 self._expand(pos)","method _delete @src/sortedcontainers/sortedlist.py:1949:5 site=src/sortedcontainers/sortedlist.py:1999:13 self._expand(prev)"],"ms":2}
+Q {"id":"q4","api":"callers","at":"src/sortedcontainers/sortedlist.py:400 _delete","node":"src/sortedcontainers/sortedlist.py:400:9 <identifier>","fn":"src/sortedcontainers/sortedlist.py:400:5 _delete","count":9,"ans":["method discard @src/sortedcontainers/sortedlist.py:330:5 site=src/sortedcontainers/sortedlist.py:360:13 self._delete(pos, idx)","method remove @src/sortedcontainers/sortedlist.py:362:5 site=src/sortedcontainers/sortedlist.py:396:13 self._delete(pos, idx)","direct __delitem__ @src/sortedcontainers/sortedlist.py:694:5 site=src/sortedcontainers/sortedlist.py:740:17 _delete(pos, idx)","method __delitem__ @src/sortedcontainers/sortedlist.py:694:5 site=src/sortedcontainers/sortedlist.py:743:13 self._delete(pos, idx)","method pop @src/sortedcontainers/sortedlist.py:1231:5 site=src/sortedcontainers/sortedlist.py:1261:13 self._delete(0, 0)","method pop @src/sortedcontainers/sortedlist.py:1231:5 site=src/sortedcontainers/sortedlist.py:1268:13 self._delete(pos, loc)","method pop @src/sortedcontainers/sortedlist.py:1231:5 site=src/sortedcontainers/sortedlist.py:1273:13 self._delete(0, index)","method pop @src/sortedcontainers/sortedlist.py:1231:5 site=src/sortedcontainers/sortedlist.py:1282:13 self._delete(pos, loc)","method pop @src/sortedcontainers/sortedlist.py:1231:5 site=src/sortedcontainers/sortedlist.py:1287:9 self._delete(pos, idx)"],"ms":1}
+Q {"id":"q5","api":"def","at":"src/sortedcontainers/sortedlist.py:740 _delete","node":"src/sortedcontainers/sortedlist.py:740:17 <identifier>","ans":["src/sortedcontainers/sortedlist.py:736:19 kind=local name=src/sortedcontainers/sortedlist.py:736:19 _delete export=null | _delete"],"ms":5}
+Q {"id":"q6","api":"sources","at":"src/sortedcontainers/sortedlist.py:739 _pos","node":"src/sortedcontainers/sortedlist.py:739:28 <identifier>","ans":["variable/read name=_pos src/sortedcontainers/sortedlist.py:736:13 _pos"],"ms":2}
+Q {"id":"q7","api":"sources","at":"src/sortedcontainers/sortedlist.py:929 max_pos","node":"src/sortedcontainers/sortedlist.py:929:47 <identifier>","ans":["variable/read name=max_pos src/sortedcontainers/sortedlist.py:924:13 max_pos","variable/read name=max_pos src/sortedcontainers/sortedlist.py:927:13 max_pos"],"ms":1}
+Q {"id":"q8","api":"callees","at":"src/sortedcontainers/sortedlist.py:886 islice","node":"src/sortedcontainers/sortedlist.py:886:9 <identifier>","fn":"src/sortedcontainers/sortedlist.py:886:5 islice","count":3,"ans":["direct _pos @src/sortedcontainers/sortedlist.py:533:5 site=src/sortedcontainers/sortedlist.py:921:28 _pos(start)","direct _pos @src/sortedcontainers/sortedlist.py:533:5 site=src/sortedcontainers/sortedlist.py:927:32 _pos(stop)","method _islice @src/sortedcontainers/sortedlist.py:931:5 site=src/sortedcontainers/sortedlist.py:929:16 self._islice(min_pos, min_idx, max_pos, max_idx, reverse)"],"ms":2}
+Q {"id":"q9","api":"uses","at":"src/sortedcontainers/sortedlist.py:919 _pos","node":"src/sortedcontainers/sortedlist.py:919:9 <identifier>","ans":["reference/read name=_pos src/sortedcontainers/sortedlist.py:921:28 _pos","reference/read name=_pos src/sortedcontainers/sortedlist.py:927:32 _pos"],"ms":2}
+▸ entry points
+✓ entry points (0.1s)
+ENTRY {"size":25,"byKind":{"main":25},"ms":45}
+E src/sortedcontainers/sortedlist.py:193 add main:python -m tests.plot_lengths_histogram_add
+E tests/benchmark_plot.py:45 test_plot main:python -m tests.benchmark_plot
+E tests/benchmark_splits_fill.py:81 init_sorted_list main:python -m tests.benchmark_splits_fill
+E tests/benchmark_splits_fill.py:106 fill main:python -m tests.benchmark_splits_fill
+E tests/sortedcollection.py:100 clear main:python -m tests.sortedcollection
+E tests/sortedcollection.py:103 copy main:python -m tests.sortedcollection
+E tests/sortedcollection.py:134 index main:python -m tests.sortedcollection
+E tests/sortedcollection.py:141 count main:python -m tests.sortedcollection
+E tests/sortedcollection.py:148 insert main:python -m tests.sortedcollection
+E tests/sortedcollection.py:155 insert_right main:python -m tests.sortedcollection
+E tests/sortedcollection.py:162 remove main:python -m tests.sortedcollection
+E tests/sortedcollection.py:168 find main:python -m tests.sortedcollection
+E tests/sortedcollection.py:175 find_le main:python -m tests.sortedcollection
+E tests/sortedcollection.py:189 find_ge main:python -m tests.sortedcollection
+E tests/sortedcollection.py:234 ve2no main:python -m tests.sortedcollection
+E tests/sortedcollection.py:241 slow_index main:python -m tests.sortedcollection
+E tests/sortedcollection.py:248 slow_find main:python -m tests.sortedcollection
+E tests/sortedcollection.py:255 slow_find_le main:python -m tests.sortedcollection
+E tests/sortedcollection.py:262 slow_find_lt main:python -m tests.sortedcollection
+E tests/sortedcollection.py:269 slow_find_ge main:python -m tests.sortedcollection
+E tests/sortedcollection.py:276 slow_find_gt main:python -m tests.sortedcollection
+E tests/test_stress_sorteddict.py:132 test_stress main:python -m tests.test_stress_sorteddict
+E tests/test_stress_sortedkeylist.py:266 test_stress main:python -m tests.test_stress_sortedkeylist
+E tests/test_stress_sortedlist.py:289 test_stress main:python -m tests.test_stress_sortedlist
+E tests/test_stress_sortedset.py:170 test_stress main:python -m tests.test_stress_sortedset
+TIMING {"queriesMs":177,"entryMs":52,"totalMs":229}
+Done
+# WALL .259912492 s  EXIT 0

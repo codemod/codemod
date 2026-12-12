@@ -1,0 +1,11 @@
+{"lang":"typescript","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"source/index.ts","line":393,"name":"#next"},
+ {"id":"q2","api":"callers","file":"source/index.ts","line":227,"name":"#emit"},
+ {"id":"q3","api":"callers","file":"source/index.ts","line":500,"name":"#tryToStartAnother"},
+ {"id":"q4","api":"callers","file":"source/index.ts","line":601,"name":"#processQueue"},
+ {"id":"q5","api":"def","file":"source/index.ts","line":1194,"name":"#isRateLimitedNow"},
+ {"id":"q6","api":"sources","file":"source/index.ts","line":507,"name":"isStarted"},
+ {"id":"q7","api":"callees","file":"source/index.ts","line":511,"name":"#startNextTask"},
+ {"id":"q8","api":"callers","file":"source/priority-queue.ts","line":58,"name":"enqueue"},
+ {"id":"q9","api":"callers","file":"source/index.ts","line":1018,"name":"onIdle"},
+ {"id":"q10","api":"def","file":"test/basic.ts","line":17,"name":"add"}]}
