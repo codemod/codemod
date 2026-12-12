@@ -1,12 +1,1 @@
-{"lang": "typescript", "entry": true, "queries": [
-{"id": "q1", "api": "callers", "file": "src/plainer.ts", "line": 437, "name": "walkRoot"},
-{"id": "q2", "api": "callers", "file": "src/transformer.ts", "line": 40, "name": "simpleTransformation"},
-{"id": "q3", "api": "refs", "file": "src/index.ts", "line": 93, "name": "classRegistry"},
-{"id": "q4", "api": "def", "file": "src/transformer.ts", "line": 290, "name": "getIdentifier"},
-{"id": "q5", "api": "sources", "file": "src/index.ts", "line": 36, "name": "output"},
-{"id": "q6", "api": "uses", "file": "src/index.ts", "line": 46, "name": "equalityAnnotations"},
-{"id": "q7", "api": "callees", "file": "src/index.ts", "line": 33, "name": "serialize"},
-{"id": "q8", "api": "callers", "file": "src/index.ts", "line": 33, "name": "serialize"},
-{"id": "q9", "api": "def", "file": "src/index.ts", "line": 95, "name": "register"},
-{"id": "q10", "api": "callers", "file": "src/transformer.ts", "line": 285, "name": "isInstanceOfRegisteredClass"}
-]}
+{"lang": "typescript", "entry": true, "queries": [{"id": "q1", "api": "callers", "file": "src/plainer.ts", "line": 313, "name": "walk"}, {"id": "q2", "api": "callers", "file": "src/plainer.ts", "line": 245, "name": "materialize"}, {"id": "q3", "api": "callers", "file": "src/plainer.ts", "line": 421, "name": "finish"}, {"id": "q4", "api": "callees", "file": "src/plainer.ts", "line": 413, "name": "leaf"}, {"id": "q5", "api": "callers", "file": "src/transformer.ts", "line": 371, "name": "applySimple"}, {"id": "q6", "api": "callers", "file": "src/transformer.ts", "line": 416, "name": "transformValue"}, {"id": "q7", "api": "callees", "file": "src/index.ts", "line": 33, "name": "serialize"}, {"id": "q8", "api": "callers", "file": "src/plainer.ts", "line": 29, "name": "enableLegacyPaths"}, {"id": "q9", "api": "def", "file": "src/plainer.ts", "line": 448, "name": "walk"}, {"id": "q10", "api": "callers", "file": "src/plainer.ts", "line": 196, "name": "toPath"}]}

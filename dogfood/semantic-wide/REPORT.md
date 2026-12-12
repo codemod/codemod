@@ -1,13 +1,15 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
 > **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more), wave 6 (8 more),
-> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more), wave 35 (6 more), wave 36 (6 more), wave 37 (6 more), wave 38 (6 more), wave 39 (6 more), wave 40 (6 more)
+> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more), wave 35 (6 more), wave 36 (6 more), wave 37 (6 more), wave 38 (6 more), wave 39 (6 more), wave 40 (6 more), wave 41 (6 more)
 > and reruns on newer builds are appended at the end.
 > Wave 19 (6 more, on 666ca9d44) is **40 right of 60**, with 4 new Python findings (P38: a nested `def` is not a source of its name; P39: `def` of a function redefined under `if` answers only the first; P40 low; P41: a `-stubs` package sends `def` to an optional C-extension import) and PF6 (memchr runs out of memory on 24b7326 and takes 325s on 666ca9d44). The other misses are P2, T7, T9 and R8.
 > Wave 20 (6 more, on 666ca9d44 and 06c07e503) is **50 right of 60**, with 3 new findings (P42: Python `def` of `self.<member>` is empty unless the member is called, so properties, class attributes and passed methods give `[]`; P43: Python `sources` of `self.<attr>` stops at `self`; T30: JavaScript ignores JSDoc types even with `checkJs`). The other misses are P11, T7 and R2.
 > Wave 21 (6 more, on 06c07e503) is **58 right of 60** with no new findings; the misses are P31 and T7. It also records cases that work and had no fixture (package.json `imports` maps, `fn.call(this)`, TS overloads, Rust UFCS and `#[cfg]` re-exports).
 > Wave 22 (6 harder repos, on 06c07e503) is **45 right of 60**, with 4 new findings (T31: JavaScript `def` stops at a CommonJS `require`; T32: JavaScript methods assigned as `X.prototype.m = function` or `obj.m = function` have no call edges through `this` or an instance, so express scores 1 of 10; T33: calls through a TypeScript constructor parameter property don't use its type; R23 low: Rust `callees` through a generic bound skips the trait method) and P21 wider (a plain module's `from mod import *`). The other misses are P11 and T7.
 > Wave 23 (6 more, on 06c07e503) is **51 right of 60**, with 1 new finding (P44: Python `callers`/`callees` ignore a receiver typed by a TypeVar bound, though `def` uses it). T32 is wider (`this` has no type in any object-literal method, TypeScript too, so koa scores 4 of 10), and T33 is narrower (only calls through a parameter property are lost). The other misses are T31, T7, P2 and P19.
+> Wave 41 (6 more, on 06c07e503) is **58 right of 60** with no new findings: superjson, apscheduler, environs, destr and indicatif are 10/10; micromatch loses 2 to the known T35. See `wave41.md`.
+
 > Wave 40 (6 more, on 06c07e503) is **60 right of 60**, the first clean wave: node-server (Hono), marked, pyflakes, anyio, similar and nanoid. No new finding and no known one seen. See `wave40.md`.
 
 > Wave 39 (6 more, on 06c07e503) is **55 right of 60**, with one new finding, **T41**: JavaScript and TypeScript getter reads (`this.size`, `this.#cols`) are not call edges, so `callers` of a `get x()` is empty, while Python `@property` reads are found. PF7 from wave 38 is withdrawn. See `wave39.md`.
@@ -3819,3 +3821,55 @@ None.
   by full path; `ContentHasher::new` inside `Default::default`.
 - nanoid: a function passed as a value (`customRandom(alphabet, defaultSize, random)`) shows as a callback edge
   and as `refs`.
+
+# Forty-first wave: 6 more repos on 06c07e503
+
+Binary: **06c07e503** (`dev/2.2.2-integration`, still the tip). Logs in `logs-w41/`. Specs in
+`specs/{superjson,micromatch,apscheduler,environs,destr,indicatif}.json`.
+
+**Result: 58 right of 60**, with no new finding. Both misses are the known T35 in micromatch, whose whole API
+is built as `micromatch.name = (...) => ...` on an exported function.
+
+| Repo | Lang | Commit | Right | Wrong | Wall |
+|---|---|---|---|---|---|
+| superjson | ts | 84d65e8 | 10/10 | | 0.2s |
+| micromatch | js (CJS) | 8bd704e | 8/10 | T35 x2 | 0.6s |
+| apscheduler | py | a37e6c9 | 10/10 | | 0.4s |
+| environs | py | 0ab445e | 10/10 | | 0.2s |
+| destr | ts | 541b6f9 | 10/10 | | 0.1s |
+| indicatif | rust | 440cddd | 10/10 | | 17s |
+
+## New findings
+
+None.
+
+## Known findings seen again
+
+- **T35 x2.** micromatch q7: `def` of `micromatch.braces` at index.js:465 is empty, expected index.js:451
+  (`micromatch.braces = (pattern, options) => {`). q8: `def` of `micromatch.isMatch` at index.js:212 is
+  empty, expected index.js:128. `callers` of the same two properties work (q3: 5 sites including index.js:465;
+  q4: 4,373, mostly tests through `const mm = require('..')`), so only `def` is missing, as T35 describes.
+
+## Notes on judging
+
+- **superjson q1** (`callers plainer.ts:313 walk`) gives only plainer.ts:386 and :448, and rightly leaves out
+  accessDeep.ts:111 and :126, which call accessDeep's own `walk`.
+- **environs q2** (`callers _get_from_environ`) also finds the two calls inside the nested `def method(self, ...)`
+  closures that `_field2method` and `_func2method` build (lines 125 and 169), where `self` is untyped. That is
+  more than the convention asks.
+- **indicatif q1** (`callers state.rs:46 BarState::finish_using_style`) finds all 9 sites, including the six
+  through `self.state()`, which returns a `MutexGuard<BarState>`. It does not mix it up with
+  `ProgressBar::finish_using_style` (progress_bar.rs:419), a different method of the same name.
+- **micromatch:** for every query the runner's first try errors with "no node ... (0 candidates)", and the
+  fallback finds the token. The answers judged are the fallback's.
+
+## Cases that worked (no fixture)
+
+- superjson: same-named local functions in two modules kept apart; `walkRoot` and
+  `generateReferentialEqualityAnnotations` as callees of the `serialize` method.
+- micromatch: 638 callers of the exported function, nearly all from tests through `require('..')`.
+- apscheduler: callers inside f-strings (`timezone_repr`), inside list comprehensions in methods, and
+  `pytest.raises(error, callable_from_ref, input)` as an argument edge.
+- destr: `JSON.parse(value, jsonParseTransform)` as a callback edge; `sources` of a parameter and of a local.
+- indicatif: `Self::with_draw_target` and `ProgressBar::with_draw_target` kept apart from
+  `MultiProgress::with_draw_target`; 20 callers of `new_spinner` across examples and tests.

@@ -1,0 +1,302 @@
+# 2026-12-12T11:40:05Z codemod 2.2.2 target=/home/user/wide/targets/indicatif commit=440cddd967957766c72825a7c47460c8b4d8900e
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/indicatif --param spec=@specs/indicatif.json --no-interactive --allow-dirty --disable-analytics
+Run ac2c322c-676b-4912-bc61-f66c487459b7
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (16.7s)
+Q {"id":"q1","api":"callers","at":"src/state.rs:46 finish_using_style","node":"src/state.rs:46:19 <identifier>","fn":"src/state.rs:46:5 finish_using_style","count":9,"ans":["method finish @src/progress_bar.rs:379:5 site=src/progress_bar.rs:380:9 self.state() .finish_using_style(Instant::now(), ProgressFinish::AndLe","method finish_with_message @src/progress_bar.rs:388:5 site=src/progress_bar.rs:389:9 self.state() .finish_using_style(Instant::now(), ProgressFinish::WithM","method finish_and_clear @src/progress_bar.rs:394:5 site=src/progress_bar.rs:395:9 self.state() .finish_using_style(Instant::now(), ProgressFinish::AndCl","method abandon @src/progress_bar.rs:400:5 site=src/progress_bar.rs:401:9 self.state() .finish_using_style(Instant::now(), ProgressFinish::Aband","method abandon_with_message @src/progress_bar.rs:409:5 site=src/progress_bar.rs:410:9 self.state().finish_using_style( Instant::now(), ProgressFinish::Aband","method finish_using_style @src/progress_bar.rs:419:5 site=src/progress_bar.rs:422:9 state.finish_using_style(Instant::now(), finish)","method finish_if_needed @src/state.rs:38:5 site=src/state.rs:40:13 self.finish_using_style(Instant::now(), self.on_finish.clone())","method test_duration_after_finish_and_leave @src/state.rs:818:5 site=src/state.rs:823:9 state.finish_using_style(now, ProgressFinish::AndLeave)","method test_duration_after_finish_and_clear @src/state.rs:835:5 site=src/state.rs:840:9 state.finish_using_style(now, ProgressFinish::AndClear)"],"ms":16149}
+Q {"id":"q10","api":"callers","at":"src/progress_bar.rs:151 new_spinner","node":"src/progress_bar.rs:151:12 <identifier>","fn":"src/progress_bar.rs:151:5 new_spinner","count":20,"ans":["direct main @examples/cargowrap.rs:7:1 site=examples/cargowrap.rs:12:14 ProgressBar::new_spinner()","direct main @examples/long-spinner.rs:6:1 site=examples/long-spinner.rs:7:14 ProgressBar::new_spinner()","direct ticker_thread_terminates_on_drop @src/progress_bar.rs:882:5 site=src/progress_bar.rs:886:18 ProgressBar::new_spinner()","direct ticker_thread_terminates_on_drop_2 @src/progress_bar.rs:899:5 site=src/progress_bar.rs:903:18 ProgressBar::new_spinner()","direct ticker_drop @tests/render.rs:580:1 site=tests/render.rs:589:13 ProgressBar::new_spinner()","direct manually_inc_ticker @tests/render.rs:605:1 site=tests/render.rs:610:26 ProgressBar::new_spinner()","direct basic_tab_expansion @tests/render.rs:821:1 site=tests/render.rs:826:26 ProgressBar::new_spinner()","direct tab_expansion_in_template @tests/render.rs:837:1 site=tests/render.rs:843:9 ProgressBar::new_spinner()","direct progress_style_tab_width_unification @tests/render.rs:860:1 site=tests/render.rs:869:9 ProgressBar::new_spinner()","direct _multi_progress_clear_zombies @tests/render.rs:909:1 site=tests/render.rs:916:9 ProgressBar::new_spinner()","direct _multi_progress_clear_zombies @tests/render.rs:909:1 site=tests/render.rs:923:9 ProgressBar::new_spinner()","direct multi_zombie_handling @tests/render.rs:945:1 site=tests/render.rs:952:9 ProgressBar::new_spinner()","direct multi_zombie_handling @tests/render.rs:945:1 site=tests/render.rs:958:9 ProgressBar::new_spinner()","direct multi_zombie_handling @tests/render.rs:945:1 site=tests/render.rs:964:9 ProgressBar::new_spinner()","direct multi_progress_multiline_msg @tests/render.rs:1005:1 site=tests/render.rs:1010:22 ProgressBar::new_spinner()","direct multi_progress_multiline_msg @tests/render.rs:1005:1 site=tests/render.rs:1011:22 ProgressBar::new_spinner()","direct multi_progress_bottom_alignment @tests/render.rs:1091:1 site=tests/render.rs:1097:22 ProgressBar::new_spinner()","direct multi_progress_bottom_alignment @tests/render.rs:1091:1 site=tests/render.rs:1098:22 ProgressBar::new_spinner()","direct multi_progress_many_bars @tests/render.rs:1300:1 site=tests/render.rs:1308:23 ProgressBar::new_spinner()","direct multi_progress_many_spinners @tests/render.rs:1618:1 site=tests/render.rs:1626:23 ProgressBar::new_spinner()"],"ms":3}
+Q {"id":"q2","api":"callers","at":"src/progress_bar.rs:211 stop_and_replace_ticker","node":"src/progress_bar.rs:211:8 <identifier>","fn":"src/progress_bar.rs:211:5 stop_and_replace_ticker","count":2,"ans":["method enable_steady_tick @src/progress_bar.rs:182:5 site=src/progress_bar.rs:203:9 self.stop_and_replace_ticker(Some(interval))","method disable_steady_tick @src/progress_bar.rs:207:5 site=src/progress_bar.rs:208:9 self.stop_and_replace_ticker(None)"],"ms":16148}
+Q {"id":"q3","api":"callers","at":"src/progress_bar.rs:227 tick_inner","node":"src/progress_bar.rs:227:8 <identifier>","fn":"src/progress_bar.rs:227:5 tick_inner","count":4,"ans":["method tick @src/progress_bar.rs:223:5 site=src/progress_bar.rs:224:9 self.tick_inner(Instant::now())","method inc @src/progress_bar.rs:235:5 site=src/progress_bar.rs:239:13 self.tick_inner(now)","method dec @src/progress_bar.rs:256:5 site=src/progress_bar.rs:260:13 self.tick_inner(now)","method set_position @src/progress_bar.rs:296:5 site=src/progress_bar.rs:300:13 self.tick_inner(now)"],"ms":2}
+Q {"id":"q4","api":"callers","at":"src/progress_bar.rs:72 with_draw_target","node":"src/progress_bar.rs:72:12 <identifier>","fn":"src/progress_bar.rs:72:5 with_draw_target","count":21,"ans":["direct new @src/progress_bar.rs:47:5 site=src/progress_bar.rs:48:9 Self::with_draw_target(Some(len), ProgressDrawTarget::stderr())","direct no_length @src/progress_bar.rs:59:5 site=src/progress_bar.rs:60:9 Self::with_draw_target(None, ProgressDrawTarget::stderr())","direct hidden @src/progress_bar.rs:67:5 site=src/progress_bar.rs:68:9 Self::with_draw_target(None, ProgressDrawTarget::hidden())","direct new_spinner @src/progress_bar.rs:151:5 site=src/progress_bar.rs:152:18 Self::with_draw_target(None, ProgressDrawTarget::stderr())","direct basic_progress_bar @tests/render.rs:12:1 site=tests/render.rs:14:14 ProgressBar::with_draw_target( Some(10), ProgressDrawTarget::term_like","direct progress_bar_inc_no_draw @tests/render.rs:41:1 site=tests/render.rs:43:14 ProgressBar::with_draw_target( Some(10), ProgressDrawTarget::term_like","direct progress_bar_builder_method_order @tests/render.rs:69:1 site=tests/render.rs:72:14 ProgressBar::with_draw_target( Some(10), ProgressDrawTarget::term_like","direct progress_bar_percent_with_no_length @tests/render.rs:93:1 site=tests/render.rs:95:14 ProgressBar::with_draw_target( None, ProgressDrawTarget::term_like(Box","direct progress_bar_percent_precise_with_no_length @tests/render.rs:126:1 site=tests/render.rs:128:14 ProgressBar::with_draw_target( None, ProgressDrawTarget::term_like(Box","direct progress_bar_percent_precision @tests/render.rs:159:1 site=tests/render.rs:161:14 ProgressBar::with_draw_target( Some(1000), ProgressDrawTarget::term_li","direct progress_bar_percent_precision @tests/render.rs:159:1 site=tests/render.rs:172:14 ProgressBar::with_draw_target( Some(1000), ProgressDrawTarget::term_li","direct multi_progress_println_bar_with_target @tests/render.rs:520:1 site=tests/render.rs:525:21 ProgressBar::with_draw_target( Some(10), ProgressDrawTarget::term_like","direct progress_bar_println_expands_tabs @tests/render.rs:545:1 site=tests/render.rs:547:14 ProgressBar::with_draw_target( Some(10), ProgressDrawTarget::term_like","direct progress_bar_terminal_wrap @tests/render.rs:1114:1 site=tests/render.rs:1121:14 ProgressBar::with_draw_target( None, ProgressDrawTarget::term_like(Box","direct spinner_terminal_cleared_log_line_with_ansi_codes @tests/render.rs:1178:1 site=tests/render.rs:1181:14 ProgressBar::with_draw_target( Some(10), ProgressDrawTarget::term_like","direct basic_progress_bar_newline @tests/render.rs:1261:1 site=tests/render.rs:1263:14 ProgressBar::with_draw_target( Some(10), ProgressDrawTarget::term_like","direct orphan_lines @tests/render.rs:1958:1 site=tests/render.rs:1961:14 ProgressBar::with_draw_target( Some(10), ProgressDrawTarget::term_like","direct orphan_lines_message_above_progress_bar @tests/render.rs:1981:1 site=tests/render.rs:1984:14 ProgressBar::with_draw_target( Some(10), ProgressDrawTarget::term_like","direct cjk_msg_at_the_end_wrap @tests/render.rs:2060:1 site=tests/render.rs:2064:14 ProgressBar::with_draw_target( Some(10), ProgressDrawTarget::term_like","direct multiline_progress_explicit_newlines @tests/render.rs:2080:1 site=tests/render.rs:2082:14 ProgressBar::with_draw_target( None, ProgressDrawTarget::term_like(Box","direct width_cjk @tests/width_cjk.rs:14:1 site=tests/width_cjk.rs:18:14 ProgressBar::with_draw_target( Some(10), ProgressDrawTarget::term_like"],"ms":8}
+Q {"id":"q5","api":"callees","at":"src/progress_bar.rs:227 tick_inner","node":"src/progress_bar.rs:227:8 <identifier>","fn":"src/progress_bar.rs:227:5 tick_inner","count":2,"ans":["method state @src/progress_bar.rs:677:5 site=src/progress_bar.rs:230:13 self.state()","method tick @src/state.rs:142:5 site=src/progress_bar.rs:230:13 self.state().tick(now)"],"ms":5}
+Q {"id":"q6","api":"callees","at":"src/progress_bar.rs:419 finish_using_style","node":"src/progress_bar.rs:419:12 <identifier>","fn":"src/progress_bar.rs:419:5 finish_using_style","count":2,"ans":["method state @src/progress_bar.rs:677:5 site=src/progress_bar.rs:420:25 self.state()","method finish_using_style @src/state.rs:46:5 site=src/progress_bar.rs:422:9 state.finish_using_style(Instant::now(), finish)"],"ms":4}
+Q {"id":"q7","api":"callers","at":"src/state.rs:142 tick","node":"src/state.rs:142:19 <identifier>","fn":"src/state.rs:142:5 tick","count":3,"ans":["method tick_inner @src/progress_bar.rs:227:5 site=src/progress_bar.rs:230:13 self.state().tick(now)","method run @src/progress_bar.rs:760:5 site=src/progress_bar.rs:770:13 state.tick(Instant::now())","method update @src/state.rs:99:5 site=src/state.rs:102:13 self.tick(now)"],"ms":1}
+Q {"id":"q8","api":"def","at":"src/progress_bar.rs:230 tick","node":"src/progress_bar.rs:230:26 <field_identifier>","ans":["src/state.rs:142:19 kind=external name=src/state.rs:142:19 tick export=null | tick"],"ms":3}
+Q {"id":"q9","api":"callers","at":"src/state.rs:38 finish_if_needed","node":"src/state.rs:38:19 <identifier>","fn":"src/state.rs:38:5 finish_if_needed","count":4,"ans":["method next @src/iter.rs:121:5 site=src/iter.rs:127:13 self.progress.state().finish_if_needed()","method next_back @src/iter.rs:145:5 site=src/iter.rs:151:13 self.progress.state().finish_if_needed()","method poll_next @src/iter.rs:405:5 site=src/iter.rs:413:45 this.progress.state().finish_if_needed()","method drop @src/state.rs:229:5 site=src/state.rs:230:9 self.finish_if_needed()"],"ms":4}
+▸ entry points
+✓ entry points (0.2s)
+ENTRY {"size":280,"byKind":{"main":18,"export":134,"trait-impl":48,"test":81},"ms":153}
+E examples/cargo.rs:37 main main:cargo main
+E examples/cargowrap.rs:7 main main:cargowrap main
+E examples/download-continued.rs:7 main main:download_continued main
+E examples/download-speed.rs:7 main main:download_speed main
+E examples/download.rs:7 main main:download main
+E examples/fastbar.rs:17 main main:fastbar main
+E examples/finebars.rs:7 main main:finebars main
+E examples/iterator.rs:6 main main:iterator main
+E examples/log.rs:6 main main:log main
+E examples/long-spinner.rs:6 main main:long_spinner main
+E examples/morebars.rs:7 main main:morebars main
+E examples/multi-tree-ext.rs:179 main main:multi_tree_ext main
+E examples/multi-tree.rs:89 main main:multi_tree main
+E examples/multi.rs:8 main main:multi main
+E examples/single.rs:6 main main:single main
+E examples/tokio.rs:7 main main:tokio main
+E examples/yarnish.rs:35 main main:yarnish main
+E src/draw_target.rs:37 stdout export:indicatif::ProgressDrawTarget::stdout
+E src/draw_target.rs:45 stderr export:indicatif::ProgressDrawTarget::stderr
+E src/draw_target.rs:52 stdout_with_hz export:indicatif::ProgressDrawTarget::stdout_with_hz
+E src/draw_target.rs:59 stderr_with_hz export:indicatif::ProgressDrawTarget::stderr_with_hz
+E src/draw_target.rs:79 term export:indicatif::ProgressDrawTarget::term
+E src/draw_target.rs:99 term_like export:indicatif::ProgressDrawTarget::term_like
+E src/draw_target.rs:112 term_like_with_hz export:indicatif::ProgressDrawTarget::term_like_with_hz
+E src/draw_target.rs:126 hidden export:indicatif::ProgressDrawTarget::hidden
+E src/draw_target.rs:136 is_hidden export:indicatif::ProgressDrawTarget::is_hidden
+E src/draw_target.rs:415 deref trait-impl:Deref::deref for DrawStateWrapper
+E src/draw_target.rs:421 deref_mut trait-impl:DerefMut::deref_mut for DrawStateWrapper
+E src/draw_target.rs:427 drop trait-impl:Drop::drop for DrawStateWrapper
+E src/draw_target.rs:638 add trait-impl:Add::add for VisualLines
+E src/draw_target.rs:644 add_assign trait-impl:AddAssign::add_assign for VisualLines
+E src/draw_target.rs:650 from trait-impl:From::from for VisualLines
+E src/draw_target.rs:658 sub trait-impl:Sub::sub for VisualLines
+E src/draw_target.rs:746 as_ref trait-impl:AsRef::as_ref for LineType
+E src/draw_target.rs:755 eq trait-impl:PartialEq::eq for LineType
+E src/draw_target.rs:779 multi_is_hidden test:indicatif::draw_target::tests::multi_is_hidden
+E src/draw_target.rs:788 real_line_count_test test:indicatif::draw_target::tests::real_line_count_test
+E src/draw_target.rs:882 is_stderr_for_multi test:indicatif::draw_target::tests::is_stderr_for_multi
+E src/draw_target.rs:905 draw_to_term_narrower_than_its_content test:indicatif::draw_target::tests::draw_to_term_narrower_than_its_content
+E src/draw_target.rs:982 wrapped_height_cjk_at_the_end_wrap test:indicatif::draw_target::tests::wrapped_height_cjk_at_the_end_wrap
+E src/format.rs:89 fmt trait-impl:Display::fmt for FormattedDuration
+E src/format.rs:122 fmt trait-impl:Display::fmt for HumanDuration
+E src/format.rs:156 fmt trait-impl:Display::fmt for HumanBytes
+E src/format.rs:162 fmt trait-impl:Display::fmt for DecimalBytes
+E src/format.rs:168 fmt trait-impl:Display::fmt for BinaryBytes
+E src/format.rs:211 fmt trait-impl:Display::fmt for HumanCount
+E src/format.rs:228 fmt trait-impl:Display::fmt for HumanFloatCount
+E src/format.rs:281 human_duration_alternate test:indicatif::format::tests::human_duration_alternate
+E src/format.rs:288 human_duration_less_than_one_second test:indicatif::format::tests::human_duration_less_than_one_second
+E src/format.rs:300 human_duration_less_than_two_seconds test:indicatif::format::tests::human_duration_less_than_two_seconds
+E src/format.rs:307 human_duration_one_unit test:indicatif::format::tests::human_duration_one_unit
+E src/format.rs:317 human_duration_less_than_one_and_a_half_unit test:indicatif::format::tests::human_duration_less_than_one_and_a_half_unit
+E src/format.rs:333 human_duration_one_and_a_half_unit test:indicatif::format::tests::human_duration_one_and_a_half_unit
+E src/format.rs:349 human_duration_two_units test:indicatif::format::tests::human_duration_two_units
+E src/format.rs:359 human_duration_less_than_two_and_a_half_units test:indicatif::format::tests::human_duration_less_than_two_and_a_half_units
+E src/format.rs:375 human_duration_two_and_a_half_units test:indicatif::format::tests::human_duration_two_and_a_half_units
+E src/format.rs:391 human_duration_three_units test:indicatif::format::tests::human_duration_three_units
+E src/format.rs:401 human_count test:indicatif::format::tests::human_count
+E src/format.rs:409 bytes_rounding_up_to_next_unit test:indicatif::format::tests::bytes_rounding_up_to_next_unit
+E src/format.rs:430 human_float_count test:indicatif::format::tests::human_float_count
+E src/format.rs:463 human_float_count_negative test:indicatif::format::tests::human_float_count_negative
+E src/format.rs:474 human_float_count_zero_precision_rounds test:indicatif::format::tests::human_float_count_zero_precision_rounds
+E src/format.rs:487 human_float_count_negative_rounding_to_zero test:indicatif::format::tests::human_float_count_negative_rounding_to_zero
+E src/iter.rs:26 try_progress export:indicatif::ProgressIterator::try_progress
+E src/iter.rs:33 progress export:indicatif::ProgressIterator::progress
+E src/iter.rs:42 progress_count export:indicatif::ProgressIterator::progress_count
+E src/iter.rs:47 progress_with export:indicatif::ProgressIterator::progress_with
+E src/iter.rs:50 progress_with_style export:indicatif::ProgressIterator::progress_with_style
+E src/iter.rs:72 with_style export:indicatif::ProgressBarIter::with_style
+E src/iter.rs:80 with_prefix export:indicatif::ProgressBarIter::with_prefix
+E src/iter.rs:88 with_message export:indicatif::ProgressBarIter::with_message
+E src/iter.rs:96 with_position export:indicatif::ProgressBarIter::with_position
+E src/iter.rs:104 with_elapsed export:indicatif::ProgressBarIter::with_elapsed
+E src/iter.rs:112 with_finish export:indicatif::ProgressBarIter::with_finish
+E src/iter.rs:121 next trait-impl:Iterator::next for ProgressBarIter
+E src/iter.rs:133 size_hint trait-impl:Iterator::size_hint for ProgressBarIter
+E src/iter.rs:139 len trait-impl:ExactSizeIterator::len for ProgressBarIter
+E src/iter.rs:145 next_back trait-impl:DoubleEndedIterator::next_back for ProgressBarIter
+E src/iter.rs:161 read trait-impl:Read::read for ProgressBarIter
+E src/iter.rs:170 read_vectored trait-impl:Read::read_vectored for ProgressBarIter
+E src/iter.rs:179 read_to_string trait-impl:Read::read_to_string for ProgressBarIter
+E src/iter.rs:190 fill_buf trait-impl:BufRead::fill_buf for ProgressBarIter
+E src/iter.rs:194 consume trait-impl:BufRead::consume for ProgressBarIter
+E src/iter.rs:204 seek trait-impl:Seek::seek for ProgressBarIter
+E src/iter.rs:215 stream_position trait-impl:Seek::stream_position for ProgressBarIter
+E src/iter.rs:307 default trait-impl:Default::default for MaxRingBuf
+E src/iter.rs:425 write trait-impl:Write::write for ProgressBarIter
+E src/iter.rs:434 write_vectored trait-impl:Write::write_vectored for ProgressBarIter
+E src/iter.rs:443 flush trait-impl:Write::flush for ProgressBarIter
+E src/iter.rs:469 wrapped_iterators_preserve_size_hints test:indicatif::iter::test::wrapped_iterators_preserve_size_hints
+E src/iter.rs:525 it_can_wrap_an_iterator test:indicatif::iter::test::it_can_wrap_an_iterator
+E src/iter.rs:546 read_exact_counts_bytes_before_unexpected_eof test:indicatif::iter::test::read_exact_counts_bytes_before_unexpected_eof
+E src/iter.rs:564 read_exact_counts_bytes_before_read_error test:indicatif::iter::test::read_exact_counts_bytes_before_read_error
+E src/iter.rs:569 read trait-impl:Read::read for Fails
+E src/iter.rs:583 read_exact_retries_interrupted_and_accepts_empty_buffers test:indicatif::iter::test::read_exact_retries_interrupted_and_accepts_empty_buffers
+E src/iter.rs:591 read trait-impl:Read::read for InterruptedOnce
+E src/iter.rs:619 test_max_ring_buf test:indicatif::iter::test::test_max_ring_buf
+E src/multi.rs:145 default trait-impl:Default::default for MultiProgress
+E src/multi.rs:159 new export:indicatif::MultiProgress::new
+E src/multi.rs:164 with_draw_target export:indicatif::MultiProgress::with_draw_target
+E src/multi.rs:173 set_draw_target export:indicatif::MultiProgress::set_draw_target
+E src/multi.rs:183 set_move_cursor export:indicatif::MultiProgress::set_move_cursor
+E src/multi.rs:192 set_alignment export:indicatif::MultiProgress::set_alignment
+E src/multi.rs:207 add export:indicatif::MultiProgress::add
+E src/multi.rs:222 insert export:indicatif::MultiProgress::insert
+E src/multi.rs:238 insert_from_back export:indicatif::MultiProgress::insert_from_back
+E src/multi.rs:250 insert_before export:indicatif::MultiProgress::insert_before
+E src/multi.rs:262 insert_after export:indicatif::MultiProgress::insert_after
+E src/multi.rs:272 remove export:indicatif::MultiProgress::remove
+E src/multi.rs:306 println export:indicatif::MultiProgress::println
+E src/multi.rs:320 suspend export:indicatif::MultiProgress::suspend
+E src/multi.rs:325 clear export:indicatif::MultiProgress::clear
+E src/multi.rs:329 is_hidden export:indicatif::MultiProgress::is_hidden
+E src/multi.rs:619 index trait-impl:Index::index for MultiStateMembers
+E src/multi.rs:625 index_mut trait-impl:IndexMut::index_mut for MultiStateMembers
+E src/multi.rs:651 fmt trait-impl:Debug::fmt for MultiStateMember
+E src/multi.rs:707 late_pb_drop test:indicatif::multi::tests::late_pb_drop
+E src/multi.rs:717 progress_bar_sync_send test:indicatif::multi::tests::progress_bar_sync_send
+E src/multi.rs:725 multi_progress_hidden test:indicatif::multi::tests::multi_progress_hidden
+E src/multi.rs:732 multi_progress_modifications test:indicatif::multi::tests::multi_progress_modifications
+E src/multi.rs:800 multi_progress_insert_from_back test:indicatif::multi::tests::multi_progress_insert_from_back
+E src/multi.rs:830 multi_progress_insert_after test:indicatif::multi::tests::multi_progress_insert_after
+E src/multi.rs:860 multi_progress_insert_before test:indicatif::multi::tests::multi_progress_insert_before
+E src/multi.rs:890 multi_progress_insert_before_and_after test:indicatif::multi::tests::multi_progress_insert_before_and_after
+E src/multi.rs:926 removing_a_progress_bar_from_another_multi_progress_is_a_noop test:indicatif::multi::tests::removing_a_progress_bar_from_another_multi_progress_is_a_noop
+E src/multi.rs:941 multi_progress_multiple_remove test:indicatif::multi::tests::multi_progress_multiple_remove
+E src/multi.rs:964 mp_no_crash_double_add test:indicatif::multi::tests::mp_no_crash_double_add
+E src/multi.rs:971 mp_double_add_is_noop test:indicatif::multi::tests::mp_double_add_is_noop
+E src/progress_bar.rs:33 fmt trait-impl:Debug::fmt for ProgressBar
+E src/progress_bar.rs:47 new export:indicatif::ProgressBar::new
+E src/progress_bar.rs:59 no_length export:indicatif::ProgressBar::no_length
+E src/progress_bar.rs:67 hidden export:indicatif::ProgressBar::hidden
+E src/progress_bar.rs:72 with_draw_target export:indicatif::ProgressBar::with_draw_target
+E src/progress_bar.rs:82 style export:indicatif::ProgressBar::style
+E src/progress_bar.rs:87 with_style export:indicatif::ProgressBar::with_style
+E src/progress_bar.rs:93 with_tab_width export:indicatif::ProgressBar::with_tab_width
+E src/progress_bar.rs:102 with_prefix export:indicatif::ProgressBar::with_prefix
+E src/progress_bar.rs:113 with_message export:indicatif::ProgressBar::with_message
+E src/progress_bar.rs:121 with_position export:indicatif::ProgressBar::with_position
+E src/progress_bar.rs:127 with_elapsed export:indicatif::ProgressBar::with_elapsed
+E src/progress_bar.rs:143 with_finish export:indicatif::ProgressBar::with_finish
+E src/progress_bar.rs:151 new_spinner export:indicatif::ProgressBar::new_spinner
+E src/progress_bar.rs:160 set_style export:indicatif::ProgressBar::set_style
+E src/progress_bar.rs:169 set_tab_width export:indicatif::ProgressBar::set_tab_width
+E src/progress_bar.rs:182 enable_steady_tick export:indicatif::ProgressBar::enable_steady_tick
+E src/progress_bar.rs:207 disable_steady_tick export:indicatif::ProgressBar::disable_steady_tick
+E src/progress_bar.rs:223 tick export:indicatif::ProgressBar::tick
+E src/progress_bar.rs:235 inc export:indicatif::ProgressBar::inc
+E src/progress_bar.rs:249 inc_no_draw export:indicatif::ProgressBar::inc_no_draw
+E src/progress_bar.rs:256 dec export:indicatif::ProgressBar::dec
+E src/progress_bar.rs:265 is_hidden export:indicatif::ProgressBar::is_hidden
+E src/progress_bar.rs:270 is_finished export:indicatif::ProgressBar::is_finished
+E src/progress_bar.rs:285 println export:indicatif::ProgressBar::println
+E src/progress_bar.rs:290 update export:indicatif::ProgressBar::update
+E src/progress_bar.rs:296 set_position export:indicatif::ProgressBar::set_position
+E src/progress_bar.rs:305 unset_length export:indicatif::ProgressBar::unset_length
+E src/progress_bar.rs:310 set_length export:indicatif::ProgressBar::set_length
+E src/progress_bar.rs:315 inc_length export:indicatif::ProgressBar::inc_length
+E src/progress_bar.rs:320 dec_length export:indicatif::ProgressBar::dec_length
+E src/progress_bar.rs:328 set_prefix export:indicatif::ProgressBar::set_prefix
+E src/progress_bar.rs:338 set_message export:indicatif::ProgressBar::set_message
+E src/progress_bar.rs:345 set_elapsed export:indicatif::ProgressBar::set_elapsed
+E src/progress_bar.rs:350 downgrade export:indicatif::ProgressBar::downgrade
+E src/progress_bar.rs:362 reset_eta export:indicatif::ProgressBar::reset_eta
+E src/progress_bar.rs:367 reset_elapsed export:indicatif::ProgressBar::reset_elapsed
+E src/progress_bar.rs:374 reset export:indicatif::ProgressBar::reset
+E src/progress_bar.rs:379 finish export:indicatif::ProgressBar::finish
+E src/progress_bar.rs:388 finish_with_message export:indicatif::ProgressBar::finish_with_message
+E src/progress_bar.rs:394 finish_and_clear export:indicatif::ProgressBar::finish_and_clear
+E src/progress_bar.rs:400 abandon export:indicatif::ProgressBar::abandon
+E src/progress_bar.rs:409 abandon_with_message export:indicatif::ProgressBar::abandon_with_message
+E src/progress_bar.rs:419 finish_using_style export:indicatif::ProgressBar::finish_using_style
+E src/progress_bar.rs:444 set_draw_target export:indicatif::ProgressBar::set_draw_target
+E src/progress_bar.rs:457 force_draw export:indicatif::ProgressBar::force_draw
+E src/progress_bar.rs:480 suspend export:indicatif::ProgressBar::suspend
+E src/progress_bar.rs:494 wrap_iter export:indicatif::ProgressBar::wrap_iter
+E src/progress_bar.rs:512 wrap_read export:indicatif::ProgressBar::wrap_read
+E src/progress_bar.rs:534 wrap_write export:indicatif::ProgressBar::wrap_write
+E src/progress_bar.rs:617 position export:indicatif::ProgressBar::position
+E src/progress_bar.rs:622 length export:indicatif::ProgressBar::length
+E src/progress_bar.rs:627 eta export:indicatif::ProgressBar::eta
+E src/progress_bar.rs:632 per_sec export:indicatif::ProgressBar::per_sec
+E src/progress_bar.rs:637 duration export:indicatif::ProgressBar::duration
+E src/progress_bar.rs:642 elapsed export:indicatif::ProgressBar::elapsed
+E src/progress_bar.rs:647 tab_width export:indicatif::ProgressBar::tab_width
+E src/progress_bar.rs:659 visual_index export:indicatif::ProgressBar::visual_index
+E src/progress_bar.rs:667 message export:indicatif::ProgressBar::message
+E src/progress_bar.rs:672 prefix export:indicatif::ProgressBar::prefix
+E src/progress_bar.rs:696 new export:indicatif::WeakProgressBar::new
+E src/progress_bar.rs:704 upgrade export:indicatif::WeakProgressBar::upgrade
+E src/progress_bar.rs:718 drop trait-impl:Drop::drop for Ticker
+E src/progress_bar.rs:805 test_pbar_zero test:indicatif::progress_bar::tests::test_pbar_zero
+E src/progress_bar.rs:812 test_pbar_maxu64 test:indicatif::progress_bar::tests::test_pbar_maxu64
+E src/progress_bar.rs:818 test_pbar_overflow test:indicatif::progress_bar::tests::test_pbar_overflow
+E src/progress_bar.rs:826 test_get_position test:indicatif::progress_bar::tests::test_get_position
+E src/progress_bar.rs:835 dec_saturates_at_zero test:indicatif::progress_bar::tests::dec_saturates_at_zero
+E src/progress_bar.rs:852 test_weak_pb test:indicatif::progress_bar::tests::test_weak_pb
+E src/progress_bar.rs:861 it_can_wrap_a_reader test:indicatif::progress_bar::tests::it_can_wrap_a_reader
+E src/progress_bar.rs:871 it_can_wrap_a_writer test:indicatif::progress_bar::tests::it_can_wrap_a_writer
+E src/progress_bar.rs:882 ticker_thread_terminates_on_drop test:indicatif::progress_bar::tests::ticker_thread_terminates_on_drop
+E src/progress_bar.rs:899 ticker_thread_terminates_on_drop_2 test:indicatif::progress_bar::tests::ticker_thread_terminates_on_drop_2
+E src/state.rs:229 drop trait-impl:Drop::drop for BarState
+E src/state.rs:272 is_finished export:indicatif::ProgressState::is_finished
+E src/state.rs:281 fraction export:indicatif::ProgressState::fraction
+E src/state.rs:293 eta export:indicatif::ProgressState::eta
+E src/state.rs:317 duration export:indicatif::ProgressState::duration
+E src/state.rs:326 per_sec export:indicatif::ProgressState::per_sec
+E src/state.rs:334 elapsed export:indicatif::ProgressState::elapsed
+E src/state.rs:338 pos export:indicatif::ProgressState::pos
+E src/state.rs:342 set_pos export:indicatif::ProgressState::set_pos
+E src/state.rs:347 len export:indicatif::ProgressState::len
+E src/state.rs:351 set_len export:indicatif::ProgressState::set_len
+E src/state.rs:703 test_steps_per_second test:indicatif::state::tests::test_steps_per_second
+E src/state.rs:742 test_double_exponential_ave test:indicatif::state::tests::test_double_exponential_ave
+E src/state.rs:769 test_estimator_rewind_position test:indicatif::state::tests::test_estimator_rewind_position
+E src/state.rs:795 test_reset_eta test:indicatif::state::tests::test_reset_eta
+E src/state.rs:811 test_duration_stuff test:indicatif::state::tests::test_duration_stuff
+E src/state.rs:818 test_duration_after_finish_and_leave test:indicatif::state::tests::test_duration_after_finish_and_leave
+E src/state.rs:835 test_duration_after_finish_and_clear test:indicatif::state::tests::test_duration_after_finish_and_clear
+E src/state.rs:873 test_atomic_position_large_time_difference test:indicatif::state::tests::test_atomic_position_large_time_difference
+E src/state.rs:881 test_atomic_position_reset test:indicatif::state::tests::test_atomic_position_reset
+E src/style.rs:40 default_bar export:indicatif::style::ProgressStyle::default_bar
+E src/style.rs:45 default_spinner export:indicatif::style::ProgressStyle::default_spinner
+E src/style.rs:52 with_template export:indicatif::style::ProgressStyle::with_template
+E src/style.rs:82 new export:indicatif::style::ProgressStyle::new
+E src/style.rs:102 tick_chars export:indicatif::style::ProgressStyle::tick_chars
+E src/style.rs:117 tick_strings export:indicatif::style::ProgressStyle::tick_strings
+E src/style.rs:132 progress_chars export:indicatif::style::ProgressStyle::progress_chars
+E src/style.rs:145 with_key export:indicatif::style::ProgressStyle::with_key
+E src/style.rs:153 template export:indicatif::style::ProgressStyle::template
+E src/style.rs:166 get_tick_str export:indicatif::style::ProgressStyle::get_tick_str
+E src/style.rs:171 get_final_tick_str export:indicatif::style::ProgressStyle::get_final_tick_str
+E src/style.rs:440 write_str trait-impl:Write::write_str for TabRewriter
+E src/style.rs:517 set_tab_width export:indicatif::style::Template::set_tab_width
+E src/style.rs:529 from_str trait-impl:FromStr::from_str for Template
+E src/style.rs:747 fmt trait-impl:Display::fmt for TemplateError
+E src/style.rs:800 fmt trait-impl:Display::fmt for BarDisplay
+E src/style.rs:814 fmt trait-impl:Display::fmt for FilledDisplay
+E src/style.rs:831 fmt trait-impl:Display::fmt for RepeatedStringDisplay
+E src/style.rs:847 fmt trait-impl:Display::fmt for PaddedStringDisplay
+E src/style.rs:881 write_ansi_range export:indicatif::style::write_ansi_range
+E src/style.rs:921 clone_box export:indicatif::style::ProgressTracker::clone_box
+E src/style.rs:923 tick export:indicatif::style::ProgressTracker::tick
+E src/style.rs:925 reset export:indicatif::style::ProgressTracker::reset
+E src/style.rs:927 write export:indicatif::style::ProgressTracker::write
+E src/style.rs:931 clone trait-impl:Clone::clone for Box
+E src/style.rs:1061 set_default_cjk export:indicatif::style::Width::set_default_cjk
+E src/style.rs:1082 test_stateful_tracker test:indicatif::style::tests::test_stateful_tracker
+E src/style.rs:1136 test_expand_template test:indicatif::style::tests::test_expand_template
+E src/style.rs:1163 test_expand_template_literal_before_brace_space test:indicatif::style::tests::test_expand_template_literal_before_brace_space
+E src/style.rs:1186 test_expand_template_unclosed_eof test:indicatif::style::tests::test_expand_template_unclosed_eof
+E src/style.rs:1263 test_expand_template_out_of_range_numbers test:indicatif::style::tests::test_expand_template_out_of_range_numbers
+E src/style.rs:1281 test_expand_template_trailing_closing_brace test:indicatif::style::tests::test_expand_template_trailing_closing_brace
+E src/style.rs:1299 test_expand_template_flags test:indicatif::style::tests::test_expand_template_flags
+E src/style.rs:1334 test_stderr_colors test:indicatif::style::tests::test_stderr_colors
+E src/style.rs:1357 align_truncation test:indicatif::style::tests::align_truncation
+E src/style.rs:1383 combining_diacritical_truncation test:indicatif::style::tests::combining_diacritical_truncation
+E src/style.rs:1396 color_align_truncation test:indicatif::style::tests::color_align_truncation
+E src/style.rs:1439 multicolor_without_current_style test:indicatif::style::tests::multicolor_without_current_style
+E src/style.rs:1469 bar_style_does_not_bleed_attributes_into_empty test:indicatif::style::tests::bar_style_does_not_bleed_attributes_into_empty
+E src/style.rs:1491 wide_element_style test:indicatif::style::tests::wide_element_style
+E src/style.rs:1527 multiline_handling test:indicatif::style::tests::multiline_handling
+E src/style.rs:1566 width_char test:indicatif::style::tests::width_char
+E src/style.rs:1587 width_str test:indicatif::style::tests::width_str
+E src/style.rs:1606 width_ansi_str test:indicatif::style::tests::width_ansi_str
+E src/term_like.rs:13 width export:indicatif::TermLike::width
+E src/term_like.rs:15 height export:indicatif::TermLike::height
+E src/term_like.rs:21 move_cursor_up export:indicatif::TermLike::move_cursor_up
+E src/term_like.rs:23 move_cursor_down export:indicatif::TermLike::move_cursor_down
+E src/term_like.rs:25 move_cursor_right export:indicatif::TermLike::move_cursor_right
+E src/term_like.rs:27 move_cursor_left export:indicatif::TermLike::move_cursor_left
+E src/term_like.rs:30 write_line export:indicatif::TermLike::write_line
+E src/term_like.rs:32 write_str export:indicatif::TermLike::write_str
+E src/term_like.rs:34 clear_line export:indicatif::TermLike::clear_line
+E src/term_like.rs:36 flush export:indicatif::TermLike::flush
+E tests/multi-autodrop.rs:7 main main:multi_autodrop main,test:multi_autodrop::main
+E tests/spinner.rs:5 tick_strings_rejects_empty_sequence test:spinner::tick_strings_rejects_empty_sequence
+E tests/spinner.rs:11 tick_strings_rejects_single_string test:spinner::tick_strings_rejects_single_string
+E tests/spinner.rs:16 tick_strings_accepts_minimum_sequence test:spinner::tick_strings_accepts_minimum_sequence
+E tests/spinner.rs:25 tick_strings_cycles_without_final_string test:spinner::tick_strings_cycles_without_final_string
+TIMING {"queriesMs":16758,"entryMs":169,"totalMs":16927}
+Done
+# WALL 16.963529736 s  EXIT 0
