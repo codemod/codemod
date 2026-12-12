@@ -1336,6 +1336,42 @@ fn returned_origins(
             ReceiverContext::of_invocation(host, path, flow, call, &target_flow, &invocation)
                 .map(ReceiverContext::enter);
         let function_node = target_flow.functions[*target as usize].node;
+        if let Some(&position) = target_flow.instance_return_parameters.get(&function_node) {
+            // `make(Subclass)` returns a Subclass, not an instance of T's
+            // upper bound. Use the actual argument at this invocation.
+            let target = crate::summary::Target {
+                path: target_path.clone(),
+                flow: Arc::clone(&target_flow),
+                function: *target,
+                via: invocation.2,
+                bound: bound.args.clone(),
+                mode: *argument_mode,
+            };
+            if let Some(landing) = crate::summary::Summaries::new(host).landing(flow, call, &target)
+            {
+                for (argument, lands) in landing.args {
+                    if lands != crate::summary::Lands::Param(position) {
+                        continue;
+                    }
+                    let mut classes = Vec::new();
+                    origins(
+                        host,
+                        path,
+                        flow,
+                        argument,
+                        &mut HashSet::new(),
+                        &mut classes,
+                    );
+                    for class in classes {
+                        if let Origin::Node(path, flow, node) = class {
+                            if flow.nodes[node as usize].kind == FlowNodeKind::Class {
+                                out.push(Origin::Instance(path, flow, node));
+                            }
+                        }
+                    }
+                }
+            }
+        }
         let mut returned: Vec<u32> = target_flow.in_edges[function_node as usize]
             .iter()
             .filter(|(_, edge)| *edge == FlowEdgeKind::Return)

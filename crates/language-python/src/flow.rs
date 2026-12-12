@@ -166,6 +166,8 @@ struct Builder<'s> {
     if_scope: Option<usize>,
     /// The writes that may reach a read alongside its base binding.
     branch_writes: FxHashMap<u32, Vec<u32>>,
+    /// Calls that create a `typing.TypeVar`.
+    type_var_calls: FxHashSet<u32>,
 }
 
 impl<'s> Builder<'s> {
@@ -187,6 +189,7 @@ impl<'s> Builder<'s> {
             resolution_2_1,
             if_scope: None,
             branch_writes: FxHashMap::default(),
+            type_var_calls: FxHashSet::default(),
         }
     }
 
@@ -723,6 +726,65 @@ impl<'s> Builder<'s> {
         }
     }
 
+    fn typing_member(&self, expr: &Expr, member: &str) -> bool {
+        let import = |name: &str| self.flow.imports.get(&self.resolve(name)?);
+        let typing = |module: &str| matches!(module, "typing" | "typing_extensions");
+        match expr {
+            Expr::Name(name) => import(name.id.as_str()).is_some_and(|import| {
+                !import.namespace && typing(&import.module) && import.name == member
+            }),
+            Expr::Attribute(attribute) if attribute.attr.as_str() == member => {
+                matches!(&*attribute.value, Expr::Name(name) if import(name.id.as_str())
+                    .is_some_and(|import| import.namespace && typing(&import.module)))
+            }
+            _ => false,
+        }
+    }
+
+    /// The TypeVar binding in `type[T]` (or `typing.Type[T]`).
+    fn class_type_argument(&self, annotation: &Expr) -> Option<u32> {
+        let Expr::Subscript(subscript) = annotation else {
+            return None;
+        };
+        if !matches!(&*subscript.value, Expr::Name(name)
+            if name.id.as_str() == "type" && self.resolve("type").is_none())
+            && !self.typing_member(&subscript.value, "Type")
+        {
+            return None;
+        }
+        let Expr::Name(name) = &*subscript.slice else {
+            return None;
+        };
+        self.resolve(name.id.as_str())
+    }
+
+    fn instance_return_parameter(
+        &self,
+        returns: &Expr,
+        parameters: &[(&ast::Parameter, Option<&Expr>)],
+        variadic: &[(Option<usize>, Variadic); 2],
+    ) -> Option<u32> {
+        let Expr::Name(name) = returns else {
+            return None;
+        };
+        let binding = self.resolve(name.id.as_str())?;
+        let [(source, FlowEdgeKind::Assign)] = self.in_edges[binding as usize].as_slice() else {
+            return None;
+        };
+        if !self.type_var_calls.contains(source) {
+            return None;
+        }
+        let mut matching = parameters.iter().enumerate().filter(|(_, (p, _))| {
+            p.annotation
+                .as_deref()
+                .and_then(|a| self.class_type_argument(a))
+                == Some(binding)
+        });
+        let (at, _) = matching.next()?;
+        (matching.next().is_none() && !variadic.iter().any(|(pos, _)| *pos == Some(at)))
+            .then_some(at as u32)
+    }
+
     /// The node for `obj.attr` as an assignment target, with `obj` linked to
     /// it. Assigning `self.attr` in a method makes `attr` a field of the class.
     fn attribute_target(&mut self, attribute: &ast::ExprAttribute) -> u32 {
@@ -1026,6 +1088,13 @@ impl<'s> Builder<'s> {
             let declared = self.annotation(returns);
             let text = self.text(returns.range());
             self.declare_type(node, declared, text);
+            if !self.resolution_2_1 {
+                if let Some(position) =
+                    self.instance_return_parameter(returns, &parameters, &variadic)
+                {
+                    self.flow.instance_return_parameters.insert(node, position);
+                }
+            }
         }
 
         self.push_scope(ScopeKind::Function, Some(index), None);
@@ -1553,6 +1622,9 @@ impl<'s> Builder<'s> {
     fn call(&mut self, call: &ast::ExprCall) -> u32 {
         let range = call.range;
         let call_node = self.node(range);
+        if !self.resolution_2_1 && self.typing_member(&call.func, "TypeVar") {
+            self.type_var_calls.insert(call_node);
+        }
         let callee_text = self.text(call.func.range());
         let callee = match &*call.func {
             Expr::Attribute(attribute) => {

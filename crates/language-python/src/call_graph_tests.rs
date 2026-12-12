@@ -57,6 +57,93 @@ def f(x: Metadata[int, meta(3)]) -> Metadata[int, meta(4)]:
 }
 
 #[test]
+fn callers_resolve_generic_class_factory_results() {
+    let src = r#"import typing as t
+
+class Env:
+    def render(self):
+        return "env"
+
+class Custom(Env):
+    def render(self):
+        return "custom"
+
+E = t.TypeVar("E", bound="Env")
+
+def make(cls: type[E]) -> E:
+    return cls()
+
+class Template:
+    environment_class: type[Env] = Env
+
+    @classmethod
+    def build(cls):
+        env = make(cls.environment_class)
+        return env.render()
+
+def direct():
+    return make(Env).render()
+
+def annotated():
+    typed: Env = make(Env)
+    return typed.render()
+
+def custom():
+    return make(cls=Custom).render()
+
+def unknown(cls):
+    return make(cls).render()
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.py");
+    std::fs::write(&path, src).unwrap();
+    for legacy in [false, true] {
+        let mut flow = PyFlow::new(Some(dir.path().to_path_buf()));
+        flow.resolution_2_1 = legacy;
+        let env = if legacy {
+            vec!["typed.render()"]
+        } else {
+            vec!["env.render()", "make(Env).render()", "typed.render()"]
+        };
+        let custom = if legacy {
+            vec![]
+        } else {
+            vec!["make(cls=Custom).render()"]
+        };
+        for (class, expected) in [("Env", env), ("Custom", custom)] {
+            let start = src.find(&format!("class {class}")).unwrap();
+            let name = start + src[start..].find("def render").unwrap() + 4;
+            let result = flow
+                .call_graph(
+                    &path,
+                    src,
+                    ByteRange::new(name as u32, (name + "render".len()) as u32),
+                    CallGraphOptions {
+                        direction: CallGraphDirection::Callers,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let mut sites: Vec<_> = result
+                .files
+                .iter()
+                .flat_map(|f| &f.entries)
+                .map(|edge| edge.call_site.as_ref().unwrap().1)
+                .collect();
+            sites.sort_by_key(|site| site.start);
+            assert_eq!(
+                sites,
+                expected
+                    .into_iter()
+                    .map(|call| range_of(src, call))
+                    .collect::<Vec<_>>(),
+                "{class}, legacy = {legacy}"
+            );
+        }
+    }
+}
+
+#[test]
 fn builtin_descriptor_decorators_are_not_runtime_callbacks() {
     let src = r#"class Service:
     @classmethod
