@@ -26,19 +26,22 @@ pub(crate) fn declares_member(host: &dyn FlowHost, path: &Path, range: ByteRange
 
 fn target(host: &dyn FlowHost, path: &Path, range: ByteRange) -> Option<SymbolLocation> {
     let flow = host.flow(path)?;
-    if let Some(decl) = declaration_at(&flow, range) {
-        return Some(SymbolLocation::new(
-            path.to_path_buf(),
-            decl.range,
-            decl.kind,
-            decl.name.to_string(),
-        ));
-    }
-    let access = flow
+    // A member access (expression or key) is not a declaration key.
+    // Resolve it without visiting unrelated declarations in the file.
+    if let Some(access) = flow
         .member_accesses
         .iter()
-        .find(|access| access.name_range == range || access.range == range)?;
-    flow_query::member_definition(host, path, &flow, access)
+        .find(|access| access.name_range == range || access.range == range)
+    {
+        return flow_query::member_definition(host, path, &flow, access);
+    }
+    let decl = declaration_at(&flow, range)?;
+    Some(SymbolLocation::new(
+        path.to_path_buf(),
+        decl.range,
+        decl.kind,
+        decl.name.to_string(),
+    ))
 }
 
 pub(crate) fn definition(
@@ -105,4 +108,45 @@ pub(crate) fn accesses(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::accurate::AccurateAnalyzer;
+    use tempfile::TempDir;
+
+    #[test]
+    fn member_access_and_declaration_ranges_keep_their_own_answers() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("members.ts");
+        let source = r#"class Example {
+    static value = 0;
+    get value() { return 1; }
+    set value(_: number) {}
+    read() { return this.value; }
+}
+function unknownReceiver(input: any) { return input.value; }
+"#;
+        std::fs::write(&path, source).unwrap();
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        let query = |prefix: &str| {
+            let at = (source.find(prefix).unwrap() + prefix.len()) as u32;
+            analyzer
+                .get_definition(
+                    &path,
+                    source,
+                    ByteRange::new(at, at + "value".len() as u32),
+                    DefinitionOptions::default(),
+                )
+                .unwrap()
+                .map(|result| result.location.range.start as usize)
+        };
+        let getter = source.find("get value").unwrap() + "get ".len();
+        let static_value = source.find("static value").unwrap() + "static ".len();
+        assert_eq!(query("this."), Some(getter));
+        assert_eq!(query("set "), Some(getter));
+        assert_eq!(query("static "), Some(static_value));
+        assert_eq!(query("input."), None);
+    }
 }
