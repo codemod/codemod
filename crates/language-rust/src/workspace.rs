@@ -61,6 +61,13 @@ fn cargo_config(no_deps: bool) -> CargoConfig {
     }
 }
 
+fn warn_cargo_fallback(root: &Path, error: impl std::fmt::Display) {
+    log::warn!(
+        "Rust analysis for {} is falling back to local source because offline Cargo metadata was unavailable. Some answers may be incomplete. If dependencies are missing, run `cargo fetch` in that workspace. {error}",
+        root.display()
+    );
+}
+
 fn load_config() -> LoadCargoConfig {
     LoadCargoConfig {
         // No `cargo check`: build scripts are not run.
@@ -199,10 +206,7 @@ impl RaWorkspace {
                             ..
                         } => {
                             if extended {
-                                log::warn!(
-                                    "Rust analysis for {} is using local source because offline Cargo metadata could not resolve dependencies. Some answers may be incomplete; run `cargo fetch` in that workspace to restore full resolution. {error}",
-                                    root.display()
-                                );
+                                warn_cargo_fallback(root, error);
                             }
                             if let Some(project) = crate::manifest_graph::project(
                                 Path::new(cargo.manifest_path().as_str()),
@@ -223,7 +227,13 @@ impl RaWorkspace {
                         Err(e) => log::debug!("rust-analyzer: loading {root:?} failed: {e}"),
                     }
                 }
-                Err(e) => log::debug!("rust-analyzer: cargo metadata for {root:?} failed: {e:#}"),
+                Err(e) => {
+                    if extended && matches!(&manifest, ProjectManifest::CargoToml(_)) {
+                        warn_cargo_fallback(root, format_args!("{e:#}"));
+                    } else {
+                        log::debug!("rust-analyzer: loading project at {root:?} failed: {e:#}");
+                    }
+                }
             }
             // No metadata at all, e.g. the pinned toolchain isn't installed or
             // Cargo doesn't recognize an unstable manifest feature.
