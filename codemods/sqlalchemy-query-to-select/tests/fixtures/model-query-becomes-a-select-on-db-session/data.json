@@ -1,0 +1,35 @@
+[
+  {
+    "data": [
+      {
+        "line": 13,
+        "rule": "Model.query.all"
+      },
+      {
+        "line": 17,
+        "rule": "Model.query.all"
+      },
+      {
+        "line": 21,
+        "rule": "Model.query.first"
+      },
+      {
+        "line": 25,
+        "rule": "Model.query.one_or_none"
+      },
+      {
+        "line": 29,
+        "rule": "Model.query.count"
+      },
+      {
+        "line": 33,
+        "rule": "Model.query.get"
+      },
+      {
+        "line": 37,
+        "rule": "Model.query iteration"
+      }
+    ],
+    "file": "queries.py"
+  }
+]

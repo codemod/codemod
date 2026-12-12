@@ -10,3 +10,6 @@ class User(db.Model):
 def everyone():
     return User.query.all()
 
+
+def everyone_in(db):
+    return User.query.all()

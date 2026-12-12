@@ -1,0 +1,37 @@
+[
+  {
+    "data": [
+      {
+        "line": 13,
+        "rule": "Model.query",
+        "skipped": "query-kept"
+      },
+      {
+        "line": 17,
+        "rule": "Model.query",
+        "skipped": "query-on-cls-or-self"
+      },
+      {
+        "line": 21,
+        "rule": "Model.query",
+        "skipped": "query-kept"
+      },
+      {
+        "line": 22,
+        "rule": "Model.query",
+        "skipped": ".with_entities()"
+      },
+      {
+        "line": 23,
+        "rule": "Model.query",
+        "skipped": ".delete()"
+      },
+      {
+        "line": 24,
+        "rule": "Model.query",
+        "skipped": ".update()"
+      }
+    ],
+    "file": "models.py"
+  }
+]

@@ -1,0 +1,33 @@
+[
+  {
+    "data": [
+      {
+        "line": 37,
+        "rule": "Model.query",
+        "skipped": "paginate-arguments"
+      },
+      {
+        "line": 42,
+        "rule": "Model.query",
+        "skipped": ".one_or_404()-needs-unique"
+      },
+      {
+        "line": 20,
+        "rule": "Model.query.get_or_404"
+      },
+      {
+        "line": 24,
+        "rule": "Model.query.first_or_404"
+      },
+      {
+        "line": 28,
+        "rule": "Model.query.one_or_404"
+      },
+      {
+        "line": 32,
+        "rule": "Model.query.paginate"
+      }
+    ],
+    "file": "views.py"
+  }
+]

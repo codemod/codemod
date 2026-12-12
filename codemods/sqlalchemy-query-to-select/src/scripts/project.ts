@@ -18,6 +18,12 @@ export interface ScannedClass {
   readonly bases: readonly string[];
   /** `__abstract__ = True`: a mixin of the base rather than a mapped class. */
   readonly abstract: boolean;
+  /** Sets `query_class`, which Flask-SQLAlchemy's `Model.query` uses. */
+  readonly customQuery?: boolean;
+  /** Has a relationship with `lazy="joined"`, which needs `.unique()` on `select()` results. */
+  readonly joinedEager?: boolean;
+  /** Classes, by name, that a `backref(..., lazy="joined")` here gives such a relationship. */
+  readonly joinedBackrefs?: readonly string[];
 }
 
 export interface ScannedAssign {
@@ -26,6 +32,8 @@ export interface ScannedAssign {
   readonly value: string;
   /** The value is a call of `value` rather than `value` itself. */
   readonly call: boolean;
+  /** `SQLAlchemy(query_class=...)`. */
+  readonly customQuery?: boolean;
 }
 
 export interface ScannedImport {
@@ -47,6 +55,22 @@ export interface FileNames {
   names: Record<string, Kind>;
   /** For `import pkg.mod [as m]` and `from pkg import mod`: the names reachable as `m.Name`. */
   modules: Record<string, Record<string, Kind>>;
+  /** Flask-SQLAlchemy objects and their models, when the file can see any. */
+  flask?: FlaskNames;
+  /** Mapped classes, as the file names them, with a relationship loaded by a join. */
+  joinedEager?: string[];
+}
+
+export interface FlaskNames {
+  /**
+   * Models and `SQLAlchemy()` objects as the file names them (`User`, `models.User`, `db`), with
+   * the `SQLAlchemy()` object each belongs to, as an id that is the same across files.
+   */
+  owners: Record<string, string>;
+  /** Names of models whose `Model.query` uses a custom `query_class`. */
+  custom: string[];
+  /** For each `from <module> import ...` in the file: the `SQLAlchemy()` objects it could import. */
+  exports: Record<string, Record<string, string>>;
 }
 
 type Target = { symbol: string } | { module: string };
@@ -79,7 +103,11 @@ export function resolveProject(files: readonly ScannedFile[]): Record<string, Fi
       return known.has(key) || key === "" ? key : undefined;
     }
     const suffix = rest.join("/");
-    const matches = [...known].filter((k) => k === suffix || k.endsWith(`/${suffix}`));
+    // `import csv` can't mean `pkg/utils/csv.py`: the part before the match must not be a package.
+    const matches = [...known].filter(
+      (k) =>
+        k === suffix || (k.endsWith(`/${suffix}`) && !byKey.has(k.slice(0, -suffix.length - 1))),
+    );
     // Prefer a module over a same-named directory deeper in the tree; give up when it is ambiguous.
     const modules = matches.filter((k) => byKey.has(k));
     if (modules.length === 1) return modules[0];
@@ -136,6 +164,30 @@ export function resolveProject(files: readonly ScannedFile[]): Record<string, Fi
       : undefined;
   };
 
+  // The `SQLAlchemy()` object each model, `db.Model` alias and `SQLAlchemy()` alias belongs to.
+  const owners = new Map<string, string>();
+  const custom = new Set<string>();
+  const symbolOf = (key: string, text: string) => {
+    const target = resolveDotted(key, text);
+    return target && "symbol" in target ? target.symbol : undefined;
+  };
+  /** The symbols whose owner `text` shares: itself, or the object of `db.Model`. */
+  const ownedBy = (key: string, text: string): string[] => {
+    const own = symbolOf(key, text);
+    const dot = text.lastIndexOf(".");
+    const head =
+      dot > 0 && text.slice(dot + 1) === "Model" ? symbolOf(key, text.slice(0, dot)) : undefined;
+    return [own, head && kinds.get(head) === "flask" ? head : undefined].filter(
+      (id): id is string => !!id,
+    );
+  };
+
+  // Mapped classes that load a relationship with a join, by symbol.
+  const joined = new Set<string>();
+  const backrefTargets = new Set(
+    files.flatMap((f) => f.classes.flatMap((c) => c.joinedBackrefs ?? [])),
+  );
+
   let grew = true;
   while (grew) {
     grew = false;
@@ -145,8 +197,32 @@ export function resolveProject(files: readonly ScannedFile[]): Record<string, Fi
         grew = true;
       }
     };
+    const setOwner = (id: string, from: readonly string[], customQuery = false) => {
+      const owner = from.map((f) => owners.get(f)).find(Boolean);
+      if (owner && owners.get(id) !== owner) {
+        owners.set(id, owner);
+        grew = true;
+      }
+      if ((customQuery || from.some((f) => custom.has(f))) && !custom.has(id)) {
+        custom.add(id);
+        grew = true;
+      }
+    };
     for (const [key, file] of byKey) {
-      for (const { name, bases, abstract } of file.classes) {
+      for (const { name, bases, abstract, customQuery, joinedEager } of file.classes) {
+        const eager =
+          joinedEager ||
+          backrefTargets.has(name) ||
+          bases.some((b) => joined.has(symbolOf(key, b) ?? ""));
+        if (eager && !joined.has(`${key}#${name}`)) {
+          joined.add(`${key}#${name}`);
+          grew = true;
+        }
+        setOwner(
+          `${key}#${name}`,
+          bases.flatMap((b) => ownedBy(key, b)),
+          customQuery,
+        );
         let kind: Kind | undefined;
         for (const base of bases) {
           if (base === "@base") kind = "base";
@@ -155,7 +231,15 @@ export function resolveProject(files: readonly ScannedFile[]): Record<string, Fi
         }
         set(`${key}#${name}`, kind);
       }
-      for (const { name, value, call } of file.assigns) {
+      for (const { name, value, call, customQuery } of file.assigns) {
+        const id = `${key}#${name}`;
+        if (value === "@flask" && call) {
+          if (!owners.has(id)) {
+            owners.set(id, id);
+            grew = true;
+          }
+          setOwner(id, [id], customQuery);
+        } else if (!call) setOwner(id, ownedBy(key, value));
         let kind: Kind | undefined;
         if (MARKERS[value]) kind = call ? MARKERS[value] : undefined;
         else {
@@ -186,6 +270,47 @@ export function resolveProject(files: readonly ScannedFile[]): Record<string, Fi
     return result;
   };
 
+  /** Each name the file can use for a model or `SQLAlchemy()` object, and its owner. */
+  const flaskNames = (
+    key: string,
+    file: ScannedFile,
+    modules: Record<string, Record<string, Kind>>,
+  ) => {
+    const owned: Record<string, string> = {};
+    const customNames: string[] = [];
+    const note = (text: string, symbol: string | undefined) => {
+      const owner = symbol && owners.get(symbol);
+      if (!owner) return;
+      owned[text] = owner;
+      if (custom.has(symbol)) customNames.push(text);
+    };
+    const own = [
+      ...file.classes.map((c) => c.name),
+      ...file.assigns.map((a) => a.name),
+      ...file.imports.map((i) => i.local),
+    ];
+    for (const name of own) note(name, symbolOf(key, name));
+    for (const [module, found] of Object.entries(modules))
+      for (const name of Object.keys(found))
+        note(`${module}.${name}`, symbolOf(key, `${module}.${name}`));
+    const exports: Record<string, Record<string, string>> = {};
+    for (const { module: spec, name: imported } of file.imports) {
+      if (imported === null) continue;
+      const module = resolveModule(file, spec);
+      const source = module === undefined ? undefined : byKey.get(module);
+      if (!source || module === undefined) continue;
+      const names = [...source.assigns.map((a) => a.name), ...source.imports.map((i) => i.local)];
+      for (const name of names) {
+        const target = lookup(module, name);
+        const symbol = target && "symbol" in target ? target.symbol : undefined;
+        if (!symbol || kinds.get(symbol) !== "flask" || !owners.has(symbol)) continue;
+        (exports[spec] ??= {})[name] = owners.get(symbol)!;
+      }
+    }
+    if (!Object.keys(owned).length && !Object.keys(exports).length) return undefined;
+    return { owners: owned, custom: customNames, exports };
+  };
+
   const result: Record<string, FileNames> = {};
   for (const [key, file] of byKey) {
     const names: Record<string, Kind> = {};
@@ -211,8 +336,22 @@ export function resolveProject(files: readonly ScannedFile[]): Record<string, Fi
       const found = module ? namesIn(module) : {};
       if (Object.keys(found).length) modules[spec] = found;
     }
-    if (Object.keys(names).length || Object.keys(modules).length)
-      result[file.path] = { names, modules };
+    const joinedEager = [
+      ...Object.keys(names).filter((n) => joined.has(symbolOf(key, n) ?? "")),
+      ...Object.entries(modules).flatMap(([module, found]) =>
+        Object.keys(found)
+          .map((n) => `${module}.${n}`)
+          .filter((n) => joined.has(symbolOf(key, n) ?? "")),
+      ),
+    ];
+    const flask = flaskNames(key, file, modules);
+    if (!flask && !Object.keys(names).length && !Object.keys(modules).length) continue;
+    result[file.path] = {
+      names,
+      modules,
+      ...(flask && { flask }),
+      ...(joinedEager.length && { joinedEager }),
+    };
   }
   return result;
 }

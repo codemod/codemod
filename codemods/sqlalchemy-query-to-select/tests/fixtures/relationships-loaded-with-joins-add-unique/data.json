@@ -1,0 +1,27 @@
+[
+  {
+    "data": [
+      {
+        "line": 46,
+        "rule": "query.all"
+      },
+      {
+        "line": 34,
+        "rule": "Model.query.all"
+      },
+      {
+        "line": 38,
+        "rule": "Model.query.one_or_none"
+      },
+      {
+        "line": 42,
+        "rule": "Model.query.first_or_404"
+      },
+      {
+        "line": 50,
+        "rule": "Model.query.all"
+      }
+    ],
+    "file": "models.py"
+  }
+]

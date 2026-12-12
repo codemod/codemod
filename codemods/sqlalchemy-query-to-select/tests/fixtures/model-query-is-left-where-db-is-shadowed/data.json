@@ -1,0 +1,16 @@
+[
+  {
+    "data": [
+      {
+        "line": 15,
+        "rule": "Model.query",
+        "skipped": "db-not-in-scope"
+      },
+      {
+        "line": 11,
+        "rule": "Model.query.all"
+      }
+    ],
+    "file": "models.py"
+  }
+]

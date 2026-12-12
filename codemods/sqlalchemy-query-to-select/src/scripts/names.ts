@@ -56,6 +56,11 @@ const MARKER_CALLS: Record<string, string> = {
   SQLAlchemy: "@flask",
 };
 
+const hasKeyword = (call: Node, name: string) =>
+  (call.field("arguments")?.children() ?? []).some(
+    (a) => a.kind() === "keyword_argument" && a.field("name")?.text() === name,
+  );
+
 /** A value's marker or dotted name for the project scan, if it can matter. */
 export function scannedValue(
   value: Node | null | undefined,
@@ -65,6 +70,8 @@ export function scannedValue(
   if (value.kind() === "call") {
     const fn = value.field("function");
     const marker = MARKER_CALLS[sqlaName(fn, names) ?? ""];
+    if (marker === "@flask" && hasKeyword(value, "query_class"))
+      return { value: marker, call: true, customQuery: true };
     if (marker) return { value: marker, call: true };
     if (fn?.kind() === "attribute" && fn.field("attribute")?.text() === "generate_base")
       return { value: "@base", call: true };
@@ -74,6 +81,43 @@ export function scannedValue(
   return /^[\w.]+$/.test(value.text()) && value.kind() !== "integer"
     ? { value: value.text(), call: false }
     : undefined;
+}
+
+/** `lazy="joined"` or `lazy=False`: loaded with a join, so a collection repeats rows. */
+const joinsEagerly = (call: Node) =>
+  (call.field("arguments")?.children() ?? []).some(
+    (a) =>
+      a.kind() === "keyword_argument" &&
+      a.field("name")?.text() === "lazy" &&
+      /^(["'])joined\1$|^False$/.test(a.field("value")?.text() ?? ""),
+  );
+
+/** Relationships the class loads with joins, and classes its joined `backref()`s add one to. */
+function joinedLoads(body: Node): { own: boolean; backrefs: string[] } {
+  let own = false;
+  const backrefs: string[] = [];
+  const relationships = body.findAll({
+    rule: { kind: "call", has: { field: "function", regex: "^([\\w.]+\\.)?relationship$" } },
+  });
+  for (const call of relationships) {
+    if (joinsEagerly(call)) own = true;
+    const backref = call.find({
+      rule: { kind: "call", has: { field: "function", regex: "^([\\w.]+\\.)?backref$" } },
+    });
+    const target = call
+      .field("arguments")
+      ?.children()
+      .find((a) => a.isNamed());
+    if (backref && joinsEagerly(backref) && target && target.kind() !== "keyword_argument")
+      backrefs.push(
+        target
+          .text()
+          .replace(/^["']|["']$/g, "")
+          .split(".")
+          .at(-1)!,
+      );
+  }
+  return { own, backrefs };
 }
 
 function decorators(classNode: Node): Node[] {
@@ -102,10 +146,45 @@ function scanClass(classNode: Node, names: SqlaNames): ScannedClass | undefined 
     if (sqlaName(fn, names) === "as_declarative") bases.push("@base");
   }
   if (!bases.length) return undefined;
-  const abstract = (classNode.field("body")?.children() ?? []).some((statement) =>
-    /^__abstract__\s*=\s*True\b/.test(statement.text()),
+  const body = classNode.field("body")?.children() ?? [];
+  const abstract = body.some((statement) => /^__abstract__\s*=\s*True\b/.test(statement.text()));
+  // Flask-SQLAlchemy's `Model.query` builds this class instead of its own `Query`.
+  const customQuery = body.some((statement) => /^query_class\s*=/.test(statement.text()));
+  const joined = joinedLoads(classNode.field("body") ?? classNode);
+  return {
+    name,
+    bases,
+    abstract,
+    ...(customQuery && { customQuery }),
+    ...(joined.own && { joinedEager: true }),
+    ...(joined.backrefs.length && { joinedBackrefs: joined.backrefs }),
+  };
+}
+
+const isTypeChecking = (statement: Node) =>
+  statement.kind() === "if_statement" &&
+  /^(\w+\.)?TYPE_CHECKING$/.test(statement.field("condition")?.text() ?? "");
+
+/** Whether `node` is in the `if TYPE_CHECKING:` branch, which doesn't run. */
+function typeCheckingOnly(statement: Node, node: Node): boolean {
+  const branch = statement.field("consequence");
+  return (
+    !!branch &&
+    node.range().start.index >= branch.range().start.index &&
+    node.range().end.index <= branch.range().end.index
   );
-  return { name, bases, abstract };
+}
+
+/**
+ * Module-level statements as they run: with `if TYPE_CHECKING: ... else: ...`, the `else` branch,
+ * which often binds the base that type checkers see as a class.
+ */
+function runtimeStatements(root: Node): Node[] {
+  return root.children().flatMap((statement) => {
+    if (!isTypeChecking(statement)) return [statement];
+    const otherwise = statement.children().find((c) => c.kind() === "else_clause");
+    return otherwise?.field("body")?.children() ?? [];
+  });
 }
 
 /** Each module-level class and assignment that can be a mapped class, base, session or factory. */
@@ -113,10 +192,11 @@ export function scanFile(root: Node, path: string): ScannedFile {
   const names = sqlaNames(root);
   const classes = root
     .findAll({ rule: { kind: "class_definition" } })
+    .filter((c) => !c.ancestors().some((a) => isTypeChecking(a) && typeCheckingOnly(a, c)))
     .map((c) => scanClass(c, names))
     .filter((c): c is ScannedClass => !!c);
   const assigns: ScannedAssign[] = [];
-  for (const statement of root.children()) {
+  for (const statement of runtimeStatements(root)) {
     if (statement.kind() !== "expression_statement") continue;
     const assignment = statement.child(0);
     if (assignment?.kind() !== "assignment") continue;

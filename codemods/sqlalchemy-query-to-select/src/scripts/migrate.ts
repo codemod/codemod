@@ -2,7 +2,14 @@ import { parse } from "codemod/ast-grep";
 import type { Edit } from "codemod/ast-grep";
 import type Python from "codemod/ast-grep/langs/python";
 import type { FileCallback, WorkflowFile } from "codemod/workflow";
-import { scanFile, sqlaName, sqlaNames, type Node, type SqlaNames } from "./names.ts";
+import {
+  importBindings,
+  scanFile,
+  sqlaName,
+  sqlaNames,
+  type Node,
+  type SqlaNames,
+} from "./names.ts";
 import { FLASK_MEMBERS, resolveProject, type FileNames, type Kind } from "./project.ts";
 
 export interface Change {
@@ -14,6 +21,8 @@ export interface Change {
 
 // Query methods that end a chain and run the statement.
 const TERMINALS = new Set(["all", "first", "one", "one_or_none", "scalar", "count", "get"]);
+// Flask-SQLAlchemy's `Query` methods that its `SQLAlchemy()` object has for a `select()` since 3.0.
+const FLASK_TERMINALS = new Set(["get_or_404", "first_or_404", "one_or_404", "paginate"]);
 // Query methods that `Select` has with the same meaning. `filter` becomes `where`.
 const KEPT = new Set([
   "filter",
@@ -80,6 +89,8 @@ interface State {
   refs: Record<"select" | "func", string | { taken: true } | undefined>;
   /** Names to import from `sqlalchemy`. */
   needs: Set<string>;
+  /** `{ module, name }` as JSON: `SQLAlchemy()` objects to add to an existing `from` import. */
+  flaskImports: Set<string>;
 }
 
 interface Link {
@@ -363,6 +374,15 @@ function chainProblem(links: Link[], state: State): string | undefined {
 /** Whether 2.0 needs `.unique()` to return what the legacy Query, which de-duplicates objects, did. */
 function needsUnique(links: Link[], entities: Node[], state: State): boolean {
   const selected = new Set(entities.map((e) => e.text()));
+  const eager = state.project.joinedEager ?? [];
+  // `relationship(..., lazy="joined")` on the class itself joins a collection into every query.
+  if (
+    entities.some((e) => {
+      const named = e.kind() === "call" ? positional(e.field("arguments")!)[0] : e;
+      return !!named && eager.includes(named.text());
+    })
+  )
+    return true;
   for (const link of links) {
     if (["join", "outerjoin", "select_from"].includes(link.name)) return true;
     if (link.name === "options") {
@@ -379,17 +399,141 @@ function needsUnique(links: Link[], entities: Node[], state: State): boolean {
   return false;
 }
 
-/** How the rewritten code refers to a `sqlalchemy` name. */
-function nameRef(root: Node, names: SqlaNames, name: "select" | "func", star: boolean) {
-  for (const [local, canonical] of names.local) if (canonical === name) return local;
-  if (star) return name;
-  const taken = root.findAll({ rule: { kind: "identifier", regex: `^${name}$` } }).some((n) => {
+/** Whether the file uses `name` as a variable anywhere, so a new import of it could clash. */
+function isTaken(root: Node, name: string): boolean {
+  return root.findAll({ rule: { kind: "identifier", regex: `^${name}$` } }).some((n) => {
     const parent = n.parent();
     if (parent?.kind() === "attribute" && same(parent.field("attribute"), n)) return false;
     return !(parent?.kind() === "keyword_argument" && same(parent.field("name"), n));
   });
-  if (taken) return { taken: true as const };
+}
+
+/** How the rewritten code refers to a `sqlalchemy` name. */
+function nameRef(root: Node, names: SqlaNames, name: "select" | "func", star: boolean) {
+  for (const [local, canonical] of names.local) if (canonical === name) return local;
+  if (star) return name;
+  if (isTaken(root, name)) return { taken: true as const };
   return undefined;
+}
+
+/**
+ * How `name` is bound where `at` is: at module level, by an import in an enclosing function, or
+ * otherwise (a parameter, an assignment in a function), which may not be the object the project
+ * scan found.
+ */
+function scopeOf(at: Node, name: string): "module" | "import" | "other" | undefined {
+  const root = at.getRoot().root();
+  const scopes: (Node | undefined)[] = at
+    .ancestors()
+    .filter((a) => a.kind() === "function_definition");
+  scopes.push(undefined);
+  const binds = (node: Node) =>
+    node.kind() === "import_from_statement" || node.kind() === "import_statement"
+      ? importBindings(node).some((b) => b.local === name)
+      : node.field("left")?.text() === name || node.field("alias")?.text() === name;
+  for (const fn of scopes) {
+    if (fn && namedChildren(fn.field("parameters")).some((p) => parameterName(p) === name))
+      return "other";
+    const found = (fn ?? root)
+      .findAll({
+        rule: {
+          any: [
+            { kind: "import_from_statement" },
+            { kind: "import_statement" },
+            { kind: "assignment" },
+            { kind: "for_statement" },
+            { kind: "as_pattern" },
+          ],
+        },
+      })
+      .filter((node) => {
+        // Bindings in this scope, not in a nested function or a class body.
+        const owner = node
+          .ancestors()
+          .find((a) => a.kind() === "function_definition" || a.kind() === "class_definition");
+        return (fn ? !!owner && same(owner, fn) : !owner) && binds(node);
+      });
+    if (!found.length) continue;
+    if (!fn) return "module";
+    return found.every((n) => n.kind().startsWith("import")) ? "import" : "other";
+  }
+  return undefined;
+}
+
+/** The name for a model's `SQLAlchemy()` object at `at`, and the import it needs, if any. */
+function flaskRef(
+  at: Node,
+  owner: string,
+  state: State,
+): { name: string; module?: string } | undefined {
+  const flask = state.project.flask!;
+  const prefer = (a: string, b: string) =>
+    Number(a !== "db") - Number(b !== "db") || a.length - b.length || a.localeCompare(b);
+  const visible = Object.keys(flask.owners)
+    .filter((n) => flask.owners[n] === owner && kindOfText(n, state.project) === "flask")
+    .filter((n) => {
+      const scope = scopeOf(at, n.split(".")[0]!);
+      return scope === "module" || scope === "import";
+    })
+    .sort(prefer);
+  // `db`, then a new `db` import, then `module.db`.
+  const plain = visible.find((n) => !n.includes("."));
+  if (plain) return { name: plain };
+  // Import it from a module the file already imports from, the model's own import first.
+  const root = at.getRoot().root();
+  const model = at.field("object")!.text().split(".")[0]!;
+  const statements = root
+    .children()
+    .filter(
+      (s) =>
+        s.kind() === "import_from_statement" &&
+        !s.children().some((c) => c.kind() === "wildcard_import"),
+    )
+    .sort(
+      (a, b) =>
+        Number(!importEntries(a).some((e) => (e.alias ?? e.name) === model)) -
+        Number(!importEntries(b).some((e) => (e.alias ?? e.name) === model)),
+    );
+  for (const statement of statements) {
+    const exported = flask.exports[moduleOf(statement)] ?? {};
+    const name = Object.keys(exported)
+      .filter((n) => exported[n] === owner)
+      .sort(prefer)
+      .find((n) => !isTaken(root, n));
+    if (name) return { name, module: moduleOf(statement) };
+  }
+  return visible[0] ? { name: visible[0] } : undefined;
+}
+
+/** The `select()` form of a `Model.query` chain, or why it stays. */
+function modelQuery(attribute: Node, state: State): Conversion | string | undefined {
+  const object = attribute.field("object");
+  if (!object) return undefined;
+  if (object.text() === "cls" || object.text() === "self") {
+    const cls = enclosing(attribute, "class_definition");
+    const kind = kindOfText(cls?.field("name")?.text() ?? "", state.project);
+    return kind === "entity" || kind === "base" ? "query-on-cls-or-self" : undefined;
+  }
+  if (!isEntity(object, state)) return undefined;
+  const flask = state.project.flask;
+  const owner = flask?.owners[object.text()];
+  if (!flask || !owner) return "model-not-flask-sqlalchemy";
+  if (flask.custom.includes(object.text())) return "custom-query-class";
+  const db = flaskRef(attribute, owner, state);
+  if (!db) return "db-not-in-scope";
+  const result = convert(
+    {
+      node: attribute,
+      session: `${db.name}.session`,
+      args: `(${object.text()})`,
+      items: [object],
+      kinds: ["entity"],
+      flask: db.name,
+    },
+    state,
+  );
+  if (typeof result === "object" && db.module) result.needs = { module: db.module, name: db.name };
+  return result;
 }
 
 function ref(state: State, name: "select" | "func"): string {
@@ -403,10 +547,24 @@ interface Conversion {
   node: Node;
   text: string;
   rule: string;
+  /** A name the conversion uses that the file has to import: `db` from the module of its models. */
+  needs?: { module: string; name: string };
 }
 
-/** The `select()` form of one `session.query(...)` chain, or why it stays. */
-function convert(queryCall: Node, state: State): Conversion | string | undefined {
+/** Where a chain starts: a `session.query(...)` call, or Flask-SQLAlchemy's `Model.query`. */
+interface Source {
+  node: Node;
+  /** The session the statement runs on, as written. */
+  session: string;
+  /** The arguments of `select`, with their parentheses. */
+  args: string;
+  items: Node[];
+  kinds: ("entity" | "column" | undefined)[];
+  /** For `Model.query`: the model's `SQLAlchemy()` object as written. */
+  flask?: string;
+}
+
+function sessionQuery(queryCall: Node, state: State): Source | string | undefined {
   const fn = queryCall.field("function")!;
   const receiver = fn.field("object")!;
   const queryArgs = queryCall.field("arguments")!;
@@ -423,10 +581,34 @@ function convert(queryCall: Node, state: State): Conversion | string | undefined
   );
   if (!known) return kinds.some(Boolean) ? "receiver-not-known-session" : undefined;
   if (!items.length || kinds.some((k) => !k)) return "entity-not-known";
+  return { node: queryCall, session: receiver.text(), args: queryArgs.text(), items, kinds };
+}
 
+/**
+ * A `Query` 404 method's arguments for the `SQLAlchemy()` helper, where `description` is keyword
+ * only: `(ident, "Missing")` becomes `ident, description="Missing"`.
+ */
+function helperArgs(args: Node, leading: number): string[] | undefined {
+  const given = positional(args);
+  if (given.length > leading + 1) return undefined;
+  const named = namedChildren(args)
+    .filter((a) => a.kind() === "keyword_argument")
+    .map((a) => a.text());
+  const description = given[leading];
+  return [
+    ...given.slice(0, leading).map((a) => a.text()),
+    ...(description ? [`description=${description.text()}`] : []),
+    ...named,
+  ];
+}
+
+/** The `select()` form of one query chain, or why it stays. */
+function convert(source: Source, state: State): Conversion | string | undefined {
+  const { items, kinds, flask } = source;
+  const prefix = flask ? "Model." : "";
   const links: Link[] = [];
   let terminal: Link | undefined;
-  let node = queryCall;
+  let node = source.node;
   for (;;) {
     const attribute = node.parent();
     if (attribute?.kind() !== "attribute" || !same(attribute.field("object"), node)) break;
@@ -442,7 +624,7 @@ function convert(queryCall: Node, state: State): Conversion | string | undefined
       args: call.field("arguments")!,
       sep: attributeText.slice(objectText.length, attributeText.length - member.text().length),
     };
-    if (TERMINALS.has(link.name)) {
+    if (TERMINALS.has(link.name) || (flask && FLASK_TERMINALS.has(link.name))) {
       terminal = link;
       break;
     }
@@ -455,13 +637,21 @@ function convert(queryCall: Node, state: State): Conversion | string | undefined
 
   const entities = items.filter((_, i) => kinds[i] === "entity");
   const single = items.length === 1 && entities.length === 1;
-  const recv = receiver.text();
-  if (terminal?.name === "get") {
-    if (links.length) return ".get()-after-other-methods";
+  const recv = source.session;
+  if (terminal?.name === "get" || terminal?.name === "get_or_404") {
+    if (links.length) return `.${terminal.name}()-after-other-methods`;
     if (!single || kindOfText(items[0]!.text(), state.project) !== "entity")
-      return ".get()-on-aliased-or-columns";
-    const key = terminal.args.text().slice(1, -1);
-    return { node: end, text: `${recv}.get(${items[0]!.text()}, ${key})`, rule: "query.get" };
+      return `.${terminal.name}()-on-aliased-or-columns`;
+    const entity = items[0]!.text();
+    if (terminal.name === "get") {
+      const key = terminal.args.text().slice(1, -1);
+      return { node: end, text: `${recv}.get(${entity}, ${key})`, rule: `${prefix}query.get` };
+    }
+    // `Query.get_or_404(ident, description)` is `db.get_or_404(Model, ident, description=...)`.
+    const args = helperArgs(terminal.args, 1);
+    if (!args || !positional(terminal.args).length) return "get_or_404-arguments";
+    const text = `${flask}.get_or_404(${[entity, ...args].join(", ")})`;
+    return { node: end, text, rule: "Model.query.get_or_404" };
   }
   if (!terminal) {
     const parent = end.parent();
@@ -483,27 +673,44 @@ function convert(queryCall: Node, state: State): Conversion | string | undefined
   const base = broken ? (/\n([ \t]*)[^\n]*$/.exec(broken)?.[1] ?? "") : "";
   const dot = multiline ? `\n${base}.` : ".";
 
-  let body = `${ref(state, "select")}${queryArgs.text()}`;
+  let body = `${ref(state, "select")}${source.args}`;
   for (const link of links)
     body += `${link.sep}${link.name === "filter" ? "where" : link.name}${link.args.text()}`;
   const last = links.at(-1);
-  if (terminal?.name === "first" && !(last?.name === "limit" && last.args.text() === "(1)"))
-    body += `${dot}limit(1)`;
+  const first = terminal?.name === "first" || terminal?.name === "first_or_404";
+  if (first && !(last?.name === "limit" && last.args.text() === "(1)")) body += `${dot}limit(1)`;
 
-  const wrap = (method: string, inner: string) =>
+  const wrap = (method: string, inner: string, owner = recv, tail: string[] = []) =>
     multiline
-      ? `${recv}.${method}(\n${base}    ${indent(inner, "    ")}\n${base})`
-      : `${recv}.${method}(${inner})`;
+      ? `${owner}.${method}(\n${base}    ${[indent(inner, "    "), ...tail].join(`,\n${base}    `)}\n${base})`
+      : `${owner}.${method}(${[inner, ...tail].join(", ")})`;
 
   if (terminal?.name === "count") {
     const counter = `${ref(state, "select")}(${ref(state, "func")}.count()).select_from(`;
     const inner = multiline
       ? `${counter}\n${base}    ${indent(body, "    ")}\n${base}    .subquery()\n${base})`
       : `${counter}${body}.subquery())`;
-    return { node: end, text: wrap("scalar", inner), rule: "query.count" };
+    return { node: end, text: wrap("scalar", inner), rule: `${prefix}query.count` };
   }
 
   const unique = entities.length > 0 && needsUnique(links, entities, state);
+  if (flask && terminal && FLASK_TERMINALS.has(terminal.name)) {
+    // `db.paginate()` applies `.unique()` itself and `db.first_or_404()` reads one row, but
+    // `db.one_or_404()` reads every row, which fails when joined eager loading needs `.unique()`.
+    if (unique && terminal.name === "one_or_404") return ".one_or_404()-needs-unique";
+    let tail: string[] | undefined;
+    if (terminal.name === "paginate")
+      tail = positional(terminal.args).length
+        ? undefined
+        : namedChildren(terminal.args).map((a) => a.text());
+    else tail = helperArgs(terminal.args, 0);
+    if (!tail) return `${terminal.name}-arguments`;
+    return {
+      node: end,
+      text: wrap(terminal.name, body, flask, tail),
+      rule: `Model.query.${terminal.name}`,
+    };
+  }
   let result = wrap(single ? "scalars" : "execute", body);
   if (unique) result += `${terminal?.sep ?? "."}unique()`;
   if (terminal) {
@@ -511,7 +718,8 @@ function convert(queryCall: Node, state: State): Conversion | string | undefined
       terminal.name === "scalar" ? (single ? "one_or_none" : "scalar_one_or_none") : terminal.name;
     result += `${terminal.sep}${name}${terminal.args.text()}`;
   }
-  return { node: end, text: result, rule: terminal ? `query.${terminal.name}` : "query iteration" };
+  const rule = terminal ? `query.${terminal.name}` : "query iteration";
+  return { node: end, text: result, rule: `${prefix}${rule}` };
 }
 
 function queries(root: Node, state: State) {
@@ -523,8 +731,20 @@ function queries(root: Node, state: State) {
     },
   });
   for (const call of calls) {
-    const result = convert(call, state);
+    const source = sessionQuery(call, state);
+    const result = typeof source === "object" ? convert(source, state) : source;
     if (typeof result === "string") skip(state, call, "session.query", result);
+    else if (result) conversions.push(result);
+  }
+  // Flask-SQLAlchemy's `Model.query`: `db.session.query(Model)` under another name.
+  const properties = root.findAll({
+    rule: { kind: "attribute", has: { field: "attribute", regex: "^query$" } },
+  });
+  for (const attribute of properties) {
+    const parent = attribute.parent();
+    if (parent?.kind() === "call" && same(parent.field("function"), attribute)) continue;
+    const result = modelQuery(attribute, state);
+    if (typeof result === "string") skip(state, attribute, "Model.query", result);
     else if (result) conversions.push(result);
   }
   // A converted query inside another one's arguments: convert the inner one only.
@@ -534,23 +754,13 @@ function queries(root: Node, state: State) {
     a.range().end.index <= b.range().end.index;
   for (const conversion of conversions) {
     if (conversions.some((other) => inside(other.node, conversion.node))) {
-      skip(state, conversion.node, "session.query", "nested-query");
+      const rule = conversion.rule.startsWith("Model.") ? "Model.query" : "session.query";
+      skip(state, conversion.node, rule, "nested-query");
       continue;
     }
     state.edits.push(conversion.node.replace(conversion.text));
     state.changes.push({ rule: conversion.rule, line: line(conversion.node) });
-  }
-
-  // Flask-SQLAlchemy's `Model.query` property has no select() form with the same name.
-  for (const attribute of root.findAll({ rule: { kind: "attribute" } })) {
-    if (attribute.field("attribute")?.text() !== "query") continue;
-    if (
-      attribute.parent()?.kind() === "call" &&
-      same(attribute.parent()!.field("function"), attribute)
-    )
-      continue;
-    if (isEntity(attribute.field("object"), state))
-      skip(state, attribute, "Model.query", "query-property");
+    if (conversion.needs) state.flaskImports.add(JSON.stringify(conversion.needs));
   }
 }
 
@@ -657,6 +867,37 @@ function newImport(root: Node, text: string, local: ReadonlySet<string>): Edit |
   return insertAt(first.range().start.index, `${text}\n\n`);
 }
 
+/** `from module import a, b` with `names` added, in order if the names were in order. */
+function addEntries(statement: Node, names: readonly string[]): Edit {
+  const original = importEntries(statement);
+  const entries = [...original, ...names.map((name) => ({ name }))];
+  if (isSorted(original)) entries.sort(compareEntries);
+  return statement.replace(
+    importText(moduleOf(statement), entries, statement.text().includes("\n")),
+  );
+}
+
+/** Adds `db` to the `from ... import Model` lines the rewritten `Model.query` code needs it from. */
+function flaskImports(root: Node, state: State): Edit[] {
+  const byModule = new Map<string, Set<string>>();
+  for (const json of state.flaskImports) {
+    const { module, name } = JSON.parse(json) as { module: string; name: string };
+    if (!byModule.has(module)) byModule.set(module, new Set());
+    byModule.get(module)!.add(name);
+  }
+  const edits: Edit[] = [];
+  for (const [module, names] of byModule) {
+    const statement = fromImports(root, module).find(
+      (s) => !s.children().some((c) => c.kind() === "wildcard_import"),
+    );
+    if (!statement) continue;
+    const present = new Set(importEntries(statement).map((e) => e.alias ?? e.name));
+    const missing = [...names].filter((n) => !present.has(n)).sort();
+    if (missing.length) edits.push(addEntries(statement, missing));
+  }
+  return edits;
+}
+
 /** Adds the `sqlalchemy` names the rewritten code uses to the file's imports. */
 function imports(root: Node, state: State, local: ReadonlySet<string>): Edit[] {
   const used = new Set(
@@ -679,12 +920,7 @@ function imports(root: Node, state: State, local: ReadonlySet<string>): Edit[] {
   const existing = fromImports(root, "sqlalchemy").find(
     (s) => !s.children().some((c) => c.kind() === "wildcard_import"),
   );
-  if (existing) {
-    const original = importEntries(existing);
-    const entries = [...original, ...missing.map((name) => ({ name }))];
-    if (isSorted(original)) entries.sort(compareEntries);
-    return [existing.replace(importText("sqlalchemy", entries, existing.text().includes("\n")))];
-  }
+  if (existing) return [addEntries(existing, missing)];
   const edit = newImport(
     root,
     importText(
@@ -721,11 +957,19 @@ export function migrate(
     return qualify ? `${qualify}.${name}` : undefined;
   };
   const refs = { select: refFor("select"), func: refFor("func") };
-  const state: State = { edits: [], changes: [], names, project: known, refs, needs: new Set() };
+  const state: State = {
+    edits: [],
+    changes: [],
+    names,
+    project: known,
+    refs,
+    needs: new Set(),
+    flaskImports: new Set(),
+  };
 
   queries(root, state);
   if (state.edits.length) root = root.edited(state.edits);
-  const importEdits = imports(root, state, new Set(local));
+  const importEdits = [...imports(root, state, new Set(local)), ...flaskImports(root, state)];
   if (importEdits.length) root = root.edited(importEdits);
 
   if (root.text() !== file.text) file.write(root.text());

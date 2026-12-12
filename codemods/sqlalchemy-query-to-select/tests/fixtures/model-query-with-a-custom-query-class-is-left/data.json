@@ -1,0 +1,26 @@
+[
+  {
+    "data": [
+      {
+        "line": 34,
+        "rule": "Model.query",
+        "skipped": "custom-query-class"
+      },
+      {
+        "line": 34,
+        "rule": "Model.query",
+        "skipped": "custom-query-class"
+      },
+      {
+        "line": 34,
+        "rule": "Model.query",
+        "skipped": "custom-query-class"
+      },
+      {
+        "line": 34,
+        "rule": "Model.query.get"
+      }
+    ],
+    "file": "models.py"
+  }
+]

@@ -1,0 +1,11 @@
+[
+  {
+    "data": [
+      {
+        "line": 22,
+        "rule": "Model.query.all"
+      }
+    ],
+    "file": "models.py"
+  }
+]
