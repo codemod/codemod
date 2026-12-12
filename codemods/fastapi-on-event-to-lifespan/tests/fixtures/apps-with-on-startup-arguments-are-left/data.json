@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "line": 11,
+        "rule": "app event handler",
+        "skipped": "the app already has `on_startup=`; merge it into a lifespan by hand"
+      }
+    ],
+    "file": "main.py"
+  }
+]

@@ -1,0 +1,17 @@
+[
+  {
+    "data": [
+      {
+        "line": 8,
+        "rule": "app event handler",
+        "skipped": "a handler is registered inside a condition, loop or function"
+      },
+      {
+        "line": 15,
+        "rule": "app event handler",
+        "skipped": "a handler is registered inside a condition, loop or function"
+      }
+    ],
+    "file": "main.py"
+  }
+]

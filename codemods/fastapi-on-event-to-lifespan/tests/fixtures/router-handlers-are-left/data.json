@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "line": 6,
+        "rule": "router event handler",
+        "skipped": "`router.on_event` is on an APIRouter: give the router its own `lifespan=` by hand (include_router keeps running these on FastAPI 0.112.2+, earlier versions drop them once the app has a lifespan)"
+      }
+    ],
+    "file": "main.py"
+  }
+]

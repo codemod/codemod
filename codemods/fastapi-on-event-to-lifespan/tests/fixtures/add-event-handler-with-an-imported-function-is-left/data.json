@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "line": 6,
+        "rule": "app event handler",
+        "skipped": "`connect` isn't a plain function defined in this module, so whether it is async can't be told"
+      }
+    ],
+    "file": "main.py"
+  }
+]

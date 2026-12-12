@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "line": 8,
+        "rule": "app event handler",
+        "skipped": "the name `lifespan` is already used in this module"
+      }
+    ],
+    "file": "main.py"
+  }
+]

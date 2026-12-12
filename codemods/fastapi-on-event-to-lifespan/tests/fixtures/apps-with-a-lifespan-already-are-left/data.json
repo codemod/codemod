@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "line": 14,
+        "rule": "app event handler",
+        "skipped": "the app already has `lifespan=`, which makes FastAPI ignore on_event handlers"
+      }
+    ],
+    "file": "main.py"
+  }
+]

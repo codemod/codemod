@@ -1,0 +1,16 @@
+[
+  {
+    "data": [
+      {
+        "line": 8,
+        "rule": "startup/shutdown handler moved into lifespan"
+      },
+      {
+        "line": 4,
+        "rule": "app event handler",
+        "skipped": "the app is mounted inside another app, where neither its lifespan nor its on_event handlers run"
+      }
+    ],
+    "file": "main.py"
+  }
+]

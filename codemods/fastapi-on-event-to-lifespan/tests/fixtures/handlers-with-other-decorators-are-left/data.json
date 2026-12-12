@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "line": 7,
+        "rule": "app event handler",
+        "skipped": "`cleanup` has other decorators, so whether the registered handler is async can't be told"
+      }
+    ],
+    "file": "main.py"
+  }
+]

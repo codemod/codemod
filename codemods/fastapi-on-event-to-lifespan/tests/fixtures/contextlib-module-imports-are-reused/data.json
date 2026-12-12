@@ -1,0 +1,11 @@
+[
+  {
+    "data": [
+      {
+        "line": 8,
+        "rule": "startup/shutdown handler moved into lifespan"
+      }
+    ],
+    "file": "main.py"
+  }
+]
