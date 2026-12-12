@@ -22,6 +22,7 @@ use ruff_python_ast::{self as ast, Expr, Stmt};
 use ruff_text_size::TextRange;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 /// Virtualenv directories under the workspace root whose `site-packages`
@@ -48,16 +49,39 @@ struct ImportersIndex {
     unparsed: Vec<UnparsedFile>,
 }
 
-/// The provider's module state: the importers table.
+/// The provider's module state: the importers table, and each file's
+/// bindings, parsed once per text.
 #[derive(Default)]
 pub(crate) struct PyModules {
     importers: RwLock<Option<Arc<ImportersIndex>>>,
+    bindings: RwLock<HashMap<PathBuf, Arc<FileBindings>>>,
+    /// Files parsed for their bindings, for tests.
+    parses: AtomicUsize,
 }
 
 impl PyModules {
     pub(crate) fn clear(&self) {
         *self.importers.write() = None;
+        self.bindings.write().clear();
     }
+
+    /// How many times a file was parsed for its bindings.
+    #[cfg(test)]
+    pub(crate) fn binding_parses(&self) -> usize {
+        self.parses.load(Ordering::Relaxed)
+    }
+}
+
+/// One text of a file, parsed: what `export_in` and `follow_import` read.
+/// A definition lookup asks for these on every call, and a large file took
+/// milliseconds to parse each time.
+struct FileBindings {
+    content: Arc<str>,
+    /// The module's top-level bindings (empty when it does not parse).
+    top: Bindings,
+    /// Every import statement's bindings, anywhere in the file, in source
+    /// order (empty when it does not parse).
+    imports: Vec<Binding>,
 }
 
 /// Module queries over one provider: its flow host (for resolution), its
@@ -150,14 +174,10 @@ where
         if !seen.insert((module.to_path_buf(), name.to_string())) {
             return None;
         }
-        let content = (self.read)(module)?;
-        let parsed = ruff_python_parser::parse_module(&content).ok();
-        let bindings = parsed
-            .as_ref()
-            .map(|parsed| module_bindings(&parsed.syntax().body))
-            .unwrap_or_default();
+        let parsed = self.bindings(module)?;
+        let (content, bindings) = (&parsed.content, &parsed.top);
         if let Some(binding) = bindings.named(name) {
-            let found = self.landing(module, &content, binding, seen);
+            let found = self.landing(module, content, binding, seen);
             if found.is_some() {
                 return found;
             }
@@ -239,15 +259,45 @@ where
     /// when no import binds a name there.
     pub(crate) fn follow_import(&self, file: &Path, range: ByteRange) -> Option<DefinitionResult> {
         let file = self.flow.canonical(file);
-        let content = (self.read)(&file)?;
-        let parsed = ruff_python_parser::parse_module(&content).ok()?;
-        let mut finder = ImportAt {
-            range: TextRange::new(range.start.into(), range.end.into()),
-            found: None,
+        let parsed = self.bindings(&file)?;
+        let range = TextRange::new(range.start.into(), range.end.into());
+        let binding = parsed
+            .imports
+            .iter()
+            .find(|binding| binding.range == range)?;
+        self.landing(&file, &parsed.content, binding, &mut HashSet::new())
+    }
+
+    /// `file`'s bindings at the text the reader gives, parsed on first use
+    /// and kept while that text stays.
+    fn bindings(&self, file: &Path) -> Option<Arc<FileBindings>> {
+        let content = (self.read)(file)?;
+        let cache = &self.flow.modules;
+        if let Some(found) = cache.bindings.read().get(file) {
+            if Arc::ptr_eq(&found.content, &content) || found.content == content {
+                return Some(Arc::clone(found));
+            }
+        }
+        cache.parses.fetch_add(1, Ordering::Relaxed);
+        let (top, imports) = match ruff_python_parser::parse_module(&content) {
+            Ok(parsed) => {
+                let body = &parsed.syntax().body;
+                let mut finder = Imports::default();
+                finder.visit_body(body);
+                (module_bindings(body), finder.found)
+            }
+            Err(_) => (Bindings::default(), Vec::new()),
         };
-        finder.visit_body(&parsed.syntax().body);
-        let binding = finder.found?;
-        self.landing(&file, &content, &binding, &mut HashSet::new())
+        let parsed = Arc::new(FileBindings {
+            content,
+            top,
+            imports,
+        });
+        cache
+            .bindings
+            .write()
+            .insert(file.to_path_buf(), Arc::clone(&parsed));
+        Some(parsed)
     }
 
     /// A module as a definition: the whole file.
@@ -1014,24 +1064,18 @@ fn absolutize(relative: &str, package: &str) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("."))
 }
 
-/// The binding an import statement makes whose bound name is at `range`.
-struct ImportAt {
-    range: TextRange,
-    found: Option<Binding>,
+/// The bindings every import statement makes, in source order.
+#[derive(Default)]
+struct Imports {
+    found: Vec<Binding>,
 }
 
-impl<'a> Visitor<'a> for ImportAt {
+impl<'a> Visitor<'a> for Imports {
     fn visit_stmt(&mut self, stmt: &'a Stmt) {
-        if self.found.is_some() {
-            return;
-        }
         if let Stmt::Import(_) | Stmt::ImportFrom(_) = stmt {
             let mut bound = Bindings::default();
             collect_bindings(std::slice::from_ref(stmt), false, &mut bound);
-            self.found = bound
-                .bindings
-                .into_iter()
-                .find(|binding| binding.range == self.range);
+            self.found.extend(bound.bindings);
             return;
         }
         walk_stmt(self, stmt);
