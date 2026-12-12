@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 - *(registry)* A bare package name resolves to `@codemod` first: `codemod pqc-audit` runs `@codemod/pqc-audit`, and the unscoped package only when there is no `@codemod` one. Applies to `codemod run`, `codemod` workflow steps and `codemod cache clear`; run output shows the short name, logs, JSON and telemetry the full one.
 - *(registry)* `@/name` names the unscoped package (`codemod @/pqc-audit`, `source: "@/pqc-audit"`, `cache clear @/pqc-audit`). When a bare name runs `@codemod/<name>` and an unscoped `<name>` exists too, the run prints one line saying which ran and `Running codemod:` shows the full name; `codemod search` labels that unscoped row `@/<name>`.
+- *(telemetry)* Compatibility-mode events (`codemodCompatMode`) report a package not downloaded from the registry as `local package`; since 2.2.1 they sent its `codemod.yaml` name, though the telemetry docs said they didn't.
 - *(registry)* Package info and downloads retry connection errors, timeouts and 5xx three times (0.5, 1, 2 s); 4xx is never retried. The final error names the URL, the status or cause, and the attempts.
 - *(workflow)* **Stricter:** `commitChanges()` clashes are checked between every pair of callbacks: every callback in a clash fails, naming the file, range and the callbacks it clashed with. 2.1 compatibility mode is unchanged.
 - *(workflow)* `commitChanges()` with `concurrency` applies edits in file order, not the order callbacks finished in.

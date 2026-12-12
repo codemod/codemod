@@ -1014,6 +1014,10 @@ impl Engine {
             self.services.compat,
             &record.workflow_path,
             &package_dir,
+            self.services
+                .registry
+                .as_ref()
+                .map(|registry| registry.config.cache_dir.as_path()),
             &events,
             &experimental,
         );

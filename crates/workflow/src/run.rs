@@ -413,6 +413,10 @@ impl RunContext {
             self.services.compat,
             &workflow_path,
             &package_dir,
+            self.services
+                .registry
+                .as_ref()
+                .map(|registry| registry.config.cache_dir.as_path()),
             &self.events,
             &self.experimental,
         );

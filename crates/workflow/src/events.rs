@@ -114,6 +114,12 @@ pub enum Event {
         /// latest engine).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         pinned: bool,
+        /// The package was downloaded from the registry (it is in the
+        /// registry's package cache), so its name is public. A package run
+        /// from a directory may have a private name: telemetry leaves it
+        /// out. Not part of the event's JSON.
+        #[serde(skip)]
+        published: bool,
     },
     RunStarted {
         run_id: String,
