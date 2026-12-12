@@ -1,0 +1,7 @@
+{"lang":"python","queries":[
+ {"id":"q1","api":"callees","file":"m.py","line":27,"name":"make"},
+ {"id":"q2","api":"callees","file":"m.py","line":31,"name":"build"},
+ {"id":"q3","api":"callees","file":"m.py","line":34,"name":"plain"},
+ {"id":"q4","api":"callers","file":"m.py","line":6,"name":"make"},
+ {"id":"q5","api":"callers","file":"m.py","line":18,"name":"build"},
+ {"id":"q6","api":"callers","file":"m.py","line":27,"name":"make"}]}

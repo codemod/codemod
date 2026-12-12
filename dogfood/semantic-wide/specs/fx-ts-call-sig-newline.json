@@ -1,0 +1,7 @@
+{"lang":"typescript","entry":false,"queries":[
+ {"id":"q1","api":"callers","file":"a.ts","line":1,"name":"pick"},
+ {"id":"q2","api":"callers","file":"a.ts","line":6,"name":"pickSemi"},
+ {"id":"q3","api":"def","file":"b.ts","line":3,"name":"pick"},
+ {"id":"q4","api":"def","file":"b.ts","line":3,"name":"pickSemi"},
+ {"id":"q5","api":"callees","file":"a.ts","line":11,"name":"useBoth"},
+ {"id":"q6","api":"uses","file":"a.ts","line":12,"name":"x"}]}

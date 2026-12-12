@@ -1,0 +1,10 @@
+# 2026-12-12T04:14:29Z codemod 2.2.0 target=/home/user/wide/targets/fx/ts-override-self commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-override-self --param spec=@specs/fx-ts-override-self.json --no-interactive --allow-dirty --disable-analytics
+Run fb3cb92c-5bfd-49fd-a512-2584f96f32fc
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"m.ts:10 hook","node":"m.ts:10:12 <property_identifier>","fn":"m.ts:10:3 hook","count":0,"ans":[],"ms":4}
+Q {"id":"q2","api":"callers","at":"m.ts:5 hook","node":"m.ts:5:3 <property_identifier>","fn":"m.ts:5:3 hook","count":1,"ans":["method run @m.ts:2:3 site=m.ts:3:12 this.hook(1)"],"ms":1}
+TIMING {"queriesMs":45,"entryMs":0,"totalMs":45}
+Done
+# WALL .058981520 s  EXIT 0

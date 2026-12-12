@@ -1,0 +1,11 @@
+# ufo (TS) f06c800 — 10/10 on 24b7326 (same on 171cd09)
+- q1 callers hasProtocol (implementation after 2 overloads): 7 = rg ✓; the `$URL.hasProtocol` getter uses stay out
+- q2 callers parseURL: 13 ✓ (incl. the recursive call at parse.ts:69)
+- q3 callers parsePath: 3 ✓
+- q4 refs of the getter `$URL.hasProtocol`: url.ts 61, 112, 118 ✓ (not the function of the same name)
+- q5 callees parseURL: hasProtocol, parseURL, parsePath x2 ✓
+- q6 sources host@89 (shorthand property) → the array-destructuring default at :78 ✓
+- q7 refs $URL: 9 ✓
+- q8 callers withoutTrailingSlash: 10 ✓
+- q9 uses _specialProtoMatch: 55, 56 ✓
+- q10 callers $URL.append: test 42, 51 ✓

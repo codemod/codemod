@@ -1,0 +1,11 @@
+{"lang":"rust","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"src/lib.rs","line":72,"name":"transform"},
+ {"id":"q2","api":"callers","file":"src/lib.rs","line":164,"name":"lowercase"},
+ {"id":"q3","api":"callers","file":"src/lib.rs","line":185,"name":"capitalize"},
+ {"id":"q4","api":"callees","file":"src/lib.rs","line":185,"name":"capitalize"},
+ {"id":"q5","api":"sources","file":"src/lib.rs","line":134,"name":"mode"},
+ {"id":"q6","api":"sources","file":"src/lib.rs","line":155,"name":"init"},
+ {"id":"q7","api":"uses","file":"src/lib.rs","line":102,"name":"first_word"},
+ {"id":"q8","api":"def","file":"src/lib.rs","line":107,"name":"Boundary"},
+ {"id":"q9","api":"callers","file":"src/snake.rs","line":40,"name":"to_snake_case"},
+ {"id":"q10","api":"def","file":"src/snake.rs","line":41,"name":"AsSnakeCase"}]}

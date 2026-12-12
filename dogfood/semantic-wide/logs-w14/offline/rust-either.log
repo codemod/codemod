@@ -1,0 +1,158 @@
+# 2026-12-12T04:22:56Z codemod 2.2.0 target=/home/user/wide/targets/either commit=1e4326df5972eb4a0ced66cb3b67fa0c5aca8493
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/either --param spec=@specs/rust-either.json --no-interactive --allow-dirty --disable-analytics
+Run 2427c2e1-d20e-4a03-82a8-0deba1aa5600
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (6.2s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:240 is_left","node":"src/lib.rs:240:12 <identifier>","fn":"src/lib.rs:240:5 is_left","count":1,"ans":["method is_right @src/lib.rs:356:5 site=src/lib.rs:357:10 self.is_left()"],"ms":5390}
+Q {"id":"q10","api":"def","at":"src/lib.rs:1744 a","node":"src/lib.rs:1744:16 <identifier>","ans":["src/lib.rs:1740:8 kind=local name=src/lib.rs:1740:8 a export=null | a"],"ms":1}
+Q {"id":"q2","api":"callers","at":"src/iterator.rs:24 new","node":"src/iterator.rs:24:19 <identifier>","fn":"src/iterator.rs:24:5 new","count":3,"ans":["direct factor_into_iter @src/lib.rs:866:5 site=src/lib.rs:871:9 IterEither::new(map_both!(self, inner => inner.into_iter()))","direct factor_iter @src/lib.rs:888:5 site=src/lib.rs:895:9 IterEither::new(map_both!(self, inner => inner.into_iter()))","direct factor_iter_mut @src/lib.rs:914:5 site=src/lib.rs:921:9 IterEither::new(map_both!(self, inner => inner.into_iter()))"],"ms":5399}
+Q {"id":"q3","api":"callers","at":"src/lib.rs:1481 read","node":"src/lib.rs:1481:8 <identifier>","fn":"src/lib.rs:1481:5 read","count":5,"ans":["type read @src/lib.rs:1481:5 site=src/lib.rs:1482:40 read","method seek @src/lib.rs:1799:1 site=src/lib.rs:1816:23 read","method seek @src/lib.rs:1799:1 site=src/lib.rs:1820:23 read","method seek @src/lib.rs:1799:1 site=src/lib.rs:1825:23 read","method read_write @src/lib.rs:1830:1 site=src/lib.rs:1843:23 read"],"ms":2}
+Q {"id":"q4","api":"callers","at":"src/lib.rs:389 right","node":"src/lib.rs:389:12 <identifier>","fn":"src/lib.rs:389:5 right","count":3,"ans":["method basic @src/lib.rs:1724:1 site=src/lib.rs:1731:18 right","method basic @src/lib.rs:1724:1 site=src/lib.rs:1732:27 right","method basic @src/lib.rs:1724:1 site=src/lib.rs:1733:27 right"],"ms":2}
+Q {"id":"q5","api":"callees","at":"src/lib.rs:1724 basic","node":"src/lib.rs:1724:4 <identifier>","fn":"src/lib.rs:1724:1 basic","count":6,"ans":["method left @src/lib.rs:371:5 site=src/lib.rs:1730:18 left","method right @src/lib.rs:389:5 site=src/lib.rs:1731:18 right","method as_ref @src/lib.rs:407:5 site=src/lib.rs:1732:18 as_ref","method right @src/lib.rs:389:5 site=src/lib.rs:1732:27 right","method as_mut @src/lib.rs:429:5 site=src/lib.rs:1733:18 as_mut","method right @src/lib.rs:389:5 site=src/lib.rs:1733:27 right"],"ms":2}
+Q {"id":"q6","api":"def","at":"src/lib.rs:1725 Left","node":"src/lib.rs:1725:17 <identifier>","ans":["src/lib.rs:51:5 kind=local name=src/lib.rs:51:5 Left export=null | Left"],"ms":3}
+Q {"id":"q7","api":"sources","at":"src/lib.rs:1730 e","node":"src/lib.rs:1730:16 <identifier>","ans":["variable/read name=e src/lib.rs:1725:13 e"],"ms":2}
+Q {"id":"q8","api":"uses","at":"src/lib.rs:1726 r","node":"src/lib.rs:1726:9 <identifier>","ans":["reference/read name=r src/lib.rs:1728:9 r"],"ms":1}
+Q {"id":"q9","api":"callers","at":"src/lib.rs:1756 is_str","node":"src/lib.rs:1756:8 <identifier>","fn":"src/lib.rs:1756:5 is_str","count":1,"ans":["direct deref @src/lib.rs:1753:1 site=src/lib.rs:1758:5 is_str(&value)"],"ms":2}
+▸ entry points
+✓ entry points (6.5s)
+ENTRY {"size":136,"byKind":{"export":57,"trait-impl":71,"test":8},"ms":5832}
+E src/into_either.rs:29 into_either export:either::IntoEither::into_either
+E src/into_either.rs:55 into_either_with export:either::IntoEither::into_either_with
+E src/iterator.rs:34 extend trait-impl:Extend::extend for Either
+E src/iterator.rs:47 extend trait-impl:Extend::extend
+E src/iterator.rs:74 from_iter trait-impl:FromIterator::from_iter
+E src/iterator.rs:92 next trait-impl:Iterator::next for Either
+E src/iterator.rs:96 size_hint trait-impl:Iterator::size_hint for Either
+E src/iterator.rs:101 fold trait-impl:Iterator::fold for Either
+E src/iterator.rs:108 for_each trait-impl:Iterator::for_each for Either
+E src/iterator.rs:115 count trait-impl:Iterator::count for Either
+E src/iterator.rs:119 last trait-impl:Iterator::last for Either
+E src/iterator.rs:123 nth trait-impl:Iterator::nth for Either
+E src/iterator.rs:127 collect trait-impl:Iterator::collect for Either
+E src/iterator.rs:134 partition trait-impl:Iterator::partition for Either
+E src/iterator.rs:142 all trait-impl:Iterator::all for Either
+E src/iterator.rs:149 any trait-impl:Iterator::any for Either
+E src/iterator.rs:156 find trait-impl:Iterator::find for Either
+E src/iterator.rs:163 find_map trait-impl:Iterator::find_map for Either
+E src/iterator.rs:170 position trait-impl:Iterator::position for Either
+E src/iterator.rs:183 next_back trait-impl:DoubleEndedIterator::next_back for Either
+E src/iterator.rs:187 nth_back trait-impl:DoubleEndedIterator::nth_back for Either
+E src/iterator.rs:192 rfold trait-impl:DoubleEndedIterator::rfold for Either
+E src/iterator.rs:199 rfind trait-impl:DoubleEndedIterator::rfind for Either
+E src/iterator.rs:212 len trait-impl:ExactSizeIterator::len for Either
+E src/iterator.rs:231 next trait-impl:Iterator::next for IterEither
+E src/iterator.rs:235 size_hint trait-impl:Iterator::size_hint for IterEither
+E src/iterator.rs:240 fold trait-impl:Iterator::fold for IterEither
+E src/iterator.rs:247 for_each trait-impl:Iterator::for_each for IterEither
+E src/iterator.rs:254 count trait-impl:Iterator::count for IterEither
+E src/iterator.rs:258 last trait-impl:Iterator::last for IterEither
+E src/iterator.rs:262 nth trait-impl:Iterator::nth for IterEither
+E src/iterator.rs:266 collect trait-impl:Iterator::collect for IterEither
+E src/iterator.rs:273 partition trait-impl:Iterator::partition for IterEither
+E src/iterator.rs:281 all trait-impl:Iterator::all for IterEither
+E src/iterator.rs:288 any trait-impl:Iterator::any for IterEither
+E src/iterator.rs:295 find trait-impl:Iterator::find for IterEither
+E src/iterator.rs:302 find_map trait-impl:Iterator::find_map for IterEither
+E src/iterator.rs:309 position trait-impl:Iterator::position for IterEither
+E src/iterator.rs:322 next_back trait-impl:DoubleEndedIterator::next_back for IterEither
+E src/iterator.rs:326 nth_back trait-impl:DoubleEndedIterator::nth_back for IterEither
+E src/iterator.rs:331 rfold trait-impl:DoubleEndedIterator::rfold for IterEither
+E src/iterator.rs:338 rfind trait-impl:DoubleEndedIterator::rfind for IterEither
+E src/iterator.rs:351 len trait-impl:ExactSizeIterator::len for IterEither
+E src/lib.rs:214 clone trait-impl:Clone::clone for Either
+E src/lib.rs:221 clone_from trait-impl:Clone::clone_from for Either
+E src/lib.rs:240 is_left export:either::Either::is_left
+E src/lib.rs:262 is_left_and export:either::Either::is_left_and
+E src/lib.rs:287 is_right_and export:either::Either::is_right_and
+E src/lib.rs:312 is_left_or export:either::Either::is_left_or
+E src/lib.rs:337 is_right_or export:either::Either::is_right_or
+E src/lib.rs:356 is_right export:either::Either::is_right
+E src/lib.rs:371 left export:either::Either::left
+E src/lib.rs:389 right export:either::Either::right
+E src/lib.rs:407 as_ref export:either::Either::as_ref
+E src/lib.rs:429 as_mut export:either::Either::as_mut
+E src/lib.rs:435 as_pin_ref export:either::Either::as_pin_ref
+E src/lib.rs:443 as_pin_mut export:either::Either::as_pin_mut
+E src/lib.rs:463 flip export:either::Either::flip
+E src/lib.rs:482 map_left export:either::Either::map_left
+E src/lib.rs:504 map_right export:either::Either::map_right
+E src/lib.rs:528 map_left_or export:either::Either::map_left_or
+E src/lib.rs:552 map_right_or export:either::Either::map_right_or
+E src/lib.rs:579 map_either export:either::Either::map_either
+E src/lib.rs:610 map_either_with export:either::Either::map_either_with
+E src/lib.rs:637 either export:either::Either::either
+E src/lib.rs:667 either_with export:either::Either::either_with
+E src/lib.rs:699 left_and export:either::Either::left_and
+E src/lib.rs:727 right_and export:either::Either::right_and
+E src/lib.rs:745 left_and_then export:either::Either::left_and_then
+E src/lib.rs:766 right_and_then export:either::Either::right_and_then
+E src/lib.rs:790 into_iter export:either::Either::into_iter
+E src/lib.rs:813 iter export:either::Either::iter
+E src/lib.rs:842 iter_mut export:either::Either::iter_mut
+E src/lib.rs:866 factor_into_iter export:either::Either::factor_into_iter
+E src/lib.rs:888 factor_iter export:either::Either::factor_iter
+E src/lib.rs:914 factor_iter_mut export:either::Either::factor_iter_mut
+E src/lib.rs:940 left_or export:either::Either::left_or
+E src/lib.rs:959 left_or_default export:either::Either::left_or_default
+E src/lib.rs:981 left_or_else export:either::Either::left_or_else
+E src/lib.rs:1007 right_or export:either::Either::right_or
+E src/lib.rs:1026 right_or_default export:either::Either::right_or_default
+E src/lib.rs:1048 right_or_else export:either::Either::right_or_else
+E src/lib.rs:1078 unwrap_left export:either::Either::unwrap_left
+E src/lib.rs:1110 unwrap_right export:either::Either::unwrap_right
+E src/lib.rs:1140 expect_left export:either::Either::expect_left
+E src/lib.rs:1170 expect_right export:either::Either::expect_right
+E src/lib.rs:1194 inspect_left export:either::Either::inspect_left
+E src/lib.rs:1219 inspect_right export:either::Either::inspect_right
+E src/lib.rs:1242 either_into export:either::Either::either_into
+E src/lib.rs:1263 factor_none export:either::Either::factor_none
+E src/lib.rs:1285 factor_err export:either::Either::factor_err
+E src/lib.rs:1307 factor_ok export:either::Either::factor_ok
+E src/lib.rs:1328 factor_first export:either::Either::factor_first
+E src/lib.rs:1349 factor_second export:either::Either::factor_second
+E src/lib.rs:1369 into_inner export:either::Either::into_inner
+E src/lib.rs:1384 map export:either::Either::map
+E src/lib.rs:1395 cloned export:either::Either::cloned
+E src/lib.rs:1405 copied export:either::Either::copied
+E src/lib.rs:1417 cloned export:either::Either::cloned
+E src/lib.rs:1427 copied export:either::Either::copied
+E src/lib.rs:1438 from trait-impl:From::from for Either
+E src/lib.rs:1448 from trait-impl:From::from for Result
+E src/lib.rs:1464 poll trait-impl:Future::poll for Either
+E src/lib.rs:1481 read trait-impl:Read::read for Either
+E src/lib.rs:1485 read_exact trait-impl:Read::read_exact for Either
+E src/lib.rs:1489 read_to_end trait-impl:Read::read_to_end for Either
+E src/lib.rs:1493 read_to_string trait-impl:Read::read_to_string for Either
+E src/lib.rs:1507 seek trait-impl:Seek::seek for Either
+E src/lib.rs:1519 fill_buf trait-impl:BufRead::fill_buf for Either
+E src/lib.rs:1523 consume trait-impl:BufRead::consume for Either
+E src/lib.rs:1527 read_until trait-impl:BufRead::read_until for Either
+E src/lib.rs:1531 read_line trait-impl:BufRead::read_line for Either
+E src/lib.rs:1545 write trait-impl:Write::write for Either
+E src/lib.rs:1549 write_all trait-impl:Write::write_all for Either
+E src/lib.rs:1553 write_fmt trait-impl:Write::write_fmt for Either
+E src/lib.rs:1557 flush trait-impl:Write::flush for Either
+E src/lib.rs:1567 as_ref trait-impl:AsRef::as_ref for Either
+E src/lib.rs:1616 as_ref trait-impl:AsRef::as_ref for Either
+E src/lib.rs:1626 as_mut trait-impl:AsMut::as_mut for Either
+E src/lib.rs:1636 as_mut trait-impl:AsMut::as_mut for Either
+E src/lib.rs:1648 deref trait-impl:Deref::deref for Either
+E src/lib.rs:1658 deref_mut trait-impl:DerefMut::deref_mut for Either
+E src/lib.rs:1672 source trait-impl:Error::source for Either
+E src/lib.rs:1677 description trait-impl:Error::description for Either
+E src/lib.rs:1682 cause trait-impl:Error::cause for Either
+E src/lib.rs:1710 write_str trait-impl:Write::write_str for Either
+E src/lib.rs:1714 write_char trait-impl:Write::write_char for Either
+E src/lib.rs:1718 write_fmt trait-impl:Write::write_fmt for Either
+E src/lib.rs:1724 basic test:either::basic
+E src/lib.rs:1737 macros test:either::macros
+E src/lib.rs:1753 deref test:either::deref
+E src/lib.rs:1762 fmt_traits test:either::fmt_traits
+E src/lib.rs:1787 iter test:either::iter
+E src/lib.rs:1799 seek test:either::seek
+E src/lib.rs:1830 read_write test:either::read_write
+E src/lib.rs:1858 error test:either::error
+TIMING {"queriesMs":6234,"entryMs":6504,"totalMs":12738}
+Done
+# WALL 12.802674874 s  EXIT 0

@@ -1,0 +1,11 @@
+{"lang":"typescript","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"src/Option.ts","line":803,"name":"isNone"},
+ {"id":"q2","api":"callers","file":"src/internal.ts","line":15,"name":"isNone"},
+ {"id":"q3","api":"callers","file":"src/Option.ts","line":170,"name":"fromPredicate"},
+ {"id":"q4","api":"callees","file":"src/Option.ts","line":586,"name":"separate"},
+ {"id":"q5","api":"callers","file":"src/Option.ts","line":187,"name":"getLeft"},
+ {"id":"q6","api":"def","file":"src/These.ts","line":378,"name":"isNone"},
+ {"id":"q7","api":"def","file":"src/OptionT.ts","line":299,"name":"fromPredicate"},
+ {"id":"q8","api":"sources","file":"src/Option.ts","line":1306,"name":"o"},
+ {"id":"q9","api":"uses","file":"src/Option.ts","line":1303,"name":"out"},
+ {"id":"q10","api":"callers","file":"src/Option.ts","line":1386,"name":"getRefinement"}]}

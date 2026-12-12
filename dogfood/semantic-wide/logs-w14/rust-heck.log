@@ -1,0 +1,41 @@
+# 2026-12-12T04:23:37Z codemod 2.2.0 target=/home/user/wide/targets/heck commit=1facf09f2698641a1100ad4acc331a8aa82c728f
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/heck --param spec=@specs/rust-heck.json --no-interactive --allow-dirty --disable-analytics
+Run caa0a185-2c91-4913-8df9-4b280be02cfd
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (5.3s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:72 transform","node":"src/lib.rs:72:4 <identifier>","fn":"src/lib.rs:72:1 transform","count":8,"ans":["direct fmt @src/kebab.rs:43:5 site=src/kebab.rs:44:9 transform(self.0.as_ref(), lowercase, |f| write!(f, \"-\"), f)","direct fmt @src/lower_camel.rs:47:5 site=src/lower_camel.rs:49:9 transform( self.0.as_ref(), |s, f| { if first { first = false; lowerca","direct fmt @src/shouty_kebab.rs:44:5 site=src/shouty_kebab.rs:45:9 transform(self.0.as_ref(), uppercase, |f| write!(f, \"-\"), f)","direct fmt @src/shouty_snake.rs:58:5 site=src/shouty_snake.rs:59:9 transform(self.0.as_ref(), uppercase, |f| write!(f, \"_\"), f)","direct fmt @src/snake.rs:58:5 site=src/snake.rs:59:9 transform(self.0.as_ref(), lowercase, |f| write!(f, \"_\"), f)","direct fmt @src/title.rs:47:5 site=src/title.rs:48:9 transform(self.0.as_ref(), capitalize, |f| write!(f, \" \"), f)","direct fmt @src/train.rs:44:5 site=src/train.rs:45:9 transform(self.0.as_ref(), capitalize, |f| write!(f, \"-\"), f)","direct fmt @src/upper_camel.rs:60:5 site=src/upper_camel.rs:61:9 transform(self.0.as_ref(), capitalize, |_| Ok(()), f)"],"ms":4668}
+Q {"id":"q10","api":"def","at":"src/snake.rs:41 AsSnakeCase","node":"src/snake.rs:41:9 <identifier>","ans":["src/snake.rs:55:12 kind=local name=src/snake.rs:55:12 AsSnakeCase export=null | AsSnakeCase"],"ms":1}
+Q {"id":"q2","api":"callers","at":"src/lib.rs:164 lowercase","node":"src/lib.rs:164:4 <identifier>","fn":"src/lib.rs:164:1 lowercase","count":4,"ans":["callback fmt @src/kebab.rs:43:5 site=src/kebab.rs:44:9 transform(self.0.as_ref(), lowercase, |f| write!(f, \"-\"), f)","direct capitalize @src/lib.rs:185:1 site=src/lib.rs:190:13 lowercase(&s[i..], f)","direct |s, f| { if first { first = false; lowercase(s, f) } else { capitalize @src/lower_camel.rs:51:13 site=src/lower_camel.rs:54:21 lowercase(s, f)","callback fmt @src/snake.rs:58:5 site=src/snake.rs:59:9 transform(self.0.as_ref(), lowercase, |f| write!(f, \"_\"), f)"],"ms":1}
+Q {"id":"q3","api":"callers","at":"src/lib.rs:185 capitalize","node":"src/lib.rs:185:4 <identifier>","fn":"src/lib.rs:185:1 capitalize","count":4,"ans":["direct |s, f| { if first { first = false; lowercase(s, f) } else { capitalize @src/lower_camel.rs:51:13 site=src/lower_camel.rs:56:21 capitalize(s, f)","callback fmt @src/title.rs:47:5 site=src/title.rs:48:9 transform(self.0.as_ref(), capitalize, |f| write!(f, \" \"), f)","callback fmt @src/train.rs:44:5 site=src/train.rs:45:9 transform(self.0.as_ref(), capitalize, |f| write!(f, \"-\"), f)","callback fmt @src/upper_camel.rs:60:5 site=src/upper_camel.rs:61:9 transform(self.0.as_ref(), capitalize, |_| Ok(()), f)"],"ms":0}
+Q {"id":"q4","api":"callees","at":"src/lib.rs:185 capitalize","node":"src/lib.rs:185:4 <identifier>","fn":"src/lib.rs:185:1 capitalize","count":1,"ans":["direct lowercase @src/lib.rs:164:1 site=src/lib.rs:190:13 lowercase(&s[i..], f)"],"ms":6}
+Q {"id":"q5","api":"sources","at":"src/lib.rs:134 mode","node":"src/lib.rs:134:27 <identifier>","ans":["variable/read name=mode src/lib.rs:107:17 mode"],"ms":0}
+Q {"id":"q6","api":"sources","at":"src/lib.rs:155 init","node":"src/lib.rs:155:33 <identifier>","ans":["variable/read name=init src/lib.rs:106:17 init"],"ms":0}
+Q {"id":"q7","api":"uses","at":"src/lib.rs:102 first_word","node":"src/lib.rs:102:13 <identifier>","ans":["reference/read name=first_word src/lib.rs:124:25 first_word","reference/read name=first_word src/lib.rs:128:21 first_word","reference/read name=first_word src/lib.rs:135:25 first_word","reference/read name=first_word src/lib.rs:138:25 first_word","reference/read name=first_word src/lib.rs:150:21 first_word","reference/read name=first_word src/lib.rs:153:21 first_word"],"ms":1}
+Q {"id":"q8","api":"def","at":"src/lib.rs:107 Boundary","node":"src/lib.rs:107:34 <identifier>","ans":["src/lib.rs:95:9 kind=local name=src/lib.rs:95:9 Boundary export=null | Boundary"],"ms":0}
+Q {"id":"q9","api":"callers","at":"src/snake.rs:40 to_snake_case","node":"src/snake.rs:40:8 <identifier>","fn":"src/snake.rs:40:5 to_snake_case","count":1,"ans":["type to_snek_case @src/snake.rs:34:5 site=src/snake.rs:35:9 self.to_snake_case()"],"ms":4666}
+▸ entry points
+✓ entry points (6.0s)
+ENTRY {"size":19,"byKind":{"export":11,"trait-impl":8},"ms":5514}
+E src/kebab.rs:21 to_kebab_case export:heck::ToKebabCase::to_kebab_case
+E src/kebab.rs:43 fmt trait-impl:Display::fmt for AsKebabCase
+E src/lower_camel.rs:25 to_lower_camel_case export:heck::ToLowerCamelCase::to_lower_camel_case
+E src/lower_camel.rs:47 fmt trait-impl:Display::fmt for AsLowerCamelCase
+E src/shouty_kebab.rs:22 to_shouty_kebab_case export:heck::ToShoutyKebabCase::to_shouty_kebab_case
+E src/shouty_kebab.rs:44 fmt trait-impl:Display::fmt for AsShoutyKebabCase
+E src/shouty_snake.rs:22 to_shouty_snake_case export:heck::ToShoutySnakeCase::to_shouty_snake_case
+E src/shouty_snake.rs:30 TO_SHOUTY_SNEK_CASE export:heck::ToShoutySnekCase::TO_SHOUTY_SNEK_CASE
+E src/shouty_snake.rs:58 fmt trait-impl:Display::fmt for AsShoutySnakeCase
+E src/snake.rs:23 to_snake_case export:heck::ToSnakeCase::to_snake_case
+E src/snake.rs:30 to_snek_case export:heck::ToSnekCase::to_snek_case
+E src/snake.rs:58 fmt trait-impl:Display::fmt for AsSnakeCase
+E src/title.rs:25 to_title_case export:heck::ToTitleCase::to_title_case
+E src/title.rs:47 fmt trait-impl:Display::fmt for AsTitleCase
+E src/train.rs:22 to_train_case export:heck::ToTrainCase::to_train_case
+E src/train.rs:44 fmt trait-impl:Display::fmt for AsTrainCase
+E src/upper_camel.rs:25 to_upper_camel_case export:heck::ToUpperCamelCase::to_upper_camel_case
+E src/upper_camel.rs:38 to_pascal_case export:heck::ToPascalCase::to_pascal_case
+E src/upper_camel.rs:60 fmt trait-impl:Display::fmt for AsUpperCamelCase
+TIMING {"queriesMs":5276,"entryMs":6023,"totalMs":11299}
+Done
+# WALL 11.365272821 s  EXIT 0

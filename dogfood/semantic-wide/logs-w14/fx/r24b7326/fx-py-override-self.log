@@ -1,0 +1,12 @@
+# 2026-12-12T04:14:23Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-override-self commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-override-self --param spec=@specs/fx-py-override-self.json --no-interactive --allow-dirty --disable-analytics
+Run 651f095b-1953-4924-9b15-40f6a563a59f
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"m.py:10 hook","node":"m.py:10:9 <identifier>","fn":"m.py:10:5 hook","count":0,"ans":[],"ms":1}
+Q {"id":"q2","api":"callers","at":"m.py:5 hook","node":"m.py:5:9 <identifier>","fn":"m.py:5:5 hook","count":1,"ans":["method run @m.py:2:5 site=m.py:3:16 self.hook(1)"],"ms":0}
+Q {"id":"q3","api":"callers","at":"m.py:25 _make","node":"m.py:25:9 <identifier>","fn":"m.py:25:5 _make","count":1,"ans":["decorator @staticmethod @m.py:24:5 site=m.py:24:5 @staticmethod"],"ms":1}
+Q {"id":"q4","api":"callers","at":"m.py:19 _make","node":"m.py:19:9 <identifier>","fn":"m.py:19:5 _make","count":2,"ans":["method __init__ @m.py:15:5 site=m.py:16:18 self._make(2)","decorator @staticmethod @m.py:18:5 site=m.py:18:5 @staticmethod"],"ms":0}
+TIMING {"queriesMs":32,"entryMs":0,"totalMs":32}
+Done
+# WALL .046048025 s  EXIT 0

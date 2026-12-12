@@ -1,0 +1,10 @@
+# 2026-12-12T04:24:02Z codemod 2.2.0 target=/home/user/wide/targets/fx/rs-uses-assign commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/rs-uses-assign --param spec=@specs/fx-rs-uses-assign.json --no-interactive --allow-dirty --disable-analytics
+Run e9e79336-4758-4034-aa37-90339e2937c3
+▸ point queries
+✓ point queries (3.0s)
+Q {"id":"q1","api":"uses","at":"src/lib.rs:2 seen","node":"src/lib.rs:2:13 <identifier>","ans":["reference/read name=seen src/lib.rs:4:13 seen","reference/read name=seen src/lib.rs:5:13 seen","reference/read name=seen src/lib.rs:8:20 seen","reference/read name=seen src/lib.rs:11:5 seen"],"ms":2541}
+Q {"id":"q2","api":"sources","at":"src/lib.rs:11 seen","node":"src/lib.rs:11:5 <identifier>","ans":["variable/read name=seen src/lib.rs:2:13 seen"],"ms":0}
+TIMING {"queriesMs":3052,"entryMs":0,"totalMs":3052}
+Done
+# WALL 3.083010658 s  EXIT 0

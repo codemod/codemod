@@ -1,0 +1,11 @@
+{"lang":"typescript","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"src/utils.ts","line":71,"name":"hasProtocol"},
+ {"id":"q2","api":"callers","file":"src/parse.ts","line":51,"name":"parseURL"},
+ {"id":"q3","api":"callers","file":"src/parse.ts","line":112,"name":"parsePath"},
+ {"id":"q4","api":"refs","file":"src/url.ts","line":56,"name":"hasProtocol"},
+ {"id":"q5","api":"callees","file":"src/parse.ts","line":51,"name":"parseURL"},
+ {"id":"q6","api":"sources","file":"src/parse.ts","line":89,"name":"host"},
+ {"id":"q7","api":"refs","file":"src/url.ts","line":15,"name":"$URL"},
+ {"id":"q8","api":"callers","file":"src/utils.ts","line":152,"name":"withoutTrailingSlash"},
+ {"id":"q9","api":"uses","file":"src/parse.ts","line":52,"name":"_specialProtoMatch"},
+ {"id":"q10","api":"callers","file":"src/url.ts","line":117,"name":"append"}]}

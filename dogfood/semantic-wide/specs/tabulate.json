@@ -1,0 +1,11 @@
+{"lang":"python","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"tabulate/__init__.py","line":876,"name":"_isnumber"},
+ {"id":"q2","api":"callers","file":"tabulate/__init__.py","line":1040,"name":"_padleft"},
+ {"id":"q3","api":"callers","file":"tabulate/__init__.py","line":1696,"name":"tabulate"},
+ {"id":"q4","api":"callers","file":"tabulate/__init__.py","line":2738,"name":"_handle_long_word"},
+ {"id":"q5","api":"callees","file":"tabulate/__init__.py","line":2612,"name":"_format_table"},
+ {"id":"q6","api":"sources","file":"tabulate/__init__.py","line":2832,"name":"indent"},
+ {"id":"q7","api":"def","file":"tabulate/__init__.py","line":2761,"name":"_len"},
+ {"id":"q8","api":"refs","file":"tabulate/__init__.py","line":65,"name":"DataRow"},
+ {"id":"q9","api":"uses","file":"tabulate/__init__.py","line":2832,"name":"width"},
+ {"id":"q10","api":"callers","file":"tabulate/__init__.py","line":961,"name":"_type"}]}

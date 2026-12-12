@@ -1,0 +1,11 @@
+{"lang":"python","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"pathspec/pathspec.py","line":292,"name":"from_lines"},
+ {"id":"q2","api":"callers","file":"pathspec/gitignore.py","line":94,"name":"from_lines"},
+ {"id":"q3","api":"callers","file":"pathspec/gitignore.py","line":153,"name":"_make_backend"},
+ {"id":"q4","api":"callers","file":"pathspec/util.py","line":616,"name":"normalize_file"},
+ {"id":"q5","api":"callees","file":"pathspec/gitignore.py","line":94,"name":"from_lines"},
+ {"id":"q6","api":"sources","file":"pathspec/gitignore.py","line":139,"name":"use_factory"},
+ {"id":"q7","api":"def","file":"pathspec/pathspec.py","line":322,"name":"lookup_pattern"},
+ {"id":"q8","api":"refs","file":"pathspec/util.py","line":895,"name":"TreeEntry"},
+ {"id":"q9","api":"uses","file":"pathspec/pathspec.py","line":331,"name":"patterns"},
+ {"id":"q10","api":"callers","file":"pathspec/util.py","line":278,"name":"iter_tree_entries"}]}

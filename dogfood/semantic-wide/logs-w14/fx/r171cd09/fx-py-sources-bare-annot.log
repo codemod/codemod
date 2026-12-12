@@ -1,0 +1,11 @@
+# 2026-12-12T04:15:04Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-sources-bare-annot commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-sources-bare-annot --param spec=@specs/fx-py-sources-bare-annot.json --no-interactive --allow-dirty --disable-analytics
+Run 122ee53f-ae74-422f-b728-60c73377fd96
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"sources","at":"m.py:7 x","node":"m.py:7:12 <identifier>","ans":["variable/read name=x m.py:2:5 x","variable/read name=x m.py:4:9 x","variable/read name=x m.py:6:9 x"],"ms":1}
+Q {"id":"q2","api":"sources","at":"m.py:13 y","node":"m.py:13:12 <identifier>","ans":["variable/read name=y m.py:12:5 y"],"ms":0}
+Q {"id":"q3","api":"sources","at":"m.py:22 z","node":"m.py:22:12 <identifier>","ans":["variable/read name=z m.py:17:5 z","variable/read name=z m.py:19:9 z","variable/read name=z m.py:21:9 z"],"ms":0}
+TIMING {"queriesMs":39,"entryMs":0,"totalMs":39}
+Done
+# WALL .052542003 s  EXIT 0
