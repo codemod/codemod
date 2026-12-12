@@ -1,0 +1,12 @@
+{"lang":"rust","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"src/lib.rs","line":888,"name":"parse_token"},
+ {"id":"q2","api":"callers","file":"src/lib.rs","line":586,"name":"skip_spaces"},
+ {"id":"q3","api":"callers","file":"src/iter.rs","line":101,"name":"slice"},
+ {"id":"q4","api":"callees","file":"src/lib.rs","line":561,"name":"skip_empty_lines"},
+ {"id":"q5","api":"sources","file":"src/lib.rs","line":1319,"name":"size"},
+ {"id":"q6","api":"sources","file":"src/lib.rs","line":854,"name":"seen_obs_text"},
+ {"id":"q7","api":"callers","file":"src/simd/swar.rs","line":162,"name":"offsetnz"},
+ {"id":"q8","api":"callers","file":"src/lib.rs","line":1255,"name":"parse_chunk_size"},
+ {"id":"q9","api":"def","file":"src/lib.rs","line":1782,"name":"new"},
+ {"id":"q10","api":"refs","file":"src/lib.rs","line":1260,"name":"in_chunk_size"}
+]}

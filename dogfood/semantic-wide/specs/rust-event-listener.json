@@ -1,0 +1,12 @@
+{"lang":"rust","entry":true,"queries":[
+ {"id":"q1","api":"sources","file":"src/intrusive.rs","line":386,"name":"n"},
+ {"id":"q2","api":"callers","file":"src/intrusive.rs","line":390,"name":"update_notified"},
+ {"id":"q3","api":"callers","file":"src/lib.rs","line":1125,"name":"wait_with_parker"},
+ {"id":"q4","api":"callees","file":"src/intrusive.rs","line":347,"name":"notify"},
+ {"id":"q5","api":"callers","file":"src/intrusive.rs","line":79,"name":"try_total_listeners"},
+ {"id":"q6","api":"def","file":"src/intrusive.rs","line":372,"name":"next_tag"},
+ {"id":"q7","api":"refs","file":"src/intrusive.rs","line":349,"name":"is_additional"},
+ {"id":"q8","api":"callers","file":"src/intrusive.rs","line":225,"name":"notify"},
+ {"id":"q9","api":"def","file":"src/lib.rs","line":1105,"name":"parker_and_task"},
+ {"id":"q10","api":"sources","file":"src/intrusive.rs","line":398,"name":"notified"}
+]}

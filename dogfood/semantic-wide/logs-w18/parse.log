@@ -1,0 +1,22 @@
+# 2026-12-12T05:02:12Z codemod 2.2.0 target=/home/user/wide/targets/parse commit=490e86cd149d4893e21c5b8f5877adb4acf0797e
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/parse --param spec=@specs/parse.json --no-interactive --allow-dirty --disable-analytics
+Run 58386b5e-00f1-4490-a657-25ed3eb09dec
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.1s)
+Q {"id":"q1","api":"callers","at":"parse/__init__.py:591 evaluate_result","node":"parse/__init__.py:591:9 <identifier>","fn":"parse/__init__.py:591:5 evaluate_result","count":2,"ans":["method parse @parse/__init__.py:512:5 site=parse/__init__.py:522:20 self.evaluate_result(m)","method search @parse/__init__.py:526:5 site=parse/__init__.py:545:20 self.evaluate_result(m)"],"ms":19}
+Q {"id":"q10","api":"callers","at":"parse/__init__.py:512 parse","node":"parse/__init__.py:512:9 <identifier>","fn":"parse/__init__.py:512:5 parse","count":7,"ans":["method parse @parse/__init__.py:983:1 site=parse/__init__.py:1010:12 p.parse(string, evaluate_result=evaluate_result)","method test_parser @tests/check_typing.py:57:1 site=tests/check_typing.py:60:14 parser.parse(\"123 456\")","method test_parser @tests/check_typing.py:57:1 site=tests/check_typing.py:63:14 parser.parse(\"123 456\", evaluate_result=True)","method test_parser @tests/check_typing.py:57:1 site=tests/check_typing.py:66:13 parser.parse(\"123 456\", evaluate_result=False)","method y @tests/test_parse.py:237:5 site=tests/test_parse.py:239:13 p.parse(s)","method y @tests/test_parse.py:548:5 site=tests/test_parse.py:550:13 p.parse(s)","method test_too_many_fields @tests/test_parse.py:862:1 site=tests/test_parse.py:867:9 p.parse(\"\")"],"ms":2}
+Q {"id":"q2","api":"callers","at":"parse/__init__.py:947 evaluate_result","node":"parse/__init__.py:947:9 <identifier>","fn":"parse/__init__.py:947:5 evaluate_result","count":2,"ans":["method test_no_evaluate_result @tests/test_parse.py:26:1 site=tests/test_parse.py:29:9 match.evaluate_result()","method test_no_evaluate_result @tests/test_search.py:19:1 site=tests/test_search.py:23:9 match.evaluate_result()"],"ms":6}
+Q {"id":"q3","api":"callers","at":"parse/__init__.py:366 extract_format","node":"parse/__init__.py:366:5 <identifier>","fn":"parse/__init__.py:366:1 extract_format","count":2,"ans":["direct _handle_field @parse/__init__.py:667:5 site=parse/__init__.py:712:18 extract_format(format, self._extra_types)","method _ @tests/test_pattern.py:48:5 site=tests/test_pattern.py:49:13 parse.extract_format(fmt, {\"spam\": \"spam\"})"],"ms":2}
+Q {"id":"q4","api":"sources","at":"parse/__init__.py:712 format","node":"parse/__init__.py:712:33 <identifier>","ans":["variable/read name=format parse/__init__.py:673:9 format","variable/read name=format parse/__init__.py:676:19 format"],"ms":1}
+Q {"id":"q5","api":"sources","at":"parse/__init__.py:684 name","node":"parse/__init__.py:684:12 <identifier>","ans":["variable/read name=name parse/__init__.py:676:13 name","variable/read name=name parse/__init__.py:678:13 name"],"ms":1}
+Q {"id":"q6","api":"sources","at":"parse/__init__.py:698 group","node":"parse/__init__.py:698:39 <identifier>","ans":["variable/read name=group parse/__init__.py:692:17 group","variable/read name=group parse/__init__.py:696:17 group"],"ms":1}
+Q {"id":"q7","api":"callers","at":"parse/__init__.py:667 _handle_field","node":"parse/__init__.py:667:9 <identifier>","fn":"parse/__init__.py:667:5 _handle_field","count":1,"ans":["method _generate_expression @parse/__init__.py:626:5 site=parse/__init__.py:638:26 self._handle_field(part)"],"ms":1}
+Q {"id":"q8","api":"callees","at":"parse/__init__.py:983 parse","node":"parse/__init__.py:983:5 <identifier>","fn":"parse/__init__.py:983:1 parse","count":2,"ans":["constructor __init__ @parse/__init__.py:430:5 site=parse/__init__.py:1009:9 Parser(format, extra_types=extra_types, case_sensitive=case_sensitive)","method parse @parse/__init__.py:512:5 site=parse/__init__.py:1010:12 p.parse(string, evaluate_result=evaluate_result)"],"ms":2}
+Q {"id":"q9","api":"def","at":"parse/__init__.py:777 get_regex_for_datetime_format","node":"parse/__init__.py:777:17 <identifier>","ans":["parse/__init__.py:337:5 kind=local name=parse/__init__.py:337:5 get_regex_for_datetime_format export=null | get_regex_for_datetime_format"],"ms":43}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":9}
+TIMING {"queriesMs":120,"entryMs":15,"totalMs":135}
+Done
+# WALL .152538162 s  EXIT 0

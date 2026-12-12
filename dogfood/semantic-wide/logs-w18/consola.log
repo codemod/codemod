@@ -1,0 +1,35 @@
+# 2026-12-12T05:03:02Z codemod 2.2.0 target=/home/user/wide/targets/consola commit=c47faac1738b7383971c6c20b5a34ffa15e7cc3b
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/consola --param spec=@specs/consola.json --no-interactive --allow-dirty --disable-analytics
+Run 83ca5fe3-b020-4f73-a20c-b4d5de88b6ed
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"src/consola.ts:263 _wrapStream","node":"src/consola.ts:263:3 <property_identifier>","fn":"src/consola.ts:263:3 _wrapStream","count":2,"ans":["method wrapStd @src/consola.ts:258:3 site=src/consola.ts:259:5 this._wrapStream(this.options.stdout, \"log\")","method wrapStd @src/consola.ts:258:3 site=src/consola.ts:260:5 this._wrapStream(this.options.stderr, \"log\")"],"ms":12}
+Q {"id":"q10","api":"callers","at":"src/index.ts:17 createConsola","node":"src/index.ts:17:17 <identifier>","fn":"src/index.ts:17:8 createConsola","count":8,"ans":["direct createConsola({ reporters: [ { log: (logObj) => { console.log(JSON.str @examples/json.ts:3:17 site=examples/json.ts:3:17 createConsola({ reporters: [ { log: (logObj) => { console.log(JSON.str","direct main @examples/no-width.ts:3:1 site=examples/no-width.ts:4:19 createConsola({ formatOptions: { columns: 0 }, })","direct reporterDemo @examples/utils/index.ts:4:8 site=examples/utils/index.ts:7:19 createConsola({ ...opts, })","direct createConsola() @examples/utils/index.ts:29:24 site=examples/utils/index.ts:29:24 createConsola()","direct createConsola() @src/index.ts:60:24 site=src/index.ts:60:24 createConsola()","direct () => { const consola = createConsola(); expect(consola.level).toBe(1) @test/consola.test.ts:5:25 site=test/consola.test.ts:6:21 createConsola()","direct async () => { const logs: LogObject[] = []; const TestReporter: Consol @test/consola.test.ts:15:46 site=test/consola.test.ts:23:21 createConsola({ throttle: 100, level: LogLevels.silent, reporters: [Te","direct async () => { const logs: LogObject[] = []; const TestReporter: Consol @test/consola.test.ts:37:44 site=test/consola.test.ts:45:21 createConsola({ throttle: 100, level: LogLevels.info, reporters: [Test"],"ms":14}
+Q {"id":"q2","api":"callers","at":"src/consola.ts:353 _logFn","node":"src/consola.ts:353:3 <property_identifier>","fn":"src/consola.ts:353:3 _logFn","count":1,"ans":["method (...args: any[]) => { if (paused) { queue.push([this, defaults, args,  @src/consola.ts:344:12 site=src/consola.ts:349:14 this._logFn(defaults, args, isRaw)"],"ms":1}
+Q {"id":"q3","api":"callers","at":"src/consola.ts:451 _log","node":"src/consola.ts:451:3 <property_identifier>","fn":"src/consola.ts:451:3 _log","count":2,"ans":["method (newLog = false) => { const repeated = (this._lastLog.count || 0) - th @src/consola.ts:398:24 site=src/consola.ts:405:9 this._log({ ...this._lastLog.object, args })","method (newLog = false) => { const repeated = (this._lastLog.count || 0) - th @src/consola.ts:398:24 site=src/consola.ts:412:9 this._log(logObj as LogObject)"],"ms":0}
+Q {"id":"q4","api":"callers","at":"src/consola.ts:505 createConsola","node":"src/consola.ts:505:17 <identifier>","fn":"src/consola.ts:505:8 createConsola","count":3,"ans":["direct createConsola @src/basic.ts:14:8 site=src/basic.ts:24:19 _createConsola({ level, defaults: { level }, stdout: process.stdout, s","direct createConsola @src/browser.ts:15:8 site=src/browser.ts:16:19 _createConsola({ reporters: options.reporters || [new BrowserReporter(","direct createConsola @src/index.ts:17:8 site=src/index.ts:27:19 _createConsola({ level: level as LogLevel, defaults: { level }, stdout"],"ms":2}
+Q {"id":"q5","api":"def","at":"src/browser.ts:16 _createConsola","node":"src/browser.ts:16:19 <identifier>","ans":["src/consola.ts:505:17 kind=external name=src/consola.ts:505:17 createConsola export=createConsola | createConsola"],"ms":2}
+Q {"id":"q6","api":"callers","at":"src/consola.ts:460 _normalizeLogLevel","node":"src/consola.ts:460:10 <identifier>","fn":"src/consola.ts:460:1 _normalizeLogLevel","count":3,"ans":["direct constructor @src/consola.ts:39:3 site=src/consola.ts:46:16 _normalizeLogLevel(options.level, types)","direct level @src/consola.ts:101:3 site=src/consola.ts:102:26 _normalizeLogLevel( level, this.options.types, this.options.level, )","direct _logFn @src/consola.ts:353:3 site=src/consola.ts:363:14 _normalizeLogLevel(defaults.level, this.options.types)"],"ms":0}
+Q {"id":"q7","api":"sources","at":"src/reporters/fancy.ts:133 line","node":"src/reporters/fancy.ts:133:29 <identifier>","ans":["variable/read name=line src/reporters/fancy.ts:113:9 line"],"ms":1}
+Q {"id":"q8","api":"callees","at":"src/consola.ts:166 withTag","node":"src/consola.ts:166:3 <property_identifier>","fn":"src/consola.ts:166:3 withTag","count":1,"ans":["method withDefaults @src/consola.ts:150:3 site=src/consola.ts:167:12 this.withDefaults({ tag: this.options.defaults.tag ? this.options.defa"],"ms":1}
+Q {"id":"q9","api":"def","at":"src/consola.ts:167 withDefaults","node":"src/consola.ts:167:17 <property_identifier>","ans":["src/consola.ts:150:3 kind=local name=src/consola.ts:150:3 withDefaults export=null | withDefaults"],"ms":0}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":13,"byKind":{"export":15},"ms":16}
+E src/basic.ts:14 createConsola export:consola/basic#createConsola
+E src/browser.ts:15 createConsola export:consola#createConsola,export:consola/basic#createConsola,export:consola/browser#createConsola
+E src/consola.ts:505 createConsola export:consola/core#createConsola
+E src/index.ts:17 createConsola export:consola#createConsola
+E src/utils/box.ts:222 box export:consola/utils#box
+E src/utils/color.ts:149 getColor export:consola/utils#getColor
+E src/utils/color.ts:162 colorize export:consola/utils#colorize
+E src/utils/string.ts:14 stripAnsi export:consola/utils#stripAnsi
+E src/utils/string.ts:27 centerAlign export:consola/utils#centerAlign
+E src/utils/string.ts:50 rightAlign export:consola/utils#rightAlign
+E src/utils/string.ts:71 leftAlign export:consola/utils#leftAlign
+E src/utils/string.ts:89 align export:consola/utils#align
+E src/utils/tree.ts:60 formatTree export:consola/utils#formatTree
+TIMING {"queriesMs":47,"entryMs":21,"totalMs":68}
+Done
+# WALL .085771147 s  EXIT 0

@@ -1,0 +1,17 @@
+# 2026-12-12T05:19:22Z codemod 2.2.0 target=/home/user/wide/targets/fx/rs-pin-self commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/rs-pin-self --param spec=@specs/fx-rs-pin-self.json --no-interactive --allow-dirty --disable-analytics
+Run b745937f-c8e4-49bd-956e-9a2b61c346d0
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (3.2s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:6 target","node":"src/lib.rs:6:8 <identifier>","fn":"src/lib.rs:6:5 target","count":4,"ans":["method a @src/lib.rs:8:5 site=src/lib.rs:8:45 self.as_mut().target()","method b @src/lib.rs:9:5 site=src/lib.rs:9:71 this.target()","method c @src/lib.rs:10:5 site=src/lib.rs:10:41 self.target()","method e @src/lib.rs:14:1 site=src/lib.rs:14:35 l.target()"],"ms":2570}
+Q {"id":"q2","api":"callers","at":"src/lib.rs:7 plain","node":"src/lib.rs:7:8 <identifier>","fn":"src/lib.rs:7:5 plain","count":1,"ans":["method d @src/lib.rs:11:5 site=src/lib.rs:11:30 self.plain()"],"ms":0}
+Q {"id":"q3","api":"callers","at":"src/lib.rs:19 gtarget","node":"src/lib.rs:19:8 <identifier>","fn":"src/lib.rs:19:5 gtarget","count":1,"ans":["method ga @src/lib.rs:20:5 site=src/lib.rs:20:42 self.gtarget()"],"ms":1}
+Q {"id":"q4","api":"callers","at":"src/lib.rs:21 gplain","node":"src/lib.rs:21:8 <identifier>","fn":"src/lib.rs:21:5 gplain","count":1,"ans":["method gb @src/lib.rs:22:5 site=src/lib.rs:22:31 self.gplain()"],"ms":0}
+Q {"id":"q5","api":"callers","at":"src/lib.rs:10 c","node":"src/lib.rs:10:8 <identifier>","fn":"src/lib.rs:10:5 c","count":1,"ans":["method run @src/lib.rs:25:1 site=src/lib.rs:27:5 p.c()"],"ms":0}
+Q {"id":"q6","api":"def","at":"src/lib.rs:8 target","node":"src/lib.rs:8:59 <field_identifier>","ans":["src/lib.rs:6:8 kind=local name=src/lib.rs:6:8 target export=null | target"],"ms":0}
+Q {"id":"q7","api":"def","at":"src/lib.rs:9 target","node":"src/lib.rs:9:76 <field_identifier>","ans":["src/lib.rs:6:8 kind=local name=src/lib.rs:6:8 target export=null | target"],"ms":1}
+Q {"id":"q8","api":"def","at":"src/lib.rs:14 target","node":"src/lib.rs:14:37 <field_identifier>","ans":["src/lib.rs:6:8 kind=local name=src/lib.rs:6:8 target export=null | target"],"ms":0}
+TIMING {"queriesMs":3217,"entryMs":0,"totalMs":3217}
+Done
+# WALL 3.248684152 s  EXIT 0

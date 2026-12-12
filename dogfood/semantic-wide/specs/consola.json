@@ -1,0 +1,11 @@
+{"lang":"typescript","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"src/consola.ts","line":263,"name":"_wrapStream"},
+ {"id":"q2","api":"callers","file":"src/consola.ts","line":353,"name":"_logFn"},
+ {"id":"q3","api":"callers","file":"src/consola.ts","line":451,"name":"_log"},
+ {"id":"q4","api":"callers","file":"src/consola.ts","line":505,"name":"createConsola"},
+ {"id":"q5","api":"def","file":"src/browser.ts","line":16,"name":"_createConsola"},
+ {"id":"q6","api":"callers","file":"src/consola.ts","line":460,"name":"_normalizeLogLevel"},
+ {"id":"q7","api":"sources","file":"src/reporters/fancy.ts","line":133,"name":"line"},
+ {"id":"q8","api":"callees","file":"src/consola.ts","line":166,"name":"withTag"},
+ {"id":"q9","api":"def","file":"src/consola.ts","line":167,"name":"withDefaults"},
+ {"id":"q10","api":"callers","file":"src/index.ts","line":17,"name":"createConsola"}]}

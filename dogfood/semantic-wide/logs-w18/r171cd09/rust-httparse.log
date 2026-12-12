@@ -1,0 +1,133 @@
+# 2026-12-12T05:06:45Z codemod 2.2.0 target=/home/user/wide/targets/httparse commit=226f30c2f26b63a294a969298f1b6de7fef80411
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/httparse --param spec=@specs/rust-httparse.json --no-interactive --allow-dirty --disable-analytics
+Run 25ef0a55-aa47-46c2-848f-158ec09cb2eb
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (14.4s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:888 parse_token","node":"src/lib.rs:888:4 <identifier>","fn":"src/lib.rs:888:1 parse_token","count":1,"ans":["direct parse_method @src/lib.rs:797:1 site=src/lib.rs:822:14 parse_token(bytes)"],"ms":12364}
+Q {"id":"q10","api":"refs","at":"src/lib.rs:1260 in_chunk_size","node":"src/lib.rs:1260:13 <identifier>","count":6,"ans":["src/lib.rs:1266:30 in_chunk_size","src/lib.rs:1281:46 in_chunk_size","src/lib.rs:1301:17 in_chunk_size","src/lib.rs:1305:41 in_chunk_size","src/lib.rs:1307:29 in_chunk_size","src/lib.rs:1307:46 in_chunk_size"],"ms":4}
+Q {"id":"q2","api":"callers","at":"src/lib.rs:586 skip_spaces","node":"src/lib.rs:586:4 <identifier>","fn":"src/lib.rs:586:1 skip_spaces","count":4,"ans":["direct parse_with_config_and_uninit_headers @src/lib.rs:481:5 site=src/lib.rs:493:23 skip_spaces","direct parse_with_config_and_uninit_headers @src/lib.rs:481:5 site=src/lib.rs:497:23 skip_spaces","direct parse_with_config_and_uninit_headers @src/lib.rs:659:5 site=src/lib.rs:672:23 skip_spaces","direct parse_with_config_and_uninit_headers @src/lib.rs:659:5 site=src/lib.rs:688:31 skip_spaces"],"ms":5}
+Q {"id":"q3","api":"callers","at":"src/iter.rs:101 slice","node":"src/iter.rs:101:12 <identifier>","fn":"src/iter.rs:101:5 slice","count":12,"ans":["method parse_with_config_and_uninit_headers @src/lib.rs:481:5 site=src/lib.rs:500:9 newline","method skip_empty_lines @src/lib.rs:561:1 site=src/lib.rs:577:17 bytes.slice()","method skip_spaces @src/lib.rs:586:1 site=src/lib.rs:595:17 bytes.slice()","method parse_with_config_and_uninit_headers @src/lib.rs:659:5 site=src/lib.rs:670:9 space","method parse_with_config_and_uninit_headers @src/lib.rs:659:5 site=src/lib.rs:690:17 bytes.slice()","method parse_with_config_and_uninit_headers @src/lib.rs:659:5 site=src/lib.rs:695:17 bytes.slice()","method parse_with_config_and_uninit_headers @src/lib.rs:659:5 site=src/lib.rs:699:17 bytes.slice()","method parse_headers_iter_uninit @src/lib.rs:1013:1 site=src/lib.rs:1105:21 bytes.slice()","method parse_headers_iter_uninit @src/lib.rs:1013:1 site=src/lib.rs:1133:29 bytes.slice()","method parse_headers_iter_uninit @src/lib.rs:1013:1 site=src/lib.rs:1148:25 bytes.slice()","method parse_headers_iter_uninit @src/lib.rs:1013:1 site=src/lib.rs:1163:44 bytes.slice()","method parse_headers_iter_uninit @src/lib.rs:1013:1 site=src/lib.rs:1237:9 bytes.slice()"],"ms":12392}
+Q {"id":"q4","api":"callees","at":"src/lib.rs:561 skip_empty_lines","node":"src/lib.rs:561:4 <identifier>","fn":"src/lib.rs:561:1 skip_empty_lines","count":5,"ans":["method peek @src/iter.rs:34:5 site=src/lib.rs:563:17 bytes.peek()","method bump @src/iter.rs:75:5 site=src/lib.rs:567:26 bytes.bump()","method next @src/iter.rs:183:5 site=src/lib.rs:568:17 expect","method bump @src/iter.rs:75:5 site=src/lib.rs:573:21 bytes.bump()","method slice @src/iter.rs:101:5 site=src/lib.rs:577:17 bytes.slice()"],"ms":4}
+Q {"id":"q5","api":"sources","at":"src/lib.rs:1319 size","node":"src/lib.rs:1319:39 <identifier>","ans":["variable/read name=size src/lib.rs:1259:13 size"],"ms":3}
+Q {"id":"q6","api":"sources","at":"src/lib.rs:854 seen_obs_text","node":"src/lib.rs:854:25 <identifier>","ans":["variable/read name=seen_obs_text src/lib.rs:841:13 seen_obs_text"],"ms":3}
+Q {"id":"q7","api":"callers","at":"src/simd/swar.rs:162 offsetnz","node":"src/simd/swar.rs:162:4 <identifier>","fn":"src/simd/swar.rs:162:1 offsetnz","count":3,"ans":["direct match_uri_char_8_swar @src/simd/swar.rs:114:1 site=src/simd/swar.rs:132:5 offsetnz((lt | eq_del) & M128)","direct match_header_value_char_8_swar @src/simd/swar.rs:138:1 site=src/simd/swar.rs:156:5 offsetnz((lt | eq_del) & M128)","direct test_offsetnz @src/simd/swar.rs:226:1 site=src/simd/swar.rs:232:20 offsetnz"],"ms":12378}
+Q {"id":"q8","api":"callers","at":"src/lib.rs:1255 parse_chunk_size","node":"src/lib.rs:1255:8 <identifier>","fn":"src/lib.rs:1255:1 parse_chunk_size","count":14,"ans":["direct test_chunk_size @src/lib.rs:1983:5 site=src/lib.rs:1984:20 parse_chunk_size","direct test_chunk_size @src/lib.rs:1983:5 site=src/lib.rs:1985:20 parse_chunk_size","direct test_chunk_size @src/lib.rs:1983:5 site=src/lib.rs:1986:20 parse_chunk_size","direct test_chunk_size @src/lib.rs:1983:5 site=src/lib.rs:1987:20 parse_chunk_size","direct test_chunk_size @src/lib.rs:1983:5 site=src/lib.rs:1988:20 parse_chunk_size","direct test_chunk_size @src/lib.rs:1983:5 site=src/lib.rs:1989:20 parse_chunk_size","direct test_chunk_size @src/lib.rs:1983:5 site=src/lib.rs:1990:20 parse_chunk_size","direct test_chunk_size @src/lib.rs:1983:5 site=src/lib.rs:1991:20 parse_chunk_size","direct test_chunk_size @src/lib.rs:1983:5 site=src/lib.rs:1992:20 parse_chunk_size","direct test_chunk_size @src/lib.rs:1983:5 site=src/lib.rs:1993:20 parse_chunk_size","direct test_chunk_size @src/lib.rs:1983:5 site=src/lib.rs:1994:20 parse_chunk_size","direct test_chunk_size @src/lib.rs:1983:5 site=src/lib.rs:1995:20 parse_chunk_size","direct test_chunk_size @src/lib.rs:1983:5 site=src/lib.rs:1996:20 parse_chunk_size","direct test_chunk_size @src/lib.rs:1983:5 site=src/lib.rs:1997:20 parse_chunk_size"],"ms":4}
+Q {"id":"q9","api":"def","at":"src/lib.rs:1782 new","node":"src/lib.rs:1782:32 <identifier>","ans":["src/lib.rs:472:12 kind=local name=src/lib.rs:472:12 new export=null | new"],"ms":8}
+▸ entry points
+✓ entry points (15.1s)
+ENTRY {"size":110,"byKind":{"export":45,"trait-impl":7,"test":58},"ms":13275}
+E src/iter.rs:15 new export:httparse::_benchable::Bytes::new
+E src/iter.rs:29 pos export:httparse::_benchable::Bytes::pos
+E src/iter.rs:34 peek export:httparse::_benchable::Bytes::peek
+E src/iter.rs:51 peek_ahead export:httparse::_benchable::Bytes::peek_ahead
+E src/iter.rs:65 peek_n export:httparse::_benchable::Bytes::peek_n
+E src/iter.rs:75 bump export:httparse::_benchable::Bytes::bump
+E src/iter.rs:85 advance export:httparse::_benchable::Bytes::advance
+E src/iter.rs:91 len export:httparse::_benchable::Bytes::len
+E src/iter.rs:96 is_empty export:httparse::_benchable::Bytes::is_empty
+E src/iter.rs:101 slice export:httparse::_benchable::Bytes::slice
+E src/iter.rs:115 slice_skip export:httparse::_benchable::Bytes::slice_skip
+E src/iter.rs:123 commit export:httparse::_benchable::Bytes::commit
+E src/iter.rs:131 advance_and_commit export:httparse::_benchable::Bytes::advance_and_commit
+E src/iter.rs:137 as_ptr export:httparse::_benchable::Bytes::as_ptr
+E src/iter.rs:142 start export:httparse::_benchable::Bytes::start
+E src/iter.rs:147 end export:httparse::_benchable::Bytes::end
+E src/iter.rs:155 set_cursor export:httparse::_benchable::Bytes::set_cursor
+E src/iter.rs:164 as_ref trait-impl:AsRef::as_ref for Bytes
+E src/iter.rs:183 next trait-impl:Iterator::next for Bytes
+E src/lib.rs:135 fmt trait-impl:Display::fmt for Error
+E src/lib.rs:142 description trait-impl:Error::description for Error
+E src/lib.rs:153 fmt trait-impl:Display::fmt for InvalidChunkSize
+E src/lib.rs:181 is_complete export:httparse::Status::is_complete
+E src/lib.rs:190 is_partial export:httparse::Status::is_partial
+E src/lib.rs:200 unwrap export:httparse::Status::unwrap
+E src/lib.rs:222 allow_spaces_after_header_name_in_responses export:httparse::ParserConfig::allow_spaces_after_header_name_in_responses
+E src/lib.rs:243 allow_multiple_spaces_in_request_line_delimiters export:httparse::ParserConfig::allow_multiple_spaces_in_request_line_delimiters
+E src/lib.rs:249 multiple_spaces_in_request_line_delimiters_are_allowed export:httparse::ParserConfig::multiple_spaces_in_request_line_delimiters_are_allowed
+E src/lib.rs:267 allow_multiple_spaces_in_response_status_delimiters export:httparse::ParserConfig::allow_multiple_spaces_in_response_status_delimiters
+E src/lib.rs:273 multiple_spaces_in_response_status_delimiters_are_allowed export:httparse::ParserConfig::multiple_spaces_in_response_status_delimiters_are_allowed
+E src/lib.rs:300 allow_obsolete_multiline_headers_in_responses export:httparse::ParserConfig::allow_obsolete_multiline_headers_in_responses
+E src/lib.rs:309 obsolete_multiline_headers_in_responses_are_allowed export:httparse::ParserConfig::obsolete_multiline_headers_in_responses_are_allowed
+E src/lib.rs:336 allow_space_before_first_header_name export:httparse::ParserConfig::allow_space_before_first_header_name
+E src/lib.rs:342 space_before_first_header_name_are_allowed export:httparse::ParserConfig::space_before_first_header_name_are_allowed
+E src/lib.rs:347 parse_request export:httparse::ParserConfig::parse_request
+E src/lib.rs:356 parse_request_with_uninit_headers export:httparse::ParserConfig::parse_request_with_uninit_headers
+E src/lib.rs:395 ignore_invalid_headers_in_responses export:httparse::ParserConfig::ignore_invalid_headers_in_responses
+E src/lib.rs:404 ignore_invalid_headers_in_requests export:httparse::ParserConfig::ignore_invalid_headers_in_requests
+E src/lib.rs:413 parse_response export:httparse::ParserConfig::parse_response
+E src/lib.rs:422 parse_response_with_uninit_headers export:httparse::ParserConfig::parse_response_with_uninit_headers
+E src/lib.rs:472 new export:httparse::Request::new
+E src/lib.rs:523 parse_with_uninit_headers export:httparse::Request::parse_with_uninit_headers
+E src/lib.rs:555 parse export:httparse::Request::parse
+E src/lib.rs:623 new export:httparse::Response::new
+E src/lib.rs:636 parse export:httparse::Response::parse
+E src/lib.rs:738 fmt trait-impl:Debug::fmt for Header
+E src/lib.rs:764 parse_version export:httparse::parse_version
+E src/lib.rs:797 parse_method export:httparse::parse_method
+E src/lib.rs:912 parse_uri export:httparse::parse_uri
+E src/lib.rs:962 parse_headers export:httparse::parse_headers
+E src/lib.rs:1029 drop trait-impl:Drop::drop for ShrinkOnDrop
+E src/lib.rs:1255 parse_chunk_size export:httparse::parse_chunk_size
+E src/lib.rs:1779 partial_permutations test:httparse::tests::partial_permutations
+E src/lib.rs:1799 test_forbid_response_with_whitespace_between_header_name_and_colon test:httparse::tests::test_forbid_response_with_whitespace_between_header_name_and_colon
+E src/lib.rs:1808 test_allow_response_with_whitespace_between_header_name_and_colon test:httparse::tests::test_allow_response_with_whitespace_between_header_name_and_colon
+E src/lib.rs:1827 test_ignore_header_line_with_whitespaces_after_header_name_in_response test:httparse::tests::test_ignore_header_line_with_whitespaces_after_header_name_in_response
+E src/lib.rs:1847 test_forbid_request_with_whitespace_between_header_name_and_colon test:httparse::tests::test_forbid_request_with_whitespace_between_header_name_and_colon
+E src/lib.rs:1856 test_ignore_header_line_with_whitespaces_after_header_name_in_request test:httparse::tests::test_ignore_header_line_with_whitespaces_after_header_name_in_request
+E src/lib.rs:1870 test_forbid_response_with_obsolete_line_folding_at_start test:httparse::tests::test_forbid_response_with_obsolete_line_folding_at_start
+E src/lib.rs:1879 test_allow_response_with_obsolete_line_folding_at_start test:httparse::tests::test_allow_response_with_obsolete_line_folding_at_start
+E src/lib.rs:1899 test_forbid_response_with_obsolete_line_folding_at_end test:httparse::tests::test_forbid_response_with_obsolete_line_folding_at_end
+E src/lib.rs:1908 test_allow_response_with_obsolete_line_folding_at_end test:httparse::tests::test_allow_response_with_obsolete_line_folding_at_end
+E src/lib.rs:1928 test_forbid_response_with_obsolete_line_folding_in_middle test:httparse::tests::test_forbid_response_with_obsolete_line_folding_in_middle
+E src/lib.rs:1937 test_allow_response_with_obsolete_line_folding_in_middle test:httparse::tests::test_allow_response_with_obsolete_line_folding_in_middle
+E src/lib.rs:1957 test_forbid_response_with_obsolete_line_folding_in_empty_header test:httparse::tests::test_forbid_response_with_obsolete_line_folding_in_empty_header
+E src/lib.rs:1966 test_allow_response_with_obsolete_line_folding_in_empty_header test:httparse::tests::test_allow_response_with_obsolete_line_folding_in_empty_header
+E src/lib.rs:1983 test_chunk_size test:httparse::tests::test_chunk_size
+E src/lib.rs:2004 test_forbid_response_with_multiple_space_delimiters test:httparse::tests::test_forbid_response_with_multiple_space_delimiters
+E src/lib.rs:2013 test_allow_response_with_multiple_space_delimiters test:httparse::tests::test_allow_response_with_multiple_space_delimiters
+E src/lib.rs:2033 test_forbid_response_with_weird_whitespace_delimiters test:httparse::tests::test_forbid_response_with_weird_whitespace_delimiters
+E src/lib.rs:2042 test_still_forbid_response_with_weird_whitespace_delimiters test:httparse::tests::test_still_forbid_response_with_weird_whitespace_delimiters
+E src/lib.rs:2055 test_forbid_request_with_multiple_space_delimiters test:httparse::tests::test_forbid_request_with_multiple_space_delimiters
+E src/lib.rs:2064 test_allow_request_with_multiple_space_delimiters test:httparse::tests::test_allow_request_with_multiple_space_delimiters
+E src/lib.rs:2084 test_forbid_request_with_weird_whitespace_delimiters test:httparse::tests::test_forbid_request_with_weird_whitespace_delimiters
+E src/lib.rs:2093 test_still_forbid_request_with_weird_whitespace_delimiters test:httparse::tests::test_still_forbid_request_with_weird_whitespace_delimiters
+E src/lib.rs:2105 test_request_with_multiple_spaces_and_bad_path test:httparse::tests::test_request_with_multiple_spaces_and_bad_path
+E src/lib.rs:2120 test_request_with_del_in_path test:httparse::tests::test_request_with_del_in_path
+E src/lib.rs:2131 test_all_utf8_char_in_paths test:httparse::tests::test_all_utf8_char_in_paths
+E src/lib.rs:2233 test_response_with_spaces_in_code test:httparse::tests::test_response_with_spaces_in_code
+E src/lib.rs:2243 test_response_with_empty_header_name test:httparse::tests::test_response_with_empty_header_name
+E src/lib.rs:2269 test_request_with_empty_header_name test:httparse::tests::test_request_with_empty_header_name
+E src/lib.rs:2287 test_request_with_whitespace_between_header_name_and_colon test:httparse::tests::test_request_with_whitespace_between_header_name_and_colon
+E src/lib.rs:2307 test_response_with_invalid_char_between_header_name_and_colon test:httparse::tests::test_response_with_invalid_char_between_header_name_and_colon
+E src/lib.rs:2333 test_request_with_invalid_char_between_header_name_and_colon test:httparse::tests::test_request_with_invalid_char_between_header_name_and_colon
+E src/lib.rs:2351 test_ignore_header_line_with_missing_colon_in_response test:httparse::tests::test_ignore_header_line_with_missing_colon_in_response
+E src/lib.rs:2376 test_ignore_header_line_with_missing_colon_in_request test:httparse::tests::test_ignore_header_line_with_missing_colon_in_request
+E src/lib.rs:2394 test_response_header_with_missing_colon_with_folding test:httparse::tests::test_response_header_with_missing_colon_with_folding
+E src/lib.rs:2421 test_request_header_with_missing_colon_with_folding test:httparse::tests::test_request_header_with_missing_colon_with_folding
+E src/lib.rs:2439 test_response_header_with_nul_in_header_name test:httparse::tests::test_response_header_with_nul_in_header_name
+E src/lib.rs:2457 test_request_header_with_nul_in_header_name test:httparse::tests::test_request_header_with_nul_in_header_name
+E src/lib.rs:2475 test_header_with_cr_in_header_name test:httparse::tests::test_header_with_cr_in_header_name
+E src/lib.rs:2508 test_header_with_nul_in_whitespace_before_colon test:httparse::tests::test_header_with_nul_in_whitespace_before_colon
+E src/lib.rs:2539 test_header_with_nul_in_value test:httparse::tests::test_header_with_nul_in_value
+E src/lib.rs:2572 test_header_with_invalid_char_in_value test:httparse::tests::test_header_with_invalid_char_in_value
+E src/lib.rs:2619 test_header_with_invalid_char_in_value_with_folding test:httparse::tests::test_header_with_invalid_char_in_value_with_folding
+E src/lib.rs:2666 test_method_within_buffer test:httparse::tests::test_method_within_buffer
+E src/lib.rs:2688 test_forbid_response_with_space_before_first_header test:httparse::tests::test_forbid_response_with_space_before_first_header
+E src/lib.rs:2697 test_allow_response_response_with_space_before_first_header test:httparse::tests::test_allow_response_response_with_space_before_first_header
+E src/lib.rs:2719 test_no_space_after_colon test:httparse::tests::test_no_space_after_colon
+E src/lib.rs:2735 test_request_with_leading_space test:httparse::tests::test_request_with_leading_space
+E src/lib.rs:2745 test_request_with_invalid_method test:httparse::tests::test_request_with_invalid_method
+E src/lib.rs:2755 test_utf8_in_path_ok test:httparse::tests::test_utf8_in_path_ok
+E src/lib.rs:2771 test_bad_utf8_in_path test:httparse::tests::test_bad_utf8_in_path
+E src/simd/avx2.rs:148 avx2_code_matches_uri_chars_table test:httparse::simd::avx2::avx2_code_matches_uri_chars_table
+E src/simd/avx2.rs:167 avx2_code_matches_header_value_chars_table test:httparse::simd::avx2::avx2_code_matches_header_value_chars_table
+E src/simd/sse42.rs:89 sse_code_matches_uri_chars_table test:httparse::simd::sse42::sse_code_matches_uri_chars_table
+E src/simd/sse42.rs:108 sse_code_matches_header_value_chars_table test:httparse::simd::sse42::sse_code_matches_header_value_chars_table
+E src/simd/swar.rs:178 test_is_header_value_block test:httparse::simd::swar::test_is_header_value_block
+E src/simd/swar.rs:206 test_is_uri_block test:httparse::simd::swar::test_is_uri_block
+E src/simd/swar.rs:226 test_offsetnz test:httparse::simd::swar::test_offsetnz
+TIMING {"queriesMs":14462,"entryMs":15134,"totalMs":29596}
+Done
+# WALL 29.735805794 s  EXIT 0

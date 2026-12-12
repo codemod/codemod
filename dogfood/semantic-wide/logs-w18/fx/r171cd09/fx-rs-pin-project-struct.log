@@ -1,0 +1,18 @@
+# 2026-12-12T05:19:28Z codemod 2.2.0 target=/home/user/wide/targets/fx/rs-pin-project-struct commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/rs-pin-project-struct --param spec=@specs/fx-rs-pin-project-struct.json --no-interactive --allow-dirty --disable-analytics
+Run 252b0c6b-8476-4cc5-af0c-6a1cb4855944
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (3.3s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:13 target","node":"src/lib.rs:13:8 <identifier>","fn":"src/lib.rs:13:5 target","count":1,"ans":["method caller @src/lib.rs:14:5 site=src/lib.rs:14:50 self.as_mut().target()"],"ms":2730}
+Q {"id":"q2","api":"callers","at":"src/lib.rs:15 plain","node":"src/lib.rs:15:8 <identifier>","fn":"src/lib.rs:15:5 plain","count":1,"ans":["method caller2 @src/lib.rs:16:5 site=src/lib.rs:16:32 self.plain()"],"ms":1}
+Q {"id":"q3","api":"callers","at":"src/lib.rs:51 target","node":"src/lib.rs:51:8 <identifier>","fn":"src/lib.rs:51:5 target","count":1,"ans":["method caller @src/lib.rs:52:5 site=src/lib.rs:52:50 self.as_mut().target()"],"ms":0}
+Q {"id":"q4","api":"callers","at":"src/lib.rs:53 plain","node":"src/lib.rs:53:8 <identifier>","fn":"src/lib.rs:53:5 plain","count":1,"ans":["method caller2 @src/lib.rs:54:5 site=src/lib.rs:54:32 self.plain()"],"ms":1}
+Q {"id":"q5","api":"def","at":"src/lib.rs:52 target","node":"src/lib.rs:52:64 <field_identifier>","ans":["src/lib.rs:51:8 kind=local name=src/lib.rs:51:8 target export=null | target"],"ms":1}
+Q {"id":"q6","api":"callers","at":"src/lib.rs:58 target","node":"src/lib.rs:58:8 <identifier>","fn":"src/lib.rs:58:5 target","count":1,"ans":["method caller @src/lib.rs:59:5 site=src/lib.rs:59:50 self.as_mut().target()"],"ms":0}
+Q {"id":"q7","api":"callers","at":"src/lib.rs:60 plain","node":"src/lib.rs:60:8 <identifier>","fn":"src/lib.rs:60:5 plain","count":1,"ans":["method caller2 @src/lib.rs:61:5 site=src/lib.rs:61:32 self.plain()"],"ms":0}
+Q {"id":"q8","api":"callers","at":"src/lib.rs:73 target","node":"src/lib.rs:73:8 <identifier>","fn":"src/lib.rs:73:5 target","count":1,"ans":["method caller @src/lib.rs:74:5 site=src/lib.rs:74:50 self.as_mut().target()"],"ms":0}
+Q {"id":"q9","api":"callers","at":"src/lib.rs:75 plain","node":"src/lib.rs:75:8 <identifier>","fn":"src/lib.rs:75:5 plain","count":1,"ans":["method caller2 @src/lib.rs:76:5 site=src/lib.rs:76:32 self.plain()"],"ms":1}
+TIMING {"queriesMs":3282,"entryMs":0,"totalMs":3282}
+Done
+# WALL 3.318528558 s  EXIT 0

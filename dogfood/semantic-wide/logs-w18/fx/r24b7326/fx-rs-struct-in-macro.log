@@ -1,0 +1,15 @@
+# 2026-12-12T05:09:47Z codemod 2.2.0 target=/home/user/wide/targets/fx/rs-struct-in-macro commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/rs-struct-in-macro --param spec=@specs/fx-rs-struct-in-macro.json --no-interactive --allow-dirty --disable-analytics
+Run 6cfabf4b-ec35-40c3-8af4-917321a35367
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (3.0s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:10 target","node":"src/lib.rs:10:8 <identifier>","fn":"src/lib.rs:10:5 target","count":2,"ans":["method caller @src/lib.rs:11:5 site=src/lib.rs:11:31 self.target()","method outside @src/lib.rs:21:1 site=src/lib.rs:22:5 m.target()"],"ms":2490}
+Q {"id":"q2","api":"def","at":"src/lib.rs:11 target","node":"src/lib.rs:11:36 <field_identifier>","ans":["src/lib.rs:10:8 kind=local name=src/lib.rs:10:8 target export=null | target"],"ms":0}
+Q {"id":"q3","api":"callers","at":"src/lib.rs:17 target","node":"src/lib.rs:17:8 <identifier>","fn":"src/lib.rs:17:5 target","count":2,"ans":["method caller @src/lib.rs:18:5 site=src/lib.rs:18:31 self.target()","method outside @src/lib.rs:21:1 site=src/lib.rs:22:18 p.target()"],"ms":1}
+Q {"id":"q4","api":"def","at":"src/lib.rs:18 target","node":"src/lib.rs:18:36 <field_identifier>","ans":["src/lib.rs:17:8 kind=local name=src/lib.rs:17:8 target export=null | target"],"ms":0}
+Q {"id":"q5","api":"def","at":"src/lib.rs:22 target","node":"src/lib.rs:22:7 <field_identifier>","ans":["src/lib.rs:10:8 kind=local name=src/lib.rs:10:8 target export=null | target"],"ms":0}
+Q {"id":"q6","api":"def","at":"src/lib.rs:22 target","node":"src/lib.rs:22:20 <field_identifier>","ans":["src/lib.rs:17:8 kind=local name=src/lib.rs:17:8 target export=null | target"],"ms":0}
+TIMING {"queriesMs":2994,"entryMs":0,"totalMs":2994}
+Done
+# WALL 3.023595219 s  EXIT 0

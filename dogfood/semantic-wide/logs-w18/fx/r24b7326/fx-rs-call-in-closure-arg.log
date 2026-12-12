@@ -1,0 +1,15 @@
+# 2026-12-12T05:10:20Z codemod 2.2.0 target=/home/user/wide/targets/fx/rs-call-in-closure-arg commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/rs-call-in-closure-arg --param spec=@specs/fx-rs-call-in-closure-arg.json --no-interactive --allow-dirty --disable-analytics
+Run ee27cb48-bad2-4ac8-817e-fb5ca00ff357
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (3.1s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:6 t1","node":"src/lib.rs:6:8 <identifier>","fn":"src/lib.rs:6:5 t1","count":1,"ans":["method |k| this.t1() @src/lib.rs:16:13 site=src/lib.rs:16:17 this.t1()"],"ms":2496}
+Q {"id":"q2","api":"callers","at":"src/lib.rs:7 t2","node":"src/lib.rs:7:8 <identifier>","fn":"src/lib.rs:7:5 t2","count":1,"ans":["method |_| self.as_mut().t2() @src/lib.rs:18:25 site=src/lib.rs:18:29 self.as_mut().t2()"],"ms":1}
+Q {"id":"q3","api":"callers","at":"src/lib.rs:8 t3","node":"src/lib.rs:8:8 <identifier>","fn":"src/lib.rs:8:5 t3","count":1,"ans":["method |k| this.t3() @src/lib.rs:25:17 site=src/lib.rs:25:21 this.t3()"],"ms":0}
+Q {"id":"q4","api":"callers","at":"src/lib.rs:9 t4","node":"src/lib.rs:9:8 <identifier>","fn":"src/lib.rs:9:5 t4","count":1,"ans":["method |k: u32| self.as_mut().t4() @src/lib.rs:31:17 site=src/lib.rs:31:26 self.as_mut().t4()"],"ms":0}
+Q {"id":"q5","api":"def","at":"src/lib.rs:16 t1","node":"src/lib.rs:16:22 <field_identifier>","ans":["src/lib.rs:6:8 kind=local name=src/lib.rs:6:8 t1 export=null | t1"],"ms":1}
+Q {"id":"q6","api":"def","at":"src/lib.rs:25 t3","node":"src/lib.rs:25:26 <field_identifier>","ans":["src/lib.rs:8:8 kind=local name=src/lib.rs:8:8 t3 export=null | t3"],"ms":0}
+TIMING {"queriesMs":3080,"entryMs":0,"totalMs":3080}
+Done
+# WALL 3.108121597 s  EXIT 0

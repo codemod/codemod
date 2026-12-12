@@ -1,0 +1,8 @@
+{"lang":"rust","queries":[
+ {"id":"q1","api":"callers","file":"src/lib.rs","line":6,"name":"t1"},
+ {"id":"q2","api":"callers","file":"src/lib.rs","line":7,"name":"t2"},
+ {"id":"q3","api":"callers","file":"src/lib.rs","line":8,"name":"t3"},
+ {"id":"q4","api":"callers","file":"src/lib.rs","line":9,"name":"t4"},
+ {"id":"q5","api":"def","file":"src/lib.rs","line":16,"name":"t1"},
+ {"id":"q6","api":"def","file":"src/lib.rs","line":25,"name":"t3"}
+]}

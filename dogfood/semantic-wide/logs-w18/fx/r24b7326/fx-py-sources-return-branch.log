@@ -1,0 +1,12 @@
+# 2026-12-12T05:02:12Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-sources-return-branch commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-sources-return-branch --param spec=@specs/fx-py-sources-return-branch.json --no-interactive --allow-dirty --disable-analytics
+Run 0b2ee636-20be-4e40-8d77-6fdbfefbda62
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"sources","at":"m.py:11 g","node":"m.py:11:16 <identifier>","ans":["variable/read name=g m.py:7:9 g","variable/read name=g m.py:10:9 g"],"ms":0}
+Q {"id":"q2","api":"sources","at":"m.py:19 g","node":"m.py:19:16 <identifier>","ans":["variable/read name=g m.py:15:5 g","variable/read name=g m.py:17:9 g"],"ms":0}
+Q {"id":"q3","api":"sources","at":"m.py:29 g","node":"m.py:29:13 <identifier>","ans":["variable/read name=g m.py:25:13 g","variable/read name=g m.py:28:13 g"],"ms":0}
+Q {"id":"q4","api":"sources","at":"m.py:39 g","node":"m.py:39:16 <identifier>","ans":["variable/read name=g m.py:35:9 g","variable/read name=g m.py:38:9 g"],"ms":0}
+TIMING {"queriesMs":60,"entryMs":0,"totalMs":60}
+Done
+# WALL .076282272 s  EXIT 0

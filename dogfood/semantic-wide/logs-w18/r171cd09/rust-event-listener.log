@@ -1,0 +1,73 @@
+# 2026-12-12T05:17:57Z codemod 2.2.0 target=/home/user/wide/targets/event-listener commit=77004ac77dcef7884bf71a99c276a50f83a7fa4e
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/event-listener --param spec=@specs/rust-event-listener.json --no-interactive --allow-dirty --disable-analytics
+Run 0897e6f3-3e24-42f2-827f-27c85a4a0cd9
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (23.6s)
+Q {"id":"q1","api":"sources","at":"src/intrusive.rs:386 n","node":"src/intrusive.rs:386:26 <identifier>","ans":["variable/read name=n src/intrusive.rs:348:17 n"],"ms":19783}
+Q {"id":"q10","api":"sources","at":"src/intrusive.rs:398 notified","node":"src/intrusive.rs:398:16 <identifier>","ans":["variable/read name=notified src/intrusive.rs:392:9 notified"],"ms":1}
+Q {"id":"q2","api":"callers","at":"src/intrusive.rs:390 update_notified","node":"src/intrusive.rs:390:4 <identifier>","fn":"src/intrusive.rs:390:1 update_notified","count":2,"ans":["direct drop @src/intrusive.rs:132:13 site=src/intrusive.rs:133:17 update_notified(&self.inner.notified, &self.lock)","direct drop @src/intrusive.rs:152:13 site=src/intrusive.rs:153:17 update_notified(&self.inner.notified, self.list)"],"ms":244}
+Q {"id":"q3","api":"callers","at":"src/lib.rs:1125 wait_with_parker","node":"src/lib.rs:1125:8 <identifier>","fn":"src/lib.rs:1125:5 wait_with_parker","count":2,"ans":["method |(parker, unparker)| this.wait_with_parker(deadline, parker, unparker. @src/lib.rs:1112:17 site=src/lib.rs:1112:38 this.wait_with_parker(deadline, parker, unparker.as_task_ref())","method |_| { // If the pair isn't accessible, we may be being called in a des @src/lib.rs:1114:29 site=src/lib.rs:1118:17 self.as_mut() .wait_with_parker(deadline, &parker, TaskRef::Unparker(&"],"ms":20024}
+Q {"id":"q4","api":"callees","at":"src/intrusive.rs:347 notify","node":"src/intrusive.rs:347:8 <identifier>","fn":"src/intrusive.rs:347:5 notify","count":22,"ans":["direct new @src/notify.rs:618:9 site=src/intrusive.rs:348:34 Internal::new()","type count @src/notify.rs:257:5 site=src/intrusive.rs:348:21 notify.count(Internal::new())","type count @src/notify.rs:198:5 site=src/intrusive.rs:348:21 notify.count(Internal::new())","type count @src/notify.rs:118:5 site=src/intrusive.rs:348:21 notify.count(Internal::new())","type count @src/notify.rs:300:5 site=src/intrusive.rs:348:21 notify.count(Internal::new())","type count @src/notify.rs:153:5 site=src/intrusive.rs:348:21 notify.count(Internal::new())","type count @src/notify.rs:85:5 site=src/intrusive.rs:348:21 notify.count(Internal::new())","direct new @src/notify.rs:618:9 site=src/intrusive.rs:349:50 Internal::new()","type is_additional @src/notify.rs:249:5 site=src/intrusive.rs:349:29 notify.is_additional(Internal::new())","type is_additional @src/notify.rs:190:5 site=src/intrusive.rs:349:29 notify.is_additional(Internal::new())","type is_additional @src/notify.rs:110:5 site=src/intrusive.rs:349:29 notify.is_additional(Internal::new())","type is_additional @src/notify.rs:292:5 site=src/intrusive.rs:349:29 notify.is_additional(Internal::new())","type is_additional @src/notify.rs:145:5 site=src/intrusive.rs:349:29 notify.is_additional(Internal::new())","type is_additional @src/notify.rs:77:5 site=src/intrusive.rs:349:29 notify.is_additional(Internal::new())","direct new @src/notify.rs:618:9 site=src/intrusive.rs:372:47 Internal::new()","type next_tag @src/notify.rs:261:5 site=src/intrusive.rs:372:31 notify.next_tag(Internal::new())","type next_tag @src/notify.rs:202:5 site=src/intrusive.rs:372:31 notify.next_tag(Internal::new())","type next_tag @src/notify.rs:122:5 site=src/intrusive.rs:372:31 notify.next_tag(Internal::new())","type next_tag @src/notify.rs:304:5 site=src/intrusive.rs:372:31 notify.next_tag(Internal::new())","type next_tag @src/notify.rs:157:5 site=src/intrusive.rs:372:31 notify.next_tag(Internal::new())","type next_tag @src/notify.rs:89:5 site=src/intrusive.rs:372:31 notify.next_tag(Internal::new())","method wake @src/lib.rs:1305:5 site=src/intrusive.rs:377:25 task.wake()"],"ms":7}
+Q {"id":"q5","api":"callers","at":"src/intrusive.rs:79 try_total_listeners","node":"src/intrusive.rs:79:19 <identifier>","fn":"src/intrusive.rs:79:5 try_total_listeners","count":4,"ans":["method insert @src/intrusive.rs:513:5 site=src/intrusive.rs:522:31 try_total_listeners","method insert @src/intrusive.rs:513:5 site=src/intrusive.rs:526:31 try_total_listeners","method insert @src/intrusive.rs:513:5 site=src/intrusive.rs:530:31 try_total_listeners","method fmt @src/lib.rs:190:5 site=src/lib.rs:194:41 inner.list.try_total_listeners()"],"ms":1}
+Q {"id":"q6","api":"def","at":"src/intrusive.rs:372 next_tag","node":"src/intrusive.rs:372:38 <field_identifier>","ans":["src/notify.rs:31:8 kind=external name=src/notify.rs:31:8 next_tag export=null | next_tag"],"ms":4}
+Q {"id":"q7","api":"refs","at":"src/intrusive.rs:349 is_additional","node":"src/intrusive.rs:349:13 <identifier>","count":2,"ans":["src/intrusive.rs:351:13 is_additional","src/intrusive.rs:374:37 is_additional"],"ms":1}
+Q {"id":"q8","api":"callers","at":"src/intrusive.rs:225 notify","node":"src/intrusive.rs:225:19 <identifier>","fn":"src/intrusive.rs:225:5 notify","count":2,"ans":["method drop_non_notified @src/intrusive.rs:534:5 site=src/intrusive.rs:544:9 inner.notify(GenericNotify::new(1, false, || ()))","method notify @src/lib.rs:448:5 site=src/lib.rs:455:9 inner.notify(notify)"],"ms":1}
+Q {"id":"q9","api":"def","at":"src/lib.rs:1105 parker_and_task","node":"src/lib.rs:1105:45 <identifier>","ans":["src/lib.rs:1097:12 kind=local name=src/lib.rs:1097:12 parker_and_task export=null | parker_and_task"],"ms":4}
+▸ entry points
+✓ entry points (24.4s)
+ENTRY {"size":50,"byKind":{"trait-impl":16,"main":1,"test":11,"export":22},"ms":20749}
+E examples/mutex.rs:121 deref trait-impl:Deref::deref for MutexGuard
+E examples/mutex.rs:127 deref_mut trait-impl:DerefMut::deref_mut for MutexGuard
+E examples/mutex.rs:133 drop trait-impl:Drop::drop for MutexGuard
+E examples/mutex.rs:181 main main:mutex main
+E src/intrusive.rs:120 deref trait-impl:Deref::deref for ListLock
+E src/intrusive.rs:126 deref_mut trait-impl:DerefMut::deref_mut for ListLock
+E src/intrusive.rs:132 drop trait-impl:Drop::drop for ListLock
+E src/intrusive.rs:513 insert test:event_listener::sys::tests::insert
+E src/intrusive.rs:534 drop_non_notified test:event_listener::sys::tests::drop_non_notified
+E src/lib.rs:190 fmt trait-impl:Debug::fmt for Event
+E src/lib.rs:219 default trait-impl:Default::default for Event
+E src/lib.rs:239 with_tag export:event_listener::Event::with_tag
+E src/lib.rs:267 is_notified export:event_listener::Event::is_notified
+E src/lib.rs:306 listen export:event_listener::Event::listen
+E src/lib.rs:448 notify export:event_listener::Event::notify
+E src/lib.rs:538 total_listeners export:event_listener::Event::total_listeners
+E src/lib.rs:559 new export:event_listener::Event::new
+E src/lib.rs:621 notify_relaxed export:event_listener::Event::notify_relaxed
+E src/lib.rs:670 notify_additional export:event_listener::Event::notify_additional
+E src/lib.rs:724 notify_additional_relaxed export:event_listener::Event::notify_additional_relaxed
+E src/lib.rs:731 drop trait-impl:Drop::drop for Event
+E src/lib.rs:765 wait export:event_listener::Listener::wait
+E src/lib.rs:784 wait_timeout export:event_listener::Listener::wait_timeout
+E src/lib.rs:803 wait_deadline export:event_listener::Listener::wait_deadline
+E src/lib.rs:824 discard export:event_listener::Listener::discard
+E src/lib.rs:838 listens_to export:event_listener::Listener::listens_to
+E src/lib.rs:853 same_event export:event_listener::Listener::same_event
+E src/lib.rs:931 fmt trait-impl:Debug::fmt for EventListener
+E src/lib.rs:1230 fmt trait-impl:Debug::fmt for State
+E src/lib.rs:1317 eq trait-impl:PartialEq::eq for Task
+E src/lib.rs:1492 fmt trait-impl:Debug::fmt for StackSlot
+E src/lib.rs:1506 new export:event_listener::__private::StackSlot::new
+E src/lib.rs:1519 listen export:event_listener::__private::StackSlot::listen
+E src/lib.rs:1540 fmt trait-impl:Debug::fmt for StackListener
+E src/notify.rs:217 fmt trait-impl:Debug::fmt for TagWith
+E src/notify.rs:221 fmt trait-impl:Debug::fmt for Ellipses
+E src/notify.rs:387 into_notification export:event_listener::IntoNotification::into_notification
+E src/notify.rs:424 additional export:event_listener::IntoNotification::additional
+E src/notify.rs:464 relaxed export:event_listener::IntoNotification::relaxed
+E src/notify.rs:503 tag export:event_listener::IntoNotification::tag
+E src/notify.rs:539 tag_with export:event_listener::IntoNotification::tag_with
+E tests/notify.rs:20 notify test:notify::notify
+E tests/notify.rs:40 notify_additional test:notify::notify_additional
+E tests/notify.rs:57 notify_one test:notify::notify_one
+E tests/notify.rs:75 notify_all test:notify::notify_all
+E tests/notify.rs:90 drop_notified test:notify::drop_notified
+E tests/notify.rs:104 drop_notified2 test:notify::drop_notified2
+E tests/notify.rs:118 drop_notified_additional test:notify::drop_notified_additional
+E tests/notify.rs:135 drop_non_notified test:notify::drop_non_notified
+E tests/notify.rs:149 notify_all_fair test:notify::notify_all_fair
+TIMING {"queriesMs":23606,"entryMs":24369,"totalMs":47975}
+Done
+# WALL 48.170598167 s  EXIT 0
