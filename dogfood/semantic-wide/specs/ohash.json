@@ -1,0 +1,12 @@
+{"lang":"typescript","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"src/hash.ts","line":12,"name":"hash"},
+ {"id":"q2","api":"callers","file":"src/serialize.ts","line":109,"name":"serialize"},
+ {"id":"q3","api":"callers","file":"src/serialize.ts","line":60,"name":"compareStrings"},
+ {"id":"q4","api":"sources","file":"src/serialize.ts","line":212,"name":"content"},
+ {"id":"q5","api":"callers","file":"src/serialize.ts","line":203,"name":"$object"},
+ {"id":"q6","api":"callees","file":"src/serialize.ts","line":188,"name":"serializeObjectEntries"},
+ {"id":"q7","api":"sources","file":"src/serialize.ts","line":87,"name":"tieBreaker"},
+ {"id":"q8","api":"def","file":"src/hash.ts","line":13,"name":"digest"},
+ {"id":"q9","api":"callers","file":"src/utils/is-equal.ts","line":8,"name":"isEqual"},
+ {"id":"q10","api":"callers","file":"src/serialize.ts","line":176,"name":"serializeBuiltInType"}
+]}

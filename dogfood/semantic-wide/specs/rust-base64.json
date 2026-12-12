@@ -1,0 +1,12 @@
+{"lang":"rust","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"src/encode.rs","line":68,"name":"encode_with_padding"},
+ {"id":"q2","api":"callers","file":"src/encode.rs","line":136,"name":"add_padding"},
+ {"id":"q3","api":"callees","file":"src/encode.rs","line":68,"name":"encode_with_padding"},
+ {"id":"q4","api":"def","file":"src/engine/mod.rs","line":158,"name":"encode_with_padding"},
+ {"id":"q5","api":"def","file":"src/engine/mod.rs","line":153,"name":"encoded_len"},
+ {"id":"q6","api":"sources","file":"src/encode.rs","line":89,"name":"padding_bytes"},
+ {"id":"q7","api":"sources","file":"src/chunked_encoder.rs","line":42,"name":"len"},
+ {"id":"q8","api":"callers","file":"src/engine/mod.rs","line":149,"name":"inner"},
+ {"id":"q9","api":"callers","file":"src/chunked_encoder.rs","line":24,"name":"new"},
+ {"id":"q10","api":"callees","file":"src/chunked_encoder.rs","line":28,"name":"encode"}
+]}

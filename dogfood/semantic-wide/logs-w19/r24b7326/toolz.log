@@ -1,0 +1,22 @@
+# 2026-12-12T08:55:36Z codemod 2.2.0 target=/home/user/wide/targets/toolz commit=451af60dec590a6010e2babdbf391ea8f815122f
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/toolz --param spec=@specs/toolz.json --no-interactive --allow-dirty --disable-analytics
+Run 347b9508-9c26-4040-bc1d-49131d2e45f6
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.4s)
+Q {"id":"q1","api":"sources","at":"toolz/functoolz.py:456 key","node":"toolz/functoolz.py:456:13 <identifier>","ans":["parameter/read/boundary name=key i=2 toolz/functoolz.py:394:31 key"],"ms":2}
+Q {"id":"q10","api":"sources","at":"toolz/itertoolz.py:197 key2","node":"toolz/itertoolz.py:197:12 <identifier>","ans":["variable/read name=key2 toolz/itertoolz.py:193:5 key2"],"ms":1}
+Q {"id":"q2","api":"sources","at":"toolz/functoolz.py:322 sigspec","node":"toolz/functoolz.py:322:48 <identifier>","ans":["variable/read name=sigspec toolz/functoolz.py:317:13 sigspec","variable/read name=sigspec toolz/functoolz.py:320:13 sigspec"],"ms":2}
+Q {"id":"q3","api":"callers","at":"toolz/functoolz.py:311 _should_curry","node":"toolz/functoolz.py:311:9 <identifier>","fn":"toolz/functoolz.py:311:5 _should_curry","count":1,"ans":["method __call__ @toolz/functoolz.py:303:5 site=toolz/functoolz.py:307:16 self._should_curry(args, kwargs, exc)"],"ms":44}
+Q {"id":"q4","api":"callees","at":"toolz/functoolz.py:311 _should_curry","node":"toolz/functoolz.py:311:9 <identifier>","fn":"toolz/functoolz.py:311:5 _should_curry","count":9,"ans":["callback keywords @toolz/functoolz.py:278:5 site=toolz/functoolz.py:315:22 dict(self.keywords, **kwargs)","callback func @toolz/functoolz.py:232:5 site=toolz/functoolz.py:317:39 _sigs.signature_or_spec(func)","direct has_varargs @toolz/functoolz.py:968:1 site=toolz/functoolz.py:318:38 has_varargs(func, sigspec)","callback func @toolz/functoolz.py:232:5 site=toolz/functoolz.py:318:38 has_varargs(func, sigspec)","direct is_partial_args @toolz/functoolz.py:997:1 site=toolz/functoolz.py:322:12 is_partial_args(func, args, kwargs, sigspec)","callback func @toolz/functoolz.py:232:5 site=toolz/functoolz.py:322:12 is_partial_args(func, args, kwargs, sigspec)","direct is_valid_args @toolz/functoolz.py:985:1 site=toolz/functoolz.py:330:18 is_valid_args(func, args, kwargs, sigspec)","callback func @toolz/functoolz.py:232:5 site=toolz/functoolz.py:330:18 is_valid_args(func, args, kwargs, sigspec)","method signature_or_spec @toolz/_signatures.py:620:1 site=toolz/functoolz.py:317:39 _sigs.signature_or_spec(func)"],"ms":9}
+Q {"id":"q5","api":"sources","at":"toolz/functoolz.py:322 args","node":"toolz/functoolz.py:322:34 <identifier>","ans":["variable/read name=args toolz/functoolz.py:313:9 args"],"ms":1}
+Q {"id":"q6","api":"sources","at":"toolz/functoolz.py:322 kwargs","node":"toolz/functoolz.py:322:40 <identifier>","ans":["parameter/read/boundary name=kwargs i=2 toolz/functoolz.py:311:35 kwargs","variable/read name=kwargs toolz/functoolz.py:315:13 kwargs"],"ms":2}
+Q {"id":"q7","api":"def","at":"toolz/functoolz.py:318 has_varargs","node":"toolz/functoolz.py:318:38 <identifier>","ans":["toolz/functoolz.py:968:5 kind=local name=toolz/functoolz.py:968:5 has_varargs export=null | has_varargs"],"ms":64}
+Q {"id":"q8","api":"def","at":"toolz/functoolz.py:969 _check_sigspec","node":"toolz/functoolz.py:969:19 <identifier>","ans":["toolz/functoolz.py:917:5 kind=local name=toolz/functoolz.py:917:5 _check_sigspec export=null | _check_sigspec"],"ms":7}
+Q {"id":"q9","api":"callers","at":"toolz/itertoolz.py:175 _merge_sorted_binary_key","node":"toolz/itertoolz.py:175:5 <identifier>","fn":"toolz/itertoolz.py:175:1 _merge_sorted_binary_key","count":3,"ans":["direct merge_sorted @toolz/itertoolz.py:107:1 site=toolz/itertoolz.py:132:16 _merge_sorted_binary_key(seqs, key)","direct _merge_sorted_binary_key @toolz/itertoolz.py:175:1 site=toolz/itertoolz.py:181:16 _merge_sorted_binary_key(L1, key)","direct _merge_sorted_binary_key @toolz/itertoolz.py:175:1 site=toolz/itertoolz.py:186:16 _merge_sorted_binary_key(L2, key)"],"ms":51}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":28}
+TIMING {"queriesMs":393,"entryMs":37,"totalMs":430}
+Done
+# WALL .481188130 s  EXIT 0

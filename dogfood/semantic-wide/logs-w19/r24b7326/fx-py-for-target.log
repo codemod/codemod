@@ -1,0 +1,10 @@
+# 2026-12-12T08:55:37Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-for-target commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-for-target --param spec=@specs/fx-py-for-target.json --no-interactive --allow-dirty --disable-analytics
+Run 2a9bc072-622b-4aa0-bfaa-12d096e8a2fa
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"sources","at":"app.py:5 attribute","node":"app.py:5:12 <identifier>","ans":["variable/read name=attribute app.py:2:5 attribute"],"ms":0}
+Q {"id":"q2","api":"sources","at":"app.py:12 attribute","node":"app.py:12:12 <identifier>","ans":["variable/read name=attribute app.py:9:5 attribute"],"ms":1}
+TIMING {"queriesMs":30,"entryMs":0,"totalMs":30}
+Done
+# WALL .049643496 s  EXIT 0

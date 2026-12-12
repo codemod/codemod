@@ -1,0 +1,12 @@
+{"lang":"rust","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"src/memchr.rs","line":504,"name":"memchr_raw"},
+ {"id":"q2","api":"callers","file":"src/memchr.rs","line":730,"name":"count_raw"},
+ {"id":"q3","api":"def","file":"src/memchr.rs","line":515,"name":"memchr_raw"},
+ {"id":"q4","api":"callers","file":"src/memchr.rs","line":300,"name":"new"},
+ {"id":"q5","api":"def","file":"src/memchr.rs","line":31,"name":"search_slice_with_raw"},
+ {"id":"q6","api":"sources","file":"src/arch/generic/memchr.rs","line":1162,"name":"ptr"},
+ {"id":"q7","api":"callers","file":"src/arch/all/rabinkarp.rs","line":330,"name":"roll"},
+ {"id":"q8","api":"callers","file":"src/arch/all/rabinkarp.rs","line":362,"name":"is_equal_raw"},
+ {"id":"q9","api":"sources","file":"src/arch/all/rabinkarp.rs","line":166,"name":"cur"},
+ {"id":"q10","api":"callers","file":"src/arch/all/rabinkarp.rs","line":300,"name":"forward"}
+]}

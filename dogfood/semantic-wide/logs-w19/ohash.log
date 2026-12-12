@@ -1,0 +1,28 @@
+# 2026-12-12T08:36:40Z codemod 2.2.2 target=/home/user/wide/targets/ohash commit=764b0a3203308956ef07597612af5ad59f36c791
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/ohash --param spec=@specs/ohash.json --no-interactive --allow-dirty --disable-analytics
+Run ee3f54e0-ef62-4942-bad4-e4be20f2af62
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"src/hash.ts:12 hash","node":"src/hash.ts:12:17 <identifier>","fn":"src/hash.ts:12:8 hash","count":1,"ans":["direct () => { const obj = { foo: \"bar\" }; expect(hash(obj)).toMatchInlineSna @test/hash.test.ts:5:14 site=test/hash.test.ts:7:12 hash(obj)"],"ms":14}
+Q {"id":"q10","api":"callers","at":"src/serialize.ts:176 serializeBuiltInType","node":"src/serialize.ts:176:5 <property_identifier>","fn":"src/serialize.ts:176:5 serializeBuiltInType","count":2,"ans":["method serializeObject @src/serialize.ts:132:5 site=src/serialize.ts:136:16 this.serializeBuiltInType( objString.length < 10 /* '[object a]'.lengt","method serializeObject @src/serialize.ts:132:5 site=src/serialize.ts:152:16 this.serializeBuiltInType(objName, object)"],"ms":1}
+Q {"id":"q2","api":"callers","at":"src/serialize.ts:109 serialize","node":"src/serialize.ts:109:5 <property_identifier>","fn":"src/serialize.ts:109:5 serialize","count":8,"ans":["method serialize @src/serialize.ts:26:8 site=src/serialize.ts:30:10 new Serializer().serialize(input)","method compare @src/serialize.ts:94:5 site=src/serialize.ts:106:29 this.serialize(a, true)","method compare @src/serialize.ts:94:5 site=src/serialize.ts:106:54 this.serialize(b, true)","method serializeObject @src/serialize.ts:132:5 site=src/serialize.ts:160:19 this.serialize(json)","method serializeObject @src/serialize.ts:132:5 site=src/serialize.ts:168:30 this.serialize(object[key])","method serializeObjectEntries @src/serialize.ts:188:5 site=src/serialize.ts:195:23 this.serialize(key, true)","method serializeObjectEntries @src/serialize.ts:188:5 site=src/serialize.ts:195:52 this.serialize(value)","method $Array @src/serialize.ts:225:5 site=src/serialize.ts:228:20 this.serialize(arr[i])"],"ms":13}
+Q {"id":"q3","api":"callers","at":"src/serialize.ts:60 compareStrings","node":"src/serialize.ts:60:10 <identifier>","fn":"src/serialize.ts:60:1 compareStrings","count":3,"ans":["direct compare @src/serialize.ts:94:5 site=src/serialize.ts:99:16 compareStrings(a, b)","direct compare @src/serialize.ts:94:5 site=src/serialize.ts:106:14 compareStrings(this.serialize(a, true), this.serialize(b, true))","callback serializeObject @src/serialize.ts:132:5 site=src/serialize.ts:164:20 Object.keys(object).sort(compareStrings)"],"ms":1}
+Q {"id":"q4","api":"sources","at":"src/serialize.ts:212 content","node":"src/serialize.ts:212:14 <identifier>","ans":["variable/read name=content src/serialize.ts:204:11 content"],"ms":0}
+Q {"id":"q5","api":"callers","at":"src/serialize.ts:203 $object","node":"src/serialize.ts:203:5 <property_identifier>","fn":"src/serialize.ts:203:5 $object","count":2,"ans":["method serialize @src/serialize.ts:109:5 site=src/serialize.ts:122:18 this.$object(value)","method serializeObject @src/serialize.ts:132:5 site=src/serialize.ts:159:15 this.$object(json)"],"ms":1}
+Q {"id":"q6","api":"callees","at":"src/serialize.ts:188 serializeObjectEntries","node":"src/serialize.ts:188:5 <property_identifier>","fn":"src/serialize.ts:188:5 serializeObjectEntries","count":3,"ans":["callback (a, b) => this.compare(a[0], b[0]) @src/serialize.ts:189:54 site=src/serialize.ts:189:29 Array.from(entries).sort((a, b) => this.compare(a[0], b[0]), )","method serialize @src/serialize.ts:109:5 site=src/serialize.ts:195:23 this.serialize(key, true)","method serialize @src/serialize.ts:109:5 site=src/serialize.ts:195:52 this.serialize(value)"],"ms":0}
+Q {"id":"q7","api":"sources","at":"src/serialize.ts:87 tieBreaker","node":"src/serialize.ts:87:10 <identifier>","ans":["variable/read name=tieBreaker src/serialize.ts:65:7 tieBreaker"],"ms":0}
+Q {"id":"q8","api":"def","at":"src/hash.ts:13 digest","node":"src/hash.ts:13:10 <identifier>","ans":["src/hash.ts:2:10 kind=local name=src/hash.ts:2:10 digest export=null | digest"],"ms":0}
+Q {"id":"q9","api":"callers","at":"src/utils/is-equal.ts:8 isEqual","node":"src/utils/is-equal.ts:8:17 <identifier>","fn":"src/utils/is-equal.ts:8:8 isEqual","count":1,"ans":["direct () => { expect(isEqual(obj1, obj2)).toBe(equals); } @test/utils.test.ts:16:36 site=test/utils.test.ts:17:14 isEqual(obj1, obj2)"],"ms":12}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":6,"byKind":{"export":7},"ms":9}
+E src/crypto/js/index.ts:257 digest export:ohash/crypto#digest
+E src/crypto/node/index.ts:18 digest export:ohash/crypto#digest
+E src/hash.ts:12 hash export:ohash#hash
+E src/serialize.ts:26 serialize export:ohash#serialize
+E src/utils/diff.ts:22 diff export:ohash/utils#diff
+E src/utils/is-equal.ts:8 isEqual export:ohash#isEqual,export:ohash/utils#isEqual
+TIMING {"queriesMs":69,"entryMs":15,"totalMs":84}
+Done
+# WALL .099977760 s  EXIT 0

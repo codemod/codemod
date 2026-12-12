@@ -1,0 +1,3 @@
+memchr-r24 13601 84.2
+memchr-r666 6348 324.7
+ALLDONE

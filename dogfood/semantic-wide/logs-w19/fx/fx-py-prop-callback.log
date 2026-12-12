@@ -1,0 +1,10 @@
+# 2026-12-12T08:34:23Z codemod 2.2.2 target=/home/user/wide/targets/fx/py-prop-callback commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-prop-callback --param spec=@specs/fx-py-prop-callback.json --no-interactive --allow-dirty --disable-analytics
+Run 17b51315-88c9-4ad7-9513-f958e53b1b7b
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callees","at":"app.py:10 run","node":"app.py:10:9 <identifier>","fn":"app.py:10:5 run","count":2,"ans":["direct apply @app.py:1:1 site=app.py:12:16 apply(f, x)","getter fn @app.py:7:5 site=app.py:11:13 self.fn"],"ms":0}
+Q {"id":"q2","api":"callees","at":"app.py:14 run2","node":"app.py:14:9 <identifier>","fn":"app.py:14:5 run2","count":2,"ans":["direct apply @app.py:1:1 site=app.py:16:16 apply(fn, x)","getter fn @app.py:7:5 site=app.py:15:14 self.fn"],"ms":0}
+TIMING {"queriesMs":37,"entryMs":0,"totalMs":37}
+Done
+# WALL .056017495 s  EXIT 0

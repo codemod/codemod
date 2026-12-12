@@ -1,0 +1,12 @@
+{"lang":"typescript","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"src/_path.ts","line":90,"name":"cwd"},
+ {"id":"q2","api":"callers","file":"src/_path.ts","line":148,"name":"normalizeString"},
+ {"id":"q3","api":"def","file":"src/_path.ts","line":34,"name":"normalizeWindowsPath"},
+ {"id":"q4","api":"sources","file":"src/_path.ts","line":138,"name":"resolvedPath"},
+ {"id":"q5","api":"sources","file":"src/_path.ts","line":134,"name":"resolvedAbsolute"},
+ {"id":"q6","api":"sources","file":"src/_path.ts","line":63,"name":"path"},
+ {"id":"q7","api":"callees","file":"src/_path.ts","line":66,"name":"join"},
+ {"id":"q8","api":"def","file":"src/_path.ts","line":313,"name":"matchGlob"},
+ {"id":"q9","api":"sources","file":"src/_path.ts","line":130,"name":"resolvedUNC"},
+ {"id":"q10","api":"def","file":"src/index.ts","line":27,"name":"posix","nth":1}
+]}

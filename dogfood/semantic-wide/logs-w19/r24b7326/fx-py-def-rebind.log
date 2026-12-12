@@ -1,0 +1,10 @@
+# 2026-12-12T08:55:37Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-def-rebind commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-def-rebind --param spec=@specs/fx-py-def-rebind.json --no-interactive --allow-dirty --disable-analytics
+Run 11c969d0-b38e-43e9-af8d-e33282dd238e
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"sources","at":"app.py:5 key","node":"app.py:5:12 <identifier>","ans":["parameter/read/boundary name=key i=0 app.py:1:9 key"],"ms":0}
+Q {"id":"q2","api":"sources","at":"app.py:12 helper","node":"app.py:12:12 <identifier>","ans":["variable/read name=helper app.py:11:5 helper"],"ms":0}
+TIMING {"queriesMs":29,"entryMs":0,"totalMs":29}
+Done
+# WALL .050222976 s  EXIT 0

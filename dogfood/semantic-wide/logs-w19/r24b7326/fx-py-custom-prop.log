@@ -1,0 +1,9 @@
+# 2026-12-12T08:55:37Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-custom-prop commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-custom-prop --param spec=@specs/fx-py-custom-prop.json --no-interactive --allow-dirty --disable-analytics
+Run 37d6915e-ea12-4ecf-83cd-a2f40d821afd
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callees","at":"app.py:18 run","node":"app.py:18:9 <identifier>","fn":"app.py:18:5 run","count":2,"ans":["direct apply @app.py:9:1 site=app.py:20:16 apply(fn, x)","callback fn @app.py:15:5 site=app.py:20:16 apply(fn, x)"],"ms":0}
+TIMING {"queriesMs":31,"entryMs":0,"totalMs":31}
+Done
+# WALL .053382675 s  EXIT 0

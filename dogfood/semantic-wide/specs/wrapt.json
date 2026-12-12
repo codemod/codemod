@@ -1,0 +1,12 @@
+{"lang":"python","entry":true,"queries":[
+ {"id":"q1","api":"sources","file":"src/wrapt/patches.py","line":120,"name":"original"},
+ {"id":"q2","api":"sources","file":"src/wrapt/patches.py","line":120,"name":"parent"},
+ {"id":"q3","api":"sources","file":"src/wrapt/patches.py","line":80,"name":"target"},
+ {"id":"q4","api":"sources","file":"src/wrapt/patches.py","line":120,"name":"attribute"},
+ {"id":"q5","api":"callers","file":"src/wrapt/patches.py","line":98,"name":"lookup_attribute"},
+ {"id":"q6","api":"callers","file":"src/wrapt/patches.py","line":171,"name":"apply_patch"},
+ {"id":"q7","api":"sources","file":"src/wrapt/patches.py","line":223,"name":"created"},
+ {"id":"q8","api":"callees","file":"src/wrapt/patches.py","line":180,"name":"wrap_object"},
+ {"id":"q9","api":"def","file":"src/wrapt/decorators.py","line":23,"name":"CallableObjectProxy"},
+ {"id":"q10","api":"callers","file":"src/wrapt/patches.py","line":123,"name":"resolve_owner"}
+]}

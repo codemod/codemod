@@ -1,0 +1,258 @@
+{
+ "cmd": [
+  "/home/user/wide/codemod-24b7326",
+  "workflow",
+  "run",
+  "-w",
+  "src/workflow.ts",
+  "-t",
+  "/home/user/wide/targets/memchr",
+  "--param",
+  "spec={\"lang\": \"rust\", \"entry\": true, \"queries\": [{\"id\": \"q1\", \"api\": \"callers\", \"file\": \"src/memchr.rs\", \"line\": 504, \"name\": \"memchr_raw\"}, {\"id\": \"q2\", \"api\": \"callers\", \"file\": \"src/memchr.rs\", \"line\": 730, \"name\": \"count_raw\"}, {\"id\": \"q3\", \"api\": \"def\", \"file\": \"src/memchr.rs\", \"line\": 515, \"name\": \"memchr_raw\"}, {\"id\": \"q4\", \"api\": \"callers\", \"file\": \"src/memchr.rs\", \"line\": 300, \"name\": \"new\"}, {\"id\": \"q5\", \"api\": \"def\", \"file\": \"src/memchr.rs\", \"line\": 31, \"name\": \"search_slice_with_raw\"}, {\"id\": \"q6\", \"api\": \"sources\", \"file\": \"src/arch/generic/memchr.rs\", \"line\": 1162, \"name\": \"ptr\"}, {\"id\": \"q7\", \"api\": \"callers\", \"file\": \"src/arch/all/rabinkarp.rs\", \"line\": 330, \"name\": \"roll\"}, {\"id\": \"q8\", \"api\": \"callers\", \"file\": \"src/arch/all/rabinkarp.rs\", \"line\": 362, \"name\": \"is_equal_raw\"}, {\"id\": \"q9\", \"api\": \"sources\", \"file\": \"src/arch/all/rabinkarp.rs\", \"line\": 166, \"name\": \"cur\"}, {\"id\": \"q10\", \"api\": \"callers\", \"file\": \"src/arch/all/rabinkarp.rs\", \"line\": 300, \"name\": \"forward\"}]}",
+  "--no-interactive",
+  "--allow-dirty",
+  "--disable-analytics"
+ ],
+ "exit": -9,
+ "wall_s": 84.2,
+ "wait4_maxrss_mb": 13601,
+ "peak_host_sampled_mb": 13589,
+ "peak_tree_sampled_mb": 13589,
+ "peak_by_process_mb": {
+  "/home/user/wide/codemod-24b7326 workflow run": 13589,
+  "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo metadata --format-version": 22,
+  "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo rustc -Z": 16,
+  "/root/.cargo/bin/cargo metadata --format-version": 12,
+  "rustc - --crate-name": 11,
+  "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc --print sysroot": 10,
+  "/root/.cargo/bin/rustup which cargo": 9,
+  "/root/.cargo/bin/cargo rustc -Z": 9,
+  "rustc -O --target": 6,
+  "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc -Z unstable-options": 0,
+  "": 0
+ },
+ "rss_at_output_lines": [
+  [
+   0.01,
+   3,
+   "Run 1eeedfc3-fe0f-4c12-9abf-901bf83e2fc4"
+  ],
+  [
+   0.06,
+   3,
+   "\u25b8 point queries"
+  ]
+ ],
+ "timeline_mb": [
+  [
+   0.0,
+   3,
+   0
+  ],
+  [
+   2.02,
+   412,
+   0
+  ],
+  [
+   4.04,
+   655,
+   0
+  ],
+  [
+   6.05,
+   1613,
+   0
+  ],
+  [
+   8.07,
+   1880,
+   0
+  ],
+  [
+   10.09,
+   2185,
+   0
+  ],
+  [
+   12.1,
+   2420,
+   0
+  ],
+  [
+   14.12,
+   2685,
+   0
+  ],
+  [
+   16.14,
+   2939,
+   0
+  ],
+  [
+   18.16,
+   3187,
+   0
+  ],
+  [
+   20.18,
+   3422,
+   0
+  ],
+  [
+   22.2,
+   3648,
+   0
+  ],
+  [
+   24.22,
+   3951,
+   0
+  ],
+  [
+   26.24,
+   4180,
+   0
+  ],
+  [
+   28.25,
+   4472,
+   0
+  ],
+  [
+   30.27,
+   4747,
+   0
+  ],
+  [
+   32.29,
+   4997,
+   0
+  ],
+  [
+   34.3,
+   5278,
+   0
+  ],
+  [
+   36.32,
+   5504,
+   0
+  ],
+  [
+   38.33,
+   5788,
+   0
+  ],
+  [
+   40.35,
+   6025,
+   0
+  ],
+  [
+   42.37,
+   6298,
+   0
+  ],
+  [
+   44.39,
+   6555,
+   0
+  ],
+  [
+   46.41,
+   6953,
+   50
+  ],
+  [
+   48.43,
+   7403,
+   0
+  ],
+  [
+   50.44,
+   8042,
+   0
+  ],
+  [
+   52.47,
+   9117,
+   0
+  ],
+  [
+   54.49,
+   9932,
+   0
+  ],
+  [
+   56.51,
+   10326,
+   0
+  ],
+  [
+   58.53,
+   10534,
+   0
+  ],
+  [
+   60.55,
+   10752,
+   0
+  ],
+  [
+   62.57,
+   11009,
+   0
+  ],
+  [
+   64.59,
+   11272,
+   0
+  ],
+  [
+   66.6,
+   11591,
+   0
+  ],
+  [
+   68.62,
+   11854,
+   0
+  ],
+  [
+   70.64,
+   12120,
+   0
+  ],
+  [
+   72.66,
+   12324,
+   0
+  ],
+  [
+   74.68,
+   12570,
+   0
+  ],
+  [
+   76.7,
+   12789,
+   0
+  ],
+  [
+   78.71,
+   13022,
+   0
+  ],
+  [
+   80.73,
+   13328,
+   0
+  ],
+  [
+   82.75,
+   13513,
+   0
+  ]
+ ]
+}

@@ -1,0 +1,12 @@
+# 2026-12-12T08:55:37Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-cond-redef commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-cond-redef --param spec=@specs/fx-py-cond-redef.json --no-interactive --allow-dirty --disable-analytics
+Run 4bbf0472-e245-49e3-87d4-aba753b8aa89
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"def","at":"app.py:15 g","node":"app.py:15:12 <identifier>","ans":["app.py:5:5 kind=local name=app.py:5:5 g export=null | g"],"ms":9}
+Q {"id":"q2","api":"callers","at":"app.py:10 g","node":"app.py:10:9 <identifier>","fn":"app.py:10:5 g","count":1,"ans":["direct h @app.py:14:1 site=app.py:15:12 g()"],"ms":1}
+Q {"id":"q3","api":"callers","at":"app.py:5 g","node":"app.py:5:5 <identifier>","fn":"app.py:5:1 g","count":1,"ans":["direct h @app.py:14:1 site=app.py:15:12 g()"],"ms":1}
+TIMING {"queriesMs":40,"entryMs":0,"totalMs":40}
+Done
+# WALL .061144659 s  EXIT 0

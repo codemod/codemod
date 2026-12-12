@@ -1,0 +1,195 @@
+# 2026-12-12T08:53:34Z codemod 2.2.2 target=/home/user/wide/targets/rust-base64 commit=0695a61d83f568f4892ac3036001925a9b5c375b
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/rust-base64 --param spec=@specs/rust-base64.json --no-interactive --allow-dirty --disable-analytics
+Run 15eda25e-575b-43c7-8042-403d28d8baa3
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (51.4s)
+Q {"id":"q1","api":"callers","at":"src/encode.rs:68 encode_with_padding","node":"src/encode.rs:68:15 <identifier>","fn":"src/encode.rs:68:1 encode_with_padding","count":3,"ans":["direct encode_with_padding_random_valid_utf8 @src/encode.rs:392:5 site=src/encode.rs:420:13 encode_with_padding(&input, &mut output[0..encoded_size], &engine, enc","direct inner @src/engine/mod.rs:149:9 site=src/engine/mod.rs:158:13 encode_with_padding(input_bytes, &mut buf[..], engine, encoded_size)","direct inner @src/engine/mod.rs:232:9 site=src/engine/mod.rs:249:13 encode_with_padding(input_bytes, b64_output, engine, encoded_size)"],"ms":50416}
+Q {"id":"q10","api":"callees","at":"src/chunked_encoder.rs:28 encode","node":"src/chunked_encoder.rs:28:12 <identifier>","fn":"src/chunked_encoder.rs:28:5 encode","count":23,"ans":["type write_encoded_bytes @src/chunked_encoder.rs:66:5 site=src/chunked_encoder.rs:42:13 sink.write_encoded_bytes(&buf[..len])","type internal_encode @src/engine/tests.rs:1866:5 site=src/chunked_encoder.rs:34:27 self.engine.internal_encode(chunk, &mut buf)","type config @src/engine/tests.rs:1913:5 site=src/chunked_encoder.rs:35:45 self.engine.config()","type padding @src/engine/tests.rs:1917:5 site=src/chunked_encoder.rs:40:41 self.engine.padding()","type internal_encode @src/engine/naive.rs:48:5 site=src/chunked_encoder.rs:34:27 self.engine.internal_encode(chunk, &mut buf)","type config @src/engine/naive.rs:159:5 site=src/chunked_encoder.rs:35:45 self.engine.config()","type encode_padding @src/engine/naive.rs:201:5 site=src/chunked_encoder.rs:35:45 self.engine.config().encode_padding()","type padding @src/engine/naive.rs:163:5 site=src/chunked_encoder.rs:40:41 self.engine.padding()","type internal_encode @src/engine/simd.rs:555:5 site=src/chunked_encoder.rs:34:27 self.engine.internal_encode(chunk, &mut buf)","type internal_encode @src/engine/simd.rs:700:5 site=src/chunked_encoder.rs:34:27 self.engine.internal_encode(chunk, &mut buf)","type internal_encode @src/engine/simd.rs:777:5 site=src/chunked_encoder.rs:34:27 self.engine.internal_encode(chunk, &mut buf)","type config @src/engine/simd.rs:612:5 site=src/chunked_encoder.rs:35:45 self.engine.config()","type config @src/engine/simd.rs:732:5 site=src/chunked_encoder.rs:35:45 self.engine.config()","type config @src/engine/simd.rs:809:5 site=src/chunked_encoder.rs:35:45 self.engine.config()","type padding @src/engine/simd.rs:616:5 site=src/chunked_encoder.rs:40:41 self.engine.padding()","type padding @src/engine/simd.rs:736:5 site=src/chunked_encoder.rs:40:41 self.engine.padding()","type padding @src/engine/simd.rs:813:5 site=src/chunked_encoder.rs:40:41 self.engine.padding()","type internal_encode @src/engine/general_purpose/mod.rs:85:5 site=src/chunked_encoder.rs:34:27 self.engine.internal_encode(chunk, &mut buf)","type config @src/engine/general_purpose/mod.rs:111:5 site=src/chunked_encoder.rs:35:45 self.engine.config()","type encode_padding @src/engine/general_purpose/mod.rs:409:5 site=src/chunked_encoder.rs:35:45 self.engine.config().encode_padding()","type padding @src/engine/general_purpose/mod.rs:115:5 site=src/chunked_encoder.rs:40:41 self.engine.padding()","direct add_padding @src/encode.rs:136:1 site=src/chunked_encoder.rs:40:24 add_padding(len, self.engine.padding(), &mut buf[len..])","type write_encoded_bytes @src/display.rs:47:5 site=src/chunked_encoder.rs:42:13 sink.write_encoded_bytes(&buf[..len])"],"ms":23}
+Q {"id":"q2","api":"callers","at":"src/encode.rs:136 add_padding","node":"src/encode.rs:136:15 <identifier>","fn":"src/encode.rs:136:1 add_padding","count":8,"ans":["direct encode @src/chunked_encoder.rs:28:5 site=src/chunked_encoder.rs:40:24 add_padding(len, self.engine.padding(), &mut buf[len..])","direct encode_with_padding @src/encode.rs:68:1 site=src/encode.rs:79:9 add_padding( b64_bytes_written, engine.padding(), &mut output[b64_byte","direct add_padding_random_valid_utf8 @src/encode.rs:431:5 site=src/encode.rs:447:33 add_padding(unpadded_output_len, PADDING_SYMBOL, &mut output)","direct rfc_test_vectors_std_alphabet @src/engine/tests.rs:170:1 site=src/engine/tests.rs:228:27 add_padding(encode_len, engine.padding(), &mut encode_buf[encode_len..","direct encode_doesnt_write_extra_bytes @src/engine/tests.rs:307:1 site=src/engine/tests.rs:355:13 add_padding( encoded_len_no_pad, engine.padding(), &mut encode_buf[pre","direct decode_detect_invalid_last_symbol_every_possible_two_symbols @src/engine/tests.rs:601:1 site=src/engine/tests.rs:611:17 add_padding(2, engine.padding(), &mut b64[2..])","direct decode_detect_invalid_last_symbol_every_possible_three_symbols @src/engine/tests.rs:713:1 site=src/engine/tests.rs:727:21 add_padding(3, engine.padding(), &mut b64[3..])","direct generate_random_encoded_data @src/engine/tests.rs:1602:1 site=src/engine/tests.rs:1619:15 add_padding( base_encoded_len, engine.padding(), &mut encode_buf[base_"],"ms":17}
+Q {"id":"q3","api":"callees","at":"src/encode.rs:68 encode_with_padding","node":"src/encode.rs:68:15 <identifier>","fn":"src/encode.rs:68:1 encode_with_padding","count":21,"ans":["direct add_padding @src/encode.rs:136:1 site=src/encode.rs:79:9 add_padding( b64_bytes_written, engine.padding(), &mut output[b64_byte","type internal_encode @src/engine/tests.rs:1866:5 site=src/encode.rs:76:29 engine.internal_encode(input, output)","type config @src/engine/tests.rs:1913:5 site=src/encode.rs:78:28 engine.config()","type padding @src/engine/tests.rs:1917:5 site=src/encode.rs:81:13 engine.padding()","type internal_encode @src/engine/naive.rs:48:5 site=src/encode.rs:76:29 engine.internal_encode(input, output)","type config @src/engine/naive.rs:159:5 site=src/encode.rs:78:28 engine.config()","type encode_padding @src/engine/naive.rs:201:5 site=src/encode.rs:78:28 engine.config().encode_padding()","type padding @src/engine/naive.rs:163:5 site=src/encode.rs:81:13 engine.padding()","type internal_encode @src/engine/simd.rs:555:5 site=src/encode.rs:76:29 engine.internal_encode(input, output)","type internal_encode @src/engine/simd.rs:700:5 site=src/encode.rs:76:29 engine.internal_encode(input, output)","type internal_encode @src/engine/simd.rs:777:5 site=src/encode.rs:76:29 engine.internal_encode(input, output)","type config @src/engine/simd.rs:612:5 site=src/encode.rs:78:28 engine.config()","type config @src/engine/simd.rs:732:5 site=src/encode.rs:78:28 engine.config()","type config @src/engine/simd.rs:809:5 site=src/encode.rs:78:28 engine.config()","type padding @src/engine/simd.rs:616:5 site=src/encode.rs:81:13 engine.padding()","type padding @src/engine/simd.rs:736:5 site=src/encode.rs:81:13 engine.padding()","type padding @src/engine/simd.rs:813:5 site=src/encode.rs:81:13 engine.padding()","type internal_encode @src/engine/general_purpose/mod.rs:85:5 site=src/encode.rs:76:29 engine.internal_encode(input, output)","type config @src/engine/general_purpose/mod.rs:111:5 site=src/encode.rs:78:28 engine.config()","type encode_padding @src/engine/general_purpose/mod.rs:409:5 site=src/encode.rs:78:28 engine.config().encode_padding()","type padding @src/engine/general_purpose/mod.rs:115:5 site=src/encode.rs:81:13 engine.padding()"],"ms":9}
+Q {"id":"q4","api":"def","at":"src/engine/mod.rs:158 encode_with_padding","node":"src/engine/mod.rs:158:13 <identifier>","ans":["src/encode.rs:68:15 kind=external name=src/encode.rs:68:15 encode_with_padding export=null | encode_with_padding"],"ms":5561}
+Q {"id":"q5","api":"def","at":"src/engine/mod.rs:153 encoded_len","node":"src/engine/mod.rs:153:32 <identifier>","ans":["src/encode.rs:101:14 kind=external name=src/encode.rs:101:14 encoded_len export=null | encoded_len"],"ms":1}
+Q {"id":"q6","api":"sources","at":"src/encode.rs:89 padding_bytes","node":"src/encode.rs:89:22 <identifier>","ans":["variable/read name=padding_bytes src/encode.rs:78:9 padding_bytes"],"ms":1}
+Q {"id":"q7","api":"sources","at":"src/chunked_encoder.rs:42 len","node":"src/chunked_encoder.rs:42:45 <identifier>","ans":["variable/read name=len src/chunked_encoder.rs:34:21 len"],"ms":18923}
+Q {"id":"q8","api":"callers","at":"src/engine/mod.rs:149 inner","node":"src/engine/mod.rs:149:12 <identifier>","fn":"src/engine/mod.rs:149:9 inner","count":1,"ans":["direct encode @src/engine/mod.rs:148:5 site=src/engine/mod.rs:163:9 inner(self, input.as_ref())"],"ms":44853}
+Q {"id":"q9","api":"callers","at":"src/chunked_encoder.rs:24 new","node":"src/chunked_encoder.rs:24:12 <identifier>","fn":"src/chunked_encoder.rs:24:5 new","count":4,"ans":["direct chunked_encode_str @src/chunked_encoder.rs:141:5 site=src/chunked_encoder.rs:146:23 ChunkedEncoder::new(&engine)","direct encode_to_string @src/chunked_encoder.rs:160:9 site=src/chunked_encoder.rs:161:27 ChunkedEncoder::new(engine)","direct new @src/display.rs:25:5 site=src/display.rs:28:30 ChunkedEncoder::new(engine)","direct inner @src/engine/mod.rs:189:9 site=src/engine/mod.rs:195:13 chunked_encoder::ChunkedEncoder::new(engine)"],"ms":31499}
+▸ entry points
+✓ entry points (14.0s)
+ENTRY {"size":173,"byKind":{"main":1,"export":53,"trait-impl":31,"test":88},"ms":13516}
+E examples/base64.rs:37 main main:base64 main
+E src/alphabet.rs:84 new export:base64::alphabet::Alphabet::new
+E src/alphabet.rs:94 new_with_padding export:base64::alphabet::Alphabet::new_with_padding
+E src/alphabet.rs:137 as_str export:base64::alphabet::Alphabet::as_str
+E src/alphabet.rs:142 symbols export:base64::alphabet::Alphabet::symbols
+E src/alphabet.rs:150 padding export:base64::alphabet::Alphabet::padding
+E src/alphabet.rs:156 fmt trait-impl:Debug::fmt for Alphabet
+E src/alphabet.rs:175 new export:base64::alphabet::Symbol::new
+E src/alphabet.rs:184 as_u8 export:base64::alphabet::Symbol::as_u8
+E src/alphabet.rs:189 as_char export:base64::alphabet::Symbol::as_char
+E src/alphabet.rs:196 from trait-impl:From::from
+E src/alphabet.rs:202 fmt trait-impl:Debug::fmt for Symbol
+E src/alphabet.rs:216 try_from trait-impl:TryFrom::try_from for Alphabet
+E src/alphabet.rs:235 fmt trait-impl:Display::fmt for ParseAlphabetError
+E src/alphabet.rs:300 detects_duplicate_start test:base64::alphabet::tests::detects_duplicate_start
+E src/alphabet.rs:309 detects_duplicate_end test:base64::alphabet::tests::detects_duplicate_end
+E src/alphabet.rs:318 detects_duplicate_middle test:base64::alphabet::tests::detects_duplicate_middle
+E src/alphabet.rs:327 detects_length test:base64::alphabet::tests::detects_length
+E src/alphabet.rs:338 detects_padding test:base64::alphabet::tests::detects_padding
+E src/alphabet.rs:347 detects_unprintable test:base64::alphabet::tests::detects_unprintable
+E src/alphabet.rs:357 same_as_unchecked test:base64::alphabet::tests::same_as_unchecked
+E src/alphabet.rs:366 str_same_as_input test:base64::alphabet::tests::str_same_as_input
+E src/alphabet.rs:373 symbol_matches_char_for_all_valid_symbols test:base64::alphabet::tests::symbol_matches_char_for_all_valid_symbols
+E src/alphabet.rs:386 alphabet_debug test:base64::alphabet::tests::alphabet_debug
+E src/alphabet.rs:394 alphabet_symbols test:base64::alphabet::tests::alphabet_symbols
+E src/chunked_encoder.rs:86 chunked_encode_empty test:base64::chunked_encoder::tests::chunked_encode_empty
+E src/chunked_encoder.rs:91 chunked_encode_intermediate_fast_loop test:base64::chunked_encoder::tests::chunked_encode_intermediate_fast_loop
+E src/chunked_encoder.rs:97 chunked_encode_fast_loop test:base64::chunked_encoder::tests::chunked_encode_fast_loop
+E src/chunked_encoder.rs:106 chunked_encode_slow_loop_only test:base64::chunked_encoder::tests::chunked_encode_slow_loop_only
+E src/chunked_encoder.rs:112 chunked_encode_matches_normal_encode_random_string_sink test:base64::chunked_encoder::tests::chunked_encode_matches_normal_encode_random_string_sink
+E src/decode.rs:47 fmt trait-impl:Display::fmt for DecodeError
+E src/decode.rs:80 fmt trait-impl:Debug::fmt for DecodeError
+E src/decode.rs:99 fmt trait-impl:Display::fmt for DecodeSliceError
+E src/decode.rs:109 source trait-impl:Error::source for DecodeSliceError
+E src/decode.rs:118 from trait-impl:From::from for DecodeSliceError
+E src/decode.rs:128 decode export:base64::decode
+E src/decode.rs:138 decode_engine export:base64::decode_engine
+E src/decode.rs:150 decode_engine_vec export:base64::decode_engine_vec
+E src/decode.rs:162 decode_engine_slice export:base64::decode_engine_slice
+E src/decode.rs:189 decoded_len_estimate export:base64::decoded_len_estimate
+E src/decode.rs:207 decode_into_nonempty_vec_doesnt_clobber_existing_prefix test:base64::decode::tests::decode_into_nonempty_vec_doesnt_clobber_existing_prefix
+E src/decode.rs:269 decode_slice_doesnt_clobber_existing_prefix_or_suffix test:base64::decode::tests::decode_slice_doesnt_clobber_existing_prefix_or_suffix
+E src/decode.rs:276 decode_slice_unchecked_doesnt_clobber_existing_prefix_or_suffix test:base64::decode::tests::decode_slice_unchecked_doesnt_clobber_existing_prefix_or_suffix
+E src/decode.rs:283 decode_engine_estimation_works_for_various_lengths test:base64::decode::tests::decode_engine_estimation_works_for_various_lengths
+E src/decode.rs:297 decode_slice_output_length_errors test:base64::decode::tests::decode_slice_output_length_errors
+E src/decode.rs:325 invalid_last_symbol_debug test:base64::decode::tests::invalid_last_symbol_debug
+E src/decode.rs:403 decode_error test:base64::decode::coverage_gaming::decode_error
+E src/decode.rs:419 decode_slice_error test:base64::decode::coverage_gaming::decode_slice_error
+E src/decode.rs:431 deprecated_fns test:base64::decode::coverage_gaming::deprecated_fns
+E src/decode.rs:439 decoded_len_est test:base64::decode::coverage_gaming::decoded_len_est
+E src/display.rs:25 new export:base64::display::Base64Display::new
+E src/display.rs:34 fmt trait-impl:Display::fmt for Base64Display
+E src/display.rs:64 basic_display test:base64::display::tests::basic_display
+E src/display.rs:76 display_encode_matches_normal_encode test:base64::display::tests::display_encode_matches_normal_encode
+E src/encode.rs:17 encode export:base64::encode
+E src/encode.rs:27 encode_engine export:base64::encode_engine
+E src/encode.rs:37 encode_engine_string export:base64::encode_engine_string
+E src/encode.rs:50 encode_engine_slice export:base64::encode_engine_slice
+E src/encode.rs:101 encoded_len export:base64::encoded_len
+E src/encode.rs:156 fmt trait-impl:Display::fmt for EncodeSliceError
+E src/encode.rs:183 encoded_size_correct_standard test:base64::encode::tests::encoded_size_correct_standard
+E src/encode.rs:208 encoded_size_correct_no_pad test:base64::encode::tests::encoded_size_correct_no_pad
+E src/encode.rs:233 encoded_size_overflow test:base64::encode::tests::encoded_size_overflow
+E src/encode.rs:238 encode_engine_string_into_nonempty_buffer_doesnt_clobber_prefix test:base64::encode::tests::encode_engine_string_into_nonempty_buffer_doesnt_clobber_prefix
+E src/encode.rs:295 encode_engine_slice_into_nonempty_buffer_doesnt_clobber_suffix test:base64::encode::tests::encode_engine_slice_into_nonempty_buffer_doesnt_clobber_suffix
+E src/encode.rs:352 encode_to_slice_random_valid_utf8 test:base64::encode::tests::encode_to_slice_random_valid_utf8
+E src/encode.rs:392 encode_with_padding_random_valid_utf8 test:base64::encode::tests::encode_with_padding_random_valid_utf8
+E src/encode.rs:431 add_padding_random_valid_utf8 test:base64::encode::tests::add_padding_random_valid_utf8
+E src/encode.rs:479 encode_imap test:base64::encode::tests::encode_imap
+E src/engine/general_purpose/decode.rs:361 decode_chunk_8_writes_only_6_bytes test:base64::engine::general_purpose::decode::tests::decode_chunk_8_writes_only_6_bytes
+E src/engine/general_purpose/decode.rs:370 decode_chunk_4_writes_only_3_bytes test:base64::engine::general_purpose::decode::tests::decode_chunk_4_writes_only_3_bytes
+E src/engine/general_purpose/decode.rs:379 estimate_short_lengths test:base64::engine::general_purpose::decode::tests::estimate_short_lengths
+E src/engine/general_purpose/decode.rs:396 estimate_via_u128_inflation test:base64::engine::general_purpose::decode::tests::estimate_via_u128_inflation
+E src/engine/general_purpose/mod.rs:47 new export:base64::engine::general_purpose::GeneralPurpose::new
+E src/engine/general_purpose/mod.rs:337 new export:base64::engine::general_purpose::GeneralPurposeConfig::new
+E src/engine/general_purpose/mod.rs:357 with_encode_padding export:base64::engine::general_purpose::GeneralPurposeConfig::with_encode_padding
+E src/engine/general_purpose/mod.rs:372 with_decode_allow_trailing_bits export:base64::engine::general_purpose::GeneralPurposeConfig::with_decode_allow_trailing_bits
+E src/engine/general_purpose/mod.rs:393 with_decode_padding_mode export:base64::engine::general_purpose::GeneralPurposeConfig::with_decode_padding_mode
+E src/engine/general_purpose/mod.rs:403 default trait-impl:Default::default for GeneralPurposeConfig
+E src/engine/mod.rs:91 internal_encode export:base64::engine::Engine::internal_encode
+E src/engine/mod.rs:99 internal_decoded_len_estimate export:base64::engine::Engine::internal_decoded_len_estimate
+E src/engine/mod.rs:120 internal_decode export:base64::engine::Engine::internal_decode
+E src/engine/mod.rs:128 config export:base64::engine::Engine::config
+E src/engine/mod.rs:148 encode export:base64::engine::Engine::encode
+E src/engine/mod.rs:188 encode_string export:base64::engine::Engine::encode_string
+E src/engine/mod.rs:227 encode_slice export:base64::engine::Engine::encode_slice
+E src/engine/mod.rs:277 decode export:base64::engine::Engine::decode
+E src/engine/mod.rs:335 decode_vec export:base64::engine::Engine::decode_vec
+E src/engine/mod.rs:386 decode_slice export:base64::engine::Engine::decode_slice
+E src/engine/mod.rs:426 decode_slice_unchecked export:base64::engine::Engine::decode_slice_unchecked
+E src/engine/mod.rs:456 padding export:base64::engine::Engine::padding
+E src/engine/mod.rs:469 encode_padding export:base64::engine::Config::encode_padding
+E src/engine/mod.rs:483 decoded_len_estimate export:base64::engine::DecodeEstimate::decoded_len_estimate
+E src/engine/simd.rs:514 standard export:base64::engine::simd::Simd::standard
+E src/engine/simd.rs:520 url_safe export:base64::engine::simd::Simd::url_safe
+E src/engine/simd.rs:642 standard export:base64::engine::simd::Avx2::standard
+E src/engine/simd.rs:657 url_safe export:base64::engine::simd::Avx2::url_safe
+E src/engine/simd.rs:673 standard_unchecked export:base64::engine::simd::Avx2::standard_unchecked
+E src/engine/simd.rs:687 url_safe_unchecked export:base64::engine::simd::Avx2::url_safe_unchecked
+E src/engine/tests.rs:1857 from trait-impl:From::from for DecoderReaderEngine
+E src/read/decoder.rs:63 fmt trait-impl:Debug::fmt for DecoderReader
+E src/read/decoder.rs:78 new export:base64::read::DecoderReader::new
+E src/read/decoder.rs:225 into_inner export:base64::read::DecoderReader::into_inner
+E src/read/decoder.rs:243 read trait-impl:Read::read for DecoderReader
+E src/read/decoder_tests.rs:18 simple test:base64::read::decoder_tests::simple
+E src/read/decoder_tests.rs:61 trailing_junk test:base64::read::decoder_tests::trailing_junk
+E src/read/decoder_tests.rs:90 handles_short_read_from_delegate test:base64::read::decoder_tests::handles_short_read_from_delegate
+E src/read/decoder_tests.rs:125 read_in_short_increments test:base64::read::decoder_tests::read_in_short_increments
+E src/read/decoder_tests.rs:156 read_in_short_increments_with_short_delegate_reads test:base64::read::decoder_tests::read_in_short_increments_with_short_delegate_reads
+E src/read/decoder_tests.rs:196 reports_invalid_last_symbol_correctly test:base64::read::decoder_tests::reports_invalid_last_symbol_correctly
+E src/read/decoder_tests.rs:247 reports_invalid_byte_correctly test:base64::read::decoder_tests::reports_invalid_byte_correctly
+E src/read/decoder_tests.rs:301 internal_padding_error_with_short_read_concatenated_texts_invalid_byte_error test:base64::read::decoder_tests::internal_padding_error_with_short_read_concatenated_texts_invalid_byte_error
+E src/read/decoder_tests.rs:386 internal_padding_anywhere_error test:base64::read::decoder_tests::internal_padding_anywhere_error
+E src/read/decoder_tests.rs:469 read trait-impl:Read::read for RandomShortRead
+E src/read/decoder_tests.rs:483 read trait-impl:Read::read for ShortRead
+E src/tests.rs:20 roundtrip_random_config_short test:base64::tests::roundtrip_random_config_short
+E src/tests.rs:26 roundtrip_random_config_long test:base64::tests::roundtrip_random_config_long
+E src/tests.rs:108 sample trait-impl:Distribution::sample for StandardUniform
+E src/write/encoder.rs:84 fmt trait-impl:Debug::fmt for EncoderWriter
+E src/write/encoder.rs:98 new export:base64::write::EncoderWriter::new
+E src/write/encoder.rs:126 finish export:base64::write::EncoderWriter::finish
+E src/write/encoder.rs:242 into_inner export:base64::write::EncoderWriter::into_inner
+E src/write/encoder.rs:266 write trait-impl:Write::write for EncoderWriter
+E src/write/encoder.rs:393 flush trait-impl:Write::flush for EncoderWriter
+E src/write/encoder.rs:403 drop trait-impl:Drop::drop for EncoderWriter
+E src/write/encoder_string_writer.rs:57 from_consumer export:base64::write::EncoderStringWriter::from_consumer
+E src/write/encoder_string_writer.rs:67 into_inner export:base64::write::EncoderStringWriter::into_inner
+E src/write/encoder_string_writer.rs:77 new export:base64::write::EncoderStringWriter::new
+E src/write/encoder_string_writer.rs:83 write trait-impl:Write::write for EncoderStringWriter
+E src/write/encoder_string_writer.rs:87 flush trait-impl:Write::flush for EncoderStringWriter
+E src/write/encoder_string_writer.rs:95 consume export:base64::write::StrConsumer::consume
+E src/write/encoder_string_writer.rs:120 write trait-impl:Write::write for Utf8SingleCodeUnitWriter
+E src/write/encoder_string_writer.rs:130 flush trait-impl:Write::flush for Utf8SingleCodeUnitWriter
+E src/write/encoder_string_writer.rs:146 every_possible_split_of_input test:base64::write::encoder_string_writer::tests::every_possible_split_of_input
+E src/write/encoder_string_writer.rs:174 incremental_writes test:base64::write::encoder_string_writer::tests::incremental_writes
+E src/write/encoder_tests.rs:21 encode_three_bytes test:base64::write::encoder_tests::encode_three_bytes
+E src/write/encoder_tests.rs:33 encode_nine_bytes_two_writes test:base64::write::encoder_tests::encode_nine_bytes_two_writes
+E src/write/encoder_tests.rs:50 encode_one_then_two_bytes test:base64::write::encoder_tests::encode_one_then_two_bytes
+E src/write/encoder_tests.rs:64 encode_one_then_five_bytes test:base64::write::encoder_tests::encode_one_then_five_bytes
+E src/write/encoder_tests.rs:81 encode_1_2_3_bytes test:base64::write::encoder_tests::encode_1_2_3_bytes
+E src/write/encoder_tests.rs:100 encode_with_padding test:base64::write::encoder_tests::encode_with_padding
+E src/write/encoder_tests.rs:113 encode_with_padding_multiple_writes test:base64::write::encoder_tests::encode_with_padding_multiple_writes
+E src/write/encoder_tests.rs:132 finish_writes_extra_byte test:base64::write::encoder_tests::finish_writes_extra_byte
+E src/write/encoder_tests.rs:152 write_partial_chunk_encodes_partial_chunk test:base64::write::encoder_tests::write_partial_chunk_encodes_partial_chunk
+E src/write/encoder_tests.rs:167 write_1_chunk_encodes_complete_chunk test:base64::write::encoder_tests::write_1_chunk_encodes_complete_chunk
+E src/write/encoder_tests.rs:180 write_1_chunk_and_partial_encodes_only_complete_chunk test:base64::write::encoder_tests::write_1_chunk_and_partial_encodes_only_complete_chunk
+E src/write/encoder_tests.rs:194 write_2_partials_to_exactly_complete_chunk_encodes_complete_chunk test:base64::write::encoder_tests::write_2_partials_to_exactly_complete_chunk_encodes_complete_chunk
+E src/write/encoder_tests.rs:208 write_partial_then_enough_to_complete_chunk_but_not_complete_another_chunk_encodes_complete_chunk_without_consuming_remaining test:base64::write::encoder_tests::write_partial_then_enough_to_complete_chunk_but_not_complete_another_chunk_encodes_complete_chunk_without_consuming_remaining
+E src/write/encoder_tests.rs:224 write_partial_then_enough_to_complete_chunk_and_another_chunk_encodes_complete_chunks test:base64::write::encoder_tests::write_partial_then_enough_to_complete_chunk_and_another_chunk_encodes_complete_chunks
+E src/write/encoder_tests.rs:239 write_partial_then_enough_to_complete_chunk_and_another_chunk_and_another_partial_chunk_encodes_only_complete_chunks test:base64::write::encoder_tests::write_partial_then_enough_to_complete_chunk_and_another_chunk_and_another_partial_chunk_encodes_only_complete_chunks
+E src/write/encoder_tests.rs:256 drop_calls_finish_for_you test:base64::write::encoder_tests::drop_calls_finish_for_you
+E src/write/encoder_tests.rs:267 every_possible_split_of_input test:base64::write::encoder_tests::every_possible_split_of_input
+E src/write/encoder_tests.rs:299 encode_random_config_matches_normal_encode_reasonable_input_len test:base64::write::encoder_tests::encode_random_config_matches_normal_encode_reasonable_input_len
+E src/write/encoder_tests.rs:305 encode_random_config_matches_normal_encode_tiny_input_len test:base64::write::encoder_tests::encode_random_config_matches_normal_encode_tiny_input_len
+E src/write/encoder_tests.rs:310 retrying_writes_that_error_with_interrupted_works test:base64::write::encoder_tests::retrying_writes_that_error_with_interrupted_works
+E src/write/encoder_tests.rs:374 writes_that_only_write_part_of_input_and_sometimes_interrupt_produce_correct_encoded_data test:base64::write::encoder_tests::writes_that_only_write_part_of_input_and_sometimes_interrupt_produce_correct_encoded_data
+E src/write/encoder_tests.rs:511 write trait-impl:Write::write for InterruptingWriter
+E src/write/encoder_tests.rs:519 flush trait-impl:Write::flush for InterruptingWriter
+E src/write/encoder_tests.rs:539 write trait-impl:Write::write for PartialInterruptingWriter
+E src/write/encoder_tests.rs:554 flush trait-impl:Write::flush for PartialInterruptingWriter
+E tests/encode.rs:10 encode_all_ascii test:encode::encode_all_ascii
+E tests/encode.rs:22 encode_all_bytes test:encode::encode_all_bytes
+E tests/encode.rs:35 encode_all_bytes_url test:encode::encode_all_bytes_url
+E tests/encode.rs:49 encoded_len_unpadded test:encode::encoded_len_unpadded
+E tests/encode.rs:61 encoded_len_padded test:encode::encoded_len_padded
+E tests/encode.rs:72 encoded_len_overflow test:encode::encoded_len_overflow
+E tests/tests.rs:53 roundtrip_random_short_standard test:tests::roundtrip_random_short_standard
+E tests/tests.rs:63 roundtrip_random_with_fast_loop_standard test:tests::roundtrip_random_with_fast_loop_standard
+E tests/tests.rs:73 roundtrip_random_short_no_padding test:tests::roundtrip_random_short_no_padding
+E tests/tests.rs:84 roundtrip_random_no_padding test:tests::roundtrip_random_no_padding
+E tests/tests.rs:96 roundtrip_decode_trailing_10_bytes test:tests::roundtrip_decode_trailing_10_bytes
+E tests/tests.rs:117 display_wrapper_matches_normal_encode test:tests::display_wrapper_matches_normal_encode
+E tests/tests.rs:132 encode_engine_slice_error_when_buffer_too_small test:tests::encode_engine_slice_error_when_buffer_too_small
+TIMING {"queriesMs":51419,"entryMs":14039,"totalMs":65458}
+Done
+# WALL 65.590981805 s  EXIT 0

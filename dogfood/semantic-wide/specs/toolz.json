@@ -1,0 +1,12 @@
+{"lang":"python","entry":true,"queries":[
+ {"id":"q1","api":"sources","file":"toolz/functoolz.py","line":456,"name":"key"},
+ {"id":"q2","api":"sources","file":"toolz/functoolz.py","line":322,"name":"sigspec"},
+ {"id":"q3","api":"callers","file":"toolz/functoolz.py","line":311,"name":"_should_curry"},
+ {"id":"q4","api":"callees","file":"toolz/functoolz.py","line":311,"name":"_should_curry"},
+ {"id":"q5","api":"sources","file":"toolz/functoolz.py","line":322,"name":"args"},
+ {"id":"q6","api":"sources","file":"toolz/functoolz.py","line":322,"name":"kwargs"},
+ {"id":"q7","api":"def","file":"toolz/functoolz.py","line":318,"name":"has_varargs"},
+ {"id":"q8","api":"def","file":"toolz/functoolz.py","line":969,"name":"_check_sigspec"},
+ {"id":"q9","api":"callers","file":"toolz/itertoolz.py","line":175,"name":"_merge_sorted_binary_key"},
+ {"id":"q10","api":"sources","file":"toolz/itertoolz.py","line":197,"name":"key2"}
+]}
