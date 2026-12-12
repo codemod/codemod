@@ -266,32 +266,46 @@ impl PendingFiles {
 
     /// Text visible to this thread, without holding a transform lock.
     pub fn read(&self, path: &Path) -> std::io::Result<String> {
-        if let Some(file) = self.lock().files.get(&*key(path)) {
+        let pending = self.find(path, |file| {
             let (text, deleted) =
                 if file.holder.is_none() || file.holder == Some(std::thread::current().id()) {
                     (Some(&file.text), file.deleted)
                 } else {
                     (file.before.as_ref(), file.before_deleted)
                 };
-            return match text {
+            match text {
                 Some(text) if !deleted => Ok(text.clone()),
                 _ => Err(std::io::ErrorKind::NotFound.into()),
-            };
+            }
+        });
+        if let Some(result) = pending {
+            return result;
         }
         self.read_base(path)
     }
 
     /// Whether the run has a pending file at this path, overriding disk metadata.
     pub fn presence(&self, path: &Path) -> Option<bool> {
-        if let Some(file) = self.lock().files.get(&*key(path)) {
+        let pending = self.find(path, |file| {
             let visible = file.holder.is_none() || file.holder == Some(std::thread::current().id());
-            return Some(if visible {
+            if visible {
                 !file.deleted
             } else {
                 file.before.is_some() && !file.before_deleted
-            });
+            }
+        });
+        pending.or_else(|| self.base.as_ref()?.0(path).map(|text| text.is_ok()))
+    }
+
+    /// `look` at the pending file kept for `path`. The path is resolved
+    /// only when the run has pending files, and never with the lock held:
+    /// every listed or looked-up file asks, from every worker.
+    fn find<R>(&self, path: &Path, look: impl FnOnce(&Pending) -> R) -> Option<R> {
+        if self.lock().files.is_empty() {
+            return None;
         }
-        self.base.as_ref()?.0(path).map(|text| text.is_ok())
+        let key = key(path);
+        self.lock().files.get(&*key).map(look)
     }
 
     /// New files visible to this thread, including earlier dry-run steps.
