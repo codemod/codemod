@@ -1,0 +1,100 @@
+diff --git a/crates/codemod-sandbox/src/sandbox/resolvers/oxc_resolver.rs b/crates/codemod-sandbox/src/sandbox/resolvers/oxc_resolver.rs
+index 33914a5..10df8ea 100644
+--- a/crates/codemod-sandbox/src/sandbox/resolvers/oxc_resolver.rs
++++ b/crates/codemod-sandbox/src/sandbox/resolvers/oxc_resolver.rs
+@@ -200,6 +200,23 @@ mod tests {
+         }
+     }
+ 
++    // Review (duet/review-2.2.2-branches): oxc_resolver's JSON message
++    // already ends with the position, so adding it again shows it twice:
++    // "key must be a string at line 3 column 3 at line 3 column 3".
++    #[test]
++    fn review_invalid_json_names_its_position_once() {
++        let root = TempDir::new().unwrap();
++        fs::write(
++            root.path().join("package.json"),
++            "{ \"name\": \"x\",\n  oops }\n",
++        )
++        .unwrap();
++        fs::write(root.path().join("entry.js"), "export default 1;\n").unwrap();
++        let resolver = OxcResolver::new(root.path().to_path_buf(), None).unwrap();
++        let message = resolver.resolve("", "./entry.js").unwrap_err().to_string();
++        assert_eq!(message.matches(" at line ").count(), 1, "{message}");
++    }
++
+     #[test]
+     fn test_oxc_resolver_creation() {
+         let base_dir = PathBuf::from("/tmp");
+diff --git a/crates/workflow/src/assess/context.rs b/crates/workflow/src/assess/context.rs
+index e3df83e..c790ca4 100644
+--- a/crates/workflow/src/assess/context.rs
++++ b/crates/workflow/src/assess/context.rs
+@@ -729,6 +729,20 @@ mod tests {
+         "/../codemod-sandbox/tests/integration/semantic/fixtures/typescript/reexport_definition"
+     );
+ 
++    // Review (duet/review-2.2.2-branches): the branch parses `.js` with JSX
++    // for semantic lookups, but `ask()`'s context still uses
++    // `SourceType::from_path`, which turns JSX off for `.js`. A React page
++    // kept in `.js` fails to parse, so its imports are missing from the
++    // context the model is shown.
++    #[test]
++    fn review_imports_of_a_js_file_with_jsx_are_read() {
++        let info = parse_module(
++            Path::new("page.js"),
++            "import { Button } from './button';\nexport default () => <Button />;\n",
++        );
++        assert_eq!(info.imports.len(), 1, "{:?}", info.imports);
++    }
++
+     #[test]
+     fn imports_are_followed_through_re_exports_to_their_definitions() {
+         let root = dunce::canonicalize(FIXTURE).unwrap();
+diff --git a/crates/workflow/tests/hosted.rs b/crates/workflow/tests/hosted.rs
+index 175fc30..c9c0912 100644
+--- a/crates/workflow/tests/hosted.rs
++++ b/crates/workflow/tests/hosted.rs
+@@ -212,6 +212,42 @@ fn a_dry_run_conflict_names_the_other_step_not_the_disk() {
+     assert!(error.contains("another callback of step 'Warn'"), "{error}");
+ }
+ 
++// Review (duet/review-2.2.2-branches): the overlay remembers who wrote a
++// file by step label, so two different steps that share a label (one
++// `step("Format", ...)` per package under `Promise.all`) are reported as
++// "another callback" of one step, and the hint to make one depend on the
++// other is dropped. The commit's position tells them apart.
++#[test]
++fn review_two_steps_with_the_same_label_are_two_steps() {
++    let h = Harness::new();
++    h.write("a.js", "console.log(\"a\")\n");
++    h.bundle_file("workflow.ts", "export default async function main() {}\n");
++    let run = h
++        .engine
++        .open(OpenRequest {
++            workflow: h.bundle.path().join("workflow.ts"),
++            target: h.target.path().to_path_buf(),
++            params: json!({}),
++            name: None,
++            dry_run: true,
++            test: None,
++            callbacks: Default::default(),
++        })
++        .unwrap();
++    let edit = |position: u64, text: &str| {
++        run.commit_files(
++            position,
++            "Format".into(),
++            json!([{ "path": "a.js", "original": "console.log(\"a\")\n", "effects": [{ "op": "write", "text": text }] }]),
++            vec![],
++        )
++    };
++    edit(1, "console.warn(\"a\")\n").unwrap();
++    let error = edit(0, "console.info(\"a\")\n").unwrap_err();
++    assert!(!error.contains("another callback"), "{error}");
++    assert!(error.contains("make one depend on the other"), "{error}");
++}
++
+ #[test]
+ fn a_commit_that_fails_part_way_is_undone() {
+     let h = Harness::new();

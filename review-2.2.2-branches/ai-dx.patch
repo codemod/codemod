@@ -1,0 +1,288 @@
+diff --git a/crates/cli/src/commands/harness_adapter.rs b/crates/cli/src/commands/harness_adapter.rs
+index 047fd5c..d8f0bae 100644
+--- a/crates/cli/src/commands/harness_adapter.rs
++++ b/crates/cli/src/commands/harness_adapter.rs
+@@ -8804,4 +8804,231 @@ codemod-skill-version: 0.1.0
+                 .unwrap();
+         assert!(user_antigravity.ends_with(".gemini/antigravity/skills"));
+     }
++
++    // ---- review tests (uncommitted) ----
++
++    /// docs/community/model-context-protocol.mdx tells users to add this exact
++    /// entry to run the MCP server locally and says `npx codemod ai` leaves it
++    /// as it is.
++    #[test]
++    fn review_docs_local_mcp_entry_is_left_as_is() {
++        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
++        let config_path = runtime_paths.cwd.join(".cursor/mcp.json");
++        let committed = write_claude_mcp_config(
++            &config_path,
++            json!({ "command": "npx", "args": ["codemod", "mcp"] }),
++        );
++        install_mcp(Harness::Cursor, InstallScope::Project, &runtime_paths);
++        assert_eq!(fs::read_to_string(&config_path).unwrap(), committed);
++    }
++
++    /// Earlier `codemod ai` never wrote Goose's config.yaml (it wrote
++    /// ~/.config/goose/mcp.json), so a `codemod` extension there is the user's.
++    #[test]
++    fn review_users_own_goose_stdio_extension_is_left_as_is() {
++        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
++        let config_path = runtime_paths
++            .home_dir
++            .as_ref()
++            .unwrap()
++            .join(GOOSE_CONFIG_RELATIVE_PATH);
++        fs::create_dir_all(config_path.parent().unwrap()).unwrap();
++        let own = "extensions:\n  codemod:\n    type: stdio\n    name: codemod\n    cmd: npx\n    args:\n    - codemod\n    - mcp\n    enabled: false\n    envs:\n      CODEMOD_TOKEN_FILE: /secure/token\n    timeout: 900\n";
++        fs::write(&config_path, own).unwrap();
++        install_mcp(Harness::Goose, InstallScope::User, &runtime_paths);
++        assert_eq!(fs::read_to_string(&config_path).unwrap(), own);
++    }
++
++    #[test]
++    fn review_goose_config_comments_survive_mcp_install() {
++        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
++        let config_path = runtime_paths
++            .home_dir
++            .as_ref()
++            .unwrap()
++            .join(GOOSE_CONFIG_RELATIVE_PATH);
++        fs::create_dir_all(config_path.parent().unwrap()).unwrap();
++        fs::write(
++            &config_path,
++            "# provider picked by goose configure\nGOOSE_PROVIDER: openai\nGOOSE_MODEL: gpt-4o # keep\n",
++        )
++        .unwrap();
++        install_mcp(Harness::Goose, InstallScope::User, &runtime_paths);
++        let content = fs::read_to_string(&config_path).unwrap();
++        assert!(
++            content.contains("# provider picked by goose configure"),
++            "{content}"
++        );
++    }
++
++    /// `codemod ai update` (state present) persists the managed state without
++    /// writing files, so it records the fingerprint of whatever is on disk.
++    /// A later `codemod ai` (e.g. the update check) then treats a hand edit
++    /// as pristine and overwrites it without --force.
++    #[test]
++    fn review_hand_edit_survives_state_refresh_by_ai_update() {
++        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
++        let request = InstallRequest {
++            scope: InstallScope::Project,
++            force: false,
++        };
++        let installed =
++            install_mcs_skill_bundle_with_runtime(Harness::Cursor, &request, &runtime_paths)
++                .unwrap();
++        let snapshots = installed
++            .iter()
++            .map(|entry| ManagedComponentSnapshot {
++                id: entry.name.clone(),
++                kind: ManagedComponentKind::Skill,
++                path: entry.path.clone(),
++                version: entry.version.clone(),
++            })
++            .collect::<Vec<_>>();
++        persist_managed_install_state_with_runtime(
++            Harness::Cursor,
++            InstallScope::Project,
++            &snapshots,
++            &runtime_paths,
++        )
++        .unwrap();
++        let skill_md = installed[0].path.clone();
++        fs::write(&skill_md, "my team's edits\n").unwrap();
++
++        // What `codemod ai update` does when managed state exists.
++        let loaded = read_managed_install_state_with_runtime(
++            Harness::Cursor,
++            InstallScope::Project,
++            &runtime_paths,
++        )
++        .unwrap()
++        .unwrap();
++        persist_managed_install_state_with_runtime(
++            Harness::Cursor,
++            InstallScope::Project,
++            &loaded.components,
++            &runtime_paths,
++        )
++        .unwrap();
++
++        // What the update check's `codemod ai --no-force` does next.
++        let _ = install_mcs_skill_bundle_with_runtime(Harness::Cursor, &request, &runtime_paths);
++        assert_eq!(fs::read_to_string(&skill_md).unwrap(), "my team's edits\n");
++    }
++
++    /// Only SKILL.md is fingerprinted; an edit to a file next to it is neither
++    /// listed in the overwrite prompt nor protected.
++    #[test]
++    fn review_edit_next_to_pristine_sdk_migration_skill_md_is_kept() {
++        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
++        let request = InstallRequest {
++            scope: InstallScope::Project,
++            force: false,
++        };
++        let SdkMigrationInstall::Installed { skill, .. } =
++            install_sdk_migration_skill_with_runtime(Harness::Cursor, &request, &runtime_paths)
++                .unwrap()
++        else {
++            panic!("expected install");
++        };
++        persist_managed_install_state_with_runtime(
++            Harness::Cursor,
++            InstallScope::Project,
++            &[ManagedComponentSnapshot {
++                id: skill.name.clone(),
++                kind: ManagedComponentKind::Skill,
++                path: skill.path.clone(),
++                version: skill.version.clone(),
++            }],
++            &runtime_paths,
++        )
++        .unwrap();
++        let sibling = skill
++            .path
++            .parent()
++            .unwrap()
++            .join(SDK_MIGRATION_SKILL_COMMAND_RELATIVE_PATH);
++        fs::write(&sibling, "my edited command\n").unwrap();
++
++        let listed = mcs_install_files_to_overwrite_with_runtime(
++            Harness::Cursor,
++            InstallScope::Project,
++            true,
++            &runtime_paths,
++        )
++        .unwrap();
++        let _ = install_sdk_migration_skill_with_runtime(Harness::Cursor, &request, &runtime_paths);
++        assert!(
++            listed.contains(&sibling)
++                || fs::read_to_string(&sibling).unwrap() == "my edited command\n",
++            "edit was neither listed for the prompt nor kept"
++        );
++    }
++
++    /// The overwrite list skips a pristine Goose recipe, but the Goose writer
++    /// ignores the managed state, so an outdated recipe is never refreshed
++    /// without --force.
++    #[test]
++    fn review_pristine_goose_recipe_is_refreshed_without_force() {
++        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
++        let (recipe_path, _config_path) =
++            goose_mcs_command_paths(InstallScope::User, &runtime_paths)
++                .unwrap()
++                .unwrap();
++        fs::create_dir_all(recipe_path.parent().unwrap()).unwrap();
++        fs::write(
++            &recipe_path,
++            "version: 1.0.0\ntitle: codemod\ninstructions: old\n",
++        )
++        .unwrap();
++        persist_managed_install_state_with_runtime(
++            Harness::Goose,
++            InstallScope::User,
++            &[ManagedComponentSnapshot {
++                id: "command:codemod".to_string(),
++                kind: ManagedComponentKind::Command,
++                path: recipe_path.clone(),
++                version: None,
++            }],
++            &runtime_paths,
++        )
++        .unwrap();
++        assert!(!mcs_install_files_to_overwrite_with_runtime(
++            Harness::Goose,
++            InstallScope::User,
++            false,
++            &runtime_paths
++        )
++        .unwrap()
++        .contains(&recipe_path));
++        upsert_mcs_command_entrypoints_with_runtime(
++            Harness::Goose,
++            InstallScope::User,
++            false,
++            &runtime_paths,
++        )
++        .expect("pristine recipe should be replaced without --force");
++    }
++
++    /// The reference docs say that without a yes or --agents-md, install never
++    /// creates or edits AGENTS.md / .goosehints (Goose's guide files).
++    #[test]
++    fn review_goose_project_setup_does_not_create_goosehints_without_consent() {
++        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
++        upsert_skill_discovery_guides_with_runtime_and_command_status(
++            Harness::Goose,
++            InstallScope::Project,
++            false,
++            false,
++            &runtime_paths,
++        )
++        .unwrap();
++        upsert_periodic_update_trigger_with_runtime(
++            Harness::Goose,
++            InstallScope::Project,
++            PeriodicUpdatePolicy::AutoSafe,
++            &runtime_paths,
++        )
++        .unwrap();
++        assert!(!runtime_paths.cwd.join(".goosehints").exists());
++    }
+ }
+diff --git a/crates/cli/tests/review_registry_redaction.rs b/crates/cli/tests/review_registry_redaction.rs
+new file mode 100644
+index 0000000..d436db3
+--- /dev/null
++++ b/crates/cli/tests/review_registry_redaction.rs
+@@ -0,0 +1,46 @@
++//! Review (duet/review-2.2.2-branches): the changelog says registry URLs in
++//! errors and logs drop user info, but `RegistryClient` still logs the
++//! registry URL as given: `info!("Resolving package: ... from registry: {}")`
++//! and `debug!("Fetching package info from: {url}")`. With `--verbose`, a
++//! custom registry's credentials reach stderr.
++use std::process::Command;
++
++#[test]
++fn review_verbose_run_does_not_print_registry_credentials() {
++    let home = tempfile::tempdir().unwrap();
++    // Nothing listens there, so the run fails after the lookup is logged.
++    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
++    let address = closed.local_addr().unwrap();
++    drop(closed);
++    // Built at run time so no secret-shaped string is in the source.
++    let password = ["review", "-pw-", "7731"].concat();
++    let registry = format!("http://alice:{password}@{address}");
++    let output = Command::new(env!("CARGO_BIN_EXE_codemod"))
++        .args([
++            "--disable-analytics",
++            "--verbose",
++            "run",
++            "@acme/review-pkg",
++        ])
++        .args(["--registry", &registry, "--dry-run"])
++        .current_dir(home.path())
++        .env("HOME", home.path())
++        .env("XDG_CONFIG_HOME", home.path().join(".config"))
++        .env("XDG_CACHE_HOME", home.path().join(".cache"))
++        .env_remove("RUST_LOG")
++        .output()
++        .expect("runs");
++    let stderr = String::from_utf8_lossy(&output.stderr);
++    let stdout = String::from_utf8_lossy(&output.stdout);
++    assert!(!output.status.success(), "{stdout}\n{stderr}");
++    assert!(
++        stderr.contains(&address.to_string()) || stdout.contains(&address.to_string()),
++        "the registry is named somewhere: {stdout}\n{stderr}"
++    );
++    for leaked in [password.as_str(), "alice:"] {
++        assert!(
++            !stderr.contains(leaked) && !stdout.contains(leaked),
++            "{leaked} leaked:\n{stdout}\n{stderr}"
++        );
++    }
++}
