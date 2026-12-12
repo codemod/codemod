@@ -184,6 +184,9 @@ pub struct AccurateAnalyzer {
     import_targets: RwLock<HashMap<ImportKey, Option<(PathBuf, ByteRange)>>>,
     /// `resolve_module` answers by (importing directory, specifier).
     module_paths: RwLock<HashMap<(PathBuf, String), Option<PathBuf>>>,
+    /// `declaration_file` answers by module: each reads files and
+    /// `package.json`s, and a type lookup asks for every import it crosses.
+    declaration_files: RwLock<HashMap<PathBuf, Option<PathBuf>>>,
     /// The TypeScript checker, found on first use (spike: `ts_api`).
     types: std::sync::OnceLock<Option<TsTypes>>,
     /// Types were turned on (`types: "ts7"`).
@@ -261,6 +264,7 @@ impl AccurateAnalyzer {
             workspace_packages: RwLock::new(None),
             import_targets: RwLock::new(HashMap::new()),
             module_paths: RwLock::new(HashMap::new()),
+            declaration_files: RwLock::new(HashMap::new()),
             types: std::sync::OnceLock::new(),
             types_enabled: AtomicBool::new(false),
             types_unavailable: std::sync::OnceLock::new(),
@@ -1167,6 +1171,17 @@ impl AccurateAnalyzer {
     /// `foo.js`, else the `types` (or `typings`) entry of the package it is
     /// in. None for a TypeScript module, or when there are none.
     fn declaration_file(&self, module: &Path) -> Option<PathBuf> {
+        if let Some(found) = self.declaration_files.read().get(module) {
+            return found.clone();
+        }
+        let found = self.find_declaration_file(module);
+        self.declaration_files
+            .write()
+            .insert(module.to_path_buf(), found.clone());
+        found
+    }
+
+    fn find_declaration_file(&self, module: &Path) -> Option<PathBuf> {
         let name = module.file_name()?.to_str()?;
         let (stem, declaration) = [
             (".mjs", ".d.mts"),
@@ -1816,6 +1831,7 @@ impl AccurateAnalyzer {
         self.unreadable_files.write().clear();
         self.import_targets.write().clear();
         self.module_paths.write().clear();
+        self.declaration_files.write().clear();
         *self.workspace_packages.write() = None;
     }
 
@@ -1927,13 +1943,13 @@ impl AccurateAnalyzer {
         let Some(name_start) = Self::member_name_start(&content, flow, call) else {
             return Vec::new();
         };
-        let offsets: Vec<u32> = flow
-            .calls
-            .iter()
-            .filter(|c| !c.is_jsx)
-            .filter_map(|c| Self::member_name_start(&content, flow, c))
-            .collect();
-        types.prefetch(path, &content, &offsets);
+        types.prefetch(path, &content, || {
+            flow.calls
+                .iter()
+                .filter(|c| !c.is_jsx)
+                .filter_map(|c| Self::member_name_start(&content, flow, c))
+                .collect()
+        });
         types.declarations_at(path, &content, name_start)
     }
 

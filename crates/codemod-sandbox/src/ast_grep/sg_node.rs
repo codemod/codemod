@@ -1824,7 +1824,7 @@ impl<'js> SgNodeRjs<'js> {
                                 &file_refs.content,
                                 &ranges,
                             );
-                            let grep = AstGrep::new(text, lang);
+                            let grep = parses::parse(&file_refs.file_path, &text, lang);
 
                             if let Ok(new_root) = SgRootRjs::try_new_with_semantic(
                                 grep,
@@ -2197,6 +2197,11 @@ mod flow_hop_cache_tests {
     }
 }
 
+/// The roots one semantic answer's nodes share, by file; `None` for a file
+/// that could not be parsed.
+#[cfg(feature = "native")]
+type AnswerRoots = std::collections::HashMap<std::path::PathBuf, Option<Arc<SgRootInner>>>;
+
 /// The queries behind `dataflow`, `callees` and `callers`.
 impl<'js> SgNodeRjs<'js> {
     #[cfg(feature = "native")]
@@ -2282,13 +2287,15 @@ impl<'js> SgNodeRjs<'js> {
 
         drop(cache);
         let engine_us = started.map(|start| start.elapsed().as_micros());
-        let mut roots = Vec::new();
+        let mut roots = AnswerRoots::new();
         let mut steps = Vec::new();
         for (file_index, file) in flow.files.iter().enumerate() {
             if file.steps.is_empty() {
                 continue;
             }
-            let Some(root) = self.root_for(&mut roots, &file.file_path, &file.content) else {
+            let Some(root) = self.root_for(&mut roots, &file.file_path, || {
+                Some(file.content.to_string())
+            }) else {
                 continue;
             };
             for (step_index, step) in file.steps.iter().enumerate() {
@@ -2417,10 +2424,12 @@ impl<'js> SgNodeRjs<'js> {
                 .iter()
                 .map(|file| (file.file_path.as_path(), file.content.as_str()))
                 .collect();
-            let mut roots = Vec::new();
+            let mut roots = AnswerRoots::new();
             let mut entries = Vec::new();
             for file in &graph.files {
-                let Some(root) = self.root_for(&mut roots, &file.file_path, &file.content) else {
+                let Some(root) =
+                    self.root_for(&mut roots, &file.file_path, || Some(file.content.clone()))
+                else {
                     continue;
                 };
                 for entry in &file.entries {
@@ -2449,11 +2458,9 @@ impl<'js> SgNodeRjs<'js> {
                 // member is declared (a library `.d.ts`, an interface).
                 if let Some(declaration) = &entry.declaration {
                     let found = (|| {
-                        let content = match contents.get(declaration.file_path.as_path()) {
-                            Some(content) => (*content).to_string(),
-                            None => std::fs::read_to_string(&declaration.file_path).ok()?,
-                        };
-                        let root = self.root_for(&mut roots, &declaration.file_path, &content)?;
+                        let root = self.root_for(&mut roots, &declaration.file_path, || {
+                            text_of(&contents, &declaration.file_path)
+                        })?;
                         let node = Self::node_in(&root, declaration.range)?;
                         Some((node, root))
                     })();
@@ -2473,21 +2480,15 @@ impl<'js> SgNodeRjs<'js> {
                 }
 
                 let call_site = entry.call_site.as_ref().and_then(|(path, call_range)| {
-                    let content = match contents.get(path.as_path()) {
-                        Some(content) => (*content).to_string(),
-                        None => std::fs::read_to_string(path).ok()?,
-                    };
-                    let root = self.root_for(&mut roots, path, &content)?;
+                    let root = self.root_for(&mut roots, path, || text_of(&contents, path))?;
                     let node = Self::node_in(&root, *call_range)?;
                     Some((node, root))
                 });
                 if !callees {
                     let callee = entry.callee.as_ref().and_then(|callee| {
-                        let content = match contents.get(callee.file_path.as_path()) {
-                            Some(content) => (*content).to_string(),
-                            None => std::fs::read_to_string(&callee.file_path).ok()?,
-                        };
-                        let root = self.root_for(&mut roots, &callee.file_path, &content)?;
+                        let root = self.root_for(&mut roots, &callee.file_path, || {
+                            text_of(&contents, &callee.file_path)
+                        })?;
                         let node = Self::node_in(&root, callee.range)?;
                         Some((node, root, callee.name.clone()))
                     });
@@ -2644,33 +2645,38 @@ impl<'js> SgNodeRjs<'js> {
     /// The root for a file a semantic answer points into: this node's root
     /// for its own file, otherwise one parsed from `content` and kept in
     /// `roots`, so every node of the answer in that file shares it.
+    /// `content` is read only for a file `roots` does not have yet: an
+    /// answer can name the same large file thousands of times.
     fn root_for(
         &self,
-        roots: &mut Vec<(std::path::PathBuf, Arc<SgRootInner>)>,
+        roots: &mut AnswerRoots,
         file_path: &std::path::Path,
-        content: &str,
+        content: impl FnOnce() -> Option<String>,
     ) -> Option<Arc<SgRootInner>> {
         let own = self.root.filename.as_ref().is_some_and(|name| {
-            let own_path = std::path::Path::new(name);
-            own_path == file_path || own_path.canonicalize().is_ok_and(|p| p == file_path)
+            std::path::Path::new(name) == file_path
+                || std::path::Path::new(self.root.canonical_filename()) == file_path
         });
         if own {
             return Some(Arc::clone(&self.root));
         }
-        if let Some((_, root)) = roots.iter().find(|(path, _)| path == file_path) {
-            return Some(Arc::clone(root));
+        if let Some(root) = roots.get(file_path) {
+            return root.clone();
         }
-        let lang = Lang::from_str(&detect_language_from_path(file_path)).ok()?;
-        let root = SgRootRjs::try_new_with_semantic(
-            parses::parse(file_path, content, lang),
-            Some(file_path.to_string_lossy().to_string()),
-            self.root.semantic_provider.clone(),
-            self.root.current_file_path.clone(),
-            self.root.target_directory.as_deref(),
-        )
-        .ok()?;
-        roots.push((file_path.to_path_buf(), Arc::clone(&root.inner)));
-        Some(root.inner)
+        let root = (|| {
+            let lang = Lang::from_str(&detect_language_from_path(file_path)).ok()?;
+            let root = SgRootRjs::try_new_with_semantic(
+                parses::parse(file_path, &content()?, lang),
+                Some(file_path.to_string_lossy().to_string()),
+                self.root.semantic_provider.clone(),
+                self.root.current_file_path.clone(),
+                self.root.target_directory.as_deref(),
+            )
+            .ok()?;
+            Some(root.inner)
+        })();
+        roots.insert(file_path.to_path_buf(), root.clone());
+        root
     }
 
     /// The exception for a failed query: a query that does not apply to this
@@ -2911,6 +2917,18 @@ pub(crate) fn root_for_text(
     Some(root.inner)
 }
 
+/// A file's text as a call graph answer gave it, or else as it is on disk.
+#[cfg(feature = "native")]
+fn text_of(
+    contents: &std::collections::HashMap<&std::path::Path, &str>,
+    path: &std::path::Path,
+) -> Option<String> {
+    match contents.get(path) {
+        Some(content) => Some((*content).to_string()),
+        None => std::fs::read_to_string(path).ok(),
+    }
+}
+
 /// The text of another file for a root the transform may edit and write,
 /// with `ranges` (into `snapshot`, the text answers describe) moved onto it.
 /// Answers describe the step's start, but a root built from that text would
@@ -2990,7 +3008,7 @@ fn definition_value<'js>(
             std::slice::from_ref(&range),
         );
         range = ranges[0];
-        let grep = AstGrep::new(text, lang);
+        let grep = parses::parse(&loc.file_path, &text, lang);
         match SgRootRjs::try_new_with_semantic(
             grep,
             Some(loc.file_path.to_string_lossy().to_string()),

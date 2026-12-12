@@ -94,27 +94,41 @@ pub(crate) struct Related {
 
 /// File texts the checker reads instead of the disk.
 #[derive(Debug, Default)]
-pub(crate) struct FileTexts(parking_lot::RwLock<HashMap<PathBuf, Arc<str>>>);
+pub(crate) struct FileTexts(parking_lot::RwLock<Texts>);
+
+#[derive(Debug, Default)]
+struct Texts {
+    by_path: HashMap<PathBuf, Arc<str>>,
+    /// By path in ASCII lower case, for a case-insensitive file system: the
+    /// checker asks about every file of a program, most of them not here.
+    by_folded_path: HashMap<String, Arc<str>>,
+}
 
 impl FileTexts {
     pub(crate) fn set(&self, path: &Path, text: &str) {
-        self.0.write().insert(path.to_path_buf(), text.into());
+        let text: Arc<str> = text.into();
+        let mut texts = self.0.write();
+        texts.by_folded_path.insert(
+            path.to_string_lossy().to_ascii_lowercase(),
+            Arc::clone(&text),
+        );
+        texts.by_path.insert(path.to_path_buf(), text);
     }
 
     /// The text for a path the checker asked about, matching case only on a
     /// case-sensitive file system.
     fn get(&self, path: &str, case_sensitive: bool) -> Option<Arc<str>> {
         let texts = self.0.read();
-        if let Some(text) = texts.get(Path::new(path)) {
+        if let Some(text) = texts.by_path.get(Path::new(path)) {
             return Some(Arc::clone(text));
         }
         if case_sensitive {
             return None;
         }
         texts
-            .iter()
-            .find(|(known, _)| known.to_string_lossy().eq_ignore_ascii_case(path))
-            .map(|(_, text)| Arc::clone(text))
+            .by_folded_path
+            .get(&path.to_ascii_lowercase())
+            .map(Arc::clone)
     }
 }
 
@@ -246,9 +260,13 @@ impl TsTypes {
     /// `offsets` (the property names of a file's method calls). Later
     /// [`Self::declarations_at`] questions about them are answered from
     /// memory. A file is asked about once.
-    pub(crate) fn prefetch(&self, file: &Path, content: &str, offsets: &[u32]) {
+    pub(crate) fn prefetch(&self, file: &Path, content: &str, offsets: impl FnOnce() -> Vec<u32>) {
         self.with_session(|s| {
-            if !s.prefetched.insert(file.to_path_buf()) || offsets.is_empty() {
+            if !s.prefetched.insert(file.to_path_buf()) {
+                return Ok(());
+            }
+            let offsets = offsets();
+            if offsets.is_empty() {
                 return Ok(());
             }
             let Some(project) = s.project_for(file)? else {
@@ -548,7 +566,13 @@ impl Session {
                     .insert(file.to_path_buf(), project.clone());
                 return Ok(project);
             }
-            self.open(&[file])?;
+            if let Err(error) = self.open(&[file]) {
+                // It would fail again: every question about the file would
+                // rebuild the inferred project only to fail, and the error
+                // can be megabytes long.
+                self.file_project.insert(file.to_path_buf(), None);
+                return Err(error);
+            }
         }
         let default = self.request_json(
             "getDefaultProjectForFile",
@@ -1023,6 +1047,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn file_texts_ignore_case_only_on_a_case_insensitive_file_system() {
+        let texts = FileTexts::default();
+        texts.set(Path::new("/Repo/Src/A.ts"), "a");
+        assert_eq!(texts.get("/Repo/Src/A.ts", true).as_deref(), Some("a"));
+        assert_eq!(texts.get("/repo/src/a.ts", false).as_deref(), Some("a"));
+        assert_eq!(texts.get("/repo/src/a.ts", true), None);
+        assert_eq!(texts.get("/repo/src/b.ts", false), None);
+    }
+
+    #[test]
     fn offsets_round_trip_through_utf16() {
         let text = "// é\nconst x = \"😀\"; x";
         let x = text.rfind('x').unwrap() as u32;
@@ -1066,7 +1100,7 @@ mod tests {
                 .as_deref(),
             Some("C")
         );
-        types.prefetch(&file, content, &[c + 2]);
+        types.prefetch(&file, content, || vec![c + 2]);
         let decls = types.declarations_at(&file, content, c + 2);
         assert_eq!(decls.len(), 1);
         let start = skip_trivia(content, byte_of(content, decls[0].pos16)) as usize;
