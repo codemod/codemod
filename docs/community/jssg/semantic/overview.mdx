@@ -365,6 +365,12 @@ the project.
   `Cargo.toml`, each `.rs` file stands alone.
   Build scripts are not run and procedural macros (derives, attribute macros) are not expanded,
   so code they generate is not seen.
+- **Reuse across steps.** Later steps that analyze the same Rust workspace can reuse the
+  rust-analyzer workspace instead of loading the Cargo project and standard library again.
+  Codemod rereads source text from disk, so routine edits don't force a full reload. It reloads
+  when the set of `.rs` files changes or when a tracked `Cargo.toml`, `Cargo.lock`,
+  `rust-toolchain`, or `rust-toolchain.toml` changes. Reuse is automatic for workspace-scope
+  analysis in the same process; overlapping steps don't share the same loaded workspace.
 - **Calls** resolve through `use`, by the receiver's type, and through qualified paths such
   as `<Card as Pay>::pay(...)`. When Rust analysis selects a concrete implementation, the call
   points to that implementation. When it only resolves the trait item (for example, `item.pay()`

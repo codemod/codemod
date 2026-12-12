@@ -528,6 +528,24 @@ A run is unattended when you pass `--no-interactive`, when there is no terminal 
   The CLI creates parent directories as needed and overwrites the file with the current run's data.
 </ResponseField>
 
+#### Share a run report
+
+After `codemod login`, use `--share` with `codemod run`, `codemod workflow run`, or `codemod jssg run` to upload the report and print a link on stderr. Add `--report` if you also want to open the local report.
+
+```bash
+npx codemod workflow run -w workflow.ts --share --no-share-code
+```
+
+`--share-code` explicitly enables diffs, which are included by default. Use `--no-share-code` to leave them out. If you pass both flags, the last one wins. Neither flag starts an upload on its own or changes the setting in the local report's **Share** dialog.
+
+To share from the local report instead, open **Share**. With **Metrics + Stats** selected, **Include code changes** is checked by default. Clear it to keep file paths and line counts but leave out code and the step-by-step breakdown. Select **Metrics only** to omit the file list altogether. Then select **Publish & copy link**.
+
+<Warning>
+Anyone with the link can see the report, including its code changes if you include them. Redaction does not catch every secret. If you can't share a diff publicly, clear **Include code changes** or use `--no-share-code`.
+</Warning>
+
+The upload leaves out the local target directory. When you include code, it keeps the diffs and step groups but redacts known credential-like environment variable values from the diff text. It withholds diffs for recognized sensitive file names such as `.env`, `.env.local`, `.npmrc`, and `credentials.json`, and for key and keystore files. Paths and line counts still appear for those files. The limit is 256 KiB per diff and 4 MiB of diff text across the report, including the step groups. The report notes where it truncates or omits diff text.
+
 #### Exit codes
 
 `workflow run`, `workflow resume` and `codemod <package>` exit `0` (finished), `1` (failed / paused / canceled / rejected), `2` (finished with failures or `fail()`), or `3` (needs input). See [Exit codes](/community/workflows/exit-codes) for the full table and how to read them in a script.
@@ -1319,6 +1337,8 @@ npx codemod search [OPTIONS] [QUERY]...
 <ResponseField name="--format <FORMAT>" type="string">
   Output format (default: table). Possible values: table, json, yaml
 </ResponseField>
+
+Each search attempt allows 10 seconds to connect and 30 seconds for the whole request. Retries wait 0.5, 1, then 2 seconds (up to four attempts total). HTTP 4xx responses are not retried.
 
 <Accordion title="Examples">
   Search for codemods related to React:
