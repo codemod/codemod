@@ -1,0 +1,11 @@
+# 2026-12-12T02:24:25Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-sources-except commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-sources-except --param spec=@specs/fx-py-sources-except.json --no-interactive --allow-dirty --disable-analytics
+Run 2b0dd3ba-f883-412d-9a0a-74a52981c191
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"sources","at":"app.py:6 b","node":"app.py:6:8 <identifier>","ans":["variable/read name=b app.py:3:12 b"],"ms":0}
+Q {"id":"q2","api":"sources","at":"app.py:7 a","node":"app.py:7:16 <identifier>","ans":["variable/read name=a app.py:3:9 a"],"ms":0}
+Q {"id":"q3","api":"sources","at":"app.py:12 c","node":"app.py:12:12 <identifier>","ans":["variable/read name=c app.py:9:9 c"],"ms":0}
+TIMING {"queriesMs":24,"entryMs":0,"totalMs":24}
+Done
+# WALL .035860714 s  EXIT 0

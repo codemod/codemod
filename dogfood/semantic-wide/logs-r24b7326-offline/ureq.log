@@ -1,0 +1,511 @@
+# 2026-12-12T03:01:21Z codemod 2.2.0 target=/home/user/wide/targets/ureq commit=d111acfc5db61a9480e29b6a91b4d24666438e39
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/ureq --param spec=@specs/ureq.json --no-interactive --allow-dirty --disable-analytics
+Run 311a0b50-1779-433a-b380-27f00b7c81e0
+▸ point queries
+Experimental: symbols(lang).references may change in a minor release.
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (11.1s)
+Q {"id":"q1","api":"callers","at":"src/agent.rs:280 run_via_middleware","node":"src/agent.rs:280:19 <identifier>","fn":"src/agent.rs:280:5 run_via_middleware","count":2,"ans":["method run @src/agent.rs:263:5 site=src/agent.rs:277:9 self.run_via_middleware(request, body)","method do_call @src/request.rs:658:1 site=src/request.rs:668:20 agent.run_via_middleware(request, body)"],"ms":10018}
+Q {"id":"q10","api":"refs","at":"src/request.rs:507 ForceSendBody","node":"src/request.rs:507:19 <type_identifier>","count":5,"ans":["src/agent.rs:14:21 ForceSendBody","src/agent.rs:274:45 ForceSendBody","src/request.rs:493:25 ForceSendBody","src/run.rs:16:21 ForceSendBody","src/run.rs:43:61 ForceSendBody"],"ms":8}
+Q {"id":"q2","api":"callers","at":"src/agent.rs:320 new_request_level_config","node":"src/agent.rs:320:19 <identifier>","fn":"src/agent.rs:320:5 new_request_level_config","count":3,"ans":["method configure_request @src/agent.rs:307:5 site=src/agent.rs:314:25 self.new_request_level_config()","method request_level_config @src/request.rs:424:5 site=src/request.rs:435:25 self.agent.new_request_level_config()","method request_level_config @src/request_ext.rs:132:5 site=src/request_ext.rs:141:25 self.agent.new_request_level_config()"],"ms":2}
+Q {"id":"q3","api":"callers","at":"src/agent.rs:136 with_parts_inner","node":"src/agent.rs:136:8 <identifier>","fn":"src/agent.rs:136:5 with_parts_inner","count":3,"ans":["direct new_with_defaults @src/agent.rs:103:5 site=src/agent.rs:104:9 Self::with_parts_inner( Config::default(), Box::new(DefaultConnector::","direct new_with_config @src/agent.rs:112:5 site=src/agent.rs:113:9 Self::with_parts_inner( config, Box::new(DefaultConnector::default()),","direct with_parts @src/agent.rs:130:5 site=src/agent.rs:132:9 Self::with_parts_inner(config, boxed, resolver)"],"ms":1}
+Q {"id":"q4","api":"callers","at":"src/request.rs:658 do_call","node":"src/request.rs:658:4 <identifier>","fn":"src/request.rs:658:1 do_call","count":2,"ans":["direct call @src/request.rs:469:5 site=src/request.rs:471:9 do_call(self.agent, request, self.query_extra, SendBody::none())","direct send @src/request.rs:548:5 site=src/request.rs:562:9 do_call(self.agent, request, self.query_extra, body)"],"ms":10015}
+Q {"id":"q5","api":"def","at":"src/agent.rs:292 handle","node":"src/agent.rs:292:14 <field_identifier>","ans":["src/middleware.rs:198:12 kind=external name=src/middleware.rs:198:12 handle export=null | handle"],"ms":1}
+Q {"id":"q6","api":"callers","at":"src/run.rs:29 run","node":"src/run.rs:29:15 <identifier>","fn":"src/run.rs:29:1 run","count":1,"ans":["direct handle @src/middleware.rs:198:5 site=src/middleware.rs:210:13 run(self.agent, request, body)"],"ms":10016}
+Q {"id":"q7","api":"callees","at":"src/run.rs:473 send_request","node":"src/run.rs:473:4 <identifier>","fn":"src/run.rs:473:1 send_request","count":5,"ans":["method buffers @src/pool.rs:154:5 site=src/run.rs:483:23 connection.buffers()","method transmit_output @src/pool.rs:158:5 site=src/run.rs:486:9 connection.transmit_output(amount, timeout)","type output @src/unversioned/transport/buf.rs:106:5 site=src/run.rs:484:33 buffers.output()","method next_timeout @src/timings.rs:170:5 site=src/run.rs:485:23 timings.next_timeout(Timeout::SendRequest)","method record_time @src/timings.rs:145:5 site=src/run.rs:489:5 timings.record_time(Timeout::SendRequest)"],"ms":6}
+Q {"id":"q8","api":"sources","at":"src/agent.rs:272 body","node":"src/agent.rs:272:34 <identifier>","ans":["variable/read name=body src/agent.rs:265:17 body"],"ms":1}
+Q {"id":"q9","api":"uses","at":"src/agent.rs:272 has_body","node":"src/agent.rs:272:13 <identifier>","ans":["reference/read name=has_body src/agent.rs:273:12 has_body"],"ms":0}
+▸ entry points
+✓ entry points (13.3s)
+ENTRY {"size":488,"byKind":{"main":3,"export":233,"trait-impl":90,"test":162},"ms":11931}
+E examples/cureq.rs:24 main main:cureq main
+E examples/mpsc-transport.rs:11 main main:mpsc_transport main
+E examples/proxy.rs:9 main main:proxy main
+E src/agent.rs:103 new_with_defaults export:ureq::Agent::new_with_defaults
+E src/agent.rs:112 new_with_config export:ureq::Agent::new_with_config
+E src/agent.rs:123 config_builder export:ureq::Agent::config_builder
+E src/agent.rs:130 with_parts export:ureq::Agent::with_parts
+E src/agent.rs:239 shutdown export:ureq::Agent::shutdown
+E src/agent.rs:263 run export:ureq::Agent::run
+E src/agent.rs:296 config export:ureq::Agent::config
+E src/agent.rs:307 configure_request export:ureq::Agent::configure_request
+E src/agent.rs:326 get export:ureq::Agent::get
+E src/agent.rs:336 post export:ureq::Agent::post
+E src/agent.rs:346 put export:ureq::Agent::put
+E src/agent.rs:356 delete export:ureq::Agent::delete
+E src/agent.rs:366 head export:ureq::Agent::head
+E src/agent.rs:376 options export:ureq::Agent::options
+E src/agent.rs:386 connect export:ureq::Agent::connect
+E src/agent.rs:396 patch export:ureq::Agent::patch
+E src/agent.rs:406 trace export:ureq::Agent::trace
+E src/agent.rs:419 from trait-impl:From::from for Agent
+E src/agent.rs:425 fmt trait-impl:Debug::fmt for Agent
+E src/agent.rs:444 pool_count export:ureq::Agent::pool_count
+E src/agent.rs:455 agent_clone_does_not_allocate test:ureq::agent::test::agent_clone_does_not_allocate
+E src/body/build.rs:65 mime_type export:ureq::BodyBuilder::mime_type
+E src/body/build.rs:82 charset export:ureq::BodyBuilder::charset
+E src/body/build.rs:101 limit export:ureq::BodyBuilder::limit
+E src/body/build.rs:109 data export:ureq::BodyBuilder::data
+E src/body/build.rs:122 reader export:ureq::BodyBuilder::reader
+E src/body/gzip.rs:17 read trait-impl:Read::read for GzipDecoder
+E src/body/limit.rs:24 read trait-impl:Read::read for LimitReader
+E src/body/lossy.rs:70 read trait-impl:Read::read for LossyUtf8Reader
+E src/body/lossy.rs:124 ascii test:ureq::body::lossy::test::ascii
+E src/body/lossy.rs:129 utf8_one_read test:ureq::body::lossy::test::utf8_one_read
+E src/body/lossy.rs:134 utf8_chopped_single_char test:ureq::body::lossy::test::utf8_chopped_single_char
+E src/body/lossy.rs:139 utf8_chopped_prefix_ascii test:ureq::body::lossy::test::utf8_chopped_prefix_ascii
+E src/body/lossy.rs:144 utf8_chopped_suffix_ascii test:ureq::body::lossy::test::utf8_chopped_suffix_ascii
+E src/body/lossy.rs:149 utf8_broken_single test:ureq::body::lossy::test::utf8_broken_single
+E src/body/lossy.rs:154 utf8_broken_suffix_ascii test:ureq::body::lossy::test::utf8_broken_suffix_ascii
+E src/body/lossy.rs:159 utf8_broken_prefix_ascii test:ureq::body::lossy::test::utf8_broken_prefix_ascii
+E src/body/lossy.rs:164 hiragana test:ureq::body::lossy::test::hiragana
+E src/body/lossy.rs:169 emoji test:ureq::body::lossy::test::emoji
+E src/body/lossy.rs:174 leftover test:ureq::body::lossy::test::leftover
+E src/body/lossy.rs:193 read trait-impl:Read::read for TestReader
+E src/body/mod.rs:124 builder export:ureq::Body::builder
+E src/body/mod.rs:155 mime_type export:ureq::Body::mime_type
+E src/body/mod.rs:179 charset export:ureq::Body::charset
+E src/body/mod.rs:202 content_length export:ureq::Body::content_length
+E src/body/mod.rs:231 as_reader export:ureq::Body::as_reader
+E src/body/mod.rs:261 into_reader export:ureq::Body::into_reader
+E src/body/mod.rs:293 read_to_string export:ureq::Body::read_to_string
+E src/body/mod.rs:326 read_to_vec export:ureq::Body::read_to_vec
+E src/body/mod.rs:422 with_config export:ureq::Body::with_config
+E src/body/mod.rs:452 into_with_config export:ureq::Body::into_with_config
+E src/body/mod.rs:509 limit export:ureq::BodyWithConfig::limit
+E src/body/mod.rs:521 lossy_utf8 export:ureq::BodyWithConfig::lossy_utf8
+E src/body/mod.rs:565 reader export:ureq::BodyWithConfig::reader
+E src/body/mod.rs:587 read_to_string export:ureq::BodyWithConfig::read_to_string
+E src/body/mod.rs:613 read_to_vec export:ureq::BodyWithConfig::read_to_vec
+E src/body/mod.rs:899 read trait-impl:Read::read for MaybeLossyDecoder
+E src/body/mod.rs:908 read trait-impl:Read::read for BodyReader
+E src/body/mod.rs:920 read trait-impl:Read::read for CharsetDecoder
+E src/body/mod.rs:938 read trait-impl:Read::read for ContentDecoder
+E src/body/mod.rs:950 fmt trait-impl:Debug::fmt for Body
+E src/body/mod.rs:956 from trait-impl:From::from for ContentEncoding
+E src/body/mod.rs:969 from trait-impl:From::from for BodySourceRef
+E src/body/mod.rs:978 from trait-impl:From::from for BodySourceRef
+E src/body/mod.rs:994 read trait-impl:Read::read for BodySourceRef
+E src/config.rs:241 builder export:ureq::config::Config::builder
+E src/config.rs:248 new_agent export:ureq::config::Config::new_agent
+E src/config.rs:293 http_status_as_error export:ureq::config::Config::http_status_as_error
+E src/config.rs:300 https_only export:ureq::config::Config::https_only
+E src/config.rs:309 ip_family export:ureq::config::Config::ip_family
+E src/config.rs:318 tls_config export:ureq::config::Config::tls_config
+E src/config.rs:325 proxy export:ureq::config::Config::proxy
+E src/config.rs:334 no_delay export:ureq::config::Config::no_delay
+E src/config.rs:349 max_redirects export:ureq::config::Config::max_redirects
+E src/config.rs:358 max_redirects_will_error export:ureq::config::Config::max_redirects_will_error
+E src/config.rs:368 redirect_auth_headers export:ureq::config::Config::redirect_auth_headers
+E src/config.rs:381 save_redirect_history export:ureq::config::Config::save_redirect_history
+E src/config.rs:394 user_agent export:ureq::config::Config::user_agent
+E src/config.rs:405 accept export:ureq::config::Config::accept
+E src/config.rs:422 accept_encoding export:ureq::config::Config::accept_encoding
+E src/config.rs:433 timeout_per_read export:ureq::config::Config::timeout_per_read
+E src/config.rs:444 timeout_per_write export:ureq::config::Config::timeout_per_write
+E src/config.rs:452 timeouts export:ureq::config::Config::timeouts
+E src/config.rs:461 max_response_header_size export:ureq::config::Config::max_response_header_size
+E src/config.rs:470 input_buffer_size export:ureq::config::Config::input_buffer_size
+E src/config.rs:479 output_buffer_size export:ureq::config::Config::output_buffer_size
+E src/config.rs:488 max_idle_connections export:ureq::config::Config::max_idle_connections
+E src/config.rs:499 max_idle_connections_per_host export:ureq::config::Config::max_idle_connections_per_host
+E src/config.rs:512 max_idle_age export:ureq::config::Config::max_idle_age
+E src/config.rs:521 allow_non_standard_methods export:ureq::config::Config::allow_non_standard_methods
+E src/config.rs:538 http_status_as_error export:ureq::config::ConfigBuilder::http_status_as_error
+E src/config.rs:546 https_only export:ureq::config::ConfigBuilder::https_only
+E src/config.rs:556 ip_family export:ureq::config::ConfigBuilder::ip_family
+E src/config.rs:566 tls_config export:ureq::config::ConfigBuilder::tls_config
+E src/config.rs:575 proxy export:ureq::config::ConfigBuilder::proxy
+E src/config.rs:585 no_delay export:ureq::config::ConfigBuilder::no_delay
+E src/config.rs:601 max_redirects export:ureq::config::ConfigBuilder::max_redirects
+E src/config.rs:611 max_redirects_will_error export:ureq::config::ConfigBuilder::max_redirects_will_error
+E src/config.rs:622 redirect_auth_headers export:ureq::config::ConfigBuilder::redirect_auth_headers
+E src/config.rs:636 save_redirect_history export:ureq::config::ConfigBuilder::save_redirect_history
+E src/config.rs:650 user_agent export:ureq::config::ConfigBuilder::user_agent
+E src/config.rs:662 accept export:ureq::config::ConfigBuilder::accept
+E src/config.rs:680 accept_encoding export:ureq::config::ConfigBuilder::accept_encoding
+E src/config.rs:690 max_response_header_size export:ureq::config::ConfigBuilder::max_response_header_size
+E src/config.rs:700 input_buffer_size export:ureq::config::ConfigBuilder::input_buffer_size
+E src/config.rs:710 output_buffer_size export:ureq::config::ConfigBuilder::output_buffer_size
+E src/config.rs:720 max_idle_connections export:ureq::config::ConfigBuilder::max_idle_connections
+E src/config.rs:732 max_idle_connections_per_host export:ureq::config::ConfigBuilder::max_idle_connections_per_host
+E src/config.rs:746 max_idle_age export:ureq::config::ConfigBuilder::max_idle_age
+E src/config.rs:756 allow_non_standard_methods export:ureq::config::ConfigBuilder::allow_non_standard_methods
+E src/config.rs:764 middleware export:ureq::config::ConfigBuilder::middleware
+E src/config.rs:781 timeout_global export:ureq::config::ConfigBuilder::timeout_global
+E src/config.rs:795 timeout_per_call export:ureq::config::ConfigBuilder::timeout_per_call
+E src/config.rs:813 timeout_per_read export:ureq::config::ConfigBuilder::timeout_per_read
+E src/config.rs:832 timeout_per_write export:ureq::config::ConfigBuilder::timeout_per_write
+E src/config.rs:849 timeout_resolve export:ureq::config::ConfigBuilder::timeout_resolve
+E src/config.rs:868 timeout_connect export:ureq::config::ConfigBuilder::timeout_connect
+E src/config.rs:882 timeout_send_request export:ureq::config::ConfigBuilder::timeout_send_request
+E src/config.rs:898 timeout_await_100 export:ureq::config::ConfigBuilder::timeout_await_100
+E src/config.rs:911 timeout_send_body export:ureq::config::ConfigBuilder::timeout_send_body
+E src/config.rs:928 timeout_recv_response export:ureq::config::ConfigBuilder::timeout_recv_response
+E src/config.rs:944 timeout_recv_body export:ureq::config::ConfigBuilder::timeout_recv_body
+E src/config.rs:983 from trait-impl:From::from for AutoHeaderValue
+E src/config.rs:993 build export:ureq::config::ConfigBuilder::build
+E src/config.rs:1000 build export:ureq::config::ConfigBuilder::build
+E src/config.rs:1007 build export:ureq::config::ConfigBuilder::build
+E src/config.rs:1014 build export:ureq::config::ConfigBuilder::build
+E src/config.rs:1019 run export:ureq::config::ConfigBuilder::run
+E src/config.rs:1086 default trait-impl:Default::default for Config
+E src/config.rs:1118 default trait-impl:Default::default for Timeouts
+E src/config.rs:1149 keep_wanted export:ureq::config::IpFamily::keep_wanted
+E src/config.rs:1166 fmt trait-impl:Debug::fmt for Config
+E src/config.rs:1202 fmt trait-impl:Debug::fmt for Timeouts
+E src/config.rs:1223 default_config_clone_does_not_allocate test:ureq::config::test::default_config_clone_does_not_allocate
+E src/error.rs:200 into_io export:ureq::Error::into_io
+E src/error.rs:219 from trait-impl:From::from for Error
+E src/error.rs:232 fmt trait-impl:Display::fmt for Error
+E src/error.rs:284 from trait-impl:From::from for Error
+E src/error.rs:290 from trait-impl:From::from for Error
+E src/error.rs:297 from trait-impl:From::from for Error
+E src/error.rs:368 ensure_error_size test:ureq::error::test::ensure_error_size
+E src/io_timeout_tests.rs:92 recv_body_timeout_is_total test:ureq::io_timeout_tests::recv_body_timeout_is_total
+E src/io_timeout_tests.rs:129 headers_and_bodies_use_directional_limits_and_pool_overrides test:ureq::io_timeout_tests::headers_and_bodies_use_directional_limits_and_pool_overrides
+E src/io_timeout_tests.rs:176 read_timeout_while_awaiting_100_is_not_swallowed test:ureq::io_timeout_tests::read_timeout_while_awaiting_100_is_not_swallowed
+E src/io_timeout_tests.rs:200 read_timeout_reports_per_read test:ureq::io_timeout_tests::read_timeout_reports_per_read
+E src/io_timeout_tests.rs:211 write_timeout_reports_per_write test:ureq::io_timeout_tests::write_timeout_reports_per_write
+E src/io_timeout_tests.rs:222 zero_limits_fail_without_invoking_transport_io test:ureq::io_timeout_tests::zero_limits_fail_without_invoking_transport_io
+E src/io_timeout_tests.rs:246 connect_proxy_negotiation_uses_both_limits test:ureq::io_timeout_tests::connect_proxy_negotiation_uses_both_limits
+E src/io_timeout_tests.rs:303 layered_read_uses_write_allowance_for_protocol_output test:ureq::io_timeout_tests::layered_read_uses_write_allowance_for_protocol_output
+E src/io_timeout_tests.rs:311 fmt trait-impl:Debug::fmt for ReadWrites
+E src/lib.rs:642 run export:ureq::run
+E src/lib.rs:650 agent export:ureq::agent
+E src/lib.rs:658 get export:ureq::get
+E src/lib.rs:670 post export:ureq::post
+E src/lib.rs:682 put export:ureq::put
+E src/lib.rs:694 delete export:ureq::delete
+E src/lib.rs:706 head export:ureq::head
+E src/lib.rs:718 options export:ureq::options
+E src/lib.rs:730 connect export:ureq::connect
+E src/lib.rs:742 patch export:ureq::patch
+E src/lib.rs:754 trace export:ureq::trace
+E src/lib.rs:782 connect_http_google test:ureq::test::connect_http_google
+E src/lib.rs:801 connect_https_google_rustls test:ureq::test::connect_https_google_rustls
+E src/lib.rs:859 connect_https_google_rustls_webpki test:ureq::test::connect_https_google_rustls_webpki
+E src/lib.rs:899 connect_https_google_noverif test:ureq::test::connect_https_google_noverif
+E src/lib.rs:927 simple_put_content_len test:ureq::test::simple_put_content_len
+E src/lib.rs:934 simple_put_chunked test:ureq::test::simple_put_chunked
+E src/lib.rs:945 simple_get test:ureq::test::simple_get
+E src/lib.rs:952 query_no_slash test:ureq::test::query_no_slash
+E src/lib.rs:959 simple_head test:ureq::test::simple_head
+E src/lib.rs:966 redirect_no_follow test:ureq::test::redirect_no_follow
+E src/lib.rs:981 test_send_form_content_type test:ureq::test::test_send_form_content_type
+E src/lib.rs:1031 redirect_max_with_error test:ureq::test::redirect_max_with_error
+E src/lib.rs:1045 redirect_max_without_error test:ureq::test::redirect_max_without_error
+E src/lib.rs:1063 redirect_follow test:ureq::test::redirect_follow
+E src/lib.rs:1108 redirect_history_none test:ureq::test::redirect_history_none
+E src/lib.rs:1118 redirect_history_some test:ureq::test::redirect_history_some
+E src/lib.rs:1167 connect_https_invalid_name test:ureq::test::connect_https_invalid_name
+E src/lib.rs:1175 post_big_body_chunked test:ureq::test::post_big_body_chunked
+E src/lib.rs:1187 post_array_body_sends_content_length test:ureq::test::post_array_body_sends_content_length
+E src/lib.rs:1200 post_file_sends_file_length test:ureq::test::post_file_sends_file_length
+E src/lib.rs:1217 username_password_from_uri test:ureq::test::username_password_from_uri
+E src/lib.rs:1363 ensure_reasonable_stack_sizes test:ureq::test::ensure_reasonable_stack_sizes
+E src/middleware.rs:161 handle export:ureq::middleware::Middleware::handle
+E src/middleware.rs:198 handle export:ureq::middleware::MiddlewareNext::handle
+E src/middleware.rs:232 fmt trait-impl:Debug::fmt for MiddlewareChain
+E src/pool.rs:389 fmt trait-impl:Debug::fmt for ConnectionPool
+E src/pool.rs:397 fmt trait-impl:Debug::fmt for Connection
+E src/pool.rs:406 fmt trait-impl:Debug::fmt for PoolKey
+E src/pool.rs:426 from trait-impl:From::from for PoolKey
+E src/pool.rs:623 connection_overrides_bypass_pool test:ureq::pool::config_pooling_tests::connection_overrides_bypass_pool
+E src/pool.rs:652 forwarded_and_direct_connections_to_same_authority_do_not_share_pool test:ureq::pool::config_pooling_tests::forwarded_and_direct_connections_to_same_authority_do_not_share_pool
+E src/pool.rs:680 request_settings_preserve_pooling test:ureq::pool::config_pooling_tests::request_settings_preserve_pooling
+E src/pool.rs:696 client_identity_isolation test:ureq::pool::config_pooling_tests::client_identity_isolation
+E src/pool.rs:732 tls_overrides_bypass_pool test:ureq::pool::config_pooling_tests::tls_overrides_bypass_pool
+E src/pool.rs:799 purge_removes_handles_of_evicted_connections test:ureq::pool::shutdown_registry_tests::purge_removes_handles_of_evicted_connections
+E src/pool.rs:826 bypassing_pool_purges_expired_shutdown_handles test:ureq::pool::shutdown_registry_tests::bypassing_pool_purges_expired_shutdown_handles
+E src/pool.rs:844 shutdown_reaches_live_handles_and_refuses_new_ones test:ureq::pool::shutdown_registry_tests::shutdown_reaches_live_handles_and_refuses_new_ones
+E src/proxy.rs:173 new export:ureq::Proxy::new
+E src/proxy.rs:178 builder export:ureq::Proxy::builder
+E src/proxy.rs:249 try_from_env export:ureq::Proxy::try_from_env
+E src/proxy.rs:298 protocol export:ureq::Proxy::protocol
+E src/proxy.rs:303 uri export:ureq::Proxy::uri
+E src/proxy.rs:308 host export:ureq::Proxy::host
+E src/proxy.rs:317 port export:ureq::Proxy::port
+E src/proxy.rs:326 username export:ureq::Proxy::username
+E src/proxy.rs:331 password export:ureq::Proxy::password
+E src/proxy.rs:337 is_from_env export:ureq::Proxy::is_from_env
+E src/proxy.rs:348 resolve_target export:ureq::Proxy::resolve_target
+E src/proxy.rs:355 force_tunnel export:ureq::Proxy::force_tunnel
+E src/proxy.rs:379 is_no_proxy export:ureq::Proxy::is_no_proxy
+E src/proxy.rs:419 host export:ureq::ProxyBuilder::host
+E src/proxy.rs:427 port export:ureq::ProxyBuilder::port
+E src/proxy.rs:437 username export:ureq::ProxyBuilder::username
+E src/proxy.rs:450 password export:ureq::ProxyBuilder::password
+E src/proxy.rs:462 resolve_target export:ureq::ProxyBuilder::resolve_target
+E src/proxy.rs:485 force_tunnel export:ureq::ProxyBuilder::force_tunnel
+E src/proxy.rs:500 no_proxy export:ureq::ProxyBuilder::no_proxy
+E src/proxy.rs:512 build export:ureq::ProxyBuilder::build
+E src/proxy.rs:562 try_from trait-impl:TryFrom::try_from for ProxyProtocol
+E src/proxy.rs:577 fmt trait-impl:Debug::fmt for Proxy
+E src/proxy.rs:587 fmt trait-impl:Display::fmt for ProxyProtocol
+E src/proxy.rs:755 force_tunnel_defaults_to_false test:ureq::proxy::tests::force_tunnel_defaults_to_false
+E src/proxy.rs:762 force_tunnel_setter test:ureq::proxy::tests::force_tunnel_setter
+E src/proxy.rs:771 force_tunnel_is_part_of_equality test:ureq::proxy::tests::force_tunnel_is_part_of_equality
+E src/proxy.rs:781 basic_auth_value_encodes_credentials test:ureq::proxy::tests::basic_auth_value_encodes_credentials
+E src/proxy.rs:793 parse_proxy_fakeproto test:ureq::proxy::tests::parse_proxy_fakeproto
+E src/proxy.rs:798 parse_proxy_http_user_pass_server_port test:ureq::proxy::tests::parse_proxy_http_user_pass_server_port
+E src/proxy.rs:808 parse_proxy_http_user_pass_server_port_trailing_slash test:ureq::proxy::tests::parse_proxy_http_user_pass_server_port_trailing_slash
+E src/proxy.rs:818 parse_proxy_socks4_user_pass_server_port test:ureq::proxy::tests::parse_proxy_socks4_user_pass_server_port
+E src/proxy.rs:829 parse_proxy_socks4a_user_pass_server_port test:ureq::proxy::tests::parse_proxy_socks4a_user_pass_server_port
+E src/proxy.rs:840 parse_proxy_socks_user_pass_server_port test:ureq::proxy::tests::parse_proxy_socks_user_pass_server_port
+E src/proxy.rs:851 parse_proxy_socks5_user_pass_server_port test:ureq::proxy::tests::parse_proxy_socks5_user_pass_server_port
+E src/proxy.rs:862 parse_proxy_socks5h_user_pass_server_port test:ureq::proxy::tests::parse_proxy_socks5h_user_pass_server_port
+E src/proxy.rs:873 parse_proxy_user_pass_server_port test:ureq::proxy::tests::parse_proxy_user_pass_server_port
+E src/proxy.rs:883 parse_proxy_decodes_userinfo_once test:ureq::proxy::tests::parse_proxy_decodes_userinfo_once
+E src/proxy.rs:890 parse_proxy_password_keeps_colons_after_separator test:ureq::proxy::tests::parse_proxy_password_keeps_colons_after_separator
+E src/proxy.rs:897 parse_proxy_server_port test:ureq::proxy::tests::parse_proxy_server_port
+E src/proxy.rs:907 parse_proxy_server test:ureq::proxy::tests::parse_proxy_server
+E src/proxy.rs:917 no_proxy_exact_host_matching test:ureq::proxy::tests::no_proxy_exact_host_matching
+E src/proxy.rs:946 no_proxy_wildcard_suffix_matching test:ureq::proxy::tests::no_proxy_wildcard_suffix_matching
+E src/proxy.rs:976 no_proxy_dot_suffix_matching test:ureq::proxy::tests::no_proxy_dot_suffix_matching
+E src/proxy.rs:1008 no_proxy_match_all_wildcard test:ureq::proxy::tests::no_proxy_match_all_wildcard
+E src/proxy.rs:1031 no_proxy_mixed_patterns test:ureq::proxy::tests::no_proxy_mixed_patterns
+E src/proxy.rs:1067 no_proxy_case_insensitive_matching test:ureq::proxy::tests::no_proxy_case_insensitive_matching
+E src/proxy.rs:1105 no_proxy_edge_cases test:ureq::proxy::tests::no_proxy_edge_cases
+E src/proxy.rs:1143 proxy_clone_does_not_allocate test:ureq::proxy::tests::proxy_clone_does_not_allocate
+E src/proxy.rs:1149 proxy_new_default_scheme test:ureq::proxy::tests::proxy_new_default_scheme
+E src/proxy.rs:1156 proxy_empty_env_url test:ureq::proxy::tests::proxy_empty_env_url
+E src/proxy.rs:1162 proxy_invalid_env_url test:ureq::proxy::tests::proxy_invalid_env_url
+E src/proxy.rs:1168 proxy_builder test:ureq::proxy::tests::proxy_builder
+E src/proxy.rs:1187 proxy_builder_username test:ureq::proxy::tests::proxy_builder_username
+E src/proxy.rs:1204 proxy_builder_username_password test:ureq::proxy::tests::proxy_builder_username_password
+E src/proxy.rs:1222 proxy_builder_encodes_userinfo_values test:ureq::proxy::tests::proxy_builder_encodes_userinfo_values
+E src/query.rs:117 next trait-impl:Iterator::next for QueryParamIterator
+E src/query.rs:148 fmt trait-impl:Debug::fmt for QueryParam
+E src/query.rs:154 fmt trait-impl:Display::fmt for QueryParam
+E src/query.rs:165 deref trait-impl:Deref::deref for QueryParam
+E src/query.rs:171 eq trait-impl:PartialEq::eq for QueryParam
+E src/query.rs:183 query_string_does_not_start_with_question_mark test:ureq::query::test::query_string_does_not_start_with_question_mark
+E src/query.rs:189 percent_encoding_is_not_decoded test:ureq::query::test::percent_encoding_is_not_decoded
+E src/query.rs:195 fragments_are_not_a_thing test:ureq::query::test::fragments_are_not_a_thing
+E src/query.rs:205 parse_query_string test:ureq::query::test::parse_query_string
+E src/query.rs:216 do_not_url_encode_some_things test:ureq::query::test::do_not_url_encode_some_things
+E src/query.rs:223 special_encoding_space_for_form test:ureq::query::test::special_encoding_space_for_form
+E src/query.rs:230 do_encode_single_quote test:ureq::query::test::do_encode_single_quote
+E src/query.rs:237 raw_query_param_no_encoding test:ureq::query::test::raw_query_param_no_encoding
+E src/request.rs:71 method_ref export:ureq::RequestBuilder::method_ref
+E src/request.rs:86 header export:ureq::RequestBuilder::header
+E src/request.rs:111 header_raw export:ureq::RequestBuilder::header_raw
+E src/request.rs:130 headers_ref export:ureq::RequestBuilder::headers_ref
+E src/request.rs:152 headers_mut export:ureq::RequestBuilder::headers_mut
+E src/request.rs:170 query export:ureq::RequestBuilder::query
+E src/request.rs:199 query_raw export:ureq::RequestBuilder::query_raw
+E src/request.rs:226 query_pairs export:ureq::RequestBuilder::query_pairs
+E src/request.rs:261 query_pairs_raw export:ureq::RequestBuilder::query_pairs_raw
+E src/request.rs:284 uri export:ureq::RequestBuilder::uri
+E src/request.rs:303 uri_ref export:ureq::RequestBuilder::uri_ref
+E src/request.rs:320 version export:ureq::RequestBuilder::version
+E src/request.rs:337 version_ref export:ureq::RequestBuilder::version_ref
+E src/request.rs:368 config export:ureq::RequestBuilder::config
+E src/request.rs:383 extension export:ureq::RequestBuilder::extension
+E src/request.rs:404 extensions_ref export:ureq::RequestBuilder::extensions_ref
+E src/request.rs:420 extensions_mut export:ureq::RequestBuilder::extensions_mut
+E src/request.rs:469 call export:ureq::RequestBuilder::call
+E src/request.rs:491 force_send_body export:ureq::RequestBuilder::force_send_body
+E src/request.rs:532 content_type export:ureq::RequestBuilder::content_type
+E src/request.rs:548 send export:ureq::RequestBuilder::send
+E src/request.rs:578 send_empty export:ureq::RequestBuilder::send_empty
+E src/request.rs:599 send_form export:ureq::RequestBuilder::send_form
+E src/request.rs:716 fmt trait-impl:Debug::fmt for RequestBuilder
+E src/request.rs:726 fmt trait-impl:Debug::fmt for RequestBuilder
+E src/request.rs:745 raw_header_builder_validation_and_values test:ureq::request::test::raw_header_builder_validation_and_values
+E src/request.rs:769 disallow_empty_host test:ureq::request::test::disallow_empty_host
+E src/request.rs:776 query_with_encoding test:ureq::request::test::query_with_encoding
+E src/request.rs:795 query_raw_without_encoding test:ureq::request::test::query_raw_without_encoding
+E src/request.rs:813 encoded_and_raw_combined test:ureq::request::test::encoded_and_raw_combined
+E src/request.rs:835 debug_print_without_body test:ureq::request::test::debug_print_without_body
+E src/request.rs:844 debug_print_with_body test:ureq::request::test::debug_print_with_body
+E src/request.rs:853 config_after_broken_url test:ureq::request::test::config_after_broken_url
+E src/request.rs:862 add_params_to_request_without_query test:ureq::request::test::add_params_to_request_without_query
+E src/request.rs:881 add_params_to_request_with_query test:ureq::request::test::add_params_to_request_with_query
+E src/request.rs:896 add_params_that_need_percent_encoding test:ureq::request::test::add_params_that_need_percent_encoding
+E src/request_ext.rs:43 with_default_agent export:ureq::RequestExt::with_default_agent
+E src/request_ext.rs:98 with_agent export:ureq::RequestExt::with_agent
+E src/request_ext.rs:108 middleware_config export:ureq::RequestExt::middleware_config
+E src/request_ext.rs:178 from trait-impl:From::from for AgentRef
+E src/request_ext.rs:184 from trait-impl:From::from for AgentRef
+E src/request_ext.rs:192 deref trait-impl:Deref::deref for AgentRef
+E src/request_ext.rs:209 configure_request_with_default_agent test:ureq::request_ext::tests::configure_request_with_default_agent
+E src/request_ext.rs:233 configure_request_default_agent_2 test:ureq::request_ext::tests::configure_request_default_agent_2
+E src/request_ext.rs:257 configure_request_default_agent_3 test:ureq::request_ext::tests::configure_request_default_agent_3
+E src/request_ext.rs:283 configure_request_default_agent_4 test:ureq::request_ext::tests::configure_request_default_agent_4
+E src/request_ext.rs:309 configure_request_specified_agent test:ureq::request_ext::tests::configure_request_specified_agent
+E src/request_ext.rs:345 middleware_config_none test:ureq::request_ext::tests::middleware_config_none
+E src/request_ext.rs:356 middleware_config test:ureq::request_ext::tests::middleware_config
+E src/response.rs:29 get_uri export:ureq::ResponseExt::get_uri
+E src/response.rs:54 get_redirect_history export:ureq::ResponseExt::get_redirect_history
+E src/run.rs:841 read trait-impl:Read::read for BodyHandler
+E src/send_body.rs:28 none export:ureq::SendBody::none
+E src/send_body.rs:33 from_reader export:ureq::SendBody::from_reader
+E src/send_body.rs:38 from_owned_reader export:ureq::SendBody::from_owned_reader
+E src/send_body.rs:162 into_reader export:ureq::SendBody::into_reader
+E src/send_body.rs:199 read trait-impl:Read::read for ReadAdapter
+E src/send_body.rs:259 as_body export:ureq::AsSendBody::as_body
+E src/send_body.rs:407 from trait-impl:From::from for SendBody
+E src/shutdown_tests.rs:73 shutdown_interrupts_request_awaiting_response test:ureq::shutdown_tests::shutdown_interrupts_request_awaiting_response
+E src/shutdown_tests.rs:92 shutdown_interrupts_body_read test:ureq::shutdown_tests::shutdown_interrupts_body_read
+E src/shutdown_tests.rs:118 shutdown_closes_idle_pooled_connection test:ureq::shutdown_tests::shutdown_closes_idle_pooled_connection
+E src/shutdown_tests.rs:136 shutdown_refuses_new_requests test:ureq::shutdown_tests::shutdown_refuses_new_requests
+E src/timings.rs:231 default trait-impl:Default::default for NextTimeout
+E src/timings.rs:245 for_read export:ureq::unversioned::transport::NextTimeout::for_read
+E src/timings.rs:252 for_write export:ureq::unversioned::transport::NextTimeout::for_write
+E src/timings.rs:284 not_zero export:ureq::unversioned::transport::NextTimeout::not_zero
+E src/timings.rs:296 fmt trait-impl:Debug::fmt for CurrentTime
+E src/timings.rs:302 default trait-impl:Default::default for CurrentTime
+E src/timings.rs:318 fmt trait-impl:Display::fmt for Timeout
+E src/timings.rs:353 response_timeout_does_not_limit_body test:ureq::timings::test::response_timeout_does_not_limit_body
+E src/timings.rs:379 phase_budget_starts_after_latest_predecessor test:ureq::timings::test::phase_budget_starts_after_latest_predecessor
+E src/timings.rs:432 redirects_reset_per_call_but_not_global_budget test:ureq::timings::test::redirects_reset_per_call_but_not_global_budget
+E src/timings.rs:480 per_io_allowances_renew_but_total_budgets_do_not test:ureq::timings::test::per_io_allowances_renew_but_total_budgets_do_not
+E src/timings.rs:553 io_limits_survive_redirects_without_limiting_dns_or_connect test:ureq::timings::test::io_limits_survive_redirects_without_limiting_dns_or_connect
+E src/tls/cert.rs:25 hash trait-impl:Hash::hash for CertDer
+E src/tls/cert.rs:32 as_ref trait-impl:AsRef::as_ref for CertDer
+E src/tls/cert.rs:46 from_der export:ureq::tls::Certificate::from_der
+E src/tls/cert.rs:57 from_pem export:ureq::tls::Certificate::from_pem
+E src/tls/cert.rs:71 der export:ureq::tls::Certificate::der
+E src/tls/cert.rs:76 to_owned export:ureq::tls::Certificate::to_owned
+E src/tls/cert.rs:102 hash trait-impl:Hash::hash for PrivateKeyDer
+E src/tls/cert.rs:113 as_ref trait-impl:AsRef::as_ref for PrivateKey
+E src/tls/cert.rs:144 from_der export:ureq::tls::PrivateKey::from_der
+E src/tls/cert.rs:155 from_pem export:ureq::tls::PrivateKey::from_pem
+E src/tls/cert.rs:169 kind export:ureq::tls::PrivateKey::kind
+E src/tls/cert.rs:174 der export:ureq::tls::PrivateKey::der
+E src/tls/cert.rs:179 to_owned export:ureq::tls::PrivateKey::to_owned
+E src/tls/cert.rs:195 parse_pem export:ureq::tls::parse_pem
+E src/tls/cert.rs:224 next trait-impl:Iterator::next for PemIter
+E src/tls/cert.rs:282 from trait-impl:From::from for PemItem
+E src/tls/cert.rs:288 from trait-impl:From::from for PemItem
+E src/tls/cert.rs:294 fmt trait-impl:Debug::fmt for Certificate
+E src/tls/cert.rs:300 fmt trait-impl:Debug::fmt for PrivateKey
+E src/tls/mod.rs:125 builder export:ureq::tls::TlsConfig::builder
+E src/tls/mod.rs:142 provider export:ureq::tls::TlsConfig::provider
+E src/tls/mod.rs:149 client_cert export:ureq::tls::TlsConfig::client_cert
+E src/tls/mod.rs:156 root_certs export:ureq::tls::TlsConfig::root_certs
+E src/tls/mod.rs:166 use_sni export:ureq::tls::TlsConfig::use_sni
+E src/tls/mod.rs:174 disable_verification export:ureq::tls::TlsConfig::disable_verification
+E src/tls/mod.rs:190 unversioned_rustls_crypto_provider export:ureq::tls::TlsConfig::unversioned_rustls_crypto_provider
+E src/tls/mod.rs:206 provider export:ureq::tls::TlsConfigBuilder::provider
+E src/tls/mod.rs:214 client_cert export:ureq::tls::TlsConfigBuilder::client_cert
+E src/tls/mod.rs:222 root_certs export:ureq::tls::TlsConfigBuilder::root_certs
+E src/tls/mod.rs:233 use_sni export:ureq::tls::TlsConfigBuilder::use_sni
+E src/tls/mod.rs:242 disable_verification export:ureq::tls::TlsConfigBuilder::disable_verification
+E src/tls/mod.rs:302 unversioned_rustls_crypto_provider export:ureq::tls::TlsConfigBuilder::unversioned_rustls_crypto_provider
+E src/tls/mod.rs:311 build export:ureq::tls::TlsConfigBuilder::build
+E src/tls/mod.rs:322 new_with_certs export:ureq::tls::ClientCert::new_with_certs
+E src/tls/mod.rs:327 certs export:ureq::tls::ClientCert::certs
+E src/tls/mod.rs:332 private_key export:ureq::tls::ClientCert::private_key
+E src/tls/mod.rs:362 new_with_certs export:ureq::tls::RootCerts::new_with_certs
+E src/tls/mod.rs:368 from trait-impl:From::from for RootCerts
+E src/tls/mod.rs:374 default trait-impl:Default::default for TlsConfig
+E src/tls/mod.rs:389 fmt trait-impl:Debug::fmt for TlsConfig
+E src/tls/mod.rs:401 hash trait-impl:Hash::hash for TlsConfig
+E src/tls/mod.rs:421 specific_roots_pool_by_identity test:ureq::tls::test::specific_roots_pool_by_identity
+E src/tls/mod.rs:431 crypto_providers_pool_by_identity test:ureq::tls::test::crypto_providers_pool_by_identity
+E src/tls/mod.rs:446 tls_config_clone_does_not_allocate test:ureq::tls::test::tls_config_clone_does_not_allocate
+E src/tls/mod.rs:567 rustls_uses_connection_timeout test:ureq::tls::test::handshake::rustls_uses_connection_timeout
+E src/tls/rustls.rs:332 fmt trait-impl:Debug::fmt for RustlsConnector
+E src/tls/rustls.rs:338 fmt trait-impl:Debug::fmt for RustlsTransport
+E src/unversioned/resolver.rs:36 resolve export:ureq::unversioned::resolver::Resolver::resolve
+E src/unversioned/resolver.rs:44 empty export:ureq::unversioned::resolver::Resolver::empty
+E src/unversioned/resolver.rs:75 host_and_port export:ureq::unversioned::resolver::DefaultResolver::host_and_port
+E src/unversioned/resolver.rs:161 fmt trait-impl:Debug::fmt for DefaultResolver
+E src/unversioned/resolver.rs:173 unknown_scheme test:ureq::unversioned::resolver::test::unknown_scheme
+E src/unversioned/transport/buf.rs:9 output export:ureq::unversioned::transport::Buffers::output
+E src/unversioned/transport/buf.rs:21 input export:ureq::unversioned::transport::Buffers::input
+E src/unversioned/transport/buf.rs:28 input_append_buf export:ureq::unversioned::transport::Buffers::input_append_buf
+E src/unversioned/transport/buf.rs:34 input_appended export:ureq::unversioned::transport::Buffers::input_appended
+E src/unversioned/transport/buf.rs:40 input_consume export:ureq::unversioned::transport::Buffers::input_consume
+E src/unversioned/transport/buf.rs:45 tmp_and_output export:ureq::unversioned::transport::Buffers::tmp_and_output
+E src/unversioned/transport/buf.rs:56 can_use_input export:ureq::unversioned::transport::Buffers::can_use_input
+E src/unversioned/transport/buf.rs:79 new export:ureq::unversioned::transport::LazyBuffers::new
+E src/unversioned/transport/chain.rs:41 fmt trait-impl:Debug::fmt for ChainedConnector
+E src/unversioned/transport/chain.rs:55 clone trait-impl:Clone::clone for ChainedConnector
+E src/unversioned/transport/connect.rs:194 fmt trait-impl:Debug::fmt for ConnectProxyConnector
+E src/unversioned/transport/connect.rs:278 proxy_setup_and_fragmented_response_share_one_budget test:ureq::unversioned::transport::connect::test::proxy_setup_and_fragmented_response_share_one_budget
+E src/unversioned/transport/io.rs:23 new export:ureq::unversioned::transport::TransportAdapter::new
+E src/unversioned/transport/io.rs:40 set_timeout export:ureq::unversioned::transport::TransportAdapter::set_timeout
+E src/unversioned/transport/io.rs:56 get_ref export:ureq::unversioned::transport::TransportAdapter::get_ref
+E src/unversioned/transport/io.rs:61 get_mut export:ureq::unversioned::transport::TransportAdapter::get_mut
+E src/unversioned/transport/io.rs:66 inner export:ureq::unversioned::transport::TransportAdapter::inner
+E src/unversioned/transport/io.rs:71 into_inner export:ureq::unversioned::transport::TransportAdapter::into_inner
+E src/unversioned/transport/io.rs:77 read trait-impl:Read::read for TransportAdapter
+E src/unversioned/transport/io.rs:92 write trait-impl:Write::write for TransportAdapter
+E src/unversioned/transport/io.rs:104 flush trait-impl:Write::flush for TransportAdapter
+E src/unversioned/transport/io.rs:149 adapter_io_uses_remaining_timeout_budget test:ureq::unversioned::transport::io::test::adapter_io_uses_remaining_timeout_budget
+E src/unversioned/transport/io.rs:191 adapter_io_times_out_when_the_budget_is_spent test:ureq::unversioned::transport::io::test::adapter_io_times_out_when_the_budget_is_spent
+E src/unversioned/transport/mod.rs:136 connect export:ureq::unversioned::transport::Connector::connect
+E src/unversioned/transport/mod.rs:145 chain export:ureq::unversioned::transport::Connector::chain
+E src/unversioned/transport/mod.rs:253 shutdown export:ureq::unversioned::transport::ShutdownHandle::shutdown
+E src/unversioned/transport/mod.rs:258 needs_tls export:ureq::unversioned::transport::ConnectionDetails::needs_tls
+E src/unversioned/transport/mod.rs:292 buffers export:ureq::unversioned::transport::Transport::buffers
+E src/unversioned/transport/mod.rs:304 transmit_output export:ureq::unversioned::transport::Transport::transmit_output
+E src/unversioned/transport/mod.rs:310 maybe_await_input export:ureq::unversioned::transport::Transport::maybe_await_input
+E src/unversioned/transport/mod.rs:333 await_input export:ureq::unversioned::transport::Transport::await_input
+E src/unversioned/transport/mod.rs:337 is_open export:ureq::unversioned::transport::Transport::is_open
+E src/unversioned/transport/mod.rs:343 is_tls export:ureq::unversioned::transport::Transport::is_tls
+E src/unversioned/transport/mod.rs:350 boxed export:ureq::unversioned::transport::Transport::boxed
+E src/unversioned/transport/mod.rs:379 new export:ureq::unversioned::transport::DefaultConnector::new
+E src/unversioned/transport/mod.rs:385 default trait-impl:Default::default for DefaultConnector
+E src/unversioned/transport/tcp/read.rs:47 read trait-impl:Read::read for Script
+E src/unversioned/transport/tcp/read.rs:75 interrupted_read_is_retried_with_remaining_timeout test:ureq::unversioned::transport::tcp::read::test::interrupted_read_is_retried_with_remaining_timeout
+E src/unversioned/transport/tcp/read.rs:86 interrupted_read_past_timeout_times_out test:ureq::unversioned::transport::tcp::read::test::interrupted_read_past_timeout_times_out
+E src/unversioned/transport/tcp/read.rs:94 only_interrupted_reads_are_retried test:ureq::unversioned::transport::tcp::read::test::only_interrupted_reads_are_retried
+E src/unversioned/transport/tcp/read.rs:111 interrupted_read_without_timeout_is_not_retried test:ureq::unversioned::transport::tcp::read::test::interrupted_read_without_timeout_is_not_retried
+E src/unversioned/transport/tcp.rs:392 fmt trait-impl:Debug::fmt for TcpConnector
+E src/unversioned/transport/tcp.rs:398 fmt trait-impl:Debug::fmt for TcpTransport
+E src/unversioned/transport/tcp.rs:410 successful_timeout_update_changes_cache test:ureq::unversioned::transport::tcp::test::successful_timeout_update_changes_cache
+E src/unversioned/transport/tcp.rs:419 failed_timeout_update_preserves_cache test:ureq::unversioned::transport::tcp::test::failed_timeout_update_preserves_cache
+E src/unversioned/transport/tcp.rs:430 rejected_timeout_update_allowance_covers_apple_systems test:ureq::unversioned::transport::tcp::test::rejected_timeout_update_allowance_covers_apple_systems
+E src/unversioned/transport/tcp.rs:439 invalid_timeout_update_is_tolerated_only_on_apple_systems test:ureq::unversioned::transport::tcp::test::invalid_timeout_update_is_tolerated_only_on_apple_systems
+E src/unversioned/transport/tcp.rs:527 timeout_replaces_earlier_unreachable_error test:ureq::unversioned::transport::tcp::test::timeout_replaces_earlier_unreachable_error
+E src/unversioned/transport/tcp.rs:540 addr_specific_failures_and_timeout_fall_back_to_success test:ureq::unversioned::transport::tcp::test::addr_specific_failures_and_timeout_fall_back_to_success
+E src/unversioned/transport/tcp.rs:559 network_down_on_every_address_preserves_last_error test:ureq::unversioned::transport::tcp::test::network_down_on_every_address_preserves_last_error
+E src/unversioned/transport/tcp.rs:591 last_io_error_replaces_timeout_and_preserves_details test:ureq::unversioned::transport::tcp::test::last_io_error_replaces_timeout_and_preserves_details
+E src/unversioned/transport/tcp.rs:608 all_timeouts_report_connect_timeout test:ureq::unversioned::transport::tcp::test::all_timeouts_report_connect_timeout
+E src/unversioned/transport/tcp.rs:621 address_allowances_preserve_total_budget test:ureq::unversioned::transport::tcp::test::address_allowances_preserve_total_budget
+E src/unversioned/transport/tcp.rs:675 immediate_routing_failures_leave_time_for_a_healthy_address test:ureq::unversioned::transport::tcp::test::immediate_routing_failures_leave_time_for_a_healthy_address
+E src/unversioned/transport/tcp.rs:709 overall_timeout_takes_precedence_and_stops_attempts test:ureq::unversioned::transport::tcp::test::overall_timeout_takes_precedence_and_stops_attempts
+E src/unversioned/transport/tcp.rs:742 expired_overall_timeout_prevents_attempts test:ureq::unversioned::transport::tcp::test::expired_overall_timeout_prevents_attempts
+E src/unversioned/transport/tcp.rs:756 other_io_errors_stop_attempts test:ureq::unversioned::transport::tcp::test::other_io_errors_stop_attempts
+E src/unversioned/transport/tcp.rs:766 empty_address_list_reports_refusal test:ureq::unversioned::transport::tcp::test::empty_address_list_reports_refusal
+E src/unversioned/transport/tcp.rs:775 addr_specific_errors_try_the_next_addr test:ureq::unversioned::transport::tcp::test::addr_specific_errors_try_the_next_addr
+E src/unversioned/transport/time.rs:31 from_secs export:ureq::unversioned::transport::time::Duration::from_secs
+E src/unversioned/transport/time.rs:36 from_millis export:ureq::unversioned::transport::time::Duration::from_millis
+E src/unversioned/transport/time.rs:41 is_not_happening export:ureq::unversioned::transport::time::Duration::is_not_happening
+E src/unversioned/transport/time.rs:51 deref trait-impl:Deref::deref for Duration
+E src/unversioned/transport/time.rs:61 now export:ureq::unversioned::transport::time::Instant::now
+E src/unversioned/transport/time.rs:85 add trait-impl:Add::add for Instant
+E src/unversioned/transport/time.rs:100 div trait-impl:Div::div for Duration
+E src/unversioned/transport/time.rs:109 partial_cmp trait-impl:PartialOrd::partial_cmp for Instant
+E src/unversioned/transport/time.rs:115 cmp trait-impl:Ord::cmp for Instant
+E src/unversioned/transport/time.rs:131 partial_cmp trait-impl:PartialOrd::partial_cmp for Duration
+E src/unversioned/transport/time.rs:137 cmp trait-impl:Ord::cmp for Duration
+E src/unversioned/transport/time.rs:148 from trait-impl:From::from for Duration
+E src/unversioned/transport/time.rs:158 time_ord test:ureq::unversioned::transport::time::test::time_ord
+E src/util.rs:173 fmt trait-impl:Debug::fmt for DebugRequest
+E src/util.rs:187 fmt trait-impl:Debug::fmt for DebugResponse
+E src/util.rs:215 fmt trait-impl:Debug::fmt for DebugHeaders
+E src/util.rs:263 fmt trait-impl:Debug::fmt for DebugUri
+E src/util.rs:287 fmt trait-impl:Debug::fmt for DebugAuthority
+E src/util.rs:423 host_bare_strips_ipv6_brackets test:ureq::util::tests::host_bare_strips_ipv6_brackets
+E src/util.rs:432 host_bare_leaves_dns_and_ipv4_untouched test:ureq::util::tests::host_bare_leaves_dns_and_ipv4_untouched
+E tests/default_tls.rs:11 default_https_prefers_hybrid_key_exchange test:default_tls::default_https_prefers_hybrid_key_exchange
+E tests/http_proxy.rs:96 forwards_plain_http_in_absolute_form test:http_proxy::forwards_plain_http_in_absolute_form
+E tests/http_proxy.rs:121 proxy_from_new_forwards_by_default test:http_proxy::proxy_from_new_forwards_by_default
+E tests/http_proxy.rs:138 keeps_userinfo_out_of_request_line test:http_proxy::keeps_userinfo_out_of_request_line
+E tests/http_proxy.rs:154 request_proxy_authorization_header_wins test:http_proxy::request_proxy_authorization_header_wins
+E tests/http_proxy.rs:172 https_target_still_uses_connect test:http_proxy::https_target_still_uses_connect
+E tests/http_proxy.rs:188 force_tunnel_uses_connect_for_http_targets test:http_proxy::force_tunnel_uses_connect_for_http_targets
+E tests/http_proxy.rs:204 one_proxy_connection_serves_different_targets test:http_proxy::one_proxy_connection_serves_different_targets
+E tests/http_proxy.rs:220 proxy_407_is_an_ordinary_status_error test:http_proxy::proxy_407_is_an_ordinary_status_error
+E tests/http_proxy.rs:230 forwarding_leaves_target_resolution_to_the_proxy test:http_proxy::forwarding_leaves_target_resolution_to_the_proxy
+E tests/http_proxy.rs:250 no_proxy_target_bypasses_forwarding test:http_proxy::no_proxy_target_bypasses_forwarding
+E tests/http_proxy.rs:270 redirect_does_not_carry_proxy_authorization test:http_proxy::redirect_does_not_carry_proxy_authorization
+TIMING {"queriesMs":11166,"entryMs":13269,"totalMs":24435}
+Done
+# WALL 24.598135850 s  EXIT 0

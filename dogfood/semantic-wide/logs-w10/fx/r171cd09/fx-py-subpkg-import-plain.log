@@ -1,0 +1,14 @@
+# 2026-12-12T02:54:26Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-subpkg-import-plain commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-subpkg-import-plain --param spec=@specs/fx-py-subpkg-import-plain.json --no-interactive --allow-dirty --disable-analytics
+Run da578895-b137-4c90-b817-730d8c81d5b0
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"def","at":"tests/test_alias.py:5 helper","node":"tests/test_alias.py:5:9 <identifier>","ans":["src/top/sub/impl.py:1:5 kind=external name=src/top/sub/impl.py:1:5 helper export=null | helper"],"ms":14}
+Q {"id":"q2","api":"def","at":"tests/test_plain.py:5 helper","node":"tests/test_plain.py:5:9 <identifier>","ans":["src/top/sub/impl.py:1:5 kind=external name=src/top/sub/impl.py:1:5 helper export=null | helper"],"ms":9}
+Q {"id":"q3","api":"def","at":"tests/test_dotted.py:5 helper","node":"tests/test_dotted.py:5:13 <identifier>","ans":["src/top/sub/impl.py:1:5 kind=external name=src/top/sub/impl.py:1:5 helper export=null | helper"],"ms":6}
+Q {"id":"q4","api":"def","at":"tests/test_impl.py:5 helper","node":"tests/test_impl.py:5:10 <identifier>","ans":["src/top/sub/impl.py:1:5 kind=external name=src/top/sub/impl.py:1:5 helper export=null | helper"],"ms":12}
+Q {"id":"q5","api":"callers","at":"src/top/sub/impl.py:1 helper","node":"src/top/sub/impl.py:1:5 <identifier>","fn":"src/top/sub/impl.py:1:1 helper","count":1,"ans":["method test_d @tests/test_impl.py:4:1 site=tests/test_impl.py:5:5 impl.helper()"],"ms":1}
+TIMING {"queriesMs":41,"entryMs":0,"totalMs":41}
+Done
+# WALL .053292408 s  EXIT 0

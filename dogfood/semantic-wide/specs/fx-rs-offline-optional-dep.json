@@ -1,0 +1,3 @@
+{"lang":"rust","entry":false,"queries":[
+{"id":"q1","api":"def","file":"tests/t.rs","line":3,"name":"pin"},
+{"id":"q2","api":"callers","file":"sub/src/lib.rs","line":1,"name":"pin"}]}

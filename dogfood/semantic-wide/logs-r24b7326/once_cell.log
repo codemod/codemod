@@ -1,0 +1,196 @@
+# 2026-12-12T02:51:36Z codemod 2.2.0 target=/home/user/wide/targets/once_cell commit=80fe900b21f6d76c1a2ed74d3343e8a3a88c46d0
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/once_cell --param spec=@specs/once_cell.json --no-interactive --allow-dirty --disable-analytics
+Run ca2a4dd0-9370-4231-b9cb-f276394e6cea
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (12.8s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:1162 get_or_try_init","node":"src/lib.rs:1162:16 <identifier>","fn":"src/lib.rs:1162:9 get_or_try_init","count":6,"ans":["method get_or_init @src/lib.rs:1125:9 site=src/lib.rs:1130:19 self.get_or_try_init(|| Ok::<T, Void>(f()))","method || cell.get_or_try_init(|| -> Result<_, ()> { panic!() }) @tests/it/sync_once_cell.rs:95:40 site=tests/it/sync_once_cell.rs:95:43 cell.get_or_try_init(|| -> Result<_, ()> { panic!() })","method get_or_try_init @tests/it/sync_once_cell.rs:91:1 site=tests/it/sync_once_cell.rs:99:21 get_or_try_init","method get_or_try_init @tests/it/sync_once_cell.rs:91:1 site=tests/it/sync_once_cell.rs:101:21 get_or_try_init","method || { cell.get_or_try_init(|| -> Result<String, ()> { panic!() }).unwra @tests/it/sync_once_cell.rs:121:26 site=tests/it/sync_once_cell.rs:122:13 cell.get_or_try_init(|| -> Result<String, ()> { panic!() })","method || { assert!(h1.join().is_err()); cell.get_or_try_init(|| -> Result<St @tests/it/sync_once_cell.rs:124:26 site=tests/it/sync_once_cell.rs:126:13 cell.get_or_try_init(|| -> Result<String, ()> { Ok(\"hello\".to_string()"],"ms":11381}
+Q {"id":"q10","api":"callers","at":"src/lib.rs:1318 force","node":"src/lib.rs:1318:16 <identifier>","fn":"src/lib.rs:1318:9 force","count":2,"ans":["direct deref @src/lib.rs:1385:9 site=src/lib.rs:1386:13 Lazy::force(self)","direct lazy_into_value @tests/it/sync_lazy.rs:144:1 site=tests/it/sync_lazy.rs:148:5 Lazy::force(&l)"],"ms":2}
+Q {"id":"q2","api":"callers","at":"src/lib.rs:632 get_or_try_init","node":"src/lib.rs:632:16 <identifier>","fn":"src/lib.rs:632:9 get_or_try_init","count":5,"ans":["method |cs| { let cell = self.value.borrow(cs); cell.get_or_try_init(f).map(| @src/imp_cs.rs:48:32 site=src/imp_cs.rs:50:13 cell.get_or_try_init(f)","method get_or_init @src/lib.rs:596:9 site=src/lib.rs:601:19 self.get_or_try_init(|| Ok::<T, Void>(f()))","method || cell.get_or_try_init(|| -> Result<_, ()> { panic!() }) @tests/it/unsync_once_cell.rs:74:40 site=tests/it/unsync_once_cell.rs:74:43 cell.get_or_try_init(|| -> Result<_, ()> { panic!() })","method get_or_try_init @tests/it/unsync_once_cell.rs:70:1 site=tests/it/unsync_once_cell.rs:78:21 get_or_try_init","method get_or_try_init @tests/it/unsync_once_cell.rs:70:1 site=tests/it/unsync_once_cell.rs:80:21 get_or_try_init"],"ms":2}
+Q {"id":"q3","api":"callers","at":"src/imp_std.rs:61 initialize","node":"src/imp_std.rs:61:19 <identifier>","fn":"src/imp_std.rs:61:5 initialize","count":2,"ans":["method init @src/imp_std.rs:298:9 site=src/imp_std.rs:300:21 self.initialize(|| Ok::<T, Void>(f()))","method get_or_try_init @src/lib.rs:1162:9 site=src/lib.rs:1171:13 self.0.initialize(f)"],"ms":11384}
+Q {"id":"q4","api":"callers","at":"src/imp_std.rs:177 initialize_or_wait","node":"src/imp_std.rs:177:4 <identifier>","fn":"src/imp_std.rs:177:1 initialize_or_wait","count":2,"ans":["direct initialize @src/imp_std.rs:61:5 site=src/imp_std.rs:68:9 initialize_or_wait( &self.queue, Some(&mut || { let f = unsafe { f.tak","direct wait @src/imp_std.rs:88:5 site=src/imp_std.rs:89:9 initialize_or_wait(&self.queue, None)"],"ms":1}
+Q {"id":"q5","api":"def","at":"src/lib.rs:1171 initialize","node":"src/lib.rs:1171:20 <field_identifier>","ans":["src/imp_std.rs:61:19 kind=external name=src/imp_std.rs:61:19 initialize export=null | initialize"],"ms":4}
+Q {"id":"q6","api":"callees","at":"src/lib.rs:1162 get_or_try_init","node":"src/lib.rs:1162:16 <identifier>","fn":"src/lib.rs:1162:9 get_or_try_init","count":8,"ans":["method get @src/lib.rs:973:9 site=src/lib.rs:1167:34 self.get()","method get_unchecked @src/lib.rs:1041:9 site=src/lib.rs:1175:25 self.get_unchecked()","method initialize @src/imp_std.rs:61:5 site=src/lib.rs:1171:13 self.0.initialize(f)","method is_initialized @src/imp_std.rs:49:5 site=src/lib.rs:1174:34 is_initialized","method initialize @src/imp_cs.rs:44:5 site=src/lib.rs:1171:13 self.0.initialize(f)","method is_initialized @src/imp_cs.rs:39:5 site=src/lib.rs:1174:34 is_initialized","method initialize @src/imp_pl.rs:45:5 site=src/lib.rs:1171:13 self.0.initialize(f)","method is_initialized @src/imp_pl.rs:38:5 site=src/lib.rs:1174:34 is_initialized"],"ms":3}
+Q {"id":"q7","api":"def","at":"tests/it/sync_once_cell.rs:24 get_or_init","node":"tests/it/sync_once_cell.rs:24:7 <field_identifier>","ans":["src/lib.rs:1125:16 kind=external name=src/lib.rs:1125:16 get_or_init export=null | get_or_init"],"ms":2655}
+Q {"id":"q8","api":"callers","at":"src/race.rs:138 get_or_try_init","node":"src/race.rs:138:12 <identifier>","fn":"src/race.rs:138:5 get_or_try_init","count":2,"ans":["method get_or_init @src/race.rs:120:5 site=src/race.rs:125:15 self.get_or_try_init(|| Ok::<NonZeroUsize, Void>(f()))","method get_or_try_init @src/race.rs:213:5 site=src/race.rs:217:9 self.inner.get_or_try_init(|| f().map(Self::to_usize))"],"ms":11381}
+Q {"id":"q9","api":"uses","at":"src/lib.rs:596 f","node":"src/lib.rs:596:38 <identifier>","ans":["reference/read name=f src/lib.rs:601:57 f"],"ms":1}
+▸ entry points
+✓ entry points (14.6s)
+ENTRY {"size":174,"byKind":{"main":7,"test":77,"trait-impl":34,"export":56},"ms":12758}
+E examples/bench.rs:10 main main:bench main
+E examples/bench_acquire.rs:14 main main:bench_acquire main
+E examples/lazy_static.rs:26 main main:lazy_static main
+E examples/reentrant_init_deadlocks.rs:1 main main:reentrant_init_deadlocks main
+E examples/reentrant_init_deadlocks.rs:12 dummy_test test:reentrant_init_deadlocks::dummy_test
+E examples/regex.rs:41 main main:regex main
+E examples/test_synchronization.rs:18 main main:test_synchronization main
+E src/imp_std.rs:151 drop trait-impl:Drop::drop for Guard
+E src/imp_std.rs:305 smoke_once test:once_cell::imp::tests::smoke_once
+E src/imp_std.rs:315 stampede_once test:once_cell::imp::tests::stampede_once
+E src/imp_std.rs:351 poison_bad test:once_cell::imp::tests::poison_bad
+E src/imp_std.rs:372 wait_for_force_to_finish test:once_cell::imp::tests::wait_for_force_to_finish
+E src/imp_std.rs:410 test_size test:once_cell::imp::tests::test_size
+E src/lib.rs:434 default trait-impl:Default::default for OnceCell
+E src/lib.rs:440 fmt trait-impl:Debug::fmt for OnceCell
+E src/lib.rs:449 clone trait-impl:Clone::clone for OnceCell
+E src/lib.rs:456 clone_from trait-impl:Clone::clone_from for OnceCell
+E src/lib.rs:465 eq trait-impl:PartialEq::eq for OnceCell
+E src/lib.rs:473 from trait-impl:From::from for OnceCell
+E src/lib.rs:480 new export:once_cell::unsync::OnceCell::new
+E src/lib.rs:485 with_value export:once_cell::unsync::OnceCell::with_value
+E src/lib.rs:493 get export:once_cell::unsync::OnceCell::get
+E src/lib.rs:518 get_mut export:once_cell::unsync::OnceCell::get_mut
+E src/lib.rs:540 set export:once_cell::unsync::OnceCell::set
+E src/lib.rs:561 try_insert export:once_cell::unsync::OnceCell::try_insert
+E src/lib.rs:596 get_or_init export:once_cell::unsync::OnceCell::get_or_init
+E src/lib.rs:632 get_or_try_init export:once_cell::unsync::OnceCell::get_or_try_init
+E src/lib.rs:677 take export:once_cell::unsync::OnceCell::take
+E src/lib.rs:697 into_inner export:once_cell::unsync::OnceCell::into_inner
+E src/lib.rs:732 fmt trait-impl:Debug::fmt for Lazy
+E src/lib.rs:752 new export:once_cell::unsync::Lazy::new
+E src/lib.rs:759 into_value export:once_cell::unsync::Lazy::into_value
+E src/lib.rs:783 force export:once_cell::unsync::Lazy::force
+E src/lib.rs:804 force_mut export:once_cell::unsync::Lazy::force_mut
+E src/lib.rs:828 get export:once_cell::unsync::Lazy::get
+E src/lib.rs:845 get_mut export:once_cell::unsync::Lazy::get_mut
+E src/lib.rs:852 deref trait-impl:Deref::deref for Lazy
+E src/lib.rs:858 deref_mut trait-impl:DerefMut::deref_mut for Lazy
+E src/lib.rs:865 default trait-impl:Default::default for Lazy
+E src/lib.rs:914 default trait-impl:Default::default for OnceCell
+E src/lib.rs:920 fmt trait-impl:Debug::fmt for OnceCell
+E src/lib.rs:929 clone trait-impl:Clone::clone for OnceCell
+E src/lib.rs:936 clone_from trait-impl:Clone::clone_from for OnceCell
+E src/lib.rs:945 from trait-impl:From::from for OnceCell
+E src/lib.rs:951 eq trait-impl:PartialEq::eq for OnceCell
+E src/lib.rs:960 new export:once_cell::sync::OnceCell::new
+E src/lib.rs:965 with_value export:once_cell::sync::OnceCell::with_value
+E src/lib.rs:973 get export:once_cell::sync::OnceCell::get
+E src/lib.rs:1003 wait export:once_cell::sync::OnceCell::wait
+E src/lib.rs:1029 get_mut export:once_cell::sync::OnceCell::get_mut
+E src/lib.rs:1041 get_unchecked export:once_cell::sync::OnceCell::get_unchecked
+E src/lib.rs:1068 set export:once_cell::sync::OnceCell::set
+E src/lib.rs:1090 try_insert export:once_cell::sync::OnceCell::try_insert
+E src/lib.rs:1125 get_or_init export:once_cell::sync::OnceCell::get_or_init
+E src/lib.rs:1162 get_or_try_init export:once_cell::sync::OnceCell::get_or_try_init
+E src/lib.rs:1207 take export:once_cell::sync::OnceCell::take
+E src/lib.rs:1227 into_inner export:once_cell::sync::OnceCell::into_inner
+E src/lib.rs:1271 fmt trait-impl:Debug::fmt for Lazy
+E src/lib.rs:1288 new export:once_cell::sync::Lazy::new
+E src/lib.rs:1295 into_value export:once_cell::sync::Lazy::into_value
+E src/lib.rs:1318 force export:once_cell::sync::Lazy::force
+E src/lib.rs:1337 force_mut export:once_cell::sync::Lazy::force_mut
+E src/lib.rs:1361 get export:once_cell::sync::Lazy::get
+E src/lib.rs:1378 get_mut export:once_cell::sync::Lazy::get_mut
+E src/lib.rs:1385 deref trait-impl:Deref::deref for Lazy
+E src/lib.rs:1391 deref_mut trait-impl:DerefMut::deref_mut for Lazy
+E src/lib.rs:1398 default trait-impl:Default::default for Lazy
+E src/race.rs:50 new export:once_cell::race::OnceNonZeroUsize::new
+E src/race.rs:56 get export:once_cell::race::OnceNonZeroUsize::get
+E src/race.rs:68 get_unchecked export:once_cell::race::OnceNonZeroUsize::get_unchecked
+E src/race.rs:107 set export:once_cell::race::OnceNonZeroUsize::set
+E src/race.rs:120 get_or_init export:once_cell::race::OnceNonZeroUsize::get_or_init
+E src/race.rs:138 get_or_try_init export:once_cell::race::OnceNonZeroUsize::get_or_try_init
+E src/race.rs:174 new export:once_cell::race::OnceBool::new
+E src/race.rs:180 get export:once_cell::race::OnceBool::get
+E src/race.rs:189 set export:once_cell::race::OnceBool::set
+E src/race.rs:199 get_or_init export:once_cell::race::OnceBool::get_or_init
+E src/race.rs:213 get_or_try_init export:once_cell::race::OnceBool::get_or_try_init
+E src/race.rs:241 fmt trait-impl:Debug::fmt for OnceRef
+E src/race.rs:247 default trait-impl:Default::default for OnceRef
+E src/race.rs:254 new export:once_cell::race::OnceRef::new
+E src/race.rs:259 get export:once_cell::race::OnceRef::get
+E src/race.rs:268 set export:once_cell::race::OnceRef::set
+E src/race.rs:281 get_or_init export:once_cell::race::OnceRef::get_or_init
+E src/race.rs:299 get_or_try_init export:once_cell::race::OnceRef::get_or_try_init
+E src/race.rs:367 fmt trait-impl:Debug::fmt for OnceBox
+E src/race.rs:373 default trait-impl:Default::default for OnceBox
+E src/race.rs:379 drop trait-impl:Drop::drop for OnceBox
+E src/race.rs:389 new export:once_cell::race::OnceBox::new
+E src/race.rs:394 with_value export:once_cell::race::OnceBox::with_value
+E src/race.rs:399 get export:once_cell::race::OnceBox::get
+E src/race.rs:411 set export:once_cell::race::OnceBox::set
+E src/race.rs:432 get_or_init export:once_cell::race::OnceBox::get_or_init
+E src/race.rs:450 get_or_try_init export:once_cell::race::OnceBox::get_or_try_init
+E src/race.rs:482 clone trait-impl:Clone::clone for OnceBox
+E tests/it/race.rs:12 once_non_zero_usize_smoke_test test:it::race::once_non_zero_usize_smoke_test
+E tests/it/race.rs:42 once_non_zero_usize_set test:it::race::once_non_zero_usize_set
+E tests/it/race.rs:57 once_non_zero_usize_first_wins test:it::race::once_non_zero_usize_first_wins
+E tests/it/race.rs:91 once_bool_smoke_test test:it::race::once_bool_smoke_test
+E tests/it/race.rs:120 once_bool_set test:it::race::once_bool_set
+E tests/it/race.rs:131 once_bool_get_or_try_init test:it::race::once_bool_get_or_try_init
+E tests/it/race.rs:146 once_ref_smoke_test test:it::race::once_ref_smoke_test
+E tests/it/race.rs:175 once_ref_set test:it::race::once_ref_set
+E tests/it/race.rs:186 get_unchecked test:it::race::get_unchecked
+E tests/it/race_once_box.rs:22 drop trait-impl:Drop::drop for Pebble
+E tests/it/race_once_box.rs:39 once_box_smoke_test test:it::race_once_box::once_box_smoke_test
+E tests/it/race_once_box.rs:76 once_box_set test:it::race_once_box::once_box_set
+E tests/it/race_once_box.rs:95 once_box_first_wins test:it::race_once_box::once_box_first_wins
+E tests/it/race_once_box.rs:130 once_box_reentrant test:it::race_once_box::once_box_reentrant
+E tests/it/race_once_box.rs:140 once_box_default test:it::race_once_box::once_box_default
+E tests/it/race_once_box.rs:148 onece_box_with_value test:it::race_once_box::onece_box_with_value
+E tests/it/race_once_box.rs:154 onece_box_clone test:it::race_once_box::onece_box_clone
+E tests/it/sync_lazy.rs:10 lazy_new test:it::sync_lazy::lazy_new
+E tests/it/sync_lazy.rs:33 lazy_deref_mut test:it::sync_lazy::lazy_deref_mut
+E tests/it/sync_lazy.rs:52 lazy_force_mut test:it::sync_lazy::lazy_force_mut
+E tests/it/sync_lazy.rs:68 lazy_get_mut test:it::sync_lazy::lazy_get_mut
+E tests/it/sync_lazy.rs:87 lazy_default test:it::sync_lazy::lazy_default
+E tests/it/sync_lazy.rs:92 default trait-impl:Default::default for Foo
+E tests/it/sync_lazy.rs:112 static_lazy test:it::sync_lazy::static_lazy
+E tests/it/sync_lazy.rs:129 static_lazy_via_fn test:it::sync_lazy::static_lazy_via_fn
+E tests/it/sync_lazy.rs:144 lazy_into_value test:it::sync_lazy::lazy_into_value
+E tests/it/sync_lazy.rs:153 lazy_poisoning test:it::sync_lazy::lazy_poisoning
+E tests/it/sync_lazy.rs:163 arrrrrrrrrrrrrrrrrrrrrr test:it::sync_lazy::arrrrrrrrrrrrrrrrrrrrrr
+E tests/it/sync_lazy.rs:173 lazy_is_sync_send test:it::sync_lazy::lazy_is_sync_send
+E tests/it/sync_once_cell.rs:15 once_cell test:it::sync_once_cell::once_cell
+E tests/it/sync_once_cell.rs:29 once_cell_with_value test:it::sync_once_cell::once_cell_with_value
+E tests/it/sync_once_cell.rs:35 once_cell_get_mut test:it::sync_once_cell::once_cell_get_mut
+E tests/it/sync_once_cell.rs:44 once_cell_get_unchecked test:it::sync_once_cell::once_cell_get_unchecked
+E tests/it/sync_once_cell.rs:53 once_cell_drop test:it::sync_once_cell::once_cell_drop
+E tests/it/sync_once_cell.rs:57 drop trait-impl:Drop::drop for Dropper
+E tests/it/sync_once_cell.rs:74 once_cell_drop_empty test:it::sync_once_cell::once_cell_drop_empty
+E tests/it/sync_once_cell.rs:80 clone test:it::sync_once_cell::clone
+E tests/it/sync_once_cell.rs:91 get_or_try_init test:it::sync_once_cell::get_or_try_init
+E tests/it/sync_once_cell.rs:107 wait test:it::sync_once_cell::wait
+E tests/it/sync_once_cell.rs:118 wait_panic test:it::sync_once_cell::wait_panic
+E tests/it/sync_once_cell.rs:137 get_or_init_stress test:it::sync_once_cell::get_or_init_stress
+E tests/it/sync_once_cell.rs:158 from_impl test:it::sync_once_cell::from_impl
+E tests/it/sync_once_cell.rs:164 partialeq_impl test:it::sync_once_cell::partialeq_impl
+E tests/it/sync_once_cell.rs:173 into_inner test:it::sync_once_cell::into_inner
+E tests/it/sync_once_cell.rs:182 debug_impl test:it::sync_once_cell::debug_impl
+E tests/it/sync_once_cell.rs:200 reentrant_init test:it::sync_once_cell::reentrant_init
+E tests/it/sync_once_cell.rs:221 drop trait-impl:Drop::drop for Guard
+E tests/it/sync_once_cell.rs:242 eval_once_macro test:it::sync_once_cell::eval_once_macro
+E tests/it/sync_once_cell.rs:269 once_cell_does_not_leak_partially_constructed_boxes test:it::sync_once_cell::once_cell_does_not_leak_partially_constructed_boxes
+E tests/it/sync_once_cell.rs:295 get_does_not_block test:it::sync_once_cell::get_does_not_block
+E tests/it/sync_once_cell.rs:315 arrrrrrrrrrrrrrrrrrrrrr test:it::sync_once_cell::arrrrrrrrrrrrrrrrrrrrrr
+E tests/it/sync_once_cell.rs:324 once_cell_is_sync_send test:it::sync_once_cell::once_cell_is_sync_send
+E tests/it/unsync_lazy.rs:9 lazy_new test:it::unsync_lazy::lazy_new
+E tests/it/unsync_lazy.rs:28 lazy_deref_mut test:it::unsync_lazy::lazy_deref_mut
+E tests/it/unsync_lazy.rs:47 lazy_force_mut test:it::unsync_lazy::lazy_force_mut
+E tests/it/unsync_lazy.rs:63 lazy_get_mut test:it::unsync_lazy::lazy_get_mut
+E tests/it/unsync_lazy.rs:82 lazy_default test:it::unsync_lazy::lazy_default
+E tests/it/unsync_lazy.rs:87 default trait-impl:Default::default for Foo
+E tests/it/unsync_lazy.rs:107 lazy_into_value test:it::unsync_lazy::lazy_into_value
+E tests/it/unsync_lazy.rs:117 lazy_poisoning test:it::unsync_lazy::lazy_poisoning
+E tests/it/unsync_lazy.rs:127 arrrrrrrrrrrrrrrrrrrrrr test:it::unsync_lazy::arrrrrrrrrrrrrrrrrrrrrr
+E tests/it/unsync_once_cell.rs:9 once_cell test:it::unsync_once_cell::once_cell
+E tests/it/unsync_once_cell.rs:20 once_cell_with_value test:it::unsync_once_cell::once_cell_with_value
+E tests/it/unsync_once_cell.rs:27 once_cell_get_mut test:it::unsync_once_cell::once_cell_get_mut
+E tests/it/unsync_once_cell.rs:36 once_cell_drop test:it::unsync_once_cell::once_cell_drop
+E tests/it/unsync_once_cell.rs:40 drop trait-impl:Drop::drop for Dropper
+E tests/it/unsync_once_cell.rs:53 once_cell_drop_empty test:it::unsync_once_cell::once_cell_drop_empty
+E tests/it/unsync_once_cell.rs:59 clone test:it::unsync_once_cell::clone
+E tests/it/unsync_once_cell.rs:70 get_or_try_init test:it::unsync_once_cell::get_or_try_init
+E tests/it/unsync_once_cell.rs:85 from_impl test:it::unsync_once_cell::from_impl
+E tests/it/unsync_once_cell.rs:91 partialeq_impl test:it::unsync_once_cell::partialeq_impl
+E tests/it/unsync_once_cell.rs:100 into_inner test:it::unsync_once_cell::into_inner
+E tests/it/unsync_once_cell.rs:109 debug_impl test:it::unsync_once_cell::debug_impl
+E tests/it/unsync_once_cell.rs:126 reentrant_init test:it::unsync_once_cell::reentrant_init
+E tests/it/unsync_once_cell.rs:138 aliasing_in_get test:it::unsync_once_cell::aliasing_in_get
+E tests/it/unsync_once_cell.rs:148 arrrrrrrrrrrrrrrrrrrrrr test:it::unsync_once_cell::arrrrrrrrrrrrrrrrrrrrrr
+E xtask/src/main.rs:8 main main:xtask main
+E xtask/src/main.rs:139 drop trait-impl:Drop::drop for D
+E xtask/src/tidy.rs:4 test_formatting test:xtask::tidy::test_formatting
+TIMING {"queriesMs":12843,"entryMs":14574,"totalMs":27417}
+Done
+# WALL 27.578813646 s  EXIT 0

@@ -1,0 +1,7 @@
+{"lang":"python","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"pkg/impl.py","line":21,"name":"__call__"},
+{"id":"q2","api":"def","file":"tests/test_a.py","line":7,"name":"gettz"},
+{"id":"q3","api":"def","file":"tests/test_a.py","line":8,"name":"gettz"},
+{"id":"q4","api":"def","file":"tests/test_a.py","line":9,"name":"Utc"},
+{"id":"q5","api":"def","file":"tests/test_a.py","line":6,"name":"parsestr"},
+{"id":"q6","api":"callers","file":"pkg/impl.py","line":24,"name":"_parse"}]}

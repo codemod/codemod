@@ -1,0 +1,1 @@
+{"lang": "rust", "entry": false, "queries": [{"id": "q5", "api": "def", "file": "crates/toml_edit/src/encode.rs", "line": 187, "name": "position"}, {"id": "q7", "api": "sources", "file": "crates/toml_edit/src/encode.rs", "line": 190, "name": "last_position"}]}

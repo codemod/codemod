@@ -1,0 +1,14 @@
+# 2026-12-12T02:27:03Z codemod 2.2.0 target=/home/user/wide/targets/fx/ts-class-interface-nomerge commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-class-interface-nomerge --param spec=@specs/fx-ts-class-interface-nomerge.json --no-interactive --allow-dirty --disable-analytics
+Run 55e536ac-0e1e-4ad2-8124-f6d14e39ac63
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"src/str.ts:10 min","node":"src/str.ts:10:3 <property_identifier>","fn":"src/str.ts:10:3 min","count":3,"ans":["method str().min(1) @test/a.ts:4:1 site=test/a.ts:4:1 str().min(1)","method s.min(2) @test/a.ts:6:1 site=test/a.ts:6:1 s.min(2)","method s.pick().min(3) @test/a.ts:7:1 site=test/a.ts:7:1 s.pick().min(3)"],"ms":4}
+Q {"id":"q2","api":"def","at":"test/a.ts:4 min","node":"test/a.ts:4:7 <property_identifier>","ans":["src/str.ts:10:3 kind=external name=src/str.ts:10:3 min export=null | min"],"ms":0}
+Q {"id":"q3","api":"def","at":"test/a.ts:6 min","node":"test/a.ts:6:3 <property_identifier>","ans":["src/str.ts:10:3 kind=external name=src/str.ts:10:3 min export=null | min"],"ms":1}
+Q {"id":"q4","api":"callers","at":"src/base.ts:2 run","node":"src/base.ts:2:3 <property_identifier>","fn":"src/base.ts:2:3 run","count":2,"ans":["method min @src/str.ts:10:3 site=src/str.ts:11:5 this.run(n)","method min @src/str.ts:10:3 site=src/str.ts:12:5 super.run(n)"],"ms":5}
+Q {"id":"q5","api":"def","at":"test/a.ts:7 min","node":"test/a.ts:7:10 <property_identifier>","ans":["src/str.ts:10:3 kind=external name=src/str.ts:10:3 min export=null | min"],"ms":0}
+TIMING {"queriesMs":38,"entryMs":0,"totalMs":38}
+Done
+# WALL .053482425 s  EXIT 0

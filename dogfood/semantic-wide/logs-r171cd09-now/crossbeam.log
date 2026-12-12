@@ -1,0 +1,1369 @@
+# 2026-12-12T03:04:12Z codemod 2.2.0 target=/home/user/wide/targets/crossbeam commit=58a39b3e30e02871ac32a0f66969a9af8b2cf8d4
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/crossbeam --param spec=@specs/crossbeam.json --no-interactive --allow-dirty --disable-analytics
+Run d3e41218-2fd3-49c8-b2a5-cb8b20ec6e84
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (33.2s)
+Q {"id":"q1","api":"def","at":"crossbeam-channel/benchmarks/crossbeam-channel.rs:19 send","node":"crossbeam-channel/benchmarks/crossbeam-channel.rs:19:12 <field_identifier>","ans":["crossbeam-channel/src/channel.rs:449:12 kind=external name=crossbeam-channel/src/channel.rs:449:12 send export=null | send"],"ms":3440}
+Q {"id":"q10","api":"def","at":"crossbeam-channel/benchmarks/crossbeam-channel.rs:31 spawn","node":"crossbeam-channel/benchmarks/crossbeam-channel.rs:31:15 <field_identifier>","ans":["crossbeam-utils/src/thread.rs:258:12 kind=external name=crossbeam-utils/src/thread.rs:258:12 spawn export=null | spawn"],"ms":3}
+Q {"id":"q2","api":"def","at":"crossbeam-channel/benchmarks/crossbeam-channel.rs:10 unbounded","node":"crossbeam-channel/benchmarks/crossbeam-channel.rs:10:17 <identifier>","ans":["crossbeam-channel/src/channel.rs:50:8 kind=external name=crossbeam-channel/src/channel.rs:50:8 unbounded export=null | unbounded"],"ms":5}
+Q {"id":"q3","api":"def","at":"tests/subcrates.rs:24 pin","node":"tests/subcrates.rs:24:23 <identifier>","ans":["crossbeam-epoch/src/default.rs:42:8 kind=external name=crossbeam-epoch/src/default.rs:42:8 pin export=null | pin"],"ms":2712}
+Q {"id":"q4","api":"callers","at":"crossbeam-epoch/src/default.rs:42 pin","node":"crossbeam-epoch/src/default.rs:42:8 <identifier>","fn":"crossbeam-epoch/src/default.rs:42:1 pin","count":83,"ans":["direct resize @crossbeam-deque/src/deque.rs:315:5 site=crossbeam-deque/src/deque.rs:329:22 epoch::pin()","direct steal @crossbeam-deque/src/deque.rs:662:5 site=crossbeam-deque/src/deque.rs:675:22 epoch::pin()","direct steal_batch_with_limit @crossbeam-deque/src/deque.rs:767:5 site=crossbeam-deque/src/deque.rs:789:22 epoch::pin()","direct steal_batch_with_limit_and_pop @crossbeam-deque/src/deque.rs:1010:5 site=crossbeam-deque/src/deque.rs:1031:22 epoch::pin()","direct || { let guard = &epoch::pin(); let p = Owned::new(1).into_shared(guar @crossbeam-epoch/benches/defer.rs:11:12 site=crossbeam-epoch/benches/defer.rs:12:22 epoch::pin()","direct || { let guard = &epoch::pin(); guard.defer(move || ()); } @crossbeam-epoch/benches/defer.rs:22:12 site=crossbeam-epoch/benches/defer.rs:23:22 epoch::pin()","direct |_| { for _ in 0..STEPS { let guard = &epoch::pin(); let p = Owned::ne @crossbeam-epoch/benches/defer.rs:36:25 site=crossbeam-epoch/benches/defer.rs:38:38 epoch::pin()","direct |_| { for _ in 0..STEPS { let guard = &epoch::pin(); guard.defer(move  @crossbeam-epoch/benches/defer.rs:59:25 site=crossbeam-epoch/benches/defer.rs:61:38 epoch::pin()","direct |_| { epoch::pin(); start.wait(); end.wait(); } @crossbeam-epoch/benches/flush.rs:20:21 site=crossbeam-epoch/benches/flush.rs:21:17 epoch::pin()","direct || epoch::pin().flush() @crossbeam-epoch/benches/flush.rs:28:16 site=crossbeam-epoch/benches/flush.rs:28:19 epoch::pin()","direct |_| { for _ in 0..STEPS { let guard = &epoch::pin(); guard.flush(); }  @crossbeam-epoch/benches/flush.rs:42:25 site=crossbeam-epoch/benches/flush.rs:44:38 epoch::pin()","callback single_pin @crossbeam-epoch/benches/pin.rs:10:1 site=crossbeam-epoch/benches/pin.rs:11:5 b.iter(epoch::pin)","direct |_| { for _ in 0..STEPS { epoch::pin(); } } @crossbeam-epoch/benches/pin.rs:22:25 site=crossbeam-epoch/benches/pin.rs:24:25 epoch::pin()","direct compare_exchange_success @crossbeam-epoch/src/atomic.rs:1638:5 site=crossbeam-epoch/src/atomic.rs:1640:22 pin()","direct compare_exchange_failure @crossbeam-epoch/src/atomic.rs:1670:5 site=crossbeam-epoch/src/atomic.rs:1672:22 pin()","direct compare_exchange_weak_success @crossbeam-epoch/src/atomic.rs:1708:5 site=crossbeam-epoch/src/atomic.rs:1710:22 pin()","direct drop @crossbeam-epoch/src/default.rs:81:13 site=crossbeam-epoch/src/default.rs:83:17 super::pin()","direct |_| { // Initialize `FOO` and then `HANDLE`. FOO.with(|_| ()); super:: @crossbeam-epoch/src/default.rs:92:25 site=crossbeam-epoch/src/default.rs:95:17 super::pin()","direct push @crossbeam-epoch/src/sync/queue.rs:244:9 site=crossbeam-epoch/src/sync/queue.rs:245:26 pin()","direct is_empty @crossbeam-epoch/src/sync/queue.rs:249:9 site=crossbeam-epoch/src/sync/queue.rs:250:26 pin()","direct try_pop @crossbeam-epoch/src/sync/queue.rs:256:9 site=crossbeam-epoch/src/sync/queue.rs:257:26 pin()","direct push @crossbeam-epoch/tests/loom.rs:76:13 site=crossbeam-epoch/tests/loom.rs:82:29 epoch::pin()","direct pop @crossbeam-epoch/tests/loom.rs:101:13 site=crossbeam-epoch/tests/loom.rs:102:29 epoch::pin()","direct is_empty @crossbeam-epoch/tests/loom.rs:127:13 site=crossbeam-epoch/tests/loom.rs:128:29 epoch::pin()","direct insert @crossbeam-skiplist/benches/skiplist.rs:11:1 site=crossbeam-skiplist/benches/skiplist.rs:12:18 epoch::pin()","direct iter @crossbeam-skiplist/benches/skiplist.rs:26:1 site=crossbeam-skiplist/benches/skiplist.rs:27:18 epoch::pin()","direct rev_iter @crossbeam-skiplist/benches/skiplist.rs:44:1 site=crossbeam-skiplist/benches/skiplist.rs:45:18 epoch::pin()","direct lookup @crossbeam-skiplist/benches/skiplist.rs:62:1 site=crossbeam-skiplist/benches/skiplist.rs:63:18 epoch::pin()","direct insert_remove @crossbeam-skiplist/benches/skiplist.rs:82:1 site=crossbeam-skiplist/benches/skiplist.rs:83:18 epoch::pin()","direct front @crossbeam-skiplist/src/map.rs:124:5 site=crossbeam-skiplist/src/map.rs:125:22 epoch::pin()","direct back @crossbeam-skiplist/src/map.rs:144:5 site=crossbeam-skiplist/src/map.rs:145:22 epoch::pin()","direct get_or_insert @crossbeam-skiplist/src/map.rs:166:5 site=crossbeam-skiplist/src/map.rs:167:22 epoch::pin()","direct get_or_insert_with @crossbeam-skiplist/src/map.rs:194:5 site=crossbeam-skiplist/src/map.rs:198:22 epoch::pin()","direct contains_key @crossbeam-skiplist/src/map.rs:247:5 site=crossbeam-skiplist/src/map.rs:252:22 epoch::pin()","direct get @crossbeam-skiplist/src/map.rs:271:5 site=crossbeam-skiplist/src/map.rs:276:22 epoch::pin()","direct lower_bound @crossbeam-skiplist/src/map.rs:306:5 site=crossbeam-skiplist/src/map.rs:311:22 epoch::pin()","direct upper_bound @crossbeam-skiplist/src/map.rs:338:5 site=crossbeam-skiplist/src/map.rs:343:22 epoch::pin()","direct insert @crossbeam-skiplist/src/map.rs:403:5 site=crossbeam-skiplist/src/map.rs:404:22 epoch::pin()","direct compare_insert @crossbeam-skiplist/src/map.rs:430:5 site=crossbeam-skiplist/src/map.rs:434:22 epoch::pin()","direct remove @crossbeam-skiplist/src/map.rs:456:5 site=crossbeam-skiplist/src/map.rs:461:22 epoch::pin()","direct pop_front @crossbeam-skiplist/src/map.rs:487:5 site=crossbeam-skiplist/src/map.rs:488:22 epoch::pin()","direct pop_back @crossbeam-skiplist/src/map.rs:514:5 site=crossbeam-skiplist/src/map.rs:515:22 epoch::pin()","direct clear @crossbeam-skiplist/src/map.rs:532:5 site=crossbeam-skiplist/src/map.rs:533:26 epoch::pin()","callback drop @crossbeam-skiplist/src/map.rs:625:5 site=crossbeam-skiplist/src/map.rs:627:13 ManuallyDrop::into_inner(ptr::read(&self.inner)).release_with_pin(epoc","direct move_next @crossbeam-skiplist/src/map.rs:637:5 site=crossbeam-skiplist/src/map.rs:638:22 epoch::pin()","direct move_prev @crossbeam-skiplist/src/map.rs:643:5 site=crossbeam-skiplist/src/map.rs:644:22 epoch::pin()","direct next @crossbeam-skiplist/src/map.rs:649:5 site=crossbeam-skiplist/src/map.rs:650:22 epoch::pin()","direct prev @crossbeam-skiplist/src/map.rs:655:5 site=crossbeam-skiplist/src/map.rs:656:22 epoch::pin()","direct remove @crossbeam-skiplist/src/map.rs:670:5 site=crossbeam-skiplist/src/map.rs:671:22 epoch::pin()","direct next @crossbeam-skiplist/src/map.rs:727:5 site=crossbeam-skiplist/src/map.rs:728:22 epoch::pin()","direct next_back @crossbeam-skiplist/src/map.rs:737:5 site=crossbeam-skiplist/src/map.rs:738:22 epoch::pin()","direct drop @crossbeam-skiplist/src/map.rs:750:5 site=crossbeam-skiplist/src/map.rs:751:22 epoch::pin()","direct next @crossbeam-skiplist/src/map.rs:774:5 site=crossbeam-skiplist/src/map.rs:775:22 epoch::pin()","direct next_back @crossbeam-skiplist/src/map.rs:786:5 site=crossbeam-skiplist/src/map.rs:787:22 epoch::pin()","direct drop @crossbeam-skiplist/src/map.rs:815:5 site=crossbeam-skiplist/src/map.rs:816:22 epoch::pin()","callback drop @crossbeam-skiplist/tests/base.rs:21:5 site=crossbeam-skiplist/tests/base.rs:23:13 e.release_with_pin(epoch::pin)","direct is_empty @crossbeam-skiplist/tests/base.rs:35:1 site=crossbeam-skiplist/tests/base.rs:36:18 epoch::pin()","direct insert @crossbeam-skiplist/tests/base.rs:57:1 site=crossbeam-skiplist/tests/base.rs:58:18 epoch::pin()","direct remove @crossbeam-skiplist/tests/base.rs:74:1 site=crossbeam-skiplist/tests/base.rs:75:18 epoch::pin()","direct entry @crossbeam-skiplist/tests/base.rs:110:1 site=crossbeam-skiplist/tests/base.rs:111:18 epoch::pin()","direct entry_remove @crossbeam-skiplist/tests/base.rs:135:1 site=crossbeam-skiplist/tests/base.rs:136:18 epoch::pin()","direct entry_reposition @crossbeam-skiplist/tests/base.rs:162:1 site=crossbeam-skiplist/tests/base.rs:163:18 epoch::pin()","direct len @crossbeam-skiplist/tests/base.rs:182:1 site=crossbeam-skiplist/tests/base.rs:183:18 epoch::pin()","direct insert_and_remove @crossbeam-skiplist/tests/base.rs:206:1 site=crossbeam-skiplist/tests/base.rs:207:18 epoch::pin()","direct get @crossbeam-skiplist/tests/base.rs:255:1 site=crossbeam-skiplist/tests/base.rs:256:18 epoch::pin()","direct lower_bound @crossbeam-skiplist/tests/base.rs:277:1 site=crossbeam-skiplist/tests/base.rs:278:18 epoch::pin()","direct upper_bound @crossbeam-skiplist/tests/base.rs:357:1 site=crossbeam-skiplist/tests/base.rs:358:18 epoch::pin()","direct get_or_insert @crossbeam-skiplist/tests/base.rs:437:1 site=crossbeam-skiplist/tests/base.rs:438:18 epoch::pin()","direct get_or_insert_with @crossbeam-skiplist/tests/base.rs:456:1 site=crossbeam-skiplist/tests/base.rs:457:18 epoch::pin()","direct || { let guard = &epoch::pin(); s.get_or_insert_with(4, || panic!(), g @crossbeam-skiplist/tests/base.rs:479:59 site=crossbeam-skiplist/tests/base.rs:480:22 epoch::pin()","direct get_or_insert_with_panic @crossbeam-skiplist/tests/base.rs:475:1 site=crossbeam-skiplist/tests/base.rs:485:18 epoch::pin()","direct move || { let guard = &epoch::pin(); assert_eq!( *s2.get_or_insert_wit @crossbeam-skiplist/tests/base.rs:498:37 site=crossbeam-skiplist/tests/base.rs:499:22 epoch::pin()","direct get_or_insert_with_parallel_run @crossbeam-skiplist/tests/base.rs:491:1 site=crossbeam-skiplist/tests/base.rs:517:18 epoch::pin()","direct get_next_prev @crossbeam-skiplist/tests/base.rs:526:1 site=crossbeam-skiplist/tests/base.rs:527:18 epoch::pin()","direct front_and_back @crossbeam-skiplist/tests/base.rs:560:1 site=crossbeam-skiplist/tests/base.rs:561:18 epoch::pin()","direct iter @crossbeam-skiplist/tests/base.rs:575:1 site=crossbeam-skiplist/tests/base.rs:576:18 epoch::pin()","direct iter_range @crossbeam-skiplist/tests/base.rs:600:1 site=crossbeam-skiplist/tests/base.rs:602:18 epoch::pin()","direct into_iter @crossbeam-skiplist/tests/base.rs:822:1 site=crossbeam-skiplist/tests/base.rs:823:18 epoch::pin()","direct clear @crossbeam-skiplist/tests/base.rs:844:1 site=crossbeam-skiplist/tests/base.rs:845:22 epoch::pin()","direct comparable_get @crossbeam-skiplist/tests/base.rs:907:1 site=crossbeam-skiplist/tests/base.rs:959:14 epoch::pin()","direct remove_race @crossbeam-skiplist/tests/base.rs:978:1 site=crossbeam-skiplist/tests/base.rs:984:18 epoch::pin()","direct || { let guard = &epoch::pin(); let mut removed_entries = Vec::with_ca @crossbeam-skiplist/tests/base.rs:997:25 site=crossbeam-skiplist/tests/base.rs:998:30 epoch::pin()","direct epoch @tests/subcrates.rs:23:1 site=tests/subcrates.rs:24:5 crossbeam::epoch::pin()"],"ms":31580}
+Q {"id":"q5","api":"callers","at":"crossbeam-channel/src/channel.rs:50 unbounded","node":"crossbeam-channel/src/channel.rs:50:8 <identifier>","fn":"crossbeam-channel/src/channel.rs:50:1 unbounded","count":184,"ans":["callback create @crossbeam-channel/benches/crossbeam.rs:23:5 site=crossbeam-channel/benches/crossbeam.rs:24:9 b.iter(unbounded::<i32>)","direct || { let (s, r) = unbounded::<i32>(); s.send(0).unwrap(); r.recv().unw @crossbeam-channel/benches/crossbeam.rs:29:16 site=crossbeam-channel/benches/crossbeam.rs:30:26 unbounded::<i32>()","direct inout @crossbeam-channel/benches/crossbeam.rs:37:5 site=crossbeam-channel/benches/crossbeam.rs:38:22 unbounded::<i32>()","direct par_inout @crossbeam-channel/benches/crossbeam.rs:46:5 site=crossbeam-channel/benches/crossbeam.rs:49:22 unbounded::<i32>()","direct spsc @crossbeam-channel/benches/crossbeam.rs:80:5 site=crossbeam-channel/benches/crossbeam.rs:82:22 unbounded::<i32>()","direct spmc @crossbeam-channel/benches/crossbeam.rs:109:5 site=crossbeam-channel/benches/crossbeam.rs:112:22 unbounded::<i32>()","direct mpsc @crossbeam-channel/benches/crossbeam.rs:145:5 site=crossbeam-channel/benches/crossbeam.rs:148:22 unbounded::<i32>()","direct mpmc @crossbeam-channel/benches/crossbeam.rs:181:5 site=crossbeam-channel/benches/crossbeam.rs:184:22 unbounded::<i32>()","direct new @crossbeam-channel/benchmarks/crossbeam-channel.rs:8:1 site=crossbeam-channel/benchmarks/crossbeam-channel.rs:10:17 unbounded()","direct make_unbounded @crossbeam-channel/tests/golang.rs:153:1 site=crossbeam-channel/tests/golang.rs:154:18 unbounded()","direct nested_recv_iter @crossbeam-channel/tests/iter.rs:7:1 site=crossbeam-channel/tests/iter.rs:8:18 unbounded::<i32>()","direct nested_recv_iter @crossbeam-channel/tests/iter.rs:7:1 site=crossbeam-channel/tests/iter.rs:9:30 unbounded::<i32>()","direct recv_iter_break @crossbeam-channel/tests/iter.rs:30:1 site=crossbeam-channel/tests/iter.rs:31:18 unbounded::<i32>()","direct recv_iter_break @crossbeam-channel/tests/iter.rs:30:1 site=crossbeam-channel/tests/iter.rs:32:30 unbounded()","direct recv_try_iter @crossbeam-channel/tests/iter.rs:58:1 site=crossbeam-channel/tests/iter.rs:59:34 unbounded()","direct recv_try_iter @crossbeam-channel/tests/iter.rs:58:1 site=crossbeam-channel/tests/iter.rs:60:36 unbounded()","direct recv_into_iter_owned @crossbeam-channel/tests/iter.rs:86:1 site=crossbeam-channel/tests/iter.rs:88:22 unbounded::<i32>()","direct recv_into_iter_borrowed @crossbeam-channel/tests/iter.rs:100:1 site=crossbeam-channel/tests/iter.rs:101:18 unbounded::<i32>()","direct smoke @crossbeam-channel/tests/list.rs:21:1 site=crossbeam-channel/tests/list.rs:22:18 unbounded()","direct capacity @crossbeam-channel/tests/list.rs:34:1 site=crossbeam-channel/tests/list.rs:35:18 unbounded::<()>()","direct len_empty_full @crossbeam-channel/tests/list.rs:41:1 site=crossbeam-channel/tests/list.rs:42:18 unbounded()","direct try_recv @crossbeam-channel/tests/list.rs:72:1 site=crossbeam-channel/tests/list.rs:73:18 unbounded()","direct recv @crossbeam-channel/tests/list.rs:92:1 site=crossbeam-channel/tests/list.rs:93:18 unbounded()","direct recv_timeout @crossbeam-channel/tests/list.rs:115:1 site=crossbeam-channel/tests/list.rs:116:18 unbounded::<i32>()","direct recv_timeout_nonempty_expired @crossbeam-channel/tests/list.rs:136:1 site=crossbeam-channel/tests/list.rs:137:18 unbounded::<i32>()","direct try_send @crossbeam-channel/tests/list.rs:145:1 site=crossbeam-channel/tests/list.rs:148:18 unbounded()","direct send @crossbeam-channel/tests/list.rs:158:1 site=crossbeam-channel/tests/list.rs:161:18 unbounded()","direct send_timeout @crossbeam-channel/tests/list.rs:171:1 site=crossbeam-channel/tests/list.rs:174:18 unbounded()","direct send_after_disconnect @crossbeam-channel/tests/list.rs:187:1 site=crossbeam-channel/tests/list.rs:188:18 unbounded()","direct recv_after_disconnect @crossbeam-channel/tests/list.rs:205:1 site=crossbeam-channel/tests/list.rs:206:18 unbounded()","direct len @crossbeam-channel/tests/list.rs:221:1 site=crossbeam-channel/tests/list.rs:222:18 unbounded()","direct disconnect_wakes_receiver @crossbeam-channel/tests/list.rs:242:1 site=crossbeam-channel/tests/list.rs:243:18 unbounded::<()>()","direct spsc @crossbeam-channel/tests/list.rs:258:1 site=crossbeam-channel/tests/list.rs:261:18 unbounded()","direct mpmc @crossbeam-channel/tests/list.rs:280:1 site=crossbeam-channel/tests/list.rs:284:18 unbounded::<usize>()","direct stress_oneshot @crossbeam-channel/tests/list.rs:314:1 site=crossbeam-channel/tests/list.rs:318:22 unbounded()","direct stress_iter @crossbeam-channel/tests/list.rs:329:1 site=crossbeam-channel/tests/list.rs:332:34 unbounded()","direct stress_iter @crossbeam-channel/tests/list.rs:329:1 site=crossbeam-channel/tests/list.rs:333:36 unbounded()","direct stress_timeout_two_threads @crossbeam-channel/tests/list.rs:359:1 site=crossbeam-channel/tests/list.rs:362:18 unbounded()","direct drops @crossbeam-channel/tests/list.rs:392:1 site=crossbeam-channel/tests/list.rs:414:22 unbounded::<DropCounter>()","direct linearizable @crossbeam-channel/tests/list.rs:443:1 site=crossbeam-channel/tests/list.rs:447:18 unbounded()","direct fairness @crossbeam-channel/tests/list.rs:463:1 site=crossbeam-channel/tests/list.rs:466:20 unbounded::<()>()","direct fairness @crossbeam-channel/tests/list.rs:463:1 site=crossbeam-channel/tests/list.rs:467:20 unbounded::<()>()","direct fairness_duplicates @crossbeam-channel/tests/list.rs:485:1 site=crossbeam-channel/tests/list.rs:488:18 unbounded()","direct recv_in_send @crossbeam-channel/tests/list.rs:508:1 site=crossbeam-channel/tests/list.rs:509:18 unbounded()","direct channel_through_channel @crossbeam-channel/tests/list.rs:518:1 site=crossbeam-channel/tests/list.rs:523:18 unbounded::<T>()","direct move |_| { let mut s = s; for _ in 0..COUNT { let (new_s, new_r) = unb @crossbeam-channel/tests/list.rs:526:21 site=crossbeam-channel/tests/list.rs:530:38 unbounded()","direct stack_overflow @crossbeam-channel/tests/list.rs:558:1 site=crossbeam-channel/tests/list.rs:564:30 unbounded::<BigStruct>()","direct channel @crossbeam-channel/tests/mpsc.rs:162:1 site=crossbeam-channel/tests/mpsc.rs:163:18 cc::unbounded()","direct optional @crossbeam-channel/tests/never.rs:23:1 site=crossbeam-channel/tests/never.rs:24:18 unbounded::<i32>()","direct smoke1 @crossbeam-channel/tests/ready.rs:21:1 site=crossbeam-channel/tests/ready.rs:22:20 unbounded::<usize>()","direct smoke1 @crossbeam-channel/tests/ready.rs:21:1 site=crossbeam-channel/tests/ready.rs:23:20 unbounded::<usize>()","direct smoke2 @crossbeam-channel/tests/ready.rs:43:1 site=crossbeam-channel/tests/ready.rs:44:21 unbounded::<i32>()","direct smoke2 @crossbeam-channel/tests/ready.rs:43:1 site=crossbeam-channel/tests/ready.rs:45:21 unbounded::<i32>()","direct smoke2 @crossbeam-channel/tests/ready.rs:43:1 site=crossbeam-channel/tests/ready.rs:46:21 unbounded::<i32>()","direct smoke2 @crossbeam-channel/tests/ready.rs:43:1 site=crossbeam-channel/tests/ready.rs:47:21 unbounded::<i32>()","direct smoke2 @crossbeam-channel/tests/ready.rs:43:1 site=crossbeam-channel/tests/ready.rs:48:20 unbounded::<i32>()","direct disconnected @crossbeam-channel/tests/ready.rs:63:1 site=crossbeam-channel/tests/ready.rs:64:20 unbounded::<i32>()","direct disconnected @crossbeam-channel/tests/ready.rs:63:1 site=crossbeam-channel/tests/ready.rs:65:20 unbounded::<i32>()","direct default @crossbeam-channel/tests/ready.rs:111:1 site=crossbeam-channel/tests/ready.rs:112:20 unbounded::<i32>()","direct default @crossbeam-channel/tests/ready.rs:111:1 site=crossbeam-channel/tests/ready.rs:113:20 unbounded::<i32>()","direct timeout @crossbeam-channel/tests/ready.rs:148:1 site=crossbeam-channel/tests/ready.rs:149:21 unbounded::<i32>()","direct timeout @crossbeam-channel/tests/ready.rs:148:1 site=crossbeam-channel/tests/ready.rs:150:20 unbounded::<i32>()","direct |scope| { let (s, r) = unbounded::<i32>(); scope.spawn(move |_| { thre @crossbeam-channel/tests/ready.rs:173:11 site=crossbeam-channel/tests/ready.rs:174:22 unbounded::<i32>()","direct default_when_disconnected @crossbeam-channel/tests/ready.rs:195:1 site=crossbeam-channel/tests/ready.rs:196:18 unbounded::<i32>()","direct default_when_disconnected @crossbeam-channel/tests/ready.rs:195:1 site=crossbeam-channel/tests/ready.rs:205:18 unbounded::<i32>()","direct error_impls @crossbeam-channel/tests/ready.rs:253:1 site=crossbeam-channel/tests/ready.rs:254:19 unbounded::<i32>()","direct |scope| { let (s1, r1) = unbounded::<i32>(); let (_s2, r2) = unbounded @crossbeam-channel/tests/ready.rs:338:11 site=crossbeam-channel/tests/ready.rs:339:24 unbounded::<i32>()","direct |scope| { let (s1, r1) = unbounded::<i32>(); let (_s2, r2) = unbounded @crossbeam-channel/tests/ready.rs:338:11 site=crossbeam-channel/tests/ready.rs:340:25 unbounded::<i32>()","direct |scope| { let (s1, r1) = unbounded::<i32>(); let (_s2, r2) = unbounded @crossbeam-channel/tests/ready.rs:338:11 site=crossbeam-channel/tests/ready.rs:341:24 unbounded::<()>()","direct cloning2 @crossbeam-channel/tests/ready.rs:368:1 site=crossbeam-channel/tests/ready.rs:369:20 unbounded::<()>()","direct cloning2 @crossbeam-channel/tests/ready.rs:368:1 site=crossbeam-channel/tests/ready.rs:370:20 unbounded::<()>()","direct cloning2 @crossbeam-channel/tests/ready.rs:368:1 site=crossbeam-channel/tests/ready.rs:371:22 unbounded::<()>()","direct preflight1 @crossbeam-channel/tests/ready.rs:393:1 site=crossbeam-channel/tests/ready.rs:394:18 unbounded()","direct preflight2 @crossbeam-channel/tests/ready.rs:406:1 site=crossbeam-channel/tests/ready.rs:407:18 unbounded()","direct preflight3 @crossbeam-channel/tests/ready.rs:423:1 site=crossbeam-channel/tests/ready.rs:424:18 unbounded()","direct duplicate_operations @crossbeam-channel/tests/ready.rs:439:1 site=crossbeam-channel/tests/ready.rs:440:18 unbounded::<i32>()","direct nesting @crossbeam-channel/tests/ready.rs:472:1 site=crossbeam-channel/tests/ready.rs:473:18 unbounded::<i32>()","direct stress_recv @crossbeam-channel/tests/ready.rs:513:1 site=crossbeam-channel/tests/ready.rs:516:20 unbounded()","direct send_recv_same_channel @crossbeam-channel/tests/ready.rs:670:1 site=crossbeam-channel/tests/ready.rs:677:18 unbounded::<i32>()","direct fairness1 @crossbeam-channel/tests/ready.rs:745:1 site=crossbeam-channel/tests/ready.rs:749:20 unbounded::<()>()","direct fairness2 @crossbeam-channel/tests/ready.rs:790:1 site=crossbeam-channel/tests/ready.rs:793:20 unbounded::<()>()","direct list_same_channel @crossbeam-channel/tests/same_channel.rs:45:1 site=crossbeam-channel/tests/same_channel.rs:46:18 unbounded::<usize>()","direct list_same_channel @crossbeam-channel/tests/same_channel.rs:45:1 site=crossbeam-channel/tests/same_channel.rs:54:20 unbounded::<usize>()","direct different_flavors_same_channel @crossbeam-channel/tests/same_channel.rs:108:1 site=crossbeam-channel/tests/same_channel.rs:110:20 unbounded::<usize>()","direct smoke1 @crossbeam-channel/tests/select.rs:23:1 site=crossbeam-channel/tests/select.rs:24:20 unbounded::<usize>()","direct smoke1 @crossbeam-channel/tests/select.rs:23:1 site=crossbeam-channel/tests/select.rs:25:20 unbounded::<usize>()","direct smoke2 @crossbeam-channel/tests/select.rs:53:1 site=crossbeam-channel/tests/select.rs:54:21 unbounded::<i32>()","direct smoke2 @crossbeam-channel/tests/select.rs:53:1 site=crossbeam-channel/tests/select.rs:55:21 unbounded::<i32>()","direct smoke2 @crossbeam-channel/tests/select.rs:53:1 site=crossbeam-channel/tests/select.rs:56:21 unbounded::<i32>()","direct smoke2 @crossbeam-channel/tests/select.rs:53:1 site=crossbeam-channel/tests/select.rs:57:21 unbounded::<i32>()","direct smoke2 @crossbeam-channel/tests/select.rs:53:1 site=crossbeam-channel/tests/select.rs:58:20 unbounded::<i32>()","direct disconnected @crossbeam-channel/tests/select.rs:80:1 site=crossbeam-channel/tests/select.rs:81:20 unbounded::<i32>()","direct disconnected @crossbeam-channel/tests/select.rs:80:1 site=crossbeam-channel/tests/select.rs:82:20 unbounded::<i32>()","direct default @crossbeam-channel/tests/select.rs:142:1 site=crossbeam-channel/tests/select.rs:143:20 unbounded::<i32>()","direct default @crossbeam-channel/tests/select.rs:142:1 site=crossbeam-channel/tests/select.rs:144:20 unbounded::<i32>()","direct timeout @crossbeam-channel/tests/select.rs:200:1 site=crossbeam-channel/tests/select.rs:201:21 unbounded::<i32>()","direct timeout @crossbeam-channel/tests/select.rs:200:1 site=crossbeam-channel/tests/select.rs:202:20 unbounded::<i32>()","direct |scope| { let (s, r) = unbounded::<i32>(); scope.spawn(move |_| { thre @crossbeam-channel/tests/select.rs:238:11 site=crossbeam-channel/tests/select.rs:239:22 unbounded::<i32>()","direct default_when_disconnected @crossbeam-channel/tests/select.rs:268:1 site=crossbeam-channel/tests/select.rs:269:18 unbounded::<i32>()","direct default_when_disconnected @crossbeam-channel/tests/select.rs:268:1 site=crossbeam-channel/tests/select.rs:282:18 unbounded::<i32>()","direct |scope| { let (s1, r1) = unbounded::<i32>(); let (_s2, r2) = unbounded @crossbeam-channel/tests/select.rs:519:11 site=crossbeam-channel/tests/select.rs:520:24 unbounded::<i32>()","direct |scope| { let (s1, r1) = unbounded::<i32>(); let (_s2, r2) = unbounded @crossbeam-channel/tests/select.rs:519:11 site=crossbeam-channel/tests/select.rs:521:25 unbounded::<i32>()","direct |scope| { let (s1, r1) = unbounded::<i32>(); let (_s2, r2) = unbounded @crossbeam-channel/tests/select.rs:519:11 site=crossbeam-channel/tests/select.rs:522:24 unbounded::<()>()","direct cloning2 @crossbeam-channel/tests/select.rs:550:1 site=crossbeam-channel/tests/select.rs:551:20 unbounded::<()>()","direct cloning2 @crossbeam-channel/tests/select.rs:550:1 site=crossbeam-channel/tests/select.rs:552:20 unbounded::<()>()","direct cloning2 @crossbeam-channel/tests/select.rs:550:1 site=crossbeam-channel/tests/select.rs:553:22 unbounded::<()>()","direct preflight1 @crossbeam-channel/tests/select.rs:576:1 site=crossbeam-channel/tests/select.rs:577:18 unbounded()","direct preflight2 @crossbeam-channel/tests/select.rs:590:1 site=crossbeam-channel/tests/select.rs:591:18 unbounded()","direct preflight3 @crossbeam-channel/tests/select.rs:608:1 site=crossbeam-channel/tests/select.rs:609:18 unbounded()","direct duplicate_operations @crossbeam-channel/tests/select.rs:625:1 site=crossbeam-channel/tests/select.rs:626:18 unbounded::<i32>()","direct nesting @crossbeam-channel/tests/select.rs:659:1 site=crossbeam-channel/tests/select.rs:660:18 unbounded::<i32>()","direct stress_recv @crossbeam-channel/tests/select.rs:704:1 site=crossbeam-channel/tests/select.rs:707:20 unbounded()","direct send_recv_same_channel @crossbeam-channel/tests/select.rs:870:1 site=crossbeam-channel/tests/select.rs:885:18 unbounded::<i32>()","direct linearizable_try @crossbeam-channel/tests/select.rs:1012:1 site=crossbeam-channel/tests/select.rs:1022:14 unbounded::<i32>()","direct linearizable_try @crossbeam-channel/tests/select.rs:1012:1 site=crossbeam-channel/tests/select.rs:1022:34 unbounded::<i32>()","direct linearizable_timeout @crossbeam-channel/tests/select.rs:1064:1 site=crossbeam-channel/tests/select.rs:1074:14 unbounded::<i32>()","direct linearizable_timeout @crossbeam-channel/tests/select.rs:1064:1 site=crossbeam-channel/tests/select.rs:1074:34 unbounded::<i32>()","direct fairness1 @crossbeam-channel/tests/select.rs:1116:1 site=crossbeam-channel/tests/select.rs:1120:20 unbounded::<()>()","direct fairness2 @crossbeam-channel/tests/select.rs:1162:1 site=crossbeam-channel/tests/select.rs:1165:20 unbounded::<()>()","direct issue_1096 @crossbeam-channel/tests/select.rs:1315:1 site=crossbeam-channel/tests/select.rs:1317:20 unbounded::<u32>()","direct issue_1096 @crossbeam-channel/tests/select.rs:1315:1 site=crossbeam-channel/tests/select.rs:1325:20 unbounded::<u32>()","direct move || { let (s, _r) = unbounded::<Box<u8>>(); for i in 0..i { s.send @crossbeam-channel/tests/select.rs:1384:23 site=crossbeam-channel/tests/select.rs:1385:27 unbounded::<Box<u8>>()","direct forget_select_unbounded @crossbeam-channel/tests/select.rs:1469:1 site=crossbeam-channel/tests/select.rs:1471:22 unbounded::<Box<u8>>()","direct smoke1 @crossbeam-channel/tests/select_macro.rs:25:1 site=crossbeam-channel/tests/select_macro.rs:26:20 unbounded::<usize>()","direct smoke1 @crossbeam-channel/tests/select_macro.rs:25:1 site=crossbeam-channel/tests/select_macro.rs:27:20 unbounded::<usize>()","direct smoke2 @crossbeam-channel/tests/select_macro.rs:45:1 site=crossbeam-channel/tests/select_macro.rs:46:21 unbounded::<i32>()","direct smoke2 @crossbeam-channel/tests/select_macro.rs:45:1 site=crossbeam-channel/tests/select_macro.rs:47:21 unbounded::<i32>()","direct smoke2 @crossbeam-channel/tests/select_macro.rs:45:1 site=crossbeam-channel/tests/select_macro.rs:48:21 unbounded::<i32>()","direct smoke2 @crossbeam-channel/tests/select_macro.rs:45:1 site=crossbeam-channel/tests/select_macro.rs:49:21 unbounded::<i32>()","direct smoke2 @crossbeam-channel/tests/select_macro.rs:45:1 site=crossbeam-channel/tests/select_macro.rs:50:20 unbounded::<i32>()","direct disconnected @crossbeam-channel/tests/select_macro.rs:64:1 site=crossbeam-channel/tests/select_macro.rs:65:20 unbounded::<i32>()","direct disconnected @crossbeam-channel/tests/select_macro.rs:64:1 site=crossbeam-channel/tests/select_macro.rs:66:20 unbounded::<i32>()","direct default @crossbeam-channel/tests/select_macro.rs:106:1 site=crossbeam-channel/tests/select_macro.rs:107:20 unbounded::<i32>()","direct default @crossbeam-channel/tests/select_macro.rs:106:1 site=crossbeam-channel/tests/select_macro.rs:108:20 unbounded::<i32>()","direct timeout @crossbeam-channel/tests/select_macro.rs:142:1 site=crossbeam-channel/tests/select_macro.rs:143:21 unbounded::<i32>()","direct timeout @crossbeam-channel/tests/select_macro.rs:142:1 site=crossbeam-channel/tests/select_macro.rs:144:20 unbounded::<i32>()","direct |scope| { let (s, r) = unbounded::<i32>(); scope.spawn(move |_| { thre @crossbeam-channel/tests/select_macro.rs:166:11 site=crossbeam-channel/tests/select_macro.rs:167:22 unbounded::<i32>()","direct default_when_disconnected @crossbeam-channel/tests/select_macro.rs:187:1 site=crossbeam-channel/tests/select_macro.rs:188:18 unbounded::<i32>()","direct default_when_disconnected @crossbeam-channel/tests/select_macro.rs:187:1 site=crossbeam-channel/tests/select_macro.rs:195:18 unbounded::<i32>()","direct |scope| { let (s1, r1) = unbounded::<i32>(); let (_s2, r2) = unbounded @crossbeam-channel/tests/select_macro.rs:348:11 site=crossbeam-channel/tests/select_macro.rs:349:24 unbounded::<i32>()","direct |scope| { let (s1, r1) = unbounded::<i32>(); let (_s2, r2) = unbounded @crossbeam-channel/tests/select_macro.rs:348:11 site=crossbeam-channel/tests/select_macro.rs:350:25 unbounded::<i32>()","direct |scope| { let (s1, r1) = unbounded::<i32>(); let (_s2, r2) = unbounded @crossbeam-channel/tests/select_macro.rs:348:11 site=crossbeam-channel/tests/select_macro.rs:351:24 unbounded::<()>()","direct cloning2 @crossbeam-channel/tests/select_macro.rs:374:1 site=crossbeam-channel/tests/select_macro.rs:375:20 unbounded::<()>()","direct cloning2 @crossbeam-channel/tests/select_macro.rs:374:1 site=crossbeam-channel/tests/select_macro.rs:376:20 unbounded::<()>()","direct cloning2 @crossbeam-channel/tests/select_macro.rs:374:1 site=crossbeam-channel/tests/select_macro.rs:377:22 unbounded::<()>()","direct preflight1 @crossbeam-channel/tests/select_macro.rs:395:1 site=crossbeam-channel/tests/select_macro.rs:396:18 unbounded()","direct preflight2 @crossbeam-channel/tests/select_macro.rs:405:1 site=crossbeam-channel/tests/select_macro.rs:406:18 unbounded()","direct preflight3 @crossbeam-channel/tests/select_macro.rs:418:1 site=crossbeam-channel/tests/select_macro.rs:419:18 unbounded()","direct duplicate_operations @crossbeam-channel/tests/select_macro.rs:431:1 site=crossbeam-channel/tests/select_macro.rs:432:18 unbounded::<i32>()","direct nesting @crossbeam-channel/tests/select_macro.rs:446:1 site=crossbeam-channel/tests/select_macro.rs:447:18 unbounded::<i32>()","direct stress_recv @crossbeam-channel/tests/select_macro.rs:497:1 site=crossbeam-channel/tests/select_macro.rs:500:20 unbounded()","direct send_recv_same_channel @crossbeam-channel/tests/select_macro.rs:633:1 site=crossbeam-channel/tests/select_macro.rs:641:18 unbounded::<i32>()","direct linearizable_default @crossbeam-channel/tests/select_macro.rs:738:1 site=crossbeam-channel/tests/select_macro.rs:748:14 unbounded::<i32>()","direct linearizable_default @crossbeam-channel/tests/select_macro.rs:738:1 site=crossbeam-channel/tests/select_macro.rs:748:34 unbounded::<i32>()","direct linearizable_timeout @crossbeam-channel/tests/select_macro.rs:782:1 site=crossbeam-channel/tests/select_macro.rs:792:14 unbounded::<i32>()","direct linearizable_timeout @crossbeam-channel/tests/select_macro.rs:782:1 site=crossbeam-channel/tests/select_macro.rs:792:34 unbounded::<i32>()","direct fairness1 @crossbeam-channel/tests/select_macro.rs:826:1 site=crossbeam-channel/tests/select_macro.rs:830:20 unbounded::<()>()","direct fairness2 @crossbeam-channel/tests/select_macro.rs:852:1 site=crossbeam-channel/tests/select_macro.rs:855:20 unbounded::<()>()","direct fairness_recv @crossbeam-channel/tests/select_macro.rs:889:1 site=crossbeam-channel/tests/select_macro.rs:893:20 unbounded::<()>()","direct fairness_send @crossbeam-channel/tests/select_macro.rs:911:1 site=crossbeam-channel/tests/select_macro.rs:915:21 unbounded::<()>()","direct unfairness @crossbeam-channel/tests/select_macro.rs:928:1 site=crossbeam-channel/tests/select_macro.rs:931:20 unbounded::<()>()","direct unfairness @crossbeam-channel/tests/select_macro.rs:928:1 site=crossbeam-channel/tests/select_macro.rs:932:20 unbounded::<()>()","direct unfairness @crossbeam-channel/tests/select_macro.rs:928:1 site=crossbeam-channel/tests/select_macro.rs:933:20 unbounded::<()>()","direct unfairness_timeout @crossbeam-channel/tests/select_macro.rs:962:1 site=crossbeam-channel/tests/select_macro.rs:965:20 unbounded::<()>()","direct unfairness_timeout @crossbeam-channel/tests/select_macro.rs:962:1 site=crossbeam-channel/tests/select_macro.rs:966:20 unbounded::<()>()","direct unfairness_timeout @crossbeam-channel/tests/select_macro.rs:962:1 site=crossbeam-channel/tests/select_macro.rs:967:20 unbounded::<()>()","direct unfairness_try @crossbeam-channel/tests/select_macro.rs:998:1 site=crossbeam-channel/tests/select_macro.rs:1001:20 unbounded::<()>()","direct unfairness_try @crossbeam-channel/tests/select_macro.rs:998:1 site=crossbeam-channel/tests/select_macro.rs:1002:20 unbounded::<()>()","direct unfairness_try @crossbeam-channel/tests/select_macro.rs:998:1 site=crossbeam-channel/tests/select_macro.rs:1003:20 unbounded::<()>()","direct references @crossbeam-channel/tests/select_macro.rs:1035:1 site=crossbeam-channel/tests/select_macro.rs:1036:18 unbounded::<i32>()","direct case_blocks @crossbeam-channel/tests/select_macro.rs:1057:1 site=crossbeam-channel/tests/select_macro.rs:1058:18 unbounded::<i32>()","direct move_handles @crossbeam-channel/tests/select_macro.rs:1083:1 site=crossbeam-channel/tests/select_macro.rs:1084:18 unbounded::<i32>()","direct infer_types @crossbeam-channel/tests/select_macro.rs:1111:1 site=crossbeam-channel/tests/select_macro.rs:1112:18 unbounded()","direct infer_types @crossbeam-channel/tests/select_macro.rs:1111:1 site=crossbeam-channel/tests/select_macro.rs:1119:18 unbounded()","direct same_variable_name @crossbeam-channel/tests/select_macro.rs:1147:1 site=crossbeam-channel/tests/select_macro.rs:1148:18 unbounded::<i32>()","direct handles_on_heap @crossbeam-channel/tests/select_macro.rs:1155:1 site=crossbeam-channel/tests/select_macro.rs:1156:18 unbounded::<i32>()","direct once_blocks @crossbeam-channel/tests/select_macro.rs:1170:1 site=crossbeam-channel/tests/select_macro.rs:1171:18 unbounded::<i32>()","direct once_receiver @crossbeam-channel/tests/select_macro.rs:1206:1 site=crossbeam-channel/tests/select_macro.rs:1207:18 unbounded::<i32>()","direct once_sender @crossbeam-channel/tests/select_macro.rs:1221:1 site=crossbeam-channel/tests/select_macro.rs:1222:18 unbounded::<i32>()","direct parse_nesting @crossbeam-channel/tests/select_macro.rs:1236:1 site=crossbeam-channel/tests/select_macro.rs:1237:18 unbounded::<i32>()","direct evaluate @crossbeam-channel/tests/select_macro.rs:1260:1 site=crossbeam-channel/tests/select_macro.rs:1261:18 unbounded::<i32>()","direct trailing_comma @crossbeam-channel/tests/select_macro.rs:1579:1 site=crossbeam-channel/tests/select_macro.rs:1580:18 unbounded::<usize>()","direct drop @crossbeam-channel/tests/thread_locals.rs:20:9 site=crossbeam-channel/tests/thread_locals.rs:23:27 unbounded::<()>()","direct use_while_exiting @crossbeam-channel/tests/thread_locals.rs:16:1 site=crossbeam-channel/tests/thread_locals.rs:35:18 unbounded::<()>()"],"ms":31598}
+Q {"id":"q6","api":"sources","at":"crossbeam-channel/benchmarks/crossbeam-channel.rs:19 tx","node":"crossbeam-channel/benchmarks/crossbeam-channel.rs:19:9 <identifier>","ans":["variable/read name=tx crossbeam-channel/benchmarks/crossbeam-channel.rs:16:10 tx"],"ms":7674}
+Q {"id":"q7","api":"uses","at":"crossbeam-channel/benchmarks/crossbeam-channel.rs:8 cap","node":"crossbeam-channel/benchmarks/crossbeam-channel.rs:8:11 <identifier>","ans":["reference/read name=cap crossbeam-channel/benchmarks/crossbeam-channel.rs:9:11 cap"],"ms":1}
+Q {"id":"q8","api":"callees","at":"crossbeam-channel/benchmarks/crossbeam-channel.rs:8 new","node":"crossbeam-channel/benchmarks/crossbeam-channel.rs:8:4 <identifier>","fn":"crossbeam-channel/benchmarks/crossbeam-channel.rs:8:1 new","count":2,"ans":["direct unbounded @crossbeam-channel/src/channel.rs:50:1 site=crossbeam-channel/benchmarks/crossbeam-channel.rs:10:17 unbounded()","direct bounded @crossbeam-channel/src/channel.rs:116:1 site=crossbeam-channel/benchmarks/crossbeam-channel.rs:11:22 bounded(cap)"],"ms":3}
+Q {"id":"q9","api":"refs","at":"crossbeam-channel/src/channel.rs:116 bounded","node":"crossbeam-channel/src/channel.rs:116:8 <identifier>","count":256,"ans":["crossbeam-channel/benches/crossbeam.rs:7:25 bounded","crossbeam-channel/benches/crossbeam.rs:51:24 bounded","crossbeam-channel/benches/crossbeam.rs:52:24 bounded","crossbeam-channel/benches/crossbeam.rs:84:24 bounded","crossbeam-channel/benches/crossbeam.rs:85:24 bounded","crossbeam-channel/benches/crossbeam.rs:114:24 bounded","crossbeam-channel/benches/crossbeam.rs:115:24 bounded","crossbeam-channel/benches/crossbeam.rs:150:24 bounded","crossbeam-channel/benches/crossbeam.rs:151:24 bounded","crossbeam-channel/benches/crossbeam.rs:186:24 bounded","crossbeam-channel/benches/crossbeam.rs:187:24 bounded","crossbeam-channel/benches/crossbeam.rs:230:22 bounded","crossbeam-channel/benches/crossbeam.rs:232:24 bounded","crossbeam-channel/benches/crossbeam.rs:233:24 bounded","crossbeam-channel/benches/crossbeam.rs:260:22 bounded","crossbeam-channel/benches/crossbeam.rs:262:24 bounded","crossbeam-channel/benches/crossbeam.rs:263:24 bounded","crossbeam-channel/benches/crossbeam.rs:296:22 bounded","crossbeam-channel/benches/crossbeam.rs:298:24 bounded","crossbeam-channel/benches/crossbeam.rs:299:24 bounded","crossbeam-channel/benches/crossbeam.rs:332:22 bounded","crossbeam-channel/benches/crossbeam.rs:334:24 bounded","crossbeam-channel/benches/crossbeam.rs:335:24 bounded","crossbeam-channel/benches/crossbeam.rs:367:22 bounded","crossbeam-channel/benches/crossbeam.rs:369:24 bounded","crossbeam-channel/benches/crossbeam.rs:370:24 bounded","crossbeam-channel/benches/crossbeam.rs:412:19 bounded","crossbeam-channel/benches/crossbeam.rs:418:26 bounded","crossbeam-channel/benches/crossbeam.rs:427:22 bounded","crossbeam-channel/benches/crossbeam.rs:429:24 bounded","crossbeam-channel/benches/crossbeam.rs:430:24 bounded","crossbeam-channel/benches/crossbeam.rs:457:22 bounded","crossbeam-channel/benches/crossbeam.rs:459:24 bounded","crossbeam-channel/benches/crossbeam.rs:460:24 bounded","crossbeam-channel/benches/crossbeam.rs:493:22 bounded","crossbeam-channel/benches/crossbeam.rs:495:24 bounded","crossbeam-channel/benches/crossbeam.rs:496:24 bounded","crossbeam-channel/benches/crossbeam.rs:529:22 bounded","crossbeam-channel/benches/crossbeam.rs:531:24 bounded","crossbeam-channel/benches/crossbeam.rs:532:24 bounded","crossbeam-channel/benches/crossbeam.rs:574:19 bounded","crossbeam-channel/benches/crossbeam.rs:580:22 bounded","crossbeam-channel/benches/crossbeam.rs:582:24 bounded","crossbeam-channel/benches/crossbeam.rs:583:24 bounded","crossbeam-channel/benches/crossbeam.rs:610:22 bounded","crossbeam-channel/benches/crossbeam.rs:612:24 bounded","crossbeam-channel/benches/crossbeam.rs:613:24 bounded","crossbeam-channel/benches/crossbeam.rs:646:22 bounded","crossbeam-channel/benches/crossbeam.rs:648:24 bounded","crossbeam-channel/benches/crossbeam.rs:649:24 bounded","crossbeam-channel/benches/crossbeam.rs:682:22 bounded","crossbeam-channel/benches/crossbeam.rs:684:24 bounded","crossbeam-channel/benches/crossbeam.rs:685:24 bounded","crossbeam-channel/benchmarks/crossbeam-channel.rs:1:51 bounded","crossbeam-channel/benchmarks/crossbeam-channel.rs:11:22 bounded","crossbeam-channel/examples/fibonacci.rs:5:33 bounded","crossbeam-channel/examples/fibonacci.rs:18:18 bounded","crossbeam-channel/examples/matching.rs:45:25 bounded","crossbeam-channel/examples/matching.rs:50:18 bounded","crossbeam-channel/examples/stopwatch.rs:15:39 bounded","crossbeam-channel/examples/stopwatch.rs:20:22 bounded","crossbeam-channel/src/lib.rs:380:63 bounded","crossbeam-channel/tests/array.rs:13:5 bounded","crossbeam-channel/tests/array.rs:23:18 bounded","crossbeam-channel/tests/array.rs:37:22 bounded","crossbeam-channel/tests/array.rs:45:18 bounded","crossbeam-channel/tests/array.rs:84:18 bounded","crossbeam-channel/tests/array.rs:104:18 bounded","crossbeam-channel/tests/array.rs:127:18 bounded","crossbeam-channel/tests/array.rs:148:18 bounded","crossbeam-channel/tests/array.rs:171:18 bounded","crossbeam-channel/tests/array.rs:195:18 bounded","crossbeam-channel/tests/array.rs:223:19 bounded","crossbeam-channel/tests/array.rs:231:18 bounded","crossbeam-channel/tests/array.rs:250:18 bounded","crossbeam-channel/tests/array.rs:269:18 bounded","crossbeam-channel/tests/array.rs:326:18 bounded","crossbeam-channel/tests/array.rs:343:18 bounded","crossbeam-channel/tests/array.rs:361:18 bounded","crossbeam-channel/tests/array.rs:384:18 bounded","crossbeam-channel/tests/array.rs:416:22 bounded","crossbeam-channel/tests/array.rs:430:34 bounded","crossbeam-channel/tests/array.rs:431:36 bounded","crossbeam-channel/tests/array.rs:460:18 bounded","crossbeam-channel/tests/array.rs:516:22 bounded","crossbeam-channel/tests/array.rs:549:18 bounded","crossbeam-channel/tests/array.rs:568:20 bounded","crossbeam-channel/tests/array.rs:569:20 bounded","crossbeam-channel/tests/array.rs:590:18 bounded","crossbeam-channel/tests/array.rs:611:19 bounded","crossbeam-channel/tests/array.rs:622:18 bounded","crossbeam-channel/tests/array.rs:636:18 bounded","crossbeam-channel/tests/array.rs:643:38 bounded","crossbeam-channel/tests/array.rs:694:18 bounded","crossbeam-channel/tests/array.rs:708:18 bounded","crossbeam-channel/tests/array.rs:727:20 bounded","crossbeam-channel/tests/golang.rs:27:51 bounded","crossbeam-channel/tests/golang.rs:140:18 bounded","crossbeam-channel/tests/golang.rs:141:28 bounded","crossbeam-channel/tests/golang.rs:155:28 bounded","crossbeam-channel/tests/mpsc.rs:170:22 bounded","crossbeam-channel/tests/ready.rs:12:58 bounded","crossbeam-channel/tests/ready.rs:214:18 bounded","crossbeam-channel/tests/ready.rs:223:18 bounded","crossbeam-channel/tests/ready.rs:269:20 bounded","crossbeam-channel/tests/ready.rs:270:20 bounded","crossbeam-channel/tests/ready.rs:312:20 bounded","crossbeam-channel/tests/ready.rs:313:20 bounded","crossbeam-channel/tests/ready.rs:517:20 bounded","crossbeam-channel/tests/ready.rs:518:20 bounded","crossbeam-channel/tests/ready.rs:553:20 bounded","crossbeam-channel/tests/ready.rs:554:20 bounded","crossbeam-channel/tests/ready.rs:555:20 bounded","crossbeam-channel/tests/ready.rs:587:20 bounded","crossbeam-channel/tests/ready.rs:588:20 bounded","crossbeam-channel/tests/ready.rs:589:20 bounded","crossbeam-channel/tests/ready.rs:621:18 bounded","crossbeam-channel/tests/ready.rs:671:18 bounded","crossbeam-channel/tests/ready.rs:695:22 bounded","crossbeam-channel/tests/ready.rs:702:42 bounded","crossbeam-channel/tests/ready.rs:748:20 bounded","crossbeam-channel/tests/ready.rs:794:20 bounded","crossbeam-channel/tests/ready.rs:795:20 bounded","crossbeam-channel/tests/same_channel.rs:5:32 bounded","crossbeam-channel/tests/same_channel.rs:29:18 bounded","crossbeam-channel/tests/same_channel.rs:37:20 bounded","crossbeam-channel/tests/same_channel.rs:92:18 bounded","crossbeam-channel/tests/same_channel.rs:100:20 bounded","crossbeam-channel/tests/same_channel.rs:109:20 bounded","crossbeam-channel/tests/select.rs:15:64 bounded","crossbeam-channel/tests/select.rs:295:18 bounded","crossbeam-channel/tests/select.rs:308:18 bounded","crossbeam-channel/tests/select.rs:344:20 bounded","crossbeam-channel/tests/select.rs:345:20 bounded","crossbeam-channel/tests/select.rs:392:20 bounded","crossbeam-channel/tests/select.rs:393:20 bounded","crossbeam-channel/tests/select.rs:422:24 bounded","crossbeam-channel/tests/select.rs:423:24 bounded","crossbeam-channel/tests/select.rs:424:30 bounded","crossbeam-channel/tests/select.rs:708:20 bounded","crossbeam-channel/tests/select.rs:709:20 bounded","crossbeam-channel/tests/select.rs:745:20 bounded","crossbeam-channel/tests/select.rs:746:20 bounded","crossbeam-channel/tests/select.rs:747:20 bounded","crossbeam-channel/tests/select.rs:780:20 bounded","crossbeam-channel/tests/select.rs:781:20 bounded","crossbeam-channel/tests/select.rs:782:20 bounded","crossbeam-channel/tests/select.rs:815:18 bounded","crossbeam-channel/tests/select.rs:871:18 bounded","crossbeam-channel/tests/select.rs:904:19 bounded","crossbeam-channel/tests/select.rs:930:19 bounded","crossbeam-channel/tests/select.rs:960:22 bounded","crossbeam-channel/tests/select.rs:967:42 bounded","crossbeam-channel/tests/select.rs:1016:34 bounded","crossbeam-channel/tests/select.rs:1017:30 bounded","crossbeam-channel/tests/select.rs:1020:14 bounded","crossbeam-channel/tests/select.rs:1020:33 bounded","crossbeam-channel/tests/select.rs:1068:34 bounded","crossbeam-channel/tests/select.rs:1069:30 bounded","crossbeam-channel/tests/select.rs:1072:14 bounded","crossbeam-channel/tests/select.rs:1072:33 bounded","crossbeam-channel/tests/select.rs:1119:20 bounded","crossbeam-channel/tests/select.rs:1166:20 bounded","crossbeam-channel/tests/select.rs:1167:20 bounded","crossbeam-channel/tests/select.rs:1224:19 bounded","crossbeam-channel/tests/select.rs:1253:19 bounded","crossbeam-channel/tests/select.rs:1281:20 bounded","crossbeam-channel/tests/select.rs:1282:20 bounded","crossbeam-channel/tests/select.rs:1283:20 bounded","crossbeam-channel/tests/select.rs:1333:20 bounded","crossbeam-channel/tests/select.rs:1341:20 bounded","crossbeam-channel/tests/select.rs:1349:20 bounded","crossbeam-channel/tests/select.rs:1360:20 bounded","crossbeam-channel/tests/select.rs:1415:27 bounded","crossbeam-channel/tests/select.rs:1446:18 bounded","crossbeam-channel/tests/select.rs:1492:22 bounded","crossbeam-channel/tests/select.rs:1528:18 bounded","crossbeam-channel/tests/select_macro.rs:15:66 bounded","crossbeam-channel/tests/select_macro.rs:202:18 bounded","crossbeam-channel/tests/select_macro.rs:209:18 bounded","crossbeam-channel/tests/select_macro.rs:238:20 bounded","crossbeam-channel/tests/select_macro.rs:239:20 bounded","crossbeam-channel/tests/select_macro.rs:272:20 bounded","crossbeam-channel/tests/select_macro.rs:273:20 bounded","crossbeam-channel/tests/select_macro.rs:297:24 bounded","crossbeam-channel/tests/select_macro.rs:298:24 bounded","crossbeam-channel/tests/select_macro.rs:299:30 bounded","crossbeam-channel/tests/select_macro.rs:501:20 bounded","crossbeam-channel/tests/select_macro.rs:502:20 bounded","crossbeam-channel/tests/select_macro.rs:533:20 bounded","crossbeam-channel/tests/select_macro.rs:534:20 bounded","crossbeam-channel/tests/select_macro.rs:535:20 bounded","crossbeam-channel/tests/select_macro.rs:563:20 bounded","crossbeam-channel/tests/select_macro.rs:564:20 bounded","crossbeam-channel/tests/select_macro.rs:565:20 bounded","crossbeam-channel/tests/select_macro.rs:593:18 bounded","crossbeam-channel/tests/select_macro.rs:634:18 bounded","crossbeam-channel/tests/select_macro.rs:653:19 bounded","crossbeam-channel/tests/select_macro.rs:674:19 bounded","crossbeam-channel/tests/select_macro.rs:699:22 bounded","crossbeam-channel/tests/select_macro.rs:706:42 bounded","crossbeam-channel/tests/select_macro.rs:742:34 bounded","crossbeam-channel/tests/select_macro.rs:743:30 bounded","crossbeam-channel/tests/select_macro.rs:746:14 bounded","crossbeam-channel/tests/select_macro.rs:746:33 bounded","crossbeam-channel/tests/select_macro.rs:786:34 bounded","crossbeam-channel/tests/select_macro.rs:787:30 bounded","crossbeam-channel/tests/select_macro.rs:790:14 bounded","crossbeam-channel/tests/select_macro.rs:790:33 bounded","crossbeam-channel/tests/select_macro.rs:829:20 bounded","crossbeam-channel/tests/select_macro.rs:856:20 bounded","crossbeam-channel/tests/select_macro.rs:857:20 bounded","crossbeam-channel/tests/select_macro.rs:861:30 bounded","crossbeam-channel/tests/select_macro.rs:892:20 bounded","crossbeam-channel/tests/select_macro.rs:914:21 bounded","crossbeam-channel/tests/select_macro.rs:1093:20 bounded","crossbeam-channel/tests/select_macro.rs:1094:20 bounded","crossbeam-channel/tests/select_macro.rs:1128:18 bounded","crossbeam-channel/tests/select_macro.rs:1306:18 bounded","crossbeam-channel/tests/select_macro.rs:1318:18 bounded","crossbeam-channel/tests/select_macro.rs:1319:18 bounded","crossbeam-channel/tests/select_macro.rs:1353:18 bounded","crossbeam-channel/tests/select_macro.rs:1384:18 bounded","crossbeam-channel/tests/select_macro.rs:1421:18 bounded","crossbeam-channel/tests/select_macro.rs:1450:18 bounded","crossbeam-channel/tests/select_macro.rs:1481:18 bounded","crossbeam-channel/tests/select_macro.rs:1515:18 bounded","crossbeam-channel/tests/select_macro.rs:1544:18 bounded","crossbeam-channel/tests/select_macro.rs:1562:18 bounded","crossbeam-channel/tests/zero.rs:12:5 bounded","crossbeam-channel/tests/zero.rs:22:18 bounded","crossbeam-channel/tests/zero.rs:29:18 bounded","crossbeam-channel/tests/zero.rs:36:18 bounded","crossbeam-channel/tests/zero.rs:61:18 bounded","crossbeam-channel/tests/zero.rs:81:18 bounded","crossbeam-channel/tests/zero.rs:104:18 bounded","crossbeam-channel/tests/zero.rs:125:18 bounded","crossbeam-channel/tests/zero.rs:145:18 bounded","crossbeam-channel/tests/zero.rs:167:18 bounded","crossbeam-channel/tests/zero.rs:193:18 bounded","crossbeam-channel/tests/zero.rs:221:18 bounded","crossbeam-channel/tests/zero.rs:237:18 bounded","crossbeam-channel/tests/zero.rs:255:18 bounded","crossbeam-channel/tests/zero.rs:278:18 bounded","crossbeam-channel/tests/zero.rs:310:22 bounded","crossbeam-channel/tests/zero.rs:324:34 bounded","crossbeam-channel/tests/zero.rs:325:36 bounded","crossbeam-channel/tests/zero.rs:354:18 bounded","crossbeam-channel/tests/zero.rs:409:22 bounded","crossbeam-channel/tests/zero.rs:437:20 bounded","crossbeam-channel/tests/zero.rs:438:20 bounded","crossbeam-channel/tests/zero.rs:468:18 bounded","crossbeam-channel/tests/zero.rs:502:18 bounded","crossbeam-channel/tests/zero.rs:528:18 bounded","crossbeam-channel/tests/zero.rs:535:38 bounded","tests/subcrates.rs:7:38 bounded"],"ms":173}
+▸ entry points
+✓ entry points (51.9s)
+ENTRY {"size":1346,"byKind":{"bench":61,"main":19,"trait-impl":270,"export":324,"test":672},"ms":48735}
+E crossbeam-channel/benches/crossbeam.rs:23 create bench:crossbeam::unbounded::create
+E crossbeam-channel/benches/crossbeam.rs:28 oneshot bench:crossbeam::unbounded::oneshot
+E crossbeam-channel/benches/crossbeam.rs:37 inout bench:crossbeam::unbounded::inout
+E crossbeam-channel/benches/crossbeam.rs:46 par_inout bench:crossbeam::unbounded::par_inout
+E crossbeam-channel/benches/crossbeam.rs:80 spsc bench:crossbeam::unbounded::spsc
+E crossbeam-channel/benches/crossbeam.rs:109 spmc bench:crossbeam::unbounded::spmc
+E crossbeam-channel/benches/crossbeam.rs:145 mpsc bench:crossbeam::unbounded::mpsc
+E crossbeam-channel/benches/crossbeam.rs:181 mpmc bench:crossbeam::unbounded::mpmc
+E crossbeam-channel/benches/crossbeam.rs:228 spsc bench:crossbeam::bounded_n::spsc
+E crossbeam-channel/benches/crossbeam.rs:257 spmc bench:crossbeam::bounded_n::spmc
+E crossbeam-channel/benches/crossbeam.rs:293 mpsc bench:crossbeam::bounded_n::mpsc
+E crossbeam-channel/benches/crossbeam.rs:329 par_inout bench:crossbeam::bounded_n::par_inout
+E crossbeam-channel/benches/crossbeam.rs:363 mpmc bench:crossbeam::bounded_n::mpmc
+E crossbeam-channel/benches/crossbeam.rs:411 create bench:crossbeam::bounded_1::create
+E crossbeam-channel/benches/crossbeam.rs:416 oneshot bench:crossbeam::bounded_1::oneshot
+E crossbeam-channel/benches/crossbeam.rs:425 spsc bench:crossbeam::bounded_1::spsc
+E crossbeam-channel/benches/crossbeam.rs:454 spmc bench:crossbeam::bounded_1::spmc
+E crossbeam-channel/benches/crossbeam.rs:490 mpsc bench:crossbeam::bounded_1::mpsc
+E crossbeam-channel/benches/crossbeam.rs:526 mpmc bench:crossbeam::bounded_1::mpmc
+E crossbeam-channel/benches/crossbeam.rs:573 create bench:crossbeam::bounded_0::create
+E crossbeam-channel/benches/crossbeam.rs:578 spsc bench:crossbeam::bounded_0::spsc
+E crossbeam-channel/benches/crossbeam.rs:607 spmc bench:crossbeam::bounded_0::spmc
+E crossbeam-channel/benches/crossbeam.rs:643 mpsc bench:crossbeam::bounded_0::mpsc
+E crossbeam-channel/benches/crossbeam.rs:679 mpmc bench:crossbeam::bounded_0::mpmc
+E crossbeam-channel/benchmarks/atomicring.rs:122 main main:atomicring main
+E crossbeam-channel/benchmarks/atomicringqueue.rs:105 main main:atomicringqueue main
+E crossbeam-channel/benchmarks/bus.rs:38 main main:bus main
+E crossbeam-channel/benchmarks/crossbeam-channel.rs:147 main main:crossbeam_channel main
+E crossbeam-channel/benchmarks/crossbeam-deque.rs:51 main main:crossbeam_deque main
+E crossbeam-channel/benchmarks/flume.rs:138 main main:flume main
+E crossbeam-channel/benchmarks/futures-channel.rs:151 main main:futures_channel main
+E crossbeam-channel/benchmarks/lockfree.rs:89 main main:lockfree main
+E crossbeam-channel/benchmarks/message.rs:9 fmt trait-impl:Debug::fmt for Message
+E crossbeam-channel/benchmarks/mpmc.rs:121 main main:mpmc main
+E crossbeam-channel/benchmarks/mpsc.rs:140 main main:mpsc main
+E crossbeam-channel/benchmarks/segqueue.rs:99 main main:segqueue main
+E crossbeam-channel/examples/fibonacci.rs:17 main main:fibonacci main
+E crossbeam-channel/examples/matching.rs:48 main main:matching main
+E crossbeam-channel/examples/stopwatch.rs:9 main main:stopwatch main
+E crossbeam-channel/src/channel.rs:50 unbounded export:crossbeam_channel::unbounded
+E crossbeam-channel/src/channel.rs:116 bounded export:crossbeam_channel::bounded
+E crossbeam-channel/src/channel.rs:184 after export:crossbeam_channel::after
+E crossbeam-channel/src/channel.rs:235 at export:crossbeam_channel::at
+E crossbeam-channel/src/channel.rs:278 never export:crossbeam_channel::never
+E crossbeam-channel/src/channel.rs:338 tick export:crossbeam_channel::tick
+E crossbeam-channel/src/channel.rs:413 try_send export:crossbeam_channel::Sender::try_send
+E crossbeam-channel/src/channel.rs:449 send export:crossbeam_channel::Sender::send
+E crossbeam-channel/src/channel.rs:499 send_timeout export:crossbeam_channel::Sender::send_timeout
+E crossbeam-channel/src/channel.rs:547 send_deadline export:crossbeam_channel::Sender::send_deadline
+E crossbeam-channel/src/channel.rs:570 is_empty export:crossbeam_channel::Sender::is_empty
+E crossbeam-channel/src/channel.rs:593 is_full export:crossbeam_channel::Sender::is_full
+E crossbeam-channel/src/channel.rs:615 len export:crossbeam_channel::Sender::len
+E crossbeam-channel/src/channel.rs:639 capacity export:crossbeam_channel::Sender::capacity
+E crossbeam-channel/src/channel.rs:662 same_channel export:crossbeam_channel::Sender::same_channel
+E crossbeam-channel/src/channel.rs:681 drop trait-impl:Drop::drop for Sender
+E crossbeam-channel/src/channel.rs:693 clone trait-impl:Clone::clone for Sender
+E crossbeam-channel/src/channel.rs:705 fmt trait-impl:Debug::fmt for Sender
+E crossbeam-channel/src/channel.rs:784 try_recv export:crossbeam_channel::Receiver::try_recv
+E crossbeam-channel/src/channel.rs:837 recv export:crossbeam_channel::Receiver::recv
+E crossbeam-channel/src/channel.rs:903 recv_timeout export:crossbeam_channel::Receiver::recv_timeout
+E crossbeam-channel/src/channel.rs:951 recv_deadline export:crossbeam_channel::Receiver::recv_deadline
+E crossbeam-channel/src/channel.rs:993 is_empty export:crossbeam_channel::Receiver::is_empty
+E crossbeam-channel/src/channel.rs:1019 is_full export:crossbeam_channel::Receiver::is_full
+E crossbeam-channel/src/channel.rs:1044 len export:crossbeam_channel::Receiver::len
+E crossbeam-channel/src/channel.rs:1071 capacity export:crossbeam_channel::Receiver::capacity
+E crossbeam-channel/src/channel.rs:1110 iter export:crossbeam_channel::Receiver::iter
+E crossbeam-channel/src/channel.rs:1148 try_iter export:crossbeam_channel::Receiver::try_iter
+E crossbeam-channel/src/channel.rs:1167 same_channel export:crossbeam_channel::Receiver::same_channel
+E crossbeam-channel/src/channel.rs:1192 drop trait-impl:Drop::drop for Receiver
+E crossbeam-channel/src/channel.rs:1207 clone trait-impl:Clone::clone for Receiver
+E crossbeam-channel/src/channel.rs:1222 fmt trait-impl:Debug::fmt for Receiver
+E crossbeam-channel/src/channel.rs:1231 into_iter trait-impl:IntoIterator::into_iter
+E crossbeam-channel/src/channel.rs:1240 into_iter trait-impl:IntoIterator::into_iter for Receiver
+E crossbeam-channel/src/channel.rs:1282 next trait-impl:Iterator::next for Iter
+E crossbeam-channel/src/channel.rs:1288 fmt trait-impl:Debug::fmt for Iter
+E crossbeam-channel/src/channel.rs:1334 next trait-impl:Iterator::next for TryIter
+E crossbeam-channel/src/channel.rs:1340 fmt trait-impl:Debug::fmt for TryIter
+E crossbeam-channel/src/channel.rs:1382 next trait-impl:Iterator::next for IntoIter
+E crossbeam-channel/src/channel.rs:1388 fmt trait-impl:Debug::fmt for IntoIter
+E crossbeam-channel/src/counter.rs:87 deref trait-impl:Deref::deref for Sender
+E crossbeam-channel/src/counter.rs:93 eq trait-impl:PartialEq::eq for Sender
+E crossbeam-channel/src/counter.rs:146 deref trait-impl:Deref::deref for Receiver
+E crossbeam-channel/src/counter.rs:152 eq trait-impl:PartialEq::eq for Receiver
+E crossbeam-channel/src/err.rs:119 fmt trait-impl:Debug::fmt for SendError
+E crossbeam-channel/src/err.rs:125 fmt trait-impl:Display::fmt for SendError
+E crossbeam-channel/src/err.rs:147 into_inner export:crossbeam_channel::SendError::into_inner
+E crossbeam-channel/src/err.rs:153 fmt trait-impl:Debug::fmt for TrySendError
+E crossbeam-channel/src/err.rs:162 fmt trait-impl:Display::fmt for TrySendError
+E crossbeam-channel/src/err.rs:173 from trait-impl:From::from for TrySendError
+E crossbeam-channel/src/err.rs:194 into_inner export:crossbeam_channel::TrySendError::into_inner
+E crossbeam-channel/src/err.rs:202 is_full export:crossbeam_channel::TrySendError::is_full
+E crossbeam-channel/src/err.rs:207 is_disconnected export:crossbeam_channel::TrySendError::is_disconnected
+E crossbeam-channel/src/err.rs:213 fmt trait-impl:Debug::fmt for SendTimeoutError
+E crossbeam-channel/src/err.rs:219 fmt trait-impl:Display::fmt for SendTimeoutError
+E crossbeam-channel/src/err.rs:230 from trait-impl:From::from for SendTimeoutError
+E crossbeam-channel/src/err.rs:252 into_inner export:crossbeam_channel::SendTimeoutError::into_inner
+E crossbeam-channel/src/err.rs:260 is_timeout export:crossbeam_channel::SendTimeoutError::is_timeout
+E crossbeam-channel/src/err.rs:265 is_disconnected export:crossbeam_channel::SendTimeoutError::is_disconnected
+E crossbeam-channel/src/err.rs:271 fmt trait-impl:Display::fmt for RecvError
+E crossbeam-channel/src/err.rs:279 fmt trait-impl:Display::fmt for TryRecvError
+E crossbeam-channel/src/err.rs:290 from trait-impl:From::from for TryRecvError
+E crossbeam-channel/src/err.rs:299 is_empty export:crossbeam_channel::TryRecvError::is_empty
+E crossbeam-channel/src/err.rs:304 is_disconnected export:crossbeam_channel::TryRecvError::is_disconnected
+E crossbeam-channel/src/err.rs:310 fmt trait-impl:Display::fmt for RecvTimeoutError
+E crossbeam-channel/src/err.rs:321 from trait-impl:From::from for RecvTimeoutError
+E crossbeam-channel/src/err.rs:330 is_timeout export:crossbeam_channel::RecvTimeoutError::is_timeout
+E crossbeam-channel/src/err.rs:335 is_disconnected export:crossbeam_channel::RecvTimeoutError::is_disconnected
+E crossbeam-channel/src/err.rs:341 fmt trait-impl:Display::fmt for TrySelectError
+E crossbeam-channel/src/err.rs:349 fmt trait-impl:Display::fmt for SelectTimeoutError
+E crossbeam-channel/src/err.rs:357 fmt trait-impl:Display::fmt for TryReadyError
+E crossbeam-channel/src/err.rs:365 fmt trait-impl:Display::fmt for ReadyTimeoutError
+E crossbeam-channel/src/flavors/array.rs:64 default trait-impl:Default::default for ArrayToken
+E crossbeam-channel/src/flavors/list.rs:175 default trait-impl:Default::default for ListToken
+E crossbeam-channel/src/flavors/list.rs:687 drop trait-impl:Drop::drop for Channel
+E crossbeam-channel/src/flavors/tick.rs:39 is_lock_free test:crossbeam_channel::flavors::tick::is_lock_free
+E crossbeam-channel/src/flavors/zero.rs:29 default trait-impl:Default::default for ZeroToken
+E crossbeam-channel/src/flavors/zero.rs:35 fmt trait-impl:Debug::fmt for ZeroToken
+E crossbeam-channel/src/select.rs:72 from trait-impl:From::from for Selected
+E crossbeam-channel/src/select.rs:84 from trait-impl:From::from
+E crossbeam-channel/src/select.rs:101 try_select export:crossbeam_channel::internal::SelectHandle::try_select
+E crossbeam-channel/src/select.rs:104 deadline export:crossbeam_channel::internal::SelectHandle::deadline
+E crossbeam-channel/src/select.rs:107 register export:crossbeam_channel::internal::SelectHandle::register
+E crossbeam-channel/src/select.rs:110 unregister export:crossbeam_channel::internal::SelectHandle::unregister
+E crossbeam-channel/src/select.rs:113 accept export:crossbeam_channel::internal::SelectHandle::accept
+E crossbeam-channel/src/select.rs:116 is_ready export:crossbeam_channel::internal::SelectHandle::is_ready
+E crossbeam-channel/src/select.rs:119 watch export:crossbeam_channel::internal::SelectHandle::watch
+E crossbeam-channel/src/select.rs:122 unwatch export:crossbeam_channel::internal::SelectHandle::unwatch
+E crossbeam-channel/src/select.rs:456 try_select export:crossbeam_channel::internal::try_select
+E crossbeam-channel/src/select.rs:474 select export:crossbeam_channel::internal::select
+E crossbeam-channel/src/select.rs:494 select_timeout export:crossbeam_channel::internal::select_timeout
+E crossbeam-channel/src/select.rs:524 sender_addr export:crossbeam_channel::internal::sender_addr
+E crossbeam-channel/src/select.rs:528 receiver_addr export:crossbeam_channel::internal::receiver_addr
+E crossbeam-channel/src/select.rs:643 new export:crossbeam_channel::Select::new
+E crossbeam-channel/src/select.rs:665 new_biased export:crossbeam_channel::Select::new_biased
+E crossbeam-channel/src/select.rs:686 send export:crossbeam_channel::Select::send
+E crossbeam-channel/src/select.rs:708 recv export:crossbeam_channel::Select::recv
+E crossbeam-channel/src/select.rs:752 remove export:crossbeam_channel::Select::remove
+E crossbeam-channel/src/select.rs:809 try_select export:crossbeam_channel::Select::try_select
+E crossbeam-channel/src/select.rs:860 select export:crossbeam_channel::Select::select
+E crossbeam-channel/src/select.rs:911 select_timeout export:crossbeam_channel::Select::select_timeout
+E crossbeam-channel/src/select.rs:967 select_deadline export:crossbeam_channel::Select::select_deadline
+E crossbeam-channel/src/select.rs:1009 try_ready export:crossbeam_channel::Select::try_ready
+E crossbeam-channel/src/select.rs:1062 ready export:crossbeam_channel::Select::ready
+E crossbeam-channel/src/select.rs:1114 ready_timeout export:crossbeam_channel::Select::ready_timeout
+E crossbeam-channel/src/select.rs:1167 ready_deadline export:crossbeam_channel::Select::ready_deadline
+E crossbeam-channel/src/select.rs:1199 recycle export:crossbeam_channel::Select::recycle
+E crossbeam-channel/src/select.rs:1222 clone trait-impl:Clone::clone for Select
+E crossbeam-channel/src/select.rs:1232 default trait-impl:Default::default for Select
+E crossbeam-channel/src/select.rs:1238 fmt trait-impl:Debug::fmt for Select
+E crossbeam-channel/src/select.rs:1294 index export:crossbeam_channel::SelectedOperation::index
+E crossbeam-channel/src/select.rs:1322 send export:crossbeam_channel::SelectedOperation::send
+E crossbeam-channel/src/select.rs:1356 recv export:crossbeam_channel::SelectedOperation::recv
+E crossbeam-channel/src/select.rs:1368 fmt trait-impl:Debug::fmt for SelectedOperation
+E crossbeam-channel/src/select.rs:1374 drop trait-impl:Drop::drop for SelectedOperation
+E crossbeam-channel/src/waker.rs:173 drop trait-impl:Drop::drop for Waker
+E crossbeam-channel/src/waker.rs:275 drop trait-impl:Drop::drop for SyncWaker
+E crossbeam-channel/tests/after.rs:19 fire test:after::fire
+E crossbeam-channel/tests/after.rs:48 capacity test:after::capacity
+E crossbeam-channel/tests/after.rs:58 len_empty_full test:after::len_empty_full
+E crossbeam-channel/tests/after.rs:80 try_recv test:after::try_recv
+E crossbeam-channel/tests/after.rs:97 recv test:after::recv
+E crossbeam-channel/tests/after.rs:114 recv_timeout test:after::recv_timeout
+E crossbeam-channel/tests/after.rs:136 recv_two test:after::recv_two
+E crossbeam-channel/tests/after.rs:159 recv_race test:after::recv_race
+E crossbeam-channel/tests/after.rs:172 stress_default test:after::stress_default
+E crossbeam-channel/tests/after.rs:191 select test:after::select
+E crossbeam-channel/tests/after.rs:235 ready test:after::ready
+E crossbeam-channel/tests/after.rs:278 stress_clone test:after::stress_clone
+E crossbeam-channel/tests/after.rs:304 fairness test:after::fairness
+E crossbeam-channel/tests/after.rs:322 fairness_duplicates test:after::fairness_duplicates
+E crossbeam-channel/tests/array.rs:22 smoke test:array::smoke
+E crossbeam-channel/tests/array.rs:35 capacity test:array::capacity
+E crossbeam-channel/tests/array.rs:44 len_empty_full test:array::len_empty_full
+E crossbeam-channel/tests/array.rs:83 try_recv test:array::try_recv
+E crossbeam-channel/tests/array.rs:103 recv test:array::recv
+E crossbeam-channel/tests/array.rs:126 recv_timeout test:array::recv_timeout
+E crossbeam-channel/tests/array.rs:147 try_send test:array::try_send
+E crossbeam-channel/tests/array.rs:170 send test:array::send
+E crossbeam-channel/tests/array.rs:194 send_timeout test:array::send_timeout
+E crossbeam-channel/tests/array.rs:222 send_timeout_nonfull_expired test:array::send_timeout_nonfull_expired
+E crossbeam-channel/tests/array.rs:230 send_after_disconnect test:array::send_after_disconnect
+E crossbeam-channel/tests/array.rs:249 recv_after_disconnect test:array::recv_after_disconnect
+E crossbeam-channel/tests/array.rs:265 len test:array::len
+E crossbeam-channel/tests/array.rs:325 disconnect_wakes_sender test:array::disconnect_wakes_sender
+E crossbeam-channel/tests/array.rs:342 disconnect_wakes_receiver test:array::disconnect_wakes_receiver
+E crossbeam-channel/tests/array.rs:358 spsc test:array::spsc
+E crossbeam-channel/tests/array.rs:380 mpmc test:array::mpmc
+E crossbeam-channel/tests/array.rs:412 stress_oneshot test:array::stress_oneshot
+E crossbeam-channel/tests/array.rs:427 stress_iter test:array::stress_iter
+E crossbeam-channel/tests/array.rs:457 stress_timeout_two_threads test:array::stress_timeout_two_threads
+E crossbeam-channel/tests/array.rs:494 drops test:array::drops
+E crossbeam-channel/tests/array.rs:504 drop trait-impl:Drop::drop for DropCounter
+E crossbeam-channel/tests/array.rs:545 linearizable test:array::linearizable
+E crossbeam-channel/tests/array.rs:565 fairness test:array::fairness
+E crossbeam-channel/tests/array.rs:587 fairness_duplicates test:array::fairness_duplicates
+E crossbeam-channel/tests/array.rs:610 recv_in_send test:array::recv_in_send
+E crossbeam-channel/tests/array.rs:631 channel_through_channel test:array::channel_through_channel
+E crossbeam-channel/tests/array.rs:669 panic_on_drop test:array::panic_on_drop
+E crossbeam-channel/tests/array.rs:672 drop trait-impl:Drop::drop for Msg1
+E crossbeam-channel/tests/array.rs:683 drop trait-impl:Drop::drop for Msg2
+E crossbeam-channel/tests/array.rs:726 drop_unreceived test:array::drop_unreceived
+E crossbeam-channel/tests/golang.rs:49 clone trait-impl:Clone::clone for Chan
+E crossbeam-channel/tests/golang.rs:125 next trait-impl:Iterator::next for Chan
+E crossbeam-channel/tests/golang.rs:134 into_iter trait-impl:IntoIterator::into_iter
+E crossbeam-channel/tests/golang.rs:207 drop trait-impl:Drop::drop for Defer
+E crossbeam-channel/tests/golang.rs:219 alloc trait-impl:GlobalAlloc::alloc for Counter
+E crossbeam-channel/tests/golang.rs:227 dealloc trait-impl:GlobalAlloc::dealloc for Counter
+E crossbeam-channel/tests/golang.rs:309 main test:golang::doubleselect::main
+E crossbeam-channel/tests/golang.rs:340 asynch_fifo test:golang::fifo::asynch_fifo
+E crossbeam-channel/tests/golang.rs:361 synch_fifo test:golang::fifo::synch_fifo
+E crossbeam-channel/tests/golang.rs:389 main test:golang::goroutines::main
+E crossbeam-channel/tests/golang.rs:462 main test:golang::nonblock::main
+E crossbeam-channel/tests/golang.rs:680 main test:golang::select::main
+E crossbeam-channel/tests/golang.rs:734 main test:golang::select2::main
+E crossbeam-channel/tests/golang.rs:779 main test:golang::select4::main
+E crossbeam-channel/tests/golang.rs:795 main test:golang::select6::main
+E crossbeam-channel/tests/golang.rs:866 main test:golang::select7::main
+E crossbeam-channel/tests/golang.rs:918 main test:golang::sieve1::main
+E crossbeam-channel/tests/golang.rs:949 zero_size_struct test:golang::zerosize::zero_size_struct
+E crossbeam-channel/tests/golang.rs:955 zero_size_array test:golang::zerosize::zero_size_array
+E crossbeam-channel/tests/golang.rs:965 test_chan test:golang::chan_test::test_chan
+E crossbeam-channel/tests/golang.rs:1106 test_nonblock_recv_race test:golang::chan_test::test_nonblock_recv_race
+E crossbeam-channel/tests/golang.rs:1127 test_nonblock_select_race test:golang::chan_test::test_nonblock_select_race
+E crossbeam-channel/tests/golang.rs:1160 test_nonblock_select_race2 test:golang::chan_test::test_nonblock_select_race2
+E crossbeam-channel/tests/golang.rs:1193 test_self_select test:golang::chan_test::test_self_select
+E crossbeam-channel/tests/golang.rs:1235 test_select_stress test:golang::chan_test::test_select_stress
+E crossbeam-channel/tests/golang.rs:1341 test_select_fairness test:golang::chan_test::test_select_fairness
+E crossbeam-channel/tests/golang.rs:1405 test_chan_send_interface test:golang::chan_test::test_chan_send_interface
+E crossbeam-channel/tests/golang.rs:1424 test_pseudo_random_send test:golang::chan_test::test_pseudo_random_send
+E crossbeam-channel/tests/golang.rs:1466 test_multi_consumer test:golang::chan_test::test_multi_consumer
+E crossbeam-channel/tests/golang.rs:1515 test_select_duplicate_channel test:golang::chan_test::test_select_duplicate_channel
+E crossbeam-channel/tests/golang.rs:1641 clone trait-impl:Clone::clone for ChanWithVals
+E crossbeam-channel/tests/golang.rs:1669 clone trait-impl:Clone::clone for Context
+E crossbeam-channel/tests/golang.rs:2028 main test:golang::chan::main
+E crossbeam-channel/tests/golang.rs:2099 main test:golang::chan1::main
+E crossbeam-channel/tests/iter.rs:7 nested_recv_iter test:iter::nested_recv_iter
+E crossbeam-channel/tests/iter.rs:30 recv_iter_break test:iter::recv_iter_break
+E crossbeam-channel/tests/iter.rs:58 recv_try_iter test:iter::recv_try_iter
+E crossbeam-channel/tests/iter.rs:86 recv_into_iter_owned test:iter::recv_into_iter_owned
+E crossbeam-channel/tests/iter.rs:100 recv_into_iter_borrowed test:iter::recv_into_iter_borrowed
+E crossbeam-channel/tests/list.rs:21 smoke test:list::smoke
+E crossbeam-channel/tests/list.rs:34 capacity test:list::capacity
+E crossbeam-channel/tests/list.rs:41 len_empty_full test:list::len_empty_full
+E crossbeam-channel/tests/list.rs:72 try_recv test:list::try_recv
+E crossbeam-channel/tests/list.rs:92 recv test:list::recv
+E crossbeam-channel/tests/list.rs:115 recv_timeout test:list::recv_timeout
+E crossbeam-channel/tests/list.rs:136 recv_timeout_nonempty_expired test:list::recv_timeout_nonempty_expired
+E crossbeam-channel/tests/list.rs:145 try_send test:list::try_send
+E crossbeam-channel/tests/list.rs:158 send test:list::send
+E crossbeam-channel/tests/list.rs:171 send_timeout test:list::send_timeout
+E crossbeam-channel/tests/list.rs:187 send_after_disconnect test:list::send_after_disconnect
+E crossbeam-channel/tests/list.rs:205 recv_after_disconnect test:list::recv_after_disconnect
+E crossbeam-channel/tests/list.rs:221 len test:list::len
+E crossbeam-channel/tests/list.rs:242 disconnect_wakes_receiver test:list::disconnect_wakes_receiver
+E crossbeam-channel/tests/list.rs:258 spsc test:list::spsc
+E crossbeam-channel/tests/list.rs:280 mpmc test:list::mpmc
+E crossbeam-channel/tests/list.rs:314 stress_oneshot test:list::stress_oneshot
+E crossbeam-channel/tests/list.rs:329 stress_iter test:list::stress_iter
+E crossbeam-channel/tests/list.rs:359 stress_timeout_two_threads test:list::stress_timeout_two_threads
+E crossbeam-channel/tests/list.rs:392 drops test:list::drops
+E crossbeam-channel/tests/list.rs:402 drop trait-impl:Drop::drop for DropCounter
+E crossbeam-channel/tests/list.rs:443 linearizable test:list::linearizable
+E crossbeam-channel/tests/list.rs:463 fairness test:list::fairness
+E crossbeam-channel/tests/list.rs:485 fairness_duplicates test:list::fairness_duplicates
+E crossbeam-channel/tests/list.rs:508 recv_in_send test:list::recv_in_send
+E crossbeam-channel/tests/list.rs:518 channel_through_channel test:list::channel_through_channel
+E crossbeam-channel/tests/list.rs:558 stack_overflow test:list::stack_overflow
+E crossbeam-channel/tests/mpsc.rs:44 clone trait-impl:Clone::clone for Sender
+E crossbeam-channel/tests/mpsc.rs:69 clone trait-impl:Clone::clone for SyncSender
+E crossbeam-channel/tests/mpsc.rs:112 into_iter trait-impl:IntoIterator::into_iter
+E crossbeam-channel/tests/mpsc.rs:121 into_iter trait-impl:IntoIterator::into_iter for Receiver
+E crossbeam-channel/tests/mpsc.rs:133 next trait-impl:Iterator::next for TryIter
+E crossbeam-channel/tests/mpsc.rs:145 next trait-impl:Iterator::next for Iter
+E crossbeam-channel/tests/mpsc.rs:157 next trait-impl:Iterator::next for IntoIter
+E crossbeam-channel/tests/mpsc.rs:207 smoke test:mpsc::channel_tests::smoke
+E crossbeam-channel/tests/mpsc.rs:214 drop_full test:mpsc::channel_tests::drop_full
+E crossbeam-channel/tests/mpsc.rs:220 drop_full_shared test:mpsc::channel_tests::drop_full_shared
+E crossbeam-channel/tests/mpsc.rs:228 smoke_shared test:mpsc::channel_tests::smoke_shared
+E crossbeam-channel/tests/mpsc.rs:238 smoke_threads test:mpsc::channel_tests::smoke_threads
+E crossbeam-channel/tests/mpsc.rs:248 smoke_port_gone test:mpsc::channel_tests::smoke_port_gone
+E crossbeam-channel/tests/mpsc.rs:255 smoke_shared_port_gone test:mpsc::channel_tests::smoke_shared_port_gone
+E crossbeam-channel/tests/mpsc.rs:262 smoke_shared_port_gone2 test:mpsc::channel_tests::smoke_shared_port_gone2
+E crossbeam-channel/tests/mpsc.rs:271 port_gone_concurrent test:mpsc::channel_tests::port_gone_concurrent
+E crossbeam-channel/tests/mpsc.rs:281 port_gone_concurrent_shared test:mpsc::channel_tests::port_gone_concurrent_shared
+E crossbeam-channel/tests/mpsc.rs:292 smoke_chan_gone test:mpsc::channel_tests::smoke_chan_gone
+E crossbeam-channel/tests/mpsc.rs:299 smoke_chan_gone_shared test:mpsc::channel_tests::smoke_chan_gone_shared
+E crossbeam-channel/tests/mpsc.rs:308 chan_gone_concurrent test:mpsc::channel_tests::chan_gone_concurrent
+E crossbeam-channel/tests/mpsc.rs:319 stress test:mpsc::channel_tests::stress
+E crossbeam-channel/tests/mpsc.rs:335 stress_shared test:mpsc::channel_tests::stress_shared
+E crossbeam-channel/tests/mpsc.rs:365 send_from_outside_runtime test:mpsc::channel_tests::send_from_outside_runtime
+E crossbeam-channel/tests/mpsc.rs:385 recv_from_outside_runtime test:mpsc::channel_tests::recv_from_outside_runtime
+E crossbeam-channel/tests/mpsc.rs:399 no_runtime test:mpsc::channel_tests::no_runtime
+E crossbeam-channel/tests/mpsc.rs:415 oneshot_single_thread_close_port_first test:mpsc::channel_tests::oneshot_single_thread_close_port_first
+E crossbeam-channel/tests/mpsc.rs:422 oneshot_single_thread_close_chan_first test:mpsc::channel_tests::oneshot_single_thread_close_chan_first
+E crossbeam-channel/tests/mpsc.rs:429 oneshot_single_thread_send_port_close test:mpsc::channel_tests::oneshot_single_thread_send_port_close
+E crossbeam-channel/tests/mpsc.rs:437 oneshot_single_thread_recv_chan_close test:mpsc::channel_tests::oneshot_single_thread_recv_chan_close
+E crossbeam-channel/tests/mpsc.rs:444 oneshot_single_thread_send_then_recv test:mpsc::channel_tests::oneshot_single_thread_send_then_recv
+E crossbeam-channel/tests/mpsc.rs:451 oneshot_single_thread_try_send_open test:mpsc::channel_tests::oneshot_single_thread_try_send_open
+E crossbeam-channel/tests/mpsc.rs:458 oneshot_single_thread_try_send_closed test:mpsc::channel_tests::oneshot_single_thread_try_send_closed
+E crossbeam-channel/tests/mpsc.rs:465 oneshot_single_thread_try_recv_open test:mpsc::channel_tests::oneshot_single_thread_try_recv_open
+E crossbeam-channel/tests/mpsc.rs:472 oneshot_single_thread_try_recv_closed test:mpsc::channel_tests::oneshot_single_thread_try_recv_closed
+E crossbeam-channel/tests/mpsc.rs:479 oneshot_single_thread_peek_data test:mpsc::channel_tests::oneshot_single_thread_peek_data
+E crossbeam-channel/tests/mpsc.rs:487 oneshot_single_thread_peek_close test:mpsc::channel_tests::oneshot_single_thread_peek_close
+E crossbeam-channel/tests/mpsc.rs:495 oneshot_single_thread_peek_open test:mpsc::channel_tests::oneshot_single_thread_peek_open
+E crossbeam-channel/tests/mpsc.rs:501 oneshot_multi_task_recv_then_send test:mpsc::channel_tests::oneshot_multi_task_recv_then_send
+E crossbeam-channel/tests/mpsc.rs:512 oneshot_multi_task_recv_then_close test:mpsc::channel_tests::oneshot_multi_task_recv_then_close
+E crossbeam-channel/tests/mpsc.rs:526 oneshot_multi_thread_close_stress test:mpsc::channel_tests::oneshot_multi_thread_close_stress
+E crossbeam-channel/tests/mpsc.rs:543 oneshot_multi_thread_send_close_stress test:mpsc::channel_tests::oneshot_multi_thread_send_close_stress
+E crossbeam-channel/tests/mpsc.rs:564 oneshot_multi_thread_recv_close_stress test:mpsc::channel_tests::oneshot_multi_thread_recv_close_stress
+E crossbeam-channel/tests/mpsc.rs:591 oneshot_multi_thread_send_recv_stress test:mpsc::channel_tests::oneshot_multi_thread_send_recv_stress
+E crossbeam-channel/tests/mpsc.rs:608 stream_send_recv_stress test:mpsc::channel_tests::stream_send_recv_stress
+E crossbeam-channel/tests/mpsc.rs:649 oneshot_single_thread_recv_timeout test:mpsc::channel_tests::oneshot_single_thread_recv_timeout
+E crossbeam-channel/tests/mpsc.rs:662 stress_recv_timeout_two_threads test:mpsc::channel_tests::stress_recv_timeout_two_threads
+E crossbeam-channel/tests/mpsc.rs:693 recv_timeout_upgrade test:mpsc::channel_tests::recv_timeout_upgrade
+E crossbeam-channel/tests/mpsc.rs:704 stress_recv_timeout_shared test:mpsc::channel_tests::stress_recv_timeout_shared
+E crossbeam-channel/tests/mpsc.rs:739 recv_a_lot test:mpsc::channel_tests::recv_a_lot
+E crossbeam-channel/tests/mpsc.rs:753 shared_recv_timeout test:mpsc::channel_tests::shared_recv_timeout
+E crossbeam-channel/tests/mpsc.rs:781 shared_chan_stress test:mpsc::channel_tests::shared_chan_stress
+E crossbeam-channel/tests/mpsc.rs:802 test_nested_recv_iter test:mpsc::channel_tests::test_nested_recv_iter
+E crossbeam-channel/tests/mpsc.rs:823 test_recv_iter_break test:mpsc::channel_tests::test_recv_iter_break
+E crossbeam-channel/tests/mpsc.rs:849 test_recv_try_iter test:mpsc::channel_tests::test_recv_try_iter
+E crossbeam-channel/tests/mpsc.rs:877 test_recv_into_iter_owned test:mpsc::channel_tests::test_recv_into_iter_owned
+E crossbeam-channel/tests/mpsc.rs:891 test_recv_into_iter_borrowed test:mpsc::channel_tests::test_recv_into_iter_borrowed
+E crossbeam-channel/tests/mpsc.rs:903 try_recv_states test:mpsc::channel_tests::try_recv_states
+E crossbeam-channel/tests/mpsc.rs:930 destroy_upgraded_shared_port_when_sender_still_active test:mpsc::channel_tests::destroy_upgraded_shared_port_when_sender_still_active
+E crossbeam-channel/tests/mpsc.rs:954 issue_32114 test:mpsc::channel_tests::issue_32114
+E crossbeam-channel/tests/mpsc.rs:975 smoke test:mpsc::sync_channel_tests::smoke
+E crossbeam-channel/tests/mpsc.rs:982 drop_full test:mpsc::sync_channel_tests::drop_full
+E crossbeam-channel/tests/mpsc.rs:988 smoke_shared test:mpsc::sync_channel_tests::smoke_shared
+E crossbeam-channel/tests/mpsc.rs:998 recv_timeout test:mpsc::sync_channel_tests::recv_timeout
+E crossbeam-channel/tests/mpsc.rs:1009 smoke_threads test:mpsc::sync_channel_tests::smoke_threads
+E crossbeam-channel/tests/mpsc.rs:1019 smoke_port_gone test:mpsc::sync_channel_tests::smoke_port_gone
+E crossbeam-channel/tests/mpsc.rs:1026 smoke_shared_port_gone2 test:mpsc::sync_channel_tests::smoke_shared_port_gone2
+E crossbeam-channel/tests/mpsc.rs:1035 port_gone_concurrent test:mpsc::sync_channel_tests::port_gone_concurrent
+E crossbeam-channel/tests/mpsc.rs:1045 port_gone_concurrent_shared test:mpsc::sync_channel_tests::port_gone_concurrent_shared
+E crossbeam-channel/tests/mpsc.rs:1056 smoke_chan_gone test:mpsc::sync_channel_tests::smoke_chan_gone
+E crossbeam-channel/tests/mpsc.rs:1063 smoke_chan_gone_shared test:mpsc::sync_channel_tests::smoke_chan_gone_shared
+E crossbeam-channel/tests/mpsc.rs:1072 chan_gone_concurrent test:mpsc::sync_channel_tests::chan_gone_concurrent
+E crossbeam-channel/tests/mpsc.rs:1083 stress test:mpsc::sync_channel_tests::stress
+E crossbeam-channel/tests/mpsc.rs:1099 stress_recv_timeout_two_threads test:mpsc::sync_channel_tests::stress_recv_timeout_two_threads
+E crossbeam-channel/tests/mpsc.rs:1127 stress_recv_timeout_shared test:mpsc::sync_channel_tests::stress_recv_timeout_shared
+E crossbeam-channel/tests/mpsc.rs:1173 stress_shared test:mpsc::sync_channel_tests::stress_shared
+E crossbeam-channel/tests/mpsc.rs:1206 oneshot_single_thread_close_port_first test:mpsc::sync_channel_tests::oneshot_single_thread_close_port_first
+E crossbeam-channel/tests/mpsc.rs:1213 oneshot_single_thread_close_chan_first test:mpsc::sync_channel_tests::oneshot_single_thread_close_chan_first
+E crossbeam-channel/tests/mpsc.rs:1220 oneshot_single_thread_send_port_close test:mpsc::sync_channel_tests::oneshot_single_thread_send_port_close
+E crossbeam-channel/tests/mpsc.rs:1228 oneshot_single_thread_recv_chan_close test:mpsc::sync_channel_tests::oneshot_single_thread_recv_chan_close
+E crossbeam-channel/tests/mpsc.rs:1235 oneshot_single_thread_send_then_recv test:mpsc::sync_channel_tests::oneshot_single_thread_send_then_recv
+E crossbeam-channel/tests/mpsc.rs:1242 oneshot_single_thread_try_send_open test:mpsc::sync_channel_tests::oneshot_single_thread_try_send_open
+E crossbeam-channel/tests/mpsc.rs:1249 oneshot_single_thread_try_send_closed test:mpsc::sync_channel_tests::oneshot_single_thread_try_send_closed
+E crossbeam-channel/tests/mpsc.rs:1256 oneshot_single_thread_try_send_closed2 test:mpsc::sync_channel_tests::oneshot_single_thread_try_send_closed2
+E crossbeam-channel/tests/mpsc.rs:1262 oneshot_single_thread_try_recv_open test:mpsc::sync_channel_tests::oneshot_single_thread_try_recv_open
+E crossbeam-channel/tests/mpsc.rs:1269 oneshot_single_thread_try_recv_closed test:mpsc::sync_channel_tests::oneshot_single_thread_try_recv_closed
+E crossbeam-channel/tests/mpsc.rs:1276 oneshot_single_thread_try_recv_closed_with_data test:mpsc::sync_channel_tests::oneshot_single_thread_try_recv_closed_with_data
+E crossbeam-channel/tests/mpsc.rs:1285 oneshot_single_thread_peek_data test:mpsc::sync_channel_tests::oneshot_single_thread_peek_data
+E crossbeam-channel/tests/mpsc.rs:1293 oneshot_single_thread_peek_close test:mpsc::sync_channel_tests::oneshot_single_thread_peek_close
+E crossbeam-channel/tests/mpsc.rs:1301 oneshot_single_thread_peek_open test:mpsc::sync_channel_tests::oneshot_single_thread_peek_open
+E crossbeam-channel/tests/mpsc.rs:1307 oneshot_multi_task_recv_then_send test:mpsc::sync_channel_tests::oneshot_multi_task_recv_then_send
+E crossbeam-channel/tests/mpsc.rs:1318 oneshot_multi_task_recv_then_close test:mpsc::sync_channel_tests::oneshot_multi_task_recv_then_close
+E crossbeam-channel/tests/mpsc.rs:1332 oneshot_multi_thread_close_stress test:mpsc::sync_channel_tests::oneshot_multi_thread_close_stress
+E crossbeam-channel/tests/mpsc.rs:1349 oneshot_multi_thread_send_close_stress test:mpsc::sync_channel_tests::oneshot_multi_thread_send_close_stress
+E crossbeam-channel/tests/mpsc.rs:1370 oneshot_multi_thread_recv_close_stress test:mpsc::sync_channel_tests::oneshot_multi_thread_recv_close_stress
+E crossbeam-channel/tests/mpsc.rs:1396 oneshot_multi_thread_send_recv_stress test:mpsc::sync_channel_tests::oneshot_multi_thread_send_recv_stress
+E crossbeam-channel/tests/mpsc.rs:1413 stream_send_recv_stress test:mpsc::sync_channel_tests::stream_send_recv_stress
+E crossbeam-channel/tests/mpsc.rs:1454 recv_a_lot test:mpsc::sync_channel_tests::recv_a_lot
+E crossbeam-channel/tests/mpsc.rs:1468 shared_chan_stress test:mpsc::sync_channel_tests::shared_chan_stress
+E crossbeam-channel/tests/mpsc.rs:1489 test_nested_recv_iter test:mpsc::sync_channel_tests::test_nested_recv_iter
+E crossbeam-channel/tests/mpsc.rs:1510 test_recv_iter_break test:mpsc::sync_channel_tests::test_recv_iter_break
+E crossbeam-channel/tests/mpsc.rs:1536 try_recv_states test:mpsc::sync_channel_tests::try_recv_states
+E crossbeam-channel/tests/mpsc.rs:1563 destroy_upgraded_shared_port_when_sender_still_active test:mpsc::sync_channel_tests::destroy_upgraded_shared_port_when_sender_still_active
+E crossbeam-channel/tests/mpsc.rs:1587 send1 test:mpsc::sync_channel_tests::send1
+E crossbeam-channel/tests/mpsc.rs:1597 send2 test:mpsc::sync_channel_tests::send2
+E crossbeam-channel/tests/mpsc.rs:1607 send3 test:mpsc::sync_channel_tests::send3
+E crossbeam-channel/tests/mpsc.rs:1618 send4 test:mpsc::sync_channel_tests::send4
+E crossbeam-channel/tests/mpsc.rs:1639 try_send1 test:mpsc::sync_channel_tests::try_send1
+E crossbeam-channel/tests/mpsc.rs:1645 try_send2 test:mpsc::sync_channel_tests::try_send2
+E crossbeam-channel/tests/mpsc.rs:1652 try_send3 test:mpsc::sync_channel_tests::try_send3
+E crossbeam-channel/tests/mpsc.rs:1660 issue_15761 test:mpsc::sync_channel_tests::issue_15761
+E crossbeam-channel/tests/mpsc.rs:1687 smoke test:mpsc::select_tests::smoke
+E crossbeam-channel/tests/mpsc.rs:1712 smoke2 test:mpsc::select_tests::smoke2
+E crossbeam-channel/tests/mpsc.rs:1729 closed test:mpsc::select_tests::closed
+E crossbeam-channel/tests/mpsc.rs:1741 unblocks test:mpsc::select_tests::unblocks
+E crossbeam-channel/tests/mpsc.rs:1770 both_ready test:mpsc::select_tests::both_ready
+E crossbeam-channel/tests/mpsc.rs:1799 stress test:mpsc::select_tests::stress
+E crossbeam-channel/tests/mpsc.rs:1829 cloning test:mpsc::select_tests::cloning
+E crossbeam-channel/tests/mpsc.rs:1853 cloning2 test:mpsc::select_tests::cloning2
+E crossbeam-channel/tests/mpsc.rs:1876 cloning3 test:mpsc::select_tests::cloning3
+E crossbeam-channel/tests/mpsc.rs:1898 preflight1 test:mpsc::select_tests::preflight1
+E crossbeam-channel/tests/mpsc.rs:1907 preflight2 test:mpsc::select_tests::preflight2
+E crossbeam-channel/tests/mpsc.rs:1917 preflight3 test:mpsc::select_tests::preflight3
+E crossbeam-channel/tests/mpsc.rs:1927 preflight4 test:mpsc::select_tests::preflight4
+E crossbeam-channel/tests/mpsc.rs:1936 preflight5 test:mpsc::select_tests::preflight5
+E crossbeam-channel/tests/mpsc.rs:1946 preflight6 test:mpsc::select_tests::preflight6
+E crossbeam-channel/tests/mpsc.rs:1956 preflight7 test:mpsc::select_tests::preflight7
+E crossbeam-channel/tests/mpsc.rs:1965 preflight8 test:mpsc::select_tests::preflight8
+E crossbeam-channel/tests/mpsc.rs:1976 preflight9 test:mpsc::select_tests::preflight9
+E crossbeam-channel/tests/mpsc.rs:1988 oneshot_data_waiting test:mpsc::select_tests::oneshot_data_waiting
+E crossbeam-channel/tests/mpsc.rs:2007 stream_data_waiting test:mpsc::select_tests::stream_data_waiting
+E crossbeam-channel/tests/mpsc.rs:2030 shared_data_waiting test:mpsc::select_tests::shared_data_waiting
+E crossbeam-channel/tests/mpsc.rs:2052 sync1 test:mpsc::select_tests::sync1
+E crossbeam-channel/tests/mpsc.rs:2061 sync2 test:mpsc::select_tests::sync2
+E crossbeam-channel/tests/mpsc.rs:2076 sync3 test:mpsc::select_tests::sync3
+E crossbeam-channel/tests/never.rs:15 smoke test:never::smoke
+E crossbeam-channel/tests/never.rs:23 optional test:never::optional
+E crossbeam-channel/tests/never.rs:42 tick_n test:never::tick_n
+E crossbeam-channel/tests/never.rs:61 capacity test:never::capacity
+E crossbeam-channel/tests/never.rs:67 len_empty_full test:never::len_empty_full
+E crossbeam-channel/tests/never.rs:75 try_recv test:never::try_recv
+E crossbeam-channel/tests/never.rs:85 recv_timeout test:never::recv_timeout
+E crossbeam-channel/tests/ready.rs:21 smoke1 test:ready::smoke1
+E crossbeam-channel/tests/ready.rs:43 smoke2 test:ready::smoke2
+E crossbeam-channel/tests/ready.rs:63 disconnected test:ready::disconnected
+E crossbeam-channel/tests/ready.rs:111 default test:ready::default
+E crossbeam-channel/tests/ready.rs:148 timeout test:ready::timeout
+E crossbeam-channel/tests/ready.rs:195 default_when_disconnected test:ready::default_when_disconnected
+E crossbeam-channel/tests/ready.rs:236 default_only test:ready::default_only
+E crossbeam-channel/tests/ready.rs:253 error_impls test:ready::error_impls
+E crossbeam-channel/tests/ready.rs:268 unblocks test:ready::unblocks
+E crossbeam-channel/tests/ready.rs:311 both_ready test:ready::both_ready
+E crossbeam-channel/tests/ready.rs:337 cloning1 test:ready::cloning1
+E crossbeam-channel/tests/ready.rs:368 cloning2 test:ready::cloning2
+E crossbeam-channel/tests/ready.rs:393 preflight1 test:ready::preflight1
+E crossbeam-channel/tests/ready.rs:406 preflight2 test:ready::preflight2
+E crossbeam-channel/tests/ready.rs:423 preflight3 test:ready::preflight3
+E crossbeam-channel/tests/ready.rs:439 duplicate_operations test:ready::duplicate_operations
+E crossbeam-channel/tests/ready.rs:472 nesting test:ready::nesting
+E crossbeam-channel/tests/ready.rs:513 stress_recv test:ready::stress_recv
+E crossbeam-channel/tests/ready.rs:550 stress_send test:ready::stress_send
+E crossbeam-channel/tests/ready.rs:584 stress_mixed test:ready::stress_mixed
+E crossbeam-channel/tests/ready.rs:618 stress_timeout_two_threads test:ready::stress_timeout_two_threads
+E crossbeam-channel/tests/ready.rs:670 send_recv_same_channel test:ready::send_recv_same_channel
+E crossbeam-channel/tests/ready.rs:689 channel_through_channel test:ready::channel_through_channel
+E crossbeam-channel/tests/ready.rs:745 fairness1 test:ready::fairness1
+E crossbeam-channel/tests/ready.rs:790 fairness2 test:ready::fairness2
+E crossbeam-channel/tests/same_channel.rs:12 after_same_channel test:same_channel::after_same_channel
+E crossbeam-channel/tests/same_channel.rs:28 array_same_channel test:same_channel::array_same_channel
+E crossbeam-channel/tests/same_channel.rs:45 list_same_channel test:same_channel::list_same_channel
+E crossbeam-channel/tests/same_channel.rs:62 never_same_channel test:same_channel::never_same_channel
+E crossbeam-channel/tests/same_channel.rs:75 tick_same_channel test:same_channel::tick_same_channel
+E crossbeam-channel/tests/same_channel.rs:91 zero_same_channel test:same_channel::zero_same_channel
+E crossbeam-channel/tests/same_channel.rs:108 different_flavors_same_channel test:same_channel::different_flavors_same_channel
+E crossbeam-channel/tests/select.rs:23 smoke1 test:select::smoke1
+E crossbeam-channel/tests/select.rs:53 smoke2 test:select::smoke2
+E crossbeam-channel/tests/select.rs:80 disconnected test:select::disconnected
+E crossbeam-channel/tests/select.rs:142 default test:select::default
+E crossbeam-channel/tests/select.rs:200 timeout test:select::timeout
+E crossbeam-channel/tests/select.rs:268 default_when_disconnected test:select::default_when_disconnected
+E crossbeam-channel/tests/select.rs:324 default_only test:select::default_only
+E crossbeam-channel/tests/select.rs:343 unblocks test:select::unblocks
+E crossbeam-channel/tests/select.rs:391 both_ready test:select::both_ready
+E crossbeam-channel/tests/select.rs:418 loop_try test:select::loop_try
+E crossbeam-channel/tests/select.rs:518 cloning1 test:select::cloning1
+E crossbeam-channel/tests/select.rs:550 cloning2 test:select::cloning2
+E crossbeam-channel/tests/select.rs:576 preflight1 test:select::preflight1
+E crossbeam-channel/tests/select.rs:590 preflight2 test:select::preflight2
+E crossbeam-channel/tests/select.rs:608 preflight3 test:select::preflight3
+E crossbeam-channel/tests/select.rs:625 duplicate_operations test:select::duplicate_operations
+E crossbeam-channel/tests/select.rs:659 nesting test:select::nesting
+E crossbeam-channel/tests/select.rs:704 stress_recv test:select::stress_recv
+E crossbeam-channel/tests/select.rs:742 stress_send test:select::stress_send
+E crossbeam-channel/tests/select.rs:777 stress_mixed test:select::stress_mixed
+E crossbeam-channel/tests/select.rs:812 stress_timeout_two_threads test:select::stress_timeout_two_threads
+E crossbeam-channel/tests/select.rs:870 send_recv_same_channel test:select::send_recv_same_channel
+E crossbeam-channel/tests/select.rs:901 matching test:select::matching
+E crossbeam-channel/tests/select.rs:927 matching_with_leftover test:select::matching_with_leftover
+E crossbeam-channel/tests/select.rs:954 channel_through_channel test:select::channel_through_channel
+E crossbeam-channel/tests/select.rs:1012 linearizable_try test:select::linearizable_try
+E crossbeam-channel/tests/select.rs:1064 linearizable_timeout test:select::linearizable_timeout
+E crossbeam-channel/tests/select.rs:1116 fairness1 test:select::fairness1
+E crossbeam-channel/tests/select.rs:1162 fairness2 test:select::fairness2
+E crossbeam-channel/tests/select.rs:1221 sync_and_clone test:select::sync_and_clone
+E crossbeam-channel/tests/select.rs:1250 send_and_clone test:select::send_and_clone
+E crossbeam-channel/tests/select.rs:1278 reuse test:select::reuse
+E crossbeam-channel/tests/select.rs:1315 issue_1096 test:select::issue_1096
+E crossbeam-channel/tests/select.rs:1374 uncompleted_select_unbounded test:select::uncompleted_select_unbounded
+E crossbeam-channel/tests/select.rs:1404 uncompleted_select_bounded test:select::uncompleted_select_bounded
+E crossbeam-channel/tests/select.rs:1437 uncompleted_select_zero test:select::uncompleted_select_zero
+E crossbeam-channel/tests/select.rs:1469 forget_select_unbounded test:select::forget_select_unbounded
+E crossbeam-channel/tests/select.rs:1490 forget_select_bounded test:select::forget_select_bounded
+E crossbeam-channel/tests/select.rs:1527 forget_select_zero test:select::forget_select_zero
+E crossbeam-channel/tests/select_macro.rs:25 smoke1 test:select_macro::smoke1
+E crossbeam-channel/tests/select_macro.rs:45 smoke2 test:select_macro::smoke2
+E crossbeam-channel/tests/select_macro.rs:64 disconnected test:select_macro::disconnected
+E crossbeam-channel/tests/select_macro.rs:106 default test:select_macro::default
+E crossbeam-channel/tests/select_macro.rs:142 timeout test:select_macro::timeout
+E crossbeam-channel/tests/select_macro.rs:187 default_when_disconnected test:select_macro::default_when_disconnected
+E crossbeam-channel/tests/select_macro.rs:219 default_only test:select_macro::default_only
+E crossbeam-channel/tests/select_macro.rs:237 unblocks test:select_macro::unblocks
+E crossbeam-channel/tests/select_macro.rs:271 both_ready test:select_macro::both_ready
+E crossbeam-channel/tests/select_macro.rs:293 loop_try test:select_macro::loop_try
+E crossbeam-channel/tests/select_macro.rs:347 cloning1 test:select_macro::cloning1
+E crossbeam-channel/tests/select_macro.rs:374 cloning2 test:select_macro::cloning2
+E crossbeam-channel/tests/select_macro.rs:395 preflight1 test:select_macro::preflight1
+E crossbeam-channel/tests/select_macro.rs:405 preflight2 test:select_macro::preflight2
+E crossbeam-channel/tests/select_macro.rs:418 preflight3 test:select_macro::preflight3
+E crossbeam-channel/tests/select_macro.rs:431 duplicate_operations test:select_macro::duplicate_operations
+E crossbeam-channel/tests/select_macro.rs:446 nesting test:select_macro::nesting
+E crossbeam-channel/tests/select_macro.rs:471 panic_sender test:select_macro::panic_sender
+E crossbeam-channel/tests/select_macro.rs:486 panic_receiver test:select_macro::panic_receiver
+E crossbeam-channel/tests/select_macro.rs:497 stress_recv test:select_macro::stress_recv
+E crossbeam-channel/tests/select_macro.rs:530 stress_send test:select_macro::stress_send
+E crossbeam-channel/tests/select_macro.rs:560 stress_mixed test:select_macro::stress_mixed
+E crossbeam-channel/tests/select_macro.rs:590 stress_timeout_two_threads test:select_macro::stress_timeout_two_threads
+E crossbeam-channel/tests/select_macro.rs:633 send_recv_same_channel test:select_macro::send_recv_same_channel
+E crossbeam-channel/tests/select_macro.rs:650 matching test:select_macro::matching
+E crossbeam-channel/tests/select_macro.rs:671 matching_with_leftover test:select_macro::matching_with_leftover
+E crossbeam-channel/tests/select_macro.rs:693 channel_through_channel test:select_macro::channel_through_channel
+E crossbeam-channel/tests/select_macro.rs:738 linearizable_default test:select_macro::linearizable_default
+E crossbeam-channel/tests/select_macro.rs:782 linearizable_timeout test:select_macro::linearizable_timeout
+E crossbeam-channel/tests/select_macro.rs:826 fairness1 test:select_macro::fairness1
+E crossbeam-channel/tests/select_macro.rs:852 fairness2 test:select_macro::fairness2
+E crossbeam-channel/tests/select_macro.rs:889 fairness_recv test:select_macro::fairness_recv
+E crossbeam-channel/tests/select_macro.rs:911 fairness_send test:select_macro::fairness_send
+E crossbeam-channel/tests/select_macro.rs:928 unfairness test:select_macro::unfairness
+E crossbeam-channel/tests/select_macro.rs:962 unfairness_timeout test:select_macro::unfairness_timeout
+E crossbeam-channel/tests/select_macro.rs:998 unfairness_try test:select_macro::unfairness_try
+E crossbeam-channel/tests/select_macro.rs:1035 references test:select_macro::references
+E crossbeam-channel/tests/select_macro.rs:1057 case_blocks test:select_macro::case_blocks
+E crossbeam-channel/tests/select_macro.rs:1083 move_handles test:select_macro::move_handles
+E crossbeam-channel/tests/select_macro.rs:1092 send_unselected_receiver test:select_macro::send_unselected_receiver
+E crossbeam-channel/tests/select_macro.rs:1111 infer_types test:select_macro::infer_types
+E crossbeam-channel/tests/select_macro.rs:1127 default_syntax test:select_macro::default_syntax
+E crossbeam-channel/tests/select_macro.rs:1147 same_variable_name test:select_macro::same_variable_name
+E crossbeam-channel/tests/select_macro.rs:1155 handles_on_heap test:select_macro::handles_on_heap
+E crossbeam-channel/tests/select_macro.rs:1170 once_blocks test:select_macro::once_blocks
+E crossbeam-channel/tests/select_macro.rs:1206 once_receiver test:select_macro::once_receiver
+E crossbeam-channel/tests/select_macro.rs:1221 once_sender test:select_macro::once_sender
+E crossbeam-channel/tests/select_macro.rs:1236 parse_nesting test:select_macro::parse_nesting
+E crossbeam-channel/tests/select_macro.rs:1260 evaluate test:select_macro::evaluate
+E crossbeam-channel/tests/select_macro.rs:1284 deref test:select_macro::deref
+E crossbeam-channel/tests/select_macro.rs:1293 deref trait-impl:Deref::deref for Receiver
+E crossbeam-channel/tests/select_macro.rs:1301 deref trait-impl:Deref::deref for Sender
+E crossbeam-channel/tests/select_macro.rs:1317 result_types test:select_macro::result_types
+E crossbeam-channel/tests/select_macro.rs:1352 try_recv test:select_macro::try_recv
+E crossbeam-channel/tests/select_macro.rs:1383 recv test:select_macro::recv
+E crossbeam-channel/tests/select_macro.rs:1420 recv_timeout test:select_macro::recv_timeout
+E crossbeam-channel/tests/select_macro.rs:1449 try_send test:select_macro::try_send
+E crossbeam-channel/tests/select_macro.rs:1480 send test:select_macro::send
+E crossbeam-channel/tests/select_macro.rs:1514 send_timeout test:select_macro::send_timeout
+E crossbeam-channel/tests/select_macro.rs:1543 disconnect_wakes_sender test:select_macro::disconnect_wakes_sender
+E crossbeam-channel/tests/select_macro.rs:1561 disconnect_wakes_receiver test:select_macro::disconnect_wakes_receiver
+E crossbeam-channel/tests/select_macro.rs:1579 trailing_comma test:select_macro::trailing_comma
+E crossbeam-channel/tests/thread_locals.rs:16 use_while_exiting test:thread_locals::use_while_exiting
+E crossbeam-channel/tests/thread_locals.rs:20 drop trait-impl:Drop::drop for Foo
+E crossbeam-channel/tests/tick.rs:20 fire test:tick::fire
+E crossbeam-channel/tests/tick.rs:50 intervals test:tick::intervals
+E crossbeam-channel/tests/tick.rs:72 capacity test:tick::capacity
+E crossbeam-channel/tests/tick.rs:82 len_empty_full test:tick::len_empty_full
+E crossbeam-channel/tests/tick.rs:104 try_recv test:tick::try_recv
+E crossbeam-channel/tests/tick.rs:122 recv test:tick::recv
+E crossbeam-channel/tests/tick.rs:140 recv_timeout test:tick::recv_timeout
+E crossbeam-channel/tests/tick.rs:164 recv_two test:tick::recv_two
+E crossbeam-channel/tests/tick.rs:191 recv_race test:tick::recv_race
+E crossbeam-channel/tests/tick.rs:204 stress_default test:tick::stress_default
+E crossbeam-channel/tests/tick.rs:224 select test:tick::select
+E crossbeam-channel/tests/tick.rs:268 ready test:tick::ready
+E crossbeam-channel/tests/tick.rs:316 fairness test:tick::fairness
+E crossbeam-channel/tests/tick.rs:339 fairness_duplicates test:tick::fairness_duplicates
+E crossbeam-channel/tests/tick.rs:364 huge_duration_does_not_panic test:tick::huge_duration_does_not_panic
+E crossbeam-channel/tests/zero.rs:21 smoke test:zero::smoke
+E crossbeam-channel/tests/zero.rs:28 capacity test:zero::capacity
+E crossbeam-channel/tests/zero.rs:35 len_empty_full test:zero::len_empty_full
+E crossbeam-channel/tests/zero.rs:60 try_recv test:zero::try_recv
+E crossbeam-channel/tests/zero.rs:80 recv test:zero::recv
+E crossbeam-channel/tests/zero.rs:103 recv_timeout test:zero::recv_timeout
+E crossbeam-channel/tests/zero.rs:124 try_send test:zero::try_send
+E crossbeam-channel/tests/zero.rs:144 send test:zero::send
+E crossbeam-channel/tests/zero.rs:166 send_timeout test:zero::send_timeout
+E crossbeam-channel/tests/zero.rs:190 len test:zero::len
+E crossbeam-channel/tests/zero.rs:220 disconnect_wakes_sender test:zero::disconnect_wakes_sender
+E crossbeam-channel/tests/zero.rs:236 disconnect_wakes_receiver test:zero::disconnect_wakes_receiver
+E crossbeam-channel/tests/zero.rs:252 spsc test:zero::spsc
+E crossbeam-channel/tests/zero.rs:274 mpmc test:zero::mpmc
+E crossbeam-channel/tests/zero.rs:306 stress_oneshot test:zero::stress_oneshot
+E crossbeam-channel/tests/zero.rs:321 stress_iter test:zero::stress_iter
+E crossbeam-channel/tests/zero.rs:351 stress_timeout_two_threads test:zero::stress_timeout_two_threads
+E crossbeam-channel/tests/zero.rs:388 drops test:zero::drops
+E crossbeam-channel/tests/zero.rs:398 drop trait-impl:Drop::drop for DropCounter
+E crossbeam-channel/tests/zero.rs:434 fairness test:zero::fairness
+E crossbeam-channel/tests/zero.rs:465 fairness_duplicates test:zero::fairness_duplicates
+E crossbeam-channel/tests/zero.rs:501 recv_in_send test:zero::recv_in_send
+E crossbeam-channel/tests/zero.rs:523 channel_through_channel test:zero::channel_through_channel
+E crossbeam-deque/build.rs:5 main main:build_script_build main
+E crossbeam-deque/src/deque.rs:118 clone trait-impl:Clone::clone for Buffer
+E crossbeam-deque/src/deque.rs:150 drop trait-impl:Drop::drop for Inner
+E crossbeam-deque/src/deque.rs:249 new_fifo export:crossbeam_deque::Worker::new_fifo
+E crossbeam-deque/src/deque.rs:277 new_lifo export:crossbeam_deque::Worker::new_lifo
+E crossbeam-deque/src/deque.rs:306 stealer export:crossbeam_deque::Worker::stealer
+E crossbeam-deque/src/deque.rs:384 is_empty export:crossbeam_deque::Worker::is_empty
+E crossbeam-deque/src/deque.rs:403 len export:crossbeam_deque::Worker::len
+E crossbeam-deque/src/deque.rs:420 push export:crossbeam_deque::Worker::push
+E crossbeam-deque/src/deque.rs:471 pop export:crossbeam_deque::Worker::pop
+E crossbeam-deque/src/deque.rs:570 fmt trait-impl:Debug::fmt for Worker
+E crossbeam-deque/src/deque.rs:619 is_empty export:crossbeam_deque::Stealer::is_empty
+E crossbeam-deque/src/deque.rs:640 len export:crossbeam_deque::Stealer::len
+E crossbeam-deque/src/deque.rs:662 steal export:crossbeam_deque::Stealer::steal
+E crossbeam-deque/src/deque.rs:729 steal_batch export:crossbeam_deque::Stealer::steal_batch
+E crossbeam-deque/src/deque.rs:767 steal_batch_with_limit export:crossbeam_deque::Stealer::steal_batch_with_limit
+E crossbeam-deque/src/deque.rs:970 steal_batch_and_pop export:crossbeam_deque::Stealer::steal_batch_and_pop
+E crossbeam-deque/src/deque.rs:1010 steal_batch_with_limit_and_pop export:crossbeam_deque::Stealer::steal_batch_with_limit_and_pop
+E crossbeam-deque/src/deque.rs:1203 clone trait-impl:Clone::clone for Stealer
+E crossbeam-deque/src/deque.rs:1212 fmt trait-impl:Debug::fmt for Stealer
+E crossbeam-deque/src/deque.rs:1368 default trait-impl:Default::default for Injector
+E crossbeam-deque/src/deque.rs:1394 new export:crossbeam_deque::Injector::new
+E crossbeam-deque/src/deque.rs:1409 push export:crossbeam_deque::Injector::push
+E crossbeam-deque/src/deque.rs:1485 steal export:crossbeam_deque::Injector::steal
+E crossbeam-deque/src/deque.rs:1585 steal_batch export:crossbeam_deque::Injector::steal_batch
+E crossbeam-deque/src/deque.rs:1622 steal_batch_with_limit export:crossbeam_deque::Injector::steal_batch_with_limit
+E crossbeam-deque/src/deque.rs:1790 steal_batch_and_pop export:crossbeam_deque::Injector::steal_batch_and_pop
+E crossbeam-deque/src/deque.rs:1829 steal_batch_with_limit_and_pop export:crossbeam_deque::Injector::steal_batch_with_limit_and_pop
+E crossbeam-deque/src/deque.rs:1994 is_empty export:crossbeam_deque::Injector::is_empty
+E crossbeam-deque/src/deque.rs:2015 len export:crossbeam_deque::Injector::len
+E crossbeam-deque/src/deque.rs:2052 drop trait-impl:Drop::drop for Injector
+E crossbeam-deque/src/deque.rs:2087 fmt trait-impl:Debug::fmt for Injector
+E crossbeam-deque/src/deque.rs:2136 is_empty export:crossbeam_deque::Steal::is_empty
+E crossbeam-deque/src/deque.rs:2152 is_success export:crossbeam_deque::Steal::is_success
+E crossbeam-deque/src/deque.rs:2168 is_retry export:crossbeam_deque::Steal::is_retry
+E crossbeam-deque/src/deque.rs:2184 success export:crossbeam_deque::Steal::success
+E crossbeam-deque/src/deque.rs:2212 or_else export:crossbeam_deque::Steal::or_else
+E crossbeam-deque/src/deque.rs:2231 fmt trait-impl:Debug::fmt for Steal
+E crossbeam-deque/src/deque.rs:2245 from_iter trait-impl:FromIterator::from_iter for Steal
+E crossbeam-deque/tests/fifo.rs:13 smoke test:fifo::smoke
+E crossbeam-deque/tests/fifo.rs:49 is_empty test:fifo::is_empty
+E crossbeam-deque/tests/fifo.rs:75 spsc test:fifo::spsc
+E crossbeam-deque/tests/fifo.rs:103 stampede test:fifo::stampede
+E crossbeam-deque/tests/fifo.rs:144 stress test:fifo::stress
+E crossbeam-deque/tests/fifo.rs:204 no_starvation test:fifo::no_starvation
+E crossbeam-deque/tests/fifo.rs:263 destructors test:fifo::destructors
+E crossbeam-deque/tests/fifo.rs:271 drop trait-impl:Drop::drop for Elem
+E crossbeam-deque/tests/injector.rs:23 smoke test:injector::smoke
+E crossbeam-deque/tests/injector.rs:39 is_empty test:injector::is_empty
+E crossbeam-deque/tests/injector.rs:60 spsc test:injector::spsc
+E crossbeam-deque/tests/injector.rs:89 mpmc test:injector::mpmc
+E crossbeam-deque/tests/injector.rs:128 stampede test:injector::stampede
+E crossbeam-deque/tests/injector.rs:169 stress test:injector::stress
+E crossbeam-deque/tests/injector.rs:233 no_starvation test:injector::no_starvation
+E crossbeam-deque/tests/injector.rs:292 destructors test:injector::destructors
+E crossbeam-deque/tests/injector.rs:300 drop trait-impl:Drop::drop for Elem
+E crossbeam-deque/tests/injector.rs:375 stack_overflow test:injector::stack_overflow
+E crossbeam-deque/tests/lifo.rs:13 smoke test:lifo::smoke
+E crossbeam-deque/tests/lifo.rs:49 is_empty test:lifo::is_empty
+E crossbeam-deque/tests/lifo.rs:75 spsc test:lifo::spsc
+E crossbeam-deque/tests/lifo.rs:105 stampede test:lifo::stampede
+E crossbeam-deque/tests/lifo.rs:146 stress test:lifo::stress
+E crossbeam-deque/tests/lifo.rs:206 no_starvation test:lifo::no_starvation
+E crossbeam-deque/tests/lifo.rs:265 destructors test:lifo::destructors
+E crossbeam-deque/tests/lifo.rs:273 drop trait-impl:Drop::drop for Elem
+E crossbeam-deque/tests/steal.rs:17 steal_fifo test:steal::steal_fifo
+E crossbeam-deque/tests/steal.rs:30 steal_lifo test:steal::steal_lifo
+E crossbeam-deque/tests/steal.rs:43 steal_injector test:steal::steal_injector
+E crossbeam-deque/tests/steal.rs:55 steal_batch_fifo_fifo test:steal::steal_batch_fifo_fifo
+E crossbeam-deque/tests/steal.rs:70 steal_batch_lifo_lifo test:steal::steal_batch_lifo_lifo
+E crossbeam-deque/tests/steal.rs:85 steal_batch_fifo_lifo test:steal::steal_batch_fifo_lifo
+E crossbeam-deque/tests/steal.rs:100 steal_batch_lifo_fifo test:steal::steal_batch_lifo_fifo
+E crossbeam-deque/tests/steal.rs:115 steal_batch_injector_fifo test:steal::steal_batch_injector_fifo
+E crossbeam-deque/tests/steal.rs:128 steal_batch_injector_lifo test:steal::steal_batch_injector_lifo
+E crossbeam-deque/tests/steal.rs:141 steal_batch_and_pop_fifo_fifo test:steal::steal_batch_and_pop_fifo_fifo
+E crossbeam-deque/tests/steal.rs:156 steal_batch_and_pop_lifo_lifo test:steal::steal_batch_and_pop_lifo_lifo
+E crossbeam-deque/tests/steal.rs:171 steal_batch_and_pop_fifo_lifo test:steal::steal_batch_and_pop_fifo_lifo
+E crossbeam-deque/tests/steal.rs:186 steal_batch_and_pop_lifo_fifo test:steal::steal_batch_and_pop_lifo_fifo
+E crossbeam-deque/tests/steal.rs:201 steal_batch_and_pop_injector_fifo test:steal::steal_batch_and_pop_injector_fifo
+E crossbeam-deque/tests/steal.rs:214 steal_batch_and_pop_injector_lifo test:steal::steal_batch_and_pop_injector_lifo
+E crossbeam-epoch/benches/defer.rs:10 single_alloc_defer_free bench:defer::single_alloc_defer_free
+E crossbeam-epoch/benches/defer.rs:21 single_defer bench:defer::single_defer
+E crossbeam-epoch/benches/defer.rs:29 multi_alloc_defer_free bench:defer::multi_alloc_defer_free
+E crossbeam-epoch/benches/defer.rs:52 multi_defer bench:defer::multi_defer
+E crossbeam-epoch/benches/flush.rs:12 single_flush bench:flush::single_flush
+E crossbeam-epoch/benches/flush.rs:35 multi_flush bench:flush::multi_flush
+E crossbeam-epoch/benches/pin.rs:10 single_pin bench:pin::single_pin
+E crossbeam-epoch/benches/pin.rs:15 multi_pin bench:pin::multi_pin
+E crossbeam-epoch/build.rs:5 main main:build_script_build main
+E crossbeam-epoch/examples/sanitize.rs:49 main main:sanitize main
+E crossbeam-epoch/src/atomic.rs:32 fmt trait-impl:Debug::fmt for CompareExchangeValue
+E crossbeam-epoch/src/atomic.rs:50 fmt trait-impl:Debug::fmt for CompareExchangeError
+E crossbeam-epoch/src/atomic.rs:129 init export:crossbeam_epoch::Pointable::init
+E crossbeam-epoch/src/atomic.rs:138 as_ptr export:crossbeam_epoch::Pointable::as_ptr
+E crossbeam-epoch/src/atomic.rs:148 as_mut_ptr export:crossbeam_epoch::Pointable::as_mut_ptr
+E crossbeam-epoch/src/atomic.rs:158 drop export:crossbeam_epoch::Pointable::drop
+E crossbeam-epoch/src/atomic.rs:293 new export:crossbeam_epoch::Atomic::new
+E crossbeam-epoch/src/atomic.rs:309 init export:crossbeam_epoch::Atomic::init
+E crossbeam-epoch/src/atomic.rs:356 load export:crossbeam_epoch::Atomic::load
+E crossbeam-epoch/src/atomic.rs:382 load_consume export:crossbeam_epoch::Atomic::load_consume
+E crossbeam-epoch/src/atomic.rs:403 store export:crossbeam_epoch::Atomic::store
+E crossbeam-epoch/src/atomic.rs:424 swap export:crossbeam_epoch::Atomic::swap
+E crossbeam-epoch/src/atomic.rs:460 compare_exchange export:crossbeam_epoch::Atomic::compare_exchange
+E crossbeam-epoch/src/atomic.rs:544 compare_exchange_weak export:crossbeam_epoch::Atomic::compare_exchange_weak
+E crossbeam-epoch/src/atomic.rs:612 fetch_update export:crossbeam_epoch::Atomic::fetch_update
+E crossbeam-epoch/src/atomic.rs:651 fetch_and export:crossbeam_epoch::Atomic::fetch_and
+E crossbeam-epoch/src/atomic.rs:689 fetch_or export:crossbeam_epoch::Atomic::fetch_or
+E crossbeam-epoch/src/atomic.rs:727 fetch_xor export:crossbeam_epoch::Atomic::fetch_xor
+E crossbeam-epoch/src/atomic.rs:780 into_owned export:crossbeam_epoch::Atomic::into_owned
+E crossbeam-epoch/src/atomic.rs:817 try_into_owned export:crossbeam_epoch::Atomic::try_into_owned
+E crossbeam-epoch/src/atomic.rs:828 fmt trait-impl:Debug::fmt for Atomic
+E crossbeam-epoch/src/atomic.rs:840 fmt trait-impl:Pointer::fmt for Atomic
+E crossbeam-epoch/src/atomic.rs:852 clone trait-impl:Clone::clone for Atomic
+E crossbeam-epoch/src/atomic.rs:859 default trait-impl:Default::default for Atomic
+E crossbeam-epoch/src/atomic.rs:875 from trait-impl:From::from for Atomic
+E crossbeam-epoch/src/atomic.rs:883 from trait-impl:From::from for Atomic
+E crossbeam-epoch/src/atomic.rs:889 from trait-impl:From::from for Atomic
+E crossbeam-epoch/src/atomic.rs:904 from trait-impl:From::from for Atomic
+E crossbeam-epoch/src/atomic.rs:920 from trait-impl:From::from for Atomic
+E crossbeam-epoch/src/atomic.rs:930 into_ptr export:crossbeam_epoch::Pointer::into_ptr
+E crossbeam-epoch/src/atomic.rs:938 from_ptr export:crossbeam_epoch::Pointer::from_ptr
+E crossbeam-epoch/src/atomic.rs:999 from_raw export:crossbeam_epoch::Owned::from_raw
+E crossbeam-epoch/src/atomic.rs:1016 into_box export:crossbeam_epoch::Owned::into_box
+E crossbeam-epoch/src/atomic.rs:1031 new export:crossbeam_epoch::Owned::new
+E crossbeam-epoch/src/atomic.rs:1046 init export:crossbeam_epoch::Owned::init
+E crossbeam-epoch/src/atomic.rs:1063 into_shared export:crossbeam_epoch::Owned::into_shared
+E crossbeam-epoch/src/atomic.rs:1076 tag export:crossbeam_epoch::Owned::tag
+E crossbeam-epoch/src/atomic.rs:1094 with_tag export:crossbeam_epoch::Owned::with_tag
+E crossbeam-epoch/src/atomic.rs:1101 drop trait-impl:Drop::drop for Owned
+E crossbeam-epoch/src/atomic.rs:1110 fmt trait-impl:Debug::fmt for Owned
+E crossbeam-epoch/src/atomic.rs:1121 clone trait-impl:Clone::clone for Owned
+E crossbeam-epoch/src/atomic.rs:1129 deref trait-impl:Deref::deref for Owned
+E crossbeam-epoch/src/atomic.rs:1136 deref_mut trait-impl:DerefMut::deref_mut for Owned
+E crossbeam-epoch/src/atomic.rs:1143 from trait-impl:From::from for Owned
+E crossbeam-epoch/src/atomic.rs:1162 from trait-impl:From::from for Owned
+E crossbeam-epoch/src/atomic.rs:1168 borrow trait-impl:Borrow::borrow for Owned
+E crossbeam-epoch/src/atomic.rs:1174 borrow_mut trait-impl:BorrowMut::borrow_mut for Owned
+E crossbeam-epoch/src/atomic.rs:1180 as_ref trait-impl:AsRef::as_ref for Owned
+E crossbeam-epoch/src/atomic.rs:1186 as_mut trait-impl:AsMut::as_mut for Owned
+E crossbeam-epoch/src/atomic.rs:1203 clone trait-impl:Clone::clone for Shared
+E crossbeam-epoch/src/atomic.rs:1244 as_raw export:crossbeam_epoch::Shared::as_raw
+E crossbeam-epoch/src/atomic.rs:1261 null export:crossbeam_epoch::Shared::null
+E crossbeam-epoch/src/atomic.rs:1283 is_null export:crossbeam_epoch::Shared::is_null
+E crossbeam-epoch/src/atomic.rs:1330 deref export:crossbeam_epoch::Shared::deref
+E crossbeam-epoch/src/atomic.rs:1371 deref_mut export:crossbeam_epoch::Shared::deref_mut
+E crossbeam-epoch/src/atomic.rs:1407 as_ref export:crossbeam_epoch::Shared::as_ref
+E crossbeam-epoch/src/atomic.rs:1440 into_owned export:crossbeam_epoch::Shared::into_owned
+E crossbeam-epoch/src/atomic.rs:1467 try_into_owned export:crossbeam_epoch::Shared::try_into_owned
+E crossbeam-epoch/src/atomic.rs:1489 tag export:crossbeam_epoch::Shared::tag
+E crossbeam-epoch/src/atomic.rs:1513 with_tag export:crossbeam_epoch::Shared::with_tag
+E crossbeam-epoch/src/atomic.rs:1534 from trait-impl:From::from for Shared
+E crossbeam-epoch/src/atomic.rs:1542 eq trait-impl:PartialEq::eq for Shared
+E crossbeam-epoch/src/atomic.rs:1550 partial_cmp trait-impl:PartialOrd::partial_cmp for Shared
+E crossbeam-epoch/src/atomic.rs:1556 cmp trait-impl:Ord::cmp for Shared
+E crossbeam-epoch/src/atomic.rs:1562 fmt trait-impl:Debug::fmt for Shared
+E crossbeam-epoch/src/atomic.rs:1573 fmt trait-impl:Pointer::fmt for Shared
+E crossbeam-epoch/src/atomic.rs:1580 default trait-impl:Default::default for Shared
+E crossbeam-epoch/src/atomic.rs:1598 valid_tag_i8 test:crossbeam_epoch::atomic::tests::valid_tag_i8
+E crossbeam-epoch/src/atomic.rs:1603 valid_tag_i64 test:crossbeam_epoch::atomic::tests::valid_tag_i64
+E crossbeam-epoch/src/atomic.rs:1608 const_null test:crossbeam_epoch::atomic::tests::const_null
+E crossbeam-epoch/src/atomic.rs:1617 array_init test:crossbeam_epoch::atomic::tests::array_init
+E crossbeam-epoch/src/atomic.rs:1625 format_null test:crossbeam_epoch::atomic::tests::format_null
+E crossbeam-epoch/src/atomic.rs:1638 compare_exchange_success test:crossbeam_epoch::atomic::tests::compare_exchange_success
+E crossbeam-epoch/src/atomic.rs:1670 compare_exchange_failure test:crossbeam_epoch::atomic::tests::compare_exchange_failure
+E crossbeam-epoch/src/atomic.rs:1708 compare_exchange_weak_success test:crossbeam_epoch::atomic::tests::compare_exchange_weak_success
+E crossbeam-epoch/src/collector.rs:33 default trait-impl:Default::default for Collector
+E crossbeam-epoch/src/collector.rs:42 new export:crossbeam_epoch::Collector::new
+E crossbeam-epoch/src/collector.rs:47 register export:crossbeam_epoch::Collector::register
+E crossbeam-epoch/src/collector.rs:54 clone trait-impl:Clone::clone for Collector
+E crossbeam-epoch/src/collector.rs:62 fmt trait-impl:Debug::fmt for Collector
+E crossbeam-epoch/src/collector.rs:69 eq trait-impl:PartialEq::eq for Collector
+E crossbeam-epoch/src/collector.rs:83 pin export:crossbeam_epoch::LocalHandle::pin
+E crossbeam-epoch/src/collector.rs:89 is_pinned export:crossbeam_epoch::LocalHandle::is_pinned
+E crossbeam-epoch/src/collector.rs:95 collector export:crossbeam_epoch::LocalHandle::collector
+E crossbeam-epoch/src/collector.rs:102 drop trait-impl:Drop::drop for LocalHandle
+E crossbeam-epoch/src/collector.rs:110 fmt trait-impl:Debug::fmt for LocalHandle
+E crossbeam-epoch/src/collector.rs:135 pin_reentrant test:crossbeam_epoch::collector::tests::pin_reentrant
+E crossbeam-epoch/src/collector.rs:154 flush_local_bag test:crossbeam_epoch::collector::tests::flush_local_bag
+E crossbeam-epoch/src/collector.rs:175 garbage_buffering test:crossbeam_epoch::collector::tests::garbage_buffering
+E crossbeam-epoch/src/collector.rs:191 pin_holds_advance test:crossbeam_epoch::collector::tests::pin_holds_advance
+E crossbeam-epoch/src/collector.rs:218 incremental test:crossbeam_epoch::collector::tests::incremental
+E crossbeam-epoch/src/collector.rs:251 buffering test:crossbeam_epoch::collector::tests::buffering
+E crossbeam-epoch/src/collector.rs:285 count_drops test:crossbeam_epoch::collector::tests::count_drops
+E crossbeam-epoch/src/collector.rs:292 drop trait-impl:Drop::drop for Elem
+E crossbeam-epoch/src/collector.rs:318 count_destroy test:crossbeam_epoch::collector::tests::count_destroy
+E crossbeam-epoch/src/collector.rs:346 drop_array test:crossbeam_epoch::collector::tests::drop_array
+E crossbeam-epoch/src/collector.rs:353 drop trait-impl:Drop::drop for Elem
+E crossbeam-epoch/src/collector.rs:384 destroy_array test:crossbeam_epoch::collector::tests::destroy_array
+E crossbeam-epoch/src/collector.rs:417 stress test:crossbeam_epoch::collector::tests::stress
+E crossbeam-epoch/src/collector.rs:425 drop trait-impl:Drop::drop for Elem
+E crossbeam-epoch/src/collector.rs:457 use_guard_after_handle_and_collector_dropped test:crossbeam_epoch::collector::tests::use_guard_after_handle_and_collector_dropped
+E crossbeam-epoch/src/default.rs:42 pin export:crossbeam_epoch::pin
+E crossbeam-epoch/src/default.rs:48 is_pinned export:crossbeam_epoch::is_pinned
+E crossbeam-epoch/src/default.rs:53 default_collector export:crossbeam_epoch::default_collector
+E crossbeam-epoch/src/default.rs:77 pin_while_exiting test:crossbeam_epoch::default::tests::pin_while_exiting
+E crossbeam-epoch/src/default.rs:81 drop trait-impl:Drop::drop for Foo
+E crossbeam-epoch/src/deferred.rs:28 fmt trait-impl:Debug::fmt for Deferred
+E crossbeam-epoch/src/deferred.rs:104 on_stack test:crossbeam_epoch::deferred::tests::on_stack
+E crossbeam-epoch/src/deferred.rs:119 on_heap test:crossbeam_epoch::deferred::tests::on_heap
+E crossbeam-epoch/src/deferred.rs:134 string test:crossbeam_epoch::deferred::tests::string
+E crossbeam-epoch/src/deferred.rs:141 boxed_slice_i32 test:crossbeam_epoch::deferred::tests::boxed_slice_i32
+E crossbeam-epoch/src/deferred.rs:148 long_slice_usize test:crossbeam_epoch::deferred::tests::long_slice_usize
+E crossbeam-epoch/src/guard.rs:90 defer export:crossbeam_epoch::Guard::defer
+E crossbeam-epoch/src/guard.rs:189 defer_unchecked export:crossbeam_epoch::Guard::defer_unchecked
+E crossbeam-epoch/src/guard.rs:271 defer_destroy export:crossbeam_epoch::Guard::defer_destroy
+E crossbeam-epoch/src/guard.rs:295 flush export:crossbeam_epoch::Guard::flush
+E crossbeam-epoch/src/guard.rs:329 repin export:crossbeam_epoch::Guard::repin
+E crossbeam-epoch/src/guard.rs:366 repin_after export:crossbeam_epoch::Guard::repin_after
+E crossbeam-epoch/src/guard.rs:373 drop trait-impl:Drop::drop for ScopeGuard
+E crossbeam-epoch/src/guard.rs:411 collector export:crossbeam_epoch::Guard::collector
+E crossbeam-epoch/src/guard.rs:418 drop trait-impl:Drop::drop for Guard
+E crossbeam-epoch/src/guard.rs:426 fmt trait-impl:Debug::fmt for Guard
+E crossbeam-epoch/src/guard.rs:518 unprotected export:crossbeam_epoch::unprotected
+E crossbeam-epoch/src/internal.rs:117 default trait-impl:Default::default for Bag
+E crossbeam-epoch/src/internal.rs:126 drop trait-impl:Drop::drop for Bag
+E crossbeam-epoch/src/internal.rs:138 fmt trait-impl:Debug::fmt for Bag
+E crossbeam-epoch/src/internal.rs:329 local_size test:crossbeam_epoch::internal::local_size
+E crossbeam-epoch/src/internal.rs:613 check_defer test:crossbeam_epoch::internal::tests::check_defer
+E crossbeam-epoch/src/internal.rs:626 check_bag test:crossbeam_epoch::internal::tests::check_bag
+E crossbeam-epoch/src/sync/list.rs:136 default trait-impl:Default::default for Entry
+E crossbeam-epoch/src/sync/list.rs:222 drop trait-impl:Drop::drop for List
+E crossbeam-epoch/src/sync/list.rs:241 next trait-impl:Iterator::next for Iter
+E crossbeam-epoch/src/sync/list.rs:336 insert test:crossbeam_epoch::sync::list::tests::insert
+E crossbeam-epoch/src/sync/list.rs:375 delete test:crossbeam_epoch::sync::list::tests::delete
+E crossbeam-epoch/src/sync/list.rs:415 insert_delete_multi test:crossbeam_epoch::sync::list::tests::insert_delete_multi
+E crossbeam-epoch/src/sync/list.rs:457 iter_multi test:crossbeam_epoch::sync::list::tests::iter_multi
+E crossbeam-epoch/src/sync/queue.rs:206 drop trait-impl:Drop::drop for Queue
+E crossbeam-epoch/src/sync/queue.rs:274 push_try_pop_1 test:crossbeam_epoch::sync::queue::test::push_try_pop_1
+E crossbeam-epoch/src/sync/queue.rs:284 push_try_pop_2 test:crossbeam_epoch::sync::queue::test::push_try_pop_2
+E crossbeam-epoch/src/sync/queue.rs:296 push_try_pop_many_seq test:crossbeam_epoch::sync::queue::test::push_try_pop_many_seq
+E crossbeam-epoch/src/sync/queue.rs:310 push_pop_1 test:crossbeam_epoch::sync::queue::test::push_pop_1
+E crossbeam-epoch/src/sync/queue.rs:320 push_pop_2 test:crossbeam_epoch::sync::queue::test::push_pop_2
+E crossbeam-epoch/src/sync/queue.rs:329 push_pop_many_seq test:crossbeam_epoch::sync::queue::test::push_pop_many_seq
+E crossbeam-epoch/src/sync/queue.rs:343 push_try_pop_many_spsc test:crossbeam_epoch::sync::queue::test::push_try_pop_many_spsc
+E crossbeam-epoch/src/sync/queue.rs:367 push_try_pop_many_spmc test:crossbeam_epoch::sync::queue::test::push_try_pop_many_spmc
+E crossbeam-epoch/src/sync/queue.rs:400 push_try_pop_many_mpmc test:crossbeam_epoch::sync::queue::test::push_try_pop_many_mpmc
+E crossbeam-epoch/src/sync/queue.rs:446 push_pop_many_spsc test:crossbeam_epoch::sync::queue::test::push_pop_many_spsc
+E crossbeam-epoch/src/sync/queue.rs:467 is_empty_dont_pop test:crossbeam_epoch::sync::queue::test::is_empty_dont_pop
+E crossbeam-queue/src/array_queue.rs:113 new export:crossbeam_queue::array_queue::ArrayQueue::new
+E crossbeam-queue/src/array_queue.rs:223 push export:crossbeam_queue::array_queue::ArrayQueue::push
+E crossbeam-queue/src/array_queue.rs:251 push_mut export:crossbeam_queue::array_queue::ArrayQueue::push_mut
+E crossbeam-queue/src/array_queue.rs:295 force_push export:crossbeam_queue::array_queue::ArrayQueue::force_push
+E crossbeam-queue/src/array_queue.rs:338 pop export:crossbeam_queue::array_queue::ArrayQueue::pop
+E crossbeam-queue/src/array_queue.rs:417 pop_mut export:crossbeam_queue::array_queue::ArrayQueue::pop_mut
+E crossbeam-queue/src/array_queue.rs:461 capacity export:crossbeam_queue::array_queue::ArrayQueue::capacity
+E crossbeam-queue/src/array_queue.rs:478 is_empty export:crossbeam_queue::array_queue::ArrayQueue::is_empty
+E crossbeam-queue/src/array_queue.rs:503 is_full export:crossbeam_queue::array_queue::ArrayQueue::is_full
+E crossbeam-queue/src/array_queue.rs:530 len export:crossbeam_queue::array_queue::ArrayQueue::len
+E crossbeam-queue/src/array_queue.rs:556 drop trait-impl:Drop::drop for ArrayQueue
+E crossbeam-queue/src/array_queue.rs:595 fmt trait-impl:Debug::fmt for ArrayQueue
+E crossbeam-queue/src/array_queue.rs:605 into_iter trait-impl:IntoIterator::into_iter for ArrayQueue
+E crossbeam-queue/src/array_queue.rs:623 next trait-impl:Iterator::next for IntoIter
+E crossbeam-queue/src/seg_queue.rs:205 new export:crossbeam_queue::seg_queue::SegQueue::new
+E crossbeam-queue/src/seg_queue.rs:231 push export:crossbeam_queue::seg_queue::SegQueue::push
+E crossbeam-queue/src/seg_queue.rs:326 push_mut export:crossbeam_queue::seg_queue::SegQueue::push_mut
+E crossbeam-queue/src/seg_queue.rs:381 pop export:crossbeam_queue::seg_queue::SegQueue::pop
+E crossbeam-queue/src/seg_queue.rs:488 pop_mut export:crossbeam_queue::seg_queue::SegQueue::pop_mut
+E crossbeam-queue/src/seg_queue.rs:592 drain export:crossbeam_queue::seg_queue::SegQueue::drain
+E crossbeam-queue/src/seg_queue.rs:612 is_empty export:crossbeam_queue::seg_queue::SegQueue::is_empty
+E crossbeam-queue/src/seg_queue.rs:634 len export:crossbeam_queue::seg_queue::SegQueue::len
+E crossbeam-queue/src/seg_queue.rs:722 next trait-impl:Iterator::next for Drain
+E crossbeam-queue/src/seg_queue.rs:733 size_hint trait-impl:Iterator::size_hint for Drain
+E crossbeam-queue/src/seg_queue.rs:744 drop trait-impl:Drop::drop for Drain
+E crossbeam-queue/src/seg_queue.rs:752 fmt trait-impl:Debug::fmt for Drain
+E crossbeam-queue/src/seg_queue.rs:758 drop trait-impl:Drop::drop for SegQueue
+E crossbeam-queue/src/seg_queue.rs:795 fmt trait-impl:Debug::fmt for SegQueue
+E crossbeam-queue/src/seg_queue.rs:801 default trait-impl:Default::default for SegQueue
+E crossbeam-queue/src/seg_queue.rs:811 into_iter trait-impl:IntoIterator::into_iter for SegQueue
+E crossbeam-queue/src/seg_queue.rs:829 next trait-impl:Iterator::next for IntoIter
+E crossbeam-queue/tests/array_queue.rs:7 smoke test:array_queue::smoke
+E crossbeam-queue/tests/array_queue.rs:19 capacity test:array_queue::capacity
+E crossbeam-queue/tests/array_queue.rs:28 zero_capacity test:array_queue::zero_capacity
+E crossbeam-queue/tests/array_queue.rs:33 len_empty_full test:array_queue::len_empty_full
+E crossbeam-queue/tests/array_queue.rs:60 exclusive_reference test:array_queue::exclusive_reference
+E crossbeam-queue/tests/array_queue.rs:90 len test:array_queue::len
+E crossbeam-queue/tests/array_queue.rs:148 spsc test:array_queue::spsc
+E crossbeam-queue/tests/array_queue.rs:176 spsc_ring_buffer test:array_queue::spsc_ring_buffer
+E crossbeam-queue/tests/array_queue.rs:216 mpmc test:array_queue::mpmc
+E crossbeam-queue/tests/array_queue.rs:252 mpmc_ring_buffer test:array_queue::mpmc_ring_buffer
+E crossbeam-queue/tests/array_queue.rs:297 drops test:array_queue::drops
+E crossbeam-queue/tests/array_queue.rs:308 drop trait-impl:Drop::drop for DropCounter
+E crossbeam-queue/tests/array_queue.rs:350 linearizable test:array_queue::linearizable
+E crossbeam-queue/tests/array_queue.rs:378 into_iter test:array_queue::into_iter
+E crossbeam-queue/tests/seg_queue.rs:7 smoke test:seg_queue::smoke
+E crossbeam-queue/tests/seg_queue.rs:18 len_empty_full test:seg_queue::len_empty_full
+E crossbeam-queue/tests/seg_queue.rs:36 len test:seg_queue::len
+E crossbeam-queue/tests/seg_queue.rs:55 exclusive_reference test:seg_queue::exclusive_reference
+E crossbeam-queue/tests/seg_queue.rs:102 spsc test:seg_queue::spsc
+E crossbeam-queue/tests/seg_queue.rs:129 mpmc test:seg_queue::mpmc
+E crossbeam-queue/tests/seg_queue.rs:165 drops test:seg_queue::drops
+E crossbeam-queue/tests/seg_queue.rs:176 drop trait-impl:Drop::drop for DropCounter
+E crossbeam-queue/tests/seg_queue.rs:216 into_iter test:seg_queue::into_iter
+E crossbeam-queue/tests/seg_queue.rs:227 into_iter_drop test:seg_queue::into_iter_drop
+E crossbeam-queue/tests/seg_queue.rs:240 stack_overflow test:seg_queue::stack_overflow
+E crossbeam-queue/tests/seg_queue.rs:253 drain_full test:seg_queue::drain_full
+E crossbeam-queue/tests/seg_queue.rs:266 drain_empty test:seg_queue::drain_empty
+E crossbeam-queue/tests/seg_queue.rs:274 drain_full_drop test:seg_queue::drain_full_drop
+E crossbeam-queue/tests/seg_queue.rs:292 drain_drops test:seg_queue::drain_drops
+E crossbeam-queue/tests/seg_queue.rs:298 drop trait-impl:Drop::drop for DropCounter
+E crossbeam-queue/tests/seg_queue.rs:364 drain_prefix test:seg_queue::drain_prefix
+E crossbeam-queue/tests/seg_queue.rs:379 drain_prefix_drop test:seg_queue::drain_prefix_drop
+E crossbeam-queue/tests/seg_queue.rs:398 drain_prefix_exact test:seg_queue::drain_prefix_exact
+E crossbeam-queue/tests/seg_queue.rs:412 drain_end_exceeds_len test:seg_queue::drain_end_exceeds_len
+E crossbeam-queue/tests/seg_queue.rs:424 drain_empty_range test:seg_queue::drain_empty_range
+E crossbeam-queue/tests/seg_queue.rs:439 drain_block_boundary test:seg_queue::drain_block_boundary
+E crossbeam-queue/tests/seg_queue.rs:456 drain_prefix_block_boundary test:seg_queue::drain_prefix_block_boundary
+E crossbeam-queue/tests/seg_queue.rs:472 drain_then_reuse test:seg_queue::drain_then_reuse
+E crossbeam-queue/tests/seg_queue.rs:489 drain_prefix_then_reuse test:seg_queue::drain_prefix_then_reuse
+E crossbeam-queue/tests/seg_queue.rs:509 drain_exact_size test:seg_queue::drain_exact_size
+E crossbeam-queue/tests/seg_queue.rs:535 drain_inclusive_usize_max test:seg_queue::drain_inclusive_usize_max
+E crossbeam-queue/tests/seg_queue.rs:541 drain_mem_forget test:seg_queue::drain_mem_forget
+E crossbeam-queue/tests/seg_queue.rs:549 drop trait-impl:Drop::drop for DropCounter
+E crossbeam-skiplist/benches/btree.rs:10 insert bench:btree::insert
+E crossbeam-skiplist/benches/btree.rs:23 iter bench:btree::iter
+E crossbeam-skiplist/benches/btree.rs:40 rev_iter bench:btree::rev_iter
+E crossbeam-skiplist/benches/btree.rs:57 lookup bench:btree::lookup
+E crossbeam-skiplist/benches/btree.rs:77 insert_remove bench:btree::insert_remove
+E crossbeam-skiplist/benches/hash.rs:10 insert bench:hash::insert
+E crossbeam-skiplist/benches/hash.rs:23 iter bench:hash::iter
+E crossbeam-skiplist/benches/hash.rs:40 lookup bench:hash::lookup
+E crossbeam-skiplist/benches/hash.rs:60 insert_remove bench:hash::insert_remove
+E crossbeam-skiplist/benches/skiplist.rs:11 insert bench:skiplist::insert
+E crossbeam-skiplist/benches/skiplist.rs:26 iter bench:skiplist::iter
+E crossbeam-skiplist/benches/skiplist.rs:44 rev_iter bench:skiplist::rev_iter
+E crossbeam-skiplist/benches/skiplist.rs:62 lookup bench:skiplist::lookup
+E crossbeam-skiplist/benches/skiplist.rs:82 insert_remove bench:skiplist::insert_remove
+E crossbeam-skiplist/benches/skipmap.rs:9 insert bench:skipmap::insert
+E crossbeam-skiplist/benches/skipmap.rs:22 iter bench:skipmap::iter
+E crossbeam-skiplist/benches/skipmap.rs:39 rev_iter bench:skipmap::rev_iter
+E crossbeam-skiplist/benches/skipmap.rs:56 lookup bench:skipmap::lookup
+E crossbeam-skiplist/benches/skipmap.rs:76 insert_remove bench:skipmap::insert_remove
+E crossbeam-skiplist/examples/simple.rs:3 main main:simple main
+E crossbeam-skiplist/src/base.rs:53 clone trait-impl:Clone::clone for TowerRef
+E crossbeam-skiplist/src/base.rs:157 clone trait-impl:Clone::clone for NodeRef
+E crossbeam-skiplist/src/base.rs:397 deref trait-impl:Deref::deref for NodeRef
+E crossbeam-skiplist/src/base.rs:407 fmt trait-impl:Debug::fmt for Node
+E crossbeam-skiplist/src/base.rs:420 fmt trait-impl:Debug::fmt for NodeRef
+E crossbeam-skiplist/src/base.rs:487 new export:crossbeam_skiplist::base::SkipList::new
+E crossbeam-skiplist/src/base.rs:494 with_comparator export:crossbeam_skiplist::base::SkipList::with_comparator
+E crossbeam-skiplist/src/base.rs:508 is_empty export:crossbeam_skiplist::base::SkipList::is_empty
+E crossbeam-skiplist/src/base.rs:516 len export:crossbeam_skiplist::base::SkipList::len
+E crossbeam-skiplist/src/base.rs:538 front export:crossbeam_skiplist::base::SkipList::front
+E crossbeam-skiplist/src/base.rs:549 back export:crossbeam_skiplist::base::SkipList::back
+E crossbeam-skiplist/src/base.rs:560 contains_key export:crossbeam_skiplist::base::SkipList::contains_key
+E crossbeam-skiplist/src/base.rs:569 get export:crossbeam_skiplist::base::SkipList::get
+E crossbeam-skiplist/src/base.rs:590 lower_bound export:crossbeam_skiplist::base::SkipList::lower_bound
+E crossbeam-skiplist/src/base.rs:611 upper_bound export:crossbeam_skiplist::base::SkipList::upper_bound
+E crossbeam-skiplist/src/base.rs:630 get_or_insert export:crossbeam_skiplist::base::SkipList::get_or_insert
+E crossbeam-skiplist/src/base.rs:641 get_or_insert_with export:crossbeam_skiplist::base::SkipList::get_or_insert_with
+E crossbeam-skiplist/src/base.rs:649 iter export:crossbeam_skiplist::base::SkipList::iter
+E crossbeam-skiplist/src/base.rs:660 ref_iter export:crossbeam_skiplist::base::SkipList::ref_iter
+E crossbeam-skiplist/src/base.rs:669 range export:crossbeam_skiplist::base::SkipList::range
+E crossbeam-skiplist/src/base.rs:692 ref_range export:crossbeam_skiplist::base::SkipList::ref_range
+E crossbeam-skiplist/src/base.rs:1101 drop trait-impl:Drop::drop for ScopeGuard
+E crossbeam-skiplist/src/base.rs:1247 insert export:crossbeam_skiplist::base::SkipList::insert
+E crossbeam-skiplist/src/base.rs:1256 compare_insert export:crossbeam_skiplist::base::SkipList::compare_insert
+E crossbeam-skiplist/src/base.rs:1270 remove export:crossbeam_skiplist::base::SkipList::remove
+E crossbeam-skiplist/src/base.rs:1340 pop_front export:crossbeam_skiplist::base::SkipList::pop_front
+E crossbeam-skiplist/src/base.rs:1355 pop_back export:crossbeam_skiplist::base::SkipList::pop_back
+E crossbeam-skiplist/src/base.rs:1370 clear export:crossbeam_skiplist::base::SkipList::clear
+E crossbeam-skiplist/src/base.rs:1414 drop trait-impl:Drop::drop for SkipList
+E crossbeam-skiplist/src/base.rs:1463 fmt trait-impl:Debug::fmt for SkipList
+E crossbeam-skiplist/src/base.rs:1472 into_iter trait-impl:IntoIterator::into_iter for SkipList
+E crossbeam-skiplist/src/base.rs:1511 is_removed export:crossbeam_skiplist::base::Entry::is_removed
+E crossbeam-skiplist/src/base.rs:1516 key export:crossbeam_skiplist::base::Entry::key
+E crossbeam-skiplist/src/base.rs:1521 value export:crossbeam_skiplist::base::Entry::value
+E crossbeam-skiplist/src/base.rs:1526 skiplist export:crossbeam_skiplist::base::Entry::skiplist
+E crossbeam-skiplist/src/base.rs:1535 pin export:crossbeam_skiplist::base::Entry::pin
+E crossbeam-skiplist/src/base.rs:1549 remove export:crossbeam_skiplist::base::Entry::remove
+E crossbeam-skiplist/src/base.rs:1567 clone trait-impl:Clone::clone for Entry
+E crossbeam-skiplist/src/base.rs:1581 fmt trait-impl:Debug::fmt for Entry
+E crossbeam-skiplist/src/base.rs:1594 move_next export:crossbeam_skiplist::base::Entry::move_next
+E crossbeam-skiplist/src/base.rs:1605 next export:crossbeam_skiplist::base::Entry::next
+E crossbeam-skiplist/src/base.rs:1619 move_prev export:crossbeam_skiplist::base::Entry::move_prev
+E crossbeam-skiplist/src/base.rs:1630 prev export:crossbeam_skiplist::base::Entry::prev
+E crossbeam-skiplist/src/base.rs:1653 is_removed export:crossbeam_skiplist::base::RefEntry::is_removed
+E crossbeam-skiplist/src/base.rs:1658 key export:crossbeam_skiplist::base::RefEntry::key
+E crossbeam-skiplist/src/base.rs:1663 value export:crossbeam_skiplist::base::RefEntry::value
+E crossbeam-skiplist/src/base.rs:1668 skiplist export:crossbeam_skiplist::base::RefEntry::skiplist
+E crossbeam-skiplist/src/base.rs:1673 release export:crossbeam_skiplist::base::RefEntry::release
+E crossbeam-skiplist/src/base.rs:1680 release_with_pin export:crossbeam_skiplist::base::RefEntry::release_with_pin
+E crossbeam-skiplist/src/base.rs:1713 remove export:crossbeam_skiplist::base::RefEntry::remove
+E crossbeam-skiplist/src/base.rs:1733 clone trait-impl:Clone::clone for RefEntry
+E crossbeam-skiplist/src/base.rs:1750 fmt trait-impl:Debug::fmt for RefEntry
+E crossbeam-skiplist/src/base.rs:1763 move_next export:crossbeam_skiplist::base::RefEntry::move_next
+E crossbeam-skiplist/src/base.rs:1774 next export:crossbeam_skiplist::base::RefEntry::next
+E crossbeam-skiplist/src/base.rs:1790 move_prev export:crossbeam_skiplist::base::RefEntry::move_prev
+E crossbeam-skiplist/src/base.rs:1801 prev export:crossbeam_skiplist::base::RefEntry::prev
+E crossbeam-skiplist/src/base.rs:1831 next trait-impl:Iterator::next for Iter
+E crossbeam-skiplist/src/base.rs:1859 next_back trait-impl:DoubleEndedIterator::next_back for Iter
+E crossbeam-skiplist/src/base.rs:1887 fmt trait-impl:Debug::fmt for Iter
+E crossbeam-skiplist/src/base.rs:1907 fmt trait-impl:Debug::fmt for RefIter
+E crossbeam-skiplist/src/base.rs:1926 next export:crossbeam_skiplist::base::RefIter::next
+E crossbeam-skiplist/src/base.rs:1955 next_back export:crossbeam_skiplist::base::RefIter::next_back
+E crossbeam-skiplist/src/base.rs:1986 drop_impl export:crossbeam_skiplist::base::RefIter::drop_impl
+E crossbeam-skiplist/src/base.rs:2020 next trait-impl:Iterator::next for Range
+E crossbeam-skiplist/src/base.rs:2061 next_back trait-impl:DoubleEndedIterator::next_back for Range
+E crossbeam-skiplist/src/base.rs:2104 fmt trait-impl:Debug::fmt for Range
+E crossbeam-skiplist/src/base.rs:2155 fmt trait-impl:Debug::fmt for RefRange
+E crossbeam-skiplist/src/base.rs:2171 next export:crossbeam_skiplist::base::RefRange::next
+E crossbeam-skiplist/src/base.rs:2219 next_back export:crossbeam_skiplist::base::RefRange::next_back
+E crossbeam-skiplist/src/base.rs:2267 drop_impl export:crossbeam_skiplist::base::RefRange::drop_impl
+E crossbeam-skiplist/src/base.rs:2287 drop trait-impl:Drop::drop for IntoIter
+E crossbeam-skiplist/src/base.rs:2311 next trait-impl:Iterator::next for IntoIter
+E crossbeam-skiplist/src/base.rs:2348 fmt trait-impl:Debug::fmt for IntoIter
+E crossbeam-skiplist/src/comparator.rs:50 equivalent export:crossbeam_skiplist::comparator::Equivalator::equivalent
+E crossbeam-skiplist/src/comparator.rs:68 compare export:crossbeam_skiplist::comparator::Comparator::compare
+E crossbeam-skiplist/src/equivalent.rs:20 equivalent export:crossbeam_skiplist::equivalent::Equivalent::equivalent
+E crossbeam-skiplist/src/equivalent.rs:42 compare export:crossbeam_skiplist::equivalent::Comparable::compare
+E crossbeam-skiplist/src/map.rs:42 new export:crossbeam_skiplist::map::SkipMap::new
+E crossbeam-skiplist/src/map.rs:59 with_comparator export:crossbeam_skiplist::map::SkipMap::with_comparator
+E crossbeam-skiplist/src/map.rs:77 is_empty export:crossbeam_skiplist::map::SkipMap::is_empty
+E crossbeam-skiplist/src/map.rs:100 len export:crossbeam_skiplist::map::SkipMap::len
+E crossbeam-skiplist/src/map.rs:124 front export:crossbeam_skiplist::map::SkipMap::front
+E crossbeam-skiplist/src/map.rs:144 back export:crossbeam_skiplist::map::SkipMap::back
+E crossbeam-skiplist/src/map.rs:166 get_or_insert export:crossbeam_skiplist::map::SkipMap::get_or_insert
+E crossbeam-skiplist/src/map.rs:194 get_or_insert_with export:crossbeam_skiplist::map::SkipMap::get_or_insert_with
+E crossbeam-skiplist/src/map.rs:224 iter export:crossbeam_skiplist::map::SkipMap::iter
+E crossbeam-skiplist/src/map.rs:247 contains_key export:crossbeam_skiplist::map::SkipMap::contains_key
+E crossbeam-skiplist/src/map.rs:271 get export:crossbeam_skiplist::map::SkipMap::get
+E crossbeam-skiplist/src/map.rs:306 lower_bound export:crossbeam_skiplist::map::SkipMap::lower_bound
+E crossbeam-skiplist/src/map.rs:338 upper_bound export:crossbeam_skiplist::map::SkipMap::upper_bound
+E crossbeam-skiplist/src/map.rs:368 range export:crossbeam_skiplist::map::SkipMap::range
+E crossbeam-skiplist/src/map.rs:403 insert export:crossbeam_skiplist::map::SkipMap::insert
+E crossbeam-skiplist/src/map.rs:430 compare_insert export:crossbeam_skiplist::map::SkipMap::compare_insert
+E crossbeam-skiplist/src/map.rs:456 remove export:crossbeam_skiplist::map::SkipMap::remove
+E crossbeam-skiplist/src/map.rs:487 pop_front export:crossbeam_skiplist::map::SkipMap::pop_front
+E crossbeam-skiplist/src/map.rs:514 pop_back export:crossbeam_skiplist::map::SkipMap::pop_back
+E crossbeam-skiplist/src/map.rs:532 clear export:crossbeam_skiplist::map::SkipMap::clear
+E crossbeam-skiplist/src/map.rs:542 default trait-impl:Default::default for SkipMap
+E crossbeam-skiplist/src/map.rs:552 fmt trait-impl:Debug::fmt for SkipMap
+E crossbeam-skiplist/src/map.rs:561 into_iter trait-impl:IntoIterator::into_iter for SkipMap
+E crossbeam-skiplist/src/map.rs:575 into_iter trait-impl:IntoIterator::into_iter
+E crossbeam-skiplist/src/map.rs:584 from_iter trait-impl:FromIterator::from_iter for SkipMap
+E crossbeam-skiplist/src/map.rs:609 key export:crossbeam_skiplist::map::Entry::key
+E crossbeam-skiplist/src/map.rs:614 value export:crossbeam_skiplist::map::Entry::value
+E crossbeam-skiplist/src/map.rs:619 is_removed export:crossbeam_skiplist::map::Entry::is_removed
+E crossbeam-skiplist/src/map.rs:625 drop trait-impl:Drop::drop for Entry
+E crossbeam-skiplist/src/map.rs:637 move_next export:crossbeam_skiplist::map::Entry::move_next
+E crossbeam-skiplist/src/map.rs:643 move_prev export:crossbeam_skiplist::map::Entry::move_prev
+E crossbeam-skiplist/src/map.rs:649 next export:crossbeam_skiplist::map::Entry::next
+E crossbeam-skiplist/src/map.rs:655 prev export:crossbeam_skiplist::map::Entry::prev
+E crossbeam-skiplist/src/map.rs:670 remove export:crossbeam_skiplist::map::Entry::remove
+E crossbeam-skiplist/src/map.rs:677 clone trait-impl:Clone::clone for Entry
+E crossbeam-skiplist/src/map.rs:689 fmt trait-impl:Debug::fmt for Entry
+E crossbeam-skiplist/src/map.rs:705 next trait-impl:Iterator::next for IntoIter
+E crossbeam-skiplist/src/map.rs:711 fmt trait-impl:Debug::fmt for IntoIter
+E crossbeam-skiplist/src/map.rs:727 next trait-impl:Iterator::next for Iter
+E crossbeam-skiplist/src/map.rs:737 next_back trait-impl:DoubleEndedIterator::next_back for Iter
+E crossbeam-skiplist/src/map.rs:744 fmt trait-impl:Debug::fmt for Iter
+E crossbeam-skiplist/src/map.rs:750 drop trait-impl:Drop::drop for Iter
+E crossbeam-skiplist/src/map.rs:774 next trait-impl:Iterator::next for Range
+E crossbeam-skiplist/src/map.rs:786 next_back trait-impl:DoubleEndedIterator::next_back for Range
+E crossbeam-skiplist/src/map.rs:800 fmt trait-impl:Debug::fmt for Range
+E crossbeam-skiplist/src/map.rs:815 drop trait-impl:Drop::drop for Range
+E crossbeam-skiplist/src/set.rs:38 new export:crossbeam_skiplist::set::SkipSet::new
+E crossbeam-skiplist/src/set.rs:55 with_comparator export:crossbeam_skiplist::set::SkipSet::with_comparator
+E crossbeam-skiplist/src/set.rs:74 is_empty export:crossbeam_skiplist::set::SkipSet::is_empty
+E crossbeam-skiplist/src/set.rs:94 len export:crossbeam_skiplist::set::SkipSet::len
+E crossbeam-skiplist/src/set.rs:116 front export:crossbeam_skiplist::set::SkipSet::front
+E crossbeam-skiplist/src/set.rs:133 back export:crossbeam_skiplist::set::SkipSet::back
+E crossbeam-skiplist/src/set.rs:148 contains export:crossbeam_skiplist::set::SkipSet::contains
+E crossbeam-skiplist/src/set.rs:167 get export:crossbeam_skiplist::set::SkipSet::get
+E crossbeam-skiplist/src/set.rs:199 lower_bound export:crossbeam_skiplist::set::SkipSet::lower_bound
+E crossbeam-skiplist/src/set.rs:228 upper_bound export:crossbeam_skiplist::set::SkipSet::upper_bound
+E crossbeam-skiplist/src/set.rs:247 get_or_insert export:crossbeam_skiplist::set::SkipSet::get_or_insert
+E crossbeam-skiplist/src/set.rs:269 iter export:crossbeam_skiplist::set::SkipSet::iter
+E crossbeam-skiplist/src/set.rs:292 range export:crossbeam_skiplist::set::SkipSet::range
+E crossbeam-skiplist/src/set.rs:323 insert export:crossbeam_skiplist::set::SkipSet::insert
+E crossbeam-skiplist/src/set.rs:342 remove export:crossbeam_skiplist::set::SkipSet::remove
+E crossbeam-skiplist/src/set.rs:371 pop_front export:crossbeam_skiplist::set::SkipSet::pop_front
+E crossbeam-skiplist/src/set.rs:396 pop_back export:crossbeam_skiplist::set::SkipSet::pop_back
+E crossbeam-skiplist/src/set.rs:414 clear export:crossbeam_skiplist::set::SkipSet::clear
+E crossbeam-skiplist/src/set.rs:423 default trait-impl:Default::default for SkipSet
+E crossbeam-skiplist/src/set.rs:433 fmt trait-impl:Debug::fmt for SkipSet
+E crossbeam-skiplist/src/set.rs:442 into_iter trait-impl:IntoIterator::into_iter for SkipSet
+E crossbeam-skiplist/src/set.rs:456 into_iter trait-impl:IntoIterator::into_iter
+E crossbeam-skiplist/src/set.rs:465 from_iter trait-impl:FromIterator::from_iter for SkipSet
+E crossbeam-skiplist/src/set.rs:488 value export:crossbeam_skiplist::set::Entry::value
+E crossbeam-skiplist/src/set.rs:493 is_removed export:crossbeam_skiplist::set::Entry::is_removed
+E crossbeam-skiplist/src/set.rs:503 move_next export:crossbeam_skiplist::set::Entry::move_next
+E crossbeam-skiplist/src/set.rs:508 move_prev export:crossbeam_skiplist::set::Entry::move_prev
+E crossbeam-skiplist/src/set.rs:513 next export:crossbeam_skiplist::set::Entry::next
+E crossbeam-skiplist/src/set.rs:518 prev export:crossbeam_skiplist::set::Entry::prev
+E crossbeam-skiplist/src/set.rs:531 remove export:crossbeam_skiplist::set::Entry::remove
+E crossbeam-skiplist/src/set.rs:537 clone trait-impl:Clone::clone for Entry
+E crossbeam-skiplist/src/set.rs:548 fmt trait-impl:Debug::fmt for Entry
+E crossbeam-skiplist/src/set.rs:558 deref trait-impl:Deref::deref for Entry
+E crossbeam-skiplist/src/set.rs:571 next trait-impl:Iterator::next for IntoIter
+E crossbeam-skiplist/src/set.rs:577 fmt trait-impl:Debug::fmt for IntoIter
+E crossbeam-skiplist/src/set.rs:593 next trait-impl:Iterator::next for Iter
+E crossbeam-skiplist/src/set.rs:602 next_back trait-impl:DoubleEndedIterator::next_back for Iter
+E crossbeam-skiplist/src/set.rs:608 fmt trait-impl:Debug::fmt for Iter
+E crossbeam-skiplist/src/set.rs:631 next trait-impl:Iterator::next for Range
+E crossbeam-skiplist/src/set.rs:642 next_back trait-impl:DoubleEndedIterator::next_back for Range
+E crossbeam-skiplist/src/set.rs:654 fmt trait-impl:Debug::fmt for Range
+E crossbeam-skiplist/tests/base.rs:21 drop trait-impl:Drop::drop for Entry
+E crossbeam-skiplist/tests/base.rs:29 new test:base::new
+E crossbeam-skiplist/tests/base.rs:35 is_empty test:base::is_empty
+E crossbeam-skiplist/tests/base.rs:57 insert test:base::insert
+E crossbeam-skiplist/tests/base.rs:74 remove test:base::remove
+E crossbeam-skiplist/tests/base.rs:110 entry test:base::entry
+E crossbeam-skiplist/tests/base.rs:135 entry_remove test:base::entry_remove
+E crossbeam-skiplist/tests/base.rs:162 entry_reposition test:base::entry_reposition
+E crossbeam-skiplist/tests/base.rs:182 len test:base::len
+E crossbeam-skiplist/tests/base.rs:206 insert_and_remove test:base::insert_and_remove
+E crossbeam-skiplist/tests/base.rs:255 get test:base::get
+E crossbeam-skiplist/tests/base.rs:277 lower_bound test:base::lower_bound
+E crossbeam-skiplist/tests/base.rs:357 upper_bound test:base::upper_bound
+E crossbeam-skiplist/tests/base.rs:437 get_or_insert test:base::get_or_insert
+E crossbeam-skiplist/tests/base.rs:456 get_or_insert_with test:base::get_or_insert_with
+E crossbeam-skiplist/tests/base.rs:475 get_or_insert_with_panic test:base::get_or_insert_with_panic
+E crossbeam-skiplist/tests/base.rs:491 get_or_insert_with_parallel_run test:base::get_or_insert_with_parallel_run
+E crossbeam-skiplist/tests/base.rs:526 get_next_prev test:base::get_next_prev
+E crossbeam-skiplist/tests/base.rs:560 front_and_back test:base::front_and_back
+E crossbeam-skiplist/tests/base.rs:575 iter test:base::iter
+E crossbeam-skiplist/tests/base.rs:600 iter_range test:base::iter_range
+E crossbeam-skiplist/tests/base.rs:822 into_iter test:base::into_iter
+E crossbeam-skiplist/tests/base.rs:844 clear test:base::clear
+E crossbeam-skiplist/tests/base.rs:859 drops test:base::drops
+E crossbeam-skiplist/tests/base.rs:872 drop trait-impl:Drop::drop for Key
+E crossbeam-skiplist/tests/base.rs:880 drop trait-impl:Drop::drop for Value
+E crossbeam-skiplist/tests/base.rs:907 comparable_get test:base::comparable_get
+E crossbeam-skiplist/tests/base.rs:922 partial_cmp trait-impl:PartialOrd::partial_cmp for FooRef
+E crossbeam-skiplist/tests/base.rs:928 cmp trait-impl:Ord::cmp for FooRef
+E crossbeam-skiplist/tests/base.rs:978 remove_race test:base::remove_race
+E crossbeam-skiplist/tests/drop.rs:21 drop trait-impl:Drop::drop for Value
+E crossbeam-skiplist/tests/drop.rs:84 drop_nodes_linked_only_above_level_zero test:drop::drop_nodes_linked_only_above_level_zero
+E crossbeam-skiplist/tests/drop.rs:91 drop_with_forgotten_entries test:drop::drop_with_forgotten_entries
+E crossbeam-skiplist/tests/drop.rs:97 drop_at_clear_batch_boundaries test:drop::drop_at_clear_batch_boundaries
+E crossbeam-skiplist/tests/drop.rs:105 drop_after_partial_tower_panic test:drop::drop_after_partial_tower_panic
+E crossbeam-skiplist/tests/drop.rs:163 drop_after_concurrent_operations test:drop::drop_after_concurrent_operations
+E crossbeam-skiplist/tests/map.rs:12 smoke test:map::smoke
+E crossbeam-skiplist/tests/map.rs:20 is_empty test:map::is_empty
+E crossbeam-skiplist/tests/map.rs:41 insert test:map::insert
+E crossbeam-skiplist/tests/map.rs:57 compare_and_insert test:map::compare_and_insert
+E crossbeam-skiplist/tests/map.rs:85 compare_insert_with_absent_key test:map::compare_insert_with_absent_key
+E crossbeam-skiplist/tests/map.rs:99 remove test:map::remove
+E crossbeam-skiplist/tests/map.rs:135 concurrent_insert test:map::concurrent_insert
+E crossbeam-skiplist/tests/map.rs:154 concurrent_compare_and_insert test:map::concurrent_compare_and_insert
+E crossbeam-skiplist/tests/map.rs:174 concurrent_remove test:map::concurrent_remove
+E crossbeam-skiplist/tests/map.rs:193 next_memory_leak test:map::next_memory_leak
+E crossbeam-skiplist/tests/map.rs:204 next_back_memory_leak test:map::next_back_memory_leak
+E crossbeam-skiplist/tests/map.rs:216 range_next_memory_leak test:map::range_next_memory_leak
+E crossbeam-skiplist/tests/map.rs:227 entry test:map::entry
+E crossbeam-skiplist/tests/map.rs:251 ordered_iter test:map::ordered_iter
+E crossbeam-skiplist/tests/map.rs:278 ordered_range test:map::ordered_range
+E crossbeam-skiplist/tests/map.rs:304 entry_remove test:map::entry_remove
+E crossbeam-skiplist/tests/map.rs:330 entry_reposition test:map::entry_reposition
+E crossbeam-skiplist/tests/map.rs:349 len test:map::len
+E crossbeam-skiplist/tests/map.rs:372 insert_and_remove test:map::insert_and_remove
+E crossbeam-skiplist/tests/map.rs:420 get test:map::get
+E crossbeam-skiplist/tests/map.rs:441 lower_bound test:map::lower_bound
+E crossbeam-skiplist/tests/map.rs:475 upper_bound test:map::upper_bound
+E crossbeam-skiplist/tests/map.rs:509 get_or_insert test:map::get_or_insert
+E crossbeam-skiplist/tests/map.rs:527 get_or_insert_with test:map::get_or_insert_with
+E crossbeam-skiplist/tests/map.rs:545 get_or_insert_with_panic test:map::get_or_insert_with_panic
+E crossbeam-skiplist/tests/map.rs:559 get_or_insert_with_parallel_run test:map::get_or_insert_with_parallel_run
+E crossbeam-skiplist/tests/map.rs:588 get_next_prev test:map::get_next_prev
+E crossbeam-skiplist/tests/map.rs:621 front_and_back test:map::front_and_back
+E crossbeam-skiplist/tests/map.rs:635 iter test:map::iter
+E crossbeam-skiplist/tests/map.rs:659 iter_range test:map::iter_range
+E crossbeam-skiplist/tests/map.rs:888 iter_range2 test:map::iter_range2
+E crossbeam-skiplist/tests/map.rs:895 into_iter test:map::into_iter
+E crossbeam-skiplist/tests/map.rs:916 clear test:map::clear
+E crossbeam-skiplist/tests/map.rs:931 concurrent_insert_get_same_key test:map::concurrent_insert_get_same_key
+E crossbeam-skiplist/tests/map.rs:951 issue_1178 test:map::issue_1178
+E crossbeam-skiplist/tests/map.rs:968 comparator test:map::comparator
+E crossbeam-skiplist/tests/set.rs:11 smoke test:set::smoke
+E crossbeam-skiplist/tests/set.rs:19 is_empty test:set::is_empty
+E crossbeam-skiplist/tests/set.rs:40 insert test:set::insert
+E crossbeam-skiplist/tests/set.rs:56 remove test:set::remove
+E crossbeam-skiplist/tests/set.rs:92 concurrent_insert test:set::concurrent_insert
+E crossbeam-skiplist/tests/set.rs:112 concurrent_remove test:set::concurrent_remove
+E crossbeam-skiplist/tests/set.rs:131 entry test:set::entry
+E crossbeam-skiplist/tests/set.rs:155 entry_remove test:set::entry_remove
+E crossbeam-skiplist/tests/set.rs:181 entry_reposition test:set::entry_reposition
+E crossbeam-skiplist/tests/set.rs:200 len test:set::len
+E crossbeam-skiplist/tests/set.rs:223 insert_and_remove test:set::insert_and_remove
+E crossbeam-skiplist/tests/set.rs:271 get test:set::get
+E crossbeam-skiplist/tests/set.rs:292 lower_bound test:set::lower_bound
+E crossbeam-skiplist/tests/set.rs:326 upper_bound test:set::upper_bound
+E crossbeam-skiplist/tests/set.rs:360 get_or_insert test:set::get_or_insert
+E crossbeam-skiplist/tests/set.rs:378 get_next_prev test:set::get_next_prev
+E crossbeam-skiplist/tests/set.rs:411 front_and_back test:set::front_and_back
+E crossbeam-skiplist/tests/set.rs:425 iter test:set::iter
+E crossbeam-skiplist/tests/set.rs:449 iter_range test:set::iter_range
+E crossbeam-skiplist/tests/set.rs:671 iter_range2 test:set::iter_range2
+E crossbeam-skiplist/tests/set.rs:678 into_iter test:set::into_iter
+E crossbeam-skiplist/tests/set.rs:688 clear test:set::clear
+E crossbeam-skiplist/tests/set.rs:703 concurrent_insert_get_same_key test:set::concurrent_insert_get_same_key
+E crossbeam-skiplist/tests/set.rs:722 comparator test:set::comparator
+E crossbeam-skiplist/tests/set.rs:755 eq trait-impl:PartialEq::eq for OrderedF32
+E crossbeam-skiplist/tests/set.rs:763 partial_cmp trait-impl:PartialOrd::partial_cmp for OrderedF32
+E crossbeam-skiplist/tests/set.rs:769 cmp trait-impl:Ord::cmp for OrderedF32
+E crossbeam-utils/benches/atomic_cell.rs:10 load_u8 bench:atomic_cell::load_u8
+E crossbeam-utils/benches/atomic_cell.rs:18 store_u8 bench:atomic_cell::store_u8
+E crossbeam-utils/benches/atomic_cell.rs:24 fetch_add_u8 bench:atomic_cell::fetch_add_u8
+E crossbeam-utils/benches/atomic_cell.rs:30 compare_exchange_u8 bench:atomic_cell::compare_exchange_u8
+E crossbeam-utils/benches/atomic_cell.rs:40 concurrent_load_u8 bench:atomic_cell::concurrent_load_u8
+E crossbeam-utils/benches/atomic_cell.rs:86 load_usize bench:atomic_cell::load_usize
+E crossbeam-utils/benches/atomic_cell.rs:94 store_usize bench:atomic_cell::store_usize
+E crossbeam-utils/benches/atomic_cell.rs:100 fetch_add_usize bench:atomic_cell::fetch_add_usize
+E crossbeam-utils/benches/atomic_cell.rs:106 compare_exchange_usize bench:atomic_cell::compare_exchange_usize
+E crossbeam-utils/benches/atomic_cell.rs:116 concurrent_load_usize bench:atomic_cell::concurrent_load_usize
+E crossbeam-utils/build.rs:5 main main:build_script_build main
+E crossbeam-utils/src/atomic/atomic_cell.rs:66 new export:crossbeam_utils::atomic::AtomicCell::new
+E crossbeam-utils/src/atomic/atomic_cell.rs:87 into_inner export:crossbeam_utils::atomic::AtomicCell::into_inner
+E crossbeam-utils/src/atomic/atomic_cell.rs:128 is_lock_free export:crossbeam_utils::atomic::AtomicCell::is_lock_free
+E crossbeam-utils/src/atomic/atomic_cell.rs:145 store export:crossbeam_utils::atomic::AtomicCell::store
+E crossbeam-utils/src/atomic/atomic_cell.rs:168 swap export:crossbeam_utils::atomic::AtomicCell::swap
+E crossbeam-utils/src/atomic/atomic_cell.rs:184 as_ptr export:crossbeam_utils::atomic::AtomicCell::as_ptr
+E crossbeam-utils/src/atomic/atomic_cell.rs:203 take export:crossbeam_utils::atomic::AtomicCell::take
+E crossbeam-utils/src/atomic/atomic_cell.rs:220 load export:crossbeam_utils::atomic::AtomicCell::load
+E crossbeam-utils/src/atomic/atomic_cell.rs:244 compare_exchange export:crossbeam_utils::atomic::AtomicCell::compare_exchange
+E crossbeam-utils/src/atomic/atomic_cell.rs:268 fetch_update export:crossbeam_utils::atomic::AtomicCell::fetch_update
+E crossbeam-utils/src/atomic/atomic_cell.rs:286 drop trait-impl:Drop::drop for AtomicCell
+E crossbeam-utils/src/atomic/atomic_cell.rs:748 fetch_and export:crossbeam_utils::atomic::AtomicCell::fetch_and
+E crossbeam-utils/src/atomic/atomic_cell.rs:791 fetch_nand export:crossbeam_utils::atomic::AtomicCell::fetch_nand
+E crossbeam-utils/src/atomic/atomic_cell.rs:831 fetch_or export:crossbeam_utils::atomic::AtomicCell::fetch_or
+E crossbeam-utils/src/atomic/atomic_cell.rs:871 fetch_xor export:crossbeam_utils::atomic::AtomicCell::fetch_xor
+E crossbeam-utils/src/atomic/atomic_cell.rs:897 default trait-impl:Default::default for AtomicCell
+E crossbeam-utils/src/atomic/atomic_cell.rs:904 from trait-impl:From::from for AtomicCell
+E crossbeam-utils/src/atomic/atomic_cell.rs:910 fmt trait-impl:Debug::fmt for AtomicCell
+E crossbeam-utils/src/atomic/consume.rs:26 load_consume export:crossbeam_utils::atomic::AtomicConsume::load_consume
+E crossbeam-utils/src/atomic/seq_lock.rs:87 drop trait-impl:Drop::drop for SeqLockWriteGuard
+E crossbeam-utils/src/atomic/seq_lock.rs:100 test_abort test:crossbeam_utils::atomic::seq_lock::tests::test_abort
+E crossbeam-utils/src/backoff.rs:95 new export:crossbeam_utils::Backoff::new
+E crossbeam-utils/src/backoff.rs:110 reset export:crossbeam_utils::Backoff::reset
+E crossbeam-utils/src/backoff.rs:146 spin export:crossbeam_utils::Backoff::spin
+E crossbeam-utils/src/backoff.rs:207 snooze export:crossbeam_utils::Backoff::snooze
+E crossbeam-utils/src/backoff.rs:271 is_completed export:crossbeam_utils::Backoff::is_completed
+E crossbeam-utils/src/backoff.rs:277 fmt trait-impl:Debug::fmt for Backoff
+E crossbeam-utils/src/backoff.rs:286 default trait-impl:Default::default for Backoff
+E crossbeam-utils/src/cache_padded.rs:173 new export:crossbeam_utils::CachePadded::new
+E crossbeam-utils/src/cache_padded.rs:188 into_inner export:crossbeam_utils::CachePadded::into_inner
+E crossbeam-utils/src/cache_padded.rs:196 deref trait-impl:Deref::deref for CachePadded
+E crossbeam-utils/src/cache_padded.rs:202 deref_mut trait-impl:DerefMut::deref_mut for CachePadded
+E crossbeam-utils/src/cache_padded.rs:208 fmt trait-impl:Debug::fmt for CachePadded
+E crossbeam-utils/src/cache_padded.rs:216 from trait-impl:From::from for CachePadded
+E crossbeam-utils/src/cache_padded.rs:222 fmt trait-impl:Display::fmt for CachePadded
+E crossbeam-utils/src/sync/once_lock.rs:81 drop trait-impl:Drop::drop for OnceLock
+E crossbeam-utils/src/sync/parker.rs:64 default trait-impl:Default::default for Parker
+E crossbeam-utils/src/sync/parker.rs:89 new export:crossbeam_utils::sync::Parker::new
+E crossbeam-utils/src/sync/parker.rs:109 park export:crossbeam_utils::sync::Parker::park
+E crossbeam-utils/src/sync/parker.rs:126 park_timeout export:crossbeam_utils::sync::Parker::park_timeout
+E crossbeam-utils/src/sync/parker.rs:150 park_deadline export:crossbeam_utils::sync::Parker::park_deadline
+E crossbeam-utils/src/sync/parker.rs:174 unparker export:crossbeam_utils::sync::Parker::unparker
+E crossbeam-utils/src/sync/parker.rs:189 into_raw export:crossbeam_utils::sync::Parker::into_raw
+E crossbeam-utils/src/sync/parker.rs:208 from_raw export:crossbeam_utils::sync::Parker::from_raw
+E crossbeam-utils/src/sync/parker.rs:217 fmt trait-impl:Debug::fmt for Parker
+E crossbeam-utils/src/sync/parker.rs:259 unpark export:crossbeam_utils::sync::Unparker::unpark
+E crossbeam-utils/src/sync/parker.rs:275 into_raw export:crossbeam_utils::sync::Unparker::into_raw
+E crossbeam-utils/src/sync/parker.rs:296 from_raw export:crossbeam_utils::sync::Unparker::from_raw
+E crossbeam-utils/src/sync/parker.rs:304 fmt trait-impl:Debug::fmt for Unparker
+E crossbeam-utils/src/sync/parker.rs:310 clone trait-impl:Clone::clone for Unparker
+E crossbeam-utils/src/sync/sharded_lock.rs:106 new export:crossbeam_utils::sync::ShardedLock::new
+E crossbeam-utils/src/sync/sharded_lock.rs:139 into_inner export:crossbeam_utils::sync::ShardedLock::into_inner
+E crossbeam-utils/src/sync/sharded_lock.rs:173 is_poisoned export:crossbeam_utils::sync::ShardedLock::is_poisoned
+E crossbeam-utils/src/sync/sharded_lock.rs:195 get_mut export:crossbeam_utils::sync::ShardedLock::get_mut
+E crossbeam-utils/src/sync/sharded_lock.rs:230 try_read export:crossbeam_utils::sync::ShardedLock::try_read
+E crossbeam-utils/src/sync/sharded_lock.rs:290 read export:crossbeam_utils::sync::ShardedLock::read
+E crossbeam-utils/src/sync/sharded_lock.rs:334 try_write export:crossbeam_utils::sync::ShardedLock::try_write
+E crossbeam-utils/src/sync/sharded_lock.rs:413 write export:crossbeam_utils::sync::ShardedLock::write
+E crossbeam-utils/src/sync/sharded_lock.rs:450 fmt trait-impl:Debug::fmt for ShardedLock
+E crossbeam-utils/src/sync/sharded_lock.rs:463 fmt trait-impl:Debug::fmt for LockedPlaceholder
+E crossbeam-utils/src/sync/sharded_lock.rs:476 default trait-impl:Default::default for ShardedLock
+E crossbeam-utils/src/sync/sharded_lock.rs:482 from trait-impl:From::from for ShardedLock
+E crossbeam-utils/src/sync/sharded_lock.rs:500 deref trait-impl:Deref::deref for ShardedLockReadGuard
+E crossbeam-utils/src/sync/sharded_lock.rs:506 fmt trait-impl:Debug::fmt for ShardedLockReadGuard
+E crossbeam-utils/src/sync/sharded_lock.rs:512 fmt trait-impl:Display::fmt for ShardedLockReadGuard
+E crossbeam-utils/src/sync/sharded_lock.rs:527 drop trait-impl:Drop::drop for ShardedLockWriteGuard
+E crossbeam-utils/src/sync/sharded_lock.rs:540 fmt trait-impl:Debug::fmt for ShardedLockWriteGuard
+E crossbeam-utils/src/sync/sharded_lock.rs:546 fmt trait-impl:Display::fmt for ShardedLockWriteGuard
+E crossbeam-utils/src/sync/sharded_lock.rs:554 deref trait-impl:Deref::deref for ShardedLockWriteGuard
+E crossbeam-utils/src/sync/sharded_lock.rs:560 deref_mut trait-impl:DerefMut::deref_mut for ShardedLockWriteGuard
+E crossbeam-utils/src/sync/sharded_lock.rs:610 drop trait-impl:Drop::drop for Registration
+E crossbeam-utils/src/sync/wait_group.rs:62 default trait-impl:Default::default for WaitGroup
+E crossbeam-utils/src/sync/wait_group.rs:83 new export:crossbeam_utils::sync::WaitGroup::new
+E crossbeam-utils/src/sync/wait_group.rs:110 wait export:crossbeam_utils::sync::WaitGroup::wait
+E crossbeam-utils/src/sync/wait_group.rs:135 drop trait-impl:Drop::drop for WaitGroup
+E crossbeam-utils/src/sync/wait_group.rs:145 clone trait-impl:Clone::clone for WaitGroup
+E crossbeam-utils/src/sync/wait_group.rs:154 fmt trait-impl:Debug::fmt for WaitGroup
+E crossbeam-utils/src/thread.rs:146 scope export:crossbeam_utils::thread::scope
+E crossbeam-utils/src/thread.rs:152 drop trait-impl:Drop::drop for AbortOnPanic
+E crossbeam-utils/src/thread.rs:258 spawn export:crossbeam_utils::thread::Scope::spawn
+E crossbeam-utils/src/thread.rs:282 builder export:crossbeam_utils::thread::Scope::builder
+E crossbeam-utils/src/thread.rs:291 fmt trait-impl:Debug::fmt for Scope
+E crossbeam-utils/src/thread.rs:357 name export:crossbeam_utils::thread::ScopedThreadBuilder::name
+E crossbeam-utils/src/thread.rs:382 stack_size export:crossbeam_utils::thread::ScopedThreadBuilder::stack_size
+E crossbeam-utils/src/thread.rs:424 spawn export:crossbeam_utils::thread::ScopedThreadBuilder::spawn
+E crossbeam-utils/src/thread.rs:533 join export:crossbeam_utils::thread::ScopedJoinHandle::join
+E crossbeam-utils/src/thread.rs:556 thread export:crossbeam_utils::thread::ScopedJoinHandle::thread
+E crossbeam-utils/src/thread.rs:577 as_pthread_t export:crossbeam_utils::thread::unix::JoinHandleExt::as_pthread_t
+E crossbeam-utils/src/thread.rs:584 into_pthread_t export:crossbeam_utils::thread::unix::JoinHandleExt::into_pthread_t
+E crossbeam-utils/src/thread.rs:624 fmt trait-impl:Debug::fmt for ScopedJoinHandle
+E crossbeam-utils/tests/atomic_cell.rs:21 is_lock_free test:atomic_cell::is_lock_free
+E crossbeam-utils/tests/atomic_cell.rs:77 drops_unit test:atomic_cell::drops_unit
+E crossbeam-utils/tests/atomic_cell.rs:92 drop trait-impl:Drop::drop for Foo
+E crossbeam-utils/tests/atomic_cell.rs:98 default trait-impl:Default::default for Foo
+E crossbeam-utils/tests/atomic_cell.rs:119 drops_u8 test:atomic_cell::drops_u8
+E crossbeam-utils/tests/atomic_cell.rs:134 drop trait-impl:Drop::drop for Foo
+E crossbeam-utils/tests/atomic_cell.rs:140 default trait-impl:Default::default for Foo
+E crossbeam-utils/tests/atomic_cell.rs:165 drops_usize test:atomic_cell::drops_usize
+E crossbeam-utils/tests/atomic_cell.rs:180 drop trait-impl:Drop::drop for Foo
+E crossbeam-utils/tests/atomic_cell.rs:186 default trait-impl:Default::default for Foo
+E crossbeam-utils/tests/atomic_cell.rs:211 modular_u8 test:atomic_cell::modular_u8
+E crossbeam-utils/tests/atomic_cell.rs:216 eq trait-impl:PartialEq::eq for Foo
+E crossbeam-utils/tests/atomic_cell.rs:235 modular_usize test:atomic_cell::modular_usize
+E crossbeam-utils/tests/atomic_cell.rs:240 eq trait-impl:PartialEq::eq for Foo
+E crossbeam-utils/tests/atomic_cell.rs:259 garbage_padding test:atomic_cell::garbage_padding
+E crossbeam-utils/tests/atomic_cell.rs:276 const_atomic_cell test:atomic_cell::const_atomic_cell
+E crossbeam-utils/tests/atomic_cell.rs:342 issue_748 test:atomic_cell::issue_748
+E crossbeam-utils/tests/atomic_cell.rs:362 issue_833 test:atomic_cell::issue_833
+E crossbeam-utils/tests/cache_padded.rs:6 default test:cache_padded::default
+E crossbeam-utils/tests/cache_padded.rs:12 store_u64 test:cache_padded::store_u64
+E crossbeam-utils/tests/cache_padded.rs:18 store_pair test:cache_padded::store_pair
+E crossbeam-utils/tests/cache_padded.rs:25 distance test:cache_padded::distance
+E crossbeam-utils/tests/cache_padded.rs:35 different_sizes test:cache_padded::different_sizes
+E crossbeam-utils/tests/cache_padded.rs:51 large test:cache_padded::large
+E crossbeam-utils/tests/cache_padded.rs:58 debug test:cache_padded::debug
+E crossbeam-utils/tests/cache_padded.rs:66 drops test:cache_padded::drops
+E crossbeam-utils/tests/cache_padded.rs:72 drop trait-impl:Drop::drop for Foo
+E crossbeam-utils/tests/cache_padded.rs:89 clone test:cache_padded::clone
+E crossbeam-utils/tests/cache_padded.rs:96 runs_custom_clone test:cache_padded::runs_custom_clone
+E crossbeam-utils/tests/cache_padded.rs:102 clone trait-impl:Clone::clone for Foo
+E crossbeam-utils/tests/parker.rs:9 park_timeout_unpark_before test:parker::park_timeout_unpark_before
+E crossbeam-utils/tests/parker.rs:21 park_timeout_unpark_not_called test:parker::park_timeout_unpark_not_called
+E crossbeam-utils/tests/parker.rs:32 park_timeout_unpark_called_other_thread test:parker::park_timeout_unpark_called_other_thread
+E crossbeam-utils/tests/sharded_lock.rs:17 smoke test:sharded_lock::smoke
+E crossbeam-utils/tests/sharded_lock.rs:26 frob test:sharded_lock::frob
+E crossbeam-utils/tests/sharded_lock.rs:53 arc_poison_wr test:sharded_lock::arc_poison_wr
+E crossbeam-utils/tests/sharded_lock.rs:65 arc_poison_ww test:sharded_lock::arc_poison_ww
+E crossbeam-utils/tests/sharded_lock.rs:79 arc_no_poison_rr test:sharded_lock::arc_no_poison_rr
+E crossbeam-utils/tests/sharded_lock.rs:91 arc_no_poison_sl test:sharded_lock::arc_no_poison_sl
+E crossbeam-utils/tests/sharded_lock.rs:104 arc test:sharded_lock::arc
+E crossbeam-utils/tests/sharded_lock.rs:142 arc_access_in_unwind test:sharded_lock::arc_access_in_unwind
+E crossbeam-utils/tests/sharded_lock.rs:150 drop trait-impl:Drop::drop for Unwinder
+E crossbeam-utils/tests/sharded_lock.rs:164 unsized_type test:sharded_lock::unsized_type
+E crossbeam-utils/tests/sharded_lock.rs:176 try_write test:sharded_lock::try_write
+E crossbeam-utils/tests/sharded_lock.rs:191 test_into_inner test:sharded_lock::test_into_inner
+E crossbeam-utils/tests/sharded_lock.rs:197 test_into_inner_drop test:sharded_lock::test_into_inner_drop
+E crossbeam-utils/tests/sharded_lock.rs:200 drop trait-impl:Drop::drop for Foo
+E crossbeam-utils/tests/sharded_lock.rs:215 test_into_inner_poison test:sharded_lock::test_into_inner_poison
+E crossbeam-utils/tests/sharded_lock.rs:232 test_get_mut test:sharded_lock::test_get_mut
+E crossbeam-utils/tests/sharded_lock.rs:239 test_get_mut_poison test:sharded_lock::test_get_mut_poison
+E crossbeam-utils/tests/sharded_lock.rs:256 forget_guard test:sharded_lock::forget_guard
+E crossbeam-utils/tests/sharded_lock.rs:270 guard_debug test:sharded_lock::guard_debug
+E crossbeam-utils/tests/thread.rs:14 join test:thread::join
+E crossbeam-utils/tests/thread.rs:34 counter test:thread::counter
+E crossbeam-utils/tests/thread.rs:49 counter_builder test:thread::counter_builder
+E crossbeam-utils/tests/thread.rs:69 counter_panic test:thread::counter_panic
+E crossbeam-utils/tests/thread.rs:89 panic_twice test:thread::panic_twice
+E crossbeam-utils/tests/thread.rs:113 panic_many test:thread::panic_many
+E crossbeam-utils/tests/thread.rs:137 nesting test:thread::nesting
+E crossbeam-utils/tests/thread.rs:169 join_nested test:thread::join_nested
+E crossbeam-utils/tests/thread.rs:184 scope_returns_ok test:thread::scope_returns_ok
+E crossbeam-utils/tests/thread.rs:191 as_pthread_t test:thread::as_pthread_t
+E crossbeam-utils/tests/wait_group.rs:8 wait test:wait_group::wait
+E crossbeam-utils/tests/wait_group.rs:37 wait_and_drop test:wait_group::wait_and_drop
+E tests/subcrates.rs:6 channel test:subcrates::channel
+E tests/subcrates.rs:16 deque test:subcrates::deque
+E tests/subcrates.rs:23 epoch test:subcrates::epoch
+E tests/subcrates.rs:28 queue test:subcrates::queue
+E tests/subcrates.rs:35 utils test:subcrates::utils
+TIMING {"queriesMs":33270,"entryMs":51892,"totalMs":85162}
+Done
+# WALL 85.367124696 s  EXIT 0

@@ -1,0 +1,13 @@
+# 2026-12-12T03:16:00Z codemod 2.2.0 target=/home/user/wide/targets/fx/rs-offline-path-features-depfeat commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/rs-offline-path-features-depfeat --param spec=@specs/fx-rs-offline-path-features-depfeat.json --no-interactive --allow-dirty --disable-analytics
+Run 7417e386-7929-44a0-ac25-66e48ad0065f
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (6.0s)
+Q {"id":"q1","api":"def","at":"tool/src/main.rs:3 builder","node":"tool/src/main.rs:3:22 <identifier>","ans":["corelib/src/lib.rs:4:12 kind=external name=corelib/src/lib.rs:4:12 builder export=null | builder"],"ms":2401}
+Q {"id":"q2","api":"def","at":"tool/src/main.rs:4 plain","node":"tool/src/main.rs:4:22 <identifier>","ans":["corelib/src/lib.rs:5:12 kind=external name=corelib/src/lib.rs:5:12 plain export=null | plain"],"ms":0}
+Q {"id":"q3","api":"callers","at":"corelib/src/lib.rs:4 builder","node":"corelib/src/lib.rs:4:12 <identifier>","fn":"corelib/src/lib.rs:4:5 builder","count":1,"ans":["direct main @tool/src/main.rs:2:1 site=tool/src/main.rs:3:14 Config::builder()"],"ms":5074}
+Q {"id":"q4","api":"callers","at":"corelib/src/lib.rs:5 plain","node":"corelib/src/lib.rs:5:12 <identifier>","fn":"corelib/src/lib.rs:5:5 plain","count":1,"ans":["direct main @tool/src/main.rs:2:1 site=tool/src/main.rs:4:14 Config::plain()"],"ms":0}
+TIMING {"queriesMs":6026,"entryMs":0,"totalMs":6026}
+Done
+# WALL 6.099444957 s  EXIT 0

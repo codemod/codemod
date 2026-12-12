@@ -1,0 +1,15 @@
+# 2026-12-12T02:56:56Z codemod 2.2.0 target=/home/user/wide/targets/fx/rs-cfg-default-direct commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/rs-cfg-default-direct --param spec=@specs/fx-rs-cfg-default.json --no-interactive --allow-dirty --disable-analytics
+Run c1340d95-a911-42ad-bea6-7373af9330c7
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (5.9s)
+Q {"id":"q1","api":"def","at":"src/plain.rs:2 helper","node":"src/plain.rs:2:5 <identifier>","ans":["src/plain.rs:5:4 kind=local name=src/plain.rs:5:4 helper export=null | helper"],"ms":2241}
+Q {"id":"q2","api":"def","at":"src/gated.rs:2 helper","node":"src/gated.rs:2:13 <identifier>","ans":["src/gated.rs:6:4 kind=local name=src/gated.rs:6:4 helper export=null | helper"],"ms":2496}
+Q {"id":"q3","api":"uses","at":"src/gated.rs:2 x","node":"src/gated.rs:2:9 <identifier>","ans":["reference/read name=x src/gated.rs:3:5 x"],"ms":2549}
+Q {"id":"q4","api":"callers","at":"src/gated.rs:1 g","node":"src/gated.rs:1:8 <identifier>","fn":"src/gated.rs:1:1 g","count":1,"ans":["direct gated_call @src/lib.rs:10:1 site=src/lib.rs:10:26 gated::g()"],"ms":2}
+Q {"id":"q5","api":"refs","at":"src/gated.rs:6 helper","node":"src/gated.rs:6:4 <identifier>","count":1,"ans":["src/gated.rs:2:13 helper"],"ms":0}
+TIMING {"queriesMs":5906,"entryMs":0,"totalMs":5906}
+Done
+# WALL 5.964627842 s  EXIT 0

@@ -1,0 +1,18 @@
+# 2026-12-12T02:27:42Z codemod 2.2.0 target=/home/user/wide/targets/fx/ts-generic-constraint commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-generic-constraint --param spec=@specs/fx-ts-generic-constraint.json --no-interactive --allow-dirty --disable-analytics
+Run 895eb5a9-e80e-41e2-bf61-89c8359c7e79
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"a.ts:2 check","node":"a.ts:2:3 <property_identifier>","fn":"a.ts:2:3 check","count":2,"ans":["method direct @a.ts:24:8 site=a.ts:25:10 x.check(5)","method aliased @a.ts:28:8 site=a.ts:29:10 x.check(6)"],"ms":4}
+Q {"id":"q2","api":"def","at":"a.ts:9 check","node":"a.ts:9:12 <property_identifier>","ans":[],"ms":0}
+Q {"id":"q3","api":"def","at":"a.ts:13 check","node":"a.ts:13:25 <property_identifier>","ans":[],"ms":0}
+Q {"id":"q4","api":"def","at":"a.ts:17 check","node":"a.ts:17:25 <property_identifier>","ans":[],"ms":0}
+Q {"id":"q5","api":"def","at":"a.ts:21 check","node":"a.ts:21:25 <property_identifier>","ans":[],"ms":1}
+Q {"id":"q6","api":"def","at":"a.ts:25 check","node":"a.ts:25:12 <property_identifier>","ans":["a.ts:2:3 kind=local name=a.ts:2:3 check export=null | check"],"ms":0}
+Q {"id":"q7","api":"def","at":"a.ts:29 check","node":"a.ts:29:12 <property_identifier>","ans":["a.ts:2:3 kind=local name=a.ts:2:3 check export=null | check"],"ms":0}
+Q {"id":"q8","api":"def","at":"a.ts:33 check","node":"a.ts:33:12 <property_identifier>","ans":[],"ms":0}
+Q {"id":"q9","api":"def","at":"a.ts:37 check","node":"a.ts:37:25 <property_identifier>","ans":[],"ms":0}
+TIMING {"queriesMs":54,"entryMs":0,"totalMs":54}
+Done
+# WALL .070778706 s  EXIT 0

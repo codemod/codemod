@@ -1,0 +1,96 @@
+# 2026-12-12T02:53:28Z codemod 2.2.0 target=/home/user/wide/targets/thiserror commit=aa7e8161d55acd7792f4e3d1d9b1b3052134dfaf
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/thiserror --param spec=@specs/thiserror.json --no-interactive --allow-dirty --disable-analytics
+Run 17f9ebfc-398a-4c21-97c8-afcbb61d45b8
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (6.1s)
+Q {"id":"q1","api":"entry","at":"impl/src/lib.rs:40 derive_error","node":"impl/src/lib.rs:40:8 <identifier>","fn":"impl/src/lib.rs:40:1 derive_error","ans":[{"kind":"export","label":"thiserror_impl::derive_error"}],"ms":2744}
+Q {"id":"q10","api":"callers","at":"src/aserror.rs:6 as_dyn_error","node":"src/aserror.rs:6:8 <identifier>","fn":"src/aserror.rs:6:5 as_dyn_error","count":0,"ans":[],"ms":0}
+Q {"id":"q2","api":"callers","at":"impl/src/expand.rs:12 derive","node":"impl/src/expand.rs:12:8 <identifier>","fn":"impl/src/expand.rs:12:1 derive","count":1,"ans":["direct derive_error @impl/src/lib.rs:40:1 site=impl/src/lib.rs:42:5 expand::derive(&input)"],"ms":5276}
+Q {"id":"q3","api":"callees","at":"impl/src/expand.rs:22 try_expand","node":"impl/src/expand.rs:22:4 <identifier>","fn":"impl/src/expand.rs:22:1 try_expand","count":4,"ans":["direct from_syn @impl/src/ast.rs:55:5 site=impl/src/expand.rs:23:17 Input::from_syn(input)","method validate @impl/src/valid.rs:6:5 site=impl/src/expand.rs:24:5 input.validate()","direct impl_struct @impl/src/expand.rs:31:1 site=impl/src/expand.rs:26:33 impl_struct(input)","direct impl_enum @impl/src/expand.rs:222:1 site=impl/src/expand.rs:27:31 impl_enum(input)"],"ms":1}
+Q {"id":"q4","api":"callers","at":"impl/src/expand.rs:567 type_is_option","node":"impl/src/expand.rs:567:4 <identifier>","fn":"impl/src/expand.rs:567:1 type_is_option","count":11,"ans":["direct impl_struct @impl/src/expand.rs:31:1 site=impl/src/expand.rs:51:24 type_is_option(source_field.ty)","direct |backtrace_field| { let request = quote!(request); let backtrace = &ba @impl/src/expand.rs:74:54 site=impl/src/expand.rs:79:37 type_is_option(source_field.ty)","direct |backtrace_field| { let request = quote!(request); let backtrace = &ba @impl/src/expand.rs:74:54 site=impl/src/expand.rs:92:23 type_is_option(backtrace_field.ty)","direct |backtrace_field| { let request = quote!(request); let backtrace = &ba @impl/src/expand.rs:74:54 site=impl/src/expand.rs:108:19 type_is_option(backtrace_field.ty)","direct |variant| { let ident = &variant.ident; if let Some(transparent_attr)  @impl/src/expand.rs:228:46 site=impl/src/expand.rs:248:32 type_is_option(source_field.ty)","direct |variant| { let ident = &variant.ident; match (variant.backtrace_field @impl/src/expand.rs:281:46 site=impl/src/expand.rs:290:45 type_is_option(source_field.ty)","direct |variant| { let ident = &variant.ident; match (variant.backtrace_field @impl/src/expand.rs:281:46 site=impl/src/expand.rs:301:43 type_is_option(backtrace_field.ty)","direct |variant| { let ident = &variant.ident; match (variant.backtrace_field @impl/src/expand.rs:281:46 site=impl/src/expand.rs:329:45 type_is_option(source_field.ty)","direct |variant| { let ident = &variant.ident; match (variant.backtrace_field @impl/src/expand.rs:281:46 site=impl/src/expand.rs:349:35 type_is_option(backtrace_field.ty)","direct from_initializer @impl/src/expand.rs:538:1 site=impl/src/expand.rs:544:26 type_is_option(from_field.ty)","direct |backtrace_field| { let backtrace_member = &backtrace_field.member; if @impl/src/expand.rs:549:41 site=impl/src/expand.rs:551:12 type_is_option(backtrace_field.ty)"],"ms":3}
+Q {"id":"q5","api":"callers","at":"impl/src/fmt.rs:273 take_int","node":"impl/src/fmt.rs:273:4 <identifier>","fn":"impl/src/fmt.rs:273:1 take_int","count":1,"ans":["direct expand_shorthand @impl/src/fmt.rs:16:5 site=impl/src/fmt.rs:57:31 take_int(&mut read)"],"ms":5277}
+Q {"id":"q6","api":"refs","at":"impl/src/prop.rs:88 from_field","node":"impl/src/prop.rs:88:4 <identifier>","count":2,"ans":["impl/src/prop.rs:8:9 from_field","impl/src/prop.rs:55:9 from_field"],"ms":2}
+Q {"id":"q7","api":"callers","at":"impl/src/attr.rs:196 parse_token_expr","node":"impl/src/attr.rs:196:4 <identifier>","fn":"impl/src/attr.rs:196:1 parse_token_expr","count":4,"ans":["direct |input: ParseStream| { let lookahead = input.lookahead1(); let fmt = i @impl/src/attr.rs:130:26 site=impl/src/attr.rs:170:13 parse_token_expr(input, false)","direct parse_token_expr @impl/src/attr.rs:196:1 site=impl/src/attr.rs:289:26 parse_token_expr(&content, true)","direct parse_token_expr @impl/src/attr.rs:196:1 site=impl/src/attr.rs:296:26 parse_token_expr(&content, true)","direct parse_token_expr @impl/src/attr.rs:196:1 site=impl/src/attr.rs:303:26 parse_token_expr(&content, true)"],"ms":5278}
+Q {"id":"q8","api":"def","at":"impl/src/ast.rs:69 get","node":"impl/src/ast.rs:69:31 <identifier>","ans":["impl/src/attr.rs:69:8 kind=external name=impl/src/attr.rs:69:8 get export=null | get"],"ms":2540}
+Q {"id":"q9","api":"uses","at":"impl/src/fmt.rs:274 int_len","node":"impl/src/fmt.rs:274:13 <identifier>","ans":["reference/read name=int_len impl/src/fmt.rs:277:26 int_len","reference/read name=int_len impl/src/fmt.rs:281:37 int_len"],"ms":1}
+▸ entry points
+✓ entry points (6.5s)
+ENTRY {"size":73,"byKind":{"trait-impl":15,"export":1,"test":57},"ms":5940}
+E impl/src/ast.rs:175 fmt trait-impl:Display::fmt for ContainerKind
+E impl/src/lib.rs:40 derive_error export:thiserror_impl::derive_error
+E impl/src/unraw.rs:38 fmt trait-impl:Display::fmt for IdentUnraw
+E impl/src/unraw.rs:46 eq trait-impl:PartialEq::eq for IdentUnraw
+E impl/src/unraw.rs:52 eq trait-impl:PartialEq::eq for IdentUnraw
+E impl/src/unraw.rs:58 cmp trait-impl:Ord::cmp for IdentUnraw
+E impl/src/unraw.rs:64 partial_cmp trait-impl:PartialOrd::partial_cmp for IdentUnraw
+E impl/src/unraw.rs:97 fmt trait-impl:Display::fmt for MemberUnraw
+E impl/src/unraw.rs:108 eq trait-impl:PartialEq::eq for MemberUnraw
+E impl/src/unraw.rs:118 eq trait-impl:PartialEq::eq for MemberUnraw
+E impl/src/unraw.rs:127 hash trait-impl:Hash::hash for MemberUnraw
+E src/var.rs:6 fmt trait-impl:Pointer::fmt for Var
+E tests/compiletest.rs:4 ui test:compiletest::ui
+E tests/no-std/test.rs:27 write_str trait-impl:Write::write_str for Buf
+E tests/no-std/test.rs:40 test test:thiserror_no_std_test::tests::test
+E tests/test_backtrace.rs:289 test_backtrace test:test_backtrace::test_backtrace
+E tests/test_display.rs:17 test_braced test:test_display::test_braced
+E tests/test_display.rs:29 test_braced_unused test:test_display::test_braced_unused
+E tests/test_display.rs:40 test_tuple test:test_display::test_tuple
+E tests/test_display.rs:49 test_unit test:test_display::test_unit
+E tests/test_display.rs:58 test_enum test:test_display::test_enum
+E tests/test_display.rs:75 test_constants test:test_display::test_constants
+E tests/test_display.rs:89 test_inherit test:test_display::test_inherit
+E tests/test_display.rs:103 test_brace_escape test:test_display::test_brace_escape
+E tests/test_display.rs:112 test_expr test:test_display::test_expr
+E tests/test_display.rs:120 test_nested test:test_display::test_nested
+E tests/test_display.rs:134 test_match test:test_display::test_match
+E tests/test_display.rs:153 test_nested_display test:test_display::test_nested_display
+E tests/test_display.rs:182 test_void test:test_display::test_void
+E tests/test_display.rs:192 test_mixed test:test_display::test_mixed
+E tests/test_display.rs:204 test_ints test:test_display::test_ints
+E tests/test_display.rs:218 test_trailing_comma test:test_display::test_trailing_comma
+E tests/test_display.rs:230 test_field test:test_display::test_field
+E tests/test_display.rs:244 test_nested_tuple_field test:test_display::test_nested_tuple_field
+E tests/test_display.rs:256 test_pointer test:test_display::test_pointer
+E tests/test_display.rs:270 test_macro_rules_variant_from_call_site test:test_display::test_macro_rules_variant_from_call_site
+E tests/test_display.rs:296 test_macro_rules_message_from_call_site test:test_display::test_macro_rules_message_from_call_site
+E tests/test_display.rs:320 test_raw test:test_display::test_raw
+E tests/test_display.rs:331 test_raw_enum test:test_display::test_raw_enum
+E tests/test_display.rs:342 test_keyword test:test_display::test_keyword
+E tests/test_display.rs:351 test_self test:test_display::test_self
+E tests/test_display.rs:360 test_str_special_chars test:test_display::test_str_special_chars
+E tests/test_display.rs:395 test_raw_str test:test_display::test_raw_str
+E tests/test_display.rs:423 test_fmt_path test:test_display::test_fmt_path
+E tests/test_display.rs:460 test_fmt_path_inherited test:test_display::test_fmt_path_inherited
+E tests/test_expr.rs:61 test_rcc test:test_expr::test_rcc
+E tests/test_expr.rs:82 test_rustup test:test_expr::test_rustup
+E tests/test_expr.rs:97 test_assoc_type_equality_constraint test:test_expr::test_assoc_type_equality_constraint
+E tests/test_expr.rs:122 test_turbofish test:test_expr::test_turbofish
+E tests/test_from.rs:56 test_from test:test_from::test_from
+E tests/test_generics.rs:15 fmt trait-impl:Display::fmt for DisplayOnly
+E tests/test_generics.rs:24 fmt trait-impl:Display::fmt for DebugAndDisplay
+E tests/test_generics.rs:84 fmt trait-impl:Debug::fmt for EnumCompound
+E tests/test_generics.rs:90 test_display_enum_compound test:test_generics::test_display_enum_compound
+E tests/test_generics.rs:184 test_no_bound_on_named_fmt test:test_generics::test_no_bound_on_named_fmt
+E tests/test_generics.rs:196 test_multiple_bound test:test_generics::test_multiple_bound
+E tests/test_lints.rs:11 test_allow_attributes test:test_lints::test_allow_attributes
+E tests/test_lints.rs:22 test_unused_qualifications test:test_lints::test_unused_qualifications
+E tests/test_lints.rs:37 test_needless_lifetimes test:test_lints::test_needless_lifetimes
+E tests/test_lints.rs:52 test_forbid_needless_lifetimes test:test_lints::test_forbid_needless_lifetimes
+E tests/test_lints.rs:63 test_deprecated test:test_lints::test_deprecated
+E tests/test_option.rs:109 test_option test:test_option::test_option
+E tests/test_path.rs:47 test_display test:test_path::test_display
+E tests/test_source.rs:27 test_implicit_source test:test_source::test_implicit_source
+E tests/test_source.rs:34 test_explicit_source test:test_source::test_explicit_source
+E tests/test_source.rs:44 test_boxed_source test:test_source::test_boxed_source
+E tests/test_source.rs:68 test_not_source test:test_source::test_not_source
+E tests/test_transparent.rs:9 test_transparent_struct test:test_transparent::test_transparent_struct
+E tests/test_transparent.rs:33 test_transparent_enum test:test_transparent::test_transparent_enum
+E tests/test_transparent.rs:51 test_transparent_enum_with_default_message test:test_transparent::test_transparent_enum_with_default_message
+E tests/test_transparent.rs:69 test_transparent_enum_generic test:test_transparent::test_transparent_enum_generic
+E tests/test_transparent.rs:100 test_anyhow test:test_transparent::test_anyhow
+E tests/test_transparent.rs:111 test_non_static test:test_transparent::test_non_static
+TIMING {"queriesMs":6119,"entryMs":6491,"totalMs":12610}
+Done
+# WALL 12.690741613 s  EXIT 0

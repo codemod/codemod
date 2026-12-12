@@ -1,0 +1,11 @@
+{"lang":"typescript","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/struct.ts","line":185,"name":"validate"},
+{"id":"q2","api":"callers","file":"src/struct.ts","line":107,"name":"validate"},
+{"id":"q3","api":"callers","file":"src/utils.ts","line":130,"name":"run"},
+{"id":"q4","api":"callers","file":"src/utils.ts","line":106,"name":"toFailures"},
+{"id":"q5","api":"def","file":"src/struct.ts","line":115,"name":"validate"},
+{"id":"q6","api":"callees","file":"src/struct.ts","line":185,"name":"validate"},
+{"id":"q7","api":"sources","file":"src/struct.ts","line":197,"name":"tuple"},
+{"id":"q8","api":"uses","file":"src/struct.ts","line":194,"name":"tuples"},
+{"id":"q9","api":"def","file":"src/structs/types.ts","line":531,"name":"validate"},
+{"id":"q10","api":"callers","file":"src/struct.ts","line":67,"name":"assert"}]}

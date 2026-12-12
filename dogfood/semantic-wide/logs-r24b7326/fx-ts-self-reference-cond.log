@@ -1,0 +1,19 @@
+# 2026-12-12T02:43:21Z codemod 2.2.0 target=/home/user/wide/targets/fx/ts-self-reference-cond commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-self-reference-cond --param spec=@specs/fx-ts-self-reference-cond.json --no-interactive --allow-dirty --disable-analytics
+Run 931681e7-c27a-47bd-9aa7-060ce0be9e60
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"def","at":"examples/use.mjs:3 a","node":"examples/use.mjs:3:1 <identifier>","ans":["src/index2.ts:1:17 kind=external name=src/index2.ts:1:17 a export=a | a"],"ms":1}
+Q {"id":"q2","api":"def","at":"examples/use.mjs:4 serve","node":"examples/use.mjs:4:1 <identifier>","ans":["src/_entries/node.ts:2:17 kind=external name=src/_entries/node.ts:2:17 serve export=serve | serve"],"ms":0}
+Q {"id":"q3","api":"def","at":"examples/use.ts:4 serve","node":"examples/use.ts:4:1 <identifier>","ans":["src/_entries/node.ts:2:17 kind=external name=src/_entries/node.ts:2:17 serve export=serve | serve"],"ms":1}
+Q {"id":"q4","api":"callers","at":"src/index2.ts:1 a","node":"src/index2.ts:1:17 <identifier>","fn":"src/index2.ts:1:8 a","count":2,"ans":["direct a() @examples/use.mjs:3:1 site=examples/use.mjs:3:1 a()","direct a() @examples/use.ts:3:1 site=examples/use.ts:3:1 a()"],"ms":3}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":3,"byKind":{"export":3},"ms":3}
+E src/_entries/generic.ts:2 serve export:lib#serve
+E src/_entries/node.ts:2 serve export:lib#serve
+E src/index2.ts:1 a export:lib#a
+TIMING {"queriesMs":27,"entryMs":6,"totalMs":33}
+Done
+# WALL .045449433 s  EXIT 0

@@ -1,0 +1,13 @@
+# 2026-12-12T02:40:53Z codemod 2.2.0 target=/home/user/wide/targets/dateutil commit=261e2913961865300032cf30df1d59f4f0ff6f1a
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/dateutil --param spec=@specs/dateutil-probe.json --no-interactive --allow-dirty --disable-analytics
+Run f16d5b81-d2d4-4600-9836-21548b0878bf
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.1s)
+Q {"id":"p1","api":"def","at":"tests/test_tz.py:633 tzutc","node":"tests/test_tz.py:633:20 <identifier>","ans":[],"ms":24}
+Q {"id":"p2","api":"def","at":"tests/test_tz.py:2806 resolve_imaginary","node":"tests/test_tz.py:2806:21 <identifier>","ans":[],"ms":13}
+Q {"id":"p3","api":"def","at":"tests/test_tz.py:827 gettz","node":"tests/test_tz.py:827:19 <identifier>","ans":[],"ms":3}
+Q {"id":"p4","api":"def","at":"tests/test_tz.py:633 tz","node":"tests/test_tz.py:633:17 <identifier>","ans":["tests/test_tz.py:30:22 kind=local name=null export=null | tz as tz"],"ms":6}
+TIMING {"queriesMs":106,"entryMs":0,"totalMs":106}
+Done
+# WALL .119748053 s  EXIT 0

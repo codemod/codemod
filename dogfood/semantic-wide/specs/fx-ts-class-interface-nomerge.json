@@ -1,0 +1,6 @@
+{"lang":"typescript","queries":[
+{"id":"q1","api":"callers","file":"src/str.ts","line":10,"name":"min"},
+{"id":"q2","api":"def","file":"test/a.ts","line":4,"name":"min"},
+{"id":"q3","api":"def","file":"test/a.ts","line":6,"name":"min"},
+{"id":"q4","api":"callers","file":"src/base.ts","line":2,"name":"run"},
+{"id":"q5","api":"def","file":"test/a.ts","line":7,"name":"min"}]}

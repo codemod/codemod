@@ -1,0 +1,11 @@
+{"lang":"rust","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"lock_api/src/mutex.rs","line":252,"name":"lock"},
+{"id":"q2","api":"callers","file":"src/raw_mutex.rs","line":186,"name":"lock_slow"},
+{"id":"q3","api":"callers","file":"core/src/parking_lot.rs","line":584,"name":"park"},
+{"id":"q4","api":"def","file":"src/raw_mutex.rs","line":238,"name":"park"},
+{"id":"q5","api":"def","file":"src/condvar.rs","line":75,"name":"notify_one"},
+{"id":"q6","api":"callees","file":"src/raw_mutex.rs","line":186,"name":"lock_slow"},
+{"id":"q7","api":"sources","file":"src/raw_mutex.rs","line":191,"name":"state"},
+{"id":"q8","api":"uses","file":"src/raw_mutex.rs","line":187,"name":"spinwait"},
+{"id":"q9","api":"callers","file":"lock_api/src/condvar.rs","line":201,"name":"notify_one"},
+{"id":"q10","api":"def","file":"lock_api/src/mutex.rs","line":253,"name":"lock"}]}

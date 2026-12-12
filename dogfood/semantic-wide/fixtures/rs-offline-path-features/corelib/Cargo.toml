@@ -1,0 +1,9 @@
+[package]
+name = "corelib"
+version = "0.1.0"
+edition = "2021"
+
+[features]
+default = ["std", "extra"]
+std = []
+extra = []

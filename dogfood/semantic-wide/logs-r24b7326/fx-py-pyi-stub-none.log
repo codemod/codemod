@@ -1,0 +1,13 @@
+# 2026-12-12T02:52:14Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-pyi-stub-none commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-pyi-stub-none --param spec=@specs/fx-py-pyi-stub-none.json --no-interactive --allow-dirty --disable-analytics
+Run 744f9754-465e-4e7c-9a92-926f04a94caa
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"def","at":"tests/test_a.py:3 bind","node":"tests/test_a.py:3:8 <identifier>","ans":["pkg/_impl.py:2:9 kind=external name=pkg/_impl.py:2:9 bind export=null | bind"],"ms":26}
+Q {"id":"q2","api":"def","at":"tests/test_a.py:1 logger","node":"tests/test_a.py:1:17 <identifier>","ans":["pkg/__init__.py:3:1 kind=external name=pkg/__init__.py:3:1 logger export=null | logger"],"ms":0}
+Q {"id":"q3","api":"callers","at":"pkg/_impl.py:2 bind","node":"pkg/_impl.py:2:9 <identifier>","fn":"pkg/_impl.py:2:5 bind","count":1,"ans":["method logger.bind(a=1) @tests/test_a.py:3:1 site=tests/test_a.py:3:1 logger.bind(a=1)"],"ms":1}
+Q {"id":"q4","api":"callers","at":"pkg/_impl.py:5 info","node":"pkg/_impl.py:5:9 <identifier>","fn":"pkg/_impl.py:5:5 info","count":1,"ans":["method logger.info(\"x\") @tests/test_a.py:4:1 site=tests/test_a.py:4:1 logger.info(\"x\")"],"ms":0}
+TIMING {"queriesMs":65,"entryMs":0,"totalMs":65}
+Done
+# WALL .078836438 s  EXIT 0

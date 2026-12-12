@@ -1,0 +1,4 @@
+{"lang":"rust","entry":false,"queries":[
+{"id":"q1","api":"callees","file":"src/lib.rs","line":10,"name":"make"},
+{"id":"q2","api":"def","file":"src/lib.rs","line":11,"name":"new"},
+{"id":"q3","api":"callers","file":"src/lib.rs","line":3,"name":"new"}]}

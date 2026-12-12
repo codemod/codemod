@@ -1,0 +1,11 @@
+{"lang":"rust","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"crates/toml_edit/src/table.rs","line":429,"name":"insert"},
+{"id":"q2","api":"callers","file":"crates/toml_edit/src/item.rs","line":89,"name":"as_table"},
+{"id":"q3","api":"callers","file":"crates/toml/src/de/mod.rs","line":72,"name":"from_str"},
+{"id":"q4","api":"def","file":"crates/toml_edit/tests/testsuite/edit.rs","line":121,"name":"value"},
+{"id":"q5","api":"def","file":"crates/toml_edit/src/encode.rs","line":187,"name":"position"},
+{"id":"q6","api":"callees","file":"crates/toml_edit/src/encode.rs","line":205,"name":"visit_nested_tables"},
+{"id":"q7","api":"sources","file":"crates/toml_edit/src/encode.rs","line":190,"name":"last_position"},
+{"id":"q8","api":"uses","file":"crates/toml_edit/src/encode.rs","line":185,"name":"tables"},
+{"id":"q9","api":"callers","file":"crates/toml_edit/src/inline_table.rs","line":337,"name":"get"},
+{"id":"q10","api":"def","file":"crates/toml/tests/encoder.rs","line":20,"name":"to_string"}]}

@@ -1,0 +1,71 @@
+# 2026-12-12T02:27:28Z codemod 2.2.0 target=/home/user/wide/targets/superstruct commit=e414c8afd3b69f6bc0173b8ee25f71d8e5694f01
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/superstruct --param spec=@specs/superstruct.json --no-interactive --allow-dirty --disable-analytics
+Run 2b7313b8-7b5b-4955-a0de-af401b31471c
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"src/struct.ts:185 validate","node":"src/struct.ts:185:17 <identifier>","fn":"src/struct.ts:185:8 validate","count":7,"ans":["direct validate @src/struct.ts:107:3 site=src/struct.ts:115:12 validate(value, this, options)","direct assert @src/struct.ts:123:8 site=src/struct.ts:128:18 validate(value, struct, { message })","direct create @src/struct.ts:139:8 site=src/struct.ts:144:18 validate(value, struct, { coerce: true, message })","direct mask @src/struct.ts:157:8 site=src/struct.ts:162:18 validate(value, struct, { coerce: true, mask: true, message })","direct is @src/struct.ts:175:8 site=src/struct.ts:176:18 validate(value, struct)","direct () => { const S = string() expect(validate('valid', S)).toStrictEqual( @test/api/validate.test.ts:13:25 site=test/api/validate.test.ts:15:12 validate('valid', S)","direct () => { const S = string() const [err, value] = validate(42, S) expect @test/api/validate.test.ts:23:27 site=test/api/validate.test.ts:25:26 validate(42, S)"],"ms":23}
+Q {"id":"q10","api":"callers","at":"src/struct.ts:67 assert","node":"src/struct.ts:67:3 <property_identifier>","fn":"src/struct.ts:67:3 assert","count":3,"ans":["method () => string().assert('valid') @test/api/assert.test.ts:10:12 site=test/api/assert.test.ts:10:18 string().assert('valid')","method () => string().assert(42) @test/api/assert.test.ts:18:12 site=test/api/assert.test.ts:18:18 string().assert(42)","method () => string().assert(42, 'Not a string!') @test/api/assert.test.ts:22:12 site=test/api/assert.test.ts:22:18 string().assert(42, 'Not a string!')"],"ms":1}
+Q {"id":"q2","api":"callers","at":"src/struct.ts:107 validate","node":"src/struct.ts:107:3 <property_identifier>","fn":"src/struct.ts:107:3 validate","count":8,"ans":["method () => { const S = string() expect(S.validate('valid')).toStrictEqual([ @test/api/validate.test.ts:18:25 site=test/api/validate.test.ts:20:12 S.validate('valid')","method () => { const S = string() const [err, value] = S.validate(42) expect( @test/api/validate.test.ts:42:27 site=test/api/validate.test.ts:44:26 S.validate(42)","method () => { const S = object({ author: object({ name: string() }) }) const @test/api/validate.test.ts:61:28 site=test/api/validate.test.ts:63:19 S.validate({ author: { name: 42 } })","method () => { const S = string() const [err] = S.validate(42, { message: 'Va @test/api/validate.test.ts:69:30 site=test/api/validate.test.ts:71:19 S.validate(42, { message: 'Validation failed!' })","method () => { let ranA = false let ranB = false const A = define('A', (x) => @test/api/validate.test.ts:76:20 site=test/api/validate.test.ts:91:5 S.validate({ a: null, b: null })","method () => { const order: string[] = [] const A = define('A', () => { order @test/api/validate.test.ts:96:33 site=test/api/validate.test.ts:109:5 B.validate({ a: null })","method () => { let ranOuterRefiner = false const A = refine(any(), 'A', () => @test/api/validate.test.ts:113:47 site=test/api/validate.test.ts:125:21 B.validate({ a: null })","method () => { let ranRefiner = false const A = define('A', () => { return fa @test/api/validate.test.ts:131:52 site=test/api/validate.test.ts:143:21 B.validate({ a: null })"],"ms":1}
+Q {"id":"q3","api":"callers","at":"src/utils.ts:130 run","node":"src/utils.ts:130:18 <identifier>","fn":"src/utils.ts:130:8 run","count":3,"ans":["direct validate @src/struct.ts:185:8 site=src/struct.ts:194:18 run(value, struct, options)","direct validator @src/structs/types.ts:542:5 site=src/structs/types.ts:546:29 run(value, S, ctx)","direct run @src/utils.ts:130:8 site=src/utils.ts:157:16 run(v, s as Struct, { path: k === undefined ? path : [...path, k], bra"],"ms":23}
+Q {"id":"q4","api":"callers","at":"src/utils.ts:106 toFailures","node":"src/utils.ts:106:18 <identifier>","fn":"src/utils.ts:106:8 toFailures","count":3,"ans":["direct (value, context) => { const result = validator(value, context) return  @src/struct.ts:45:24 site=src/struct.ts:47:16 toFailures(result, context, this, value)","direct (value, context) => { const result = refiner(value, context) return to @src/struct.ts:54:22 site=src/struct.ts:56:16 toFailures(result, context, this, value)","direct refiner @src/structs/refinements.ts:153:5 site=src/structs/refinements.ts:156:24 toFailures(result, ctx, struct, value)"],"ms":2}
+Q {"id":"q5","api":"def","at":"src/struct.ts:115 validate","node":"src/struct.ts:115:12 <identifier>","ans":["src/struct.ts:185:17 kind=local name=src/struct.ts:185:17 validate export=validate | validate"],"ms":1}
+Q {"id":"q6","api":"callees","at":"src/struct.ts:185 validate","node":"src/struct.ts:185:17 <identifier>","fn":"src/struct.ts:185:8 validate","count":4,"ans":["direct run @src/utils.ts:130:8 site=src/struct.ts:194:18 run(value, struct, options)","direct shiftIterator @src/utils.ts:58:8 site=src/struct.ts:195:17 shiftIterator(tuples)","constructor constructor @src/error.ts:35:3 site=src/struct.ts:198:19 new StructError(tuple[0], function* () { for (const t of tuples) { if ","callback function* () { for (const t of tuples) { if (t[0]) { yield t[0] } } } @src/struct.ts:198:45 site=src/struct.ts:198:19 new StructError(tuple[0], function* () { for (const t of tuples) { if "],"ms":2}
+Q {"id":"q7","api":"sources","at":"src/struct.ts:197 tuple","node":"src/struct.ts:197:7 <identifier>","ans":["variable/read name=tuple src/struct.ts:195:9 tuple"],"ms":0}
+Q {"id":"q8","api":"uses","at":"src/struct.ts:194 tuples","node":"src/struct.ts:194:9 <identifier>","ans":["reference/read name=tuples src/struct.ts:195:31 tuples","reference/read name=tuples src/struct.ts:199:23 tuples"],"ms":0}
+Q {"id":"q9","api":"def","at":"src/structs/types.ts:531 validate","node":"src/structs/types.ts:531:36 <property_identifier>","ans":[],"ms":1}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":49,"byKind":{"export":49},"ms":11}
+E src/struct.ts:123 assert export:superstruct#assert
+E src/struct.ts:139 create export:superstruct#create
+E src/struct.ts:157 mask export:superstruct#mask
+E src/struct.ts:175 is export:superstruct#is
+E src/struct.ts:185 validate export:superstruct#validate
+E src/structs/coercions.ts:16 coerce export:superstruct#coerce
+E src/structs/coercions.ts:38 defaulted export:superstruct#defaulted
+E src/structs/coercions.ts:79 trimmed export:superstruct#trimmed
+E src/structs/refinements.ts:8 empty export:superstruct#empty
+E src/structs/refinements.ts:33 max export:superstruct#max
+E src/structs/refinements.ts:55 min export:superstruct#min
+E src/structs/refinements.ts:77 nonempty export:superstruct#nonempty
+E src/structs/refinements.ts:93 pattern export:superstruct#pattern
+E src/structs/refinements.ts:109 size export:superstruct#size
+E src/structs/refinements.ts:146 refine export:superstruct#refine
+E src/structs/types.ts:19 any export:superstruct#any
+E src/structs/types.ts:33 array export:superstruct#array
+E src/structs/types.ts:60 bigint export:superstruct#bigint
+E src/structs/types.ts:70 boolean export:superstruct#boolean
+E src/structs/types.ts:83 date export:superstruct#date
+E src/structs/types.ts:105 enums export:superstruct#enums
+E src/structs/types.ts:131 func export:superstruct#func
+E src/structs/types.ts:144 instance export:superstruct#instance
+E src/structs/types.ts:159 integer export:superstruct#integer
+E src/structs/types.ts:172 intersection export:superstruct#intersection
+E src/structs/types.ts:204 literal export:superstruct#literal
+E src/structs/types.ts:230 map export:superstruct#map
+E src/structs/types.ts:258 never export:superstruct#never
+E src/structs/types.ts:266 nullable export:superstruct#nullable
+E src/structs/types.ts:278 number export:superstruct#number
+E src/structs/types.ts:298 object export:superstruct#object
+E src/structs/types.ts:351 optional export:superstruct#optional
+E src/structs/types.ts:367 record export:superstruct#record
+E src/structs/types.ts:402 regexp export:superstruct#regexp
+E src/structs/types.ts:415 set export:superstruct#set
+E src/structs/types.ts:442 string export:superstruct#string
+E src/structs/types.ts:456 tuple export:superstruct#tuple
+E src/structs/types.ts:492 type export:superstruct#type
+E src/structs/types.ts:522 union export:superstruct#union
+E src/structs/types.ts:574 unknown export:superstruct#unknown
+E src/structs/utilities.ts:60 assign export:superstruct#assign
+E src/structs/utilities.ts:71 define export:superstruct#define
+E src/structs/utilities.ts:80 deprecated export:superstruct#deprecated
+E src/structs/utilities.ts:106 dynamic export:superstruct#dynamic
+E src/structs/utilities.ts:140 lazy export:superstruct#lazy
+E src/structs/utilities.ts:171 omit export:superstruct#omit
+E src/structs/utilities.ts:197 partial export:superstruct#partial
+E src/structs/utilities.ts:221 pick export:superstruct#pick
+E src/structs/utilities.ts:247 struct export:superstruct#struct
+TIMING {"queriesMs":85,"entryMs":17,"totalMs":102}
+Done
+# WALL .117288072 s  EXIT 0

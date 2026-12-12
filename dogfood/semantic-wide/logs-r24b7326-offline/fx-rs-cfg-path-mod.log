@@ -1,0 +1,13 @@
+# 2026-12-12T03:04:00Z codemod 2.2.0 target=/home/user/wide/targets/fx/rs-cfg-path-mod commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/rs-cfg-path-mod --param spec=@specs/fx-rs-cfg-path-mod.json --no-interactive --allow-dirty --disable-analytics
+Run 88da37f3-0c7b-4e8b-a6b4-0a7481bf97bf
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (8.1s)
+Q {"id":"q1","api":"callees","at":"src/lib.rs:16 run","node":"src/lib.rs:16:12 <identifier>","fn":"src/lib.rs:16:5 run","count":2,"ans":["method step @src/imp_slow.rs:8:5 site=src/lib.rs:17:9 self.0.step()","method step @src/imp_fast.rs:8:5 site=src/lib.rs:17:9 self.0.step()"],"ms":7169}
+Q {"id":"q2","api":"def","at":"src/lib.rs:17 step","node":"src/lib.rs:17:16 <field_identifier>","ans":["src/imp_slow.rs:8:19 kind=external name=src/imp_slow.rs:8:19 step export=null | step"],"ms":0}
+Q {"id":"q3","api":"callers","at":"src/imp_fast.rs:8 step","node":"src/imp_fast.rs:8:19 <identifier>","fn":"src/imp_fast.rs:8:5 step","count":1,"ans":["method run @src/lib.rs:16:5 site=src/lib.rs:17:9 self.0.step()"],"ms":7174}
+Q {"id":"q4","api":"callers","at":"src/imp_slow.rs:8 step","node":"src/imp_slow.rs:8:19 <identifier>","fn":"src/imp_slow.rs:8:5 step","count":1,"ans":["method run @src/lib.rs:16:5 site=src/lib.rs:17:9 self.0.step()"],"ms":7173}
+TIMING {"queriesMs":8095,"entryMs":0,"totalMs":8095}
+Done
+# WALL 8.170432206 s  EXIT 0

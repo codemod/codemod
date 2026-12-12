@@ -1,0 +1,24 @@
+ripgrep # WALL 46.252515636 s  EXIT 0
+mdbook # WALL 23.466012614 s  EXIT 0
+thiserror # WALL 12.458874556 s  EXIT 0
+hyper # WALL 27.258457905 s  EXIT 0
+rayon # WALL 51.523549855 s  EXIT 0
+itertools-after-fetch # WALL 5.978166388 s  EXIT 0
+walkdir # WALL 30.197653698 s  EXIT 0
+rustls # WALL 50.371358336 s  EXIT 0
+fx-rs-cfg-macro-module # WALL 6.050303019 s  EXIT 0
+fx-rs-cfg-default-chain # WALL 6.126262607 s  EXIT 0
+fx-rs-cfg-default-direct # WALL 5.873840070 s  EXIT 0
+fx-rs-cfg-default-offline # WALL 6.076414162 s  EXIT 0
+fx-rs-nested-workspace # WALL 6.173710771 s  EXIT 0
+regex # WALL 61.264828063 s  EXIT 0
+nom # WALL 44.306140703 s  EXIT 0
+crossbeam # WALL 58.160297899 s  EXIT 0
+indexmap # WALL 27.225903633 s  EXIT 0
+ureq # WALL 23.213787543 s  EXIT 0
+bytes # WALL 23.152084473 s  EXIT 0
+semver # WALL 18.623548047 s  EXIT 0
+chrono # WALL 55.011134658 s  EXIT 0
+once_cell # WALL 25.039141422 s  EXIT 0
+fx-rs-cfg-path-mod # WALL 8.145864267 s  EXIT 0
+ALLDONE

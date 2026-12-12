@@ -1,0 +1,338 @@
+# 2026-12-12T03:00:03Z codemod 2.2.0 target=/home/user/wide/targets/walkdir commit=bb6dbca7b471660a19899fb28f391ac8dbc686f5
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/walkdir --param spec=@specs/walkdir.json --no-interactive --allow-dirty --disable-analytics
+Run 6f67470b-b214-4ebd-99e9-26e59190ce36
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (13.9s)
+Q {"id":"q1","api":"callers","at":"src/walk.rs:864 next_filtered","node":"src/walk.rs:864:8 <identifier>","fn":"src/walk.rs:864:5 next_filtered","count":2,"ans":["method next @src/walk.rs:898:5 site=src/walk.rs:899:9 self.iter.next_filtered(|entry| Ok((self.predicate)(entry)))","method next @src/walk.rs:1050:5 site=src/walk.rs:1051:9 self.iter.next_filtered(&mut self.predicate)"],"ms":12022}
+Q {"id":"q10","api":"refs","at":"src/walk.rs:687 IntoIter","node":"src/walk.rs:687:12 <type_identifier>","count":9,"ans":["src/lib.rs:251:35 IntoIter","src/walk.rs:675:21 IntoIter","src/walk.rs:677:27 IntoIter","src/walk.rs:678:9 IntoIter","src/walk.rs:691:19 IntoIter","src/walk.rs:701:24 IntoIter","src/walk.rs:703:6 IntoIter","src/walk.rs:891:11 IntoIter","src/walk.rs:1039:11 IntoIter"],"ms":2}
+Q {"id":"q2","api":"def","at":"src/walk.rs:877 skip_entry_subtree","node":"src/walk.rs:877:25 <field_identifier>","ans":["src/cursor/traversal.rs:631:19 kind=external name=src/cursor/traversal.rs:631:19 skip_entry_subtree export=null | skip_entry_subtree"],"ms":5}
+Q {"id":"q3","api":"callees","at":"src/walk.rs:864 next_filtered","node":"src/walk.rs:864:8 <identifier>","fn":"src/walk.rs:864:5 next_filtered","count":2,"ans":["method next @src/walk.rs:694:5 site=src/walk.rs:869:31 self.next()","method skip_entry_subtree @src/cursor/traversal.rs:631:5 site=src/walk.rs:877:13 self.cursor.skip_entry_subtree()"],"ms":11}
+Q {"id":"q4","api":"callers","at":"src/walk.rs:1133 path","node":"src/walk.rs:1133:12 <identifier>","fn":"src/walk.rs:1133:5 path","count":8,"ans":["method long_paths @src/tests/walk.rs:23:1 site=src/tests/walk.rs:62:21 path","method move |a, b| { for entry in [a, b] { if entry.file_name() == \"z-link\" { @src/tests/walk.rs:116:62 site=src/tests/walk.rs:119:34 path","method dangling_root_symlink_with_follow_root_links_disabled @src/tests/walk.rs:164:1 site=src/tests/walk.rs:176:22 path","method followed_link_metadata @src/tests/walk.rs:446:1 site=src/tests/walk.rs:461:26 path","method metadata @src/walk.rs:1192:5 site=src/walk.rs:1195:43 path","method |err| { Error::from_path(self.depth(), self.path().to_path_buf(), err) @src/walk.rs:1197:24 site=src/walk.rs:1198:44 self.path()","method fmt @src/walk.rs:1235:5 site=src/walk.rs:1236:42 self.path()","callback list_recursive @walkdir-list/src/main.rs:144:1 site=walkdir-list/src/main.rs:158:17 out.entry(result.as_ref(), None, DirEntry::path, |entry| { entry .meta"],"ms":3}
+Q {"id":"q5","api":"def","at":"src/walk.rs:757 skip_current_dir","node":"src/walk.rs:757:21 <field_identifier>","ans":["src/cursor/traversal.rs:611:12 kind=external name=src/cursor/traversal.rs:611:12 skip_current_dir export=null | skip_current_dir"],"ms":6}
+Q {"id":"q6","api":"callers","at":"src/walk.rs:131 new","node":"src/walk.rs:131:12 <identifier>","fn":"src/walk.rs:131:5 new","count":21,"ans":["direct linux_creation_time @src/tests/metadata.rs:31:1 site=src/tests/metadata.rs:37:9 crate::WalkDir::new(&path)","direct paths_after_failed_descent @src/tests/recursive.rs:2382:1 site=src/tests/recursive.rs:2409:19 crate::WalkDir::new(tmpdir.path())","direct || WalkDir::new(tmpdir.path()).into_iter() @src/tests/walk.rs:15:16 site=src/tests/walk.rs:15:19 WalkDir::new(tmpdir.path())","direct long_paths @src/tests/walk.rs:23:1 site=src/tests/walk.rs:54:19 WalkDir::new(tmpdir.path())","direct sorted_contents_first @src/tests/walk.rs:67:1 site=src/tests/walk.rs:80:16 WalkDir::new(tmpdir.path())","direct sorting_followed_links @src/tests/walk.rs:102:1 site=src/tests/walk.rs:116:16 WalkDir::new(root)","direct contents_first_root_symlink @src/tests/walk.rs:137:1 site=src/tests/walk.rs:151:16 WalkDir::new(tree.path().join(\"link\"))","direct dangling_root_symlink_with_follow_root_links_disabled @src/tests/walk.rs:164:1 site=src/tests/walk.rs:170:20 WalkDir::new(&link)","direct inverted_depth_bounds_yield_no_entries @src/tests/walk.rs:185:1 site=src/tests/walk.rs:189:9 WalkDir::new(tmpdir.path())","direct inverted_depth_bounds_yield_no_entries @src/tests/walk.rs:185:1 site=src/tests/walk.rs:190:9 WalkDir::new(tmpdir.path())","direct |contents_first, max_depth| { WalkDir::new(&root) .contents_first(cont @src/tests/walk.rs:209:16 site=src/tests/walk.rs:210:9 WalkDir::new(&root)","direct filter_entry_rejects_directories_in_contents_first_order @src/tests/walk.rs:234:1 site=src/tests/walk.rs:246:16 WalkDir::new(tmpdir.path())","direct filter_entry_rejects_cross_filesystem_symlink @src/tests/walk.rs:260:1 site=src/tests/walk.rs:283:16 WalkDir::new(tmpdir.path())","direct hidden_filter_keeps_dot_roots @src/tests/walk.rs:308:1 site=src/tests/walk.rs:316:21 WalkDir::new(root)","direct filter_entry_passes_through_errors @src/tests/walk.rs:328:1 site=src/tests/walk.rs:331:20 WalkDir::new(&missing)","direct filter_entry_then_try_filter_entry @src/tests/walk.rs:341:1 site=src/tests/walk.rs:354:16 WalkDir::new(tree.path().join(\"project\"))","direct try_filter_entry_then_filter_entry @src/tests/walk.rs:370:1 site=src/tests/walk.rs:384:20 WalkDir::new(tree.path().join(\"project\"))","direct try_filter_entry_converts_traversal_errors @src/tests/walk.rs:408:1 site=src/tests/walk.rs:411:20 WalkDir::new(&missing)","direct relative_path_through_followed_link @src/tests/walk.rs:423:1 site=src/tests/walk.rs:437:20 WalkDir::new(root)","direct followed_link_metadata @src/tests/walk.rs:446:1 site=src/tests/walk.rs:454:21 WalkDir::new(&link)","direct list_recursive @walkdir-list/src/main.rs:144:1 site=walkdir-list/src/main.rs:149:24 WalkDir::new(args.path)"],"ms":14}
+Q {"id":"q7","api":"sources","at":"src/walk.rs:875 entry","node":"src/walk.rs:875:32 <identifier>","ans":["variable/read name=entry src/walk.rs:869:17 entry"],"ms":1}
+Q {"id":"q8","api":"uses","at":"src/walk.rs:873 decision","node":"src/walk.rs:873:17 <identifier>","ans":["reference/read name=decision src/walk.rs:874:25 decision","reference/read name=decision src/walk.rs:878:31 decision"],"ms":0}
+Q {"id":"q9","api":"callers","at":"src/walk.rs:622 sort_by_file_name","node":"src/walk.rs:622:12 <identifier>","fn":"src/walk.rs:622:5 sort_by_file_name","count":5,"ans":["method |contents_first, max_depth| { WalkDir::new(&root) .contents_first(cont @src/tests/walk.rs:209:16 site=src/tests/walk.rs:210:9 WalkDir::new(&root) .contents_first(contents_first) .max_depth(max_dep","method filter_entry_rejects_directories_in_contents_first_order @src/tests/walk.rs:234:1 site=src/tests/walk.rs:246:16 WalkDir::new(tmpdir.path()) .contents_first(true) .sort_by_file_name()","method filter_entry_rejects_cross_filesystem_symlink @src/tests/walk.rs:260:1 site=src/tests/walk.rs:283:16 WalkDir::new(tmpdir.path()) .follow_links(true) .same_file_system(true","method filter_entry_then_try_filter_entry @src/tests/walk.rs:341:1 site=src/tests/walk.rs:354:16 WalkDir::new(tree.path().join(\"project\")) .sort_by_file_name()","method try_filter_entry_then_filter_entry @src/tests/walk.rs:370:1 site=src/tests/walk.rs:384:20 WalkDir::new(tree.path().join(\"project\")) .min_depth(1) .sort_by_file_"],"ms":1}
+▸ entry points
+✓ entry points (15.3s)
+ENTRY {"size":315,"byKind":{"export":141,"trait-impl":39,"test":134,"main":1},"ms":13375}
+E src/cursor/dir.rs:66 open export:walkdir::cursor::Dir::open
+E src/cursor/dir.rs:86 open_with export:walkdir::cursor::Dir::open_with
+E src/cursor/dir.rs:114 try_clone export:walkdir::cursor::Dir::try_clone
+E src/cursor/dir.rs:135 self_metadata export:walkdir::cursor::Dir::self_metadata
+E src/cursor/dir.rs:156 open_file export:walkdir::cursor::Dir::open_file
+E src/cursor/dir.rs:180 open_file_with export:walkdir::cursor::Dir::open_file_with
+E src/cursor/dir.rs:211 remove_file export:walkdir::cursor::Dir::remove_file
+E src/cursor/dir.rs:237 rename export:walkdir::cursor::Dir::rename
+E src/cursor/dir.rs:272 create_dir export:walkdir::cursor::Dir::create_dir
+E src/cursor/dir.rs:299 open_dir export:walkdir::cursor::Dir::open_dir
+E src/cursor/dir.rs:319 open_dir_with export:walkdir::cursor::Dir::open_dir_with
+E src/cursor/dir.rs:366 remove_dir export:walkdir::cursor::Dir::remove_dir
+E src/cursor/dir.rs:396 metadata export:walkdir::cursor::Dir::metadata
+E src/cursor/dir.rs:419 symlink_metadata export:walkdir::cursor::Dir::symlink_metadata
+E src/cursor/dir.rs:443 set_permissions export:walkdir::cursor::Dir::set_permissions
+E src/cursor/dir.rs:465 supports_relative export:walkdir::cursor::Dir::supports_relative
+E src/cursor/dir.rs:509 read_dir export:walkdir::cursor::Dir::read_dir
+E src/cursor/dir.rs:536 new export:walkdir::cursor::ReadDirBuffer::new
+E src/cursor/dir.rs:542 default trait-impl:Default::default for ReadDirBuffer
+E src/cursor/dir.rs:567 next export:walkdir::cursor::ReadDir::next
+E src/cursor/dir.rs:579 advance export:walkdir::cursor::ReadDir::advance
+E src/cursor/dir.rs:599 current export:walkdir::cursor::ReadDir::current
+E src/cursor/dir.rs:611 dir export:walkdir::cursor::ReadDir::dir
+E src/cursor/dir.rs:618 take_buffer export:walkdir::cursor::ReadDir::take_buffer
+E src/cursor/dir.rs:633 parent export:walkdir::cursor::ReadDirEntry::parent
+E src/cursor/dir.rs:638 file_name export:walkdir::cursor::ReadDirEntry::file_name
+E src/cursor/dir.rs:643 file_type export:walkdir::cursor::ReadDirEntry::file_type
+E src/cursor/dir.rs:650 cached_metadata export:walkdir::cursor::ReadDirEntry::cached_metadata
+E src/cursor/dir.rs:658 is_hidden export:walkdir::cursor::ReadDirEntry::is_hidden
+E src/cursor/dir.rs:687 path export:walkdir::cursor::DirEntry::path
+E src/cursor/dir.rs:697 relative_path export:walkdir::cursor::DirEntry::relative_path
+E src/cursor/dir.rs:716 into_owned export:walkdir::cursor::DirEntry::into_owned
+E src/cursor/dir.rs:729 path_is_symlink export:walkdir::cursor::DirEntry::path_is_symlink
+E src/cursor/dir.rs:734 file_type export:walkdir::cursor::DirEntry::file_type
+E src/cursor/dir.rs:741 file_name export:walkdir::cursor::DirEntry::file_name
+E src/cursor/dir.rs:753 is_hidden export:walkdir::cursor::DirEntry::is_hidden
+E src/cursor/dir.rs:760 depth export:walkdir::cursor::DirEntry::depth
+E src/cursor/traversal.rs:46 new export:walkdir::cursor::CursorBuilder::new
+E src/cursor/traversal.rs:56 build export:walkdir::cursor::CursorBuilder::build
+E src/cursor/traversal.rs:95 build_at export:walkdir::cursor::CursorBuilder::build_at
+E src/cursor/traversal.rs:131 contents_first export:walkdir::cursor::CursorBuilder::contents_first
+E src/cursor/traversal.rs:156 follow_links export:walkdir::cursor::CursorBuilder::follow_links
+E src/cursor/traversal.rs:169 follow_root_links export:walkdir::cursor::CursorBuilder::follow_root_links
+E src/cursor/traversal.rs:182 min_depth export:walkdir::cursor::CursorBuilder::min_depth
+E src/cursor/traversal.rs:194 max_depth export:walkdir::cursor::CursorBuilder::max_depth
+E src/cursor/traversal.rs:243 max_open export:walkdir::cursor::CursorBuilder::max_open
+E src/cursor/traversal.rs:259 same_file_system export:walkdir::cursor::CursorBuilder::same_file_system
+E src/cursor/traversal.rs:303 sort_by export:walkdir::cursor::CursorBuilder::sort_by
+E src/cursor/traversal.rs:342 sort_by_file_name export:walkdir::cursor::CursorBuilder::sort_by_file_name
+E src/cursor/traversal.rs:379 sort_by_key export:walkdir::cursor::CursorBuilder::sort_by_key
+E src/cursor/traversal.rs:477 new export:walkdir::cursor::Cursor::new
+E src/cursor/traversal.rs:484 builder export:walkdir::cursor::Cursor::builder
+E src/cursor/traversal.rs:563 next export:walkdir::cursor::Cursor::next
+E src/cursor/traversal.rs:611 skip_current_dir export:walkdir::cursor::Cursor::skip_current_dir
+E src/cursor/traversal.rs:1129 parent export:walkdir::cursor::CursorEntry::parent
+E src/cursor/traversal.rs:1140 dir_entry export:walkdir::cursor::CursorEntry::dir_entry
+E src/cursor/traversal.rs:1146 into_dir_entry export:walkdir::cursor::CursorEntry::into_dir_entry
+E src/cursor/traversal.rs:1404 default trait-impl:Default::default for Options
+E src/cursor/traversal.rs:1522 fmt trait-impl:Debug::fmt for Sorter
+E src/cursor/traversal.rs:1535 buffered_read_error test:walkdir::cursor::traversal::tests::buffered_read_error
+E src/error.rs:41 path export:walkdir::Error::path
+E src/error.rs:58 loop_ancestor export:walkdir::Error::loop_ancestor
+E src/error.rs:70 depth export:walkdir::Error::depth
+E src/error.rs:90 io_error export:walkdir::Error::io_error
+E src/error.rs:99 into_io_error export:walkdir::Error::into_io_error
+E src/error.rs:134 source trait-impl:Error::source for Error
+E src/error.rs:143 fmt trait-impl:Display::fmt for Error
+E src/error.rs:168 from trait-impl:From::from for Error
+E src/metadata.rs:16 metadata export:walkdir::metadata
+E src/metadata.rs:31 symlink_metadata export:walkdir::symlink_metadata
+E src/metadata.rs:74 new export:walkdir::OpenOptions::new
+E src/metadata.rs:88 read export:walkdir::OpenOptions::read
+E src/metadata.rs:103 write export:walkdir::OpenOptions::write
+E src/metadata.rs:118 append export:walkdir::OpenOptions::append
+E src/metadata.rs:138 truncate export:walkdir::OpenOptions::truncate
+E src/metadata.rs:156 create export:walkdir::OpenOptions::create
+E src/metadata.rs:176 create_new export:walkdir::OpenOptions::create_new
+E src/metadata.rs:194 open export:walkdir::OpenOptions::open
+E src/metadata.rs:209 open_dir export:walkdir::OpenOptions::open_dir
+E src/metadata.rs:243 file_type export:walkdir::Metadata::file_type
+E src/metadata.rs:259 is_dir export:walkdir::Metadata::is_dir
+E src/metadata.rs:275 is_file export:walkdir::Metadata::is_file
+E src/metadata.rs:291 is_symlink export:walkdir::Metadata::is_symlink
+E src/metadata.rs:306 len export:walkdir::Metadata::len
+E src/metadata.rs:321 permissions export:walkdir::Metadata::permissions
+E src/metadata.rs:337 modified export:walkdir::Metadata::modified
+E src/metadata.rs:353 accessed export:walkdir::Metadata::accessed
+E src/metadata.rs:369 created export:walkdir::Metadata::created
+E src/metadata.rs:392 is_file export:walkdir::FileType::is_file
+E src/metadata.rs:400 is_dir export:walkdir::FileType::is_dir
+E src/metadata.rs:408 is_symlink export:walkdir::FileType::is_symlink
+E src/metadata.rs:456 readonly export:walkdir::Permissions::readonly
+E src/metadata.rs:481 set_readonly export:walkdir::Permissions::set_readonly
+E src/os/linux/dir.rs:130 as_raw_fd trait-impl:AsRawFd::as_raw_fd for Dir
+E src/os/linux/dir.rs:136 as_fd trait-impl:AsFd::as_fd for Dir
+E src/os/linux/dir.rs:142 from trait-impl:From::from for Dir
+E src/os/linux/dir.rs:148 from trait-impl:From::from for OwnedFd
+E src/os/linux/dir.rs:382 drop trait-impl:Drop::drop for DirCursorBuffer
+E src/os/linux/dir.rs:414 permanent_read_error_is_terminal test:walkdir::os::linux::dir::tests::permanent_read_error_is_terminal
+E src/os/linux/dir.rs:436 read_multiple_buffers test:walkdir::os::linux::dir::tests::read_multiple_buffers
+E src/os/linux/dirent.rs:20 fmt trait-impl:Debug::fmt for RawDirEntry
+E src/os/unix/dir.rs:387 as_fd trait-impl:AsFd::as_fd for Dir
+E src/os/unix/dir.rs:396 as_raw_fd trait-impl:AsRawFd::as_raw_fd for Dir
+E src/os/unix/dir.rs:402 from trait-impl:From::from for Dir
+E src/os/unix/dir.rs:408 from trait-impl:From::from for OwnedFd
+E src/os/unix/dir.rs:417 as_fd trait-impl:AsFd::as_fd for Dir
+E src/os/unix/dir.rs:423 as_raw_fd trait-impl:AsRawFd::as_raw_fd for Dir
+E src/os/unix/dir.rs:429 from trait-impl:From::from for Dir
+E src/os/unix/dir.rs:435 from trait-impl:From::from for OwnedFd
+E src/os/unix/dir.rs:441 into_raw_fd trait-impl:IntoRawFd::into_raw_fd for Dir
+E src/os/unix/dir.rs:447 from_raw_fd trait-impl:FromRawFd::from_raw_fd for Dir
+E src/os/unix/dir.rs:529 drop trait-impl:Drop::drop for DirStream
+E src/os/unix/dir.rs:632 fmt trait-impl:Debug::fmt for DirEntry
+E src/os/unix/dirent.rs:53 fmt trait-impl:Debug::fmt for RawDirEntry
+E src/os/unix/ext.rs:32 ino export:walkdir::os::unix::DirEntryExt::ino
+E src/os/unix/ext.rs:69 is_block_device export:walkdir::os::unix::FileTypeExt::is_block_device
+E src/os/unix/ext.rs:83 is_char_device export:walkdir::os::unix::FileTypeExt::is_char_device
+E src/os/unix/ext.rs:97 is_fifo export:walkdir::os::unix::FileTypeExt::is_fifo
+E src/os/unix/ext.rs:111 is_socket export:walkdir::os::unix::FileTypeExt::is_socket
+E src/os/unix/ext.rs:150 dev export:walkdir::os::unix::MetadataExt::dev
+E src/os/unix/ext.rs:164 ino export:walkdir::os::unix::MetadataExt::ino
+E src/os/unix/ext.rs:178 mode export:walkdir::os::unix::MetadataExt::mode
+E src/os/unix/ext.rs:192 nlink export:walkdir::os::unix::MetadataExt::nlink
+E src/os/unix/ext.rs:206 uid export:walkdir::os::unix::MetadataExt::uid
+E src/os/unix/ext.rs:220 gid export:walkdir::os::unix::MetadataExt::gid
+E src/os/unix/ext.rs:234 rdev export:walkdir::os::unix::MetadataExt::rdev
+E src/os/unix/ext.rs:248 size export:walkdir::os::unix::MetadataExt::size
+E src/os/unix/ext.rs:262 atime export:walkdir::os::unix::MetadataExt::atime
+E src/os/unix/ext.rs:276 atime_nsec export:walkdir::os::unix::MetadataExt::atime_nsec
+E src/os/unix/ext.rs:291 mtime export:walkdir::os::unix::MetadataExt::mtime
+E src/os/unix/ext.rs:305 mtime_nsec export:walkdir::os::unix::MetadataExt::mtime_nsec
+E src/os/unix/ext.rs:319 ctime export:walkdir::os::unix::MetadataExt::ctime
+E src/os/unix/ext.rs:333 ctime_nsec export:walkdir::os::unix::MetadataExt::ctime_nsec
+E src/os/unix/ext.rs:347 blksize export:walkdir::os::unix::MetadataExt::blksize
+E src/os/unix/ext.rs:361 blocks export:walkdir::os::unix::MetadataExt::blocks
+E src/os/unix/ext.rs:467 mode export:walkdir::os::unix::OpenOptionsExt::mode
+E src/os/unix/ext.rs:481 custom_flags export:walkdir::os::unix::OpenOptionsExt::custom_flags
+E src/os/unix/ext.rs:510 mode export:walkdir::os::unix::PermissionsExt::mode
+E src/os/unix/ext.rs:523 set_mode export:walkdir::os::unix::PermissionsExt::set_mode
+E src/os/unix/ext.rs:535 from_mode export:walkdir::os::unix::PermissionsExt::from_mode
+E src/os/unix/metadata/common.rs:399 fmt trait-impl:Debug::fmt for FileType
+E src/os/unix/metadata/statx.rs:71 from trait-impl:From::from for Stat
+E src/os/unix/metadata/statx.rs:98 from trait-impl:From::from for Stat
+E src/os/unix/util.rs:123 fmt trait-impl:Display::fmt for Bytes
+E src/os/unix/util.rs:146 fmt trait-impl:Debug::fmt for Bytes
+E src/tests/create_dir.rs:12 relative_and_absolute_paths test:walkdir::tests::create_dir::relative_and_absolute_paths
+E src/tests/create_dir.rs:34 errors_leave_entries_unchanged test:walkdir::tests::create_dir::errors_leave_entries_unchanged
+E src/tests/create_dir.rs:62 symlinks test:walkdir::tests::create_dir::symlinks
+E src/tests/create_dir.rs:109 after_parent_rename test:walkdir::tests::create_dir::after_parent_rename
+E src/tests/create_dir.rs:135 permissions_match_std test:walkdir::tests::create_dir::permissions_match_std
+E src/tests/metadata.rs:16 absolute_metadata_paths test:walkdir::tests::metadata::absolute_metadata_paths
+E src/tests/metadata.rs:31 linux_creation_time test:walkdir::tests::metadata::linux_creation_time
+E src/tests/metadata.rs:48 unix_metadata_ext test:walkdir::tests::metadata::unix_metadata_ext
+E src/tests/non_recursive.rs:6 empty test:walkdir::tests::non_recursive::empty
+E src/tests/non_recursive.rs:15 one_dir test:walkdir::tests::non_recursive::one_dir
+E src/tests/non_recursive.rs:26 one_file test:walkdir::tests::non_recursive::one_file
+E src/tests/non_recursive.rs:37 one_dir_file test:walkdir::tests::non_recursive::one_dir_file
+E src/tests/non_recursive.rs:53 many_files test:walkdir::tests::non_recursive::many_files
+E src/tests/non_recursive.rs:69 many_mixed test:walkdir::tests::non_recursive::many_mixed
+E src/tests/non_recursive.rs:87 symlink test:walkdir::tests::non_recursive::symlink
+E src/tests/non_recursive.rs:106 openat test:walkdir::tests::non_recursive::openat
+E src/tests/open_options.rs:10 file_options_match_std test:walkdir::tests::open_options::file_options_match_std
+E src/tests/open_options.rs:15 relative_file_options_match_std test:walkdir::tests::open_options::relative_file_options_match_std
+E src/tests/open_options.rs:100 open_file test:walkdir::tests::open_options::open_file
+E src/tests/open_options.rs:133 relative_file_options_after_rename test:walkdir::tests::open_options::relative_file_options_after_rename
+E src/tests/open_options.rs:166 directory_options test:walkdir::tests::open_options::directory_options
+E src/tests/open_options.rs:195 unix_options test:walkdir::tests::open_options::unix_options
+E src/tests/open_options.rs:239 unix_directory_no_follow test:walkdir::tests::open_options::unix_directory_no_follow
+E src/tests/open_options.rs:268 open_dir_rejects_regular_files test:walkdir::tests::open_options::open_dir_rejects_regular_files
+E src/tests/permissions.rs:12 dir_set_permissions test:walkdir::tests::permissions::dir_set_permissions
+E src/tests/permissions.rs:52 dir_set_permissions_absolute_path test:walkdir::tests::permissions::dir_set_permissions_absolute_path
+E src/tests/permissions.rs:73 dir_set_permissions_errors test:walkdir::tests::permissions::dir_set_permissions_errors
+E src/tests/permissions.rs:92 dir_set_permissions_follows_symlink test:walkdir::tests::permissions::dir_set_permissions_follows_symlink
+E src/tests/permissions.rs:115 dir_set_permissions_after_rename test:walkdir::tests::permissions::dir_set_permissions_after_rename
+E src/tests/permissions.rs:152 dir_set_permissions_unix_mode test:walkdir::tests::permissions::dir_set_permissions_unix_mode
+E src/tests/permissions.rs:246 readonly_matches_std_without_modifying_file test:walkdir::tests::permissions::readonly_matches_std_without_modifying_file
+E src/tests/permissions.rs:269 unix_permissions_ext_matches_std test:walkdir::tests::permissions::unix_permissions_ext_matches_std
+E src/tests/recursive.rs:15 build_at_file_and_invalid_names test:walkdir::tests::recursive::build_at_file_and_invalid_names
+E src/tests/recursive.rs:54 build_at_reopens_relative_to_renamed_parent test:walkdir::tests::recursive::build_at_reopens_relative_to_renamed_parent
+E src/tests/recursive.rs:91 build_at_detects_loops_through_evicted_directories test:walkdir::tests::recursive::build_at_detects_loops_through_evicted_directories
+E src/tests/recursive.rs:126 removed_root_after_yield test:walkdir::tests::recursive::removed_root_after_yield
+E src/tests/recursive.rs:147 removed_child_after_yield test:walkdir::tests::recursive::removed_child_after_yield
+E src/tests/recursive.rs:182 child_replaced_by_symlink_after_yield test:walkdir::tests::recursive::child_replaced_by_symlink_after_yield
+E src/tests/recursive.rs:228 empty test:walkdir::tests::recursive::empty
+E src/tests/recursive.rs:237 root_file_name test:walkdir::tests::recursive::root_file_name
+E src/tests/recursive.rs:257 hidden_names test:walkdir::tests::recursive::hidden_names
+E src/tests/recursive.rs:323 nested test:walkdir::tests::recursive::nested
+E src/tests/recursive.rs:340 siblings test:walkdir::tests::recursive::siblings
+E src/tests/recursive.rs:360 full_paths test:walkdir::tests::recursive::full_paths
+E src/tests/recursive.rs:387 follow_links test:walkdir::tests::recursive::follow_links
+E src/tests/recursive.rs:443 follow_links_root test:walkdir::tests::recursive::follow_links_root
+E src/tests/recursive.rs:503 follow_links_metadata test:walkdir::tests::recursive::follow_links_metadata
+E src/tests/recursive.rs:549 root_file test:walkdir::tests::recursive::root_file
+E src/tests/recursive.rs:567 follow_links_broken test:walkdir::tests::recursive::follow_links_broken
+E src/tests/recursive.rs:610 follow_links_loop test:walkdir::tests::recursive::follow_links_loop
+E src/tests/recursive.rs:651 follow_links_root_ancestor test:walkdir::tests::recursive::follow_links_root_ancestor
+E src/tests/recursive.rs:699 follow_links_depth test:walkdir::tests::recursive::follow_links_depth
+E src/tests/recursive.rs:733 follow_links_skip test:walkdir::tests::recursive::follow_links_skip
+E src/tests/recursive.rs:764 follow_links_cycle test:walkdir::tests::recursive::follow_links_cycle
+E src/tests/recursive.rs:812 follow_links_error_below_min_depth test:walkdir::tests::recursive::follow_links_error_below_min_depth
+E src/tests/recursive.rs:834 follow_links_after_rename test:walkdir::tests::recursive::follow_links_after_rename
+E src/tests/recursive.rs:880 follow_links_same_file_system test:walkdir::tests::recursive::follow_links_same_file_system
+E src/tests/recursive.rs:910 follow_links_same_file_system_filter test:walkdir::tests::recursive::follow_links_same_file_system_filter
+E src/tests/recursive.rs:961 contents_first_empty test:walkdir::tests::recursive::contents_first_empty
+E src/tests/recursive.rs:973 contents_first_nested test:walkdir::tests::recursive::contents_first_nested
+E src/tests/recursive.rs:1006 contents_first_siblings test:walkdir::tests::recursive::contents_first_siblings
+E src/tests/recursive.rs:1061 sorting test:walkdir::tests::recursive::sorting
+E src/tests/recursive.rs:1153 sorting_by_metadata test:walkdir::tests::recursive::sorting_by_metadata
+E src/tests/recursive.rs:1193 sorting_followed_links test:walkdir::tests::recursive::sorting_followed_links
+E src/tests/recursive.rs:1243 sorting_empty test:walkdir::tests::recursive::sorting_empty
+E src/tests/recursive.rs:1256 max_open test:walkdir::tests::recursive::max_open
+E src/tests/recursive.rs:1300 max_open_parent test:walkdir::tests::recursive::max_open_parent
+E src/tests/recursive.rs:1352 max_open_follow_links_parent test:walkdir::tests::recursive::max_open_follow_links_parent
+E src/tests/recursive.rs:1395 max_open_follow_links test:walkdir::tests::recursive::max_open_follow_links
+E src/tests/recursive.rs:1447 max_open_depth test:walkdir::tests::recursive::max_open_depth
+E src/tests/recursive.rs:1473 max_open_skip test:walkdir::tests::recursive::max_open_skip
+E src/tests/recursive.rs:1522 max_open_after_rename test:walkdir::tests::recursive::max_open_after_rename
+E src/tests/recursive.rs:1569 max_open_metadata test:walkdir::tests::recursive::max_open_metadata
+E src/tests/recursive.rs:1612 max_open_file_descriptors test:walkdir::tests::recursive::max_open_file_descriptors
+E src/tests/recursive.rs:1683 drop trait-impl:Drop::drop for RestoreLimit
+E src/tests/recursive.rs:1736 skip_current_dir_root test:walkdir::tests::recursive::skip_current_dir_root
+E src/tests/recursive.rs:1770 skip_current_dir_nested test:walkdir::tests::recursive::skip_current_dir_nested
+E src/tests/recursive.rs:1802 skip_hidden_entries test:walkdir::tests::recursive::skip_hidden_entries
+E src/tests/recursive.rs:1840 skip_current_dir_after_file test:walkdir::tests::recursive::skip_current_dir_after_file
+E src/tests/recursive.rs:1889 skip_current_dir_after_file_min_depth test:walkdir::tests::recursive::skip_current_dir_after_file_min_depth
+E src/tests/recursive.rs:1922 skip_current_dir_after_completed_directory test:walkdir::tests::recursive::skip_current_dir_after_completed_directory
+E src/tests/recursive.rs:1947 skip_current_dir_at_max_depth test:walkdir::tests::recursive::skip_current_dir_at_max_depth
+E src/tests/recursive.rs:1973 min_depth test:walkdir::tests::recursive::min_depth
+E src/tests/recursive.rs:2012 max_depth test:walkdir::tests::recursive::max_depth
+E src/tests/recursive.rs:2049 depth_range test:walkdir::tests::recursive::depth_range
+E src/tests/recursive.rs:2108 max_depth_zero test:walkdir::tests::recursive::max_depth_zero
+E src/tests/recursive.rs:2131 depth_range_empty test:walkdir::tests::recursive::depth_range_empty
+E src/tests/recursive.rs:2156 same_file_system test:walkdir::tests::recursive::same_file_system
+E src/tests/recursive.rs:2191 same_file_system_after_rename test:walkdir::tests::recursive::same_file_system_after_rename
+E src/tests/recursive.rs:2231 same_file_system_boundary test:walkdir::tests::recursive::same_file_system_boundary
+E src/tests/recursive.rs:2305 snapshot_fields test:walkdir::tests::recursive::snapshot_fields
+E src/tests/recursive.rs:2314 drop trait-impl:Drop::drop for RestorePermissions
+E src/tests/recursive.rs:2352 missing_root_path test:walkdir::tests::recursive::missing_root_path
+E src/tests/recursive.rs:2382 paths_after_failed_descent test:walkdir::tests::recursive::paths_after_failed_descent
+E src/tests/recursive.rs:2391 drop trait-impl:Drop::drop for RestorePermissions
+E src/tests/remove_dir.rs:12 relative_and_absolute_paths test:walkdir::tests::remove_dir::relative_and_absolute_paths
+E src/tests/remove_dir.rs:39 errors_match_std test:walkdir::tests::remove_dir::errors_match_std
+E src/tests/remove_dir.rs:62 empty_path_preserves_parent test:walkdir::tests::remove_dir::empty_path_preserves_parent
+E src/tests/remove_dir.rs:73 symlinks_match_std test:walkdir::tests::remove_dir::symlinks_match_std
+E src/tests/remove_dir.rs:122 after_parent_rename test:walkdir::tests::remove_dir::after_parent_rename
+E src/tests/remove_dir.rs:158 readonly_matches_std test:walkdir::tests::remove_dir::readonly_matches_std
+E src/tests/remove_file.rs:13 relative_and_absolute_paths test:walkdir::tests::remove_file::relative_and_absolute_paths
+E src/tests/remove_file.rs:37 errors_match_std test:walkdir::tests::remove_file::errors_match_std
+E src/tests/remove_file.rs:60 symlinks_match_std test:walkdir::tests::remove_file::symlinks_match_std
+E src/tests/remove_file.rs:103 after_parent_rename test:walkdir::tests::remove_file::after_parent_rename
+E src/tests/remove_file.rs:138 open_handle_remains_usable test:walkdir::tests::remove_file::open_handle_remains_usable
+E src/tests/remove_file.rs:159 readonly_matches_std test:walkdir::tests::remove_file::readonly_matches_std
+E src/tests/rename.rs:9 relative_paths test:walkdir::tests::rename::relative_paths
+E src/tests/rename.rs:39 same_directory_and_replacement test:walkdir::tests::rename::same_directory_and_replacement
+E src/tests/rename.rs:62 directory_tree test:walkdir::tests::rename::directory_tree
+E src/tests/rename.rs:86 absolute_paths test:walkdir::tests::rename::absolute_paths
+E src/tests/rename.rs:119 errors_leave_entries_unchanged test:walkdir::tests::rename::errors_leave_entries_unchanged
+E src/tests/rename.rs:160 symlinks test:walkdir::tests::rename::symlinks
+E src/tests/rename.rs:200 after_parents_renamed test:walkdir::tests::rename::after_parents_renamed
+E src/tests/try_clone.rs:9 drop_original test:walkdir::tests::try_clone::drop_original
+E src/tests/try_clone.rs:43 drop_clone test:walkdir::tests::try_clone::drop_clone
+E src/tests/try_clone.rs:64 after_parent_rename test:walkdir::tests::try_clone::after_parent_rename
+E src/tests/util.rs:123 as_ref trait-impl:AsRef::as_ref for TempDir
+E src/tests/walk.rs:6 iterators_have_oibits test:walkdir::tests::walk::iterators_have_oibits
+E src/tests/walk.rs:23 long_paths test:walkdir::tests::walk::long_paths
+E src/tests/walk.rs:67 sorted_contents_first test:walkdir::tests::walk::sorted_contents_first
+E src/tests/walk.rs:102 sorting_followed_links test:walkdir::tests::walk::sorting_followed_links
+E src/tests/walk.rs:137 contents_first_root_symlink test:walkdir::tests::walk::contents_first_root_symlink
+E src/tests/walk.rs:164 dangling_root_symlink_with_follow_root_links_disabled test:walkdir::tests::walk::dangling_root_symlink_with_follow_root_links_disabled
+E src/tests/walk.rs:185 inverted_depth_bounds_yield_no_entries test:walkdir::tests::walk::inverted_depth_bounds_yield_no_entries
+E src/tests/walk.rs:197 filter_entry_prunes_only_entered_directories test:walkdir::tests::walk::filter_entry_prunes_only_entered_directories
+E src/tests/walk.rs:234 filter_entry_rejects_directories_in_contents_first_order test:walkdir::tests::walk::filter_entry_rejects_directories_in_contents_first_order
+E src/tests/walk.rs:260 filter_entry_rejects_cross_filesystem_symlink test:walkdir::tests::walk::filter_entry_rejects_cross_filesystem_symlink
+E src/tests/walk.rs:308 hidden_filter_keeps_dot_roots test:walkdir::tests::walk::hidden_filter_keeps_dot_roots
+E src/tests/walk.rs:328 filter_entry_passes_through_errors test:walkdir::tests::walk::filter_entry_passes_through_errors
+E src/tests/walk.rs:341 filter_entry_then_try_filter_entry test:walkdir::tests::walk::filter_entry_then_try_filter_entry
+E src/tests/walk.rs:370 try_filter_entry_then_filter_entry test:walkdir::tests::walk::try_filter_entry_then_filter_entry
+E src/tests/walk.rs:408 try_filter_entry_converts_traversal_errors test:walkdir::tests::walk::try_filter_entry_converts_traversal_errors
+E src/tests/walk.rs:423 relative_path_through_followed_link test:walkdir::tests::walk::relative_path_through_followed_link
+E src/tests/walk.rs:446 followed_link_metadata test:walkdir::tests::walk::followed_link_metadata
+E src/walk.rs:131 new export:walkdir::WalkDir::new
+E src/walk.rs:180 contents_first export:walkdir::WalkDir::contents_first
+E src/walk.rs:221 min_depth export:walkdir::WalkDir::min_depth
+E src/walk.rs:262 max_depth export:walkdir::WalkDir::max_depth
+E src/walk.rs:370 follow_links export:walkdir::WalkDir::follow_links
+E src/walk.rs:414 follow_root_links export:walkdir::WalkDir::follow_root_links
+E src/walk.rs:458 max_open export:walkdir::WalkDir::max_open
+E src/walk.rs:524 same_file_system export:walkdir::WalkDir::same_file_system
+E src/walk.rs:574 sort_by export:walkdir::WalkDir::sort_by
+E src/walk.rs:622 sort_by_file_name export:walkdir::WalkDir::sort_by_file_name
+E src/walk.rs:664 sort_by_key export:walkdir::WalkDir::sort_by_key
+E src/walk.rs:677 into_iter trait-impl:IntoIterator::into_iter for WalkDir
+E src/walk.rs:694 next trait-impl:Iterator::next for IntoIter
+E src/walk.rs:756 skip_current_dir export:walkdir::IntoIter::skip_current_dir
+E src/walk.rs:802 filter_entry export:walkdir::IntoIter::filter_entry
+E src/walk.rs:856 try_filter_entry export:walkdir::IntoIter::try_filter_entry
+E src/walk.rs:898 next trait-impl:Iterator::next for FilterEntry
+E src/walk.rs:956 skip_current_dir export:walkdir::FilterEntry::skip_current_dir
+E src/walk.rs:1002 filter_entry export:walkdir::FilterEntry::filter_entry
+E src/walk.rs:1017 try_filter_entry export:walkdir::FilterEntry::try_filter_entry
+E src/walk.rs:1050 next trait-impl:Iterator::next for TryFilterEntry
+E src/walk.rs:1070 skip_current_dir export:walkdir::TryFilterEntry::skip_current_dir
+E src/walk.rs:1078 filter_entry export:walkdir::TryFilterEntry::filter_entry
+E src/walk.rs:1095 try_filter_entry export:walkdir::TryFilterEntry::try_filter_entry
+E src/walk.rs:1133 path export:walkdir::DirEntry::path
+E src/walk.rs:1170 relative_path export:walkdir::DirEntry::relative_path
+E src/walk.rs:1175 into_path export:walkdir::DirEntry::into_path
+E src/walk.rs:1183 path_is_symlink export:walkdir::DirEntry::path_is_symlink
+E src/walk.rs:1192 metadata export:walkdir::DirEntry::metadata
+E src/walk.rs:1205 file_type export:walkdir::DirEntry::file_type
+E src/walk.rs:1212 file_name export:walkdir::DirEntry::file_name
+E src/walk.rs:1222 is_hidden export:walkdir::DirEntry::is_hidden
+E src/walk.rs:1229 depth export:walkdir::DirEntry::depth
+E src/walk.rs:1235 fmt trait-impl:Debug::fmt for DirEntry
+E walkdir-list/src/main.rs:121 main main:walkdir_list main
+TIMING {"queriesMs":13913,"entryMs":15299,"totalMs":29212}
+Done
+# WALL 29.336694092 s  EXIT 0

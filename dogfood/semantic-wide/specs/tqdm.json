@@ -1,0 +1,11 @@
+{"lang":"python","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"tqdm/std.py","line":1448,"name":"moveto"},
+{"id":"q2","api":"callers","file":"tqdm/std.py","line":1332,"name":"refresh"},
+{"id":"q3","api":"callers","file":"tqdm/std.py","line":463,"name":"format_meter"},
+{"id":"q4","api":"callers","file":"tqdm/notebook.py","line":260,"name":"update"},
+{"id":"q5","api":"callers","file":"tqdm/std.py","line":1530,"name":"trange"},
+{"id":"q6","api":"callees","file":"tqdm/std.py","line":1203,"name":"update"},
+{"id":"q7","api":"sources","file":"tqdm/std.py","line":1267,"name":"cur_t"},
+{"id":"q8","api":"uses","file":"tqdm/std.py","line":1242,"name":"dn"},
+{"id":"q9","api":"callers","file":"tqdm/std.py","line":437,"name":"status_printer"},
+{"id":"q10","api":"def","file":"tests/tests_tqdm.py","line":1319,"name":"set_postfix"}]}

@@ -1,0 +1,13 @@
+# 2026-12-12T03:16:06Z codemod 2.2.0 target=/home/user/wide/targets/fx/rs-offline-path-features-depfeat commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/rs-offline-path-features-depfeat --param spec=@specs/fx-rs-offline-path-features-depfeat.json --no-interactive --allow-dirty --disable-analytics
+Run 68912d9d-61aa-4e9f-a1cd-9c5536b6b404
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (4.0s)
+Q {"id":"q1","api":"def","at":"tool/src/main.rs:3 builder","node":"tool/src/main.rs:3:22 <identifier>","ans":[],"ms":2434}
+Q {"id":"q2","api":"def","at":"tool/src/main.rs:4 plain","node":"tool/src/main.rs:4:22 <identifier>","ans":[],"ms":1}
+Q {"id":"q3","api":"callers","at":"corelib/src/lib.rs:4 builder","node":"corelib/src/lib.rs:4:12 <identifier>","fn":"corelib/src/lib.rs:4:5 builder","count":0,"ans":[],"ms":3113}
+Q {"id":"q4","api":"callers","at":"corelib/src/lib.rs:5 plain","node":"corelib/src/lib.rs:5:12 <identifier>","fn":"corelib/src/lib.rs:5:5 plain","count":0,"ans":[],"ms":0}
+TIMING {"queriesMs":4038,"entryMs":0,"totalMs":4038}
+Done
+# WALL 4.080286524 s  EXIT 0

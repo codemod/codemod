@@ -1,0 +1,11 @@
+{"lang":"typescript","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/index.ts","line":209,"name":"decode"},
+{"id":"q2","api":"callers","file":"src/index.ts","line":175,"name":"pipe"},
+{"id":"q3","api":"callers","file":"src/index.ts","line":1060,"name":"literal"},
+{"id":"q4","api":"def","file":"test/2.1.x/PathReporter.ts","line":28,"name":"decode"},
+{"id":"q5","api":"callers","file":"src/index.ts","line":226,"name":"getFunctionName"},
+{"id":"q6","api":"callees","file":"src/index.ts","line":175,"name":"pipe"},
+{"id":"q7","api":"sources","file":"src/index.ts","line":423,"name":"changed"},
+{"id":"q8","api":"uses","file":"src/index.ts","line":404,"name":"k"},
+{"id":"q9","api":"callers","file":"src/Decoder.ts","line":252,"name":"struct"},
+{"id":"q10","api":"def","file":"test/2.1.x/PathReporter.ts","line":28,"name":"report"}]}

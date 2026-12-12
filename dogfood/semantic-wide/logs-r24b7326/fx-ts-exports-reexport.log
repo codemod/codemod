@@ -1,0 +1,13 @@
+# 2026-12-12T02:43:51Z codemod 2.2.0 target=/home/user/wide/targets/fx/ts-exports-reexport commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-exports-reexport --param spec=@specs/fx-ts-main-reexport.json --no-interactive --allow-dirty --disable-analytics
+Run 74211e71-25b3-4586-aa45-0a41c44346b7
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"entry","at":"src/lib.ts:1 a","node":"src/lib.ts:1:17 <identifier>","fn":"src/lib.ts:1:8 a","ans":[{"kind":"export","label":"m5#a"}],"ms":2}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":1,"byKind":{"export":1},"ms":2}
+E src/lib.ts:1 a export:m5#a
+TIMING {"queriesMs":39,"entryMs":6,"totalMs":45}
+Done
+# WALL .056083848 s  EXIT 0

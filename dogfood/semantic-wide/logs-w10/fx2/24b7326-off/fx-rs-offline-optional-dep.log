@@ -1,0 +1,11 @@
+# 2026-12-12T03:22:38Z codemod 2.2.0 target=/home/user/wide/targets/fx/rs-offline-optional-dep commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/rs-offline-optional-dep --param spec=@specs/fx-rs-offline-optional-dep.json --no-interactive --allow-dirty --disable-analytics
+Run 10e994cd-d476-4d20-9ea7-602475c9ee3b
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (5.9s)
+Q {"id":"q1","api":"def","at":"tests/t.rs:3 pin","node":"tests/t.rs:3:14 <identifier>","ans":[],"ms":2338}
+Q {"id":"q2","api":"callers","at":"sub/src/lib.rs:1 pin","node":"sub/src/lib.rs:1:8 <identifier>","fn":"sub/src/lib.rs:1:1 pin","count":0,"ans":[],"ms":5108}
+TIMING {"queriesMs":5886,"entryMs":0,"totalMs":5886}
+Done
+# WALL 5.945122379 s  EXIT 0

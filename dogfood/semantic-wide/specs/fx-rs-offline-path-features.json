@@ -1,0 +1,5 @@
+{"lang":"rust","entry":false,"queries":[
+{"id":"q1","api":"def","file":"tool/src/main.rs","line":3,"name":"builder"},
+{"id":"q2","api":"def","file":"tool/src/main.rs","line":4,"name":"plain"},
+{"id":"q3","api":"callers","file":"corelib/src/lib.rs","line":4,"name":"builder"},
+{"id":"q4","api":"callers","file":"corelib/src/lib.rs","line":5,"name":"plain"}]}

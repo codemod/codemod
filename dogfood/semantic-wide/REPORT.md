@@ -1,7 +1,7 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
 > **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more), wave 6 (8 more),
-> wave 7 (6 more), wave 8 (6 more)
+> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more)
 > and reruns on newer builds are appended at the end.
 > On `dev/2.2.2-semantic-fixes-3` at **5023488** (builds with no patch) the 300 wave 1 and 2 answers come to
 > **254 right** (wave 1 136, wave 2 118), up from 234 on 81d2c95; wave 3 is **66 right of 80**; 15 of 16 joins
@@ -14,6 +14,11 @@
 > with 2 new findings (P17, T17); before `cargo fetch` all 3 new Rust repos lose answers (R14 is wider).
 > Wave 7 (6 more, on fixes-4) is **53 right of 60**, with 5 new findings (P18, P19, P20, T19, T20).
 > Wave 8 (6 more, on fixes-4) is **55 right of 60**, with 1 new finding (P21) and a low one not reduced (P22).
+> Wave 9 (6 more, on fixes-4) is **44 right of 60** with Rust deps fetched, with 5 new findings (P23, T21, T22, R17,
+> P22 reduced). Wave 10 (6 more, on the fixes-4 tip **24b7326**) is **50 right of 60**, with 4 new findings (P24, P25,
+> P26, T23) and a wider R17. On **24b7326**, waves 3 to 9 come to **73, 58, 70, 77, 53, 55 and 46** (432 of 510, +19
+> over 171cd09, nothing worse): P15, P16, T15, T16 and the as-cloned R14 cases are fixed; hyper (R13) is unchanged; one
+> new as-cloned finding (R18).
 
 Binary: `cargo build --release -p codemod` at **81d2c95** (branch `dev/2.2.2-semantic-fixes`, prints `codemod 2.2.0`).
 Run on Dec 11, 2026, Linux, 4 vCPU. 15 repos pinned to a commit: 5 TypeScript, 5 Python (deps installed in a
@@ -1288,3 +1293,263 @@ examples/ folders import the npm release, and only the former are listed.
 | py-star-reexport | P21 | callers of consume = 3, of batched = 1 | 1, 0 | same |
 | py-star-reexport-pyi | P21 | same, with `.pyi` stubs | 1, 0 | same |
 | py-star-reexport-explicit | P21 control | same, explicit re-export | 3, 1 | same |
+
+# Ninth wave: 6 more repos on fixes-4
+
+Binary: `dev/2.2.2-semantic-fixes-4` at **171cd09**. Same method. Logs in `logs-w9/` (Rust before `cargo fetch` in
+`logs-w9/offline/`, run with an empty `CARGO_HOME`), notes in `notes/`.
+
+**Result: 44 right of 60** (Rust after `cargo fetch`; 41 before). 4 new findings (T21, T22, P23, R17), P22 now
+reduced to a fixture, and 8 known ones seen again.
+
+| Repo | Lang | Commit | Right | Wrong (finding) | Wall |
+|---|---|---|---|---|---|
+| loguru | Python | 0c9c814 | 7 | q5 P22, q7 P2, q10 P16 | 0.3s |
+| arrow | Python | 2224255 | 6 | q4 P11, q5 P1, q6 **P23**, q10 P16 | 0.4s |
+| yup | TS | ff31eee | 5 | q1, q2, q3, q9 **T21**, q7 T7 | 0.2s |
+| superstruct | TS | e414c8a | 8 | q2, q9 T14 + **T22** | 0.1s |
+| chrono | Rust | 99a1d56 | 9 | q7 R8 (8 before `cargo fetch`: q10 R14) | 73s |
+| once_cell | Rust | 80fe900 | 9 | q6 **R17** (6 before `cargo fetch`: q1, q5, q6, q7 R14) | 28s |
+
+Worth noting as right: loguru's level methods take their receiver as `__self` and callers still finds all 9, plus
+the call inside a nested class through a closure variable `logger = self`. superstruct's `Struct#validate` method
+calls a free function also named `validate`, and the two are kept apart. chrono has 6 functions or methods named
+`parse`, and callers of the free one lists exactly its 12 calls; `uses` of a parameter stops at the `let` that
+shadows it. once_cell's `sync` and `unsync` modules each define `OnceCell::get_or_try_init` and `Lazy::force`, and
+every answer picks the right one.
+
+## New findings in wave 9
+
+- **T21 high for yup. A class that also has an interface of the same name loses its methods.** yup declares every
+  schema twice, `export default class StringSchema ... {}` and `export default interface StringSchema ... {}`
+  (declaration merging, to give methods precise return types). Callers of `StringSchema.min` = 0, `def` of
+  `string().min(5)` is empty, and `this.runTests(...)` / `super._cast(...)` inside the subclasses are missing from
+  callers of `Schema.runTests` / `Schema._cast`. Fixture `ts-class-interface-merge`:
+
+  ```ts
+  export default class Str extends Base { min(n: number) { return this } }
+  export default interface Str extends Base { req(): Str }   // without this line, all 3 calls are found
+  // test/a.ts
+  str().min(1); new Str().min(2);                            // callers of min: 0; def: empty
+  ```
+
+- **T22 medium. A receiver typed by a constrained type parameter has no type.** `function f<A extends S<any>>(x: A)
+  { x.check() }`: def empty, not in callers. `x: S<any>` and a type alias work. superstruct's `union` hits it
+  together with T14 (`for (const S of Structs)` with `Structs: [A, ...B]`). Fixture `ts-generic-constraint`.
+
+- **P23 low. `self.__class__(...)` is not a constructor call.** arrow `callees` of `span` misses
+  `self.__class__(*values, tzinfo=self.tzinfo)`, and in the fixture `c = self.__class__(); c.helper()` is missing
+  from callers of helper. Fixture `py-self-alias-def` (q3, q6).
+
+- **R17 low. Calls into a `#[path]` module chosen by `#[cfg]` fan out to every alternative.** once_cell picks its
+  backend with `#[cfg(...)] #[path = "imp_std.rs"] mod imp;` (and `imp_pl.rs`, `imp_cs.rs`). `definition` of
+  `self.0.initialize(f)` picks imp_std alone, right, but `callees` lists `initialize` and `is_initialized` in all
+  three, and callers of each backend's method list the same call. Fixture `rs-cfg-path-mod`:
+
+  ```rust
+  #[cfg(feature = "fast")]      #[path = "imp_fast.rs"] mod imp;
+  #[cfg(not(feature = "fast"))] #[path = "imp_slow.rs"] mod imp;
+  impl Cell { pub fn run(&self) -> u32 { self.0.step() } }   // callees: both step()s; def: imp_slow only
+  ```
+
+- **P22 reduced. When a package has `__init__.pyi`, `definition` goes to the stub; `callers` uses the code.** loguru
+  ships `loguru/__init__.pyi` with its own `class Logger`. `def` of `logger.bind(...)` in the tests answers
+  `__init__.pyi:311`, while callers of the real `_logger.py:1503` lists that same call. Fixture `py-pyi-stub`:
+
+  ```python
+  # pkg/__init__.py:  logger = _Logger()       pkg/__init__.pyi:  class Logger: def bind(self, **kw) -> Logger: ...
+  from pkg import logger
+  logger.bind(a=1)    # def -> pkg/__init__.pyi:2 (pkg/_impl.py:2 once the .pyi is removed); callers of _impl.bind: found
+  ```
+
+## Known findings seen again
+
+- **P16 wider**: def is empty on `a = self; a.helper()` too (arrow `floor = self`, then `floor.shift(...)`), and on
+  `self.catch()` in loguru. Callers finds both. Fixture `py-self-alias-def` q1.
+- **P2 (try variant)**: loguru `sources` of `level_no` misses the assignment in `except (KeyError, TypeError):`.
+  Fixture `py-sources-except` (3 queries, each missing the `except` assignment).
+- **P11**: arrow `arw = arrow.Arrow(2013, ...)` with `from arrow import arrow`: about 140 test calls of `shift` missed.
+- **P1 rest**: arrow `def` of `arrow.api.get()` (a submodule reached through the package) is empty.
+- **T7** (yup `value` reassigned inside `if (!strict)`), **T14** (superstruct), **R8** (chrono `day = day_max` in `if`),
+  **R14** (chrono and once_cell before `cargo fetch`: the `sync` module and a `#[cfg(feature = "alloc")]` test import).
+
+## Fixtures added in wave 9
+
+| Fixture | Finding | Expected | 5023488 | 171cd09 |
+|---|---|---|---|---|
+| ts-class-interface-merge | T21 | callers of min = 3; def of the 3 calls = str.ts:10 | 0; empty | same |
+| ts-class-interface-nomerge | T21 control | same without the interface | 3; right | same |
+| ts-generic-constraint | T22, T14 | def of `x.check` = a.ts:2 in all 9 functions | right for `S<any>` and alias only | same |
+| py-self-alias-def | P16, P23 | def of `a.helper`, `c.helper`; callers include line 14; callees include `self.__class__()` | empty; no; no | same |
+| py-pyi-stub | P22 | def of `logger.bind` = pkg/_impl.py:2 | pkg/__init__.pyi:2 | same |
+| py-sources-except | P2 | sources include the `except` assignment | missing | same |
+| rs-cfg-path-mod | R17 | callees of run = imp_slow step only | both | same |
+
+# Tenth wave: 6 more repos on the fixes-4 tip (24b7326)
+
+Logs in `logs-w10/` (Rust before `cargo fetch` in `logs-w10/offline/`), fixtures run on all three builds in `logs-w10/fx/`.
+
+**Result: 50 right of 60.** Rust scored after `cargo fetch` (toml is 5/10 as cloned, R14). 4 new findings
+(P24, P25, P26, T23) and a wider R17. The 4 Python/TS repos were also run on 171cd09: same answers except tqdm q10
+(P16, fixed in 24b7326), so 171cd09 would score 49.
+
+| Repo | Lang | Commit | Right | Wrong | Wall |
+|---|---|---|---|---|---|
+| dateutil | Python | 261e291 | 7 | q6 **P24**, q9 **P25**, q10 **P26** | 0.5s |
+| tqdm | Python | 9cf5a12 | 9 | q6 P25 | 0.3s |
+| io-ts | TS | 864a3a2 | 8 | q7 T7, q10 **T23** | 0.4s |
+| class-transformer | TS | a2734a5 | 9 | q7 T7 | 0.3s |
+| parking_lot | Rust | 85827ff | 8 | q6 R17 (cfg type alias), q7 R8 | 28.7s |
+| toml (crates/* workspace) | Rust | bb7cf00 | 9 (5 as cloned) | q7 R8 (as cloned also q1, q2, q3, q9: R14) | 77.9s |
+
+## New findings in wave 10
+
+- **P24 medium. A class nested inside a class is invisible.** dateutil q6: `self._result()` inside `_timelex`'s
+  parser. Fixture `py-nested-class-self`, app.py:
+
+  ```python
+  class P:
+      class R(Base):
+          def mark(self): return 1
+      def run(self):
+          r = self.R(); r.mark()     # callees of run = 0, def of mark empty
+          s = P.R(); s.mark()        # same
+  ```
+
+  callers of `R.mark` = 0 (expected 2). Same on 5023488, 171cd09 and 24b7326.
+
+- **P25 medium. Calls on a callable instance don't reach `__call__`.** dateutil q9 (`parser.parse` is a `_parser()`
+  instance), tqdm q6 (`self._ema_dn(dn)` where `_ema_dn = EMA(...)`). Fixture `py-callable-instance`:
+
+  ```python
+  class _Parser:
+      def __call__(self, s): return self._parse(s)
+  parsestr = _Parser()
+  # tests/test_a.py
+  parsestr("x")       # def gives __call__ (right), but callers of __call__ = 0
+  p = impl._Parser(); p("y")   # also not a caller
+  ```
+
+- **P26 medium. A package-level `def __getattr__` (lazy submodules) hides `from top import sub`.** dateutil q10.
+  Fixture `py-subpkg-import`:
+
+  ```python
+  # src/top/__init__.py
+  __all__ = ["sub"]
+  def __getattr__(name): return importlib.import_module("." + name, __name__)
+  # tests
+  from top import sub; sub.helper()   # def empty
+  import top.sub; top.sub.helper()    # def right
+  ```
+
+  Without the `__getattr__` (fixture `py-subpkg-import-plain`) all 4 defs are right on every build. `callers` of `helper` misses `sub.helper()` in both fixtures (P21).
+
+- **T23 medium. `def` of a property is empty when the object is annotated with an interface.** io-ts q10
+  (`PathReporter.report(...)`). Fixture `ts-object-prop-def`:
+
+  ```ts
+  export interface Reporter<A> { readonly report: (x: number) => A }
+  export const Annotated: Reporter<string> = { report: fold(1) }
+  export const Plain = { report: fold(2) }
+  Annotated.report(1)   // def empty (expected the `report:` property on that line)
+  Plain.report(2)       // right
+  ```
+
+  Same on all three builds.
+
+- **R17 wider: a `#[cfg]` type alias fans out to every branch.** parking_lot q6: `GuardMarker::new()` lists both
+  `GuardSend::new` and `GuardNoSend::new`. Fixture `rs-cfg-type-alias` (feature `send` off):
+
+  ```rust
+  #[cfg(feature = "send")]      type Marker = Send_;
+  #[cfg(not(feature = "send"))] type Marker = NoSend;
+  pub fn make() -> Marker { Marker::new() }   // callees: NoSend::new and Send_::new (expected only NoSend::new)
+  ```
+
+  `def` is right (NoSend::new); callers of `Send_::new` = 1 (expected 0). Same on all three builds.
+
+## Fixtures added in wave 10
+
+| Fixture | Finding | 5023488 | 171cd09 | 24b7326 |
+|---|---|---|---|---|
+| py-nested-class-self | P24 | fails | fails | fails |
+| py-callable-instance | P25 | fails | fails | fails |
+| py-subpkg-import | P26 | fails | fails | fails |
+| py-subpkg-import-plain | control | right | right | right |
+| ts-object-prop-def | T23 | fails | fails | fails |
+| rs-cfg-type-alias | R17 | fails | fails | fails |
+
+# Reruns of waves 3 to 9 on the fixes-4 tip (24b7326)
+
+Same specs and targets, run on **24b7326** (head of `dev/2.2.2-semantic-fixes-4`, 7 commits past 171cd09) and, for
+Rust, on 171cd09 again with today's cargo cache, so both builds see the same downloaded crates. Rust was run twice per
+build: with the cargo cache (how waves 6 to 9 were scored) and "as cloned" with an empty `CARGO_HOME` (how waves 3 to
+5 were scored, and the "before `cargo fetch`" numbers in later waves). Every answer that changed was graded by hand.
+Logs in `logs-r24b7326/`, `logs-r24b7326-offline/`, `logs-r171cd09-now/` (+ `-now-regex`), `logs-r171cd09-offline/`.
+
+**No answer got worse. 19 more right across waves 3 to 9 (413 → 432 of 510).**
+
+| Wave | Answers | 171cd09 | 24b7326 | What changed |
+|---|---|---|---|---|
+| 3 | 80 | 73 | 73 | |
+| 4 | 70 | 57 | 58 | werkzeug q6 `adapter.match()` def (P15) |
+| 5 | 80 | 56 | 70 | vscode-languageserver-node 4 → 10 (T16); pluggy q4, q10 and itsdangerous q4 (P16); itertools as cloned 6 → 10 (R14); rustls as cloned 4 → 5 (R15) |
+| 6 | 80 | 75 | 77 | attrs q10 (P16), black q10 (P15). As cloned: crossbeam 4 → 7 (wave 6 said 5; q4 also missed the tests/subcrates.rs call, now counted), nom 7 → 10, regex 9 → 10 |
+| 7 | 60 | 53 | 53 | |
+| 8 | 60 | 55 | 55 | |
+| 9 | 60 | 44 | 46 | arrow q10, loguru q10 (P16). As cloned: chrono 8 → 9, once_cell 6 → 9 |
+| 10 | 60 | 49 | 50 | tqdm q10 (P16); Rust part not rerun on 171cd09 |
+
+With the cargo cache, every Rust answer is the same on both builds. The Rust gains are all in the "as cloned" runs.
+
+## The four repos asked about
+
+| Repo | 171cd09 | 24b7326 | Still wrong |
+|---|---|---|---|
+| vscode-languageserver-node | 4 | **10** | nothing |
+| itertools (as cloned) | 6 | **10** | nothing; same as after `cargo fetch` |
+| rustls | 4 as cloned, 7 with fuzz deps fetched | 5 as cloned, 7 fetched | q1, q2, q4, q9: calls inside `fuzz_target!(...)` (R16). As cloned also q7, q10 (below) |
+| hyper | 5 | 5 | q1, q2, q4, q5, q6 (R13). No commit in 171cd09..24b7326 touches non-default features |
+
+## Fixed findings (fixtures now right on 24b7326, wrong on 171cd09)
+
+- **P15, P16** `py-self-attr-def` and `py-self-method-def`: def of `self.helper()`, `h.helper()` with `h: E | None`,
+  `self.url_map.bind()`, `adapter.match()`. `py-self-alias-def` q1 (`a = self; a.helper()`) too; q3 (`self.__class__()`,
+  P23) still fails.
+- **T15** `ts-main-reexport`, `-local`, `-star`: entry points through a package `types` barrel.
+- **T16** `ts-project-refs-refs`: def and callers across tsconfig project references.
+- **R14** `rs-cfg-default-offline`: default features kept as cloned.
+
+## New finding
+
+- **R18 medium. As cloned, an optional path dependency turned on through a feature (`"sub/std"`) is dropped.**
+  crossbeam as cloned still misses `crossbeam::epoch::pin()` in tests/subcrates.rs (q3 def empty, q4 and q9 one call
+  short). The root crate has `std = ["crossbeam-epoch/std", ...]` and `crossbeam-epoch = { path = ..., optional = true }`.
+  Fixture `rs-offline-optional-dep`:
+
+  ```toml
+  [features]
+  default = ["std"]
+  std = ["sub/std"]          # this also turns on the optional `sub`
+  [dependencies]
+  sub = { path = "sub", default-features = false, optional = true }
+  itoa = "=1.0.15"           # any crate that isn't downloaded forces the offline fallback
+  ```
+
+  ```rust
+  // src/lib.rs
+  #[cfg(feature = "std")]
+  pub use sub as s;
+  // tests/t.rs
+  root::s::pin();   // as cloned: def empty, not a caller. With itoa downloaded: right. Same on 171cd09.
+  ```
+
+- rustls as cloned q7 and q10 (`ClientConfig::builder(...)` and `config.connect(...)` in fuzz/fuzzers/client.rs) stay
+  empty, though the fuzz crate depends on `rustls = { path = "../rustls", default-features = false, features = ["std"] }`
+  and `builder` is `#[cfg(feature = "std")]`. Two fixtures with that shape (`rs-offline-path-features`,
+  `rs-offline-path-features-depfeat`) are right on 24b7326 (wrong on 171cd09), so this isn't reduced yet.
+
+- **M1 medium. regex needs about 11 GB of memory.** Peak RSS of the `codemod workflow run` process on regex (7-crate
+  workspace, deps fetched), sampled every 0.5s: 11,271 MB on 24b7326, 11,334 MB on 171cd09. On a 4 vCPU / 15 GB machine,
+  running regex next to one other Rust repo got the codemod process killed for lack of memory (exit 137). Not
+  reduced; repro: `codemod workflow run` with the regex spec on `rust-lang/regex` fde4946.

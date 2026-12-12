@@ -1,0 +1,11 @@
+{"lang":"rust","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/lib.rs","line":1162,"name":"get_or_try_init"},
+{"id":"q2","api":"callers","file":"src/lib.rs","line":632,"name":"get_or_try_init"},
+{"id":"q3","api":"callers","file":"src/imp_std.rs","line":61,"name":"initialize"},
+{"id":"q4","api":"callers","file":"src/imp_std.rs","line":177,"name":"initialize_or_wait"},
+{"id":"q5","api":"def","file":"src/lib.rs","line":1171,"name":"initialize"},
+{"id":"q6","api":"callees","file":"src/lib.rs","line":1162,"name":"get_or_try_init"},
+{"id":"q7","api":"def","file":"tests/it/sync_once_cell.rs","line":24,"name":"get_or_init"},
+{"id":"q8","api":"callers","file":"src/race.rs","line":138,"name":"get_or_try_init"},
+{"id":"q9","api":"uses","file":"src/lib.rs","line":596,"name":"f"},
+{"id":"q10","api":"callers","file":"src/lib.rs","line":1318,"name":"force"}]}

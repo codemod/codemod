@@ -1,0 +1,18 @@
+# 2026-12-12T02:54:35Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-callable-instance commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-callable-instance --param spec=@specs/fx-py-callable-instance.json --no-interactive --allow-dirty --disable-analytics
+Run d9d46fe5-7364-458e-8459-703ef7c332d1
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"pkg/impl.py:21 __call__","node":"pkg/impl.py:21:9 <identifier>","fn":"pkg/impl.py:21:5 __call__","count":0,"ans":[],"ms":2}
+Q {"id":"q2","api":"def","at":"tests/test_a.py:7 gettz","node":"tests/test_a.py:7:9 <identifier>","ans":["pkg/impl.py:17:1 kind=external name=pkg/impl.py:17:1 gettz export=null | gettz"],"ms":31}
+Q {"id":"q3","api":"def","at":"tests/test_a.py:8 gettz","node":"tests/test_a.py:8:10 <identifier>","ans":["pkg/impl.py:17:1 kind=external name=pkg/impl.py:17:1 gettz export=null | gettz"],"ms":0}
+Q {"id":"q4","api":"def","at":"tests/test_a.py:9 Utc","node":"tests/test_a.py:9:9 <identifier>","ans":["pkg/impl.py:4:7 kind=external name=pkg/impl.py:4:7 Utc export=null | Utc"],"ms":1}
+Q {"id":"q5","api":"def","at":"tests/test_a.py:6 parsestr","node":"tests/test_a.py:6:5 <identifier>","ans":["pkg/impl.py:21:9 kind=external name=pkg/impl.py:21:9 __call__ export=null | __call__"],"ms":0}
+Q {"id":"q6","api":"callers","at":"pkg/impl.py:24 _parse","node":"pkg/impl.py:24:9 <identifier>","fn":"pkg/impl.py:24:5 _parse","count":1,"ans":["method __call__ @pkg/impl.py:21:5 site=pkg/impl.py:22:16 self._parse(s)"],"ms":0}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":0}
+TIMING {"queriesMs":66,"entryMs":5,"totalMs":71}
+Done
+# WALL .087833672 s  EXIT 0

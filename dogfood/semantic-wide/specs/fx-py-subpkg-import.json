@@ -1,0 +1,6 @@
+{"lang":"python","entry":false,"queries":[
+{"id":"q1","api":"def","file":"tests/test_alias.py","line":5,"name":"helper"},
+{"id":"q2","api":"def","file":"tests/test_plain.py","line":5,"name":"helper"},
+{"id":"q3","api":"def","file":"tests/test_dotted.py","line":5,"name":"helper"},
+{"id":"q4","api":"def","file":"tests/test_impl.py","line":5,"name":"helper"},
+{"id":"q5","api":"callers","file":"src/top/sub/impl.py","line":1,"name":"helper"}]}

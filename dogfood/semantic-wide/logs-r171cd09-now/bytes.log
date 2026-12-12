@@ -1,0 +1,579 @@
+# 2026-12-12T03:06:49Z codemod 2.2.0 target=/home/user/wide/targets/bytes commit=67edc2b999d669eb4f471aff576e213dbcb58871
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/bytes --param spec=@specs/bytes.json --no-interactive --allow-dirty --disable-analytics
+Run 4eab6a3e-a0e8-4c64-b651-88040050ef04
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (11.5s)
+Q {"id":"q1","api":"callers","at":"src/bytes.rs:192 new_empty_with_ptr","node":"src/bytes.rs:192:8 <identifier>","fn":"src/bytes.rs:192:5 new_empty_with_ptr","count":6,"ans":["direct slice @src/bytes.rs:373:5 site=src/bytes.rs:377:20 Bytes::new_empty_with_ptr(self.ptr.wrapping_add(begin))","direct split_off @src/bytes.rs:475:5 site=src/bytes.rs:477:20 Bytes::new_empty_with_ptr(self.ptr.wrapping_add(at))","direct split_off @src/bytes.rs:475:5 site=src/bytes.rs:481:39 Bytes::new_empty_with_ptr(self.ptr)","direct split_to @src/bytes.rs:526:5 site=src/bytes.rs:529:39 Bytes::new_empty_with_ptr(end_ptr)","direct split_to @src/bytes.rs:526:5 site=src/bytes.rs:533:20 Bytes::new_empty_with_ptr(self.ptr)","direct truncate @src/bytes.rs:572:5 site=src/bytes.rs:574:37 Bytes::new_empty_with_ptr(self.ptr)"],"ms":10235}
+Q {"id":"q10","api":"refs","at":"src/bytes.rs:1070 STATIC_VTABLE","node":"src/bytes.rs:1070:7 <identifier>","count":3,"ans":["src/bytes.rs:176:22 STATIC_VTABLE","src/bytes.rs:187:22 STATIC_VTABLE","src/bytes.rs:203:22 STATIC_VTABLE"],"ms":4}
+Q {"id":"q2","api":"callers","at":"src/bytes.rs:632 with_vtable","node":"src/bytes.rs:632:26 <identifier>","fn":"src/bytes.rs:632:5 with_vtable","count":2,"ans":["direct freeze @src/bytes_mut.rs:259:5 site=src/bytes_mut.rs:276:22 Bytes::with_vtable(ptr, len, data, &SHARED_VTABLE)","direct shared_v_clone @src/bytes_mut.rs:1957:1 site=src/bytes_mut.rs:1962:5 Bytes::with_vtable(ptr, len, data, &SHARED_VTABLE)"],"ms":7}
+Q {"id":"q3","api":"callers","at":"src/bytes.rs:654 inc_start","node":"src/bytes.rs:654:15 <identifier>","fn":"src/bytes.rs:654:5 inc_start","count":3,"ans":["method split_off @src/bytes.rs:475:5 site=src/bytes.rs:497:18 ret.inc_start(at)","method split_to @src/bytes.rs:526:5 site=src/bytes.rs:547:18 self.inc_start(at)","method advance @src/bytes.rs:698:5 site=src/bytes.rs:707:13 self.inc_start(cnt)"],"ms":2}
+Q {"id":"q4","api":"callers","at":"src/bytes_mut.rs:259 freeze","node":"src/bytes_mut.rs:259:12 <identifier>","fn":"src/bytes_mut.rs:259:5 freeze","count":27,"ans":["method clone_frozen @benches/bytes_mut.rs:93:1 site=benches/bytes_mut.rs:94:17 BytesMut::from(&b\"hello world 1234567890 and have a good byte 09876543","method copy_to_bytes @src/buf/buf_impl.rs:2364:5 site=src/buf/buf_impl.rs:2376:9 ret.freeze()","method copy_to_bytes @src/buf/chain.rs:181:5 site=src/buf/chain.rs:195:13 ret.freeze()","method copy_to_bytes @src/bytes_mut.rs:1286:5 site=src/bytes_mut.rs:1287:9 self.split_to(len).freeze()","method from @src/bytes_mut.rs:1440:5 site=src/bytes_mut.rs:1441:9 src.freeze()","method || { let a = BytesMut::from(&b\"abcdefgh\"[..]).split().freeze(); let ad @src/bytes_mut.rs:2069:21 site=src/bytes_mut.rs:2070:21 BytesMut::from(&b\"abcdefgh\"[..]).split().freeze()","method make_bytes @tests/test_bytes.rs:325:5 site=tests/test_bytes.rs:328:9 bytes.freeze()","method truncate_to_zero_releases_shared_reference @tests/test_bytes.rs:360:1 site=tests/test_bytes.rs:363:25 bytes.freeze()","method truncate_to_zero_releases_shared_reference @tests/test_bytes.rs:360:1 site=tests/test_bytes.rs:375:24 bytes.freeze()","method freeze_clone_shared @tests/test_bytes.rs:385:1 site=tests/test_bytes.rs:387:13 BytesMut::from(s).split().freeze()","method freeze_clone_unique @tests/test_bytes.rs:394:1 site=tests/test_bytes.rs:396:13 BytesMut::from(s).freeze()","method freeze_after_advance @tests/test_bytes.rs:403:1 site=tests/test_bytes.rs:408:13 b.freeze()","method freeze_after_advance_arc @tests/test_bytes.rs:415:1 site=tests/test_bytes.rs:422:13 b.freeze()","method freeze_after_split_to @tests/test_bytes.rs:427:1 site=tests/test_bytes.rs:432:13 b.freeze()","method freeze_after_truncate @tests/test_bytes.rs:437:1 site=tests/test_bytes.rs:442:13 b.freeze()","method freeze_after_truncate_arc @tests/test_bytes.rs:447:1 site=tests/test_bytes.rs:454:13 b.freeze()","method freeze_after_split_off @tests/test_bytes.rs:459:1 site=tests/test_bytes.rs:464:13 b.freeze()","method test_bytes_into_vec @tests/test_bytes.rs:1175:1 site=tests/test_bytes.rs:1190:14 bytes_mut.freeze()","method test_bytes_into_vec @tests/test_bytes.rs:1175:1 site=tests/test_bytes.rs:1208:14 bytes_mut1.freeze()","method test_bytes_into_vec @tests/test_bytes.rs:1175:1 site=tests/test_bytes.rs:1209:14 bytes_mut2.freeze()","method mut_shared_is_unique @tests/test_bytes.rs:1323:1 site=tests/test_bytes.rs:1325:13 b.split().freeze()","method test_bytesmut_from_bytes_bytes_mut_vec @tests/test_bytes.rs:1341:1 site=tests/test_bytes.rs:1347:32 bytes_mut.freeze()","method test_bytesmut_from_bytes_bytes_mut_shared @tests/test_bytes.rs:1354:1 site=tests/test_bytes.rs:1361:14 bytes_mut.freeze()","method test_bytesmut_from_bytes_bytes_mut_offset @tests/test_bytes.rs:1375:1 site=tests/test_bytes.rs:1382:14 bytes_mut1.freeze()","method test_bytesmut_from_bytes_bytes_mut_offset @tests/test_bytes.rs:1375:1 site=tests/test_bytes.rs:1383:14 bytes_mut2.freeze()","method try_reclaim_arc @tests/test_bytes.rs:1483:1 site=tests/test_bytes.rs:1486:13 buf.split().freeze()","method try_reclaim_arc @tests/test_bytes.rs:1483:1 site=tests/test_bytes.rs:1491:13 buf.split().freeze()"],"ms":10251}
+Q {"id":"q5","api":"def","at":"tests/test_bytes.rs:148 from_static","node":"tests/test_bytes.rs:148:24 <identifier>","ans":["src/bytes.rs:171:18 kind=external name=src/bytes.rs:171:18 from_static export=null | from_static"],"ms":2680}
+Q {"id":"q6","api":"callees","at":"src/bytes.rs:526 split_to","node":"src/bytes.rs:526:12 <identifier>","fn":"src/bytes.rs:526:5 split_to","count":7,"ans":["method len @src/bytes.rs:303:5 site=src/bytes.rs:527:18 self.len()","direct new_empty_with_ptr @src/bytes.rs:192:5 site=src/bytes.rs:529:39 Bytes::new_empty_with_ptr(end_ptr)","direct new_empty_with_ptr @src/bytes.rs:192:5 site=src/bytes.rs:533:20 Bytes::new_empty_with_ptr(self.ptr)","method len @src/bytes.rs:303:5 site=src/bytes.rs:537:24 len","method len @src/bytes.rs:303:5 site=src/bytes.rs:540:18 len","method clone @src/bytes.rs:681:5 site=src/bytes.rs:543:23 self.clone()","method inc_start @src/bytes.rs:654:5 site=src/bytes.rs:547:18 self.inc_start(at)"],"ms":2}
+Q {"id":"q7","api":"def","at":"tests/test_bytes.rs:545 advance","node":"tests/test_bytes.rs:545:11 <field_identifier>","ans":["src/bytes_mut.rs:1272:8 kind=external name=src/bytes_mut.rs:1272:8 advance export=null | advance"],"ms":12}
+Q {"id":"q8","api":"sources","at":"src/bytes.rs:549 ret","node":"src/bytes.rs:549:9 <identifier>","ans":["variable/read name=ret src/bytes.rs:543:17 ret","reference/store name=at src/bytes.rs:549:19 at"],"ms":2}
+Q {"id":"q9","api":"uses","at":"src/bytes.rs:528 end_ptr","node":"src/bytes.rs:528:17 <identifier>","ans":["reference/read name=end_ptr src/bytes.rs:529:65 end_ptr"],"ms":1}
+▸ entry points
+✓ entry points (12.7s)
+ENTRY {"size":556,"byKind":{"bench":28,"export":203,"test":206,"trait-impl":119},"ms":11428}
+E benches/bytes.rs:10 deref_unique bench:bytes::deref_unique
+E benches/bytes.rs:21 deref_shared bench:bytes::deref_shared
+E benches/bytes.rs:33 deref_static bench:bytes::deref_static
+E benches/bytes.rs:44 clone_static bench:bytes::clone_static
+E benches/bytes.rs:56 clone_shared bench:bytes::clone_shared
+E benches/bytes.rs:67 clone_arc_vec bench:bytes::clone_arc_vec
+E benches/bytes.rs:79 from_long_slice bench:bytes::from_long_slice
+E benches/bytes.rs:89 slice_empty bench:bytes::slice_empty
+E benches/bytes.rs:100 slice_short_from_arc bench:bytes::slice_short_from_arc
+E benches/bytes.rs:111 split_off_and_drop bench:bytes::split_off_and_drop
+E benches/bytes_mut.rs:10 alloc_small bench:bytes_mut::alloc_small
+E benches/bytes_mut.rs:19 alloc_mid bench:bytes_mut::alloc_mid
+E benches/bytes_mut.rs:26 alloc_big bench:bytes_mut::alloc_big
+E benches/bytes_mut.rs:33 deref_unique bench:bytes_mut::deref_unique
+E benches/bytes_mut.rs:45 deref_unique_unroll bench:bytes_mut::deref_unique_unroll
+E benches/bytes_mut.rs:64 deref_shared bench:bytes_mut::deref_shared
+E benches/bytes_mut.rs:77 deref_two bench:bytes_mut::deref_two
+E benches/bytes_mut.rs:93 clone_frozen bench:bytes_mut::clone_frozen
+E benches/bytes_mut.rs:106 alloc_write_split_to_mid bench:bytes_mut::alloc_write_split_to_mid
+E benches/bytes_mut.rs:115 drain_write_drain bench:bytes_mut::drain_write_drain
+E benches/bytes_mut.rs:132 fmt_write bench:bytes_mut::fmt_write
+E benches/bytes_mut.rs:148 bytes_mut_extend bench:bytes_mut::bytes_mut_extend
+E benches/bytes_mut.rs:167 put_slice_bytes_mut bench:bytes_mut::put_slice_bytes_mut
+E benches/bytes_mut.rs:184 put_u8_bytes_mut bench:bytes_mut::put_u8_bytes_mut
+E benches/bytes_mut.rs:201 put_slice_vec bench:bytes_mut::put_slice_vec
+E benches/bytes_mut.rs:218 put_u8_vec bench:bytes_mut::put_u8_vec
+E benches/bytes_mut.rs:235 put_slice_vec_extend bench:bytes_mut::put_slice_vec_extend
+E benches/bytes_mut.rs:252 put_u8_vec_push bench:bytes_mut::put_u8_vec_push
+E src/buf/buf_impl.rs:149 remaining export:bytes::Buf::remaining
+E src/buf/buf_impl.rs:182 chunk export:bytes::Buf::chunk
+E src/buf/buf_impl.rs:213 chunks_vectored export:bytes::Buf::chunks_vectored
+E src/buf/buf_impl.rs:256 advance export:bytes::Buf::advance
+E src/buf/buf_impl.rs:275 has_remaining export:bytes::Buf::has_remaining
+E src/buf/buf_impl.rs:300 copy_to_slice export:bytes::Buf::copy_to_slice
+E src/buf/buf_impl.rs:321 get_u8 export:bytes::Buf::get_u8
+E src/buf/buf_impl.rs:349 get_i8 export:bytes::Buf::get_i8
+E src/buf/buf_impl.rs:377 get_u16 export:bytes::Buf::get_u16
+E src/buf/buf_impl.rs:397 get_u16_le export:bytes::Buf::get_u16_le
+E src/buf/buf_impl.rs:420 get_u16_ne export:bytes::Buf::get_u16_ne
+E src/buf/buf_impl.rs:440 get_i16 export:bytes::Buf::get_i16
+E src/buf/buf_impl.rs:460 get_i16_le export:bytes::Buf::get_i16_le
+E src/buf/buf_impl.rs:483 get_i16_ne export:bytes::Buf::get_i16_ne
+E src/buf/buf_impl.rs:503 get_u32 export:bytes::Buf::get_u32
+E src/buf/buf_impl.rs:523 get_u32_le export:bytes::Buf::get_u32_le
+E src/buf/buf_impl.rs:546 get_u32_ne export:bytes::Buf::get_u32_ne
+E src/buf/buf_impl.rs:566 get_i32 export:bytes::Buf::get_i32
+E src/buf/buf_impl.rs:586 get_i32_le export:bytes::Buf::get_i32_le
+E src/buf/buf_impl.rs:609 get_i32_ne export:bytes::Buf::get_i32_ne
+E src/buf/buf_impl.rs:629 get_u64 export:bytes::Buf::get_u64
+E src/buf/buf_impl.rs:649 get_u64_le export:bytes::Buf::get_u64_le
+E src/buf/buf_impl.rs:672 get_u64_ne export:bytes::Buf::get_u64_ne
+E src/buf/buf_impl.rs:692 get_i64 export:bytes::Buf::get_i64
+E src/buf/buf_impl.rs:712 get_i64_le export:bytes::Buf::get_i64_le
+E src/buf/buf_impl.rs:735 get_i64_ne export:bytes::Buf::get_i64_ne
+E src/buf/buf_impl.rs:755 get_u128 export:bytes::Buf::get_u128
+E src/buf/buf_impl.rs:775 get_u128_le export:bytes::Buf::get_u128_le
+E src/buf/buf_impl.rs:798 get_u128_ne export:bytes::Buf::get_u128_ne
+E src/buf/buf_impl.rs:818 get_i128 export:bytes::Buf::get_i128
+E src/buf/buf_impl.rs:838 get_i128_le export:bytes::Buf::get_i128_le
+E src/buf/buf_impl.rs:861 get_i128_ne export:bytes::Buf::get_i128_ne
+E src/buf/buf_impl.rs:882 get_uint export:bytes::Buf::get_uint
+E src/buf/buf_impl.rs:903 get_uint_le export:bytes::Buf::get_uint_le
+E src/buf/buf_impl.rs:927 get_uint_ne export:bytes::Buf::get_uint_ne
+E src/buf/buf_impl.rs:952 get_int export:bytes::Buf::get_int
+E src/buf/buf_impl.rs:973 get_int_le export:bytes::Buf::get_int_le
+E src/buf/buf_impl.rs:997 get_int_ne export:bytes::Buf::get_int_ne
+E src/buf/buf_impl.rs:1022 get_f32 export:bytes::Buf::get_f32
+E src/buf/buf_impl.rs:1043 get_f32_le export:bytes::Buf::get_f32_le
+E src/buf/buf_impl.rs:1067 get_f32_ne export:bytes::Buf::get_f32_ne
+E src/buf/buf_impl.rs:1088 get_f64 export:bytes::Buf::get_f64
+E src/buf/buf_impl.rs:1109 get_f64_le export:bytes::Buf::get_f64_le
+E src/buf/buf_impl.rs:1133 get_f64_ne export:bytes::Buf::get_f64_ne
+E src/buf/buf_impl.rs:1167 try_copy_to_slice export:bytes::Buf::try_copy_to_slice
+E src/buf/buf_impl.rs:1210 try_get_u8 export:bytes::Buf::try_get_u8
+E src/buf/buf_impl.rs:1245 try_get_i8 export:bytes::Buf::try_get_i8
+E src/buf/buf_impl.rs:1281 try_get_u16 export:bytes::Buf::try_get_u16
+E src/buf/buf_impl.rs:1309 try_get_u16_le export:bytes::Buf::try_get_u16_le
+E src/buf/buf_impl.rs:1340 try_get_u16_ne export:bytes::Buf::try_get_u16_ne
+E src/buf/buf_impl.rs:1368 try_get_i16 export:bytes::Buf::try_get_i16
+E src/buf/buf_impl.rs:1396 try_get_i16_le export:bytes::Buf::try_get_i16_le
+E src/buf/buf_impl.rs:1427 try_get_i16_ne export:bytes::Buf::try_get_i16_ne
+E src/buf/buf_impl.rs:1455 try_get_u32 export:bytes::Buf::try_get_u32
+E src/buf/buf_impl.rs:1483 try_get_u32_le export:bytes::Buf::try_get_u32_le
+E src/buf/buf_impl.rs:1514 try_get_u32_ne export:bytes::Buf::try_get_u32_ne
+E src/buf/buf_impl.rs:1542 try_get_i32 export:bytes::Buf::try_get_i32
+E src/buf/buf_impl.rs:1570 try_get_i32_le export:bytes::Buf::try_get_i32_le
+E src/buf/buf_impl.rs:1601 try_get_i32_ne export:bytes::Buf::try_get_i32_ne
+E src/buf/buf_impl.rs:1629 try_get_u64 export:bytes::Buf::try_get_u64
+E src/buf/buf_impl.rs:1657 try_get_u64_le export:bytes::Buf::try_get_u64_le
+E src/buf/buf_impl.rs:1688 try_get_u64_ne export:bytes::Buf::try_get_u64_ne
+E src/buf/buf_impl.rs:1716 try_get_i64 export:bytes::Buf::try_get_i64
+E src/buf/buf_impl.rs:1744 try_get_i64_le export:bytes::Buf::try_get_i64_le
+E src/buf/buf_impl.rs:1775 try_get_i64_ne export:bytes::Buf::try_get_i64_ne
+E src/buf/buf_impl.rs:1803 try_get_u128 export:bytes::Buf::try_get_u128
+E src/buf/buf_impl.rs:1831 try_get_u128_le export:bytes::Buf::try_get_u128_le
+E src/buf/buf_impl.rs:1862 try_get_u128_ne export:bytes::Buf::try_get_u128_ne
+E src/buf/buf_impl.rs:1890 try_get_i128 export:bytes::Buf::try_get_i128
+E src/buf/buf_impl.rs:1918 try_get_i128_le export:bytes::Buf::try_get_i128_le
+E src/buf/buf_impl.rs:1949 try_get_i128_ne export:bytes::Buf::try_get_i128_ne
+E src/buf/buf_impl.rs:1981 try_get_uint export:bytes::Buf::try_get_uint
+E src/buf/buf_impl.rs:2013 try_get_uint_le export:bytes::Buf::try_get_uint_le
+E src/buf/buf_impl.rs:2051 try_get_uint_ne export:bytes::Buf::try_get_uint_ne
+E src/buf/buf_impl.rs:2087 try_get_int export:bytes::Buf::try_get_int
+E src/buf/buf_impl.rs:2119 try_get_int_le export:bytes::Buf::try_get_int_le
+E src/buf/buf_impl.rs:2157 try_get_int_ne export:bytes::Buf::try_get_int_ne
+E src/buf/buf_impl.rs:2190 try_get_f32 export:bytes::Buf::try_get_f32
+E src/buf/buf_impl.rs:2219 try_get_f32_le export:bytes::Buf::try_get_f32_le
+E src/buf/buf_impl.rs:2251 try_get_f32_ne export:bytes::Buf::try_get_f32_ne
+E src/buf/buf_impl.rs:2280 try_get_f64 export:bytes::Buf::try_get_f64
+E src/buf/buf_impl.rs:2309 try_get_f64_le export:bytes::Buf::try_get_f64_le
+E src/buf/buf_impl.rs:2341 try_get_f64_ne export:bytes::Buf::try_get_f64_ne
+E src/buf/buf_impl.rs:2364 copy_to_bytes export:bytes::Buf::copy_to_bytes
+E src/buf/buf_impl.rs:2400 take export:bytes::Buf::take
+E src/buf/buf_impl.rs:2422 chain export:bytes::Buf::chain
+E src/buf/buf_impl.rs:2454 reader export:bytes::Buf::reader
+E src/buf/buf_impl.rs:2975 sign_extend_zero_bytes test:bytes::buf::buf_impl::tests::sign_extend_zero_bytes
+E src/buf/buf_mut.rs:64 remaining_mut export:bytes::BufMut::remaining_mut
+E src/buf/buf_mut.rs:107 advance_mut export:bytes::BufMut::advance_mut
+E src/buf/buf_mut.rs:128 has_remaining_mut export:bytes::BufMut::has_remaining_mut
+E src/buf/buf_mut.rs:179 chunk_mut export:bytes::BufMut::chunk_mut
+E src/buf/buf_mut.rs:202 put export:bytes::BufMut::put
+E src/buf/buf_mut.rs:246 put_slice export:bytes::BufMut::put_slice
+E src/buf/buf_mut.rs:292 put_bytes export:bytes::BufMut::put_bytes
+E src/buf/buf_mut.rs:330 put_u8 export:bytes::BufMut::put_u8
+E src/buf/buf_mut.rs:354 put_i8 export:bytes::BufMut::put_i8
+E src/buf/buf_mut.rs:378 put_u16 export:bytes::BufMut::put_u16
+E src/buf/buf_mut.rs:401 put_u16_le export:bytes::BufMut::put_u16_le
+E src/buf/buf_mut.rs:428 put_u16_ne export:bytes::BufMut::put_u16_ne
+E src/buf/buf_mut.rs:451 put_i16 export:bytes::BufMut::put_i16
+E src/buf/buf_mut.rs:474 put_i16_le export:bytes::BufMut::put_i16_le
+E src/buf/buf_mut.rs:501 put_i16_ne export:bytes::BufMut::put_i16_ne
+E src/buf/buf_mut.rs:524 put_u32 export:bytes::BufMut::put_u32
+E src/buf/buf_mut.rs:547 put_u32_le export:bytes::BufMut::put_u32_le
+E src/buf/buf_mut.rs:574 put_u32_ne export:bytes::BufMut::put_u32_ne
+E src/buf/buf_mut.rs:597 put_i32 export:bytes::BufMut::put_i32
+E src/buf/buf_mut.rs:620 put_i32_le export:bytes::BufMut::put_i32_le
+E src/buf/buf_mut.rs:647 put_i32_ne export:bytes::BufMut::put_i32_ne
+E src/buf/buf_mut.rs:670 put_u64 export:bytes::BufMut::put_u64
+E src/buf/buf_mut.rs:693 put_u64_le export:bytes::BufMut::put_u64_le
+E src/buf/buf_mut.rs:720 put_u64_ne export:bytes::BufMut::put_u64_ne
+E src/buf/buf_mut.rs:743 put_i64 export:bytes::BufMut::put_i64
+E src/buf/buf_mut.rs:766 put_i64_le export:bytes::BufMut::put_i64_le
+E src/buf/buf_mut.rs:793 put_i64_ne export:bytes::BufMut::put_i64_ne
+E src/buf/buf_mut.rs:816 put_u128 export:bytes::BufMut::put_u128
+E src/buf/buf_mut.rs:839 put_u128_le export:bytes::BufMut::put_u128_le
+E src/buf/buf_mut.rs:866 put_u128_ne export:bytes::BufMut::put_u128_ne
+E src/buf/buf_mut.rs:889 put_i128 export:bytes::BufMut::put_i128
+E src/buf/buf_mut.rs:912 put_i128_le export:bytes::BufMut::put_i128_le
+E src/buf/buf_mut.rs:939 put_i128_ne export:bytes::BufMut::put_i128_ne
+E src/buf/buf_mut.rs:962 put_uint export:bytes::BufMut::put_uint
+E src/buf/buf_mut.rs:990 put_uint_le export:bytes::BufMut::put_uint_le
+E src/buf/buf_mut.rs:1023 put_uint_ne export:bytes::BufMut::put_uint_ne
+E src/buf/buf_mut.rs:1050 put_int export:bytes::BufMut::put_int
+E src/buf/buf_mut.rs:1078 put_int_le export:bytes::BufMut::put_int_le
+E src/buf/buf_mut.rs:1111 put_int_ne export:bytes::BufMut::put_int_ne
+E src/buf/buf_mut.rs:1139 put_f32 export:bytes::BufMut::put_f32
+E src/buf/buf_mut.rs:1163 put_f32_le export:bytes::BufMut::put_f32_le
+E src/buf/buf_mut.rs:1191 put_f32_ne export:bytes::BufMut::put_f32_ne
+E src/buf/buf_mut.rs:1215 put_f64 export:bytes::BufMut::put_f64
+E src/buf/buf_mut.rs:1239 put_f64_le export:bytes::BufMut::put_f64_le
+E src/buf/buf_mut.rs:1267 put_f64_ne export:bytes::BufMut::put_f64_ne
+E src/buf/buf_mut.rs:1285 limit export:bytes::BufMut::limit
+E src/buf/buf_mut.rs:1317 writer export:bytes::BufMut::writer
+E src/buf/buf_mut.rs:1345 chain_mut export:bytes::BufMut::chain_mut
+E src/buf/chain.rs:53 first_ref export:bytes::buf::Chain::first_ref
+E src/buf/chain.rs:72 first_mut export:bytes::buf::Chain::first_mut
+E src/buf/chain.rs:88 last_ref export:bytes::buf::Chain::last_ref
+E src/buf/chain.rs:107 last_mut export:bytes::buf::Chain::last_mut
+E src/buf/chain.rs:125 into_inner export:bytes::buf::Chain::into_inner
+E src/buf/chain.rs:246 into_iter trait-impl:IntoIterator::into_iter for Chain
+E src/buf/iter.rs:41 new export:bytes::buf::IntoIter::new
+E src/buf/iter.rs:60 into_inner export:bytes::buf::IntoIter::into_inner
+E src/buf/iter.rs:80 get_ref export:bytes::buf::IntoIter::get_ref
+E src/buf/iter.rs:102 get_mut export:bytes::buf::IntoIter::get_mut
+E src/buf/iter.rs:110 next trait-impl:Iterator::next for IntoIter
+E src/buf/iter.rs:121 size_hint trait-impl:Iterator::size_hint for IntoIter
+E src/buf/limit.rs:20 into_inner export:bytes::buf::Limit::into_inner
+E src/buf/limit.rs:27 get_ref export:bytes::buf::Limit::get_ref
+E src/buf/limit.rs:34 get_mut export:bytes::buf::Limit::get_mut
+E src/buf/limit.rs:44 limit export:bytes::buf::Limit::limit
+E src/buf/limit.rs:54 set_limit export:bytes::buf::Limit::set_limit
+E src/buf/reader.rs:33 get_ref export:bytes::buf::Reader::get_ref
+E src/buf/reader.rs:40 get_mut export:bytes::buf::Reader::get_mut
+E src/buf/reader.rs:60 into_inner export:bytes::buf::Reader::into_inner
+E src/buf/reader.rs:66 read trait-impl:Read::read for Reader
+E src/buf/reader.rs:75 fill_buf trait-impl:BufRead::fill_buf for Reader
+E src/buf/reader.rs:78 consume trait-impl:BufRead::consume for Reader
+E src/buf/take.rs:42 into_inner export:bytes::buf::Take::into_inner
+E src/buf/take.rs:59 get_ref export:bytes::buf::Take::get_ref
+E src/buf/take.rs:80 get_mut export:bytes::buf::Take::get_mut
+E src/buf/take.rs:102 limit export:bytes::buf::Take::limit
+E src/buf/take.rs:130 set_limit export:bytes::buf::Take::set_limit
+E src/buf/uninit_slice.rs:36 new export:bytes::buf::UninitSlice::new
+E src/buf/uninit_slice.rs:55 uninit export:bytes::buf::UninitSlice::uninit
+E src/buf/uninit_slice.rs:82 from_raw_parts_mut export:bytes::buf::UninitSlice::from_raw_parts_mut
+E src/buf/uninit_slice.rs:107 write_byte export:bytes::buf::UninitSlice::write_byte
+E src/buf/uninit_slice.rs:134 copy_from_slice export:bytes::buf::UninitSlice::copy_from_slice
+E src/buf/uninit_slice.rs:161 as_mut_ptr export:bytes::buf::UninitSlice::as_mut_ptr
+E src/buf/uninit_slice.rs:187 as_uninit_slice_mut export:bytes::buf::UninitSlice::as_uninit_slice_mut
+E src/buf/uninit_slice.rs:205 len export:bytes::buf::UninitSlice::len
+E src/buf/uninit_slice.rs:211 fmt trait-impl:Debug::fmt for UninitSlice
+E src/buf/uninit_slice.rs:217 from trait-impl:From::from
+E src/buf/uninit_slice.rs:223 from trait-impl:From::from
+E src/buf/writer.rs:33 get_ref export:bytes::buf::Writer::get_ref
+E src/buf/writer.rs:52 get_mut export:bytes::buf::Writer::get_mut
+E src/buf/writer.rs:72 into_inner export:bytes::buf::Writer::into_inner
+E src/buf/writer.rs:78 write trait-impl:Write::write for Writer
+E src/buf/writer.rs:85 flush trait-impl:Write::flush for Writer
+E src/buf/writer.rs:90 write_all trait-impl:Write::write_all for Writer
+E src/bytes.rs:142 new export:bytes::Bytes::new
+E src/bytes.rs:171 from_static export:bytes::Bytes::from_static
+E src/bytes.rs:254 from_owner export:bytes::Bytes::from_owner
+E src/bytes.rs:303 len export:bytes::Bytes::len
+E src/bytes.rs:318 is_empty export:bytes::Bytes::is_empty
+E src/bytes.rs:342 is_unique export:bytes::Bytes::is_unique
+E src/bytes.rs:347 copy_from_slice export:bytes::Bytes::copy_from_slice
+E src/bytes.rs:373 slice export:bytes::Bytes::slice
+E src/bytes.rs:416 slice_ref export:bytes::Bytes::slice_ref
+E src/bytes.rs:475 split_off export:bytes::Bytes::split_off
+E src/bytes.rs:526 split_to export:bytes::Bytes::split_to
+E src/bytes.rs:572 truncate export:bytes::Bytes::truncate
+E src/bytes.rs:601 clear export:bytes::Bytes::clear
+E src/bytes.rs:623 try_into_mut export:bytes::Bytes::try_into_mut
+E src/bytes.rs:673 drop trait-impl:Drop::drop for Bytes
+E src/bytes.rs:681 clone trait-impl:Clone::clone for Bytes
+E src/bytes.rs:720 deref trait-impl:Deref::deref for Bytes
+E src/bytes.rs:727 as_ref trait-impl:AsRef::as_ref for Bytes
+E src/bytes.rs:733 hash trait-impl:Hash::hash for Bytes
+E src/bytes.rs:742 borrow trait-impl:Borrow::borrow for Bytes
+E src/bytes.rs:751 into_iter trait-impl:IntoIterator::into_iter for Bytes
+E src/bytes.rs:760 into_iter trait-impl:IntoIterator::into_iter
+E src/bytes.rs:766 from_iter trait-impl:FromIterator::from_iter for Bytes
+E src/bytes.rs:774 eq trait-impl:PartialEq::eq for Bytes
+E src/bytes.rs:780 partial_cmp trait-impl:PartialOrd::partial_cmp for Bytes
+E src/bytes.rs:786 cmp trait-impl:Ord::cmp for Bytes
+E src/bytes.rs:794 eq trait-impl:PartialEq::eq for Bytes
+E src/bytes.rs:800 partial_cmp trait-impl:PartialOrd::partial_cmp for Bytes
+E src/bytes.rs:806 eq trait-impl:PartialEq::eq
+E src/bytes.rs:812 partial_cmp trait-impl:PartialOrd::partial_cmp
+E src/bytes.rs:818 eq trait-impl:PartialEq::eq for Bytes
+E src/bytes.rs:824 partial_cmp trait-impl:PartialOrd::partial_cmp for Bytes
+E src/bytes.rs:830 eq trait-impl:PartialEq::eq
+E src/bytes.rs:836 partial_cmp trait-impl:PartialOrd::partial_cmp
+E src/bytes.rs:842 eq trait-impl:PartialEq::eq for Bytes
+E src/bytes.rs:848 partial_cmp trait-impl:PartialOrd::partial_cmp for Bytes
+E src/bytes.rs:854 eq trait-impl:PartialEq::eq for Vec
+E src/bytes.rs:860 partial_cmp trait-impl:PartialOrd::partial_cmp for Vec
+E src/bytes.rs:866 eq trait-impl:PartialEq::eq for Bytes
+E src/bytes.rs:872 partial_cmp trait-impl:PartialOrd::partial_cmp for Bytes
+E src/bytes.rs:878 eq trait-impl:PartialEq::eq for String
+E src/bytes.rs:884 partial_cmp trait-impl:PartialOrd::partial_cmp for String
+E src/bytes.rs:890 eq trait-impl:PartialEq::eq
+E src/bytes.rs:896 partial_cmp trait-impl:PartialOrd::partial_cmp
+E src/bytes.rs:902 eq trait-impl:PartialEq::eq
+E src/bytes.rs:908 partial_cmp trait-impl:PartialOrd::partial_cmp
+E src/bytes.rs:917 eq trait-impl:PartialEq::eq for Bytes
+E src/bytes.rs:926 partial_cmp trait-impl:PartialOrd::partial_cmp for Bytes
+E src/bytes.rs:935 default trait-impl:Default::default for Bytes
+E src/bytes.rs:941 from trait-impl:From::from for Bytes
+E src/bytes.rs:947 from trait-impl:From::from for Bytes
+E src/bytes.rs:953 from trait-impl:From::from for Bytes
+E src/bytes.rs:990 from trait-impl:From::from for Bytes
+E src/bytes.rs:1036 from trait-impl:From::from for BytesMut
+E src/bytes.rs:1044 from trait-impl:From::from for Bytes
+E src/bytes.rs:1050 from trait-impl:From::from for Vec
+E src/bytes.rs:1060 fmt trait-impl:Debug::fmt for Vtable
+E src/bytes.rs:1347 drop trait-impl:Drop::drop for Shared
+E src/bytes_mut.rs:161 with_capacity export:bytes::BytesMut::with_capacity
+E src/bytes_mut.rs:185 new export:bytes::BytesMut::new
+E src/bytes_mut.rs:200 len export:bytes::BytesMut::len
+E src/bytes_mut.rs:215 is_empty export:bytes::BytesMut::is_empty
+E src/bytes_mut.rs:230 capacity export:bytes::BytesMut::capacity
+E src/bytes_mut.rs:259 freeze export:bytes::BytesMut::freeze
+E src/bytes_mut.rs:300 zeroed export:bytes::BytesMut::zeroed
+E src/bytes_mut.rs:333 split_off export:bytes::BytesMut::split_off
+E src/bytes_mut.rs:380 split export:bytes::BytesMut::split
+E src/bytes_mut.rs:412 split_to export:bytes::BytesMut::split_to
+E src/bytes_mut.rs:455 truncate export:bytes::BytesMut::truncate
+E src/bytes_mut.rs:473 clear export:bytes::BytesMut::clear
+E src/bytes_mut.rs:500 resize export:bytes::BytesMut::resize
+E src/bytes_mut.rs:549 set_len export:bytes::BytesMut::set_len
+E src/bytes_mut.rs:615 reserve export:bytes::BytesMut::reserve
+E src/bytes_mut.rs:862 try_reclaim export:bytes::BytesMut::try_reclaim
+E src/bytes_mut.rs:892 extend_from_slice export:bytes::BytesMut::extend_from_slice
+E src/bytes_mut.rs:928 extend_from_within export:bytes::BytesMut::extend_from_within
+E src/bytes_mut.rs:970 unsplit export:bytes::BytesMut::unsplit
+E src/bytes_mut.rs:1087 try_unsplit export:bytes::BytesMut::try_unsplit
+E src/bytes_mut.rs:1212 spare_capacity_mut export:bytes::BytesMut::spare_capacity_mut
+E src/bytes_mut.rs:1244 drop trait-impl:Drop::drop for BytesMut
+E src/bytes_mut.rs:1399 as_ref trait-impl:AsRef::as_ref for BytesMut
+E src/bytes_mut.rs:1408 deref trait-impl:Deref::deref for BytesMut
+E src/bytes_mut.rs:1415 as_mut trait-impl:AsMut::as_mut for BytesMut
+E src/bytes_mut.rs:1422 deref_mut trait-impl:DerefMut::deref_mut for BytesMut
+E src/bytes_mut.rs:1428 from trait-impl:From::from for BytesMut
+E src/bytes_mut.rs:1434 from trait-impl:From::from for BytesMut
+E src/bytes_mut.rs:1440 from trait-impl:From::from for Bytes
+E src/bytes_mut.rs:1446 eq trait-impl:PartialEq::eq for BytesMut
+E src/bytes_mut.rs:1452 partial_cmp trait-impl:PartialOrd::partial_cmp for BytesMut
+E src/bytes_mut.rs:1458 cmp trait-impl:Ord::cmp for BytesMut
+E src/bytes_mut.rs:1467 default trait-impl:Default::default for BytesMut
+E src/bytes_mut.rs:1473 hash trait-impl:Hash::hash for BytesMut
+E src/bytes_mut.rs:1483 borrow trait-impl:Borrow::borrow for BytesMut
+E src/bytes_mut.rs:1489 borrow_mut trait-impl:BorrowMut::borrow_mut for BytesMut
+E src/bytes_mut.rs:1496 write_str trait-impl:Write::write_str for BytesMut
+E src/bytes_mut.rs:1506 write_fmt trait-impl:Write::write_fmt for BytesMut
+E src/bytes_mut.rs:1512 clone trait-impl:Clone::clone for BytesMut
+E src/bytes_mut.rs:1521 into_iter trait-impl:IntoIterator::into_iter for BytesMut
+E src/bytes_mut.rs:1530 into_iter trait-impl:IntoIterator::into_iter
+E src/bytes_mut.rs:1536 extend trait-impl:Extend::extend for BytesMut
+E src/bytes_mut.rs:1560 extend trait-impl:Extend::extend for BytesMut
+E src/bytes_mut.rs:1569 extend trait-impl:Extend::extend for BytesMut
+E src/bytes_mut.rs:1580 from_iter trait-impl:FromIterator::from_iter for BytesMut
+E src/bytes_mut.rs:1586 from_iter trait-impl:FromIterator::from_iter for BytesMut
+E src/bytes_mut.rs:1675 test_original_capacity_to_repr test:bytes::bytes_mut::tests::test_original_capacity_to_repr
+E src/bytes_mut.rs:1709 test_original_capacity_from_repr test:bytes::bytes_mut::tests::test_original_capacity_from_repr
+E src/bytes_mut.rs:1734 eq trait-impl:PartialEq::eq for BytesMut
+E src/bytes_mut.rs:1740 partial_cmp trait-impl:PartialOrd::partial_cmp for BytesMut
+E src/bytes_mut.rs:1746 eq trait-impl:PartialEq::eq
+E src/bytes_mut.rs:1752 partial_cmp trait-impl:PartialOrd::partial_cmp
+E src/bytes_mut.rs:1758 eq trait-impl:PartialEq::eq for BytesMut
+E src/bytes_mut.rs:1764 partial_cmp trait-impl:PartialOrd::partial_cmp for BytesMut
+E src/bytes_mut.rs:1770 eq trait-impl:PartialEq::eq
+E src/bytes_mut.rs:1776 partial_cmp trait-impl:PartialOrd::partial_cmp
+E src/bytes_mut.rs:1782 eq trait-impl:PartialEq::eq for BytesMut
+E src/bytes_mut.rs:1788 partial_cmp trait-impl:PartialOrd::partial_cmp for BytesMut
+E src/bytes_mut.rs:1794 eq trait-impl:PartialEq::eq for Vec
+E src/bytes_mut.rs:1800 partial_cmp trait-impl:PartialOrd::partial_cmp for Vec
+E src/bytes_mut.rs:1806 eq trait-impl:PartialEq::eq for BytesMut
+E src/bytes_mut.rs:1812 partial_cmp trait-impl:PartialOrd::partial_cmp for BytesMut
+E src/bytes_mut.rs:1818 eq trait-impl:PartialEq::eq for String
+E src/bytes_mut.rs:1824 partial_cmp trait-impl:PartialOrd::partial_cmp for String
+E src/bytes_mut.rs:1833 eq trait-impl:PartialEq::eq for BytesMut
+E src/bytes_mut.rs:1842 partial_cmp trait-impl:PartialOrd::partial_cmp for BytesMut
+E src/bytes_mut.rs:1848 eq trait-impl:PartialEq::eq
+E src/bytes_mut.rs:1854 partial_cmp trait-impl:PartialOrd::partial_cmp
+E src/bytes_mut.rs:1860 eq trait-impl:PartialEq::eq
+E src/bytes_mut.rs:1866 partial_cmp trait-impl:PartialOrd::partial_cmp
+E src/bytes_mut.rs:1872 eq trait-impl:PartialEq::eq for Bytes
+E src/bytes_mut.rs:1878 eq trait-impl:PartialEq::eq for BytesMut
+E src/bytes_mut.rs:1884 from trait-impl:From::from for Vec
+E src/fmt/debug.rs:13 fmt trait-impl:Debug::fmt for BytesRef
+E src/fmt/hex.rs:7 fmt trait-impl:LowerHex::fmt for BytesRef
+E src/fmt/hex.rs:16 fmt trait-impl:UpperHex::fmt for BytesRef
+E src/lib.rs:184 fmt trait-impl:Display::fmt for TryGetError
+E src/lib.rs:199 from trait-impl:From::from for Error
+E tests/test_buf.rs:423 test_deref_buf_forwards test:test_buf::test_deref_buf_forwards
+E tests/test_buf.rs:453 copy_to_bytes_mut test:test_buf::copy_to_bytes_mut
+E tests/test_buf.rs:464 try_get_int_sign_extends test:test_buf::try_get_int_sign_extends
+E tests/test_buf_mut.rs:9 test_vec_as_mut_buf test:test_buf_mut::test_vec_as_mut_buf
+E tests/test_buf_mut.rs:31 test_vec_put_bytes test:test_buf_mut::test_vec_put_bytes
+E tests/test_buf_mut.rs:39 test_put_u8 test:test_buf_mut::test_put_u8
+E tests/test_buf_mut.rs:46 test_put_i8_negative test:test_buf_mut::test_put_i8_negative
+E tests/test_buf_mut.rs:59 test_put_u8_grow_from_empty test:test_buf_mut::test_put_u8_grow_from_empty
+E tests/test_buf_mut.rs:74 test_bytes_mut_put_u8_after_split test:test_buf_mut::test_bytes_mut_put_u8_after_split
+E tests/test_buf_mut.rs:99 test_put_u16 test:test_buf_mut::test_put_u16
+E tests/test_buf_mut.rs:110 test_put_int test:test_buf_mut::test_put_int
+E tests/test_buf_mut.rs:118 test_put_int_nbytes_overflow test:test_buf_mut::test_put_int_nbytes_overflow
+E tests/test_buf_mut.rs:124 test_put_int_le test:test_buf_mut::test_put_int_le
+E tests/test_buf_mut.rs:132 test_put_int_le_nbytes_overflow test:test_buf_mut::test_put_int_le_nbytes_overflow
+E tests/test_buf_mut.rs:139 test_vec_advance_mut test:test_buf_mut::test_vec_advance_mut
+E tests/test_buf_mut.rs:148 test_clone test:test_buf_mut::test_clone
+E tests/test_buf_mut.rs:225 test_slice_buf_mut_small test:test_buf_mut::test_slice_buf_mut_small
+E tests/test_buf_mut.rs:230 test_slice_buf_mut_large test:test_buf_mut::test_slice_buf_mut_large
+E tests/test_buf_mut.rs:236 test_slice_buf_mut_put_slice_overflow test:test_buf_mut::test_slice_buf_mut_put_slice_overflow
+E tests/test_buf_mut.rs:242 test_slice_buf_mut_put_bytes_overflow test:test_buf_mut::test_slice_buf_mut_put_bytes_overflow
+E tests/test_buf_mut.rs:252 test_maybe_uninit_buf_mut_small test:test_buf_mut::test_maybe_uninit_buf_mut_small
+E tests/test_buf_mut.rs:257 test_maybe_uninit_buf_mut_large test:test_buf_mut::test_maybe_uninit_buf_mut_large
+E tests/test_buf_mut.rs:263 test_maybe_uninit_buf_mut_put_slice_overflow test:test_buf_mut::test_maybe_uninit_buf_mut_put_slice_overflow
+E tests/test_buf_mut.rs:269 test_maybe_uninit_buf_mut_put_bytes_overflow test:test_buf_mut::test_maybe_uninit_buf_mut_put_bytes_overflow
+E tests/test_buf_mut.rs:275 test_deref_bufmut_forwards test:test_buf_mut::test_deref_bufmut_forwards
+E tests/test_buf_mut.rs:305 write_byte_panics_if_out_of_bounds test:test_buf_mut::write_byte_panics_if_out_of_bounds
+E tests/test_buf_mut.rs:314 copy_from_slice_panics_if_different_length_1 test:test_buf_mut::copy_from_slice_panics_if_different_length_1
+E tests/test_buf_mut.rs:323 copy_from_slice_panics_if_different_length_2 test:test_buf_mut::copy_from_slice_panics_if_different_length_2
+E tests/test_buf_mut.rs:332 test_bytes_mut_reuse test:test_buf_mut::test_bytes_mut_reuse
+E tests/test_bytes.rs:16 test_bounds test:test_bytes::test_bounds
+E tests/test_bytes.rs:24 test_layout test:test_bytes::test_layout
+E tests/test_bytes.rs:52 from_slice test:test_bytes::from_slice
+E tests/test_bytes.rs:71 fmt test:test_bytes::fmt
+E tests/test_bytes.rs:82 fmt_write test:test_bytes::fmt_write
+E tests/test_bytes.rs:101 len test:test_bytes::len
+E tests/test_bytes.rs:116 index test:test_bytes::index
+E tests/test_bytes.rs:122 slice test:test_bytes::slice
+E tests/test_bytes.rs:145 slice_with_excluded_start test:test_bytes::slice_with_excluded_start
+E tests/test_bytes.rs:154 slice_excluded_start_overflow test:test_bytes::slice_excluded_start_overflow
+E tests/test_bytes.rs:163 slice_oob_1 test:test_bytes::slice_oob_1
+E tests/test_bytes.rs:170 slice_oob_2 test:test_bytes::slice_oob_2
+E tests/test_bytes.rs:177 slice_start_greater_than_end test:test_bytes::slice_start_greater_than_end
+E tests/test_bytes.rs:183 split_off test:test_bytes::split_off
+E tests/test_bytes.rs:199 split_off_oob test:test_bytes::split_off_oob
+E tests/test_bytes.rs:206 bytes_mut_split_off_oob test:test_bytes::bytes_mut_split_off_oob
+E tests/test_bytes.rs:212 split_off_uninitialized test:test_bytes::split_off_uninitialized
+E tests/test_bytes.rs:224 split_off_to_loop test:test_bytes::split_off_to_loop
+E tests/test_bytes.rs:268 split_to_1 test:test_bytes::split_to_1
+E tests/test_bytes.rs:291 split_to_2 test:test_bytes::split_to_2
+E tests/test_bytes.rs:303 split_to_oob test:test_bytes::split_to_oob
+E tests/test_bytes.rs:310 split_to_oob_mut test:test_bytes::split_to_oob_mut
+E tests/test_bytes.rs:317 split_to_uninitialized test:test_bytes::split_to_uninitialized
+E tests/test_bytes.rs:324 split_off_to_at_gt_len test:test_bytes::split_off_to_at_gt_len
+E tests/test_bytes.rs:348 truncate test:test_bytes::truncate
+E tests/test_bytes.rs:360 truncate_to_zero_releases_shared_reference test:test_bytes::truncate_to_zero_releases_shared_reference
+E tests/test_bytes.rs:385 freeze_clone_shared test:test_bytes::freeze_clone_shared
+E tests/test_bytes.rs:394 freeze_clone_unique test:test_bytes::freeze_clone_unique
+E tests/test_bytes.rs:403 freeze_after_advance test:test_bytes::freeze_after_advance
+E tests/test_bytes.rs:415 freeze_after_advance_arc test:test_bytes::freeze_after_advance_arc
+E tests/test_bytes.rs:427 freeze_after_split_to test:test_bytes::freeze_after_split_to
+E tests/test_bytes.rs:437 freeze_after_truncate test:test_bytes::freeze_after_truncate
+E tests/test_bytes.rs:447 freeze_after_truncate_arc test:test_bytes::freeze_after_truncate_arc
+E tests/test_bytes.rs:459 freeze_after_split_off test:test_bytes::freeze_after_split_off
+E tests/test_bytes.rs:469 fns_defined_for_bytes_mut test:test_bytes::fns_defined_for_bytes_mut
+E tests/test_bytes.rs:481 reserve_convert test:test_bytes::reserve_convert
+E tests/test_bytes.rs:498 reserve_growth test:test_bytes::reserve_growth
+E tests/test_bytes.rs:508 reserve_allocates_at_least_original_capacity test:test_bytes::reserve_allocates_at_least_original_capacity
+E tests/test_bytes.rs:523 reserve_max_original_capacity_value test:test_bytes::reserve_max_original_capacity_value
+E tests/test_bytes.rs:539 reserve_vec_recycling test:test_bytes::reserve_vec_recycling
+E tests/test_bytes.rs:553 reserve_in_arc_unique_does_not_overallocate test:test_bytes::reserve_in_arc_unique_does_not_overallocate
+E tests/test_bytes.rs:565 reserve_in_arc_unique_doubles test:test_bytes::reserve_in_arc_unique_doubles
+E tests/test_bytes.rs:577 reserve_in_arc_unique_does_not_overallocate_after_split test:test_bytes::reserve_in_arc_unique_does_not_overallocate_after_split
+E tests/test_bytes.rs:590 reserve_in_arc_unique_does_not_overallocate_after_multiple_splits test:test_bytes::reserve_in_arc_unique_does_not_overallocate_after_multiple_splits
+E tests/test_bytes.rs:605 reserve_in_arc_nonunique_does_not_overallocate test:test_bytes::reserve_in_arc_nonunique_does_not_overallocate
+E tests/test_bytes.rs:620 reserve_shared_reuse test:test_bytes::reserve_shared_reuse
+E tests/test_bytes.rs:636 extend_mut test:test_bytes::extend_mut
+E tests/test_bytes.rs:643 extend_mut_after_advance test:test_bytes::extend_mut_after_advance
+E tests/test_bytes.rs:656 extend_mut_non_fused test:test_bytes::extend_mut_non_fused
+E tests/test_bytes.rs:667 extend_from_slice_mut test:test_bytes::extend_from_slice_mut
+E tests/test_bytes.rs:677 extend_from_within_normal test:test_bytes::extend_from_within_normal
+E tests/test_bytes.rs:687 extend_from_within_out_of_range test:test_bytes::extend_from_within_out_of_range
+E tests/test_bytes.rs:694 extend_mut_from_bytes test:test_bytes::extend_mut_from_bytes
+E tests/test_bytes.rs:701 extend_past_lower_limit_of_size_hint test:test_bytes::extend_past_lower_limit_of_size_hint
+E tests/test_bytes.rs:708 next trait-impl:Iterator::next for Iter
+E tests/test_bytes.rs:712 size_hint trait-impl:Iterator::size_hint for Iter
+E tests/test_bytes.rs:723 extend_mut_without_size_hint test:test_bytes::extend_mut_without_size_hint
+E tests/test_bytes.rs:733 from_static test:test_bytes::from_static
+E tests/test_bytes.rs:742 advance_static test:test_bytes::advance_static
+E tests/test_bytes.rs:749 advance_vec test:test_bytes::advance_vec
+E tests/test_bytes.rs:762 advance_bytes_mut test:test_bytes::advance_bytes_mut
+E tests/test_bytes.rs:782 advance_bytes_mut_remaining_capacity test:test_bytes::advance_bytes_mut_remaining_capacity
+E tests/test_bytes.rs:817 advance_past_len test:test_bytes::advance_past_len
+E tests/test_bytes.rs:824 mut_advance_past_len test:test_bytes::mut_advance_past_len
+E tests/test_bytes.rs:836 stress test:test_bytes::stress
+E tests/test_bytes.rs:871 partial_eq_bytesmut test:test_bytes::partial_eq_bytesmut
+E tests/test_bytes.rs:882 bytes_mut_unsplit_basic test:test_bytes::bytes_mut_unsplit_basic
+E tests/test_bytes.rs:895 bytes_mut_unsplit_empty_other test:test_bytes::bytes_mut_unsplit_empty_other
+E tests/test_bytes.rs:907 bytes_mut_unsplit_empty_self test:test_bytes::bytes_mut_unsplit_empty_self
+E tests/test_bytes.rs:919 bytes_mut_unsplit_other_keeps_capacity test:test_bytes::bytes_mut_unsplit_other_keeps_capacity
+E tests/test_bytes.rs:932 bytes_mut_unsplit_empty_other_keeps_capacity test:test_bytes::bytes_mut_unsplit_empty_other_keeps_capacity
+E tests/test_bytes.rs:944 bytes_mut_unsplit_arc_different test:test_bytes::bytes_mut_unsplit_arc_different
+E tests/test_bytes.rs:960 bytes_mut_unsplit_arc_non_contiguous test:test_bytes::bytes_mut_unsplit_arc_non_contiguous
+E tests/test_bytes.rs:973 bytes_mut_unsplit_two_split_offs test:test_bytes::bytes_mut_unsplit_two_split_offs
+E tests/test_bytes.rs:986 from_iter_no_size_hint test:test_bytes::from_iter_no_size_hint
+E tests/test_bytes.rs:1013 slice_ref_works test:test_bytes::slice_ref_works
+E tests/test_bytes.rs:1024 slice_ref_empty test:test_bytes::slice_ref_empty
+E tests/test_bytes.rs:1033 slice_ref_empty_subslice test:test_bytes::slice_ref_empty_subslice
+E tests/test_bytes.rs:1044 slice_ref_catches_not_a_subset test:test_bytes::slice_ref_catches_not_a_subset
+E tests/test_bytes.rs:1052 slice_ref_not_an_empty_subset test:test_bytes::slice_ref_not_an_empty_subset
+E tests/test_bytes.rs:1060 empty_slice_ref_not_an_empty_subset test:test_bytes::empty_slice_ref_not_an_empty_subset
+E tests/test_bytes.rs:1068 bytes_buf_mut_advance test:test_bytes::bytes_buf_mut_advance
+E tests/test_bytes.rs:1090 bytes_buf_mut_reuse_when_fully_consumed test:test_bytes::bytes_buf_mut_reuse_when_fully_consumed
+E tests/test_bytes.rs:1107 bytes_reserve_overflow test:test_bytes::bytes_reserve_overflow
+E tests/test_bytes.rs:1115 bytes_with_capacity_but_empty test:test_bytes::bytes_with_capacity_but_empty
+E tests/test_bytes.rs:1122 bytes_put_bytes test:test_bytes::bytes_put_bytes
+E tests/test_bytes.rs:1130 box_slice_empty test:test_bytes::box_slice_empty
+E tests/test_bytes.rs:1138 bytes_into_vec test:test_bytes::bytes_into_vec
+E tests/test_bytes.rs:1175 test_bytes_into_vec test:test_bytes::test_bytes_into_vec
+E tests/test_bytes.rs:1216 test_bytes_into_vec_promotable_even test:test_bytes::test_bytes_into_vec_promotable_even
+E tests/test_bytes.rs:1245 test_bytes_vec_conversion test:test_bytes::test_bytes_vec_conversion
+E tests/test_bytes.rs:1262 test_bytes_mut_conversion test:test_bytes::test_bytes_mut_conversion
+E tests/test_bytes.rs:1279 test_bytes_capacity_len test:test_bytes::test_bytes_capacity_len
+E tests/test_bytes.rs:1290 static_is_unique test:test_bytes::static_is_unique
+E tests/test_bytes.rs:1296 vec_is_unique test:test_bytes::vec_is_unique
+E tests/test_bytes.rs:1303 arc_is_unique test:test_bytes::arc_is_unique
+E tests/test_bytes.rs:1313 shared_is_unique test:test_bytes::shared_is_unique
+E tests/test_bytes.rs:1323 mut_shared_is_unique test:test_bytes::mut_shared_is_unique
+E tests/test_bytes.rs:1332 test_bytesmut_from_bytes_static test:test_bytes::test_bytesmut_from_bytes_static
+E tests/test_bytes.rs:1341 test_bytesmut_from_bytes_bytes_mut_vec test:test_bytes::test_bytesmut_from_bytes_bytes_mut_vec
+E tests/test_bytes.rs:1354 test_bytesmut_from_bytes_bytes_mut_shared test:test_bytes::test_bytesmut_from_bytes_bytes_mut_shared
+E tests/test_bytes.rs:1375 test_bytesmut_from_bytes_bytes_mut_offset test:test_bytes::test_bytesmut_from_bytes_bytes_mut_offset
+E tests/test_bytes.rs:1393 test_bytesmut_from_bytes_promotable_even_vec test:test_bytes::test_bytesmut_from_bytes_promotable_even_vec
+E tests/test_bytes.rs:1403 test_bytesmut_from_bytes_promotable_even_arc_1 test:test_bytes::test_bytesmut_from_bytes_promotable_even_arc_1
+E tests/test_bytes.rs:1414 test_bytesmut_from_bytes_promotable_even_arc_2 test:test_bytes::test_bytesmut_from_bytes_promotable_even_arc_2
+E tests/test_bytes.rs:1429 test_bytesmut_from_bytes_promotable_even_arc_offset test:test_bytes::test_bytesmut_from_bytes_promotable_even_arc_offset
+E tests/test_bytes.rs:1443 try_reclaim_empty test:test_bytes::try_reclaim_empty
+E tests/test_bytes.rs:1464 try_reclaim_vec test:test_bytes::try_reclaim_vec
+E tests/test_bytes.rs:1483 try_reclaim_arc test:test_bytes::try_reclaim_arc
+E tests/test_bytes.rs:1513 slice_empty_addr test:test_bytes::slice_empty_addr
+E tests/test_bytes.rs:1533 split_off_empty_addr test:test_bytes::split_off_empty_addr
+E tests/test_bytes.rs:1553 split_to_empty_addr test:test_bytes::split_to_empty_addr
+E tests/test_bytes.rs:1573 split_off_empty_addr_mut test:test_bytes::split_off_empty_addr_mut
+E tests/test_bytes.rs:1593 split_to_empty_addr_mut test:test_bytes::split_to_empty_addr_mut
+E tests/test_bytes.rs:1613 bytes_mut_split_boundary_capacities test:test_bytes::bytes_mut_split_boundary_capacities
+E tests/test_bytes.rs:1706 as_ref trait-impl:AsRef::as_ref for OwnedTester
+E tests/test_bytes.rs:1715 drop trait-impl:Drop::drop for OwnedTester
+E tests/test_bytes.rs:1721 owned_is_unique_always_false test:test_bytes::owned_is_unique_always_false
+E tests/test_bytes.rs:1732 owned_buf_sharing test:test_bytes::owned_buf_sharing
+E tests/test_bytes.rs:1744 owned_buf_slicing test:test_bytes::owned_buf_slicing
+E tests/test_bytes.rs:1754 owned_dropped_exactly_once test:test_bytes::owned_dropped_exactly_once
+E tests/test_bytes.rs:1771 owned_to_mut test:test_bytes::owned_to_mut
+E tests/test_bytes.rs:1791 owned_to_vec test:test_bytes::owned_to_vec
+E tests/test_bytes.rs:1806 owned_into_vec test:test_bytes::owned_into_vec
+E tests/test_bytes.rs:1820 owned_safe_drop_on_as_ref_panic test:test_bytes::owned_safe_drop_on_as_ref_panic
+E tests/test_bytes.rs:1836 bytes_mut_put_bytes_specialization test:test_bytes::bytes_mut_put_bytes_specialization
+E tests/test_bytes.rs:1855 bytes_mut_reserve_overflow test:test_bytes::bytes_mut_reserve_overflow
+E tests/test_bytes_odd_alloc.rs:17 alloc trait-impl:GlobalAlloc::alloc for Odd
+E tests/test_bytes_odd_alloc.rs:36 dealloc trait-impl:GlobalAlloc::dealloc for Odd
+E tests/test_bytes_odd_alloc.rs:51 sanity_check_odd_allocator test:test_bytes_odd_alloc::sanity_check_odd_allocator
+E tests/test_bytes_odd_alloc.rs:58 test_bytes_from_vec_drop test:test_bytes_odd_alloc::test_bytes_from_vec_drop
+E tests/test_bytes_odd_alloc.rs:64 test_bytes_clone_drop test:test_bytes_odd_alloc::test_bytes_clone_drop
+E tests/test_bytes_odd_alloc.rs:71 test_bytes_into_vec test:test_bytes_odd_alloc::test_bytes_into_vec
+E tests/test_bytes_odd_alloc.rs:100 test_bytesmut_from_bytes_vec test:test_bytes_odd_alloc::test_bytesmut_from_bytes_vec
+E tests/test_bytes_odd_alloc.rs:110 test_bytesmut_from_bytes_arc_1 test:test_bytes_odd_alloc::test_bytesmut_from_bytes_arc_1
+E tests/test_bytes_odd_alloc.rs:121 test_bytesmut_from_bytes_arc_2 test:test_bytes_odd_alloc::test_bytesmut_from_bytes_arc_2
+E tests/test_bytes_odd_alloc.rs:136 test_bytesmut_from_bytes_arc_offset test:test_bytes_odd_alloc::test_bytesmut_from_bytes_arc_offset
+E tests/test_bytes_vec_alloc.rs:66 alloc trait-impl:GlobalAlloc::alloc for Ledger
+E tests/test_bytes_vec_alloc.rs:73 dealloc trait-impl:GlobalAlloc::dealloc for Ledger
+E tests/test_bytes_vec_alloc.rs:89 test_bytes_advance test:test_bytes_vec_alloc::test_bytes_advance
+E tests/test_bytes_vec_alloc.rs:96 test_bytes_truncate test:test_bytes_vec_alloc::test_bytes_truncate
+E tests/test_bytes_vec_alloc.rs:103 test_bytes_truncate_and_advance test:test_bytes_vec_alloc::test_bytes_truncate_and_advance
+E tests/test_bytes_vec_alloc.rs:120 test_bytes_into_vec test:test_bytes_vec_alloc::test_bytes_into_vec
+E tests/test_chain.rs:8 collect_two_bufs test:test_chain::collect_two_bufs
+E tests/test_chain.rs:17 writing_chained test:test_chain::writing_chained
+E tests/test_chain.rs:37 iterating_two_bufs test:test_chain::iterating_two_bufs
+E tests/test_chain.rs:47 vectored_read test:test_chain::vectored_read
+E tests/test_chain.rs:178 vectored_read_partial_first_buf test:test_chain::vectored_read_partial_first_buf
+E tests/test_chain.rs:196 vectored_read_empty_dst test:test_chain::vectored_read_empty_dst
+E tests/test_chain.rs:203 vectored_read_short_dst test:test_chain::vectored_read_short_dst
+E tests/test_chain.rs:213 vectored_read_empty_first_buf test:test_chain::vectored_read_empty_first_buf
+E tests/test_chain.rs:223 vectored_read_empty_second_buf test:test_chain::vectored_read_empty_second_buf
+E tests/test_chain.rs:233 vectored_read_nested test:test_chain::vectored_read_nested
+E tests/test_chain.rs:245 vectored_read_nested_partial test:test_chain::vectored_read_nested_partial
+E tests/test_chain.rs:257 vectored_read_take test:test_chain::vectored_read_take
+E tests/test_chain.rs:266 chain_growing_buffer test:test_chain::chain_growing_buffer
+E tests/test_chain.rs:279 chain_overflow_remaining_mut test:test_chain::chain_overflow_remaining_mut
+E tests/test_chain.rs:288 chain_get_bytes test:test_chain::chain_get_bytes
+E tests/test_debug.rs:6 fmt test:test_debug::fmt
+E tests/test_iter.rs:6 iter_len test:test_iter::iter_len
+E tests/test_iter.rs:15 empty_iter_len test:test_iter::empty_iter_len
+E tests/test_limit.rs:6 long_limit test:test_limit::long_limit
+E tests/test_limit.rs:14 limit_get_mut test:test_limit::limit_get_mut
+E tests/test_limit.rs:22 limit_set_limit test:test_limit::limit_set_limit
+E tests/test_limit.rs:31 limit_chunk_mut test:test_limit::limit_chunk_mut
+E tests/test_limit.rs:43 limit_advance_mut_panic_1 test:test_limit::limit_advance_mut_panic_1
+E tests/test_limit.rs:53 limit_advance_mut_panic_2 test:test_limit::limit_advance_mut_panic_2
+E tests/test_limit.rs:62 limit_advance_mut test:test_limit::limit_advance_mut
+E tests/test_limit.rs:73 limit_into_inner test:test_limit::limit_into_inner
+E tests/test_reader.rs:9 read test:test_reader::read
+E tests/test_reader.rs:19 buf_read test:test_reader::buf_read
+E tests/test_reader.rs:32 get_mut test:test_reader::get_mut
+E tests/test_take.rs:7 long_take test:test_take::long_take
+E tests/test_take.rs:16 take_copy_to_bytes test:test_take::take_copy_to_bytes
+E tests/test_take.rs:29 take_copy_to_bytes_panics test:test_take::take_copy_to_bytes_panics
+E tests/test_take.rs:36 take_chunks_vectored test:test_take::take_chunks_vectored
+E tests/test_writer.rs:9 write test:test_writer::write
+E tests/test_writer.rs:18 write_partial test:test_writer::write_partial
+E tests/test_writer.rs:28 write_all test:test_writer::write_all
+E tests/test_writer.rs:37 write_all_exact_fit test:test_writer::write_all_exact_fit
+E tests/test_writer.rs:46 write_all_write_zero test:test_writer::write_all_write_zero
+E tests/test_writer.rs:59 write_all_limit test:test_writer::write_all_limit
+TIMING {"queriesMs":11567,"entryMs":12696,"totalMs":24263}
+Done
+# WALL 24.404110940 s  EXIT 0

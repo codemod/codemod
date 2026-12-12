@@ -1,0 +1,11 @@
+# 2026-12-12T02:43:52Z codemod 2.2.0 target=/home/user/wide/targets/fx/ts-project-refs-refs commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-project-refs-refs --param spec=@specs/fx-ts-project-refs.json --no-interactive --allow-dirty --disable-analytics
+Run b961202f-bc77-442a-8777-28d18d7e5498
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"def","at":"pkg-b/src/index.ts:4 hello","node":"pkg-b/src/index.ts:4:10 <identifier>","ans":["pkg-a/src/index.ts:1:17 kind=external name=pkg-a/src/index.ts:1:17 hello export=hello | hello"],"ms":0}
+Q {"id":"q2","api":"callers","at":"pkg-a/src/index.ts:1 hello","node":"pkg-a/src/index.ts:1:17 <identifier>","fn":"pkg-a/src/index.ts:1:8 hello","count":1,"ans":["direct run @pkg-b/src/index.ts:3:8 site=pkg-b/src/index.ts:4:10 hello('x')"],"ms":3}
+TIMING {"queriesMs":31,"entryMs":0,"totalMs":31}
+Done
+# WALL .041754921 s  EXIT 0

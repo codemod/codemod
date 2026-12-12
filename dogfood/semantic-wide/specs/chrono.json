@@ -1,0 +1,11 @@
+{"lang":"rust","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/naive/date/mod.rs","line":632,"name":"diff_months"},
+{"id":"q2","api":"callers","file":"src/naive/date/mod.rs","line":709,"name":"add_days"},
+{"id":"q3","api":"callers","file":"src/format/parse.rs","line":285,"name":"parse"},
+{"id":"q4","api":"callers","file":"src/naive/date/mod.rs","line":390,"name":"from_num_days_from_ce_opt"},
+{"id":"q5","api":"def","file":"src/naive/date/mod.rs","line":591,"name":"diff_months"},
+{"id":"q6","api":"callees","file":"src/naive/date/mod.rs","line":632,"name":"diff_months"},
+{"id":"q7","api":"sources","file":"src/naive/date/mod.rs","line":647,"name":"day"},
+{"id":"q8","api":"uses","file":"src/naive/date/mod.rs","line":632,"name":"months"},
+{"id":"q9","api":"def","file":"src/naive/date/mod.rs","line":647,"name":"from_ymd_opt"},
+{"id":"q10","api":"callers","file":"src/datetime/mod.rs","line":1104,"name":"parse_from_str"}]}

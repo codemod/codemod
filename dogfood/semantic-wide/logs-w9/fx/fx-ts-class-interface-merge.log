@@ -1,0 +1,14 @@
+# 2026-12-12T02:26:42Z codemod 2.2.0 target=/home/user/wide/targets/fx/ts-class-interface-merge commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-class-interface-merge --param spec=@specs/fx-ts-class-interface-merge.json --no-interactive --allow-dirty --disable-analytics
+Run 5c683cff-96b1-4a99-855b-bd352e29355c
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"src/str.ts:10 min","node":"src/str.ts:10:3 <property_identifier>","fn":"src/str.ts:10:3 min","count":0,"ans":[],"ms":3}
+Q {"id":"q2","api":"def","at":"test/a.ts:4 min","node":"test/a.ts:4:7 <property_identifier>","ans":[],"ms":0}
+Q {"id":"q3","api":"def","at":"test/a.ts:6 min","node":"test/a.ts:6:3 <property_identifier>","ans":[],"ms":0}
+Q {"id":"q4","api":"callers","at":"src/base.ts:2 run","node":"src/base.ts:2:3 <property_identifier>","fn":"src/base.ts:2:3 run","count":2,"ans":["method min @src/str.ts:10:3 site=src/str.ts:11:5 this.run(n)","method min @src/str.ts:10:3 site=src/str.ts:12:5 super.run(n)"],"ms":4}
+Q {"id":"q5","api":"def","at":"test/a.ts:7 min","node":"test/a.ts:7:10 <property_identifier>","ans":[],"ms":0}
+TIMING {"queriesMs":47,"entryMs":0,"totalMs":47}
+Done
+# WALL .062918951 s  EXIT 0

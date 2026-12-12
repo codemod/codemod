@@ -1,0 +1,12 @@
+[package]
+name = "corelib"
+version = "0.1.0"
+edition = "2021"
+
+[features]
+default = ["std", "extra"]
+std = ["itoa/std"]
+extra = []
+
+[dependencies]
+itoa = { version = "=1.0.11", default-features = false }

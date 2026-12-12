@@ -1,0 +1,5 @@
+{"lang":"rust","queries":[
+{"id":"q1","api":"callees","file":"src/lib.rs","line":16,"name":"run"},
+{"id":"q2","api":"def","file":"src/lib.rs","line":17,"name":"step"},
+{"id":"q3","api":"callers","file":"src/imp_fast.rs","line":8,"name":"step"},
+{"id":"q4","api":"callers","file":"src/imp_slow.rs","line":8,"name":"step"}]}

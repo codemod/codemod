@@ -1,0 +1,5 @@
+{"lang":"python","entry":false,"queries":[
+{"id":"p1","api":"def","file":"tests/test_tz.py","line":633,"name":"tzutc"},
+{"id":"p2","api":"def","file":"tests/test_tz.py","line":2806,"name":"resolve_imaginary"},
+{"id":"p3","api":"def","file":"tests/test_tz.py","line":827,"name":"gettz"},
+{"id":"p4","api":"def","file":"tests/test_tz.py","line":633,"name":"tz"}]}

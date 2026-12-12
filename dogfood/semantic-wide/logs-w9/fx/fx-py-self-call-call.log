@@ -1,0 +1,15 @@
+# 2026-12-12T02:24:25Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-self-call-call commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-self-call-call --param spec=@specs/fx-py-self-call-call.json --no-interactive --allow-dirty --disable-analytics
+Run 15ed6698-046f-43d0-b1d3-7a1171fe2b2e
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"def","at":"app.py:4 catch","node":"app.py:4:25 <identifier>","ans":[],"ms":21}
+Q {"id":"q2","api":"def","at":"app.py:5 catch","node":"app.py:5:18 <identifier>","ans":[],"ms":1}
+Q {"id":"q3","api":"def","at":"app.py:9 catch","node":"app.py:9:21 <identifier>","ans":[],"ms":0}
+Q {"id":"q4","api":"def","at":"app.py:12 other","node":"app.py:12:21 <identifier>","ans":[],"ms":0}
+Q {"id":"q5","api":"callers","at":"app.py:2 catch","node":"app.py:2:9 <identifier>","fn":"app.py:2:5 catch","count":2,"ans":["method catch @app.py:2:5 site=app.py:4:20 self.catch()","method other @app.py:8:5 site=app.py:9:16 self.catch()"],"ms":1}
+Q {"id":"q6","api":"callers","at":"app.py:8 other","node":"app.py:8:9 <identifier>","fn":"app.py:8:5 other","count":2,"ans":["method catch @app.py:2:5 site=app.py:6:16 self.other()","method run @app.py:11:5 site=app.py:12:16 self.other()"],"ms":0}
+TIMING {"queriesMs":50,"entryMs":0,"totalMs":50}
+Done
+# WALL .064094657 s  EXIT 0

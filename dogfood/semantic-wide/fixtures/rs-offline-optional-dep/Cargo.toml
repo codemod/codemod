@@ -1,0 +1,15 @@
+[package]
+name = "root"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+members = ["sub"]
+
+[features]
+default = ["std"]
+std = ["sub/std"]
+
+[dependencies]
+sub = { path = "sub", default-features = false, optional = true }
+itoa = "=1.0.15"

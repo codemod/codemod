@@ -1,0 +1,18 @@
+# 2026-12-12T02:52:14Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-attr-type-call commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-attr-type-call --param spec=@specs/fx-py-attr-type-call.json --no-interactive --allow-dirty --disable-analytics
+Run fa3a1dbe-1d5b-46ed-afa6-7bebb81aeb7a
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"def","at":"app.py:20 reset","node":"app.py:20:20 <identifier>","ans":["app.py:7:9 kind=local name=app.py:7:9 reset export=null | reset"],"ms":26}
+Q {"id":"q2","api":"def","at":"app.py:22 reraise","node":"app.py:22:11 <identifier>","ans":[],"ms":0}
+Q {"id":"q3","api":"def","at":"app.py:25 reraise","node":"app.py:25:11 <identifier>","ans":["app.py:2:9 kind=local name=app.py:2:9 reraise export=null | reraise"],"ms":0}
+Q {"id":"q4","api":"callees","at":"app.py:19 go","node":"app.py:19:9 <identifier>","fn":"app.py:19:5 go","count":3,"ans":["method reset @app.py:7:5 site=app.py:20:9 self.state.reset()","method reraise @app.py:2:5 site=app.py:25:9 f.reraise()","getter state @app.py:16:5 site=app.py:20:9 self.state"],"ms":1}
+Q {"id":"q5","api":"callees","at":"app.py:56 go2","node":"app.py:56:9 <identifier>","fn":"app.py:56:5 go2","count":4,"ans":["method reset @app.py:35:5 site=app.py:57:9 self.ds.reset()","method reset @app.py:43:5 site=app.py:58:9 self.ps.reset()","getter ds @app.py:49:5 site=app.py:57:9 self.ds","getter ps @app.py:53:5 site=app.py:58:9 self.ps"],"ms":0}
+Q {"id":"q6","api":"def","at":"app.py:57 reset","node":"app.py:57:17 <identifier>","ans":["app.py:35:9 kind=local name=app.py:35:9 reset export=null | reset"],"ms":0}
+Q {"id":"q7","api":"def","at":"app.py:58 reset","node":"app.py:58:17 <identifier>","ans":["app.py:43:9 kind=local name=app.py:43:9 reset export=null | reset"],"ms":1}
+Q {"id":"q8","api":"callees","at":"app.py:74 go3","node":"app.py:74:9 <identifier>","fn":"app.py:74:5 go3","count":1,"ans":["getter ls @app.py:69:5 site=app.py:75:9 self.ls"],"ms":0}
+Q {"id":"q9","api":"callees","at":"app.py:83 go4","node":"app.py:83:9 <identifier>","fn":"app.py:83:5 go4","count":1,"ans":["method reraise @app.py:2:5 site=app.py:84:9 self.err_obj.reraise()"],"ms":0}
+TIMING {"queriesMs":57,"entryMs":0,"totalMs":57}
+Done
+# WALL .072602694 s  EXIT 0

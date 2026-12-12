@@ -1,0 +1,11 @@
+{"lang":"typescript","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/TransformOperationExecutor.ts","line":31,"name":"transform"},
+{"id":"q2","api":"callers","file":"src/TransformOperationExecutor.ts","line":419,"name":"isCircular"},
+{"id":"q3","api":"callers","file":"src/index.ts","line":79,"name":"plainToInstance"},
+{"id":"q4","api":"def","file":"src/index.ts","line":84,"name":"plainToInstance"},
+{"id":"q5","api":"callers","file":"src/decorators/expose.decorator.ts","line":11,"name":"Expose"},
+{"id":"q6","api":"callees","file":"src/index.ts","line":79,"name":"plainToInstance"},
+{"id":"q7","api":"sources","file":"src/TransformOperationExecutor.ts","line":344,"name":"finalValue"},
+{"id":"q8","api":"uses","file":"src/TransformOperationExecutor.ts","line":150,"name":"keys"},
+{"id":"q9","api":"callers","file":"src/TransformOperationExecutor.ts","line":534,"name":"checkVersion"},
+{"id":"q10","api":"def","file":"src/TransformOperationExecutor.ts","line":150,"name":"getKeys"}]}

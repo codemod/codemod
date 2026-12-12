@@ -1,0 +1,742 @@
+# 2026-12-12T02:33:31Z codemod 2.2.0 target=/home/user/wide/targets/chrono commit=99a1d562396591b6b6785c976a902596aa1a0d27
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/chrono --param spec=@specs/chrono.json --no-interactive --allow-dirty --disable-analytics
+Run b30dd3eb-40c3-4edd-9a4b-5ba3fd6a729e
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (19.2s)
+Q {"id":"q1","api":"callers","at":"src/naive/date/mod.rs:632 diff_months","node":"src/naive/date/mod.rs:632:14 <identifier>","fn":"src/naive/date/mod.rs:632:5 diff_months","count":2,"ans":["method checked_add_months @src/naive/date/mod.rs:585:5 site=src/naive/date/mod.rs:591:21 self.diff_months(months.0 as i32)","method checked_sub_months @src/naive/date/mod.rs:621:5 site=src/naive/date/mod.rs:627:21 self.diff_months(-(months.0 as i32))"],"ms":17865}
+Q {"id":"q10","api":"callers","at":"src/datetime/mod.rs:1104 parse_from_str","node":"src/datetime/mod.rs:1104:12 <identifier>","fn":"src/datetime/mod.rs:1104:5 parse_from_str","count":4,"ans":["direct test_parse_from_str @src/datetime/tests.rs:1100:1 site=src/datetime/tests.rs:1105:19 parse_from_str","direct test_parse_from_str @src/datetime/tests.rs:1100:1 site=src/datetime/tests.rs:1108:23 parse_from_str","direct test_parse_from_str @src/datetime/tests.rs:1100:1 site=src/datetime/tests.rs:1110:19 parse_from_str","direct test_parse_from_str @src/datetime/tests.rs:1100:1 site=src/datetime/tests.rs:1114:19 parse_from_str"],"ms":17880}
+Q {"id":"q2","api":"callers","at":"src/naive/date/mod.rs:709 add_days","node":"src/naive/date/mod.rs:709:25 <identifier>","fn":"src/naive/date/mod.rs:709:5 add_days","count":6,"ans":["method checked_add_days @src/naive/date/mod.rs:674:5 site=src/naive/date/mod.rs:676:21 self.add_days(days.0 as i32)","method checked_sub_days @src/naive/date/mod.rs:701:5 site=src/naive/date/mod.rs:703:21 self.add_days(-(days.0 as i32))","method checked_add_signed @src/naive/date/mod.rs:1084:5 site=src/naive/date/mod.rs:1089:9 self.add_days(days as i32)","method checked_sub_signed @src/naive/date/mod.rs:1117:5 site=src/naive/date/mod.rs:1122:9 self.add_days(days as i32)","method checked_first_day @src/naive/mod.rs:89:5 site=src/naive/mod.rs:96:9 self.date.add_days(days)","method checked_last_day @src/naive/mod.rs:142:5 site=src/naive/mod.rs:149:9 self.date.add_days(days)"],"ms":4}
+Q {"id":"q3","api":"callers","at":"src/format/parse.rs:285 parse","node":"src/format/parse.rs:285:8 <identifier>","fn":"src/format/parse.rs:285:1 parse","count":12,"ans":["direct parse_from_rfc2822 @src/datetime/mod.rs:1051:5 site=src/datetime/mod.rs:1054:9 parse(&mut parsed, s, ITEMS.iter())","direct parse_from_str @src/datetime/mod.rs:1104:5 site=src/datetime/mod.rs:1106:9 parse(&mut parsed, s, StrftimeItems::new(fmt))","direct parses @src/format/parse.rs:1668:5 site=src/format/parse.rs:1670:17 parse","direct check @src/format/parse.rs:1674:5 site=src/format/parse.rs:1676:22 parse(&mut parsed, s, items.iter())","direct rfc2822_to_datetime @src/format/parse.rs:1755:9 site=src/format/parse.rs:1757:13 parse(&mut parsed, date, [Item::Fixed(Fixed::RFC2822)].iter())","direct parse_from_str @src/naive/date/mod.rs:535:5 site=src/naive/date/mod.rs:537:9 parse(&mut parsed, s, StrftimeItems::new(fmt))","direct from_str @src/naive/date/mod.rs:2456:5 site=src/naive/date/mod.rs:2469:9 parse(&mut parsed, s, ITEMS.iter())","direct parse_from_str @src/naive/datetime/mod.rs:285:5 site=src/naive/datetime/mod.rs:287:9 parse(&mut parsed, s, StrftimeItems::new(fmt))","direct from_str @src/naive/datetime/mod.rs:2134:5 site=src/naive/datetime/mod.rs:2157:9 parse(&mut parsed, s, ITEMS.iter())","direct parse_from_str @src/naive/time/mod.rs:553:5 site=src/naive/time/mod.rs:555:9 parse(&mut parsed, s, StrftimeItems::new(fmt))","direct from_str @src/naive/time/mod.rs:1629:5 site=src/naive/time/mod.rs:1649:9 parse(&mut parsed, s, TRAILING_WHITESPACE.iter())","direct datetime_from_str @src/offset/mod.rs:559:5 site=src/offset/mod.rs:561:9 parse(&mut parsed, s, StrftimeItems::new(fmt))"],"ms":17883}
+Q {"id":"q4","api":"callers","at":"src/naive/date/mod.rs:390 from_num_days_from_ce_opt","node":"src/naive/date/mod.rs:390:18 <identifier>","fn":"src/naive/date/mod.rs:390:5 from_num_days_from_ce_opt","count":3,"ans":["direct from_timestamp @src/datetime/mod.rs:803:5 site=src/datetime/mod.rs:809:40 from_num_days_from_ce_opt","direct from_num_days_from_ce @src/naive/date/mod.rs:363:5 site=src/naive/date/mod.rs:364:16 NaiveDate::from_num_days_from_ce_opt(days)","direct from_epoch_days @src/naive/date/mod.rs:423:5 site=src/naive/date/mod.rs:425:9 NaiveDate::from_num_days_from_ce_opt(ce_days)"],"ms":3}
+Q {"id":"q5","api":"def","at":"src/naive/date/mod.rs:591 diff_months","node":"src/naive/date/mod.rs:591:26 <field_identifier>","ans":["src/naive/date/mod.rs:632:14 kind=local name=src/naive/date/mod.rs:632:14 diff_months export=null | diff_months"],"ms":5}
+Q {"id":"q6","api":"callees","at":"src/naive/date/mod.rs:632 diff_months","node":"src/naive/date/mod.rs:632:14 <identifier>","fn":"src/naive/date/mod.rs:632:5 diff_months","count":6,"ans":["method year @src/naive/date/mod.rs:1433:5 site=src/naive/date/mod.rs:633:37 year","method month @src/naive/date/mod.rs:1446:5 site=src/naive/date/mod.rs:633:56 month","method day @src/naive/date/mod.rs:1452:5 site=src/naive/date/mod.rs:642:23 self.day()","direct from_ymd_opt @src/naive/date/mod.rs:196:5 site=src/naive/date/mod.rs:647:9 NaiveDate::from_ymd_opt(year, month, day)","direct from_year @src/naive/internals.rs:73:5 site=src/naive/date/mod.rs:638:21 YearFlags::from_year(year)","method ndays @src/naive/internals.rs:84:5 site=src/naive/date/mod.rs:639:27 flags.ndays()"],"ms":7}
+Q {"id":"q7","api":"sources","at":"src/naive/date/mod.rs:647 day","node":"src/naive/date/mod.rs:647:46 <identifier>","ans":["variable/read name=day src/naive/date/mod.rs:642:17 day"],"ms":2}
+Q {"id":"q8","api":"uses","at":"src/naive/date/mod.rs:632 months","node":"src/naive/date/mod.rs:632:32 <identifier>","ans":["reference/read name=months src/naive/date/mod.rs:633:88 months"],"ms":2}
+Q {"id":"q9","api":"def","at":"src/naive/date/mod.rs:647 from_ymd_opt","node":"src/naive/date/mod.rs:647:20 <identifier>","ans":["src/naive/date/mod.rs:196:18 kind=local name=src/naive/date/mod.rs:196:18 from_ymd_opt export=null | from_ymd_opt"],"ms":2}
+▸ entry points
+✓ entry points (32.4s)
+ENTRY {"size":720,"byKind":{"export":355,"trait-impl":138,"test":227},"ms":29801}
+E src/date.rs:77 from_utc export:chrono::Date::from_utc
+E src/date.rs:87 and_time export:chrono::Date::and_time
+E src/date.rs:99 and_hms export:chrono::Date::and_hms
+E src/date.rs:109 and_hms_opt export:chrono::Date::and_hms_opt
+E src/date.rs:121 and_hms_milli export:chrono::Date::and_hms_milli
+E src/date.rs:132 and_hms_milli_opt export:chrono::Date::and_hms_milli_opt
+E src/date.rs:150 and_hms_micro export:chrono::Date::and_hms_micro
+E src/date.rs:161 and_hms_micro_opt export:chrono::Date::and_hms_micro_opt
+E src/date.rs:179 and_hms_nano export:chrono::Date::and_hms_nano
+E src/date.rs:190 and_hms_nano_opt export:chrono::Date::and_hms_nano_opt
+E src/date.rs:206 succ export:chrono::Date::succ
+E src/date.rs:215 succ_opt export:chrono::Date::succ_opt
+E src/date.rs:225 pred export:chrono::Date::pred
+E src/date.rs:234 pred_opt export:chrono::Date::pred_opt
+E src/date.rs:241 offset export:chrono::Date::offset
+E src/date.rs:248 timezone export:chrono::Date::timezone
+E src/date.rs:256 with_timezone export:chrono::Date::with_timezone
+E src/date.rs:265 checked_add_signed export:chrono::Date::checked_add_signed
+E src/date.rs:275 checked_sub_signed export:chrono::Date::checked_sub_signed
+E src/date.rs:287 signed_duration_since export:chrono::Date::signed_duration_since
+E src/date.rs:294 naive_utc export:chrono::Date::naive_utc
+E src/date.rs:305 naive_local export:chrono::Date::naive_local
+E src/date.rs:311 years_since export:chrono::Date::years_since
+E src/date.rs:471 eq trait-impl:PartialEq::eq for Date
+E src/date.rs:479 partial_cmp trait-impl:PartialOrd::partial_cmp for Date
+E src/date.rs:485 cmp trait-impl:Ord::cmp for Date
+E src/date.rs:491 hash trait-impl:Hash::hash for Date
+E src/date.rs:501 add trait-impl:Add::add for Date
+E src/date.rs:509 add_assign trait-impl:AddAssign::add_assign for Date
+E src/date.rs:519 sub trait-impl:Sub::sub for Date
+E src/date.rs:527 sub_assign trait-impl:SubAssign::sub_assign for Date
+E src/date.rs:536 sub trait-impl:Sub::sub for Date
+E src/date.rs:542 fmt trait-impl:Debug::fmt for Date
+E src/date.rs:552 fmt trait-impl:Display::fmt for Date
+E src/date.rs:611 test_date_add_assign test:chrono::date::tests::test_date_add_assign
+E src/date.rs:645 test_date_sub_assign test:chrono::date::tests::test_date_sub_assign
+E src/datetime/mod.rs:94 from_naive_utc_and_offset export:chrono::DateTime::from_naive_utc_and_offset
+E src/datetime/mod.rs:108 from_utc export:chrono::DateTime::from_utc
+E src/datetime/mod.rs:126 from_local export:chrono::DateTime::from_local
+E src/datetime/mod.rs:149 date export:chrono::DateTime::date
+E src/datetime/mod.rs:173 date_naive export:chrono::DateTime::date_naive
+E src/datetime/mod.rs:180 time export:chrono::DateTime::time
+E src/datetime/mod.rs:200 timestamp export:chrono::DateTime::timestamp
+E src/datetime/mod.rs:231 timestamp_millis export:chrono::DateTime::timestamp_millis
+E src/datetime/mod.rs:261 timestamp_micros export:chrono::DateTime::timestamp_micros
+E src/datetime/mod.rs:278 timestamp_nanos export:chrono::DateTime::timestamp_nanos
+E src/datetime/mod.rs:350 timestamp_nanos_opt export:chrono::DateTime::timestamp_nanos_opt
+E src/datetime/mod.rs:371 timestamp_subsec_millis export:chrono::DateTime::timestamp_subsec_millis
+E src/datetime/mod.rs:380 timestamp_subsec_micros export:chrono::DateTime::timestamp_subsec_micros
+E src/datetime/mod.rs:389 timestamp_subsec_nanos export:chrono::DateTime::timestamp_subsec_nanos
+E src/datetime/mod.rs:396 offset export:chrono::DateTime::offset
+E src/datetime/mod.rs:403 timezone export:chrono::DateTime::timezone
+E src/datetime/mod.rs:412 with_timezone export:chrono::DateTime::with_timezone
+E src/datetime/mod.rs:420 fixed_offset export:chrono::DateTime::fixed_offset
+E src/datetime/mod.rs:428 to_utc export:chrono::DateTime::to_utc
+E src/datetime/mod.rs:439 checked_add_signed export:chrono::DateTime::checked_add_signed
+E src/datetime/mod.rs:459 checked_add_months export:chrono::DateTime::checked_add_months
+E src/datetime/mod.rs:476 checked_sub_signed export:chrono::DateTime::checked_sub_signed
+E src/datetime/mod.rs:496 checked_sub_months export:chrono::DateTime::checked_sub_months
+E src/datetime/mod.rs:516 checked_add_days export:chrono::DateTime::checked_add_days
+E src/datetime/mod.rs:539 checked_sub_days export:chrono::DateTime::checked_sub_days
+E src/datetime/mod.rs:553 signed_duration_since export:chrono::DateTime::signed_duration_since
+E src/datetime/mod.rs:563 naive_utc export:chrono::DateTime::naive_utc
+E src/datetime/mod.rs:576 naive_local export:chrono::DateTime::naive_local
+E src/datetime/mod.rs:599 years_since export:chrono::DateTime::years_since
+E src/datetime/mod.rs:706 with_time export:chrono::DateTime::with_time
+E src/datetime/mod.rs:768 from_timestamp_secs export:chrono::DateTime::from_timestamp_secs
+E src/datetime/mod.rs:803 from_timestamp export:chrono::DateTime::from_timestamp
+E src/datetime/mod.rs:838 from_timestamp_millis export:chrono::DateTime::from_timestamp_millis
+E src/datetime/mod.rs:875 from_timestamp_micros export:chrono::DateTime::from_timestamp_micros
+E src/datetime/mod.rs:910 from_timestamp_nanos export:chrono::DateTime::from_timestamp_nanos
+E src/datetime/mod.rs:922 default trait-impl:Default::default for DateTime
+E src/datetime/mod.rs:935 default trait-impl:Default::default for DateTime
+E src/datetime/mod.rs:946 from trait-impl:From::from for DateTime
+E src/datetime/mod.rs:968 from trait-impl:From::from for DateTime
+E src/datetime/mod.rs:1051 parse_from_rfc2822 export:chrono::DateTime::parse_from_rfc2822
+E src/datetime/mod.rs:1071 parse_from_rfc3339 export:chrono::DateTime::parse_from_rfc3339
+E src/datetime/mod.rs:1104 parse_from_str export:chrono::DateTime::parse_from_str
+E src/datetime/mod.rs:1138 parse_and_remainder export:chrono::DateTime::parse_and_remainder
+E src/datetime/mod.rs:1473 eq trait-impl:PartialEq::eq for DateTime
+E src/datetime/mod.rs:1502 partial_cmp trait-impl:PartialOrd::partial_cmp for DateTime
+E src/datetime/mod.rs:1508 cmp trait-impl:Ord::cmp for DateTime
+E src/datetime/mod.rs:1514 hash trait-impl:Hash::hash for DateTime
+E src/datetime/mod.rs:1534 add trait-impl:Add::add for DateTime
+E src/datetime/mod.rs:1554 add trait-impl:Add::add for DateTime
+E src/datetime/mod.rs:1574 add_assign trait-impl:AddAssign::add_assign for DateTime
+E src/datetime/mod.rs:1595 add_assign trait-impl:AddAssign::add_assign for DateTime
+E src/datetime/mod.rs:1612 add trait-impl:Add::add for DateTime
+E src/datetime/mod.rs:1636 add trait-impl:Add::add for DateTime
+E src/datetime/mod.rs:1658 sub trait-impl:Sub::sub for DateTime
+E src/datetime/mod.rs:1678 sub trait-impl:Sub::sub for DateTime
+E src/datetime/mod.rs:1700 sub_assign trait-impl:SubAssign::sub_assign for DateTime
+E src/datetime/mod.rs:1721 sub_assign trait-impl:SubAssign::sub_assign for DateTime
+E src/datetime/mod.rs:1738 sub trait-impl:Sub::sub for DateTime
+E src/datetime/mod.rs:1762 sub trait-impl:Sub::sub for DateTime
+E src/datetime/mod.rs:1771 sub trait-impl:Sub::sub for DateTime
+E src/datetime/mod.rs:1780 sub trait-impl:Sub::sub for DateTime
+E src/datetime/mod.rs:1799 add trait-impl:Add::add for DateTime
+E src/datetime/mod.rs:1818 sub trait-impl:Sub::sub for DateTime
+E src/datetime/mod.rs:1824 fmt trait-impl:Debug::fmt for DateTime
+E src/datetime/mod.rs:1869 fmt trait-impl:Display::fmt for DateTime
+E src/datetime/mod.rs:1892 from_str trait-impl:FromStr::from_str for DateTime
+E src/datetime/tests.rs:127 test_datetime_from_timestamp_millis test:chrono::datetime::tests::test_datetime_from_timestamp_millis
+E src/datetime/tests.rs:165 test_datetime_from_timestamp_micros test:chrono::datetime::tests::test_datetime_from_timestamp_micros
+E src/datetime/tests.rs:203 test_datetime_from_timestamp_nanos test:chrono::datetime::tests::test_datetime_from_timestamp_nanos
+E src/datetime/tests.rs:254 test_datetime_from_timestamp_secs test:chrono::datetime::tests::test_datetime_from_timestamp_secs
+E src/datetime/tests.rs:265 test_datetime_from_timestamp test:chrono::datetime::tests::test_datetime_from_timestamp
+E src/datetime/tests.rs:279 test_datetime_timestamp test:chrono::datetime::tests::test_datetime_timestamp
+E src/datetime/tests.rs:296 test_nanosecond_range test:chrono::datetime::tests::test_nanosecond_range
+E src/datetime/tests.rs:328 test_datetime_add_days test:chrono::datetime::tests::test_datetime_add_days
+E src/datetime/tests.rs:370 test_datetime_sub_days test:chrono::datetime::tests::test_datetime_sub_days
+E src/datetime/tests.rs:394 test_datetime_add_months test:chrono::datetime::tests::test_datetime_add_months
+E src/datetime/tests.rs:418 test_datetime_sub_months test:chrono::datetime::tests::test_datetime_sub_months
+E src/datetime/tests.rs:537 test_datetime_offset test:chrono::datetime::tests::test_datetime_offset
+E src/datetime/tests.rs:611 signed_duration_since_autoref test:chrono::datetime::tests::signed_duration_since_autoref
+E src/datetime/tests.rs:625 test_datetime_date_and_time test:chrono::datetime::tests::test_datetime_date_and_time
+E src/datetime/tests.rs:903 test_datetime_from_str test:chrono::datetime::tests::test_datetime_from_str
+E src/datetime/tests.rs:1016 test_parse_datetime_utc test:chrono::datetime::tests::test_parse_datetime_utc
+E src/datetime/tests.rs:1100 test_parse_from_str test:chrono::datetime::tests::test_parse_from_str
+E src/datetime/tests.rs:1159 test_datetime_parse_from_str test:chrono::datetime::tests::test_datetime_parse_from_str
+E src/datetime/tests.rs:1302 test_to_string_round_trip test:chrono::datetime::tests::test_to_string_round_trip
+E src/datetime/tests.rs:1329 test_datetime_is_send_and_copy test:chrono::datetime::tests::test_datetime_is_send_and_copy
+E src/datetime/tests.rs:1371 test_subsecond_part test:chrono::datetime::tests::test_subsecond_part
+E src/datetime/tests.rs:1465 test_datetime_from_local test:chrono::datetime::tests::test_datetime_from_local
+E src/datetime/tests.rs:1516 test_datetime_add_assign test:chrono::datetime::tests::test_datetime_add_assign
+E src/datetime/tests.rs:1553 test_datetime_sub_assign test:chrono::datetime::tests::test_datetime_sub_assign
+E src/datetime/tests.rs:1575 test_min_max_getters test:chrono::datetime::tests::test_min_max_getters
+E src/datetime/tests.rs:1633 test_min_max_setters test:chrono::datetime::tests::test_min_max_setters
+E src/datetime/tests.rs:1689 test_min_max_add_days test:chrono::datetime::tests::test_min_max_add_days
+E src/datetime/tests.rs:1714 test_min_max_add_months test:chrono::datetime::tests::test_min_max_add_months
+E src/datetime/tests.rs:1740 test_local_beyond_min_datetime test:chrono::datetime::tests::test_local_beyond_min_datetime
+E src/datetime/tests.rs:1747 test_local_beyond_max_datetime test:chrono::datetime::tests::test_local_beyond_max_datetime
+E src/datetime/tests.rs:1768 test_core_duration_ops test:chrono::datetime::tests::test_core_duration_ops
+E src/datetime/tests.rs:1781 test_core_duration_max test:chrono::datetime::tests::test_core_duration_max
+E src/datetime/tests.rs:1802 test_datetime_fixed_offset test:chrono::datetime::tests::test_datetime_fixed_offset
+E src/datetime/tests.rs:1815 test_datetime_to_utc test:chrono::datetime::tests::test_datetime_to_utc
+E src/datetime/tests.rs:1823 test_add_sub_months test:chrono::datetime::tests::test_add_sub_months
+E src/datetime/tests.rs:1840 test_auto_conversion test:chrono::datetime::tests::test_auto_conversion
+E src/datetime/tests.rs:1883 nano_roundrip test:chrono::datetime::tests::nano_roundrip
+E src/format/mod.rs:170 fmt trait-impl:Debug::fmt for InternalNumeric
+E src/format/mod.rs:428 kind export:chrono::format::ParseError::kind
+E src/format/mod.rs:475 fmt trait-impl:Display::fmt for ParseError
+E src/format/mod.rs:535 from_str trait-impl:FromStr::from_str for Weekday
+E src/format/mod.rs:572 from_str trait-impl:FromStr::from_str for Month
+E src/format/parse.rs:285 parse export:chrono::format::parse
+E src/format/parse.rs:311 parse_and_remainder export:chrono::format::parse_and_remainder
+E src/format/parse.rs:588 from_str trait-impl:FromStr::from_str for DateTime
+E src/format/parse.rs:662 test_parse_whitespace_and_literal test:chrono::format::parse::tests::test_parse_whitespace_and_literal
+E src/format/parse.rs:790 test_parse_numeric test:chrono::format::parse::tests::test_parse_numeric
+E src/format/parse.rs:909 test_parse_fixed test:chrono::format::parse::tests::test_parse_fixed
+E src/format/parse.rs:974 test_parse_fixed_nanosecond test:chrono::format::parse::tests::test_parse_fixed_nanosecond
+E src/format/parse.rs:1093 test_parse_fixed_timezone_offset test:chrono::format::parse::tests::test_parse_fixed_timezone_offset
+E src/format/parse.rs:1526 test_parse_practical_examples test:chrono::format::parse::tests::test_parse_practical_examples
+E src/format/parse.rs:1682 test_rfc2822 test:chrono::format::parse::tests::test_rfc2822
+E src/format/parse.rs:1776 parse_rfc850 test:chrono::format::parse::tests::parse_rfc850
+E src/format/parse.rs:1845 test_rfc3339 test:chrono::format::parse::tests::test_rfc3339
+E src/format/parse.rs:1934 test_issue_1010 test:chrono::format::parse::tests::test_issue_1010
+E src/format/parsed.rs:193 new export:chrono::format::Parsed::new
+E src/format/parsed.rs:208 set_year export:chrono::format::Parsed::set_year
+E src/format/parsed.rs:220 set_year_div_100 export:chrono::format::Parsed::set_year_div_100
+E src/format/parsed.rs:242 set_year_mod_100 export:chrono::format::Parsed::set_year_mod_100
+E src/format/parsed.rs:263 set_isoyear export:chrono::format::Parsed::set_isoyear
+E src/format/parsed.rs:278 set_isoyear_div_100 export:chrono::format::Parsed::set_isoyear_div_100
+E src/format/parsed.rs:303 set_isoyear_mod_100 export:chrono::format::Parsed::set_isoyear_mod_100
+E src/format/parsed.rs:320 set_quarter export:chrono::format::Parsed::set_quarter
+E src/format/parsed.rs:335 set_month export:chrono::format::Parsed::set_month
+E src/format/parsed.rs:352 set_week_from_sun export:chrono::format::Parsed::set_week_from_sun
+E src/format/parsed.rs:370 set_week_from_mon export:chrono::format::Parsed::set_week_from_mon
+E src/format/parsed.rs:387 set_isoweek export:chrono::format::Parsed::set_isoweek
+E src/format/parsed.rs:400 set_weekday export:chrono::format::Parsed::set_weekday
+E src/format/parsed.rs:412 set_ordinal export:chrono::format::Parsed::set_ordinal
+E src/format/parsed.rs:427 set_day export:chrono::format::Parsed::set_day
+E src/format/parsed.rs:442 set_ampm export:chrono::format::Parsed::set_ampm
+E src/format/parsed.rs:458 set_hour12 export:chrono::format::Parsed::set_hour12
+E src/format/parsed.rs:478 set_hour export:chrono::format::Parsed::set_hour
+E src/format/parsed.rs:496 set_minute export:chrono::format::Parsed::set_minute
+E src/format/parsed.rs:513 set_second export:chrono::format::Parsed::set_second
+E src/format/parsed.rs:530 set_nanosecond export:chrono::format::Parsed::set_nanosecond
+E src/format/parsed.rs:546 set_timestamp export:chrono::format::Parsed::set_timestamp
+E src/format/parsed.rs:560 set_offset export:chrono::format::Parsed::set_offset
+E src/format/parsed.rs:587 to_naive_date export:chrono::format::Parsed::to_naive_date
+E src/format/parsed.rs:749 to_naive_time export:chrono::format::Parsed::to_naive_time
+E src/format/parsed.rs:803 to_naive_datetime_with_offset export:chrono::format::Parsed::to_naive_datetime_with_offset
+E src/format/parsed.rs:881 to_fixed_offset export:chrono::format::Parsed::to_fixed_offset
+E src/format/parsed.rs:903 to_datetime export:chrono::format::Parsed::to_datetime
+E src/format/parsed.rs:945 to_datetime_with_timezone export:chrono::format::Parsed::to_datetime_with_timezone
+E src/format/parsed.rs:994 year export:chrono::format::Parsed::year
+E src/format/parsed.rs:1002 year_div_100 export:chrono::format::Parsed::year_div_100
+E src/format/parsed.rs:1010 year_mod_100 export:chrono::format::Parsed::year_mod_100
+E src/format/parsed.rs:1020 isoyear export:chrono::format::Parsed::isoyear
+E src/format/parsed.rs:1030 isoyear_div_100 export:chrono::format::Parsed::isoyear_div_100
+E src/format/parsed.rs:1040 isoyear_mod_100 export:chrono::format::Parsed::isoyear_mod_100
+E src/format/parsed.rs:1048 quarter export:chrono::format::Parsed::quarter
+E src/format/parsed.rs:1056 month export:chrono::format::Parsed::month
+E src/format/parsed.rs:1064 week_from_sun export:chrono::format::Parsed::week_from_sun
+E src/format/parsed.rs:1072 week_from_mon export:chrono::format::Parsed::week_from_mon
+E src/format/parsed.rs:1082 isoweek export:chrono::format::Parsed::isoweek
+E src/format/parsed.rs:1090 weekday export:chrono::format::Parsed::weekday
+E src/format/parsed.rs:1098 ordinal export:chrono::format::Parsed::ordinal
+E src/format/parsed.rs:1106 day export:chrono::format::Parsed::day
+E src/format/parsed.rs:1116 hour_div_12 export:chrono::format::Parsed::hour_div_12
+E src/format/parsed.rs:1123 hour_mod_12 export:chrono::format::Parsed::hour_mod_12
+E src/format/parsed.rs:1131 minute export:chrono::format::Parsed::minute
+E src/format/parsed.rs:1139 second export:chrono::format::Parsed::second
+E src/format/parsed.rs:1147 nanosecond export:chrono::format::Parsed::nanosecond
+E src/format/parsed.rs:1155 timestamp export:chrono::format::Parsed::timestamp
+E src/format/parsed.rs:1163 offset export:chrono::format::Parsed::offset
+E src/format/parsed.rs:1204 test_parsed_set_fields test:chrono::format::parsed::tests::test_parsed_set_fields
+E src/format/parsed.rs:1275 test_parsed_set_range test:chrono::format::parsed::tests::test_parsed_set_range
+E src/format/parsed.rs:1376 test_parsed_to_naive_date test:chrono::format::parsed::tests::test_parsed_to_naive_date
+E src/format/parsed.rs:1574 test_parsed_to_naive_time test:chrono::format::parsed::tests::test_parsed_to_naive_time
+E src/format/parsed.rs:1629 test_parsed_to_naive_datetime_with_offset test:chrono::format::parsed::tests::test_parsed_to_naive_datetime_with_offset
+E src/format/parsed.rs:1783 test_parsed_to_datetime test:chrono::format::parsed::tests::test_parsed_to_datetime
+E src/format/parsed.rs:1831 test_parsed_to_datetime_with_timezone test:chrono::format::parsed::tests::test_parsed_to_datetime_with_timezone
+E src/format/parsed.rs:1901 issue_551 test:chrono::format::parsed::tests::issue_551
+E src/format/scan.rs:363 test_rfc2822_comments test:chrono::format::scan::tests::test_rfc2822_comments
+E src/format/scan.rs:396 test_timezone_offset_2822 test:chrono::format::scan::tests::test_timezone_offset_2822
+E src/format/scan.rs:405 test_short_or_long_month0 test:chrono::format::scan::tests::test_short_or_long_month0
+E src/format/scan.rs:416 test_short_or_long_weekday test:chrono::format::scan::tests::test_short_or_long_weekday
+E src/format/scan.rs:422 test_nanosecond_fixed test:chrono::format::scan::tests::test_nanosecond_fixed
+E src/format/scan.rs:428 test_nanosecond test:chrono::format::scan::tests::test_nanosecond
+E src/format/strftime.rs:231 new export:chrono::format::strftime::StrftimeItems::new
+E src/format/strftime.rs:263 new_lenient export:chrono::format::strftime::StrftimeItems::new_lenient
+E src/format/strftime.rs:673 next trait-impl:Iterator::next for StrftimeItems
+E src/format/strftime.rs:748 test_strftime_items test:chrono::format::strftime::tests::test_strftime_items
+E src/lib.rs:690 fmt trait-impl:Display::fmt for OutOfRange
+E src/lib.rs:696 fmt trait-impl:Debug::fmt for OutOfRange
+E src/month.rs:77 succ export:chrono::Month::succ
+E src/month.rs:101 pred export:chrono::Month::pred
+E src/month.rs:125 number_from_month export:chrono::Month::number_from_month
+E src/month.rs:150 name export:chrono::Month::name
+E src/month.rs:170 num_days export:chrono::Month::num_days
+E src/month.rs:194 try_from trait-impl:TryFrom::try_from for Month
+E src/month.rs:257 new export:chrono::Months::new
+E src/month.rs:263 as_u32 export:chrono::Months::as_u32
+E src/month.rs:281 fmt trait-impl:Display::fmt for ParseMonthError
+E src/month.rs:287 fmt trait-impl:Debug::fmt for ParseMonthError
+E src/month.rs:348 test_month_enum_try_from test:chrono::month::tests::test_month_enum_try_from
+E src/month.rs:363 test_month_enum_primitive_parse test:chrono::month::tests::test_month_enum_primitive_parse
+E src/month.rs:384 test_month_enum_succ_pred test:chrono::month::tests::test_month_enum_succ_pred
+E src/month.rs:392 test_month_partial_ord test:chrono::month::tests::test_month_partial_ord
+E src/month.rs:401 test_months_as_u32 test:chrono::month::tests::test_months_as_u32
+E src/month.rs:479 num_days test:chrono::month::tests::num_days
+E src/naive/date/mod.rs:167 from_ymd export:chrono::NaiveDate::from_ymd
+E src/naive/date/mod.rs:196 from_ymd_opt export:chrono::NaiveDate::from_ymd_opt
+E src/naive/date/mod.rs:215 from_yo export:chrono::NaiveDate::from_yo
+E src/naive/date/mod.rs:245 from_yo_opt export:chrono::NaiveDate::from_yo_opt
+E src/naive/date/mod.rs:260 from_isoywd export:chrono::NaiveDate::from_isoywd
+E src/naive/date/mod.rs:314 from_isoywd_opt export:chrono::NaiveDate::from_isoywd_opt
+E src/naive/date/mod.rs:363 from_num_days_from_ce export:chrono::NaiveDate::from_num_days_from_ce
+E src/naive/date/mod.rs:390 from_num_days_from_ce_opt export:chrono::NaiveDate::from_num_days_from_ce_opt
+E src/naive/date/mod.rs:423 from_epoch_days export:chrono::NaiveDate::from_epoch_days
+E src/naive/date/mod.rs:440 from_weekday_of_month export:chrono::NaiveDate::from_weekday_of_month
+E src/naive/date/mod.rs:472 from_weekday_of_month_opt export:chrono::NaiveDate::from_weekday_of_month_opt
+E src/naive/date/mod.rs:535 parse_from_str export:chrono::NaiveDate::parse_from_str
+E src/naive/date/mod.rs:557 parse_and_remainder export:chrono::NaiveDate::parse_and_remainder
+E src/naive/date/mod.rs:585 checked_add_months export:chrono::NaiveDate::checked_add_months
+E src/naive/date/mod.rs:621 checked_sub_months export:chrono::NaiveDate::checked_sub_months
+E src/naive/date/mod.rs:674 checked_add_days export:chrono::NaiveDate::checked_add_days
+E src/naive/date/mod.rs:701 checked_sub_days export:chrono::NaiveDate::checked_sub_days
+E src/naive/date/mod.rs:751 and_time export:chrono::NaiveDate::and_time
+E src/naive/date/mod.rs:766 and_hms export:chrono::NaiveDate::and_hms
+E src/naive/date/mod.rs:792 and_hms_opt export:chrono::NaiveDate::and_hms_opt
+E src/naive/date/mod.rs:808 and_hms_milli export:chrono::NaiveDate::and_hms_milli
+E src/naive/date/mod.rs:836 and_hms_milli_opt export:chrono::NaiveDate::and_hms_milli_opt
+E src/naive/date/mod.rs:872 and_hms_micro export:chrono::NaiveDate::and_hms_micro
+E src/naive/date/mod.rs:900 and_hms_micro_opt export:chrono::NaiveDate::and_hms_micro_opt
+E src/naive/date/mod.rs:922 and_hms_nano export:chrono::NaiveDate::and_hms_nano
+E src/naive/date/mod.rs:950 and_hms_nano_opt export:chrono::NaiveDate::and_hms_nano_opt
+E src/naive/date/mod.rs:989 succ export:chrono::NaiveDate::succ
+E src/naive/date/mod.rs:1012 succ_opt export:chrono::NaiveDate::succ_opt
+E src/naive/date/mod.rs:1028 pred export:chrono::NaiveDate::pred
+E src/naive/date/mod.rs:1051 pred_opt export:chrono::NaiveDate::pred_opt
+E src/naive/date/mod.rs:1084 checked_add_signed export:chrono::NaiveDate::checked_add_signed
+E src/naive/date/mod.rs:1117 checked_sub_signed export:chrono::NaiveDate::checked_sub_signed
+E src/naive/date/mod.rs:1163 signed_duration_since export:chrono::NaiveDate::signed_duration_since
+E src/naive/date/mod.rs:1190 abs_diff export:chrono::NaiveDate::abs_diff
+E src/naive/date/mod.rs:1211 years_since export:chrono::NaiveDate::years_since
+E src/naive/date/mod.rs:1364 iter_days export:chrono::NaiveDate::iter_days
+E src/naive/date/mod.rs:1397 iter_weeks export:chrono::NaiveDate::iter_weeks
+E src/naive/date/mod.rs:1412 week export:chrono::NaiveDate::week
+E src/naive/date/mod.rs:1427 leap_year export:chrono::NaiveDate::leap_year
+E src/naive/date/mod.rs:1505 to_epoch_days export:chrono::NaiveDate::to_epoch_days
+E src/naive/date/mod.rs:2010 add trait-impl:Add::add for NaiveDate
+E src/naive/date/mod.rs:2027 add_assign trait-impl:AddAssign::add_assign for NaiveDate
+E src/naive/date/mod.rs:2060 add trait-impl:Add::add for NaiveDate
+E src/naive/date/mod.rs:2090 sub trait-impl:Sub::sub for NaiveDate
+E src/naive/date/mod.rs:2105 add trait-impl:Add::add for NaiveDate
+E src/naive/date/mod.rs:2120 sub trait-impl:Sub::sub for NaiveDate
+E src/naive/date/mod.rs:2168 sub trait-impl:Sub::sub for NaiveDate
+E src/naive/date/mod.rs:2186 sub_assign trait-impl:SubAssign::sub_assign for NaiveDate
+E src/naive/date/mod.rs:2225 sub trait-impl:Sub::sub for NaiveDate
+E src/naive/date/mod.rs:2231 from trait-impl:From::from for NaiveDate
+E src/naive/date/mod.rs:2248 next trait-impl:Iterator::next for NaiveDateDaysIterator
+E src/naive/date/mod.rs:2258 size_hint trait-impl:Iterator::size_hint for NaiveDateDaysIterator
+E src/naive/date/mod.rs:2267 next_back trait-impl:DoubleEndedIterator::next_back for NaiveDateDaysIterator
+E src/naive/date/mod.rs:2276 nth_back trait-impl:DoubleEndedIterator::nth_back for NaiveDateDaysIterator
+E src/naive/date/mod.rs:2305 next trait-impl:Iterator::next for NaiveDateWeeksIterator
+E src/naive/date/mod.rs:2315 size_hint trait-impl:Iterator::size_hint for NaiveDateWeeksIterator
+E src/naive/date/mod.rs:2324 next_back trait-impl:DoubleEndedIterator::next_back for NaiveDateWeeksIterator
+E src/naive/date/mod.rs:2333 nth_back trait-impl:DoubleEndedIterator::nth_back for NaiveDateWeeksIterator
+E src/naive/date/mod.rs:2372 fmt trait-impl:Debug::fmt for NaiveDate
+E src/naive/date/mod.rs:2432 fmt trait-impl:Display::fmt for NaiveDate
+E src/naive/date/mod.rs:2456 from_str trait-impl:FromStr::from_str for NaiveDate
+E src/naive/date/mod.rs:2485 default trait-impl:Default::default for NaiveDate
+E src/naive/date/tests.rs:8 test_date_bounds test:chrono::naive::date::tests::test_date_bounds
+E src/naive/date/tests.rs:42 diff_months test:chrono::naive::date::tests::diff_months
+E src/naive/date/tests.rs:127 test_readme_doomsday test:chrono::naive::date::tests::test_readme_doomsday
+E src/naive/date/tests.rs:152 test_date_from_ymd test:chrono::naive::date::tests::test_date_from_ymd
+E src/naive/date/tests.rs:168 test_date_from_yo test:chrono::naive::date::tests::test_date_from_yo
+E src/naive/date/tests.rs:199 test_date_from_isoywd test:chrono::naive::date::tests::test_date_from_isoywd
+E src/naive/date/tests.rs:233 test_date_from_isoywd_and_iso_week test:chrono::naive::date::tests::test_date_from_isoywd_and_iso_week
+E src/naive/date/tests.rs:273 test_date_from_num_days_from_ce test:chrono::naive::date::tests::test_date_from_num_days_from_ce
+E src/naive/date/tests.rs:310 test_date_from_epoch_days test:chrono::naive::date::tests::test_date_from_epoch_days
+E src/naive/date/tests.rs:343 test_date_from_weekday_of_month_opt test:chrono::naive::date::tests::test_date_from_weekday_of_month_opt
+E src/naive/date/tests.rs:361 test_date_fields test:chrono::naive::date::tests::test_date_fields
+E src/naive/date/tests.rs:400 test_date_weekday test:chrono::naive::date::tests::test_date_weekday
+E src/naive/date/tests.rs:408 test_date_with_fields test:chrono::naive::date::tests::test_date_with_fields
+E src/naive/date/tests.rs:438 test_date_with_ordinal test:chrono::naive::date::tests::test_date_with_ordinal
+E src/naive/date/tests.rs:453 test_date_num_days_from_ce test:chrono::naive::date::tests::test_date_num_days_from_ce
+E src/naive/date/tests.rs:465 test_date_to_epoch_days test:chrono::naive::date::tests::test_date_to_epoch_days
+E src/naive/date/tests.rs:477 test_date_succ test:chrono::naive::date::tests::test_date_succ
+E src/naive/date/tests.rs:487 test_date_pred test:chrono::naive::date::tests::test_date_pred
+E src/naive/date/tests.rs:497 test_date_checked_add_signed test:chrono::naive::date::tests::test_date_checked_add_signed
+E src/naive/date/tests.rs:534 test_date_signed_duration_since test:chrono::naive::date::tests::test_date_signed_duration_since
+E src/naive/date/tests.rs:561 test_date_add_days test:chrono::naive::date::tests::test_date_add_days
+E src/naive/date/tests.rs:582 test_date_sub_days test:chrono::naive::date::tests::test_date_sub_days
+E src/naive/date/tests.rs:604 test_date_addassignment test:chrono::naive::date::tests::test_date_addassignment
+E src/naive/date/tests.rs:614 test_date_subassignment test:chrono::naive::date::tests::test_date_subassignment
+E src/naive/date/tests.rs:624 test_date_fmt test:chrono::naive::date::tests::test_date_fmt
+E src/naive/date/tests.rs:641 test_date_from_str test:chrono::naive::date::tests::test_date_from_str
+E src/naive/date/tests.rs:708 test_date_parse_from_str test:chrono::naive::date::tests::test_date_parse_from_str
+E src/naive/date/tests.rs:737 test_day_iterator_limit test:chrono::naive::date::tests::test_day_iterator_limit
+E src/naive/date/tests.rs:749 test_week_iterator_limit test:chrono::naive::date::tests::test_week_iterator_limit
+E src/naive/date/tests.rs:758 test_iterator_reverse_matches_forward test:chrono::naive::date::tests::test_iterator_reverse_matches_forward
+E src/naive/date/tests.rs:775 test_weeks_from test:chrono::naive::date::tests::test_weeks_from
+E src/naive/date/tests.rs:839 test_with_0_overflow test:chrono::naive::date::tests::test_with_0_overflow
+E src/naive/date/tests.rs:847 test_leap_year test:chrono::naive::date::tests::test_leap_year
+E src/naive/date/tests.rs:857 test_date_yearflags test:chrono::naive::date::tests::test_date_yearflags
+E src/naive/date/tests.rs:864 test_weekday_with_yearflags test:chrono::naive::date::tests::test_weekday_with_yearflags
+E src/naive/date/tests.rs:882 test_isoweekdate_with_yearflags test:chrono::naive::date::tests::test_isoweekdate_with_yearflags
+E src/naive/date/tests.rs:893 test_date_to_mdf_to_date test:chrono::naive::date::tests::test_date_to_mdf_to_date
+E src/naive/datetime/mod.rs:99 new export:chrono::NaiveDateTime::new
+E src/naive/datetime/mod.rs:122 from_timestamp export:chrono::NaiveDateTime::from_timestamp
+E src/naive/datetime/mod.rs:139 from_timestamp_millis export:chrono::NaiveDateTime::from_timestamp_millis
+E src/naive/datetime/mod.rs:154 from_timestamp_micros export:chrono::NaiveDateTime::from_timestamp_micros
+E src/naive/datetime/mod.rs:171 from_timestamp_nanos export:chrono::NaiveDateTime::from_timestamp_nanos
+E src/naive/datetime/mod.rs:194 from_timestamp_opt export:chrono::NaiveDateTime::from_timestamp_opt
+E src/naive/datetime/mod.rs:285 parse_from_str export:chrono::NaiveDateTime::parse_from_str
+E src/naive/datetime/mod.rs:313 parse_and_remainder export:chrono::NaiveDateTime::parse_and_remainder
+E src/naive/datetime/mod.rs:330 date export:chrono::NaiveDateTime::date
+E src/naive/datetime/mod.rs:345 time export:chrono::NaiveDateTime::time
+E src/naive/datetime/mod.rs:356 timestamp export:chrono::NaiveDateTime::timestamp
+E src/naive/datetime/mod.rs:367 timestamp_millis export:chrono::NaiveDateTime::timestamp_millis
+E src/naive/datetime/mod.rs:378 timestamp_micros export:chrono::NaiveDateTime::timestamp_micros
+E src/naive/datetime/mod.rs:398 timestamp_nanos export:chrono::NaiveDateTime::timestamp_nanos
+E src/naive/datetime/mod.rs:417 timestamp_nanos_opt export:chrono::NaiveDateTime::timestamp_nanos_opt
+E src/naive/datetime/mod.rs:428 timestamp_subsec_millis export:chrono::NaiveDateTime::timestamp_subsec_millis
+E src/naive/datetime/mod.rs:439 timestamp_subsec_micros export:chrono::NaiveDateTime::timestamp_subsec_micros
+E src/naive/datetime/mod.rs:448 timestamp_subsec_nanos export:chrono::NaiveDateTime::timestamp_subsec_nanos
+E src/naive/datetime/mod.rs:529 checked_add_signed export:chrono::NaiveDateTime::checked_add_signed
+E src/naive/datetime/mod.rs:568 checked_add_months export:chrono::NaiveDateTime::checked_add_months
+E src/naive/datetime/mod.rs:578 checked_add_offset export:chrono::NaiveDateTime::checked_add_offset
+E src/naive/datetime/mod.rs:593 checked_sub_offset export:chrono::NaiveDateTime::checked_sub_offset
+E src/naive/datetime/mod.rs:709 checked_sub_signed export:chrono::NaiveDateTime::checked_sub_signed
+E src/naive/datetime/mod.rs:748 checked_sub_months export:chrono::NaiveDateTime::checked_sub_months
+E src/naive/datetime/mod.rs:756 checked_add_days export:chrono::NaiveDateTime::checked_add_days
+E src/naive/datetime/mod.rs:764 checked_sub_days export:chrono::NaiveDateTime::checked_sub_days
+E src/naive/datetime/mod.rs:818 signed_duration_since export:chrono::NaiveDateTime::signed_duration_since
+E src/naive/datetime/mod.rs:922 and_local_timezone export:chrono::NaiveDateTime::and_local_timezone
+E src/naive/datetime/mod.rs:937 and_utc export:chrono::NaiveDateTime::and_utc
+E src/naive/datetime/mod.rs:967 from trait-impl:From::from for NaiveDateTime
+E src/naive/datetime/mod.rs:1635 add trait-impl:Add::add for NaiveDateTime
+E src/naive/datetime/mod.rs:1655 add trait-impl:Add::add for NaiveDateTime
+E src/naive/datetime/mod.rs:1675 add_assign trait-impl:AddAssign::add_assign for NaiveDateTime
+E src/naive/datetime/mod.rs:1693 add_assign trait-impl:AddAssign::add_assign for NaiveDateTime
+E src/naive/datetime/mod.rs:1709 add trait-impl:Add::add for NaiveDateTime
+E src/naive/datetime/mod.rs:1763 add trait-impl:Add::add for NaiveDateTime
+E src/naive/datetime/mod.rs:1829 sub trait-impl:Sub::sub for NaiveDateTime
+E src/naive/datetime/mod.rs:1849 sub trait-impl:Sub::sub for NaiveDateTime
+E src/naive/datetime/mod.rs:1871 sub_assign trait-impl:SubAssign::sub_assign for NaiveDateTime
+E src/naive/datetime/mod.rs:1889 sub_assign trait-impl:SubAssign::sub_assign for NaiveDateTime
+E src/naive/datetime/mod.rs:1905 sub trait-impl:Sub::sub for NaiveDateTime
+E src/naive/datetime/mod.rs:1945 sub trait-impl:Sub::sub for NaiveDateTime
+E src/naive/datetime/mod.rs:2003 sub trait-impl:Sub::sub for NaiveDateTime
+E src/naive/datetime/mod.rs:2018 add trait-impl:Add::add for NaiveDateTime
+E src/naive/datetime/mod.rs:2033 sub trait-impl:Sub::sub for NaiveDateTime
+E src/naive/datetime/mod.rs:2067 fmt trait-impl:Debug::fmt for NaiveDateTime
+E src/naive/datetime/mod.rs:2108 fmt trait-impl:Display::fmt for NaiveDateTime
+E src/naive/datetime/mod.rs:2134 from_str trait-impl:FromStr::from_str for NaiveDateTime
+E src/naive/datetime/mod.rs:2168 default trait-impl:Default::default for NaiveDateTime
+E src/naive/datetime/tests.rs:5 test_datetime_add test:chrono::naive::datetime::tests::test_datetime_add
+E src/naive/datetime/tests.rs:49 test_datetime_sub test:chrono::naive::datetime::tests::test_datetime_sub
+E src/naive/datetime/tests.rs:73 test_datetime_addassignment test:chrono::naive::datetime::tests::test_datetime_addassignment
+E src/naive/datetime/tests.rs:84 test_datetime_subassignment test:chrono::naive::datetime::tests::test_datetime_subassignment
+E src/naive/datetime/tests.rs:95 test_core_duration_ops test:chrono::naive::datetime::tests::test_core_duration_ops
+E src/naive/datetime/tests.rs:108 test_core_duration_max test:chrono::naive::datetime::tests::test_core_duration_max
+E src/naive/datetime/tests.rs:116 test_datetime_from_str test:chrono::naive::datetime::tests::test_datetime_from_str
+E src/naive/datetime/tests.rs:181 test_datetime_parse_from_str test:chrono::naive::datetime::tests::test_datetime_parse_from_str
+E src/naive/datetime/tests.rs:228 test_datetime_parse_from_str_with_spaces test:chrono::naive::datetime::tests::test_datetime_parse_from_str_with_spaces
+E src/naive/datetime/tests.rs:262 test_datetime_add_sub_invariant test:chrono::naive::datetime::tests::test_datetime_add_sub_invariant
+E src/naive/datetime/tests.rs:271 test_and_local_timezone test:chrono::naive::datetime::tests::test_and_local_timezone
+E src/naive/datetime/tests.rs:284 test_and_utc test:chrono::naive::datetime::tests::test_and_utc
+E src/naive/datetime/tests.rs:292 test_checked_add_offset test:chrono::naive::datetime::tests::test_checked_add_offset
+E src/naive/datetime/tests.rs:319 test_checked_sub_offset test:chrono::naive::datetime::tests::test_checked_sub_offset
+E src/naive/datetime/tests.rs:349 test_overflowing_add_offset test:chrono::naive::datetime::tests::test_overflowing_add_offset
+E src/naive/datetime/tests.rs:375 test_and_timezone_min_max_dates test:chrono::naive::datetime::tests::test_and_timezone_min_max_dates
+E src/naive/internals.rs:107 fmt trait-impl:Debug::fmt for YearFlags
+E src/naive/internals.rs:368 fmt trait-impl:Debug::fmt for Mdf
+E src/naive/internals.rs:391 test_year_flags_ndays_from_year test:chrono::naive::internals::tests::test_year_flags_ndays_from_year
+E src/naive/internals.rs:408 test_year_flags_nisoweeks test:chrono::naive::internals::tests::test_year_flags_nisoweeks
+E src/naive/internals.rs:426 test_mdf_valid test:chrono::naive::internals::tests::test_mdf_valid
+E src/naive/internals.rs:517 test_mdf_fields test:chrono::naive::internals::tests::test_mdf_fields
+E src/naive/internals.rs:536 test_mdf_with_fields test:chrono::naive::internals::tests::test_mdf_with_fields
+E src/naive/internals.rs:586 test_mdf_new_range test:chrono::naive::internals::tests::test_mdf_new_range
+E src/naive/isoweek.rs:81 year export:chrono::IsoWeek::year
+E src/naive/isoweek.rs:98 week export:chrono::IsoWeek::week
+E src/naive/isoweek.rs:115 week0 export:chrono::IsoWeek::week0
+E src/naive/isoweek.rs:151 fmt trait-impl:Debug::fmt for IsoWeek
+E src/naive/isoweek.rs:186 test_iso_week_extremes test:chrono::naive::isoweek::tests::test_iso_week_extremes
+E src/naive/isoweek.rs:204 test_iso_week_equivalence_for_first_week test:chrono::naive::isoweek::tests::test_iso_week_equivalence_for_first_week
+E src/naive/isoweek.rs:212 test_iso_week_equivalence_for_last_week test:chrono::naive::isoweek::tests::test_iso_week_equivalence_for_last_week
+E src/naive/isoweek.rs:220 test_iso_week_ordering_for_first_week test:chrono::naive::isoweek::tests::test_iso_week_ordering_for_first_week
+E src/naive/isoweek.rs:229 test_iso_week_ordering_for_last_week test:chrono::naive::isoweek::tests::test_iso_week_ordering_for_last_week
+E src/naive/mod.rs:65 first_day export:chrono::naive::NaiveWeek::first_day
+E src/naive/mod.rs:89 checked_first_day export:chrono::naive::NaiveWeek::checked_first_day
+E src/naive/mod.rs:118 last_day export:chrono::naive::NaiveWeek::last_day
+E src/naive/mod.rs:142 checked_last_day export:chrono::naive::NaiveWeek::checked_last_day
+E src/naive/mod.rs:173 days export:chrono::naive::NaiveWeek::days
+E src/naive/mod.rs:206 checked_days export:chrono::naive::NaiveWeek::checked_days
+E src/naive/mod.rs:215 eq trait-impl:PartialEq::eq for NaiveWeek
+E src/naive/mod.rs:221 hash trait-impl:Hash::hash for NaiveWeek
+E src/naive/mod.rs:238 new export:chrono::naive::Days::new
+E src/naive/mod.rs:259 test_naiveweek test:chrono::naive::test::test_naiveweek
+E src/naive/mod.rs:280 test_naiveweek_min_max test:chrono::naive::test::test_naiveweek_min_max
+E src/naive/mod.rs:288 test_naiveweek_checked_no_panic test:chrono::naive::test::test_naiveweek_checked_no_panic
+E src/naive/mod.rs:302 test_naiveweek_eq test:chrono::naive::test::test_naiveweek_eq
+E src/naive/mod.rs:316 test_naiveweek_hash test:chrono::naive::test::test_naiveweek_hash
+E src/naive/time/mod.rs:253 from_hms export:chrono::NaiveTime::from_hms
+E src/naive/time/mod.rs:281 from_hms_opt export:chrono::NaiveTime::from_hms_opt
+E src/naive/time/mod.rs:296 from_hms_milli export:chrono::NaiveTime::from_hms_milli
+E src/naive/time/mod.rs:326 from_hms_milli_opt export:chrono::NaiveTime::from_hms_milli_opt
+E src/naive/time/mod.rs:347 from_hms_micro export:chrono::NaiveTime::from_hms_micro
+E src/naive/time/mod.rs:377 from_hms_micro_opt export:chrono::NaiveTime::from_hms_micro_opt
+E src/naive/time/mod.rs:398 from_hms_nano export:chrono::NaiveTime::from_hms_nano
+E src/naive/time/mod.rs:428 from_hms_nano_opt export:chrono::NaiveTime::from_hms_nano_opt
+E src/naive/time/mod.rs:450 from_num_seconds_from_midnight export:chrono::NaiveTime::from_num_seconds_from_midnight
+E src/naive/time/mod.rs:478 from_num_seconds_from_midnight_opt export:chrono::NaiveTime::from_num_seconds_from_midnight_opt
+E src/naive/time/mod.rs:553 parse_from_str export:chrono::NaiveTime::parse_from_str
+E src/naive/time/mod.rs:575 parse_and_remainder export:chrono::NaiveTime::parse_and_remainder
+E src/naive/time/mod.rs:605 overflowing_add_signed export:chrono::NaiveTime::overflowing_add_signed
+E src/naive/time/mod.rs:668 overflowing_sub_signed export:chrono::NaiveTime::overflowing_sub_signed
+E src/naive/time/mod.rs:741 signed_duration_since export:chrono::NaiveTime::signed_duration_since
+E src/naive/time/mod.rs:1210 add trait-impl:Add::add for NaiveTime
+E src/naive/time/mod.rs:1221 add_assign trait-impl:AddAssign::add_assign for NaiveTime
+E src/naive/time/mod.rs:1234 add trait-impl:Add::add for NaiveTime
+E src/naive/time/mod.rs:1250 add_assign trait-impl:AddAssign::add_assign for NaiveTime
+E src/naive/time/mod.rs:1263 add trait-impl:Add::add for NaiveTime
+E src/naive/time/mod.rs:1332 sub trait-impl:Sub::sub for NaiveTime
+E src/naive/time/mod.rs:1343 sub_assign trait-impl:SubAssign::sub_assign for NaiveTime
+E src/naive/time/mod.rs:1356 sub trait-impl:Sub::sub for NaiveTime
+E src/naive/time/mod.rs:1372 sub_assign trait-impl:SubAssign::sub_assign for NaiveTime
+E src/naive/time/mod.rs:1385 sub trait-impl:Sub::sub for NaiveTime
+E src/naive/time/mod.rs:1459 sub trait-impl:Sub::sub for NaiveTime
+E src/naive/time/mod.rs:1505 fmt trait-impl:Debug::fmt for NaiveTime
+E src/naive/time/mod.rs:1598 fmt trait-impl:Display::fmt for NaiveTime
+E src/naive/time/mod.rs:1629 from_str trait-impl:FromStr::from_str for NaiveTime
+E src/naive/time/mod.rs:1665 default trait-impl:Default::default for NaiveTime
+E src/naive/time/tests.rs:5 test_time_from_hms_milli test:chrono::naive::time::tests::test_time_from_hms_milli
+E src/naive/time/tests.rs:24 test_time_from_hms_micro test:chrono::naive::time::tests::test_time_from_hms_micro
+E src/naive/time/tests.rs:47 test_time_hms test:chrono::naive::time::tests::test_time_hms
+E src/naive/time/tests.rs:86 test_time_add test:chrono::naive::time::tests::test_time_add
+E src/naive/time/tests.rs:120 test_time_overflowing_add test:chrono::naive::time::tests::test_time_overflowing_add
+E src/naive/time/tests.rs:148 test_time_addassignment test:chrono::naive::time::tests::test_time_addassignment
+E src/naive/time/tests.rs:158 test_time_subassignment test:chrono::naive::time::tests::test_time_subassignment
+E src/naive/time/tests.rs:168 test_time_sub test:chrono::naive::time::tests::test_time_sub
+E src/naive/time/tests.rs:201 test_core_duration_ops test:chrono::naive::time::tests::test_core_duration_ops
+E src/naive/time/tests.rs:216 test_time_fmt test:chrono::naive::time::tests::test_time_fmt
+E src/naive/time/tests.rs:246 test_time_from_str test:chrono::naive::time::tests::test_time_from_str
+E src/naive/time/tests.rs:335 test_time_parse_from_str test:chrono::naive::time::tests::test_time_parse_from_str
+E src/naive/time/tests.rs:355 test_overflowing_offset test:chrono::naive::time::tests::test_overflowing_offset
+E src/offset/fixed.rs:41 east export:chrono::FixedOffset::east
+E src/offset/fixed.rs:62 east_opt export:chrono::FixedOffset::east_opt
+E src/offset/fixed.rs:76 west export:chrono::FixedOffset::west
+E src/offset/fixed.rs:97 west_opt export:chrono::FixedOffset::west_opt
+E src/offset/fixed.rs:107 local_minus_utc export:chrono::FixedOffset::local_minus_utc
+E src/offset/fixed.rs:113 utc_minus_local export:chrono::FixedOffset::utc_minus_local
+E src/offset/fixed.rs:121 from_str trait-impl:FromStr::from_str for FixedOffset
+E src/offset/fixed.rs:156 fmt trait-impl:Debug::fmt for FixedOffset
+E src/offset/fixed.rs:172 fmt trait-impl:Display::fmt for FixedOffset
+E src/offset/fixed.rs:211 test_date_extreme_offset test:chrono::offset::fixed::tests::test_date_extreme_offset
+E src/offset/fixed.rs:237 test_parse_offset test:chrono::offset::fixed::tests::test_parse_offset
+E src/offset/mod.rs:105 single export:chrono::offset::LocalResult::single
+E src/offset/mod.rs:118 earliest export:chrono::offset::LocalResult::earliest
+E src/offset/mod.rs:131 latest export:chrono::offset::LocalResult::latest
+E src/offset/mod.rs:140 map export:chrono::offset::LocalResult::map
+E src/offset/mod.rs:175 and_time export:chrono::offset::LocalResult::and_time
+E src/offset/mod.rs:190 and_hms_opt export:chrono::offset::LocalResult::and_hms_opt
+E src/offset/mod.rs:206 and_hms_milli_opt export:chrono::offset::LocalResult::and_hms_milli_opt
+E src/offset/mod.rs:228 and_hms_micro_opt export:chrono::offset::LocalResult::and_hms_micro_opt
+E src/offset/mod.rs:250 and_hms_nano_opt export:chrono::offset::LocalResult::and_hms_nano_opt
+E src/offset/mod.rs:279 unwrap export:chrono::offset::LocalResult::unwrap
+E src/offset/mod.rs:293 fix export:chrono::offset::Offset::fix
+E src/offset/mod.rs:310 with_ymd_and_hms export:chrono::offset::TimeZone::with_ymd_and_hms
+E src/offset/mod.rs:335 ymd export:chrono::offset::TimeZone::ymd
+E src/offset/mod.rs:348 ymd_opt export:chrono::offset::TimeZone::ymd_opt
+E src/offset/mod.rs:367 yo export:chrono::offset::TimeZone::yo
+E src/offset/mod.rs:383 yo_opt export:chrono::offset::TimeZone::yo_opt
+E src/offset/mod.rs:404 isoywd export:chrono::offset::TimeZone::isoywd
+E src/offset/mod.rs:422 isoywd_opt export:chrono::offset::TimeZone::isoywd_opt
+E src/offset/mod.rs:442 timestamp export:chrono::offset::TimeZone::timestamp
+E src/offset/mod.rs:466 timestamp_opt export:chrono::offset::TimeZone::timestamp_opt
+E src/offset/mod.rs:479 timestamp_millis export:chrono::offset::TimeZone::timestamp_millis
+E src/offset/mod.rs:500 timestamp_millis_opt export:chrono::offset::TimeZone::timestamp_millis_opt
+E src/offset/mod.rs:519 timestamp_nanos export:chrono::offset::TimeZone::timestamp_nanos
+E src/offset/mod.rs:533 timestamp_micros export:chrono::offset::TimeZone::timestamp_micros
+E src/offset/mod.rs:559 datetime_from_str export:chrono::offset::TimeZone::datetime_from_str
+E src/offset/mod.rs:566 from_offset export:chrono::offset::TimeZone::from_offset
+E src/offset/mod.rs:569 offset_from_local_date export:chrono::offset::TimeZone::offset_from_local_date
+E src/offset/mod.rs:572 offset_from_local_datetime export:chrono::offset::TimeZone::offset_from_local_datetime
+E src/offset/mod.rs:578 from_local_date export:chrono::offset::TimeZone::from_local_date
+E src/offset/mod.rs:587 from_local_datetime export:chrono::offset::TimeZone::from_local_datetime
+E src/offset/mod.rs:596 offset_from_utc_date export:chrono::offset::TimeZone::offset_from_utc_date
+E src/offset/mod.rs:599 offset_from_utc_datetime export:chrono::offset::TimeZone::offset_from_utc_datetime
+E src/offset/mod.rs:606 from_utc_date export:chrono::offset::TimeZone::from_utc_date
+E src/offset/mod.rs:613 from_utc_datetime export:chrono::offset::TimeZone::from_utc_datetime
+E src/offset/mod.rs:623 test_fixed_offset_min_max_dates test:chrono::offset::tests::test_fixed_offset_min_max_dates
+E src/offset/mod.rs:649 test_negative_millis test:chrono::offset::tests::test_negative_millis
+E src/offset/mod.rs:682 test_negative_nanos test:chrono::offset::tests::test_negative_nanos
+E src/offset/mod.rs:696 test_nanos_never_panics test:chrono::offset::tests::test_nanos_never_panics
+E src/offset/mod.rs:703 test_negative_micros test:chrono::offset::tests::test_negative_micros
+E src/offset/utc.rs:143 fmt trait-impl:Debug::fmt for Utc
+E src/offset/utc.rs:149 fmt trait-impl:Display::fmt for Utc
+E src/round.rs:33 round_subsecs export:chrono::round::SubsecRound::round_subsecs
+E src/round.rs:49 trunc_subsecs export:chrono::round::SubsecRound::trunc_subsecs
+E src/round.rs:138 duration_round export:chrono::round::DurationRound::duration_round
+E src/round.rs:159 duration_trunc export:chrono::round::DurationRound::duration_trunc
+E src/round.rs:185 duration_round_up export:chrono::round::DurationRound::duration_round_up
+E src/round.rs:347 fmt trait-impl:Display::fmt for RoundingError
+E src/round.rs:386 test_round_subsecs test:chrono::round::tests::test_round_subsecs
+E src/round.rs:430 test_round_leap_nanos test:chrono::round::tests::test_round_leap_nanos
+E src/round.rs:450 test_trunc_subsecs test:chrono::round::tests::test_trunc_subsecs
+E src/round.rs:494 test_trunc_leap_nanos test:chrono::round::tests::test_trunc_leap_nanos
+E src/round.rs:514 test_duration_round test:chrono::round::tests::test_duration_round
+E src/round.rs:605 test_duration_round_naive test:chrono::round::tests::test_duration_round_naive
+E src/round.rs:675 test_duration_round_pre_epoch test:chrono::round::tests::test_duration_round_pre_epoch
+E src/round.rs:684 test_duration_trunc test:chrono::round::tests::test_duration_trunc
+E src/round.rs:774 test_duration_trunc_naive test:chrono::round::tests::test_duration_trunc_naive
+E src/round.rs:843 test_duration_trunc_pre_epoch test:chrono::round::tests::test_duration_trunc_pre_epoch
+E src/round.rs:852 issue1010 test:chrono::round::tests::issue1010
+E src/round.rs:867 test_duration_trunc_close_to_epoch test:chrono::round::tests::test_duration_trunc_close_to_epoch
+E src/round.rs:878 test_duration_round_close_to_epoch test:chrono::round::tests::test_duration_round_close_to_epoch
+E src/round.rs:889 test_duration_round_close_to_min_max test:chrono::round::tests::test_duration_round_close_to_min_max
+E src/round.rs:912 test_duration_round_up test:chrono::round::tests::test_duration_round_up
+E src/round.rs:991 test_duration_round_up_naive test:chrono::round::tests::test_duration_round_up_naive
+E src/round.rs:1045 test_duration_round_up_pre_epoch test:chrono::round::tests::test_duration_round_up_pre_epoch
+E src/round.rs:1060 test_duration_round_up_close_to_min_max test:chrono::round::tests::test_duration_round_up_close_to_min_max
+E src/time_delta.rs:86 new export:chrono::TimeDelta::new
+E src/time_delta.rs:109 weeks export:chrono::TimeDelta::weeks
+E src/time_delta.rs:122 try_weeks export:chrono::TimeDelta::try_weeks
+E src/time_delta.rs:137 days export:chrono::TimeDelta::days
+E src/time_delta.rs:150 try_days export:chrono::TimeDelta::try_days
+E src/time_delta.rs:164 hours export:chrono::TimeDelta::hours
+E src/time_delta.rs:176 try_hours export:chrono::TimeDelta::try_hours
+E src/time_delta.rs:190 minutes export:chrono::TimeDelta::minutes
+E src/time_delta.rs:202 try_minutes export:chrono::TimeDelta::try_minutes
+E src/time_delta.rs:215 seconds export:chrono::TimeDelta::seconds
+E src/time_delta.rs:227 try_seconds export:chrono::TimeDelta::try_seconds
+E src/time_delta.rs:239 milliseconds export:chrono::TimeDelta::milliseconds
+E src/time_delta.rs:250 try_milliseconds export:chrono::TimeDelta::try_milliseconds
+E src/time_delta.rs:268 microseconds export:chrono::TimeDelta::microseconds
+E src/time_delta.rs:281 nanoseconds export:chrono::TimeDelta::nanoseconds
+E src/time_delta.rs:288 num_weeks export:chrono::TimeDelta::num_weeks
+E src/time_delta.rs:294 num_days export:chrono::TimeDelta::num_days
+E src/time_delta.rs:300 num_hours export:chrono::TimeDelta::num_hours
+E src/time_delta.rs:306 num_minutes export:chrono::TimeDelta::num_minutes
+E src/time_delta.rs:311 num_seconds export:chrono::TimeDelta::num_seconds
+E src/time_delta.rs:317 as_seconds_f64 export:chrono::TimeDelta::as_seconds_f64
+E src/time_delta.rs:322 as_seconds_f32 export:chrono::TimeDelta::as_seconds_f32
+E src/time_delta.rs:327 num_milliseconds export:chrono::TimeDelta::num_milliseconds
+E src/time_delta.rs:341 subsec_millis export:chrono::TimeDelta::subsec_millis
+E src/time_delta.rs:347 num_microseconds export:chrono::TimeDelta::num_microseconds
+E src/time_delta.rs:358 subsec_micros export:chrono::TimeDelta::subsec_micros
+E src/time_delta.rs:364 num_nanoseconds export:chrono::TimeDelta::num_nanoseconds
+E src/time_delta.rs:375 subsec_nanos export:chrono::TimeDelta::subsec_nanos
+E src/time_delta.rs:381 checked_add export:chrono::TimeDelta::checked_add
+E src/time_delta.rs:395 checked_sub export:chrono::TimeDelta::checked_sub
+E src/time_delta.rs:409 checked_mul export:chrono::TimeDelta::checked_mul
+E src/time_delta.rs:423 checked_div export:chrono::TimeDelta::checked_div
+E src/time_delta.rs:443 abs export:chrono::TimeDelta::abs
+E src/time_delta.rs:454 min_value export:chrono::TimeDelta::min_value
+E src/time_delta.rs:461 max_value export:chrono::TimeDelta::max_value
+E src/time_delta.rs:467 zero export:chrono::TimeDelta::zero
+E src/time_delta.rs:473 is_zero export:chrono::TimeDelta::is_zero
+E src/time_delta.rs:481 from_std export:chrono::TimeDelta::from_std
+E src/time_delta.rs:496 to_std export:chrono::TimeDelta::to_std
+E src/time_delta.rs:524 neg trait-impl:Neg::neg for TimeDelta
+E src/time_delta.rs:537 add trait-impl:Add::add for TimeDelta
+E src/time_delta.rs:546 sub trait-impl:Sub::sub for TimeDelta
+E src/time_delta.rs:553 add_assign trait-impl:AddAssign::add_assign for TimeDelta
+E src/time_delta.rs:561 sub_assign trait-impl:SubAssign::sub_assign for TimeDelta
+E src/time_delta.rs:571 mul trait-impl:Mul::mul for TimeDelta
+E src/time_delta.rs:580 div trait-impl:Div::div for TimeDelta
+E src/time_delta.rs:586 sum trait-impl:Sum::sum for TimeDelta
+E src/time_delta.rs:592 sum trait-impl:Sum::sum for TimeDelta
+E src/time_delta.rs:601 fmt trait-impl:Display::fmt for TimeDelta
+E src/time_delta.rs:645 fmt trait-impl:Display::fmt for OutOfRangeError
+E src/time_delta.rs:730 test_duration test:chrono::time_delta::tests::test_duration
+E src/time_delta.rs:753 test_duration_num_days test:chrono::time_delta::tests::test_duration_num_days
+E src/time_delta.rs:766 test_duration_num_seconds test:chrono::time_delta::tests::test_duration_num_seconds
+E src/time_delta.rs:777 test_duration_seconds_max_allowed test:chrono::time_delta::tests::test_duration_seconds_max_allowed
+E src/time_delta.rs:787 test_duration_seconds_max_overflow test:chrono::time_delta::tests::test_duration_seconds_max_overflow
+E src/time_delta.rs:793 test_duration_seconds_max_overflow_panic test:chrono::time_delta::tests::test_duration_seconds_max_overflow_panic
+E src/time_delta.rs:798 test_duration_seconds_min_allowed test:chrono::time_delta::tests::test_duration_seconds_min_allowed
+E src/time_delta.rs:808 test_duration_seconds_min_underflow test:chrono::time_delta::tests::test_duration_seconds_min_underflow
+E src/time_delta.rs:814 test_duration_seconds_min_underflow_panic test:chrono::time_delta::tests::test_duration_seconds_min_underflow_panic
+E src/time_delta.rs:819 test_duration_as_seconds_f64 test:chrono::time_delta::tests::test_duration_as_seconds_f64
+E src/time_delta.rs:832 test_duration_as_seconds_f32 test:chrono::time_delta::tests::test_duration_as_seconds_f32
+E src/time_delta.rs:845 test_duration_subsec_nanos test:chrono::time_delta::tests::test_duration_subsec_nanos
+E src/time_delta.rs:854 test_duration_subsec_micros test:chrono::time_delta::tests::test_duration_subsec_micros
+E src/time_delta.rs:864 test_duration_subsec_millis test:chrono::time_delta::tests::test_duration_subsec_millis
+E src/time_delta.rs:874 test_duration_num_milliseconds test:chrono::time_delta::tests::test_duration_num_milliseconds
+E src/time_delta.rs:885 test_duration_milliseconds_max_allowed test:chrono::time_delta::tests::test_duration_milliseconds_max_allowed
+E src/time_delta.rs:897 test_duration_milliseconds_max_overflow test:chrono::time_delta::tests::test_duration_milliseconds_max_overflow
+E src/time_delta.rs:909 test_duration_milliseconds_min_allowed test:chrono::time_delta::tests::test_duration_milliseconds_min_allowed
+E src/time_delta.rs:922 test_duration_milliseconds_min_underflow test:chrono::time_delta::tests::test_duration_milliseconds_min_underflow
+E src/time_delta.rs:935 test_duration_milliseconds_min_underflow_panic test:chrono::time_delta::tests::test_duration_milliseconds_min_underflow_panic
+E src/time_delta.rs:944 test_duration_num_microseconds test:chrono::time_delta::tests::test_duration_num_microseconds
+E src/time_delta.rs:973 test_duration_microseconds_max_allowed test:chrono::time_delta::tests::test_duration_microseconds_max_allowed
+E src/time_delta.rs:995 test_duration_microseconds_max_overflow test:chrono::time_delta::tests::test_duration_microseconds_max_overflow
+E src/time_delta.rs:1014 test_duration_microseconds_min_allowed test:chrono::time_delta::tests::test_duration_microseconds_min_allowed
+E src/time_delta.rs:1036 test_duration_microseconds_min_underflow test:chrono::time_delta::tests::test_duration_microseconds_min_underflow
+E src/time_delta.rs:1056 test_duration_num_nanoseconds test:chrono::time_delta::tests::test_duration_num_nanoseconds
+E src/time_delta.rs:1081 test_duration_nanoseconds_max_allowed test:chrono::time_delta::tests::test_duration_nanoseconds_max_allowed
+E src/time_delta.rs:1103 test_duration_nanoseconds_max_overflow test:chrono::time_delta::tests::test_duration_nanoseconds_max_overflow
+E src/time_delta.rs:1123 test_duration_nanoseconds_min_allowed test:chrono::time_delta::tests::test_duration_nanoseconds_min_allowed
+E src/time_delta.rs:1145 test_duration_nanoseconds_min_underflow test:chrono::time_delta::tests::test_duration_nanoseconds_min_underflow
+E src/time_delta.rs:1165 test_max test:chrono::time_delta::tests::test_max
+E src/time_delta.rs:1177 test_min test:chrono::time_delta::tests::test_min
+E src/time_delta.rs:1189 test_duration_ord test:chrono::time_delta::tests::test_duration_ord
+E src/time_delta.rs:1209 test_duration_checked_ops test:chrono::time_delta::tests::test_duration_checked_ops
+E src/time_delta.rs:1241 test_duration_abs test:chrono::time_delta::tests::test_duration_abs
+E src/time_delta.rs:1258 test_duration_mul test:chrono::time_delta::tests::test_duration_mul
+E src/time_delta.rs:1290 test_duration_div test:chrono::time_delta::tests::test_duration_div
+E src/time_delta.rs:1316 test_duration_sum test:chrono::time_delta::tests::test_duration_sum
+E src/time_delta.rs:1341 test_duration_fmt test:chrono::time_delta::tests::test_duration_fmt
+E src/time_delta.rs:1368 test_to_std test:chrono::time_delta::tests::test_to_std
+E src/time_delta.rs:1386 test_from_std test:chrono::time_delta::tests::test_from_std
+E src/time_delta.rs:1416 test_duration_const test:chrono::time_delta::tests::test_duration_const
+E src/traits.rs:33 year export:chrono::Datelike::year
+E src/traits.rs:38 year_ce export:chrono::Datelike::year_ce
+E src/traits.rs:47 quarter export:chrono::Datelike::quarter
+E src/traits.rs:54 month export:chrono::Datelike::month
+E src/traits.rs:59 month0 export:chrono::Datelike::month0
+E src/traits.rs:64 day export:chrono::Datelike::day
+E src/traits.rs:69 day0 export:chrono::Datelike::day0
+E src/traits.rs:74 ordinal export:chrono::Datelike::ordinal
+E src/traits.rs:79 ordinal0 export:chrono::Datelike::ordinal0
+E src/traits.rs:82 weekday export:chrono::Datelike::weekday
+E src/traits.rs:85 iso_week export:chrono::Datelike::iso_week
+E src/traits.rs:123 with_year export:chrono::Datelike::with_year
+E src/traits.rs:168 with_month export:chrono::Datelike::with_month
+E src/traits.rs:182 with_month0 export:chrono::Datelike::with_month0
+E src/traits.rs:196 with_day export:chrono::Datelike::with_day
+E src/traits.rs:210 with_day0 export:chrono::Datelike::with_day0
+E src/traits.rs:224 with_ordinal export:chrono::Datelike::with_ordinal
+E src/traits.rs:238 with_ordinal0 export:chrono::Datelike::with_ordinal0
+E src/traits.rs:252 num_days_from_ce export:chrono::Datelike::num_days_from_ce
+E src/traits.rs:270 num_days_in_month export:chrono::Datelike::num_days_in_month
+E src/traits.rs:285 hour export:chrono::Timelike::hour
+E src/traits.rs:290 hour12 export:chrono::Timelike::hour12
+E src/traits.rs:300 minute export:chrono::Timelike::minute
+E src/traits.rs:303 second export:chrono::Timelike::second
+E src/traits.rs:308 nanosecond export:chrono::Timelike::nanosecond
+E src/traits.rs:313 with_hour export:chrono::Timelike::with_hour
+E src/traits.rs:318 with_minute export:chrono::Timelike::with_minute
+E src/traits.rs:325 with_second export:chrono::Timelike::with_second
+E src/traits.rs:332 with_nanosecond export:chrono::Timelike::with_nanosecond
+E src/traits.rs:341 num_seconds_from_midnight export:chrono::Timelike::num_seconds_from_midnight
+E src/traits.rs:356 test_num_days_from_ce_against_alternative_impl test:chrono::traits::tests::test_num_days_from_ce_against_alternative_impl
+E src/traits.rs:401 test_num_days_in_month test:chrono::traits::tests::test_num_days_in_month
+E src/weekday.rs:67 succ export:chrono::Weekday::succ
+E src/weekday.rs:86 pred export:chrono::Weekday::pred
+E src/weekday.rs:104 number_from_monday export:chrono::Weekday::number_from_monday
+E src/weekday.rs:114 number_from_sunday export:chrono::Weekday::number_from_sunday
+E src/weekday.rs:138 num_days_from_monday export:chrono::Weekday::num_days_from_monday
+E src/weekday.rs:148 num_days_from_sunday export:chrono::Weekday::num_days_from_sunday
+E src/weekday.rs:162 days_since export:chrono::Weekday::days_since
+E src/weekday.rs:170 fmt trait-impl:Display::fmt for Weekday
+E src/weekday.rs:189 try_from trait-impl:TryFrom::try_from for Weekday
+E src/weekday.rs:249 fmt trait-impl:Display::fmt for ParseWeekdayError
+E src/weekday.rs:255 fmt trait-impl:Debug::fmt for ParseWeekdayError
+E src/weekday.rs:316 test_days_since test:chrono::weekday::tests::test_days_since
+E src/weekday.rs:342 test_formatting_alignment test:chrono::weekday::tests::test_formatting_alignment
+E src/weekday_set.rs:28 from_array export:chrono::WeekdaySet::from_array
+E src/weekday_set.rs:39 single export:chrono::WeekdaySet::single
+E src/weekday_set.rs:64 single_day export:chrono::WeekdaySet::single_day
+E src/weekday_set.rs:89 insert export:chrono::WeekdaySet::insert
+E src/weekday_set.rs:110 remove export:chrono::WeekdaySet::remove
+E src/weekday_set.rs:129 is_subset export:chrono::WeekdaySet::is_subset
+E src/weekday_set.rs:144 intersection export:chrono::WeekdaySet::intersection
+E src/weekday_set.rs:159 union export:chrono::WeekdaySet::union
+E src/weekday_set.rs:177 symmetric_difference export:chrono::WeekdaySet::symmetric_difference
+E src/weekday_set.rs:191 difference export:chrono::WeekdaySet::difference
+E src/weekday_set.rs:208 first export:chrono::WeekdaySet::first
+E src/weekday_set.rs:232 last export:chrono::WeekdaySet::last
+E src/weekday_set.rs:269 iter export:chrono::WeekdaySet::iter
+E src/weekday_set.rs:283 contains export:chrono::WeekdaySet::contains
+E src/weekday_set.rs:295 is_empty export:chrono::WeekdaySet::is_empty
+E src/weekday_set.rs:308 len export:chrono::WeekdaySet::len
+E src/weekday_set.rs:329 fmt trait-impl:Debug::fmt for WeekdaySet
+E src/weekday_set.rs:363 next trait-impl:Iterator::next for WeekdaySetIter
+E src/weekday_set.rs:381 next_back trait-impl:DoubleEndedIterator::next_back for WeekdaySetIter
+E src/weekday_set.rs:399 len trait-impl:ExactSizeIterator::len for WeekdaySetIter
+E src/weekday_set.rs:417 fmt trait-impl:Display::fmt for WeekdaySet
+E src/weekday_set.rs:431 from_iter trait-impl:FromIterator::from_iter for WeekdaySet
+E src/weekday_set.rs:455 debug_prints_8th_bit_if_not_zero test:chrono::weekday_set::tests::debug_prints_8th_bit_if_not_zero
+E src/weekday_set.rs:460 bitwise_set_operations_preserve_8th_bit_invariant test:chrono::weekday_set::tests::bitwise_set_operations_preserve_8th_bit_invariant
+E src/weekday_set.rs:472 split_at_is_equivalent_to_iterating test:chrono::weekday_set::tests::split_at_is_equivalent_to_iterating
+E tests/win_bindings.rs:5 gen_bindings test:win_bindings::gen_bindings
+TIMING {"queriesMs":19212,"entryMs":32387,"totalMs":51599}
+Done
+# WALL 51.776501139 s  EXIT 0
