@@ -386,7 +386,7 @@ Package runs use the 2.0 engine by default. `codemod run --v1 <package>` (or `CO
 </ResponseField>
 
 <ResponseField name="--share-code / --no-share-code" type="boolean">
-  With `--share`, whether the shared report includes code changes (default: included); without `--share` they're refused. With them, each file's diff shows on the shared page as in the local report, and anyone with the link can read it. Code goes up as written except for these: diffs of `.env`, `.envrc`, key, keystore, Terraform state and credential files, of a file renamed from or to one, and of a file whose text before or after the change holds a private key are withheld; values of `@secret` parameters and of credential-like environment variables become `[redacted:param.token]`-style markers; well-known key formats (AWS access keys and secret keys, Stripe `sk_live_`/`rk_live_`, GitHub `ghp_`/`gho_`/`github_pat_` and similar, GitLab `glpat-`, Slack `xox…`, JWTs, private key blocks) become `[redacted:<kind>]`, with a note under the diff counting them. Diff headers name files relative to the target, and a local codemod is named by its file or folder name. Diff text is cut at 256 KiB per file and 4 MiB of uploaded diff text in all (notes and step-group copies included), with a note. Metric names and labels are redacted the same way, with or without code. A key in a format not listed goes up as written. `--no-share-code` shares file paths and line counts only. The report's **Share** dialog has the same choice as **Include code changes**.
+  With `--share`, include code changes (default) or share only file paths and line counts. These flags require `--share`. See [Share a run report](#share-a-run-report) for redaction and size limits.
 </ResponseField>
 
 <ResponseField name="--allow-dirty" type="boolean">
@@ -420,11 +420,13 @@ Package runs use the 2.0 engine by default. `codemod run --v1 <package>` (or `CO
   The decision model `ask()` uses, e.g. `openai/gpt-6-luna`; a bare model name is System One's (`systemone/jev-latest`). It comes before the model saved in the launcher (`"decisionModel"` in the CLI's `config.json`) and the `DECISION_PROVIDER` / `DECISION_MODEL` variables; a `decision_model` in the package's `codemod.yaml`, or a model named in the `ask()` call, still comes first.
 </ResponseField>
 
-**The launcher (opt-in)**
+#### Launcher
 
 <Experimental />
 
-By default a run in a terminal prints plain lines and asks with plain prompts. With `CODEMOD_LAUNCHER=1`, `workflow run`, `codemod <package>` and `workflow resume` open a full-screen terminal UI instead. A new run starts on a setup screen (target, dry run, params, coding agent, decision model; your agent and model are saved for next time); then the screen shows the run's steps, logs and diffs, with approvals answered in place (`y` approves, `n` rejects, which ends the run, and `l` stops it there to resume later). After a dry run, `a` runs it for real. Ctrl-C (or `q`) asks whether to stop the run; once stopped it is `paused` and the command exits `130`, as in a text run. Ctrl-C again at least 750 ms later, while the run is still stopping, closes the screen and quits at once; the run then shows as `interrupted`. Even with `CODEMOD_LAUNCHER=1` it does not open with `--no-interactive`, `--format jsonl`, in CI, or when input or output is piped; those runs print the plain output.
+By default a run in a terminal prints plain lines and asks with plain prompts. With `CODEMOD_LAUNCHER=1`, `workflow run`, `codemod <package>` and `workflow resume` open a full-screen terminal UI instead. A new run starts on a setup screen (target, dry run, params, coding agent, decision model; your agent and model are saved for next time); then the screen shows the run's steps, logs and diffs, with approvals answered in place (`y` approves, `n` rejects, which ends the run, and `l` stops it there to resume later). After a dry run, `a` runs it for real. Even with `CODEMOD_LAUNCHER=1` it does not open with `--no-interactive`, `--format jsonl`, in CI, or when input or output is piped; those runs print the plain output.
+
+Press Ctrl-C or `q`, then confirm with `y` or Ctrl-C to pause the run and exit with `130`. If it's still stopping at least 750 ms after you confirmed, press Ctrl-C to close the launcher and quit immediately. You can resume a saved run whether it shows as `paused` or `interrupted`. See [Exit codes](/community/workflows/exit-codes).
 
 A run is unattended when you pass `--no-interactive`, when there is no terminal to ask on (input piped in), and when the `CI` environment variable is set (to anything but empty, `0` or `false`). When the CLI does ask, pressing Enter answers no: every question is about running or publishing something. See [Running in CI and from agents](/community/workflows/ci-and-agents).
 
@@ -546,7 +548,12 @@ To share from the local report instead, open **Share**. With **Metrics + Stats**
 Anyone with the link can see the report, including its code changes if you include them. Redaction does not catch every secret. If you can't share a diff publicly, clear **Include code changes** or use `--no-share-code`.
 </Warning>
 
-The upload leaves out the local target directory. When you include code, it keeps the diffs and step groups but redacts known credential-like environment variable values from the diff text. It withholds diffs for recognized sensitive file names such as `.env`, `.env.local`, `.npmrc`, and `credentials.json`, for key and keystore files, for files renamed from or to one (in that step or an earlier one), and for files whose text holds a private key. Paths and line counts still appear for those files. The limit is 256 KiB per diff, notes included, and 4 MiB of diff text across the report: every copy uploaded counts, the step groups' and the notes too. The report notes where it truncates or omits diff text.
+When you include code, the upload keeps diffs and step groups, with these safeguards:
+
+- **Withheld diffs:** Recognized sensitive paths include `.env` and `.envrc` files, credential files such as `.npmrc` and `credentials.json`, keys, keystores, and Terraform state and variable files. A rename from or to a sensitive path also withholds the diff. This protection follows the file into later workflow steps, even if the rename didn't change its contents. The upload also withholds the diff if the file contains a private key before or after the edit. Paths and line counts remain visible.
+- **Redacted text:** Values from `@secret` parameters and credential-like environment variables are replaced with `[redacted:…]` markers. Known formats include AWS, Stripe, GitHub, GitLab, and Slack credentials, JWTs, and private key blocks. Shared metric names and labels get the same redaction even when you leave out code. The local report also redacts `@secret` parameter values from diffs.
+- **Paths:** File paths and diff headers are relative to the target. The upload leaves out the local target directory and identifies a local codemod by its file or folder name. Registry links omit credentials, query strings, and fragments in both local and shared reports.
+- **Size limits:** The upload keeps up to 256 KiB per diff and 4 MiB of diff text across the report. Notes and every uploaded copy of a diff count, including copies in step groups. Larger diffs are truncated or omitted, with a note when there is room for one.
 
 #### Exit codes
 
@@ -880,7 +887,7 @@ npx codemod jssg run <codemod_file> --language <LANG> [--target <PATH>] [options
 </ResponseField>
 
 <ResponseField name="--dry-run" type="boolean">
-  Preview transform changes. This does not undo network requests or subprocess side effects when those capabilities are explicitly granted; see [Security & Capabilities](/community/jssg/security).
+  Preview transform changes, including cross-file `root.write()` edits in 2.1 compatibility mode. This does not undo network requests or subprocess side effects when those capabilities are explicitly granted; see [Security & Capabilities](/community/jssg/security).
 </ResponseField>
 
 <ResponseField name="--semantic-workspace <DIR>" type="string">
@@ -892,7 +899,7 @@ npx codemod jssg run <codemod_file> --language <LANG> [--target <PATH>] [options
 </ResponseField>
 
 <ResponseField name="--report" type="boolean">
-  Open a report of the run in the browser when it finishes.
+  Open a report of the run in the browser when it finishes. Both `--report` and `--share` include cross-file `root.write()` edits in 2.1 compatibility mode.
 </ResponseField>
 
 <ResponseField name="--share" type="boolean">
@@ -900,7 +907,7 @@ npx codemod jssg run <codemod_file> --language <LANG> [--target <PATH>] [options
 </ResponseField>
 
 <ResponseField name="--share-code / --no-share-code" type="boolean">
-  With `--share`, whether the shared report includes code changes (default: included); without `--share` they're refused. With them, each file's diff shows on the shared page as in the local report, and anyone with the link can read it. Code goes up as written except for these: diffs of `.env`, `.envrc`, key, keystore, Terraform state and credential files, of a file renamed from or to one, and of a file whose text before or after the change holds a private key are withheld; values of `@secret` parameters and of credential-like environment variables become `[redacted:param.token]`-style markers; well-known key formats (AWS access keys and secret keys, Stripe `sk_live_`/`rk_live_`, GitHub `ghp_`/`gho_`/`github_pat_` and similar, GitLab `glpat-`, Slack `xox…`, JWTs, private key blocks) become `[redacted:<kind>]`, with a note under the diff counting them. Diff headers name files relative to the target, and a local codemod is named by its file or folder name. Diff text is cut at 256 KiB per file and 4 MiB of uploaded diff text in all (notes and step-group copies included), with a note. Metric names and labels are redacted the same way, with or without code. A key in a format not listed goes up as written. `--no-share-code` shares file paths and line counts only. The report's **Share** dialog has the same choice as **Include code changes**.
+  With `--share`, include code changes (default) or share only file paths and line counts. These flags require `--share`. See [Share a run report](#share-a-run-report) for redaction and size limits.
 </ResponseField>
 
 **`jssg bundle`**

@@ -65,7 +65,7 @@ import { callGraph, dataflow, mutations, symbols } from "codemod/semantic";
 
 ## When to enable it
 
-Pattern matching alone is not enough when **symbol origin** matters. In a `workflow.ts` `forEachFile` callback (or a legacy YAML `js-ast-grep` step), call `symbols(lang)` on roots made with `parse(file)`: the lookups see the whole target, and run only when you ask. Check symbol origin before you ship if any of these are true:
+Pattern matching alone is not enough when **symbol origin** matters. In a `workflow.ts` `forEachFile` callback (or a legacy YAML `js-ast-grep` step), call `symbols(lang)` on roots made with `parse(file)`: the lookups see the whole target by default, and run only when you ask. Check symbol origin before you ship if any of these are true:
 
 | Risk | Example | What to do |
 | --- | --- | --- |
@@ -124,9 +124,11 @@ export default async function main() {
 }
 ```
 
-In a workflow, every lookup sees the whole target, and is built the first time a step asks. Roots
+In a workflow, lookups see the whole target by default, and are built the first time a step asks. Roots
 that the callback parses with `parse(file)` get the analysis. `symbols(lang, { root })` narrows
-`symbols` answers to files under a directory of the target. With `codemod jssg run`, lookups answer
+`symbols` answers to files under a directory of the target. For a `forEachFile` step that already
+filters a large target, [set `semanticScope: "selection"`](/community/workflows/reference#limit-semantic-lookups-to-selected-files)
+to bound supported lookups to the selected files. With `codemod jssg run`, lookups answer
 inside one file unless you pass `--semantic-workspace <dir>`.
 
 <Note>
@@ -195,7 +197,7 @@ Workspace-wide analysis that resolves cross-file imports and finds references ac
 
 ### Via Workflow Configuration (Recommended)
 
-The recommended way to use semantic analysis is a `workflow.ts`: call `parse(file)` in a `forEachFile` callback and ask `symbols(lang)` about its nodes. Nothing to turn on: the lookups see the whole target, and run only when asked.
+The recommended way to use semantic analysis is a `workflow.ts`: call `parse(file)` in a `forEachFile` callback and ask `symbols(lang)` about its nodes. Nothing to turn on: the lookups see the whole target by default, and run only when asked.
 
 <CodeGroup>
 ```ts workflow.ts
@@ -477,7 +479,7 @@ it models and says where it stops. Build automatic rewrites only on complete ans
 - `mutations` and `dataflow(lang)` touch one file: facts are built the first time a query
   touches it and cached by content.
 - `callees` builds facts only for the files it reaches, and so does a `crawl()` over it.
-- The first `callers` query in a step (and `references` in workspace scope) walks the whole
+- By default, the first `callers` query in a step (and `references` in workspace scope) walks the whole
   workspace once, in parallel, and keeps a table for the rest of the step. Each step that asks
   builds its own, so a run that asks `callers` in many steps pays this once per step. Measured on a 2,500-file, 13 MB
   workspace: about a second for that first query, then well under a millisecond per query. At

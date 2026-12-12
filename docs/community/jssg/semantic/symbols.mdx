@@ -274,6 +274,8 @@ if (def?.nameNode && defFile.filename() !== root.filename()) {
 
 `root.write()` is for jssg transforms (`codemod jssg run`, or a `workflow.yaml` step). In a `workflow.ts` `forEachFile` callback it throws: each file changes itself with `file.write(text)`.
 
+In 2.1 compatibility mode, `codemod jssg run --dry-run` previews these cross-file edits without writing them. Both `--report` and `--share` include them in the run's changes.
+
 ## Rewrite imports: module resolution
 
 In workspace scope, from `codemod/semantic`. `file` is a path (absolute, or relative to the target),

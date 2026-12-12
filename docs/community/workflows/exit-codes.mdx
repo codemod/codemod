@@ -12,10 +12,12 @@ description: "What each exit code of codemod workflow run, workflow resume and c
 | `2` | `succeeded` or `failed` | The run finished, but some files failed (`succeeded`), or the workflow called [`fail()`](/community/workflows/reference#failing-a-run-with-a-report) (`failed`). The run keeps its output. | Read the output: `Output: …`, or `output` in `workflow status --format json`. |
 | `3` | `awaiting-approval` | The run stopped at an approval nobody could answer (`--no-interactive`, CI) and is waiting. Nothing after the approval ran. | Approve with `workflow resume --id <id> --approve <question-id>`, or end the run with `workflow cancel --id <id>`. |
 | `3` | Unchanged | Resume needs a decision about a step that may already have taken effect. The workflow body does not run. | Check what the step did, then resume with `--rerun-step <step-id>` or `--skip-step <step-id>`. |
-| `130` | `paused` or `interrupted` | Ctrl-C (or SIGTERM or SIGHUP on Unix) stopped the run. | Resume with `workflow resume --id <id>`. |
+| `130` | `paused` or `interrupted` | Ctrl-C (or SIGTERM or SIGHUP on Unix), or a confirmed stop in the launcher. | Resume with `workflow resume --id <id>`. |
 | other | `failed` | The workflow called `fail(message, { exitCode })` with that code (1 to 125). | Depends on the workflow. |
 
-Press Ctrl-C once to pause the run. If it's still stopping, press Ctrl-C again at least 750 ms after the first press to quit immediately. On Unix, the CLI also kills the child processes the run started. The run may show as `interrupted` if the CLI exits before it records the pause.
+Press Ctrl-C once to pause the run and exit `130`. If it's still stopping, press Ctrl-C again at least 750 ms after the first press to quit immediately with `130`. The run then shows as `interrupted` rather than `paused`. On Unix, the CLI also kills the child processes the run started. You can resume either status; dry runs aren't saved.
+
+In the [launcher](/community/cli/reference#launcher), Ctrl-C or `q` asks you to confirm the stop. Once confirmed, the run pauses and exits `130`. If it's still stopping after 750 ms, press Ctrl-C to quit immediately, as in a text run.
 
 <Note>
 A run waiting at an approval exits `3`, not `0`, so a CI job doesn't pass with half a migration done. To get past approvals in CI, pass `--approve` on `workflow run`.

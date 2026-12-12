@@ -56,6 +56,8 @@ Directory fixtures are compared as snapshots of the whole tree:
 - Files produced by the codemod but absent from `expected/` fail as unexpected extra files
 - Test reporting still stays per file, using names like `<fixture>_<relative-path>`
 
+In [2.1 compatibility mode](/community/workflows/upgrade-from-1x#compatibility-mode), legacy [metrics](/community/jssg/metrics) also generate a `metrics.json` beside the files that counted in the output tree. Include those files in `expected/` for the tree comparison.
+
 <Warning>
 The test directory must be the **parent** folder that contains your test case subdirectories (e.g., `./tests`). Passing a specific test case directory like `./tests/basic-transform` will result in a "No test cases found" error. To run a specific test case, use the `--filter` flag instead.
 </Warning>

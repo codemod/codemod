@@ -136,10 +136,40 @@ Object fields:
 | `language` | Selects the language's file extensions when `include` is not set, and is the default language for `parse(file)` and `parse(text)` |
 | `containing` | Only files whose text contains this string |
 | `concurrency` | Files each worker keeps in flight (default `1`). Raise it for async callbacks that wait on the network or on `generate()` from `codemod/ai` |
-| `semanticAnalysis` | **Deprecated, ignored** (with a warning in the step's log). The [analyses](/community/jssg/semantic/overview) from `codemod/semantic` always see the whole target, and run only when called. `root` is now `symbols(lang, { root })`, `entryPoints` is `entryPoints(lang, { rules })`, and importing `types` turns the TypeScript 7 checker on. They read only files inside the target: a file reached through a link that points out of it is not read or returned |
+| `semanticScope` | `"workspace"` (default) or `"selection"`. See [Limit semantic lookups to selected files](#limit-semantic-lookups-to-selected-files) |
+| `semanticAnalysis` | **Deprecated, ignored** (with a warning in the step's log). Use `symbols(lang, { root })` for `root`, `entryPoints(lang, { rules })` for `entryPoints`, and import `types` to turn on the TypeScript 7 checker |
 | `capabilities` | Deprecated: callbacks no longer get capabilities (see [Callbacks are pure](#callbacks-are-pure)). Still accepted; the step's log says it is ignored |
 
 Files are selected as `astGrep` selects them: `.gitignore` is respected, hidden files and directories (`.github/`) are included, and a `language` means the same extensions for both (`"typescript"` also takes `.js` files, which that parser reads, and `"tsx"` takes `.ts` and `.js` files as well as `.tsx` and `.jsx`). A selector is plain data, so you can reuse and refine it: `{ ...sources, containing: "moment" }`. Declare a reused one `as const` (`const sources = { language: "typescript", include: "src/**" } as const`), so TypeScript keeps `language` as `"typescript"` rather than `string`.
+
+### Limit semantic lookups to selected files
+
+By default, `semanticScope: "workspace"` lets [semantic lookups](/community/jssg/semantic/overview) search the whole target. On a large repository, opt into `"selection"` when you already know which files to search, such as when an earlier step found the relevant files or your selector filters by path or text. The step searches only the files left after applying its selector, including `include`, `exclude`, and `containing`.
+
+For JavaScript, TypeScript, and Python, callers, importers, and entry points are limited to the selection. So are JavaScript and TypeScript references to exports. Python `references()` still searches the whole target, and Rust still loads whole crates. Lookups can still follow an import to another file in the target without adding that file to the search. The TypeScript 7 checker can still read files it needs for type analysis. Use `"workspace"` when you need to find callers or uses outside the selected files.
+
+This workflow counts call sites within `src/billing/` for functions named `calculateTotal` declared there. Calls from elsewhere in the repository don't count.
+
+```ts workflow.ts
+import { parse } from "codemod/ast-grep";
+import { callGraph } from "codemod/semantic";
+import { forEachFile, step } from "codemod/workflow";
+
+export default async function main() {
+  const result = await step(
+    "Count billing callers",
+    forEachFile(
+      { include: "src/billing/**/*.ts", language: "typescript", semanticScope: "selection" },
+      (file) => {
+        const { callers } = callGraph("typescript");
+        const functions = parse(file).root().findAll("function calculateTotal($$$) { $$$ }");
+        return functions.reduce((count, fn) => count + (callers.get(fn)?.length ?? 0), 0);
+      },
+    ),
+  );
+  return result.outputs.reduce((total, count) => total + count, 0);
+}
+```
 
 ### The file object
 
@@ -261,7 +291,7 @@ Import `files` from `codemod/files` to read the target. To create, move or delet
 |---|---|
 | `files.read(path)` | The file's UTF-8 text. Throws if the file is missing or isn't a UTF-8 file. |
 | `files.exists(path)` | `true` if the path exists, otherwise `false`. |
-| `files.list(glob, options?)` | A sorted array of target-relative file paths matching the glob, for example `src/**/*.ts`. Like `forEachFile`, it leaves out files your `.gitignore` ignores (`node_modules`, build output) and `.git`, but keeps files git tracks even when an ignore rule matches them (a committed `.vscode/settings.json`). Pass `{ includeIgnored: true }` to list ignored files too, such as a gitignored `.env`: it still skips `node_modules`, `.git` and build output folders (`dist`, `build`, `out`, `target`, `.next`, `.turbo`, `coverage`, `.venv`, ...) unless the glob names one, as in `node_modules/pkg/**`. |
+| `files.list(glob, options?)` | A sorted array of target-relative file paths matching the glob, for example `src/**/*.ts`. It respects `.gitignore` by default, but still lists tracked files inside ignored folders (such as a committed `.vscode/settings.json` in an ignored `.vscode/` folder). Pass `{ includeIgnored: true }` to list ignored files too, such as a gitignored `.env`. This still skips **untracked** files in common dependency and build output folders (`node_modules`, `dist`, `build`, `out`, `target`, `.next`, `.turbo`, `coverage`, `.venv`, ...) unless the glob names one, as in `node_modules/pkg/**`. `.git` is always skipped. The same rules apply to pending file creations. |
 | `files.create(path, text)` | Deprecated: use `commitChanges([createFile(path, text)])`. Nothing. Stages a new UTF-8 file and creates its parent directories if needed. Throws if the path already exists. |
 
 Paths are relative to the target, or absolute inside it. Paths that leave the target or traverse symlinks throw. Reads see pending changes, including edits and creations from earlier steps in a dry run. New files commit with the step's other edits, appear in the diff, and survive resume without rerunning a finished step.
