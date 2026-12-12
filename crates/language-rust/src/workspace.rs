@@ -58,11 +58,14 @@ pub(crate) struct RaWorkspace {
     /// Working texts, to replay into a newly constructed conditional view.
     updates: RwLock<FxHashMap<PathBuf, Arc<str>>>,
     /// How many of this workspace's conditional views are loaded.
+    #[cfg(test)]
     views_loaded: Arc<ViewCount>,
     /// In a conditional view: its workspace's count, which it is in.
+    #[cfg(test)]
     counted_in: Option<Arc<ViewCount>>,
 }
 
+#[cfg(test)]
 impl Drop for RaWorkspace {
     fn drop(&mut self) {
         if let Some(count) = &self.counted_in {
@@ -74,18 +77,18 @@ impl Drop for RaWorkspace {
 /// Conditional views loaded now, and the most at once: each holds a whole
 /// database, so this is what their memory scales with.
 #[derive(Default)]
+#[cfg(test)]
 struct ViewCount {
     now: AtomicUsize,
     most: AtomicUsize,
-    #[cfg(test)]
     loads: AtomicUsize,
 }
 
+#[cfg(test)]
 impl ViewCount {
     fn add(&self) {
         let now = self.now.fetch_add(1, Ordering::Relaxed) + 1;
         self.most.fetch_max(now, Ordering::Relaxed);
-        #[cfg(test)]
         self.loads.fetch_add(1, Ordering::Relaxed);
     }
 }
@@ -468,7 +471,9 @@ impl RaWorkspace {
             macro_references: Mutex::new(None),
             block_impls: Mutex::new(None),
             updates: RwLock::default(),
+            #[cfg(test)]
             views_loaded: Arc::default(),
+            #[cfg(test)]
             counted_in: None,
         }
     }
@@ -596,8 +601,11 @@ impl RaWorkspace {
             }
         };
         let mut view = Self::new(db, vfs, root, *loaded_as);
-        self.views_loaded.add();
-        view.counted_in = Some(Arc::clone(&self.views_loaded));
+        #[cfg(test)]
+        {
+            self.views_loaded.add();
+            view.counted_in = Some(Arc::clone(&self.views_loaded));
+        }
         let mut change = ra_ap_hir::ChangeWithProcMacros::default();
         for (path, text) in self.updates.read().iter() {
             if let Some(id) = view.file_id(path) {

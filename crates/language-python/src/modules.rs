@@ -22,6 +22,7 @@ use ruff_python_ast::{self as ast, Expr, Stmt};
 use ruff_text_size::TextRange;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+#[cfg(test)]
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
@@ -56,6 +57,7 @@ pub(crate) struct PyModules {
     importers: RwLock<Option<Arc<ImportersIndex>>>,
     bindings: RwLock<HashMap<PathBuf, Arc<FileBindings>>>,
     /// Files parsed for their bindings, for tests.
+    #[cfg(test)]
     parses: AtomicUsize,
 }
 
@@ -278,6 +280,7 @@ where
                 return Some(Arc::clone(found));
             }
         }
+        #[cfg(test)]
         cache.parses.fetch_add(1, Ordering::Relaxed);
         let (top, imports) = match ruff_python_parser::parse_module(&content) {
             Ok(parsed) => {
