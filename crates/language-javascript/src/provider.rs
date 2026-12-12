@@ -457,6 +457,15 @@ impl SemanticProvider for OxcSemanticProvider {
         self.read_file(file_path).ok()
     }
 
+    fn keep_summaries_at(&self, file: &Path) {
+        if let AnalyzerKind::WorkspaceScope(analyzer) = &self.analyzer {
+            use language_flow::query::FlowHost;
+            if let Some(slot) = analyzer.caller_index() {
+                slot.keep_summaries_at(file.to_path_buf());
+            }
+        }
+    }
+
     fn notify_file_processed(&self, file_path: &Path, content: &str) -> SemanticResult<()> {
         self.snapshot.pin(file_path, content);
         match &self.analyzer {

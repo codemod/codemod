@@ -14,8 +14,6 @@ language-rust.workspace = true
 thiserror.workspace = true
 log.workspace = true
 vfs.workspace = true
-serde.workspace = true
-serde_json.workspace = true
 walkdir.workspace = true
 blake3 = "1.8"
 

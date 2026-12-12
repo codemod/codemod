@@ -414,6 +414,13 @@ impl SemanticProvider for RuffSemanticProvider {
         self.read_file(file_path).ok()
     }
 
+    fn keep_summaries_at(&self, file: &Path) {
+        use language_flow::query::FlowHost;
+        if let Some(slot) = self.flow.caller_index() {
+            slot.keep_summaries_at(file.to_path_buf());
+        }
+    }
+
     fn notify_file_processed(&self, file_path: &Path, content: &str) -> SemanticResult<()> {
         self.snapshot.pin(file_path, content);
         self.flow.update(file_path, content);

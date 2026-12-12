@@ -4032,6 +4032,12 @@ impl CallerIndexSlot {
         &self.1
     }
 
+    /// Keep function summaries in `file` between runs (see
+    /// [`crate::summary::SummaryCache::keep_at`]).
+    pub fn keep_summaries_at(&self, file: PathBuf) {
+        self.1.keep_at(file);
+    }
+
     /// Build the table now (prototype measurement: its one-off cost).
     pub fn warm(&self, host: &dyn FlowHost) {
         let _ = self.get_or_build(host);

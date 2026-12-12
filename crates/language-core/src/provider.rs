@@ -265,6 +265,11 @@ pub trait SemanticProvider: Send + Sync {
     /// * `content` - The source content of the file
     fn notify_file_processed(&self, file_path: &Path, content: &str) -> SemanticResult<()>;
 
+    /// Keep the function summaries this provider computes in `file`
+    /// between runs. The caller names the file so that it changes with
+    /// anything besides file content that could change a summary.
+    fn keep_summaries_at(&self, _file: &Path) {}
+
     /// The text of `file_path` this provider answers about: the file as it
     /// was when the step started, pinned on first read or by
     /// [`Self::notify_file_processed`]. A root whose text differs was edited

@@ -117,10 +117,32 @@ type Read = Arc<[(PathBuf, Arc<str>)]>;
 /// content it was computed from and is ignored once that changes: for a
 /// summary, the content of every file it read, since a callee's edit can
 /// change what its callers pass through.
+///
+/// With [`SummaryCache::keep_at`] the summaries are also kept in a file
+/// between runs: written when the cache is dropped, read back on the first
+/// query, and each one taken only if every file it read still has the same
+/// content.
 #[derive(Default)]
 pub struct SummaryCache {
     summaries: RwLock<FxHashMap<Key, (Read, Arc<Summary>)>>,
     files: RwLock<FxHashMap<PathBuf, Cached<FileInfo>>>,
+    kept_at: parking_lot::Mutex<Option<PathBuf>>,
+    /// Read back from `kept_at`, not yet checked against the content.
+    saved: parking_lot::Mutex<Vec<Saved>>,
+}
+
+/// A summary as kept on disk: the files it read by content hash.
+struct Saved {
+    key: Key,
+    read: Vec<(PathBuf, u64)>,
+    summary: Summary,
+}
+
+fn content_hash(text: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::hash::DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
 }
 
 impl SummaryCache {
@@ -128,6 +150,128 @@ impl SummaryCache {
         self.summaries.write().clear();
         self.files.write().clear();
     }
+
+    /// Keep the summaries in `file` between runs. The caller names the file
+    /// so that it changes whenever anything besides the content of the
+    /// files read could change a summary (the engine, its settings, how
+    /// imports resolve).
+    pub fn keep_at(&self, file: PathBuf) {
+        *self.saved.lock() = std::fs::read(&file)
+            .ok()
+            .and_then(|bytes| decode(&bytes))
+            .unwrap_or_default();
+        *self.kept_at.lock() = Some(file);
+    }
+
+    /// Take the summaries read back whose files are unchanged.
+    fn restore(&self, host: &dyn FlowHost) {
+        let saved = std::mem::take(&mut *self.saved.lock());
+        if saved.is_empty() {
+            return;
+        }
+        let mut contents: FxHashMap<PathBuf, Option<(u64, Arc<str>)>> = FxHashMap::default();
+        let mut summaries = self.summaries.write();
+        for entry in saved {
+            let read: Option<Vec<(PathBuf, Arc<str>)>> = entry
+                .read
+                .into_iter()
+                .map(|(file, hash)| {
+                    let now = contents
+                        .entry(file.clone())
+                        .or_insert_with(|| {
+                            let text = host.content(&file)?;
+                            Some((content_hash(&text), text))
+                        })
+                        .clone()?;
+                    (now.0 == hash).then_some((file, now.1))
+                })
+                .collect();
+            if let Some(read) = read {
+                summaries
+                    .entry(entry.key)
+                    .or_insert_with(|| (read.into(), Arc::new(entry.summary)));
+            }
+        }
+    }
+}
+
+impl Drop for SummaryCache {
+    fn drop(&mut self) {
+        let Some(file) = self.kept_at.get_mut().take() else {
+            return;
+        };
+        let mut out = Vec::new();
+        for ((path, function), (read, summary)) in self.summaries.get_mut().iter() {
+            put_str(&mut out, path);
+            out.extend(function.to_le_bytes());
+            out.push(summary.opaque as u8);
+            out.extend((summary.params.len() as u32).to_le_bytes());
+            out.extend(
+                summary
+                    .params
+                    .iter()
+                    .map(|p| p.returns as u8 | (p.stored as u8) << 1),
+            );
+            out.extend((read.len() as u32).to_le_bytes());
+            for (file, content) in read.iter() {
+                put_str(&mut out, file);
+                out.extend(content_hash(content).to_le_bytes());
+            }
+        }
+        let tmp = file.with_extension(format!("tmp{}", std::process::id()));
+        if std::fs::write(&tmp, out).is_err() || std::fs::rename(&tmp, &file).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+    }
+}
+
+fn put_str(out: &mut Vec<u8>, path: &Path) {
+    let bytes = path.as_os_str().as_encoded_bytes();
+    out.extend((bytes.len() as u32).to_le_bytes());
+    out.extend(bytes);
+}
+
+fn decode(mut bytes: &[u8]) -> Option<Vec<Saved>> {
+    fn take<'a>(bytes: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
+        let (head, rest) = (bytes.get(..n)?, bytes.get(n..)?);
+        *bytes = rest;
+        Some(head)
+    }
+    fn u32_(bytes: &mut &[u8]) -> Option<u32> {
+        Some(u32::from_le_bytes(take(bytes, 4)?.try_into().ok()?))
+    }
+    fn path(bytes: &mut &[u8]) -> Option<PathBuf> {
+        let n = u32_(bytes)? as usize;
+        let text = std::str::from_utf8(take(bytes, n)?).ok()?;
+        Some(PathBuf::from(text))
+    }
+    let mut saved = Vec::new();
+    while !bytes.is_empty() {
+        let key = (path(&mut bytes)?, u32_(&mut bytes)?);
+        let opaque = take(&mut bytes, 1)?[0] != 0;
+        let n = u32_(&mut bytes)? as usize;
+        let params = take(&mut bytes, n)?
+            .iter()
+            .map(|b| ParamFlow {
+                returns: b & 1 != 0,
+                stored: b & 2 != 0,
+            })
+            .collect();
+        let mut read = Vec::new();
+        for _ in 0..u32_(&mut bytes)? {
+            let file = path(&mut bytes)?;
+            read.push((
+                file,
+                u64::from_le_bytes(take(&mut bytes, 8)?.try_into().ok()?),
+            ));
+        }
+        saved.push(Saved {
+            key,
+            read,
+            summary: Summary { params, opaque },
+        });
+    }
+    Some(saved)
 }
 
 fn same(a: &Arc<str>, b: &Arc<str>) -> bool {
@@ -197,10 +341,14 @@ pub(crate) struct Summaries<'h> {
 
 impl<'h> Summaries<'h> {
     pub(crate) fn new(host: &'h dyn FlowHost) -> Self {
+        let cache = host.caller_index().map(|slot| slot.summaries());
+        if let Some(cache) = cache {
+            cache.restore(host);
+        }
         Summaries {
             host,
             single: host.single_file(),
-            cache: host.caller_index().map(|slot| slot.summaries()),
+            cache,
             local: FxHashMap::default(),
             files: FxHashMap::default(),
             active: FxHashSet::default(),
