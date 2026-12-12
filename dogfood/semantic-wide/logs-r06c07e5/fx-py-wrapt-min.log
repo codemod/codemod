@@ -1,0 +1,10 @@
+# 2026-12-12T09:30:29Z codemod 2.2.2 target=/home/user/wide/targets/fx/py-wrapt-min commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-wrapt-min --param spec=@specs/fx-py-wrapt-min.json --no-interactive --allow-dirty --disable-analytics
+Run 37e82bfe-01ca-43a8-94a8-98ff5621d388
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"def","at":"src/wrapt/decorators.py:23 CallableObjectProxy","node":"src/wrapt/decorators.py:23:28 <identifier>","ans":["src/wrapt/__wrapt__.py:21:13 kind=import name=src/wrapt/__wrapt__.py:21:13 CallableObjectProxy export=CallableObjectProxy | CallableObjectProxy"],"ms":3}
+TIMING {"queriesMs":37,"entryMs":0,"totalMs":37}
+Done
+# WALL .052817303 s  EXIT 0

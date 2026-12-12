@@ -1,0 +1,39 @@
+# 2026-12-12T09:27:31Z codemod 2.2.2 target=/home/user/wide/targets/yup commit=ff31eee8a2b10c938bb3a22544d9e33957a8cf01
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/yup --param spec=@specs/yup.json --no-interactive --allow-dirty --disable-analytics
+Run b81b9df9-9bc1-4930-9ca2-d27f5a5a68b7
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (0.1s)
+Q {"id":"q1","api":"callers","at":"src/schema.ts:481 runTests","node":"src/schema.ts:481:13 <property_identifier>","fn":"src/schema.ts:481:3 runTests","count":2,"ans":["method _validate @src/schema.ts:429:3 site=src/schema.ts:447:5 this.runTests( { path, value, originalValue, options, tests: initialTe","method (initialErrors) => { // even if we aren't ending early we can't procee @src/schema.ts:456:7 site=src/schema.ts:462:9 this.runTests( { path, value, originalValue, options, tests: this.test"],"ms":47}
+Q {"id":"q10","api":"callers","at":"src/schema.ts:530 asNestedTest","node":"src/schema.ts:530:3 <property_identifier>","fn":"src/schema.ts:530:3 asNestedTest","count":1,"ans":["method asNestedTest @src/Lazy.ts:120:3 site=src/Lazy.ts:124:12 this._resolve(value, { ...options, value, parent, }).asNestedTest(conf"],"ms":3}
+Q {"id":"q2","api":"callers","at":"src/schema.ts:413 _cast","node":"src/schema.ts:413:13 <property_identifier>","fn":"src/schema.ts:413:3 _cast","count":2,"ans":["method cast @src/schema.ts:376:3 site=src/schema.ts:388:18 resolvedSchema._cast(value, options as any)","method _validate @src/schema.ts:429:3 site=src/schema.ts:439:15 this._cast(value, { assert: false, ...options })"],"ms":2}
+Q {"id":"q3","api":"callers","at":"src/string.ts:136 min","node":"src/string.ts:136:3 <property_identifier>","fn":"src/string.ts:136:3 min","count":0,"ans":[],"ms":49}
+Q {"id":"q4","api":"callers","at":"src/util/createValidation.ts:71 createValidation","node":"src/util/createValidation.ts:71:25 <identifier>","fn":"src/util/createValidation.ts:71:16 createValidation","count":6,"ans":["direct nullability @src/schema.ts:692:3 site=src/schema.ts:694:35 createValidation({ message, name: 'nullable', test(value) { return val","direct optionality @src/schema.ts:704:3 site=src/schema.ts:706:38 createValidation({ message, name: 'optionality', test(value) { return ","direct test @src/schema.ts:766:3 site=src/schema.ts:787:20 createValidation(opts)","direct typeError @src/schema.ts:844:3 site=src/schema.ts:847:36 createValidation({ message, name: 'typeError', skipAbsent: true, test(","direct oneOf @src/schema.ts:872:3 site=src/schema.ts:883:36 createValidation({ message, name: 'oneOf', skipAbsent: true, test(valu","direct notOneOf @src/schema.ts:905:3 site=src/schema.ts:915:36 createValidation({ message, name: 'notOneOf', test(value) { let invali"],"ms":55}
+Q {"id":"q5","api":"def","at":"test/string.ts:152 string","node":"test/string.ts:152:13 <identifier>","ans":["src/string.ts:58:10 kind=external name=src/string.ts:58:10 create export=create | create"],"ms":9}
+Q {"id":"q6","api":"callees","at":"src/schema.ts:429 _validate","node":"src/schema.ts:429:13 <property_identifier>","fn":"src/schema.ts:429:3 _validate","count":3,"ans":["method _cast @src/schema.ts:413:3 site=src/schema.ts:439:15 this._cast(value, { assert: false, ...options })","method runTests @src/schema.ts:481:3 site=src/schema.ts:447:5 this.runTests( { path, value, originalValue, options, tests: initialTe","callback (initialErrors) => { // even if we aren't ending early we can't procee @src/schema.ts:456:7 site=src/schema.ts:447:5 this.runTests( { path, value, originalValue, options, tests: initialTe"],"ms":1}
+Q {"id":"q7","api":"sources","at":"src/schema.ts:450 value","node":"src/schema.ts:450:9 <shorthand_property_identifier>","ans":["variable/read name=value src/schema.ts:437:9 value"],"ms":1}
+Q {"id":"q8","api":"refs","at":"src/util/createValidation.ts:176 resolveParams","node":"src/util/createValidation.ts:176:17 <identifier>","count":3,"ans":["src/util/createValidation.ts:92:26 resolveParams","src/schema.ts:14:3 resolveParams","src/schema.ts:966:17 resolveParams"],"ms":3}
+Q {"id":"q9","api":"def","at":"test/string.ts:152 min","node":"test/string.ts:152:22 <property_identifier>","ans":[],"ms":1}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":16,"byKind":{"export":17},"ms":25}
+E src/Lazy.ts:31 create export:yup#lazy
+E src/Reference.ts:13 create export:yup#ref
+E src/array.ts:40 create export:yup#array
+E src/boolean.ts:21 create export:yup#bool,export:yup#boolean
+E src/date.ts:26 create export:yup#date
+E src/index.ts:54 addMethod export:yup#addMethod
+E src/mixed.ts:23 create export:yup#mixed
+E src/number.ts:24 create export:yup#number
+E src/object.ts:82 create export:yup#object
+E src/setLocale.ts:5 setLocale export:yup#setLocale
+E src/string.ts:63 create export:yup#string
+E src/tuple.ts:30 create export:yup#tuple
+E src/util/isSchema.ts:3 arrow_function export:yup#isSchema
+E src/util/printValue.ts:36 printValue export:yup#printValue
+E src/util/reach.ts:6 getIn export:yup#getIn
+E src/util/reach.ts:68 reach export:yup#reach
+TIMING {"queriesMs":108,"entryMs":33,"totalMs":141}
+Done
+# WALL .156424157 s  EXIT 0

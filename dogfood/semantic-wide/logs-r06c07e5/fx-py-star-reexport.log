@@ -1,0 +1,13 @@
+# 2026-12-12T09:27:31Z codemod 2.2.2 target=/home/user/wide/targets/fx/py-star-reexport commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-star-reexport --param spec=@specs/fx-py-star-reexport.json --no-interactive --allow-dirty --disable-analytics
+Run 84661d07-bd8d-4e9d-ad19-85b2ea7e131a
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"pkg/a.py:6 consume","node":"pkg/a.py:6:5 <identifier>","fn":"pkg/a.py:6:1 consume","count":1,"ans":["direct local_use @pkg/a.py:22:1 site=pkg/a.py:23:5 consume([1])"],"ms":2}
+Q {"id":"q2","api":"def","at":"tests/test_a.py:6 consume","node":"tests/test_a.py:6:7 <identifier>","ans":["pkg/a.py:6:5 kind=external name=pkg/a.py:6:5 consume export=null | consume"],"ms":22}
+Q {"id":"q3","api":"def","at":"tests/test_a.py:8 batched","node":"tests/test_a.py:8:7 <identifier>","ans":["pkg/a.py:16:9 kind=external name=pkg/a.py:16:9 batched export=null | batched"],"ms":1}
+Q {"id":"q4","api":"callers","at":"pkg/a.py:16 batched","node":"pkg/a.py:16:9 <identifier>","fn":"pkg/a.py:16:5 batched","count":0,"ans":[],"ms":0}
+TIMING {"queriesMs":73,"entryMs":0,"totalMs":73}
+Done
+# WALL .087623261 s  EXIT 0

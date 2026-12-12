@@ -1,0 +1,5 @@
+{"lang":"javascript","entry":false,"queries":[
+ {"id":"q1","api":"callees","file":"cmd.js","line":21,"name":"dispatch"},
+ {"id":"q2","api":"callers","file":"cmd.js","line":19,"name":"prepare"},
+ {"id":"q3","api":"def","file":"cmd.js","line":23,"name":"prepare"}
+]}

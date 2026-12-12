@@ -1,0 +1,10 @@
+# 2026-12-12T09:30:29Z codemod 2.2.2 target=/home/user/wide/targets/fx/py-ext-fallback commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-ext-fallback --param spec=@specs/fx-py-ext-fallback.json --no-interactive --allow-dirty --disable-analytics
+Run 826099d2-c891-4f8c-be7f-28a7c207e239
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"def","at":"pkg/use.py:4 Proxy","node":"pkg/use.py:4:11 <identifier>","ans":["pkg/__switch__.py:9:13 kind=import name=pkg/__switch__.py:9:13 Proxy export=Proxy | Proxy"],"ms":2}
+TIMING {"queriesMs":40,"entryMs":0,"totalMs":40}
+Done
+# WALL .055422625 s  EXIT 0

@@ -1,0 +1,20 @@
+# 2026-12-12T09:31:19Z codemod 2.2.2 target=/home/user/wide/targets/fx/py-self-member-def commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-self-member-def --param spec=@specs/fx-py-self-member-def.json --no-interactive --allow-dirty --disable-analytics
+Run dd22f96e-3a0c-47e6-8bec-0470a028d95f
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"def","at":"mod.py:23 args","node":"mod.py:23:18 <identifier>","ans":[],"ms":24}
+Q {"id":"q10","api":"refs","at":"mod.py:12 args","node":"mod.py:12:9 <identifier>","count":3,"ans":["mod.py:12:9 args","mod.py:15:6 args","mod.py:32:14 args"],"ms":3}
+Q {"id":"q2","api":"def","at":"mod.py:24 CACHE","node":"mod.py:24:18 <identifier>","ans":[],"ms":0}
+Q {"id":"q3","api":"def","at":"mod.py:25 fallback","node":"mod.py:25:37 <identifier>","ans":[],"ms":0}
+Q {"id":"q4","api":"def","at":"mod.py:26 impl","node":"mod.py:26:18 <identifier>","ans":[],"ms":0}
+Q {"id":"q5","api":"def","at":"mod.py:32 args","node":"mod.py:32:14 <identifier>","ans":["mod.py:12:9 kind=local name=mod.py:12:9 args export=null | args"],"ms":2}
+Q {"id":"q6","api":"def","at":"mod.py:32 CACHE","node":"mod.py:32:22 <identifier>","ans":["mod.py:2:5 kind=local name=mod.py:2:5 CACHE export=null | CACHE"],"ms":0}
+Q {"id":"q7","api":"def","at":"mod.py:32 fallback","node":"mod.py:32:31 <identifier>","ans":["mod.py:19:9 kind=local name=mod.py:19:9 fallback export=null | fallback"],"ms":0}
+Q {"id":"q8","api":"def","at":"mod.py:32 impl","node":"mod.py:32:43 <identifier>","ans":["mod.py:6:13 kind=local name=null export=null | self.impl"],"ms":0}
+Q {"id":"q9","api":"sources","at":"mod.py:26 impl","node":"mod.py:26:18 <identifier>","ans":["this/property/boundary name=self mod.py:26:13 self"],"ms":0}
+TIMING {"queriesMs":83,"entryMs":0,"totalMs":83}
+Done
+# WALL .097705339 s  EXIT 0

@@ -1,0 +1,12 @@
+{"lang":"python","entry":false,"queries":[
+ {"id":"q1","api":"def","file":"mod.py","line":23,"name":"args"},
+ {"id":"q2","api":"def","file":"mod.py","line":24,"name":"CACHE"},
+ {"id":"q3","api":"def","file":"mod.py","line":25,"name":"fallback"},
+ {"id":"q4","api":"def","file":"mod.py","line":26,"name":"impl"},
+ {"id":"q5","api":"def","file":"mod.py","line":32,"name":"args"},
+ {"id":"q6","api":"def","file":"mod.py","line":32,"name":"CACHE"},
+ {"id":"q7","api":"def","file":"mod.py","line":32,"name":"fallback"},
+ {"id":"q8","api":"def","file":"mod.py","line":32,"name":"impl"},
+ {"id":"q9","api":"sources","file":"mod.py","line":26,"name":"impl"},
+ {"id":"q10","api":"refs","file":"mod.py","line":12,"name":"args"}
+]}

@@ -1,0 +1,304 @@
+Run 2ac3b24d-4b81-4035-b87c-2145507ebff3
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (197.3s)
+Q {"id":"q1","api":"callers","at":"src/memchr.rs:504 memchr_raw","node":"src/memchr.rs:504:11 <identifier>","fn":"src/memchr.rs:504:1 memchr_raw","count":2,"ans":["direct |start, end| { memchr_raw(needle, start, end) } @src/memchr.rs:31:50 site=src/memchr.rs:32:13 memchr_raw(needle, start, end)","direct |s, e| memchr_raw(self.needle1, s, e) @src/memchr.rs:322:26 site=src/memchr.rs:322:33 memchr_raw(self.needle1, s, e)"],"ms":193127}
+Q {"id":"q10","api":"callers","at":"src/arch/all/rabinkarp.rs:300 forward","node":"src/arch/all/rabinkarp.rs:300:15 <identifier>","fn":"src/arch/all/rabinkarp.rs:300:5 forward","count":1,"ans":["direct find_raw @src/arch/all/rabinkarp.rs:150:5 site=src/arch/all/rabinkarp.rs:164:24 Hash::forward(cur, cur.add(nlen))"],"ms":1}
+Q {"id":"q2","api":"callers","at":"src/memchr.rs:730 count_raw","node":"src/memchr.rs:730:11 <identifier>","fn":"src/memchr.rs:730:1 count_raw","count":1,"ans":["direct |s, e| { // SAFETY: We rely on our generic iterator to return valid st @src/memchr.rs:328:23 site=src/memchr.rs:331:22 count_raw(self.needle1, s, e)"],"ms":2}
+Q {"id":"q3","api":"def","at":"src/memchr.rs:515 memchr_raw","node":"src/memchr.rs:515:38 <identifier>","ans":["src/arch/x86_64/memchr.rs:174:22 kind=external name=src/arch/x86_64/memchr.rs:174:22 memchr_raw export=null | memchr_raw"],"ms":4}
+Q {"id":"q4","api":"callers","at":"src/memchr.rs:300 new","node":"src/memchr.rs:300:12 <identifier>","fn":"src/memchr.rs:300:5 new","count":2,"ans":["direct memchr_iter @src/memchr.rs:216:1 site=src/memchr.rs:217:5 Memchr::new(needle, haystack)","direct memrchr_iter @src/memchr.rs:223:1 site=src/memchr.rs:224:5 Memchr::new(needle, haystack)"],"ms":2}
+Q {"id":"q5","api":"def","at":"src/memchr.rs:31 search_slice_with_raw","node":"src/memchr.rs:31:18 <identifier>","ans":["src/arch/generic/memchr.rs:1125:22 kind=external name=src/arch/generic/memchr.rs:1125:22 search_slice_with_raw export=null | search_slice_with_raw"],"ms":8}
+Q {"id":"q6","api":"sources","at":"src/arch/generic/memchr.rs:1162 ptr","node":"src/arch/generic/memchr.rs:1162:21 <identifier>","ans":["variable/read name=ptr src/arch/generic/memchr.rs:1160:13 ptr"],"ms":50678}
+Q {"id":"q7","api":"callers","at":"src/arch/all/rabinkarp.rs:330 roll","node":"src/arch/all/rabinkarp.rs:330:8 <identifier>","fn":"src/arch/all/rabinkarp.rs:330:5 roll","count":2,"ans":["method find_raw @src/arch/all/rabinkarp.rs:150:5 site=src/arch/all/rabinkarp.rs:172:13 hash.roll(self, cur.read(), cur.add(nlen).read())","method rfind_raw @src/arch/all/rabinkarp.rs:248:5 site=src/arch/all/rabinkarp.rs:271:13 hash.roll(&self.0, cur.add(nlen).read(), cur.read())"],"ms":193128}
+Q {"id":"q8","api":"callers","at":"src/arch/all/rabinkarp.rs:362 is_equal_raw","node":"src/arch/all/rabinkarp.rs:362:11 <identifier>","fn":"src/arch/all/rabinkarp.rs:362:1 is_equal_raw","count":2,"ans":["direct find_raw @src/arch/all/rabinkarp.rs:150:5 site=src/arch/all/rabinkarp.rs:166:37 is_equal_raw(cur, nstart, nlen)","direct rfind_raw @src/arch/all/rabinkarp.rs:248:5 site=src/arch/all/rabinkarp.rs:264:39 is_equal_raw(cur, nstart, nlen)"],"ms":1}
+Q {"id":"q9","api":"sources","at":"src/arch/all/rabinkarp.rs:166 cur","node":"src/arch/all/rabinkarp.rs:166:50 <identifier>","ans":["variable/read name=cur src/arch/all/rabinkarp.rs:162:17 cur"],"ms":0}
+▸ entry points
+✓ entry points (115.2s)
+ENTRY {"size":285,"byKind":{"main":8,"export":165,"trait-impl":47,"test":65},"ms":109066}
+E benchmarks/engines/libc/main.rs:5 main main:main main
+E benchmarks/engines/rust-bytecount/main.rs:5 main main:main main
+E benchmarks/engines/rust-jetscii/main.rs:5 main main:main main
+E benchmarks/engines/rust-memchr/main.rs:7 main main:main main
+E benchmarks/engines/rust-memchrold/main.rs:5 main main:main main
+E benchmarks/engines/rust-sliceslice/main.rs:5 main main:main main
+E benchmarks/engines/rust-std/main.rs:5 main main:main main
+E benchmarks/engines/stringzilla/main.rs:7 main main:main main
+E benchmarks/shared/lib.rs:27 from_stdin export:shared::Benchmark::from_stdin
+E benchmarks/shared/lib.rs:35 one_needle export:shared::Benchmark::one_needle
+E benchmarks/shared/lib.rs:47 one_needle_byte export:shared::Benchmark::one_needle_byte
+E benchmarks/shared/lib.rs:64 two_needle_bytes export:shared::Benchmark::two_needle_bytes
+E benchmarks/shared/lib.rs:86 three_needle_bytes export:shared::Benchmark::three_needle_bytes
+E benchmarks/shared/lib.rs:233 run export:shared::run
+E benchmarks/shared/lib.rs:250 run_and_count export:shared::run_and_count
+E benchmarks/shared/lib.rs:283 count_memchr export:shared::count_memchr
+E benchmarks/shared/lib.rs:296 count_memchr2 export:shared::count_memchr2
+E benchmarks/shared/lib.rs:310 count_memchr3 export:shared::count_memchr3
+E benchmarks/shared/lib.rs:325 count_memmem export:shared::count_memmem
+E benchmarks/shared/lib.rs:341 count_memmem_str export:shared::count_memmem_str
+E src/arch/all/memchr.rs:46 new export:memchr::arch::all::memchr::One::new
+E src/arch/all/memchr.rs:65 find export:memchr::arch::all::memchr::One::find
+E src/arch/all/memchr.rs:81 rfind export:memchr::arch::all::memchr::One::rfind
+E src/arch/all/memchr.rs:93 count export:memchr::arch::all::memchr::One::count
+E src/arch/all/memchr.rs:127 find_raw export:memchr::arch::all::memchr::One::find_raw
+E src/arch/all/memchr.rs:197 rfind_raw export:memchr::arch::all::memchr::One::rfind_raw
+E src/arch/all/memchr.rs:256 count_raw export:memchr::arch::all::memchr::One::count_raw
+E src/arch/all/memchr.rs:276 iter export:memchr::arch::all::memchr::One::iter
+E src/arch/all/memchr.rs:314 next trait-impl:Iterator::next for OneIter
+E src/arch/all/memchr.rs:322 count trait-impl:Iterator::count for OneIter
+E src/arch/all/memchr.rs:331 size_hint trait-impl:Iterator::size_hint for OneIter
+E src/arch/all/memchr.rs:338 next_back trait-impl:DoubleEndedIterator::next_back for OneIter
+E src/arch/all/memchr.rs:363 new export:memchr::arch::all::memchr::Two::new
+E src/arch/all/memchr.rs:387 find export:memchr::arch::all::memchr::Two::find
+E src/arch/all/memchr.rs:403 rfind export:memchr::arch::all::memchr::Two::rfind
+E src/arch/all/memchr.rs:437 find_raw export:memchr::arch::all::memchr::Two::find_raw
+E src/arch/all/memchr.rs:503 rfind_raw export:memchr::arch::all::memchr::Two::rfind_raw
+E src/arch/all/memchr.rs:541 iter export:memchr::arch::all::memchr::Two::iter
+E src/arch/all/memchr.rs:579 next trait-impl:Iterator::next for TwoIter
+E src/arch/all/memchr.rs:587 size_hint trait-impl:Iterator::size_hint for TwoIter
+E src/arch/all/memchr.rs:594 next_back trait-impl:DoubleEndedIterator::next_back for TwoIter
+E src/arch/all/memchr.rs:621 new export:memchr::arch::all::memchr::Three::new
+E src/arch/all/memchr.rs:651 find export:memchr::arch::all::memchr::Three::find
+E src/arch/all/memchr.rs:667 rfind export:memchr::arch::all::memchr::Three::rfind
+E src/arch/all/memchr.rs:701 find_raw export:memchr::arch::all::memchr::Three::find_raw
+E src/arch/all/memchr.rs:767 rfind_raw export:memchr::arch::all::memchr::Three::rfind_raw
+E src/arch/all/memchr.rs:805 iter export:memchr::arch::all::memchr::Three::iter
+E src/arch/all/memchr.rs:847 next trait-impl:Iterator::next for ThreeIter
+E src/arch/all/memchr.rs:855 size_hint trait-impl:Iterator::size_hint for ThreeIter
+E src/arch/all/memchr.rs:862 next_back trait-impl:DoubleEndedIterator::next_back for ThreeIter
+E src/arch/all/memchr.rs:904 forward_one test:memchr::arch::all::memchr::tests::forward_one
+E src/arch/all/memchr.rs:913 reverse_one test:memchr::arch::all::memchr::tests::reverse_one
+E src/arch/all/memchr.rs:922 count_one test:memchr::arch::all::memchr::tests::count_one
+E src/arch/all/memchr.rs:929 forward_two test:memchr::arch::all::memchr::tests::forward_two
+E src/arch/all/memchr.rs:940 reverse_two test:memchr::arch::all::memchr::tests::reverse_two
+E src/arch/all/memchr.rs:951 forward_three test:memchr::arch::all::memchr::tests::forward_three
+E src/arch/all/memchr.rs:963 reverse_three test:memchr::arch::all::memchr::tests::reverse_three
+E src/arch/all/memchr.rs:977 regression_double_ended_iterator test:memchr::arch::all::memchr::tests::regression_double_ended_iterator
+E src/arch/all/memchr.rs:991 regression_count_new_lines test:memchr::arch::all::memchr::tests::regression_count_new_lines
+E src/arch/all/memchr.rs:1010 regression_big_endian1 test:memchr::arch::all::memchr::tests::regression_big_endian1
+E src/arch/all/memchr.rs:1018 regression_big_endian2 test:memchr::arch::all::memchr::tests::regression_big_endian2
+E src/arch/all/mod.rs:26 is_prefix export:memchr::arch::all::is_prefix
+E src/arch/all/mod.rs:42 is_suffix export:memchr::arch::all::is_suffix
+E src/arch/all/mod.rs:65 is_equal export:memchr::arch::all::is_equal
+E src/arch/all/mod.rs:108 is_equal_raw export:memchr::arch::all::is_equal_raw
+E src/arch/all/mod.rs:165 equals_different_lengths test:memchr::arch::all::tests::equals_different_lengths
+E src/arch/all/mod.rs:173 equals_mismatch test:memchr::arch::all::tests::equals_mismatch
+E src/arch/all/mod.rs:198 equals_yes test:memchr::arch::all::tests::equals_yes
+E src/arch/all/mod.rs:212 prefix test:memchr::arch::all::tests::prefix
+E src/arch/all/mod.rs:224 suffix test:memchr::arch::all::tests::suffix
+E src/arch/all/packedpair/mod.rs:45 new export:memchr::arch::all::packedpair::Finder::new
+E src/arch/all/packedpair/mod.rs:56 with_pair export:memchr::arch::all::packedpair::Finder::with_pair
+E src/arch/all/packedpair/mod.rs:69 find_prefilter export:memchr::arch::all::packedpair::Finder::find_prefilter
+E src/arch/all/packedpair/mod.rs:107 pair export:memchr::arch::all::packedpair::Finder::pair
+E src/arch/all/packedpair/mod.rs:149 new export:memchr::arch::all::packedpair::Pair::new
+E src/arch/all/packedpair/mod.rs:163 with_ranker export:memchr::arch::all::packedpair::Pair::with_ranker
+E src/arch/all/packedpair/mod.rs:214 with_indices export:memchr::arch::all::packedpair::Pair::with_indices
+E src/arch/all/packedpair/mod.rs:238 index1 export:memchr::arch::all::packedpair::Pair::index1
+E src/arch/all/packedpair/mod.rs:244 index2 export:memchr::arch::all::packedpair::Pair::index2
+E src/arch/all/packedpair/mod.rs:317 rank export:memchr::arch::all::packedpair::HeuristicFrequencyRank::rank
+E src/arch/all/packedpair/mod.rs:345 forward_packedpair test:memchr::arch::all::packedpair::tests::forward_packedpair
+E src/arch/all/rabinkarp.rs:87 new export:memchr::arch::all::rabinkarp::Finder::new
+E src/arch/all/rabinkarp.rs:111 find export:memchr::arch::all::rabinkarp::Finder::find
+E src/arch/all/rabinkarp.rs:150 find_raw export:memchr::arch::all::rabinkarp::Finder::find_raw
+E src/arch/all/rabinkarp.rs:185 new export:memchr::arch::all::rabinkarp::FinderRev::new
+E src/arch/all/rabinkarp.rs:209 rfind export:memchr::arch::all::rabinkarp::FinderRev::rfind
+E src/arch/all/rabinkarp.rs:248 rfind_raw export:memchr::arch::all::rabinkarp::FinderRev::rfind_raw
+E src/arch/all/rabinkarp.rs:378 forward test:memchr::arch::all::rabinkarp::tests::forward
+E src/arch/all/rabinkarp.rs:385 reverse test:memchr::arch::all::rabinkarp::tests::reverse
+E src/arch/all/shiftor.rs:32 new export:memchr::arch::all::shiftor::Finder::new
+E src/arch/all/shiftor.rs:61 find export:memchr::arch::all::shiftor::Finder::find
+E src/arch/all/shiftor.rs:84 forward test:memchr::arch::all::shiftor::tests::forward
+E src/arch/all/twoway.rs:114 new export:memchr::arch::all::twoway::Finder::new
+E src/arch/all/twoway.rs:137 find export:memchr::arch::all::twoway::Finder::find
+E src/arch/all/twoway.rs:278 new export:memchr::arch::all::twoway::FinderRev::new
+E src/arch/all/twoway.rs:301 rfind export:memchr::arch::all::twoway::FinderRev::rfind
+E src/arch/all/twoway.rs:719 forward test:memchr::arch::all::twoway::tests::forward
+E src/arch/all/twoway.rs:726 reverse test:memchr::arch::all::twoway::tests::reverse
+E src/arch/all/twoway.rs:733 suffix_forward test:memchr::arch::all::twoway::tests::suffix_forward
+E src/arch/all/twoway.rs:790 suffix_reverse test:memchr::arch::all::twoway::tests::suffix_reverse
+E src/arch/all/twoway.rs:871 regression_rev_small_period test:memchr::arch::all::twoway::tests::regression_rev_small_period
+E src/arch/x86_64/avx2/memchr.rs:46 new export:memchr::arch::x86_64::avx2::memchr::One::new
+E src/arch/x86_64/avx2/memchr.rs:69 new_unchecked export:memchr::arch::x86_64::avx2::memchr::One::new_unchecked
+E src/arch/x86_64/avx2/memchr.rs:86 is_available export:memchr::arch::x86_64::avx2::memchr::One::is_available
+E src/arch/x86_64/avx2/memchr.rs:117 find export:memchr::arch::x86_64::avx2::memchr::One::find
+E src/arch/x86_64/avx2/memchr.rs:133 rfind export:memchr::arch::x86_64::avx2::memchr::One::rfind
+E src/arch/x86_64/avx2/memchr.rs:145 count export:memchr::arch::x86_64::avx2::memchr::One::count
+E src/arch/x86_64/avx2/memchr.rs:179 find_raw export:memchr::arch::x86_64::avx2::memchr::One::find_raw
+E src/arch/x86_64/avx2/memchr.rs:245 rfind_raw export:memchr::arch::x86_64::avx2::memchr::One::rfind_raw
+E src/arch/x86_64/avx2/memchr.rs:299 count_raw export:memchr::arch::x86_64::avx2::memchr::One::count_raw
+E src/arch/x86_64/avx2/memchr.rs:450 iter export:memchr::arch::x86_64::avx2::memchr::One::iter
+E src/arch/x86_64/avx2/memchr.rs:476 next trait-impl:Iterator::next for OneIter
+E src/arch/x86_64/avx2/memchr.rs:484 count trait-impl:Iterator::count for OneIter
+E src/arch/x86_64/avx2/memchr.rs:493 size_hint trait-impl:Iterator::size_hint for OneIter
+E src/arch/x86_64/avx2/memchr.rs:500 next_back trait-impl:DoubleEndedIterator::next_back for OneIter
+E src/arch/x86_64/avx2/memchr.rs:533 new export:memchr::arch::x86_64::avx2::memchr::Two::new
+E src/arch/x86_64/avx2/memchr.rs:556 new_unchecked export:memchr::arch::x86_64::avx2::memchr::Two::new_unchecked
+E src/arch/x86_64/avx2/memchr.rs:573 is_available export:memchr::arch::x86_64::avx2::memchr::Two::is_available
+E src/arch/x86_64/avx2/memchr.rs:604 find export:memchr::arch::x86_64::avx2::memchr::Two::find
+E src/arch/x86_64/avx2/memchr.rs:620 rfind export:memchr::arch::x86_64::avx2::memchr::Two::rfind
+E src/arch/x86_64/avx2/memchr.rs:654 find_raw export:memchr::arch::x86_64::avx2::memchr::Two::find_raw
+E src/arch/x86_64/avx2/memchr.rs:720 rfind_raw export:memchr::arch::x86_64::avx2::memchr::Two::rfind_raw
+E src/arch/x86_64/avx2/memchr.rs:838 iter export:memchr::arch::x86_64::avx2::memchr::Two::iter
+E src/arch/x86_64/avx2/memchr.rs:864 next trait-impl:Iterator::next for TwoIter
+E src/arch/x86_64/avx2/memchr.rs:872 size_hint trait-impl:Iterator::size_hint for TwoIter
+E src/arch/x86_64/avx2/memchr.rs:879 next_back trait-impl:DoubleEndedIterator::next_back for TwoIter
+E src/arch/x86_64/avx2/memchr.rs:912 new export:memchr::arch::x86_64::avx2::memchr::Three::new
+E src/arch/x86_64/avx2/memchr.rs:935 new_unchecked export:memchr::arch::x86_64::avx2::memchr::Three::new_unchecked
+E src/arch/x86_64/avx2/memchr.rs:956 is_available export:memchr::arch::x86_64::avx2::memchr::Three::is_available
+E src/arch/x86_64/avx2/memchr.rs:987 find export:memchr::arch::x86_64::avx2::memchr::Three::find
+E src/arch/x86_64/avx2/memchr.rs:1003 rfind export:memchr::arch::x86_64::avx2::memchr::Three::rfind
+E src/arch/x86_64/avx2/memchr.rs:1037 find_raw export:memchr::arch::x86_64::avx2::memchr::Three::find_raw
+E src/arch/x86_64/avx2/memchr.rs:1105 rfind_raw export:memchr::arch::x86_64::avx2::memchr::Three::rfind_raw
+E src/arch/x86_64/avx2/memchr.rs:1225 iter export:memchr::arch::x86_64::avx2::memchr::Three::iter
+E src/arch/x86_64/avx2/memchr.rs:1251 next trait-impl:Iterator::next for ThreeIter
+E src/arch/x86_64/avx2/memchr.rs:1259 size_hint trait-impl:Iterator::size_hint for ThreeIter
+E src/arch/x86_64/avx2/memchr.rs:1266 next_back trait-impl:DoubleEndedIterator::next_back for ThreeIter
+E src/arch/x86_64/avx2/memchr.rs:1283 forward_one test:memchr::arch::x86_64::avx2::memchr::tests::forward_one
+E src/arch/x86_64/avx2/memchr.rs:1292 reverse_one test:memchr::arch::x86_64::avx2::memchr::tests::reverse_one
+E src/arch/x86_64/avx2/memchr.rs:1301 count_one test:memchr::arch::x86_64::avx2::memchr::tests::count_one
+E src/arch/x86_64/avx2/memchr.rs:1308 forward_two test:memchr::arch::x86_64::avx2::memchr::tests::forward_two
+E src/arch/x86_64/avx2/memchr.rs:1319 reverse_two test:memchr::arch::x86_64::avx2::memchr::tests::reverse_two
+E src/arch/x86_64/avx2/memchr.rs:1330 forward_three test:memchr::arch::x86_64::avx2::memchr::tests::forward_three
+E src/arch/x86_64/avx2/memchr.rs:1342 reverse_three test:memchr::arch::x86_64::avx2::memchr::tests::reverse_three
+E src/arch/x86_64/avx2/packedpair.rs:37 new export:memchr::arch::x86_64::avx2::packedpair::Finder::new
+E src/arch/x86_64/avx2/packedpair.rs:49 with_pair export:memchr::arch::x86_64::avx2::packedpair::Finder::with_pair
+E src/arch/x86_64/avx2/packedpair.rs:87 is_available export:memchr::arch::x86_64::avx2::packedpair::Finder::is_available
+E src/arch/x86_64/avx2/packedpair.rs:118 find export:memchr::arch::x86_64::avx2::packedpair::Finder::find
+E src/arch/x86_64/avx2/packedpair.rs:132 find_prefilter export:memchr::arch::x86_64::avx2::packedpair::Finder::find_prefilter
+E src/arch/x86_64/avx2/packedpair.rs:187 pair export:memchr::arch::x86_64::avx2::packedpair::Finder::pair
+E src/arch/x86_64/avx2/packedpair.rs:199 min_haystack_len export:memchr::arch::x86_64::avx2::packedpair::Finder::min_haystack_len
+E src/arch/x86_64/avx2/packedpair.rs:230 forward_substring test:memchr::arch::x86_64::avx2::packedpair::tests::forward_substring
+E src/arch/x86_64/avx2/packedpair.rs:235 forward_packedpair test:memchr::arch::x86_64::avx2::packedpair::tests::forward_packedpair
+E src/arch/x86_64/avx2/packedpair.rs:253 forward_packedpair_prefilter test:memchr::arch::x86_64::avx2::packedpair::tests::forward_packedpair_prefilter
+E src/arch/x86_64/sse2/memchr.rs:40 new export:memchr::arch::x86_64::sse2::memchr::One::new
+E src/arch/x86_64/sse2/memchr.rs:63 new_unchecked export:memchr::arch::x86_64::sse2::memchr::One::new_unchecked
+E src/arch/x86_64/sse2/memchr.rs:77 is_available export:memchr::arch::x86_64::sse2::memchr::One::is_available
+E src/arch/x86_64/sse2/memchr.rs:94 find export:memchr::arch::x86_64::sse2::memchr::One::find
+E src/arch/x86_64/sse2/memchr.rs:110 rfind export:memchr::arch::x86_64::sse2::memchr::One::rfind
+E src/arch/x86_64/sse2/memchr.rs:122 count export:memchr::arch::x86_64::sse2::memchr::One::count
+E src/arch/x86_64/sse2/memchr.rs:156 find_raw export:memchr::arch::x86_64::sse2::memchr::One::find_raw
+E src/arch/x86_64/sse2/memchr.rs:212 rfind_raw export:memchr::arch::x86_64::sse2::memchr::One::rfind_raw
+E src/arch/x86_64/sse2/memchr.rs:257 count_raw export:memchr::arch::x86_64::sse2::memchr::One::count_raw
+E src/arch/x86_64/sse2/memchr.rs:339 iter export:memchr::arch::x86_64::sse2::memchr::One::iter
+E src/arch/x86_64/sse2/memchr.rs:365 next trait-impl:Iterator::next for OneIter
+E src/arch/x86_64/sse2/memchr.rs:373 count trait-impl:Iterator::count for OneIter
+E src/arch/x86_64/sse2/memchr.rs:382 size_hint trait-impl:Iterator::size_hint for OneIter
+E src/arch/x86_64/sse2/memchr.rs:389 next_back trait-impl:DoubleEndedIterator::next_back for OneIter
+E src/arch/x86_64/sse2/memchr.rs:416 new export:memchr::arch::x86_64::sse2::memchr::Two::new
+E src/arch/x86_64/sse2/memchr.rs:439 new_unchecked export:memchr::arch::x86_64::sse2::memchr::Two::new_unchecked
+E src/arch/x86_64/sse2/memchr.rs:453 is_available export:memchr::arch::x86_64::sse2::memchr::Two::is_available
+E src/arch/x86_64/sse2/memchr.rs:470 find export:memchr::arch::x86_64::sse2::memchr::Two::find
+E src/arch/x86_64/sse2/memchr.rs:486 rfind export:memchr::arch::x86_64::sse2::memchr::Two::rfind
+E src/arch/x86_64/sse2/memchr.rs:520 find_raw export:memchr::arch::x86_64::sse2::memchr::Two::find_raw
+E src/arch/x86_64/sse2/memchr.rs:576 rfind_raw export:memchr::arch::x86_64::sse2::memchr::Two::rfind_raw
+E src/arch/x86_64/sse2/memchr.rs:645 iter export:memchr::arch::x86_64::sse2::memchr::Two::iter
+E src/arch/x86_64/sse2/memchr.rs:671 next trait-impl:Iterator::next for TwoIter
+E src/arch/x86_64/sse2/memchr.rs:679 size_hint trait-impl:Iterator::size_hint for TwoIter
+E src/arch/x86_64/sse2/memchr.rs:686 next_back trait-impl:DoubleEndedIterator::next_back for TwoIter
+E src/arch/x86_64/sse2/memchr.rs:713 new export:memchr::arch::x86_64::sse2::memchr::Three::new
+E src/arch/x86_64/sse2/memchr.rs:736 new_unchecked export:memchr::arch::x86_64::sse2::memchr::Three::new_unchecked
+E src/arch/x86_64/sse2/memchr.rs:754 is_available export:memchr::arch::x86_64::sse2::memchr::Three::is_available
+E src/arch/x86_64/sse2/memchr.rs:771 find export:memchr::arch::x86_64::sse2::memchr::Three::find
+E src/arch/x86_64/sse2/memchr.rs:787 rfind export:memchr::arch::x86_64::sse2::memchr::Three::rfind
+E src/arch/x86_64/sse2/memchr.rs:821 find_raw export:memchr::arch::x86_64::sse2::memchr::Three::find_raw
+E src/arch/x86_64/sse2/memchr.rs:879 rfind_raw export:memchr::arch::x86_64::sse2::memchr::Three::rfind_raw
+E src/arch/x86_64/sse2/memchr.rs:950 iter export:memchr::arch::x86_64::sse2::memchr::Three::iter
+E src/arch/x86_64/sse2/memchr.rs:976 next trait-impl:Iterator::next for ThreeIter
+E src/arch/x86_64/sse2/memchr.rs:984 size_hint trait-impl:Iterator::size_hint for ThreeIter
+E src/arch/x86_64/sse2/memchr.rs:991 next_back trait-impl:DoubleEndedIterator::next_back for ThreeIter
+E src/arch/x86_64/sse2/memchr.rs:1008 forward_one test:memchr::arch::x86_64::sse2::memchr::tests::forward_one
+E src/arch/x86_64/sse2/memchr.rs:1017 reverse_one test:memchr::arch::x86_64::sse2::memchr::tests::reverse_one
+E src/arch/x86_64/sse2/memchr.rs:1026 count_one test:memchr::arch::x86_64::sse2::memchr::tests::count_one
+E src/arch/x86_64/sse2/memchr.rs:1033 forward_two test:memchr::arch::x86_64::sse2::memchr::tests::forward_two
+E src/arch/x86_64/sse2/memchr.rs:1044 reverse_two test:memchr::arch::x86_64::sse2::memchr::tests::reverse_two
+E src/arch/x86_64/sse2/memchr.rs:1055 forward_three test:memchr::arch::x86_64::sse2::memchr::tests::forward_three
+E src/arch/x86_64/sse2/memchr.rs:1067 reverse_three test:memchr::arch::x86_64::sse2::memchr::tests::reverse_three
+E src/arch/x86_64/sse2/packedpair.rs:34 new export:memchr::arch::x86_64::sse2::packedpair::Finder::new
+E src/arch/x86_64/sse2/packedpair.rs:46 with_pair export:memchr::arch::x86_64::sse2::packedpair::Finder::with_pair
+E src/arch/x86_64/sse2/packedpair.rs:83 is_available export:memchr::arch::x86_64::sse2::packedpair::Finder::is_available
+E src/arch/x86_64/sse2/packedpair.rs:100 find export:memchr::arch::x86_64::sse2::packedpair::Finder::find
+E src/arch/x86_64/sse2/packedpair.rs:114 find_prefilter export:memchr::arch::x86_64::sse2::packedpair::Finder::find_prefilter
+E src/arch/x86_64/sse2/packedpair.rs:161 pair export:memchr::arch::x86_64::sse2::packedpair::Finder::pair
+E src/arch/x86_64/sse2/packedpair.rs:173 min_haystack_len export:memchr::arch::x86_64::sse2::packedpair::Finder::min_haystack_len
+E src/arch/x86_64/sse2/packedpair.rs:193 forward_substring test:memchr::arch::x86_64::sse2::packedpair::tests::forward_substring
+E src/arch/x86_64/sse2/packedpair.rs:198 forward_packedpair test:memchr::arch::x86_64::sse2::packedpair::tests::forward_packedpair
+E src/arch/x86_64/sse2/packedpair.rs:216 forward_packedpair_prefilter test:memchr::arch::x86_64::sse2::packedpair::tests::forward_packedpair_prefilter
+E src/arch/x86_64/sse2/packedpair.rs:238 regression_undefined_behavior test:memchr::arch::x86_64::sse2::packedpair::tests::regression_undefined_behavior
+E src/cow.rs:31 deref trait-impl:Deref::deref for CowBytes
+E src/memchr.rs:27 memchr export:memchr::memchr
+E src/memchr.rs:59 memrchr export:memchr::memrchr
+E src/memchr.rs:92 memchr2 export:memchr::memchr2
+E src/memchr.rs:125 memrchr2 export:memchr::memrchr2
+E src/memchr.rs:158 memchr3 export:memchr::memchr3
+E src/memchr.rs:196 memrchr3 export:memchr::memrchr3
+E src/memchr.rs:216 memchr_iter export:memchr::memchr_iter
+E src/memchr.rs:223 memrchr_iter export:memchr::memrchr_iter
+E src/memchr.rs:232 memchr2_iter export:memchr::memchr2_iter
+E src/memchr.rs:243 memrchr2_iter export:memchr::memrchr2_iter
+E src/memchr.rs:256 memchr3_iter export:memchr::memchr3_iter
+E src/memchr.rs:268 memrchr3_iter export:memchr::memrchr3_iter
+E src/memchr.rs:300 new export:memchr::Memchr::new
+E src/memchr.rs:312 next trait-impl:Iterator::next for Memchr
+E src/memchr.rs:327 count trait-impl:Iterator::count for Memchr
+E src/memchr.rs:336 size_hint trait-impl:Iterator::size_hint for Memchr
+E src/memchr.rs:343 next_back trait-impl:DoubleEndedIterator::next_back for Memchr
+E src/memchr.rs:377 new export:memchr::Memchr2::new
+E src/memchr.rs:390 next trait-impl:Iterator::next for Memchr2
+E src/memchr.rs:400 size_hint trait-impl:Iterator::size_hint for Memchr2
+E src/memchr.rs:407 next_back trait-impl:DoubleEndedIterator::next_back for Memchr2
+E src/memchr.rs:446 new export:memchr::Memchr3::new
+E src/memchr.rs:465 next trait-impl:Iterator::next for Memchr3
+E src/memchr.rs:477 size_hint trait-impl:Iterator::size_hint for Memchr3
+E src/memchr.rs:484 next_back trait-impl:DoubleEndedIterator::next_back for Memchr3
+E src/memchr.rs:758 forward1_iter test:memchr::memchr::tests::forward1_iter
+E src/memchr.rs:767 forward1_oneshot test:memchr::memchr::tests::forward1_oneshot
+E src/memchr.rs:774 reverse1_iter test:memchr::memchr::tests::reverse1_iter
+E src/memchr.rs:783 reverse1_oneshot test:memchr::memchr::tests::reverse1_oneshot
+E src/memchr.rs:790 count1_iter test:memchr::memchr::tests::count1_iter
+E src/memchr.rs:797 forward2_iter test:memchr::memchr::tests::forward2_iter
+E src/memchr.rs:808 forward2_oneshot test:memchr::memchr::tests::forward2_oneshot
+E src/memchr.rs:819 reverse2_iter test:memchr::memchr::tests::reverse2_iter
+E src/memchr.rs:830 reverse2_oneshot test:memchr::memchr::tests::reverse2_oneshot
+E src/memchr.rs:841 forward3_iter test:memchr::memchr::tests::forward3_iter
+E src/memchr.rs:853 forward3_oneshot test:memchr::memchr::tests::forward3_oneshot
+E src/memchr.rs:865 reverse3_iter test:memchr::memchr::tests::reverse3_iter
+E src/memchr.rs:877 reverse3_oneshot test:memchr::memchr::tests::reverse3_oneshot
+E src/memchr.rs:895 sync_regression test:memchr::memchr::tests::sync_regression
+E src/memmem/mod.rs:116 find_iter export:memchr::memmem::find_iter
+E src/memmem/mod.rs:150 rfind_iter export:memchr::memmem::rfind_iter
+E src/memmem/mod.rs:185 find export:memchr::memmem::find
+E src/memmem/mod.rs:222 rfind export:memchr::memmem::rfind
+E src/memmem/mod.rs:263 into_owned export:memchr::memmem::FindIter::into_owned
+E src/memmem/mod.rs:276 next trait-impl:Iterator::next for FindIter
+E src/memmem/mod.rs:288 size_hint trait-impl:Iterator::size_hint for FindIter
+E src/memmem/mod.rs:341 into_owned export:memchr::memmem::FindRevIter::into_owned
+E src/memmem/mod.rs:353 next trait-impl:Iterator::next for FindRevIter
+E src/memmem/mod.rs:392 new export:memchr::memmem::Finder::new
+E src/memmem/mod.rs:421 find export:memchr::memmem::Finder::find
+E src/memmem/mod.rs:454 find_iter export:memchr::memmem::Finder::find_iter
+E src/memmem/mod.rs:470 into_owned export:memchr::memmem::Finder::into_owned
+E src/memmem/mod.rs:485 as_ref export:memchr::memmem::Finder::as_ref
+E src/memmem/mod.rs:499 needle export:memchr::memmem::Finder::needle
+E src/memmem/mod.rs:526 new export:memchr::memmem::FinderRev::new
+E src/memmem/mod.rs:557 rfind export:memchr::memmem::FinderRev::rfind
+E src/memmem/mod.rs:589 rfind_iter export:memchr::memmem::FinderRev::rfind_iter
+E src/memmem/mod.rs:605 into_owned export:memchr::memmem::FinderRev::into_owned
+E src/memmem/mod.rs:620 as_ref export:memchr::memmem::FinderRev::as_ref
+E src/memmem/mod.rs:634 needle export:memchr::memmem::FinderRev::needle
+E src/memmem/mod.rs:651 new export:memchr::memmem::FinderBuilder::new
+E src/memmem/mod.rs:657 build_forward export:memchr::memmem::FinderBuilder::build_forward
+E src/memmem/mod.rs:667 build_forward_owned export:memchr::memmem::FinderBuilder::build_forward_owned
+E src/memmem/mod.rs:677 build_forward_with_ranker export:memchr::memmem::FinderBuilder::build_forward_with_ranker
+E src/memmem/mod.rs:697 build_forward_with_ranker_owned export:memchr::memmem::FinderBuilder::build_forward_with_ranker_owned
+E src/memmem/mod.rs:712 build_reverse export:memchr::memmem::FinderBuilder::build_reverse
+E src/memmem/mod.rs:726 build_reverse_owned export:memchr::memmem::FinderBuilder::build_reverse_owned
+E src/memmem/mod.rs:739 prefilter export:memchr::memmem::FinderBuilder::prefilter
+E src/memmem/mod.rs:755 forward test:memchr::memmem::tests::forward
+E src/memmem/mod.rs:762 reverse test:memchr::memmem::tests::reverse
+E src/memmem/searcher.rs:228 fmt trait-impl:Debug::fmt for Searcher
+E src/memmem/searcher.rs:554 default trait-impl:Default::default for PrefilterConfig
+E src/memmem/searcher.rs:738 fmt trait-impl:Debug::fmt for Prefilter
+E src/tests/mod.rs:10 byte_order test:memchr::tests::byte_order
+E src/tests/substring/naive.rs:37 forward test:memchr::tests::substring::naive::tests::forward
+E src/tests/substring/naive.rs:42 reverse test:memchr::tests::substring::naive::tests::reverse
+TIMING {"queriesMs":197370,"entryMs":115244,"totalMs":312614}
+Done

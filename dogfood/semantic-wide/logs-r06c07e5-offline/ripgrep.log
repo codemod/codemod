@@ -1,0 +1,1175 @@
+# 2026-12-12T09:31:19Z codemod 2.2.2 target=/home/user/wide/targets/ripgrep commit=3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/ripgrep --param spec=@specs/ripgrep.json --no-interactive --allow-dirty --disable-analytics
+Run df0ca0fc-2c5a-484e-94b7-83c223581dca
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (38.6s)
+Q {"id":"q1","api":"callers","at":"crates/core/search.rs:414 search_path","node":"crates/core/search.rs:414:4 <identifier>","fn":"crates/core/search.rs:414:1 search_path","count":2,"ans":["direct search_path @crates/core/search.rs:376:5 site=crates/core/search.rs:381:33 search_path(m, searcher, printer, path)","direct search_path @crates/core/search.rs:376:5 site=crates/core/search.rs:383:29 search_path(m, searcher, printer, path)"],"ms":37788}
+Q {"id":"q10","api":"callers","at":"crates/searcher/src/sink.rs:124 matched","node":"crates/searcher/src/sink.rs:124:8 <identifier>","fn":"crates/searcher/src/sink.rs:124:5 matched","count":3,"ans":["type sink_matched @crates/searcher/src/searcher/core.rs:509:5 site=crates/searcher/src/searcher/core.rs:523:25 self.sink.matched( &self.searcher, &SinkMatch { line_term: self.config","type matched @crates/searcher/src/sink.rs:229:5 site=crates/searcher/src/sink.rs:234:9 (**self).matched(searcher, mat)","type matched @crates/searcher/src/sink.rs:282:5 site=crates/searcher/src/sink.rs:287:9 (**self).matched(searcher, mat)"],"ms":34924}
+Q {"id":"q2","api":"callees","at":"crates/core/main.rs:77 run","node":"crates/core/main.rs:77:4 <identifier>","fn":"crates/core/main.rs:77:1 run","count":14,"ans":["direct special @crates/core/main.rs:396:1 site=crates/core/main.rs:82:46 special(mode)","direct search @crates/core/main.rs:107:1 site=crates/core/main.rs:87:54 search(&args, mode)","direct search_parallel @crates/core/main.rs:164:1 site=crates/core/main.rs:88:31 search_parallel(&args, mode)","direct files @crates/core/main.rs:247:1 site=crates/core/main.rs:89:47 files(&args)","direct files_parallel @crates/core/main.rs:283:1 site=crates/core/main.rs:90:24 files_parallel(&args)","direct types @crates/core/main.rs:341:1 site=crates/core/main.rs:91:31 types(&args)","direct generate @crates/core/main.rs:367:1 site=crates/core/main.rs:92:40 generate(mode)","method mode @crates/core/flags/hiargs.rs:554:5 site=crates/core/main.rs:85:25 args.mode()","method matches_possible @crates/core/flags/hiargs.rs:539:5 site=crates/core/main.rs:86:29 args.matches_possible()","method threads @crates/core/flags/hiargs.rs:875:5 site=crates/core/main.rs:87:31 args.threads()","method threads @crates/core/flags/hiargs.rs:875:5 site=crates/core/main.rs:89:24 args.threads()","method quiet @crates/core/flags/hiargs.rs:695:5 site=crates/core/main.rs:94:23 args.quiet()","direct errored @crates/core/messages.rs:136:1 site=crates/core/main.rs:94:40 messages::errored()","direct errored @crates/core/messages.rs:136:1 site=crates/core/main.rs:96:15 messages::errored()"],"ms":26477}
+Q {"id":"q3","api":"entry","at":"crates/core/main.rs:43 main","node":"crates/core/main.rs:43:4 <identifier>","fn":"crates/core/main.rs:43:1 main","ans":[{"kind":"main","label":"rg main"}],"ms":11457}
+Q {"id":"q4","api":"callers","at":"crates/searcher/src/searcher/mod.rs:318 build","node":"crates/searcher/src/searcher/mod.rs:318:12 <identifier>","fn":"crates/searcher/src/searcher/mod.rs:318:5 build","count":126,"ans":["method searcher @crates/core/flags/hiargs.rs:732:5 site=crates/core/flags/hiargs.rs:769:12 builder.build()","method search @crates/grep/examples/simplegrep.rs:32:1 site=crates/grep/examples/simplegrep.rs:34:24 SearcherBuilder::new() .binary_detection(BinaryDetection::quit(b'\\x00'","method binary_detection @crates/printer/src/json.rs:963:5 site=crates/printer/src/json.rs:977:9 SearcherBuilder::new() .binary_detection(BinaryDetection::quit(b'\\x00'","method max_matches @crates/printer/src/json.rs:991:5 site=crates/printer/src/json.rs:994:9 SearcherBuilder::new() .max_matches(Some(1)) .build()","method max_matches_after_context @crates/printer/src/json.rs:1005:5 site=crates/printer/src/json.rs:1021:9 SearcherBuilder::new() .after_context(2) .max_matches(Some(1)) .build(","method no_match @crates/printer/src/json.rs:1037:5 site=crates/printer/src/json.rs:1040:9 SearcherBuilder::new() .build()","method always_begin_end_no_match @crates/printer/src/json.rs:1050:5 site=crates/printer/src/json.rs:1054:9 SearcherBuilder::new() .build()","method missing_crlf @crates/printer/src/json.rs:1065:5 site=crates/printer/src/json.rs:1070:9 SearcherBuilder::new() .build()","method missing_crlf @crates/printer/src/json.rs:1065:5 site=crates/printer/src/json.rs:1085:9 SearcherBuilder::new() .line_terminator(LineTerminator::crlf()) .build","method reports_match @crates/printer/src/standard.rs:1810:5 site=crates/printer/src/standard.rs:1814:9 SearcherBuilder::new() .line_number(false) .build()","method reports_match @crates/printer/src/standard.rs:1810:5 site=crates/printer/src/standard.rs:1824:9 SearcherBuilder::new() .line_number(false) .build()","method reports_binary @crates/printer/src/standard.rs:1833:5 site=crates/printer/src/standard.rs:1839:9 SearcherBuilder::new() .line_number(false) .build()","method reports_binary @crates/printer/src/standard.rs:1833:5 site=crates/printer/src/standard.rs:1849:9 SearcherBuilder::new() .line_number(false) .binary_detection(BinaryDet","method reports_stats @crates/printer/src/standard.rs:1859:5 site=crates/printer/src/standard.rs:1867:13 SearcherBuilder::new() .line_number(false) .build()","method reports_stats_multiple @crates/printer/src/standard.rs:1886:5 site=crates/printer/src/standard.rs:1894:13 SearcherBuilder::new() .line_number(false) .build()","method reports_stats_multiple @crates/printer/src/standard.rs:1886:5 site=crates/printer/src/standard.rs:1899:13 SearcherBuilder::new() .line_number(false) .build()","method reports_stats_multiple @crates/printer/src/standard.rs:1886:5 site=crates/printer/src/standard.rs:1904:13 SearcherBuilder::new() .line_number(false) .build()","method context_break @crates/printer/src/standard.rs:1923:5 site=crates/printer/src/standard.rs:1928:9 SearcherBuilder::new() .line_number(false) .before_context(1) .after_c","method context_break_multiple_no_heading @crates/printer/src/standard.rs:1953:5 site=crates/printer/src/standard.rs:1960:9 SearcherBuilder::new() .line_number(false) .before_context(1) .after_c","method context_break_multiple_no_heading @crates/printer/src/standard.rs:1953:5 site=crates/printer/src/standard.rs:1971:9 SearcherBuilder::new() .line_number(false) .before_context(1) .after_c","method context_break_multiple_heading @crates/printer/src/standard.rs:2003:5 site=crates/printer/src/standard.rs:2011:9 SearcherBuilder::new() .line_number(false) .before_context(1) .after_c","method context_break_multiple_heading @crates/printer/src/standard.rs:2003:5 site=crates/printer/src/standard.rs:2022:9 SearcherBuilder::new() .line_number(false) .before_context(1) .after_c","method path @crates/printer/src/standard.rs:2054:5 site=crates/printer/src/standard.rs:2058:9 SearcherBuilder::new() .line_number(true) .build()","method separator_field @crates/printer/src/standard.rs:2077:5 site=crates/printer/src/standard.rs:2083:9 SearcherBuilder::new() .line_number(false) .before_context(1) .after_c","method separator_path @crates/printer/src/standard.rs:2108:5 site=crates/printer/src/standard.rs:2113:9 SearcherBuilder::new() .line_number(false) .build()","method path_terminator @crates/printer/src/standard.rs:2132:5 site=crates/printer/src/standard.rs:2137:9 SearcherBuilder::new() .line_number(false) .build()","method heading @crates/printer/src/standard.rs:2156:5 site=crates/printer/src/standard.rs:2160:9 SearcherBuilder::new() .line_number(false) .build()","method no_heading @crates/printer/src/standard.rs:2180:5 site=crates/printer/src/standard.rs:2184:9 SearcherBuilder::new() .line_number(false) .build()","method no_heading_multiple @crates/printer/src/standard.rs:2203:5 site=crates/printer/src/standard.rs:2207:9 SearcherBuilder::new() .line_number(false) .build()","method no_heading_multiple @crates/printer/src/standard.rs:2203:5 site=crates/printer/src/standard.rs:2218:9 SearcherBuilder::new() .line_number(false) .build()","method heading_multiple @crates/printer/src/standard.rs:2239:5 site=crates/printer/src/standard.rs:2243:9 SearcherBuilder::new() .line_number(false) .build()","method heading_multiple @crates/printer/src/standard.rs:2239:5 site=crates/printer/src/standard.rs:2254:9 SearcherBuilder::new() .line_number(false) .build()","method trim_ascii @crates/printer/src/standard.rs:2277:5 site=crates/printer/src/standard.rs:2282:9 SearcherBuilder::new() .line_number(false) .build()","method trim_ascii_multi_line @crates/printer/src/standard.rs:2300:5 site=crates/printer/src/standard.rs:2306:9 SearcherBuilder::new() .line_number(false) .multi_line(true) .build()","method trim_ascii_with_line_term @crates/printer/src/standard.rs:2325:5 site=crates/printer/src/standard.rs:2330:9 SearcherBuilder::new() .line_number(true) .before_context(1) .build()","method line_number @crates/printer/src/standard.rs:2350:5 site=crates/printer/src/standard.rs:2353:9 SearcherBuilder::new() .line_number(true) .build()","method line_number_multi_line @crates/printer/src/standard.rs:2372:5 site=crates/printer/src/standard.rs:2375:9 SearcherBuilder::new() .line_number(true) .multi_line(true) .build()","method column_number @crates/printer/src/standard.rs:2398:5 site=crates/printer/src/standard.rs:2402:9 SearcherBuilder::new() .line_number(false) .build()","method column_number_multi_line @crates/printer/src/standard.rs:2421:5 site=crates/printer/src/standard.rs:2425:9 SearcherBuilder::new() .line_number(false) .multi_line(true) .build()","method byte_offset @crates/printer/src/standard.rs:2448:5 site=crates/printer/src/standard.rs:2453:9 SearcherBuilder::new() .line_number(false) .build()","method byte_offset_multi_line @crates/printer/src/standard.rs:2472:5 site=crates/printer/src/standard.rs:2477:9 SearcherBuilder::new() .line_number(false) .multi_line(true) .build()","method max_columns @crates/printer/src/standard.rs:2500:5 site=crates/printer/src/standard.rs:2505:9 SearcherBuilder::new() .line_number(false) .build()","method max_columns_preview @crates/printer/src/standard.rs:2524:5 site=crates/printer/src/standard.rs:2530:9 SearcherBuilder::new() .line_number(false) .build()","method max_columns_with_count @crates/printer/src/standard.rs:2549:5 site=crates/printer/src/standard.rs:2555:9 SearcherBuilder::new() .line_number(false) .build()","method max_columns_with_count_preview_no_match @crates/printer/src/standard.rs:2574:5 site=crates/printer/src/standard.rs:2581:9 SearcherBuilder::new() .line_number(false) .build()","method max_columns_with_count_preview_one_match @crates/printer/src/standard.rs:2600:5 site=crates/printer/src/standard.rs:2607:9 SearcherBuilder::new() .line_number(false) .build()","method max_columns_with_count_preview_two_matches @crates/printer/src/standard.rs:2626:5 site=crates/printer/src/standard.rs:2634:9 SearcherBuilder::new() .line_number(false) .build()","method max_columns_multi_line @crates/printer/src/standard.rs:2653:5 site=crates/printer/src/standard.rs:2658:9 SearcherBuilder::new() .line_number(false) .multi_line(true) .build()","method max_columns_multi_line_preview @crates/printer/src/standard.rs:2678:5 site=crates/printer/src/standard.rs:2687:9 SearcherBuilder::new() .line_number(false) .multi_line(true) .build()","method max_matches @crates/printer/src/standard.rs:2708:5 site=crates/printer/src/standard.rs:2711:9 SearcherBuilder::new() .line_number(false) .max_matches(Some(1)) .buil","method max_matches_context @crates/printer/src/standard.rs:2730:5 site=crates/printer/src/standard.rs:2734:9 SearcherBuilder::new() .max_matches(Some(1)) .line_number(false) .afte","method max_matches_context @crates/printer/src/standard.rs:2730:5 site=crates/printer/src/standard.rs:2755:9 SearcherBuilder::new() .max_matches(Some(1)) .line_number(false) .afte","method max_matches_context @crates/printer/src/standard.rs:2730:5 site=crates/printer/src/standard.rs:2780:9 SearcherBuilder::new() .max_matches(Some(2)) .line_number(false) .afte","method max_matches_context @crates/printer/src/standard.rs:2730:5 site=crates/printer/src/standard.rs:2804:9 SearcherBuilder::new() .max_matches(Some(2)) .line_number(false) .afte","method max_matches_context_invert @crates/printer/src/standard.rs:2829:5 site=crates/printer/src/standard.rs:2834:9 SearcherBuilder::new() .invert_match(true) .max_matches(Some(1)) .line","method max_matches_context_invert @crates/printer/src/standard.rs:2829:5 site=crates/printer/src/standard.rs:2856:9 SearcherBuilder::new() .invert_match(true) .max_matches(Some(1)) .line","method max_matches_context_invert @crates/printer/src/standard.rs:2829:5 site=crates/printer/src/standard.rs:2883:9 SearcherBuilder::new() .invert_match(true) .max_matches(Some(2)) .line","method max_matches_context_invert @crates/printer/src/standard.rs:2829:5 site=crates/printer/src/standard.rs:2908:9 SearcherBuilder::new() .invert_match(true) .max_matches(Some(2)) .line","method max_matches_multi_line1 @crates/printer/src/standard.rs:2934:5 site=crates/printer/src/standard.rs:2937:9 SearcherBuilder::new() .line_number(false) .multi_line(true) .max_matc","method max_matches_multi_line2 @crates/printer/src/standard.rs:2957:5 site=crates/printer/src/standard.rs:2961:9 SearcherBuilder::new() .line_number(false) .multi_line(true) .max_matc","method max_matches_multi_line3 @crates/printer/src/standard.rs:2982:5 site=crates/printer/src/standard.rs:2985:9 SearcherBuilder::new() .line_number(false) .multi_line(true) .max_matc","method max_matches_multi_line4 @crates/printer/src/standard.rs:3006:5 site=crates/printer/src/standard.rs:3010:9 SearcherBuilder::new() .line_number(false) .multi_line(true) .max_matc","method only_matching @crates/printer/src/standard.rs:3031:5 site=crates/printer/src/standard.rs:3037:9 SearcherBuilder::new() .line_number(true) .build()","method only_matching_multi_line1 @crates/printer/src/standard.rs:3057:5 site=crates/printer/src/standard.rs:3064:9 SearcherBuilder::new() .multi_line(true) .line_number(true) .build()","method only_matching_multi_line2 @crates/printer/src/standard.rs:3085:5 site=crates/printer/src/standard.rs:3092:9 SearcherBuilder::new() .multi_line(true) .line_number(true) .build()","method only_matching_max_columns @crates/printer/src/standard.rs:3114:5 site=crates/printer/src/standard.rs:3121:9 SearcherBuilder::new() .line_number(true) .build()","method only_matching_max_columns_preview @crates/printer/src/standard.rs:3141:5 site=crates/printer/src/standard.rs:3149:9 SearcherBuilder::new() .line_number(true) .build()","method only_matching_max_columns_multi_line1 @crates/printer/src/standard.rs:3169:5 site=crates/printer/src/standard.rs:3181:9 SearcherBuilder::new() .multi_line(true) .line_number(true) .build()","method only_matching_max_columns_preview_multi_line1 @crates/printer/src/standard.rs:3202:5 site=crates/printer/src/standard.rs:3215:9 SearcherBuilder::new() .multi_line(true) .line_number(true) .build()","method only_matching_max_columns_multi_line2 @crates/printer/src/standard.rs:3236:5 site=crates/printer/src/standard.rs:3244:9 SearcherBuilder::new() .multi_line(true) .line_number(true) .build()","method only_matching_max_columns_preview_multi_line2 @crates/printer/src/standard.rs:3266:5 site=crates/printer/src/standard.rs:3275:9 SearcherBuilder::new() .multi_line(true) .line_number(true) .build()","method per_match @crates/printer/src/standard.rs:3297:5 site=crates/printer/src/standard.rs:3303:9 SearcherBuilder::new() .line_number(true) .build()","method per_match_multi_line1 @crates/printer/src/standard.rs:3323:5 site=crates/printer/src/standard.rs:3330:9 SearcherBuilder::new() .multi_line(true) .line_number(true) .build()","method per_match_multi_line2 @crates/printer/src/standard.rs:3351:5 site=crates/printer/src/standard.rs:3358:9 SearcherBuilder::new() .multi_line(true) .line_number(true) .build()","method per_match_multi_line3 @crates/printer/src/standard.rs:3380:5 site=crates/printer/src/standard.rs:3387:9 SearcherBuilder::new() .multi_line(true) .line_number(true) .build()","method per_match_multi_line1_only_first_line @crates/printer/src/standard.rs:3409:5 site=crates/printer/src/standard.rs:3417:9 SearcherBuilder::new() .multi_line(true) .line_number(true) .build()","method per_match_multi_line2_only_first_line @crates/printer/src/standard.rs:3438:5 site=crates/printer/src/standard.rs:3446:9 SearcherBuilder::new() .multi_line(true) .line_number(true) .build()","method per_match_multi_line3_only_first_line @crates/printer/src/standard.rs:3466:5 site=crates/printer/src/standard.rs:3474:9 SearcherBuilder::new() .multi_line(true) .line_number(true) .build()","method replacement_passthru @crates/printer/src/standard.rs:3494:5 site=crates/printer/src/standard.rs:3499:9 SearcherBuilder::new() .line_number(true) .passthru(true) .build()","method replacement @crates/printer/src/standard.rs:3523:5 site=crates/printer/src/standard.rs:3528:9 SearcherBuilder::new() .line_number(true) .build()","method replacement_multi_line @crates/printer/src/standard.rs:3552:5 site=crates/printer/src/standard.rs:3557:9 SearcherBuilder::new() .line_number(true) .multi_line(true) .build()","method replacement_multi_line_diff_line_term @crates/printer/src/standard.rs:3574:5 site=crates/printer/src/standard.rs:3582:9 SearcherBuilder::new() .line_terminator(LineTerminator::byte(b'\\x00'))","method replacement_multi_line_combine_lines @crates/printer/src/standard.rs:3600:5 site=crates/printer/src/standard.rs:3605:9 SearcherBuilder::new() .line_number(true) .multi_line(true) .build()","method replacement_max_columns @crates/printer/src/standard.rs:3622:5 site=crates/printer/src/standard.rs:3628:9 SearcherBuilder::new() .line_number(true) .build()","method replacement_max_columns_preview1 @crates/printer/src/standard.rs:3648:5 site=crates/printer/src/standard.rs:3655:9 SearcherBuilder::new() .line_number(true) .build()","method replacement_max_columns_preview2 @crates/printer/src/standard.rs:3675:5 site=crates/printer/src/standard.rs:3683:9 SearcherBuilder::new() .line_number(false) .build()","method replacement_only_matching @crates/printer/src/standard.rs:3702:5 site=crates/printer/src/standard.rs:3708:9 SearcherBuilder::new() .line_number(true) .build()","method replacement_per_match @crates/printer/src/standard.rs:3729:5 site=crates/printer/src/standard.rs:3735:9 SearcherBuilder::new() .line_number(true) .build()","method invert @crates/printer/src/standard.rs:3756:5 site=crates/printer/src/standard.rs:3759:9 SearcherBuilder::new() .line_number(true) .invert_match(true) .build()","method invert_multi_line @crates/printer/src/standard.rs:3781:5 site=crates/printer/src/standard.rs:3784:9 SearcherBuilder::new() .multi_line(true) .line_number(true) .invert_ma","method invert_context @crates/printer/src/standard.rs:3807:5 site=crates/printer/src/standard.rs:3810:9 SearcherBuilder::new() .line_number(true) .invert_match(true) .before_","method invert_context_multi_line @crates/printer/src/standard.rs:3836:5 site=crates/printer/src/standard.rs:3839:9 SearcherBuilder::new() .multi_line(true) .line_number(true) .invert_ma","method invert_context_only_matching @crates/printer/src/standard.rs:3866:5 site=crates/printer/src/standard.rs:3871:9 SearcherBuilder::new() .line_number(true) .invert_match(true) .before_","method invert_context_only_matching_multi_line @crates/printer/src/standard.rs:3897:5 site=crates/printer/src/standard.rs:3902:9 SearcherBuilder::new() .multi_line(true) .line_number(true) .invert_ma","method regression_search_empty_with_crlf @crates/printer/src/standard.rs:3929:5 site=crates/printer/src/standard.rs:3935:9 SearcherBuilder::new() .line_terminator(LineTerminator::crlf()) .build","method regression_after_context_with_match @crates/printer/src/standard.rs:3946:5 site=crates/printer/src/standard.rs:3963:9 SearcherBuilder::new() .max_matches(Some(1)) .line_number(true) .after","method regression_crlf_preserve @crates/printer/src/standard.rs:3981:5 site=crates/printer/src/standard.rs:3986:28 SearcherBuilder::new() .line_number(false) .line_terminator(LineTermin","method path_with_match_error @crates/printer/src/summary.rs:822:5 site=crates/printer/src/summary.rs:827:19 SearcherBuilder::new().build()","method path_without_match_error @crates/printer/src/summary.rs:836:5 site=crates/printer/src/summary.rs:841:19 SearcherBuilder::new().build()","method count_no_path @crates/printer/src/summary.rs:850:5 site=crates/printer/src/summary.rs:855:9 SearcherBuilder::new() .build()","method count_no_path_even_with_path @crates/printer/src/summary.rs:865:5 site=crates/printer/src/summary.rs:871:9 SearcherBuilder::new() .build()","method count_path @crates/printer/src/summary.rs:885:5 site=crates/printer/src/summary.rs:890:9 SearcherBuilder::new() .build()","method count_path_with_zero @crates/printer/src/summary.rs:904:5 site=crates/printer/src/summary.rs:910:9 SearcherBuilder::new() .build()","method count_path_without_zero @crates/printer/src/summary.rs:924:5 site=crates/printer/src/summary.rs:930:9 SearcherBuilder::new() .build()","method count_path_field_separator @crates/printer/src/summary.rs:944:5 site=crates/printer/src/summary.rs:950:9 SearcherBuilder::new() .build()","method count_path_terminator @crates/printer/src/summary.rs:964:5 site=crates/printer/src/summary.rs:970:9 SearcherBuilder::new() .build()","method count_path_separator @crates/printer/src/summary.rs:984:5 site=crates/printer/src/summary.rs:990:9 SearcherBuilder::new() .build()","method count_max_matches @crates/printer/src/summary.rs:1004:5 site=crates/printer/src/summary.rs:1009:9 SearcherBuilder::new() .max_matches(Some(1)) .build()","method count_matches @crates/printer/src/summary.rs:1020:5 site=crates/printer/src/summary.rs:1025:9 SearcherBuilder::new() .build()","method path_with_match_found @crates/printer/src/summary.rs:1039:5 site=crates/printer/src/summary.rs:1044:9 SearcherBuilder::new() .build()","method path_with_match_not_found @crates/printer/src/summary.rs:1058:5 site=crates/printer/src/summary.rs:1063:9 SearcherBuilder::new() .build()","method path_without_match_found @crates/printer/src/summary.rs:1077:5 site=crates/printer/src/summary.rs:1082:9 SearcherBuilder::new() .build()","method path_without_match_not_found @crates/printer/src/summary.rs:1096:5 site=crates/printer/src/summary.rs:1101:9 SearcherBuilder::new() .build()","method quiet @crates/printer/src/summary.rs:1115:5 site=crates/printer/src/summary.rs:1122:13 SearcherBuilder::new() .build()","method quiet_with_stats @crates/printer/src/summary.rs:1137:5 site=crates/printer/src/summary.rs:1145:13 SearcherBuilder::new() .build()","method big_error_one_line @crates/searcher/src/searcher/glue.rs:659:5 site=crates/searcher/src/searcher/glue.rs:670:28 SearcherBuilder::new() .heap_limit(Some(3)) // max line length is 4, o","method big_error_multi_line @crates/searcher/src/searcher/glue.rs:679:5 site=crates/searcher/src/searcher/glue.rs:690:28 SearcherBuilder::new() .multi_line(true) .heap_limit(Some(haystack.len","method scratch @crates/searcher/src/searcher/glue.rs:1495:5 site=crates/searcher/src/searcher/glue.rs:1510:28 SearcherBuilder::new().line_number(true).build()","method regression_3593_invert_max_count_after_context @crates/searcher/src/searcher/glue.rs:1534:5 site=crates/searcher/src/searcher/glue.rs:1536:28 SearcherBuilder::new() .line_number(true) .invert_match(true) .max_mat","method regression_3593_invert_max_count_after_context_chunks @crates/searcher/src/searcher/glue.rs:1565:5 site=crates/searcher/src/searcher/glue.rs:1599:28 SearcherBuilder::new() .line_number(true) .invert_match(true) .max_mat","method regression_2260 @crates/searcher/src/searcher/glue.rs:1617:5 site=crates/searcher/src/searcher/glue.rs:1626:28 SearcherBuilder::new().line_number(true).build()","method new @crates/searcher/src/searcher/mod.rs:647:5 site=crates/searcher/src/searcher/mod.rs:648:9 SearcherBuilder::new().build()","method config_error_heap_limit @crates/searcher/src/searcher/mod.rs:1120:5 site=crates/searcher/src/searcher/mod.rs:1123:28 SearcherBuilder::new().heap_limit(Some(0)).build()","method uft8_bom_sniffing @crates/searcher/src/searcher/mod.rs:1140:5 site=crates/searcher/src/searcher/mod.rs:1147:28 SearcherBuilder::new().build()","method search_reader @crates/searcher/src/testutil.rs:693:5 site=crates/searcher/src/testutil.rs:695:28 self.builder.build()","method search_slice @crates/searcher/src/testutil.rs:710:5 site=crates/searcher/src/testutil.rs:712:28 self.builder.build()"],"ms":37820}
+Q {"id":"q5","api":"callers","at":"crates/searcher/src/searcher/mod.rs:79 quit","node":"crates/searcher/src/searcher/mod.rs:79:12 <identifier>","fn":"crates/searcher/src/searcher/mod.rs:79:5 quit","count":8,"ans":["direct from_low_args @crates/core/flags/hiargs.rs:1317:5 site=crates/core/flags/hiargs.rs:1330:13 grep::searcher::BinaryDetection::quit(b'\\x00')","direct search @crates/grep/examples/simplegrep.rs:32:1 site=crates/grep/examples/simplegrep.rs:35:27 BinaryDetection::quit(b'\\x00')","direct binary_detection @crates/printer/src/json.rs:963:5 site=crates/printer/src/json.rs:978:31 BinaryDetection::quit(b'\\x00')","direct reports_binary @crates/printer/src/standard.rs:1833:5 site=crates/printer/src/standard.rs:1851:31 BinaryDetection::quit(b'\\x00')","direct binary1 @crates/searcher/src/searcher/glue.rs:700:5 site=crates/searcher/src/searcher/glue.rs:705:31 BinaryDetection::quit(0)","direct binary2 @crates/searcher/src/searcher/glue.rs:712:5 site=crates/searcher/src/searcher/glue.rs:717:31 BinaryDetection::quit(0)","direct binary3 @crates/searcher/src/searcher/glue.rs:724:5 site=crates/searcher/src/searcher/glue.rs:750:31 BinaryDetection::quit(0)","direct binary4 @crates/searcher/src/searcher/glue.rs:759:5 site=crates/searcher/src/searcher/glue.rs:782:31 BinaryDetection::quit(0)"],"ms":2}
+Q {"id":"q6","api":"def","at":"crates/core/flags/hiargs.rs:740 new","node":"crates/core/flags/hiargs.rs:740:60 <identifier>","ans":["crates/searcher/src/searcher/mod.rs:313:12 kind=external name=crates/searcher/src/searcher/mod.rs:313:12 new export=null | new"],"ms":2860}
+Q {"id":"q7","api":"refs","at":"crates/core/main.rs:447 print_stats","node":"crates/core/main.rs:447:4 <identifier>","count":2,"ans":["crates/core/main.rs:152:17 print_stats","crates/core/main.rs:237:17 print_stats"],"ms":87}
+Q {"id":"q8","api":"uses","at":"crates/core/main.rs:171 matched","node":"crates/core/main.rs:171:9 <identifier>","ans":["reference/read name=matched crates/core/main.rs:182:24 matched","reference/read name=matched crates/core/main.rs:240:8 matched"],"ms":1}
+Q {"id":"q9","api":"callers","at":"crates/core/main.rs:427 eprint_nothing_searched","node":"crates/core/main.rs:427:4 <identifier>","fn":"crates/core/main.rs:427:1 eprint_nothing_searched","count":2,"ans":["direct search @crates/core/main.rs:107:1 site=crates/core/main.rs:148:9 eprint_nothing_searched()","direct search_parallel @crates/core/main.rs:164:1 site=crates/core/main.rs:232:9 eprint_nothing_searched()"],"ms":1}
+▸ entry points
+✓ entry points (11.1s)
+ENTRY {"size":1152,"byKind":{"trait-impl":101,"export":477,"test":533,"main":4,"bench":37},"ms":10843}
+E crates/cli/src/decompress.rs:37 default trait-impl:Default::default for DecompressionMatcherBuilder
+E crates/cli/src/decompress.rs:44 new export:grep_cli::DecompressionMatcherBuilder::new
+E crates/cli/src/decompress.rs:52 build export:grep_cli::DecompressionMatcherBuilder::build
+E crates/cli/src/decompress.rs:78 defaults export:grep_cli::DecompressionMatcherBuilder::defaults
+E crates/cli/src/decompress.rs:98 associate export:grep_cli::DecompressionMatcherBuilder::associate
+E crates/cli/src/decompress.rs:127 try_associate export:grep_cli::DecompressionMatcherBuilder::try_associate
+E crates/cli/src/decompress.rs:164 default trait-impl:Default::default for DecompressionMatcher
+E crates/cli/src/decompress.rs:174 new export:grep_cli::DecompressionMatcher::new
+E crates/cli/src/decompress.rs:186 command export:grep_cli::DecompressionMatcher::command
+E crates/cli/src/decompress.rs:198 has_command export:grep_cli::DecompressionMatcher::has_command
+E crates/cli/src/decompress.rs:230 new export:grep_cli::DecompressionReaderBuilder::new
+E crates/cli/src/decompress.rs:246 build export:grep_cli::DecompressionReaderBuilder::build
+E crates/cli/src/decompress.rs:281 build_by_magic export:grep_cli::DecompressionReaderBuilder::build_by_magic
+E crates/cli/src/decompress.rs:325 matcher export:grep_cli::DecompressionReaderBuilder::matcher
+E crates/cli/src/decompress.rs:334 get_matcher export:grep_cli::DecompressionReaderBuilder::get_matcher
+E crates/cli/src/decompress.rs:350 async_stderr export:grep_cli::DecompressionReaderBuilder::async_stderr
+E crates/cli/src/decompress.rs:419 read trait-impl:Read::read for PassthruReader
+E crates/cli/src/decompress.rs:447 new export:grep_cli::DecompressionReader::new
+E crates/cli/src/decompress.rs:489 close export:grep_cli::DecompressionReader::close
+E crates/cli/src/decompress.rs:498 read trait-impl:Read::read for DecompressionReader
+E crates/cli/src/decompress.rs:526 resolve_binary export:grep_cli::resolve_binary
+E crates/cli/src/decompress.rs:661 matches_associated_extensions test:grep_cli::decompress::tests::matches_associated_extensions
+E crates/cli/src/decompress.rs:686 ignores_unassociated_extensions test:grep_cli::decompress::tests::ignores_unassociated_extensions
+E crates/cli/src/decompress.rs:702 matching_uses_full_extension_not_substring test:grep_cli::decompress::tests::matching_uses_full_extension_not_substring
+E crates/cli/src/decompress.rs:714 empty_matcher_without_defaults_matches_nothing test:grep_cli::decompress::tests::empty_matcher_without_defaults_matches_nothing
+E crates/cli/src/decompress.rs:724 last_matching_command_takes_precedence test:grep_cli::decompress::tests::last_matching_command_takes_precedence
+E crates/cli/src/escape.rs:26 escape export:grep_cli::escape
+E crates/cli/src/escape.rs:33 escape_os export:grep_cli::escape_os
+E crates/cli/src/escape.rs:67 unescape export:grep_cli::unescape
+E crates/cli/src/escape.rs:77 unescape_os export:grep_cli::unescape_os
+E crates/cli/src/escape.rs:90 empty test:grep_cli::escape::tests::empty
+E crates/cli/src/escape.rs:96 backslash test:grep_cli::escape::tests::backslash
+E crates/cli/src/escape.rs:102 nul test:grep_cli::escape::tests::nul
+E crates/cli/src/escape.rs:109 nl test:grep_cli::escape::tests::nl
+E crates/cli/src/escape.rs:115 tab test:grep_cli::escape::tests::tab
+E crates/cli/src/escape.rs:121 carriage test:grep_cli::escape::tests::carriage
+E crates/cli/src/escape.rs:127 nothing_simple test:grep_cli::escape::tests::nothing_simple
+E crates/cli/src/escape.rs:134 nothing_hex0 test:grep_cli::escape::tests::nothing_hex0
+E crates/cli/src/escape.rs:141 nothing_hex1 test:grep_cli::escape::tests::nothing_hex1
+E crates/cli/src/escape.rs:148 nothing_hex2 test:grep_cli::escape::tests::nothing_hex2
+E crates/cli/src/escape.rs:155 invalid_utf8 test:grep_cli::escape::tests::invalid_utf8
+E crates/cli/src/hostname.rs:16 hostname export:grep_cli::hostname
+E crates/cli/src/hostname.rs:83 print_hostname test:grep_cli::hostname::tests::print_hostname
+E crates/cli/src/human.rs:44 fmt trait-impl:Display::fmt for ParseSizeError
+E crates/cli/src/human.rs:66 from trait-impl:From::from for Error
+E crates/cli/src/human.rs:79 parse_human_readable_size export:grep_cli::parse_human_readable_size
+E crates/cli/src/human.rs:106 suffix_none test:grep_cli::human::tests::suffix_none
+E crates/cli/src/human.rs:112 suffix_k test:grep_cli::human::tests::suffix_k
+E crates/cli/src/human.rs:118 suffix_m test:grep_cli::human::tests::suffix_m
+E crates/cli/src/human.rs:124 suffix_g test:grep_cli::human::tests::suffix_g
+E crates/cli/src/human.rs:130 invalid_empty test:grep_cli::human::tests::invalid_empty
+E crates/cli/src/human.rs:135 invalid_non_digit test:grep_cli::human::tests::invalid_non_digit
+E crates/cli/src/human.rs:140 invalid_overflow test:grep_cli::human::tests::invalid_overflow
+E crates/cli/src/human.rs:145 invalid_suffix test:grep_cli::human::tests::invalid_suffix
+E crates/cli/src/lib.rs:170 is_readable_stdin export:grep_cli::is_readable_stdin
+E crates/cli/src/lib.rs:260 is_tty_stdin export:grep_cli::is_tty_stdin
+E crates/cli/src/lib.rs:279 is_tty_stdout export:grep_cli::is_tty_stdout
+E crates/cli/src/lib.rs:292 is_tty_stderr export:grep_cli::is_tty_stderr
+E crates/cli/src/pattern.rs:20 valid_up_to export:grep_cli::InvalidPatternError::valid_up_to
+E crates/cli/src/pattern.rs:28 fmt trait-impl:Display::fmt for InvalidPatternError
+E crates/cli/src/pattern.rs:40 from trait-impl:From::from for Error
+E crates/cli/src/pattern.rs:51 pattern_from_os export:grep_cli::pattern_from_os
+E crates/cli/src/pattern.rs:67 pattern_from_bytes export:grep_cli::pattern_from_bytes
+E crates/cli/src/pattern.rs:82 patterns_from_path export:grep_cli::patterns_from_path
+E crates/cli/src/pattern.rs:104 patterns_from_stdin export:grep_cli::patterns_from_stdin
+E crates/cli/src/pattern.rs:141 patterns_from_reader export:grep_cli::patterns_from_reader
+E crates/cli/src/pattern.rs:165 bytes test:grep_cli::pattern::tests::bytes
+E crates/cli/src/pattern.rs:173 os test:grep_cli::pattern::tests::os
+E crates/cli/src/process.rs:44 fmt trait-impl:Display::fmt for CommandError
+E crates/cli/src/process.rs:66 from trait-impl:From::from for CommandError
+E crates/cli/src/process.rs:72 from trait-impl:From::from for Error
+E crates/cli/src/process.rs:90 new export:grep_cli::CommandReaderBuilder::new
+E crates/cli/src/process.rs:104 build export:grep_cli::CommandReaderBuilder::build
+E crates/cli/src/process.rs:132 async_stderr export:grep_cli::CommandReaderBuilder::async_stderr
+E crates/cli/src/process.rs:195 new export:grep_cli::CommandReader::new
+E crates/cli/src/process.rs:218 close export:grep_cli::CommandReader::close
+E crates/cli/src/process.rs:247 drop trait-impl:Drop::drop for CommandReader
+E crates/cli/src/process.rs:255 read trait-impl:Read::read for CommandReader
+E crates/cli/src/wtr.rs:23 stdout export:grep_cli::stdout
+E crates/cli/src/wtr.rs:39 stdout_buffered_line export:grep_cli::stdout_buffered_line
+E crates/cli/src/wtr.rs:54 stdout_buffered_block export:grep_cli::stdout_buffered_block
+E crates/cli/src/wtr.rs:69 write trait-impl:Write::write for StandardStream
+E crates/cli/src/wtr.rs:79 flush trait-impl:Write::flush for StandardStream
+E crates/core/flags/config.rs:116 basic test:rg::flags::config::tests::basic
+E crates/core/flags/config.rs:139 error test:rg::flags::config::tests::error
+E crates/core/flags/defs.rs:198 test_after_context test:rg::flags::defs::test_after_context
+E crates/core/flags/defs.rs:307 test_auto_hybrid_regex test:rg::flags::defs::test_auto_hybrid_regex
+E crates/core/flags/defs.rs:383 test_before_context test:rg::flags::defs::test_before_context
+E crates/core/flags/defs.rs:497 test_binary test:rg::flags::defs::test_binary
+E crates/core/flags/defs.rs:565 test_block_buffered test:rg::flags::defs::test_block_buffered
+E crates/core/flags/defs.rs:623 test_byte_offset test:rg::flags::defs::test_byte_offset
+E crates/core/flags/defs.rs:682 test_case_sensitive test:rg::flags::defs::test_case_sensitive
+E crates/core/flags/defs.rs:782 test_color test:rg::flags::defs::test_color
+E crates/core/flags/defs.rs:906 test_colors test:rg::flags::defs::test_colors
+E crates/core/flags/defs.rs:986 test_column test:rg::flags::defs::test_column
+E crates/core/flags/defs.rs:1043 test_context test:rg::flags::defs::test_context
+E crates/core/flags/defs.rs:1192 test_context_separator test:rg::flags::defs::test_context_separator
+E crates/core/flags/defs.rs:1307 test_count test:rg::flags::defs::test_count
+E crates/core/flags/defs.rs:1370 test_count_matches test:rg::flags::defs::test_count_matches
+E crates/core/flags/defs.rs:1433 test_crlf test:rg::flags::defs::test_crlf
+E crates/core/flags/defs.rs:1497 test_debug test:rg::flags::defs::test_debug
+E crates/core/flags/defs.rs:1550 test_dfa_size_limit test:rg::flags::defs::test_dfa_size_limit
+E crates/core/flags/defs.rs:1657 test_encoding test:rg::flags::defs::test_encoding
+E crates/core/flags/defs.rs:1754 test_engine test:rg::flags::defs::test_engine
+E crates/core/flags/defs.rs:1826 test_field_context_separator test:rg::flags::defs::test_field_context_separator
+E crates/core/flags/defs.rs:1934 test_field_match_separator test:rg::flags::defs::test_field_match_separator
+E crates/core/flags/defs.rs:2041 test_file test:rg::flags::defs::test_file
+E crates/core/flags/defs.rs:2168 test_files test:rg::flags::defs::test_files
+E crates/core/flags/defs.rs:2221 test_files_with_matches test:rg::flags::defs::test_files_with_matches
+E crates/core/flags/defs.rs:2269 test_files_without_match test:rg::flags::defs::test_files_without_match
+E crates/core/flags/defs.rs:2326 test_fixed_strings test:rg::flags::defs::test_fixed_strings
+E crates/core/flags/defs.rs:2384 test_follow test:rg::flags::defs::test_follow
+E crates/core/flags/defs.rs:2477 test_generate test:rg::flags::defs::test_generate
+E crates/core/flags/defs.rs:2581 test_glob test:rg::flags::defs::test_glob
+E crates/core/flags/defs.rs:2645 test_glob_case_insensitive test:rg::flags::defs::test_glob_case_insensitive
+E crates/core/flags/defs.rs:2717 test_glob_not test:rg::flags::defs::test_glob_not
+E crates/core/flags/defs.rs:2800 test_heading test:rg::flags::defs::test_heading
+E crates/core/flags/defs.rs:2860 test_help test:rg::flags::defs::test_help
+E crates/core/flags/defs.rs:2927 test_hidden test:rg::flags::defs::test_hidden
+E crates/core/flags/defs.rs:2994 test_hostname_bin test:rg::flags::defs::test_hostname_bin
+E crates/core/flags/defs.rs:3161 test_hyperlink_format test:rg::flags::defs::test_hyperlink_format
+E crates/core/flags/defs.rs:3238 test_iglob test:rg::flags::defs::test_iglob
+E crates/core/flags/defs.rs:3299 test_ignore_case test:rg::flags::defs::test_ignore_case
+E crates/core/flags/defs.rs:3364 test_ignore_file test:rg::flags::defs::test_ignore_file
+E crates/core/flags/defs.rs:3415 test_ignore_file_case_insensitive test:rg::flags::defs::test_ignore_file_case_insensitive
+E crates/core/flags/defs.rs:3529 test_in_in0 test:rg::flags::defs::test_in_in0
+E crates/core/flags/defs.rs:3672 test_include_zero test:rg::flags::defs::test_include_zero
+E crates/core/flags/defs.rs:3727 test_invert_match test:rg::flags::defs::test_invert_match
+E crates/core/flags/defs.rs:3825 test_json test:rg::flags::defs::test_json
+E crates/core/flags/defs.rs:3891 test_line_buffered test:rg::flags::defs::test_line_buffered
+E crates/core/flags/defs.rs:3945 test_line_number test:rg::flags::defs::test_line_number
+E crates/core/flags/defs.rs:4001 test_no_line_number test:rg::flags::defs::test_no_line_number
+E crates/core/flags/defs.rs:4055 test_line_regexp test:rg::flags::defs::test_line_regexp
+E crates/core/flags/defs.rs:4110 test_max_bytes test:rg::flags::defs::test_max_bytes
+E crates/core/flags/defs.rs:4164 test_max_columns test:rg::flags::defs::test_max_columns
+E crates/core/flags/defs.rs:4223 test_max_columns_preview test:rg::flags::defs::test_max_columns_preview
+E crates/core/flags/defs.rs:4284 test_max_count test:rg::flags::defs::test_max_count
+E crates/core/flags/defs.rs:4348 test_max_depth test:rg::flags::defs::test_max_depth
+E crates/core/flags/defs.rs:4409 test_max_filesize test:rg::flags::defs::test_max_filesize
+E crates/core/flags/defs.rs:4471 test_mmap test:rg::flags::defs::test_mmap
+E crates/core/flags/defs.rs:4562 test_multiline test:rg::flags::defs::test_multiline
+E crates/core/flags/defs.rs:4626 test_multiline_dotall test:rg::flags::defs::test_multiline_dotall
+E crates/core/flags/defs.rs:4675 test_no_config test:rg::flags::defs::test_no_config
+E crates/core/flags/defs.rs:4732 test_no_ignore test:rg::flags::defs::test_no_ignore
+E crates/core/flags/defs.rs:4793 test_no_ignore_dot test:rg::flags::defs::test_no_ignore_dot
+E crates/core/flags/defs.rs:4839 test_no_ignore_exclude test:rg::flags::defs::test_no_ignore_exclude
+E crates/core/flags/defs.rs:4886 test_no_ignore_files test:rg::flags::defs::test_no_ignore_files
+E crates/core/flags/defs.rs:4933 test_no_ignore_global test:rg::flags::defs::test_no_ignore_global
+E crates/core/flags/defs.rs:4982 test_no_ignore_messages test:rg::flags::defs::test_no_ignore_messages
+E crates/core/flags/defs.rs:5031 test_no_ignore_parent test:rg::flags::defs::test_no_ignore_parent
+E crates/core/flags/defs.rs:5088 test_no_ignore_vcs test:rg::flags::defs::test_no_ignore_vcs
+E crates/core/flags/defs.rs:5135 test_no_messages test:rg::flags::defs::test_no_messages
+E crates/core/flags/defs.rs:5182 test_no_pcre2_unicode test:rg::flags::defs::test_no_pcre2_unicode
+E crates/core/flags/defs.rs:5237 test_no_require_git test:rg::flags::defs::test_no_require_git
+E crates/core/flags/defs.rs:5310 test_no_unicode test:rg::flags::defs::test_no_unicode
+E crates/core/flags/defs.rs:5365 test_null test:rg::flags::defs::test_null
+E crates/core/flags/defs.rs:5421 test_null_data test:rg::flags::defs::test_null_data
+E crates/core/flags/defs.rs:5489 test_one_file_system test:rg::flags::defs::test_one_file_system
+E crates/core/flags/defs.rs:5537 test_only_matching test:rg::flags::defs::test_only_matching
+E crates/core/flags/defs.rs:5603 test_path_separator test:rg::flags::defs::test_path_separator
+E crates/core/flags/defs.rs:5683 test_passthru test:rg::flags::defs::test_passthru
+E crates/core/flags/defs.rs:5753 test_pcre2 test:rg::flags::defs::test_pcre2
+E crates/core/flags/defs.rs:5807 test_pcre2_version test:rg::flags::defs::test_pcre2_version
+E crates/core/flags/defs.rs:5913 test_pre test:rg::flags::defs::test_pre
+E crates/core/flags/defs.rs:5990 test_pre_glob test:rg::flags::defs::test_pre_glob
+E crates/core/flags/defs.rs:6042 test_pretty test:rg::flags::defs::test_pretty
+E crates/core/flags/defs.rs:6099 test_quiet test:rg::flags::defs::test_quiet
+E crates/core/flags/defs.rs:6171 test_regex_size_limit test:rg::flags::defs::test_regex_size_limit
+E crates/core/flags/defs.rs:6263 test_regexp test:rg::flags::defs::test_regexp
+E crates/core/flags/defs.rs:6407 test_replace test:rg::flags::defs::test_replace
+E crates/core/flags/defs.rs:6482 test_search_zip test:rg::flags::defs::test_search_zip
+E crates/core/flags/defs.rs:6557 test_smart_case test:rg::flags::defs::test_smart_case
+E crates/core/flags/defs.rs:6624 test_sort_files test:rg::flags::defs::test_sort_files
+E crates/core/flags/defs.rs:6746 test_sort test:rg::flags::defs::test_sort
+E crates/core/flags/defs.rs:6848 test_sortr test:rg::flags::defs::test_sortr
+E crates/core/flags/defs.rs:6928 test_stats test:rg::flags::defs::test_stats
+E crates/core/flags/defs.rs:6977 test_stop_on_nonmatch test:rg::flags::defs::test_stop_on_nonmatch
+E crates/core/flags/defs.rs:7052 test_text test:rg::flags::defs::test_text
+E crates/core/flags/defs.rs:7123 test_threads test:rg::flags::defs::test_threads
+E crates/core/flags/defs.rs:7177 test_trace test:rg::flags::defs::test_trace
+E crates/core/flags/defs.rs:7223 test_trim test:rg::flags::defs::test_trim
+E crates/core/flags/defs.rs:7288 test_type test:rg::flags::defs::test_type
+E crates/core/flags/defs.rs:7377 test_type_add test:rg::flags::defs::test_type_add
+E crates/core/flags/defs.rs:7438 test_type_clear test:rg::flags::defs::test_type_clear
+E crates/core/flags/defs.rs:7510 test_type_not test:rg::flags::defs::test_type_not
+E crates/core/flags/defs.rs:7574 test_type_list test:rg::flags::defs::test_type_list
+E crates/core/flags/defs.rs:7641 test_unrestricted test:rg::flags::defs::test_unrestricted
+E crates/core/flags/defs.rs:7705 test_version test:rg::flags::defs::test_version
+E crates/core/flags/defs.rs:7770 test_vimgrep test:rg::flags::defs::test_vimgrep
+E crates/core/flags/defs.rs:7819 test_with_filename test:rg::flags::defs::test_with_filename
+E crates/core/flags/defs.rs:7872 test_with_filename_no test:rg::flags::defs::test_with_filename_no
+E crates/core/flags/defs.rs:7932 test_word_regexp test:rg::flags::defs::test_word_regexp
+E crates/core/flags/defs.rs:7994 available_shorts test:rg::flags::defs::tests::available_shorts
+E crates/core/flags/defs.rs:8019 shorts_all_ascii_alphanumeric test:rg::flags::defs::tests::shorts_all_ascii_alphanumeric
+E crates/core/flags/defs.rs:8031 longs_all_ascii_alphanumeric test:rg::flags::defs::tests::longs_all_ascii_alphanumeric
+E crates/core/flags/defs.rs:8071 shorts_no_duplicates test:rg::flags::defs::tests::shorts_no_duplicates
+E crates/core/flags/defs.rs:8086 longs_no_duplicates test:rg::flags::defs::tests::longs_no_duplicates
+E crates/core/flags/defs.rs:8108 non_switches_have_variable_names test:rg::flags::defs::tests::non_switches_have_variable_names
+E crates/core/flags/defs.rs:8122 switches_have_no_choices test:rg::flags::defs::tests::switches_have_no_choices
+E crates/core/flags/defs.rs:8138 choices_ascii_alphanumeric test:rg::flags::defs::tests::choices_ascii_alphanumeric
+E crates/core/flags/lowargs.rs:168 default trait-impl:Default::default for Mode
+E crates/core/flags/lowargs.rs:351 default trait-impl:Default::default for ContextMode
+E crates/core/flags/lowargs.rs:478 default trait-impl:Default::default for ContextSeparator
+E crates/core/flags/lowargs.rs:556 default trait-impl:Default::default for FieldContextSeparator
+E crates/core/flags/lowargs.rs:590 default trait-impl:Default::default for FieldMatchSeparator
+E crates/core/flags/lowargs.rs:684 fmt trait-impl:Display::fmt for InputSource
+E crates/core/flags/parse.rs:356 fmt trait-impl:Display::fmt for FlagInfo
+E crates/core/main.rs:43 main main:rg main
+E crates/core/messages.rs:204 escape_error_paths test:rg::messages::tests::escape_error_paths
+E crates/core/search.rs:28 default trait-impl:Default::default for Config
+E crates/core/search.rs:47 default trait-impl:Default::default for SearchWorkerBuilder
+E crates/globset/benches/bench.rs:37 ext_glob bench:bench::ext_glob
+E crates/globset/benches/bench.rs:43 ext_regex bench:bench::ext_regex
+E crates/globset/benches/bench.rs:50 short_glob bench:bench::short_glob
+E crates/globset/benches/bench.rs:56 short_regex bench:bench::short_regex
+E crates/globset/benches/bench.rs:63 long_glob bench:bench::long_glob
+E crates/globset/benches/bench.rs:69 long_regex bench:bench::long_regex
+E crates/globset/benches/bench.rs:96 many_short_glob bench:bench::many_short_glob
+E crates/globset/benches/bench.rs:110 many_short_regex_set bench:bench::many_short_regex_set
+E crates/globset/src/fnv.rs:14 default trait-impl:Default::default for Hasher
+E crates/globset/src/fnv.rs:20 finish trait-impl:Hasher::finish for Hasher
+E crates/globset/src/fnv.rs:24 write trait-impl:Hasher::write for Hasher
+E crates/globset/src/glob.rs:88 as_ref trait-impl:AsRef::as_ref for Glob
+E crates/globset/src/glob.rs:94 eq trait-impl:PartialEq::eq for Glob
+E crates/globset/src/glob.rs:100 hash trait-impl:Hash::hash for Glob
+E crates/globset/src/glob.rs:107 fmt trait-impl:Debug::fmt for Glob
+E crates/globset/src/glob.rs:122 fmt trait-impl:Display::fmt for Glob
+E crates/globset/src/glob.rs:130 from_str trait-impl:FromStr::from_str for Glob
+E crates/globset/src/glob.rs:146 is_match export:globset::GlobMatcher::is_match
+E crates/globset/src/glob.rs:151 is_match_candidate export:globset::GlobMatcher::is_match_candidate
+E crates/globset/src/glob.rs:156 glob export:globset::GlobMatcher::glob
+E crates/globset/src/glob.rs:264 deref trait-impl:Deref::deref for Tokens
+E crates/globset/src/glob.rs:270 deref_mut trait-impl:DerefMut::deref_mut for Tokens
+E crates/globset/src/glob.rs:290 new export:globset::Glob::new
+E crates/globset/src/glob.rs:295 compile_matcher export:globset::Glob::compile_matcher
+E crates/globset/src/glob.rs:318 glob export:globset::Glob::glob
+E crates/globset/src/glob.rs:336 regex export:globset::Glob::regex
+E crates/globset/src/glob.rs:595 new export:globset::GlobBuilder::new
+E crates/globset/src/glob.rs:600 build export:globset::GlobBuilder::build
+E crates/globset/src/glob.rs:636 case_insensitive export:globset::GlobBuilder::case_insensitive
+E crates/globset/src/glob.rs:644 literal_separator export:globset::GlobBuilder::literal_separator
+E crates/globset/src/glob.rs:657 backslash_escape export:globset::GlobBuilder::backslash_escape
+E crates/globset/src/glob.rs:668 empty_alternates export:globset::GlobBuilder::empty_alternates
+E crates/globset/src/glob.rs:684 allow_unclosed_class export:globset::GlobBuilder::allow_unclosed_class
+E crates/globset/src/glob.rs:1432 nested_alternates_depth_limit test:globset::glob::tests::nested_alternates_depth_limit
+E crates/globset/src/glob.rs:1913 class_literal_separator test:globset::glob::tests::class_literal_separator
+E crates/globset/src/lib.rs:206 description trait-impl:Error::description for Error
+E crates/globset/src/lib.rs:213 glob export:globset::Error::glob
+E crates/globset/src/lib.rs:218 kind export:globset::Error::kind
+E crates/globset/src/lib.rs:254 fmt trait-impl:Display::fmt for Error
+E crates/globset/src/lib.rs:265 fmt trait-impl:Display::fmt for ErrorKind
+E crates/globset/src/lib.rs:327 fmt trait-impl:Debug::fmt for GlobSet
+E crates/globset/src/lib.rs:337 builder export:globset::GlobSet::builder
+E crates/globset/src/lib.rs:343 empty export:globset::GlobSet::empty
+E crates/globset/src/lib.rs:349 is_empty export:globset::GlobSet::is_empty
+E crates/globset/src/lib.rs:355 len export:globset::GlobSet::len
+E crates/globset/src/lib.rs:360 is_match export:globset::GlobSet::is_match
+E crates/globset/src/lib.rs:368 is_match_candidate export:globset::GlobSet::is_match_candidate
+E crates/globset/src/lib.rs:397 matches_all export:globset::GlobSet::matches_all
+E crates/globset/src/lib.rs:408 matches_all_candidate export:globset::GlobSet::matches_all_candidate
+E crates/globset/src/lib.rs:419 matches export:globset::GlobSet::matches
+E crates/globset/src/lib.rs:428 matches_candidate export:globset::GlobSet::matches_candidate
+E crates/globset/src/lib.rs:443 matches_into export:globset::GlobSet::matches_into
+E crates/globset/src/lib.rs:460 matches_candidate_into export:globset::GlobSet::matches_candidate_into
+E crates/globset/src/lib.rs:479 new export:globset::GlobSet::new
+E crates/globset/src/lib.rs:589 default trait-impl:Default::default for GlobSet
+E crates/globset/src/lib.rs:605 new export:globset::GlobSetBuilder::new
+E crates/globset/src/lib.rs:612 build export:globset::GlobSetBuilder::build
+E crates/globset/src/lib.rs:617 add export:globset::GlobSetBuilder::add
+E crates/globset/src/lib.rs:637 fmt trait-impl:Debug::fmt for Candidate
+E crates/globset/src/lib.rs:648 new export:globset::Candidate::new
+E crates/globset/src/lib.rs:660 from_bytes export:globset::Candidate::from_bytes
+E crates/globset/src/lib.rs:1153 escape export:globset::escape
+E crates/globset/src/lib.rs:1187 debug_impl_is_concise test:globset::tests::debug_impl_is_concise
+E crates/globset/src/lib.rs:1197 set_works test:globset::tests::set_works
+E crates/globset/src/lib.rs:1217 empty_set_works test:globset::tests::empty_set_works
+E crates/globset/src/lib.rs:1225 matches_all_literals test:globset::tests::matches_all_literals
+E crates/globset/src/lib.rs:1237 matches_all_basename_literals test:globset::tests::matches_all_basename_literals
+E crates/globset/src/lib.rs:1248 matches_all_extensions test:globset::tests::matches_all_extensions
+E crates/globset/src/lib.rs:1259 matches_all_required_extensions test:globset::tests::matches_all_required_extensions
+E crates/globset/src/lib.rs:1277 matches_all_prefix test:globset::tests::matches_all_prefix
+E crates/globset/src/lib.rs:1289 matches_all_suffix test:globset::tests::matches_all_suffix
+E crates/globset/src/lib.rs:1299 matches_all_regex test:globset::tests::matches_all_regex
+E crates/globset/src/lib.rs:1314 basename_regex_with_path_rules test:globset::tests::basename_regex_with_path_rules
+E crates/globset/src/lib.rs:1333 basename_regex_parent_component test:globset::tests::basename_regex_parent_component
+E crates/globset/src/lib.rs:1349 default_set_is_empty_works test:globset::tests::default_set_is_empty_works
+E crates/globset/src/lib.rs:1356 escape test:globset::tests::escape
+E crates/globset/src/lib.rs:1371 set_does_not_remember test:globset::tests::set_does_not_remember
+E crates/globset/src/lib.rs:1388 debug test:globset::tests::debug
+E crates/globset/src/lib.rs:1399 literal_length_filter test:globset::tests::literal_length_filter
+E crates/globset/src/lib.rs:1432 basename_literal_length_filter test:globset::tests::basename_literal_length_filter
+E crates/grep/examples/simplegrep.rs:14 main main:simplegrep main
+E crates/ignore/benches/workloads.rs:103 drop trait-impl:Drop::drop for Workspace
+E crates/ignore/benches/workloads.rs:137 drop trait-impl:Drop::drop for CountVisitor
+E crates/ignore/benches/workloads.rs:189 walk_unfiltered_parallel_12 bench:workloads::walk_unfiltered_parallel_12
+E crates/ignore/benches/workloads.rs:199 walk_explicit_files bench:workloads::walk_explicit_files
+E crates/ignore/benches/workloads.rs:209 uv_ignored_workspace_member bench:workloads::uv_ignored_workspace_member
+E crates/ignore/benches/workloads.rs:222 uv_nonempty_workspace_member bench:workloads::uv_nonempty_workspace_member
+E crates/ignore/benches/workloads.rs:233 uv_scripts_source_archive bench:workloads::uv_scripts_source_archive
+E crates/ignore/benches/workloads.rs:245 incremental_cold bench:workloads::incremental_cold
+E crates/ignore/benches/workloads.rs:257 incremental_warm bench:workloads::incremental_warm
+E crates/ignore/benches/workloads.rs:271 incremental_warm_noncanonical bench:workloads::incremental_warm_noncanonical
+E crates/ignore/benches/workloads.rs:293 incremental_ignored bench:workloads::incremental_ignored
+E crates/ignore/benches/workloads.rs:304 build_empty_gitignore bench:workloads::build_empty_gitignore
+E crates/ignore/benches/workloads.rs:310 build_single_directory_whitelist bench:workloads::build_single_directory_whitelist
+E crates/ignore/benches/workloads.rs:317 build_python_gitignore bench:workloads::build_python_gitignore
+E crates/ignore/benches/workloads.rs:326 match_python_gitignore bench:workloads::match_python_gitignore
+E crates/ignore/benches/workloads.rs:352 incremental_warm_deep bench:workloads::incremental_warm_deep
+E crates/ignore/benches/workloads.rs:366 incremental_ignored_nested bench:workloads::incremental_ignored_nested
+E crates/ignore/benches/workloads.rs:380 incremental_ignored_parent bench:workloads::incremental_ignored_parent
+E crates/ignore/benches/workloads.rs:414 walk_dense_ignore_serial bench:workloads::walk_dense_ignore_serial
+E crates/ignore/benches/workloads.rs:419 walk_dense_ignore_parallel_12 bench:workloads::walk_dense_ignore_parallel_12
+E crates/ignore/benches/workloads.rs:424 incremental_dense_ignore_cold bench:workloads::incremental_dense_ignore_cold
+E crates/ignore/benches/workloads.rs:436 incremental_dense_ignore_warm bench:workloads::incremental_dense_ignore_warm
+E crates/ignore/benches/workloads.rs:461 walk_multiple_roots_parallel_1 bench:workloads::walk_multiple_roots_parallel_1
+E crates/ignore/benches/workloads.rs:466 walk_multiple_roots_parallel_12 bench:workloads::walk_multiple_roots_parallel_12
+E crates/ignore/benches/workloads.rs:471 walk_with_overrides_and_types bench:workloads::walk_with_overrides_and_types
+E crates/ignore/benches/workloads.rs:487 match_single_file_glob bench:workloads::match_single_file_glob
+E crates/ignore/benches/workloads.rs:508 match_single_directory_whitelist bench:workloads::match_single_directory_whitelist
+E crates/ignore/benches/workloads.rs:530 match_single_path_whitelist bench:workloads::match_single_path_whitelist
+E crates/ignore/benches/workloads.rs:551 walk_gitignore_only_parallel_12 bench:workloads::walk_gitignore_only_parallel_12
+E crates/ignore/benches/workloads.rs:563 incremental_gitignore_only bench:workloads::incremental_gitignore_only
+E crates/ignore/benches/workloads.rs:579 walk_selected_python_files bench:workloads::walk_selected_python_files
+E crates/ignore/examples/walk.rs:5 main main:walk main
+E crates/ignore/src/default_types.rs:368 default_types_are_sorted test:ignore::default_types::tests::default_types_are_sorted
+E crates/ignore/src/default_types.rs:385 default_types_aliases_are_sorted test:ignore::default_types::tests::default_types_aliases_are_sorted
+E crates/ignore/src/dir.rs:783 next trait-impl:Iterator::next for Parents
+E crates/ignore/src/dir.rs:1202 explicit_ignore test:ignore::dir::tests::explicit_ignore
+E crates/ignore/src/dir.rs:1217 git_exclude test:ignore::dir::tests::git_exclude
+E crates/ignore/src/dir.rs:1230 gitignore test:ignore::dir::tests::gitignore
+E crates/ignore/src/dir.rs:1243 gitignore_with_jj test:ignore::dir::tests::gitignore_with_jj
+E crates/ignore/src/dir.rs:1256 gitignore_no_git test:ignore::dir::tests::gitignore_no_git
+E crates/ignore/src/dir.rs:1268 gitignore_allowed_no_git test:ignore::dir::tests::gitignore_allowed_no_git
+E crates/ignore/src/dir.rs:1283 ignore test:ignore::dir::tests::ignore
+E crates/ignore/src/dir.rs:1295 custom_ignore test:ignore::dir::tests::custom_ignore
+E crates/ignore/src/dir.rs:1312 custom_ignore_over_ignore test:ignore::dir::tests::custom_ignore_over_ignore
+E crates/ignore/src/dir.rs:1328 custom_ignore_precedence test:ignore::dir::tests::custom_ignore_precedence
+E crates/ignore/src/dir.rs:1346 ignore_over_gitignore test:ignore::dir::tests::ignore_over_gitignore
+E crates/ignore/src/dir.rs:1358 exclude_lowest test:ignore::dir::tests::exclude_lowest
+E crates/ignore/src/dir.rs:1373 errored test:ignore::dir::tests::errored
+E crates/ignore/src/dir.rs:1382 errored_both test:ignore::dir::tests::errored_both
+E crates/ignore/src/dir.rs:1392 errored_partial test:ignore::dir::tests::errored_partial
+E crates/ignore/src/dir.rs:1403 errored_partial_and_ignore test:ignore::dir::tests::errored_partial_and_ignore
+E crates/ignore/src/dir.rs:1414 not_present_empty test:ignore::dir::tests::not_present_empty
+E crates/ignore/src/dir.rs:1422 stops_at_git_dir test:ignore::dir::tests::stops_at_git_dir
+E crates/ignore/src/dir.rs:1445 absolute_parent test:ignore::dir::tests::absolute_parent
+E crates/ignore/src/dir.rs:1468 absolute_parent_anchored test:ignore::dir::tests::absolute_parent_anchored
+E crates/ignore/src/dir.rs:1488 absolute_parent_rules_through_empty_directories test:ignore::dir::tests::absolute_parent_rules_through_empty_directories
+E crates/ignore/src/dir.rs:1519 absolute_parent_repository_without_rules test:ignore::dir::tests::absolute_parent_repository_without_rules
+E crates/ignore/src/dir.rs:1537 absolute_parent_matchers_are_cached_across_roots test:ignore::dir::tests::absolute_parent_matchers_are_cached_across_roots
+E crates/ignore/src/dir.rs:1570 multi_root_gitignore_order_independent test:ignore::dir::tests::multi_root_gitignore_order_independent
+E crates/ignore/src/dir.rs:1633 multi_root_custom_ignore_order_independent test:ignore::dir::tests::multi_root_custom_ignore_order_independent
+E crates/ignore/src/dir.rs:1676 git_info_exclude_in_linked_worktree test:ignore::dir::tests::git_info_exclude_in_linked_worktree
+E crates/ignore/src/gitignore.rs:47 from export:ignore::gitignore::Glob::from
+E crates/ignore/src/gitignore.rs:52 original export:ignore::gitignore::Glob::original
+E crates/ignore/src/gitignore.rs:58 actual export:ignore::gitignore::Glob::actual
+E crates/ignore/src/gitignore.rs:63 is_whitelist export:ignore::gitignore::Glob::is_whitelist
+E crates/ignore/src/gitignore.rs:68 is_only_dir export:ignore::gitignore::Glob::is_only_dir
+E crates/ignore/src/gitignore.rs:103 new export:ignore::gitignore::Gitignore::new
+E crates/ignore/src/gitignore.rs:141 global export:ignore::gitignore::Gitignore::global
+E crates/ignore/src/gitignore.rs:151 empty export:ignore::gitignore::Gitignore::empty
+E crates/ignore/src/gitignore.rs:171 path export:ignore::gitignore::Gitignore::path
+E crates/ignore/src/gitignore.rs:177 is_empty export:ignore::gitignore::Gitignore::is_empty
+E crates/ignore/src/gitignore.rs:183 len export:ignore::gitignore::Gitignore::len
+E crates/ignore/src/gitignore.rs:188 num_ignores export:ignore::gitignore::Gitignore::num_ignores
+E crates/ignore/src/gitignore.rs:193 num_whitelists export:ignore::gitignore::Gitignore::num_whitelists
+E crates/ignore/src/gitignore.rs:208 matched export:ignore::gitignore::Gitignore::matched
+E crates/ignore/src/gitignore.rs:252 matched_path_or_any_parents export:ignore::gitignore::Gitignore::matched_path_or_any_parents
+E crates/ignore/src/gitignore.rs:381 new export:ignore::gitignore::GitignoreBuilder::new
+E crates/ignore/src/gitignore.rs:395 build export:ignore::gitignore::GitignoreBuilder::build
+E crates/ignore/src/gitignore.rs:426 build_global export:ignore::gitignore::GitignoreBuilder::build_global
+E crates/ignore/src/gitignore.rs:454 add export:ignore::gitignore::GitignoreBuilder::add
+E crates/ignore/src/gitignore.rs:513 add_line export:ignore::gitignore::GitignoreBuilder::add_line
+E crates/ignore/src/gitignore.rs:605 case_insensitive export:ignore::gitignore::GitignoreBuilder::case_insensitive
+E crates/ignore/src/gitignore.rs:627 allow_unclosed_class export:ignore::gitignore::GitignoreBuilder::allow_unclosed_class
+E crates/ignore/src/gitignore.rs:639 gitconfig_excludes_path export:ignore::gitignore::gitconfig_excludes_path
+E crates/ignore/src/gitignore.rs:785 invalid_utf8_preserves_later_patterns test:ignore::gitignore::tests::invalid_utf8_preserves_later_patterns
+E crates/ignore/src/gitignore.rs:834 root_directory test:ignore::gitignore::tests::root_directory
+E crates/ignore/src/gitignore.rs:932 test_issue_2745 test:ignore::gitignore::tests::test_issue_2745
+E crates/ignore/src/gitignore.rs:957 trailing_spaces_after_escaped_space test:ignore::gitignore::tests::trailing_spaces_after_escaped_space
+E crates/ignore/src/gitignore.rs:965 trailing_unescaped_spaces test:ignore::gitignore::tests::trailing_unescaped_spaces
+E crates/ignore/src/gitignore.rs:972 trailing_escaped_space test:ignore::gitignore::tests::trailing_escaped_space
+E crates/ignore/src/gitignore.rs:979 parse_excludes_file1 test:ignore::gitignore::tests::parse_excludes_file1
+E crates/ignore/src/gitignore.rs:986 parse_excludes_file2 test:ignore::gitignore::tests::parse_excludes_file2
+E crates/ignore/src/gitignore.rs:993 parse_excludes_file3 test:ignore::gitignore::tests::parse_excludes_file3
+E crates/ignore/src/gitignore.rs:999 parse_excludes_file4 test:ignore::gitignore::tests::parse_excludes_file4
+E crates/ignore/src/gitignore.rs:1009 parse_excludes_file5 test:ignore::gitignore::tests::parse_excludes_file5
+E crates/ignore/src/gitignore.rs:1015 parse_excludes_file6 test:ignore::gitignore::tests::parse_excludes_file6
+E crates/ignore/src/gitignore.rs:1022 expand_tilde_leading test:ignore::gitignore::tests::expand_tilde_leading
+E crates/ignore/src/gitignore.rs:1037 expand_tilde_not_leading test:ignore::gitignore::tests::expand_tilde_not_leading
+E crates/ignore/src/gitignore.rs:1052 regression_106 test:ignore::gitignore::tests::regression_106
+E crates/ignore/src/gitignore.rs:1057 case_insensitive test:ignore::gitignore::tests::case_insensitive
+E crates/ignore/src/gitignore.rs:1082 empty_builder_preserves_root test:ignore::gitignore::tests::empty_builder_preserves_root
+E crates/ignore/src/incremental.rs:177 root export:ignore::IncrementalIgnore::root
+E crates/ignore/src/incremental.rs:198 normalize export:ignore::IncrementalIgnore::normalize
+E crates/ignore/src/incremental.rs:237 matched export:ignore::IncrementalIgnore::matched
+E crates/ignore/src/incremental.rs:256 matched_with_errors export:ignore::IncrementalIgnore::matched_with_errors
+E crates/ignore/src/incremental.rs:531 is_none export:ignore::IncrementalMatch::is_none
+E crates/ignore/src/incremental.rs:536 is_ignore export:ignore::IncrementalMatch::is_ignore
+E crates/ignore/src/incremental.rs:542 is_whitelist export:ignore::IncrementalMatch::is_whitelist
+E crates/ignore/src/incremental.rs:558 should_descend export:ignore::IncrementalMatch::should_descend
+E crates/ignore/src/incremental.rs:571 is_within_depth export:ignore::IncrementalMatch::is_within_depth
+E crates/ignore/src/incremental.rs:577 invert export:ignore::IncrementalMatch::invert
+E crates/ignore/src/incremental.rs:674 nested_parent_gitignores test:ignore::incremental::tests::nested_parent_gitignores
+E crates/ignore/src/incremental.rs:693 anchored_child_rule_uses_child_root test:ignore::incremental::tests::anchored_child_rule_uses_child_root
+E crates/ignore/src/incremental.rs:707 leading_dot_slash_impacts_matching test:ignore::incremental::tests::leading_dot_slash_impacts_matching
+E crates/ignore/src/incremental.rs:724 parent_ignore_and_custom_ignore test:ignore::incremental::tests::parent_ignore_and_custom_ignore
+E crates/ignore/src/incremental.rs:744 glob_overrides_are_applied test:ignore::incremental::tests::glob_overrides_are_applied
+E crates/ignore/src/incremental.rs:762 glob_overrides_apply_to_ancestors test:ignore::incremental::tests::glob_overrides_apply_to_ancestors
+E crates/ignore/src/incremental.rs:779 file_types_are_applied test:ignore::incremental::tests::file_types_are_applied
+E crates/ignore/src/incremental.rs:796 directly_ignored_directory_is_not_descended test:ignore::incremental::tests::directly_ignored_directory_is_not_descended
+E crates/ignore/src/incremental.rs:812 ignored_ancestor_wins test:ignore::incremental::tests::ignored_ancestor_wins
+E crates/ignore/src/incremental.rs:833 respects_git_repository_boundaries test:ignore::incremental::tests::respects_git_repository_boundaries
+E crates/ignore/src/incremental.rs:856 compiled_matchers_are_reused test:ignore::incremental::tests::compiled_matchers_are_reused
+E crates/ignore/src/incremental.rs:878 cached_allowed_parent_matches_children test:ignore::incremental::tests::cached_allowed_parent_matches_children
+E crates/ignore/src/incremental.rs:903 cached_ignored_parent_matches_children test:ignore::incremental::tests::cached_ignored_parent_matches_children
+E crates/ignore/src/incremental.rs:918 cached_parent_matcher_is_used_for_directory test:ignore::incremental::tests::cached_parent_matcher_is_used_for_directory
+E crates/ignore/src/incremental.rs:938 compiled_multi_matchers_are_reused test:ignore::incremental::tests::compiled_multi_matchers_are_reused
+E crates/ignore/src/incremental.rs:958 compiled_multi_child_matchers_are_not_reused test:ignore::incremental::tests::compiled_multi_child_matchers_are_not_reused
+E crates/ignore/src/incremental.rs:998 partial_errors_keep_valid_rules test:ignore::incremental::tests::partial_errors_keep_valid_rules
+E crates/ignore/src/incremental.rs:1015 parent_loading_can_be_disabled test:ignore::incremental::tests::parent_loading_can_be_disabled
+E crates/ignore/src/incremental.rs:1038 paths_are_relative_to_the_root test:ignore::incremental::tests::paths_are_relative_to_the_root
+E crates/ignore/src/incremental.rs:1066 multiple_roots_keep_their_own_context test:ignore::incremental::tests::multiple_roots_keep_their_own_context
+E crates/ignore/src/incremental.rs:1093 dot_dash_root_is_not_stdin test:ignore::incremental::tests::dot_dash_root_is_not_stdin
+E crates/ignore/src/incremental.rs:1100 stdin_is_inert_with_depth_limits test:ignore::incremental::tests::stdin_is_inert_with_depth_limits
+E crates/ignore/src/incremental.rs:1121 symlink_path_stays_under_lexical_root test:ignore::incremental::tests::symlink_path_stays_under_lexical_root
+E crates/ignore/src/incremental.rs:1138 depth_limits test:ignore::incremental::tests::depth_limits
+E crates/ignore/src/incremental.rs:1170 depth_limits_apply_to_root test:ignore::incremental::tests::depth_limits_apply_to_root
+E crates/ignore/src/incremental.rs:1195 max_filesize test:ignore::incremental::tests::max_filesize
+E crates/ignore/src/incremental.rs:1216 max_filesize_does_not_stat_ignored_file test:ignore::incremental::tests::max_filesize_does_not_stat_ignored_file
+E crates/ignore/src/incremental.rs:1230 max_filesize_respects_follow_links test:ignore::incremental::tests::max_filesize_respects_follow_links
+E crates/ignore/src/incremental.rs:1251 hidden_files_and_directories test:ignore::incremental::tests::hidden_files_and_directories
+E crates/ignore/src/incremental.rs:1278 gitignore_whitelist_overrides_hidden_filter test:ignore::incremental::tests::gitignore_whitelist_overrides_hidden_filter
+E crates/ignore/src/incremental.rs:1293 descendants_of_hidden_directories_are_ignored test:ignore::incremental::tests::descendants_of_hidden_directories_are_ignored
+E crates/ignore/src/incremental.rs:1310 whitelisted_hidden_directory_allows_descendants test:ignore::incremental::tests::whitelisted_hidden_directory_allows_descendants
+E crates/ignore/src/incremental.rs:1325 hidden_directories_outside_depth_limits test:ignore::incremental::tests::hidden_directories_outside_depth_limits
+E crates/ignore/src/incremental.rs:1344 empty_directories_preserve_repository_boundaries test:ignore::incremental::tests::empty_directories_preserve_repository_boundaries
+E crates/ignore/src/lib.rs:123 clone trait-impl:Clone::clone for Error
+E crates/ignore/src/lib.rs:162 is_partial export:ignore::Error::is_partial
+E crates/ignore/src/lib.rs:173 is_io export:ignore::Error::is_io
+E crates/ignore/src/lib.rs:199 io_error export:ignore::Error::io_error
+E crates/ignore/src/lib.rs:224 into_io_error export:ignore::Error::into_io_error
+E crates/ignore/src/lib.rs:246 depth export:ignore::Error::depth
+E crates/ignore/src/lib.rs:304 description trait-impl:Error::description for Error
+E crates/ignore/src/lib.rs:320 fmt trait-impl:Display::fmt for Error
+E crates/ignore/src/lib.rs:359 from trait-impl:From::from for Error
+E crates/ignore/src/lib.rs:421 is_none export:ignore::Match::is_none
+E crates/ignore/src/lib.rs:429 is_ignore export:ignore::Match::is_ignore
+E crates/ignore/src/lib.rs:438 is_whitelist export:ignore::Match::is_whitelist
+E crates/ignore/src/lib.rs:447 invert export:ignore::Match::invert
+E crates/ignore/src/lib.rs:456 inner export:ignore::Match::inner
+E crates/ignore/src/lib.rs:467 map export:ignore::Match::map
+E crates/ignore/src/lib.rs:476 or export:ignore::Match::or
+E crates/ignore/src/lib.rs:507 drop trait-impl:Drop::drop for TempDir
+E crates/ignore/src/overrides.rs:51 empty export:ignore::overrides::Override::empty
+E crates/ignore/src/overrides.rs:58 path export:ignore::overrides::Override::path
+E crates/ignore/src/overrides.rs:65 is_empty export:ignore::overrides::Override::is_empty
+E crates/ignore/src/overrides.rs:70 num_ignores export:ignore::overrides::Override::num_ignores
+E crates/ignore/src/overrides.rs:75 num_whitelists export:ignore::overrides::Override::num_whitelists
+E crates/ignore/src/overrides.rs:97 matched export:ignore::overrides::Override::matched
+E crates/ignore/src/overrides.rs:123 new export:ignore::overrides::OverrideBuilder::new
+E crates/ignore/src/overrides.rs:132 build export:ignore::overrides::OverrideBuilder::build
+E crates/ignore/src/overrides.rs:142 add export:ignore::overrides::OverrideBuilder::add
+E crates/ignore/src/overrides.rs:153 case_insensitive export:ignore::overrides::OverrideBuilder::case_insensitive
+E crates/ignore/src/overrides.rs:180 allow_unclosed_class export:ignore::overrides::OverrideBuilder::allow_unclosed_class
+E crates/ignore/src/overrides.rs:201 empty test:ignore::overrides::tests::empty
+E crates/ignore/src/overrides.rs:209 simple test:ignore::overrides::tests::simple
+E crates/ignore/src/overrides.rs:220 only_ignores test:ignore::overrides::tests::only_ignores
+E crates/ignore/src/overrides.rs:229 precedence test:ignore::overrides::tests::precedence
+E crates/ignore/src/overrides.rs:237 gitignore test:ignore::overrides::tests::gitignore
+E crates/ignore/src/overrides.rs:250 allow_directories test:ignore::overrides::tests::allow_directories
+E crates/ignore/src/overrides.rs:264 absolute_path test:ignore::overrides::tests::absolute_path
+E crates/ignore/src/overrides.rs:271 root_directory test:ignore::overrides::tests::root_directory
+E crates/ignore/src/overrides.rs:287 case_insensitive test:ignore::overrides::tests::case_insensitive
+E crates/ignore/src/overrides.rs:302 default_case_sensitive test:ignore::overrides::tests::default_case_sensitive
+E crates/ignore/src/pathutil.rs:185 strip_prefix_component_boundary test:ignore::pathutil::tests::strip_prefix_component_boundary
+E crates/ignore/src/pathutil.rs:203 file_name_basic test:ignore::pathutil::tests::file_name_basic
+E crates/ignore/src/pathutil.rs:213 file_name_dot_components test:ignore::pathutil::tests::file_name_dot_components
+E crates/ignore/src/pathutil.rs:223 file_name_trailing_dot test:ignore::pathutil::tests::file_name_trailing_dot
+E crates/ignore/src/pathutil.rs:231 hidden_trailing_dot test:ignore::pathutil::tests::hidden_trailing_dot
+E crates/ignore/src/types.rs:132 file_type_def export:ignore::types::Glob::file_type_def
+E crates/ignore/src/types.rs:153 name export:ignore::types::FileTypeDef::name
+E crates/ignore/src/types.rs:158 globs export:ignore::types::FileTypeDef::globs
+E crates/ignore/src/types.rs:227 empty export:ignore::types::Types::empty
+E crates/ignore/src/types.rs:241 is_empty export:ignore::types::Types::is_empty
+E crates/ignore/src/types.rs:246 len export:ignore::types::Types::len
+E crates/ignore/src/types.rs:253 definitions export:ignore::types::Types::definitions
+E crates/ignore/src/types.rs:263 matched export:ignore::types::Types::matched
+E crates/ignore/src/types.rs:318 new export:ignore::types::TypesBuilder::new
+E crates/ignore/src/types.rs:324 build export:ignore::types::TypesBuilder::build
+E crates/ignore/src/types.rs:371 definitions export:ignore::types::TypesBuilder::definitions
+E crates/ignore/src/types.rs:385 select export:ignore::types::TypesBuilder::select
+E crates/ignore/src/types.rs:399 negate export:ignore::types::TypesBuilder::negate
+E crates/ignore/src/types.rs:411 clear export:ignore::types::TypesBuilder::clear
+E crates/ignore/src/types.rs:421 add export:ignore::types::TypesBuilder::add
+E crates/ignore/src/types.rs:446 add_def export:ignore::types::TypesBuilder::add_def
+E crates/ignore/src/types.rs:486 add_defaults export:ignore::types::TypesBuilder::add_defaults
+E crates/ignore/src/types.rs:568 test_invalid_defs test:ignore::types::tests::test_invalid_defs
+E crates/ignore/src/walk.rs:38 path export:ignore::DirEntry::path
+E crates/ignore/src/walk.rs:44 into_path export:ignore::DirEntry::into_path
+E crates/ignore/src/walk.rs:49 path_is_symlink export:ignore::DirEntry::path_is_symlink
+E crates/ignore/src/walk.rs:56 is_stdin export:ignore::DirEntry::is_stdin
+E crates/ignore/src/walk.rs:61 metadata export:ignore::DirEntry::metadata
+E crates/ignore/src/walk.rs:68 file_type export:ignore::DirEntry::file_type
+E crates/ignore/src/walk.rs:76 file_name export:ignore::DirEntry::file_name
+E crates/ignore/src/walk.rs:81 depth export:ignore::DirEntry::depth
+E crates/ignore/src/walk.rs:89 ino export:ignore::DirEntry::ino
+E crates/ignore/src/walk.rs:98 error export:ignore::DirEntry::error
+E crates/ignore/src/walk.rs:259 fmt trait-impl:Debug::fmt for DirEntryRaw
+E crates/ignore/src/walk.rs:546 fmt trait-impl:Debug::fmt for WalkBuilder
+E crates/ignore/src/walk.rs:574 new export:ignore::WalkBuilder::new
+E crates/ignore/src/walk.rs:582 empty export:ignore::WalkBuilder::empty
+E crates/ignore/src/walk.rs:604 from_iter export:ignore::WalkBuilder::from_iter
+E crates/ignore/src/walk.rs:615 build export:ignore::WalkBuilder::build
+E crates/ignore/src/walk.rs:697 build_matchers export:ignore::WalkBuilder::build_matchers
+E crates/ignore/src/walk.rs:723 build_parallel export:ignore::WalkBuilder::build_parallel
+E crates/ignore/src/walk.rs:744 add export:ignore::WalkBuilder::add
+E crates/ignore/src/walk.rs:752 max_depth export:ignore::WalkBuilder::max_depth
+E crates/ignore/src/walk.rs:766 min_depth export:ignore::WalkBuilder::min_depth
+E crates/ignore/src/walk.rs:778 follow_links export:ignore::WalkBuilder::follow_links
+E crates/ignore/src/walk.rs:788 max_filesize export:ignore::WalkBuilder::max_filesize
+E crates/ignore/src/walk.rs:799 threads export:ignore::WalkBuilder::threads
+E crates/ignore/src/walk.rs:817 add_ignore export:ignore::WalkBuilder::add_ignore
+E crates/ignore/src/walk.rs:846 add_custom_ignore_filename export:ignore::WalkBuilder::add_custom_ignore_filename
+E crates/ignore/src/walk.rs:859 overrides export:ignore::WalkBuilder::overrides
+E crates/ignore/src/walk.rs:869 types export:ignore::WalkBuilder::types
+E crates/ignore/src/walk.rs:888 standard_filters export:ignore::WalkBuilder::standard_filters
+E crates/ignore/src/walk.rs:900 hidden export:ignore::WalkBuilder::hidden
+E crates/ignore/src/walk.rs:911 parents export:ignore::WalkBuilder::parents
+E crates/ignore/src/walk.rs:922 ignore export:ignore::WalkBuilder::ignore
+E crates/ignore/src/walk.rs:936 git_global export:ignore::WalkBuilder::git_global
+E crates/ignore/src/walk.rs:947 git_ignore export:ignore::WalkBuilder::git_ignore
+E crates/ignore/src/walk.rs:958 git_exclude export:ignore::WalkBuilder::git_exclude
+E crates/ignore/src/walk.rs:972 require_git export:ignore::WalkBuilder::require_git
+E crates/ignore/src/walk.rs:980 ignore_case_insensitive export:ignore::WalkBuilder::ignore_case_insensitive
+E crates/ignore/src/walk.rs:999 sort_by_file_path export:ignore::WalkBuilder::sort_by_file_path
+E crates/ignore/src/walk.rs:1018 sort_by_file_name export:ignore::WalkBuilder::sort_by_file_name
+E crates/ignore/src/walk.rs:1034 same_file_system export:ignore::WalkBuilder::same_file_system
+E crates/ignore/src/walk.rs:1050 skip_stdout export:ignore::WalkBuilder::skip_stdout
+E crates/ignore/src/walk.rs:1072 filter_entry export:ignore::WalkBuilder::filter_entry
+E crates/ignore/src/walk.rs:1088 current_dir export:ignore::WalkBuilder::current_dir
+E crates/ignore/src/walk.rs:1160 new export:ignore::Walk::new
+E crates/ignore/src/walk.rs:1169 from_iter export:ignore::Walk::from_iter
+E crates/ignore/src/walk.rs:1218 next trait-impl:Iterator::next for Walk
+E crates/ignore/src/walk.rs:1328 from trait-impl:From::from for WalkEventIter
+E crates/ignore/src/walk.rs:1337 next trait-impl:Iterator::next for WalkEventIter
+E crates/ignore/src/walk.rs:1399 build export:ignore::ParallelVisitorBuilder::build
+E crates/ignore/src/walk.rs:1418 visit export:ignore::ParallelVisitor::visit
+E crates/ignore/src/walk.rs:1472 run export:ignore::WalkParallel::run
+E crates/ignore/src/walk.rs:1496 visit export:ignore::WalkParallel::visit
+E crates/ignore/src/walk.rs:2080 drop trait-impl:Drop::drop for Worker
+E crates/ignore/src/walk.rs:2364 no_ignores test:ignore::walk::tests::no_ignores
+E crates/ignore/src/walk.rs:2379 custom_ignore test:ignore::walk::tests::custom_ignore
+E crates/ignore/src/walk.rs:2395 custom_ignore_exclusive_use test:ignore::walk::tests::custom_ignore_exclusive_use
+E crates/ignore/src/walk.rs:2415 gitignore test:ignore::walk::tests::gitignore
+E crates/ignore/src/walk.rs:2433 explicit_ignore test:ignore::walk::tests::explicit_ignore
+E crates/ignore/src/walk.rs:2449 explicit_ignore_exclusive_use test:ignore::walk::tests::explicit_ignore_exclusive_use
+E crates/ignore/src/walk.rs:2475 hidden_with_trailing_dot test:ignore::walk::tests::hidden_with_trailing_dot
+E crates/ignore/src/walk.rs:2505 gitignore_parent test:ignore::walk::tests::gitignore_parent
+E crates/ignore/src/walk.rs:2518 max_depth test:ignore::walk::tests::max_depth
+E crates/ignore/src/walk.rs:2542 max_depth_does_not_load_unreachable_ignore_files test:ignore::walk::tests::max_depth_does_not_load_unreachable_ignore_files
+E crates/ignore/src/walk.rs:2563 min_depth test:ignore::walk::tests::min_depth
+E crates/ignore/src/walk.rs:2608 max_filesize test:ignore::walk::tests::max_filesize
+E crates/ignore/src/walk.rs:2642 max_filesize_respects_filter_entry test:ignore::walk::tests::max_filesize_respects_filter_entry
+E crates/ignore/src/walk.rs:2676 symlinks test:ignore::walk::tests::symlinks
+E crates/ignore/src/walk.rs:2693 first_path_not_symlink test:ignore::walk::tests::first_path_not_symlink
+E crates/ignore/src/walk.rs:2714 symlink_loop test:ignore::walk::tests::symlink_loop
+E crates/ignore/src/walk.rs:2729 symlink_loop_above_root test:ignore::walk::tests::symlink_loop_above_root
+E crates/ignore/src/walk.rs:2753 symlink_loop_above_root_no_ignores test:ignore::walk::tests::symlink_loop_above_root_no_ignores
+E crates/ignore/src/walk.rs:2779 symlink_outside_root_is_followed test:ignore::walk::tests::symlink_outside_root_is_followed
+E crates/ignore/src/walk.rs:2801 same_file_system test:ignore::walk::tests::same_file_system
+E crates/ignore/src/walk.rs:2831 no_read_permissions test:ignore::walk::tests::no_read_permissions
+E crates/ignore/src/walk.rs:2849 filter test:ignore::walk::tests::filter
+E crates/ignore/src/walk.rs:2871 empty test:ignore::walk::tests::empty
+E crates/ignore/src/walk.rs:2880 from_iter test:ignore::walk::tests::from_iter
+E crates/ignore/src/walk.rs:2919 panic_in_parallel test:ignore::walk::tests::panic_in_parallel
+E crates/ignore/src/walk.rs:2935 panic_in_parallel_builder test:ignore::walk::tests::panic_in_parallel_builder
+E crates/ignore/src/walk.rs:2971 ignored_broken_symlink_follow_links_no_error test:ignore::walk::tests::ignored_broken_symlink_follow_links_no_error
+E crates/ignore/src/walk.rs:2985 broken_symlink_follow_links_error test:ignore::walk::tests::broken_symlink_follow_links_error
+E crates/ignore/src/walk.rs:2997 hidden_broken_symlink_follow_links_no_error test:ignore::walk::tests::hidden_broken_symlink_follow_links_no_error
+E crates/ignore/src/walk.rs:3009 hidden_broken_symlink_not_hidden_follow_links_error test:ignore::walk::tests::hidden_broken_symlink_not_hidden_follow_links_error
+E crates/ignore/src/walk.rs:3021 broken_symlink_root_follow_links_error test:ignore::walk::tests::broken_symlink_root_follow_links_error
+E crates/ignore/src/walk.rs:3038 regular_file_excludes_pipes test:ignore::walk::tests::regular_file_excludes_pipes
+E crates/ignore/tests/gitignore_matched_path_or_any_parents_tests.rs:17 test_path_should_be_under_root test:gitignore_matched_path_or_any_parents_tests::test_path_should_be_under_root
+E crates/ignore/tests/gitignore_matched_path_or_any_parents_tests.rs:25 test_files_in_root test:gitignore_matched_path_or_any_parents_tests::test_files_in_root
+E crates/ignore/tests/gitignore_matched_path_or_any_parents_tests.rs:57 test_files_in_deep test:gitignore_matched_path_or_any_parents_tests::test_files_in_deep
+E crates/ignore/tests/gitignore_matched_path_or_any_parents_tests.rs:89 test_dirs_in_root test:gitignore_matched_path_or_any_parents_tests::test_dirs_in_root
+E crates/ignore/tests/gitignore_matched_path_or_any_parents_tests.rs:193 test_dirs_in_deep test:gitignore_matched_path_or_any_parents_tests::test_dirs_in_deep
+E crates/ignore/tests/gitignore_skip_bom.rs:10 gitignore_skip_bom test:gitignore_skip_bom::gitignore_skip_bom
+E crates/matcher/src/interpolate.rs:80 from trait-impl:From::from for Ref
+E crates/matcher/src/interpolate.rs:87 from trait-impl:From::from for Ref
+E crates/matcher/src/lib.rs:81 new export:grep_matcher::Match::new
+E crates/matcher/src/lib.rs:88 zero export:grep_matcher::Match::zero
+E crates/matcher/src/lib.rs:94 start export:grep_matcher::Match::start
+E crates/matcher/src/lib.rs:100 end export:grep_matcher::Match::end
+E crates/matcher/src/lib.rs:111 with_start export:grep_matcher::Match::with_start
+E crates/matcher/src/lib.rs:123 with_end export:grep_matcher::Match::with_end
+E crates/matcher/src/lib.rs:138 offset export:grep_matcher::Match::offset
+E crates/matcher/src/lib.rs:147 len export:grep_matcher::Match::len
+E crates/matcher/src/lib.rs:153 is_empty export:grep_matcher::Match::is_empty
+E crates/matcher/src/lib.rs:162 index trait-impl:Index::index
+E crates/matcher/src/lib.rs:169 index_mut trait-impl:IndexMut::index_mut
+E crates/matcher/src/lib.rs:178 index trait-impl:Index::index
+E crates/matcher/src/lib.rs:211 byte export:grep_matcher::LineTerminator::byte
+E crates/matcher/src/lib.rs:220 crlf export:grep_matcher::LineTerminator::crlf
+E crates/matcher/src/lib.rs:226 is_crlf export:grep_matcher::LineTerminator::is_crlf
+E crates/matcher/src/lib.rs:236 as_byte export:grep_matcher::LineTerminator::as_byte
+E crates/matcher/src/lib.rs:250 as_bytes export:grep_matcher::LineTerminator::as_bytes
+E crates/matcher/src/lib.rs:263 is_suffix export:grep_matcher::LineTerminator::is_suffix
+E crates/matcher/src/lib.rs:270 default trait-impl:Default::default for LineTerminator
+E crates/matcher/src/lib.rs:294 fmt trait-impl:Debug::fmt for BitSet
+E crates/matcher/src/lib.rs:308 empty export:grep_matcher::ByteSet::empty
+E crates/matcher/src/lib.rs:315 full export:grep_matcher::ByteSet::full
+E crates/matcher/src/lib.rs:323 add export:grep_matcher::ByteSet::add
+E crates/matcher/src/lib.rs:331 add_all export:grep_matcher::ByteSet::add_all
+E crates/matcher/src/lib.rs:341 remove export:grep_matcher::ByteSet::remove
+E crates/matcher/src/lib.rs:349 remove_all export:grep_matcher::ByteSet::remove_all
+E crates/matcher/src/lib.rs:357 contains export:grep_matcher::ByteSet::contains
+E crates/matcher/src/lib.rs:382 len export:grep_matcher::Captures::len
+E crates/matcher/src/lib.rs:390 get export:grep_matcher::Captures::get
+E crates/matcher/src/lib.rs:397 as_match export:grep_matcher::Captures::as_match
+E crates/matcher/src/lib.rs:407 is_empty export:grep_matcher::Captures::is_empty
+E crates/matcher/src/lib.rs:441 interpolate export:grep_matcher::Captures::interpolate
+E crates/matcher/src/lib.rs:473 new export:grep_matcher::NoCaptures::new
+E crates/matcher/src/lib.rs:500 description trait-impl:Error::description for NoError
+E crates/matcher/src/lib.rs:506 fmt trait-impl:Display::fmt for NoError
+E crates/matcher/src/lib.rs:512 from trait-impl:From::from for Error
+E crates/matcher/src/lib.rs:571 find_at export:grep_matcher::Matcher::find_at
+E crates/matcher/src/lib.rs:583 new_captures export:grep_matcher::Matcher::new_captures
+E crates/matcher/src/lib.rs:597 capture_count export:grep_matcher::Matcher::capture_count
+E crates/matcher/src/lib.rs:611 capture_index export:grep_matcher::Matcher::capture_index
+E crates/matcher/src/lib.rs:621 find export:grep_matcher::Matcher::find
+E crates/matcher/src/lib.rs:629 find_iter export:grep_matcher::Matcher::find_iter
+E crates/matcher/src/lib.rs:648 find_iter_at export:grep_matcher::Matcher::find_iter_at
+E crates/matcher/src/lib.rs:669 try_find_iter export:grep_matcher::Matcher::try_find_iter
+E crates/matcher/src/lib.rs:692 try_find_iter_at export:grep_matcher::Matcher::try_find_iter_at
+E crates/matcher/src/lib.rs:740 captures export:grep_matcher::Matcher::captures
+E crates/matcher/src/lib.rs:753 captures_iter export:grep_matcher::Matcher::captures_iter
+E crates/matcher/src/lib.rs:774 captures_iter_at export:grep_matcher::Matcher::captures_iter_at
+E crates/matcher/src/lib.rs:796 try_captures_iter export:grep_matcher::Matcher::try_captures_iter
+E crates/matcher/src/lib.rs:820 try_captures_iter_at export:grep_matcher::Matcher::try_captures_iter_at
+E crates/matcher/src/lib.rs:887 captures_at export:grep_matcher::Matcher::captures_at
+E crates/matcher/src/lib.rs:902 replace export:grep_matcher::Matcher::replace
+E crates/matcher/src/lib.rs:926 replace_with_captures export:grep_matcher::Matcher::replace_with_captures
+E crates/matcher/src/lib.rs:948 replace_with_captures_at export:grep_matcher::Matcher::replace_with_captures_at
+E crates/matcher/src/lib.rs:974 is_match export:grep_matcher::Matcher::is_match
+E crates/matcher/src/lib.rs:987 is_match_at export:grep_matcher::Matcher::is_match_at
+E crates/matcher/src/lib.rs:1010 shortest_match export:grep_matcher::Matcher::shortest_match
+E crates/matcher/src/lib.rs:1036 shortest_match_at export:grep_matcher::Matcher::shortest_match_at
+E crates/matcher/src/lib.rs:1065 non_matching_bytes export:grep_matcher::Matcher::non_matching_bytes
+E crates/matcher/src/lib.rs:1082 line_terminator export:grep_matcher::Matcher::line_terminator
+E crates/matcher/src/lib.rs:1125 find_candidate_line export:grep_matcher::Matcher::find_candidate_line
+E crates/matcher/tests/test_matcher.rs:21 find test:integration::test_matcher::find
+E crates/matcher/tests/test_matcher.rs:27 find_iter test:integration::test_matcher::find_iter
+E crates/matcher/tests/test_matcher.rs:50 try_find_iter test:integration::test_matcher::try_find_iter
+E crates/matcher/tests/test_matcher.rs:72 shortest_match test:integration::test_matcher::shortest_match
+E crates/matcher/tests/test_matcher.rs:82 captures test:integration::test_matcher::captures
+E crates/matcher/tests/test_matcher.rs:97 captures_iter test:integration::test_matcher::captures_iter
+E crates/matcher/tests/test_matcher.rs:128 try_captures_iter test:integration::test_matcher::try_captures_iter
+E crates/matcher/tests/test_matcher.rs:156 no_captures test:integration::test_matcher::no_captures
+E crates/matcher/tests/test_matcher.rs:177 replace test:integration::test_matcher::replace
+E crates/matcher/tests/test_matcher.rs:200 replace_with_captures test:integration::test_matcher::replace_with_captures
+E crates/pcre2/src/error.rs:17 kind export:grep_pcre2::Error::kind
+E crates/pcre2/src/error.rs:35 description trait-impl:Error::description for Error
+E crates/pcre2/src/error.rs:43 fmt trait-impl:Display::fmt for Error
+E crates/pcre2/src/matcher.rs:22 new export:grep_pcre2::RegexMatcherBuilder::new
+E crates/pcre2/src/matcher.rs:37 build export:grep_pcre2::RegexMatcherBuilder::build
+E crates/pcre2/src/matcher.rs:45 build_many export:grep_pcre2::RegexMatcherBuilder::build_many
+E crates/pcre2/src/matcher.rs:94 caseless export:grep_pcre2::RegexMatcherBuilder::caseless
+E crates/pcre2/src/matcher.rs:115 case_smart export:grep_pcre2::RegexMatcherBuilder::case_smart
+E crates/pcre2/src/matcher.rs:127 dotall export:grep_pcre2::RegexMatcherBuilder::dotall
+E crates/pcre2/src/matcher.rs:135 extended export:grep_pcre2::RegexMatcherBuilder::extended
+E crates/pcre2/src/matcher.rs:148 multi_line export:grep_pcre2::RegexMatcherBuilder::multi_line
+E crates/pcre2/src/matcher.rs:160 crlf export:grep_pcre2::RegexMatcherBuilder::crlf
+E crates/pcre2/src/matcher.rs:176 word export:grep_pcre2::RegexMatcherBuilder::word
+E crates/pcre2/src/matcher.rs:184 fixed_strings export:grep_pcre2::RegexMatcherBuilder::fixed_strings
+E crates/pcre2/src/matcher.rs:191 whole_line export:grep_pcre2::RegexMatcherBuilder::whole_line
+E crates/pcre2/src/matcher.rs:205 ucp export:grep_pcre2::RegexMatcherBuilder::ucp
+E crates/pcre2/src/matcher.rs:225 utf export:grep_pcre2::RegexMatcherBuilder::utf
+E crates/pcre2/src/matcher.rs:245 disable_utf_check export:grep_pcre2::RegexMatcherBuilder::disable_utf_check
+E crates/pcre2/src/matcher.rs:258 jit export:grep_pcre2::RegexMatcherBuilder::jit
+E crates/pcre2/src/matcher.rs:273 jit_if_available export:grep_pcre2::RegexMatcherBuilder::jit_if_available
+E crates/pcre2/src/matcher.rs:291 max_jit_stack_size export:grep_pcre2::RegexMatcherBuilder::max_jit_stack_size
+E crates/pcre2/src/matcher.rs:310 new export:grep_pcre2::RegexMatcher::new
+E crates/pcre2/src/matcher.rs:443 word test:grep_pcre2::matcher::tests::word
+E crates/pcre2/src/matcher.rs:455 line_terminator_crlf test:grep_pcre2::matcher::tests::line_terminator_crlf
+E crates/pcre2/src/matcher.rs:481 case_smart test:grep_pcre2::matcher::tests::case_smart
+E crates/pcre2/src/matcher.rs:493 candidate_lines test:grep_pcre2::matcher::tests::candidate_lines
+E crates/printer/src/color.rs:10 default_color_specs export:grep_printer::default_color_specs
+E crates/printer/src/color.rs:49 fmt trait-impl:Display::fmt for ColorError
+E crates/printer/src/color.rs:162 to_color_spec export:grep_printer::UserColorSpec::to_color_spec
+E crates/printer/src/color.rs:213 new export:grep_printer::ColorSpecs::new
+E crates/printer/src/color.rs:232 default_with_color export:grep_printer::ColorSpecs::default_with_color
+E crates/printer/src/color.rs:237 path export:grep_printer::ColorSpecs::path
+E crates/printer/src/color.rs:242 line export:grep_printer::ColorSpecs::line
+E crates/printer/src/color.rs:247 column export:grep_printer::ColorSpecs::column
+E crates/printer/src/color.rs:252 matched export:grep_printer::ColorSpecs::matched
+E crates/printer/src/color.rs:258 highlight export:grep_printer::ColorSpecs::highlight
+E crates/printer/src/color.rs:314 from_str trait-impl:FromStr::from_str for UserColorSpec
+E crates/printer/src/color.rs:354 from_str trait-impl:FromStr::from_str for OutType
+E crates/printer/src/color.rs:369 from_str trait-impl:FromStr::from_str for SpecType
+E crates/printer/src/color.rs:383 from_str trait-impl:FromStr::from_str for Style
+E crates/printer/src/counter.rs:55 write trait-impl:Write::write for CounterWriter
+E crates/printer/src/counter.rs:62 flush trait-impl:Write::flush for CounterWriter
+E crates/printer/src/hyperlink/mod.rs:35 new export:grep_printer::HyperlinkConfig::new
+E crates/printer/src/hyperlink/mod.rs:78 empty export:grep_printer::HyperlinkFormat::empty
+E crates/printer/src/hyperlink/mod.rs:83 is_empty export:grep_printer::HyperlinkFormat::is_empty
+E crates/printer/src/hyperlink/mod.rs:89 into_config export:grep_printer::HyperlinkFormat::into_config
+E crates/printer/src/hyperlink/mod.rs:102 from_str trait-impl:FromStr::from_str for HyperlinkFormat
+E crates/printer/src/hyperlink/mod.rs:178 fmt trait-impl:Display::fmt for HyperlinkFormat
+E crates/printer/src/hyperlink/mod.rs:200 name export:grep_printer::HyperlinkAlias::name
+E crates/printer/src/hyperlink/mod.rs:205 description export:grep_printer::HyperlinkAlias::description
+E crates/printer/src/hyperlink/mod.rs:223 display_priority export:grep_printer::HyperlinkAlias::display_priority
+E crates/printer/src/hyperlink/mod.rs:258 new export:grep_printer::HyperlinkEnvironment::new
+E crates/printer/src/hyperlink/mod.rs:267 host export:grep_printer::HyperlinkEnvironment::host
+E crates/printer/src/hyperlink/mod.rs:275 wsl_prefix export:grep_printer::HyperlinkEnvironment::wsl_prefix
+E crates/printer/src/hyperlink/mod.rs:314 fmt trait-impl:Display::fmt for HyperlinkFormatError
+E crates/printer/src/hyperlink/mod.rs:563 fmt trait-impl:Display::fmt for Part
+E crates/printer/src/hyperlink/mod.rs:964 hyperlink_aliases export:grep_printer::hyperlink_aliases
+E crates/printer/src/hyperlink/mod.rs:975 build_format test:grep_printer::hyperlink::tests::build_format
+E crates/printer/src/hyperlink/mod.rs:991 build_empty_format test:grep_printer::hyperlink::tests::build_empty_format
+E crates/printer/src/hyperlink/mod.rs:1000 handle_alias test:grep_printer::hyperlink::tests::handle_alias
+E crates/printer/src/hyperlink/mod.rs:1007 parse_format test:grep_printer::hyperlink::tests::parse_format
+E crates/printer/src/hyperlink/mod.rs:1024 parse_valid test:grep_printer::hyperlink::tests::parse_valid
+E crates/printer/src/hyperlink/mod.rs:1046 parse_invalid test:grep_printer::hyperlink::tests::parse_invalid
+E crates/printer/src/hyperlink/mod.rs:1143 encode_invalid_utf8 test:grep_printer::hyperlink::tests::encode_invalid_utf8
+E crates/printer/src/hyperlink/mod.rs:1154 encode_c1 test:grep_printer::hyperlink::tests::encode_c1
+E crates/printer/src/hyperlink/mod.rs:1165 aliases_are_sorted test:grep_printer::hyperlink::tests::aliases_are_sorted
+E crates/printer/src/hyperlink/mod.rs:1181 alias_names_are_reasonable test:grep_printer::hyperlink::tests::alias_names_are_reasonable
+E crates/printer/src/hyperlink/mod.rs:1196 aliases_are_valid_formats test:grep_printer::hyperlink::tests::aliases_are_valid_formats
+E crates/printer/src/json.rs:32 default trait-impl:Default::default for Config
+E crates/printer/src/json.rs:60 new export:grep_printer::JSONBuilder::new
+E crates/printer/src/json.rs:65 build export:grep_printer::JSONBuilder::build
+E crates/printer/src/json.rs:79 pretty export:grep_printer::JSONBuilder::pretty
+E crates/printer/src/json.rs:91 always_begin_end export:grep_printer::JSONBuilder::always_begin_end
+E crates/printer/src/json.rs:106 replacement export:grep_printer::JSONBuilder::replacement
+E crates/printer/src/json.rs:497 new export:grep_printer::JSON::new
+E crates/printer/src/json.rs:505 sink export:grep_printer::JSON::sink
+E crates/printer/src/json.rs:526 sink_with_path export:grep_printer::JSON::sink_with_path
+E crates/printer/src/json.rs:566 has_written export:grep_printer::JSON::has_written
+E crates/printer/src/json.rs:571 get_mut export:grep_printer::JSON::get_mut
+E crates/printer/src/json.rs:577 into_inner export:grep_printer::JSON::into_inner
+E crates/printer/src/json.rs:614 has_match export:grep_printer::JSONSink::has_match
+E crates/printer/src/json.rs:621 match_count export:grep_printer::JSONSink::match_count
+E crates/printer/src/json.rs:635 binary_byte_offset export:grep_printer::JSONSink::binary_byte_offset
+E crates/printer/src/json.rs:641 stats export:grep_printer::JSONSink::stats
+E crates/printer/src/json.rs:963 binary_detection test:grep_printer::json::tests::binary_detection
+E crates/printer/src/json.rs:991 max_matches test:grep_printer::json::tests::max_matches
+E crates/printer/src/json.rs:1005 max_matches_after_context test:grep_printer::json::tests::max_matches_after_context
+E crates/printer/src/json.rs:1037 no_match test:grep_printer::json::tests::no_match
+E crates/printer/src/json.rs:1050 always_begin_end_no_match test:grep_printer::json::tests::always_begin_end_no_match
+E crates/printer/src/json.rs:1065 missing_crlf test:grep_printer::json::tests::missing_crlf
+E crates/printer/src/jsont.rs:284 base64_basic test:grep_printer::jsont::tests::base64_basic
+E crates/printer/src/path.rs:22 default trait-impl:Default::default for Config
+E crates/printer/src/path.rs:41 new export:grep_printer::PathPrinterBuilder::new
+E crates/printer/src/path.rs:47 build export:grep_printer::PathPrinterBuilder::build
+E crates/printer/src/path.rs:72 color_specs export:grep_printer::PathPrinterBuilder::color_specs
+E crates/printer/src/path.rs:91 hyperlink export:grep_printer::PathPrinterBuilder::hyperlink
+E crates/printer/src/path.rs:110 separator export:grep_printer::PathPrinterBuilder::separator
+E crates/printer/src/path.rs:116 escape export:grep_printer::PathPrinterBuilder::escape
+E crates/printer/src/path.rs:127 terminator export:grep_printer::PathPrinterBuilder::terminator
+E crates/printer/src/path.rs:158 write export:grep_printer::PathPrinter::write
+E crates/printer/src/standard.rs:61 default trait-impl:Default::default for Config
+E crates/printer/src/standard.rs:107 new export:grep_printer::StandardBuilder::new
+E crates/printer/src/standard.rs:129 build export:grep_printer::StandardBuilder::build
+E crates/printer/src/standard.rs:142 build_no_color export:grep_printer::StandardBuilder::build_no_color
+E crates/printer/src/standard.rs:166 color_specs export:grep_printer::StandardBuilder::color_specs
+E crates/printer/src/standard.rs:182 hyperlink export:grep_printer::StandardBuilder::hyperlink
+E crates/printer/src/standard.rs:205 stats export:grep_printer::StandardBuilder::stats
+E crates/printer/src/standard.rs:220 heading export:grep_printer::StandardBuilder::heading
+E crates/printer/src/standard.rs:231 path export:grep_printer::StandardBuilder::path
+E crates/printer/src/standard.rs:240 only_matching export:grep_printer::StandardBuilder::only_matching
+E crates/printer/src/standard.rs:262 per_match export:grep_printer::StandardBuilder::per_match
+E crates/printer/src/standard.rs:277 per_match_one_line export:grep_printer::StandardBuilder::per_match_one_line
+E crates/printer/src/standard.rs:292 replacement export:grep_printer::StandardBuilder::replacement
+E crates/printer/src/standard.rs:308 max_columns export:grep_printer::StandardBuilder::max_columns
+E crates/printer/src/standard.rs:323 max_columns_preview export:grep_printer::StandardBuilder::max_columns_preview
+E crates/printer/src/standard.rs:337 column export:grep_printer::StandardBuilder::column
+E crates/printer/src/standard.rs:349 byte_offset export:grep_printer::StandardBuilder::byte_offset
+E crates/printer/src/standard.rs:358 trim_ascii export:grep_printer::StandardBuilder::trim_ascii
+E crates/printer/src/standard.rs:376 separator_search export:grep_printer::StandardBuilder::separator_search
+E crates/printer/src/standard.rs:393 separator_context export:grep_printer::StandardBuilder::separator_context
+E crates/printer/src/standard.rs:409 separator_field_match export:grep_printer::StandardBuilder::separator_field_match
+E crates/printer/src/standard.rs:425 separator_field_context export:grep_printer::StandardBuilder::separator_field_context
+E crates/printer/src/standard.rs:446 separator_path export:grep_printer::StandardBuilder::separator_path
+E crates/printer/src/standard.rs:452 escape_path export:grep_printer::StandardBuilder::escape_path
+E crates/printer/src/standard.rs:465 path_terminator export:grep_printer::StandardBuilder::path_terminator
+E crates/printer/src/standard.rs:502 new export:grep_printer::Standard::new
+E crates/printer/src/standard.rs:513 new_no_color export:grep_printer::Standard::new_no_color
+E crates/printer/src/standard.rs:523 sink export:grep_printer::Standard::sink
+E crates/printer/src/standard.rs:549 sink_with_path export:grep_printer::Standard::sink_with_path
+E crates/printer/src/standard.rs:609 has_written export:grep_printer::Standard::has_written
+E crates/printer/src/standard.rs:614 get_mut export:grep_printer::Standard::get_mut
+E crates/printer/src/standard.rs:620 into_inner export:grep_printer::Standard::into_inner
+E crates/printer/src/standard.rs:667 has_match export:grep_printer::StandardSink::has_match
+E crates/printer/src/standard.rs:678 match_count export:grep_printer::StandardSink::match_count
+E crates/printer/src/standard.rs:692 binary_byte_offset export:grep_printer::StandardSink::binary_byte_offset
+E crates/printer/src/standard.rs:701 stats export:grep_printer::StandardSink::stats
+E crates/printer/src/standard.rs:1810 reports_match test:grep_printer::standard::tests::reports_match
+E crates/printer/src/standard.rs:1833 reports_binary test:grep_printer::standard::tests::reports_binary
+E crates/printer/src/standard.rs:1859 reports_stats test:grep_printer::standard::tests::reports_stats
+E crates/printer/src/standard.rs:1886 reports_stats_multiple test:grep_printer::standard::tests::reports_stats_multiple
+E crates/printer/src/standard.rs:1923 context_break test:grep_printer::standard::tests::context_break
+E crates/printer/src/standard.rs:1953 context_break_multiple_no_heading test:grep_printer::standard::tests::context_break_multiple_no_heading
+E crates/printer/src/standard.rs:2003 context_break_multiple_heading test:grep_printer::standard::tests::context_break_multiple_heading
+E crates/printer/src/standard.rs:2054 path test:grep_printer::standard::tests::path
+E crates/printer/src/standard.rs:2077 separator_field test:grep_printer::standard::tests::separator_field
+E crates/printer/src/standard.rs:2108 separator_path test:grep_printer::standard::tests::separator_path
+E crates/printer/src/standard.rs:2132 path_terminator test:grep_printer::standard::tests::path_terminator
+E crates/printer/src/standard.rs:2156 heading test:grep_printer::standard::tests::heading
+E crates/printer/src/standard.rs:2180 no_heading test:grep_printer::standard::tests::no_heading
+E crates/printer/src/standard.rs:2203 no_heading_multiple test:grep_printer::standard::tests::no_heading_multiple
+E crates/printer/src/standard.rs:2239 heading_multiple test:grep_printer::standard::tests::heading_multiple
+E crates/printer/src/standard.rs:2277 trim_ascii test:grep_printer::standard::tests::trim_ascii
+E crates/printer/src/standard.rs:2300 trim_ascii_multi_line test:grep_printer::standard::tests::trim_ascii_multi_line
+E crates/printer/src/standard.rs:2325 trim_ascii_with_line_term test:grep_printer::standard::tests::trim_ascii_with_line_term
+E crates/printer/src/standard.rs:2350 line_number test:grep_printer::standard::tests::line_number
+E crates/printer/src/standard.rs:2372 line_number_multi_line test:grep_printer::standard::tests::line_number_multi_line
+E crates/printer/src/standard.rs:2398 column_number test:grep_printer::standard::tests::column_number
+E crates/printer/src/standard.rs:2421 column_number_multi_line test:grep_printer::standard::tests::column_number_multi_line
+E crates/printer/src/standard.rs:2448 byte_offset test:grep_printer::standard::tests::byte_offset
+E crates/printer/src/standard.rs:2472 byte_offset_multi_line test:grep_printer::standard::tests::byte_offset_multi_line
+E crates/printer/src/standard.rs:2500 max_columns test:grep_printer::standard::tests::max_columns
+E crates/printer/src/standard.rs:2524 max_columns_preview test:grep_printer::standard::tests::max_columns_preview
+E crates/printer/src/standard.rs:2549 max_columns_with_count test:grep_printer::standard::tests::max_columns_with_count
+E crates/printer/src/standard.rs:2574 max_columns_with_count_preview_no_match test:grep_printer::standard::tests::max_columns_with_count_preview_no_match
+E crates/printer/src/standard.rs:2600 max_columns_with_count_preview_one_match test:grep_printer::standard::tests::max_columns_with_count_preview_one_match
+E crates/printer/src/standard.rs:2626 max_columns_with_count_preview_two_matches test:grep_printer::standard::tests::max_columns_with_count_preview_two_matches
+E crates/printer/src/standard.rs:2653 max_columns_multi_line test:grep_printer::standard::tests::max_columns_multi_line
+E crates/printer/src/standard.rs:2678 max_columns_multi_line_preview test:grep_printer::standard::tests::max_columns_multi_line_preview
+E crates/printer/src/standard.rs:2708 max_matches test:grep_printer::standard::tests::max_matches
+E crates/printer/src/standard.rs:2730 max_matches_context test:grep_printer::standard::tests::max_matches_context
+E crates/printer/src/standard.rs:2829 max_matches_context_invert test:grep_printer::standard::tests::max_matches_context_invert
+E crates/printer/src/standard.rs:2934 max_matches_multi_line1 test:grep_printer::standard::tests::max_matches_multi_line1
+E crates/printer/src/standard.rs:2957 max_matches_multi_line2 test:grep_printer::standard::tests::max_matches_multi_line2
+E crates/printer/src/standard.rs:2982 max_matches_multi_line3 test:grep_printer::standard::tests::max_matches_multi_line3
+E crates/printer/src/standard.rs:3006 max_matches_multi_line4 test:grep_printer::standard::tests::max_matches_multi_line4
+E crates/printer/src/standard.rs:3031 only_matching test:grep_printer::standard::tests::only_matching
+E crates/printer/src/standard.rs:3057 only_matching_multi_line1 test:grep_printer::standard::tests::only_matching_multi_line1
+E crates/printer/src/standard.rs:3085 only_matching_multi_line2 test:grep_printer::standard::tests::only_matching_multi_line2
+E crates/printer/src/standard.rs:3114 only_matching_max_columns test:grep_printer::standard::tests::only_matching_max_columns
+E crates/printer/src/standard.rs:3141 only_matching_max_columns_preview test:grep_printer::standard::tests::only_matching_max_columns_preview
+E crates/printer/src/standard.rs:3169 only_matching_max_columns_multi_line1 test:grep_printer::standard::tests::only_matching_max_columns_multi_line1
+E crates/printer/src/standard.rs:3202 only_matching_max_columns_preview_multi_line1 test:grep_printer::standard::tests::only_matching_max_columns_preview_multi_line1
+E crates/printer/src/standard.rs:3236 only_matching_max_columns_multi_line2 test:grep_printer::standard::tests::only_matching_max_columns_multi_line2
+E crates/printer/src/standard.rs:3266 only_matching_max_columns_preview_multi_line2 test:grep_printer::standard::tests::only_matching_max_columns_preview_multi_line2
+E crates/printer/src/standard.rs:3297 per_match test:grep_printer::standard::tests::per_match
+E crates/printer/src/standard.rs:3323 per_match_multi_line1 test:grep_printer::standard::tests::per_match_multi_line1
+E crates/printer/src/standard.rs:3351 per_match_multi_line2 test:grep_printer::standard::tests::per_match_multi_line2
+E crates/printer/src/standard.rs:3380 per_match_multi_line3 test:grep_printer::standard::tests::per_match_multi_line3
+E crates/printer/src/standard.rs:3409 per_match_multi_line1_only_first_line test:grep_printer::standard::tests::per_match_multi_line1_only_first_line
+E crates/printer/src/standard.rs:3438 per_match_multi_line2_only_first_line test:grep_printer::standard::tests::per_match_multi_line2_only_first_line
+E crates/printer/src/standard.rs:3466 per_match_multi_line3_only_first_line test:grep_printer::standard::tests::per_match_multi_line3_only_first_line
+E crates/printer/src/standard.rs:3494 replacement_passthru test:grep_printer::standard::tests::replacement_passthru
+E crates/printer/src/standard.rs:3523 replacement test:grep_printer::standard::tests::replacement
+E crates/printer/src/standard.rs:3552 replacement_multi_line test:grep_printer::standard::tests::replacement_multi_line
+E crates/printer/src/standard.rs:3574 replacement_multi_line_diff_line_term test:grep_printer::standard::tests::replacement_multi_line_diff_line_term
+E crates/printer/src/standard.rs:3600 replacement_multi_line_combine_lines test:grep_printer::standard::tests::replacement_multi_line_combine_lines
+E crates/printer/src/standard.rs:3622 replacement_max_columns test:grep_printer::standard::tests::replacement_max_columns
+E crates/printer/src/standard.rs:3648 replacement_max_columns_preview1 test:grep_printer::standard::tests::replacement_max_columns_preview1
+E crates/printer/src/standard.rs:3675 replacement_max_columns_preview2 test:grep_printer::standard::tests::replacement_max_columns_preview2
+E crates/printer/src/standard.rs:3702 replacement_only_matching test:grep_printer::standard::tests::replacement_only_matching
+E crates/printer/src/standard.rs:3729 replacement_per_match test:grep_printer::standard::tests::replacement_per_match
+E crates/printer/src/standard.rs:3756 invert test:grep_printer::standard::tests::invert
+E crates/printer/src/standard.rs:3781 invert_multi_line test:grep_printer::standard::tests::invert_multi_line
+E crates/printer/src/standard.rs:3807 invert_context test:grep_printer::standard::tests::invert_context
+E crates/printer/src/standard.rs:3836 invert_context_multi_line test:grep_printer::standard::tests::invert_context_multi_line
+E crates/printer/src/standard.rs:3866 invert_context_only_matching test:grep_printer::standard::tests::invert_context_only_matching
+E crates/printer/src/standard.rs:3897 invert_context_only_matching_multi_line test:grep_printer::standard::tests::invert_context_only_matching_multi_line
+E crates/printer/src/standard.rs:3929 regression_search_empty_with_crlf test:grep_printer::standard::tests::regression_search_empty_with_crlf
+E crates/printer/src/standard.rs:3946 regression_after_context_with_match test:grep_printer::standard::tests::regression_after_context_with_match
+E crates/printer/src/standard.rs:3981 regression_crlf_preserve test:grep_printer::standard::tests::regression_crlf_preserve
+E crates/printer/src/stats.rs:27 new export:grep_printer::Stats::new
+E crates/printer/src/stats.rs:32 elapsed export:grep_printer::Stats::elapsed
+E crates/printer/src/stats.rs:37 searches export:grep_printer::Stats::searches
+E crates/printer/src/stats.rs:42 searches_with_match export:grep_printer::Stats::searches_with_match
+E crates/printer/src/stats.rs:47 bytes_searched export:grep_printer::Stats::bytes_searched
+E crates/printer/src/stats.rs:52 bytes_printed export:grep_printer::Stats::bytes_printed
+E crates/printer/src/stats.rs:60 matched_lines export:grep_printer::Stats::matched_lines
+E crates/printer/src/stats.rs:67 matches export:grep_printer::Stats::matches
+E crates/printer/src/stats.rs:72 add_elapsed export:grep_printer::Stats::add_elapsed
+E crates/printer/src/stats.rs:77 add_searches export:grep_printer::Stats::add_searches
+E crates/printer/src/stats.rs:82 add_searches_with_match export:grep_printer::Stats::add_searches_with_match
+E crates/printer/src/stats.rs:87 add_bytes_searched export:grep_printer::Stats::add_bytes_searched
+E crates/printer/src/stats.rs:92 add_bytes_printed export:grep_printer::Stats::add_bytes_printed
+E crates/printer/src/stats.rs:97 add_matched_lines export:grep_printer::Stats::add_matched_lines
+E crates/printer/src/stats.rs:102 add_matches export:grep_printer::Stats::add_matches
+E crates/printer/src/stats.rs:110 add trait-impl:Add::add for Stats
+E crates/printer/src/stats.rs:118 add trait-impl:Add::add for Stats
+E crates/printer/src/stats.rs:133 add_assign trait-impl:AddAssign::add_assign for Stats
+E crates/printer/src/stats.rs:139 add_assign trait-impl:AddAssign::add_assign for Stats
+E crates/printer/src/summary.rs:43 default trait-impl:Default::default for Config
+E crates/printer/src/summary.rs:155 new export:grep_printer::SummaryBuilder::new
+E crates/printer/src/summary.rs:177 build export:grep_printer::SummaryBuilder::build
+E crates/printer/src/summary.rs:189 build_no_color export:grep_printer::SummaryBuilder::build_no_color
+E crates/printer/src/summary.rs:198 kind export:grep_printer::SummaryBuilder::kind
+E crates/printer/src/summary.rs:222 color_specs export:grep_printer::SummaryBuilder::color_specs
+E crates/printer/src/summary.rs:238 hyperlink export:grep_printer::SummaryBuilder::hyperlink
+E crates/printer/src/summary.rs:266 stats export:grep_printer::SummaryBuilder::stats
+E crates/printer/src/summary.rs:280 path export:grep_printer::SummaryBuilder::path
+E crates/printer/src/summary.rs:292 exclude_zero export:grep_printer::SummaryBuilder::exclude_zero
+E crates/printer/src/summary.rs:301 separator_field export:grep_printer::SummaryBuilder::separator_field
+E crates/printer/src/summary.rs:317 separator_path export:grep_printer::SummaryBuilder::separator_path
+E crates/printer/src/summary.rs:323 escape_path export:grep_printer::SummaryBuilder::escape_path
+E crates/printer/src/summary.rs:335 path_terminator export:grep_printer::SummaryBuilder::path_terminator
+E crates/printer/src/summary.rs:372 new export:grep_printer::Summary::new
+E crates/printer/src/summary.rs:385 new_no_color export:grep_printer::Summary::new_no_color
+E crates/printer/src/summary.rs:398 sink export:grep_printer::Summary::sink
+E crates/printer/src/summary.rs:425 sink_with_path export:grep_printer::Summary::sink_with_path
+E crates/printer/src/summary.rs:463 has_written export:grep_printer::Summary::has_written
+E crates/printer/src/summary.rs:468 get_mut export:grep_printer::Summary::get_mut
+E crates/printer/src/summary.rs:474 into_inner export:grep_printer::Summary::into_inner
+E crates/printer/src/summary.rs:510 has_match export:grep_printer::SummarySink::has_match
+E crates/printer/src/summary.rs:529 binary_byte_offset export:grep_printer::SummarySink::binary_byte_offset
+E crates/printer/src/summary.rs:538 stats export:grep_printer::SummarySink::stats
+E crates/printer/src/summary.rs:822 path_with_match_error test:grep_printer::summary::tests::path_with_match_error
+E crates/printer/src/summary.rs:836 path_without_match_error test:grep_printer::summary::tests::path_without_match_error
+E crates/printer/src/summary.rs:850 count_no_path test:grep_printer::summary::tests::count_no_path
+E crates/printer/src/summary.rs:865 count_no_path_even_with_path test:grep_printer::summary::tests::count_no_path_even_with_path
+E crates/printer/src/summary.rs:885 count_path test:grep_printer::summary::tests::count_path
+E crates/printer/src/summary.rs:904 count_path_with_zero test:grep_printer::summary::tests::count_path_with_zero
+E crates/printer/src/summary.rs:924 count_path_without_zero test:grep_printer::summary::tests::count_path_without_zero
+E crates/printer/src/summary.rs:944 count_path_field_separator test:grep_printer::summary::tests::count_path_field_separator
+E crates/printer/src/summary.rs:964 count_path_terminator test:grep_printer::summary::tests::count_path_terminator
+E crates/printer/src/summary.rs:984 count_path_separator test:grep_printer::summary::tests::count_path_separator
+E crates/printer/src/summary.rs:1004 count_max_matches test:grep_printer::summary::tests::count_max_matches
+E crates/printer/src/summary.rs:1020 count_matches test:grep_printer::summary::tests::count_matches
+E crates/printer/src/summary.rs:1039 path_with_match_found test:grep_printer::summary::tests::path_with_match_found
+E crates/printer/src/summary.rs:1058 path_with_match_not_found test:grep_printer::summary::tests::path_with_match_not_found
+E crates/printer/src/summary.rs:1077 path_without_match_found test:grep_printer::summary::tests::path_without_match_found
+E crates/printer/src/summary.rs:1096 path_without_match_not_found test:grep_printer::summary::tests::path_without_match_not_found
+E crates/printer/src/summary.rs:1115 quiet test:grep_printer::summary::tests::quiet
+E crates/printer/src/summary.rs:1137 quiet_with_stats test:grep_printer::summary::tests::quiet_with_stats
+E crates/printer/src/util.rs:28 fmt trait-impl:Debug::fmt for Replacer
+E crates/printer/src/util.rs:386 replace_controls export:grep_printer::replace_controls
+E crates/printer/src/util.rs:412 fmt trait-impl:Display::fmt for NiceDuration
+E crates/printer/src/util.rs:648 custom_decimal_format test:grep_printer::util::tests::custom_decimal_format
+E crates/printer/src/util.rs:662 escape_path test:grep_printer::util::tests::escape_path
+E crates/regex/src/ast.rs:155 various test:grep_regex::ast::tests::various
+E crates/regex/src/ban.rs:67 various test:grep_regex::ban::tests::various
+E crates/regex/src/config.rs:46 default trait-impl:Default::default for Config
+E crates/regex/src/error.rs:34 kind export:grep_regex::Error::kind
+E crates/regex/src/error.rs:70 fmt trait-impl:Display::fmt for Error
+E crates/regex/src/literal.rs:628 from_iter trait-impl:FromIterator::from_iter for TSeq
+E crates/regex/src/literal.rs:681 various test:grep_regex::literal::tests::various
+E crates/regex/src/literal.rs:700 heuristics test:grep_regex::literal::tests::heuristics
+E crates/regex/src/literal.rs:715 literal test:grep_regex::literal::tests::literal
+E crates/regex/src/literal.rs:743 class test:grep_regex::literal::tests::class
+E crates/regex/src/literal.rs:751 look test:grep_regex::literal::tests::look
+E crates/regex/src/literal.rs:783 repetition test:grep_regex::literal::tests::repetition
+E crates/regex/src/literal.rs:843 concat test:grep_regex::literal::tests::concat
+E crates/regex/src/literal.rs:852 alternation test:grep_regex::literal::tests::alternation
+E crates/regex/src/literal.rs:888 impossible test:grep_regex::literal::tests::impossible
+E crates/regex/src/literal.rs:928 anything test:grep_regex::literal::tests::anything
+E crates/regex/src/literal.rs:951 empty test:grep_regex::literal::tests::empty
+E crates/regex/src/literal.rs:964 crazy_repeats test:grep_regex::literal::tests::crazy_repeats
+E crates/regex/src/literal.rs:982 optimize test:grep_regex::literal::tests::optimize
+E crates/regex/src/literal.rs:1012 case_insensitive_alternation test:grep_regex::literal::tests::case_insensitive_alternation
+E crates/regex/src/matcher.rs:29 default trait-impl:Default::default for RegexMatcherBuilder
+E crates/regex/src/matcher.rs:36 new export:grep_regex::RegexMatcherBuilder::new
+E crates/regex/src/matcher.rs:45 build export:grep_regex::RegexMatcherBuilder::build
+E crates/regex/src/matcher.rs:53 build_many export:grep_regex::RegexMatcherBuilder::build_many
+E crates/regex/src/matcher.rs:92 build_literals export:grep_regex::RegexMatcherBuilder::build_literals
+E crates/regex/src/matcher.rs:103 case_insensitive export:grep_regex::RegexMatcherBuilder::case_insensitive
+E crates/regex/src/matcher.rs:120 case_smart export:grep_regex::RegexMatcherBuilder::case_smart
+E crates/regex/src/matcher.rs:131 multi_line export:grep_regex::RegexMatcherBuilder::multi_line
+E crates/regex/src/matcher.rs:143 dot_matches_new_line export:grep_regex::RegexMatcherBuilder::dot_matches_new_line
+E crates/regex/src/matcher.rs:157 swap_greed export:grep_regex::RegexMatcherBuilder::swap_greed
+E crates/regex/src/matcher.rs:167 ignore_whitespace export:grep_regex::RegexMatcherBuilder::ignore_whitespace
+E crates/regex/src/matcher.rs:179 unicode export:grep_regex::RegexMatcherBuilder::unicode
+E crates/regex/src/matcher.rs:199 octal export:grep_regex::RegexMatcherBuilder::octal
+E crates/regex/src/matcher.rs:209 size_limit export:grep_regex::RegexMatcherBuilder::size_limit
+E crates/regex/src/matcher.rs:223 dfa_size_limit export:grep_regex::RegexMatcherBuilder::dfa_size_limit
+E crates/regex/src/matcher.rs:256 nest_limit export:grep_regex::RegexMatcherBuilder::nest_limit
+E crates/regex/src/matcher.rs:281 line_terminator export:grep_regex::RegexMatcherBuilder::line_terminator
+E crates/regex/src/matcher.rs:300 ban_byte export:grep_regex::RegexMatcherBuilder::ban_byte
+E crates/regex/src/matcher.rs:322 crlf export:grep_regex::RegexMatcherBuilder::crlf
+E crates/regex/src/matcher.rs:343 word export:grep_regex::RegexMatcherBuilder::word
+E crates/regex/src/matcher.rs:351 fixed_strings export:grep_regex::RegexMatcherBuilder::fixed_strings
+E crates/regex/src/matcher.rs:358 whole_line export:grep_regex::RegexMatcherBuilder::whole_line
+E crates/regex/src/matcher.rs:385 new export:grep_regex::RegexMatcher::new
+E crates/regex/src/matcher.rs:401 new_line_matcher export:grep_regex::RegexMatcher::new_line_matcher
+E crates/regex/src/matcher.rs:560 word test:grep_regex::matcher::tests::word
+E crates/regex/src/matcher.rs:573 line_terminator test:grep_regex::matcher::tests::line_terminator
+E crates/regex/src/matcher.rs:589 line_terminator_error test:grep_regex::matcher::tests::line_terminator_error
+E crates/regex/src/matcher.rs:600 line_terminator_crlf test:grep_regex::matcher::tests::line_terminator_crlf
+E crates/regex/src/matcher.rs:627 line_terminator_nul test:grep_regex::matcher::tests::line_terminator_nul
+E crates/regex/src/matcher.rs:648 case_smart test:grep_regex::matcher::tests::case_smart
+E crates/regex/src/matcher.rs:662 candidate_lines test:grep_regex::matcher::tests::candidate_lines
+E crates/regex/src/non_matching.rs:121 dot test:grep_regex::non_matching::tests::dot
+E crates/regex/src/non_matching.rs:141 literal test:grep_regex::non_matching::tests::literal
+E crates/regex/src/non_matching.rs:149 anchor test:grep_regex::non_matching::tests::anchor
+E crates/regex/src/strip.rs:150 various test:grep_regex::strip::tests::various
+E crates/searcher/examples/search-stdin.rs:10 main main:search_stdin main
+E crates/searcher/src/line_buffer.rs:30 default trait-impl:Default::default for BufferAllocation
+E crates/searcher/src/line_buffer.rs:67 default trait-impl:Default::default for BinaryDetection
+E crates/searcher/src/line_buffer.rs:98 default trait-impl:Default::default for Config
+E crates/searcher/src/line_buffer.rs:584 replace test:grep_searcher::line_buffer::tests::replace
+E crates/searcher/src/line_buffer.rs:596 buffer_basics1 test:grep_searcher::line_buffer::tests::buffer_basics1
+E crates/searcher/src/line_buffer.rs:621 buffer_basics2 test:grep_searcher::line_buffer::tests::buffer_basics2
+E crates/searcher/src/line_buffer.rs:636 buffer_basics3 test:grep_searcher::line_buffer::tests::buffer_basics3
+E crates/searcher/src/line_buffer.rs:651 buffer_basics4 test:grep_searcher::line_buffer::tests::buffer_basics4
+E crates/searcher/src/line_buffer.rs:666 buffer_empty test:grep_searcher::line_buffer::tests::buffer_empty
+E crates/searcher/src/line_buffer.rs:677 buffer_zero_capacity test:grep_searcher::line_buffer::tests::buffer_zero_capacity
+E crates/searcher/src/line_buffer.rs:690 buffer_small_capacity test:grep_searcher::line_buffer::tests::buffer_small_capacity
+E crates/searcher/src/line_buffer.rs:706 buffer_limited_capacity1 test:grep_searcher::line_buffer::tests::buffer_limited_capacity1
+E crates/searcher/src/line_buffer.rs:740 buffer_limited_capacity2 test:grep_searcher::line_buffer::tests::buffer_limited_capacity2
+E crates/searcher/src/line_buffer.rs:765 buffer_limited_capacity3 test:grep_searcher::line_buffer::tests::buffer_limited_capacity3
+E crates/searcher/src/line_buffer.rs:778 buffer_binary_none test:grep_searcher::line_buffer::tests::buffer_binary_none
+E crates/searcher/src/line_buffer.rs:795 buffer_binary_quit1 test:grep_searcher::line_buffer::tests::buffer_binary_quit1
+E crates/searcher/src/line_buffer.rs:814 buffer_binary_quit2 test:grep_searcher::line_buffer::tests::buffer_binary_quit2
+E crates/searcher/src/line_buffer.rs:828 buffer_binary_quit3 test:grep_searcher::line_buffer::tests::buffer_binary_quit3
+E crates/searcher/src/line_buffer.rs:847 buffer_binary_quit4 test:grep_searcher::line_buffer::tests::buffer_binary_quit4
+E crates/searcher/src/line_buffer.rs:866 buffer_binary_quit5 test:grep_searcher::line_buffer::tests::buffer_binary_quit5
+E crates/searcher/src/line_buffer.rs:891 buffer_binary_convert1 test:grep_searcher::line_buffer::tests::buffer_binary_convert1
+E crates/searcher/src/line_buffer.rs:910 buffer_binary_convert2 test:grep_searcher::line_buffer::tests::buffer_binary_convert2
+E crates/searcher/src/line_buffer.rs:929 buffer_binary_convert3 test:grep_searcher::line_buffer::tests::buffer_binary_convert3
+E crates/searcher/src/line_buffer.rs:948 buffer_binary_convert4 test:grep_searcher::line_buffer::tests::buffer_binary_convert4
+E crates/searcher/src/lines.rs:25 new export:grep_searcher::LineIter::new
+E crates/searcher/src/lines.rs:34 next trait-impl:Iterator::next for LineIter
+E crates/searcher/src/lines.rs:63 new export:grep_searcher::LineStep::new
+E crates/searcher/src/lines.rs:74 next export:grep_searcher::LineStep::next
+E crates/searcher/src/lines.rs:91 advance_to export:grep_searcher::LineStep::advance_to
+E crates/searcher/src/lines.rs:269 line_count test:grep_searcher::lines::tests::line_count
+E crates/searcher/src/lines.rs:277 line_locate test:grep_searcher::lines::tests::line_locate
+E crates/searcher/src/lines.rs:317 line_locate_weird test:grep_searcher::lines::tests::line_locate_weird
+E crates/searcher/src/lines.rs:338 line_iter test:grep_searcher::lines::tests::line_iter
+E crates/searcher/src/lines.rs:356 line_iter_empty test:grep_searcher::lines::tests::line_iter_empty
+E crates/searcher/src/lines.rs:362 line_step_advance_to test:grep_searcher::lines::tests::line_step_advance_to
+E crates/searcher/src/lines.rs:373 line_step_advance_to_matches_new test:grep_searcher::lines::tests::line_step_advance_to_matches_new
+E crates/searcher/src/lines.rs:402 line_step_advance_to_past_end test:grep_searcher::lines::tests::line_step_advance_to_past_end
+E crates/searcher/src/lines.rs:408 preceding_lines_doc test:grep_searcher::lines::tests::preceding_lines_doc
+E crates/searcher/src/lines.rs:418 preceding_lines_sherlock test:grep_searcher::lines::tests::preceding_lines_sherlock
+E crates/searcher/src/lines.rs:455 preceding_lines_short test:grep_searcher::lines::tests::preceding_lines_short
+E crates/searcher/src/lines.rs:500 preceding_lines_empty1 test:grep_searcher::lines::tests::preceding_lines_empty1
+E crates/searcher/src/lines.rs:520 preceding_lines_empty2 test:grep_searcher::lines::tests::preceding_lines_empty2
+E crates/searcher/src/searcher/glue.rs:388 basic1 test:grep_searcher::searcher::glue::tests::basic1
+E crates/searcher/src/searcher/glue.rs:402 basic2 test:grep_searcher::searcher::glue::tests::basic2
+E crates/searcher/src/searcher/glue.rs:411 basic3 test:grep_searcher::searcher::glue::tests::basic3
+E crates/searcher/src/searcher/glue.rs:428 basic4 test:grep_searcher::searcher::glue::tests::basic4
+E crates/searcher/src/searcher/glue.rs:447 invert1 test:grep_searcher::searcher::glue::tests::invert1
+E crates/searcher/src/searcher/glue.rs:463 line_number1 test:grep_searcher::searcher::glue::tests::line_number1
+E crates/searcher/src/searcher/glue.rs:483 line_number_invert1 test:grep_searcher::searcher::glue::tests::line_number_invert1
+E crates/searcher/src/searcher/glue.rs:506 multi_line_overlap1 test:grep_searcher::searcher::glue::tests::multi_line_overlap1
+E crates/searcher/src/searcher/glue.rs:522 multi_line_overlap2 test:grep_searcher::searcher::glue::tests::multi_line_overlap2
+E crates/searcher/src/searcher/glue.rs:538 empty_line1 test:grep_searcher::searcher::glue::tests::empty_line1
+E crates/searcher/src/searcher/glue.rs:547 empty_line2 test:grep_searcher::searcher::glue::tests::empty_line2
+E crates/searcher/src/searcher/glue.rs:558 empty_line3 test:grep_searcher::searcher::glue::tests::empty_line3
+E crates/searcher/src/searcher/glue.rs:569 empty_line4 test:grep_searcher::searcher::glue::tests::empty_line4
+E crates/searcher/src/searcher/glue.rs:592 empty_line5 test:grep_searcher::searcher::glue::tests::empty_line5
+E crates/searcher/src/searcher/glue.rs:615 empty_line6 test:grep_searcher::searcher::glue::tests::empty_line6
+E crates/searcher/src/searcher/glue.rs:640 big1 test:grep_searcher::searcher::glue::tests::big1
+E crates/searcher/src/searcher/glue.rs:659 big_error_one_line test:grep_searcher::searcher::glue::tests::big_error_one_line
+E crates/searcher/src/searcher/glue.rs:679 big_error_multi_line test:grep_searcher::searcher::glue::tests::big_error_multi_line
+E crates/searcher/src/searcher/glue.rs:700 binary1 test:grep_searcher::searcher::glue::tests::binary1
+E crates/searcher/src/searcher/glue.rs:712 binary2 test:grep_searcher::searcher::glue::tests::binary2
+E crates/searcher/src/searcher/glue.rs:724 binary3 test:grep_searcher::searcher::glue::tests::binary3
+E crates/searcher/src/searcher/glue.rs:759 binary4 test:grep_searcher::searcher::glue::tests::binary4
+E crates/searcher/src/searcher/glue.rs:791 passthru_sherlock1 test:grep_searcher::searcher::glue::tests::passthru_sherlock1
+E crates/searcher/src/searcher/glue.rs:809 passthru_sherlock_invert1 test:grep_searcher::searcher::glue::tests::passthru_sherlock_invert1
+E crates/searcher/src/searcher/glue.rs:828 context_sherlock1 test:grep_searcher::searcher::glue::tests::context_sherlock1
+E crates/searcher/src/searcher/glue.rs:877 context_sherlock_invert1 test:grep_searcher::searcher::glue::tests::context_sherlock_invert1
+E crates/searcher/src/searcher/glue.rs:932 context_sherlock2 test:grep_searcher::searcher::glue::tests::context_sherlock2
+E crates/searcher/src/searcher/glue.rs:981 context_sherlock_invert2 test:grep_searcher::searcher::glue::tests::context_sherlock_invert2
+E crates/searcher/src/searcher/glue.rs:1046 context_sherlock3 test:grep_searcher::searcher::glue::tests::context_sherlock3
+E crates/searcher/src/searcher/glue.rs:1097 context_sherlock4 test:grep_searcher::searcher::glue::tests::context_sherlock4
+E crates/searcher/src/searcher/glue.rs:1149 context_sherlock5 test:grep_searcher::searcher::glue::tests::context_sherlock5
+E crates/searcher/src/searcher/glue.rs:1210 context_sherlock6 test:grep_searcher::searcher::glue::tests::context_sherlock6
+E crates/searcher/src/searcher/glue.rs:1270 context_code1 test:grep_searcher::searcher::glue::tests::context_code1
+E crates/searcher/src/searcher/glue.rs:1345 context_code2 test:grep_searcher::searcher::glue::tests::context_code2
+E crates/searcher/src/searcher/glue.rs:1419 context_code3 test:grep_searcher::searcher::glue::tests::context_code3
+E crates/searcher/src/searcher/glue.rs:1495 scratch test:grep_searcher::searcher::glue::tests::scratch
+E crates/searcher/src/searcher/glue.rs:1534 regression_3593_invert_max_count_after_context test:grep_searcher::searcher::glue::tests::regression_3593_invert_max_count_after_context
+E crates/searcher/src/searcher/glue.rs:1565 regression_3593_invert_max_count_after_context_chunks test:grep_searcher::searcher::glue::tests::regression_3593_invert_max_count_after_context_chunks
+E crates/searcher/src/searcher/glue.rs:1580 read trait-impl:Read::read for ChunkReader
+E crates/searcher/src/searcher/glue.rs:1617 regression_2260 test:grep_searcher::searcher::glue::tests::regression_2260
+E crates/searcher/src/searcher/mmap.rs:22 default trait-impl:Default::default for MmapChoice
+E crates/searcher/src/searcher/mmap.rs:49 auto export:grep_searcher::MmapChoice::auto
+E crates/searcher/src/searcher/mmap.rs:54 never export:grep_searcher::MmapChoice::never
+E crates/searcher/src/searcher/mod.rs:62 none export:grep_searcher::BinaryDetection::none
+E crates/searcher/src/searcher/mod.rs:79 quit export:grep_searcher::BinaryDetection::quit
+E crates/searcher/src/searcher/mod.rs:95 convert export:grep_searcher::BinaryDetection::convert
+E crates/searcher/src/searcher/mod.rs:102 quit_byte export:grep_searcher::BinaryDetection::quit_byte
+E crates/searcher/src/searcher/mod.rs:112 convert_byte export:grep_searcher::BinaryDetection::convert_byte
+E crates/searcher/src/searcher/mod.rs:137 new export:grep_searcher::Encoding::new
+E crates/searcher/src/searcher/mod.rs:190 default trait-impl:Default::default for Config
+E crates/searcher/src/searcher/mod.rs:270 fmt trait-impl:Display::fmt for ConfigError
+E crates/searcher/src/searcher/mod.rs:306 default trait-impl:Default::default for SearcherBuilder
+E crates/searcher/src/searcher/mod.rs:313 new export:grep_searcher::SearcherBuilder::new
+E crates/searcher/src/searcher/mod.rs:318 build export:grep_searcher::SearcherBuilder::build
+E crates/searcher/src/searcher/mod.rs:349 line_terminator export:grep_searcher::SearcherBuilder::line_terminator
+E crates/searcher/src/searcher/mod.rs:361 invert_match export:grep_searcher::SearcherBuilder::invert_match
+E crates/searcher/src/searcher/mod.rs:371 line_number export:grep_searcher::SearcherBuilder::line_number
+E crates/searcher/src/searcher/mod.rs:391 multi_line export:grep_searcher::SearcherBuilder::multi_line
+E crates/searcher/src/searcher/mod.rs:402 after_context export:grep_searcher::SearcherBuilder::after_context
+E crates/searcher/src/searcher/mod.rs:416 before_context export:grep_searcher::SearcherBuilder::before_context
+E crates/searcher/src/searcher/mod.rs:434 passthru export:grep_searcher::SearcherBuilder::passthru
+E crates/searcher/src/searcher/mod.rs:460 heap_limit export:grep_searcher::SearcherBuilder::heap_limit
+E crates/searcher/src/searcher/mod.rs:498 memory_map export:grep_searcher::SearcherBuilder::memory_map
+E crates/searcher/src/searcher/mod.rs:513 binary_detection export:grep_searcher::SearcherBuilder::binary_detection
+E crates/searcher/src/searcher/mod.rs:536 encoding export:grep_searcher::SearcherBuilder::encoding
+E crates/searcher/src/searcher/mod.rs:556 bom_sniffing export:grep_searcher::SearcherBuilder::bom_sniffing
+E crates/searcher/src/searcher/mod.rs:566 stop_on_nonmatch export:grep_searcher::SearcherBuilder::stop_on_nonmatch
+E crates/searcher/src/searcher/mod.rs:586 max_matches export:grep_searcher::SearcherBuilder::max_matches
+E crates/searcher/src/searcher/mod.rs:595 max_bytes export:grep_searcher::SearcherBuilder::max_bytes
+E crates/searcher/src/searcher/mod.rs:647 new export:grep_searcher::Searcher::new
+E crates/searcher/src/searcher/mod.rs:658 search_path export:grep_searcher::Searcher::search_path
+E crates/searcher/src/searcher/mod.rs:680 search_file export:grep_searcher::Searcher::search_file
+E crates/searcher/src/searcher/mod.rs:756 search_reader export:grep_searcher::Searcher::search_reader
+E crates/searcher/src/searcher/mod.rs:823 search_slice export:grep_searcher::Searcher::search_slice
+E crates/searcher/src/searcher/mod.rs:852 set_binary_detection export:grep_searcher::Searcher::set_binary_detection
+E crates/searcher/src/searcher/mod.rs:890 line_terminator export:grep_searcher::Searcher::line_terminator
+E crates/searcher/src/searcher/mod.rs:896 binary_detection export:grep_searcher::Searcher::binary_detection
+E crates/searcher/src/searcher/mod.rs:904 invert_match export:grep_searcher::Searcher::invert_match
+E crates/searcher/src/searcher/mod.rs:911 line_number export:grep_searcher::Searcher::line_number
+E crates/searcher/src/searcher/mod.rs:918 multi_line export:grep_searcher::Searcher::multi_line
+E crates/searcher/src/searcher/mod.rs:925 stop_on_nonmatch export:grep_searcher::Searcher::stop_on_nonmatch
+E crates/searcher/src/searcher/mod.rs:939 max_matches export:grep_searcher::Searcher::max_matches
+E crates/searcher/src/searcher/mod.rs:950 multi_line_with_matcher export:grep_searcher::Searcher::multi_line_with_matcher
+E crates/searcher/src/searcher/mod.rs:974 after_context export:grep_searcher::Searcher::after_context
+E crates/searcher/src/searcher/mod.rs:981 before_context export:grep_searcher::Searcher::before_context
+E crates/searcher/src/searcher/mod.rs:987 passthru export:grep_searcher::Searcher::passthru
+E crates/searcher/src/searcher/mod.rs:1120 config_error_heap_limit test:grep_searcher::searcher::tests::config_error_heap_limit
+E crates/searcher/src/searcher/mod.rs:1129 config_error_line_terminator test:grep_searcher::searcher::tests::config_error_line_terminator
+E crates/searcher/src/searcher/mod.rs:1140 uft8_bom_sniffing test:grep_searcher::searcher::tests::uft8_bom_sniffing
+E crates/searcher/src/sink.rs:21 error_message export:grep_searcher::SinkError::error_message
+E crates/searcher/src/sink.rs:27 error_io export:grep_searcher::SinkError::error_io
+E crates/searcher/src/sink.rs:35 error_config export:grep_searcher::SinkError::error_config
+E crates/searcher/src/sink.rs:124 matched export:grep_searcher::Sink::matched
+E crates/searcher/src/sink.rs:143 context export:grep_searcher::Sink::context
+E crates/searcher/src/sink.rs:167 context_break export:grep_searcher::Sink::context_break
+E crates/searcher/src/sink.rs:188 binary_data export:grep_searcher::Sink::binary_data
+E crates/searcher/src/sink.rs:206 begin export:grep_searcher::Sink::begin
+E crates/searcher/src/sink.rs:216 finish export:grep_searcher::Sink::finish
+E crates/searcher/src/sink.rs:348 byte_count export:grep_searcher::SinkFinish::byte_count
+E crates/searcher/src/sink.rs:359 binary_byte_offset export:grep_searcher::SinkFinish::binary_byte_offset
+E crates/searcher/src/sink.rs:379 bytes export:grep_searcher::SinkMatch::bytes
+E crates/searcher/src/sink.rs:392 lines export:grep_searcher::SinkMatch::lines
+E crates/searcher/src/sink.rs:401 absolute_byte_offset export:grep_searcher::SinkMatch::absolute_byte_offset
+E crates/searcher/src/sink.rs:410 line_number export:grep_searcher::SinkMatch::line_number
+E crates/searcher/src/sink.rs:416 buffer export:grep_searcher::SinkMatch::buffer
+E crates/searcher/src/sink.rs:423 bytes_range_in_buffer export:grep_searcher::SinkMatch::bytes_range_in_buffer
+E crates/searcher/src/sink.rs:454 bytes export:grep_searcher::SinkContext::bytes
+E crates/searcher/src/sink.rs:460 kind export:grep_searcher::SinkContext::kind
+E crates/searcher/src/sink.rs:480 absolute_byte_offset export:grep_searcher::SinkContext::absolute_byte_offset
+E crates/searcher/src/sink.rs:490 line_number export:grep_searcher::SinkContext::line_number
+E crates/searcher/src/testutil.rs:735 empty_line1 test:grep_searcher::testutil::tests::empty_line1
+E crates/searcher/src/testutil.rs:743 empty_line2 test:grep_searcher::testutil::tests::empty_line2
+E crates/searcher/src/testutil.rs:752 empty_line3 test:grep_searcher::testutil::tests::empty_line3
+E crates/searcher/src/testutil.rs:762 empty_line4 test:grep_searcher::testutil::tests::empty_line4
+E crates/searcher/src/testutil.rs:775 empty_line5 test:grep_searcher::testutil::tests::empty_line5
+E crates/searcher/src/testutil.rs:789 empty_line6 test:grep_searcher::testutil::tests::empty_line6
+TIMING {"queriesMs":38633,"entryMs":11133,"totalMs":49766}
+Done
+# WALL 49.850428822 s  EXIT 0

@@ -1,0 +1,151 @@
+# 2026-12-12T09:06:55Z codemod 2.2.2 target=/home/user/wide/targets/byteorder commit=26fab7072f690578170fec7dc1563d8a7b0e15a6
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/byteorder --param spec=@specs/byteorder.json --no-interactive --allow-dirty --disable-analytics
+Run 2b9da5fe-a09a-47e6-b1e9-4dc86e176969
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (27.8s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:88 extend_sign","node":"src/lib.rs:88:4 <identifier>","fn":"src/lib.rs:88:1 extend_sign","count":1,"ans":["direct read_int @src/lib.rs:631:5 site=src/lib.rs:632:9 extend_sign(Self::read_uint(buf, nbytes), nbytes)"],"ms":27101}
+Q {"id":"q10","api":"sources","at":"src/io.rs:142 buf","node":"src/io.rs:142:25 <identifier>","ans":["variable/read name=buf src/io.rs:140:17 buf"],"ms":4}
+Q {"id":"q2","api":"callers","at":"src/lib.rs:112 pack_size","node":"src/lib.rs:112:4 <identifier>","fn":"src/lib.rs:112:1 pack_size","count":2,"ans":["direct write_uint @src/lib.rs:1965:5 site=src/lib.rs:1966:17 pack_size","direct write_uint @src/lib.rs:2145:5 site=src/lib.rs:2146:17 pack_size"],"ms":9}
+Q {"id":"q3","api":"def","at":"src/lib.rs:632 read_uint","node":"src/lib.rs:632:27 <identifier>","ans":["src/lib.rs:300:8 kind=local name=src/lib.rs:300:8 read_uint export=null | read_uint"],"ms":14}
+Q {"id":"q4","api":"callers","at":"src/lib.rs:94 extend_sign128","node":"src/lib.rs:94:4 <identifier>","fn":"src/lib.rs:94:1 extend_sign128","count":1,"ans":["direct read_int128 @src/lib.rs:654:5 site=src/lib.rs:655:9 extend_sign128(Self::read_uint128(buf, nbytes), nbytes)"],"ms":9}
+Q {"id":"q5","api":"def","at":"src/lib.rs:1994 read_slice","node":"src/lib.rs:1994:9 <identifier>","ans":["src/lib.rs:1875:14 kind=local name=src/lib.rs:1875:14 read_slice export=null | read_slice"],"ms":4}
+Q {"id":"q6","api":"callees","at":"src/io.rs:139 read_i16","node":"src/io.rs:139:8 <identifier>","fn":"src/io.rs:139:5 read_i16","count":1,"ans":["direct read_i16 @src/lib.rs:498:5 site=src/io.rs:142:12 T::read_i16(&buf)"],"ms":17294}
+Q {"id":"q7","api":"callees","at":"src/lib.rs:631 read_int","node":"src/lib.rs:631:8 <identifier>","fn":"src/lib.rs:631:5 read_int","count":3,"ans":["type read_uint @src/lib.rs:1927:5 site=src/lib.rs:632:21 Self::read_uint(buf, nbytes)","type read_uint @src/lib.rs:2109:5 site=src/lib.rs:632:21 Self::read_uint(buf, nbytes)","direct extend_sign @src/lib.rs:88:1 site=src/lib.rs:632:9 extend_sign(Self::read_uint(buf, nbytes), nbytes)"],"ms":8}
+Q {"id":"q8","api":"def","at":"src/io.rs:142 read_i16","node":"src/io.rs:142:15 <identifier>","ans":["src/lib.rs:498:8 kind=external name=src/lib.rs:498:8 read_i16 export=null | read_i16"],"ms":5}
+Q {"id":"q9","api":"callers","at":"src/lib.rs:100 unextend_sign","node":"src/lib.rs:100:4 <identifier>","fn":"src/lib.rs:100:1 unextend_sign","count":1,"ans":["direct write_int @src/lib.rs:855:5 site=src/lib.rs:856:31 unextend_sign(n, nbytes)"],"ms":13}
+▸ entry points
+✓ entry points (0.1s)
+ENTRY {"size":129,"byKind":{"export":122,"trait-impl":5,"test":2},"ms":78}
+E src/io.rs:55 read_u8 export:byteorder::ReadBytesExt::read_u8
+E src/io.rs:85 read_i8 export:byteorder::ReadBytesExt::read_i8
+E src/io.rs:112 read_u16 export:byteorder::ReadBytesExt::read_u16
+E src/io.rs:139 read_i16 export:byteorder::ReadBytesExt::read_i16
+E src/io.rs:165 read_u24 export:byteorder::ReadBytesExt::read_u24
+E src/io.rs:191 read_i24 export:byteorder::ReadBytesExt::read_i24
+E src/io.rs:217 read_u32 export:byteorder::ReadBytesExt::read_u32
+E src/io.rs:243 read_i32 export:byteorder::ReadBytesExt::read_i32
+E src/io.rs:269 read_u48 export:byteorder::ReadBytesExt::read_u48
+E src/io.rs:295 read_i48 export:byteorder::ReadBytesExt::read_i48
+E src/io.rs:321 read_u64 export:byteorder::ReadBytesExt::read_u64
+E src/io.rs:347 read_i64 export:byteorder::ReadBytesExt::read_i64
+E src/io.rs:376 read_u128 export:byteorder::ReadBytesExt::read_u128
+E src/io.rs:402 read_i128 export:byteorder::ReadBytesExt::read_i128
+E src/io.rs:427 read_uint export:byteorder::ReadBytesExt::read_uint
+E src/io.rs:452 read_int export:byteorder::ReadBytesExt::read_int
+E src/io.rs:460 read_uint128 export:byteorder::ReadBytesExt::read_uint128
+E src/io.rs:468 read_int128 export:byteorder::ReadBytesExt::read_int128
+E src/io.rs:499 read_f32 export:byteorder::ReadBytesExt::read_f32
+E src/io.rs:530 read_f64 export:byteorder::ReadBytesExt::read_f64
+E src/io.rs:562 read_u16_into export:byteorder::ReadBytesExt::read_u16_into
+E src/io.rs:597 read_u32_into export:byteorder::ReadBytesExt::read_u32_into
+E src/io.rs:635 read_u64_into export:byteorder::ReadBytesExt::read_u64_into
+E src/io.rs:673 read_u128_into export:byteorder::ReadBytesExt::read_u128_into
+E src/io.rs:716 read_i8_into export:byteorder::ReadBytesExt::read_i8_into
+E src/io.rs:747 read_i16_into export:byteorder::ReadBytesExt::read_i16_into
+E src/io.rs:782 read_i32_into export:byteorder::ReadBytesExt::read_i32_into
+E src/io.rs:820 read_i64_into export:byteorder::ReadBytesExt::read_i64_into
+E src/io.rs:858 read_i128_into export:byteorder::ReadBytesExt::read_i128_into
+E src/io.rs:902 read_f32_into export:byteorder::ReadBytesExt::read_f32_into
+E src/io.rs:948 read_f32_into_unchecked export:byteorder::ReadBytesExt::read_f32_into_unchecked
+E src/io.rs:987 read_f64_into export:byteorder::ReadBytesExt::read_f64_into
+E src/io.rs:1039 read_f64_into_unchecked export:byteorder::ReadBytesExt::read_f64_into_unchecked
+E src/io.rs:1098 write_u8 export:byteorder::WriteBytesExt::write_u8
+E src/io.rs:1126 write_i8 export:byteorder::WriteBytesExt::write_i8
+E src/io.rs:1151 write_u16 export:byteorder::WriteBytesExt::write_u16
+E src/io.rs:1178 write_i16 export:byteorder::WriteBytesExt::write_i16
+E src/io.rs:1205 write_u24 export:byteorder::WriteBytesExt::write_u24
+E src/io.rs:1232 write_i24 export:byteorder::WriteBytesExt::write_i24
+E src/io.rs:1259 write_u32 export:byteorder::WriteBytesExt::write_u32
+E src/io.rs:1286 write_i32 export:byteorder::WriteBytesExt::write_i32
+E src/io.rs:1313 write_u48 export:byteorder::WriteBytesExt::write_u48
+E src/io.rs:1340 write_i48 export:byteorder::WriteBytesExt::write_i48
+E src/io.rs:1367 write_u64 export:byteorder::WriteBytesExt::write_u64
+E src/io.rs:1394 write_i64 export:byteorder::WriteBytesExt::write_i64
+E src/io.rs:1402 write_u128 export:byteorder::WriteBytesExt::write_u128
+E src/io.rs:1410 write_i128 export:byteorder::WriteBytesExt::write_i128
+E src/io.rs:1442 write_uint export:byteorder::WriteBytesExt::write_uint
+E src/io.rs:1478 write_int export:byteorder::WriteBytesExt::write_int
+E src/io.rs:1493 write_uint128 export:byteorder::WriteBytesExt::write_uint128
+E src/io.rs:1508 write_int128 export:byteorder::WriteBytesExt::write_int128
+E src/io.rs:1541 write_f32 export:byteorder::WriteBytesExt::write_f32
+E src/io.rs:1570 write_f64 export:byteorder::WriteBytesExt::write_f64
+E src/lib.rs:181 read_u16 export:byteorder::ByteOrder::read_u16
+E src/lib.rs:200 read_u24 export:byteorder::ByteOrder::read_u24
+E src/lib.rs:221 read_u32 export:byteorder::ByteOrder::read_u32
+E src/lib.rs:240 read_u48 export:byteorder::ByteOrder::read_u48
+E src/lib.rs:261 read_u64 export:byteorder::ByteOrder::read_u64
+E src/lib.rs:280 read_u128 export:byteorder::ByteOrder::read_u128
+E src/lib.rs:300 read_uint export:byteorder::ByteOrder::read_uint
+E src/lib.rs:320 read_uint128 export:byteorder::ByteOrder::read_uint128
+E src/lib.rs:339 write_u16 export:byteorder::ByteOrder::write_u16
+E src/lib.rs:358 write_u24 export:byteorder::ByteOrder::write_u24
+E src/lib.rs:379 write_u32 export:byteorder::ByteOrder::write_u32
+E src/lib.rs:398 write_u48 export:byteorder::ByteOrder::write_u48
+E src/lib.rs:419 write_u64 export:byteorder::ByteOrder::write_u64
+E src/lib.rs:438 write_u128 export:byteorder::ByteOrder::write_u128
+E src/lib.rs:458 write_uint export:byteorder::ByteOrder::write_uint
+E src/lib.rs:478 write_uint128 export:byteorder::ByteOrder::write_uint128
+E src/lib.rs:498 read_i16 export:byteorder::ByteOrder::read_i16
+E src/lib.rs:520 read_i24 export:byteorder::ByteOrder::read_i24
+E src/lib.rs:542 read_i32 export:byteorder::ByteOrder::read_i32
+E src/lib.rs:564 read_i48 export:byteorder::ByteOrder::read_i48
+E src/lib.rs:586 read_i64 export:byteorder::ByteOrder::read_i64
+E src/lib.rs:608 read_i128 export:byteorder::ByteOrder::read_i128
+E src/lib.rs:631 read_int export:byteorder::ByteOrder::read_int
+E src/lib.rs:654 read_int128 export:byteorder::ByteOrder::read_int128
+E src/lib.rs:677 read_f32 export:byteorder::ByteOrder::read_f32
+E src/lib.rs:700 read_f64 export:byteorder::ByteOrder::read_f64
+E src/lib.rs:722 write_i16 export:byteorder::ByteOrder::write_i16
+E src/lib.rs:744 write_i24 export:byteorder::ByteOrder::write_i24
+E src/lib.rs:766 write_i32 export:byteorder::ByteOrder::write_i32
+E src/lib.rs:788 write_i48 export:byteorder::ByteOrder::write_i48
+E src/lib.rs:810 write_i64 export:byteorder::ByteOrder::write_i64
+E src/lib.rs:832 write_i128 export:byteorder::ByteOrder::write_i128
+E src/lib.rs:855 write_int export:byteorder::ByteOrder::write_int
+E src/lib.rs:878 write_int128 export:byteorder::ByteOrder::write_int128
+E src/lib.rs:901 write_f32 export:byteorder::ByteOrder::write_f32
+E src/lib.rs:924 write_f64 export:byteorder::ByteOrder::write_f64
+E src/lib.rs:949 read_u16_into export:byteorder::ByteOrder::read_u16_into
+E src/lib.rs:972 read_u32_into export:byteorder::ByteOrder::read_u32_into
+E src/lib.rs:995 read_u64_into export:byteorder::ByteOrder::read_u64_into
+E src/lib.rs:1018 read_u128_into export:byteorder::ByteOrder::read_u128_into
+E src/lib.rs:1042 read_i16_into export:byteorder::ByteOrder::read_i16_into
+E src/lib.rs:1071 read_i32_into export:byteorder::ByteOrder::read_i32_into
+E src/lib.rs:1100 read_i64_into export:byteorder::ByteOrder::read_i64_into
+E src/lib.rs:1129 read_i128_into export:byteorder::ByteOrder::read_i128_into
+E src/lib.rs:1159 read_f32_into export:byteorder::ByteOrder::read_f32_into
+E src/lib.rs:1194 read_f32_into_unchecked export:byteorder::ByteOrder::read_f32_into_unchecked
+E src/lib.rs:1221 read_f64_into export:byteorder::ByteOrder::read_f64_into
+E src/lib.rs:1272 read_f64_into_unchecked export:byteorder::ByteOrder::read_f64_into_unchecked
+E src/lib.rs:1297 write_u16_into export:byteorder::ByteOrder::write_u16_into
+E src/lib.rs:1320 write_u32_into export:byteorder::ByteOrder::write_u32_into
+E src/lib.rs:1343 write_u64_into export:byteorder::ByteOrder::write_u64_into
+E src/lib.rs:1366 write_u128_into export:byteorder::ByteOrder::write_u128_into
+E src/lib.rs:1395 write_i8_into export:byteorder::ByteOrder::write_i8_into
+E src/lib.rs:1423 write_i16_into export:byteorder::ByteOrder::write_i16_into
+E src/lib.rs:1451 write_i32_into export:byteorder::ByteOrder::write_i32_into
+E src/lib.rs:1479 write_i64_into export:byteorder::ByteOrder::write_i64_into
+E src/lib.rs:1507 write_i128_into export:byteorder::ByteOrder::write_i128_into
+E src/lib.rs:1536 write_f32_into export:byteorder::ByteOrder::write_f32_into
+E src/lib.rs:1565 write_f64_into export:byteorder::ByteOrder::write_f64_into
+E src/lib.rs:1589 from_slice_u16 export:byteorder::ByteOrder::from_slice_u16
+E src/lib.rs:1608 from_slice_u32 export:byteorder::ByteOrder::from_slice_u32
+E src/lib.rs:1627 from_slice_u64 export:byteorder::ByteOrder::from_slice_u64
+E src/lib.rs:1646 from_slice_u128 export:byteorder::ByteOrder::from_slice_u128
+E src/lib.rs:1666 from_slice_i16 export:byteorder::ByteOrder::from_slice_i16
+E src/lib.rs:1691 from_slice_i32 export:byteorder::ByteOrder::from_slice_i32
+E src/lib.rs:1716 from_slice_i64 export:byteorder::ByteOrder::from_slice_i64
+E src/lib.rs:1741 from_slice_i128 export:byteorder::ByteOrder::from_slice_i128
+E src/lib.rs:1753 from_slice_f32 export:byteorder::ByteOrder::from_slice_f32
+E src/lib.rs:1760 from_slice_f64 export:byteorder::ByteOrder::from_slice_f64
+E src/lib.rs:1783 default trait-impl:Default::default for BigEndian
+E src/lib.rs:1813 default trait-impl:Default::default for LittleEndian
+E src/lib.rs:2291 eq trait-impl:PartialEq::eq for Wi128
+E src/lib.rs:2297 arbitrary trait-impl:Arbitrary::arbitrary for Wi128
+E src/lib.rs:2306 arbitrary trait-impl:Arbitrary::arbitrary for Wi128
+E src/lib.rs:3209 uint_bigger_buffer test:byteorder::test::uint_bigger_buffer
+E src/lib.rs:3216 regression173_array_impl test:byteorder::test::regression173_array_impl
+TIMING {"queriesMs":27865,"entryMs":143,"totalMs":28008}
+Done
+# WALL 28.119743078 s  EXIT 0

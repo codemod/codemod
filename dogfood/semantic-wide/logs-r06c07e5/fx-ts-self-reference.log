@@ -1,0 +1,12 @@
+# 2026-12-12T09:20:24Z codemod 2.2.2 target=/home/user/wide/targets/fx/ts-self-reference commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-self-reference --param spec=@specs/fx-ts-self-reference.json --no-interactive --allow-dirty --disable-analytics
+Run 16d1d9e7-53bf-42e6-894a-97d76d2c5308
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"def","at":"examples/use.mjs:3 a","node":"examples/use.mjs:3:1 <identifier>","ans":["src/index.ts:1:17 kind=external name=src/index.ts:1:17 a export=a | a"],"ms":1}
+Q {"id":"q2","api":"def","at":"examples/use.ts:3 a","node":"examples/use.ts:3:1 <identifier>","ans":["src/index.ts:1:17 kind=external name=src/index.ts:1:17 a export=a | a"],"ms":1}
+Q {"id":"q3","api":"callers","at":"src/index.ts:1 a","node":"src/index.ts:1:17 <identifier>","fn":"src/index.ts:1:8 a","count":2,"ans":["direct a() @examples/use.mjs:3:1 site=examples/use.mjs:3:1 a()","direct a() @examples/use.ts:3:1 site=examples/use.ts:3:1 a()"],"ms":5}
+TIMING {"queriesMs":45,"entryMs":0,"totalMs":45}
+Done
+# WALL .060478037 s  EXIT 0

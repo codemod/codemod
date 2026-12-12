@@ -1,0 +1,12 @@
+{"lang":"python","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"jmespath/parser.py","line":357,"name":"_project_if_slice"},
+ {"id":"q2","api":"callees","file":"jmespath/parser.py","line":118,"name":"_parse"},
+ {"id":"q3","api":"sources","file":"jmespath/parser.py","line":135,"name":"nud_function"},
+ {"id":"q4","api":"def","file":"jmespath/parser.py","line":84,"name":"_CACHE"},
+ {"id":"q5","api":"callers","file":"jmespath/parser.py","line":105,"name":"_do_parse"},
+ {"id":"q6","api":"callers","file":"jmespath/visitor.py","line":8,"name":"_equals"},
+ {"id":"q7","api":"callers","file":"jmespath/visitor.py","line":46,"name":"_is_actual_number"},
+ {"id":"q8","api":"sources","file":"jmespath/visitor.py","line":171,"name":"_functions"},
+ {"id":"q9","api":"def","file":"jmespath/visitor.py","line":92,"name":"default_visit"},
+ {"id":"q10","api":"sources","file":"jmespath/visitor.py","line":94,"name":"method"}
+]}

@@ -1,0 +1,9 @@
+# 2026-12-12T09:20:23Z codemod 2.2.2 target=/home/user/wide/targets/fx/ts-callback-param commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-callback-param --param spec=@specs/fx-ts-callback-param.json --no-interactive --allow-dirty --disable-analytics
+Run 705c6647-7eb1-40a2-8efa-54743f5897b1
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"src/a.ts:11 decorate","node":"src/a.ts:11:3 <property_identifier>","fn":"src/a.ts:11:3 decorate","count":5,"ans":["method (app) => app.decorate(\"a\") @src/use.ts:3:24 site=src/use.ts:3:33 app.decorate(\"a\")","method (app) => app.decorate(\"b\") @src/use.ts:4:17 site=src/use.ts:4:26 app.decorate(\"b\")","method (app) => app.decorate(\"c\") @src/use.ts:5:15 site=src/use.ts:5:24 app.decorate(\"c\")","method async (app) => app.decorate(\"d\") @src/use.ts:6:15 site=src/use.ts:6:30 app.decorate(\"d\")","method (app: App) => app.decorate(\"e\") @src/use.ts:7:24 site=src/use.ts:7:38 app.decorate(\"e\")"],"ms":8}
+TIMING {"queriesMs":39,"entryMs":0,"totalMs":39}
+Done
+# WALL .062045741 s  EXIT 0

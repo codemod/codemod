@@ -1,0 +1,12 @@
+# 2026-12-12T09:29:11Z codemod 2.2.2 target=/home/user/wide/targets/fx/rs-cfg-type-alias commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/rs-cfg-type-alias --param spec=@specs/fx-rs-cfg-type-alias.json --no-interactive --allow-dirty --disable-analytics
+Run a4b638b8-9e24-4503-8a71-3a96041e703f
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (17.5s)
+Q {"id":"q1","api":"callees","at":"src/lib.rs:10 make","node":"src/lib.rs:10:8 <identifier>","fn":"src/lib.rs:10:1 make","count":2,"ans":["direct new @src/lib.rs:4:15 site=src/lib.rs:11:5 Marker::new()","direct new @src/lib.rs:3:14 site=src/lib.rs:11:5 Marker::new()"],"ms":8419}
+Q {"id":"q2","api":"def","at":"src/lib.rs:11 new","node":"src/lib.rs:11:13 <identifier>","ans":["src/lib.rs:4:22 kind=local name=src/lib.rs:4:22 new export=null | new"],"ms":1}
+Q {"id":"q3","api":"callers","at":"src/lib.rs:3 new","node":"src/lib.rs:3:21 <identifier>","fn":"src/lib.rs:3:14 new","count":1,"ans":["direct make @src/lib.rs:10:1 site=src/lib.rs:11:5 Marker::new()"],"ms":8788}
+TIMING {"queriesMs":17541,"entryMs":0,"totalMs":17541}
+Done
+# WALL 17.601577516 s  EXIT 0

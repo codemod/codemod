@@ -1,0 +1,12 @@
+# 2026-12-12T09:06:10Z codemod 2.2.2 target=/home/user/wide/targets/fx/js-jsdoc-return commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/js-jsdoc-return --param spec=@specs/fx-js-jsdoc-return.json --no-interactive --allow-dirty --disable-analytics
+Run 676c4cb1-0781-4412-a94e-e142ad9e559d
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callees","at":"cmd.js:21 dispatch","node":"cmd.js:21:3 <property_identifier>","fn":"cmd.js:21:3 dispatch","count":3,"ans":["method find @cmd.js:10:3 site=cmd.js:22:17 this.find(name)","method first @cmd.js:15:3 site=cmd.js:24:17 this.first()","method find @cmd.js:10:3 site=cmd.js:26:43 this.find(name)"],"ms":1}
+Q {"id":"q2","api":"callers","at":"cmd.js:19 prepare","node":"cmd.js:19:3 <property_identifier>","fn":"cmd.js:19:3 prepare","count":0,"ans":[],"ms":16}
+Q {"id":"q3","api":"def","at":"cmd.js:23 prepare","node":"cmd.js:23:9 <property_identifier>","ans":[],"ms":0}
+TIMING {"queriesMs":64,"entryMs":0,"totalMs":64}
+Done
+# WALL .095963376 s  EXIT 0

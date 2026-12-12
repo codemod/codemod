@@ -1,0 +1,9 @@
+# 2026-12-12T09:20:23Z codemod 2.2.2 target=/home/user/wide/targets/fx/py-typevar-return commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-typevar-return --param spec=@specs/fx-py-typevar-return.json --no-interactive --allow-dirty --disable-analytics
+Run 6d8cbd10-d507-4f43-b27e-01b79d54f94a
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"app.py:5 from_string","node":"app.py:5:9 <identifier>","fn":"app.py:5:5 from_string","count":3,"ans":["method build @app.py:20:5 site=app.py:22:16 env.from_string(\"x\")","method direct @app.py:25:1 site=app.py:26:12 make(Env).from_string(\"y\")","method annotated @app.py:29:1 site=app.py:31:12 env.from_string(\"z\")"],"ms":3}
+TIMING {"queriesMs":40,"entryMs":0,"totalMs":40}
+Done
+# WALL .058326852 s  EXIT 0

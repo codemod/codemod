@@ -1,0 +1,39 @@
+# 2026-12-12T09:29:29Z codemod 2.2.2 target=/home/user/wide/targets/pathe commit=bc7477a01f0bd60ada017add8142c9f9d69ccdc5
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/pathe --param spec=@specs/pathe.json --no-interactive --allow-dirty --disable-analytics
+Run e843c163-f5a6-485f-b460-82a595a1f350
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.1s)
+Q {"id":"q1","api":"callers","at":"src/_path.ts:90 cwd","node":"src/_path.ts:90:10 <identifier>","fn":"src/_path.ts:90:1 cwd","count":1,"ans":["direct function (...arguments_) { // Normalize windows arguments arguments_ = @src/_path.ts:97:45 site=src/_path.ts:109:51 cwd()"],"ms":59}
+Q {"id":"q10","api":"def","at":"src/index.ts:27 posix","node":"src/index.ts:27:36 <identifier>","ans":["src/index.ts:34:14 kind=local name=src/index.ts:34:14 posix export=posix | posix"],"ms":1}
+Q {"id":"q2","api":"callers","at":"src/_path.ts:148 normalizeString","node":"src/_path.ts:148:17 <identifier>","fn":"src/_path.ts:148:8 normalizeString","count":3,"ans":["direct function (path: string) { if (path.length === 0) { return \".\"; } // No @src/_path.ts:28:49 site=src/_path.ts:41:10 normalizeString(path, !isPathAbsolute)","direct function (...arguments_) { // Normalize windows arguments arguments_ = @src/_path.ts:97:45 site=src/_path.ts:125:18 normalizeString(resolvedPath, !resolvedAbsolute)","callback runTest(\"normalizeString\", normalizeString, { // POSIX \"/foo/bar\": \"fo @test/index.spec.ts:56:1 site=test/index.spec.ts:56:1 runTest(\"normalizeString\", normalizeString, { // POSIX \"/foo/bar\": \"fo"],"ms":3}
+Q {"id":"q3","api":"def","at":"src/_path.ts:34 normalizeWindowsPath","node":"src/_path.ts:34:10 <identifier>","ans":["src/_internal.ts:2:17 kind=external name=src/_internal.ts:2:17 normalizeWindowsPath export=normalizeWindowsPath | normalizeWindowsPath"],"ms":1}
+Q {"id":"q4","api":"sources","at":"src/_path.ts:138 resolvedPath","node":"src/_path.ts:138:10 <identifier>","ans":["variable/read name=resolvedPath src/_path.ts:101:7 resolvedPath"],"ms":0}
+Q {"id":"q5","api":"sources","at":"src/_path.ts:134 resolvedAbsolute","node":"src/_path.ts:134:7 <identifier>","ans":["variable/read name=resolvedAbsolute src/_path.ts:102:7 resolvedAbsolute"],"ms":1}
+Q {"id":"q6","api":"sources","at":"src/_path.ts:63 path","node":"src/_path.ts:63:40 <identifier>","ans":["parameter/read/boundary name=path i=0 src/_path.ts:28:59 path"],"ms":0}
+Q {"id":"q7","api":"callees","at":"src/_path.ts:66 join","node":"src/_path.ts:66:14 <identifier>","fn":"src/_path.ts:66:39 function (...segments) { let path = \"\"; for (const seg of segments) { ","count":1,"ans":["direct function (path: string) { if (path.length === 0) { return \".\"; } // No @src/_path.ts:28:49 site=src/_path.ts:87:10 normalize(path)"],"ms":1}
+Q {"id":"q8","api":"def","at":"src/_path.ts:313 matchGlob","node":"src/_path.ts:313:10 <identifier>","ans":["src/_glob.ts:479:14 kind=external name=src/_glob.ts:479:14 matchGlob export=matchGlob | matchGlob"],"ms":2}
+Q {"id":"q9","api":"sources","at":"src/_path.ts:130 resolvedUNC","node":"src/_path.ts:130:7 <identifier>","ans":["variable/read name=resolvedUNC src/_path.ts:106:7 resolvedUNC"],"ms":1}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":17,"byKind":{"export":17},"ms":14}
+E src/_path.ts:28 function_expression export:pathe#normalize
+E src/_path.ts:66 function_expression export:pathe#join
+E src/_path.ts:97 function_expression export:pathe#resolve
+E src/_path.ts:148 normalizeString export:pathe#normalizeString
+E src/_path.ts:216 function_expression export:pathe#isAbsolute
+E src/_path.ts:220 function_expression export:pathe#toNamespacedPath
+E src/_path.ts:224 function_expression export:pathe#extname
+E src/_path.ts:234 function_expression export:pathe#relative
+E src/_path.ts:255 function_expression export:pathe#dirname
+E src/_path.ts:263 function_expression export:pathe#format
+E src/_path.ts:269 function_expression export:pathe#basename
+E src/_path.ts:287 function_expression export:pathe#parse
+E src/_path.ts:312 arrow_function export:pathe#matchesGlob
+E src/utils.ts:17 normalizeAliases export:pathe/utils#normalizeAliases
+E src/utils.ts:56 resolveAlias export:pathe/utils#resolveAlias
+E src/utils.ts:79 reverseResolveAlias export:pathe/utils#reverseResolveAlias
+E src/utils.ts:108 filename export:pathe/utils#filename
+TIMING {"queriesMs":101,"entryMs":21,"totalMs":122}
+Done
+# WALL .136607596 s  EXIT 0

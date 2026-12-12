@@ -1,0 +1,24 @@
+# 2026-12-12T09:03:47Z codemod 2.2.2 target=/home/user/wide/targets/jmespath commit=2812594e69d43098ef60f81f4efc404c071b0418
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/jmespath --param spec=@specs/jmespath.json --no-interactive --allow-dirty --disable-analytics
+Run aef1f72a-f071-4e81-a658-c5fab7dc9d3d
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.2s)
+Q {"id":"q1","api":"callers","at":"jmespath/parser.py:357 _project_if_slice","node":"jmespath/parser.py:357:9 <identifier>","fn":"jmespath/parser.py:357:5 _project_if_slice","count":2,"ans":["method _token_nud_lbracket @jmespath/parser.py:194:5 site=jmespath/parser.py:201:20 self._project_if_slice(ast.identity(), right)","method _token_led_lbracket @jmespath/parser.py:338:5 site=jmespath/parser.py:349:24 self._project_if_slice(left, right)"],"ms":83}
+Q {"id":"q10","api":"sources","at":"jmespath/visitor.py:94 method","node":"jmespath/visitor.py:94:16 <identifier>","ans":["variable/read name=method jmespath/visitor.py:89:9 method","variable/read name=method jmespath/visitor.py:91:13 method"],"ms":1}
+Q {"id":"q2","api":"callees","at":"jmespath/parser.py:118 _parse","node":"jmespath/parser.py:118:9 <identifier>","fn":"jmespath/parser.py:118:5 _parse","count":5,"ans":["method _expression @jmespath/parser.py:129:5 site=jmespath/parser.py:122:18 self._expression(binding_power=0)","method _current_token @jmespath/parser.py:474:5 site=jmespath/parser.py:123:16 self._current_token()","method _lookahead_token @jmespath/parser.py:480:5 site=jmespath/parser.py:124:17 self._lookahead_token(0)","constructor __init__ @jmespath/parser.py:510:5 site=jmespath/parser.py:127:16 ParsedResult(expression, parsed)","method __init__ @jmespath/exceptions.py:11:5 site=jmespath/parser.py:125:19 exceptions.ParseError(t['start'], t['value'], t['type'], \"Unexpected t"],"ms":3}
+Q {"id":"q3","api":"sources","at":"jmespath/parser.py:135 nud_function","node":"jmespath/parser.py:135:16 <identifier>","ans":["variable/read name=nud_function jmespath/parser.py:132:9 nud_function"],"ms":1}
+Q {"id":"q4","api":"def","at":"jmespath/parser.py:84 _CACHE","node":"jmespath/parser.py:84:25 <identifier>","ans":[],"ms":58}
+Q {"id":"q5","api":"callers","at":"jmespath/parser.py:105 _do_parse","node":"jmespath/parser.py:105:9 <identifier>","fn":"jmespath/parser.py:105:5 _do_parse","count":1,"ans":["method parse @jmespath/parser.py:82:5 site=jmespath/parser.py:87:25 self._do_parse(expression)"],"ms":2}
+Q {"id":"q6","api":"callers","at":"jmespath/visitor.py:8 _equals","node":"jmespath/visitor.py:8:5 <identifier>","fn":"jmespath/visitor.py:8:1 _equals","count":1,"ans":["direct lambda x, y: not _equals(x, y) @jmespath/visitor.py:103:15 site=jmespath/visitor.py:103:32 _equals(x, y)"],"ms":81}
+Q {"id":"q7","api":"callers","at":"jmespath/visitor.py:46 _is_actual_number","node":"jmespath/visitor.py:46:5 <identifier>","fn":"jmespath/visitor.py:46:1 _is_actual_number","count":4,"ans":["direct _is_special_number_case @jmespath/visitor.py:15:1 site=jmespath/visitor.py:32:8 _is_actual_number(x)","direct _is_special_number_case @jmespath/visitor.py:15:1 site=jmespath/visitor.py:34:10 _is_actual_number(y)","direct _is_comparable @jmespath/visitor.py:38:1 site=jmespath/visitor.py:43:12 _is_actual_number(x)","direct visit_not_expression @jmespath/visitor.py:258:5 site=jmespath/visitor.py:260:12 _is_actual_number(original_result)"],"ms":1}
+Q {"id":"q8","api":"sources","at":"jmespath/visitor.py:171 _functions","node":"jmespath/visitor.py:171:21 <identifier>","ans":["this/property/boundary name=self jmespath/visitor.py:171:16 self"],"ms":1}
+Q {"id":"q9","api":"def","at":"jmespath/visitor.py:92 default_visit","node":"jmespath/visitor.py:92:55 <identifier>","ans":[],"ms":63}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":2,"byKind":{"main":2},"ms":16}
+E bin/jp.py:12 main main:python bin/jp.py
+E perf/perftest.py:152 main main:python perf/perftest.py
+TIMING {"queriesMs":204,"entryMs":25,"totalMs":229}
+Done
+# WALL .279990348 s  EXIT 0

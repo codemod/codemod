@@ -1,0 +1,12 @@
+{"lang":"rust","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"src/lib.rs","line":88,"name":"extend_sign"},
+ {"id":"q2","api":"callers","file":"src/lib.rs","line":112,"name":"pack_size"},
+ {"id":"q3","api":"def","file":"src/lib.rs","line":632,"name":"read_uint"},
+ {"id":"q4","api":"callers","file":"src/lib.rs","line":94,"name":"extend_sign128"},
+ {"id":"q5","api":"def","file":"src/lib.rs","line":1994,"name":"read_slice"},
+ {"id":"q6","api":"callees","file":"src/io.rs","line":139,"name":"read_i16"},
+ {"id":"q7","api":"callees","file":"src/lib.rs","line":631,"name":"read_int"},
+ {"id":"q8","api":"def","file":"src/io.rs","line":142,"name":"read_i16"},
+ {"id":"q9","api":"callers","file":"src/lib.rs","line":100,"name":"unextend_sign"},
+ {"id":"q10","api":"sources","file":"src/io.rs","line":142,"name":"buf"}
+]}

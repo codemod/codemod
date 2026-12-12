@@ -1,0 +1,23 @@
+# 2026-12-12T09:24:53Z codemod 2.2.2 target=/home/user/wide/targets/more-itertools commit=a54fa18cd4c8be04382216eb026ec686fda69e3d
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/more-itertools --param spec=@specs/more-itertools.json --no-interactive --allow-dirty --disable-analytics
+Run 663e3955-647f-413c-b808-15953528f2d7
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (0.3s)
+Q {"id":"q1","api":"callers","at":"more_itertools/recipes.py:163 consume","node":"more_itertools/recipes.py:163:5 <identifier>","fn":"more_itertools/recipes.py:163:1 consume","count":3,"ans":["direct seek @more_itertools/more.py:3177:5 site=more_itertools/more.py:3181:13 consume(self, remainder)","direct replace @more_itertools/more.py:3472:1 site=more_itertools/more.py:3531:17 consume(windows, window_size - 1)","direct ichunked @more_itertools/more.py:3734:1 site=more_itertools/more.py:3765:9 consume(cacher)"],"ms":247}
+Q {"id":"q10","api":"refs","at":"more_itertools/recipes.py:977 _is_scalar","node":"more_itertools/recipes.py:977:5 <identifier>","count":2,"ans":["more_itertools/recipes.py:977:5 _is_scalar","more_itertools/recipes.py:995:12 _is_scalar"],"ms":9}
+Q {"id":"q2","api":"def","at":"tests/test_recipes.py:106 consume","node":"tests/test_recipes.py:106:12 <identifier>","ans":["more_itertools/recipes.py:163:5 kind=external name=more_itertools/recipes.py:163:5 consume export=null | consume"],"ms":55}
+Q {"id":"q3","api":"callers","at":"more_itertools/recipes.py:1056 _factor_pollard","node":"more_itertools/recipes.py:1056:5 <identifier>","fn":"more_itertools/recipes.py:1056:1 _factor_pollard","count":1,"ans":["direct factor @more_itertools/recipes.py:1075:1 site=more_itertools/recipes.py:1103:20 _factor_pollard(n)"],"ms":1}
+Q {"id":"q4","api":"callers","at":"more_itertools/recipes.py:113 take","node":"more_itertools/recipes.py:113:5 <identifier>","fn":"more_itertools/recipes.py:113:1 take","count":3,"ans":["callback chunked @more_itertools/more.py:215:1 site=more_itertools/more.py:237:21 partial(take, n, iter(iterable))","direct spy @more_itertools/more.py:1258:1 site=more_itertools/more.py:1296:12 take(n, q)","direct _sample_weighted @more_itertools/more.py:3924:1 site=more_itertools/more.py:3933:17 take(k, zip(weight_keys, iterator))"],"ms":2}
+Q {"id":"q5","api":"callees","at":"more_itertools/recipes.py:1075 factor","node":"more_itertools/recipes.py:1075:5 <identifier>","fn":"more_itertools/recipes.py:1075:1 factor","count":2,"ans":["direct is_prime @more_itertools/recipes.py:1232:1 site=more_itertools/recipes.py:1100:26 is_prime(n)","direct _factor_pollard @more_itertools/recipes.py:1056:1 site=more_itertools/recipes.py:1103:20 _factor_pollard(n)"],"ms":2}
+Q {"id":"q6","api":"callers","at":"more_itertools/recipes.py:806 sliding_window","node":"more_itertools/recipes.py:806:5 <identifier>","fn":"more_itertools/recipes.py:806:1 sliding_window","count":0,"ans":[],"ms":1}
+Q {"id":"q7","api":"def","at":"tests/test_recipes.py:1099 batched","node":"tests/test_recipes.py:1099:34 <identifier>","ans":["more_itertools/recipes.pyi:184:1 kind=external name=more_itertools/recipes.pyi:184:1 batched export=null | batched"],"ms":7}
+Q {"id":"q8","api":"sources","at":"more_itertools/recipes.py:1104 fact","node":"more_itertools/recipes.py:1104:22 <identifier>","ans":["variable/read name=fact more_itertools/recipes.py:1103:13 fact"],"ms":1}
+Q {"id":"q9","api":"uses","at":"more_itertools/recipes.py:1098 todo","node":"more_itertools/recipes.py:1098:5 <identifier>","ans":["reference/read name=todo more_itertools/recipes.py:1099:14 todo","reference/read name=todo more_itertools/recipes.py:1104:13 todo"],"ms":1}
+▸ entry points
+✓ entry points (0.1s)
+ENTRY {"size":0,"byKind":{},"ms":74}
+TIMING {"queriesMs":317,"entryMs":86,"totalMs":403}
+Done
+# WALL .420491511 s  EXIT 0

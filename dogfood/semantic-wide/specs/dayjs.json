@@ -1,0 +1,12 @@
+{"lang":"javascript","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"src/index.js","line":14,"name":"parseLocale"},
+ {"id":"q2","api":"callers","file":"src/index.js","line":50,"name":"wrapper"},
+ {"id":"q3","api":"callers","file":"src/index.js","line":63,"name":"parseDate"},
+ {"id":"q4","api":"sources","file":"src/index.js","line":36,"name":"l"},
+ {"id":"q5","api":"callees","file":"src/index.js","line":93,"name":"parse"},
+ {"id":"q6","api":"def","file":"src/index.js","line":40,"name":"isDayjs"},
+ {"id":"q7","api":"callers","file":"src/index.js","line":98,"name":"init"},
+ {"id":"q8","api":"sources","file":"src/index.js","line":45,"name":"cfg"},
+ {"id":"q9","api":"def","file":"src/index.js","line":88,"name":"parse"},
+ {"id":"q10","api":"callers","file":"src/index.js","line":115,"name":"isValid"}
+]}

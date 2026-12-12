@@ -1,0 +1,101 @@
+# 2026-12-12T09:24:55Z codemod 2.2.2 target=/home/user/wide/targets/semver commit=9e60e4c214ce1d6df47e0db031eb5bf9453789d4
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/semver --param spec=@specs/semver.json --no-interactive --allow-dirty --disable-analytics
+Run 255df43b-da45-4fa2-a213-b846e68d6acf
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (23.6s)
+Q {"id":"q1","api":"callers","at":"src/parse.rs:156 numeric_identifier","node":"src/parse.rs:156:4 <identifier>","fn":"src/parse.rs:156:1 numeric_identifier","count":6,"ans":["direct from_str @src/parse.rs:28:5 site=src/parse.rs:34:29 numeric_identifier(text, pos)","direct from_str @src/parse.rs:28:5 site=src/parse.rs:38:29 numeric_identifier(text, pos)","direct from_str @src/parse.rs:28:5 site=src/parse.rs:42:29 numeric_identifier(text, pos)","direct comparator @src/parse.rs:287:1 site=src/parse.rs:293:25 numeric_identifier(text, pos)","direct comparator @src/parse.rs:287:1 site=src/parse.rs:305:33 numeric_identifier(text, pos)","direct comparator @src/parse.rs:287:1 site=src/parse.rs:322:33 numeric_identifier(text, pos)"],"ms":22758}
+Q {"id":"q10","api":"refs","at":"src/lib.rs:466 cmp_precedence","node":"src/lib.rs:466:12 <identifier>","count":0,"ans":[],"ms":1}
+Q {"id":"q2","api":"callers","at":"src/eval.rs:30 matches_impl","node":"src/eval.rs:30:4 <identifier>","fn":"src/eval.rs:30:1 matches_impl","count":2,"ans":["direct matches_req @src/eval.rs:3:1 site=src/eval.rs:5:13 matches_impl(cmp, ver)","direct matches_comparator @src/eval.rs:26:1 site=src/eval.rs:27:5 matches_impl(cmp, ver)"],"ms":22761}
+Q {"id":"q3","api":"callers","at":"src/parse.rs:287 comparator","node":"src/parse.rs:287:4 <identifier>","fn":"src/parse.rs:287:1 comparator","count":2,"ans":["direct from_str @src/parse.rs:111:5 site=src/parse.rs:113:39 comparator(text)","direct version_req @src/parse.rs:366:1 site=src/parse.rs:367:41 comparator(input)"],"ms":1}
+Q {"id":"q4","api":"callers","at":"src/lib.rs:513 matches","node":"src/lib.rs:513:12 <identifier>","fn":"src/lib.rs:513:5 matches","count":2,"ans":["method assert_match_all @tests/test_version_req.rs:22:1 site=tests/test_version_req.rs:25:21 matches","method assert_match_none @tests/test_version_req.rs:30:1 site=tests/test_version_req.rs:33:22 matches"],"ms":22762}
+Q {"id":"q5","api":"def","at":"tests/test_version_req.rs:25 matches","node":"tests/test_version_req.rs:25:21 <identifier>","ans":["src/lib.rs:513:12 kind=external name=src/lib.rs:513:12 matches export=null | matches"],"ms":4980}
+Q {"id":"q6","api":"callers","at":"src/lib.rs:530 matches","node":"src/lib.rs:530:12 <identifier>","fn":"src/lib.rs:530:5 matches","count":0,"ans":[],"ms":1}
+Q {"id":"q7","api":"callees","at":"src/eval.rs:30 matches_impl","node":"src/eval.rs:30:4 <identifier>","fn":"src/eval.rs:30:1 matches_impl","count":9,"ans":["direct matches_exact @src/eval.rs:42:1 site=src/eval.rs:32:37 matches_exact(cmp, ver)","direct matches_greater @src/eval.rs:62:1 site=src/eval.rs:33:24 matches_greater(cmp, ver)","direct matches_exact @src/eval.rs:42:1 site=src/eval.rs:34:26 matches_exact(cmp, ver)","direct matches_greater @src/eval.rs:62:1 site=src/eval.rs:34:53 matches_greater(cmp, ver)","direct matches_less @src/eval.rs:88:1 site=src/eval.rs:35:21 matches_less(cmp, ver)","direct matches_exact @src/eval.rs:42:1 site=src/eval.rs:36:23 matches_exact(cmp, ver)","direct matches_less @src/eval.rs:88:1 site=src/eval.rs:36:50 matches_less(cmp, ver)","direct matches_tilde @src/eval.rs:114:1 site=src/eval.rs:37:22 matches_tilde(cmp, ver)","direct matches_caret @src/eval.rs:134:1 site=src/eval.rs:38:22 matches_caret(cmp, ver)"],"ms":1}
+Q {"id":"q8","api":"uses","at":"src/eval.rs:4 cmp","node":"src/eval.rs:4:9 <identifier>","ans":["reference/read name=cmp src/eval.rs:5:26 cmp"],"ms":0}
+Q {"id":"q9","api":"def","at":"src/lib.rs:527 from_str","node":"src/lib.rs:527:21 <identifier>","ans":["src/parse.rs:111:8 kind=external name=src/parse.rs:111:8 from_str export=null | from_str"],"ms":2}
+▸ entry points
+✓ entry points (8.6s)
+ENTRY {"size":78,"byKind":{"main":1,"trait-impl":30,"export":24,"test":34},"ms":8204}
+E build.rs:5 main main:build_script_build main
+E src/display.rs:5 fmt trait-impl:Display::fmt for Version
+E src/display.rs:34 fmt trait-impl:Display::fmt for VersionReq
+E src/display.rs:49 fmt trait-impl:Display::fmt for Comparator
+E src/display.rs:80 fmt trait-impl:Display::fmt for Prerelease
+E src/display.rs:86 fmt trait-impl:Display::fmt for BuildMetadata
+E src/display.rs:92 fmt trait-impl:Debug::fmt for Version
+E src/display.rs:109 fmt trait-impl:Debug::fmt for Prerelease
+E src/display.rs:115 fmt trait-impl:Debug::fmt for BuildMetadata
+E src/error.rs:33 fmt trait-impl:Display::fmt for Error
+E src/error.rs:93 fmt trait-impl:Display::fmt for Position
+E src/error.rs:105 fmt trait-impl:Debug::fmt for Error
+E src/error.rs:116 fmt trait-impl:Display::fmt for QuotedChar
+E src/identifier.rs:206 clone trait-impl:Clone::clone for Identifier
+E src/identifier.rs:241 drop trait-impl:Drop::drop for Identifier
+E src/identifier.rs:261 eq trait-impl:PartialEq::eq for Identifier
+E src/impls.rs:9 default trait-impl:Default::default for Identifier
+E src/impls.rs:17 hash trait-impl:Hash::hash for Identifier
+E src/impls.rs:25 deref trait-impl:Deref::deref for Prerelease
+E src/impls.rs:33 deref trait-impl:Deref::deref for BuildMetadata
+E src/impls.rs:39 partial_cmp trait-impl:PartialOrd::partial_cmp for Prerelease
+E src/impls.rs:45 partial_cmp trait-impl:PartialOrd::partial_cmp for BuildMetadata
+E src/impls.rs:51 cmp trait-impl:Ord::cmp for Prerelease
+E src/impls.rs:108 cmp trait-impl:Ord::cmp for BuildMetadata
+E src/impls.rs:153 from_iter trait-impl:FromIterator::from_iter for VersionReq
+E src/lib.rs:389 new export:semver::Version::new
+E src/lib.rs:422 parse export:semver::Version::parse
+E src/lib.rs:466 cmp_precedence export:semver::Version::cmp_precedence
+E src/lib.rs:507 parse export:semver::VersionReq::parse
+E src/lib.rs:513 matches export:semver::VersionReq::matches
+E src/lib.rs:520 default trait-impl:Default::default for VersionReq
+E src/lib.rs:526 parse export:semver::Comparator::parse
+E src/lib.rs:530 matches export:semver::Comparator::matches
+E src/lib.rs:540 new export:semver::Prerelease::new
+E src/lib.rs:544 as_str export:semver::Prerelease::as_str
+E src/lib.rs:548 is_empty export:semver::Prerelease::is_empty
+E src/lib.rs:558 new export:semver::BuildMetadata::new
+E src/lib.rs:562 as_str export:semver::BuildMetadata::as_str
+E src/lib.rs:566 is_empty export:semver::BuildMetadata::is_empty
+E src/parse.rs:28 from_str trait-impl:FromStr::from_str for Version
+E src/parse.rs:87 from_str trait-impl:FromStr::from_str for VersionReq
+E src/parse.rs:111 from_str trait-impl:FromStr::from_str for Comparator
+E src/parse.rs:125 from_str trait-impl:FromStr::from_str for Prerelease
+E src/parse.rs:137 from_str trait-impl:FromStr::from_str for BuildMetadata
+E tests/test_autotrait.rs:6 test test:test_autotrait::test
+E tests/test_identifier.rs:14 test_new test:test_identifier::test_new
+E tests/test_identifier.rs:37 test_eq test:test_identifier::test_eq
+E tests/test_identifier.rs:48 test_prerelease test:test_identifier::test_prerelease
+E tests/test_version.rs:14 test_parse test:test_version::test_parse
+E tests/test_version.rs:158 test_eq test:test_version::test_eq
+E tests/test_version.rs:166 test_ne test:test_version::test_ne
+E tests/test_version.rs:175 test_display test:test_version::test_display
+E tests/test_version.rs:183 test_lt test:test_version::test_lt
+E tests/test_version.rs:194 test_le test:test_version::test_le
+E tests/test_version.rs:204 test_gt test:test_version::test_gt
+E tests/test_version.rs:215 test_ge test:test_version::test_ge
+E tests/test_version.rs:225 test_spec_order test:test_version::test_spec_order
+E tests/test_version.rs:246 test_align test:test_version::test_align
+E tests/test_version_req.rs:38 test_basic test:test_version_req::test_basic
+E tests/test_version_req.rs:46 test_default test:test_version_req::test_default
+E tests/test_version_req.rs:52 test_exact test:test_version_req::test_exact
+E tests/test_version_req.rs:79 test_greater_than export:test_version_req::test_greater_than,test:test_version_req::test_greater_than
+E tests/test_version_req.rs:95 test_less_than export:test_version_req::test_less_than,test:test_version_req::test_less_than
+E tests/test_version_req.rs:119 test_multiple export:test_version_req::test_multiple,test:test_version_req::test_multiple
+E tests/test_version_req.rs:177 test_whitespace_delimited_comparator_sets export:test_version_req::test_whitespace_delimited_comparator_sets,test:test_version_req::test_whitespace_delimited_comparator_sets
+E tests/test_version_req.rs:184 test_tilde export:test_version_req::test_tilde,test:test_version_req::test_tilde
+E tests/test_version_req.rs:203 test_caret export:test_version_req::test_caret,test:test_version_req::test_caret
+E tests/test_version_req.rs:275 test_wildcard export:test_version_req::test_wildcard,test:test_version_req::test_wildcard
+E tests/test_version_req.rs:308 test_logical_or export:test_version_req::test_logical_or,test:test_version_req::test_logical_or
+E tests/test_version_req.rs:321 test_any export:test_version_req::test_any,test:test_version_req::test_any
+E tests/test_version_req.rs:327 test_pre export:test_version_req::test_pre,test:test_version_req::test_pre
+E tests/test_version_req.rs:333 test_parse export:test_version_req::test_parse,test:test_version_req::test_parse
+E tests/test_version_req.rs:369 test_comparator_parse test:test_version_req::test_comparator_parse
+E tests/test_version_req.rs:408 test_cargo3202 test:test_version_req::test_cargo3202
+E tests/test_version_req.rs:418 test_digit_after_wildcard test:test_version_req::test_digit_after_wildcard
+E tests/test_version_req.rs:430 test_eq_hash test:test_version_req::test_eq_hash
+E tests/test_version_req.rs:443 test_leading_digit_in_pre_and_build test:test_version_req::test_leading_digit_in_pre_and_build
+E tests/test_version_req.rs:462 test_wildcard_and_another test:test_version_req::test_wildcard_and_another
+TIMING {"queriesMs":23641,"entryMs":8641,"totalMs":32282}
+Done
+# WALL 32.378586966 s  EXIT 0

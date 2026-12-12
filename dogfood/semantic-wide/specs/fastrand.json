@@ -1,0 +1,12 @@
+{"lang":"rust","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"src/lib.rs","line":201,"name":"gen_mod_u64"},
+ {"id":"q2","api":"callers","file":"src/lib.rs","line":244,"name":"mul_high_u64"},
+ {"id":"q3","api":"callers","file":"src/lib.rs","line":307,"name":"split_mix64"},
+ {"id":"q4","api":"callers","file":"src/lib.rs","line":735,"name":"choice_impl"},
+ {"id":"q5","api":"def","file":"src/global_rng.rs","line":31,"name":"random_seed"},
+ {"id":"q6","api":"callers","file":"src/global_rng.rs","line":36,"name":"with_rng"},
+ {"id":"q7","api":"callers","file":"src/global_rng.rs","line":48,"name":"try_with_rng"},
+ {"id":"q8","api":"def","file":"src/global_rng.rs","line":40,"name":"RestoreOnDrop"},
+ {"id":"q9","api":"sources","file":"src/global_rng.rs","line":40,"name":"current"},
+ {"id":"q10","api":"callers","file":"src/lib.rs","line":156,"name":"gen_u32"}
+]}

@@ -1,0 +1,108 @@
+# 2026-12-12T09:06:19Z codemod 2.2.2 target=/home/user/wide/targets/fastrand commit=3ec0158cfee9bba43dccd3132fa07f1388f6b6cd
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fastrand --param spec=@specs/fastrand.json --no-interactive --allow-dirty --disable-analytics
+Run c4914266-6243-4347-beb1-cb4e899d399d
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (35.5s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:201 gen_mod_u64","node":"src/lib.rs:201:8 <identifier>","fn":"src/lib.rs:201:5 gen_mod_u64","count":0,"ans":[],"ms":34877}
+Q {"id":"q10","api":"callers","at":"src/lib.rs:156 gen_u32","node":"src/lib.rs:156:8 <identifier>","fn":"src/lib.rs:156:5 gen_u32","count":2,"ans":["method gen_mod_u32 @src/lib.rs:183:5 site=src/lib.rs:185:21 self.gen_u32()","method gen_mod_u32 @src/lib.rs:183:5 site=src/lib.rs:191:21 self.gen_u32()"],"ms":2}
+Q {"id":"q2","api":"callers","at":"src/lib.rs:244 mul_high_u64","node":"src/lib.rs:244:4 <identifier>","fn":"src/lib.rs:244:1 mul_high_u64","count":2,"ans":["direct gen_mod_u64 @src/lib.rs:201:5 site=src/lib.rs:204:22 mul_high_u64(r, n)","direct gen_mod_u64 @src/lib.rs:201:5 site=src/lib.rs:210:22 mul_high_u64(r, n)"],"ms":1}
+Q {"id":"q3","api":"callers","at":"src/lib.rs:307 split_mix64","node":"src/lib.rs:307:10 <identifier>","fn":"src/lib.rs:307:1 split_mix64","count":3,"ans":["direct with_seed @src/lib.rs:317:5 site=src/lib.rs:325:17 split_mix64(s)","direct with_seed @src/lib.rs:317:5 site=src/lib.rs:327:17 split_mix64(s)","direct with_seed @src/lib.rs:317:5 site=src/lib.rs:329:17 split_mix64(s)"],"ms":2}
+Q {"id":"q4","api":"callers","at":"src/lib.rs:735 choice_impl","node":"src/lib.rs:735:4 <identifier>","fn":"src/lib.rs:735:1 choice_impl","count":2,"ans":["direct choice @src/global_rng.rs:112:1 site=src/global_rng.rs:119:5 crate::choice_impl(iter, |len| usize(0..len))","direct choice @src/lib.rs:562:5 site=src/lib.rs:567:9 choice_impl(iter, |len| self.usize(0..len))"],"ms":7}
+Q {"id":"q5","api":"def","at":"src/global_rng.rs:31 random_seed","node":"src/global_rng.rs:31:54 <identifier>","ans":["src/global_rng.rs:201:4 kind=local name=src/global_rng.rs:201:4 random_seed export=null | random_seed"],"ms":3904}
+Q {"id":"q6","api":"callers","at":"src/global_rng.rs:36 with_rng","node":"src/global_rng.rs:36:4 <identifier>","fn":"src/global_rng.rs:36:1 with_rng","count":13,"ans":["direct seed @src/global_rng.rs:72:1 site=src/global_rng.rs:73:5 with_rng(|r| r.seed(seed))","direct bool @src/global_rng.rs:78:1 site=src/global_rng.rs:79:5 with_rng(|r| r.bool())","direct alphabetic @src/global_rng.rs:84:1 site=src/global_rng.rs:85:5 with_rng(|r| r.alphabetic())","direct alphanumeric @src/global_rng.rs:90:1 site=src/global_rng.rs:91:5 with_rng(|r| r.alphanumeric())","direct lowercase @src/global_rng.rs:96:1 site=src/global_rng.rs:97:5 with_rng(|r| r.lowercase())","direct uppercase @src/global_rng.rs:102:1 site=src/global_rng.rs:103:5 with_rng(|r| r.uppercase())","direct digit @src/global_rng.rs:128:1 site=src/global_rng.rs:129:5 with_rng(|r| r.digit(base))","direct shuffle @src/global_rng.rs:134:1 site=src/global_rng.rs:135:5 with_rng(|r| r.shuffle(slice))","direct fill @src/global_rng.rs:140:1 site=src/global_rng.rs:141:5 with_rng(|r| r.fill(slice))","direct f32 @src/global_rng.rs:171:1 site=src/global_rng.rs:172:5 with_rng(|r| r.f32())","direct f32_inclusive @src/global_rng.rs:176:1 site=src/global_rng.rs:177:5 with_rng(|r| r.f32_inclusive())","direct f64 @src/global_rng.rs:181:1 site=src/global_rng.rs:182:5 with_rng(|r| r.f64())","direct f64_inclusive @src/global_rng.rs:186:1 site=src/global_rng.rs:187:5 with_rng(|r| r.f64_inclusive())"],"ms":31002}
+Q {"id":"q7","api":"callers","at":"src/global_rng.rs:48 try_with_rng","node":"src/global_rng.rs:48:4 <identifier>","fn":"src/global_rng.rs:48:1 try_with_rng","count":1,"ans":["direct new @src/global_rng.rs:25:5 site=src/global_rng.rs:26:9 try_with_rng(Rng::fork)"],"ms":22}
+Q {"id":"q8","api":"def","at":"src/global_rng.rs:40 RestoreOnDrop","node":"src/global_rng.rs:40:27 <type_identifier>","ans":["src/global_rng.rs:59:8 kind=local name=src/global_rng.rs:59:8 RestoreOnDrop export=null | RestoreOnDrop"],"ms":2}
+Q {"id":"q9","api":"sources","at":"src/global_rng.rs:40 current","node":"src/global_rng.rs:40:48 <identifier>","ans":["variable/read name=current src/global_rng.rs:38:13 current"],"ms":0}
+▸ entry points
+✓ entry points (0.2s)
+ENTRY {"size":86,"byKind":{"trait-impl":6,"bench":11,"export":34,"test":35},"ms":153}
+E benches/bench.rs:16 try_next_u32 trait-impl:TryRng::try_next_u32 for WyRng
+E benches/bench.rs:20 try_next_u64 trait-impl:TryRng::try_next_u64 for WyRng
+E benches/bench.rs:24 try_fill_bytes trait-impl:TryRng::try_fill_bytes for WyRng
+E benches/bench.rs:38 shuffle_wyhash bench:bench::shuffle_wyhash
+E benches/bench.rs:48 shuffle_fastrand bench:bench::shuffle_fastrand
+E benches/bench.rs:58 u8_wyhash bench:bench::u8_wyhash
+E benches/bench.rs:70 u8_fastrand bench:bench::u8_fastrand
+E benches/bench.rs:82 u32_wyhash bench:bench::u32_wyhash
+E benches/bench.rs:94 u32_fastrand bench:bench::u32_fastrand
+E benches/bench.rs:106 u64_wyhash bench:bench::u64_wyhash
+E benches/bench.rs:116 u64_fastrand bench:bench::u64_fastrand
+E benches/bench.rs:126 f32_fastrand bench:bench::f32_fastrand
+E benches/bench.rs:143 fill bench:bench::fill
+E benches/bench.rs:154 fill_naive bench:bench::fill_naive
+E src/global_rng.rs:17 default trait-impl:Default::default for Rng
+E src/global_rng.rs:25 new export:fastrand::Rng::new
+E src/global_rng.rs:65 drop trait-impl:Drop::drop for RestoreOnDrop
+E src/global_rng.rs:72 seed export:fastrand::seed
+E src/global_rng.rs:78 bool export:fastrand::bool
+E src/global_rng.rs:84 alphabetic export:fastrand::alphabetic
+E src/global_rng.rs:90 alphanumeric export:fastrand::alphanumeric
+E src/global_rng.rs:96 lowercase export:fastrand::lowercase
+E src/global_rng.rs:102 uppercase export:fastrand::uppercase
+E src/global_rng.rs:112 choice export:fastrand::choice
+E src/global_rng.rs:128 digit export:fastrand::digit
+E src/global_rng.rs:134 shuffle export:fastrand::shuffle
+E src/global_rng.rs:140 fill export:fastrand::fill
+E src/global_rng.rs:171 f32 export:fastrand::f32
+E src/global_rng.rs:176 f32_inclusive export:fastrand::f32_inclusive
+E src/global_rng.rs:181 f64 export:fastrand::f64
+E src/global_rng.rs:186 f64_inclusive export:fastrand::f64_inclusive
+E src/global_rng.rs:191 choose_multiple export:fastrand::choose_multiple
+E src/lib.rs:144 clone trait-impl:Clone::clone for Rng
+E src/lib.rs:317 with_seed export:fastrand::Rng::with_seed
+E src/lib.rs:359 fork export:fastrand::Rng::fork
+E src/lib.rs:365 alphabetic export:fastrand::Rng::alphabetic
+E src/lib.rs:372 alphanumeric export:fastrand::Rng::alphanumeric
+E src/lib.rs:379 bool export:fastrand::Rng::bool
+E src/lib.rs:389 digit export:fastrand::Rng::digit
+E src/lib.rs:406 f32_inclusive export:fastrand::Rng::f32_inclusive
+E src/lib.rs:435 f32 export:fastrand::Rng::f32
+E src/lib.rs:446 f64_inclusive export:fastrand::Rng::f64_inclusive
+E src/lib.rs:457 f64 export:fastrand::Rng::f64
+E src/lib.rs:474 choose_multiple export:fastrand::Rng::choose_multiple
+E src/lib.rs:545 lowercase export:fastrand::Rng::lowercase
+E src/lib.rs:552 seed export:fastrand::Rng::seed
+E src/lib.rs:562 choice export:fastrand::Rng::choice
+E src/lib.rs:572 shuffle export:fastrand::Rng::shuffle
+E src/lib.rs:580 fill export:fastrand::Rng::fill
+E src/lib.rs:669 uppercase export:fastrand::Rng::uppercase
+E src/lib.rs:678 char export:fastrand::Rng::char
+E tests/char.rs:21 test_char test:char::test_char
+E tests/smoke.rs:8 bool test:smoke::bool
+E tests/smoke.rs:15 u8 test:smoke::u8
+E tests/smoke.rs:26 i8 test:smoke::i8
+E tests/smoke.rs:37 u32 test:smoke::u32
+E tests/smoke.rs:50 u64 test:smoke::u64
+E tests/smoke.rs:64 u128 test:smoke::u128
+E tests/smoke.rs:79 f32 test:smoke::f32
+E tests/smoke.rs:98 f32_inclusive test:smoke::f32_inclusive
+E tests/smoke.rs:121 f64 test:smoke::f64
+E tests/smoke.rs:135 f64_inclusive test:smoke::f64_inclusive
+E tests/smoke.rs:149 digit test:smoke::digit
+E tests/smoke.rs:157 global_rng_choice test:smoke::global_rng_choice
+E tests/smoke.rs:166 global_rng_alphabetic test:smoke::global_rng_alphabetic
+E tests/smoke.rs:174 global_rng_lowercase test:smoke::global_rng_lowercase
+E tests/smoke.rs:182 global_rng_uppercase test:smoke::global_rng_uppercase
+E tests/smoke.rs:190 fill test:smoke::fill
+E tests/smoke.rs:210 global_rng_fill test:smoke::global_rng_fill
+E tests/smoke.rs:221 rng test:smoke::rng
+E tests/smoke.rs:234 rng_init test:smoke::rng_init
+E tests/smoke.rs:245 rng_digit test:smoke::rng_digit
+E tests/smoke.rs:255 rng_digit_panic_1 test:smoke::rng_digit_panic_1
+E tests/smoke.rs:262 rng_digit_panic_2 test:smoke::rng_digit_panic_2
+E tests/smoke.rs:269 with_seed test:smoke::with_seed
+E tests/smoke.rs:277 with_seed_reference test:smoke::with_seed_reference
+E tests/smoke.rs:299 choose_multiple test:smoke::choose_multiple
+E tests/smoke.rs:316 choose_multiple_reentrant test:smoke::choose_multiple_reentrant
+E tests/smoke.rs:328 choice test:smoke::choice
+E tests/smoke.rs:338 choice_empty test:smoke::choice_empty
+E tests/smoke.rs:346 choice_reentrant test:smoke::choice_reentrant
+E tests/smoke.rs:358 lowercase test:smoke::lowercase
+E tests/smoke.rs:367 alphabetic test:smoke::alphabetic
+E tests/smoke.rs:376 uppercase test:smoke::uppercase
+E tests/smoke.rs:386 char_panic test:smoke::char_panic
+E tests/smoke.rs:392 char test:smoke::char
+TIMING {"queriesMs":35499,"entryMs":188,"totalMs":35687}
+Done
+# WALL 35.788036379 s  EXIT 0

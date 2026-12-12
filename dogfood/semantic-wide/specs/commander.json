@@ -1,0 +1,12 @@
+{"lang":"javascript","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"lib/command.js","line":1493,"name":"_chainOrCall"},
+ {"id":"q2","api":"callers","file":"lib/command.js","line":1661,"name":"_findCommand"},
+ {"id":"q3","api":"callers","file":"lib/command.js","line":2719,"name":"incrementNodeInspectorPort"},
+ {"id":"q4","api":"callers","file":"lib/command.js","line":732,"name":"_optionEx"},
+ {"id":"q5","api":"callers","file":"lib/command.js","line":464,"name":"_getHelpCommand"},
+ {"id":"q6","api":"callees","file":"lib/command.js","line":1364,"name":"_dispatchSubcommand"},
+ {"id":"q7","api":"sources","file":"lib/command.js","line":1453,"name":"parsedValue"},
+ {"id":"q8","api":"def","file":"lib/command.js","line":1969,"name":"_exit"},
+ {"id":"q9","api":"callers","file":"lib/command.js","line":600,"name":"_callParseArg"},
+ {"id":"q10","api":"def","file":"lib/command.js","line":1497,"name":"fn"}
+]}
