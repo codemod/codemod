@@ -31,6 +31,14 @@ To turn a `workflow.yaml` package into `workflow.ts`, run `npx codemod workflow 
 
 Dates are the npm publish dates (UTC). Each release is also on [GitHub](https://github.com/codemod/codemod/releases).
 
+<Update label="2.2.2" description="Not published yet">
+**Fixes**
+
+- **Ctrl-C stops a run.** The first Ctrl-C stops the run and the CLI exits `130`; while the run is still stopping, a second Ctrl-C quits at once and ends the commands the run started. Before, every Ctrl-C after the first was ignored, so a run inside a long step could not be stopped. See [Exit codes](/community/workflows/exit-codes).
+- **`files.list(glob)` leaves out ignored files,** as `forEachFile` does: a `**/*` glob no longer walks `node_modules` and build output, which took minutes and gigabytes in a large checkout.
+- **Faster, smaller semantic answers:** `symbols(lang).definition` and `references` reuse the parse of a file they point into, call graph and data flow answers no longer copy or re-resolve a file per entry, type lookups no longer re-read declaration files and `package.json`s, and on macOS the TypeScript checker's file reads no longer scan every file the run has seen. A file the checker can't open is asked about once.
+</Update>
+
 <Update label="2.2.1" description="Not published yet">
 **New**
 
