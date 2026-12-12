@@ -49,7 +49,7 @@ class Store:
 - `Optional[X]` becomes `X | None`, and `Union[...]` becomes `A | B`. Nested unions are flattened, duplicates are dropped, `None` is not added twice, and parentheses are added where a union is used in an expression (`(int | str).__args__`).
 - Forward references: `Optional["Node"]` becomes `"Node | None"`, so the annotation stays a string where it was one.
 - All the ways of naming them: `from typing import List`, `from typing import List as L`, `typing.List` and `import typing as t` with `t.List`.
-- Imports: typing names that are no longer used are dropped, and a multi-line import is rebuilt in the same shape. `import typing` goes when nothing uses it. An `if TYPE_CHECKING:` block that held only those imports goes too. A name that still appears in a string annotation keeps its import. `from __future__ import annotations` is kept.
+- Imports: typing names that are no longer used are dropped, and a multi-line import is rebuilt in the same shape. `import typing` goes when nothing uses it. A comment on a removed import's line (`# noqa: I001`) goes with it. An `if TYPE_CHECKING:` block that held only those imports goes too. A name that still appears in a string annotation keeps its import. `from __future__ import annotations` is kept.
 
 ### Which Python versions it writes for
 

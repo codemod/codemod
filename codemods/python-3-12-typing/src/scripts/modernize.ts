@@ -790,8 +790,10 @@ function removeStatement(statement: Node, state: State): Edit {
     return statement.replace("pass");
   }
   const range = statement.range();
-  const text = statement.getRoot().root().text();
+  const text = statement.getRoot().source();
   let end = range.end.index;
+  // A comment after the statement on its line goes with it.
+  end += /^[ \t]*#[^\n]*/.exec(text.slice(end))?.[0].length ?? 0;
   if (text[end] === "\n") end += 1;
   let start = range.start.index;
   while (start > 0 && (text[start - 1] === " " || text[start - 1] === "\t")) start -= 1;
@@ -824,7 +826,8 @@ function insertImport(root: Node, text: string, module: string, edits: Edit[]): 
     }
     return [insertAt(first.range().start.index, `${text}\n\n`)];
   }
-  const source = root.text();
+  // Range indexes count from the start of the file; the module node starts at its first token.
+  const source = root.getRoot().source();
   const block = [anchor];
   for (let i = statements.indexOf(anchor) - 1; i >= 0; i--) {
     const s = statements[i]!;
@@ -947,7 +950,11 @@ export function modernize(file: WorkflowFile, minor = DEFAULT_MINOR): Change[] |
     state.needs.clear();
   }
 
-  if (root.text() !== file.text) file.write(root.text());
+  let text = root.getRoot().source();
+  // Removing the first imports can leave the blank line after them at the top, so the
+  // file keeps the blank lines it started with and no more.
+  text = /^\n*/.exec(file.text)![0] + text.replace(/^\n+/, "");
+  if (text !== file.text) file.write(text);
   const changes = state.changes.sort((a, b) => a.line - b.line);
   return changes.length ? changes : undefined;
 }

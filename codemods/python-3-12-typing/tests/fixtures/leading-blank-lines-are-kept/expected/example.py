@@ -1,0 +1,2 @@
+
+names: list[str] = []
