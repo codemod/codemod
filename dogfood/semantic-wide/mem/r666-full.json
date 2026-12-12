@@ -1,0 +1,386 @@
+{
+ "cmd": [
+  "/home/user/wide/codemod-666ca9d",
+  "workflow",
+  "run",
+  "-w",
+  "src/workflow.ts",
+  "-t",
+  "/home/user/wide/targets/regex",
+  "--param",
+  "spec={\"lang\": \"rust\", \"entry\": true, \"queries\": [{\"id\": \"q1\", \"api\": \"callers\", \"file\": \"src/builders.rs\", \"line\": 70, \"name\": \"build_one_string\"}, {\"id\": \"q2\", \"api\": \"def\", \"file\": \"src/builders.rs\", \"line\": 82, \"name\": \"build\"}, {\"id\": \"q3\", \"api\": \"def\", \"file\": \"src/lib.rs\", \"line\": 1379, \"name\": \"escape\"}, {\"id\": \"q4\", \"api\": \"callers\", \"file\": \"regex-syntax/src/lib.rs\", \"line\": 203, \"name\": \"escape\"}, {\"id\": \"q5\", \"api\": \"callees\", \"file\": \"src/builders.rs\", \"line\": 70, \"name\": \"build_one_string\"}, {\"id\": \"q6\", \"api\": \"refs\", \"file\": \"src/lib.rs\", \"line\": 1378, \"name\": \"escape\"}, {\"id\": \"q7\", \"api\": \"sources\", \"file\": \"src/builders.rs\", \"line\": 82, \"name\": \"pattern\"}, {\"id\": \"q8\", \"api\": \"uses\", \"file\": \"src/builders.rs\", \"line\": 72, \"name\": \"metac\"}, {\"id\": \"q9\", \"api\": \"def\", \"file\": \"src/regex/string.rs\", \"line\": 183, \"name\": \"new\"}, {\"id\": \"q10\", \"api\": \"callers\", \"file\": \"regex-automata/src/meta/regex.rs\", \"line\": 3538, \"name\": \"build\"}]}",
+  "--no-interactive",
+  "--allow-dirty",
+  "--disable-analytics"
+ ],
+ "exit": 0,
+ "wall_s": 96.9,
+ "wait4_maxrss_mb": 3537,
+ "peak_host_sampled_mb": 3537,
+ "peak_tree_sampled_mb": 3537,
+ "peak_by_process_mb": {
+  "/home/user/wide/codemod-666ca9d workflow run": 3537,
+  "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc - --crate-name": 28,
+  "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo metadata --format-version": 19,
+  "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo rustc -Z": 18,
+  "/root/.cargo/bin/cargo --version ": 12,
+  "rustc - --crate-name": 11,
+  "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc -Z unstable-options": 10,
+  "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc -O --target": 0,
+  "": 0
+ },
+ "rss_at_output_lines": [
+  [
+   0.01,
+   6,
+   "Run 19f72ab7-e5bc-4517-9252-d9892747bb41"
+  ],
+  [
+   0.05,
+   6,
+   "\u25b8 point queries"
+  ],
+  [
+   0.42,
+   194,
+   "Experimental: symbols(lang).definition may change in a minor release."
+  ],
+  [
+   4.33,
+   702,
+   "Experimental: symbols(lang).references may change in a minor release."
+  ],
+  [
+   67.4,
+   1380,
+   "\u2713 point queries (67.3s)"
+  ],
+  [
+   67.4,
+   1380,
+   "Q {\"id\":\"q1\",\"api\":\"callers\",\"at\":\"src/builders.rs:70 build_one_string\",\"node\":\"src/builders.rs:70:8"
+  ],
+  [
+   67.4,
+   1380,
+   "Q {\"id\":\"q10\",\"api\":\"callers\",\"at\":\"regex-automata/src/meta/regex.rs:3538 build\",\"node\":\"regex-autom"
+  ],
+  [
+   67.4,
+   1380,
+   "Q {\"id\":\"q2\",\"api\":\"def\",\"at\":\"src/builders.rs:82 build\",\"node\":\"src/builders.rs:82:14 <field_identi"
+  ],
+  [
+   67.4,
+   1380,
+   "Q {\"id\":\"q3\",\"api\":\"def\",\"at\":\"src/lib.rs:1379 escape\",\"error\":\"no node \\\"escape\\\" on line 1379 (0 c"
+  ],
+  [
+   67.4,
+   1380,
+   "Q {\"id\":\"q3\",\"api\":\"def\",\"at\":\"src/lib.rs:1379 escape\",\"node\":\"src/lib.rs:1379:19 <identifier>\",\"ans"
+  ],
+  [
+   67.4,
+   1380,
+   "Q {\"id\":\"q4\",\"api\":\"callers\",\"at\":\"regex-syntax/src/lib.rs:203 escape\",\"node\":\"regex-syntax/src/lib."
+  ],
+  [
+   67.4,
+   1380,
+   "Q {\"id\":\"q5\",\"api\":\"callees\",\"at\":\"src/builders.rs:70 build_one_string\",\"node\":\"src/builders.rs:70:8"
+  ],
+  [
+   67.4,
+   1380,
+   "Q {\"id\":\"q6\",\"api\":\"refs\",\"at\":\"src/lib.rs:1378 escape\",\"error\":\"no node \\\"escape\\\" on line 1378 (0 "
+  ],
+  [
+   67.4,
+   1380,
+   "Q {\"id\":\"q6\",\"api\":\"refs\",\"at\":\"src/lib.rs:1378 escape\",\"node\":\"src/lib.rs:1378:8 <identifier>\",\"cou"
+  ],
+  [
+   67.4,
+   1380,
+   "Q {\"id\":\"q7\",\"api\":\"sources\",\"at\":\"src/builders.rs:82 pattern\",\"node\":\"src/builders.rs:82:21 <identi"
+  ],
+  [
+   67.4,
+   1380,
+   "Q {\"id\":\"q8\",\"api\":\"uses\",\"at\":\"src/builders.rs:72 metac\",\"node\":\"src/builders.rs:72:13 <identifier>"
+  ],
+  [
+   67.4,
+   1380,
+   "Q {\"id\":\"q9\",\"api\":\"def\",\"at\":\"src/regex/string.rs:183 new\",\"node\":\"src/regex/string.rs:183:16 <iden"
+  ],
+  [
+   67.4,
+   1380,
+   "\u25b8 entry points"
+  ],
+  [
+   96.57,
+   1618,
+   "\u2713 entry points (29.2s)"
+  ],
+  [
+   96.57,
+   1618,
+   "ENTRY {\"size\":2173,\"byKind\":{\"trait-impl\":379,\"export\":1321,\"test\":465,\"main\":1,\"bench\":7},\"ms\":2839"
+  ],
+  [
+   96.61,
+   1618,
+   "TIMING {\"queriesMs\":67371,\"entryMs\":29184,\"totalMs\":96555}"
+  ],
+  [
+   96.62,
+   1618,
+   "Done"
+  ]
+ ],
+ "timeline_mb": [
+  [
+   0.0,
+   6,
+   0
+  ],
+  [
+   2.02,
+   389,
+   0
+  ],
+  [
+   4.05,
+   675,
+   0
+  ],
+  [
+   6.06,
+   1272,
+   0
+  ],
+  [
+   8.08,
+   1570,
+   0
+  ],
+  [
+   10.09,
+   1871,
+   0
+  ],
+  [
+   12.11,
+   2111,
+   0
+  ],
+  [
+   14.13,
+   2423,
+   0
+  ],
+  [
+   16.14,
+   2645,
+   0
+  ],
+  [
+   18.16,
+   2946,
+   0
+  ],
+  [
+   20.18,
+   3150,
+   0
+  ],
+  [
+   22.19,
+   3402,
+   0
+  ],
+  [
+   24.21,
+   3454,
+   0
+  ],
+  [
+   26.23,
+   3131,
+   0
+  ],
+  [
+   28.24,
+   1369,
+   0
+  ],
+  [
+   30.26,
+   1589,
+   0
+  ],
+  [
+   32.28,
+   1736,
+   0
+  ],
+  [
+   34.3,
+   1788,
+   0
+  ],
+  [
+   36.32,
+   1425,
+   0
+  ],
+  [
+   38.34,
+   1663,
+   0
+  ],
+  [
+   40.35,
+   1755,
+   0
+  ],
+  [
+   42.38,
+   1394,
+   0
+  ],
+  [
+   44.39,
+   1623,
+   0
+  ],
+  [
+   46.41,
+   1867,
+   0
+  ],
+  [
+   48.42,
+   1942,
+   0
+  ],
+  [
+   50.44,
+   1545,
+   0
+  ],
+  [
+   52.46,
+   1790,
+   0
+  ],
+  [
+   54.48,
+   1880,
+   0
+  ],
+  [
+   56.49,
+   1530,
+   0
+  ],
+  [
+   58.51,
+   1740,
+   0
+  ],
+  [
+   60.53,
+   1867,
+   0
+  ],
+  [
+   62.55,
+   1383,
+   0
+  ],
+  [
+   64.57,
+   1673,
+   0
+  ],
+  [
+   66.58,
+   1884,
+   0
+  ],
+  [
+   68.6,
+   1591,
+   0
+  ],
+  [
+   70.62,
+   1766,
+   0
+  ],
+  [
+   72.64,
+   1913,
+   0
+  ],
+  [
+   74.66,
+   1974,
+   0
+  ],
+  [
+   76.68,
+   1623,
+   0
+  ],
+  [
+   78.69,
+   1831,
+   0
+  ],
+  [
+   80.71,
+   1966,
+   0
+  ],
+  [
+   82.73,
+   1496,
+   0
+  ],
+  [
+   84.75,
+   1747,
+   0
+  ],
+  [
+   86.77,
+   1933,
+   0
+  ],
+  [
+   88.79,
+   2020,
+   0
+  ],
+  [
+   90.81,
+   1496,
+   0
+  ],
+  [
+   92.83,
+   1741,
+   0
+  ],
+  [
+   94.84,
+   1897,
+   0
+  ]
+ ]
+}

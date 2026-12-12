@@ -1,0 +1,1 @@
+{"lang": "rust", "entry": false, "queries": [{"id": "q10", "api": "callers", "file": "regex-automata/src/meta/regex.rs", "line": 3538, "name": "build"}]}

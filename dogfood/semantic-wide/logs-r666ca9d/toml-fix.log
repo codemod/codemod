@@ -1,0 +1,11 @@
+# 2026-12-12T08:12:22Z codemod 2.2.2 target=/home/user/wide/targets/toml commit=bb7cf00b39c785431b978ae1179bbbc888a84f00
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/toml --param spec=@specs/toml-fix.json --no-interactive --allow-dirty --disable-analytics
+Run c9abbb76-19bf-4d0c-b99f-02b9d060c0d8
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (20.5s)
+Q {"id":"q5","api":"def","at":"crates/toml_edit/src/encode.rs:187 position","node":"crates/toml_edit/src/encode.rs:187:34 <field_identifier>","ans":["crates/toml_edit/src/table.rs:259:12 kind=external name=crates/toml_edit/src/table.rs:259:12 position export=null | position"],"ms":5229}
+Q {"id":"q7","api":"sources","at":"crates/toml_edit/src/encode.rs:190 last_position","node":"crates/toml_edit/src/encode.rs:190:26 <identifier>","ans":["variable/read name=last_position crates/toml_edit/src/encode.rs:184:17 last_position"],"ms":14719}
+TIMING {"queriesMs":20563,"entryMs":0,"totalMs":20563}
+Done
+# WALL 20.703619550 s  EXIT 0

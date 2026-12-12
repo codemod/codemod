@@ -1,0 +1,171 @@
+{
+ "cmd": [
+  "/home/user/wide/codemod-24b7326",
+  "workflow",
+  "run",
+  "-w",
+  "src/workflow.ts",
+  "-t",
+  "/home/user/wide/targets/regex",
+  "--param",
+  "spec={\"lang\": \"rust\", \"entry\": false, \"queries\": [{\"id\": \"q10\", \"api\": \"callers\", \"file\": \"regex-automata/src/meta/regex.rs\", \"line\": 3538, \"name\": \"build\"}]}",
+  "--no-interactive",
+  "--allow-dirty",
+  "--disable-analytics"
+ ],
+ "exit": 0,
+ "wall_s": 43.4,
+ "wait4_maxrss_mb": 5756,
+ "peak_host_sampled_mb": 5757,
+ "peak_tree_sampled_mb": 5757,
+ "peak_by_process_mb": {
+  "/home/user/wide/codemod-24b7326 workflow run": 5757,
+  "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo metadata --format-version": 19,
+  "/root/.cargo/bin/cargo rustc -Z": 11,
+  "": 0
+ },
+ "rss_at_output_lines": [
+  [
+   0.01,
+   6,
+   "Run b46ca844-644f-4502-a91b-30e156c42c8e"
+  ],
+  [
+   0.03,
+   6,
+   "\u25b8 point queries"
+  ],
+  [
+   43.03,
+   5750,
+   "\u2713 point queries (43.0s)"
+  ],
+  [
+   43.03,
+   5750,
+   "Q {\"id\":\"q10\",\"api\":\"callers\",\"at\":\"regex-automata/src/meta/regex.rs:3538 build\",\"node\":\"regex-autom"
+  ],
+  [
+   43.03,
+   5750,
+   "TIMING {\"queriesMs\":43021,\"entryMs\":0,\"totalMs\":43021}"
+  ],
+  [
+   43.03,
+   5750,
+   "Done"
+  ]
+ ],
+ "timeline_mb": [
+  [
+   0.0,
+   6,
+   0
+  ],
+  [
+   2.02,
+   422,
+   0
+  ],
+  [
+   4.04,
+   687,
+   0
+  ],
+  [
+   6.05,
+   1233,
+   0
+  ],
+  [
+   8.07,
+   1482,
+   0
+  ],
+  [
+   10.09,
+   1731,
+   0
+  ],
+  [
+   12.11,
+   1996,
+   0
+  ],
+  [
+   14.13,
+   2229,
+   0
+  ],
+  [
+   16.15,
+   2483,
+   0
+  ],
+  [
+   18.17,
+   2726,
+   0
+  ],
+  [
+   20.19,
+   3125,
+   0
+  ],
+  [
+   22.21,
+   3476,
+   0
+  ],
+  [
+   24.24,
+   3933,
+   0
+  ],
+  [
+   26.26,
+   4215,
+   0
+  ],
+  [
+   28.29,
+   4541,
+   0
+  ],
+  [
+   30.31,
+   4845,
+   0
+  ],
+  [
+   32.33,
+   5159,
+   0
+  ],
+  [
+   34.35,
+   5505,
+   0
+  ],
+  [
+   36.37,
+   5729,
+   0
+  ],
+  [
+   38.39,
+   5756,
+   0
+  ],
+  [
+   40.41,
+   5750,
+   0
+  ],
+  [
+   42.43,
+   5750,
+   0
+  ]
+ ]
+}

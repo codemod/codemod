@@ -1,0 +1,7 @@
+Run 7506b4b7-a411-4aec-80db-0d0e47d8fba0
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (4.7s)
+Q {"id":"q3","api":"def","at":"src/lib.rs:1379 escape","node":"src/lib.rs:1379:19 <identifier>","ans":["regex-syntax/src/lib.rs:203:8 kind=external name=regex-syntax/src/lib.rs:203:8 escape export=null | escape"],"ms":3978}
+TIMING {"queriesMs":4722,"entryMs":0,"totalMs":4722}
+Done

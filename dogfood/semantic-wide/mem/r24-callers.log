@@ -1,0 +1,6 @@
+Run b46ca844-644f-4502-a91b-30e156c42c8e
+▸ point queries
+✓ point queries (43.0s)
+Q {"id":"q10","api":"callers","at":"regex-automata/src/meta/regex.rs:3538 build","node":"regex-automata/src/meta/regex.rs:3538:12 <identifier>","fn":"regex-automata/src/meta/regex.rs:3538:5 build","count":3,"ans":["method new @regex-automata/src/meta/regex.rs:303:5 site=regex-automata/src/meta/regex.rs:304:9 Regex::builder().build(pattern)","method build_one_string @src/builders.rs:70:5 site=src/builders.rs:79:9 meta::Builder::new() .configure(metac) .syntax(syntaxc) .build(&patter","method build_one_bytes @src/builders.rs:87:5 site=src/builders.rs:96:9 meta::Builder::new() .configure(metac) .syntax(syntaxc) .build(&patter"],"ms":37786}
+TIMING {"queriesMs":43021,"entryMs":0,"totalMs":43021}
+Done

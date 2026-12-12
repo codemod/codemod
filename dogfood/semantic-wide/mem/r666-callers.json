@@ -1,0 +1,237 @@
+{
+ "cmd": [
+  "/home/user/wide/codemod-666ca9d",
+  "workflow",
+  "run",
+  "-w",
+  "src/workflow.ts",
+  "-t",
+  "/home/user/wide/targets/regex",
+  "--param",
+  "spec={\"lang\": \"rust\", \"entry\": false, \"queries\": [{\"id\": \"q10\", \"api\": \"callers\", \"file\": \"regex-automata/src/meta/regex.rs\", \"line\": 3538, \"name\": \"build\"}]}",
+  "--no-interactive",
+  "--allow-dirty",
+  "--disable-analytics"
+ ],
+ "exit": 0,
+ "wall_s": 69.2,
+ "wait4_maxrss_mb": 3427,
+ "peak_host_sampled_mb": 3427,
+ "peak_tree_sampled_mb": 3427,
+ "peak_by_process_mb": {
+  "/home/user/wide/codemod-666ca9d workflow run": 3427,
+  "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo metadata --format-version": 23,
+  "/root/.cargo/bin/rustup which cargo": 7,
+  "/root/.cargo/bin/cargo locate-project --workspace": 4,
+  "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc - --crate-name": 1
+ },
+ "rss_at_output_lines": [
+  [
+   0.01,
+   4,
+   "Run 43b89903-c48c-4886-a981-918b4b2dde27"
+  ],
+  [
+   0.04,
+   4,
+   "\u25b8 point queries"
+  ],
+  [
+   69.11,
+   1721,
+   "\u2713 point queries (69.1s)"
+  ],
+  [
+   69.11,
+   1721,
+   "Q {\"id\":\"q10\",\"api\":\"callers\",\"at\":\"regex-automata/src/meta/regex.rs:3538 build\",\"node\":\"regex-autom"
+  ],
+  [
+   69.11,
+   1721,
+   "TIMING {\"queriesMs\":69092,\"entryMs\":0,\"totalMs\":69092}"
+  ],
+  [
+   69.11,
+   1721,
+   "Done"
+  ]
+ ],
+ "timeline_mb": [
+  [
+   0.0,
+   4,
+   0
+  ],
+  [
+   2.02,
+   441,
+   0
+  ],
+  [
+   4.03,
+   716,
+   0
+  ],
+  [
+   6.05,
+   1236,
+   0
+  ],
+  [
+   8.07,
+   1486,
+   0
+  ],
+  [
+   10.09,
+   1770,
+   0
+  ],
+  [
+   12.1,
+   2014,
+   0
+  ],
+  [
+   14.12,
+   2285,
+   0
+  ],
+  [
+   16.14,
+   2539,
+   0
+  ],
+  [
+   18.16,
+   2733,
+   0
+  ],
+  [
+   20.18,
+   2845,
+   0
+  ],
+  [
+   22.2,
+   3107,
+   0
+  ],
+  [
+   24.22,
+   3340,
+   0
+  ],
+  [
+   26.23,
+   3416,
+   0
+  ],
+  [
+   28.25,
+   1206,
+   0
+  ],
+  [
+   30.27,
+   1473,
+   0
+  ],
+  [
+   32.29,
+   1681,
+   0
+  ],
+  [
+   34.31,
+   1768,
+   0
+  ],
+  [
+   36.32,
+   1163,
+   0
+  ],
+  [
+   38.34,
+   1485,
+   0
+  ],
+  [
+   40.36,
+   1687,
+   0
+  ],
+  [
+   42.38,
+   1752,
+   0
+  ],
+  [
+   44.39,
+   1309,
+   0
+  ],
+  [
+   46.41,
+   1533,
+   0
+  ],
+  [
+   48.43,
+   1715,
+   0
+  ],
+  [
+   50.44,
+   1375,
+   0
+  ],
+  [
+   52.46,
+   1638,
+   0
+  ],
+  [
+   54.47,
+   1875,
+   0
+  ],
+  [
+   56.49,
+   1950,
+   0
+  ],
+  [
+   58.51,
+   1368,
+   0
+  ],
+  [
+   60.53,
+   1597,
+   0
+  ],
+  [
+   62.55,
+   1724,
+   0
+  ],
+  [
+   64.57,
+   1276,
+   0
+  ],
+  [
+   66.59,
+   1566,
+   0
+  ],
+  [
+   68.61,
+   1749,
+   0
+  ]
+ ]
+}

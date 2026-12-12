@@ -1,0 +1,13 @@
+# 2026-12-12T08:13:02Z codemod 2.2.2 target=/home/user/wide/targets/fx/ts-object-prop-def commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-object-prop-def --param spec=@specs/fx-ts-object-prop-def.json --no-interactive --allow-dirty --disable-analytics
+Run 2360fea0-5b8e-4b40-bec5-3a8aa96f3bd1
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"def","at":"test/a.ts:3 report","node":"test/a.ts:3:11 <property_identifier>","ans":[],"ms":2}
+Q {"id":"q2","api":"def","at":"test/a.ts:4 report","node":"test/a.ts:4:7 <property_identifier>","ans":["src/rep.ts:6:24 kind=external name=src/rep.ts:6:24 report export=null | report"],"ms":0}
+Q {"id":"q3","api":"def","at":"test/a.ts:5 report","node":"test/a.ts:5:8 <property_identifier>","ans":["src/rep.ts:8:3 kind=external name=src/rep.ts:8:3 report export=null | report"],"ms":0}
+Q {"id":"q4","api":"def","at":"test/a.ts:6 report","node":"test/a.ts:6:7 <property_identifier>","ans":["src/rep.ts:12:24 kind=external name=src/rep.ts:12:24 report export=null | report"],"ms":1}
+TIMING {"queriesMs":40,"entryMs":0,"totalMs":40}
+Done
+# WALL .060758491 s  EXIT 0

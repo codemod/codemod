@@ -1,0 +1,81 @@
+{
+ "cmd": [
+  "/home/user/wide/codemod-666ca9d",
+  "workflow",
+  "run",
+  "-w",
+  "src/workflow.ts",
+  "-t",
+  "/home/user/wide/targets/regex",
+  "--param",
+  "spec={\"lang\": \"rust\", \"entry\": false, \"queries\": [{\"id\": \"q3\", \"api\": \"def\", \"file\": \"src/lib.rs\", \"line\": 1379, \"name\": \"escape\"}]}",
+  "--no-interactive",
+  "--allow-dirty",
+  "--disable-analytics"
+ ],
+ "exit": 0,
+ "wall_s": 4.4,
+ "wait4_maxrss_mb": 749,
+ "peak_host_sampled_mb": 724,
+ "peak_tree_sampled_mb": 724,
+ "peak_by_process_mb": {
+  "/home/user/wide/codemod-666ca9d workflow run": 724,
+  "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo metadata --format-version": 27,
+  "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc - --crate-name": 7,
+  "": 0
+ },
+ "rss_at_output_lines": [
+  [
+   0.01,
+   7,
+   "Run 1f25796f-c3f8-423d-8922-c44a0acd6432"
+  ],
+  [
+   0.03,
+   7,
+   "\u25b8 point queries"
+  ],
+  [
+   0.39,
+   48,
+   "Experimental: symbols(lang).definition may change in a minor release."
+  ],
+  [
+   4.21,
+   724,
+   "\u2713 point queries (4.2s)"
+  ],
+  [
+   4.21,
+   724,
+   "Q {\"id\":\"q3\",\"api\":\"def\",\"at\":\"src/lib.rs:1379 escape\",\"node\":\"src/lib.rs:1379:19 <identifier>\",\"ans"
+  ],
+  [
+   4.21,
+   724,
+   "TIMING {\"queriesMs\":4197,\"entryMs\":0,\"totalMs\":4197}"
+  ],
+  [
+   4.21,
+   724,
+   "Done"
+  ]
+ ],
+ "timeline_mb": [
+  [
+   0.0,
+   7,
+   0
+  ],
+  [
+   2.02,
+   443,
+   0
+  ],
+  [
+   4.04,
+   724,
+   0
+  ]
+ ]
+}

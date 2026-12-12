@@ -1,0 +1,1 @@
+{"lang": "rust", "entry": false, "queries": [{"id": "q3", "api": "def", "file": "src/lib.rs", "line": 1379, "name": "escape"}]}

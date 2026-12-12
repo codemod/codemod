@@ -1,0 +1,249 @@
+{
+ "cmd": [
+  "/home/user/wide/codemod-24b7326",
+  "workflow",
+  "run",
+  "-w",
+  "src/workflow.ts",
+  "-t",
+  "/home/user/wide/targets/regex",
+  "--param",
+  "spec={\"lang\": \"rust\", \"entry\": true, \"queries\": []}",
+  "--no-interactive",
+  "--allow-dirty",
+  "--disable-analytics"
+ ],
+ "exit": 0,
+ "wall_s": 69.0,
+ "wait4_maxrss_mb": 5864,
+ "peak_host_sampled_mb": 5858,
+ "peak_tree_sampled_mb": 5858,
+ "peak_by_process_mb": {
+  "/home/user/wide/codemod-24b7326 workflow run": 5858,
+  "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc - --crate-name": 26,
+  "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo metadata --format-version": 24,
+  "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo rustc -Z": 18,
+  "rustc -O --target": 11,
+  "rustc - --crate-name": 5,
+  "": 0
+ },
+ "rss_at_output_lines": [
+  [
+   0.01,
+   7,
+   "Run 54670645-7e1b-4c90-9cf1-aaf26d7050d5"
+  ],
+  [
+   0.03,
+   7,
+   "\u25b8 point queries"
+  ],
+  [
+   0.04,
+   7,
+   "\u2713 point queries (0.0s)"
+  ],
+  [
+   0.04,
+   7,
+   "\u25b8 entry points"
+  ],
+  [
+   68.64,
+   5858,
+   "\u2713 entry points (68.6s)"
+  ],
+  [
+   68.64,
+   5858,
+   "ENTRY {\"size\":2173,\"byKind\":{\"trait-impl\":379,\"export\":1321,\"test\":465,\"main\":1,\"bench\":7},\"ms\":6305"
+  ],
+  [
+   68.67,
+   5858,
+   "TIMING {\"queriesMs\":32,\"entryMs\":68588,\"totalMs\":68620}"
+  ],
+  [
+   68.67,
+   5858,
+   "Done"
+  ]
+ ],
+ "timeline_mb": [
+  [
+   0.0,
+   7,
+   0
+  ],
+  [
+   2.02,
+   538,
+   0
+  ],
+  [
+   4.04,
+   798,
+   0
+  ],
+  [
+   6.06,
+   1317,
+   0
+  ],
+  [
+   8.07,
+   1556,
+   0
+  ],
+  [
+   10.09,
+   1850,
+   0
+  ],
+  [
+   12.11,
+   2120,
+   0
+  ],
+  [
+   14.12,
+   2403,
+   0
+  ],
+  [
+   16.14,
+   2658,
+   0
+  ],
+  [
+   18.16,
+   2926,
+   0
+  ],
+  [
+   20.17,
+   3185,
+   0
+  ],
+  [
+   22.19,
+   3673,
+   0
+  ],
+  [
+   24.21,
+   3932,
+   0
+  ],
+  [
+   26.22,
+   4212,
+   0
+  ],
+  [
+   28.24,
+   4441,
+   0
+  ],
+  [
+   30.26,
+   4728,
+   0
+  ],
+  [
+   32.27,
+   4986,
+   0
+  ],
+  [
+   34.29,
+   5141,
+   0
+  ],
+  [
+   36.31,
+   5183,
+   0
+  ],
+  [
+   38.32,
+   5237,
+   0
+  ],
+  [
+   40.34,
+   5279,
+   0
+  ],
+  [
+   42.36,
+   5315,
+   0
+  ],
+  [
+   44.38,
+   5380,
+   0
+  ],
+  [
+   46.4,
+   5410,
+   0
+  ],
+  [
+   48.42,
+   5439,
+   0
+  ],
+  [
+   50.43,
+   5464,
+   0
+  ],
+  [
+   52.45,
+   5506,
+   0
+  ],
+  [
+   54.47,
+   5557,
+   0
+  ],
+  [
+   56.49,
+   5598,
+   0
+  ],
+  [
+   58.51,
+   5647,
+   0
+  ],
+  [
+   60.52,
+   5709,
+   0
+  ],
+  [
+   62.54,
+   5760,
+   0
+  ],
+  [
+   64.55,
+   5858,
+   0
+  ],
+  [
+   66.57,
+   5858,
+   0
+  ],
+  [
+   68.59,
+   5858,
+   0
+  ]
+ ]
+}

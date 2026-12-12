@@ -1,0 +1,34 @@
+{"exit": 0, "wall_s": 113.0, "wait4_maxrss_mb": 11321, "peak_host_sampled_mb": 11321, "peak_tree_sampled_mb": 11321}
+    11321 MB  /home/user/wide/codemod-24b7326 workflow run
+       27 MB  /root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo metadata --format-version
+       25 MB  /root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc - --crate-name
+       18 MB  /root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo rustc -Z
+       15 MB  /root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc -vV 
+       12 MB  rustc - --crate-name
+{"exit": 0, "wall_s": 96.9, "wait4_maxrss_mb": 3537, "peak_host_sampled_mb": 3537, "peak_tree_sampled_mb": 3537}
+     3537 MB  /home/user/wide/codemod-666ca9d workflow run
+       28 MB  /root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc - --crate-name
+       19 MB  /root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo metadata --format-version
+       18 MB  /root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo rustc -Z
+       12 MB  /root/.cargo/bin/cargo --version 
+       11 MB  rustc - --crate-name
+{"exit": 0, "wall_s": 63.2, "wait4_maxrss_mb": 2022, "peak_host_sampled_mb": 2022, "peak_tree_sampled_mb": 2022}
+     2022 MB  /home/user/wide/codemod-666ca9d workflow run
+       23 MB  /root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo metadata --format-version
+        3 MB  /root/.cargo/bin/rustup which cargo
+        0 MB  
+{"exit": 0, "wall_s": 4.4, "wait4_maxrss_mb": 749, "peak_host_sampled_mb": 724, "peak_tree_sampled_mb": 724}
+      724 MB  /home/user/wide/codemod-666ca9d workflow run
+       27 MB  /root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo metadata --format-version
+        7 MB  /root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc - --crate-name
+        0 MB  
+{"exit": 0, "wall_s": 69.2, "wait4_maxrss_mb": 3427, "peak_host_sampled_mb": 3427, "peak_tree_sampled_mb": 3427}
+     3427 MB  /home/user/wide/codemod-666ca9d workflow run
+       23 MB  /root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo metadata --format-version
+        7 MB  /root/.cargo/bin/rustup which cargo
+        4 MB  /root/.cargo/bin/cargo locate-project --workspace
+        1 MB  /root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc - --crate-name
+{"exit": 0, "wall_s": 4.8, "wait4_maxrss_mb": 750, "peak_host_sampled_mb": 744, "peak_tree_sampled_mb": 744}
+      744 MB  /home/user/wide/codemod-24b7326 workflow run
+       27 MB  /root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo metadata --format-version
+ALLDONE

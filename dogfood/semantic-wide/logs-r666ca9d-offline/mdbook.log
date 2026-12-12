@@ -1,0 +1,443 @@
+# 2026-12-12T08:13:57Z codemod 2.2.2 target=/home/user/wide/targets/mdBook commit=c14af2ea0a140c43ab1575686836c8691de60dda
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/mdBook --param spec=@specs/mdbook.json --no-interactive --allow-dirty --disable-analytics
+Run 1a152be6-5c0d-4d4e-a419-6334bfbfa4a1
+▸ point queries
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (21.1s)
+Q {"id":"q1","api":"callers","at":"crates/mdbook-summary/src/lib.rs:59 parse_summary","node":"crates/mdbook-summary/src/lib.rs:59:8 <identifier>","fn":"crates/mdbook-summary/src/lib.rs:59:1 parse_summary","count":6,"ans":["direct load_book @crates/mdbook-driver/src/load.rs:10:1 site=crates/mdbook-driver/src/load.rs:15:19 parse_summary(&summary_content)","direct duplicate_entries_1 @crates/mdbook-summary/src/lib.rs:1123:5 site=crates/mdbook-summary/src/lib.rs:1130:19 parse_summary(src)","direct duplicate_entries_2 @crates/mdbook-summary/src/lib.rs:1137:5 site=crates/mdbook-summary/src/lib.rs:1144:19 parse_summary(src)","direct duplicate_entries_3 @crates/mdbook-summary/src/lib.rs:1150:5 site=crates/mdbook-summary/src/lib.rs:1158:19 parse_summary(src)","direct duplicate_entries_4 @crates/mdbook-summary/src/lib.rs:1165:5 site=crates/mdbook-summary/src/lib.rs:1173:19 parse_summary(src)","direct duplicate_entries_5 @crates/mdbook-summary/src/lib.rs:1180:5 site=crates/mdbook-summary/src/lib.rs:1195:19 parse_summary(src)"],"ms":20636}
+Q {"id":"q10","api":"callers","at":"crates/mdbook-preprocessor/src/lib.rs:36 run","node":"crates/mdbook-preprocessor/src/lib.rs:36:8 <identifier>","fn":"crates/mdbook-preprocessor/src/lib.rs:36:5 run","count":4,"ans":["type handle_preprocessing @examples/nop-preprocessor.rs:36:1 site=examples/nop-preprocessor.rs:52:26 pre.run(&ctx, book)","type nop_preprocessor_run @examples/nop-preprocessor.rs:118:9 site=examples/nop-preprocessor.rs:156:26 Nop::new().run(&ctx, book)","type handle_preprocessing @examples/remove-emphasis/mdbook-remove-emphasis/src/main.rs:65:1 site=examples/remove-emphasis/mdbook-remove-emphasis/src/main.rs:69:26 pre.run(&ctx, book)","type handle_preprocessing @guide/guide-helper/src/lib.rs:10:1 site=guide/guide-helper/src/lib.rs:27:26 pre.run(&ctx, book)"],"ms":20646}
+Q {"id":"q2","api":"callees","at":"crates/mdbook-driver/src/mdbook.rs:190 execute_build_process","node":"crates/mdbook-driver/src/mdbook.rs:190:12 <identifier>","fn":"crates/mdbook-driver/src/mdbook.rs:190:5 execute_build_process","count":14,"ans":["method preprocess_book @crates/mdbook-driver/src/mdbook.rs:173:5 site=crates/mdbook-driver/src/mdbook.rs:191:51 self.preprocess_book(renderer)","type name @crates/mdbook-driver/src/mdbook.rs:258:13 site=crates/mdbook-driver/src/mdbook.rs:193:20 renderer.name()","method build_dir_for @crates/mdbook-driver/src/mdbook.rs:372:5 site=crates/mdbook-driver/src/mdbook.rs:194:25 self.build_dir_for(name)","type render @crates/mdbook-driver/src/mdbook.rs:262:13 site=crates/mdbook-driver/src/mdbook.rs:207:9 renderer .render(&render_context)","callback || \"Rendering failed\" @crates/mdbook-driver/src/mdbook.rs:209:27 site=crates/mdbook-driver/src/mdbook.rs:207:9 renderer .render(&render_context) .with_context(|| \"Rendering failed\")","type name @crates/mdbook-html/src/html_handlebars/hbs_renderer.rs:325:5 site=crates/mdbook-driver/src/mdbook.rs:193:20 renderer.name()","type render @crates/mdbook-html/src/html_handlebars/hbs_renderer.rs:329:5 site=crates/mdbook-driver/src/mdbook.rs:207:9 renderer .render(&render_context)","type name @crates/mdbook-driver/src/builtin_renderers/mod.rs:33:5 site=crates/mdbook-driver/src/mdbook.rs:193:20 renderer.name()","type render @crates/mdbook-driver/src/builtin_renderers/mod.rs:37:5 site=crates/mdbook-driver/src/mdbook.rs:207:9 renderer .render(&render_context)","type name @crates/mdbook-driver/src/builtin_renderers/markdown_renderer.rs:20:5 site=crates/mdbook-driver/src/mdbook.rs:193:20 renderer.name()","type render @crates/mdbook-driver/src/builtin_renderers/markdown_renderer.rs:24:5 site=crates/mdbook-driver/src/mdbook.rs:207:9 renderer .render(&render_context)","type name @tests/testsuite/renderer.rs:18:5 site=crates/mdbook-driver/src/mdbook.rs:193:20 renderer.name()","type render @tests/testsuite/renderer.rs:22:5 site=crates/mdbook-driver/src/mdbook.rs:207:9 renderer .render(&render_context)","direct new @crates/mdbook-renderer/src/lib.rs:65:5 site=crates/mdbook-driver/src/mdbook.rs:196:34 RenderContext::new( self.root.clone(), preprocessed_book, self.config."],"ms":20250}
+Q {"id":"q3","api":"callers","at":"crates/mdbook-renderer/src/lib.rs:34 render","node":"crates/mdbook-renderer/src/lib.rs:34:8 <identifier>","fn":"crates/mdbook-renderer/src/lib.rs:34:5 render","count":1,"ans":["type execute_build_process @crates/mdbook-driver/src/mdbook.rs:190:5 site=crates/mdbook-driver/src/mdbook.rs:207:9 renderer .render(&render_context)"],"ms":20647}
+Q {"id":"q4","api":"callers","at":"crates/mdbook-driver/src/mdbook.rs:162 build","node":"crates/mdbook-driver/src/mdbook.rs:162:12 <identifier>","fn":"crates/mdbook-driver/src/mdbook.rs:162:5 build","count":11,"ans":["method execute @src/cmd/build.rs:17:1 site=src/cmd/build.rs:23:5 book.build()","method execute @src/cmd/serve.rs:58:1 site=src/cmd/serve.rs:79:5 book.build()","method rebuild_on_change @src/cmd/watch/native.rs:12:1 site=src/cmd/watch/native.rs:103:37 b.build()","method rebuild_on_change @src/cmd/watch/poller.rs:18:1 site=src/cmd/watch/poller.rs:63:37 b.build()","method execute @src/cmd/watch.rs:37:1 site=src/cmd/watch.rs:47:9 book.build()","method build @tests/testsuite/book_test.rs:274:5 site=tests/testsuite/book_test.rs:276:9 book.build()","method runs_preprocessors @tests/testsuite/preprocessor.rs:35:1 site=tests/testsuite/preprocessor.rs:40:5 book.build()","method with_preprocessor_same_name @tests/testsuite/preprocessor.rs:201:1 site=tests/testsuite/preprocessor.rs:212:5 book.build()","method runs_renderers @tests/testsuite/renderer.rs:31:1 site=tests/testsuite/renderer.rs:36:5 book.build()","method with_renderer_same_name @tests/testsuite/renderer.rs:248:1 site=tests/testsuite/renderer.rs:259:5 book.build()","method with_no_source_path @tests/testsuite/search.rs:135:1 site=tests/testsuite/search.rs:140:5 book.build()"],"ms":403}
+Q {"id":"q5","api":"callers","at":"crates/mdbook-driver/src/mdbook.rs:48 load","node":"crates/mdbook-driver/src/mdbook.rs:48:12 <identifier>","fn":"crates/mdbook-driver/src/mdbook.rs:48:5 load","count":14,"ans":["direct guide @crates/mdbook-driver/src/builtin_preprocessors/cmd.rs:155:5 site=crates/mdbook-driver/src/builtin_preprocessors/cmd.rs:157:9 MDBook::load(example)","direct build @crates/mdbook-driver/src/init.rs:64:5 site=crates/mdbook-driver/src/init.rs:85:15 MDBook::load(&self.root)","direct remove_emphasis_works @examples/remove-emphasis/test.rs:4:1 site=examples/remove-emphasis/test.rs:9:16 mdbook_driver::MDBook::load(\".\")","direct execute @src/cmd/build.rs:17:1 site=src/cmd/build.rs:19:20 MDBook::load(book_dir)","direct execute @src/cmd/clean.rs:19:1 site=src/cmd/clean.rs:21:16 MDBook::load(book_dir)","direct execute @src/cmd/serve.rs:58:1 site=src/cmd/serve.rs:60:20 MDBook::load(&book_dir)","direct execute @src/cmd/test.rs:35:1 site=src/cmd/test.rs:44:20 MDBook::load(book_dir)","direct rebuild_on_change @src/cmd/watch/native.rs:12:1 site=src/cmd/watch/native.rs:19:20 MDBook::load(book_dir)","direct rebuild_on_change @src/cmd/watch/native.rs:12:1 site=src/cmd/watch/native.rs:100:19 MDBook::load(book_dir)","direct rebuild_on_change @src/cmd/watch/poller.rs:18:1 site=src/cmd/watch/poller.rs:23:20 MDBook::load(book_dir)","direct rebuild_on_change @src/cmd/watch/poller.rs:18:1 site=src/cmd/watch/poller.rs:60:19 MDBook::load(book_dir)","direct check_watch_behavior @src/cmd/watch/poller.rs:242:5 site=src/cmd/watch/poller.rs:277:20 MDBook::load(&book_root)","direct execute @src/cmd/watch.rs:37:1 site=src/cmd/watch.rs:39:20 MDBook::load(&book_dir)","direct load_book @tests/testsuite/book_test.rs:269:5 site=tests/testsuite/book_test.rs:270:9 MDBook::load(&self.dir)"],"ms":3}
+Q {"id":"q6","api":"entry","at":"crates/mdbook-summary/src/lib.rs:59 parse_summary","node":"crates/mdbook-summary/src/lib.rs:59:8 <identifier>","fn":"crates/mdbook-summary/src/lib.rs:59:1 parse_summary","ans":[{"kind":"export","label":"mdbook_summary::parse_summary"}],"ms":53}
+Q {"id":"q7","api":"refs","at":"crates/mdbook-driver/src/mdbook.rs:405 determine_renderers","node":"crates/mdbook-driver/src/mdbook.rs:405:4 <identifier>","count":6,"ans":["crates/mdbook-driver/src/mdbook/tests.rs:12:15 determine_renderers","crates/mdbook-driver/src/mdbook/tests.rs:23:15 determine_renderers","crates/mdbook-driver/src/mdbook/tests.rs:37:15 determine_renderers","crates/mdbook-driver/src/mdbook/tests.rs:280:15 determine_renderers","crates/mdbook-driver/src/mdbook.rs:78:25 determine_renderers","crates/mdbook-driver/src/mdbook.rs:101:25 determine_renderers"],"ms":28}
+Q {"id":"q8","api":"uses","at":"crates/mdbook-driver/src/mdbook.rs:194 build_dir","node":"crates/mdbook-driver/src/mdbook.rs:194:13 <identifier>","ans":["reference/read name=build_dir crates/mdbook-driver/src/mdbook.rs:200:13 build_dir"],"ms":1}
+Q {"id":"q9","api":"callers","at":"src/cmd/clean.rs:38 human_readable_bytes","node":"src/cmd/clean.rs:38:8 <identifier>","fn":"src/cmd/clean.rs:38:1 human_readable_bytes","count":1,"ans":["direct fmt @src/cmd/clean.rs:92:5 site=src/cmd/clean.rs:109:37 human_readable_bytes(self.total_bytes_removed)"],"ms":0}
+▸ entry points
+✓ entry points (0.3s)
+ENTRY {"size":421,"byKind":{"main":7,"test":306,"export":81,"trait-impl":27},"ms":238}
+E crates/mdbook-compare/src/main.rs:14 main main:mdbook_compare main
+E crates/mdbook-core/src/book/tests.rs:4 section_number_has_correct_dotted_representation test:mdbook_core::book::tests::section_number_has_correct_dotted_representation
+E crates/mdbook-core/src/book/tests.rs:18 book_iter_iterates_over_sequential_items test:mdbook_core::book::tests::book_iter_iterates_over_sequential_items
+E crates/mdbook-core/src/book/tests.rs:37 for_each_mut_visits_all_items test:mdbook_core::book::tests::for_each_mut_visits_all_items
+E crates/mdbook-core/src/book/tests.rs:75 iterate_over_nested_book_items test:mdbook_core::book::tests::iterate_over_nested_book_items
+E crates/mdbook-core/src/book/tests.rs:126 chapters_mut_thin_visits_nested_chapters test:mdbook_core::book::tests::chapters_mut_thin_visits_nested_chapters
+E crates/mdbook-core/src/book.rs:33 new export:mdbook_core::book::Book::new
+E crates/mdbook-core/src/book.rs:38 new_with_items export:mdbook_core::book::Book::new_with_items
+E crates/mdbook-core/src/book.rs:43 iter export:mdbook_core::book::Book::iter
+E crates/mdbook-core/src/book.rs:50 chapters export:mdbook_core::book::Book::chapters
+E crates/mdbook-core/src/book.rs:65 for_each_mut export:mdbook_core::book::Book::for_each_mut
+E crates/mdbook-core/src/book.rs:74 for_each_chapter_mut export:mdbook_core::book::Book::for_each_chapter_mut
+E crates/mdbook-core/src/book.rs:109 chapters_mut_thin export:mdbook_core::book::Book::chapters_mut_thin
+E crates/mdbook-core/src/book.rs:116 push_item export:mdbook_core::book::Book::push_item
+E crates/mdbook-core/src/book.rs:178 from trait-impl:From::from for BookItem
+E crates/mdbook-core/src/book.rs:222 new export:mdbook_core::book::Chapter::new
+E crates/mdbook-core/src/book.rs:241 new_draft export:mdbook_core::book::Chapter::new_draft
+E crates/mdbook-core/src/book.rs:253 is_draft_chapter export:mdbook_core::book::Chapter::is_draft_chapter
+E crates/mdbook-core/src/book.rs:277 is_draft_chapter export:mdbook_core::book::ChapterMutThin::is_draft_chapter
+E crates/mdbook-core/src/book.rs:283 fmt trait-impl:Display::fmt for Chapter
+E crates/mdbook-core/src/book.rs:299 new export:mdbook_core::book::SectionNumber::new
+E crates/mdbook-core/src/book.rs:305 fmt trait-impl:Display::fmt for SectionNumber
+E crates/mdbook-core/src/book.rs:319 deref trait-impl:Deref::deref for SectionNumber
+E crates/mdbook-core/src/book.rs:325 deref_mut trait-impl:DerefMut::deref_mut for SectionNumber
+E crates/mdbook-core/src/book.rs:331 from_iter trait-impl:FromIterator::from_iter for SectionNumber
+E crates/mdbook-core/src/book.rs:349 next trait-impl:Iterator::next for BookItems
+E crates/mdbook-core/src/config.rs:94 from_str trait-impl:FromStr::from_str for Config
+E crates/mdbook-core/src/config.rs:100 default trait-impl:Default::default for Config
+E crates/mdbook-core/src/config.rs:113 from_disk export:mdbook_core::config::Config::from_disk
+E crates/mdbook-core/src/config.rs:150 update_from_env export:mdbook_core::config::Config::update_from_env
+E crates/mdbook-core/src/config.rs:189 get export:mdbook_core::config::Config::get
+E crates/mdbook-core/src/config.rs:216 contains_key export:mdbook_core::config::Config::contains_key
+E crates/mdbook-core/src/config.rs:228 preprocessors export:mdbook_core::config::Config::preprocessors
+E crates/mdbook-core/src/config.rs:236 outputs export:mdbook_core::config::Config::outputs
+E crates/mdbook-core/src/config.rs:250 html_config export:mdbook_core::config::Config::html_config
+E crates/mdbook-core/src/config.rs:267 set export:mdbook_core::config::Config::set
+E crates/mdbook-core/src/config.rs:302 check export:mdbook_core::config::Config::check
+E crates/mdbook-core/src/config.rs:362 default trait-impl:Default::default for BookConfig
+E crates/mdbook-core/src/config.rs:378 realized_text_direction export:mdbook_core::config::BookConfig::realized_text_direction
+E crates/mdbook-core/src/config.rs:387 get_logo_absolute_path export:mdbook_core::config::BookConfig::get_logo_absolute_path
+E crates/mdbook-core/src/config.rs:414 from_lang_code export:mdbook_core::config::TextDirection::from_lang_code
+E crates/mdbook-core/src/config.rs:445 default trait-impl:Default::default for BuildConfig
+E crates/mdbook-core/src/config.rs:568 default trait-impl:Default::default for HtmlConfig
+E crates/mdbook-core/src/config.rs:605 theme_dir export:mdbook_core::config::HtmlConfig::theme_dir
+E crates/mdbook-core/src/config.rs:613 get_404_output_file export:mdbook_core::config::HtmlConfig::get_404_output_file
+E crates/mdbook-core/src/config.rs:633 default trait-impl:Default::default for Print
+E crates/mdbook-core/src/config.rs:673 default trait-impl:Default::default for Playground
+E crates/mdbook-core/src/config.rs:733 default trait-impl:Default::default for Search
+E crates/mdbook-core/src/config.rs:854 load_a_complex_config_file test:mdbook_core::config::tests::load_a_complex_config_file
+E crates/mdbook-core/src/config.rs:910 parse_builtin_html_themes test:mdbook_core::config::tests::parse_builtin_html_themes
+E crates/mdbook-core/src/config.rs:935 invalid_default_theme test:mdbook_core::config::tests::invalid_default_theme
+E crates/mdbook-core/src/config.rs:946 invalid_preferred_dark_theme test:mdbook_core::config::tests::invalid_preferred_dark_theme
+E crates/mdbook-core/src/config.rs:957 disable_runnable test:mdbook_core::config::tests::disable_runnable
+E crates/mdbook-core/src/config.rs:973 edition_2015 test:mdbook_core::config::tests::edition_2015
+E crates/mdbook-core/src/config.rs:1005 edition_2018 test:mdbook_core::config::tests::edition_2018
+E crates/mdbook-core/src/config.rs:1025 edition_2021 test:mdbook_core::config::tests::edition_2021
+E crates/mdbook-core/src/config.rs:1045 load_arbitrary_output_type test:mdbook_core::config::tests::load_arbitrary_output_type
+E crates/mdbook-core/src/config.rs:1078 set_special_tables test:mdbook_core::config::tests::set_special_tables
+E crates/mdbook-core/src/config.rs:1102 set_invalid_keys test:mdbook_core::config::tests::set_invalid_keys
+E crates/mdbook-core/src/config.rs:1109 parse_env_vars test:mdbook_core::config::tests::parse_env_vars
+E crates/mdbook-core/src/config.rs:1126 file_404_default test:mdbook_core::config::tests::file_404_default
+E crates/mdbook-core/src/config.rs:1138 file_404_custom test:mdbook_core::config::tests::file_404_custom
+E crates/mdbook-core/src/config.rs:1151 text_direction_ltr test:mdbook_core::config::tests::text_direction_ltr
+E crates/mdbook-core/src/config.rs:1162 text_direction_rtl test:mdbook_core::config::tests::text_direction_rtl
+E crates/mdbook-core/src/config.rs:1173 text_direction_none test:mdbook_core::config::tests::text_direction_none
+E crates/mdbook-core/src/config.rs:1183 test_text_direction test:mdbook_core::config::tests::test_text_direction
+E crates/mdbook-core/src/config.rs:1219 invalid_language_type_error test:mdbook_core::config::tests::invalid_language_type_error
+E crates/mdbook-core/src/config.rs:1234 invalid_title_type test:mdbook_core::config::tests::invalid_title_type
+E crates/mdbook-core/src/config.rs:1249 invalid_build_dir_type test:mdbook_core::config::tests::invalid_build_dir_type
+E crates/mdbook-core/src/config.rs:1261 invalid_rust_edition test:mdbook_core::config::tests::invalid_rust_edition
+E crates/mdbook-core/src/config.rs:1274 invalid_rust_edition_expected test:mdbook_core::config::tests::invalid_rust_edition_expected
+E crates/mdbook-core/src/config.rs:1284 print_config test:mdbook_core::config::tests::print_config
+E crates/mdbook-core/src/config.rs:1304 test_json_direction test:mdbook_core::config::tests::test_json_direction
+E crates/mdbook-core/src/config.rs:1311 get_deserialize_error test:mdbook_core::config::tests::get_deserialize_error
+E crates/mdbook-core/src/config.rs:1325 contains_key test:mdbook_core::config::tests::contains_key
+E crates/mdbook-core/src/utils/fs.rs:12 read_to_string export:mdbook_core::utils::fs::read_to_string
+E crates/mdbook-core/src/utils/fs.rs:21 write export:mdbook_core::utils::fs::write
+E crates/mdbook-core/src/utils/fs.rs:32 create_dir_all export:mdbook_core::utils::fs::create_dir_all
+E crates/mdbook-core/src/utils/fs.rs:56 path_to_root export:mdbook_core::utils::fs::path_to_root
+E crates/mdbook-core/src/utils/fs.rs:75 remove_dir_content export:mdbook_core::utils::fs::remove_dir_content
+E crates/mdbook-core/src/utils/fs.rs:94 copy_files_except_ext export:mdbook_core::utils::fs::copy_files_except_ext
+E crates/mdbook-core/src/utils/fs.rs:112 copy_files_except_ignored export:mdbook_core::utils::fs::copy_files_except_ignored
+E crates/mdbook-core/src/utils/fs.rs:255 copy_files_except_ext_test test:mdbook_core::utils::fs::tests::copy_files_except_ext_test
+E crates/mdbook-core/src/utils/html.rs:6 escape_html_attribute export:mdbook_core::utils::escape_html_attribute
+E crates/mdbook-core/src/utils/html.rs:32 escape_html export:mdbook_core::utils::escape_html
+E crates/mdbook-core/src/utils/html.rs:55 attributes_are_escaped test:mdbook_core::utils::html::attributes_are_escaped
+E crates/mdbook-core/src/utils/html.rs:68 html_is_escaped test:mdbook_core::utils::html::html_is_escaped
+E crates/mdbook-core/src/utils/mod.rs:29 log_backtrace export:mdbook_core::utils::log_backtrace
+E crates/mdbook-core/src/utils/toml_ext.rs:55 read_simple_table test:mdbook_core::utils::toml_ext::tests::read_simple_table
+E crates/mdbook-core/src/utils/toml_ext.rs:65 read_nested_item test:mdbook_core::utils::toml_ext::tests::read_nested_item
+E crates/mdbook-core/src/utils/toml_ext.rs:75 insert_item_at_top_level test:mdbook_core::utils::toml_ext::tests::insert_item_at_top_level
+E crates/mdbook-core/src/utils/toml_ext.rs:85 insert_nested_item test:mdbook_core::utils::toml_ext::tests::insert_nested_item
+E crates/mdbook-driver/src/builtin_preprocessors/cmd.rs:23 new export:mdbook_driver::builtin_preprocessors::CmdPreprocessor::new
+E crates/mdbook-driver/src/builtin_preprocessors/cmd.rs:52 cmd export:mdbook_driver::builtin_preprocessors::CmdPreprocessor::cmd
+E crates/mdbook-driver/src/builtin_preprocessors/cmd.rs:161 round_trip_write_and_parse_input test:mdbook_driver::builtin_preprocessors::cmd::tests::round_trip_write_and_parse_input
+E crates/mdbook-driver/src/builtin_preprocessors/index.rs:19 new export:mdbook_driver::builtin_preprocessors::IndexPreprocessor::new
+E crates/mdbook-driver/src/builtin_preprocessors/index.rs:86 file_stem_exactly_matches_readme_case_insensitively test:mdbook_driver::builtin_preprocessors::index::tests::file_stem_exactly_matches_readme_case_insensitively
+E crates/mdbook-driver/src/builtin_preprocessors/links/take_lines.rs:124 take_lines_test test:mdbook_driver::builtin_preprocessors::links::take_lines::tests::take_lines_test
+E crates/mdbook-driver/src/builtin_preprocessors/links/take_lines.rs:136 take_anchored_lines_test test:mdbook_driver::builtin_preprocessors::links::take_lines::tests::take_anchored_lines_test
+E crates/mdbook-driver/src/builtin_preprocessors/links/take_lines.rs:166 take_rustdoc_include_lines_test test:mdbook_driver::builtin_preprocessors::links::take_lines::tests::take_rustdoc_include_lines_test
+E crates/mdbook-driver/src/builtin_preprocessors/links/take_lines.rs:190 take_rustdoc_include_anchored_lines_test test:mdbook_driver::builtin_preprocessors::links::take_lines::tests::take_rustdoc_include_anchored_lines_test
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:39 new export:mdbook_driver::builtin_preprocessors::LinkPreprocessor::new
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:243 start_bound trait-impl:RangeBounds::start_bound for LineRange
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:252 end_bound trait-impl:RangeBounds::end_bound for LineRange
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:263 from trait-impl:From::from for LineRange
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:269 from trait-impl:From::from for LineRange
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:275 from trait-impl:From::from for LineRange
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:281 from trait-impl:From::from for LineRange
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:551 next trait-impl:Iterator::next for LinkIter
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:582 test_replace_all_escaped test:mdbook_driver::builtin_preprocessors::links::tests::test_replace_all_escaped
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:601 test_set_chapter_title test:mdbook_driver::builtin_preprocessors::links::tests::test_set_chapter_title
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:617 test_find_links_no_link test:mdbook_driver::builtin_preprocessors::links::tests::test_find_links_no_link
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:623 test_find_links_partial_link test:mdbook_driver::builtin_preprocessors::links::tests::test_find_links_partial_link
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:633 test_find_links_empty_link test:mdbook_driver::builtin_preprocessors::links::tests::test_find_links_empty_link
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:639 test_find_links_unknown_link_type test:mdbook_driver::builtin_preprocessors::links::tests::test_find_links_unknown_link_type
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:645 test_find_links_simple_link test:mdbook_driver::builtin_preprocessors::links::tests::test_find_links_simple_link
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:671 test_find_links_with_special_characters test:mdbook_driver::builtin_preprocessors::links::tests::test_find_links_with_special_characters
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:689 test_find_links_with_range test:mdbook_driver::builtin_preprocessors::links::tests::test_find_links_with_range
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:708 test_find_links_with_line_number test:mdbook_driver::builtin_preprocessors::links::tests::test_find_links_with_line_number
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:727 test_find_links_with_from_range test:mdbook_driver::builtin_preprocessors::links::tests::test_find_links_with_from_range
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:746 test_find_links_with_to_range test:mdbook_driver::builtin_preprocessors::links::tests::test_find_links_with_to_range
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:765 test_find_links_with_full_range test:mdbook_driver::builtin_preprocessors::links::tests::test_find_links_with_full_range
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:784 test_find_links_with_no_range_specified test:mdbook_driver::builtin_preprocessors::links::tests::test_find_links_with_no_range_specified
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:803 test_find_links_with_space_in_path test:mdbook_driver::builtin_preprocessors::links::tests::test_find_links_with_space_in_path
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:821 test_find_links_with_space_in_path_and_range test:mdbook_driver::builtin_preprocessors::links::tests::test_find_links_with_space_in_path_and_range
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:839 test_find_links_rustdoc_include_with_space_in_path test:mdbook_driver::builtin_preprocessors::links::tests::test_find_links_rustdoc_include_with_space_in_path
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:857 test_find_links_rustdoc_include_with_space_in_path_and_range test:mdbook_driver::builtin_preprocessors::links::tests::test_find_links_rustdoc_include_with_space_in_path_and_range
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:875 test_find_links_playground_with_space_in_path test:mdbook_driver::builtin_preprocessors::links::tests::test_find_links_playground_with_space_in_path
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:893 test_find_links_unclosed_quote test:mdbook_driver::builtin_preprocessors::links::tests::test_find_links_unclosed_quote
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:908 test_find_links_with_escaped_quotes_in_path test:mdbook_driver::builtin_preprocessors::links::tests::test_find_links_with_escaped_quotes_in_path
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:926 test_find_links_with_anchor test:mdbook_driver::builtin_preprocessors::links::tests::test_find_links_with_anchor
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:945 test_find_links_escaped_link test:mdbook_driver::builtin_preprocessors::links::tests::test_find_links_escaped_link
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:963 test_find_playgrounds_with_properties test:mdbook_driver::builtin_preprocessors::links::tests::test_find_playgrounds_with_properties
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:992 test_find_all_link_types test:mdbook_driver::builtin_preprocessors::links::tests::test_find_all_link_types
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:1036 parse_without_colon_includes_all test:mdbook_driver::builtin_preprocessors::links::tests::parse_without_colon_includes_all
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:1048 parse_with_nothing_after_colon_includes_all test:mdbook_driver::builtin_preprocessors::links::tests::parse_with_nothing_after_colon_includes_all
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:1060 parse_with_two_colons_includes_all test:mdbook_driver::builtin_preprocessors::links::tests::parse_with_two_colons_includes_all
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:1072 parse_with_garbage_after_two_colons_includes_all test:mdbook_driver::builtin_preprocessors::links::tests::parse_with_garbage_after_two_colons_includes_all
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:1084 parse_with_one_number_after_colon_only_that_line test:mdbook_driver::builtin_preprocessors::links::tests::parse_with_one_number_after_colon_only_that_line
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:1096 parse_with_one_based_start_becomes_zero_based test:mdbook_driver::builtin_preprocessors::links::tests::parse_with_one_based_start_becomes_zero_based
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:1108 parse_with_zero_based_start_stays_zero_based_but_is_probably_an_error test:mdbook_driver::builtin_preprocessors::links::tests::parse_with_zero_based_start_stays_zero_based_but_is_probably_an_error
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:1120 parse_start_only_range test:mdbook_driver::builtin_preprocessors::links::tests::parse_start_only_range
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:1132 parse_start_with_garbage_interpreted_as_start_only_range test:mdbook_driver::builtin_preprocessors::links::tests::parse_start_with_garbage_interpreted_as_start_only_range
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:1144 parse_end_only_range test:mdbook_driver::builtin_preprocessors::links::tests::parse_end_only_range
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:1156 parse_start_and_end_range test:mdbook_driver::builtin_preprocessors::links::tests::parse_start_and_end_range
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:1168 parse_with_negative_interpreted_as_anchor test:mdbook_driver::builtin_preprocessors::links::tests::parse_with_negative_interpreted_as_anchor
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:1180 parse_with_floating_point_interpreted_as_anchor test:mdbook_driver::builtin_preprocessors::links::tests::parse_with_floating_point_interpreted_as_anchor
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:1192 parse_with_anchor_followed_by_colon test:mdbook_driver::builtin_preprocessors::links::tests::parse_with_anchor_followed_by_colon
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:1204 parse_with_more_than_three_colons_ignores_everything_after_third_colon test:mdbook_driver::builtin_preprocessors::links::tests::parse_with_more_than_three_colons_ignores_everything_after_third_colon
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:1216 parse_quoted_path_without_colon_includes_all test:mdbook_driver::builtin_preprocessors::links::tests::parse_quoted_path_without_colon_includes_all
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:1228 parse_quoted_path_with_range test:mdbook_driver::builtin_preprocessors::links::tests::parse_quoted_path_with_range
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:1240 parse_quoted_path_with_anchor test:mdbook_driver::builtin_preprocessors::links::tests::parse_quoted_path_with_anchor
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:1252 parse_quoted_path_with_escapes test:mdbook_driver::builtin_preprocessors::links::tests::parse_quoted_path_with_escapes
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:1264 parse_quoted_path_preserves_whitespace test:mdbook_driver::builtin_preprocessors::links::tests::parse_quoted_path_preserves_whitespace
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:1276 parse_quoted_path_unclosed_returns_error test:mdbook_driver::builtin_preprocessors::links::tests::parse_quoted_path_unclosed_returns_error
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:1312 test_replace_all_unclosed_quote test:mdbook_driver::builtin_preprocessors::links::tests::test_replace_all_unclosed_quote
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:1320 include_and_rustdoc_include_parse_quoted_paths_identically test:mdbook_driver::builtin_preprocessors::links::tests::include_and_rustdoc_include_parse_quoted_paths_identically
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:1339 playground_quoted_path_with_props test:mdbook_driver::builtin_preprocessors::links::tests::playground_quoted_path_with_props
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:1351 playground_quoted_path_with_escaped_quote test:mdbook_driver::builtin_preprocessors::links::tests::playground_quoted_path_with_escaped_quote
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:1363 unquoted_paths_parse_as_before test:mdbook_driver::builtin_preprocessors::links::tests::unquoted_paths_parse_as_before
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:1394 quoted_path_escapes test:mdbook_driver::builtin_preprocessors::links::tests::quoted_path_escapes
+E crates/mdbook-driver/src/builtin_preprocessors/links.rs:1430 quoted_path_rest_after_closing_quote test:mdbook_driver::builtin_preprocessors::links::tests::quoted_path_rest_after_closing_quote
+E crates/mdbook-driver/src/builtin_renderers/markdown_renderer.rs:14 new export:mdbook_driver::builtin_renderers::MarkdownRenderer::new
+E crates/mdbook-driver/src/builtin_renderers/mod.rs:27 new export:mdbook_driver::builtin_renderers::CmdRenderer::new
+E crates/mdbook-driver/src/init.rs:23 new export:mdbook_driver::init::BookBuilder::new
+E crates/mdbook-driver/src/init.rs:33 with_config export:mdbook_driver::init::BookBuilder::with_config
+E crates/mdbook-driver/src/init.rs:39 config export:mdbook_driver::init::BookBuilder::config
+E crates/mdbook-driver/src/init.rs:45 copy_theme export:mdbook_driver::init::BookBuilder::copy_theme
+E crates/mdbook-driver/src/init.rs:51 create_gitignore export:mdbook_driver::init::BookBuilder::create_gitignore
+E crates/mdbook-driver/src/init.rs:64 build export:mdbook_driver::init::BookBuilder::build
+E crates/mdbook-driver/src/load.rs:187 load_a_single_chapter_from_disk test:mdbook_driver::load::tests::load_a_single_chapter_from_disk
+E crates/mdbook-driver/src/load.rs:201 load_a_single_chapter_with_utf8_bom_from_disk test:mdbook_driver::load::tests::load_a_single_chapter_with_utf8_bom_from_disk
+E crates/mdbook-driver/src/load.rs:221 cant_load_a_nonexistent_chapter test:mdbook_driver::load::tests::cant_load_a_nonexistent_chapter
+E crates/mdbook-driver/src/load.rs:229 load_recursive_link_with_separators test:mdbook_driver::load::tests::load_recursive_link_with_separators
+E crates/mdbook-driver/src/load.rs:253 load_a_book_with_a_single_chapter test:mdbook_driver::load::tests::load_a_book_with_a_single_chapter
+E crates/mdbook-driver/src/load.rs:272 cant_load_chapters_with_an_empty_path test:mdbook_driver::load::tests::cant_load_chapters_with_an_empty_path
+E crates/mdbook-driver/src/load.rs:282 cant_load_chapters_when_the_link_is_a_directory test:mdbook_driver::load::tests::cant_load_chapters_when_the_link_is_a_directory
+E crates/mdbook-driver/src/load.rs:296 cant_open_summary_md test:mdbook_driver::load::tests::cant_open_summary_md
+E crates/mdbook-driver/src/mdbook/tests.rs:6 config_defaults_to_html_renderer_if_empty test:mdbook_driver::mdbook::tests::config_defaults_to_html_renderer_if_empty
+E crates/mdbook-driver/src/mdbook/tests.rs:19 add_a_random_renderer_to_the_config test:mdbook_driver::mdbook::tests::add_a_random_renderer_to_the_config
+E crates/mdbook-driver/src/mdbook/tests.rs:30 add_a_random_renderer_with_custom_command_to_the_config test:mdbook_driver::mdbook::tests::add_a_random_renderer_with_custom_command_to_the_config
+E crates/mdbook-driver/src/mdbook/tests.rs:44 config_defaults_to_link_and_index_preprocessor_if_not_set test:mdbook_driver::mdbook::tests::config_defaults_to_link_and_index_preprocessor_if_not_set
+E crates/mdbook-driver/src/mdbook/tests.rs:57 use_default_preprocessors_works test:mdbook_driver::mdbook::tests::use_default_preprocessors_works
+E crates/mdbook-driver/src/mdbook/tests.rs:67 can_determine_third_party_preprocessors test:mdbook_driver::mdbook::tests::can_determine_third_party_preprocessors
+E crates/mdbook-driver/src/mdbook/tests.rs:90 preprocessors_can_provide_their_own_commands test:mdbook_driver::mdbook::tests::preprocessors_can_provide_their_own_commands
+E crates/mdbook-driver/src/mdbook/tests.rs:107 preprocessor_before_must_be_array test:mdbook_driver::mdbook::tests::preprocessor_before_must_be_array
+E crates/mdbook-driver/src/mdbook/tests.rs:119 preprocessor_after_must_be_array test:mdbook_driver::mdbook::tests::preprocessor_after_must_be_array
+E crates/mdbook-driver/src/mdbook/tests.rs:131 preprocessor_order_is_honored test:mdbook_driver::mdbook::tests::preprocessor_order_is_honored
+E crates/mdbook-driver/src/mdbook/tests.rs:162 cyclic_dependencies_are_detected test:mdbook_driver::mdbook::tests::cyclic_dependencies_are_detected
+E crates/mdbook-driver/src/mdbook/tests.rs:177 dependencies_dont_register_undefined_preprocessors test:mdbook_driver::mdbook::tests::dependencies_dont_register_undefined_preprocessors
+E crates/mdbook-driver/src/mdbook/tests.rs:192 dependencies_dont_register_builtin_preprocessors_if_disabled test:mdbook_driver::mdbook::tests::dependencies_dont_register_builtin_preprocessors_if_disabled
+E crates/mdbook-driver/src/mdbook/tests.rs:210 config_respects_preprocessor_selection test:mdbook_driver::mdbook::tests::config_respects_preprocessor_selection
+E crates/mdbook-driver/src/mdbook/tests.rs:241 preprocessor_should_run_falls_back_to_supports_renderer_method test:mdbook_driver::mdbook::tests::preprocessor_should_run_falls_back_to_supports_renderer_method
+E crates/mdbook-driver/src/mdbook/tests.rs:256 preprocessor_sorted_by_name test:mdbook_driver::mdbook::tests::preprocessor_sorted_by_name
+E crates/mdbook-driver/src/mdbook/tests.rs:272 renderers_sorted_by_name test:mdbook_driver::mdbook::tests::renderers_sorted_by_name
+E crates/mdbook-driver/src/mdbook.rs:48 load export:mdbook_driver::MDBook::load
+E crates/mdbook-driver/src/mdbook.rs:72 load_with_config export:mdbook_driver::MDBook::load_with_config
+E crates/mdbook-driver/src/mdbook.rs:91 load_with_config_and_summary export:mdbook_driver::MDBook::load_with_config_and_summary
+E crates/mdbook-driver/src/mdbook.rs:136 iter export:mdbook_driver::MDBook::iter
+E crates/mdbook-driver/src/mdbook.rs:157 init export:mdbook_driver::MDBook::init
+E crates/mdbook-driver/src/mdbook.rs:162 build export:mdbook_driver::MDBook::build
+E crates/mdbook-driver/src/mdbook.rs:173 preprocess_book export:mdbook_driver::MDBook::preprocess_book
+E crates/mdbook-driver/src/mdbook.rs:190 execute_build_process export:mdbook_driver::MDBook::execute_build_process
+E crates/mdbook-driver/src/mdbook.rs:215 with_renderer export:mdbook_driver::MDBook::with_renderer
+E crates/mdbook-driver/src/mdbook.rs:222 with_preprocessor export:mdbook_driver::MDBook::with_preprocessor
+E crates/mdbook-driver/src/mdbook.rs:229 test export:mdbook_driver::MDBook::test
+E crates/mdbook-driver/src/mdbook.rs:236 test_chapter export:mdbook_driver::MDBook::test_chapter
+E crates/mdbook-driver/src/mdbook.rs:372 build_dir_for export:mdbook_driver::MDBook::build_dir_for
+E crates/mdbook-driver/src/mdbook.rs:383 source_dir export:mdbook_driver::MDBook::source_dir
+E crates/mdbook-driver/src/mdbook.rs:388 theme_dir export:mdbook_driver::MDBook::theme_dir
+E crates/mdbook-html/src/html/hide_lines.rs:159 it_partitions_rust_source test:mdbook_html::html::hide_lines::it_partitions_rust_source
+E crates/mdbook-html/src/html/tests.rs:6 parse_html_script test:mdbook_html::html::tests::parse_html_script
+E crates/mdbook-html/src/html/tests.rs:42 parse_html_script_unclosed test:mdbook_html::html::tests::parse_html_script_unclosed
+E crates/mdbook-html/src/html/tree.rs:1275 drops_comments_and_keeps_surrounding_tokens test:mdbook_html::html::tree::strip_infostring_comments_tests::drops_comments_and_keeps_surrounding_tokens
+E crates/mdbook-html/src/html/tree.rs:1323 test_fix_links_empty_end test:mdbook_html::html::tree::strip_infostring_comments_tests::test_fix_links_empty_end
+E crates/mdbook-html/src/html/tree.rs:1345 checkbox_is_hidden_from_assistive_tech test:mdbook_html::html::tree::task_list_marker_tests::checkbox_is_hidden_from_assistive_tech
+E crates/mdbook-html/src/html_handlebars/hbs_renderer.rs:28 new export:mdbook_html::HtmlHandlebars::new
+E crates/mdbook-html/src/html_handlebars/static_files.rs:312 test_write_directive test:mdbook_html::html_handlebars::static_files::tests::test_write_directive
+E crates/mdbook-html/src/html_handlebars/static_files.rs:361 test_normalize_path_forward_slashes_unchanged test:mdbook_html::html_handlebars::static_files::tests::test_normalize_path_forward_slashes_unchanged
+E crates/mdbook-html/src/html_handlebars/static_files.rs:382 static_paths_should_only_contain_slashes test:mdbook_html::html_handlebars::static_files::tests::static_paths_should_only_contain_slashes
+E crates/mdbook-html/src/theme/mod.rs:66 new export:mdbook_html::theme::Theme::new
+E crates/mdbook-html/src/theme/mod.rs:166 copy_theme export:mdbook_html::theme::Theme::copy_theme
+E crates/mdbook-html/src/theme/mod.rs:201 default trait-impl:Default::default for Theme
+E crates/mdbook-html/src/theme/mod.rs:248 theme_uses_defaults_with_nonexistent_src_dir test:mdbook_html::theme::tests::theme_uses_defaults_with_nonexistent_src_dir
+E crates/mdbook-html/src/theme/mod.rs:259 theme_dir_overrides_defaults test:mdbook_html::theme::tests::theme_dir_overrides_defaults
+E crates/mdbook-html/src/theme/mod.rs:320 favicon_override test:mdbook_html::theme::tests::favicon_override
+E crates/mdbook-html/src/utils.rs:116 it_generates_unique_ids test:mdbook_html::utils::tests::it_generates_unique_ids
+E crates/mdbook-html/src/utils.rs:126 it_normalizes_ids test:mdbook_html::utils::tests::it_normalizes_ids
+E crates/mdbook-html/src/utils.rs:149 punctuation_only_headings_get_unique_section_ids test:mdbook_html::utils::tests::punctuation_only_headings_get_unique_section_ids
+E crates/mdbook-markdown/src/lib.rs:34 default trait-impl:Default::default for MarkdownOptions
+E crates/mdbook-markdown/src/lib.rs:44 new_cmark_parser export:mdbook_markdown::new_cmark_parser
+E crates/mdbook-preprocessor/src/lib.rs:32 name export:mdbook_preprocessor::Preprocessor::name
+E crates/mdbook-preprocessor/src/lib.rs:36 run export:mdbook_preprocessor::Preprocessor::run
+E crates/mdbook-preprocessor/src/lib.rs:42 supports_renderer export:mdbook_preprocessor::Preprocessor::supports_renderer
+E crates/mdbook-preprocessor/src/lib.rs:70 new export:mdbook_preprocessor::PreprocessorContext::new
+E crates/mdbook-preprocessor/src/lib.rs:82 parse_input export:mdbook_preprocessor::parse_input
+E crates/mdbook-renderer/src/lib.rs:30 name export:mdbook_renderer::Renderer::name
+E crates/mdbook-renderer/src/lib.rs:34 render export:mdbook_renderer::Renderer::render
+E crates/mdbook-renderer/src/lib.rs:65 new export:mdbook_renderer::RenderContext::new
+E crates/mdbook-renderer/src/lib.rs:81 source_dir export:mdbook_renderer::RenderContext::source_dir
+E crates/mdbook-renderer/src/lib.rs:86 from_json export:mdbook_renderer::RenderContext::from_json
+E crates/mdbook-summary/src/lib.rs:59 parse_summary export:mdbook_summary::parse_summary
+E crates/mdbook-summary/src/lib.rs:98 new export:mdbook_summary::Link::new
+E crates/mdbook-summary/src/lib.rs:109 default trait-impl:Default::default for Link
+E crates/mdbook-summary/src/lib.rs:141 from trait-impl:From::from for SummaryItem
+E crates/mdbook-summary/src/lib.rs:649 parse_initial_title test:mdbook_summary::tests::parse_initial_title
+E crates/mdbook-summary/src/lib.rs:660 no_initial_title test:mdbook_summary::tests::no_initial_title
+E crates/mdbook-summary/src/lib.rs:672 parse_title_with_styling test:mdbook_summary::tests::parse_title_with_styling
+E crates/mdbook-summary/src/lib.rs:683 convert_markdown_events_to_a_string test:mdbook_summary::tests::convert_markdown_events_to_a_string
+E crates/mdbook-summary/src/lib.rs:694 parse_some_prefix_items test:mdbook_summary::tests::parse_some_prefix_items
+E crates/mdbook-summary/src/lib.rs:717 parse_prefix_items_with_a_separator test:mdbook_summary::tests::parse_prefix_items_with_a_separator
+E crates/mdbook-summary/src/lib.rs:728 suffix_items_cannot_be_followed_by_a_list test:mdbook_summary::tests::suffix_items_cannot_be_followed_by_a_list
+E crates/mdbook-summary/src/lib.rs:743 expected_a_start_of_a_link test:mdbook_summary::tests::expected_a_start_of_a_link
+E crates/mdbook-summary/src/lib.rs:758 parse_a_link test:mdbook_summary::tests::parse_a_link
+E crates/mdbook-summary/src/lib.rs:779 parse_a_numbered_chapter test:mdbook_summary::tests::parse_a_numbered_chapter
+E crates/mdbook-summary/src/lib.rs:798 parse_nested_numbered_chapters test:mdbook_summary::tests::parse_nested_numbered_chapters
+E crates/mdbook-summary/src/lib.rs:830 parse_numbered_chapters_separated_by_comment test:mdbook_summary::tests::parse_numbered_chapters_separated_by_comment
+E crates/mdbook-summary/src/lib.rs:857 parse_titled_parts test:mdbook_summary::tests::parse_titled_parts
+E crates/mdbook-summary/src/lib.rs:899 can_have_a_subheader_between_nested_items test:mdbook_summary::tests::can_have_a_subheader_between_nested_items
+E crates/mdbook-summary/src/lib.rs:925 an_empty_link_location_is_a_draft_chapter test:mdbook_summary::tests::an_empty_link_location_is_a_draft_chapter
+E crates/mdbook-summary/src/lib.rs:944 keep_numbering_after_separator test:mdbook_summary::tests::keep_numbering_after_separator
+E crates/mdbook-summary/src/lib.rs:981 add_space_for_multi_line_chapter_names test:mdbook_summary::tests::add_space_for_multi_line_chapter_names
+E crates/mdbook-summary/src/lib.rs:999 allow_space_in_link_destination test:mdbook_summary::tests::allow_space_in_link_destination
+E crates/mdbook-summary/src/lib.rs:1024 skip_html_comments test:mdbook_summary::tests::skip_html_comments
+E crates/mdbook-summary/src/lib.rs:1123 duplicate_entries_1 test:mdbook_summary::tests::duplicate_entries_1
+E crates/mdbook-summary/src/lib.rs:1137 duplicate_entries_2 test:mdbook_summary::tests::duplicate_entries_2
+E crates/mdbook-summary/src/lib.rs:1150 duplicate_entries_3 test:mdbook_summary::tests::duplicate_entries_3
+E crates/mdbook-summary/src/lib.rs:1165 duplicate_entries_4 test:mdbook_summary::tests::duplicate_entries_4
+E crates/mdbook-summary/src/lib.rs:1180 duplicate_entries_5 test:mdbook_summary::tests::duplicate_entries_5
+E crates/xtask/src/main.rs:13 main main:xtask main
+E examples/nop-preprocessor.rs:22 main main:nop_preprocessor main
+E examples/nop-preprocessor.rs:118 nop_preprocessor_run test:nop_preprocessor::nop_lib::test::nop_preprocessor_run
+E examples/remove-emphasis/mdbook-remove-emphasis/src/main.rs:10 main main:mdbook_remove_emphasis main
+E examples/remove-emphasis/test.rs:4 remove_emphasis_works test:remove_emphasis::remove_emphasis_works
+E guide/guide-helper/src/lib.rs:10 handle_preprocessing export:guide_helper::handle_preprocessing
+E guide/guide-helper/src/main.rs:3 main main:guide_helper main
+E src/cmd/clean.rs:92 fmt trait-impl:Display::fmt for Clean
+E src/cmd/watch/native.rs:167 test_filter_ignored_files test:mdbook::cmd::watch::native::tests::test_filter_ignored_files
+E src/cmd/watch/native.rs:183 filter_ignored_files_should_handle_parent_dir test:mdbook::cmd::watch::native::tests::filter_ignored_files_should_handle_parent_dir
+E src/cmd/watch/poller.rs:302 test_ignore test:mdbook::cmd::watch::poller::tests::test_ignore
+E src/cmd/watch/poller.rs:315 test_ignore_in_parent test:mdbook::cmd::watch::poller::tests::test_ignore_in_parent
+E src/cmd/watch/poller.rs:333 test_ignore_canonical test:mdbook::cmd::watch::poller::tests::test_ignore_canonical
+E src/cmd/watch/poller.rs:350 test_scan_extra_watch test:mdbook::cmd::watch::poller::tests::test_scan_extra_watch
+E src/main.rs:18 main main:mdbook main
+E src/main.rs:147 verify_app test:mdbook::verify_app
+E tests/gui/runner.rs:77 main main:gui main
+E tests/testsuite/build.rs:10 basic_build test:testsuite::build::basic_build
+E tests/testsuite/build.rs:24 failure_on_missing_file test:testsuite::build::failure_on_missing_file
+E tests/testsuite/build.rs:36 create_missing test:testsuite::build::create_missing
+E tests/testsuite/build.rs:46 no_reserved_filename test:testsuite::build::no_reserved_filename
+E tests/testsuite/build.rs:60 book_toml_isnt_required test:testsuite::build::book_toml_isnt_required
+E tests/testsuite/build.rs:72 dest_dir_relative_path test:testsuite::build::dest_dir_relative_path
+E tests/testsuite/cli.rs:12 no_args test:testsuite::cli::no_args
+E tests/testsuite/cli.rs:26 help test:testsuite::cli::help
+E tests/testsuite/config.rs:7 config_from_env test:testsuite::config::config_from_env
+E tests/testsuite/config.rs:23 config_json_from_env test:testsuite::config::config_json_from_env
+E tests/testsuite/config.rs:47 preprocessor_cfg_from_env test:testsuite::config::preprocessor_cfg_from_env
+E tests/testsuite/config.rs:82 output_cfg_from_env test:testsuite::config::output_cfg_from_env
+E tests/testsuite/config.rs:116 bad_config_top_level test:testsuite::config::bad_config_top_level
+E tests/testsuite/config.rs:137 bad_config_top_level_table test:testsuite::config::bad_config_top_level_table
+E tests/testsuite/config.rs:162 bad_config_in_book_table test:testsuite::config::bad_config_in_book_table
+E tests/testsuite/config.rs:188 bad_config_in_rust_table test:testsuite::config::bad_config_in_rust_table
+E tests/testsuite/config.rs:213 bad_config_in_html_table test:testsuite::config::bad_config_in_html_table
+E tests/testsuite/config.rs:240 env_invalid_config_key test:testsuite::config::env_invalid_config_key
+E tests/testsuite/config.rs:255 env_invalid_value test:testsuite::config::env_invalid_value
+E tests/testsuite/config.rs:294 env_entire_book_table test:testsuite::config::env_entire_book_table
+E tests/testsuite/config.rs:315 env_entire_output_preprocessor_table test:testsuite::config::env_entire_output_preprocessor_table
+E tests/testsuite/config.rs:375 zoomable_images test:testsuite::config::zoomable_images
+E tests/testsuite/ignore.rs:5 ignore_file_is_respected test:testsuite::ignore::ignore_file_is_respected
+E tests/testsuite/includes.rs:8 include test:testsuite::includes::include
+E tests/testsuite/includes.rs:34 multiline_include test:testsuite::includes::multiline_include
+E tests/testsuite/includes.rs:48 anchored_include test:testsuite::includes::anchored_include
+E tests/testsuite/includes.rs:63 recursive_include test:testsuite::includes::recursive_include
+E tests/testsuite/includes.rs:92 recursive_include_warn_on_link_error test:testsuite::includes::recursive_include_warn_on_link_error
+E tests/testsuite/includes.rs:142 playground_include test:testsuite::includes::playground_include
+E tests/testsuite/includes.rs:165 rustdoc_include test:testsuite::includes::rustdoc_include
+E tests/testsuite/includes.rs:191 unclosed_quote test:testsuite::includes::unclosed_quote
+E tests/testsuite/includes.rs:206 missing_include test:testsuite::includes::missing_include
+E tests/testsuite/includes.rs:222 missing_include_warn_on_link_error test:testsuite::includes::missing_include_warn_on_link_error
+E tests/testsuite/includes.rs:244 missing_nested_include test:testsuite::includes::missing_nested_include
+E tests/testsuite/includes.rs:262 missing_double_nested_include test:testsuite::includes::missing_double_nested_include
+E tests/testsuite/includes.rs:281 missing_rustdoc_include test:testsuite::includes::missing_rustdoc_include
+E tests/testsuite/includes.rs:296 missing_playground test:testsuite::includes::missing_playground
+E tests/testsuite/index.rs:7 readme_to_index test:testsuite::index::readme_to_index
+E tests/testsuite/index.rs:47 index_rewrite test:testsuite::index::index_rewrite
+E tests/testsuite/init.rs:10 basic_init test:testsuite::init::basic_init
+E tests/testsuite/init.rs:61 init_api test:testsuite::init::init_api
+E tests/testsuite/init.rs:78 init_force test:testsuite::init::init_force
+E tests/testsuite/init.rs:107 no_git_config_with_title test:testsuite::init::no_git_config_with_title
+E tests/testsuite/init.rs:139 init_from_summary test:testsuite::init::init_from_summary
+E tests/testsuite/init.rs:168 init_with_custom_book_and_src_locations test:testsuite::init::init_with_custom_book_and_src_locations
+E tests/testsuite/init.rs:212 copy_theme test:testsuite::init::copy_theme
+E tests/testsuite/markdown.rs:8 custom_header_attributes test:testsuite::markdown::custom_header_attributes
+E tests/testsuite/markdown.rs:20 footnotes test:testsuite::markdown::footnotes
+E tests/testsuite/markdown.rs:40 tables test:testsuite::markdown::tables
+E tests/testsuite/markdown.rs:75 strikethrough test:testsuite::markdown::strikethrough
+E tests/testsuite/markdown.rs:87 tasklists test:testsuite::markdown::tasklists
+E tests/testsuite/markdown.rs:103 smart_punctuation test:testsuite::markdown::smart_punctuation
+E tests/testsuite/markdown.rs:146 basic_markdown test:testsuite::markdown::basic_markdown
+E tests/testsuite/markdown.rs:151 definition_lists test:testsuite::markdown::definition_lists
+E tests/testsuite/markdown.rs:168 admonitions test:testsuite::markdown::admonitions
+E tests/testsuite/playground.rs:7 playground_on_rust_code test:testsuite::playground::playground_on_rust_code
+E tests/testsuite/playground.rs:22 disabled_playground test:testsuite::playground::disabled_playground
+E tests/testsuite/preprocessor.rs:35 runs_preprocessors test:testsuite::preprocessor::runs_preprocessors
+E tests/testsuite/preprocessor.rs:49 test_with_custom_preprocessor test:testsuite::preprocessor::test_with_custom_preprocessor
+E tests/testsuite/preprocessor.rs:63 nop_preprocessor test:testsuite::preprocessor::nop_preprocessor
+E tests/testsuite/preprocessor.rs:76 failing_preprocessor test:testsuite::preprocessor::failing_preprocessor
+E tests/testsuite/preprocessor.rs:99 example_supports_whatever test:testsuite::preprocessor::example_supports_whatever
+E tests/testsuite/preprocessor.rs:108 example_doesnt_support_not_supported test:testsuite::preprocessor::example_doesnt_support_not_supported
+E tests/testsuite/preprocessor.rs:118 relative_command_path test:testsuite::preprocessor::relative_command_path
+E tests/testsuite/preprocessor.rs:171 missing_preprocessor test:testsuite::preprocessor::missing_preprocessor
+E tests/testsuite/preprocessor.rs:187 missing_optional_not_fatal test:testsuite::preprocessor::missing_optional_not_fatal
+E tests/testsuite/preprocessor.rs:201 with_preprocessor_same_name test:testsuite::preprocessor::with_preprocessor_same_name
+E tests/testsuite/preprocessor.rs:225 extension_compatibility test:testsuite::preprocessor::extension_compatibility
+E tests/testsuite/print.rs:8 relative_links test:testsuite::print::relative_links
+E tests/testsuite/print.rs:17 duplicate_ids test:testsuite::print::duplicate_ids
+E tests/testsuite/print.rs:26 chapter_no_h1 test:testsuite::print::chapter_no_h1
+E tests/testsuite/print.rs:35 noindex test:testsuite::print::noindex
+E tests/testsuite/redirects.rs:8 redirects_are_emitted_correctly test:testsuite::redirects::redirects_are_emitted_correctly
+E tests/testsuite/redirects.rs:22 redirect_removed_with_fragments_only test:testsuite::redirects::redirect_removed_with_fragments_only
+E tests/testsuite/redirects.rs:38 redirect_existing_page test:testsuite::redirects::redirect_existing_page
+E tests/testsuite/renderer.rs:31 runs_renderers test:testsuite::renderer::runs_renderers
+E tests/testsuite/renderer.rs:44 failing_command test:testsuite::renderer::failing_command
+E tests/testsuite/renderer.rs:80 missing_renderer test:testsuite::renderer::missing_renderer
+E tests/testsuite/renderer.rs:99 missing_optional_not_fatal test:testsuite::renderer::missing_optional_not_fatal
+E tests/testsuite/renderer.rs:113 renderer_with_arguments test:testsuite::renderer::renderer_with_arguments
+E tests/testsuite/renderer.rs:144 backends_receive_render_context_via_stdin test:testsuite::renderer::backends_receive_render_context_via_stdin
+E tests/testsuite/renderer.rs:217 relative_command_path test:testsuite::renderer::relative_command_path
+E tests/testsuite/renderer.rs:248 with_renderer_same_name test:testsuite::renderer::with_renderer_same_name
+E tests/testsuite/rendering.rs:9 edit_url_template test:testsuite::rendering::edit_url_template
+E tests/testsuite/rendering.rs:19 edit_url_template_explicit_src test:testsuite::rendering::edit_url_template_explicit_src
+E tests/testsuite/rendering.rs:30 first_chapter_is_copied_as_index_even_if_not_first_elem test:testsuite::rendering::first_chapter_is_copied_as_index_even_if_not_first_elem
+E tests/testsuite/rendering.rs:49 fontawesome test:testsuite::rendering::fontawesome
+E tests/testsuite/rendering.rs:66 fontawesome_error_message test:testsuite::rendering::fontawesome_error_message
+E tests/testsuite/rendering.rs:83 default_rust_edition test:testsuite::rendering::default_rust_edition
+E tests/testsuite/rendering.rs:89 editable_rust_block test:testsuite::rendering::editable_rust_block
+E tests/testsuite/rendering.rs:95 hidelines test:testsuite::rendering::hidelines
+E tests/testsuite/rendering.rs:101 language_rust_playground test:testsuite::rendering::language_rust_playground
+E tests/testsuite/rendering.rs:193 code_block_in_list test:testsuite::rendering::code_block_in_list
+E tests/testsuite/rendering.rs:226 header_links test:testsuite::rendering::header_links
+E tests/testsuite/rendering.rs:232 busted_end_tag test:testsuite::rendering::busted_end_tag
+E tests/testsuite/rendering.rs:251 html_blocks test:testsuite::rendering::html_blocks
+E tests/testsuite/rendering.rs:257 code_block_fenced_with_indent test:testsuite::rendering::code_block_fenced_with_indent
+E tests/testsuite/rendering.rs:266 unclosed_html_tags test:testsuite::rendering::unclosed_html_tags
+E tests/testsuite/rendering.rs:288 unbalanced_html_tags test:testsuite::rendering::unbalanced_html_tags
+E tests/testsuite/rendering.rs:307 unclosed_html_tags_line_numbers test:testsuite::rendering::unclosed_html_tags_line_numbers
+E tests/testsuite/rendering.rs:327 heading_with_unbalanced_html test:testsuite::rendering::heading_with_unbalanced_html
+E tests/testsuite/rendering.rs:348 canonical_url test:testsuite::rendering::canonical_url
+E tests/testsuite/rendering.rs:371 canonical_url_site_root test:testsuite::rendering::canonical_url_site_root
+E tests/testsuite/rendering.rs:386 canonical_url_index_copy test:testsuite::rendering::canonical_url_index_copy
+E tests/testsuite/search.rs:20 reasonable_search_index test:testsuite::search::reasonable_search_index
+E tests/testsuite/search.rs:107 search_index_hasnt_changed_accidentally test:testsuite::search::search_index_hasnt_changed_accidentally
+E tests/testsuite/search.rs:116 can_disable_individual_chapters test:testsuite::search::can_disable_individual_chapters
+E tests/testsuite/search.rs:135 with_no_source_path test:testsuite::search::with_no_source_path
+E tests/testsuite/search.rs:145 chapter_settings_validation_error test:testsuite::search::chapter_settings_validation_error
+E tests/testsuite/search.rs:161 breadcrumbs_dedup_chapter_name test:testsuite::search::breadcrumbs_dedup_chapter_name
+E tests/testsuite/sidebar_logo.rs:4 bad_logo_path test:testsuite::sidebar_logo::bad_logo_path
+E tests/testsuite/sidebar_logo.rs:14 outside_src_dir test:testsuite::sidebar_logo::outside_src_dir
+E tests/testsuite/sidebar_logo.rs:23 abs_path test:testsuite::sidebar_logo::abs_path
+E tests/testsuite/sidebar_logo.rs:40 good_logo test:testsuite::sidebar_logo::good_logo
+E tests/testsuite/sidebar_logo.rs:54 logo_from_other_src test:testsuite::sidebar_logo::logo_from_other_src
+E tests/testsuite/test.rs:7 passing_tests test:testsuite::test::passing_tests
+E tests/testsuite/test.rs:20 failing_tests test:testsuite::test::failing_tests
+E tests/testsuite/test.rs:59 test_individual_chapter test:testsuite::test::test_individual_chapter
+E tests/testsuite/test.rs:80 chapter_not_found test:testsuite::test::chapter_not_found
+E tests/testsuite/theme.rs:7 missing_theme test:testsuite::theme::missing_theme
+E tests/testsuite/theme.rs:21 empty_theme test:testsuite::theme::empty_theme
+E tests/testsuite/theme.rs:35 override_index test:testsuite::theme::override_index
+E tests/testsuite/theme.rs:47 default_fonts test:testsuite::theme::default_fonts
+E tests/testsuite/theme.rs:73 theme_fonts_copied test:testsuite::theme::theme_fonts_copied
+E tests/testsuite/theme.rs:122 fonts_css test:testsuite::theme::fonts_css
+E tests/testsuite/theme.rs:144 empty_fonts_css test:testsuite::theme::empty_fonts_css
+E tests/testsuite/theme.rs:160 custom_fonts_css test:testsuite::theme::custom_fonts_css
+E tests/testsuite/theme.rs:181 invalid_default_theme test:testsuite::theme::invalid_default_theme
+E tests/testsuite/theme.rs:197 invalid_preferred_dark_theme test:testsuite::theme::invalid_preferred_dark_theme
+E tests/testsuite/toc.rs:56 check_second_toc_level test:testsuite::toc::check_second_toc_level
+E tests/testsuite/toc.rs:78 check_first_toc_level test:testsuite::toc::check_first_toc_level
+E tests/testsuite/toc.rs:101 check_spacers test:testsuite::toc::check_spacers
+E tests/testsuite/toc.rs:113 check_link_target_js test:testsuite::toc::check_link_target_js
+E tests/testsuite/toc.rs:128 check_link_target_fallback test:testsuite::toc::check_link_target_fallback
+E tests/testsuite/toc.rs:146 summary_with_markdown_formatting test:testsuite::toc::summary_with_markdown_formatting
+TIMING {"queriesMs":21113,"entryMs":253,"totalMs":21366}
+Done
+# WALL 21.419722103 s  EXIT 0

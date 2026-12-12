@@ -1,0 +1,784 @@
+# 2026-12-12T08:06:00Z codemod 2.2.2 target=/home/user/wide/targets/indexmap commit=ddc939061a3edc33f5e4d55645b0385631e81dcd
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/indexmap --param spec=@specs/indexmap.json --no-interactive --allow-dirty --disable-analytics
+Run f2ef7631-de34-4980-b4e7-3313548e71b4
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (32.3s)
+Q {"id":"q1","api":"callers","at":"src/inner.rs:341 push_entry","node":"src/inner.rs:341:8 <identifier>","fn":"src/inner.rs:341:5 push_entry","count":4,"ans":["method insert_entry @src/inner/entry.rs:292:5 site=src/inner/entry.rs:300:9 map.push_entry(hash, key, value)","method insert_full @src/inner.rs:350:5 site=src/inner.rs:364:17 self.push_entry(hash, key, value)","method replace_full @src/inner.rs:372:5 site=src/inner.rs:396:17 self.push_entry(hash, key, value)","method insert_unique @src/inner.rs:517:5 site=src/inner.rs:522:9 self.push_entry(hash, key, value)"],"ms":31508}
+Q {"id":"q10","api":"def","at":"src/map.rs:496 insert_full","node":"src/map.rs:496:19 <field_identifier>","ans":["src/inner.rs:350:19 kind=external name=src/inner.rs:350:19 insert_full export=null | insert_full"],"ms":7563}
+Q {"id":"q2","api":"callers","at":"src/inner.rs:67 update_index","node":"src/inner.rs:67:4 <identifier>","fn":"src/inner.rs:67:1 update_index","count":4,"ans":["direct erase_indices @src/inner.rs:429:5 site=src/inner.rs:457:17 update_index(&mut self.indices, entry.hash, old, new)","direct swap_remove_finish @src/inner.rs:608:5 site=src/inner.rs:618:13 update_index(&mut self.indices, entry.hash, last, index)","direct decrement_indices @src/inner.rs:628:5 site=src/inner.rs:639:17 update_index(&mut self.indices, entry.hash, i, i - 1)","direct increment_indices @src/inner.rs:648:5 site=src/inner.rs:660:17 update_index(&mut self.indices, entry.hash, i, i + 1)"],"ms":2}
+Q {"id":"q3","api":"callers","at":"src/inner.rs:350 insert_full","node":"src/inner.rs:350:19 <identifier>","fn":"src/inner.rs:350:5 insert_full","count":2,"ans":["method drop @src/map/iter.rs:754:5 site=src/map/iter.rs:769:17 self.map.core.insert_full(hash, key, value)","method insert_full @src/map.rs:494:5 site=src/map.rs:496:9 self.core.insert_full(hash, key, value)"],"ms":15}
+Q {"id":"q4","api":"callers","at":"src/inner.rs:585 shift_remove_finish","node":"src/inner.rs:585:8 <identifier>","fn":"src/inner.rs:585:5 shift_remove_finish","count":3,"ans":["method shift_remove_entry @src/inner/entry.rs:177:5 site=src/inner/entry.rs:179:9 self.map.shift_remove_finish(self.index)","method shift_remove_full @src/inner.rs:404:5 site=src/inner.rs:410:28 self.shift_remove_finish(index)","method shift_remove_index @src/inner.rs:572:5 site=src/inner.rs:576:22 self.shift_remove_finish(index)"],"ms":2}
+Q {"id":"q5","api":"def","at":"src/inner/entry.rs:179 shift_remove_finish","node":"src/inner/entry.rs:179:18 <field_identifier>","ans":["src/inner.rs:585:8 kind=external name=src/inner.rs:585:8 shift_remove_finish export=null | shift_remove_finish"],"ms":7564}
+Q {"id":"q6","api":"callees","at":"src/inner.rs:350 insert_full","node":"src/inner.rs:350:19 <identifier>","fn":"src/inner.rs:350:5 insert_full","count":6,"ans":["direct equal @src/inner.rs:42:1 site=src/inner.rs:354:18 equal(&key, &self.entries)","direct get_hash @src/inner.rs:37:1 site=src/inner.rs:355:22 get_hash(&self.entries)","callback move |&i| K::eq(key, &entries[i].key) @src/inner.rs:46:5 site=src/inner.rs:356:15 self.indices.entry(hash.get(), eq, hasher)","callback move |&i| entries[i].hash.get() @src/inner.rs:38:5 site=src/inner.rs:356:15 self.indices.entry(hash.get(), eq, hasher)","method push_entry @src/inner.rs:341:5 site=src/inner.rs:364:17 self.push_entry(hash, key, value)","method get @src/lib.rs:141:5 site=src/inner.rs:356:34 hash.get()"],"ms":4}
+Q {"id":"q7","api":"refs","at":"src/inner.rs:429 erase_indices","node":"src/inner.rs:429:8 <identifier>","count":4,"ans":["src/inner.rs:188:18 erase_indices","src/inner.rs:199:14 erase_indices","src/inner.rs:220:14 erase_indices","src/inner.rs:234:14 erase_indices"],"ms":41}
+Q {"id":"q8","api":"sources","at":"src/inner.rs:356 hasher","node":"src/inner.rs:356:50 <identifier>","ans":["variable/read name=hasher src/inner.rs:355:13 hasher"],"ms":1}
+Q {"id":"q9","api":"def","at":"src/inner/entry.rs:205 update_index","node":"src/inner/entry.rs:205:18 <field_identifier>","ans":["src/inner/entry.rs:232:8 kind=local name=src/inner/entry.rs:232:8 update_index export=null | update_index"],"ms":2}
+▸ entry points
+✓ entry points (0.6s)
+ENTRY {"size":761,"byKind":{"bench":61,"export":340,"trait-impl":205,"test":155},"ms":583}
+E benches/bench.rs:25 new_hashmap bench:bench::new_hashmap
+E benches/bench.rs:30 new_indexmap bench:bench::new_indexmap
+E benches/bench.rs:35 with_capacity_10e5_hashmap bench:bench::with_capacity_10e5_hashmap
+E benches/bench.rs:40 with_capacity_10e5_indexmap bench:bench::with_capacity_10e5_indexmap
+E benches/bench.rs:45 insert_hashmap_10_000 bench:bench::insert_hashmap_10_000
+E benches/bench.rs:57 insert_indexmap_10_000 bench:bench::insert_indexmap_10_000
+E benches/bench.rs:69 insert_hashmap_string_10_000 bench:bench::insert_hashmap_string_10_000
+E benches/bench.rs:81 insert_indexmap_string_10_000 bench:bench::insert_indexmap_string_10_000
+E benches/bench.rs:93 insert_hashmap_str_10_000 bench:bench::insert_hashmap_str_10_000
+E benches/bench.rs:106 insert_indexmap_str_10_000 bench:bench::insert_indexmap_str_10_000
+E benches/bench.rs:119 insert_hashmap_int_bigvalue_10_000 bench:bench::insert_hashmap_int_bigvalue_10_000
+E benches/bench.rs:132 insert_indexmap_int_bigvalue_10_000 bench:bench::insert_indexmap_int_bigvalue_10_000
+E benches/bench.rs:145 insert_hashmap_100_000 bench:bench::insert_hashmap_100_000
+E benches/bench.rs:157 insert_indexmap_100_000 bench:bench::insert_indexmap_100_000
+E benches/bench.rs:169 insert_hashmap_150 bench:bench::insert_hashmap_150
+E benches/bench.rs:181 insert_indexmap_150 bench:bench::insert_indexmap_150
+E benches/bench.rs:193 entry_hashmap_150 bench:bench::entry_hashmap_150
+E benches/bench.rs:205 entry_indexmap_150 bench:bench::entry_indexmap_150
+E benches/bench.rs:217 iter_sum_hashmap_10_000 bench:bench::iter_sum_hashmap_10_000
+E benches/bench.rs:229 iter_sum_indexmap_10_000 bench:bench::iter_sum_indexmap_10_000
+E benches/bench.rs:241 iter_black_box_hashmap_10_000 bench:bench::iter_black_box_hashmap_10_000
+E benches/bench.rs:257 iter_black_box_indexmap_10_000 bench:bench::iter_black_box_indexmap_10_000
+E benches/bench.rs:283 lookup_hashmap_10_000_exist bench:bench::lookup_hashmap_10_000_exist
+E benches/bench.rs:301 lookup_hashmap_10_000_noexist bench:bench::lookup_hashmap_10_000_noexist
+E benches/bench.rs:319 lookup_indexmap_10_000_exist bench:bench::lookup_indexmap_10_000_exist
+E benches/bench.rs:336 lookup_indexmap_10_000_noexist bench:bench::lookup_indexmap_10_000_noexist
+E benches/bench.rs:398 lookup_hashmap_100_000_multi bench:bench::lookup_hashmap_100_000_multi
+E benches/bench.rs:410 lookup_indexmap_100_000_multi bench:bench::lookup_indexmap_100_000_multi
+E benches/bench.rs:423 lookup_hashmap_100_000_inorder_multi bench:bench::lookup_hashmap_100_000_inorder_multi
+E benches/bench.rs:436 lookup_indexmap_100_000_inorder_multi bench:bench::lookup_indexmap_100_000_inorder_multi
+E benches/bench.rs:449 lookup_hashmap_100_000_single bench:bench::lookup_hashmap_100_000_single
+E benches/bench.rs:459 lookup_indexmap_100_000_single bench:bench::lookup_indexmap_100_000_single
+E benches/bench.rs:473 grow_fnv_hashmap_100_000 bench:bench::grow_fnv_hashmap_100_000
+E benches/bench.rs:484 grow_fnv_indexmap_100_000 bench:bench::grow_fnv_indexmap_100_000
+E benches/bench.rs:496 hashmap_merge_simple bench:bench::hashmap_merge_simple
+E benches/bench.rs:507 hashmap_merge_shuffle bench:bench::hashmap_merge_shuffle
+E benches/bench.rs:523 indexmap_merge_simple bench:bench::indexmap_merge_simple
+E benches/bench.rs:534 indexmap_merge_shuffle bench:bench::indexmap_merge_shuffle
+E benches/bench.rs:550 swap_remove_indexmap_100_000 bench:bench::swap_remove_indexmap_100_000
+E benches/bench.rs:567 shift_remove_indexmap_100_000_few bench:bench::shift_remove_indexmap_100_000_few
+E benches/bench.rs:585 shift_remove_indexmap_2_000_full bench:bench::shift_remove_indexmap_2_000_full
+E benches/bench.rs:605 pop_indexmap_100_000 bench:bench::pop_indexmap_100_000
+E benches/bench.rs:619 few_retain_indexmap_100_000 bench:bench::few_retain_indexmap_100_000
+E benches/bench.rs:630 few_retain_hashmap_100_000 bench:bench::few_retain_hashmap_100_000
+E benches/bench.rs:641 half_retain_indexmap_100_000 bench:bench::half_retain_indexmap_100_000
+E benches/bench.rs:652 half_retain_hashmap_100_000 bench:bench::half_retain_hashmap_100_000
+E benches/bench.rs:663 many_retain_indexmap_100_000 bench:bench::many_retain_indexmap_100_000
+E benches/bench.rs:674 many_retain_hashmap_100_000 bench:bench::many_retain_hashmap_100_000
+E benches/bench.rs:685 simple_sort export:bench::simple_sort
+E benches/bench.rs:692 indexmap_sort_s bench:bench::indexmap_sort_s
+E benches/bench.rs:704 indexmap_simple_sort_s bench:bench::indexmap_simple_sort_s
+E benches/bench.rs:716 indexmap_sort_u32 bench:bench::indexmap_sort_u32
+E benches/bench.rs:728 indexmap_simple_sort_u32 bench:bench::indexmap_simple_sort_u32
+E benches/bench.rs:741 indexmap_clone_for_sort_s bench:bench::indexmap_clone_for_sort_s
+E benches/bench.rs:748 indexmap_clone_for_sort_u32 bench:bench::indexmap_clone_for_sort_u32
+E benches/faststring.rs:27 hash trait-impl:Hash::hash for OneShot
+E benches/faststring.rs:37 from trait-impl:From::from
+E benches/faststring.rs:45 hash trait-impl:Hash::hash for OneShot
+E benches/faststring.rs:51 borrow trait-impl:Borrow::borrow for OneShot
+E benches/faststring.rs:58 deref trait-impl:Deref::deref for OneShot
+E benches/faststring.rs:74 insert_hashmap_string_10_000 bench:faststring::insert_hashmap_string_10_000
+E benches/faststring.rs:86 insert_hashmap_string_oneshot_10_000 bench:faststring::insert_hashmap_string_oneshot_10_000
+E benches/faststring.rs:98 insert_indexmap_string_10_000 bench:faststring::insert_indexmap_string_10_000
+E benches/faststring.rs:110 lookup_hashmap_10_000_exist_string bench:faststring::lookup_hashmap_10_000_exist_string
+E benches/faststring.rs:129 lookup_hashmap_10_000_exist_string_oneshot bench:faststring::lookup_hashmap_10_000_exist_string_oneshot
+E benches/faststring.rs:150 lookup_indexmap_10_000_exist_string bench:faststring::lookup_indexmap_10_000_exist_string
+E benches/faststring.rs:168 lookup_indexmap_10_000_exist_string_oneshot bench:faststring::lookup_indexmap_10_000_exist_string_oneshot
+E src/inner/entry.rs:75 index export:indexmap::map::OccupiedEntry::index
+E src/inner/entry.rs:84 key export:indexmap::map::OccupiedEntry::key
+E src/inner/entry.rs:89 get export:indexmap::map::OccupiedEntry::get
+E src/inner/entry.rs:97 get_mut export:indexmap::map::OccupiedEntry::get_mut
+E src/inner/entry.rs:103 into_mut export:indexmap::map::OccupiedEntry::into_mut
+E src/inner/entry.rs:108 insert export:indexmap::map::OccupiedEntry::insert
+E src/inner/entry.rs:120 remove export:indexmap::map::OccupiedEntry::remove
+E src/inner/entry.rs:131 swap_remove export:indexmap::map::OccupiedEntry::swap_remove
+E src/inner/entry.rs:142 shift_remove export:indexmap::map::OccupiedEntry::shift_remove
+E src/inner/entry.rs:154 remove_entry export:indexmap::map::OccupiedEntry::remove_entry
+E src/inner/entry.rs:165 swap_remove_entry export:indexmap::map::OccupiedEntry::swap_remove_entry
+E src/inner/entry.rs:177 shift_remove_entry export:indexmap::map::OccupiedEntry::shift_remove_entry
+E src/inner/entry.rs:201 move_index export:indexmap::map::OccupiedEntry::move_index
+E src/inner/entry.rs:218 swap_indices export:indexmap::map::OccupiedEntry::swap_indices
+E src/inner/entry.rs:240 from trait-impl:From::from for OccupiedEntry
+E src/inner/entry.rs:262 index export:indexmap::map::VacantEntry::index
+E src/inner/entry.rs:267 key export:indexmap::map::VacantEntry::key
+E src/inner/entry.rs:276 into_key export:indexmap::map::VacantEntry::into_key
+E src/inner/entry.rs:284 insert export:indexmap::map::VacantEntry::insert
+E src/inner/entry.rs:292 insert_entry export:indexmap::map::VacantEntry::insert_entry
+E src/inner/entry.rs:313 insert_sorted export:indexmap::map::VacantEntry::insert_sorted
+E src/inner/entry.rs:331 insert_sorted_by export:indexmap::map::VacantEntry::insert_sorted_by
+E src/inner/entry.rs:349 insert_sorted_by_key export:indexmap::map::VacantEntry::insert_sorted_by_key
+E src/inner/entry.rs:367 shift_insert export:indexmap::map::VacantEntry::shift_insert
+E src/inner/entry.rs:380 replace_index export:indexmap::map::VacantEntry::replace_index
+E src/inner/extract.rs:39 drop trait-impl:Drop::drop for ExtractCore
+E src/inner.rs:90 clone trait-impl:Clone::clone for Core
+E src/inner.rs:96 clone_from trait-impl:Clone::clone_from for Core
+E src/inner.rs:718 assert_send_sync test:indexmap::inner::assert_send_sync
+E src/lib.rs:158 clone trait-impl:Clone::clone for Bucket
+E src/lib.rs:166 clone_from trait-impl:Clone::clone_from for Bucket
+E src/lib.rs:241 fmt trait-impl:Display::fmt for TryReserveError
+E src/lib.rs:274 fmt trait-impl:Display::fmt for GetDisjointMutError
+E src/map/entry.rs:16 index export:indexmap::map::Entry::index
+E src/map/entry.rs:26 insert_entry export:indexmap::map::Entry::insert_entry
+E src/map/entry.rs:40 or_insert export:indexmap::map::Entry::or_insert
+E src/map/entry.rs:51 or_insert_with export:indexmap::map::Entry::or_insert_with
+E src/map/entry.rs:66 or_insert_with_key export:indexmap::map::Entry::or_insert_with_key
+E src/map/entry.rs:81 key export:indexmap::map::Entry::key
+E src/map/entry.rs:89 and_modify export:indexmap::map::Entry::and_modify
+E src/map/entry.rs:103 or_default export:indexmap::map::Entry::or_default
+E src/map/entry.rs:115 fmt trait-impl:Debug::fmt for Entry
+E src/map/entry.rs:126 fmt trait-impl:Debug::fmt for OccupiedEntry
+E src/map/entry.rs:135 fmt trait-impl:Debug::fmt for VacantEntry
+E src/map/entry.rs:161 index export:indexmap::map::IndexedEntry::index
+E src/map/entry.rs:182 key export:indexmap::map::IndexedEntry::key
+E src/map/entry.rs:191 get export:indexmap::map::IndexedEntry::get
+E src/map/entry.rs:199 get_mut export:indexmap::map::IndexedEntry::get_mut
+E src/map/entry.rs:204 insert export:indexmap::map::IndexedEntry::insert
+E src/map/entry.rs:210 into_mut export:indexmap::map::IndexedEntry::into_mut
+E src/map/entry.rs:221 swap_remove_entry export:indexmap::map::IndexedEntry::swap_remove_entry
+E src/map/entry.rs:232 shift_remove_entry export:indexmap::map::IndexedEntry::shift_remove_entry
+E src/map/entry.rs:243 swap_remove export:indexmap::map::IndexedEntry::swap_remove
+E src/map/entry.rs:254 shift_remove export:indexmap::map::IndexedEntry::shift_remove
+E src/map/entry.rs:271 move_index export:indexmap::map::IndexedEntry::move_index
+E src/map/entry.rs:284 swap_indices export:indexmap::map::IndexedEntry::swap_indices
+E src/map/entry.rs:290 fmt trait-impl:Debug::fmt for IndexedEntry
+E src/map/entry.rs:300 from trait-impl:From::from for IndexedEntry
+E src/map/entry.rs:309 assert_send_sync test:indexmap::map::entry::assert_send_sync
+E src/map/iter.rs:16 into_iter trait-impl:IntoIterator::into_iter
+E src/map/iter.rs:25 into_iter trait-impl:IntoIterator::into_iter
+E src/map/iter.rs:34 into_iter trait-impl:IntoIterator::into_iter for IndexMap
+E src/map/iter.rs:55 as_slice export:indexmap::map::Iter::as_slice
+E src/map/iter.rs:71 len trait-impl:ExactSizeIterator::len for Iter
+E src/map/iter.rs:80 clone trait-impl:Clone::clone for Iter
+E src/map/iter.rs:88 fmt trait-impl:Debug::fmt for Iter
+E src/map/iter.rs:94 default trait-impl:Default::default for Iter
+E src/map/iter.rs:115 as_slice export:indexmap::map::IterMut::as_slice
+E src/map/iter.rs:122 into_slice export:indexmap::map::IterMut::into_slice
+E src/map/iter.rs:138 len trait-impl:ExactSizeIterator::len for IterMut
+E src/map/iter.rs:146 fmt trait-impl:Debug::fmt for IterMut
+E src/map/iter.rs:153 default trait-impl:Default::default for IterMut
+E src/map/iter.rs:176 as_slice export:indexmap::map::IterMut2::as_slice
+E src/map/iter.rs:183 into_slice export:indexmap::map::IterMut2::into_slice
+E src/map/iter.rs:199 len trait-impl:ExactSizeIterator::len for IterMut2
+E src/map/iter.rs:207 fmt trait-impl:Debug::fmt for IterMut2
+E src/map/iter.rs:214 default trait-impl:Default::default for IterMut2
+E src/map/iter.rs:238 as_slice export:indexmap::map::IntoIter::as_slice
+E src/map/iter.rs:243 as_mut_slice export:indexmap::map::IntoIter::as_mut_slice
+E src/map/iter.rs:259 len trait-impl:ExactSizeIterator::len for IntoIter
+E src/map/iter.rs:267 fmt trait-impl:Debug::fmt for IntoIter
+E src/map/iter.rs:274 default trait-impl:Default::default for IntoIter
+E src/map/iter.rs:295 as_slice export:indexmap::map::Drain::as_slice
+E src/map/iter.rs:311 len trait-impl:ExactSizeIterator::len for Drain
+E src/map/iter.rs:319 fmt trait-impl:Debug::fmt for Drain
+E src/map/iter.rs:352 len trait-impl:ExactSizeIterator::len for Keys
+E src/map/iter.rs:361 clone trait-impl:Clone::clone for Keys
+E src/map/iter.rs:369 fmt trait-impl:Debug::fmt for Keys
+E src/map/iter.rs:375 default trait-impl:Default::default for Keys
+E src/map/iter.rs:442 index trait-impl:Index::index for Keys
+E src/map/iter.rs:477 clone trait-impl:Clone::clone for IntoKeys
+E src/map/iter.rs:505 len trait-impl:ExactSizeIterator::len for IntoKeys
+E src/map/iter.rs:513 fmt trait-impl:Debug::fmt for IntoKeys
+E src/map/iter.rs:520 default trait-impl:Default::default for IntoKeys
+E src/map/iter.rs:554 len trait-impl:ExactSizeIterator::len for Values
+E src/map/iter.rs:563 clone trait-impl:Clone::clone for Values
+E src/map/iter.rs:571 fmt trait-impl:Debug::fmt for Values
+E src/map/iter.rs:577 default trait-impl:Default::default for Values
+E src/map/iter.rs:609 len trait-impl:ExactSizeIterator::len for ValuesMut
+E src/map/iter.rs:617 fmt trait-impl:Debug::fmt for ValuesMut
+E src/map/iter.rs:624 default trait-impl:Default::default for ValuesMut
+E src/map/iter.rs:661 clone trait-impl:Clone::clone for IntoValues
+E src/map/iter.rs:689 len trait-impl:ExactSizeIterator::len for IntoValues
+E src/map/iter.rs:697 fmt trait-impl:Debug::fmt for IntoValues
+E src/map/iter.rs:704 default trait-impl:Default::default for IntoValues
+E src/map/iter.rs:754 drop trait-impl:Drop::drop for Splice
+E src/map/iter.rs:786 next trait-impl:Iterator::next for Splice
+E src/map/iter.rs:790 size_hint trait-impl:Iterator::size_hint for Splice
+E src/map/iter.rs:801 next_back trait-impl:DoubleEndedIterator::next_back for Splice
+E src/map/iter.rs:812 len trait-impl:ExactSizeIterator::len for Splice
+E src/map/iter.rs:832 fmt trait-impl:Debug::fmt for Splice
+E src/map/iter.rs:870 next trait-impl:Iterator::next for ExtractIf
+E src/map/iter.rs:879 size_hint trait-impl:Iterator::size_hint for ExtractIf
+E src/map/iter.rs:891 fmt trait-impl:Debug::fmt for ExtractIf
+E src/map/mutable.rs:29 get_full_mut2 export:indexmap::map::MutableKeys::get_full_mut2
+E src/map/mutable.rs:38 get_index_mut2 export:indexmap::map::MutableKeys::get_index_mut2
+E src/map/mutable.rs:41 iter_mut2 export:indexmap::map::MutableKeys::iter_mut2
+E src/map/mutable.rs:50 retain2 export:indexmap::map::MutableKeys::retain2
+E src/map/mutable.rs:113 key_mut export:indexmap::map::MutableEntryKey::key_mut
+E src/map/raw_entry_v1.rs:66 raw_entry_v1 export:indexmap::map::raw_entry_v1::RawEntryApiV1::raw_entry_v1
+E src/map/raw_entry_v1.rs:158 raw_entry_mut_v1 export:indexmap::map::raw_entry_v1::RawEntryApiV1::raw_entry_mut_v1
+E src/map/raw_entry_v1.rs:180 fmt trait-impl:Debug::fmt for RawEntryBuilder
+E src/map/raw_entry_v1.rs:187 from_key export:indexmap::map::raw_entry_v1::RawEntryBuilder::from_key
+E src/map/raw_entry_v1.rs:196 from_key_hashed_nocheck export:indexmap::map::raw_entry_v1::RawEntryBuilder::from_key_hashed_nocheck
+E src/map/raw_entry_v1.rs:206 from_hash export:indexmap::map::raw_entry_v1::RawEntryBuilder::from_hash
+E src/map/raw_entry_v1.rs:216 from_hash_full export:indexmap::map::raw_entry_v1::RawEntryBuilder::from_hash_full
+E src/map/raw_entry_v1.rs:227 index_from_hash export:indexmap::map::raw_entry_v1::RawEntryBuilder::index_from_hash
+E src/map/raw_entry_v1.rs:245 fmt trait-impl:Debug::fmt for RawEntryBuilderMut
+E src/map/raw_entry_v1.rs:252 from_key export:indexmap::map::raw_entry_v1::RawEntryBuilderMut::from_key
+E src/map/raw_entry_v1.rs:262 from_key_hashed_nocheck export:indexmap::map::raw_entry_v1::RawEntryBuilderMut::from_key_hashed_nocheck
+E src/map/raw_entry_v1.rs:270 from_hash export:indexmap::map::raw_entry_v1::RawEntryBuilderMut::from_hash
+E src/map/raw_entry_v1.rs:298 fmt trait-impl:Debug::fmt for RawEntryMut
+E src/map/raw_entry_v1.rs:311 index export:indexmap::map::raw_entry_v1::RawEntryMut::index
+E src/map/raw_entry_v1.rs:320 or_insert export:indexmap::map::raw_entry_v1::RawEntryMut::or_insert
+E src/map/raw_entry_v1.rs:333 or_insert_with export:indexmap::map::raw_entry_v1::RawEntryMut::or_insert_with
+E src/map/raw_entry_v1.rs:349 and_modify export:indexmap::map::raw_entry_v1::RawEntryMut::and_modify
+E src/map/raw_entry_v1.rs:369 fmt trait-impl:Debug::fmt for RawOccupiedEntryMut
+E src/map/raw_entry_v1.rs:380 index export:indexmap::map::raw_entry_v1::RawOccupiedEntryMut::index
+E src/map/raw_entry_v1.rs:389 key export:indexmap::map::raw_entry_v1::RawOccupiedEntryMut::key
+E src/map/raw_entry_v1.rs:398 key_mut export:indexmap::map::raw_entry_v1::RawOccupiedEntryMut::key_mut
+E src/map/raw_entry_v1.rs:408 into_key export:indexmap::map::raw_entry_v1::RawOccupiedEntryMut::into_key
+E src/map/raw_entry_v1.rs:413 get export:indexmap::map::raw_entry_v1::RawOccupiedEntryMut::get
+E src/map/raw_entry_v1.rs:421 get_mut export:indexmap::map::raw_entry_v1::RawOccupiedEntryMut::get_mut
+E src/map/raw_entry_v1.rs:427 into_mut export:indexmap::map::raw_entry_v1::RawOccupiedEntryMut::into_mut
+E src/map/raw_entry_v1.rs:432 get_key_value export:indexmap::map::raw_entry_v1::RawOccupiedEntryMut::get_key_value
+E src/map/raw_entry_v1.rs:437 get_key_value_mut export:indexmap::map::raw_entry_v1::RawOccupiedEntryMut::get_key_value_mut
+E src/map/raw_entry_v1.rs:443 into_key_value_mut export:indexmap::map::raw_entry_v1::RawOccupiedEntryMut::into_key_value_mut
+E src/map/raw_entry_v1.rs:448 insert export:indexmap::map::raw_entry_v1::RawOccupiedEntryMut::insert
+E src/map/raw_entry_v1.rs:453 insert_key export:indexmap::map::raw_entry_v1::RawOccupiedEntryMut::insert_key
+E src/map/raw_entry_v1.rs:465 remove export:indexmap::map::raw_entry_v1::RawOccupiedEntryMut::remove
+E src/map/raw_entry_v1.rs:476 swap_remove export:indexmap::map::raw_entry_v1::RawOccupiedEntryMut::swap_remove
+E src/map/raw_entry_v1.rs:487 shift_remove export:indexmap::map::raw_entry_v1::RawOccupiedEntryMut::shift_remove
+E src/map/raw_entry_v1.rs:499 remove_entry export:indexmap::map::raw_entry_v1::RawOccupiedEntryMut::remove_entry
+E src/map/raw_entry_v1.rs:510 swap_remove_entry export:indexmap::map::raw_entry_v1::RawOccupiedEntryMut::swap_remove_entry
+E src/map/raw_entry_v1.rs:521 shift_remove_entry export:indexmap::map::raw_entry_v1::RawOccupiedEntryMut::shift_remove_entry
+E src/map/raw_entry_v1.rs:538 move_index export:indexmap::map::raw_entry_v1::RawOccupiedEntryMut::move_index
+E src/map/raw_entry_v1.rs:551 swap_indices export:indexmap::map::raw_entry_v1::RawOccupiedEntryMut::swap_indices
+E src/map/raw_entry_v1.rs:564 fmt trait-impl:Debug::fmt for RawVacantEntryMut
+E src/map/raw_entry_v1.rs:571 index export:indexmap::map::raw_entry_v1::RawVacantEntryMut::index
+E src/map/raw_entry_v1.rs:577 insert export:indexmap::map::raw_entry_v1::RawVacantEntryMut::insert
+E src/map/raw_entry_v1.rs:588 insert_hashed_nocheck export:indexmap::map::raw_entry_v1::RawVacantEntryMut::insert_hashed_nocheck
+E src/map/raw_entry_v1.rs:600 shift_insert export:indexmap::map::raw_entry_v1::RawVacantEntryMut::shift_insert
+E src/map/raw_entry_v1.rs:616 shift_insert_hashed_nocheck export:indexmap::map::raw_entry_v1::RawVacantEntryMut::shift_insert_hashed_nocheck
+E src/map/raw_entry_v1.rs:633 assert_send_sync test:indexmap::map::raw_entry_v1::assert_send_sync
+E src/map/serde_seq.rs:42 serialize trait-impl:Serialize::serialize for Slice
+E src/map/serde_seq.rs:55 serialize trait-impl:Serialize::serialize for Slice
+E src/map/serde_seq.rs:77 serialize export:indexmap::map::serde_seq::serialize
+E src/map/serde_seq.rs:97 expecting trait-impl:Visitor::expecting for SeqVisitor
+E src/map/serde_seq.rs:101 visit_seq trait-impl:Visitor::visit_seq for SeqVisitor
+E src/map/serde_seq.rs:130 deserialize export:indexmap::map::serde_seq::deserialize
+E src/map/slice.rs:53 new export:indexmap::map::Slice::new
+E src/map/slice.rs:58 new_mut export:indexmap::map::Slice::new_mut
+E src/map/slice.rs:64 len export:indexmap::map::Slice::len
+E src/map/slice.rs:70 is_empty export:indexmap::map::Slice::is_empty
+E src/map/slice.rs:77 get_index export:indexmap::map::Slice::get_index
+E src/map/slice.rs:84 get_index_mut export:indexmap::map::Slice::get_index_mut
+E src/map/slice.rs:91 get_range export:indexmap::map::Slice::get_range
+E src/map/slice.rs:99 get_range_mut export:indexmap::map::Slice::get_range_mut
+E src/map/slice.rs:105 first export:indexmap::map::Slice::first
+E src/map/slice.rs:114 first_mut export:indexmap::map::Slice::first_mut
+E src/map/slice.rs:123 last export:indexmap::map::Slice::last
+E src/map/slice.rs:132 last_mut export:indexmap::map::Slice::last_mut
+E src/map/slice.rs:145 split_at export:indexmap::map::Slice::split_at
+E src/map/slice.rs:155 split_at_mut export:indexmap::map::Slice::split_at_mut
+E src/map/slice.rs:163 split_at_checked export:indexmap::map::Slice::split_at_checked
+E src/map/slice.rs:174 split_at_mut_checked export:indexmap::map::Slice::split_at_mut_checked
+E src/map/slice.rs:184 split_first export:indexmap::map::Slice::split_first
+E src/map/slice.rs:194 split_first_mut export:indexmap::map::Slice::split_first_mut
+E src/map/slice.rs:204 split_last export:indexmap::map::Slice::split_last
+E src/map/slice.rs:214 split_last_mut export:indexmap::map::Slice::split_last_mut
+E src/map/slice.rs:223 iter export:indexmap::map::Slice::iter
+E src/map/slice.rs:228 iter_mut export:indexmap::map::Slice::iter_mut
+E src/map/slice.rs:233 keys export:indexmap::map::Slice::keys
+E src/map/slice.rs:238 into_keys export:indexmap::map::Slice::into_keys
+E src/map/slice.rs:243 values export:indexmap::map::Slice::values
+E src/map/slice.rs:248 values_mut export:indexmap::map::Slice::values_mut
+E src/map/slice.rs:253 into_values export:indexmap::map::Slice::into_values
+E src/map/slice.rs:265 binary_search_keys export:indexmap::map::Slice::binary_search_keys
+E src/map/slice.rs:279 binary_search_by export:indexmap::map::Slice::binary_search_by
+E src/map/slice.rs:293 binary_search_by_key export:indexmap::map::Slice::binary_search_by_key
+E src/map/slice.rs:303 is_sorted export:indexmap::map::Slice::is_sorted
+E src/map/slice.rs:312 is_sorted_by export:indexmap::map::Slice::is_sorted_by
+E src/map/slice.rs:322 is_sorted_by_key export:indexmap::map::Slice::is_sorted_by_key
+E src/map/slice.rs:338 partition_point export:indexmap::map::Slice::partition_point
+E src/map/slice.rs:349 get_disjoint_mut export:indexmap::map::Slice::get_disjoint_mut
+E src/map/slice.rs:363 into_iter trait-impl:IntoIterator::into_iter
+E src/map/slice.rs:372 into_iter trait-impl:IntoIterator::into_iter
+E src/map/slice.rs:381 into_iter trait-impl:IntoIterator::into_iter for Box
+E src/map/slice.rs:387 default trait-impl:Default::default
+E src/map/slice.rs:393 default trait-impl:Default::default
+E src/map/slice.rs:399 default trait-impl:Default::default for Box
+E src/map/slice.rs:405 clone trait-impl:Clone::clone for Box
+E src/map/slice.rs:411 from trait-impl:From::from for Box
+E src/map/slice.rs:417 fmt trait-impl:Debug::fmt for Slice
+E src/map/slice.rs:427 eq trait-impl:PartialEq::eq for Slice
+E src/map/slice.rs:439 eq trait-impl:PartialEq::eq for Slice
+E src/map/slice.rs:449 eq trait-impl:PartialEq::eq
+E src/map/slice.rs:459 eq trait-impl:PartialEq::eq for Slice
+E src/map/slice.rs:469 eq trait-impl:PartialEq::eq
+E src/map/slice.rs:477 partial_cmp trait-impl:PartialOrd::partial_cmp for Slice
+E src/map/slice.rs:483 cmp trait-impl:Ord::cmp for Slice
+E src/map/slice.rs:489 hash trait-impl:Hash::hash for Slice
+E src/map/slice.rs:501 index trait-impl:Index::index for Slice
+E src/map/slice.rs:507 index_mut trait-impl:IndexMut::index_mut for Slice
+E src/map/slice.rs:561 slice_index test:indexmap::map::slice::tests::slice_index
+E src/map/slice.rs:617 slice_index_mut test:indexmap::map::slice::tests::slice_index_mut
+E src/map/slice.rs:672 slice_new test:indexmap::map::slice::tests::slice_new
+E src/map/slice.rs:679 slice_new_mut test:indexmap::map::slice::tests::slice_new_mut
+E src/map/slice.rs:686 slice_get_index_mut test:indexmap::map::slice::tests::slice_get_index_mut
+E src/map/slice.rs:707 slice_split_first test:indexmap::map::slice::tests::slice_split_first
+E src/map/slice.rs:724 slice_split_first_mut test:indexmap::map::slice::tests::slice_split_first_mut
+E src/map/slice.rs:744 slice_split_last test:indexmap::map::slice::tests::slice_split_last
+E src/map/slice.rs:761 slice_split_last_mut test:indexmap::map::slice::tests::slice_split_last_mut
+E src/map/slice.rs:782 slice_get_range test:indexmap::map::slice::tests::slice_get_range
+E src/map/slice.rs:791 slice_split_at_checked test:indexmap::map::slice::tests::slice_split_at_checked
+E src/map/slice.rs:807 slice_split_at_mut_checked test:indexmap::map::slice::tests::slice_split_at_mut_checked
+E src/map/tests.rs:5 it_works test:indexmap::map::tests::it_works
+E src/map/tests.rs:16 new test:indexmap::map::tests::new
+E src/map/tests.rs:25 insert test:indexmap::map::tests::insert
+E src/map/tests.rs:45 insert_full test:indexmap::map::tests::insert_full
+E src/map/tests.rs:68 insert_2 test:indexmap::map::tests::insert_2
+E src/map/tests.rs:93 insert_order test:indexmap::map::tests::insert_order
+E src/map/tests.rs:112 shift_insert test:indexmap::map::tests::shift_insert
+E src/map/tests.rs:139 insert_sorted_bad test:indexmap::map::tests::insert_sorted_bad
+E src/map/tests.rs:167 grow test:indexmap::map::tests::grow
+E src/map/tests.rs:197 reserve test:indexmap::map::tests::reserve
+E src/map/tests.rs:217 try_reserve test:indexmap::map::tests::try_reserve
+E src/map/tests.rs:226 shrink_to_fit test:indexmap::map::tests::shrink_to_fit
+E src/map/tests.rs:243 remove test:indexmap::map::tests::remove
+E src/map/tests.rs:279 remove_to_empty test:indexmap::map::tests::remove_to_empty
+E src/map/tests.rs:288 swap_remove_index test:indexmap::map::tests::swap_remove_index
+E src/map/tests.rs:313 partial_eq_and_eq test:indexmap::map::tests::partial_eq_and_eq
+E src/map/tests.rs:328 extend test:indexmap::map::tests::extend
+E src/map/tests.rs:339 entry test:indexmap::map::tests::entry
+E src/map/tests.rs:362 entry_and_modify test:indexmap::map::tests::entry_and_modify
+E src/map/tests.rs:374 entry_or_default test:indexmap::map::tests::entry_or_default
+E src/map/tests.rs:391 occupied_entry_key test:indexmap::map::tests::occupied_entry_key
+E src/map/tests.rs:413 get_index_entry test:indexmap::map::tests::get_index_entry
+E src/map/tests.rs:457 from_entries test:indexmap::map::tests::from_entries
+E src/map/tests.rs:482 keys test:indexmap::map::tests::keys
+E src/map/tests.rs:492 into_keys test:indexmap::map::tests::into_keys
+E src/map/tests.rs:502 values test:indexmap::map::tests::values
+E src/map/tests.rs:512 values_mut test:indexmap::map::tests::values_mut
+E src/map/tests.rs:525 into_values test:indexmap::map::tests::into_values
+E src/map/tests.rs:535 drain_range test:indexmap::map::tests::drain_range
+E src/map/tests.rs:556 from_array test:indexmap::map::tests::from_array
+E src/map/tests.rs:566 iter_default test:indexmap::map::tests::iter_default
+E src/map/tests.rs:587 get_index_mut2 test:indexmap::map::tests::get_index_mut2
+E src/map/tests.rs:610 get_key_value_mut test:indexmap::map::tests::get_key_value_mut
+E src/map/tests.rs:628 shift_shift_remove_index test:indexmap::map::tests::shift_shift_remove_index
+E src/map/tests.rs:658 shift_remove_entry test:indexmap::map::tests::shift_remove_entry
+E src/map/tests.rs:683 shift_remove_full test:indexmap::map::tests::shift_remove_full
+E src/map/tests.rs:708 sorted_unstable_by test:indexmap::map::tests::sorted_unstable_by
+E src/map/tests.rs:719 into_boxed_slice test:indexmap::map::tests::into_boxed_slice
+E src/map/tests.rs:733 last_mut test:indexmap::map::tests::last_mut
+E src/map/tests.rs:751 insert_before_oob test:indexmap::map::tests::insert_before_oob
+E src/map/tests.rs:759 clear test:indexmap::map::tests::clear
+E src/map/tests.rs:767 get_range test:indexmap::map::tests::get_range
+E src/map/tests.rs:784 get_range_mut test:indexmap::map::tests::get_range_mut
+E src/map/tests.rs:812 vacant_entry_shift_insert_oob test:indexmap::map::tests::vacant_entry_shift_insert_oob
+E src/map/tests.rs:822 vacant_entry_shift_insert_at_len test:indexmap::map::tests::vacant_entry_shift_insert_at_len
+E src/map/tests.rs:835 shift_insert_oob test:indexmap::map::tests::shift_insert_oob
+E src/map/tests.rs:844 test_binary_search_by test:indexmap::map::tests::test_binary_search_by
+E src/map/tests.rs:920 test_binary_search_by_key test:indexmap::map::tests::test_binary_search_by_key
+E src/map/tests.rs:996 test_partition_point test:indexmap::map::tests::test_partition_point
+E src/map/tests.rs:1080 disjoint_mut_empty_map test:indexmap::map::tests::disjoint_mut_empty_map
+E src/map/tests.rs:1089 disjoint_mut_empty_param test:indexmap::map::tests::disjoint_mut_empty_param
+E src/map/tests.rs:1096 disjoint_mut_single_fail test:indexmap::map::tests::disjoint_mut_single_fail
+E src/map/tests.rs:1103 disjoint_mut_single_success test:indexmap::map::tests::disjoint_mut_single_success
+E src/map/tests.rs:1110 disjoint_mut_multi_success test:indexmap::map::tests::disjoint_mut_multi_success
+E src/map/tests.rs:1136 disjoint_mut_multi_success_unsized_key test:indexmap::map::tests::disjoint_mut_multi_success_unsized_key
+E src/map/tests.rs:1163 disjoint_mut_multi_success_borrow_key test:indexmap::map::tests::disjoint_mut_multi_success_borrow_key
+E src/map/tests.rs:1190 disjoint_mut_multi_fail_missing test:indexmap::map::tests::disjoint_mut_multi_fail_missing
+E src/map/tests.rs:1207 disjoint_mut_multi_fail_duplicate_panic test:indexmap::map::tests::disjoint_mut_multi_fail_duplicate_panic
+E src/map/tests.rs:1214 disjoint_indices_mut_fail_oob test:indexmap::map::tests::disjoint_indices_mut_fail_oob
+E src/map/tests.rs:1225 disjoint_indices_mut_empty test:indexmap::map::tests::disjoint_indices_mut_empty
+E src/map/tests.rs:1233 disjoint_indices_mut_success test:indexmap::map::tests::disjoint_indices_mut_success
+E src/map/tests.rs:1247 disjoint_indices_mut_fail_duplicate test:indexmap::map::tests::disjoint_indices_mut_fail_duplicate
+E src/map/tests.rs:1258 insert_sorted_by_key test:indexmap::map::tests::insert_sorted_by_key
+E src/map/tests.rs:1277 insert_sorted_by test:indexmap::map::tests::insert_sorted_by
+E src/map/tests.rs:1296 is_sorted test:indexmap::map::tests::is_sorted
+E src/map/tests.rs:1319 is_sorted_trivial test:indexmap::map::tests::is_sorted_trivial
+E src/map.rs:117 clone trait-impl:Clone::clone for IndexMap
+E src/map.rs:124 clone_from trait-impl:Clone::clone_from for IndexMap
+E src/map.rs:136 fmt trait-impl:Debug::fmt for IndexMap
+E src/map.rs:154 new export:indexmap::map::IndexMap::new
+E src/map.rs:163 with_capacity export:indexmap::map::IndexMap::with_capacity
+E src/map.rs:174 with_capacity_and_hasher export:indexmap::map::IndexMap::with_capacity_and_hasher
+E src/map.rs:189 with_hasher export:indexmap::map::IndexMap::with_hasher
+E src/map.rs:243 capacity export:indexmap::map::IndexMap::capacity
+E src/map.rs:248 hasher export:indexmap::map::IndexMap::hasher
+E src/map.rs:256 len export:indexmap::map::IndexMap::len
+E src/map.rs:264 is_empty export:indexmap::map::IndexMap::is_empty
+E src/map.rs:269 iter export:indexmap::map::IndexMap::iter
+E src/map.rs:274 iter_mut export:indexmap::map::IndexMap::iter_mut
+E src/map.rs:279 keys export:indexmap::map::IndexMap::keys
+E src/map.rs:284 into_keys export:indexmap::map::IndexMap::into_keys
+E src/map.rs:289 values export:indexmap::map::IndexMap::values
+E src/map.rs:295 values_mut export:indexmap::map::IndexMap::values_mut
+E src/map.rs:300 into_values export:indexmap::map::IndexMap::into_values
+E src/map.rs:307 clear export:indexmap::map::IndexMap::clear
+E src/map.rs:314 truncate export:indexmap::map::IndexMap::truncate
+E src/map.rs:332 drain export:indexmap::map::IndexMap::drain
+E src/map.rs:380 extract_if export:indexmap::map::IndexMap::extract_if
+E src/map.rs:396 split_off export:indexmap::map::IndexMap::split_off
+E src/map.rs:409 reserve export:indexmap::map::IndexMap::reserve
+E src/map.rs:421 reserve_exact export:indexmap::map::IndexMap::reserve_exact
+E src/map.rs:428 try_reserve export:indexmap::map::IndexMap::try_reserve
+E src/map.rs:440 try_reserve_exact export:indexmap::map::IndexMap::try_reserve_exact
+E src/map.rs:447 shrink_to_fit export:indexmap::map::IndexMap::shrink_to_fit
+E src/map.rs:454 shrink_to export:indexmap::map::IndexMap::shrink_to
+E src/map.rs:478 insert export:indexmap::map::IndexMap::insert
+E src/map.rs:494 insert_full export:indexmap::map::IndexMap::insert_full
+E src/map.rs:518 insert_sorted export:indexmap::map::IndexMap::insert_sorted
+E src/map.rs:540 insert_sorted_by export:indexmap::map::IndexMap::insert_sorted_by
+E src/map.rs:560 insert_sorted_by_key export:indexmap::map::IndexMap::insert_sorted_by_key
+E src/map.rs:624 insert_before export:indexmap::map::IndexMap::insert_before
+E src/map.rs:704 shift_insert export:indexmap::map::IndexMap::shift_insert
+E src/map.rs:737 replace_index export:indexmap::map::IndexMap::replace_index
+E src/map.rs:758 entry export:indexmap::map::IndexMap::entry
+E src/map.rs:794 splice export:indexmap::map::IndexMap::splice
+E src/map.rs:827 append export:indexmap::map::IndexMap::append
+E src/map.rs:844 contains_key export:indexmap::map::IndexMap::contains_key
+E src/map.rs:855 get export:indexmap::map::IndexMap::get
+E src/map.rs:871 get_key_value export:indexmap::map::IndexMap::get_key_value
+E src/map.rs:887 get_full export:indexmap::map::IndexMap::get_full
+E src/map.rs:902 get_index_of export:indexmap::map::IndexMap::get_index_of
+E src/map.rs:920 get_mut export:indexmap::map::IndexMap::get_mut
+E src/map.rs:936 get_key_value_mut export:indexmap::map::IndexMap::get_key_value_mut
+E src/map.rs:952 get_full_mut export:indexmap::map::IndexMap::get_full_mut
+E src/map.rs:981 get_disjoint_mut export:indexmap::map::IndexMap::get_disjoint_mut
+E src/map.rs:999 remove export:indexmap::map::IndexMap::remove
+E src/map.rs:1014 remove_entry export:indexmap::map::IndexMap::remove_entry
+E src/map.rs:1031 swap_remove export:indexmap::map::IndexMap::swap_remove
+E src/map.rs:1047 swap_remove_entry export:indexmap::map::IndexMap::swap_remove_entry
+E src/map.rs:1067 swap_remove_full export:indexmap::map::IndexMap::swap_remove_full
+E src/map.rs:1094 shift_remove export:indexmap::map::IndexMap::shift_remove
+E src/map.rs:1110 shift_remove_entry export:indexmap::map::IndexMap::shift_remove_entry
+E src/map.rs:1130 shift_remove_full export:indexmap::map::IndexMap::shift_remove_full
+E src/map.rs:1155 pop export:indexmap::map::IndexMap::pop
+E src/map.rs:1180 pop_if export:indexmap::map::IndexMap::pop_if
+E src/map.rs:1196 retain export:indexmap::map::IndexMap::retain
+E src/map.rs:1218 select_nth_unstable_keys export:indexmap::map::IndexMap::select_nth_unstable_keys
+E src/map.rs:1243 select_nth_unstable_by export:indexmap::map::IndexMap::select_nth_unstable_by
+E src/map.rs:1276 select_nth_unstable_by_key export:indexmap::map::IndexMap::select_nth_unstable_by_key
+E src/map.rs:1299 sort_keys export:indexmap::map::IndexMap::sort_keys
+E src/map.rs:1316 sort_by export:indexmap::map::IndexMap::sort_by
+E src/map.rs:1329 sorted_by export:indexmap::map::IndexMap::sorted_by
+E src/map.rs:1342 sort_by_key export:indexmap::map::IndexMap::sort_by_key
+E src/map.rs:1356 sort_unstable_keys export:indexmap::map::IndexMap::sort_unstable_keys
+E src/map.rs:1373 sort_unstable_by export:indexmap::map::IndexMap::sort_unstable_by
+E src/map.rs:1387 sorted_unstable_by export:indexmap::map::IndexMap::sorted_unstable_by
+E src/map.rs:1400 sort_unstable_by_key export:indexmap::map::IndexMap::sort_unstable_by_key
+E src/map.rs:1418 sort_by_cached_key export:indexmap::map::IndexMap::sort_by_cached_key
+E src/map.rs:1435 binary_search_keys export:indexmap::map::IndexMap::binary_search_keys
+E src/map.rs:1449 binary_search_by export:indexmap::map::IndexMap::binary_search_by
+E src/map.rs:1463 binary_search_by_key export:indexmap::map::IndexMap::binary_search_by_key
+E src/map.rs:1473 is_sorted export:indexmap::map::IndexMap::is_sorted
+E src/map.rs:1482 is_sorted_by export:indexmap::map::IndexMap::is_sorted_by
+E src/map.rs:1491 is_sorted_by_key export:indexmap::map::IndexMap::is_sorted_by_key
+E src/map.rs:1506 partition_point export:indexmap::map::IndexMap::partition_point
+E src/map.rs:1516 reverse export:indexmap::map::IndexMap::reverse
+E src/map.rs:1523 as_slice export:indexmap::map::IndexMap::as_slice
+E src/map.rs:1530 as_mut_slice export:indexmap::map::IndexMap::as_mut_slice
+E src/map.rs:1537 into_boxed_slice export:indexmap::map::IndexMap::into_boxed_slice
+E src/map.rs:1546 get_index export:indexmap::map::IndexMap::get_index
+E src/map.rs:1555 get_index_mut export:indexmap::map::IndexMap::get_index_mut
+E src/map.rs:1564 get_index_entry export:indexmap::map::IndexMap::get_index_entry
+E src/map.rs:1578 get_disjoint_indices_mut export:indexmap::map::IndexMap::get_disjoint_indices_mut
+E src/map.rs:1590 get_range export:indexmap::map::IndexMap::get_range
+E src/map.rs:1601 get_range_mut export:indexmap::map::IndexMap::get_range_mut
+E src/map.rs:1611 first export:indexmap::map::IndexMap::first
+E src/map.rs:1618 first_mut export:indexmap::map::IndexMap::first_mut
+E src/map.rs:1625 first_entry export:indexmap::map::IndexMap::first_entry
+E src/map.rs:1633 last export:indexmap::map::IndexMap::last
+E src/map.rs:1640 last_mut export:indexmap::map::IndexMap::last_mut
+E src/map.rs:1647 last_entry export:indexmap::map::IndexMap::last_entry
+E src/map.rs:1660 swap_remove_index export:indexmap::map::IndexMap::swap_remove_index
+E src/map.rs:1673 shift_remove_index export:indexmap::map::IndexMap::shift_remove_index
+E src/map.rs:1687 move_index export:indexmap::map::IndexMap::move_index
+E src/map.rs:1697 swap_indices export:indexmap::map::IndexMap::swap_indices
+E src/map.rs:1734 index trait-impl:Index::index for IndexMap
+E src/map.rs:1776 index_mut trait-impl:IndexMut::index_mut for IndexMap
+E src/map.rs:1819 index trait-impl:Index::index for IndexMap
+E src/map.rs:1858 index_mut trait-impl:IndexMut::index_mut for IndexMap
+E src/map.rs:1874 from_iter trait-impl:FromIterator::from_iter for IndexMap
+E src/map.rs:1898 from trait-impl:From::from for IndexMap
+E src/map.rs:1917 extend trait-impl:Extend::extend for IndexMap
+E src/map.rs:1946 extend trait-impl:Extend::extend for IndexMap
+E src/map.rs:1956 default trait-impl:Default::default for IndexMap
+E src/map.rs:1968 eq trait-impl:PartialEq::eq for IndexMap
+E src/serde.rs:36 serialize trait-impl:Serialize::serialize for IndexMap
+E src/serde.rs:54 expecting trait-impl:Visitor::expecting for IndexMapVisitor
+E src/serde.rs:58 visit_map trait-impl:Visitor::visit_map for IndexMapVisitor
+E src/serde.rs:79 deserialize trait-impl:Deserialize::deserialize for IndexMap
+E src/serde.rs:96 into_deserializer trait-impl:IntoDeserializer::into_deserializer for IndexMap
+E src/serde.rs:105 serialize trait-impl:Serialize::serialize for IndexSet
+E src/serde.rs:122 expecting trait-impl:Visitor::expecting for IndexSetVisitor
+E src/serde.rs:126 visit_seq trait-impl:Visitor::visit_seq for IndexSetVisitor
+E src/serde.rs:146 deserialize trait-impl:Deserialize::deserialize for IndexSet
+E src/serde.rs:162 into_deserializer trait-impl:IntoDeserializer::into_deserializer for IndexSet
+E src/set/iter.rs:15 into_iter trait-impl:IntoIterator::into_iter
+E src/set/iter.rs:24 into_iter trait-impl:IntoIterator::into_iter for IndexSet
+E src/set/iter.rs:45 as_slice export:indexmap::set::Iter::as_slice
+E src/set/iter.rs:61 len trait-impl:ExactSizeIterator::len for Iter
+E src/set/iter.rs:69 clone trait-impl:Clone::clone for Iter
+E src/set/iter.rs:77 fmt trait-impl:Debug::fmt for Iter
+E src/set/iter.rs:83 default trait-impl:Default::default for Iter
+E src/set/iter.rs:105 as_slice export:indexmap::set::IntoIter::as_slice
+E src/set/iter.rs:121 len trait-impl:ExactSizeIterator::len for IntoIter
+E src/set/iter.rs:129 fmt trait-impl:Debug::fmt for IntoIter
+E src/set/iter.rs:136 default trait-impl:Default::default for IntoIter
+E src/set/iter.rs:157 as_slice export:indexmap::set::Drain::as_slice
+E src/set/iter.rs:173 len trait-impl:ExactSizeIterator::len for Drain
+E src/set/iter.rs:181 fmt trait-impl:Debug::fmt for Drain
+E src/set/iter.rs:212 next trait-impl:Iterator::next for Difference
+E src/set/iter.rs:221 size_hint trait-impl:Iterator::size_hint for Difference
+E src/set/iter.rs:231 next_back trait-impl:DoubleEndedIterator::next_back for Difference
+E src/set/iter.rs:249 clone trait-impl:Clone::clone for Difference
+E src/set/iter.rs:262 fmt trait-impl:Debug::fmt for Difference
+E src/set/iter.rs:292 next trait-impl:Iterator::next for Intersection
+E src/set/iter.rs:301 size_hint trait-impl:Iterator::size_hint for Intersection
+E src/set/iter.rs:311 next_back trait-impl:DoubleEndedIterator::next_back for Intersection
+E src/set/iter.rs:329 clone trait-impl:Clone::clone for Intersection
+E src/set/iter.rs:342 fmt trait-impl:Debug::fmt for Intersection
+E src/set/iter.rs:378 next trait-impl:Iterator::next for SymmetricDifference
+E src/set/iter.rs:382 size_hint trait-impl:Iterator::size_hint for SymmetricDifference
+E src/set/iter.rs:386 fold trait-impl:Iterator::fold for SymmetricDifference
+E src/set/iter.rs:400 next_back trait-impl:DoubleEndedIterator::next_back for SymmetricDifference
+E src/set/iter.rs:404 rfold trait-impl:DoubleEndedIterator::rfold for SymmetricDifference
+E src/set/iter.rs:421 clone trait-impl:Clone::clone for SymmetricDifference
+E src/set/iter.rs:434 fmt trait-impl:Debug::fmt for SymmetricDifference
+E src/set/iter.rs:469 next trait-impl:Iterator::next for Union
+E src/set/iter.rs:473 size_hint trait-impl:Iterator::size_hint for Union
+E src/set/iter.rs:477 fold trait-impl:Iterator::fold for Union
+E src/set/iter.rs:490 next_back trait-impl:DoubleEndedIterator::next_back for Union
+E src/set/iter.rs:494 rfold trait-impl:DoubleEndedIterator::rfold for Union
+E src/set/iter.rs:510 clone trait-impl:Clone::clone for Union
+E src/set/iter.rs:522 fmt trait-impl:Debug::fmt for Union
+E src/set/iter.rs:565 next trait-impl:Iterator::next for Splice
+E src/set/iter.rs:569 size_hint trait-impl:Iterator::size_hint for Splice
+E src/set/iter.rs:580 next_back trait-impl:DoubleEndedIterator::next_back for Splice
+E src/set/iter.rs:591 len trait-impl:ExactSizeIterator::len for Splice
+E src/set/iter.rs:609 next trait-impl:Iterator::next for UnitValue
+E src/set/iter.rs:620 fmt trait-impl:Debug::fmt for Splice
+E src/set/iter.rs:626 fmt trait-impl:Debug::fmt for UnitValue
+E src/set/iter.rs:660 next trait-impl:Iterator::next for ExtractIf
+E src/set/iter.rs:666 size_hint trait-impl:Iterator::size_hint for ExtractIf
+E src/set/iter.rs:677 fmt trait-impl:Debug::fmt for ExtractIf
+E src/set/mutable.rs:27 get_full_mut2 export:indexmap::set::MutableValues::get_full_mut2
+E src/set/mutable.rs:36 get_index_mut2 export:indexmap::set::MutableValues::get_index_mut2
+E src/set/mutable.rs:44 retain2 export:indexmap::set::MutableValues::retain2
+E src/set/slice.rs:46 new export:indexmap::set::Slice::new
+E src/set/slice.rs:51 len export:indexmap::set::Slice::len
+E src/set/slice.rs:56 is_empty export:indexmap::set::Slice::is_empty
+E src/set/slice.rs:63 get_index export:indexmap::set::Slice::get_index
+E src/set/slice.rs:70 get_range export:indexmap::set::Slice::get_range
+E src/set/slice.rs:76 first export:indexmap::set::Slice::first
+E src/set/slice.rs:85 last export:indexmap::set::Slice::last
+E src/set/slice.rs:98 split_at export:indexmap::set::Slice::split_at
+E src/set/slice.rs:106 split_at_checked export:indexmap::set::Slice::split_at_checked
+E src/set/slice.rs:116 split_first export:indexmap::set::Slice::split_first
+E src/set/slice.rs:126 split_last export:indexmap::set::Slice::split_last
+E src/set/slice.rs:135 iter export:indexmap::set::Slice::iter
+E src/set/slice.rs:147 binary_search export:indexmap::set::Slice::binary_search
+E src/set/slice.rs:161 binary_search_by export:indexmap::set::Slice::binary_search_by
+E src/set/slice.rs:175 binary_search_by_key export:indexmap::set::Slice::binary_search_by_key
+E src/set/slice.rs:185 is_sorted export:indexmap::set::Slice::is_sorted
+E src/set/slice.rs:194 is_sorted_by export:indexmap::set::Slice::is_sorted_by
+E src/set/slice.rs:203 is_sorted_by_key export:indexmap::set::Slice::is_sorted_by_key
+E src/set/slice.rs:218 partition_point export:indexmap::set::Slice::partition_point
+E src/set/slice.rs:230 into_iter trait-impl:IntoIterator::into_iter
+E src/set/slice.rs:239 into_iter trait-impl:IntoIterator::into_iter for Box
+E src/set/slice.rs:245 default trait-impl:Default::default
+E src/set/slice.rs:251 default trait-impl:Default::default for Box
+E src/set/slice.rs:257 clone trait-impl:Clone::clone for Box
+E src/set/slice.rs:263 from trait-impl:From::from for Box
+E src/set/slice.rs:269 fmt trait-impl:Debug::fmt for Slice
+E src/set/slice.rs:278 eq trait-impl:PartialEq::eq for Slice
+E src/set/slice.rs:287 eq trait-impl:PartialEq::eq for Slice
+E src/set/slice.rs:296 eq trait-impl:PartialEq::eq
+E src/set/slice.rs:305 eq trait-impl:PartialEq::eq for Slice
+E src/set/slice.rs:314 eq trait-impl:PartialEq::eq
+E src/set/slice.rs:322 partial_cmp trait-impl:PartialOrd::partial_cmp for Slice
+E src/set/slice.rs:328 cmp trait-impl:Ord::cmp for Slice
+E src/set/slice.rs:334 hash trait-impl:Hash::hash for Slice
+E src/set/slice.rs:345 index trait-impl:Index::index for Slice
+E src/set/slice.rs:386 slice_index test:indexmap::set::slice::tests::slice_index
+E src/set/slice.rs:431 slice_split_at_checked test:indexmap::set::slice::tests::slice_split_at_checked
+E src/set/tests.rs:5 it_works test:indexmap::set::tests::it_works
+E src/set/tests.rs:16 new test:indexmap::set::tests::new
+E src/set/tests.rs:25 insert test:indexmap::set::tests::insert
+E src/set/tests.rs:44 insert_full test:indexmap::set::tests::insert_full
+E src/set/tests.rs:67 insert_2 test:indexmap::set::tests::insert_2
+E src/set/tests.rs:92 insert_dup test:indexmap::set::tests::insert_dup
+E src/set/tests.rs:111 insert_order test:indexmap::set::tests::insert_order
+E src/set/tests.rs:130 shift_insert test:indexmap::set::tests::shift_insert
+E src/set/tests.rs:157 replace test:indexmap::set::tests::replace
+E src/set/tests.rs:176 replace_full test:indexmap::set::tests::replace_full
+E src/set/tests.rs:199 replace_2 test:indexmap::set::tests::replace_2
+E src/set/tests.rs:224 replace_dup test:indexmap::set::tests::replace_dup
+E src/set/tests.rs:243 replace_order test:indexmap::set::tests::replace_order
+E src/set/tests.rs:262 replace_change test:indexmap::set::tests::replace_change
+E src/set/tests.rs:274 grow test:indexmap::set::tests::grow
+E src/set/tests.rs:303 reserve test:indexmap::set::tests::reserve
+E src/set/tests.rs:323 try_reserve test:indexmap::set::tests::try_reserve
+E src/set/tests.rs:332 shrink_to_fit test:indexmap::set::tests::shrink_to_fit
+E src/set/tests.rs:349 remove test:indexmap::set::tests::remove
+E src/set/tests.rs:385 swap_remove_index test:indexmap::set::tests::swap_remove_index
+E src/set/tests.rs:410 partial_eq_and_eq test:indexmap::set::tests::partial_eq_and_eq
+E src/set/tests.rs:425 extend test:indexmap::set::tests::extend
+E src/set/tests.rs:433 comparisons test:indexmap::set::tests::comparisons
+E src/set/tests.rs:466 iter_comparisons test:indexmap::set::tests::iter_comparisons
+E src/set/tests.rs:519 ops test:indexmap::set::tests::ops
+E src/set/tests.rs:564 from_array test:indexmap::set::tests::from_array
+E src/set/tests.rs:572 iter_default test:indexmap::set::tests::iter_default
+E src/set/tests.rs:586 take test:indexmap::set::tests::take
+E src/set/tests.rs:600 swap_take test:indexmap::set::tests::swap_take
+E src/set/tests.rs:618 sort_unstable test:indexmap::set::tests::sort_unstable
+E src/set/tests.rs:629 try_reserve_exact test:indexmap::set::tests::try_reserve_exact
+E src/set/tests.rs:642 shift_remove_full test:indexmap::set::tests::shift_remove_full
+E src/set/tests.rs:667 shift_remove_index test:indexmap::set::tests::shift_remove_index
+E src/set/tests.rs:692 sort_unstable_by test:indexmap::set::tests::sort_unstable_by
+E src/set/tests.rs:699 sort_by test:indexmap::set::tests::sort_by
+E src/set/tests.rs:709 drain test:indexmap::set::tests::drain
+E src/set/tests.rs:725 split_off test:indexmap::set::tests::split_off
+E src/set/tests.rs:737 retain test:indexmap::set::tests::retain
+E src/set/tests.rs:748 first test:indexmap::set::tests::first
+E src/set/tests.rs:763 sort_by_key test:indexmap::set::tests::sort_by_key
+E src/set/tests.rs:774 sort_unstable_by_key test:indexmap::set::tests::sort_unstable_by_key
+E src/set/tests.rs:785 sort_by_cached_key test:indexmap::set::tests::sort_by_cached_key
+E src/set/tests.rs:796 insert_sorted test:indexmap::set::tests::insert_sorted
+E src/set/tests.rs:804 binary_search test:indexmap::set::tests::binary_search
+E src/set/tests.rs:818 sorted_unstable_by test:indexmap::set::tests::sorted_unstable_by
+E src/set/tests.rs:825 last test:indexmap::set::tests::last
+E src/set/tests.rs:844 get_range test:indexmap::set::tests::get_range
+E src/set/tests.rs:859 shift_take test:indexmap::set::tests::shift_take
+E src/set/tests.rs:884 test_binary_search_by test:indexmap::set::tests::test_binary_search_by
+E src/set/tests.rs:933 test_binary_search_by_key test:indexmap::set::tests::test_binary_search_by_key
+E src/set/tests.rs:982 test_partition_point test:indexmap::set::tests::test_partition_point
+E src/set/tests.rs:1023 is_sorted test:indexmap::set::tests::is_sorted
+E src/set/tests.rs:1039 is_sorted_trivial test:indexmap::set::tests::is_sorted_trivial
+E src/set.rs:105 clone trait-impl:Clone::clone for IndexSet
+E src/set.rs:111 clone_from trait-impl:Clone::clone_from for IndexSet
+E src/set.rs:121 fmt trait-impl:Debug::fmt for IndexSet
+E src/set.rs:136 new export:indexmap::set::IndexSet::new
+E src/set.rs:146 with_capacity export:indexmap::set::IndexSet::with_capacity
+E src/set.rs:158 with_capacity_and_hasher export:indexmap::set::IndexSet::with_capacity_and_hasher
+E src/set.rs:168 with_hasher export:indexmap::set::IndexSet::with_hasher
+E src/set.rs:197 capacity export:indexmap::set::IndexSet::capacity
+E src/set.rs:202 hasher export:indexmap::set::IndexSet::hasher
+E src/set.rs:209 len export:indexmap::set::IndexSet::len
+E src/set.rs:216 is_empty export:indexmap::set::IndexSet::is_empty
+E src/set.rs:221 iter export:indexmap::set::IndexSet::iter
+E src/set.rs:228 clear export:indexmap::set::IndexSet::clear
+E src/set.rs:235 truncate export:indexmap::set::IndexSet::truncate
+E src/set.rs:253 drain export:indexmap::set::IndexSet::drain
+E src/set.rs:298 extract_if export:indexmap::set::IndexSet::extract_if
+E src/set.rs:314 split_off export:indexmap::set::IndexSet::split_off
+E src/set.rs:326 reserve export:indexmap::set::IndexSet::reserve
+E src/set.rs:338 reserve_exact export:indexmap::set::IndexSet::reserve_exact
+E src/set.rs:345 try_reserve export:indexmap::set::IndexSet::try_reserve
+E src/set.rs:357 try_reserve_exact export:indexmap::set::IndexSet::try_reserve_exact
+E src/set.rs:364 shrink_to_fit export:indexmap::set::IndexSet::shrink_to_fit
+E src/set.rs:371 shrink_to export:indexmap::set::IndexSet::shrink_to
+E src/set.rs:389 insert export:indexmap::set::IndexSet::insert
+E src/set.rs:402 insert_full export:indexmap::set::IndexSet::insert_full
+E src/set.rs:425 insert_sorted export:indexmap::set::IndexSet::insert_sorted
+E src/set.rs:445 insert_sorted_by export:indexmap::set::IndexSet::insert_sorted_by
+E src/set.rs:467 insert_sorted_by_key export:indexmap::set::IndexSet::insert_sorted_by_key
+E src/set.rs:520 insert_before export:indexmap::set::IndexSet::insert_before
+E src/set.rs:578 shift_insert export:indexmap::set::IndexSet::shift_insert
+E src/set.rs:587 replace export:indexmap::set::IndexSet::replace
+E src/set.rs:596 replace_full export:indexmap::set::IndexSet::replace_full
+E src/set.rs:616 replace_index export:indexmap::set::IndexSet::replace_index
+E src/set.rs:623 difference export:indexmap::set::IndexSet::difference
+E src/set.rs:635 symmetric_difference export:indexmap::set::IndexSet::symmetric_difference
+E src/set.rs:648 intersection export:indexmap::set::IndexSet::intersection
+E src/set.rs:659 union export:indexmap::set::IndexSet::union
+E src/set.rs:696 splice export:indexmap::set::IndexSet::splice
+E src/set.rs:730 append export:indexmap::set::IndexSet::append
+E src/set.rs:742 contains export:indexmap::set::IndexSet::contains
+E src/set.rs:753 get export:indexmap::set::IndexSet::get
+E src/set.rs:761 get_full export:indexmap::set::IndexSet::get_full
+E src/set.rs:771 get_index_of export:indexmap::set::IndexSet::get_index_of
+E src/set.rs:786 remove export:indexmap::set::IndexSet::remove
+E src/set.rs:802 swap_remove export:indexmap::set::IndexSet::swap_remove
+E src/set.rs:818 shift_remove export:indexmap::set::IndexSet::shift_remove
+E src/set.rs:834 take export:indexmap::set::IndexSet::take
+E src/set.rs:851 swap_take export:indexmap::set::IndexSet::swap_take
+E src/set.rs:868 shift_take export:indexmap::set::IndexSet::shift_take
+E src/set.rs:882 swap_remove_full export:indexmap::set::IndexSet::swap_remove_full
+E src/set.rs:896 shift_remove_full export:indexmap::set::IndexSet::shift_remove_full
+E src/set.rs:911 pop export:indexmap::set::IndexSet::pop
+E src/set.rs:935 pop_if export:indexmap::set::IndexSet::pop_if
+E src/set.rs:947 retain export:indexmap::set::IndexSet::retain
+E src/set.rs:968 select_nth_unstable export:indexmap::set::IndexSet::select_nth_unstable
+E src/set.rs:989 select_nth_unstable_by export:indexmap::set::IndexSet::select_nth_unstable_by
+E src/set.rs:1022 select_nth_unstable_by_key export:indexmap::set::IndexSet::select_nth_unstable_by_key
+E src/set.rs:1049 sort export:indexmap::set::IndexSet::sort
+E src/set.rs:1059 sort_by export:indexmap::set::IndexSet::sort_by
+E src/set.rs:1070 sorted_by export:indexmap::set::IndexSet::sorted_by
+E src/set.rs:1082 sort_by_key export:indexmap::set::IndexSet::sort_by_key
+E src/set.rs:1095 sort_unstable export:indexmap::set::IndexSet::sort_unstable
+E src/set.rs:1105 sort_unstable_by export:indexmap::set::IndexSet::sort_unstable_by
+E src/set.rs:1114 sorted_unstable_by export:indexmap::set::IndexSet::sorted_unstable_by
+E src/set.rs:1126 sort_unstable_by_key export:indexmap::set::IndexSet::sort_unstable_by_key
+E src/set.rs:1144 sort_by_cached_key export:indexmap::set::IndexSet::sort_by_cached_key
+E src/set.rs:1161 binary_search export:indexmap::set::IndexSet::binary_search
+E src/set.rs:1175 binary_search_by export:indexmap::set::IndexSet::binary_search_by
+E src/set.rs:1189 binary_search_by_key export:indexmap::set::IndexSet::binary_search_by_key
+E src/set.rs:1199 is_sorted export:indexmap::set::IndexSet::is_sorted
+E src/set.rs:1208 is_sorted_by export:indexmap::set::IndexSet::is_sorted_by
+E src/set.rs:1217 is_sorted_by_key export:indexmap::set::IndexSet::is_sorted_by_key
+E src/set.rs:1232 partition_point export:indexmap::set::IndexSet::partition_point
+E src/set.rs:1242 reverse export:indexmap::set::IndexSet::reverse
+E src/set.rs:1249 as_slice export:indexmap::set::IndexSet::as_slice
+E src/set.rs:1256 into_boxed_slice export:indexmap::set::IndexSet::into_boxed_slice
+E src/set.rs:1265 get_index export:indexmap::set::IndexSet::get_index
+E src/set.rs:1274 get_range export:indexmap::set::IndexSet::get_range
+E src/set.rs:1283 first export:indexmap::set::IndexSet::first
+E src/set.rs:1290 last export:indexmap::set::IndexSet::last
+E src/set.rs:1303 swap_remove_index export:indexmap::set::IndexSet::swap_remove_index
+E src/set.rs:1316 shift_remove_index export:indexmap::set::IndexSet::shift_remove_index
+E src/set.rs:1330 move_index export:indexmap::set::IndexSet::move_index
+E src/set.rs:1340 swap_indices export:indexmap::set::IndexSet::swap_indices
+E src/set.rs:1379 index trait-impl:Index::index for IndexSet
+E src/set.rs:1390 from_iter trait-impl:FromIterator::from_iter for IndexSet
+E src/set.rs:1413 from trait-impl:From::from for IndexSet
+E src/set.rs:1423 extend trait-impl:Extend::extend for IndexSet
+E src/set.rs:1434 extend trait-impl:Extend::extend for IndexSet
+E src/set.rs:1445 default trait-impl:Default::default for IndexSet
+E src/set.rs:1458 eq trait-impl:PartialEq::eq for IndexSet
+E src/set.rs:1476 is_disjoint export:indexmap::set::IndexSet::is_disjoint
+E src/set.rs:1488 is_subset export:indexmap::set::IndexSet::is_subset
+E src/set.rs:1496 is_superset export:indexmap::set::IndexSet::is_superset
+E src/set.rs:1515 bitand trait-impl:BitAnd::bitand
+E src/set.rs:1532 bitor trait-impl:BitOr::bitor
+E src/set.rs:1549 bitxor trait-impl:BitXor::bitxor
+E src/set.rs:1565 sub trait-impl:Sub::sub
+E src/sval.rs:7 stream trait-impl:Value::stream for IndexMap
+E src/sval.rs:25 stream trait-impl:Value::stream for IndexSet
+E test-nostd/src/lib.rs:13 finish trait-impl:Hasher::finish for BadHasher
+E test-nostd/src/lib.rs:16 write trait-impl:Hasher::write for BadHasher
+E test-nostd/src/lib.rs:26 test_compile export:test_nostd::test_compile
+E test-serde/src/lib.rs:9 test_serde_map test:test_serde::test_serde_map
+E test-serde/src/lib.rs:25 test_serde_set test:test_serde::test_serde_set
+E test-serde/src/lib.rs:41 test_serde_map_fnv_hasher test:test_serde::test_serde_map_fnv_hasher
+E test-serde/src/lib.rs:59 test_serde_set_fnv_hasher test:test_serde::test_serde_set_fnv_hasher
+E test-serde/src/lib.rs:76 test_serde_seq_map test:test_serde::test_serde_seq_map
+E test-serde/src/lib.rs:85 eq trait-impl:PartialEq::eq for SeqIndexMap
+E test-sval/src/lib.rs:8 test_sval_map test:test_sval::test_sval_map
+E test-sval/src/lib.rs:32 test_sval_set test:test_sval::test_sval_set
+E test-sval/src/lib.rs:56 test_sval_map_fnv_hasher test:test_sval::test_sval_map_fnv_hasher
+E test-sval/src/lib.rs:82 test_sval_set_fnv_hasher test:test_sval::test_sval_set_fnv_hasher
+E tests/equivalent_trait.rs:14 eq trait-impl:PartialEq::eq for Pair
+E tests/equivalent_trait.rs:25 equivalent trait-impl:Equivalent::equivalent for Pair
+E tests/equivalent_trait.rs:31 test_lookup test:equivalent_trait::test_lookup
+E tests/equivalent_trait.rs:43 test_string_str test:equivalent_trait::test_string_str
+E tests/macros_full_path.rs:2 test_create_map test:macros_full_path::test_create_map
+E tests/macros_full_path.rs:12 test_create_set test:macros_full_path::test_create_set
+E tests/macros_full_path.rs:22 test_map_shadow test:macros_full_path::test_map_shadow
+E tests/macros_full_path.rs:36 test_map_shadow_default test:macros_full_path::test_map_shadow_default
+E tests/macros_full_path.rs:48 test_set_shadow test:macros_full_path::test_set_shadow
+E tests/macros_full_path.rs:55 test_set_shadow_default test:macros_full_path::test_set_shadow_default
+E tests/quick.rs:600 arbitrary trait-impl:Arbitrary::arbitrary for Op
+E tests/quick.rs:882 deref trait-impl:Deref::deref for Alpha
+E tests/quick.rs:890 arbitrary trait-impl:Arbitrary::arbitrary for Alpha
+E tests/quick.rs:900 shrink trait-impl:Arbitrary::shrink for Alpha
+E tests/quick.rs:911 deref trait-impl:Deref::deref for Large
+E tests/quick.rs:920 arbitrary trait-impl:Arbitrary::arbitrary for Large
+E tests/quick.rs:925 shrink trait-impl:Arbitrary::shrink for Large
+E tests/tests.rs:4 test_sort test:tests::test_sort
+E tests/tests.rs:19 test_sort_set test:tests::test_sort_set
+TIMING {"queriesMs":32352,"entryMs":604,"totalMs":32956}
+Done
+# WALL 33.025554541 s  EXIT 0

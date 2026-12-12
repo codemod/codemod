@@ -1,0 +1,231 @@
+{
+ "cmd": [
+  "/home/user/wide/codemod-666ca9d",
+  "workflow",
+  "run",
+  "-w",
+  "src/workflow.ts",
+  "-t",
+  "/home/user/wide/targets/regex",
+  "--param",
+  "spec={\"lang\": \"rust\", \"entry\": true, \"queries\": []}",
+  "--no-interactive",
+  "--allow-dirty",
+  "--disable-analytics"
+ ],
+ "exit": 0,
+ "wall_s": 63.2,
+ "wait4_maxrss_mb": 2022,
+ "peak_host_sampled_mb": 2022,
+ "peak_tree_sampled_mb": 2022,
+ "peak_by_process_mb": {
+  "/home/user/wide/codemod-666ca9d workflow run": 2022,
+  "/root/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo metadata --format-version": 23,
+  "/root/.cargo/bin/rustup which cargo": 3,
+  "": 0
+ },
+ "rss_at_output_lines": [
+  [
+   0.01,
+   3,
+   "Run a45bff41-4ac0-464d-9ee4-8ed525dd2fd9"
+  ],
+  [
+   0.03,
+   3,
+   "\u25b8 point queries"
+  ],
+  [
+   0.04,
+   3,
+   "\u2713 point queries (0.0s)"
+  ],
+  [
+   0.04,
+   3,
+   "\u25b8 entry points"
+  ],
+  [
+   62.75,
+   1739,
+   "\u2713 entry points (62.7s)"
+  ],
+  [
+   62.75,
+   1739,
+   "ENTRY {\"size\":2173,\"byKind\":{\"trait-impl\":379,\"export\":1321,\"test\":465,\"main\":1,\"bench\":7},\"ms\":6177"
+  ],
+  [
+   62.9,
+   1619,
+   "TIMING {\"queriesMs\":27,\"entryMs\":62683,\"totalMs\":62710}"
+  ],
+  [
+   62.93,
+   1619,
+   "Done"
+  ]
+ ],
+ "timeline_mb": [
+  [
+   0.0,
+   3,
+   0
+  ],
+  [
+   2.02,
+   542,
+   0
+  ],
+  [
+   4.04,
+   791,
+   0
+  ],
+  [
+   6.06,
+   938,
+   0
+  ],
+  [
+   8.08,
+   1011,
+   0
+  ],
+  [
+   10.1,
+   567,
+   0
+  ],
+  [
+   12.12,
+   795,
+   0
+  ],
+  [
+   14.14,
+   988,
+   0
+  ],
+  [
+   16.16,
+   1077,
+   0
+  ],
+  [
+   18.18,
+   800,
+   0
+  ],
+  [
+   20.19,
+   1004,
+   0
+  ],
+  [
+   22.21,
+   1126,
+   0
+  ],
+  [
+   24.23,
+   1188,
+   0
+  ],
+  [
+   26.25,
+   697,
+   0
+  ],
+  [
+   28.27,
+   971,
+   0
+  ],
+  [
+   30.3,
+   1120,
+   0
+  ],
+  [
+   32.31,
+   730,
+   0
+  ],
+  [
+   34.33,
+   987,
+   0
+  ],
+  [
+   36.35,
+   1237,
+   0
+  ],
+  [
+   38.36,
+   1313,
+   0
+  ],
+  [
+   40.38,
+   949,
+   0
+  ],
+  [
+   42.4,
+   1150,
+   0
+  ],
+  [
+   44.42,
+   1256,
+   0
+  ],
+  [
+   46.43,
+   855,
+   0
+  ],
+  [
+   48.45,
+   1064,
+   0
+  ],
+  [
+   50.47,
+   1338,
+   0
+  ],
+  [
+   52.49,
+   1564,
+   0
+  ],
+  [
+   54.51,
+   1731,
+   0
+  ],
+  [
+   56.53,
+   1788,
+   0
+  ],
+  [
+   58.55,
+   1844,
+   0
+  ],
+  [
+   60.57,
+   1895,
+   0
+  ],
+  [
+   62.58,
+   1739,
+   0
+  ]
+ ]
+}

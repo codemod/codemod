@@ -3,6 +3,8 @@
 > **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more), wave 6 (8 more),
 > wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more)
 > and reruns on newer builds are appended at the end.
+> **On 666ca9d44 (Dec 12):** waves 3 to 10 give the same answers as on 24b7326 (482 of 550, nothing regressed, no new
+> wrong answers), and regex's peak memory (M1) drops from 11.3 GB to 3.5 GB. See the last section.
 > On `dev/2.2.2-semantic-fixes-3` at **5023488** (builds with no patch) the 300 wave 1 and 2 answers come to
 > **254 right** (wave 1 136, wave 2 118), up from 234 on 81d2c95; wave 3 is **66 right of 80**; 15 of 16 joins
 > are right (R1 fixed on axum). Wave 4 (7 more repos, on 5023488) is **56 right of 70**, with 2 new findings
@@ -1561,6 +1563,7 @@ With the cargo cache, every Rust answer is the same on both builds. The Rust gai
   workspace, deps fetched), sampled every 0.5s: 11,271 MB on 24b7326, 11,334 MB on 171cd09. On a 4 vCPU / 15 GB machine,
   running regex next to one other Rust repo got the codemod process killed for lack of memory (exit 137). Not
   reduced; repro: `codemod workflow run` with the regex spec on `rust-lang/regex` fde4946.
+  **On 666ca9d44 the peak is 3,537 MB** (same answers); see "M1 on 666ca9d44" at the end.
 
 # Eleventh wave: 5 more repos on the fixes-4 tip (24b7326)
 
@@ -2323,3 +2326,85 @@ before `cargo fetch`. 171cd09 gives the same answers as 24b7326 on all 6 repos.
 | unstorage q8 | fixture `ts-object-factory`, `Typed.create(1)` (T20) |
 | httparse q5, q6; event-listener q1 | fixture `rs-sources-if-assign` (R8) |
 | event-listener q3 before fetch | `CARGO_HOME=/tmp/emptycargo CARGO_NET_OFFLINE=true ./run.sh rust-event-listener event-listener` (R14) |
+
+# Reruns of waves 3 to 10 on 666ca9d44 (dev/2.2.2-integration)
+
+Binary: `cargo build --release -p codemod` at **666ca9d44** (merge of `dev/2.2.2-review2-fixes` into
+`dev/2.2.2-integration`, prints `codemod 2.2.2`), compared with the fixes-4 tip **24b7326**. Same specs, same targets.
+
+**Result: nothing regressed and there are no new wrong answers.** Every answer of every query is the same as on
+24b7326: all 109 wave 3 to 10 runs with Rust deps fetched, all 23 Rust runs as cloned (empty `CARGO_HOME`, offline),
+and regex (run on its own under measurement, below). So the counts are the 24b7326 counts:
+
+| Wave | Repos | Right on 666ca9d44 | Right on 24b7326 |
+|---|---|---|---|
+| 3 | 8 | 73 of 80 | 73 |
+| 4 | 7 | 58 of 70 | 58 |
+| 5 | 8 | 70 of 80 | 70 |
+| 6 | 8 | 77 of 80 | 77 |
+| 7 | 6 | 53 of 60 | 53 |
+| 8 | 6 | 55 of 60 | 55 |
+| 9 | 6 | 46 of 60 | 46 |
+| 10 | 6 | 50 of 60 | 50 |
+| **3 to 10** | 55 | **482 of 550** | 482 |
+
+Logs: `logs-r666ca9d/` (deps fetched) and `logs-r666ca9d-offline/` (Rust as cloned), compared with `alldiff.py`
+against `logs-r24b7326/` + `logs-w10/` (and the `-offline` pairs). The one difference `alldiff.py` printed, toml q5
+and q7, is a stale base log: `logs-w10/toml.log` was made before q5 and q7 were corrected in the spec. Against the
+corrected spec's log (`toml-fix`, both builds, deps fetched and as cloned) they are the same.
+
+## M1 on 666ca9d44: regex peak memory drops from 11.3 GB to 3.5 GB
+
+Exact command (`mem/run-regex.sh`; `specs/regex.json` is the wave 3 spec, `targets/regex` is `rust-lang/regex`
+fde4946 with deps fetched):
+
+```bash
+cd probe   # the semantic probe workflow
+SPEC=$(python3 -c "import json,sys;print(json.dumps(json.load(open(sys.argv[1]))))" specs/regex.json)
+python3 mem/measure.py mem/r666-full.json mem/r666-full.log -- \
+  ./codemod-666ca9d workflow run -w src/workflow.ts -t targets/regex --param "spec=$SPEC" \
+  --no-interactive --allow-dirty --disable-analytics
+```
+
+`/usr/bin/time` is not on this machine (and not in apt here), so `mem/measure.py` gets the same number it prints as
+"Maximum resident set size": `wait4()`'s `ru_maxrss` for the codemod process. It also reads `/proc/<pid>/status`
+for every process in the tree every 0.2s, which is how memory is split by process. Both builds were run the same
+way, one at a time, nothing else running.
+
+| Run | 24b7326 peak | 666ca9d44 peak | 24b7326 wall | 666ca9d44 wall |
+|---|---|---|---|---|
+| Full spec (10 queries + entry points) | **11,321 MB** | **3,537 MB** | 113s | 97s |
+| Entry points only (no queries) | 5,864 MB | 2,022 MB | 69s | 63s |
+| q10 only (`callers` of `meta::Builder::build`, a whole-workspace walk) | 5,756 MB | 3,427 MB | 43s | 69s |
+| q3 only (`def` of `escape`) | 750 MB | 749 MB | 5s | 4s |
+
+Answers are the same on both builds in all four runs.
+
+**Which provider holds the memory: the in-process Rust provider (rust-analyzer linked as the `ra_ap_*` crates),
+inside the `codemod` process.** There is no separate rust-analyzer process: `language-rust` loads the workspace with
+`ra_ap_load_cargo` in-process, with no proc-macro server and no `cargo check`
+(`crates/language-rust/src/workspace.rs`). How I told them apart: `wait4` for the `codemod` process equals the
+sampled peak of the whole process tree on every run (11,321 = 11,321; 3,537 = 3,537), and the only children are
+short `cargo metadata`, `rustc -vV` and `cargo rustc -Z` calls at 15 to 28 MB each. The JS side of the workflow is
+small: the `def`-only run, which loads the same workflow and runtime, peaks at about 750 MB.
+
+Where it goes, from the 0.2s timeline:
+
+- **24b7326** grows the whole run and never gives anything back: 5,857 MB at the end of the point queries (39s),
+  11,319 MB at the end of the entry points (73s more).
+- **666ca9d44** climbs to 3,454 MB in the first 24s (the first whole-workspace walk), then drops to about 1.3 GB and
+  saw-tooths between 1.2 and 2.0 GB for the rest of the run, ending at 1,618 MB after the entry points.
+
+That shape matches `e0549098a` ("Rust conditional views one at a time, not all at once"): a cfg-gated same-name
+item gets its own rust-analyzer database, and 24b7326 kept the main one plus every view at once; 666ca9d44 loads
+one view, keeps only the call answers, drops it and gives the memory back before the next (with `2a46fb9a1` and
+`41ca09e55` returning freed memory to the system). This is read from the timeline and the commit messages; there is
+no log line that counts views, so the number of views regex has is not measured.
+
+The cost moved to time on whole-workspace walks: q10 alone takes 69s instead of 43s, and the full spec's point
+queries take 67s instead of 39s, while its entry points take 29s instead of 73s. On a 15 GB machine regex now fits
+next to another Rust repo. M1 is down to **3.5 GB peak**; still worth keeping an eye on for bigger workspaces.
+
+Files: `mem/` (`measure.py`, `run-regex.sh`, one `.json` with the peak, per-process peaks, timeline and memory at
+every output line, and one `.log` per run), `specs/regex-mem-def.json`, `regex-mem-entry.json`,
+`regex-mem-callers.json`.
