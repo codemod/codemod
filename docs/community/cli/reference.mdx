@@ -355,7 +355,7 @@ npx codemod <package-name>
 
 </CodeGroup>
 
-Official packages run by their short name: `npx codemod pqc-audit` runs `@codemod/pqc-audit`, and the full name works too. A name without a scope is looked up in `@codemod` first, then as an unscoped package. A path starting with `./`, `../` or `/` is always a local package and never goes to the registry.
+Official packages run by their short name: `npx codemod pqc-audit` runs `@codemod/pqc-audit`, and the full name works too. A name without a scope is looked up in `@codemod` first, then as an unscoped package. When both exist, the official one runs and the run prints one line saying so. To run the unscoped package, write `@/` before its name: `npx codemod @/pqc-audit` (also in `codemod run`, in `codemod` workflow steps, and in `codemod cache clear`). `codemod search` lists the unscoped package as `@/pqc-audit` when the official one is in the results too. A path starting with `./`, `../` or `/` is always a local package and never goes to the registry.
 
 A registry run (`npx codemod <package-name>`, or `npx codemod run <package-name>`) takes the same run flags as `workflow run`: `--target`, `--param`, `--dry-run`, `--approve`, `--managed-git`, `--allow-dirty`, `--allow-ai`, `--no-interactive`, `--install-skill`, `--agent`, `--model` and `--format`. It picks one of the package's workflows with `--workflow <NAME>` instead of `--workflow-name`.
 

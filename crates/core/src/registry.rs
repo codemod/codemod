@@ -204,6 +204,9 @@ pub struct ResolvedPackage {
     pub package_dir: PathBuf,
     pub dry_run_only: bool,
     pub registry_metadata: Option<RegistryPackageMetadata>,
+    /// A bare name resolved to the official scope while an unscoped package
+    /// of that name exists too: say which one ran (see [`shadow_notice`]).
+    pub shadows_unscoped: bool,
 }
 
 /// Sent on every registry request. The registry routes clients by it: a
@@ -390,7 +393,7 @@ impl RegistryClient {
 
         // It's a registry package
         let registry = registry_url.unwrap_or(&self.config.default_registry);
-        let requested_spec = parse_package_spec(source)?;
+        let (requested_spec, explicit_unscoped) = parse_requested_package(source)?;
 
         info!(
             "Resolving package: {} from registry: {}",
@@ -400,8 +403,8 @@ impl RegistryClient {
 
         // Get package information. A bare name may resolve to the official
         // scope, so the spec used from here on is the one that was found.
-        let (package_spec, package_info) = self
-            .lookup_package_info(registry, requested_spec, !force_download)
+        let (package_spec, package_info, shadows_unscoped) = self
+            .lookup_package_info(registry, requested_spec, explicit_unscoped, !force_download)
             .await?;
 
         if package_info.is_legacy {
@@ -416,8 +419,22 @@ impl RegistryClient {
             version: None,
         };
 
-        // Determine version to use
-        let version = determine_version(&package_spec, &package_info)?;
+        // Determine version to use. When the official package shadows an
+        // unscoped one, the error names how to ask for the unscoped one.
+        let version = determine_version(&package_spec, &package_info).map_err(|error| {
+            match error {
+                RegistryError::VersionNotFound { version, package } if shadows_unscoped => {
+                    RegistryError::VersionNotFound {
+                        version: version.clone(),
+                        package: format!(
+                            "{package} (for the unscoped package, use {UNSCOPED_PREFIX}{}@{version})",
+                            package_spec.name
+                        ),
+                    }
+                }
+                error => error,
+            }
+        })?;
 
         // Get or create cache directory
         let artifact = &package_info.versions[&version];
@@ -480,6 +497,7 @@ impl RegistryClient {
                 package_web_path,
                 access: package_info.access.clone(),
             }),
+            shadows_unscoped,
         })
     }
 
@@ -523,20 +541,24 @@ impl RegistryClient {
             package_dir: path,
             dry_run_only: false,
             registry_metadata: None,
+            shadows_unscoped: false,
         })
     }
 
     /// Looks `spec` up in the registry. A bare name (`pqc-audit`) is tried
     /// in the official scope first (`@codemod/pqc-audit`), so nobody else can
     /// take an official short name; only when that package does not exist is
-    /// the unscoped name looked up. A scoped name is looked up as written.
+    /// the unscoped name looked up. A scoped name, or one written `@/name`
+    /// (`explicit_unscoped`), is looked up as written. The flag returned is
+    /// whether the official package was chosen over an existing unscoped one.
     async fn lookup_package_info(
         &self,
         registry_url: &str,
         spec: PackageSpec,
+        explicit_unscoped: bool,
         use_cache: bool,
-    ) -> Result<(PackageSpec, Arc<PackageInfo>)> {
-        if spec.scope.is_none() {
+    ) -> Result<(PackageSpec, Arc<PackageInfo>, bool)> {
+        if spec.scope.is_none() && !explicit_unscoped {
             let official = PackageSpec {
                 scope: Some(OFFICIAL_SCOPE.to_string()),
                 ..spec.clone()
@@ -551,7 +573,19 @@ impl RegistryClient {
                         spec.name,
                         format_package_spec(&official)
                     );
-                    return Ok((official, info));
+                    // Only "it exists" counts: any error means we can't
+                    // tell, and the run goes on with the official package.
+                    let shadows_unscoped = self
+                        .get_package_info(registry_url, &spec, use_cache)
+                        .await
+                        .is_ok();
+                    if shadows_unscoped {
+                        info!(
+                            "{} also exists; {UNSCOPED_PREFIX}{} runs it",
+                            spec.name, spec.name
+                        );
+                    }
+                    return Ok((official, info, shadows_unscoped));
                 }
                 Err(RegistryError::PackageNotFound { .. }) => {
                     debug!(
@@ -565,7 +599,7 @@ impl RegistryClient {
         let info = self
             .get_package_info(registry_url, &spec, use_cache)
             .await?;
-        Ok((spec, info))
+        Ok((spec, info, false))
     }
 
     async fn get_package_info(
@@ -944,6 +978,36 @@ pub fn display_package_spec(spec: &PackageSpec) -> String {
     } else {
         format_package_spec(spec)
     }
+}
+
+/// Written before a name, `@/` asks for the unscoped package: `@/pqc-audit`
+/// is the unscoped `pqc-audit`, never `@codemod/pqc-audit`.
+pub const UNSCOPED_PREFIX: &str = "@/";
+
+/// A registry name as typed, and whether it was written `@/name` (the
+/// unscoped package, with no lookup in the official scope).
+pub fn parse_requested_package(source: &str) -> Result<(PackageSpec, bool)> {
+    match source.strip_prefix(UNSCOPED_PREFIX) {
+        Some(rest) => {
+            let spec = parse_package_spec(rest)?;
+            if spec.scope.is_some() {
+                return Err(RegistryError::InvalidScopedPackageName {
+                    name: source.to_string(),
+                });
+            }
+            Ok((spec, true))
+        }
+        None => Ok((parse_package_spec(source)?, false)),
+    }
+}
+
+/// The one line to show when a bare name ran the official package though an
+/// unscoped package of that name exists too.
+pub fn shadow_notice(spec: &PackageSpec) -> String {
+    format!(
+        "{name} is {OFFICIAL_SCOPE}/{name}; an unscoped {name} exists too, run it as {UNSCOPED_PREFIX}{name}",
+        name = spec.name
+    )
 }
 
 /// [`display_package_spec`] for a name as typed: `@codemod/x@1.0.0` shows
@@ -2198,7 +2262,83 @@ mod tests {
             resolved.registry_metadata.unwrap().package_web_path,
             "@codemod/example"
         );
-        assert_eq!(info_requests(&heads), vec![INFO_PATH.to_string()]);
+        // The unscoped one is looked up too, so the run can say which ran.
+        assert!(resolved.shadows_unscoped);
+        assert_eq!(
+            shadow_notice(&resolved.spec),
+            "example is @codemod/example; an unscoped example exists too, run it as @/example"
+        );
+        assert_eq!(
+            info_requests(&heads),
+            vec![INFO_PATH.to_string(), UNSCOPED_INFO_PATH.to_string()]
+        );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn bare_name_with_only_the_official_package_shadows_nothing() {
+        let (url, heads, server) = registry_with(&[Some("@codemod")]).await;
+
+        let resolved = resolve_source(&url, "example").await.unwrap();
+
+        assert_eq!(format_package_spec(&resolved.spec), "@codemod/example");
+        assert!(!resolved.shadows_unscoped);
+        assert_eq!(
+            info_requests(&heads),
+            vec![INFO_PATH.to_string(), UNSCOPED_INFO_PATH.to_string()]
+        );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn at_slash_names_the_unscoped_package_without_the_official_lookup() {
+        let (url, heads, server) = registry_with(&[Some("@codemod"), None]).await;
+
+        let resolved = resolve_source(&url, "@/example@1.0.0").await.unwrap();
+
+        assert_eq!(resolved.spec.scope, None);
+        assert_eq!(format_package_spec(&resolved.spec), "example@1.0.0");
+        assert!(!resolved.shadows_unscoped);
+        assert_eq!(
+            resolved.registry_metadata.unwrap().package_web_path,
+            "example"
+        );
+        assert_eq!(info_requests(&heads), vec![UNSCOPED_INFO_PATH.to_string()]);
+
+        // Only the unscoped package: still found, never the official one.
+        let missing = resolve_source(&url, "@/nothing").await.unwrap_err();
+        assert!(
+            matches!(&missing, RegistryError::PackageNotFound { package } if package == "nothing"),
+            "{missing:?}"
+        );
+        server.abort();
+    }
+
+    #[test]
+    fn at_slash_takes_no_scope() {
+        assert!(matches!(
+            parse_requested_package("@/@acme/example"),
+            Err(RegistryError::InvalidScopedPackageName { .. })
+        ));
+        let (spec, explicit) = parse_requested_package("@/example@2.0.0").unwrap();
+        assert!(explicit);
+        assert_eq!(format_package_spec(&spec), "example@2.0.0");
+        let (spec, explicit) = parse_requested_package("example").unwrap();
+        assert!(!explicit);
+        assert_eq!(spec.scope, None);
+    }
+
+    #[tokio::test]
+    async fn a_version_missing_from_a_shadowing_official_package_names_the_unscoped_spelling() {
+        let (url, _, server) = registry_with(&[Some("@codemod"), None]).await;
+
+        let error = resolve_source(&url, "example@9.9.9").await.unwrap_err();
+
+        assert!(
+            matches!(&error, RegistryError::VersionNotFound { package, .. }
+                if package.contains("@codemod/example") && package.contains("@/example@9.9.9")),
+            "{error:?}"
+        );
         server.abort();
     }
 
@@ -2209,6 +2349,7 @@ mod tests {
         let resolved = resolve_source(&url, "example").await.unwrap();
 
         assert_eq!(resolved.spec.scope, None);
+        assert!(!resolved.shadows_unscoped);
         assert_eq!(resolved.version, "1.0.0");
         assert_eq!(
             resolved.registry_metadata.unwrap().package_web_path,

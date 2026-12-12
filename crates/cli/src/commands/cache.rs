@@ -278,6 +278,8 @@ struct CachedVersion {
 struct PackageSpec {
     scope: Option<String>,
     name: String,
+    /// Written `@/name`: the unscoped package, never the official one.
+    explicit_unscoped: bool,
 }
 
 fn calculate_cache_stats(cache_dir: &Path) -> Result<CacheStats> {
@@ -388,24 +390,27 @@ fn calculate_dir_size(dir: &Path) -> Result<u64> {
 }
 
 fn parse_package_name(package: &str) -> Result<PackageSpec> {
-    let spec = butterflow_core::registry::parse_package_spec(package)?;
+    let (spec, explicit_unscoped) = butterflow_core::registry::parse_requested_package(package)?;
     if spec.version.is_some() {
         return Err(anyhow!("Specify a package name without a version"));
     }
     Ok(PackageSpec {
         scope: spec.scope,
         name: spec.name.replace('/', "%2F"),
+        explicit_unscoped,
     })
 }
 
 /// The cache folder `cache clear` removes. A bare name resolves as `codemod
 /// run` does: `pqc-audit` is `@codemod/pqc-audit` when that is cached, and
-/// the unscoped package only when it is not. A scoped name is used as written.
+/// the unscoped package only when it is not. A scoped name, or `@/name` for
+/// the unscoped package, is used as written.
 fn resolve_cached_package_dir(cache_dir: &Path, spec: &PackageSpec) -> PathBuf {
-    if spec.scope.is_none() {
+    if spec.scope.is_none() && !spec.explicit_unscoped {
         let official = PackageSpec {
             scope: Some(butterflow_core::registry::OFFICIAL_SCOPE.to_string()),
             name: spec.name.clone(),
+            explicit_unscoped: false,
         };
         let official_dir = get_package_dir(cache_dir, &official);
         if official_dir.exists() {
@@ -465,6 +470,7 @@ mod tests {
 
         assert_eq!(resolve(cache.path(), "pqc-audit"), official);
         assert_eq!(resolve(cache.path(), "@codemod/pqc-audit"), official);
+        assert_eq!(resolve(cache.path(), "@/pqc-audit"), unscoped);
 
         fs::remove_dir_all(&official).unwrap();
         assert_eq!(resolve(cache.path(), "pqc-audit"), unscoped);

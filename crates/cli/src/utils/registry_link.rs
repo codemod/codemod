@@ -43,6 +43,7 @@ mod tests {
             package_dir: PathBuf::from("/tmp/debarrel"),
             dry_run_only: false,
             registry_metadata: metadata,
+            shadows_unscoped: false,
         }
     }
 

@@ -35,6 +35,7 @@ Dates are the npm publish dates (UTC). Each release is also on [GitHub](https://
 **New**
 
 - **Official packages run without the scope.** `npx codemod pqc-audit` runs `@codemod/pqc-audit`. A name without a scope looks in `@codemod` first and falls back to the unscoped package only when there is no `@codemod` one, so another publisher can't take an official package's short name. `@codemod/pqc-audit` still works, and so do local paths (`./my-codemod`), which never go to the registry. This also applies to `codemod run` and to `codemod` steps in a workflow. Run output shows the short name; logs, JSON output and telemetry keep the full one. `codemod cache clear pqc-audit` clears the cached `@codemod/pqc-audit` the same way, and the unscoped package only when no `@codemod` one is cached.
+- **`@/name` runs the unscoped package.** If you published an unscoped `pqc-audit` and an `@codemod/pqc-audit` exists too, a bare `pqc-audit` now runs the official one, and the run prints one line saying so, with the full name in `Running codemod:`. Write `npx codemod @/pqc-audit` (or `source: "@/pqc-audit"` in a workflow step) to run yours. `codemod search` shows that row as `@/pqc-audit`, and a version only the unscoped package has gets an error that names the `@/` spelling.
 
 **Fixes**
 

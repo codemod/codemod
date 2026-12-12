@@ -130,12 +130,13 @@ fn print_table(result: &RegistrySearchResponse, args: &Command) -> Result<()> {
         .packages
         .iter()
         .map(|package| {
-            let name = table_package_name(package.scope.as_deref(), &package.name, |name| {
-                result
-                    .packages
-                    .iter()
-                    .any(|other| other.scope.is_none() && other.name == name)
-            });
+            let name =
+                table_package_name(package.scope.as_deref(), &package.name, |scope, name| {
+                    result.packages.iter().any(|other| {
+                        other.name == name
+                            && other.scope.as_deref().map(|s| s.trim_start_matches('@')) == scope
+                    })
+                });
 
             let downloads = format_number(package.download_count);
             let stars = format_number(package.star_count);
@@ -169,23 +170,30 @@ fn print_table(result: &RegistrySearchResponse, args: &Command) -> Result<()> {
     Ok(())
 }
 
-/// The table's name for a package: `pqc-audit` for `@codemod/pqc-audit`
-/// (what `codemod pqc-audit` runs), unless an unscoped package of that name
-/// is listed too. JSON and YAML output keep the full name.
+/// The table's name for a package, as you would type it to run that
+/// package: `pqc-audit` for `@codemod/pqc-audit` (what `codemod pqc-audit`
+/// runs). When the official and the unscoped package are both listed, the
+/// official one keeps its scope and the unscoped one is `@/pqc-audit`, since a
+/// bare `pqc-audit` runs the official one. `listed(scope, name)` says whether
+/// a package is in the results (scope without `@`). JSON and YAML output keep
+/// the registry's name.
 fn table_package_name(
     scope: Option<&str>,
     name: &str,
-    unscoped_listed: impl Fn(&str) -> bool,
+    listed: impl Fn(Option<&str>, &str) -> bool,
 ) -> String {
+    let official = butterflow_core::registry::OFFICIAL_SCOPE.trim_start_matches('@');
     match scope {
         Some(scope) => {
             let scope = scope.trim_start_matches('@');
-            let official = butterflow_core::registry::OFFICIAL_SCOPE.trim_start_matches('@');
-            if scope == official && !unscoped_listed(name) {
+            if scope == official && !listed(None, name) {
                 name.to_string()
             } else {
                 format!("@{scope}/{name}")
             }
+        }
+        None if listed(Some(official), name) => {
+            format!("{}{name}", butterflow_core::registry::UNSCOPED_PREFIX)
         }
         None => name.to_string(),
     }
@@ -230,7 +238,7 @@ fn format_suffix(num: u32, divisor: f64, suffix: &str) -> String {
 mod tests {
     #[test]
     fn table_shows_official_packages_by_their_short_name() {
-        let none = |_: &str| false;
+        let none = |_: Option<&str>, _: &str| false;
         assert_eq!(
             super::table_package_name(Some("codemod"), "pqc-audit", none),
             "pqc-audit"
@@ -247,10 +255,21 @@ mod tests {
             super::table_package_name(None, "pqc-audit", none),
             "pqc-audit"
         );
-        // Both listed: the official one keeps its scope so the rows differ.
+        // Both listed: each row shows a name that runs that row's package.
+        let both = |_: Option<&str>, name: &str| name == "pqc-audit";
         assert_eq!(
-            super::table_package_name(Some("codemod"), "pqc-audit", |name| name == "pqc-audit"),
+            super::table_package_name(Some("codemod"), "pqc-audit", both),
             "@codemod/pqc-audit"
+        );
+        assert_eq!(
+            super::table_package_name(None, "pqc-audit", both),
+            "@/pqc-audit"
+        );
+        // Another scope's package of that name changes nothing for the unscoped row.
+        let acme = |scope: Option<&str>, _: &str| scope == Some("acme");
+        assert_eq!(
+            super::table_package_name(None, "pqc-audit", acme),
+            "pqc-audit"
         );
     }
 
