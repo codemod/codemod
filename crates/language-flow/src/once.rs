@@ -11,7 +11,17 @@
 
 use parking_lot::{Condvar, Mutex};
 use std::panic::AssertUnwindSafe;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
+
+/// How many tables were taken from an earlier provider instead of built.
+static ADOPTED: AtomicUsize = AtomicUsize::new(0);
+
+/// How many tables this process took from an earlier provider instead of
+/// building them (see [`BuildOnce::offer`]), for tests.
+pub fn adopted() -> usize {
+    ADOPTED.load(Ordering::SeqCst)
+}
 
 enum State<T> {
     Empty,
@@ -20,9 +30,21 @@ enum State<T> {
 }
 
 /// A value built once, on demand, and kept until [`BuildOnce::clear`].
+///
+/// A value built with [`BuildOnce::get_or_build_stamped`] also records the
+/// stamp of what it was built from (the host's workspace state, see
+/// `FlowHost::domain_stamp`). It can then be handed to the next provider
+/// of the same workspace ([`BuildOnce::kept`], [`BuildOnce::offer`]),
+/// which uses it instead of building only when its own stamp, taken at the
+/// moment it would build, is the same.
 pub struct BuildOnce<T> {
     state: Mutex<State<T>>,
     ready: Condvar,
+    /// The stamp the built value was built (or adopted) at.
+    stamp: Mutex<Option<u64>>,
+    /// A value an earlier provider built, with its stamp: used instead of a
+    /// build when the stamps agree, else dropped.
+    offered: Mutex<Option<(u64, Arc<T>)>>,
 }
 
 impl<T> Default for BuildOnce<T> {
@@ -30,6 +52,8 @@ impl<T> Default for BuildOnce<T> {
         BuildOnce {
             state: Mutex::new(State::Empty),
             ready: Condvar::new(),
+            stamp: Mutex::new(None),
+            offered: Mutex::new(None),
         }
     }
 }
@@ -39,6 +63,17 @@ impl<T: Send + Sync> BuildOnce<T> {
     /// thread builds it, wait for that build. If a build panics, the panic
     /// reaches its caller and the next caller builds again.
     pub fn get_or_build(&self, build: impl FnOnce() -> T + Send) -> Arc<T> {
+        self.get_or_build_stamped(|| None, build)
+    }
+
+    /// [`Self::get_or_build`], where `stamp` says what the value would be
+    /// built from. It runs once, on the build pool, just before the build. When a value was offered with the same stamp, that value is
+    /// used and nothing is built. A `None` stamp never matches.
+    pub fn get_or_build_stamped(
+        &self,
+        stamp: impl FnOnce() -> Option<u64> + Send,
+        build: impl FnOnce() -> T + Send,
+    ) -> Arc<T> {
         {
             let mut state = self.state.lock();
             loop {
@@ -52,11 +87,25 @@ impl<T: Send + Sync> BuildOnce<T> {
                 }
             }
         }
-        let built = std::panic::catch_unwind(AssertUnwindSafe(|| on_build_pool(build)));
+        // The stamp is taken on the build pool too: it may index files in
+        // parallel, which a waiting caller's pool must not be asked to do.
+        let built = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            on_build_pool(|| {
+                let stamp = stamp();
+                let offered = self.offered.lock().take();
+                *self.stamp.lock() = stamp;
+                match (stamp, offered) {
+                    (Some(now), Some((then, value))) if now == then => {
+                        ADOPTED.fetch_add(1, Ordering::SeqCst);
+                        value
+                    }
+                    _ => Arc::new(build()),
+                }
+            })
+        }));
         let mut state = self.state.lock();
         match built {
             Ok(value) => {
-                let value = Arc::new(value);
                 *state = State::Built(Arc::clone(&value));
                 self.ready.notify_all();
                 value
@@ -85,7 +134,40 @@ impl<T: Send + Sync> BuildOnce<T> {
         if matches!(*state, State::Built(_)) {
             *state = State::Empty;
         }
+        drop(state);
+        self.offered.lock().take();
     }
+
+    /// The stamp of the built value, if it has one.
+    pub fn stamp(&self) -> Option<u64> {
+        self.get()?;
+        *self.stamp.lock()
+    }
+
+    /// The built value with the stamp it was built at, for the next
+    /// provider of the same workspace. None when nothing is built or the
+    /// value has no stamp.
+    pub fn kept(&self) -> Option<(u64, Arc<T>)> {
+        let value = self.get()?;
+        let stamp = (*self.stamp.lock())?;
+        Some((stamp, value))
+    }
+
+    /// Offer a value an earlier provider built (see [`Self::kept`]). The
+    /// first stamped build uses it if the stamps agree.
+    pub fn offer(&self, kept: (u64, Arc<T>)) {
+        *self.offered.lock() = Some(kept);
+    }
+}
+
+/// One stamp from several: what a table was built from when it also used
+/// other tables (each with its own stamp, or none when not built).
+pub fn mix_stamps(parts: &[Option<u64>]) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    parts.hash(&mut hasher);
+    parts[0]?;
+    Some(hasher.finish())
 }
 
 /// The pool workspace tables are built on, apart from rayon's global pool.
@@ -161,5 +243,30 @@ mod tests {
         assert_eq!(*once.get_or_build(|| 7), 7);
         once.clear();
         assert_eq!(*once.get_or_build(|| 8), 8);
+    }
+
+    #[test]
+    fn an_offered_value_is_used_only_at_the_same_stamp() {
+        let once: BuildOnce<usize> = BuildOnce::default();
+        once.offer((1, Arc::new(7)));
+        // Another stamp: built, and the offer is gone.
+        assert_eq!(*once.get_or_build_stamped(|| Some(2), || 8), 8);
+        assert_eq!(once.kept(), Some((2, Arc::new(8))));
+        let next: BuildOnce<usize> = BuildOnce::default();
+        next.offer(once.kept().unwrap());
+        assert_eq!(
+            *next.get_or_build_stamped(|| Some(2), || panic!("built")),
+            8
+        );
+        // No stamp: never taken, never kept.
+        let unstamped: BuildOnce<usize> = BuildOnce::default();
+        unstamped.offer((0, Arc::new(1)));
+        assert_eq!(*unstamped.get_or_build(|| 5), 5);
+        assert!(unstamped.kept().is_none());
+        // Cleared: the offer goes too.
+        let cleared: BuildOnce<usize> = BuildOnce::default();
+        cleared.offer((3, Arc::new(1)));
+        cleared.clear();
+        assert_eq!(*cleared.get_or_build_stamped(|| Some(3), || 4), 4);
     }
 }

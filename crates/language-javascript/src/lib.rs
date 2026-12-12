@@ -46,6 +46,7 @@ mod corpus_metric;
 mod dataflow;
 mod error;
 mod flow_query;
+mod kept;
 mod lightweight;
 mod members;
 mod oxc_adapter;
@@ -59,6 +60,20 @@ mod workspace_packages;
 mod wrapper_flow;
 
 pub use accurate::WorkspaceWalker;
+/// Drop the workspace analysis a provider kept for the next one (see
+/// [`OxcSemanticProvider::keep_between_providers`]).
+pub use kept::clear as clear_workspace_cache;
+
+/// (providers that took a kept workspace analysis, files workspace analyses
+/// parsed), counted over the process, for tests.
+#[doc(hidden)]
+pub fn kept_workspace_counters() -> (u64, u64) {
+    use std::sync::atomic::Ordering;
+    (
+        kept::TAKEN.load(Ordering::SeqCst),
+        accurate::PARSES.load(Ordering::SeqCst),
+    )
+}
 pub use error::JsSemanticError;
 pub use language_flow::query::at_call_site;
 pub use provider::OxcSemanticProvider;

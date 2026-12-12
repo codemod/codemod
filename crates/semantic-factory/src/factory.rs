@@ -42,6 +42,16 @@ impl SemanticFactory {
         let walker = config.walker;
         let types = config.types == SemanticTypes::Ts7;
         let resolution_2_1 = config.resolution_2_1;
+        // A workspace on the real disk keeps its JavaScript analysis for the
+        // next provider (a workflow makes one per step).
+        let keep_js = matches!(
+            (&config.scope, &config.fs_root, walker),
+            (
+                SemanticScope::WorkspaceScope { .. },
+                None,
+                WorkspaceWalker::Ignore
+            )
+        );
         match language.to_lowercase().as_str() {
             // JavaScript/TypeScript family
             "javascript" | "typescript" | "js" | "ts" | "jsx" | "tsx" | "mjs" | "cjs" => {
@@ -76,7 +86,8 @@ impl SemanticFactory {
                         },
                     }
                     .with_types(types)
-                    .with_2_1_resolution(resolution_2_1),
+                    .with_2_1_resolution(resolution_2_1)
+                    .keep_between_providers_if(keep_js),
                 ))
             }
             // Python
