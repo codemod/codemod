@@ -80,6 +80,7 @@ All notable changes to this project will be documented in this file.
 - *(registry)* The check for an unscoped package a bare name's `@codemod` package shadows is one try of at most 3 seconds: a throttled or slow registry no longer holds the run for up to 90 seconds of `Retry-After`.
 - *(ai)* `codemod ai --remove sdk-migration` only deletes the skill files of this checkout (or your user folder), never through a symlinked folder; a state file from 2.2.1 that lists another checkout's absolute paths no longer removes that checkout's files. A state-only refresh of such a state keeps the recorded fingerprints, so a file you edited stays yours.
 - *(jssg)* `jssg run --report`/`--share` count a file only renamed, or created empty, as changed.
+- *(jssg)* 2.1 compatibility mode: a directory test case's output tree has the folder's `codemod:metrics` counts as `metrics.json` next to the files that counted, as 1.x wrote it, so an `expected/` tree that lists it passes again.
 
 ## [2.2.1] - 2026-12-11
 

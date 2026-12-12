@@ -121,6 +121,39 @@ fn a_1x_package_counts_with_codemod_metrics_in_compatibility_mode() {
     );
 }
 
+/// As 1.x: a directory case's output tree has the counts as `metrics.json`
+/// next to the files that counted, so an expected/ tree that lists it passes.
+#[test]
+fn a_directory_case_writes_metrics_json_into_its_output_tree() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    package(root, TRANSFORM);
+    fs::remove_dir_all(root.join("tests")).unwrap();
+    for side in ["input", "expected"] {
+        write(
+            &root.join(format!("tests/tree/{side}/src/a.ts")),
+            "foo(1); foo(1);\n",
+        );
+        write(
+            &root.join(format!("tests/tree/{side}/src/b.ts")),
+            "foo(2);\n",
+        );
+    }
+    write(&root.join("tests/tree/expected/src/metrics.json"), SNAPSHOT);
+
+    let (run, output) = jssg_test(root, &[]);
+    assert!(run.status.success(), "{output}");
+
+    // A count that differs from the expected tree fails the case.
+    write(
+        &root.join("tests/tree/expected/src/metrics.json"),
+        &SNAPSHOT.replace("\"count\": 2", "\"count\": 5"),
+    );
+    let (run, output) = jssg_test(root, &[]);
+    assert!(!run.status.success(), "{output}");
+    assert!(output.contains("metrics.json"), "{output}");
+}
+
 #[test]
 fn outside_compatibility_mode_codemod_metrics_stays_removed() {
     let dir = tempfile::tempdir().unwrap();

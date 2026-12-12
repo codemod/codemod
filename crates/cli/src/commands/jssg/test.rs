@@ -602,6 +602,21 @@ async fn handler_impl(args: &Command) -> Result<()> {
                     data.map(|data| (file_name, data)),
                     execution_result.is_err(),
                 )?;
+                // As 1.x: a directory case's counts so far are also a
+                // `metrics.json` next to the file in the output tree, which
+                // the case's expected/ tree may list. Files run one after
+                // another, so the last one leaves the folder's totals.
+                if let (Some(metrics), Some(_), true) =
+                    (&v1_metrics, &workspace_root, execution_result.is_ok())
+                {
+                    write_v1_metrics_output(
+                        metrics,
+                        &input_path
+                            .parent()
+                            .unwrap_or(input_path.as_path())
+                            .join("metrics.json"),
+                    )?;
+                }
 
                 runtime_event_output.flush(&runtime_event_buffer);
 
@@ -921,6 +936,22 @@ fn metrics_to_canonical_json(metrics: &MetricsData) -> Result<String> {
     let canonical = String::from_utf8(serde_json_canonicalizer::to_vec(&value)?)?;
     let reparsed: serde_json::Value = serde_json::from_str(&canonical)?;
     Ok(serde_json::to_string_pretty(&reparsed)?)
+}
+
+/// 1.x's `metrics.json` in a directory case's output tree: the counts of a
+/// transform that imported `codemod:metrics`, or no file when it counted
+/// nothing.
+fn write_v1_metrics_output(metrics: &MetricsContext, path: &Path) -> Result<()> {
+    if !metrics.loaded() {
+        return Ok(());
+    }
+    let data = metrics.get_all();
+    if !data.is_empty() {
+        std::fs::write(path, metrics_to_canonical_json(&data)?)?;
+    } else if path.exists() {
+        std::fs::remove_file(path)?;
+    }
+    Ok(())
 }
 
 fn normalize_line_endings(content: &str) -> String {
