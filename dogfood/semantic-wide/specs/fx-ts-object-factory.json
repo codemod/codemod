@@ -1,0 +1,11 @@
+{"lang": "typescript", "entry": false, "queries": [
+{"id": "q1", "api": "def", "file": "src/main.ts", "line": 33, "name": "create"},
+{"id": "q2", "api": "def", "file": "src/main.ts", "line": 34, "name": "create"},
+{"id": "q3", "api": "def", "file": "src/main.ts", "line": 35, "name": "create"},
+{"id": "q4", "api": "def", "file": "src/main.ts", "line": 36, "name": "create"},
+{"id": "q5", "api": "callers", "file": "src/main.ts", "line": 10, "name": "create"},
+{"id": "q6", "api": "callers", "file": "src/main.ts", "line": 16, "name": "create"},
+{"id": "q7", "api": "callers", "file": "src/main.ts", "line": 22, "name": "create"},
+{"id": "q8", "api": "callers", "file": "src/main.ts", "line": 28, "name": "create"},
+{"id": "q9", "api": "callers", "file": "src/main.ts", "line": 6, "name": "create"}
+]}

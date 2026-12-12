@@ -1,0 +1,12 @@
+{"lang": "typescript", "entry": true, "queries": [
+{"id": "q1", "api": "callers", "file": "src/plainer.ts", "line": 437, "name": "walkRoot"},
+{"id": "q2", "api": "callers", "file": "src/transformer.ts", "line": 40, "name": "simpleTransformation"},
+{"id": "q3", "api": "refs", "file": "src/index.ts", "line": 93, "name": "classRegistry"},
+{"id": "q4", "api": "def", "file": "src/transformer.ts", "line": 290, "name": "getIdentifier"},
+{"id": "q5", "api": "sources", "file": "src/index.ts", "line": 36, "name": "output"},
+{"id": "q6", "api": "uses", "file": "src/index.ts", "line": 46, "name": "equalityAnnotations"},
+{"id": "q7", "api": "callees", "file": "src/index.ts", "line": 33, "name": "serialize"},
+{"id": "q8", "api": "callers", "file": "src/index.ts", "line": 33, "name": "serialize"},
+{"id": "q9", "api": "def", "file": "src/index.ts", "line": 95, "name": "register"},
+{"id": "q10", "api": "callers", "file": "src/transformer.ts", "line": 285, "name": "isInstanceOfRegisteredClass"}
+]}

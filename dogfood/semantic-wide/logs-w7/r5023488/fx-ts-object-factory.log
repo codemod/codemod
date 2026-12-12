@@ -1,0 +1,18 @@
+# 2026-12-12T02:08:58Z codemod 2.2.0 target=/home/user/wide/targets/fx/ts-object-factory commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-object-factory --param spec=@specs/fx-ts-object-factory.json --no-interactive --allow-dirty --disable-analytics
+Run 314557d8-c1b7-4e84-9afc-0d5dbf7fd390
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"def","at":"src/main.ts:33 create","node":"src/main.ts:33:7 <property_identifier>","ans":["src/main.ts:10:3 kind=local name=src/main.ts:10:3 create export=null | create"],"ms":0}
+Q {"id":"q2","api":"def","at":"src/main.ts:34 create","node":"src/main.ts:34:7 <property_identifier>","ans":[],"ms":0}
+Q {"id":"q3","api":"def","at":"src/main.ts:35 create","node":"src/main.ts:35:8 <property_identifier>","ans":["src/main.ts:6:3 kind=local name=src/main.ts:6:3 create export=null | create"],"ms":0}
+Q {"id":"q4","api":"def","at":"src/main.ts:36 create","node":"src/main.ts:36:13 <property_identifier>","ans":[],"ms":0}
+Q {"id":"q5","api":"callers","at":"src/main.ts:10 create","node":"src/main.ts:10:3 <property_identifier>","fn":"src/main.ts:10:3 create","count":1,"ans":["method Plain.create(1) @src/main.ts:33:1 site=src/main.ts:33:1 Plain.create(1)"],"ms":4}
+Q {"id":"q6","api":"callers","at":"src/main.ts:16 create","node":"src/main.ts:16:3 <property_identifier>","fn":"src/main.ts:16:3 create","count":1,"ans":["method Typed.create(1) @src/main.ts:34:1 site=src/main.ts:34:1 Typed.create(1)"],"ms":0}
+Q {"id":"q7","api":"callers","at":"src/main.ts:22 create","node":"src/main.ts:22:3 <property_identifier>","fn":"src/main.ts:22:3 create","count":0,"ans":[],"ms":1}
+Q {"id":"q8","api":"callers","at":"src/main.ts:28 create","node":"src/main.ts:28:3 <property_identifier>","fn":"src/main.ts:28:3 create","count":0,"ans":[],"ms":0}
+Q {"id":"q9","api":"callers","at":"src/main.ts:6 create","node":"src/main.ts:6:3 <property_identifier>","error":"no enclosing function","ms":0}
+TIMING {"queriesMs":47,"entryMs":0,"totalMs":47}
+Done
+# WALL .061316881 s  EXIT 0

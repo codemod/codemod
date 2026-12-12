@@ -1,0 +1,19 @@
+# 2026-12-12T02:08:16Z codemod 2.2.0 target=/home/user/wide/targets/fx/ts-generic-callback commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-generic-callback --param spec=@specs/fx-ts-generic-callback.json --no-interactive --allow-dirty --disable-analytics
+Run 5409c340-6bc0-400c-bdf7-698d301dc3be
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"src/main.ts:3 lookup","node":"src/main.ts:3:3 <property_identifier>","fn":"src/main.ts:3:3 lookup","count":2,"ans":["method new Ctx().lookup(\"f\") @src/main.ts:25:1 site=src/main.ts:25:1 new Ctx().lookup(\"f\")","method named @src/main.ts:26:1 site=src/main.ts:26:35 ctx.lookup(\"g\")"],"ms":4}
+Q {"id":"q2","api":"def","at":"src/main.ts:20 lookup","node":"src/main.ts:20:40 <property_identifier>","ans":[],"ms":0}
+Q {"id":"q3","api":"def","at":"src/main.ts:21 lookup","node":"src/main.ts:21:50 <property_identifier>","ans":[],"ms":1}
+Q {"id":"q4","api":"def","at":"src/main.ts:22 lookup","node":"src/main.ts:22:50 <property_identifier>","ans":[],"ms":0}
+Q {"id":"q5","api":"def","at":"src/main.ts:23 lookup","node":"src/main.ts:23:91 <property_identifier>","ans":[],"ms":0}
+Q {"id":"q6","api":"refs","at":"src/main.ts:2 registry","node":"src/main.ts:2:3 <property_identifier>","count":1,"ans":["src/main.ts:4:17 registry"],"ms":1}
+Q {"id":"q7","api":"def","at":"src/main.ts:24 lookup","node":"src/main.ts:24:23 <property_identifier>","ans":[],"ms":1}
+Q {"id":"q8","api":"def","at":"src/main.ts:25 lookup","node":"src/main.ts:25:11 <property_identifier>","ans":["src/main.ts:3:3 kind=local name=src/main.ts:3:3 lookup export=null | lookup"],"ms":0}
+Q {"id":"q9","api":"def","at":"src/main.ts:26 lookup","node":"src/main.ts:26:39 <property_identifier>","ans":["src/main.ts:3:3 kind=local name=src/main.ts:3:3 lookup export=null | lookup"],"ms":0}
+TIMING {"queriesMs":40,"entryMs":0,"totalMs":40}
+Done
+# WALL .056365732 s  EXIT 0

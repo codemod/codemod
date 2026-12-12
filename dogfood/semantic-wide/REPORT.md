@@ -1,7 +1,7 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
-> **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more), wave 6 (8 more)
-> and reruns on newer builds are appended at the end.
+> **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more), wave 6 (8 more),
+> wave 7 (6 more) and reruns on newer builds are appended at the end.
 > On `dev/2.2.2-semantic-fixes-3` at **5023488** (builds with no patch) the 300 wave 1 and 2 answers come to
 > **254 right** (wave 1 136, wave 2 118), up from 234 on 81d2c95; wave 3 is **66 right of 80**; 15 of 16 joins
 > are right (R1 fixed on axum). Wave 4 (7 more repos, on 5023488) is **56 right of 70**, with 2 new findings
@@ -11,6 +11,7 @@
 > (+8 over 5023488, nothing worse; fixes-3 at 552741a: 67, 57, 56). What is left of T11 and R15 is reproduced
 > (T18, R15 rest), plus a new R16. Wave 6 (8 more, on fixes-4) is **75 right of 80** with Rust deps fetched,
 > with 2 new findings (P17, T17); before `cargo fetch` all 3 new Rust repos lose answers (R14 is wider).
+> Wave 7 (6 more, on fixes-4) is **53 right of 60**, with 5 new findings (P18, P19, P20, T19, T20).
 
 Binary: `cargo build --release -p codemod` at **81d2c95** (branch `dev/2.2.2-semantic-fixes`, prints `codemod 2.2.0`).
 Run on Dec 11, 2026, Linux, 4 vCPU. 15 repos pinned to a commit: 5 TypeScript, 5 Python (deps installed in a
@@ -1119,3 +1120,112 @@ tx.send(..)` resolves through a tuple return (the shape xstate fails on in TS).
 | rs-nested-bin | R15 rest | callers of `parse` = 4; def from tool/, tool2/, tool3/ | 1; empty x3 | not run | 2; right, empty, empty |
 | rs-macro-caller | R16 | callers of `parse` = 2 | 1 | not run | 1 |
 | rs-offline-example | R14 control | def from examples/ and tests/ offline | right | not run | right |
+
+# Seventh wave: 6 more repos on fixes-4
+
+Binary: `dev/2.2.2-semantic-fixes-4` at **171cd09**. Same method: 10 point queries per repo, each checked by hand
+with `rg` and reading the code. Logs in `logs-w7/`, notes in `notes/`. The 2 Rust repos were run before and after
+`cargo fetch` (`logs-w7/offline/` and `logs-w7/`); both gave the same answers this time. Every new fixture was
+also run on 5023488, with the same answers as on 171cd09.
+
+**Result: 53 right of 60.** 5 new findings (P18, P19, P20, T19, T20).
+
+| Repo | Lang | Commit | Right | Wrong (finding) | Wall |
+|---|---|---|---|---|---|
+| tenacity | Python | 72a0d43 | 7 | q3 **P19**, q7 **P18**, q8 **P19** + **P20** | 0.2s |
+| cattrs | Python | 150d96f | 10 | | 0.3s |
+| superjson | TS | 84d65e8 | 9 | q3 **T19** | 0.1s |
+| kysely | TS | 5ebdf05 | 8 | q2, q3 **T20** | 0.5s |
+| indexmap | Rust | ddc9390 | 9 | q7 R13 | 36s |
+| ureq | Rust | d111acf | 10 | | 38s |
+
+Worth noting as right: kysely has two functions named `createSelectQueryBuilder`; callers of the real one include
+parse-utils.ts:20, which calls it through `import { createSelectQueryBuilder as newSelectQueryBuilder }`, and the
+other one rightly has 0. indexmap's free fn `update_index` and the `OccupiedEntry::update_index` method stay apart in
+both callers and def, and callers of `Core::insert_full` leave out the `IndexMap`/`IndexSet` methods of the same
+name. ureq's `def next.handle` picks `MiddlewareNext::handle`, not the blanket `impl Middleware for F`.
+
+## New findings in wave 7
+
+- **P18 medium. A property's return annotation is lost when its body returns an attribute of something untyped.**
+  tenacity `_begin_iter` calls `self.iter_state.reset()`; `iter_state` is `@property def iter_state(self) ->
+  IterState: ... return self._local.iter_state` (a `threading.local`). `callees` misses `IterState.reset`. Fixture
+  `py-attr-type-call`, app.py:
+
+  ```python
+  class R3:
+      def __init__(self):
+          self._local = threading.local()
+      @property
+      def ls(self) -> DState:
+          return self._local.ls
+      def go3(self):
+          self.ls.reset()     # callees miss DState.reset; with `return DState()` it works
+  ```
+
+- **P19 medium. Calling an attribute typed `type[X]` doesn't give an `X`.** tenacity:
+  `retry_error_cls: type[RetryError]` is stored on `self` in `__init__`, then `retry_exc =
+  self.retry_error_cls(fut); retry_exc.reraise()`: def of `reraise` is empty. Same fixture:
+
+  ```python
+  class R:
+      def __init__(self, err_cls: type[Err] = Err):
+          self.err_cls = err_cls
+      def go(self):
+          e = self.err_cls()
+          e.reraise()          # def empty; expected Err.reraise
+          cls: type[Err] = Err
+          f = cls()
+          f.reraise()          # local `type[X]` works
+  ```
+
+- **P20 medium. `callers` ignores the type of an `except X as e` name, though `definition` resolves it.**
+  tenacity tests 2013 and 2033 `except tenacity.RetryError as retry_err: retry_err.reraise()` are missing from
+  callers of `RetryError.reraise` (0 found). Fixture `py-except-as`:
+
+  ```python
+  def f():
+      try: ...
+      except Err as e:
+          e.reraise()          # def -> Err.reraise, right; callers of Err.reraise = 0
+  ```
+
+- **T19 medium. Callback parameters get no type when the callback goes to a free function.** The fixes-4 fix for
+  callback params covers method calls only. superjson transformer.ts:301, 305, 319 (`(clazz, superJson) =>
+  superJson.classRegistry...` passed to `compositeTransformation`) are missing from refs of `classRegistry` (4 of
+  7). Fixture `ts-generic-callback`:
+
+  ```ts
+  function plain(fn: (v: number, ctx: Ctx) => number) { return fn; }
+  plain((v, ctx) => ctx.lookup("e") ?? v);   // def of lookup empty; same with generics
+  new Ctx().lookup("f");                     // right
+  function named(ctx: Ctx) { return ctx.lookup("g"); }   // right
+  ```
+
+- **T20 high for kysely. Methods of an object literal wrapped in a generic call are invisible.** Every kysely
+  operation node is `export const XNode: XNodeFactory = freeze<XNodeFactory>({ method(...) {...} })`. Def of
+  `SelectQueryNode.cloneWithSelections(...)` from select-query-builder.ts:2247 is empty, and callers of the
+  implementation (select-query-node.ts:121) are 0 (rg: 3). Fixture `ts-object-factory`:
+
+  ```ts
+  export const Plain = { create(n: number) { return n + 1 } };
+  export const Typed: Factory = { create(n) { return n + 2 } };
+  export const Frozen: Factory = freeze<Factory>({ create(n) { return n + 3 } });
+  export const FrozenInfer = freeze({ create(n: number) { return n + 4 } });
+  Plain.create(1);        // def and callers right
+  Typed.create(1);        // callers right, def empty
+  Frozen.create(1);       // def -> Factory.create (interface), callers of the impl 0
+  FrozenInfer.create(1);  // def empty, callers 0
+  ```
+
+- **R13 again (indexmap).** refs of `erase_indices` miss the call in `#[cfg(feature = "rayon")] fn par_drain`
+  (rayon is off by default), while `callers` of the same fn lists it.
+
+## Fixtures added in wave 7
+
+| Fixture | Finding | Expected | 5023488 | 171cd09 |
+|---|---|---|---|---|
+| py-attr-type-call | P18, P19 | callees of go3 include DState.reset; def of `e.reraise()` = Err.reraise | missing; empty | same |
+| py-except-as | P20 | callers of Err.reraise = 1, Remote.reraise = 1 | 0, 0 | same |
+| ts-generic-callback | T19 | def of `ctx.lookup` in 5 callbacks; callers of lookup = 7 | empty x5; 2 | same |
+| ts-object-factory | T20 | def of 4 `.create(1)` calls; callers of each impl = 1 | right, empty, interface, empty; 1, 1, 0, 0 | same |

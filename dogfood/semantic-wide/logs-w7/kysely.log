@@ -1,0 +1,67 @@
+# 2026-12-12T02:08:43Z codemod 2.2.0 target=/home/user/wide/targets/kysely commit=5ebdf0558cbbb94466d3362c72e2d2e38678b186
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/kysely --param spec=@specs/kysely.json --no-interactive --allow-dirty --disable-analytics
+Run 631e8935-e039-463d-87e0-ea3fa91fe4d0
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+  1 file has syntax errors; patterns and lookups may miss code in it: src/query-builder/select-query-builder.ts
+✓ point queries (0.2s)
+Q {"id":"q1","api":"callers","at":"src/parser/select-parser.ts:165 parseSelectArg","node":"src/parser/select-parser.ts:165:17 <identifier>","fn":"src/parser/select-parser.ts:165:8 parseSelectArg","count":13,"ans":["direct parseSelectArg @src/parser/select-parser.ts:165:8 site=src/parser/select-parser.ts:169:12 parseSelectArg(selection(expressionBuilder()))","direct returning @src/query-builder/delete-query-builder.ts:527:3 site=src/query-builder/delete-query-builder.ts:534:9 parseSelectArg(selection)","direct output @src/query-builder/delete-query-builder.ts:675:3 site=src/query-builder/delete-query-builder.ts:680:9 parseSelectArg(args)","direct returning @src/query-builder/insert-query-builder.ts:961:3 site=src/query-builder/insert-query-builder.ts:968:9 parseSelectArg(selection)","direct output @src/query-builder/insert-query-builder.ts:1007:3 site=src/query-builder/insert-query-builder.ts:1012:9 parseSelectArg(args)","direct returning @src/query-builder/merge-query-builder.ts:243:3 site=src/query-builder/merge-query-builder.ts:248:9 parseSelectArg(args)","direct output @src/query-builder/merge-query-builder.ts:293:3 site=src/query-builder/merge-query-builder.ts:298:9 parseSelectArg(args)","direct returning @src/query-builder/merge-query-builder.ts:698:3 site=src/query-builder/merge-query-builder.ts:703:9 parseSelectArg(args)","direct output @src/query-builder/merge-query-builder.ts:756:3 site=src/query-builder/merge-query-builder.ts:761:9 parseSelectArg(args)","direct select @src/query-builder/select-query-builder.ts:2242:3 site=src/query-builder/select-query-builder.ts:2249:9 parseSelectArg(selection)","direct returning @src/query-builder/update-query-builder.ts:788:3 site=src/query-builder/update-query-builder.ts:793:9 parseSelectArg(selection)","direct output @src/query-builder/update-query-builder.ts:852:3 site=src/query-builder/update-query-builder.ts:857:9 parseSelectArg(args)","direct selectNoFrom @src/query-creator.ts:236:3 site=src/query-creator.ts:244:9 parseSelectArg(selection as any)"],"ms":175}
+Q {"id":"q10","api":"def","at":"src/parser/parse-utils.ts:20 newSelectQueryBuilder","node":"src/parser/parse-utils.ts:20:10 <identifier>","ans":["src/query-builder/select-query-builder.ts:2759:17 kind=external name=src/query-builder/select-query-builder.ts:2759:17 createSelectQueryBuilder export=createSelectQueryBuilder | createSelectQueryBuilder"],"ms":6}
+Q {"id":"q2","api":"def","at":"src/query-builder/select-query-builder.ts:2247 cloneWithSelections","node":"src/query-builder/select-query-builder.ts:2247:34 <property_identifier>","ans":[],"ms":3}
+Q {"id":"q3","api":"callers","at":"src/operation-node/select-query-node.ts:121 cloneWithSelections","node":"src/operation-node/select-query-node.ts:121:5 <property_identifier>","fn":"src/operation-node/select-query-node.ts:121:5 cloneWithSelections","count":0,"ans":[],"ms":159}
+Q {"id":"q4","api":"callers","at":"src/query-builder/select-query-builder.ts:2759 createSelectQueryBuilder","node":"src/query-builder/select-query-builder.ts:2759:17 <identifier>","fn":"src/query-builder/select-query-builder.ts:2759:8 createSelectQueryBuilder","count":4,"ans":["direct selectFrom @src/expression/expression-builder.ts:1183:5 site=src/expression/expression-builder.ts:1184:14 createSelectQueryBuilder({ queryId: createQueryId(), executor, queryNo","direct createSelectQueryBuilder @src/parser/parse-utils.ts:19:8 site=src/parser/parse-utils.ts:20:10 newSelectQueryBuilder({ queryId: createQueryId(), executor: NOOP_QUERY","direct selectFrom @src/query-creator.ts:165:3 site=src/query-creator.ts:168:12 createSelectQueryBuilder({ queryId: createQueryId(), executor: this.#p","direct selectNoFrom @src/query-creator.ts:236:3 site=src/query-creator.ts:239:12 createSelectQueryBuilder({ queryId: createQueryId(), executor: this.#p"],"ms":151}
+Q {"id":"q5","api":"callers","at":"src/parser/parse-utils.ts:19 createSelectQueryBuilder","node":"src/parser/parse-utils.ts:19:17 <identifier>","fn":"src/parser/parse-utils.ts:19:8 createSelectQueryBuilder","count":0,"ans":[],"ms":159}
+Q {"id":"q6","api":"uses","at":"src/parser/select-parser.ts:166 selection","node":"src/parser/select-parser.ts:166:3 <identifier>","ans":["reference/read name=selection src/parser/select-parser.ts:168:18 selection","reference/read name=selection src/parser/select-parser.ts:169:27 selection","reference/read name=selection src/parser/select-parser.ts:170:30 selection","reference/read name=selection src/parser/select-parser.ts:171:12 selection","reference/read name=selection src/parser/select-parser.ts:173:35 selection"],"ms":1}
+Q {"id":"q7","api":"callees","at":"src/parser/select-parser.ts:165 parseSelectArg","node":"src/parser/select-parser.ts:165:17 <identifier>","fn":"src/parser/select-parser.ts:165:8 parseSelectArg","count":6,"ans":["direct isFunction @src/util/object-utils.ts:47:8 site=src/parser/select-parser.ts:168:7 isFunction(selection)","direct isReadonlyArray @src/util/object-utils.ts:104:8 site=src/parser/select-parser.ts:170:14 isReadonlyArray(selection)","direct parseSelectArg @src/parser/select-parser.ts:165:8 site=src/parser/select-parser.ts:169:12 parseSelectArg(selection(expressionBuilder()))","callback (it) => parseSelectExpression(it) @src/parser/select-parser.ts:171:26 site=src/parser/select-parser.ts:171:12 selection.map((it) => parseSelectExpression(it))","direct parseSelectExpression @src/parser/select-parser.ts:177:1 site=src/parser/select-parser.ts:173:13 parseSelectExpression(selection)","direct expressionBuilder @src/expression/expression-builder.ts:1381:8 site=src/parser/select-parser.ts:169:37 expressionBuilder()"],"ms":1}
+Q {"id":"q8","api":"def","at":"src/parser/select-parser.ts:169 expressionBuilder","node":"src/parser/select-parser.ts:169:37 <identifier>","ans":["src/expression/expression-builder.ts:1372:17 kind=external name=src/expression/expression-builder.ts:1372:17 expressionBuilder export=expressionBuilder | expressionBuilder"],"ms":2}
+Q {"id":"q9","api":"callers","at":"src/parser/select-parser.ts:189 parseSelectAll","node":"src/parser/select-parser.ts:189:17 <identifier>","fn":"src/parser/select-parser.ts:189:8 parseSelectAll","count":12,"ans":["direct returningAll @src/query-builder/delete-query-builder.ts:641:3 site=src/query-builder/delete-query-builder.ts:646:9 parseSelectAll(table)","direct outputAll @src/query-builder/delete-query-builder.ts:685:3 site=src/query-builder/delete-query-builder.ts:692:9 parseSelectAll(table)","direct countAll @src/query-builder/function-module.ts:824:5 site=src/query-builder/function-module.ts:828:11 parseSelectAll(table)","direct returningAll @src/query-builder/insert-query-builder.ts:973:3 site=src/query-builder/insert-query-builder.ts:978:9 parseSelectAll()","direct outputAll @src/query-builder/insert-query-builder.ts:1017:3 site=src/query-builder/insert-query-builder.ts:1024:9 parseSelectAll(table)","direct returningAll @src/query-builder/merge-query-builder.ts:259:3 site=src/query-builder/merge-query-builder.ts:264:9 parseSelectAll(table)","direct outputAll @src/query-builder/merge-query-builder.ts:303:3 site=src/query-builder/merge-query-builder.ts:310:9 parseSelectAll(table)","direct returningAll @src/query-builder/merge-query-builder.ts:719:3 site=src/query-builder/merge-query-builder.ts:724:9 parseSelectAll(table)","direct outputAll @src/query-builder/merge-query-builder.ts:766:3 site=src/query-builder/merge-query-builder.ts:773:9 parseSelectAll(table)","direct selectAll @src/query-builder/select-query-builder.ts:2366:3 site=src/query-builder/select-query-builder.ts:2371:9 parseSelectAll(table)","direct returningAll @src/query-builder/update-query-builder.ts:812:3 site=src/query-builder/update-query-builder.ts:817:9 parseSelectAll(table)","direct outputAll @src/query-builder/update-query-builder.ts:867:3 site=src/query-builder/update-query-builder.ts:872:9 parseSelectAll(table)"],"ms":3}
+▸ entry points
+✓ entry points (0.3s)
+ENTRY {"size":44,"byKind":{"export":44},"ms":265}
+E src/driver/driver.ts:120 validateTransactionSettings export:kysely#validateTransactionSettings
+E src/driver/errors.ts:27 isAbortedTransactionError export:kysely#isAbortedTransactionError
+E src/driver/errors.ts:43 markAsAbortedTransactionErrorOrThrow export:kysely#markAsAbortedTransactionErrorOrThrow
+E src/driver/errors.ts:72 isCommittedTransactionError export:kysely#isCommittedTransactionError
+E src/driver/errors.ts:91 markAsCommittedTransactionErrorOrThrow export:kysely#markAsCommittedTransactionErrorOrThrow
+E src/dynamic/dynamic-reference-builder.ts:39 isDynamicReferenceBuilder export:kysely#isDynamicReferenceBuilder
+E src/dynamic/dynamic-table-builder.ts:54 isAliasedDynamicTableBuilder export:kysely#isAliasedDynamicTableBuilder
+E src/expression/expression-builder.ts:1381 expressionBuilder export:kysely#expressionBuilder
+E src/expression/expression.ts:211 isExpression export:kysely#isExpression
+E src/expression/expression.ts:215 isAliasedExpression export:kysely#isAliasedExpression
+E src/helpers/mssql.ts:82 jsonArrayFrom export:kysely/helpers/mssql#jsonArrayFrom
+E src/helpers/mssql.ts:160 jsonObjectFrom export:kysely/helpers/mssql#jsonObjectFrom
+E src/helpers/mssql.ts:228 jsonBuildObject export:kysely/helpers/mssql#jsonBuildObject
+E src/helpers/mysql.ts:61 jsonArrayFrom export:kysely/helpers/mysql#jsonArrayFrom
+E src/helpers/mysql.ts:119 jsonObjectFrom export:kysely/helpers/mysql#jsonObjectFrom
+E src/helpers/mysql.ts:167 jsonBuildObject export:kysely/helpers/mysql#jsonBuildObject
+E src/helpers/postgres.ts:59 jsonArrayFrom export:kysely/helpers/postgres#jsonArrayFrom
+E src/helpers/postgres.ts:116 jsonObjectFrom export:kysely/helpers/postgres#jsonObjectFrom
+E src/helpers/postgres.ts:165 jsonBuildObject export:kysely/helpers/postgres#jsonBuildObject
+E src/helpers/postgres.ts:227 mergeAction export:kysely/helpers/postgres#mergeAction
+E src/helpers/sqlite.ts:74 jsonArrayFrom export:kysely/helpers/sqlite#jsonArrayFrom
+E src/helpers/sqlite.ts:145 jsonObjectFrom export:kysely/helpers/sqlite#jsonObjectFrom
+E src/helpers/sqlite.ts:209 jsonBuildObject export:kysely/helpers/sqlite#jsonBuildObject
+E src/kysely.ts:895 isKyselyProps export:kysely#isKyselyProps
+E src/operation-node/data-type-node.ts:156 isColumnDataType export:kysely#isColumnDataType
+E src/operation-node/operation-node-source.ts:8 isOperationNodeSource export:kysely#isOperationNodeSource
+E src/operation-node/operator-node.ts:229 isOperator export:kysely#isOperator
+E src/operation-node/operator-node.ts:233 isBinaryOperator export:kysely#isBinaryOperator
+E src/operation-node/operator-node.ts:240 isComparisonOperator export:kysely#isComparisonOperator
+E src/operation-node/operator-node.ts:247 isArithmeticOperator export:kysely#isArithmeticOperator
+E src/operation-node/operator-node.ts:251 isJSONOperator export:kysely#isJSONOperator
+E src/operation-node/operator-node.ts:255 isUnaryOperator export:kysely#isUnaryOperator
+E src/operation-node/references-node.ts:81 isOnModifyForeignAction export:kysely#isOnModifyForeignAction
+E src/plugin/handle-empty-in-lists/handle-empty-in-lists.ts:44 replaceWithNoncontingentExpression export:kysely#replaceWithNoncontingentExpression
+E src/plugin/handle-empty-in-lists/handle-empty-in-lists.ts:77 pushValueIntoList export:kysely#pushValueIntoList
+E src/query-builder/function-module.ts:778 createFunctionModule export:kysely#createFunctionModule
+E src/query-builder/no-result-error.ts:17 isNoResultErrorConstructor export:kysely#isNoResultErrorConstructor
+E src/query-builder/select-query-builder.ts:2759 createSelectQueryBuilder export:kysely#createSelectQueryBuilder
+E src/query-compiler/compiled-query.ts:61 isCompiledQuery export:kysely#isCompiledQuery
+E src/raw-builder/raw-builder.ts:230 createRawBuilder export:kysely#createRawBuilder
+E src/readonly/readonly-compiled-query.ts:11 isReadonlyCompiledQuery export:kysely/readonly#isReadonlyCompiledQuery
+E src/util/compilable.ts:8 isCompilable export:kysely#isCompilable
+E src/util/log-once.ts:7 logOnce export:kysely#logOnce
+E src/util/query-id.ts:7 createQueryId export:kysely#createQueryId
+TIMING {"queriesMs":220,"entryMs":279,"totalMs":499}
+Done
+# WALL .516629064 s  EXIT 0

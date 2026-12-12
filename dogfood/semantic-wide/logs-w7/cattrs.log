@@ -1,0 +1,23 @@
+# 2026-12-12T02:06:54Z codemod 2.2.0 target=/home/user/wide/targets/cattrs commit=150d96fa9ed27bafd5e7be744e236e6e1efc214d
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/cattrs --param spec=@specs/cattrs.json --no-interactive --allow-dirty --disable-analytics
+Run 927f2390-9bf4-46c5-9060-e2bb10730d8f
+▸ point queries
+Experimental: symbols(lang).references may change in a minor release.
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.2s)
+Q {"id":"q1","api":"callers","at":"src/cattrs/converters.py:796 _structure_attribute","node":"src/cattrs/converters.py:796:9 <identifier>","fn":"src/cattrs/converters.py:796:5 _structure_attribute","count":2,"ans":["method structure_attrs_fromtuple @src/cattrs/converters.py:786:5 site=src/cattrs/converters.py:791:25 self._structure_attribute(a, value)","method structure_attrs_fromdict @src/cattrs/converters.py:818:5 site=src/cattrs/converters.py:830:53 self._structure_attribute(a, val)"],"ms":154}
+Q {"id":"q10","api":"callees","at":"src/cattrs/converters.py:796 _structure_attribute","node":"src/cattrs/converters.py:796:9 <identifier>","fn":"src/cattrs/converters.py:796:5 _structure_attribute","count":0,"ans":[],"ms":2}
+Q {"id":"q2","api":"callers","at":"src/cattrs/converters.py:1030 _get_dis_func","node":"src/cattrs/converters.py:1030:9 <identifier>","fn":"src/cattrs/converters.py:1030:5 _get_dis_func","count":2,"ans":["method _gen_attrs_union_structure @src/cattrs/converters.py:726:5 site=src/cattrs/converters.py:734:18 self._get_dis_func(cl, use_literals=use_literals)","method _include_subclasses_without_union_strategy @src/cattrs/strategies/_subclasses.py:96:1 site=src/cattrs/strategies/_subclasses.py:129:22 converter._get_dis_func(subclass_union, overrides=overrides)"],"ms":2}
+Q {"id":"q3","api":"def","at":"src/cattrs/strategies/_subclasses.py:120 get_structure_hook","node":"src/cattrs/strategies/_subclasses.py:120:42 <identifier>","ans":["src/cattrs/converters.py:640:9 kind=external name=src/cattrs/converters.py:640:9 get_structure_hook export=null | get_structure_hook"],"ms":66}
+Q {"id":"q4","api":"sources","at":"src/cattrs/converters.py:830 val","node":"src/cattrs/converters.py:830:82 <identifier>","ans":["variable/read name=val src/cattrs/converters.py:825:17 val"],"ms":2}
+Q {"id":"q5","api":"uses","at":"src/cattrs/converters.py:822 conv_obj","node":"src/cattrs/converters.py:822:9 <identifier>","ans":["reference/read name=conv_obj src/cattrs/converters.py:830:13 conv_obj","reference/read name=conv_obj src/cattrs/converters.py:832:21 conv_obj"],"ms":1}
+Q {"id":"q6","api":"refs","at":"src/cattrs/dispatch.py:89 MultiStrategyDispatch","node":"src/cattrs/dispatch.py:89:7 <identifier>","count":10,"ans":["src/cattrs/converters.py:80:5 MultiStrategyDispatch","src/cattrs/converters.py:243:34 MultiStrategyDispatch","src/cattrs/converters.py:290:32 MultiStrategyDispatch","src/cattrs/dispatch.py:89:7 MultiStrategyDispatch","src/cattrs/dispatch.py:189:30 MultiStrategyDispatch","src/cattr/dispatch.py:1:47 MultiStrategyDispatch","tests/test_multistrategy_dispatch.py:2:29 MultiStrategyDispatch","tests/test_multistrategy_dispatch.py:28:16 MultiStrategyDispatch","tests/test_multistrategy_dispatch.py:35:16 MultiStrategyDispatch","tests/test_multistrategy_dispatch.py:47:16 MultiStrategyDispatch"],"ms":72}
+Q {"id":"q7","api":"callees","at":"src/cattrs/converters.py:818 structure_attrs_fromdict","node":"src/cattrs/converters.py:818:9 <identifier>","fn":"src/cattrs/converters.py:818:5 structure_attrs_fromdict","count":2,"ans":["direct fields @src/cattrs/_compat.py:125:1 site=src/cattrs/converters.py:823:18 fields(cl)","method _structure_attribute @src/cattrs/converters.py:796:5 site=src/cattrs/converters.py:830:53 self._structure_attribute(a, val)"],"ms":3}
+Q {"id":"q8","api":"def","at":"tests/test_structure_attrs.py:75 register_structure_hook","node":"tests/test_structure_attrs.py:75:15 <identifier>","ans":["src/cattrs/converters.py:513:9 kind=external name=src/cattrs/converters.py:513:9 register_structure_hook export=null | register_structure_hook"],"ms":40}
+Q {"id":"q9","api":"def","at":"tests/test_structure_attrs.py:75 structure_attrs_fromtuple","node":"tests/test_structure_attrs.py:75:53 <identifier>","ans":["src/cattrs/converters.py:786:9 kind=external name=src/cattrs/converters.py:786:9 structure_attrs_fromtuple export=null | structure_attrs_fromtuple"],"ms":23}
+▸ entry points
+✓ entry points (0.1s)
+ENTRY {"size":0,"byKind":{},"ms":58}
+TIMING {"queriesMs":224,"entryMs":66,"totalMs":290}
+Done
+# WALL .305810562 s  EXIT 0

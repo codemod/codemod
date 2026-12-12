@@ -1,0 +1,12 @@
+{"lang": "typescript", "entry": true, "queries": [
+{"id": "q1", "api": "callers", "file": "src/parser/select-parser.ts", "line": 165, "name": "parseSelectArg"},
+{"id": "q2", "api": "def", "file": "src/query-builder/select-query-builder.ts", "line": 2247, "name": "cloneWithSelections"},
+{"id": "q3", "api": "callers", "file": "src/operation-node/select-query-node.ts", "line": 121, "name": "cloneWithSelections"},
+{"id": "q4", "api": "callers", "file": "src/query-builder/select-query-builder.ts", "line": 2759, "name": "createSelectQueryBuilder"},
+{"id": "q5", "api": "callers", "file": "src/parser/parse-utils.ts", "line": 19, "name": "createSelectQueryBuilder"},
+{"id": "q6", "api": "uses", "file": "src/parser/select-parser.ts", "line": 166, "name": "selection"},
+{"id": "q7", "api": "callees", "file": "src/parser/select-parser.ts", "line": 165, "name": "parseSelectArg"},
+{"id": "q8", "api": "def", "file": "src/parser/select-parser.ts", "line": 169, "name": "expressionBuilder"},
+{"id": "q9", "api": "callers", "file": "src/parser/select-parser.ts", "line": 189, "name": "parseSelectAll"},
+{"id": "q10", "api": "def", "file": "src/parser/parse-utils.ts", "line": 20, "name": "newSelectQueryBuilder"}
+]}

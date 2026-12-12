@@ -1,0 +1,12 @@
+{"lang": "rust", "entry": true, "queries": [
+{"id": "q1", "api": "callers", "file": "src/inner.rs", "line": 341, "name": "push_entry"},
+{"id": "q2", "api": "callers", "file": "src/inner.rs", "line": 67, "name": "update_index"},
+{"id": "q3", "api": "callers", "file": "src/inner.rs", "line": 350, "name": "insert_full"},
+{"id": "q4", "api": "callers", "file": "src/inner.rs", "line": 585, "name": "shift_remove_finish"},
+{"id": "q5", "api": "def", "file": "src/inner/entry.rs", "line": 179, "name": "shift_remove_finish"},
+{"id": "q6", "api": "callees", "file": "src/inner.rs", "line": 350, "name": "insert_full"},
+{"id": "q7", "api": "refs", "file": "src/inner.rs", "line": 429, "name": "erase_indices"},
+{"id": "q8", "api": "sources", "file": "src/inner.rs", "line": 356, "name": "hasher"},
+{"id": "q9", "api": "def", "file": "src/inner/entry.rs", "line": 205, "name": "update_index"},
+{"id": "q10", "api": "def", "file": "src/map.rs", "line": 496, "name": "insert_full"}
+]}

@@ -1,0 +1,12 @@
+{"lang": "rust", "entry": true, "queries": [
+{"id": "q1", "api": "callers", "file": "src/agent.rs", "line": 280, "name": "run_via_middleware"},
+{"id": "q2", "api": "callers", "file": "src/agent.rs", "line": 320, "name": "new_request_level_config"},
+{"id": "q3", "api": "callers", "file": "src/agent.rs", "line": 136, "name": "with_parts_inner"},
+{"id": "q4", "api": "callers", "file": "src/request.rs", "line": 658, "name": "do_call"},
+{"id": "q5", "api": "def", "file": "src/agent.rs", "line": 292, "name": "handle"},
+{"id": "q6", "api": "callers", "file": "src/run.rs", "line": 29, "name": "run"},
+{"id": "q7", "api": "callees", "file": "src/run.rs", "line": 473, "name": "send_request"},
+{"id": "q8", "api": "sources", "file": "src/agent.rs", "line": 272, "name": "body"},
+{"id": "q9", "api": "uses", "file": "src/agent.rs", "line": 272, "name": "has_body"},
+{"id": "q10", "api": "refs", "file": "src/request.rs", "line": 507, "name": "ForceSendBody"}
+]}

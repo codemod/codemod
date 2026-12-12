@@ -1,0 +1,13 @@
+# 2026-12-12T02:05:32Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-except-as commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-except-as --param spec=@specs/fx-py-except-as.json --no-interactive --allow-dirty --disable-analytics
+Run 473dd714-ce29-4d61-94b1-6157b67c1a93
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"def","at":"app.py:13 reraise","node":"app.py:13:11 <identifier>","ans":["app.py:5:9 kind=local name=app.py:5:9 reraise export=null | reraise"],"ms":23}
+Q {"id":"q2","api":"def","at":"app.py:20 reraise","node":"app.py:20:11 <identifier>","ans":["errs.py:2:9 kind=external name=errs.py:2:9 reraise export=null | reraise"],"ms":1}
+Q {"id":"q3","api":"callers","at":"app.py:5 reraise","node":"app.py:5:9 <identifier>","fn":"app.py:5:5 reraise","count":0,"ans":[],"ms":0}
+Q {"id":"q4","api":"callers","at":"errs.py:2 reraise","node":"errs.py:2:9 <identifier>","fn":"errs.py:2:5 reraise","count":0,"ans":[],"ms":1}
+TIMING {"queriesMs":55,"entryMs":0,"totalMs":55}
+Done
+# WALL .070531775 s  EXIT 0
