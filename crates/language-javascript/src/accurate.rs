@@ -2483,7 +2483,7 @@ impl AccurateAnalyzer {
         }
         modules.sort();
         modules.dedup();
-        let mut found = Vec::new();
+        let mut found = PackageExports::new();
         for module in modules {
             let specifiers = self.public_specifiers_of(&module);
             if specifiers.is_empty() {
@@ -2491,8 +2491,9 @@ impl AccurateAnalyzer {
             }
             for name in self.export_names(&module, !self.resolver.is_2_1_compatible()) {
                 if let Some((file, range)) = self.export_lands_on(&module, &name) {
+                    let labels = found.entry(file).or_default().entry(range).or_default();
                     for specifier in &specifiers {
-                        found.push((file.clone(), range, format!("{specifier}#{name}")));
+                        labels.push(format!("{specifier}#{name}"));
                     }
                 }
             }
@@ -2511,12 +2512,12 @@ impl AccurateAnalyzer {
         let Some(package) = self.package_of(path) else {
             return Vec::new();
         };
-        let mut labels: Vec<String> = self
+        let mut labels = self
             .package_exports(&package)
-            .iter()
-            .filter(|(file, range, _)| file == path && *range == name_range)
-            .map(|(_, _, label)| label.clone())
-            .collect();
+            .get(path)
+            .and_then(|by_range| by_range.get(&name_range))
+            .cloned()
+            .unwrap_or_default();
         // Its own file, imported directly.
         if let Some(own) = self.cache.export_name_at(path, name_range) {
             for specifier in self.public_specifiers_of(path) {
@@ -3240,11 +3241,10 @@ fn specifier_forms(target_str: &str) -> Vec<String> {
     forms
 }
 
-/// A workspace package: its directory, `name` and `exports`.
-/// The declarations a package's entry modules export: (file, name range,
-/// label such as `@acme/ui#Button`).
-type PackageExports = Vec<(PathBuf, ByteRange, String)>;
+/// Labels such as `@acme/ui#Button`, by declaration file and name range.
+type PackageExports = HashMap<PathBuf, HashMap<ByteRange, Vec<String>>>;
 
+/// A workspace package: its directory, `name` and `exports`.
 struct PackageInfo {
     dir: PathBuf,
     name: Option<String>,
@@ -4706,6 +4706,37 @@ console.log(x);
         let mut compat = AccurateAnalyzer::new(dir.path().to_path_buf());
         compat.use_2_1_resolution();
         assert_eq!(export_entries(&compat), ["impl.ts:export:pkg#picked"]);
+    }
+
+    #[test]
+    fn package_entry_points_keep_all_aliases_without_mixing_declarations() {
+        let dir = TempDir::new().unwrap();
+        for (file, source) in [
+            (
+                "package.json",
+                r#"{ "name": "pkg", "exports": { ".": "./index.ts", "./ext": "./ext.ts" } }"#,
+            ),
+            (
+                "index.ts",
+                "export { example as demo, example as short, rem as other } from './impl';",
+            ),
+            ("ext.ts", "export { example } from './impl';"),
+            (
+                "impl.ts",
+                "export function example() {} export function rem() {}",
+            ),
+        ] {
+            fs::write(dir.path().join(file), source).unwrap();
+        }
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        let expect = [
+            "impl.ts:export:pkg#demo",
+            "impl.ts:export:pkg#other",
+            "impl.ts:export:pkg#short",
+            "impl.ts:export:pkg/ext#example",
+        ];
+        assert_eq!(export_entries(&analyzer), expect);
+        assert_eq!(export_entries(&analyzer), expect);
     }
 
     #[test]
