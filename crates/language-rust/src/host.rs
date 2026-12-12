@@ -93,7 +93,7 @@ impl RsFlow {
             return Ok(Arc::clone(found));
         }
         let loaded = match &self.root {
-            Some(root) => RaWorkspace::load(&key, root, &rust_files(&key)),
+            Some(root) => RaWorkspace::load(&key, root, &rust_files(&key), !self.resolution_2_1),
             None => {
                 RaWorkspace::load_detached(path.parent().unwrap_or(path), &[path.to_path_buf()])
             }

@@ -10,7 +10,11 @@ use std::path::{Path, PathBuf};
 
 use crate::workspace::{abs, SKIPPED_DIRS};
 
-pub(crate) fn project(manifest: &Path, sysroot: Option<&Sysroot>) -> Option<ProjectJson> {
+pub(crate) fn project(
+    manifest: &Path,
+    sysroot: Option<&Sysroot>,
+    include_dev_dependencies: bool,
+) -> Option<ProjectJson> {
     let start = manifest.parent()?.canonicalize().ok()?;
     let (root, workspace) = workspace_for(&start)?;
     let base = abs(&root)?;
@@ -50,6 +54,12 @@ pub(crate) fn project(manifest: &Path, sysroot: Option<&Sysroot>) -> Option<Proj
             package
                 .dependencies
                 .values()
+                .chain(
+                    include_dev_dependencies
+                        .then(|| package.dev_dependencies.values())
+                        .into_iter()
+                        .flatten(),
+                )
                 .filter_map(|dep| dep.detail())
                 .filter_map(|dep| dir.join(dep.path.as_ref()?).canonicalize().ok()),
         );
@@ -97,7 +107,14 @@ pub(crate) fn project(manifest: &Path, sysroot: Option<&Sysroot>) -> Option<Proj
                 deps.insert(name.clone(), Some(*id));
             }
         }
-        for (key, dep) in &manifest.dependencies {
+        // In the manifest fallback, examples, benchmarks and integration
+        // tests are separate targets. Never expose their dev-deps to the
+        // production library or binaries.
+        let dev_deps = (include_dev_dependencies && kind == "test")
+            .then_some(&manifest.dev_dependencies)
+            .into_iter()
+            .flatten();
+        for (key, dep) in manifest.dependencies.iter().chain(dev_deps) {
             let Some(dep) = dep.detail().filter(|dep| !dep.optional) else {
                 continue;
             };

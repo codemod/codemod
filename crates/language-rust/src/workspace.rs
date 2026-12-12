@@ -165,7 +165,12 @@ fn files_under(root: &Path, accept: impl Fn(&str) -> bool) -> Vec<PathBuf> {
 impl RaWorkspace {
     /// Load the Cargo project at (or above) `root`; without one, `files`
     /// as standalone files.
-    pub(crate) fn load(root: &Path, scope: &Path, files: &[PathBuf]) -> Result<Self, String> {
+    pub(crate) fn load(
+        root: &Path,
+        scope: &Path,
+        files: &[PathBuf],
+        include_dev_dependencies: bool,
+    ) -> Result<Self, String> {
         let progress = |_: String| {};
         let manifest = abs(root)
             .ok_or_else(|| format!("{} is not an absolute UTF-8 path", root.display()))
@@ -195,6 +200,7 @@ impl RaWorkspace {
                             if let Some(project) = crate::manifest_graph::project(
                                 Path::new(cargo.manifest_path().as_str()),
                                 None,
+                                include_dev_dependencies,
                             ) {
                                 workspace.kind = ProjectWorkspaceKind::Json(project);
                                 LoadedAs::Manifests
@@ -215,9 +221,11 @@ impl RaWorkspace {
             // Cargo doesn't recognize an unstable manifest feature.
             if let ProjectManifest::CargoToml(path) = manifest {
                 let sysroot = installed_sysroot(path.parent().as_ref());
-                if let Some(project) =
-                    crate::manifest_graph::project(Path::new(path.as_str()), sysroot.as_ref())
-                {
+                if let Some(project) = crate::manifest_graph::project(
+                    Path::new(path.as_str()),
+                    sysroot.as_ref(),
+                    include_dev_dependencies,
+                ) {
                     // The only Cargo metadata load in this JSON path is for
                     // the sysroot itself. Keep its crate dependencies so the
                     // standard prelude can resolve `Result` and `Option`.

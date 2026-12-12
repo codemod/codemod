@@ -5,6 +5,33 @@ mod support;
 use support::Project;
 
 #[test]
+fn a_local_dev_dependency_resolves_from_an_example_in_the_manifest_fallback() {
+    let project = Project::new(&[
+        (
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"helper\"]\nresolver = \"2\"\n\
+            [workspace.dependencies]\nhelper = { path = \"helper\" }\n\
+            [package]\nname = \"outer\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
+            [dependencies]\ncodemod-offline-fixture-unavailable = \"1\"\n\
+            [dev-dependencies]\nhelper.workspace = true\n\
+            [[example]]\nname = \"demo\"\ntest = true\n",
+        ),
+        ("src/lib.rs", "pub fn not_an_example() { helper::work(); }"),
+        ("examples/demo.rs", "fn main() { helper::work(); }"),
+        (
+            "helper/Cargo.toml",
+            "[package]\nname = \"helper\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        ),
+        ("helper/src/lib.rs", "pub fn work() {}"),
+    ]);
+    assert_eq!(
+        project.definition("examples/demo.rs", "work").as_deref(),
+        Some("helper/src/lib.rs:work")
+    );
+    assert_eq!(project.definition("src/lib.rs", "work"), None);
+}
+
+#[test]
 fn a_nested_cargo_workspace_has_definitions_and_callers() {
     let project = Project::new(&[
         (
