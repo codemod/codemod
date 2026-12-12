@@ -1234,7 +1234,12 @@ async fn handle_login() -> Result<String> {
     let registry_config = config
         .registries
         .get(&registry_url)
-        .ok_or_else(|| anyhow::anyhow!("Unknown registry: {}", registry_url))?
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "Unknown registry: {}",
+                butterflow_core::registry::redact_url(&registry_url)
+            )
+        })?
         .clone();
 
     let oidc_client = OidcClient::new(registry_url, registry_config)?;

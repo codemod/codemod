@@ -5,7 +5,7 @@ use reqwest::Url;
 use serde_json::Value;
 
 use super::{
-    describe, get_with_retry, redact, unpack_archive, Fetched, RegistryClient, RegistryError,
+    describe, get_with_retry, redact_url, unpack_archive, Fetched, RegistryClient, RegistryError,
     Result,
 };
 
@@ -83,7 +83,7 @@ impl RegistryClient {
                 )
             })?;
 
-        let display_url = redact(archive_url.as_str());
+        let display_url = &redact_url(archive_url.as_str());
         let archive =
             legacy_get(&self.download_client, &archive_url, display_url, "download").await?;
         std::fs::create_dir(dir)?;

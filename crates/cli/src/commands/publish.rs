@@ -161,7 +161,7 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
             "{}",
             serde_json::json!({
                 "success": true,
-                "registry": registry_url,
+                "registry": butterflow_core::registry::redact_url(&registry_url),
                 "tag": args.tag,
                 "package": response.package,
             })
@@ -213,7 +213,7 @@ fn print_dry_run(
             serde_json::json!({
                 "success": true,
                 "dry_run": true,
-                "registry": registry_url,
+                "registry": butterflow_core::registry::redact_url(registry_url),
                 "tag": args.tag,
                 "package": {
                     "name": manifest.name,
@@ -243,7 +243,7 @@ fn print_dry_run(
     println!(
         "  {} {}",
         style("Registry:").dim(),
-        style(registry_url).cyan()
+        style(butterflow_core::registry::redact_url(registry_url)).cyan()
     );
     println!(
         "  {}",
@@ -759,7 +759,10 @@ async fn upload_package(
         .text("manifest", manifest_json)
         .text("tag", tag.to_owned());
 
-    debug!("Uploading to: {url}");
+    debug!(
+        "Uploading to: {}",
+        butterflow_core::registry::redact_url(&url)
+    );
 
     let response = client
         .post(&url)
@@ -881,7 +884,7 @@ fn get_stored_auth_token(storage: &TokenStorage, registry_url: &str) -> Result<S
         .ok_or_else(|| {
             anyhow!(
                 "Not authenticated with registry: {}. Run '{}' first, or set CODEMOD_AUTH_TOKEN environment variable.",
-                registry_url,
+                butterflow_core::registry::redact_url(registry_url),
                 crate::utils::cli_command::npx_codemod("login")
             )
         })?;

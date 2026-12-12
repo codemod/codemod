@@ -494,6 +494,20 @@ pub(in crate::commands::ai) fn print_list_output_table(output: &ListSkillsOutput
     println!("{table}");
 }
 
+/// An update source as shown in the output: a `registry:` or `url:`
+/// source loses the user info and query of its URL, so credentials in a
+/// custom registry or manifest URL never show.
+fn displayed_source(source: &str) -> String {
+    ["registry:", "url:"]
+        .iter()
+        .find_map(|prefix| {
+            source
+                .strip_prefix(prefix)
+                .map(|url| format!("{prefix}{}", butterflow_core::registry::redact_url(url)))
+        })
+        .unwrap_or_else(|| butterflow_core::registry::redact_url(source))
+}
+
 pub(in crate::commands::ai) fn build_update_policy_output(
     context: &UpdatePolicyContext,
     component_decisions: Vec<ComponentReconcileDecision>,
@@ -503,13 +517,13 @@ pub(in crate::commands::ai) fn build_update_policy_output(
         mode: context.mode.as_str().to_string(),
         trigger: MANAGED_UPDATE_POLICY_TRIGGER.to_string(),
         behavior: update_policy_behavior(context).to_string(),
-        remote_source: context.remote_source.clone(),
+        remote_source: displayed_source(&context.remote_source),
         fallback_applied: context.fallback_applied,
         remote_manifest: context
             .remote_manifest
             .as_ref()
             .map(|snapshot| RemoteManifestOutput {
-                source: snapshot.source.clone(),
+                source: displayed_source(&snapshot.source),
                 schema_version: snapshot.manifest.schema_version.clone(),
                 component_count: snapshot.manifest.components.len(),
                 authenticity_verified: snapshot.authenticity_verified,

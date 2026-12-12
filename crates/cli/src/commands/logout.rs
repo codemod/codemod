@@ -46,14 +46,22 @@ pub async fn handler(args: &Command) -> Result<()> {
     let registry_config = config
         .registries
         .get(&registry_url)
-        .ok_or_else(|| anyhow!("Unknown registry: {}", registry_url))?
+        .ok_or_else(|| {
+            anyhow!(
+                "Unknown registry: {}",
+                butterflow_core::registry::redact_url(&registry_url)
+            )
+        })?
         .clone();
 
     let oidc_client = OidcClient::new(registry_url.clone(), registry_config)?;
 
     // Check if logged in
     if oidc_client.get_auth_status()?.is_none() {
-        println!("✓ Not logged in to {registry_url}");
+        println!(
+            "✓ Not logged in to {}",
+            butterflow_core::registry::redact_url(&registry_url)
+        );
         return Ok(());
     }
 

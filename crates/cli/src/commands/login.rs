@@ -67,10 +67,18 @@ pub async fn handler(args: &Command) -> Result<()> {
     let registry_config = config
         .registries
         .get(&registry_url)
-        .ok_or_else(|| anyhow!("Unknown registry: {}", registry_url))?
+        .ok_or_else(|| {
+            anyhow!(
+                "Unknown registry: {}",
+                butterflow_core::registry::redact_url(&registry_url)
+            )
+        })?
         .clone();
 
-    info!("Authenticating with registry: {registry_url}");
+    info!(
+        "Authenticating with registry: {}",
+        butterflow_core::registry::redact_url(&registry_url)
+    );
 
     // Handle API key authentication
     if let Some(api_key) = &args.api_key {
@@ -141,7 +149,8 @@ pub async fn handler(args: &Command) -> Result<()> {
             }
             println!(
                 "✓ Already logged in as {} ({})",
-                stored_auth.user.username, registry_url
+                stored_auth.user.username,
+                butterflow_core::registry::redact_url(&registry_url)
             );
 
             if let Some(organizations) = &stored_auth.user.organizations {

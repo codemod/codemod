@@ -32,7 +32,12 @@ pub async fn handler(args: &Command) -> Result<()> {
     let registry_config = config
         .registries
         .get(&registry_url)
-        .ok_or_else(|| anyhow!("Unknown registry: {}", registry_url))?
+        .ok_or_else(|| {
+            anyhow!(
+                "Unknown registry: {}",
+                butterflow_core::registry::redact_url(&registry_url)
+            )
+        })?
         .clone();
 
     let oidc_client = OidcClient::new(registry_url.clone(), registry_config)?;
@@ -61,7 +66,10 @@ pub async fn handler(args: &Command) -> Result<()> {
     match auth_file {
         Some(stored_auth) => {
             print_ascii_art();
-            println!("✓ Logged in to: {registry_url}");
+            println!(
+                "✓ Logged in to: {}",
+                butterflow_core::registry::redact_url(&registry_url)
+            );
             println!("Username: {}", stored_auth.user.username);
             println!("Email: {}", stored_auth.user.email);
             println!("User ID: {}", stored_auth.user.id);
@@ -103,7 +111,10 @@ pub async fn handler(args: &Command) -> Result<()> {
             }
         }
         None => {
-            println!("✗ Not logged in to {registry_url}");
+            println!(
+                "✗ Not logged in to {}",
+                butterflow_core::registry::redact_url(&registry_url)
+            );
             println!(
                 "\nRun '{}' to authenticate",
                 crate::utils::cli_command::npx_codemod("login")

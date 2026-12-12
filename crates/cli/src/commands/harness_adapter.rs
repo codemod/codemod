@@ -895,7 +895,21 @@ fn upsert_periodic_update_trigger_with_runtime(
         updated_paths.push(runner_path.clone());
     }
     if scope == InstallScope::Project {
-        ignore_periodic_update_stamp(&periodic_root)?;
+        let ignore = ignore_periodic_update_stamp(&periodic_root)?;
+        if let Some(ignore_path) = ignore.written {
+            notes.push(format!(
+                "Added {CODEMOD_PERIODIC_UPDATE_STATE_FILE_NAME} to {} so the update check's timestamp stays out of git.",
+                ignore_path.display()
+            ));
+            updated_paths.push(ignore_path);
+        }
+        if let Some(stamp) = ignore.tracked_stamp {
+            notes.push(format!(
+                "{} is tracked in git, so .gitignore can't hide its changes. Run `git rm --cached {}` to stop tracking it.",
+                stamp.display(),
+                stamp.display()
+            ));
+        }
     }
 
     if let Some(user_config_path) =
@@ -957,24 +971,76 @@ fn upsert_periodic_update_trigger_with_runtime(
     })
 }
 
+/// What [`ignore_periodic_update_stamp`] did.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct StampIgnore {
+    /// The `.gitignore` it created or added the entry to.
+    written: Option<PathBuf>,
+    /// The stamp, when git already tracks it: an ignore rule doesn't apply
+    /// to a tracked file, so its changes still show.
+    tracked_stamp: Option<PathBuf>,
+}
+
 /// The runner writes the time of its last check next to itself on every
 /// session. In a project that file would show up in every `git status`, so
-/// the folder gets a `.gitignore` for it. Written only when it differs.
-fn ignore_periodic_update_stamp(periodic_root: &Path) -> AdapterResult<()> {
+/// the folder's `.gitignore` gets an entry for it. Rules already in that
+/// file are kept: the entry is appended, and only when no line names it.
+fn ignore_periodic_update_stamp(periodic_root: &Path) -> AdapterResult<StampIgnore> {
     let path = periodic_root.join(".gitignore");
-    let content = format!(
-        "# Written by `codemod ai`: the update check's last run, per machine.\n{CODEMOD_PERIODIC_UPDATE_STATE_FILE_NAME}\n"
-    );
-    if fs::read_to_string(&path).is_ok_and(|existing| existing == content) {
-        return Ok(());
+    let existing = match fs::read_to_string(&path) {
+        Ok(existing) => Some(existing),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => {
+            return Err(HarnessAdapterError::InstallFailed(format!(
+                "Failed to read {}: {error}",
+                path.display()
+            )))
+        }
+    };
+    let mut result = StampIgnore::default();
+    if !existing.as_deref().is_some_and(ignore_file_names_stamp) {
+        let mut content = existing.unwrap_or_default();
+        if !content.is_empty() && !content.ends_with('\n') {
+            content.push('\n');
+        }
+        content.push_str(&format!(
+            "# Written by `codemod ai`: the update check's last run, per machine.\n{CODEMOD_PERIODIC_UPDATE_STATE_FILE_NAME}\n"
+        ));
+        fs::create_dir_all(periodic_root).map_err(|error| {
+            HarnessAdapterError::InstallFailed(format!(
+                "Failed to create {}: {error}",
+                periodic_root.display()
+            ))
+        })?;
+        write_atomic(&path, content.as_bytes())?;
+        result.written = Some(path);
     }
-    fs::create_dir_all(periodic_root).map_err(|error| {
-        HarnessAdapterError::InstallFailed(format!(
-            "Failed to create {}: {error}",
-            periodic_root.display()
-        ))
-    })?;
-    write_atomic(&path, content.as_bytes())
+    let stamp = periodic_root.join(CODEMOD_PERIODIC_UPDATE_STATE_FILE_NAME);
+    if stamp.exists() && git_tracks(periodic_root, CODEMOD_PERIODIC_UPDATE_STATE_FILE_NAME) {
+        result.tracked_stamp = Some(stamp);
+    }
+    Ok(result)
+}
+
+/// Whether a line of this `.gitignore` already ignores the stamp.
+fn ignore_file_names_stamp(content: &str) -> bool {
+    content.lines().map(str::trim).any(|line| {
+        line == CODEMOD_PERIODIC_UPDATE_STATE_FILE_NAME
+            || line.strip_prefix('/') == Some(CODEMOD_PERIODIC_UPDATE_STATE_FILE_NAME)
+    })
+}
+
+/// Whether git tracks `file` in `dir`. False outside a repository or
+/// without git.
+fn git_tracks(dir: &Path, file: &str) -> bool {
+    std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["ls-files", "--error-unmatch", "--", file])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
 }
 
 /// Shown once, when setup turns the update check on.
@@ -7111,6 +7177,60 @@ codemod-skill-version: 0.1.0
     }
 
     #[test]
+    fn periodic_update_ignore_keeps_existing_rules() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("periodic-update");
+        fs::create_dir_all(&root).unwrap();
+        let ignore = root.join(".gitignore");
+        fs::write(&ignore, "*.log\n!keep.log").unwrap();
+
+        let first = ignore_periodic_update_stamp(&root).unwrap();
+        assert_eq!(first.written.as_deref(), Some(ignore.as_path()));
+        let content = fs::read_to_string(&ignore).unwrap();
+        assert!(content.starts_with("*.log\n!keep.log\n"), "{content}");
+        assert!(content
+            .lines()
+            .any(|line| line == CODEMOD_PERIODIC_UPDATE_STATE_FILE_NAME));
+
+        // Already named (by us or by the user, with a leading slash): untouched.
+        let second = ignore_periodic_update_stamp(&root).unwrap();
+        assert_eq!(second.written, None);
+        assert_eq!(fs::read_to_string(&ignore).unwrap(), content);
+        let users = format!("build/\n/{CODEMOD_PERIODIC_UPDATE_STATE_FILE_NAME}\n");
+        fs::write(&ignore, &users).unwrap();
+        assert_eq!(ignore_periodic_update_stamp(&root).unwrap().written, None);
+        assert_eq!(fs::read_to_string(&ignore).unwrap(), users);
+    }
+
+    #[test]
+    fn periodic_update_ignore_reports_a_tracked_stamp() {
+        let temp = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(temp.path())
+                .args(args)
+                .output()
+                .map(|output| output.status.success())
+                .unwrap_or(false)
+        };
+        if !git(&["init", "-q"]) {
+            return; // no git here
+        }
+        let root = temp.path().join("periodic-update");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join(CODEMOD_PERIODIC_UPDATE_STATE_FILE_NAME), "1\n").unwrap();
+        assert!(git(&["add", "-A"]));
+
+        let result = ignore_periodic_update_stamp(&root).unwrap();
+        assert!(result.written.is_some());
+        assert_eq!(
+            result.tracked_stamp,
+            Some(root.join(CODEMOD_PERIODIC_UPDATE_STATE_FILE_NAME))
+        );
+    }
+
+    #[test]
     fn upsert_periodic_update_trigger_is_idempotent_for_cursor_hook() {
         let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
 
@@ -8029,6 +8149,24 @@ codemod-skill-version: 0.1.0
             pristine_managed_paths(Harness::Claude, InstallScope::Project, &runtime_paths)
                 .contains(&skill.path)
         );
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn state_paths_on_windows_drives_and_unc_shares() {
+        for root in [r"C:\work\project", r"\\server\share\project"] {
+            let root = Path::new(root);
+            let skill = root.join(r".claude\skills\codemod\SKILL.md");
+            let written = state_path_string(&skill, Some(root));
+            assert_eq!(written, ".claude/skills/codemod/SKILL.md");
+            assert_eq!(state_path_from_string(&written, Some(root)), skill);
+            // Absolute paths from older states stay as they are.
+            let elsewhere = r"D:\other\CLAUDE.md";
+            assert_eq!(
+                state_path_from_string(elsewhere, Some(root)),
+                PathBuf::from(elsewhere)
+            );
+        }
     }
 
     #[test]

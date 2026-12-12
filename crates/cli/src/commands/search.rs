@@ -103,14 +103,22 @@ pub async fn handler(args: &Command) -> Result<()> {
 }
 
 /// The words of the query as one string, or none when no words were given.
+/// One argument (a quoted query) is sent exactly as given; several are
+/// joined with single spaces.
 fn joined_query(words: &[String]) -> Option<String> {
-    let query = words
-        .iter()
-        .map(|word| word.trim())
-        .filter(|word| !word.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
-    (!query.is_empty()).then_some(query)
+    match words {
+        [] => None,
+        [query] => (!query.is_empty()).then(|| query.clone()),
+        words => {
+            let query = words
+                .iter()
+                .filter(|word| !word.is_empty())
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(" ");
+            (!query.is_empty()).then_some(query)
+        }
+    }
 }
 
 #[derive(Tabled)]
@@ -282,6 +290,25 @@ mod tests {
             Some("pydantic v2")
         );
         assert!(matches!(after.format, super::OutputFormat::Json));
+    }
+
+    #[test]
+    fn options_between_query_words() {
+        let command = parse(&["sql", "--language", "python", "injection"]);
+        assert_eq!(command.language.as_deref(), Some("python"));
+        assert_eq!(
+            super::joined_query(&command.query).as_deref(),
+            Some("sql injection")
+        );
+    }
+
+    #[test]
+    fn a_quoted_query_is_sent_as_given() {
+        let command = parse(&["  react  18 "]);
+        assert_eq!(
+            super::joined_query(&command.query).as_deref(),
+            Some("  react  18 ")
+        );
     }
 
     #[test]

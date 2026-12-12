@@ -129,7 +129,14 @@ pub(crate) fn render_error_message(message: &str) -> String {
     render_error_text(&anyhow::anyhow!("{}", message))
 }
 
+/// The error report as printed: URL user info anywhere in it (message,
+/// cause chain, help) is removed, so a registry's credentials never show.
 fn render_error_text(error: &anyhow::Error) -> String {
+    butterflow_core::registry::redact_urls_in_text(&render_error_text_unredacted(error))
+        .into_owned()
+}
+
+fn render_error_text_unredacted(error: &anyhow::Error) -> String {
     if let Some(rendered) = render_javascript_runtime_error(error) {
         return rendered;
     }
