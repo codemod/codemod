@@ -2978,22 +2978,12 @@ impl<'js> SgNodeRjs<'js> {
     /// The innermost syntax node with this byte range, or the tightest one around it.
     fn node_in(root: &Arc<SgRootInner>, range: language_core::ByteRange) -> Option<Self> {
         let (start, end) = (range.start as usize, range.end as usize);
-        let mut current = root.grep.root();
-        let top = current.range();
-        if top.start > start || top.end < end {
+        let top = root.grep.root();
+        if top.range().start > start || top.range().end < end {
             return None;
         }
-        loop {
-            let inner = current.children().find(|child| {
-                let child_range = child.range();
-                child_range.start <= start && child_range.end >= end
-            });
-            match inner {
-                Some(child) => current = child,
-                None => break,
-            }
-        }
-        let node_match: NodeMatch<_> = current.into();
+        let inner = top.get_inner_node().descendant_for_byte_range(start, end)?;
+        let node_match: NodeMatch<_> = root.grep.adopt(inner).into();
         let static_node_match: NodeMatch<'static, TSDoc> =
             unsafe { std::mem::transmute(node_match) };
         Some(SgNodeRjs {
