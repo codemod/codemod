@@ -3499,8 +3499,142 @@ pub fn sdk_migration_previously_installed(harness: Harness, scope: InstallScope)
             scope,
             &runtime_paths,
             SDK_MIGRATION_SKILL_COMPONENT_ID,
+        ) && !managed_state_removed(
+            harness,
+            scope,
+            &runtime_paths,
+            SDK_MIGRATION_SKILL_COMPONENT_ID,
         )
     })
+}
+
+/// What `codemod ai --remove sdk-migration` did.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SdkMigrationRemoval {
+    /// Whether the managed state listed sdk-migration for this agent and scope.
+    pub was_installed: bool,
+    pub removed: Vec<PathBuf>,
+    /// Files changed since `codemod ai` wrote them, left in place.
+    pub kept: Vec<PathBuf>,
+}
+
+pub fn remove_sdk_migration_skill(
+    harness: Harness,
+    scope: InstallScope,
+) -> AdapterResult<SdkMigrationRemoval> {
+    let runtime_paths = RuntimePaths::current()?;
+    remove_sdk_migration_skill_with_runtime(harness, scope, &runtime_paths)
+}
+
+fn is_sdk_migration_component(id: &str) -> bool {
+    id == SDK_MIGRATION_SKILL_COMPONENT_ID
+        || id.starts_with("sdk-migration-file:")
+        || id == format!("command:{SDK_MIGRATION_SKILL_COMPONENT_ID}")
+}
+
+/// Removes the `sdk-migration` files `codemod ai` recorded. A file is deleted
+/// only when its content still has the recorded fingerprint (or, for a file an
+/// older state didn't fingerprint, is exactly what this CLI ships); a file
+/// the user changed is kept and listed. The removal is recorded so later runs
+/// don't add the skill back unless `--sdk-migration` is passed.
+fn remove_sdk_migration_skill_with_runtime(
+    harness: Harness,
+    scope: InstallScope,
+    runtime_paths: &RuntimePaths,
+) -> AdapterResult<SdkMigrationRemoval> {
+    let state_path = managed_state_path_for_harness(harness, scope, runtime_paths)?;
+    let mut removal = SdkMigrationRemoval::default();
+    if !state_path.exists() {
+        return Ok(removal);
+    }
+    let lock_guard = acquire_managed_state_lock(&state_path)?;
+    let result = (|| {
+        let Some(mut state) = read_managed_install_state_if_present(&state_path)? else {
+            return Ok(());
+        };
+        let recorded = state
+            .components
+            .iter()
+            .filter(|component| is_sdk_migration_component(&component.id))
+            .cloned()
+            .collect::<Vec<_>>();
+        if recorded.is_empty() {
+            return Ok(());
+        }
+        removal.was_installed = true;
+
+        let skill_root = skills_root_for_harness(harness, scope, runtime_paths)?
+            .join(SDK_MIGRATION_SKILL_DIR_NAME);
+        let mut shipped = sdk_migration_skill_files(harness, &skill_root);
+        if let Some(command_path) = mcs_command_entrypoint_path_for_harness(
+            harness,
+            scope,
+            SDK_MIGRATION_SKILL_COMPONENT_ID,
+            runtime_paths,
+        )? {
+            shipped.push((command_path, SDK_MIGRATION_COMMAND_MD));
+        }
+        // Every file of the skill: the recorded ones with their fingerprint,
+        // the others (an older state) compared with what this CLI ships.
+        let mut candidates = recorded
+            .iter()
+            .map(|component| {
+                (
+                    PathBuf::from(&component.path),
+                    component.fingerprint.clone(),
+                )
+            })
+            .collect::<Vec<_>>();
+        for (path, content) in &shipped {
+            if !candidates.iter().any(|(recorded, _)| recorded == path) {
+                let mut hasher = Sha256::new();
+                hasher.update(content.as_bytes());
+                candidates.push((path.clone(), Some(format!("{:x}", hasher.finalize()))));
+            }
+        }
+
+        for (path, fingerprint) in candidates {
+            if !path.is_file() {
+                continue;
+            }
+            if fingerprint.is_some() && fingerprint == content_fingerprint(&path) {
+                fs::remove_file(&path).map_err(|error| {
+                    HarnessAdapterError::InstallFailed(format!(
+                        "Failed to remove {}: {error}",
+                        path.display()
+                    ))
+                })?;
+                removal.removed.push(path);
+            } else {
+                removal.kept.push(path);
+            }
+        }
+        // Drop the folders this left empty (never a folder with anything in it).
+        for dir in [
+            skill_root.join("commands"),
+            skill_root.join("agents"),
+            skill_root.clone(),
+        ] {
+            let _ = fs::remove_dir(dir);
+        }
+
+        state
+            .components
+            .retain(|component| !is_sdk_migration_component(&component.id));
+        if !state
+            .removed
+            .iter()
+            .any(|id| id == SDK_MIGRATION_SKILL_COMPONENT_ID)
+        {
+            state
+                .removed
+                .push(SDK_MIGRATION_SKILL_COMPONENT_ID.to_string());
+            state.removed.sort();
+        }
+        persist_managed_install_state_locked(&state_path, &state).map(|_| ())
+    })();
+    lock_guard.release();
+    result.map(|()| removal)
 }
 
 pub fn install_sdk_migration_skill(
@@ -3619,6 +3753,14 @@ fn install_sdk_migration_skill_with_runtime(
         write_skill_file(&command_path, SDK_MIGRATION_COMMAND_MD, force)?;
         command_paths.push(command_path);
     }
+    // Asked for again after `--remove sdk-migration`.
+    set_managed_state_removed(
+        harness,
+        request.scope,
+        runtime_paths,
+        SDK_MIGRATION_SKILL_COMPONENT_ID,
+        false,
+    )?;
 
     Ok(SdkMigrationInstall::Installed {
         skill: InstalledSkill {
@@ -10101,5 +10243,120 @@ codemod-skill-version: 0.1.0
             fs::read_to_string(&config).unwrap(),
             "notify = [\"sh\", \"my-script.sh\"]\n"
         );
+    }
+
+    #[test]
+    fn remove_sdk_migration_deletes_only_unchanged_files() {
+        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+        let (harness, scope) = (Harness::Claude, InstallScope::Project);
+        let request = InstallRequest {
+            scope,
+            force: false,
+            replace_mcp_entry: false,
+            unattended: false,
+        };
+        let SdkMigrationInstall::Installed {
+            skill,
+            command_paths,
+            other_files,
+        } = install_sdk_migration_skill_with_runtime(harness, &request, &runtime_paths).unwrap()
+        else {
+            panic!("sdk-migration should install");
+        };
+        let mut snapshots = snapshots_for(std::slice::from_ref(&skill));
+        for path in &command_paths {
+            snapshots.push(ManagedComponentSnapshot {
+                id: "command:sdk-migration".to_string(),
+                kind: ManagedComponentKind::Command,
+                path: path.clone(),
+                version: None,
+            });
+        }
+        for path in &other_files {
+            snapshots.push(ManagedComponentSnapshot {
+                id: format!(
+                    "sdk-migration-file:{}",
+                    path.file_name().unwrap().to_string_lossy()
+                ),
+                kind: ManagedComponentKind::Skill,
+                path: path.clone(),
+                version: None,
+            });
+        }
+        persist_managed_install_state_with_runtime(harness, scope, &snapshots, &runtime_paths)
+            .unwrap();
+        assert!(!command_paths.is_empty() && !other_files.is_empty());
+        let edited = other_files[0].clone();
+        fs::write(&edited, "my notes\n").unwrap();
+
+        let removal =
+            remove_sdk_migration_skill_with_runtime(harness, scope, &runtime_paths).unwrap();
+        assert!(removal.was_installed);
+        assert_eq!(removal.kept, vec![edited.clone()]);
+        assert_eq!(fs::read_to_string(&edited).unwrap(), "my notes\n");
+        assert!(!skill.path.exists());
+        assert!(command_paths.iter().all(|path| !path.exists()));
+        assert!(removal.removed.contains(&skill.path));
+
+        let state = read_state(harness, scope, &runtime_paths);
+        assert!(!state
+            .components
+            .iter()
+            .any(|component| is_sdk_migration_component(&component.id)));
+        assert_eq!(
+            state.removed,
+            vec![SDK_MIGRATION_SKILL_COMPONENT_ID.to_string()]
+        );
+        // A later state write (any codemod ai run) keeps the removal.
+        persist_managed_install_state_with_runtime(harness, scope, &[], &runtime_paths).unwrap();
+        assert!(managed_state_removed(
+            harness,
+            scope,
+            &runtime_paths,
+            SDK_MIGRATION_SKILL_COMPONENT_ID
+        ));
+
+        // Removing again finds nothing to remove.
+        let again =
+            remove_sdk_migration_skill_with_runtime(harness, scope, &runtime_paths).unwrap();
+        assert!(!again.was_installed && again.removed.is_empty());
+    }
+
+    #[test]
+    fn sdk_migration_asked_for_again_forgets_the_removal() {
+        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+        let (harness, scope) = (Harness::Cursor, InstallScope::Project);
+        let request = InstallRequest {
+            scope,
+            force: false,
+            replace_mcp_entry: false,
+            unattended: false,
+        };
+        let SdkMigrationInstall::Installed { skill, .. } =
+            install_sdk_migration_skill_with_runtime(harness, &request, &runtime_paths).unwrap()
+        else {
+            panic!("sdk-migration should install");
+        };
+        persist_managed_install_state_with_runtime(
+            harness,
+            scope,
+            &snapshots_for(&[skill]),
+            &runtime_paths,
+        )
+        .unwrap();
+        remove_sdk_migration_skill_with_runtime(harness, scope, &runtime_paths).unwrap();
+        assert!(managed_state_removed(
+            harness,
+            scope,
+            &runtime_paths,
+            SDK_MIGRATION_SKILL_COMPONENT_ID
+        ));
+        install_sdk_migration_skill_with_runtime(harness, &request, &runtime_paths).unwrap();
+        assert!(!managed_state_removed(
+            harness,
+            scope,
+            &runtime_paths,
+            SDK_MIGRATION_SKILL_COMPONENT_ID
+        ));
     }
 }

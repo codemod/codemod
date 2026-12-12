@@ -1,14 +1,15 @@
 use crate::commands::harness_adapter::{
     install_next_steps, install_sdk_migration_skill, mcp_config_path, mcp_entry_left_out_by_user,
     mcs_install_files_to_overwrite, persist_managed_install_state, read_managed_install_state,
-    remove_periodic_update_trigger, resolve_adapter, resolve_install_scope,
-    runtime_paths_for_execution, sdk_migration_previously_installed, skill_discovery_guide_paths,
-    skill_discovery_guides_missing_section, upsert_mcs_command_entrypoints_with_runtime,
-    upsert_periodic_update_trigger, upsert_skill_discovery_guides_with_command_status, Harness,
-    HarnessAdapterError, InstallRequest, InstallScope, InstalledSkill, ManagedComponentKind,
-    ManagedComponentSnapshot, OutputFormat, PeriodicUpdatePolicy,
-    PeriodicUpdateTriggerUpsertResult, ResolvedAdapter, SdkMigrationInstall, VerificationCheck,
-    VerificationStatus, CODEMOD_MCP_COMPONENT_ID, CODEMOD_REMOTE_MCP_URL,
+    remove_periodic_update_trigger, remove_sdk_migration_skill, resolve_adapter,
+    resolve_install_scope, runtime_paths_for_execution, sdk_migration_previously_installed,
+    skill_discovery_guide_paths, skill_discovery_guides_missing_section,
+    upsert_mcs_command_entrypoints_with_runtime, upsert_periodic_update_trigger,
+    upsert_skill_discovery_guides_with_command_status, Harness, HarnessAdapterError,
+    InstallRequest, InstallScope, InstalledSkill, ManagedComponentKind, ManagedComponentSnapshot,
+    OutputFormat, PeriodicUpdatePolicy, PeriodicUpdateTriggerUpsertResult, ResolvedAdapter,
+    SdkMigrationInstall, VerificationCheck, VerificationStatus, CODEMOD_MCP_COMPONENT_ID,
+    CODEMOD_REMOTE_MCP_URL,
 };
 use crate::commands::output::{
     exit_adapter_error, format_output_path, prompt_for_overwrite_confirmation, prompt_yes_no,
@@ -104,6 +105,14 @@ struct InstallCommand {
     /// Add the Codemod section to AGENTS.md (CLAUDE.md for Claude Code) without asking
     #[arg(long)]
     agents_md: bool,
+    /// Remove a skill codemod ai added (files you changed since are kept)
+    #[arg(
+        long,
+        value_enum,
+        value_name = "SKILL",
+        conflicts_with = "sdk_migration"
+    )]
+    remove: Option<RemovableSkill>,
     /// Set by the update runner: nobody ran this by hand
     #[arg(long = "update-check", hide = true)]
     update_check: bool,
@@ -171,6 +180,7 @@ impl From<&UpdateCommand> for InstallCommand {
             force: value.force,
             sdk_migration: false,
             agents_md: false,
+            remove: None,
             update_check: false,
             update: true,
             update_policy: value.update_policy,
@@ -180,6 +190,12 @@ impl From<&UpdateCommand> for InstallCommand {
             format: value.format,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, clap::ValueEnum)]
+enum RemovableSkill {
+    /// The opt-in sdk-migration skill
+    SdkMigration,
 }
 
 #[derive(Args, Debug)]
@@ -347,6 +363,14 @@ async fn handle_install_like_action(
     let resolved_adapter = resolve_adapter(install_inputs.harness).unwrap_or_else(|error| {
         exit_adapter_error(error, command.format);
     });
+    if let Some(skill) = command.remove {
+        return handle_remove(
+            skill,
+            &resolved_adapter,
+            install_inputs.scope,
+            command.format,
+        );
+    }
     install_inputs.unattended = is_unattended(command, install_inputs.interactive);
     let ask = install_inputs.interactive && !command.update;
     install_inputs.sdk_migration = command.sdk_migration
@@ -1249,6 +1273,55 @@ fn resolve_install_inputs(
         create_agent_guides: command.agents_md,
         unattended: false,
     })
+}
+
+/// `codemod ai --remove <skill>`: deletes the skill's files that nobody
+/// changed since `codemod ai` wrote them and keeps (and lists) the others.
+fn handle_remove(
+    skill: RemovableSkill,
+    resolved_adapter: &ResolvedAdapter,
+    scope: InstallScope,
+    format: OutputFormat,
+) -> Result<()> {
+    let RemovableSkill::SdkMigration = skill;
+    let removal = remove_sdk_migration_skill(resolved_adapter.harness, scope)
+        .unwrap_or_else(|error| exit_adapter_error(error, format));
+    let paths = |paths: &[PathBuf]| {
+        paths
+            .iter()
+            .map(|path| format_output_path(path))
+            .collect::<Vec<_>>()
+    };
+    if matches!(format, OutputFormat::Json) {
+        println!(
+            "{}",
+            serde_json::json!({
+                "skill": "sdk-migration",
+                "harness": resolved_adapter.harness.as_str(),
+                "scope": scope.as_str(),
+                "was_installed": removal.was_installed,
+                "removed": paths(&removal.removed),
+                "kept": paths(&removal.kept),
+            })
+        );
+        return Ok(());
+    }
+    if !removal.was_installed {
+        println!(
+            "codemod ai didn't install sdk-migration for {} ({} scope), so nothing was removed.",
+            resolved_adapter.harness.display_name(),
+            scope.as_str()
+        );
+        return Ok(());
+    }
+    for path in paths(&removal.removed) {
+        println!("Removed {path}");
+    }
+    for path in paths(&removal.kept) {
+        println!("Kept {path}: it changed since codemod ai wrote it. Delete it yourself if you don't need it.");
+    }
+    println!("sdk-migration is removed. Later runs and the update check won't add it back; `npx codemod ai --sdk-migration` does.");
+    Ok(())
 }
 
 /// Whether nobody ran this by hand. The update runner passes

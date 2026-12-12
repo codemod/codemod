@@ -27,13 +27,13 @@ Manage Master Codemod Skill (MCS) lifecycle for supported harnesses.
 Install the `codemod` skill, add Codemod's hosted MCP server, and install the `/codemod` command where the agent supports it.
 
 ```bash
-npx codemod ai [--harness <claude|goose|opencode|cursor|codex|auto>] [--project|--user] [--force] [--sdk-migration] [--agents-md] [--no-interactive] [--update-policy <manual|notify|auto-safe>] [--update-source <local|registry|URL>] [--require-signed-manifest|--allow-unsigned-manifest] [--format <logs|table|json|yaml>]
+npx codemod ai [--harness <claude|goose|opencode|cursor|codex|auto>] [--project|--user] [--force] [--sdk-migration] [--remove sdk-migration] [--agents-md] [--no-interactive] [--update-policy <manual|notify|auto-safe>] [--update-source <local|registry|URL>] [--require-signed-manifest|--allow-unsigned-manifest] [--format <logs|table|json|yaml>]
 ```
 
 Interactive prompts are enabled by default in TTY sessions. Use `--no-interactive` to skip prompts and use flags/defaults directly.
 
 In an interactive session, install also asks:
-- whether to add the `sdk-migration` skill, for writing codemods for an SDK upgrade (default no). `--sdk-migration` adds it without asking. Once added, later runs keep it up to date. If the agent's skills folder already has an `sdk-migration` skill that `codemod ai` didn't install, it is left as it is.
+- whether to add the `sdk-migration` skill, for writing codemods for an SDK upgrade (default no). `--sdk-migration` adds it without asking. Once added, later runs keep it up to date. If the agent's skills folder already has an `sdk-migration` skill that `codemod ai` didn't install, it is left as it is. To remove it, run `npx codemod ai --remove sdk-migration` with the same `--harness` and `--project` or `--user`: it deletes the skill's files that are unchanged since `codemod ai` wrote them (their recorded fingerprint still matches), keeps and lists the ones you changed, and later runs and the update check don't add it back unless you pass `--sdk-migration`.
 - whether to add a short Codemod section to `AGENTS.md` (`CLAUDE.md` for Claude Code) so the agent finds the skill (default yes). `--agents-md` adds it without asking. Without a yes or the flag, install never creates or edits these files, except to keep a Codemod section it added before up to date.
 - whether to overwrite files that differ from Codemod's versions, listing them. Files that `codemod ai` wrote and nobody changed since are replaced without asking.
 
