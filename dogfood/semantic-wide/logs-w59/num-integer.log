@@ -1,0 +1,67 @@
+# 2026-12-12T13:14:12Z codemod 2.2.2 target=/home/user/wide/targets/num-integer commit=765fd9b3eb9397471d41b9f613e530f6d9d6383f
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/num-integer --param spec=@specs/num-integer.json --no-interactive --allow-dirty --disable-analytics
+Run d613ff10-d5a4-4777-9161-41ed24e04247
+▸ point queries
+Experimental: symbols(lang).references may change in a minor release.
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (3.8s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:281 div_mod_floor","node":"src/lib.rs:281:8 <identifier>","fn":"src/lib.rs:281:5 div_mod_floor","count":2,"ans":["method div_ceil @src/lib.rs:92:5 site=src/lib.rs:93:22 self.div_mod_floor(other)","method div_mod_floor @src/lib.rs:410:1 site=src/lib.rs:411:5 x.div_mod_floor(&y)"],"ms":3116}
+Q {"id":"q10","api":"sources","at":"src/roots.rs:181 xn","node":"src/roots.rs:181:15 <identifier>","ans":["variable/read name=xn src/roots.rs:176:13 xn"],"ms":1}
+Q {"id":"q2","api":"callers","at":"src/lib.rs:124 lcm","node":"src/lib.rs:124:8 <identifier>","fn":"src/lib.rs:124:5 lcm","count":12,"ans":["type gcd_lcm @src/lib.rs:140:5 site=src/lib.rs:141:27 self.lcm(other)","type extended_gcd_lcm @src/lib.rs:198:5 site=src/lib.rs:202:36 self.lcm(other)","type lcm @src/lib.rs:427:1 site=src/lib.rs:428:5 x.lcm(&y)","type test_lcm_overflow @src/lib.rs:1186:1 site=src/lib.rs:1205:5 check","type test_lcm_overflow @src/lib.rs:1186:1 site=src/lib.rs:1207:5 check","type test_lcm_overflow @src/lib.rs:1186:1 site=src/lib.rs:1208:5 check","type test_lcm_overflow @src/lib.rs:1186:1 site=src/lib.rs:1209:5 check","type test_lcm_overflow @src/lib.rs:1186:1 site=src/lib.rs:1210:5 check","type test_lcm_overflow @src/lib.rs:1186:1 site=src/lib.rs:1211:5 check","type test_lcm_overflow @src/lib.rs:1186:1 site=src/lib.rs:1212:5 check","type test_lcm_overflow @src/lib.rs:1186:1 site=src/lib.rs:1213:5 check","type test_lcm_overflow @src/lib.rs:1186:1 site=src/lib.rs:1214:5 check"],"ms":3}
+Q {"id":"q3","api":"callees","at":"src/lib.rs:140 gcd_lcm","node":"src/lib.rs:140:8 <identifier>","fn":"src/lib.rs:140:5 gcd_lcm","count":0,"ans":[],"ms":1}
+Q {"id":"q4","api":"def","at":"src/lib.rs:401 div_floor","node":"src/lib.rs:401:7 <field_identifier>","ans":["src/lib.rs:50:8 kind=local name=src/lib.rs:50:8 div_floor export=null | div_floor"],"ms":3}
+Q {"id":"q5","api":"refs","at":"src/average.rs:5 Average","node":"src/average.rs:5:11 <type_identifier>","count":4,"ans":["src/average.rs:45:9 Average","src/average.rs:70:25 Average","src/average.rs:76:24 Average","src/lib.rs:30:25 Average"],"ms":2574}
+Q {"id":"q6","api":"callers","at":"src/average.rs:42 average_floor","node":"src/average.rs:42:8 <identifier>","fn":"src/average.rs:42:5 average_floor","count":1,"ans":["type average_floor @src/average.rs:70:1 site=src/average.rs:71:5 x.average_floor(&y)"],"ms":547}
+Q {"id":"q7","api":"callers","at":"src/roots.rs:189 bits","node":"src/roots.rs:189:4 <identifier>","fn":"src/roots.rs:189:1 bits","count":1,"ans":["direct log2 @src/roots.rs:194:1 site=src/roots.rs:196:5 bits::<T>()"],"ms":3120}
+Q {"id":"q8","api":"def","at":"src/average.rs:71 average_floor","node":"src/average.rs:71:7 <field_identifier>","ans":["src/average.rs:42:8 kind=local name=src/average.rs:42:8 average_floor export=null | average_floor"],"ms":1}
+Q {"id":"q9","api":"sources","at":"src/lib.rs:95 q","node":"src/lib.rs:95:13 <identifier>","ans":["variable/read name=q src/lib.rs:93:14 q"],"ms":2}
+▸ entry points
+✓ entry points (0.1s)
+ENTRY {"size":44,"byKind":{"export":39,"trait-impl":1,"test":4},"ms":80}
+E src/average.rs:23 average_ceil export:num_integer::Average::average_ceil
+E src/average.rs:42 average_floor export:num_integer::Average::average_floor
+E src/average.rs:70 average_floor export:num_integer::average_floor
+E src/average.rs:76 average_ceil export:num_integer::average_ceil
+E src/lib.rs:50 div_floor export:num_integer::Integer::div_floor
+E src/lib.rs:74 mod_floor export:num_integer::Integer::mod_floor
+E src/lib.rs:92 div_ceil export:num_integer::Integer::div_ceil
+E src/lib.rs:112 gcd export:num_integer::Integer::gcd
+E src/lib.rs:124 lcm export:num_integer::Integer::lcm
+E src/lib.rs:140 gcd_lcm export:num_integer::Integer::gcd_lcm
+E src/lib.rs:161 extended_gcd export:num_integer::Integer::extended_gcd
+E src/lib.rs:198 extended_gcd_lcm export:num_integer::Integer::extended_gcd_lcm
+E src/lib.rs:208 divides export:num_integer::Integer::divides
+E src/lib.rs:221 is_multiple_of export:num_integer::Integer::is_multiple_of
+E src/lib.rs:232 is_even export:num_integer::Integer::is_even
+E src/lib.rs:243 is_odd export:num_integer::Integer::is_odd
+E src/lib.rs:262 div_rem export:num_integer::Integer::div_rem
+E src/lib.rs:281 div_mod_floor export:num_integer::Integer::div_mod_floor
+E src/lib.rs:305 next_multiple_of export:num_integer::Integer::next_multiple_of
+E src/lib.rs:338 prev_multiple_of export:num_integer::Integer::prev_multiple_of
+E src/lib.rs:355 dec export:num_integer::Integer::dec
+E src/lib.rs:372 inc export:num_integer::Integer::inc
+E src/lib.rs:395 div_rem export:num_integer::div_rem
+E src/lib.rs:400 div_floor export:num_integer::div_floor
+E src/lib.rs:405 mod_floor export:num_integer::mod_floor
+E src/lib.rs:410 div_mod_floor export:num_integer::div_mod_floor
+E src/lib.rs:415 div_ceil export:num_integer::div_ceil
+E src/lib.rs:422 gcd export:num_integer::gcd
+E src/lib.rs:427 lcm export:num_integer::lcm
+E src/lib.rs:434 gcd_lcm export:num_integer::gcd_lcm
+E src/lib.rs:1090 new export:num_integer::IterBinomial::new
+E src/lib.rs:1105 next trait-impl:Iterator::next for IterBinomial
+E src/lib.rs:1150 binomial export:num_integer::binomial
+E src/lib.rs:1172 multinomial export:num_integer::multinomial
+E src/lib.rs:1186 test_lcm_overflow test:num_integer::test_lcm_overflow
+E src/lib.rs:1218 test_iter_binomial test:num_integer::test_iter_binomial
+E src/lib.rs:1261 test_binomial test:num_integer::test_binomial
+E src/lib.rs:1317 test_multinomial test:num_integer::test_multinomial
+E src/roots.rs:53 nth_root export:num_integer::Roots::nth_root
+E src/roots.rs:80 sqrt export:num_integer::Roots::sqrt
+E src/roots.rs:106 cbrt export:num_integer::Roots::cbrt
+E src/roots.rs:114 sqrt export:num_integer::sqrt
+E src/roots.rs:121 cbrt export:num_integer::cbrt
+E src/roots.rs:128 nth_root export:num_integer::nth_root
+TIMING {"queriesMs":3777,"entryMs":88,"totalMs":3865}
+Done
+# WALL 3.894849582 s  EXIT 0

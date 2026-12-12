@@ -4,10 +4,10 @@ Binary: **06c07e503** (`dev/2.2.2-integration`, still the tip). Logs in `logs-w5
 (one fixture). Specs in `specs/{mri,dequal,fast-equals,funcy,python-json-pointer,itoa}.json` and
 `specs/fx-py-killed-defs.json`.
 
-**Result: 37 right of 60**, with one new Python finding (P60): inside an `if` or `else` branch, a reassignment
+**Result: 37 right of 60**, with no new finding (first reported here as a new P36; it is P36 from wave 16, seen again and wider): inside an `if` or `else` branch, a reassignment
 does not replace the value the variable had before, so `sources` lists both, even for a read right after the
 reassignment in the same branch. All 23 misses are `sources` answers: T7 fourteen times, R8 three times, the P2
-loop case four times and P60 twice. 6 of the 29 `sources` questions are right. The 31 `callers`, `callees` and
+loop case four times and P36 twice. 6 of the 29 `sources` questions are right. The 31 `callers`, `callees` and
 `def` answers are all right.
 
 | Repo | Lang | Commit | Right | Wrong | Wall |
@@ -15,13 +15,16 @@ loop case four times and P60 twice. 6 of the 29 `sources` questions are right. T
 | mri (lukeed) | js | 62b9ce4 | 5/10 | q5-q9 T7 | 0.1s |
 | dequal (lukeed) | js | 37c21f6 | 5/10 | q5-q8, q10 T7 | 0.1s |
 | fast-equals | ts | 85e3598 | 6/10 | q5-q8 T7 | 0.1s |
-| funcy | py | 5c7f525 | 7/10 | q5, q7 P2 loop; q8 **P60** | 0.2s |
-| python-json-pointer | py | 72e81d8 | 7/10 | q6, q7 P2 loop; q9 **P60** | 0.1s |
+| funcy | py | 5c7f525 | 7/10 | q5, q7 P2 loop; q8 **P36** | 0.2s |
+| python-json-pointer | py | 72e81d8 | 7/10 | q6, q7 P2 loop; q9 **P36** | 0.1s |
 | itoa (dtolnay) | rust | 9339ca9 | 7/10 | q5-q7 R8 | 29s |
 
 ## New findings
 
-- **P60 medium. Python `sources`: a reassignment inside an `if`/`else` branch does not replace the earlier value.**
+None. Corrected in wave 59: the case below was first reported as a new finding P36, but it is P36
+(wave 16, already wider in wave 17).
+
+- **P36 again, wider. Python `sources`: a reassignment inside an `if`/`else` branch does not replace the earlier value.**
   funcy seqs.py `distinct`: the `else:` branch runs `key = make_func(key)` (:250) and then, in a loop,
   `k = key(item)` (:252). `sources` of `key` at :252 gives :250 and also the parameter (:240), which :250 has
   already replaced. python-json-pointer jsonpointer.py `set`: `sources` of `part` at :240 gives :236 and :238
@@ -50,7 +53,7 @@ loop case four times and P60 twice. 6 of the 29 `sources` questions are right. T
   code is right: `key = str(key)` then a loop over `print(key)` gives only the assignment (q5), and `x = 0`, a
   loop that sets `x`, then `x = 2` gives only `x = 2` (q4). So only assignments inside a branch fail to replace
   earlier ones. P32 (an `if/else` that overwrites on every path still lets the older value through) is probably
-  the same cause seen from after the branch; P60 is worse because the wrong value shows up inside the branch too,
+  the same cause seen from after the branch; this case is worse because the wrong value shows up inside the branch too,
   right after the reassignment.
 
 ## Known findings seen again

@@ -1,0 +1,25 @@
+# 2026-12-12T13:14:16Z codemod 2.2.2 target=/home/user/wide/targets/htmlparser2 commit=133f4c6e6b9a6e7a8b7881da7fd23cbf4a09bad4
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/htmlparser2 --param spec=@specs/htmlparser2.json --no-interactive --allow-dirty --disable-analytics
+Run e0599c2f-8921-4660-bd3e-4d4f0fc53fc6
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"src/Tokenizer.ts:129 ontext","node":"src/Tokenizer.ts:129:5 <property_identifier>","error":"no enclosing function","ms":1}
+Q {"id":"q10","api":"sources","at":"src/Parser.ts:539 data","node":"src/Parser.ts:539:27 <identifier>","ans":["variable/read name=data src/Parser.ts:537:15 data"],"ms":1}
+Q {"id":"q2","api":"callers","at":"src/Parser.ts:536 ontext","node":"src/Parser.ts:536:5 <property_identifier>","fn":"src/Parser.ts:536:5 ontext","count":0,"ans":[],"ms":16}
+Q {"id":"q3","api":"callers","at":"src/Parser.ts:501 getSlice","node":"src/Parser.ts:501:13 <property_identifier>","fn":"src/Parser.ts:501:5 getSlice","count":9,"ans":["method readTagName @src/Parser.ts:339:5 site=src/Parser.ts:341:15 this.getSlice(start, endIndex)","method readTagName @src/Parser.ts:339:5 site=src/Parser.ts:342:15 this.getSlice(start, endIndex)","method ontext @src/Parser.ts:536:5 site=src/Parser.ts:537:22 this.getSlice(start, endIndex)","method onattribname @src/Parser.ts:671:5 site=src/Parser.ts:673:22 this.getSlice(start, endIndex)","method onattribdata @src/Parser.ts:685:5 site=src/Parser.ts:686:29 this.getSlice(start, endIndex)","method ondeclaration @src/Parser.ts:737:5 site=src/Parser.ts:739:23 this.getSlice(start, endIndex)","method onprocessinginstruction @src/Parser.ts:763:5 site=src/Parser.ts:765:23 this.getSlice(start, endIndex)","method oncomment @src/Parser.ts:782:5 site=src/Parser.ts:785:30 this.getSlice(start, endIndex - offset)","method oncdata @src/Parser.ts:798:5 site=src/Parser.ts:800:23 this.getSlice(start, endIndex - offset)"],"ms":1}
+Q {"id":"q4","api":"callers","at":"src/Parser.ts:381 emitOpenTag","node":"src/Parser.ts:381:13 <property_identifier>","fn":"src/Parser.ts:381:5 emitOpenTag","count":2,"ans":["method onopentagname @src/Parser.ts:596:5 site=src/Parser.ts:598:9 this.emitOpenTag(this.readTagName(start, endIndex))","method onclosetag @src/Parser.ts:618:5 site=src/Parser.ts:635:17 this.emitOpenTag(\"p\")"],"ms":1}
+Q {"id":"q5","api":"callees","at":"src/Parser.ts:618 onclosetag","node":"src/Parser.ts:618:5 <property_identifier>","fn":"src/Parser.ts:618:5 onclosetag","count":6,"ans":["method readTagName @src/Parser.ts:339:5 site=src/Parser.ts:620:22 this.readTagName(start, endIndex)","method isVoidElement @src/Parser.ts:587:5 site=src/Parser.ts:622:14 this.isVoidElement(name)","method popElement @src/Parser.ts:459:5 site=src/Parser.ts:630:21 this.popElement(true)","method popElement @src/Parser.ts:459:5 site=src/Parser.ts:632:52 this.popElement(false)","method emitOpenTag @src/Parser.ts:381:5 site=src/Parser.ts:635:17 this.emitOpenTag(\"p\")","method closeCurrentTag @src/Parser.ts:480:5 site=src/Parser.ts:636:17 this.closeCurrentTag(true)"],"ms":1}
+Q {"id":"q6","api":"def","at":"src/Tokenizer.ts:244 ontext","node":"src/Tokenizer.ts:244:26 <property_identifier>","ans":[],"ms":4}
+Q {"id":"q7","api":"callers","at":"src/Tokenizer.ts:917 parse","node":"src/Tokenizer.ts:917:13 <property_identifier>","fn":"src/Tokenizer.ts:917:5 parse","count":2,"ans":["method write @src/Tokenizer.ts:1192:5 site=src/Tokenizer.ts:1195:9 this.parse()","method resume @src/Tokenizer.ts:1206:5 site=src/Tokenizer.ts:1209:13 this.parse()"],"ms":9}
+Q {"id":"q8","api":"callers","at":"src/Tokenizer.ts:126 onopentagname","node":"src/Tokenizer.ts:126:5 <property_identifier>","error":"no enclosing function","ms":1}
+Q {"id":"q9","api":"sources","at":"src/Parser.ts:622 name","node":"src/Parser.ts:622:33 <identifier>","ans":["variable/read name=name src/Parser.ts:620:15 name"],"ms":1}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":3,"byKind":{"export":3},"ms":8}
+E src/index.ts:32 parseDocument export:htmlparser2#parseDocument
+E src/index.ts:44 createDocumentStream export:htmlparser2#createDocumentStream
+E src/index.ts:79 parseFeed export:htmlparser2#parseFeed
+TIMING {"queriesMs":56,"entryMs":14,"totalMs":70}
+Done
+# WALL .086272420 s  EXIT 0

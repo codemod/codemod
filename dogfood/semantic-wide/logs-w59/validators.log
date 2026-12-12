@@ -1,0 +1,13 @@
+# 2026-12-12T13:14:12Z codemod 2.2.2 target=/home/user/wide/targets/validators commit=22786cc6e7283a0fa452c179797e447f798db9f0
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/validators --param spec=@specs/validators.json --no-interactive --allow-dirty --disable-analytics
+Run c3bb86b2-cade-46d8-bf3e-5c9f6f7d28a7
+▸ point queries
+✓ point queries (0.0s)
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":2,"byKind":{"main":2},"ms":25}
+E package/export/__main__.py:133 _generate_documentation main:python -m export
+E package/export/__main__.py:161 package main:python -m export
+TIMING {"queriesMs":60,"entryMs":32,"totalMs":92}
+Done
+# WALL .126907016 s  EXIT 0

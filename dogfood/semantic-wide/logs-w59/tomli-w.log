@@ -1,0 +1,12 @@
+# 2026-12-12T13:14:16Z codemod 2.2.2 target=/home/user/wide/targets/tomli-w commit=1210bb6f5708a4dc084cc3deb4a3a3e3939f4d6d
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/tomli-w --param spec=@specs/tomli-w.json --no-interactive --allow-dirty --disable-analytics
+Run ac414509-afd7-4172-a572-76f9f9f0c255
+▸ point queries
+✓ point queries (0.0s)
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":1,"byKind":{"main":1},"ms":4}
+E benchmark/run.py:46 run main:python benchmark/run.py
+TIMING {"queriesMs":31,"entryMs":9,"totalMs":40}
+Done
+# WALL .055494750 s  EXIT 0

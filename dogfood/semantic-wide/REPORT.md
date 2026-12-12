@@ -1,16 +1,47 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
+## Final summary (Dec 12, after wave 59; the dogfood stops here)
+
+**Totals.** 59 waves, about 380 repos (Python, JS/TS, Rust), 3,800 hand-checked answers. Taking each wave on the
+newest build it ran on, **3,290 are right (87%)**. Waves 21 to 59 all ran on the current tip **06c07e503**:
+**2,069 right of 2,340 (88%)**, 271 wrong. Every older wave that was rerun on 666ca9d44 and 06c07e503 gave the same
+answers, so nothing regressed along the way.
+
+**Open findings ranked by wrong answers in waves 21-59 (06c07e503).** Counts come from the per-wave tables; each
+finding has its repro in its wave section.
+
+| Rank | ID | What goes wrong | Wrong answers |
+|---|---|---|---|
+| 1 | T7 | JS/TS `sources` drops a reassignment (`x = ...`, `+=`, `++`, a parameter reassigned, an assignment in a condition) | 88 |
+| 2 | T32 | JS methods written as `X.prototype.m = function` have no call edges through `this` or an instance | 30 |
+| 3 | R8 | Rust `sources` drops reassignments | 15 |
+| 4 | P2 | Python `sources` drops a reassignment in a loop, `try` or branch (P2 loop case 9, other 3) | 12 |
+| 5 | T31 | JS `def` stops at a CommonJS `require` instead of the required file | 12 |
+| 6 | P21 | Python `callers` misses calls through `from .m import *` and `from . import m; m.g()` | 10 |
+| 7 | T33 | TS constructor parameter property's type isn't used for calls through it | 6 |
+| 8 | P51 | Python subscripted annotation like `Registry[D]` isn't read as `Registry` | 6 |
+| 9 | P57 | Python files under a folder named `build/` or `dist/` are left out of `callers` | 6 |
+| 10 | P11, P30, P49, P50 | instance made with `pkg.App()`; `+=` ignored; `__init__.py` importing its own submodule; calls through the instance's own class | 5 each |
+
+The other 30 IDs cost 1 to 4 answers each. Reassignments are the one big theme: T7, R8, P2 and P30 together are
+120 of the 271 wrong answers (44%). The call graph's biggest
+gap is old-style JavaScript (T32 and T31, 42 answers).
+
+Correction: the wave 57 finding first called P60 is P36 (wave 16, wider in wave 17), seen again. There is no P60.
+
 > **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more), wave 6 (8 more),
-> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more), wave 35 (6 more), wave 36 (6 more), wave 37 (6 more), wave 38 (6 more), wave 39 (6 more), wave 40 (6 more), wave 41 (6 more), wave 42 (6 more), wave 43 (6 more), wave 44 (6 more), wave 45 (6 more), wave 46 (6 more), wave 47 (6 more), wave 48 (6 more), wave 49 (6 more), wave 50 (6 more), wave 51 (6 more), wave 52 (6 more), wave 53 (6 more), wave 54 (6 more), wave 55 (6 more), wave 56 (6 more), wave 57 (6 more), wave 58 (6 more)
+> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more), wave 35 (6 more), wave 36 (6 more), wave 37 (6 more), wave 38 (6 more), wave 39 (6 more), wave 40 (6 more), wave 41 (6 more), wave 42 (6 more), wave 43 (6 more), wave 44 (6 more), wave 45 (6 more), wave 46 (6 more), wave 47 (6 more), wave 48 (6 more), wave 49 (6 more), wave 50 (6 more), wave 51 (6 more), wave 52 (6 more), wave 53 (6 more), wave 54 (6 more), wave 55 (6 more), wave 56 (6 more), wave 57 (6 more), wave 58 (6 more), wave 59 (6 more)
 > and reruns on newer builds are appended at the end.
 > Wave 19 (6 more, on 666ca9d44) is **40 right of 60**, with 4 new Python findings (P38: a nested `def` is not a source of its name; P39: `def` of a function redefined under `if` answers only the first; P40 low; P41: a `-stubs` package sends `def` to an optional C-extension import) and PF6 (memchr runs out of memory on 24b7326 and takes 325s on 666ca9d44). The other misses are P2, T7, T9 and R8.
 > Wave 20 (6 more, on 666ca9d44 and 06c07e503) is **50 right of 60**, with 3 new findings (P42: Python `def` of `self.<member>` is empty unless the member is called, so properties, class attributes and passed methods give `[]`; P43: Python `sources` of `self.<attr>` stops at `self`; T30: JavaScript ignores JSDoc types even with `checkJs`). The other misses are P11, T7 and R2.
 > Wave 21 (6 more, on 06c07e503) is **58 right of 60** with no new findings; the misses are P31 and T7. It also records cases that work and had no fixture (package.json `imports` maps, `fn.call(this)`, TS overloads, Rust UFCS and `#[cfg]` re-exports).
 > Wave 22 (6 harder repos, on 06c07e503) is **45 right of 60**, with 4 new findings (T31: JavaScript `def` stops at a CommonJS `require`; T32: JavaScript methods assigned as `X.prototype.m = function` or `obj.m = function` have no call edges through `this` or an instance, so express scores 1 of 10; T33: calls through a TypeScript constructor parameter property don't use its type; R23 low: Rust `callees` through a generic bound skips the trait method) and P21 wider (a plain module's `from mod import *`). The other misses are P11 and T7.
 > Wave 23 (6 more, on 06c07e503) is **51 right of 60**, with 1 new finding (P44: Python `callers`/`callees` ignore a receiver typed by a TypeVar bound, though `def` uses it). T32 is wider (`this` has no type in any object-literal method, TypeScript too, so koa scores 4 of 10), and T33 is narrower (only calls through a parameter property are lost). The other misses are T31, T7, P2 and P19.
+> Wave 59 (6 more, on 06c07e503, the last wave) is **44 right of 60** with no new finding: validators, num-integer, htmlparser2, tomli-w, python-statemachine and avvio. The misses are T32 x5 (avvio's prototype methods), T33 x4 (htmlparser2 calls through an interface-typed constructor field), T7 x2, the P2 loop case x2, T31, R23 and R8. Decorators, metaclass `cls.` calls and Rust trait methods all worked. Also corrected: wave 57's "P60" is P36 seen again, not a new finding. See `wave59.md`.
+
 > Wave 58 (6 more, on 06c07e503) is **43 right of 60**: klona, mime-types, cRonstrue, wcwidth, python-ftfy and rust-ini. No new finding. All 17 misses are `sources` answers (T7 11, R8 2, P30 2, P35 and the P2 loop case once each); a fixture shows P35 also covers a variable captured by a `lambda`. See `wave58.md`.
 
-> Wave 57 (6 more, on 06c07e503) is **37 right of 60**: mri, dequal, fast-equals, funcy, python-json-pointer and itoa, with one new Python finding: P60 (inside an `if`/`else` branch, a reassignment doesn't replace the earlier value, so `sources` lists both, even right after the reassignment; fixture `fixtures/py-killed-defs`). All 23 misses are `sources` answers (T7 14, R8 3, the P2 loop case 4, P60 2); the 31 `callers`, `callees` and `def` answers are right. See `wave57.md`.
+> Wave 57 (6 more, on 06c07e503) is **37 right of 60**: mri, dequal, fast-equals, funcy, python-json-pointer and itoa, with no new finding; P36 again and wider (corrected in wave 59, first reported as a new P60: inside an `if`/`else` branch, a reassignment doesn't replace the earlier value, so `sources` lists both, even right after the reassignment; fixture `fixtures/py-killed-defs`). All 23 misses are `sources` answers (T7 14, R8 3, the P2 loop case 4, P36 2); the 31 `callers`, `callees` and `def` answers are right. See `wave57.md`.
 
 > Wave 56 (6 more, on 06c07e503) is **46 right of 60**: vary, range-parser, rc9, python-multipart, cachecontrol and termcolor. No new finding. All 14 misses are `sources` answers (T7 10, P59 2, P30 and the P2 loop case once each); a fixture shows the loop case also covers nested loops and tuple targets. See `wave56.md`.
 
@@ -4961,10 +4992,10 @@ Binary: **06c07e503** (`dev/2.2.2-integration`, still the tip). Logs in `logs-w5
 (one fixture). Specs in `specs/{mri,dequal,fast-equals,funcy,python-json-pointer,itoa}.json` and
 `specs/fx-py-killed-defs.json`.
 
-**Result: 37 right of 60**, with one new Python finding (P60): inside an `if` or `else` branch, a reassignment
+**Result: 37 right of 60**, with no new finding (first reported here as a new P36; it is P36 from wave 16, seen again and wider): inside an `if` or `else` branch, a reassignment
 does not replace the value the variable had before, so `sources` lists both, even for a read right after the
 reassignment in the same branch. All 23 misses are `sources` answers: T7 fourteen times, R8 three times, the P2
-loop case four times and P60 twice. 6 of the 29 `sources` questions are right. The 31 `callers`, `callees` and
+loop case four times and P36 twice. 6 of the 29 `sources` questions are right. The 31 `callers`, `callees` and
 `def` answers are all right.
 
 | Repo | Lang | Commit | Right | Wrong | Wall |
@@ -4972,13 +5003,16 @@ loop case four times and P60 twice. 6 of the 29 `sources` questions are right. T
 | mri (lukeed) | js | 62b9ce4 | 5/10 | q5-q9 T7 | 0.1s |
 | dequal (lukeed) | js | 37c21f6 | 5/10 | q5-q8, q10 T7 | 0.1s |
 | fast-equals | ts | 85e3598 | 6/10 | q5-q8 T7 | 0.1s |
-| funcy | py | 5c7f525 | 7/10 | q5, q7 P2 loop; q8 **P60** | 0.2s |
-| python-json-pointer | py | 72e81d8 | 7/10 | q6, q7 P2 loop; q9 **P60** | 0.1s |
+| funcy | py | 5c7f525 | 7/10 | q5, q7 P2 loop; q8 **P36** | 0.2s |
+| python-json-pointer | py | 72e81d8 | 7/10 | q6, q7 P2 loop; q9 **P36** | 0.1s |
 | itoa (dtolnay) | rust | 9339ca9 | 7/10 | q5-q7 R8 | 29s |
 
 ## New findings
 
-- **P60 medium. Python `sources`: a reassignment inside an `if`/`else` branch does not replace the earlier value.**
+None. Corrected in wave 59: the case below was first reported as a new finding P36, but it is P36
+(wave 16, already wider in wave 17).
+
+- **P36 again, wider. Python `sources`: a reassignment inside an `if`/`else` branch does not replace the earlier value.**
   funcy seqs.py `distinct`: the `else:` branch runs `key = make_func(key)` (:250) and then, in a loop,
   `k = key(item)` (:252). `sources` of `key` at :252 gives :250 and also the parameter (:240), which :250 has
   already replaced. python-json-pointer jsonpointer.py `set`: `sources` of `part` at :240 gives :236 and :238
@@ -5007,7 +5041,7 @@ loop case four times and P60 twice. 6 of the 29 `sources` questions are right. T
   code is right: `key = str(key)` then a loop over `print(key)` gives only the assignment (q5), and `x = 0`, a
   loop that sets `x`, then `x = 2` gives only `x = 2` (q4). So only assignments inside a branch fail to replace
   earlier ones. P32 (an `if/else` that overwrites on every path still lets the older value through) is probably
-  the same cause seen from after the branch; P60 is worse because the wrong value shows up inside the branch too,
+  the same cause seen from after the branch; this case is worse because the wrong value shows up inside the branch too,
   right after the reassignment.
 
 ## Known findings seen again
@@ -5125,3 +5159,76 @@ None. wcwidth q3 looked new, but a fixture shows it is P35 (below).
 - python-ftfy q4: `config` at :358 gives :342 and :357. Here the loop assignment sits in an `if` inside the loop,
   and it is kept, unlike the P2 loop case.
 - wcwidth q9: all five `_clamp_ambiguous_width` calls across four modules.
+
+# Fifty-ninth wave: 6 more repos on 06c07e503
+
+Binary: **06c07e503** (`dev/2.2.2-integration`, still the tip). Logs in `logs-w59/` (all six repos) and
+`logs-w59b/` (validators and tomli-w asked again with the right file paths, htmlparser2 with q1 and q8 asked as
+`refs`). Specs in `specs/{validators,num-integer,htmlparser2,tomli-w,python-statemachine,avvio}.json`. This is the
+last wave: the dogfood stops here.
+
+**Result: 44 right of 60.** No new finding. Per the new plan, only 2 questions per repo ask `sources`; the rest
+ask `callers`, `callees`, `def` and `refs` on new shapes: decorators, metaclass `cls.` calls, CommonJS prototype
+methods, a TypeScript class reached through an interface-typed constructor field, and Rust trait default methods.
+The misses are T32 five times, T33 four times, T7 twice, T31 once, R23 once, R8 once and the P2 loop case twice.
+
+| Repo | Lang | Commit | Right | Wrong | Wall |
+|---|---|---|---|---|---|
+| validators | py | 22786cc | 10/10 | none | 0.2s |
+| num-integer | rust | 765fd9b | 8/10 | q3 R23; q10 R8 | 3.9s |
+| htmlparser2 | ts | 133f4c6 | 6/10 | q1, q2, q6, q8 T33 | 0.1s |
+| tomli-w | py | 1210bb6 | 9/10 | q10 P2 loop | 0.1s |
+| python-statemachine | py | ec5d817 | 9/10 | q9 P2 loop | 0.5s |
+| avvio | js | 974de71 | 2/10 | q1-q4, q6 T32; q7 T31; q9, q10 T7 | 0.1s |
+
+## New findings
+
+None.
+
+## Known findings seen again
+
+- **T32** (JavaScript `X.prototype.m = function` methods have no call edges through `this`), 5 times, in avvio
+  index.js: `callers` of `Boot.prototype._addPlugin` (:177), `_loadPlugin` (:411) and `_trackPluginLoading` (:382)
+  are all 0 (expected `this._addPlugin(...)` at :154 and :294, `this._loadPlugin(...)` at :100 and :419,
+  `this._trackPluginLoading(...)` at :98 and :201). `callers` of `TimeTree.prototype.start` finds the 49 test calls
+  on `tree = new TimeTree()` but misses the one real call, `this.pluginTree.start(...)` (index.js:385). `callees`
+  of `_addPlugin` finds `validatePlugin`, `isBundledOrTypescriptPlugin`, `new Plugin(...)` and `enqueue`, and misses
+  `this._trackPluginLoading(plugin)` (:201).
+- **T33** (a TypeScript constructor parameter property's type is not used for calls through it), 4 times, in
+  htmlparser2: `Tokenizer` takes `private readonly cbs: Callbacks` (src/Tokenizer.ts:227) and calls
+  `this.cbs.ontext(...)`; `Parser implements Callbacks`. `callers` of `Parser.ontext` (src/Parser.ts:536) is 0,
+  `def` of `this.cbs.ontext` at Tokenizer.ts:244 is empty, and `refs` of the interface members `ontext` (:129) and
+  `onopentagname` (:126) are empty (not even the declaration). Calls between `Parser` methods through `this` are
+  all right (q3-q5, 17 sites).
+- **T7** (JS/TS `sources` drops a reassignment), twice, in avvio `_addPlugin`: `pluginFn` at :181 gives the
+  parameter and misses `pluginFn = pluginFn.default` (:179); `timeout` at :200 gives :191 and misses :197.
+- **T31** (JavaScript `def` stops at a CommonJS `require`): avvio `def` of `validatePlugin` at index.js:181 answers
+  the destructured `const { validatePlugin } = require('./lib/validate-plugin')` (:21), not lib/validate-plugin.js:11.
+- **R23** (Rust `callees` through a generic bound skips the trait method): num-integer `callees` of the `Integer`
+  trait's default method `gcd_lcm` (src/lib.rs:140), whose body is `(self.gcd(other), self.lcm(other))`, is empty.
+  The other direction works: `callers` of `lcm` lists the call at :141 inside `gcd_lcm`.
+- **R8** (Rust `sources` drops reassignments): num-integer src/roots.rs `sources` of `xn` at :181 gives :176 and
+  misses `xn = f(x)` in both loops (:179 and :183).
+- **P2 loop case**, twice: tomli-w `gen_table_chunks`: `yielded` at :91 gives :70, :82 and :86 and misses
+  `yielded = True` (:94) from an earlier pass of the same loop. python-statemachine factory.py: `owners` at :192
+  gives the `for` target (:184) and misses `owners = [...]` (:186), which always replaces it before the read.
+
+## Notes on judging
+
+- validators and tomli-w first gave no answers at all: their code is under `src/`, and my spec gave the file as
+  `validators/card.py`. With `src/validators/card.py` (logs-w59b) every question answers. That was my mistake, not
+  the tool's.
+- htmlparser2 q1 and q8 were first asked as `callers` of an interface method signature; the probe can't pick a
+  signature as a function, so I asked `refs` instead.
+- num-integer `callers` of `lcm` also lists 9 calls in a test helper; they are real calls, so the answer counts as
+  right.
+
+## Cases that worked
+
+- Python decorators: `callers` of `validator` lists all 54 `@validator` sites across the package, and `callers`
+  of `card_number` includes the decorator site and the 8 card-type wrappers.
+- Python metaclass methods: every `cls.add_state(...)`, `cls.add_event(...)` and `cls._check_*()` call inside
+  `StateMachineMetaclass` is found (q1-q6, q10), and `refs` of the metaclass finds all 7 uses across 4 files.
+- Rust traits: `def` through a trait method call and `refs` of the `Average` trait across two files are right.
+- tomli-w: every `callers`, `callees` and `def` answer is right, including 30 `tomli_w.dumps(...)` calls through
+  the package import.
