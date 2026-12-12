@@ -1,13 +1,15 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
 > **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more), wave 6 (8 more),
-> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more)
+> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more)
 > and reruns on newer builds are appended at the end.
 > Wave 19 (6 more, on 666ca9d44) is **40 right of 60**, with 4 new Python findings (P38: a nested `def` is not a source of its name; P39: `def` of a function redefined under `if` answers only the first; P40 low; P41: a `-stubs` package sends `def` to an optional C-extension import) and PF6 (memchr runs out of memory on 24b7326 and takes 325s on 666ca9d44). The other misses are P2, T7, T9 and R8.
 > Wave 20 (6 more, on 666ca9d44 and 06c07e503) is **50 right of 60**, with 3 new findings (P42: Python `def` of `self.<member>` is empty unless the member is called, so properties, class attributes and passed methods give `[]`; P43: Python `sources` of `self.<attr>` stops at `self`; T30: JavaScript ignores JSDoc types even with `checkJs`). The other misses are P11, T7 and R2.
 > Wave 21 (6 more, on 06c07e503) is **58 right of 60** with no new findings; the misses are P31 and T7. It also records cases that work and had no fixture (package.json `imports` maps, `fn.call(this)`, TS overloads, Rust UFCS and `#[cfg]` re-exports).
 > Wave 22 (6 harder repos, on 06c07e503) is **45 right of 60**, with 4 new findings (T31: JavaScript `def` stops at a CommonJS `require`; T32: JavaScript methods assigned as `X.prototype.m = function` or `obj.m = function` have no call edges through `this` or an instance, so express scores 1 of 10; T33: calls through a TypeScript constructor parameter property don't use its type; R23 low: Rust `callees` through a generic bound skips the trait method) and P21 wider (a plain module's `from mod import *`). The other misses are P11 and T7.
 > Wave 23 (6 more, on 06c07e503) is **51 right of 60**, with 1 new finding (P44: Python `callers`/`callees` ignore a receiver typed by a TypeVar bound, though `def` uses it). T32 is wider (`this` has no type in any object-literal method, TypeScript too, so koa scores 4 of 10), and T33 is narrower (only calls through a parameter property are lost). The other misses are T31, T7, P2 and P19.
+> Wave 31 (6 more, on 06c07e503) is **60 right of 60** on the counted questions. Extra probes on unctx found one new finding, **T38**: when a function's declared return type is an interface, `def` and `refs` of that interface's members are empty, though `callers` finds the calls (fixture `ts-iface-prop-refs`).
+
 > Wave 30 (6 more, on 06c07e503) is **55 right of 60** with no new findings; ejs loses 3 (T32 x2, T35). T35 and T37 are wider: they also hit an ES module that builds a plain object with `u.name = ...` (fixture `js-obj-expando-def`). The other misses are P21 and R9.
 
 > Wave 29 (6 more, on 06c07e503) is **58 right of 60** with no new findings; furl's two misses are P11 and P21.
@@ -3205,3 +3207,61 @@ None. One known finding is wider:
 - unicase: `callers` of the test helper `hash` leaves out `Hash::hash` and ascii.rs's own `hash`; `callers` of
   `UniCase::is_ascii` leaves out `str::is_ascii` and a bench function named `is_ascii`; `flat_map(lookup)` counts as a
   callback edge.
+
+
+# Thirty-first wave: 6 more repos on 06c07e503
+
+Binary: **06c07e503** (`dev/2.2.2-integration`, still the tip). Logs in `logs-w31/`. Two questions were rerun
+because the first probe landed outside a function: xmltodict q10 on `__init__` instead of the class name
+(`logs-w31b/`, spec `specs/xmltodict-b.json`), and unctx q5 on the `tryUse` arrow at src/index.ts:127 instead of
+the interface member (`logs-w31c/`, spec `specs/unctx-b.json`). Extra unctx probes are in `logs-w31d/`
+(`specs/unctx-c.json`), and the fixture run is in `logs-w31fx/`. Specs in
+`specs/{node-fetch,c12,xmltodict,Box,rust-glob,unctx}.json`.
+
+**Result: 60 right of 60** on the counted questions. Two extra probes on unctx found one new finding, **T38**:
+when a function's declared return type is an interface, `def` and `refs` of that interface's members come back
+empty, though `callers` of the implementing arrow finds every call.
+
+| Repo | Lang | Commit | Right | Wrong | Wall |
+|---|---|---|---|---|---|
+| node-fetch | js (ESM) | 8b3320d | 10/10 | | 0.2s |
+| c12 | ts | 43fe2fa | 10/10 | | 0.1s |
+| xmltodict | py | 78383af | 10/10 | | 0.2s |
+| Box | py | faddb38 | 10/10 | | 0.3s |
+| rust-glob | rust | 057cef2 | 10/10 | | 20s |
+| unctx | ts | 6586739 | 10/10 | | 0.1s |
+
+## New findings
+
+| ID | Repro |
+|---|---|
+| T38 | `fixtures/ts-iface-prop-refs`: `def main.ts:5 tryUse` (`c.tryUse()` where `make(): Ctx`) is empty, expected ctx.ts:2 or ctx.ts:8; `refs ctx.ts:2 tryUse` is 0, expected main.ts:5 |
+
+Same fixture, to show the edges: the method form `get()` behaves the same (`def main.ts:6 get` empty, `refs ctx.ts:3
+get` 0), and `refs` on the object-literal property at ctx.ts:8 is 0 too. Without the declared return type
+(`makePlain()`), `def main.ts:8 tryUse` gives ctx.ts:19 and `refs ctx.ts:19 tryUse` gives main.ts:8, so the
+interface annotation is what breaks it. `callers` of both the arrow (ctx.ts:8) and `get` (ctx.ts:11) find their
+calls in main.ts, so call resolution follows the interface and `def`/`refs` don't.
+
+In unctx this is the main API: every `useX()` returned by `createContext()` is typed `UseContext<T>`, so `def`
+of `ctx.use()`, `ctx.tryUse()`, `ctx.set()` and friends is empty, and `refs` of those members is 0 against 13
+real calls of `tryUse` alone.
+
+## Known findings seen again
+
+None.
+
+## Cases that worked (no fixture)
+
+- c12: two functions named `interpolate` (an outer one and one nested inside another) and two `tryResolve`
+  functions were told apart correctly for callers and def.
+- Box: `.pyi` stubs next to the modules didn't confuse callers; calls through a module alias
+  (`converters._exists`, `converters._from_yaml`) were found; `from_file` and `converters._to_json` were told apart.
+- xmltodict: callers of `_DictSAXHandler.__init__` gives the construction at xmltodict.py:364.
+- rust-glob: functions duplicated under `#[cfg]` didn't double up; callees of `fill_todo` include `as_str`,
+  `from_path` and `matches_with`.
+- unctx: callers of the outer `restore` (src/index.ts:240) gives line 248 and skips the loop variable's call at 242,
+  and also follows `const [__temp, __restore] = executeAsync(...)` into the test that calls `__restore()`. callers
+  of `createContext` gives all 22 call sites, including `create<...>()` after
+  `const { createContext: create } = await import(...)`. callers of the interface-typed `tryUse` arrow gives all 13
+  `context.tryUse()` calls in the tests.

@@ -1,11 +1,12 @@
 {"lang":"rust","entry":true,"queries":[
- {"id":"q1","api":"callers","file":"src/lib.rs","line":889,"name":"fill_todo"},
- {"id":"q2","api":"callers","file":"src/lib.rs","line":783,"name":"matches_with"},
- {"id":"q3","api":"callers","file":"src/lib.rs","line":1049,"name":"chars_eq"},
- {"id":"q4","api":"def","file":"src/lib.rs","line":210,"name":"new"},
- {"id":"q5","api":"callees","file":"src/lib.rs","line":800,"name":"matches_from"},
- {"id":"q6","api":"refs","file":"src/lib.rs","line":335,"name":"PathWrapper"},
- {"id":"q7","api":"callers","file":"src/lib.rs","line":195,"name":"check_windows_verbatim"},
- {"id":"q8","api":"sources","file":"src/lib.rs","line":244,"name":"scope"},
- {"id":"q9","api":"callers","file":"src/lib.rs","line":161,"name":"glob"},
- {"id":"q10","api":"callers","file":"src/lib.rs","line":1011,"name":"in_char_specifiers"}]}
+{"id":"q1","api":"callers","file":"src/lib.rs","line":889,"name":"fill_todo"},
+{"id":"q2","api":"callers","file":"src/lib.rs","line":996,"name":"parse_char_specifiers"},
+{"id":"q3","api":"callers","file":"src/lib.rs","line":1049,"name":"chars_eq"},
+{"id":"q4","api":"callers","file":"src/lib.rs","line":800,"name":"matches_from"},
+{"id":"q5","api":"callers","file":"src/lib.rs","line":358,"name":"from_path"},
+{"id":"q6","api":"callers","file":"src/lib.rs","line":363,"name":"into_path"},
+{"id":"q7","api":"callers","file":"src/lib.rs","line":180,"name":"check_windows_verbatim"},
+{"id":"q8","api":"callees","file":"src/lib.rs","line":889,"name":"fill_todo"},
+{"id":"q9","api":"def","file":"src/lib.rs","line":243,"name":"to_scope"},
+{"id":"q10","api":"callers","file":"src/lib.rs","line":1011,"name":"in_char_specifiers"}
+]}

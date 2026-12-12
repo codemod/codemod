@@ -1,0 +1,23 @@
+# 2026-12-12T10:51:06Z codemod 2.2.2 target=/home/user/wide/targets/unctx commit=6586739a70bd43a67437f72f00c186dd762b5125
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/unctx --param spec=@specs/unctx-c.json --no-interactive --allow-dirty --disable-analytics
+Run 20395a4e-13e8-4af9-ba6a-6ebd03293bef
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"r1","api":"refs","at":"src/index.ts:127 tryUse","node":"src/index.ts:127:5 <property_identifier>","count":0,"ans":[],"ms":7}
+Q {"id":"r2","api":"def","at":"test/index.test.ts:20 tryUse","node":"test/index.test.ts:20:20 <property_identifier>","ans":[],"ms":4}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":8,"byKind":{"export":8},"ms":7}
+E src/index.ts:70 createContext export:unctx#createContext
+E src/index.ts:177 createNamespace export:unctx#createNamespace
+E src/index.ts:213 arrow_function export:unctx#getContext
+E src/index.ts:216 arrow_function export:unctx#useContext
+E src/index.ts:230 executeAsync export:unctx#executeAsync
+E src/index.ts:255 withAsyncContext export:unctx#withAsyncContext
+E src/transform.ts:52 getTransformFilter export:unctx/transform#getTransformFilter
+E src/transform.ts:97 createTransformer export:unctx/transform#createTransformer
+TIMING {"queriesMs":58,"entryMs":12,"totalMs":70}
+Done
+# WALL .101252721 s  EXIT 0

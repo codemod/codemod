@@ -1,0 +1,22 @@
+# 2026-12-12T10:51:15Z codemod 2.2.2 target=/home/user/wide/targets/fx/ts-iface-prop-refs commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-iface-prop-refs --param spec=@specs/fx-ts-iface-prop-refs.json --no-interactive --allow-dirty --disable-analytics
+Run d4904234-3bd4-4a27-9e32-764c8755059a
+▸ point queries
+Experimental: symbols(lang).references may change in a minor release.
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"f1","api":"refs","at":"ctx.ts:2 tryUse","node":"ctx.ts:2:3 <property_identifier>","count":0,"ans":[],"ms":1}
+Q {"id":"f2","api":"refs","at":"ctx.ts:8 tryUse","node":"ctx.ts:8:5 <property_identifier>","count":0,"ans":[],"ms":3}
+Q {"id":"f3","api":"def","at":"main.ts:5 tryUse","node":"main.ts:5:15 <property_identifier>","ans":[],"ms":0}
+Q {"id":"f4","api":"callers","at":"ctx.ts:8 =>","node":"ctx.ts:8:16 <=>>","fn":"ctx.ts:8:13 () => { return 1; }","count":1,"ans":["method run @main.ts:3:8 site=main.ts:5:13 c.tryUse()"],"ms":4}
+Q {"id":"f5","api":"refs","at":"ctx.ts:3 get","node":"ctx.ts:3:3 <property_identifier>","count":0,"ans":[],"ms":0}
+Q {"id":"f6","api":"def","at":"main.ts:6 get","node":"main.ts:6:15 <property_identifier>","ans":[],"ms":1}
+Q {"id":"f7","api":"refs","at":"ctx.ts:19 tryUse","node":"ctx.ts:19:5 <property_identifier>","count":1,"ans":["main.ts:8:15 tryUse"],"ms":1}
+Q {"id":"f8","api":"def","at":"main.ts:8 tryUse","node":"main.ts:8:15 <property_identifier>","ans":["ctx.ts:19:5 kind=external name=ctx.ts:19:5 tryUse export=null | tryUse"],"ms":0}
+Q {"id":"f9","api":"callers","at":"ctx.ts:11 get","node":"ctx.ts:11:5 <property_identifier>","fn":"ctx.ts:11:5 get","count":1,"ans":["method run @main.ts:3:8 site=main.ts:6:13 c.get()"],"ms":0}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":2}
+TIMING {"queriesMs":60,"entryMs":7,"totalMs":67}
+Done
+# WALL .083554833 s  EXIT 0

@@ -1,0 +1,11 @@
+{"lang":"typescript","entry":true,"queries":[
+{"id":"f1","api":"refs","file":"ctx.ts","line":2,"name":"tryUse"},
+{"id":"f2","api":"refs","file":"ctx.ts","line":8,"name":"tryUse"},
+{"id":"f3","api":"def","file":"main.ts","line":5,"name":"tryUse"},
+{"id":"f4","api":"callers","file":"ctx.ts","line":8,"name":"=>"},
+{"id":"f5","api":"refs","file":"ctx.ts","line":3,"name":"get"},
+{"id":"f6","api":"def","file":"main.ts","line":6,"name":"get"},
+{"id":"f7","api":"refs","file":"ctx.ts","line":19,"name":"tryUse"},
+{"id":"f8","api":"def","file":"main.ts","line":8,"name":"tryUse"},
+{"id":"f9","api":"callers","file":"ctx.ts","line":11,"name":"get"}
+]}

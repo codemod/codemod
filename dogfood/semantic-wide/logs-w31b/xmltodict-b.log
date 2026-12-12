@@ -1,0 +1,14 @@
+# 2026-12-12T10:50:01Z codemod 2.2.2 target=/home/user/wide/targets/xmltodict commit=78383af1dbe0a180c762fed93acd25baf85d5091
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/xmltodict --param spec=@specs/xmltodict-b.json --no-interactive --allow-dirty --disable-analytics
+Run 6aed60ec-9ad7-4143-9db5-7a83c7db4765
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q10","api":"callers","at":"xmltodict.py:21 __init__","node":"xmltodict.py:21:9 <identifier>","fn":"xmltodict.py:21:5 __init__","count":1,"ans":["constructor parse @xmltodict.py:225:1 site=xmltodict.py:364:15 _DictSAXHandler(namespace_separator=namespace_separator, **kwargs)"],"ms":19}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":2,"byKind":{"main":2},"ms":11}
+E xmltodict.py:225 parse main:python xmltodict.py
+E xmltodict.py:705 handle_item main:python xmltodict.py
+TIMING {"queriesMs":65,"entryMs":17,"totalMs":82}
+Done
+# WALL .096076652 s  EXIT 0

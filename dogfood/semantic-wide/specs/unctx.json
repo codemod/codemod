@@ -1,0 +1,12 @@
+{"lang":"typescript","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/index.ts","line":107,"name":"_getCurrentInstance"},
+{"id":"q2","api":"callers","file":"src/index.ts","line":76,"name":"checkConflict"},
+{"id":"q3","api":"callers","file":"src/index.ts","line":100,"name":"_wrapInstance"},
+{"id":"q4","api":"callers","file":"src/index.ts","line":47,"name":"_getAsyncLocalStorage"},
+{"id":"q5","api":"callers","file":"src/index.ts","line":11,"name":"tryUse"},
+{"id":"q6","api":"callers","file":"src/index.ts","line":70,"name":"createContext"},
+{"id":"q7","api":"callers","file":"src/index.ts","line":240,"name":"restore"},
+{"id":"q8","api":"callees","file":"src/index.ts","line":177,"name":"createNamespace"},
+{"id":"q9","api":"def","file":"src/index.ts","line":221,"name":"getContext"},
+{"id":"q10","api":"callers","file":"src/index.ts","line":210,"name":"getContext"}
+]}

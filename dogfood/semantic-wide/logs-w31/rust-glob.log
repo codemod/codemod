@@ -1,0 +1,65 @@
+# 2026-12-12T10:49:29Z codemod 2.2.2 target=/home/user/wide/targets/rust-glob commit=057cef2824f5a96f738e52d7d8ca3e024381bcc6
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/rust-glob --param spec=@specs/rust-glob.json --no-interactive --allow-dirty --disable-analytics
+Run b753069c-028f-4301-82eb-de448d92ef33
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (19.5s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:889 fill_todo","node":"src/lib.rs:889:4 <identifier>","fn":"src/lib.rs:889:1 fill_todo","count":4,"ans":["direct next @src/lib.rs:391:5 site=src/lib.rs:401:17 fill_todo(&mut self.todo, &self.dir_patterns, 0, &scope, self.options)","direct next @src/lib.rs:391:5 site=src/lib.rs:438:21 fill_todo( &mut self.todo, &self.dir_patterns, next, &path, self.optio","direct next @src/lib.rs:391:5 site=src/lib.rs:486:21 fill_todo( &mut self.todo, &self.dir_patterns, idx + 1, &path, self.op","direct |todo: &mut Vec<_>, next_path: PathWrapper| { if idx + 1 == patterns.l @src/lib.rs:896:15 site=src/lib.rs:903:13 fill_todo(todo, patterns, idx + 1, &next_path, options)"],"ms":18888}
+Q {"id":"q10","api":"callers","at":"src/lib.rs:1011 in_char_specifiers","node":"src/lib.rs:1011:4 <identifier>","fn":"src/lib.rs:1011:1 in_char_specifiers","count":2,"ans":["direct matches_from @src/lib.rs:800:5 site=src/lib.rs:865:54 in_char_specifiers(specifiers, c, options)","direct matches_from @src/lib.rs:800:5 site=src/lib.rs:866:55 in_char_specifiers(specifiers, c, options)"],"ms":2}
+Q {"id":"q2","api":"callers","at":"src/lib.rs:996 parse_char_specifiers","node":"src/lib.rs:996:4 <identifier>","fn":"src/lib.rs:996:1 parse_char_specifiers","count":2,"ans":["direct new @src/lib.rs:612:5 site=src/lib.rs:697:42 parse_char_specifiers(chars)","direct new @src/lib.rs:612:5 site=src/lib.rs:707:42 parse_char_specifiers(&chars[i + 1..i + 2 + j])"],"ms":2}
+Q {"id":"q3","api":"callers","at":"src/lib.rs:1049 chars_eq","node":"src/lib.rs:1049:4 <identifier>","fn":"src/lib.rs:1049:1 chars_eq","count":2,"ans":["direct matches_from @src/lib.rs:800:5 site=src/lib.rs:867:37 chars_eq(c, c2, options.case_sensitive)","direct in_char_specifiers @src/lib.rs:1011:1 site=src/lib.rs:1015:20 chars_eq(c, sc, options.case_sensitive)"],"ms":2}
+Q {"id":"q4","api":"callers","at":"src/lib.rs:800 matches_from","node":"src/lib.rs:800:8 <identifier>","fn":"src/lib.rs:800:5 matches_from","count":3,"ans":["method matches_with @src/lib.rs:783:5 site=src/lib.rs:784:9 self.matches_from(true, str.chars(), 0, options)","method matches_from @src/lib.rs:800:5 site=src/lib.rs:817:27 self.matches_from(follows_separator, file.clone(), i + ti + 1, options","method matches_from @src/lib.rs:800:5 site=src/lib.rs:836:31 self.matches_from( follows_separator, file.clone(), i + ti + 1, option"],"ms":2}
+Q {"id":"q5","api":"callers","at":"src/lib.rs:358 from_path","node":"src/lib.rs:358:8 <identifier>","fn":"src/lib.rs:358:5 from_path","count":3,"ans":["direct glob_with @src/lib.rs:178:1 site=src/lib.rs:244:17 PathWrapper::from_path(scope)","direct fill_todo @src/lib.rs:889:1 site=src/lib.rs:932:29 PathWrapper::from_path(next_path)","direct fill_todo @src/lib.rs:889:1 site=src/lib.rs:977:43 PathWrapper::from_path(path.join(special))"],"ms":1}
+Q {"id":"q6","api":"callers","at":"src/lib.rs:363 into_path","node":"src/lib.rs:363:8 <identifier>","fn":"src/lib.rs:363:5 into_path","count":3,"ans":["method next @src/lib.rs:391:5 site=src/lib.rs:421:32 path.into_path()","method next @src/lib.rs:391:5 site=src/lib.rs:449:40 path.into_path()","method next @src/lib.rs:391:5 site=src/lib.rs:483:40 path.into_path()"],"ms":2}
+Q {"id":"q7","api":"callers","at":"src/lib.rs:180 check_windows_verbatim","node":"src/lib.rs:180:8 <identifier>","fn":"src/lib.rs:180:5 check_windows_verbatim","count":1,"ans":["direct glob_with @src/lib.rs:178:1 site=src/lib.rs:230:24 check_windows_verbatim(root.unwrap())"],"ms":2}
+Q {"id":"q8","api":"callees","at":"src/lib.rs:889 fill_todo","node":"src/lib.rs:889:4 <identifier>","fn":"src/lib.rs:889:1 fill_todo","count":11,"ans":["method as_ref @src/lib.rs:377:5 site=src/lib.rs:909:18 path.as_ref()","method as_str @src/lib.rs:796:5 site=src/lib.rs:919:21 pattern.as_str()","direct from_path @src/lib.rs:358:5 site=src/lib.rs:932:29 PathWrapper::from_path(next_path)","direct |todo: &mut Vec<_>, next_path: PathWrapper| { if idx + 1 == patterns.l @src/lib.rs:896:15 site=src/lib.rs:938:17 add(todo, next_path)","callback |d| { d.map(|e| { e.map(|e| { // We sort by filename a few lines below @src/lib.rs:942:52 site=src/lib.rs:942:24 fs::read_dir(path).and_then(|d| { d.map(|e| { e.map(|e| { // We sort b","callback |x| !x.1.to_str().unwrap().starts_with('.') @src/lib.rs:964:41 site=src/lib.rs:964:25 children.retain(|x| !x.1.to_str().unwrap().starts_with('.'))","callback |p1, p2| p2.1.cmp(&p1.1) @src/lib.rs:966:38 site=src/lib.rs:966:21 children.sort_by(|p1, p2| p2.1.cmp(&p1.1))","callback |x| Ok((x.0, idx)) @src/lib.rs:967:58 site=src/lib.rs:967:33 children.into_iter().map(|x| Ok((x.0, idx)))","method matches_with @src/lib.rs:783:5 site=src/lib.rs:976:32 pattern.matches_with(special, options)","direct from_path @src/lib.rs:358:5 site=src/lib.rs:977:43 PathWrapper::from_path(path.join(special))","direct |todo: &mut Vec<_>, next_path: PathWrapper| { if idx + 1 == patterns.l @src/lib.rs:896:15 site=src/lib.rs:977:33 add(todo, PathWrapper::from_path(path.join(special)))"],"ms":54}
+Q {"id":"q9","api":"def","at":"src/lib.rs:243 to_scope","node":"src/lib.rs:243:57 <identifier>","ans":["src/lib.rs:205:8 kind=local name=src/lib.rs:205:8 to_scope export=null | to_scope"],"ms":5}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":43,"byKind":{"export":13,"trait-impl":11,"test":19,"main":1},"ms":34}
+E src/lib.rs:161 glob export:glob::glob
+E src/lib.rs:178 glob_with export:glob::glob_with
+E src/lib.rs:289 path export:glob::GlobError::path
+E src/lib.rs:294 error export:glob::GlobError::error
+E src/lib.rs:300 into_error export:glob::GlobError::into_error
+E src/lib.rs:306 from trait-impl:From::from for Error
+E src/lib.rs:313 description trait-impl:Error::description for GlobError
+E src/lib.rs:318 cause trait-impl:Error::cause for GlobError
+E src/lib.rs:324 fmt trait-impl:Display::fmt for GlobError
+E src/lib.rs:371 deref trait-impl:Deref::deref for PathWrapper
+E src/lib.rs:377 as_ref trait-impl:AsRef::as_ref for PathWrapper
+E src/lib.rs:391 next trait-impl:Iterator::next for Paths
+E src/lib.rs:511 description trait-impl:Error::description for PatternError
+E src/lib.rs:517 fmt trait-impl:Display::fmt for PatternError
+E src/lib.rs:567 fmt trait-impl:Display::fmt for Pattern
+E src/lib.rs:575 from_str trait-impl:FromStr::from_str for Pattern
+E src/lib.rs:612 new export:glob::Pattern::new
+E src/lib.rs:739 escape export:glob::Pattern::escape
+E src/lib.rs:770 matches export:glob::Pattern::matches
+E src/lib.rs:776 matches_path export:glob::Pattern::matches_path
+E src/lib.rs:783 matches_with export:glob::Pattern::matches_with
+E src/lib.rs:789 matches_path_with export:glob::Pattern::matches_path_with
+E src/lib.rs:796 as_str export:glob::Pattern::as_str
+E src/lib.rs:1102 new export:glob::MatchOptions::new
+E src/lib.rs:1117 test_pattern_from_str test:glob::test::test_pattern_from_str
+E src/lib.rs:1123 test_wildcard_errors test:glob::test::test_wildcard_errors
+E src/lib.rs:1132 test_unclosed_bracket_errors test:glob::test::test_unclosed_bracket_errors
+E src/lib.rs:1144 test_glob_errors test:glob::test::test_glob_errors
+E src/lib.rs:1154 test_iteration_errors test:glob::test::test_iteration_errors
+E src/lib.rs:1171 test_absolute_pattern test:glob::test::test_absolute_pattern
+E src/lib.rs:1207 test_wildcards test:glob::test::test_wildcards
+E src/lib.rs:1226 test_recursive_wildcards test:glob::test::test_recursive_wildcards
+E src/lib.rs:1274 test_lots_of_files test:glob::test::test_lots_of_files
+E src/lib.rs:1280 test_range_pattern test:glob::test::test_range_pattern
+E src/lib.rs:1330 test_pattern_matches test:glob::test::test_pattern_matches
+E src/lib.rs:1348 test_pattern_escape test:glob::test::test_pattern_escape
+E src/lib.rs:1355 test_pattern_matches_case_insensitive test:glob::test::test_pattern_matches_case_insensitive
+E src/lib.rs:1370 test_pattern_matches_case_insensitive_range test:glob::test::test_pattern_matches_case_insensitive_range
+E src/lib.rs:1395 test_pattern_matches_require_literal_separator test:glob::test::test_pattern_matches_require_literal_separator
+E src/lib.rs:1435 test_pattern_matches_require_literal_leading_dot test:glob::test::test_pattern_matches_require_literal_leading_dot
+E src/lib.rs:1509 test_matches_path test:glob::test::test_matches_path
+E src/lib.rs:1516 test_path_join test:glob::test::test_path_join
+E tests/glob-std.rs:21 main main:glob_std main,test:glob_std::main
+TIMING {"queriesMs":19560,"entryMs":42,"totalMs":19602}
+Done
+# WALL 19.630980081 s  EXIT 0

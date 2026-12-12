@@ -1,0 +1,2 @@
+fx-ts-iface-prop-refs # WALL .083554833 s  EXIT 0
+ALLDONE

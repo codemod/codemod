@@ -1,0 +1,23 @@
+# 2026-12-12T10:50:13Z codemod 2.2.2 target=/home/user/wide/targets/unctx commit=6586739a70bd43a67437f72f00c186dd762b5125
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/unctx --param spec=@specs/unctx-b.json --no-interactive --allow-dirty --disable-analytics
+Run 28642b37-8a00-46c2-b0e5-7d472cdcc056
+▸ point queries
+Experimental: symbols(lang).references may change in a minor release.
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q5","api":"callers","at":"src/index.ts:127 =>","node":"src/index.ts:127:16 <=>>","fn":"src/index.ts:127:13 () => { return _getCurrentInstance() ?? null; }","count":13,"ans":["method async () => { const context = createContext({ asyncContext: true }); a @test/async-context.test.ts:37:56 site=test/async-context.test.ts:49:12 context.tryUse()","method async () => { const context = createContext({ asyncContext: true, Asyn @test/async-context.test.ts:52:22 site=test/async-context.test.ts:58:12 context.tryUse()","method async () => { const original = globalThis.WeakRef; // The shim is reso @test/async-context.test.ts:165:67 site=test/async-context.test.ts:182:14 context.tryUse()","method async () => { const context = createContext(); expect(context.tryUse() @test/async.test.ts:8:22 site=test/async.test.ts:10:12 context.tryUse()","method async () => { expect(context.tryUse()).toBe(\"A\"); await sleep(1); expe @test/async.test.ts:38:27 site=test/async.test.ts:39:14 context.tryUse()","method async () => { expect(context.tryUse()).toBe(\"A\"); await sleep(1); expe @test/async.test.ts:38:27 site=test/async.test.ts:41:14 context.tryUse()","method async () => { expect(context.use()).toBe(\"A\"); await sleep(1); expect( @test/async.test.ts:90:25 site=test/async.test.ts:93:16 context.tryUse()","method () => { const context = createContext(); expect(() => context.use()).t @test/index.test.ts:5:22 site=test/index.test.ts:8:12 context.tryUse()","method () => { const context = createContext(); expect(context.tryUse()).toBe @test/index.test.ts:18:26 site=test/index.test.ts:20:12 context.tryUse()","method async () => { const context = createContext(); expect(context.tryUse() @test/index.test.ts:36:19 site=test/index.test.ts:38:12 context.tryUse()","method async () => { expect(context.use()).toBe(\"A\"); await Promise.resolve() @test/index.test.ts:39:44 site=test/index.test.ts:42:14 context.tryUse()","method () => { const context = createContext(); expect(context.tryUse()).toBe @test/index.test.ts:57:19 site=test/index.test.ts:59:12 context.tryUse()","method () => { const context = createContext(); expect(context.tryUse()).toBe @test/index.test.ts:57:19 site=test/index.test.ts:65:12 context.tryUse()"],"ms":12}
+Q {"id":"q5i","api":"refs","at":"src/index.ts:11 tryUse","node":"src/index.ts:11:3 <property_identifier>","count":0,"ans":[],"ms":0}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":8,"byKind":{"export":8},"ms":7}
+E src/index.ts:70 createContext export:unctx#createContext
+E src/index.ts:177 createNamespace export:unctx#createNamespace
+E src/index.ts:213 arrow_function export:unctx#getContext
+E src/index.ts:216 arrow_function export:unctx#useContext
+E src/index.ts:230 executeAsync export:unctx#executeAsync
+E src/index.ts:255 withAsyncContext export:unctx#withAsyncContext
+E src/transform.ts:52 getTransformFilter export:unctx/transform#getTransformFilter
+E src/transform.ts:97 createTransformer export:unctx/transform#createTransformer
+TIMING {"queriesMs":52,"entryMs":12,"totalMs":64}
+Done
+# WALL .081608166 s  EXIT 0

@@ -1,0 +1,1 @@
+{"lang":"typescript","entry":true,"queries":[{"id":"q5","api":"callers","file":"src/index.ts","line":127,"name":"=>"},{"id":"q5i","api":"refs","file":"src/index.ts","line":11,"name":"tryUse"}]}

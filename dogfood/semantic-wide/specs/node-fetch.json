@@ -1,0 +1,12 @@
+{"lang":"javascript","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/body.js","line":194,"name":"consumeBody"},
+{"id":"q2","api":"callers","file":"src/utils/is.js","line":34,"name":"isBlob"},
+{"id":"q3","api":"callers","file":"src/request.js","line":27,"name":"isRequest"},
+{"id":"q4","api":"callers","file":"src/utils/referrer.js","line":18,"name":"stripURLForUseAsAReferrer"},
+{"id":"q5","api":"callers","file":"src/utils/referrer.js","line":146,"name":"isUrlPotentiallyTrustworthy"},
+{"id":"q6","api":"callers","file":"src/utils/referrer.js","line":95,"name":"isOriginPotentiallyTrustworthy"},
+{"id":"q7","api":"callers","file":"src/body.js","line":355,"name":"getTotalBytes"},
+{"id":"q8","api":"callers","file":"src/utils/is-redirect.js","line":9,"name":"isRedirect"},
+{"id":"q9","api":"callees","file":"src/request.js","line":226,"name":"getNodeRequestOptions"},
+{"id":"q10","api":"def","file":"src/request.js","line":294,"name":"getSearch"}
+]}
