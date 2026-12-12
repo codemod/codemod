@@ -621,12 +621,38 @@ impl AccurateAnalyzer {
         {
             return None;
         }
-        let (dir, manifest) = self.package_manifest(&self.canonical_path(from))?;
-        let target = workspace_packages::self_export_target(
-            &manifest,
-            specifier,
-            &self.resolver.options().condition_names,
-        )?;
+        let (mut dir, manifest) = self.package_manifest(&self.canonical_path(from))?;
+        let conditions = &self.resolver.options().condition_names;
+        let target = if let Some(target) =
+            workspace_packages::self_export_target(&manifest, specifier, conditions)
+        {
+            target
+        } else {
+            // A package's private examples can have a separate manifest that
+            // declares the enclosing package as a dependency. Use the checkout
+            // only after normal resolution finds no built or installed package.
+            let json: serde_json::Value = serde_json::from_str(&manifest).ok()?;
+            if json.get("private").and_then(|private| private.as_bool()) != Some(true)
+                || json.get("name").and_then(|name| name.as_str()) == Some(specifier)
+                || ![
+                    "dependencies",
+                    "devDependencies",
+                    "optionalDependencies",
+                    "peerDependencies",
+                ]
+                .iter()
+                .any(|key| {
+                    json.get(*key)
+                        .and_then(|deps| deps.get(specifier))
+                        .is_some()
+                })
+            {
+                return None;
+            }
+            let (parent, manifest) = self.package_manifest(&dir)?;
+            dir = parent;
+            workspace_packages::self_export_target(&manifest, specifier, conditions)?
+        };
         let layout = self.build_layout(&dir);
         let source = workspace_packages::source_of_build_target(&dir, &target, layout.as_ref())?;
         self.resolver
@@ -4725,9 +4751,28 @@ console.log(x);
             );
             assert_eq!(landed(&def).as_deref(), Some("node.ts:serve"));
             assert!(analyzer.resolve_module("pkg/blocked", &consumer).is_err());
+
+            fs::write(
+                root.join("examples/package.json"),
+                r#"{"name":"pkg-examples","private":true,"dependencies":{"pkg":"latest"}}"#,
+            )
+            .unwrap();
+            let nested = AccurateAnalyzer::new(root.to_path_buf());
+            let def =
+                followed_definition(&nested, &consumer, source, ByteRange::new(start, start + 5));
+            assert_eq!(landed(&def).as_deref(), Some("node.ts:serve"));
+
             let mut compat = AccurateAnalyzer::new(root.to_path_buf());
             compat.use_2_1_resolution();
             assert!(compat.resolve_module("pkg", &consumer).is_err());
+
+            fs::write(
+                root.join("package.json"),
+                r#"{"name":"pkg","exports":{"node":null,"default":"./dist/_entries/generic.mjs"}}"#,
+            )
+            .unwrap();
+            let blocked = AccurateAnalyzer::new(root.to_path_buf());
+            assert!(blocked.resolve_module("pkg", &consumer).is_err());
         }
     }
 

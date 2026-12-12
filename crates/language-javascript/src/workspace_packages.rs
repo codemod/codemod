@@ -252,9 +252,8 @@ pub(crate) fn self_export_target(
 ) -> Option<String> {
     use jsonc_parser::ast::Value;
 
-    fn select<'a>(value: &'a Value<'_>, conditions: &[String]) -> Option<&'a str> {
+    fn select<'a, 'src>(value: &'a Value<'src>, conditions: &[String]) -> Option<&'a Value<'src>> {
         match value {
-            Value::StringLit(target) => Some(target.value.as_ref()),
             Value::Object(map) => map.properties.iter().find_map(|entry| {
                 let name = entry.name.as_str();
                 (name == "default" || conditions.iter().any(|condition| condition == name))
@@ -264,8 +263,11 @@ pub(crate) fn self_export_target(
             Value::Array(array) => array
                 .elements
                 .iter()
-                .find_map(|item| select(item, conditions)),
-            _ => None,
+                .find_map(|item| select(item, conditions))
+                .or(Some(value)),
+            // An explicit null blocks the export. It isn't the same as a
+            // condition object that didn't match.
+            _ => Some(value),
         }
     }
 
@@ -296,7 +298,10 @@ pub(crate) fn self_export_target(
         }
         _ => exports,
     };
-    let target = select(entry, conditions)?;
+    let Value::StringLit(target) = select(entry, conditions)? else {
+        return None;
+    };
+    let target = target.value.as_ref();
     let relative = target.strip_prefix("./")?;
     (!relative.contains(['\\', '%', '*', '?', '#'])
         && relative.split('/').all(|part| {

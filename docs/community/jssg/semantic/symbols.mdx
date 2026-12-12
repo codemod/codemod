@@ -288,7 +288,8 @@ a workflow file, an SgRoot, or a node in one; `root` is an SgRoot or a node in o
 | `hasTopLevelEffects(root)` | Whether importing the module runs code: a top-level call, an `import "./x"` side-effect import, or a top-level write to an object member |
 
 Imports of a package's own name can resolve through its `exports` to source, even before the
-exported build files exist.
+exported build files exist. This also works for a private examples package that declares its
+enclosing package as a dependency, when no installed copy resolves.
 
 `specifierFor` keeps to a workspace package's public API: for a file in another package it only
 offers that package's name and its `exports` subpaths (without `exports`, only the name), never a
