@@ -855,6 +855,16 @@ pub fn upsert_periodic_update_trigger(
     upsert_periodic_update_trigger_with_runtime(harness, scope, periodic_policy, &runtime_paths)
 }
 
+/// `--update-policy manual`: removes the update check an earlier install
+/// added. Returns notes on what was removed.
+pub fn remove_periodic_update_trigger(
+    harness: Harness,
+    scope: InstallScope,
+) -> AdapterResult<Vec<String>> {
+    let runtime_paths = RuntimePaths::current()?;
+    remove_periodic_update_trigger_with_runtime(harness, scope, &runtime_paths)
+}
+
 /// Files `codemod ai` would overwrite: they differ from what it installs and
 /// may have been changed by hand.
 pub fn mcs_install_files_to_overwrite(
@@ -1650,6 +1660,11 @@ fn upsert_opencode_periodic_update_plugin(
     plugin_path: &Path,
     runner_path: &Path,
 ) -> AdapterResult<bool> {
+    let content = render_opencode_periodic_update_plugin(runner_path)?;
+    write_file_if_changed(plugin_path, content.as_bytes())
+}
+
+fn render_opencode_periodic_update_plugin(runner_path: &Path) -> AdapterResult<String> {
     let runner_literal =
         serde_json::to_string(&runner_path.to_string_lossy()).map_err(|error| {
             HarnessAdapterError::InstallFailed(format!(
@@ -1678,7 +1693,7 @@ fn upsert_opencode_periodic_update_plugin(
         event_name = CODEMOD_PERIODIC_TRIGGER_OPENCODE_PLUGIN_EVENT_NAME,
         runner_literal = runner_literal,
     );
-    write_file_if_changed(plugin_path, content.as_bytes())
+    Ok(content)
 }
 
 fn upsert_codex_periodic_update_notify(
@@ -1765,6 +1780,270 @@ fn remove_codex_managed_notify(config_path: &Path, runner_path: &Path) -> Adapte
     write_user_config_file(config_path, document.to_string().as_bytes())
 }
 
+/// A runner path relative to the project root, with `/` separators.
+fn project_relative_runner_path(runner_path: &Path, project_root: &Path) -> String {
+    runner_path
+        .strip_prefix(project_root)
+        .unwrap_or(runner_path)
+        .components()
+        .map(|component| component.as_os_str().to_string_lossy().to_string())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// Copies a file to `<file>.codemod-backup`, then deletes it.
+fn remove_user_file_with_backup(path: &Path) -> AdapterResult<PathBuf> {
+    let backup_path = config_backup_path(path);
+    fs::copy(path, &backup_path).map_err(|error| {
+        HarnessAdapterError::InstallFailed(format!(
+            "Failed to back up {} to {} before removing it: {error}",
+            path.display(),
+            backup_path.display()
+        ))
+    })?;
+    fs::remove_file(path).map_err(|error| {
+        HarnessAdapterError::InstallFailed(format!("Failed to remove {}: {error}", path.display()))
+    })?;
+    Ok(backup_path)
+}
+
+/// Removes `block` (exactly as written) from `content`, with the blank line
+/// that separated it. `None` when the block isn't there as it was written.
+fn remove_exact_block(content: &str, block: &str) -> Option<String> {
+    let start = content.find(block)?;
+    let before = content[..start].trim_end_matches('\n');
+    let after = content[start + block.len()..].trim_start_matches('\n');
+    Some(match (before.is_empty(), after.is_empty()) {
+        (true, true) => String::new(),
+        (true, false) => after.to_string(),
+        (false, true) => format!("{before}\n"),
+        (false, false) => format!("{before}\n\n{after}"),
+    })
+}
+
+/// Removes Claude `SessionStart` hooks `is_ours` matches, only in the exact
+/// shape installs write: an entry with just `hooks`, holding a hook with just
+/// `type: "command"` and `command`. Anything else is the user's.
+fn remove_claude_session_start_hook(
+    settings_path: &Path,
+    is_ours: impl Fn(&str) -> bool,
+) -> AdapterResult<bool> {
+    let Some(original) = read_optional_config(settings_path, "Claude settings")? else {
+        return Ok(false);
+    };
+    let current = parse_json_config(Some(&original), settings_path, "Claude settings")?;
+    let mut settings = current.clone();
+    let mut removed_any = false;
+    if let Some(entries) = settings
+        .get_mut("hooks")
+        .and_then(|hooks| hooks.get_mut(CODEMOD_PERIODIC_TRIGGER_CLAUDE_SESSION_START_EVENT))
+        .and_then(Value::as_array_mut)
+    {
+        entries.retain_mut(|entry| {
+            if !entry
+                .as_object()
+                .is_some_and(|entry| entry.len() == 1 && entry.contains_key("hooks"))
+            {
+                return true;
+            }
+            let Some(hooks) = entry.get_mut("hooks").and_then(Value::as_array_mut) else {
+                return true;
+            };
+            let before = hooks.len();
+            hooks.retain(|hook| {
+                !(hook.as_object().is_some_and(|hook| hook.len() == 2)
+                    && hook.get("type").and_then(Value::as_str) == Some("command")
+                    && hook
+                        .get("command")
+                        .and_then(Value::as_str)
+                        .is_some_and(&is_ours))
+            });
+            if hooks.len() == before {
+                return true;
+            }
+            removed_any = true;
+            !hooks.is_empty()
+        });
+    }
+    if !removed_any {
+        return Ok(false);
+    }
+    if let Some(hooks) = settings.get_mut("hooks").and_then(Value::as_object_mut) {
+        if hooks
+            .get(CODEMOD_PERIODIC_TRIGGER_CLAUDE_SESSION_START_EVENT)
+            .and_then(Value::as_array)
+            .is_some_and(Vec::is_empty)
+        {
+            hooks.remove(CODEMOD_PERIODIC_TRIGGER_CLAUDE_SESSION_START_EVENT);
+        }
+        if hooks.is_empty() {
+            if let Some(root) = settings.as_object_mut() {
+                root.remove("hooks");
+            }
+        }
+    }
+    write_json_config(settings_path, Some(&original), &current, &settings)
+}
+
+/// Removes Cursor `afterAgentResponse` entries `is_ours` matches, only in the
+/// exact shape installs write: `{ "command": <runner> }`.
+fn remove_cursor_hook(hooks_path: &Path, is_ours: impl Fn(&str) -> bool) -> AdapterResult<bool> {
+    let Some(original) = read_optional_config(hooks_path, "Cursor hooks")? else {
+        return Ok(false);
+    };
+    let current = parse_json_config(Some(&original), hooks_path, "Cursor hooks")?;
+    let mut hooks = current.clone();
+    let mut removed_any = false;
+    if let Some(event_hooks) = hooks.get_mut("hooks").and_then(Value::as_object_mut) {
+        if let Some(entries) = event_hooks
+            .get_mut(CODEMOD_PERIODIC_TRIGGER_CURSOR_HOOK_EVENT_NAME)
+            .and_then(Value::as_array_mut)
+        {
+            let before = entries.len();
+            entries.retain(|entry| {
+                !(entry.as_object().is_some_and(|entry| entry.len() == 1)
+                    && entry
+                        .get("command")
+                        .and_then(Value::as_str)
+                        .is_some_and(&is_ours))
+            });
+            removed_any = entries.len() < before;
+            if removed_any && entries.is_empty() {
+                event_hooks.remove(CODEMOD_PERIODIC_TRIGGER_CURSOR_HOOK_EVENT_NAME);
+            }
+        }
+    }
+    if !removed_any {
+        return Ok(false);
+    }
+    write_json_config(hooks_path, Some(&original), &current, &hooks)
+}
+
+/// Removes a guidance block exactly as Codemod wrote it. The file is backed
+/// up first, and deleted when nothing else is left in it.
+fn remove_guidance_block(hints_path: &Path, block: &str) -> AdapterResult<bool> {
+    let Ok(content) = fs::read_to_string(hints_path) else {
+        return Ok(false);
+    };
+    let Some(updated) = remove_exact_block(&content, block) else {
+        return Ok(false);
+    };
+    if updated.trim().is_empty() {
+        remove_user_file_with_backup(hints_path)?;
+        Ok(true)
+    } else {
+        write_user_config_file(hints_path, updated.as_bytes())
+    }
+}
+
+fn remove_periodic_update_trigger_with_runtime(
+    harness: Harness,
+    scope: InstallScope,
+    runtime_paths: &RuntimePaths,
+) -> AdapterResult<Vec<String>> {
+    let harness_root = harness_root_for_scope(harness, scope, runtime_paths)?;
+    let trigger_strategy =
+        periodic_update_trigger_strategy(harness, scope, runtime_paths, &harness_root)?;
+    let integration_path = &trigger_strategy.integration_path;
+    let periodic_root = harness_root.join(CODEMOD_PERIODIC_UPDATE_RELATIVE_DIR);
+    let runner_path = periodic_root.join(CODEMOD_PERIODIC_UPDATE_RUNNER_FILE_NAME);
+    let unquoted_runner = runner_path.to_string_lossy().to_string();
+    let quoted_runner = shell_quote_if_needed(&unquoted_runner);
+    let is_user_runner = |command: &str| command == unquoted_runner || command == quoted_runner;
+
+    let removed_hook = match harness {
+        Harness::Claude => match scope {
+            InstallScope::Project => {
+                let project_root = integration_path
+                    .parent()
+                    .and_then(Path::parent)
+                    .unwrap_or(Path::new(""));
+                let relative = project_relative_runner_path(&runner_path, project_root);
+                let portable = format!("\"$CLAUDE_PROJECT_DIR\"/{relative}");
+                remove_claude_session_start_hook(integration_path, |command| {
+                    command == portable || is_absolute_project_runner_command(command, &relative)
+                })?
+            }
+            InstallScope::User => {
+                remove_claude_session_start_hook(integration_path, is_user_runner)?
+            }
+        },
+        Harness::Cursor => match scope {
+            InstallScope::Project => {
+                let project_root = integration_path
+                    .parent()
+                    .and_then(Path::parent)
+                    .unwrap_or(Path::new(""));
+                let relative = project_relative_runner_path(&runner_path, project_root);
+                remove_cursor_hook(integration_path, |command| {
+                    command == relative || is_absolute_project_runner_command(command, &relative)
+                })?
+            }
+            InstallScope::User => remove_cursor_hook(integration_path, is_user_runner)?,
+        },
+        Harness::Codex => remove_codex_managed_notify(integration_path, &runner_path)?,
+        Harness::Opencode => {
+            let ours = render_opencode_periodic_update_plugin(&runner_path)?;
+            if fs::read_to_string(integration_path).is_ok_and(|content| content == ours) {
+                remove_user_file_with_backup(integration_path)?;
+                true
+            } else {
+                false
+            }
+        }
+        Harness::Goose => remove_guidance_block(
+            integration_path,
+            &render_goose_periodic_update_block(&runner_path),
+        )?,
+        Harness::Antigravity => remove_guidance_block(
+            integration_path,
+            &render_antigravity_periodic_update_block(&runner_path),
+        )?,
+        Harness::Auto => false,
+    };
+
+    let mut notes = Vec::new();
+    if removed_hook {
+        notes.push(format!(
+            "Removed the update check an earlier `codemod ai` added to {} (--update-policy manual). The file before the change is at {}.",
+            integration_path.display(),
+            config_backup_path(integration_path).display()
+        ));
+    }
+
+    // The runner is Codemod's alone: delete it when it is exactly what an
+    // install with an update check writes.
+    let state_path = periodic_root.join(CODEMOD_PERIODIC_UPDATE_STATE_FILE_NAME);
+    let runner_is_ours = fs::read_to_string(&runner_path).is_ok_and(|content| {
+        [PeriodicUpdatePolicy::Notify, PeriodicUpdatePolicy::AutoSafe]
+            .into_iter()
+            .any(|policy| {
+                let script = build_periodic_update_runner_script(
+                    harness,
+                    scope,
+                    policy,
+                    &state_path,
+                    runtime_paths,
+                );
+                // Runners from before the update-check flag are the same without it.
+                content == script
+                    || content == script.replace(&format!(" '{UPDATE_CHECK_FLAG}'"), "")
+            })
+    });
+    if runner_is_ours {
+        let _ = fs::remove_file(&runner_path);
+        let _ = fs::remove_file(&state_path);
+        let _ = fs::remove_dir(&periodic_root);
+        if !removed_hook {
+            notes.push(format!(
+                "Removed the update runner {} (--update-policy manual).",
+                runner_path.display()
+            ));
+        }
+    }
+    Ok(notes)
+}
+
 /// Codex layers a project `.codex/config.toml` on top of the user config, so a
 /// project-level `notify` replaces the user's own `notify` integration. Returns
 /// the user config path when a project install would shadow a user-managed
@@ -1836,12 +2115,7 @@ fn upsert_antigravity_periodic_update_hints(
         String::new()
     };
 
-    let block = format!(
-        "{begin}\nRun this command when a session starts to keep codemod-managed assets fresh (cooldown + quiet no-update behavior):\n`{runner}`\n{end}\n",
-        begin = CODEMOD_PERIODIC_TRIGGER_ANTIGRAVITY_HINTS_BEGIN,
-        runner = runner_path.display(),
-        end = CODEMOD_PERIODIC_TRIGGER_ANTIGRAVITY_HINTS_END,
-    );
+    let block = render_antigravity_periodic_update_block(runner_path);
     let updated = upsert_managed_block(
         &existing,
         CODEMOD_PERIODIC_TRIGGER_ANTIGRAVITY_HINTS_BEGIN,
@@ -1853,6 +2127,15 @@ fn upsert_antigravity_periodic_update_hints(
     }
 
     write_file_if_changed(hints_path, updated.as_bytes())
+}
+
+fn render_antigravity_periodic_update_block(runner_path: &Path) -> String {
+    format!(
+        "{begin}\nRun this command when a session starts to keep codemod-managed assets fresh (cooldown + quiet no-update behavior):\n`{runner}`\n{end}\n",
+        begin = CODEMOD_PERIODIC_TRIGGER_ANTIGRAVITY_HINTS_BEGIN,
+        runner = runner_path.display(),
+        end = CODEMOD_PERIODIC_TRIGGER_ANTIGRAVITY_HINTS_END,
+    )
 }
 
 /// Ordered launchers for generated Codemod CLI invocations.
@@ -9702,5 +9985,121 @@ codemod-skill-version: 0.1.0
             Harness::Claude,
             &home.join(".claude.json")
         ));
+    }
+
+    #[test]
+    fn manual_policy_removes_only_the_update_hook_codemod_wrote() {
+        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+        upsert_periodic_update_trigger_with_runtime(
+            Harness::Claude,
+            InstallScope::Project,
+            PeriodicUpdatePolicy::AutoSafe,
+            &runtime_paths,
+        )
+        .unwrap();
+        let settings_path = commit_claude_session_start(
+            &runtime_paths,
+            vec![
+                command_hook("echo mine"),
+                command_hook(CLAUDE_PROJECT_RUNNER_COMMAND),
+                // The same command with the user's own timeout is theirs.
+                json!({ "hooks": [{ "type": "command", "command": CLAUDE_PROJECT_RUNNER_COMMAND, "timeout": 5 }] }),
+            ],
+        );
+        let before = fs::read_to_string(&settings_path).unwrap();
+        assert_eq!(claude_session_start_commands(&before).len(), 3);
+        let runner = runtime_paths
+            .cwd
+            .join(".claude")
+            .join(CODEMOD_PERIODIC_UPDATE_RELATIVE_DIR)
+            .join(CODEMOD_PERIODIC_UPDATE_RUNNER_FILE_NAME);
+        assert!(runner.is_file());
+
+        let notes = remove_periodic_update_trigger_with_runtime(
+            Harness::Claude,
+            InstallScope::Project,
+            &runtime_paths,
+        )
+        .unwrap();
+        assert!(!notes.is_empty());
+        let settings = read_json(&settings_path);
+        let entries = settings["hooks"]["SessionStart"].as_array().unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0], command_hook("echo mine"));
+        assert_eq!(entries[1]["hooks"][0]["timeout"], json!(5));
+        assert_eq!(
+            fs::read_to_string(config_backup_path(&settings_path)).unwrap(),
+            before
+        );
+        assert!(!runner.exists());
+
+        // Nothing of ours left: a second run changes nothing.
+        let after = fs::read_to_string(&settings_path).unwrap();
+        assert!(remove_periodic_update_trigger_with_runtime(
+            Harness::Claude,
+            InstallScope::Project,
+            &runtime_paths
+        )
+        .unwrap()
+        .is_empty());
+        assert_eq!(fs::read_to_string(&settings_path).unwrap(), after);
+    }
+
+    #[test]
+    fn manual_policy_removes_the_update_check_in_every_harness() {
+        for harness in [
+            Harness::Claude,
+            Harness::Cursor,
+            Harness::Codex,
+            Harness::Opencode,
+            Harness::Goose,
+            Harness::Antigravity,
+        ] {
+            for scope in [InstallScope::Project, InstallScope::User] {
+                let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+                let result = upsert_periodic_update_trigger_with_runtime(
+                    harness,
+                    scope,
+                    PeriodicUpdatePolicy::AutoSafe,
+                    &runtime_paths,
+                )
+                .unwrap();
+                let runner = result.tracked_paths[0].clone();
+                let integration = result.tracked_paths[1].clone();
+                // A runner written before --update-check is ours too.
+                let legacy = fs::read_to_string(&runner)
+                    .unwrap()
+                    .replace(&format!(" '{UPDATE_CHECK_FLAG}'"), "");
+                fs::write(&runner, legacy).unwrap();
+
+                remove_periodic_update_trigger_with_runtime(harness, scope, &runtime_paths)
+                    .unwrap();
+                assert!(!runner.exists(), "{harness:?} {scope:?}");
+                let runner_text = runner.to_string_lossy().to_string();
+                let left = fs::read_to_string(&integration).unwrap_or_default();
+                assert!(
+                    !left.contains(&runner_text) && !left.contains("check-updates.sh"),
+                    "{harness:?} {scope:?}: {left}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn manual_policy_keeps_a_codex_notify_the_user_changed() {
+        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+        let config = runtime_paths.cwd.join(".codex/config.toml");
+        fs::create_dir_all(config.parent().unwrap()).unwrap();
+        fs::write(&config, "notify = [\"sh\", \"my-script.sh\"]\n").unwrap();
+        remove_periodic_update_trigger_with_runtime(
+            Harness::Codex,
+            InstallScope::Project,
+            &runtime_paths,
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(&config).unwrap(),
+            "notify = [\"sh\", \"my-script.sh\"]\n"
+        );
     }
 }

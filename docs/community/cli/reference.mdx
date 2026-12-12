@@ -93,7 +93,7 @@ The installed skill also points users to CLI fallbacks when MCP is unavailable o
 - `goose`: managed `codemod-periodic-update` block in `./.goosehints` (project) or `~/.config/goose/.goosehints` (user) as fallback guidance
 - `codex`: `notify = ["sh", "<runner>"]` in `./.codex/config.toml` (project) or `~/.codex/config.toml` (user)
 Managed update policy is install-flag driven and shared by install-time reconciliation and periodic checks:
-- `--update-policy <manual|notify|auto-safe>` (default: `auto-safe`). With `manual`, install adds no update check; run `npx codemod ai update` yourself.
+- `--update-policy <manual|notify|auto-safe>` (default: `auto-safe`). With `manual`, install adds no update check, and removes the one an earlier install added: only the entry it wrote, matched exactly (a hook you changed, or one with a matcher or extra fields, stays), after copying the file to `<file>.codemod-backup`, plus the runner script when it is exactly Codemod's. Run `npx codemod ai update` yourself.
 - `--update-source <local|registry|URL>` (default: `registry`)
 - `--require-signed-manifest` or `--allow-unsigned-manifest` (optional override)
   `--update-source` only accepts `local`, `registry`, or an absolute `http(s)` URL (legacy `registry:`/`url:` aliases are rejected).

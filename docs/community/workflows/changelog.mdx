@@ -57,6 +57,7 @@ Dates are the npm publish dates (UTC). Each release is also on [GitHub](https://
 - **A hand edit stays yours after `codemod ai update`.** `update` recorded the edited file as Codemod's, so the next update check replaced it without asking.
 - **`--update-policy manual` adds no update check**, so nothing runs on its own.
 - **A `codemod` MCP entry you deleted stays deleted.** The update check added it back; now the removal is recorded in the managed state, and only running `npx codemod ai` yourself adds it again.
+- **Switching to `--update-policy manual` removes the update check an earlier install added.** The old hook kept running. Only the entry `codemod ai` wrote is removed, matched exactly, and the file is copied to `<file>.codemod-backup` first.
 - **A Goose `/codemod` recipe `codemod ai` wrote and nobody changed is refreshed** without `--force`.
 - **User-scope Claude Code and Cursor update hooks** quote the runner path, so a home folder with a space works.
 - **A Codemod section in `AGENTS.md` whose end marker was deleted** no longer takes the text after it on the next run.

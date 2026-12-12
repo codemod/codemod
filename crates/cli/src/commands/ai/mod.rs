@@ -1,8 +1,8 @@
 use crate::commands::harness_adapter::{
     install_next_steps, install_sdk_migration_skill, mcp_config_path, mcp_entry_left_out_by_user,
     mcs_install_files_to_overwrite, persist_managed_install_state, read_managed_install_state,
-    resolve_adapter, resolve_install_scope, runtime_paths_for_execution,
-    sdk_migration_previously_installed, skill_discovery_guide_paths,
+    remove_periodic_update_trigger, resolve_adapter, resolve_install_scope,
+    runtime_paths_for_execution, sdk_migration_previously_installed, skill_discovery_guide_paths,
     skill_discovery_guides_missing_section, upsert_mcs_command_entrypoints_with_runtime,
     upsert_periodic_update_trigger, upsert_skill_discovery_guides_with_command_status, Harness,
     HarnessAdapterError, InstallRequest, InstallScope, InstalledSkill, ManagedComponentKind,
@@ -968,6 +968,13 @@ fn run_install_flow(
         messages.push(
             "No update check was added (--update-policy manual). Run `npx codemod ai update` to update.".to_string(),
         );
+        // An earlier install's update check would keep running: remove it.
+        match remove_periodic_update_trigger(resolved_adapter.harness, install_inputs.scope) {
+            Ok(notes) => messages.extend(notes),
+            Err(error) => warnings.push(format!(
+                "Couldn't remove the update check an earlier install added: {error}"
+            )),
+        }
         Vec::new()
     } else {
         record_periodic_trigger_result(
