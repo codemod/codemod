@@ -462,24 +462,25 @@ struct Ran {
 /// The semantic analysis of a `forEachFile` step over `files` (as the walk
 /// found them). With `up_front` (code that asks about the workspace), a
 /// workspace analysis gets the step's files at once; otherwise it reads
-/// them only if a lookup asks.
+/// them only if a lookup asks. `resolution_2_1`: resolve modules as 2.1
+/// did (see [`crate::api_compat::resolves_modules_as_2_1`]).
 pub(crate) fn step_provider(
     task: &TaskContext<'_>,
     mode: &SemanticMode,
     files: &[PathBuf],
     up_front: bool,
+    resolution_2_1: bool,
 ) -> Option<Arc<dyn codemod_sandbox::SemanticProvider>> {
     let canonical = |file: &PathBuf| file.canonicalize().unwrap_or_else(|_| file.clone());
     let paths: Vec<_> = match mode {
         SemanticMode::Workspace(..) if up_front => files.iter().map(canonical).collect(),
         _ => Vec::new(),
     };
-    // 2.1 compatibility mode resolves modules as 2.1 did.
     let provider = butterflow_core::jssg_runner::semantic_provider_for(
         mode,
         &paths,
         &task.run.target,
-        task.run.compat,
+        resolution_2_1,
     );
     // A dry run: answers describe what earlier steps left, not the disk (a
     // removed file has no references left in it). The workspace index takes
@@ -557,7 +558,10 @@ fn run_callback(
             .as_ref()
             .is_some_and(|compat| compat.workspace);
     let selected: Vec<PathBuf> = files.iter().map(|selected| selected.file.clone()).collect();
-    isolates.semantic_provider = step_provider(task, &mode, &selected, up_front);
+    // 2.1 compatibility mode resolves modules as 2.1 did, unless the code
+    // uses codemod/semantic (2.2's).
+    let resolution_2_1 = crate::api_compat::resolves_modules_as_2_1(run.compat, module);
+    isolates.semantic_provider = step_provider(task, &mode, &selected, up_front, resolution_2_1);
     let name = module_name(task, callback);
     let v1_host = isolates.v1.then(V1Host::new);
     let next = AtomicUsize::new(0);

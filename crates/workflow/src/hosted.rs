@@ -428,7 +428,8 @@ impl HostedRun {
                     .iter()
                     .map(|path| self.context.target.join(path))
                     .collect();
-                for_each_file::step_provider(&task, &mode, &files, true)
+                // Asked for by code that uses codemod/semantic: 2.2's resolution.
+                for_each_file::step_provider(&task, &mode, &files, true, false)
             }
             // A function step's analysis reads files only when a lookup asks.
             None => {
