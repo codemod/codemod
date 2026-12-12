@@ -1,9 +1,10 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
-> **Update, Dec 11:** wave 2 (15 more repos), wave 3 (8 more) and reruns on newer builds are appended at the end.
+> **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more) and reruns on newer builds are appended at the end.
 > On `dev/2.2.2-semantic-fixes-3` at **5023488** (builds with no patch) the 300 wave 1 and 2 answers come to
 > **254 right** (wave 1 136, wave 2 118), up from 234 on 81d2c95; wave 3 is **66 right of 80**; 15 of 16 joins
-> are right (R1 fixed on axum).
+> are right (R1 fixed on axum). Wave 4 (7 more repos, on 5023488) is **56 right of 70**, with 2 new findings
+> (P15, R13).
 
 Binary: `cargo build --release -p codemod` at **81d2c95** (branch `dev/2.2.2-semantic-fixes`, prints `codemod 2.2.0`).
 Run on Dec 11, 2026, Linux, 4 vCPU. 15 repos pinned to a commit: 5 TypeScript, 5 Python (deps installed in a
@@ -633,3 +634,114 @@ That is the trade the commit says it makes (an unresolved name joins nothing), s
 part worth fixing. The one join still wrong is starlette (P8).
 
 bat as cloned still exits 1 on its non-UTF-8 fixture file (R7), as on every earlier build.
+
+# Fourth wave: 7 more repos on 5023488
+
+Binary `dev/2.2.2-semantic-fixes-3` at **5023488**, no patch. Same method: 10 point queries per repo, each checked by
+hand with `rg` and reading the code. Python repos have their deps in a `.venv` (`uv pip install -e .`). Rust runs
+with default features, one repo at a time. Logs in `logs-w4/`, notes in `notes/`.
+
+**Result: 56 right of 70, 14 wrong; the one join (marshmallow) is right.** 2 new findings (P15, R13); the other
+12 wrong answers are known findings showing up in new repos.
+
+| Repo | Lang | Commit | Right | Wrong (finding) | Wall |
+|---|---|---|---|---|---|
+| marshmallow | Python | 567dfde | 8 | q6 P12, q7 P11 (and a P9 variant) | 1.4s |
+| werkzeug | Python | 0f43c6e | 7 | q2 P11, q6 **P15**, q8 P11 | 0.7s |
+| uvicorn | Python | f2f6590 | 9 | q9 P2 | 0.6s |
+| jotai | TS | cee5763 | 9 | q6 T6 | 0.2s |
+| ofetch | TS | 1dbc37f | 9 | q5 T7 | 0.1s |
+| hyper | Rust | fca57ce | 5 | q1, q2, q4, q5, q6 **R13** | 31.5s |
+| rayon | Rust | 599425d | 9 | q5 R2 | 56.0s |
+
+## New wrong answers
+
+- **P15 medium. `definition` through an attribute set in `__init__` is empty, while `callers` finds the same call.**
+  werkzeug `definition` of `adapter.match()` at examples/shortly/shortly.py:110 is empty, though `callers` of
+  `MapAdapter.match` lists that very call. Fixture `py-self-attr-def`:
+
+  ```python
+  class App:
+      def __init__(self):
+          self.url_map = Map()
+      def run(self):
+          adapter = self.url_map.bind()   # definition of bind: empty (expected Map.bind)
+          return adapter.match()          # definition of match: empty (expected Adapter.match)
+
+  def plain():
+      url_map = Map()
+      adapter = url_map.bind()            # definition: Map.bind (right)
+  ```
+
+  `callers` of `bind` and `match` both find the `App.run` calls (2 each). Same on 81d2c95, 03a137a and 5023488.
+
+- **R13 high for crates with empty default features. Code behind an off feature is half visible.** hyper has
+  `default = []` and declares `client`, `server` and `proto` through its own `cfg_feature!`/`cfg_proto!` macros,
+  so most of the crate is off. `callers` of `Error::new_canceled` finds 1 of 10 calls, of `Error::new_incomplete`
+  1 of 6; `definition` of `IncomingBody::new_channel` at proto/h1/dispatch.rs:336 is empty; `references` of
+  `Error::new_user` finds 1 of 8 (the other 7 are in `#[cfg(feature)]` fns in the same file). Fixture
+  `rs-cfg-macro-module` (feature `a` off by default):
+
+  ```rust
+  // src/lib.rs
+  macro_rules! cfg_a { ($($item:item)*) => { $( #[cfg(feature = "a")] $item )* } }
+  pub mod err;
+  cfg_a! { mod gated; }          // gated.rs:  crate::err::E::new_x()
+  #[cfg(feature = "a")]
+  mod gated2;                    // gated2.rs: crate::err::E::new_x()
+
+  // src/err.rs
+  impl E {
+      pub(crate) fn new_x() -> E { E }
+      fn new_user() -> E { E }
+      #[cfg(feature = "a")]
+      pub(crate) fn new_user_header() -> E { Self::new_user() }
+      pub(crate) fn new_user_plain() -> E { Self::new_user() }
+  }
+  ```
+
+  | Query | Expected | Got |
+  |---|---|---|
+  | callers of `new_x` | `g` (gated.rs), `h` (gated2.rs) | `h` only: the module declared through the macro is missing |
+  | callers of `new_user` | both | both (right) |
+  | references of `new_user` | lines 6 and 7 | line 7 only: refs skip the off fn that callers sees |
+  | definition of `new_x` in gated.rs and in gated2.rs | err.rs:3 | empty, both |
+
+  Same on all three builds. The engine already looks at inactive `#[cfg]` modules and impls for call candidates
+  (`cfg_views.rs`); `references`, `definition` and modules declared inside a macro call don't get the same view.
+
+## Known findings seen again
+
+- **P11** (instance from `pkg.Class()`): marshmallow `callers` of `Field.serialize` 0 (about 170 test calls use
+  `fields.Str()` and so on); werkzeug `callers` of `MapAdapter.match` misses about 130 `r.Map()` calls in
+  tests/test_routing.py; werkzeug `callers` of `Response.get_data` misses `wrappers.Response()` in test_wrappers.py:787.
+- **P9 variant**: marshmallow schema.py:541 `for attr_name, field_obj in self.dump_fields.items(): field_obj.serialize(...)`
+  with `dump_fields: dict[str, Field]`. A loop variable over an annotated container gets no type. Fixture
+  `py-dict-items-loop`: `for f in fs` with `fs: list[Field]` and `for n, f in fs.items()` with `fs: dict[str, Field]`
+  are both missed by `callers`; a `f: Field` parameter is found. `definition` of those same calls does resolve, so
+  callers and definition disagree. Same on all three builds.
+- **P12**: marshmallow `uses` of `validated_value` at schema.py:1150 also lists 1171, from the sibling `else:` branch.
+- **P2**: uvicorn `sources` of `instance` at importer.py:34 misses `instance = getattr(instance, attr_str)` (29) in a
+  `for` inside `try`.
+- **T7**: ofetch `sources` of `retries` at fetch.ts:59 answers only `let retries;` and misses both assignments in the
+  `if`/`else` (52, 54).
+- **T6**: jotai entry points drop every overloaded export: 17 of 38 public functions, including `atom`, `useAtom`,
+  `useAtomValue`, `useSetAtom`, `selectAtom`, `splitAtom`, `atomWithStorage`. Non-overloaded exports in the same
+  files are found, and `dist` to `src` mapping works.
+- **R2**: rayon `callers` of `bridge` 64 of 66, missing range.rs:149 and :162 inside `macro_rules! indexed_range_impl`.
+
+## Gaps seen in wave 4 (not counted wrong)
+
+- marshmallow `callers` of `store_error` misses one call on an untyped `@staticmethod` parameter.
+- jotai `callees` of `BUILDING_BLOCK_storeGet` has no edge for `readAtomState(...)`, a function value read from
+  `buildingBlocks[KEY]`.
+- rayon `callees` of `helper` is 291 edges: each trait call on a generic `C: Consumer` lists every impl (39 for
+  `consumer.full()`), labelled `type`. Right by design, but large.
+
+## Fixtures added in wave 4
+
+| Fixture | Finding | Expected | 81d2c95 | 03a137a | 5023488 |
+|---|---|---|---|---|---|
+| py-self-attr-def | P15 | definition of `self.url_map.bind()` and `adapter.match()` | empty | empty | empty |
+| py-dict-items-loop | P9 | callers of `serialize` = 3 | 1 | 1 | 1 |
+| rs-cfg-macro-module | R13 | callers of `new_x` = 2; refs of `new_user` = 2; definition from gated files | 1; 1; empty | same | same |

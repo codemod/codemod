@@ -1,0 +1,25 @@
+# 2026-12-12T00:05:30Z codemod 2.2.0 target=/home/user/wide/targets/ofetch commit=1dbc37fd1ceab832fc7c90cad81b1091c95ba563
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/ofetch --param spec=@specs/ofetch.json --no-interactive --allow-dirty --disable-analytics
+Run 02a2b27a-bb4b-4de6-bb58-5233f29ca521
+▸ point queries
+Experimental: symbols(lang).references may change in a minor release.
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"src/utils.ts:140 callHooks","node":"src/utils.ts:140:23 <identifier>","fn":"src/utils.ts:140:8 callHooks","count":4,"ans":["direct $fetchRaw @src/fetch.ts:89:36 site=src/fetch.ts:111:13 callHooks(context, context.options.onRequest)","direct $fetchRaw @src/fetch.ts:89:36 site=src/fetch.ts:188:15 callHooks( context as FetchContext & { error: Error }, context.options","direct $fetchRaw @src/fetch.ts:89:36 site=src/fetch.ts:236:13 callHooks( context as FetchContext & { response: FetchResponse<any> },","direct $fetchRaw @src/fetch.ts:89:36 site=src/fetch.ts:248:15 callHooks( context as FetchContext & { response: FetchResponse<any> },"],"ms":11}
+Q {"id":"q10","api":"uses","at":"src/utils.ts:61 contentType","node":"src/utils.ts:61:9 <identifier>","ans":["reference/read name=contentType src/utils.ts:63:20 contentType","reference/read name=contentType src/utils.ts:74:7 contentType","reference/read name=contentType src/utils.ts:78:21 contentType","reference/read name=contentType src/utils.ts:78:37 contentType"],"ms":0}
+Q {"id":"q2","api":"callees","at":"src/fetch.ts:39 onError","node":"src/fetch.ts:39:18 <identifier>","fn":"src/fetch.ts:39:3 onError","count":5,"ans":["direct isPayloadMethod @src/utils.ts:13:8 site=src/fetch.ts:54:19 isPayloadMethod(context.options.method)","callback (resolve) => setTimeout(resolve, retryDelay) @src/fetch.ts:69:29 site=src/fetch.ts:69:17 new Promise((resolve) => setTimeout(resolve, retryDelay))","direct $fetchRaw @src/fetch.ts:89:36 site=src/fetch.ts:72:16 $fetchRaw(context.request, { ...context.options, retry: retries - 1, }","callback $fetchRaw @src/fetch.ts:89:36 site=src/fetch.ts:84:7 Error.captureStackTrace(error, $fetchRaw)","direct createFetchError @src/error.ts:21:8 site=src/fetch.ts:80:19 createFetchError(context)"],"ms":3}
+Q {"id":"q3","api":"callers","at":"src/fetch.ts:39 onError","node":"src/fetch.ts:39:18 <identifier>","fn":"src/fetch.ts:39:3 onError","count":2,"ans":["direct $fetchRaw @src/fetch.ts:89:36 site=src/fetch.ts:193:20 onError(context)","direct $fetchRaw @src/fetch.ts:89:36 site=src/fetch.ts:253:20 onError(context)"],"ms":6}
+Q {"id":"q4","api":"callers","at":"src/fetch.ts:89 $fetchRaw","node":"src/fetch.ts:89:9 <identifier>","fn":"src/fetch.ts:89:36 $fetchRaw","count":3,"ans":["direct onError @src/fetch.ts:39:3 site=src/fetch.ts:72:16 $fetchRaw(context.request, { ...context.options, retry: retries - 1, }","callback onError @src/fetch.ts:39:3 site=src/fetch.ts:84:7 Error.captureStackTrace(error, $fetchRaw)","direct $fetch @src/fetch.ts:259:18 site=src/fetch.ts:260:21 $fetchRaw(request, options)"],"ms":1}
+Q {"id":"q5","api":"sources","at":"src/fetch.ts:59 retries","node":"src/fetch.ts:59:9 <identifier>","ans":["variable/read name=retries src/fetch.ts:50:11 retries"],"ms":0}
+Q {"id":"q6","api":"def","at":"src/fetch.ts:119 withQuery","node":"src/fetch.ts:119:27 <identifier>","ans":["src/utils.url.ts:64:17 kind=external name=src/utils.url.ts:64:17 withQuery export=withQuery | withQuery"],"ms":1}
+Q {"id":"q7","api":"refs","at":"src/utils.url.ts:40 withBase","node":"src/utils.url.ts:40:17 <identifier>","count":2,"ans":["src/fetch.ts:2:10 withBase","src/fetch.ts:116:27 withBase"],"ms":4}
+Q {"id":"q8","api":"entry","at":"src/fetch.ts:36 createFetch","node":"src/fetch.ts:36:17 <identifier>","fn":"src/fetch.ts:36:8 createFetch","ans":[{"kind":"export","label":"ofetch#createFetch"}],"ms":3}
+Q {"id":"q9","api":"callers","at":"src/fetch.ts:36 createFetch","node":"src/fetch.ts:36:17 <identifier>","fn":"src/fetch.ts:36:8 createFetch","count":2,"ans":["direct (defaultOptions = {}, customGlobalOptions = {}) => createFetch({ ...gl @src/fetch.ts:268:19 site=src/fetch.ts:269:5 createFetch({ ...globalOptions, ...customGlobalOptions, defaults: { ..","direct createFetch({ fetch }) @src/index.ts:13:31 site=src/index.ts:13:31 createFetch({ fetch })"],"ms":0}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":2,"byKind":{"export":2},"ms":4}
+E src/error.ts:21 createFetchError export:ofetch#createFetchError
+E src/fetch.ts:36 createFetch export:ofetch#createFetch
+TIMING {"queriesMs":61,"entryMs":8,"totalMs":69}
+Done
+# WALL .085054281 s  EXIT 0

@@ -1,0 +1,12 @@
+{"lang":"rust","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"rayon-core/src/join/mod.rs","line":115,"name":"join_context"},
+{"id":"q2","api":"callers","file":"src/iter/plumbing/mod.rs","line":385,"name":"bridge_producer_consumer"},
+{"id":"q3","api":"callees","file":"src/iter/plumbing/mod.rs","line":393,"name":"helper"},
+{"id":"q4","api":"def","file":"src/iter/plumbing/mod.rs","line":410,"name":"join_context"},
+{"id":"q5","api":"callers","file":"src/iter/plumbing/mod.rs","line":346,"name":"bridge"},
+{"id":"q6","api":"entry","file":"rayon-core/src/scope/mod.rs","line":306,"name":"scope"},
+{"id":"q7","api":"callers","file":"rayon-core/src/scope/mod.rs","line":441,"name":"do_in_place_scope"},
+{"id":"q8","api":"uses","file":"src/iter/plumbing/mod.rs","line":390,"name":"splitter"},
+{"id":"q9","api":"sources","file":"src/iter/plumbing/mod.rs","line":407,"name":"mid"},
+{"id":"q10","api":"refs","file":"rayon-core/src/scope/mod.rs","line":434,"name":"in_place_scope"}
+]}

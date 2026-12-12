@@ -1,0 +1,3 @@
+# ofetch 1dbc37f (5023488) 9/10, WALL 0.1s, ENTRY 2
+q1 callers callHooks ✓ 4/4; q2 callees onError ✓ (isPayloadMethod, setTimeout callback, $fetchRaw, captureStackTrace ref, createFetchError; the `options.retryDelay(context)` call has no declaration, fine); q3 callers onError ✓ 2/2; q4 callers $fetchRaw ✓ 72, 84 (callback ref), 260; q6 def withQuery -> utils.url.ts:64 ✓; q7 refs withBase ✓ 2; q8 entry createFetch ✓ `ofetch#createFetch` (dist -> src, through `export *` twice); q9 callers createFetch ✓ index.ts:13, fetch.ts:269; q10 uses contentType ✓ 63, 74, 78, 78
+q5 sources retries@59 WRONG (T7): answers only `let retries;` (50, no initializer); misses `retries = context.options.retry` (52) and `retries = isPayloadMethod(...) ? 0 : 1` (54) in the if/else.

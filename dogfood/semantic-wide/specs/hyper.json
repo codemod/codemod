@@ -1,0 +1,12 @@
+{"lang":"rust","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/error.rs","line":361,"name":"new_canceled"},
+{"id":"q2","api":"callers","file":"src/error.rs","line":366,"name":"new_incomplete"},
+{"id":"q3","api":"callees","file":"src/error.rs","line":329,"name":"with"},
+{"id":"q4","api":"def","file":"src/proto/h1/dispatch.rs","line":336,"name":"new_channel"},
+{"id":"q5","api":"callers","file":"src/body/incoming.rs","line":89,"name":"new_channel"},
+{"id":"q6","api":"refs","file":"src/error.rs","line":425,"name":"new_user"},
+{"id":"q7","api":"entry","file":"src/upgrade.rs","line":106,"name":"on"},
+{"id":"q8","api":"callers","file":"src/upgrade.rs","line":106,"name":"on"},
+{"id":"q9","api":"uses","file":"src/upgrade.rs","line":155,"name":"io"},
+{"id":"q10","api":"callees","file":"src/upgrade.rs","line":154,"name":"downcast"}
+]}

@@ -1,0 +1,15 @@
+# 2026-12-12T00:07:21Z codemod 2.2.0 target=/home/user/wide/targets/fx/rs-cfg-macro-module commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/rs-cfg-macro-module --param spec=@specs/fx-rs-cfg-macro-module.json --no-interactive --allow-dirty --disable-analytics
+Run b13eb968-64e4-4963-8e0a-051ba5f53aa8
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (7.1s)
+Q {"id":"q1","api":"callers","at":"src/err.rs:3 new_x","node":"src/err.rs:3:19 <identifier>","fn":"src/err.rs:3:5 new_x","count":1,"ans":["direct h @src/gated2.rs:1:1 site=src/gated2.rs:1:31 crate::err::E::new_x()"],"ms":6143}
+Q {"id":"q2","api":"callers","at":"src/err.rs:4 new_user","node":"src/err.rs:4:8 <identifier>","fn":"src/err.rs:4:5 new_user","count":2,"ans":["direct new_user_header @src/err.rs:6:5 site=src/err.rs:6:44 Self::new_user()","direct new_user_plain @src/err.rs:7:5 site=src/err.rs:7:43 Self::new_user()"],"ms":0}
+Q {"id":"q3","api":"refs","at":"src/err.rs:4 new_user","node":"src/err.rs:4:8 <identifier>","count":1,"ans":["src/err.rs:7:49 new_user"],"ms":1}
+Q {"id":"q4","api":"def","at":"src/gated.rs:1 new_x","node":"src/gated.rs:1:46 <identifier>","ans":[],"ms":2520}
+Q {"id":"q5","api":"def","at":"src/gated2.rs:1 new_x","node":"src/gated2.rs:1:46 <identifier>","ans":[],"ms":2519}
+TIMING {"queriesMs":7144,"entryMs":0,"totalMs":7144}
+Done
+# WALL 7.188095284 s  EXIT 0

@@ -1,0 +1,12 @@
+{"lang":"python","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/marshmallow/error_store.py","line":17,"name":"store_error"},
+{"id":"q2","api":"callees","file":"src/marshmallow/schema.py","line":597,"name":"_deserialize"},
+{"id":"q3","api":"def","file":"examples/package_json_example.py","line":54,"name":"load"},
+{"id":"q4","api":"callers","file":"src/marshmallow/schema.py","line":511,"name":"_call_and_store"},
+{"id":"q5","api":"refs","file":"src/marshmallow/utils.py","line":23,"name":"is_sequence_but_not_string"},
+{"id":"q6","api":"uses","file":"src/marshmallow/schema.py","line":1150,"name":"validated_value"},
+{"id":"q7","api":"callers","file":"src/marshmallow/fields.py","line":302,"name":"serialize"},
+{"id":"q8","api":"def","file":"examples/flask_example.py","line":99,"name":"dump"},
+{"id":"q9","api":"sources","file":"src/marshmallow/schema.py","line":1165,"name":"validated_value"},
+{"id":"q10","api":"callers","file":"src/marshmallow/schema.py","line":454,"name":"from_dict"}],
+"join":{"from":{"find":{"rule":{"kind":"identifier","pattern":"$C","inside":{"kind":"argument_list","stopBy":"neighbor","inside":{"kind":"call","has":{"field":"function","regex":"Nested$"}}}}},"on":"$C"},"to":{"find":{"rule":{"kind":"class_definition","has":{"field":"name","pattern":"$C"}}},"on":"$C"},"meta":{"via":"nested"}}}

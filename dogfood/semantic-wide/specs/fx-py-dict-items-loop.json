@@ -1,0 +1,1 @@
+{"lang":"python","queries":[{"id":"q1","api":"callers","file":"fields.py","line":2,"name":"serialize"},{"id":"q2","api":"def","file":"app2.py","line":6,"name":"serialize"},{"id":"q3","api":"def","file":"app2.py","line":11,"name":"serialize"}]}

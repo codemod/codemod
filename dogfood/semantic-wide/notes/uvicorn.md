@@ -1,0 +1,3 @@
+# uvicorn f2f6590 (5023488) 9/10, WALL 0.6s, ENTRY 1
+q1 entry main main.py:414 ✓ (click main, `python -m uvicorn`, `python -m uvicorn.main`, script `uvicorn`); q2 callers import_from_string ✓ 16/16; q3 callees Config.load ✓ 11 (a2wsgi conditional import is fine); q4 callers Server.run ✓ 5 incl. callback refs; q5 def Server main.py:645 -> server.py:67 ✓; q6 refs ServerState ✓ 37 (rg 41: the other 4 are strings, e.g. `getattr(main, "ServerState")`); q7 uses instance@26 ✓ 29, 34; q8 callers Config.load ✓ 52/52; q10 def run main.py:655 -> server.py:85 ✓
+q9 sources instance@34 WRONG (P2): only `instance = module` at 26; misses `instance = getattr(instance, attr_str)` at 29 inside `for` inside `try`.

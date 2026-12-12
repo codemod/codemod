@@ -1,0 +1,12 @@
+{"lang":"typescript","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/vanilla/internals.ts","line":348,"name":"returnAtomValue"},
+{"id":"q2","api":"callers","file":"src/vanilla/internals.ts","line":358,"name":"isPromiseLike"},
+{"id":"q3","api":"def","file":"src/react/useAtomValueRaw.ts","line":84,"name":"isPromiseLike"},
+{"id":"q4","api":"refs","file":"src/vanilla/internals.ts","line":319,"name":"hasInitialValue"},
+{"id":"q5","api":"callees","file":"src/vanilla/internals.ts","line":1153,"name":"BUILDING_BLOCK_storeGet"},
+{"id":"q6","api":"entry","file":"src/vanilla/atom.ts","line":98,"name":"atom"},
+{"id":"q7","api":"def","file":"src/vanilla/utils/atomWithReset.ts","line":19,"name":"atom"},
+{"id":"q8","api":"uses","file":"src/vanilla/utils/atomWithReset.ts","line":22,"name":"nextValue"},
+{"id":"q9","api":"sources","file":"src/vanilla/utils/atomWithReset.ts","line":27,"name":"nextValue"},
+{"id":"q10","api":"callers","file":"src/vanilla/utils/atomWithReset.ts","line":14,"name":"atomWithReset"}
+]}

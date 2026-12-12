@@ -1,0 +1,12 @@
+{"lang":"typescript","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/utils.ts","line":140,"name":"callHooks"},
+{"id":"q2","api":"callees","file":"src/fetch.ts","line":39,"name":"onError"},
+{"id":"q3","api":"callers","file":"src/fetch.ts","line":39,"name":"onError"},
+{"id":"q4","api":"callers","file":"src/fetch.ts","line":89,"name":"$fetchRaw"},
+{"id":"q5","api":"sources","file":"src/fetch.ts","line":59,"name":"retries"},
+{"id":"q6","api":"def","file":"src/fetch.ts","line":119,"name":"withQuery"},
+{"id":"q7","api":"refs","file":"src/utils.url.ts","line":40,"name":"withBase"},
+{"id":"q8","api":"entry","file":"src/fetch.ts","line":36,"name":"createFetch"},
+{"id":"q9","api":"callers","file":"src/fetch.ts","line":36,"name":"createFetch"},
+{"id":"q10","api":"uses","file":"src/utils.ts","line":61,"name":"contentType"}
+]}
