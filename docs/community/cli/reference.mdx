@@ -51,7 +51,9 @@ Along with skill files, install adds Codemod's hosted MCP server, `https://app.c
 
 Goose reads extensions only from its user config, so a project install for Goose adds the skill only; run `npx codemod ai --harness goose --user` for the MCP server and `/codemod`.
 
-If a `codemod` entry is already there, install replaces it only when it is one of the local launchers earlier versions of `codemod ai` wrote: `npx [-y] codemod[@<version>] mcp`, `codemod mcp`, or a path to a `codemod` executable (such as one in npm's npx cache) with `mcp`. Any other `codemod` entry is left as it is, even with `--force`, and install prints a one-line note saying so. Other MCP servers in the file are never touched. To run the MCP server locally instead, see [Codemod MCP (CLI)](/community/model-context-protocol).
+Setup merges changes into your MCP and update-hook configs without removing other servers or settings. It preserves comments and formatting when it can edit the file in place. If it has to rewrite the file, comments and formatting can change. Before changing an existing config, setup saves a copy next to the file with the `.codemod-backup` suffix (for example, `~/.claude.json.codemod-backup`). If the config is a symlink, setup backs up and edits its target. Setup leaves an invalid config unchanged and reports an error; if the config already has the requested settings, it doesn't rewrite it.
+
+If you already have a `codemod` entry pointing anywhere other than the hosted server, including a local launcher from an earlier setup, install keeps it and tells you how to switch. Run `npx codemod ai --force` with the same agent and scope to replace it. The periodic update check doesn't replace your entry. To run the MCP server locally instead, see [Codemod MCP (CLI)](/community/model-context-protocol).
 
 Prerequisites for project installs:
 - The update check (below) runs `npx`, so it needs Node.js and npm on every machine that uses the committed hook.
@@ -93,7 +95,7 @@ The installed skill also points users to CLI fallbacks when MCP is unavailable o
 - `goose`: managed `codemod-periodic-update` block in `./.goosehints` (project) or `~/.config/goose/.goosehints` (user) as fallback guidance
 - `codex`: `notify = ["sh", "<runner>"]` in `./.codex/config.toml` (project) or `~/.codex/config.toml` (user)
 Managed update policy is install-flag driven and shared by install-time reconciliation and periodic checks:
-- `--update-policy <manual|notify|auto-safe>` (default: `auto-safe`)
+- `--update-policy <manual|notify|auto-safe>` (default: `auto-safe`). With `manual`, setup adds no update check; run `npx codemod ai update` yourself.
 - `--update-source <local|registry|URL>` (default: `registry`)
 - `--require-signed-manifest` or `--allow-unsigned-manifest` (optional override)
   `--update-source` only accepts `local`, `registry`, or an absolute `http(s)` URL (legacy `registry:`/`url:` aliases are rejected).
@@ -546,7 +548,7 @@ The upload leaves out the local target directory. When you include code, it keep
 
 #### Exit codes
 
-`workflow run`, `workflow resume` and `codemod <package>` exit `0` (finished), `1` (failed / paused / canceled / rejected), `2` (finished with failures or `fail()`), or `3` (needs input). See [Exit codes](/community/workflows/exit-codes) for the full table and how to read them in a script.
+`workflow run`, `workflow resume` and `codemod <package>` typically exit `0` (finished), `1` (failed / paused by `stop` / canceled / rejected), `2` (finished with failures or `fail()`), `3` (needs input), or `130` (interrupted by Ctrl-C or another stop signal). See [Exit codes](/community/workflows/exit-codes) for the full table and how to read them in a script.
 
 #### `workflow resume`
 
@@ -1031,7 +1033,13 @@ Initialize a new Codemod package project.
 npx codemod init [PATH] [options]
 ```
 
-In interactive mode, `codemod init` prompts you to choose between a `jssg codemod`, `multi-step workflow`, or `agent skill codemod`. Without a terminal to ask on, or in CI, it behaves as `--no-interactive`: the values come from flags.
+In interactive mode, `codemod init` prompts you to choose between a `jssg codemod`, `multi-step workflow`, or `agent skill codemod`. With `--no-interactive`, without a terminal to ask on, or in CI, pass a path. By default, you get a TypeScript JSSG package using npm. Set flags to override the defaults.
+
+To scaffold without invoking the package manager, add `--skip-install`:
+
+```bash
+npx codemod init my-codemod --no-interactive --skip-install
+```
 
 An `ast-grep-js` or `hybrid` package keeps its workflow in `src/workflow.ts`, with its transform there as a [`forEachFile`](/community/workflows/reference#foreachfileselector-callback) callback that parses each file with `parse(file, { language })` and rewrites it. A `hybrid` package also has shell scripts in `src/scripts/`, which the workflow runs as ``shell`${import.meta.dirname}/scripts/setup.sh` ``, and ast-grep rules in `src/rules/`. Its tests are in `tests/workflow.test.ts`, which runs the workflow on each fixture in `tests/fixtures` with `node:test`; the `test` script runs them.
 
@@ -1058,11 +1066,10 @@ Both workflows use [trusted publishers](/community/publishing#trusted-publishers
   Workflow project type: `ast-grep-js` or `hybrid`.
   Mutually exclusive with `--skill`.
   
-  Required in `--no-interactive` mode for workflow packages.
+  Defaults to `ast-grep-js` in non-interactive mode.
 
-  <Accordion title="More package types (advanced)">
-    - `shell`: Shell script-based codemods
-    - `ast-grep-yaml`: YAML-based ast-grep codemods
+  <Accordion title="Legacy project types">
+    `shell` and `ast-grep-yaml` both scaffold a `hybrid` package.
   </Accordion>
 </ResponseField>
 
@@ -1077,33 +1084,23 @@ Both workflows use [trusted publishers](/community/publishing#trusted-publishers
 </ResponseField>
 
 <ResponseField name="--package-manager <PACKAGE_MANAGER>" type="string">
-  Package manager.
-  
-  Required in `--no-interactive` mode for `ast-grep-js`, `hybrid`, and `--workspace`.
+  Package manager. Defaults to `npm` in non-interactive mode.
 </ResponseField>
 
 <ResponseField name="--language <LANGUAGE>" type="string">
-  Target language.
-
-  Required in `--no-interactive` mode.
+  Target language. Defaults to `typescript` in non-interactive mode.
 </ResponseField>
 
 <ResponseField name="--description <DESCRIPTION>" type="string">
-  Project description.
-  
-  Required in `--no-interactive` mode.
+  Project description. Defaults to `Transform legacy code patterns` in non-interactive mode.
 </ResponseField>
 
 <ResponseField name="--author <AUTHOR>" type="string">
-  Author name and email.
-  
-  Required in `--no-interactive` mode.
+  Author name and email. Defaults to `Author <author@example.com>` in non-interactive mode.
 </ResponseField>
 
 <ResponseField name="--license <LICENSE>" type="string">
-  License.
-  
-  Required in `--no-interactive` mode.
+  License. Defaults to `MIT` in non-interactive mode.
 </ResponseField>
 
 <ResponseField name="--git-repository-url <URL>" type="string">
@@ -1119,8 +1116,11 @@ Both workflows use [trusted publishers](/community/publishing#trusted-publishers
 </ResponseField>
 
 <ResponseField name="--no-interactive" type="boolean">
-  Use defaults without prompts.
-  In this mode, pass the values that would normally come from prompts.
+  Skip prompts and use defaults for omitted options. Pass `[PATH]` to choose the project directory.
+</ResponseField>
+
+<ResponseField name="--skip-install" type="boolean">
+  Scaffold without running the package manager. For workflow packages, the generated `package.json` lists dependencies but doesn't pin a `packageManager` version. Run your package manager's `install` command later to install the dependencies.
 </ResponseField>
 
 <ResponseField name="--github-action" type="boolean">

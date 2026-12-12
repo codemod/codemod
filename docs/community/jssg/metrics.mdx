@@ -67,5 +67,7 @@ A jssg transform's `{ edit, data }` is what `codemod jssg run` and `codemod jssg
 `codemod jssg test` snapshots the data next to `input` and `expected` as `data.json`, in the same `[{ file, data }]` shape. A missing `data.json` is written on the first run; `--update-snapshots` rewrites a changed one.
 
 <Note>
-In Codemod 2.0, `useMetricAtom` from `codemod/metrics` and the CLI's metric totals were removed. Return what you counted and add it up in the workflow.
+In [2.1 compatibility mode](/community/workflows/upgrade-from-1x#compatibility-mode), legacy transforms can still use `useMetricAtom` from `codemod/metrics` (also `codemod:metrics`). The first import in a run emits a deprecation notice. `codemod jssg test` checks the counts against the case's `metrics.json`, and `codemod jssg run` prints a `Metrics:` table when there are counts, or shows them in the browser report if you open it.
+
+Importing the module is an error in engine 2.2. Return `{ edit, data }` instead and add up the counts in a workflow reducer.
 </Note>

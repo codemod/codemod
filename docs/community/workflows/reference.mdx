@@ -261,10 +261,14 @@ Import `files` from `codemod/files` to read the target. To create, move or delet
 |---|---|
 | `files.read(path)` | The file's UTF-8 text. Throws if the file is missing or isn't a UTF-8 file. |
 | `files.exists(path)` | `true` if the path exists, otherwise `false`. |
-| `files.list(glob)` | A sorted array of target-relative file paths matching the glob, for example `src/**/*.ts`. |
+| `files.list(glob)` | A sorted array of target-relative file paths matching the glob, for example `src/**/*.ts`. In the CLI, it skips files ignored by `.gitignore` and excludes `.git`. |
 | `files.create(path, text)` | Deprecated: use `commitChanges([createFile(path, text)])`. Nothing. Stages a new UTF-8 file and creates its parent directories if needed. Throws if the path already exists. |
 
 Paths are relative to the target, or absolute inside it. Paths that leave the target or traverse symlinks throw. Reads see pending changes, including edits and creations from earlier steps in a dry run. New files commit with the step's other edits, appear in the diff, and survive resume without rerunning a finished step.
+
+Files tracked by Git are still listed when they match the glob, even if they match an ignore rule. To include ignored, untracked files too, call `files.list(glob, { includeIgnored: true })`.
+
+{/* TODO-verify: Confirm the tracked-file exception and includeIgnored option against the final 2.2.2 build. Neither is on the pushed Ctrl-C/performance branch yet. */}
 
 For 1.x YAML packages, legacy `fs.mkdirSync`, `fs.mkdir`, and `fs.promises.mkdir` validate that the path stays in the target but do not create empty directories. Writing a new file creates any needed parent directories when the step commits.
 
@@ -1196,7 +1200,7 @@ When a run ends early, the steps still running finish first and are recorded, so
 
 - **A step fails:** the run ends as failed once the steps started alongside it are done.
 - **A step waits for an approval** nobody can give: the run pauses there, also when the workflow catches the error. No step starts after it; resume with `--approve`.
-- **The run is canceled** (Ctrl-C, `workflow cancel`, or the process being terminated): steps stop where they can (running shell commands and agents are terminated, file changes not yet written are dropped), and the run can be resumed.
+- **You stop the run:** Ctrl-C pauses it for resume; `workflow cancel` ends it. Steps stop where they can (running shell commands and agents are terminated, file changes not yet written are dropped). See [Exit codes](/community/workflows/exit-codes) for signal handling and forced exits.
 
 ## Installing codemod in a package
 
