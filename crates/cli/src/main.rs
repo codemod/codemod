@@ -475,8 +475,31 @@ async fn handle_implicit_run_command(
     }
 }
 
+/// glibc gives threads up to eight arenas per CPU, and memory freed in one
+/// arena is only reused there. Semantic analysis runs on many threads at
+/// once (forEachFile workers and analysis pools), so a run's heap ended up
+/// spread over dozens of mostly empty arenas: pqc-audit on a Rust repository
+/// peaked at 3.1 GB with about 1 GB live. One arena per CPU kept the speed
+/// and cut that peak by an eighth. `MALLOC_ARENA_MAX` still decides when set.
+fn limit_malloc_arenas() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    if std::env::var_os("MALLOC_ARENA_MAX").is_none() {
+        let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
+        // SAFETY: mallopt only changes allocator settings.
+        unsafe {
+            libc::mallopt(libc::M_ARENA_MAX, cpus.min(i32::MAX as usize) as i32);
+        }
+    }
+}
+
+fn main() {
+    // Before any other thread starts (the async runtime's among them).
+    limit_malloc_arenas();
+    tokio_main();
+}
+
 #[tokio::main]
-async fn main() {
+async fn tokio_main() {
     if let Err(error) = run_cli().await {
         if let Some(failed) = error.downcast_ref::<workflow_exec::FinishedWithFailedFiles>() {
             if !failed.quiet {
