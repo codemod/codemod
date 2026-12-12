@@ -1,5 +1,5 @@
 use crate::commands::harness_adapter::{
-    install_next_steps, install_sdk_migration_skill, mcp_config_path,
+    install_next_steps, install_sdk_migration_skill, mcp_config_path, mcp_entry_left_out_by_user,
     mcs_install_files_to_overwrite, persist_managed_install_state, read_managed_install_state,
     resolve_adapter, resolve_install_scope, runtime_paths_for_execution,
     sdk_migration_previously_installed, skill_discovery_guide_paths,
@@ -104,6 +104,9 @@ struct InstallCommand {
     /// Add the Codemod section to AGENTS.md (CLAUDE.md for Claude Code) without asking
     #[arg(long)]
     agents_md: bool,
+    /// Set by the update runner: nobody ran this by hand
+    #[arg(long = "update-check", hide = true)]
+    update_check: bool,
     /// Internal mode switch used by `ai update`
     #[arg(skip)]
     update: bool,
@@ -168,6 +171,7 @@ impl From<&UpdateCommand> for InstallCommand {
             force: value.force,
             sdk_migration: false,
             agents_md: false,
+            update_check: false,
             update: true,
             update_policy: value.update_policy,
             update_source: value.update_source.clone(),
@@ -343,6 +347,7 @@ async fn handle_install_like_action(
     let resolved_adapter = resolve_adapter(install_inputs.harness).unwrap_or_else(|error| {
         exit_adapter_error(error, command.format);
     });
+    install_inputs.unattended = is_unattended(command, install_inputs.interactive);
     let ask = install_inputs.interactive && !command.update;
     install_inputs.sdk_migration = command.sdk_migration
         || sdk_migration_previously_installed(resolved_adapter.harness, install_inputs.scope)
@@ -820,6 +825,7 @@ fn run_install_flow(
         scope: install_inputs.scope,
         force: install_inputs.force,
         replace_mcp_entry: install_inputs.force_flag,
+        unattended: install_inputs.unattended,
     };
     let installed = resolved_adapter
         .adapter
@@ -844,7 +850,11 @@ fn run_install_flow(
         .iter()
         .any(|entry| entry.name == CODEMOD_MCP_COMPONENT_ID)
     {
-        if let Ok(Some(config_path)) =
+        if mcp_entry_left_out_by_user(resolved_adapter.harness, install_inputs.scope) {
+            messages.push(
+                "Left out the `codemod` MCP entry: you removed it. Run `npx codemod ai` to add it back.".to_string(),
+            );
+        } else if let Ok(Some(config_path)) =
             mcp_config_path(resolved_adapter.harness, install_inputs.scope)
         {
             warnings.push(format!(
@@ -1107,6 +1117,8 @@ struct InstallInputs {
     sdk_migration: bool,
     /// Add the Codemod section to guide files that don't have it yet.
     create_agent_guides: bool,
+    /// Nobody ran this by hand (the update check, `codemod ai update`).
+    unattended: bool,
 }
 
 #[derive(Clone)]
@@ -1157,6 +1169,7 @@ fn resolve_install_inputs(
             ),
             sdk_migration: command.sdk_migration,
             create_agent_guides: command.agents_md,
+            unattended: false,
         });
     }
 
@@ -1227,7 +1240,19 @@ fn resolve_install_inputs(
         ),
         sdk_migration: command.sdk_migration,
         create_agent_guides: command.agents_md,
+        unattended: false,
     })
+}
+
+/// Whether nobody ran this by hand. The update runner passes
+/// `--update-check`; runners written before that flag are recognised by the
+/// flags they pass (`--require-signed-manifest --format json`, no terminal).
+fn is_unattended(command: &InstallCommand, interactive: bool) -> bool {
+    command.update
+        || command.update_check
+        || (command.require_signed_manifest
+            && matches!(command.format, OutputFormat::Json)
+            && !interactive)
 }
 
 fn alternate_scope(scope: InstallScope) -> InstallScope {

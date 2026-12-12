@@ -56,6 +56,7 @@ Dates are the npm publish dates (UTC). Each release is also on [GitHub](https://
 - **`codemod ai` edits agent config files in place and backs them up.** `~/.claude.json`, `.mcp.json`, `.claude/settings.json`, `.cursor/mcp.json`, `.cursor/hooks.json`, `opencode.json`, Codex's `config.toml` and Goose's `config.yaml` keep their other keys, comments, formatting and order; Cursor files with comments or trailing commas are read instead of failing. Before a change, the file is copied to `<file>.codemod-backup`, then replaced atomically (a symlinked config is written through to its target). A file that doesn't parse fails with an error and is not written. Running `codemod ai` twice writes nothing the second time.
 - **A hand edit stays yours after `codemod ai update`.** `update` recorded the edited file as Codemod's, so the next update check replaced it without asking.
 - **`--update-policy manual` adds no update check**, so nothing runs on its own.
+- **A `codemod` MCP entry you deleted stays deleted.** The update check added it back; now the removal is recorded in the managed state, and only running `npx codemod ai` yourself adds it again.
 - **A Goose `/codemod` recipe `codemod ai` wrote and nobody changed is refreshed** without `--force`.
 - **User-scope Claude Code and Cursor update hooks** quote the runner path, so a home folder with a space works.
 - **A Codemod section in `AGENTS.md` whose end marker was deleted** no longer takes the text after it on the next run.
