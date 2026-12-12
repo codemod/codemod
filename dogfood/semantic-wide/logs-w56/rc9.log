@@ -1,0 +1,35 @@
+# 2026-12-12T12:58:21Z codemod 2.2.2 target=/home/user/wide/targets/rc9 commit=b95fe6a022713e008d075c6ced7dbce8aa917d53
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/rc9 --param spec=@specs/rc9.json --no-interactive --allow-dirty --disable-analytics
+Run dfa2d69d-aea2-4ba8-b1fc-010789a2fe91
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"src/index.ts:42 withDefaults","node":"src/index.ts:42:10 <identifier>","fn":"src/index.ts:42:1 withDefaults","count":9,"ans":["direct read @src/index.ts:100:8 site=src/index.ts:101:13 withDefaults(options)","direct readUser @src/index.ts:111:8 site=src/index.ts:112:13 withDefaults(options)","direct write @src/index.ts:133:8 site=src/index.ts:134:18 withDefaults(options)","direct writeUser @src/index.ts:160:8 site=src/index.ts:161:13 withDefaults(options)","direct readUserConfig @src/index.ts:179:8 site=src/index.ts:180:13 withDefaults(options)","direct writeUserConfig @src/index.ts:190:8 site=src/index.ts:191:13 withDefaults(options)","direct updateUserConfig @src/index.ts:202:8 site=src/index.ts:203:13 withDefaults(options)","direct update @src/index.ts:214:8 site=src/index.ts:215:26 withDefaults(options)","direct updateUser @src/index.ts:234:8 site=src/index.ts:235:13 withDefaults(options)"],"ms":7}
+Q {"id":"q10","api":"def","at":"src/index.ts:102 parseFile","node":"src/index.ts:102:10 <identifier>","ans":["src/index.ts:88:17 kind=local name=src/index.ts:88:17 parseFile export=parseFile | parseFile"],"ms":0}
+Q {"id":"q2","api":"callers","at":"src/index.ts:138 _write","node":"src/index.ts:138:10 <identifier>","fn":"src/index.ts:138:1 _write","count":4,"ans":["direct write @src/index.ts:133:8 site=src/index.ts:134:3 _write(config, withDefaults(options), false)","direct writeUser @src/index.ts:160:8 site=src/index.ts:163:3 _write(config, options, true)","direct writeUserConfig @src/index.ts:190:8 site=src/index.ts:193:3 _write(config, options, true)","direct _update @src/index.ts:218:1 site=src/index.ts:223:3 _write(newConfig, options, secure)"],"ms":1}
+Q {"id":"q3","api":"callers","at":"src/index.ts:218 _update","node":"src/index.ts:218:10 <identifier>","fn":"src/index.ts:218:1 _update","count":3,"ans":["direct updateUserConfig @src/index.ts:202:8 site=src/index.ts:205:10 _update(config, options, true)","direct update @src/index.ts:214:8 site=src/index.ts:215:10 _update(config, withDefaults(options), false)","direct updateUser @src/index.ts:234:8 site=src/index.ts:237:10 _update(config, options, true)"],"ms":0}
+Q {"id":"q4","api":"callers","at":"src/index.ts:100 read","node":"src/index.ts:100:17 <identifier>","fn":"src/index.ts:100:8 read","count":8,"ans":["direct readUser @src/index.ts:111:8 site=src/index.ts:114:10 read(options)","direct readUserConfig @src/index.ts:179:8 site=src/index.ts:182:10 read(options)","direct _update @src/index.ts:218:1 site=src/index.ts:222:34 read(options)","direct () => { write(config); expect(read()).toMatchObject(config); } @test/index.test.ts:32:24 site=test/index.test.ts:34:12 read()","direct () => { expect(read(\".conf\")).toMatchObject(config); } @test/index.test.ts:42:23 site=test/index.test.ts:43:12 read(\".conf\")","direct () => { expect(read({ name: \".404\" })).toMatchObject({}); } @test/index.test.ts:81:31 site=test/index.test.ts:82:12 read({ name: \".404\" })","direct () => { const object = { x: 1, \"x.y\": 2 }; update(object, { flat: true @test/index.test.ts:85:21 site=test/index.test.ts:88:12 read({ flat: true, name: \".conf2\" })","direct () => { const dir = resolve(__dirname, \".tmp/nested/deeply\"); rmSync(d @test/index.test.ts:91:52 site=test/index.test.ts:96:12 read({ dir, name: \".conf\" })"],"ms":2}
+Q {"id":"q5","api":"callers","at":"src/index.ts:170 userConfigDir","node":"src/index.ts:170:17 <identifier>","fn":"src/index.ts:170:8 userConfigDir","count":5,"ans":["direct readUserConfig @src/index.ts:179:8 site=src/index.ts:181:17 userConfigDir()","direct writeUserConfig @src/index.ts:190:8 site=src/index.ts:192:17 userConfigDir()","direct updateUserConfig @src/index.ts:202:8 site=src/index.ts:204:17 userConfigDir()","direct () => { const previousConfigHome = process.env.XDG_CONFIG_HOME; proces @test/index.test.ts:99:58 site=test/index.test.ts:103:14 userConfigDir()","direct () => { const previousConfigHome = process.env.XDG_CONFIG_HOME; proces @test/index.test.ts:99:58 site=test/index.test.ts:104:25 userConfigDir()"],"ms":0}
+Q {"id":"q6","api":"sources","at":"src/index.ts:102 options","node":"src/index.ts:102:28 <identifier>","ans":["parameter/read/boundary name=options i=0 src/index.ts:100:41 options"],"ms":1}
+Q {"id":"q7","api":"sources","at":"src/index.ts:222 config","node":"src/index.ts:222:26 <identifier>","ans":["parameter/read/boundary name=config i=0 src/index.ts:218:37 config"],"ms":0}
+Q {"id":"q8","api":"sources","at":"src/index.ts:205 options","node":"src/index.ts:205:26 <identifier>","ans":["parameter/read/boundary name=options i=1 src/index.ts:202:64 options"],"ms":0}
+Q {"id":"q9","api":"callees","at":"src/index.ts:218 _update","node":"src/index.ts:218:10 <identifier>","fn":"src/index.ts:218:1 _update","count":2,"ans":["direct read @src/index.ts:100:8 site=src/index.ts:222:34 read(options)","direct _write @src/index.ts:138:1 site=src/index.ts:223:3 _write(newConfig, options, secure)"],"ms":1}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":13,"byKind":{"export":13},"ms":4}
+E src/index.ts:49 parse export:rc9#parse
+E src/index.ts:88 parseFile export:rc9#parseFile
+E src/index.ts:100 read export:rc9#read
+E src/index.ts:111 readUser export:rc9#readUser
+E src/index.ts:122 serialize export:rc9#serialize
+E src/index.ts:133 write export:rc9#write
+E src/index.ts:160 writeUser export:rc9#writeUser
+E src/index.ts:170 userConfigDir export:rc9#userConfigDir
+E src/index.ts:179 readUserConfig export:rc9#readUserConfig
+E src/index.ts:190 writeUserConfig export:rc9#writeUserConfig
+E src/index.ts:202 updateUserConfig export:rc9#updateUserConfig
+E src/index.ts:214 update export:rc9#update
+E src/index.ts:234 updateUser export:rc9#updateUser
+TIMING {"queriesMs":62,"entryMs":10,"totalMs":72}
+Done
+# WALL .089156452 s  EXIT 0

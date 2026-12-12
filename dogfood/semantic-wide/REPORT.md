@@ -1,13 +1,15 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
 > **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more), wave 6 (8 more),
-> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more), wave 35 (6 more), wave 36 (6 more), wave 37 (6 more), wave 38 (6 more), wave 39 (6 more), wave 40 (6 more), wave 41 (6 more), wave 42 (6 more), wave 43 (6 more), wave 44 (6 more), wave 45 (6 more), wave 46 (6 more), wave 47 (6 more), wave 48 (6 more), wave 49 (6 more), wave 50 (6 more), wave 51 (6 more), wave 52 (6 more), wave 53 (6 more), wave 54 (6 more), wave 55 (6 more)
+> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more), wave 35 (6 more), wave 36 (6 more), wave 37 (6 more), wave 38 (6 more), wave 39 (6 more), wave 40 (6 more), wave 41 (6 more), wave 42 (6 more), wave 43 (6 more), wave 44 (6 more), wave 45 (6 more), wave 46 (6 more), wave 47 (6 more), wave 48 (6 more), wave 49 (6 more), wave 50 (6 more), wave 51 (6 more), wave 52 (6 more), wave 53 (6 more), wave 54 (6 more), wave 55 (6 more), wave 56 (6 more)
 > and reruns on newer builds are appended at the end.
 > Wave 19 (6 more, on 666ca9d44) is **40 right of 60**, with 4 new Python findings (P38: a nested `def` is not a source of its name; P39: `def` of a function redefined under `if` answers only the first; P40 low; P41: a `-stubs` package sends `def` to an optional C-extension import) and PF6 (memchr runs out of memory on 24b7326 and takes 325s on 666ca9d44). The other misses are P2, T7, T9 and R8.
 > Wave 20 (6 more, on 666ca9d44 and 06c07e503) is **50 right of 60**, with 3 new findings (P42: Python `def` of `self.<member>` is empty unless the member is called, so properties, class attributes and passed methods give `[]`; P43: Python `sources` of `self.<attr>` stops at `self`; T30: JavaScript ignores JSDoc types even with `checkJs`). The other misses are P11, T7 and R2.
 > Wave 21 (6 more, on 06c07e503) is **58 right of 60** with no new findings; the misses are P31 and T7. It also records cases that work and had no fixture (package.json `imports` maps, `fn.call(this)`, TS overloads, Rust UFCS and `#[cfg]` re-exports).
 > Wave 22 (6 harder repos, on 06c07e503) is **45 right of 60**, with 4 new findings (T31: JavaScript `def` stops at a CommonJS `require`; T32: JavaScript methods assigned as `X.prototype.m = function` or `obj.m = function` have no call edges through `this` or an instance, so express scores 1 of 10; T33: calls through a TypeScript constructor parameter property don't use its type; R23 low: Rust `callees` through a generic bound skips the trait method) and P21 wider (a plain module's `from mod import *`). The other misses are P11 and T7.
 > Wave 23 (6 more, on 06c07e503) is **51 right of 60**, with 1 new finding (P44: Python `callers`/`callees` ignore a receiver typed by a TypeVar bound, though `def` uses it). T32 is wider (`this` has no type in any object-literal method, TypeScript too, so koa scores 4 of 10), and T33 is narrower (only calls through a parameter property are lost). The other misses are T31, T7, P2 and P19.
+> Wave 56 (6 more, on 06c07e503) is **46 right of 60**: vary, range-parser, rc9, python-multipart, cachecontrol and termcolor. No new finding. All 14 misses are `sources` answers (T7 10, P59 2, P30 and the P2 loop case once each); a fixture shows the loop case also covers nested loops and tuple targets. See `wave56.md`.
+
 > Wave 55 (6 more, on 06c07e503) is **46 right of 60**: proxy-addr, ultrahtml, fontaine, webargs, path and pkg-config-rs. No new finding. All 14 misses are `sources` answers (T7 8, R8 3, P59, P30 and the P2 loop case once each); webargs is a real P59 case. See `wave55.md`.
 
 > Wave 54 (6 more, on 06c07e503) is **52 right of 60** with no new findings. All 8 misses are `sources` dropping a reassignment (T7 x7 in connect and magic-regexp, R8 x1 in xshell); the 8 Python `sources` questions are right, none of them in the P59 shape. See `wave54.md`.
@@ -4871,3 +4873,80 @@ None.
 - ultrahtml q5: `callers` of `renderSync` includes the two `(child) => renderSync(child)` arrows as their own
   callers, `transformSync` and the one test call.
 - pkg-config-rs q4: all 7 `self.targeted_env_var(...)` calls across three methods.
+
+# Fifty-sixth wave: 6 more repos on 06c07e503
+
+Binary: **06c07e503** (`dev/2.2.2-integration`, still the tip). Logs in `logs-w56/` (repos) and `logs-w56b/`
+(one fixture). Specs in `specs/{vary,range-parser,rc9,python-multipart,cachecontrol,rust-termcolor}.json` and
+`specs/fx-py-nested-while.json`.
+
+**Result: 46 right of 60.** No new finding. All 14 misses are `sources` answers that leave out a reassignment:
+T7 ten times (TS), P59 twice, P30 once and the P2 loop case once (Python). 5 of the 19 `sources` questions are
+right. The 41 `callers`, `callees` and `def` answers are all right. vary and range-parser have moved from JS to
+TypeScript upstream, so this wave has no plain JS repo.
+
+| Repo | Lang | Commit | Right | Wrong | Wall |
+|---|---|---|---|---|---|
+| vary (jshttp) | ts | d31197c | 7/10 | q5-q7 T7 | 0.1s |
+| range-parser (jshttp) | ts | a493aad | 6/10 | q5-q8 T7 | 0.1s |
+| rc9 | ts | b95fe6a | 7/10 | q6-q8 T7 | 0.1s |
+| python-multipart | py | 55054bf | 8/10 | q5 P59, q7 P2 loop | 0.2s |
+| cachecontrol | py | f713a57 | 8/10 | q5 P59, q8 P30 | 0.2s |
+| termcolor (BurntSushi) | rust | d672e7b | 10/10 | | 19s |
+
+## New findings
+
+None.
+
+## Known findings seen again
+
+- **T7** (JS/TS `sources` drops a reassignment), 10 times:
+  - vary src/index.ts `append`: `sources` of `wildcard` at :41 gives :27 and misses `wildcard = true` (:34);
+    `result` at :41 gives :28 and misses :37 (both in the loop).
+  - vary `parse`: `sources` of `start` at :91 gives `let start = 0` (:73) and misses `start++` (:80) and
+    `start = end + 1` (:92).
+  - range-parser src/index.ts `parse`: `sources` of `start` at :150 gives `let start = NaN` (:114), which both
+    branches overwrite, and misses :129 and :132; `hasRange` at :167 gives :73 and misses :101; `parsePos`:
+    `value` at :183 gives :176 and misses :180; `combineRanges`: `j` at :215 gives :202 and misses `++j` (:208).
+  - rc9 src/index.ts: `sources` of `options` at :102 gives the parameter and misses
+    `options = withDefaults(options)` (:101); same at :205 (misses :203); `config` at :222 gives the parameter and
+    misses `config = unflatten(...)` (:220).
+- **P59** (Python: assignment in a top-level `try` dropped when the variable had an earlier value), twice:
+  - python-multipart multipart.py `QuerystringParser.write`: `sources` of `l` at :870 gives `l = 0` (:864) and
+    misses `l = self._internal_write(...)` (:866) in the `try`. With `try`/`finally`, :864 can't reach :870 (an
+    exception propagates past it), so the answer is only the dead value.
+  - cachecontrol controller.py `cached_request`: `sources` of `keep_response` at :211 gives `keep_response = False`
+    (:200) and misses :204 in the `try`. Same `try`/`finally` shape.
+- **P30** (Python augmented assignment ignored): cachecontrol `_is_fresh`: `sources` of `current_age` at :282 gives
+  :233 and misses `current_age += min_fresh` (:278).
+- **P2 loop case** (Python: assignment inside a loop dropped when the variable had an earlier value):
+  python-multipart `_parseparam`: `sources` of `end` at :211 gives :202 and :210 and misses
+  `end, ind = ind, s.find(...)` (:208) in the inner `while`. That loop sits inside another loop and the target is a
+  tuple, so I checked with a fixture (`fixtures/py-nested-while`, 6 queries): the loop assignment is dropped in all
+  six shapes (top-level or nested `while`, plain or tuple target, with or without `break`, and a `for` inside a
+  `while`). Same cause as the P2 loop case.
+
+## Notes on judging
+
+- P59 contrast: cachecontrol `sources` of `date_tuple` at :214, assigned only inside the same `try` (no earlier
+  value), is right (:203).
+- python-multipart q3 and q4: the two `_internal_write` methods (`QuerystringParser` :872 and `MultipartParser`
+  :1142) each get only their own `self._internal_write(...)` call (:866 and :1136).
+- cachecontrol q3 (`callers` of `_cache_set`) leaves out a test call on `cc`, a pytest fixture parameter; untyped
+  receiver, not required. q4 (`parse_uri`) gives :69; the other grep hit (:41) is in its docstring.
+- termcolor q3 (`callers` of `Ansi::write_str`) lists the 8 direct calls, the test call, and the 16
+  `write_intense!`/`write_normal!` macro invocations in `write_color` whose bodies call `self.write_str`. Listing the
+  invocation sites is fine.
+- termcolor q1 (`should_attempt_color`) includes both `cfg(windows)` and `cfg(not(windows))` versions of `create`;
+  tolerated.
+- vary q2-q4 also find the bench file's calls through local aliases (`const _parse = parse`, then `_parse(header)`).
+
+## Cases that worked (no fixture)
+
+- range-parser q10: all 69 calls of `parse` across the spec and bench files.
+- python-multipart q2: all 26 calls of `parse_options_header`, including the fuzz harness and a call inside a
+  nested callback in `FormParser.__init__` (:1858).
+- cachecontrol q9: `self.cache.delete(...)` resolves to both `BaseCache.delete` and `DictCache.delete` through the
+  typed attribute.
+- termcolor q8: `set_color` callees are `self.reset()`, the five `write_str` calls and two `write_color` calls,
+  all on `Ansi<W>` rather than the other `WriteColor` impls in the file.

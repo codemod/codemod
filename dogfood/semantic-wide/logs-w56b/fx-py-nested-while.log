@@ -1,0 +1,17 @@
+# 2026-12-12T13:00:08Z codemod 2.2.2 target=/home/user/wide/targets/fx/py-nested-while commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-nested-while --param spec=@specs/fx-py-nested-while.json --no-interactive --allow-dirty --disable-analytics
+Run 03826d5b-4cab-4fff-9d39-c05fc2838a76
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"sources","at":"app.py:5 end","node":"app.py:5:12 <identifier>","ans":["variable/read name=end app.py:2:5 end"],"ms":2}
+Q {"id":"q2","api":"sources","at":"app.py:13 end","node":"app.py:13:12 <identifier>","ans":["variable/read name=end app.py:9:5 end"],"ms":0}
+Q {"id":"q3","api":"sources","at":"app.py:22 end","node":"app.py:22:15 <identifier>","ans":["variable/read name=end app.py:19:9 end"],"ms":0}
+Q {"id":"q4","api":"sources","at":"app.py:33 end","node":"app.py:33:15 <identifier>","ans":["variable/read name=end app.py:29:9 end"],"ms":0}
+Q {"id":"q5","api":"sources","at":"app.py:46 end","node":"app.py:46:15 <identifier>","ans":["variable/read name=end app.py:40:9 end"],"ms":0}
+Q {"id":"q6","api":"sources","at":"app.py:56 end","node":"app.py:56:15 <identifier>","ans":["variable/read name=end app.py:53:9 end"],"ms":1}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":0}
+TIMING {"queriesMs":48,"entryMs":6,"totalMs":54}
+Done
+# WALL .085630415 s  EXIT 0
