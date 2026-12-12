@@ -29,6 +29,7 @@
 
 mod config;
 mod factory;
+mod answer_cache;
 mod lazy;
 
 pub use config::{SemanticConfig, SemanticScope, SemanticTypes, WorkspaceWalker};

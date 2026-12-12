@@ -9219,14 +9219,18 @@ checksum = "16c2f82143577edb4921b71ede051dac62ca3c16084e918bf7b40c96ae10eb33"
 name = "semantic-factory"
 version = "2.2.2"
 dependencies = [
+ "blake3",
  "language-core",
  "language-javascript",
  "language-python",
  "language-rust",
  "log",
+ "serde",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.16",
  "vfs",
+ "walkdir",
 ]
 
 [[package]]

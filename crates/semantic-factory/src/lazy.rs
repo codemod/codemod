@@ -132,6 +132,17 @@ impl LazySemanticProvider {
         self.inner[family(language)?]
             .get_or_init(|| {
                 let provider = SemanticFactory::create(language, self.config.clone())?;
+                let provider = match (&self.config.scope, &self.config.fs_root) {
+                    (crate::config::SemanticScope::WorkspaceScope { root }, None) => {
+                        crate::answer_cache::wrap(
+                            provider,
+                            root,
+                            family(language)?,
+                            format!("{:?}", self.config),
+                        )
+                    }
+                    _ => provider,
+                };
                 let rules = self
                     .entry_point_rules
                     .lock()
