@@ -1,0 +1,11 @@
+{"lang":"rust","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"src/lib.rs","line":572,"name":"get"},
+ {"id":"q2","api":"callers","file":"src/lib.rs","line":461,"name":"get"},
+ {"id":"q3","api":"callers","file":"src/lib.rs","line":582,"name":"get_mut"},
+ {"id":"q4","api":"callers","file":"src/lib.rs","line":337,"name":"flat_index"},
+ {"id":"q5","api":"callers","file":"src/lib.rs","line":90,"name":"generic_jaro"},
+ {"id":"q6","api":"sources","file":"src/lib.rs","line":657,"name":"temp"},
+ {"id":"q7","api":"sources","file":"src/lib.rs","line":651,"name":"t"},
+ {"id":"q8","api":"callees","file":"src/lib.rs","line":673,"name":"damerau_levenshtein"},
+ {"id":"q9","api":"def","file":"src/lib.rs","line":734,"name":"bigrams"},
+ {"id":"q10","api":"uses","file":"src/lib.rs","line":112,"name":"matches"}]}

@@ -1,11 +1,6 @@
 import json,sys
-log=sys.argv[1]; ids=sys.argv[2:]
-for l in open(log):
-    if l.startswith("Q "):
-        q=json.loads(l[2:])
-        if ids and q["id"] not in ids: continue
-        print(f'== {q["id"]} {q["api"]} {q["at"]} node={q.get("node")} fn={q.get("fn","")} count={q.get("count","")} ms={q.get("ms")} {q.get("error","")}')
-        a=q.get("ans")
-        if isinstance(a,list):
-            for x in a: print("   ",str(x)[:200])
-        else: print("   ",str(a)[:600])
+for l in open(sys.argv[1]):
+    if l.startswith('Q '):
+        q=json.loads(l[2:]); print(q['id'],q['api'],q.get('count'),q.get('err',''))
+        for x in q.get('ans',[]): print('   ',str(x)[-115:])
+    elif l.startswith('ENTRY') or l.startswith('E ') or 'error' in l.lower(): print(l.rstrip()[:200])

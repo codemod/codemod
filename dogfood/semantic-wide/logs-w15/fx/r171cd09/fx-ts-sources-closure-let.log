@@ -1,0 +1,11 @@
+# 2026-12-12T04:29:56Z codemod 2.2.0 target=/home/user/wide/targets/fx/ts-sources-closure-let commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-sources-closure-let --param spec=@specs/fx-ts-sources-closure-let.json --no-interactive --allow-dirty --disable-analytics
+Run 8e92c9f8-63bc-4da6-9623-f53b3e7eb9a9
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"sources","at":"m.ts:6 cur","node":"m.ts:6:16 <identifier>","ans":["variable/read name=cur m.ts:2:7 cur"],"ms":0}
+Q {"id":"q2","api":"sources","at":"m.ts:15 n","node":"m.ts:15:10 <identifier>","ans":["variable/read name=n m.ts:10:7 n"],"ms":0}
+Q {"id":"q3","api":"sources","at":"m.ts:25 v","node":"m.ts:25:10 <identifier>","ans":["variable/read name=v m.ts:19:7 v"],"ms":0}
+TIMING {"queriesMs":27,"entryMs":0,"totalMs":27}
+Done
+# WALL .040758758 s  EXIT 0

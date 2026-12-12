@@ -1,0 +1,11 @@
+{"lang":"rust","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"src/core.rs","line":352,"name":"break_words"},
+ {"id":"q2","api":"callers","file":"src/options.rs","line":217,"name":"break_words"},
+ {"id":"q3","api":"callers","file":"src/wrap.rs","line":196,"name":"wrap_single_line"},
+ {"id":"q4","api":"callers","file":"src/core.rs","line":197,"name":"display_width"},
+ {"id":"q5","api":"def","file":"src/wrap.rs","line":236,"name":"split_words"},
+ {"id":"q6","api":"def","file":"src/wrap.rs","line":236,"name":"break_words"},
+ {"id":"q7","api":"sources","file":"src/wrap.rs","line":250,"name":"broken_words"},
+ {"id":"q8","api":"sources","file":"src/wrap.rs","line":284,"name":"idx"},
+ {"id":"q9","api":"callees","file":"src/wrap.rs","line":181,"name":"wrap"},
+ {"id":"q10","api":"uses","file":"src/wrap.rs","line":254,"name":"last_word"}]}

@@ -1,0 +1,11 @@
+{"lang":"typescript","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"packages/store/src/atom.ts","line":89,"name":"flush"},
+ {"id":"q2","api":"callers","file":"packages/store/src/signal.ts","line":265,"name":"flush"},
+ {"id":"q3","api":"callers","file":"packages/store/src/compare.ts","line":154,"name":"getOwnKeys"},
+ {"id":"q4","api":"callers","file":"packages/store/src/shallow.ts","line":1,"name":"shallow"},
+ {"id":"q5","api":"callers","file":"packages/store/src/atom.ts","line":81,"name":"purgeDeps"},
+ {"id":"q6","api":"def","file":"packages/store/src/atom.ts","line":124,"name":"propagate"},
+ {"id":"q7","api":"callees","file":"packages/store/src/atom.ts","line":70,"name":"batch"},
+ {"id":"q8","api":"callers","file":"packages/store/src/atom.ts","line":20,"name":"toObserver"},
+ {"id":"q9","api":"sources","file":"packages/store/src/atom.ts","line":119,"name":"currentInvocation"},
+ {"id":"q10","api":"def","file":"packages/vue-store/tests/index.test.tsx","line":18,"name":"createAtom"}]}

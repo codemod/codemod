@@ -1,0 +1,217 @@
+# 2026-12-12T04:32:39Z codemod 2.2.0 target=/home/user/wide/targets/textwrap commit=07fdbbb92103a22c48a61be271dca36c739fdde3
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/textwrap --param spec=@specs/rust-textwrap.json --no-interactive --allow-dirty --disable-analytics
+Run 672e26b8-5523-4130-b23b-836fc7ffa804
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (18.3s)
+Q {"id":"q1","api":"callers","at":"src/core.rs:352 break_words","node":"src/core.rs:352:8 <identifier>","fn":"src/core.rs:352:1 break_words","count":1,"ans":["direct wrap_single_line_slow_path @src/wrap.rs:220:1 site=src/wrap.rs:236:32 break_words(split_words, line_widths[1])"],"ms":16553}
+Q {"id":"q10","api":"uses","at":"src/wrap.rs:254 last_word","node":"src/wrap.rs:254:13 <identifier>","ans":["reference/read name=last_word src/wrap.rs:283:12 last_word","reference/read name=last_word src/wrap.rs:286:46 last_word","reference/read name=last_word src/wrap.rs:289:13 last_word","reference/read name=last_word src/wrap.rs:290:38 last_word"],"ms":1}
+Q {"id":"q2","api":"callers","at":"src/options.rs:217 break_words","node":"src/options.rs:217:12 <identifier>","fn":"src/options.rs:217:5 break_words","count":14,"ans":["method main @examples/interactive.rs:236:5 site=examples/interactive.rs:268:27 Options::new(35) .break_words(false)","method from @examples/owned-options.rs:25:5 site=examples/owned-options.rs:26:9 textwrap::Options::new(owned_options.width.into()) // converted .initi","method wrap_columns_word_wider_than_column @src/columns.rs:237:5 site=src/columns.rs:241:23 Options::new(16).break_words(false)","method non_breaking_space @src/fill.rs:175:5 site=src/fill.rs:176:23 Options::new(5).break_words(false)","method non_breaking_hyphen @src/fill.rs:181:5 site=src/fill.rs:182:23 Options::new(5).break_words(false)","method break_words_empty_lines @src/fill.rs:223:5 site=src/fill.rs:225:47 break_words","method trailing_hyphen @src/wrap.rs:511:5 site=src/wrap.rs:512:23 Options::new(5).break_words(false)","method hyphens_flag @src/wrap.rs:522:5 site=src/wrap.rs:523:23 Options::new(5).break_words(false)","method repeated_hyphens @src/wrap.rs:531:5 site=src/wrap.rs:532:23 Options::new(4).break_words(false)","method hyphens_non_alphanumeric @src/wrap.rs:542:5 site=src/wrap.rs:543:23 Options::new(5).break_words(false)","method forced_split @src/wrap.rs:553:5 site=src/wrap.rs:554:23 Options::new(5).break_words(false)","method multiple_unbroken_words_issue_193 @src/wrap.rs:559:5 site=src/wrap.rs:560:23 Options::new(3).break_words(false)","method very_narrow_lines_issue_193 @src/wrap.rs:572:5 site=src/wrap.rs:573:23 Options::new(1).break_words(false)","method auto_hyphenation_with_hyphen @src/wrap.rs:660:5 site=src/wrap.rs:662:23 Options::new(8).break_words(false)"],"ms":16555}
+Q {"id":"q3","api":"callers","at":"src/wrap.rs:196 wrap_single_line","node":"src/wrap.rs:196:15 <identifier>","fn":"src/wrap.rs:196:1 wrap_single_line","count":2,"ans":["direct wrap_single_line @src/fuzzing.rs:14:1 site=src/fuzzing.rs:15:5 crate::wrap::wrap_single_line(line, options, lines)","direct wrap @src/wrap.rs:181:1 site=src/wrap.rs:190:9 wrap_single_line(line, &options, &mut lines)"],"ms":16548}
+Q {"id":"q4","api":"callers","at":"src/core.rs:197 display_width","node":"src/core.rs:197:8 <identifier>","fn":"src/core.rs:197:1 display_width","count":18,"ans":["direct wrap_columns @src/columns.rs:66:1 site=src/columns.rs:97:65 display_width(column_line)","direct inner_width @src/columns.rs:124:1 site=src/columns.rs:132:25 display_width(left_gap)","direct inner_width @src/columns.rs:124:1 site=src/columns.rs:133:25 display_width(right_gap)","direct inner_width @src/columns.rs:124:1 site=src/columns.rs:134:25 display_width(middle_gap)","direct from @src/core.rs:261:5 site=src/core.rs:265:20 display_width(trimmed)","direct display_width_works @src/core.rs:426:5 site=src/core.rs:428:20 display_width","direct display_width_works @src/core.rs:426:5 site=src/core.rs:429:20 display_width","direct display_width_works @src/core.rs:426:5 site=src/core.rs:431:13 display_width","direct display_width_narrow_emojis @src/core.rs:437:5 site=src/core.rs:439:20 display_width","direct display_width_narrow_emojis @src/core.rs:437:5 site=src/core.rs:443:20 display_width","direct display_width_narrow_emojis_variant_selector @src/core.rs:447:5 site=src/core.rs:449:20 display_width","direct display_width_narrow_emojis_variant_selector @src/core.rs:447:5 site=src/core.rs:453:20 display_width","direct display_width_emojis @src/core.rs:457:5 site=src/core.rs:458:20 display_width","direct unfill @src/refill.rs:63:1 site=src/refill.rs:68:55 display_width(line)","direct move || { if let Some(idx) = split_points.next() { let need_hyphen = ! @src/word_splitters.rs:180:29 site=src/word_splitters.rs:185:28 display_width(&word[prev..idx])","direct move || { if let Some(idx) = split_points.next() { let need_hyphen = ! @src/word_splitters.rs:180:29 site=src/word_splitters.rs:196:28 display_width(&word[prev..])","direct wrap_single_line_slow_path @src/wrap.rs:220:1 site=src/wrap.rs:227:25 display_width(options.initial_indent)","direct wrap_single_line_slow_path @src/wrap.rs:220:1 site=src/wrap.rs:230:25 display_width(options.subsequent_indent)"],"ms":4}
+Q {"id":"q5","api":"def","at":"src/wrap.rs:236 split_words","node":"src/wrap.rs:236:44 <identifier>","ans":["src/wrap.rs:234:9 kind=local name=src/wrap.rs:234:9 split_words export=null | split_words"],"ms":4}
+Q {"id":"q6","api":"def","at":"src/wrap.rs:236 break_words","node":"src/wrap.rs:236:32 <identifier>","ans":["src/core.rs:352:8 kind=external name=src/core.rs:352:8 break_words export=null | break_words"],"ms":2}
+Q {"id":"q7","api":"sources","at":"src/wrap.rs:250 broken_words","node":"src/wrap.rs:250:54 <identifier>","ans":["variable/read name=broken_words src/wrap.rs:235:9 broken_words"],"ms":2}
+Q {"id":"q8","api":"sources","at":"src/wrap.rs:284 idx","node":"src/wrap.rs:284:29 <identifier>","ans":["variable/read name=idx src/wrap.rs:252:13 idx"],"ms":0}
+Q {"id":"q9","api":"callees","at":"src/wrap.rs:181 wrap","node":"src/wrap.rs:181:8 <identifier>","fn":"src/wrap.rs:181:1 wrap","count":2,"ans":["direct wrap_single_line @src/wrap.rs:196:1 site=src/wrap.rs:190:9 wrap_single_line(line, &options, &mut lines)","method as_str @src/line_ending.rs:21:5 site=src/wrap.rs:186:27 options.line_ending.as_str()"],"ms":6}
+▸ entry points
+✓ entry points (20.7s)
+ENTRY {"size":195,"byKind":{"main":7,"trait-impl":13,"export":36,"test":139},"ms":18386}
+E examples/debug-words.rs:3 main main:debug_words main
+E examples/hello_world.rs:1 main main:hello_world main
+E examples/hyphenation.rs:4 main main:hyphenation main
+E examples/interactive.rs:6 main main:interactive main
+E examples/layout.rs:3 main main:layout main
+E examples/owned-options.rs:25 from trait-impl:From::from for Options
+E examples/owned-options.rs:42 main main:owned_options main
+E examples/termwidth.rs:3 main main:termwidth main
+E fuzz/fuzz_targets/wrap_optimal_fit.rs:17 from trait-impl:From::from for Penalties
+E fuzz/fuzz_targets/wrap_optimal_fit_usize.rs:17 from trait-impl:From::from for Penalties
+E src/columns.rs:66 wrap_columns export:textwrap::wrap_columns
+E src/columns.rs:143 wrap_columns_empty_text test:textwrap::columns::tests::wrap_columns_empty_text
+E src/columns.rs:148 wrap_columns_single_column test:textwrap::columns::tests::wrap_columns_single_column
+E src/columns.rs:156 wrap_columns_uneven_columns test:textwrap::columns::tests::wrap_columns_uneven_columns
+E src/columns.rs:179 wrap_columns_with_emojis test:textwrap::columns::tests::wrap_columns_with_emojis
+E src/columns.rs:218 wrap_columns_big_gaps test:textwrap::columns::tests::wrap_columns_big_gaps
+E src/columns.rs:232 wrap_columns_panic_with_zero_columns test:textwrap::columns::tests::wrap_columns_panic_with_zero_columns
+E src/columns.rs:237 wrap_columns_word_wider_than_column test:textwrap::columns::tests::wrap_columns_word_wider_than_column
+E src/columns.rs:250 wrap_columns_grapheme_wider_than_column test:textwrap::columns::tests::wrap_columns_grapheme_wider_than_column
+E src/columns.rs:260 inner_width_with_normal_gaps test:textwrap::columns::tests::inner_width_with_normal_gaps
+E src/columns.rs:266 inner_width_with_huge_number_of_columns test:textwrap::columns::tests::inner_width_with_huge_number_of_columns
+E src/core.rs:197 display_width export:textwrap::core::display_width
+E src/core.rs:221 width export:textwrap::core::Fragment::width
+E src/core.rs:225 whitespace_width export:textwrap::core::Fragment::whitespace_width
+E src/core.rs:229 penalty_width export:textwrap::core::Fragment::penalty_width
+E src/core.rs:251 deref trait-impl:Deref::deref for Word
+E src/core.rs:261 from export:textwrap::core::Word::from
+E src/core.rs:284 break_apart export:textwrap::core::Word::break_apart
+E src/core.rs:352 break_words export:textwrap::core::break_words
+E src/core.rs:376 skip_ansi_escape_sequence_works test:textwrap::core::tests::skip_ansi_escape_sequence_works
+E src/core.rs:385 emojis_have_correct_width test:textwrap::core::tests::emojis_have_correct_width
+E src/core.rs:426 display_width_works test:textwrap::core::tests::display_width_works
+E src/core.rs:437 display_width_narrow_emojis test:textwrap::core::tests::display_width_narrow_emojis
+E src/core.rs:447 display_width_narrow_emojis_variant_selector test:textwrap::core::tests::display_width_narrow_emojis_variant_selector
+E src/core.rs:457 display_width_emojis test:textwrap::core::tests::display_width_emojis
+E src/fill.rs:39 fill export:textwrap::fill
+E src/fill.rs:123 fill_inplace export:textwrap::fill_inplace
+E src/fill.rs:164 fill_simple test:textwrap::fill::tests::fill_simple
+E src/fill.rs:169 fill_unicode_boundary test:textwrap::fill::tests::fill_unicode_boundary
+E src/fill.rs:175 non_breaking_space test:textwrap::fill::tests::non_breaking_space
+E src/fill.rs:181 non_breaking_hyphen test:textwrap::fill::tests::non_breaking_hyphen
+E src/fill.rs:187 fill_preserves_line_breaks_trims_whitespace test:textwrap::fill::tests::fill_preserves_line_breaks_trims_whitespace
+E src/fill.rs:194 preserve_line_breaks test:textwrap::fill::tests::preserve_line_breaks
+E src/fill.rs:217 break_words_line_breaks test:textwrap::fill::tests::break_words_line_breaks
+E src/fill.rs:223 break_words_empty_lines test:textwrap::fill::tests::break_words_empty_lines
+E src/fill.rs:231 fill_inplace_empty test:textwrap::fill::tests::fill_inplace_empty
+E src/fill.rs:238 fill_inplace_simple test:textwrap::fill::tests::fill_inplace_simple
+E src/fill.rs:245 fill_inplace_multiple_lines test:textwrap::fill::tests::fill_inplace_multiple_lines
+E src/fill.rs:252 fill_inplace_long_word test:textwrap::fill::tests::fill_inplace_long_word
+E src/fill.rs:259 fill_inplace_no_hyphen_splitting test:textwrap::fill::tests::fill_inplace_no_hyphen_splitting
+E src/fill.rs:266 fill_inplace_newlines test:textwrap::fill::tests::fill_inplace_newlines
+E src/fill.rs:273 fill_inplace_newlines_reset_line_width test:textwrap::fill::tests::fill_inplace_newlines_reset_line_width
+E src/fill.rs:280 fill_inplace_leading_whitespace test:textwrap::fill::tests::fill_inplace_leading_whitespace
+E src/fill.rs:287 fill_inplace_trailing_whitespace test:textwrap::fill::tests::fill_inplace_trailing_whitespace
+E src/fill.rs:294 fill_inplace_interior_whitespace test:textwrap::fill::tests::fill_inplace_interior_whitespace
+E src/indentation.rs:54 indent export:textwrap::indent
+E src/indentation.rs:97 dedent export:textwrap::dedent
+E src/indentation.rs:159 indent_empty test:textwrap::indentation::tests::indent_empty
+E src/indentation.rs:165 indent_nonempty test:textwrap::indentation::tests::indent_nonempty
+E src/indentation.rs:181 indent_empty_line test:textwrap::indentation::tests::indent_empty_line
+E src/indentation.rs:198 dedent_empty test:textwrap::indentation::tests::dedent_empty
+E src/indentation.rs:204 dedent_multi_line test:textwrap::indentation::tests::dedent_multi_line
+E src/indentation.rs:220 dedent_empty_line test:textwrap::indentation::tests::dedent_empty_line
+E src/indentation.rs:238 dedent_blank_line test:textwrap::indentation::tests::dedent_blank_line
+E src/indentation.rs:260 dedent_whitespace_line test:textwrap::indentation::tests::dedent_whitespace_line
+E src/indentation.rs:282 dedent_mixed_whitespace test:textwrap::indentation::tests::dedent_mixed_whitespace
+E src/indentation.rs:296 dedent_tabbed_whitespace test:textwrap::indentation::tests::dedent_tabbed_whitespace
+E src/indentation.rs:310 dedent_mixed_tabbed_whitespace test:textwrap::indentation::tests::dedent_mixed_tabbed_whitespace
+E src/indentation.rs:324 dedent_mixed_tabbed_whitespace2 test:textwrap::indentation::tests::dedent_mixed_tabbed_whitespace2
+E src/indentation.rs:338 dedent_preserve_no_terminating_newline test:textwrap::indentation::tests::dedent_preserve_no_terminating_newline
+E src/line_ending.rs:21 as_str export:textwrap::LineEnding::as_str
+E src/line_ending.rs:40 next trait-impl:Iterator::next for NonEmptyLines
+E src/line_ending.rs:69 non_empty_lines_full_case test:textwrap::line_ending::tests::non_empty_lines_full_case
+E src/line_ending.rs:82 non_empty_lines_new_lines_only test:textwrap::line_ending::tests::non_empty_lines_new_lines_only
+E src/line_ending.rs:87 non_empty_lines_no_input test:textwrap::line_ending::tests::non_empty_lines_no_input
+E src/options.rs:38 from trait-impl:From::from for Options
+E src/options.rs:54 from trait-impl:From::from for Options
+E src/options.rs:90 new export:textwrap::Options::new
+E src/options.rs:119 line_ending export:textwrap::Options::line_ending
+E src/options.rs:129 width export:textwrap::Options::width
+E src/options.rs:151 initial_indent export:textwrap::Options::initial_indent
+E src/options.rs:187 subsequent_indent export:textwrap::Options::subsequent_indent
+E src/options.rs:217 break_words export:textwrap::Options::break_words
+E src/options.rs:229 word_separator export:textwrap::Options::word_separator
+E src/options.rs:241 wrap_algorithm export:textwrap::Options::wrap_algorithm
+E src/options.rs:279 word_splitter export:textwrap::Options::word_splitter
+E src/options.rs:290 preserve_trailing_space export:textwrap::Options::preserve_trailing_space
+E src/options.rs:303 options_agree_with_usize test:textwrap::options::tests::options_agree_with_usize
+E src/refill.rs:63 unfill export:textwrap::unfill
+E src/refill.rs:170 refill export:textwrap::refill
+E src/refill.rs:196 unfill_simple test:textwrap::refill::tests::unfill_simple
+E src/refill.rs:204 unfill_no_new_line test:textwrap::refill::tests::unfill_no_new_line
+E src/refill.rs:212 unfill_simple_crlf test:textwrap::refill::tests::unfill_simple_crlf
+E src/refill.rs:220 unfill_mixed_new_lines test:textwrap::refill::tests::unfill_mixed_new_lines
+E src/refill.rs:228 test_unfill_consecutive_different_prefix test:textwrap::refill::tests::test_unfill_consecutive_different_prefix
+E src/refill.rs:236 unfill_trailing_newlines test:textwrap::refill::tests::unfill_trailing_newlines
+E src/refill.rs:243 unfill_mixed_trailing_newlines test:textwrap::refill::tests::unfill_mixed_trailing_newlines
+E src/refill.rs:251 unfill_trailing_crlf test:textwrap::refill::tests::unfill_trailing_crlf
+E src/refill.rs:259 unfill_initial_indent test:textwrap::refill::tests::unfill_initial_indent
+E src/refill.rs:267 unfill_differing_indents test:textwrap::refill::tests::unfill_differing_indents
+E src/refill.rs:276 unfill_list_item test:textwrap::refill::tests::unfill_list_item
+E src/refill.rs:285 unfill_multiple_char_prefix test:textwrap::refill::tests::unfill_multiple_char_prefix
+E src/refill.rs:294 unfill_block_quote test:textwrap::refill::tests::unfill_block_quote
+E src/refill.rs:303 unfill_only_prefixes_issue_466 test:textwrap::refill::tests::unfill_only_prefixes_issue_466
+E src/refill.rs:314 unfill_trailing_newlines_issue_466 test:textwrap::refill::tests::unfill_trailing_newlines_issue_466
+E src/refill.rs:327 unfill_whitespace test:textwrap::refill::tests::unfill_whitespace
+E src/refill.rs:332 refill_convert_lf_to_crlf test:textwrap::refill::tests::refill_convert_lf_to_crlf
+E src/refill.rs:338 refill_convert_crlf_to_lf test:textwrap::refill::tests::refill_convert_crlf_to_lf
+E src/refill.rs:344 refill_convert_mixed_newlines test:textwrap::refill::tests::refill_convert_mixed_newlines
+E src/refill.rs:350 refill_defaults_to_lf test:textwrap::refill::tests::refill_defaults_to_lf
+E src/word_separators.rs:171 eq trait-impl:PartialEq::eq for WordSeparator
+E src/word_separators.rs:187 new export:textwrap::WordSeparator::new
+E src/word_separators.rs:203 find_words export:textwrap::WordSeparator::find_words
+E src/word_separators.rs:460 find_words_colored_text test:textwrap::word_separators::tests::find_words_colored_text
+E src/word_separators.rs:478 find_words_color_inside_word test:textwrap::word_separators::tests::find_words_color_inside_word
+E src/word_separators.rs:491 find_words_complex_scripts test:textwrap::word_separators::tests::find_words_complex_scripts
+E src/word_separators.rs:508 word_separator_new test:textwrap::word_separators::tests::word_separator_new
+E src/word_splitters.rs:103 eq trait-impl:PartialEq::eq for WordSplitter
+E src/word_splitters.rs:132 split_points export:textwrap::word_splitters::WordSplitter::split_points
+E src/word_splitters.rs:170 split_words export:textwrap::word_splitters::split_words
+E src/word_splitters.rs:222 split_words_no_words test:textwrap::word_splitters::tests::split_words_no_words
+E src/word_splitters.rs:227 split_words_empty_word test:textwrap::word_splitters::tests::split_words_empty_word
+E src/word_splitters.rs:235 split_words_single_word test:textwrap::word_splitters::tests::split_words_single_word
+E src/word_splitters.rs:243 split_words_hyphen_splitter test:textwrap::word_splitters::tests::split_words_hyphen_splitter
+E src/word_splitters.rs:251 split_words_no_hyphenation test:textwrap::word_splitters::tests::split_words_no_hyphenation
+E src/word_splitters.rs:259 split_words_adds_penalty test:textwrap::word_splitters::tests::split_words_adds_penalty
+E src/wrap.rs:181 wrap export:textwrap::wrap
+E src/wrap.rs:313 no_wrap test:textwrap::wrap::tests::no_wrap
+E src/wrap.rs:318 wrap_simple test:textwrap::wrap::tests::wrap_simple
+E src/wrap.rs:323 to_be_or_not test:textwrap::wrap::tests::to_be_or_not
+E src/wrap.rs:334 multiple_words_on_first_line test:textwrap::wrap::tests::multiple_words_on_first_line
+E src/wrap.rs:339 long_word test:textwrap::wrap::tests::long_word
+E src/wrap.rs:344 long_words test:textwrap::wrap::tests::long_words
+E src/wrap.rs:349 max_width test:textwrap::wrap::tests::max_width
+E src/wrap.rs:358 leading_whitespace test:textwrap::wrap::tests::leading_whitespace
+E src/wrap.rs:363 leading_whitespace_empty_first_line test:textwrap::wrap::tests::leading_whitespace_empty_first_line
+E src/wrap.rs:372 trailing_whitespace test:textwrap::wrap::tests::trailing_whitespace
+E src/wrap.rs:380 preserve_trailing_whitespace test:textwrap::wrap::tests::preserve_trailing_whitespace
+E src/wrap.rs:391 issue_99 test:textwrap::wrap::tests::issue_99
+E src/wrap.rs:401 issue_129 test:textwrap::wrap::tests::issue_129
+E src/wrap.rs:409 wide_character_handling test:textwrap::wrap::tests::wide_character_handling
+E src/wrap.rs:433 wrap_wide_characters_unicode_width test:textwrap::wrap::tests::wrap_wide_characters_unicode_width
+E src/wrap.rs:441 indent_empty_line test:textwrap::wrap::tests::indent_empty_line
+E src/wrap.rs:451 indent_single_line test:textwrap::wrap::tests::indent_single_line
+E src/wrap.rs:457 indent_first_emoji test:textwrap::wrap::tests::indent_first_emoji
+E src/wrap.rs:466 indent_multiple_lines test:textwrap::wrap::tests::indent_multiple_lines
+E src/wrap.rs:475 only_initial_indent_multiple_lines test:textwrap::wrap::tests::only_initial_indent_multiple_lines
+E src/wrap.rs:481 only_subsequent_indent_multiple_lines test:textwrap::wrap::tests::only_subsequent_indent_multiple_lines
+E src/wrap.rs:490 indent_break_words test:textwrap::wrap::tests::indent_break_words
+E src/wrap.rs:496 initial_indent_break_words test:textwrap::wrap::tests::initial_indent_break_words
+E src/wrap.rs:506 hyphens test:textwrap::wrap::tests::hyphens
+E src/wrap.rs:511 trailing_hyphen test:textwrap::wrap::tests::trailing_hyphen
+E src/wrap.rs:517 multiple_hyphens test:textwrap::wrap::tests::multiple_hyphens
+E src/wrap.rs:522 hyphens_flag test:textwrap::wrap::tests::hyphens_flag
+E src/wrap.rs:531 repeated_hyphens test:textwrap::wrap::tests::repeated_hyphens
+E src/wrap.rs:537 hyphens_alphanumeric test:textwrap::wrap::tests::hyphens_alphanumeric
+E src/wrap.rs:542 hyphens_non_alphanumeric test:textwrap::wrap::tests::hyphens_non_alphanumeric
+E src/wrap.rs:548 multiple_splits test:textwrap::wrap::tests::multiple_splits
+E src/wrap.rs:553 forced_split test:textwrap::wrap::tests::forced_split
+E src/wrap.rs:559 multiple_unbroken_words_issue_193 test:textwrap::wrap::tests::multiple_unbroken_words_issue_193
+E src/wrap.rs:572 very_narrow_lines_issue_193 test:textwrap::wrap::tests::very_narrow_lines_issue_193
+E src/wrap.rs:579 simple_hyphens test:textwrap::wrap::tests::simple_hyphens
+E src/wrap.rs:585 no_hyphenation test:textwrap::wrap::tests::no_hyphenation
+E src/wrap.rs:676 break_words test:textwrap::wrap::tests::break_words
+E src/wrap.rs:681 break_words_wide_characters test:textwrap::wrap::tests::break_words_wide_characters
+E src/wrap.rs:689 break_words_zero_width test:textwrap::wrap::tests::break_words_zero_width
+E src/wrap.rs:694 break_long_first_word test:textwrap::wrap::tests::break_long_first_word
+E src/wrap.rs:699 wrap_preserves_line_breaks_trims_whitespace test:textwrap::wrap::tests::wrap_preserves_line_breaks_trims_whitespace
+E src/wrap.rs:706 wrap_preserves_line_breaks_and_trailing_whitespace test:textwrap::wrap::tests::wrap_preserves_line_breaks_and_trailing_whitespace
+E src/wrap.rs:714 preserve_trailing_space_borrows_spaces test:textwrap::wrap::tests::preserve_trailing_space_borrows_spaces
+E src/wrap.rs:727 wrap_colored_text test:textwrap::wrap::tests::wrap_colored_text
+E src/wrap_algorithms/optimal_fit.rs:142 new export:textwrap::wrap_algorithms::Penalties::new
+E src/wrap_algorithms/optimal_fit.rs:154 default trait-impl:Default::default for Penalties
+E src/wrap_algorithms/optimal_fit.rs:190 fmt trait-impl:Display::fmt for OverflowError
+E src/wrap_algorithms/optimal_fit.rs:303 wrap_optimal_fit export:textwrap::wrap_algorithms::wrap_optimal_fit
+E src/wrap_algorithms/optimal_fit.rs:408 wrap_fragments_with_infinite_widths test:textwrap::wrap_algorithms::optimal_fit::tests::wrap_fragments_with_infinite_widths
+E src/wrap_algorithms/optimal_fit.rs:417 wrap_fragments_with_huge_widths test:textwrap::wrap_algorithms::optimal_fit::tests::wrap_fragments_with_huge_widths
+E src/wrap_algorithms/optimal_fit.rs:426 wrap_fragments_with_large_widths test:textwrap::wrap_algorithms::optimal_fit::tests::wrap_fragments_with_large_widths
+E src/wrap_algorithms.rs:113 eq trait-impl:PartialEq::eq for WrapAlgorithm
+E src/wrap_algorithms.rs:129 new export:textwrap::wrap_algorithms::WrapAlgorithm::new
+E src/wrap_algorithms.rs:147 new_optimal_fit export:textwrap::wrap_algorithms::WrapAlgorithm::new_optimal_fit
+E src/wrap_algorithms.rs:157 wrap export:textwrap::wrap_algorithms::WrapAlgorithm::wrap
+E src/wrap_algorithms.rs:184 default trait-impl:Default::default for WrapAlgorithm
+E src/wrap_algorithms.rs:337 wrap_first_fit export:textwrap::wrap_algorithms::wrap_first_fit
+E src/wrap_algorithms.rs:376 wrap_string_longer_than_f64 test:textwrap::wrap_algorithms::tests::wrap_string_longer_than_f64
+E tests/indent.rs:21 test_indent_nomargin_default test:indent::test_indent_nomargin_default
+E tests/indent.rs:32 test_roundtrip_spaces test:indent::test_roundtrip_spaces
+E tests/indent.rs:40 test_roundtrip_tabs test:indent::test_roundtrip_tabs
+E tests/indent.rs:48 test_roundtrip_mixed test:indent::test_roundtrip_mixed
+E tests/indent.rs:56 test_indent_default test:indent::test_indent_default
+E tests/indent.rs:82 indented_text_should_have_the_same_number_of_lines_as_the_original_text test:indent::indented_text_should_have_the_same_number_of_lines_as_the_original_text
+E tests/version-numbers.rs:2 test_readme_deps test:version_numbers::test_readme_deps
+E tests/version-numbers.rs:7 test_changelog test:version_numbers::test_changelog
+E tests/version-numbers.rs:15 test_html_root_url test:version_numbers::test_html_root_url
+E tests/version-numbers.rs:20 test_dependency_graph test:version_numbers::test_dependency_graph
+TIMING {"queriesMs":18279,"entryMs":20707,"totalMs":38986}
+Done
+# WALL 39.146403690 s  EXIT 0

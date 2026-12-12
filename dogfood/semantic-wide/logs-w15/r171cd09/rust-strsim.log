@@ -1,0 +1,147 @@
+# 2026-12-12T04:31:48Z codemod 2.2.0 target=/home/user/wide/targets/strsim-rs commit=dacc84c0dc61eff0ee0ff66962bcf2e17018ad26
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/strsim-rs --param spec=@specs/rust-strsim.json --no-interactive --allow-dirty --disable-analytics
+Run cca6f4ca-d10e-4530-8cac-4a225963f4e8
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (6.6s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:572 get","node":"src/lib.rs:572:8 <identifier>","fn":"src/lib.rs:572:5 get","count":1,"ans":["method damerau_levenshtein_impl @src/lib.rs:605:1 site=src/lib.rs:644:25 last_row_id.get(ch2)"],"ms":5635}
+Q {"id":"q10","api":"uses","at":"src/lib.rs:112 matches","node":"src/lib.rs:112:13 <identifier>","ans":["reference/read name=matches src/lib.rs:124:17 matches","reference/read name=matches src/lib.rs:131:8 matches","reference/read name=matches src/lib.rs:152:8 matches","reference/read name=matches src/lib.rs:155:11 matches","reference/read name=matches src/lib.rs:156:16 matches","reference/read name=matches src/lib.rs:157:17 matches","reference/read name=matches src/lib.rs:157:52 matches"],"ms":1}
+Q {"id":"q2","api":"callers","at":"src/lib.rs:461 get","node":"src/lib.rs:461:8 <identifier>","fn":"src/lib.rs:461:5 get","count":1,"ans":["method get @src/lib.rs:572:5 site=src/lib.rs:578:13 self.map.get(value)"],"ms":2}
+Q {"id":"q3","api":"callers","at":"src/lib.rs:582 get_mut","node":"src/lib.rs:582:8 <identifier>","fn":"src/lib.rs:582:5 get_mut","count":1,"ans":["method damerau_levenshtein_impl @src/lib.rs:605:1 site=src/lib.rs:659:9 last_row_id.get_mut(ch1)"],"ms":1}
+Q {"id":"q4","api":"callers","at":"src/lib.rs:337 flat_index","node":"src/lib.rs:337:4 <identifier>","fn":"src/lib.rs:337:1 flat_index","count":10,"ans":["direct generic_damerau_levenshtein @src/lib.rs:349:1 site=src/lib.rs:369:19 flat_index(i + 1, 0, width)","direct generic_damerau_levenshtein @src/lib.rs:349:1 site=src/lib.rs:370:19 flat_index(i + 1, 1, width)","direct generic_damerau_levenshtein @src/lib.rs:349:1 site=src/lib.rs:374:19 flat_index(0, j + 1, width)","direct generic_damerau_levenshtein @src/lib.rs:349:1 site=src/lib.rs:375:19 flat_index(1, j + 1, width)","direct generic_damerau_levenshtein @src/lib.rs:349:1 site=src/lib.rs:389:44 flat_index(i, j + 1, width)","direct generic_damerau_levenshtein @src/lib.rs:349:1 site=src/lib.rs:390:43 flat_index(i + 1, j, width)","direct generic_damerau_levenshtein @src/lib.rs:349:1 site=src/lib.rs:392:27 flat_index(k, db, width)","direct generic_damerau_levenshtein @src/lib.rs:349:1 site=src/lib.rs:394:51 flat_index(i, j, width)","direct generic_damerau_levenshtein @src/lib.rs:349:1 site=src/lib.rs:400:23 flat_index(i + 1, j + 1, width)","direct generic_damerau_levenshtein @src/lib.rs:349:1 site=src/lib.rs:409:15 flat_index(a_len + 1, b_len + 1, width)"],"ms":2}
+Q {"id":"q5","api":"callers","at":"src/lib.rs:90 generic_jaro","node":"src/lib.rs:90:8 <identifier>","fn":"src/lib.rs:90:1 generic_jaro","count":3,"ans":["direct jaro @src/lib.rs:182:1 site=src/lib.rs:183:5 generic_jaro(&StringWrapper(a), &StringWrapper(b))","direct generic_jaro_winkler @src/lib.rs:187:1 site=src/lib.rs:193:15 generic_jaro(a, b)","direct generic_jaro_diff @src/lib.rs:866:5 site=src/lib.rs:867:25 generic_jaro"],"ms":2}
+Q {"id":"q6","api":"sources","at":"src/lib.rs:657 temp","node":"src/lib.rs:657:24 <identifier>","ans":["variable/read name=temp src/lib.rs:637:21 temp"],"ms":1}
+Q {"id":"q7","api":"sources","at":"src/lib.rs:651 t","node":"src/lib.rs:651:37 <identifier>","ans":["variable/read name=t src/lib.rs:631:17 t"],"ms":1}
+Q {"id":"q8","api":"callees","at":"src/lib.rs:673 damerau_levenshtein","node":"src/lib.rs:673:8 <identifier>","fn":"src/lib.rs:673:1 damerau_levenshtein","count":1,"ans":["direct damerau_levenshtein_impl @src/lib.rs:605:1 site=src/lib.rs:674:5 damerau_levenshtein_impl(a.chars(), a.chars().count(), b.chars(), b.ch"],"ms":7}
+Q {"id":"q9","api":"def","at":"src/lib.rs:734 bigrams","node":"src/lib.rs:734:19 <identifier>","ans":["src/lib.rs:701:4 kind=local name=src/lib.rs:701:4 bigrams export=null | bigrams"],"ms":4}
+▸ entry points
+✓ entry points (6.3s)
+ENTRY {"size":125,"byKind":{"bench":10,"trait-impl":5,"export":14,"test":96},"ms":5794}
+E benches/benches.rs:10 bench_hamming bench:benches::bench_hamming
+E benches/benches.rs:19 bench_jaro bench:benches::bench_jaro
+E benches/benches.rs:28 bench_jaro_winkler bench:benches::bench_jaro_winkler
+E benches/benches.rs:37 bench_levenshtein bench:benches::bench_levenshtein
+E benches/benches.rs:46 bench_levenshtein_on_u8 bench:benches::bench_levenshtein_on_u8
+E benches/benches.rs:53 bench_normalized_levenshtein bench:benches::bench_normalized_levenshtein
+E benches/benches.rs:62 bench_osa_distance bench:benches::bench_osa_distance
+E benches/benches.rs:71 bench_damerau_levenshtein bench:benches::bench_damerau_levenshtein
+E benches/benches.rs:80 bench_normalized_damerau_levenshtein bench:benches::bench_normalized_damerau_levenshtein
+E benches/benches.rs:89 bench_sorensen_dice bench:benches::bench_sorensen_dice
+E src/lib.rs:38 fmt trait-impl:Display::fmt for StrSimError
+E src/lib.rs:53 generic_hamming export:strsim::generic_hamming
+E src/lib.rs:84 hamming export:strsim::hamming
+E src/lib.rs:90 generic_jaro export:strsim::generic_jaro
+E src/lib.rs:168 into_iter trait-impl:IntoIterator::into_iter
+E src/lib.rs:182 jaro export:strsim::jaro
+E src/lib.rs:187 generic_jaro_winkler export:strsim::generic_jaro_winkler
+E src/lib.rs:217 jaro_winkler export:strsim::jaro_winkler
+E src/lib.rs:229 generic_levenshtein export:strsim::generic_levenshtein
+E src/lib.rs:265 levenshtein export:strsim::levenshtein
+E src/lib.rs:281 normalized_levenshtein export:strsim::normalized_levenshtein
+E src/lib.rs:296 osa_distance export:strsim::osa_distance
+E src/lib.rs:349 generic_damerau_levenshtein export:strsim::generic_damerau_levenshtein
+E src/lib.rs:418 default trait-impl:Default::default for RowId
+E src/lib.rs:447 default trait-impl:Default::default for GrowingHashmapChar
+E src/lib.rs:597 default trait-impl:Default::default for HybridGrowingHashmapChar
+E src/lib.rs:673 damerau_levenshtein export:strsim::damerau_levenshtein
+E src/lib.rs:689 normalized_damerau_levenshtein export:strsim::normalized_damerau_levenshtein
+E src/lib.rs:717 sorensen_dice export:strsim::sorensen_dice
+E src/lib.rs:772 bigrams_iterator test:strsim::tests::bigrams_iterator
+E src/lib.rs:787 hamming_empty test:strsim::tests::hamming_empty
+E src/lib.rs:792 hamming_same test:strsim::tests::hamming_same
+E src/lib.rs:797 hamming_numbers test:strsim::tests::hamming_numbers
+E src/lib.rs:802 hamming_diff test:strsim::tests::hamming_diff
+E src/lib.rs:807 hamming_diff_multibyte test:strsim::tests::hamming_diff_multibyte
+E src/lib.rs:812 hamming_unequal_length test:strsim::tests::hamming_unequal_length
+E src/lib.rs:820 hamming_names test:strsim::tests::hamming_names
+E src/lib.rs:825 jaro_both_empty test:strsim::tests::jaro_both_empty
+E src/lib.rs:830 jaro_first_empty test:strsim::tests::jaro_first_empty
+E src/lib.rs:835 jaro_second_empty test:strsim::tests::jaro_second_empty
+E src/lib.rs:840 jaro_same test:strsim::tests::jaro_same
+E src/lib.rs:845 jaro_multibyte test:strsim::tests::jaro_multibyte
+E src/lib.rs:851 jaro_diff_short test:strsim::tests::jaro_diff_short
+E src/lib.rs:856 jaro_diff_one_character test:strsim::tests::jaro_diff_one_character
+E src/lib.rs:861 jaro_same_one_character test:strsim::tests::jaro_same_one_character
+E src/lib.rs:866 generic_jaro_diff test:strsim::tests::generic_jaro_diff
+E src/lib.rs:871 jaro_diff_one_and_two test:strsim::tests::jaro_diff_one_and_two
+E src/lib.rs:876 jaro_diff_two_and_one test:strsim::tests::jaro_diff_two_and_one
+E src/lib.rs:881 jaro_diff_no_transposition test:strsim::tests::jaro_diff_no_transposition
+E src/lib.rs:886 jaro_diff_with_transposition test:strsim::tests::jaro_diff_with_transposition
+E src/lib.rs:892 jaro_names test:strsim::tests::jaro_names
+E src/lib.rs:901 jaro_winkler_both_empty test:strsim::tests::jaro_winkler_both_empty
+E src/lib.rs:906 jaro_winkler_first_empty test:strsim::tests::jaro_winkler_first_empty
+E src/lib.rs:911 jaro_winkler_second_empty test:strsim::tests::jaro_winkler_second_empty
+E src/lib.rs:916 jaro_winkler_same test:strsim::tests::jaro_winkler_same
+E src/lib.rs:921 jaro_winkler_multibyte test:strsim::tests::jaro_winkler_multibyte
+E src/lib.rs:927 jaro_winkler_diff_short test:strsim::tests::jaro_winkler_diff_short
+E src/lib.rs:933 jaro_winkler_diff_one_character test:strsim::tests::jaro_winkler_diff_one_character
+E src/lib.rs:938 jaro_winkler_same_one_character test:strsim::tests::jaro_winkler_same_one_character
+E src/lib.rs:943 jaro_winkler_diff_no_transposition test:strsim::tests::jaro_winkler_diff_no_transposition
+E src/lib.rs:948 jaro_winkler_diff_with_transposition test:strsim::tests::jaro_winkler_diff_with_transposition
+E src/lib.rs:954 jaro_winkler_names test:strsim::tests::jaro_winkler_names
+E src/lib.rs:963 jaro_winkler_long_prefix test:strsim::tests::jaro_winkler_long_prefix
+E src/lib.rs:968 jaro_winkler_more_names test:strsim::tests::jaro_winkler_more_names
+E src/lib.rs:973 jaro_winkler_length_of_one test:strsim::tests::jaro_winkler_length_of_one
+E src/lib.rs:978 jaro_winkler_very_long_prefix test:strsim::tests::jaro_winkler_very_long_prefix
+E src/lib.rs:986 levenshtein_empty test:strsim::tests::levenshtein_empty
+E src/lib.rs:991 levenshtein_same test:strsim::tests::levenshtein_same
+E src/lib.rs:996 levenshtein_diff_short test:strsim::tests::levenshtein_diff_short
+E src/lib.rs:1001 levenshtein_diff_with_space test:strsim::tests::levenshtein_diff_with_space
+E src/lib.rs:1006 levenshtein_diff_multibyte test:strsim::tests::levenshtein_diff_multibyte
+E src/lib.rs:1012 levenshtein_diff_longer test:strsim::tests::levenshtein_diff_longer
+E src/lib.rs:1019 levenshtein_first_empty test:strsim::tests::levenshtein_first_empty
+E src/lib.rs:1024 levenshtein_second_empty test:strsim::tests::levenshtein_second_empty
+E src/lib.rs:1029 normalized_levenshtein_diff_short test:strsim::tests::normalized_levenshtein_diff_short
+E src/lib.rs:1034 normalized_levenshtein_for_empty_strings test:strsim::tests::normalized_levenshtein_for_empty_strings
+E src/lib.rs:1039 normalized_levenshtein_first_empty test:strsim::tests::normalized_levenshtein_first_empty
+E src/lib.rs:1044 normalized_levenshtein_second_empty test:strsim::tests::normalized_levenshtein_second_empty
+E src/lib.rs:1049 normalized_levenshtein_identical_strings test:strsim::tests::normalized_levenshtein_identical_strings
+E src/lib.rs:1054 osa_distance_empty test:strsim::tests::osa_distance_empty
+E src/lib.rs:1059 osa_distance_same test:strsim::tests::osa_distance_same
+E src/lib.rs:1064 osa_distance_first_empty test:strsim::tests::osa_distance_first_empty
+E src/lib.rs:1069 osa_distance_second_empty test:strsim::tests::osa_distance_second_empty
+E src/lib.rs:1074 osa_distance_diff test:strsim::tests::osa_distance_diff
+E src/lib.rs:1079 osa_distance_diff_short test:strsim::tests::osa_distance_diff_short
+E src/lib.rs:1084 osa_distance_diff_reversed test:strsim::tests::osa_distance_diff_reversed
+E src/lib.rs:1089 osa_distance_diff_multibyte test:strsim::tests::osa_distance_diff_multibyte
+E src/lib.rs:1095 osa_distance_diff_unequal_length test:strsim::tests::osa_distance_diff_unequal_length
+E src/lib.rs:1100 osa_distance_diff_unequal_length_reversed test:strsim::tests::osa_distance_diff_unequal_length_reversed
+E src/lib.rs:1105 osa_distance_diff_comedians test:strsim::tests::osa_distance_diff_comedians
+E src/lib.rs:1110 osa_distance_many_transpositions test:strsim::tests::osa_distance_many_transpositions
+E src/lib.rs:1115 osa_distance_diff_longer test:strsim::tests::osa_distance_diff_longer
+E src/lib.rs:1122 osa_distance_beginning_transposition test:strsim::tests::osa_distance_beginning_transposition
+E src/lib.rs:1127 osa_distance_end_transposition test:strsim::tests::osa_distance_end_transposition
+E src/lib.rs:1132 osa_distance_restricted_edit test:strsim::tests::osa_distance_restricted_edit
+E src/lib.rs:1137 damerau_levenshtein_empty test:strsim::tests::damerau_levenshtein_empty
+E src/lib.rs:1142 damerau_levenshtein_same test:strsim::tests::damerau_levenshtein_same
+E src/lib.rs:1147 damerau_levenshtein_first_empty test:strsim::tests::damerau_levenshtein_first_empty
+E src/lib.rs:1152 damerau_levenshtein_second_empty test:strsim::tests::damerau_levenshtein_second_empty
+E src/lib.rs:1157 damerau_levenshtein_diff test:strsim::tests::damerau_levenshtein_diff
+E src/lib.rs:1162 damerau_levenshtein_diff_short test:strsim::tests::damerau_levenshtein_diff_short
+E src/lib.rs:1167 damerau_levenshtein_diff_reversed test:strsim::tests::damerau_levenshtein_diff_reversed
+E src/lib.rs:1172 damerau_levenshtein_diff_multibyte test:strsim::tests::damerau_levenshtein_diff_multibyte
+E src/lib.rs:1178 damerau_levenshtein_diff_unequal_length test:strsim::tests::damerau_levenshtein_diff_unequal_length
+E src/lib.rs:1183 damerau_levenshtein_diff_unequal_length_reversed test:strsim::tests::damerau_levenshtein_diff_unequal_length_reversed
+E src/lib.rs:1188 damerau_levenshtein_diff_comedians test:strsim::tests::damerau_levenshtein_diff_comedians
+E src/lib.rs:1193 damerau_levenshtein_many_transpositions test:strsim::tests::damerau_levenshtein_many_transpositions
+E src/lib.rs:1198 damerau_levenshtein_diff_longer test:strsim::tests::damerau_levenshtein_diff_longer
+E src/lib.rs:1205 damerau_levenshtein_beginning_transposition test:strsim::tests::damerau_levenshtein_beginning_transposition
+E src/lib.rs:1210 damerau_levenshtein_end_transposition test:strsim::tests::damerau_levenshtein_end_transposition
+E src/lib.rs:1215 damerau_levenshtein_unrestricted_edit test:strsim::tests::damerau_levenshtein_unrestricted_edit
+E src/lib.rs:1220 normalized_damerau_levenshtein_diff_short test:strsim::tests::normalized_damerau_levenshtein_diff_short
+E src/lib.rs:1228 normalized_damerau_levenshtein_for_empty_strings test:strsim::tests::normalized_damerau_levenshtein_for_empty_strings
+E src/lib.rs:1233 normalized_damerau_levenshtein_first_empty test:strsim::tests::normalized_damerau_levenshtein_first_empty
+E src/lib.rs:1238 normalized_damerau_levenshtein_second_empty test:strsim::tests::normalized_damerau_levenshtein_second_empty
+E src/lib.rs:1243 normalized_damerau_levenshtein_identical_strings test:strsim::tests::normalized_damerau_levenshtein_identical_strings
+E src/lib.rs:1251 sorensen_dice_all test:strsim::tests::sorensen_dice_all
+E tests/lib.rs:24 hamming_works test:lib::hamming_works
+E tests/lib.rs:32 levenshtein_works test:lib::levenshtein_works
+E tests/lib.rs:37 normalized_levenshtein_works test:lib::normalized_levenshtein_works
+E tests/lib.rs:42 osa_distance_works test:lib::osa_distance_works
+E tests/lib.rs:47 damerau_levenshtein_works test:lib::damerau_levenshtein_works
+E tests/lib.rs:52 normalized_damerau_levenshtein_works test:lib::normalized_damerau_levenshtein_works
+E tests/lib.rs:60 jaro_works test:lib::jaro_works
+E tests/lib.rs:69 jaro_winkler_works test:lib::jaro_winkler_works
+TIMING {"queriesMs":6590,"entryMs":6253,"totalMs":12843}
+Done
+# WALL 12.903877665 s  EXIT 0

@@ -1,0 +1,11 @@
+{"lang":"typescript","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"src/maybe.ts","line":870,"name":"or"},
+ {"id":"q2","api":"callers","file":"src/maybe.ts","line":228,"name":"or"},
+ {"id":"q3","api":"callers","file":"src/maybe.ts","line":461,"name":"isJust"},
+ {"id":"q4","api":"callers","file":"src/maybe.ts","line":1078,"name":"fromJSON"},
+ {"id":"q5","api":"callees","file":"src/maybe.ts","line":600,"name":"map"},
+ {"id":"q6","api":"def","file":"test/maybe.test.ts","line":14,"name":"just"},
+ {"id":"q7","api":"def","file":"test/maybe.test.ts","line":15,"name":"Maybe"},
+ {"id":"q8","api":"callers","file":"src/maybe.ts","line":934,"name":"unwrapOr"},
+ {"id":"q9","api":"sources","file":"test/maybe.test.ts","line":246,"name":"justAnswer"},
+ {"id":"q10","api":"uses","file":"src/maybe.ts","line":604,"name":"op"}]}

@@ -1,0 +1,19 @@
+# 2026-12-12T04:27:32Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-sources-annassign commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-sources-annassign --param spec=@specs/fx-py-sources-annassign.json --no-interactive --allow-dirty --disable-analytics
+Run aa4a4e3f-f2ff-45ba-87e7-7b008858e3bd
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"sources","at":"m.py:9 ids","node":"m.py:9:16 <identifier>","ans":["variable/read name=ids m.py:3:9 ids","variable/read name=ids m.py:7:9 ids"],"ms":1}
+Q {"id":"q10","api":"sources","at":"m.py:58 ids","node":"m.py:58:12 <identifier>","ans":["variable/read name=ids m.py:50:5 ids"],"ms":0}
+Q {"id":"q11","api":"sources","at":"m.py:66 ids","node":"m.py:66:12 <identifier>","ans":["variable/read name=ids m.py:62:5 ids","variable/read name=ids m.py:64:9 ids"],"ms":0}
+Q {"id":"q2","api":"sources","at":"m.py:12 ids","node":"m.py:12:16 <identifier>","ans":["variable/read name=ids m.py:3:9 ids","variable/read name=ids m.py:11:9 ids"],"ms":0}
+Q {"id":"q3","api":"sources","at":"m.py:5 ids","node":"m.py:5:16 <identifier>","ans":["variable/read name=ids m.py:3:9 ids"],"ms":0}
+Q {"id":"q4","api":"sources","at":"m.py:18 x","node":"m.py:18:12 <identifier>","ans":["variable/read name=x m.py:17:5 x"],"ms":0}
+Q {"id":"q5","api":"sources","at":"m.py:24 y","node":"m.py:24:16 <identifier>","ans":["variable/read name=y m.py:23:9 y"],"ms":0}
+Q {"id":"q6","api":"sources","at":"m.py:27 y","node":"m.py:27:16 <identifier>","ans":["variable/read name=y m.py:23:9 y","variable/read name=y m.py:26:9 y"],"ms":0}
+Q {"id":"q7","api":"uses","at":"m.py:3 ids","node":"m.py:3:9 <identifier>","ans":["reference/read name=ids m.py:4:9 ids","reference/read name=ids m.py:5:16 ids","reference/read name=ids m.py:8:9 ids","reference/read name=ids m.py:9:16 ids","reference/read name=ids m.py:12:16 ids"],"ms":0}
+Q {"id":"q8","api":"sources","at":"m.py:46 ids","node":"m.py:46:16 <identifier>","ans":["variable/read name=ids m.py:32:9 ids"],"ms":1}
+Q {"id":"q9","api":"sources","at":"m.py:38 ids","node":"m.py:38:16 <identifier>","ans":["variable/read name=ids m.py:32:9 ids"],"ms":0}
+TIMING {"queriesMs":36,"entryMs":0,"totalMs":36}
+Done
+# WALL .050565060 s  EXIT 0

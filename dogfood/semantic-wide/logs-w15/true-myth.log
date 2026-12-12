@@ -1,0 +1,131 @@
+# 2026-12-12T04:29:10Z codemod 2.2.0 target=/home/user/wide/targets/true-myth commit=653275d3694339c5d960fb687d42a57dc528bdcc
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/true-myth --param spec=@specs/true-myth.json --no-interactive --allow-dirty --disable-analytics
+Run 00974480-0060-484a-9d00-3ef3082bce59
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.1s)
+Q {"id":"q1","api":"callers","at":"src/maybe.ts:870 or","node":"src/maybe.ts:870:17 <identifier>","fn":"src/maybe.ts:870:8 or","count":6,"ans":["method () => { const justAnswer = maybe.of('42'); const justWaffles = maybe.o @test/maybe.test.ts:239:16 site=test/maybe.test.ts:244:12 maybe.or(justAnswer, justWaffles)","method () => { const justAnswer = maybe.of('42'); const justWaffles = maybe.o @test/maybe.test.ts:239:16 site=test/maybe.test.ts:245:12 maybe.or(nothing, justWaffles)","method () => { const justAnswer = maybe.of('42'); const justWaffles = maybe.o @test/maybe.test.ts:239:16 site=test/maybe.test.ts:246:12 maybe.or(justAnswer, nothing)","method () => { const justAnswer = maybe.of('42'); const justWaffles = maybe.o @test/maybe.test.ts:239:16 site=test/maybe.test.ts:247:12 maybe.or(nothing, nothing)","method () => { const justAnswer = maybe.of('42'); const justWaffles = maybe.o @test/maybe.test.ts:239:16 site=test/maybe.test.ts:249:12 maybe.or(justAnswer)","method () => { const justAnswer = maybe.of('42'); const justWaffles = maybe.o @test/maybe.test.ts:239:16 site=test/maybe.test.ts:249:55 maybe.or(justAnswer, justWaffles)"],"ms":63}
+Q {"id":"q10","api":"uses","at":"src/maybe.ts:604 op","node":"src/maybe.ts:604:9 <identifier>","ans":["reference/read name=op src/maybe.ts:605:17 op"],"ms":1}
+Q {"id":"q2","api":"callers","at":"src/maybe.ts:228 or","node":"src/maybe.ts:228:3 <property_identifier>","fn":"src/maybe.ts:228:3 or","count":4,"ans":["method (m: Maybe<T>) => m.or(defaultMaybe) @src/maybe.ts:874:14 site=src/maybe.ts:874:31 m.or(defaultMaybe)","method () => { const theJust = new Maybe({ neat: 'thing' }); const anotherJus @test/maybe.test.ts:995:25 site=test/maybe.test.ts:1000:14 theJust.or(anotherJust)","method () => { const theJust = new Maybe({ neat: 'thing' }); const anotherJus @test/maybe.test.ts:995:25 site=test/maybe.test.ts:1001:14 theJust.or(aNothing)","method () => { const theNothing = new Maybe<boolean>(); // the worst: optiona @test/maybe.test.ts:1263:25 site=test/maybe.test.ts:1267:14 theNothing.or(theDefaultValue)"],"ms":1}
+Q {"id":"q3","api":"callers","at":"src/maybe.ts:461 isJust","node":"src/maybe.ts:461:17 <identifier>","fn":"src/maybe.ts:461:8 isJust","count":2,"ans":["method () => { const testJust: Maybe<string> = maybe.just('test'); if (maybe. @test/maybe.test.ts:787:32 site=test/maybe.test.ts:790:9 maybe.isJust(testJust)","method () => { const testNothing: Maybe<string> = maybe.nothing(); expect(may @test/maybe.test.ts:797:35 site=test/maybe.test.ts:800:12 maybe.isJust(testNothing)"],"ms":2}
+Q {"id":"q4","api":"callers","at":"src/maybe.ts:1078 fromJSON","node":"src/maybe.ts:1078:17 <identifier>","fn":"src/maybe.ts:1078:8 fromJSON","count":4,"ans":["method () => { const justJSON: maybe.MaybeJSON<number> = { variant: maybe.Var @test/maybe.test.ts:487:28 site=test/maybe.test.ts:489:26 maybe.fromJSON(justJSON)","method () => { const justJSON: maybe.MaybeJSON<number> = { variant: maybe.Var @test/maybe.test.ts:487:28 site=test/maybe.test.ts:494:29 maybe.fromJSON(nothingJSON)","method () => { const json: maybe.JustJSON<number> = { variant: maybe.Variant. @test/maybe.test.ts:499:27 site=test/maybe.test.ts:501:22 maybe.fromJSON(json)","method () => { const nothingJSON: maybe.JustJSON<number> = { variant: maybe.V @test/maybe.test.ts:506:30 site=test/maybe.test.ts:508:29 maybe.fromJSON(nothingJSON)"],"ms":1}
+Q {"id":"q5","api":"callees","at":"src/maybe.ts:600 map","node":"src/maybe.ts:600:17 <identifier>","fn":"src/maybe.ts:600:8 map","count":2,"ans":["direct curry1 @src/-private/utils.ts:16:8 site=src/maybe.ts:605:10 curry1(op, maybe)","callback (m: Maybe<T>) => m.map(mapFn) @src/maybe.ts:604:14 site=src/maybe.ts:605:10 curry1(op, maybe)"],"ms":1}
+Q {"id":"q6","api":"def","at":"test/maybe.test.ts:14 just","node":"test/maybe.test.ts:14:27 <property_identifier>","ans":["src/maybe.ts:452:14 kind=external name=src/maybe.ts:452:14 just export=just | just"],"ms":9}
+Q {"id":"q7","api":"def","at":"test/maybe.test.ts:15 Maybe","node":"test/maybe.test.ts:15:36 <identifier>","ans":["src/maybe.ts:1871:14 kind=external name=src/maybe.ts:1871:14 Maybe export=Maybe | Maybe: MaybeConstructor = MaybeImpl as MaybeConstructor"],"ms":7}
+Q {"id":"q8","api":"callers","at":"src/maybe.ts:934 unwrapOr","node":"src/maybe.ts:934:17 <identifier>","fn":"src/maybe.ts:934:8 unwrapOr","count":4,"ans":["method () => { const theValue = [1, 2, 3]; const theDefaultValue: number[] =  @test/maybe.test.ts:302:22 site=test/maybe.test.ts:309:12 maybe.unwrapOr(theDefaultValue, theJust)","method () => { const theValue = [1, 2, 3]; const theDefaultValue: number[] =  @test/maybe.test.ts:302:22 site=test/maybe.test.ts:310:12 maybe.unwrapOr(theDefaultValue, theNothing)","method () => { const theValue = [1, 2, 3]; const theDefaultValue: number[] =  @test/maybe.test.ts:302:22 site=test/maybe.test.ts:312:12 maybe.unwrapOr(theDefaultValue)","method () => { const theValue = [1, 2, 3]; const theDefaultValue: number[] =  @test/maybe.test.ts:302:22 site=test/maybe.test.ts:313:7 maybe.unwrapOr(theDefaultValue, theJust)"],"ms":2}
+Q {"id":"q9","api":"sources","at":"test/maybe.test.ts:246 justAnswer","node":"test/maybe.test.ts:246:21 <identifier>","ans":["variable/read name=justAnswer test/maybe.test.ts:240:11 justAnswer"],"ms":2}
+▸ entry points
+✓ entry points (0.1s)
+ENTRY {"size":109,"byKind":{"export":109},"ms":49}
+E src/eslint-plugin/true-myth-support.ts:11 createRule export:true-myth/eslint-plugin/true-myth-support#createRule
+E src/eslint-plugin/true-myth-support.ts:32 getTypedParserServices export:true-myth/eslint-plugin/true-myth-support#getTypedParserServices
+E src/eslint-plugin/true-myth-support.ts:84 mustUseTypesFrom export:true-myth/eslint-plugin/true-myth-support#mustUseTypesFrom
+E src/eslint-plugin/true-myth-support.ts:113 sameMustUseType export:true-myth/eslint-plugin/true-myth-support#sameMustUseType
+E src/maybe.ts:461 isJust export:true-myth/maybe#isJust
+E src/maybe.ts:472 isNothing export:true-myth/maybe#isNothing
+E src/maybe.ts:600 map export:true-myth/maybe#map
+E src/maybe.ts:639 mapOr export:true-myth/maybe#mapOr
+E src/maybe.ts:700 mapOrElse export:true-myth/maybe#mapOrElse
+E src/maybe.ts:760 and export:true-myth/maybe#and
+E src/maybe.ts:833 andThen export:true-myth/maybe#andThen
+E src/maybe.ts:870 or export:true-myth/maybe#or
+E src/maybe.ts:901 orElse export:true-myth/maybe#orElse
+E src/maybe.ts:934 unwrapOr export:true-myth/maybe#unwrapOr
+E src/maybe.ts:971 unwrapOrElse export:true-myth/maybe#unwrapOrElse
+E src/maybe.ts:1026 inspect export:true-myth/maybe#inspect
+E src/maybe.ts:1053 toString export:true-myth/maybe#toString
+E src/maybe.ts:1065 toJSON export:true-myth/maybe#toJSON
+E src/maybe.ts:1078 fromJSON export:true-myth/maybe#fromJSON
+E src/maybe.ts:1143 match export:true-myth/maybe#match
+E src/maybe.ts:1171 equals export:true-myth/maybe#equals
+E src/maybe.ts:1334 ap export:true-myth/maybe#ap
+E src/maybe.ts:1349 isInstance export:true-myth/maybe#isInstance
+E src/maybe.ts:1429 find export:true-myth/maybe#find
+E src/maybe.ts:1476 first export:true-myth/maybe#first
+E src/maybe.ts:1519 last export:true-myth/maybe#last
+E src/maybe.ts:1580 transposeArray export:true-myth/maybe#transposeArray
+E src/maybe.ts:1655 property export:true-myth/maybe#property
+E src/maybe.ts:1727 get export:true-myth/maybe#get
+E src/maybe.ts:1805 safe export:true-myth/maybe#safe
+E src/maybe.ts:1844 flatten export:true-myth/maybe#flatten
+E src/result.ts:520 tryOr export:true-myth/result#tryOr
+E src/result.ts:590 isOk export:true-myth/result#isOk
+E src/result.ts:601 isErr export:true-myth/result#isErr
+E src/result.ts:684 tryOrElse export:true-myth/result#tryOrElse
+E src/result.ts:752 map export:true-myth/result#map
+E src/result.ts:786 mapOr export:true-myth/result#mapOr
+E src/result.ts:858 mapOrElse export:true-myth/result#mapOrElse
+E src/result.ts:916 mapErr export:true-myth/result#mapErr
+E src/result.ts:959 and export:true-myth/result#and
+E src/result.ts:1016 andThen export:true-myth/result#andThen
+E src/result.ts:1056 or export:true-myth/result#or
+E src/result.ts:1090 orElse export:true-myth/result#orElse
+E src/result.ts:1122 unwrapOr export:true-myth/result#unwrapOr
+E src/result.ts:1163 unwrapOrElse export:true-myth/result#unwrapOrElse
+E src/result.ts:1222 inspect export:true-myth/result#inspect
+E src/result.ts:1335 inspectErr export:true-myth/result#inspectErr
+E src/result.ts:1365 arrow_function export:true-myth/result#toString
+E src/result.ts:1377 toJSON export:true-myth/result#toJSON
+E src/result.ts:1390 fromJSON export:true-myth/result#fromJSON
+E src/result.ts:1511 match export:true-myth/result#match
+E src/result.ts:1539 equals export:true-myth/result#equals
+E src/result.ts:1721 ap export:true-myth/result#ap
+E src/result.ts:1812 safe export:true-myth/result#safe
+E src/result.ts:1827 isInstance export:true-myth/result#isInstance
+E src/result.ts:1895 all export:true-myth/result#all
+E src/result.ts:1971 transposeAll export:true-myth/result#transposeAll
+E src/result.ts:2035 transposeAny export:true-myth/result#transposeAny
+E src/result.ts:2085 orThrow export:true-myth/result#orThrow
+E src/result.ts:2162 orThrowWith export:true-myth/result#orThrowWith
+E src/result.ts:2200 flatten export:true-myth/result#flatten
+E src/standard-schema.ts:151 parserFor export:true-myth/standard-schema#parserFor
+E src/standard-schema.ts:242 asyncParserFor export:true-myth/standard-schema#asyncParserFor
+E src/task/delay.ts:29 exponential export:true-myth/task/delay#exponential
+E src/task/delay.ts:59 fibonacci export:true-myth/task/delay#fibonacci
+E src/task/delay.ts:80 fixed export:true-myth/task/delay#fixed
+E src/task/delay.ts:91 immediate export:true-myth/task/delay#immediate
+E src/task/delay.ts:109 linear export:true-myth/task/delay#linear
+E src/task/delay.ts:137 none export:true-myth/task/delay#none
+E src/task/delay.ts:151 jitter export:true-myth/task/delay#jitter
+E src/task.ts:1069 timer export:true-myth/task#timer
+E src/task.ts:1131 all export:true-myth/task#all
+E src/task.ts:1229 allSettled export:true-myth/task#allSettled
+E src/task.ts:1295 any export:true-myth/task#any
+E src/task.ts:1374 race export:true-myth/task#race
+E src/task.ts:1785 fromPromise export:true-myth/task#fromPromise
+E src/task.ts:1846 fromResult export:true-myth/task#fromResult
+E src/task.ts:1878 fromUnsafePromise export:true-myth/task#fromUnsafePromise
+E src/task.ts:1919 safelyTry export:true-myth/task#safelyTry
+E src/task.ts:1983 tryOr export:true-myth/task#tryOr
+E src/task.ts:2078 tryOrElse export:true-myth/task#tryOrElse
+E src/task.ts:2170 safe export:true-myth/task#safe
+E src/task.ts:2261 safeNullable export:true-myth/task#safeNullable
+E src/task.ts:2294 map export:true-myth/task#map
+E src/task.ts:2391 inspect export:true-myth/task#inspect
+E src/task.ts:2488 inspectRejected export:true-myth/task#inspectRejected
+E src/task.ts:2521 mapRejected export:true-myth/task#mapRejected
+E src/task.ts:2547 and export:true-myth/task#and
+E src/task.ts:2583 andThen export:true-myth/task#andThen
+E src/task.ts:2609 or export:true-myth/task#or
+E src/task.ts:2647 orElse export:true-myth/task#orElse
+E src/task.ts:2688 orThrow export:true-myth/task#orThrow
+E src/task.ts:2766 orThrowWith export:true-myth/task#orThrowWith
+E src/task.ts:2792 match export:true-myth/task#match
+E src/task.ts:2820 timeout export:true-myth/task#timeout
+E src/task.ts:2833 toPromise export:true-myth/task#toPromise
+E src/task.ts:2871 flatten export:true-myth/task#flatten
+E src/task.ts:3059 withRetries export:true-myth/task#withRetries
+E src/task.ts:3178 stopRetrying export:true-myth/task#stopRetrying
+E src/task.ts:3258 isRetryFailed export:true-myth/task#isRetryFailed
+E src/test-support.ts:20 unwrap export:true-myth/test-support#unwrap
+E src/test-support.ts:32 unwrapErr export:true-myth/test-support#unwrapErr
+E src/toolbelt.ts:31 transposeResult export:true-myth/toolbelt#transposeResult
+E src/toolbelt.ts:53 toMaybe export:true-myth/toolbelt#toMaybe
+E src/toolbelt.ts:70 fromMaybe export:true-myth/toolbelt#fromMaybe
+E src/toolbelt.ts:90 transposeMaybe export:true-myth/toolbelt#transposeMaybe
+E src/toolbelt.ts:116 toOkOrErr export:true-myth/toolbelt#toOkOrErr
+E src/toolbelt.ts:139 toOkOrElseErr export:true-myth/toolbelt#toOkOrElseErr
+E src/toolbelt.ts:160 fromResult export:true-myth/toolbelt#fromResult
+TIMING {"queriesMs":108,"entryMs":55,"totalMs":163}
+Done
+# WALL .179539109 s  EXIT 0
