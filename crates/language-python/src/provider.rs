@@ -458,7 +458,7 @@ impl RuffSemanticProvider {
                 if found.is_none() && !self.flow.resolution_2_1 && !crate::factory::symbols_2_1() {
                     return Ok(self
                         .flow
-                        .method_definition(file_path, content, range, options));
+                        .member_definition(file_path, content, range, options));
                 }
                 Ok(self.past_import(found, options))
             }

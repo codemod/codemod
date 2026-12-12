@@ -16,7 +16,7 @@ use language_core::{
     SemanticResult, SymbolKind, SymbolLocation, UnparsedFile,
 };
 use language_flow::query::{self, CallerIndexSlot, FlowHost, QueryKind};
-use language_flow::{CallFact, CalleeFact, FileFlow};
+use language_flow::{Accessor, CallFact, CalleeFact, FileFlow, MemberAccess};
 use parking_lot::RwLock;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -81,6 +81,61 @@ impl std::fmt::Debug for PyFlow {
             .field("files", &self.files.read().len())
             .finish()
     }
+}
+
+fn self_member_declaration(
+    flow: &FileFlow,
+    access: &MemberAccess,
+) -> Option<(ByteRange, SymbolKind)> {
+    // Check the receiver binding, not its spelling: a static method can
+    // take a parameter named `self`, and a closure can capture the real one.
+    let receiver = access.receiver as usize;
+    if flow.nodes[receiver].kind != FlowNodeKind::This {
+        return None;
+    }
+    let [(binding, FlowEdgeKind::Read)] = &flow.in_edges[receiver] else {
+        return None;
+    };
+    let method = flow.nodes[*binding as usize].function?;
+    let class = flow.functions[method as usize].class_node?;
+    let is_classmethod = |method| {
+        flow.decorators
+            .get(&method)
+            .is_some_and(|names| names.iter().any(|name| &**name == "classmethod"))
+    };
+    let fields = flow
+        .class_fields
+        .get(&class)
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, node)| (name == &access.name).then_some(&flow.nodes[*node as usize]));
+
+    // A class-body declaration takes precedence over writes to the slot.
+    if let Some(field) = fields.clone().find(|field| field.binding) {
+        return Some((field.range, SymbolKind::Property));
+    }
+    for (name, function) in flow.class_methods.get(&class).into_iter().flatten() {
+        let function = &flow.functions[*function as usize];
+        if name == &access.name && function.accessor != Some(Accessor::Set) {
+            let kind = if function.accessor == Some(Accessor::Get) {
+                SymbolKind::Property
+            } else {
+                SymbolKind::Method
+            };
+            return Some((function.name_range?, kind));
+        }
+    }
+
+    // The definition API returns one location. Like ty's lookup through a
+    // typed instance, use the first assignment, not all reaching stores.
+    fields
+        .filter(|field| field.kind == FlowNodeKind::Member)
+        .filter(|field| {
+            // `cls.x` can't see an attribute assigned only on instances.
+            !is_classmethod(method) || field.function.is_some_and(is_classmethod)
+        })
+        .min_by_key(|field| field.range.start)
+        .map(|field| (field.range, SymbolKind::Property))
 }
 
 impl PyFlow {
@@ -177,10 +232,10 @@ impl PyFlow {
         Ok(query::call_graph(self, path, range, options))
     }
 
-    /// ty can miss `self.m()` and calls on annotated locals. Use the call
-    /// graph's resolution only when this attribute is called and it points
-    /// uniquely at a method of that name.
-    pub(crate) fn method_definition(
+    /// Fill in member definitions that ty missed. Keep the existing call
+    /// resolution for `self.m()` and calls on annotated locals. A bare
+    /// `self.x` or `cls.x` instead names a member of its lexical class.
+    pub(crate) fn member_definition(
         &self,
         path: &Path,
         content: &str,
@@ -198,7 +253,27 @@ impl PyFlow {
             access.range.is_within(&call.range)
                 && matches!(&call.callee, CalleeFact::Member { object, property }
                     if *object == access.receiver && *property == access.name)
-        })?;
+        });
+        let Some(call) = call else {
+            let (range, kind) = self_member_declaration(&flow, access)?;
+            let member = content.get(access.range.start as usize..access.range.end as usize)?;
+            // Modeled calls like `.delay()` can carry only the receiver
+            // as their callee. Don't change their definition lookup.
+            if flow.calls.iter().any(|call| {
+                matches!(call.callee, CalleeFact::Node(node) if node == access.receiver)
+                    && call.callee_text.as_ref() == member
+                    && access.range.is_within(&call.range)
+            }) {
+                return None;
+            }
+            let name = content.get(range.start as usize..range.end as usize)?;
+            let location = SymbolLocation::new(path, range, kind, name.to_string());
+            return Some(DefinitionResult::new(
+                location,
+                content.to_string(),
+                DefinitionKind::Local,
+            ));
+        };
         let targets = query::call_targets(self, &path, &flow, call);
         let [(target, function, _)] = targets.as_slice() else {
             return None;
