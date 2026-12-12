@@ -422,11 +422,9 @@ async fn handler_impl(args: &Command) -> Result<()> {
     let resolver = Arc::new(OxcResolver::new(script_base_dir, tsconfig_path)?);
 
     let compat = super::compat_mode(args.compat.as_deref(), codemod_path);
-    // A transform that uses codemod/semantic (2.2's) keeps 2.2's resolution.
-    let resolution_2_1 = codemod_workflow::api_compat::resolves_modules_as_2_1(
-        compat,
-        &std::fs::read_to_string(codemod_path).unwrap_or_default(),
-    );
+    // A transform that uses codemod/semantic (2.2's), itself or through what
+    // it imports, keeps 2.2's resolution.
+    let resolution_2_1 = compat && !codemod_workflow::api_compat::reaches_semantic(codemod_path);
     let codemod_path_clone = codemod_path.to_path_buf();
     let base_config_clone = base_config.clone();
     let args_clone = args.clone();

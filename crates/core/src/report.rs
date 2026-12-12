@@ -499,7 +499,22 @@ impl ExecutionReport {
     ) -> Self {
         let mut stripped = self.clone();
 
-        // Never share local disk paths
+        // Never share local disk paths: not the target, nor a changed file's
+        // absolute path (a `root.write()` outside the target).
+        for diff in stripped.diffs.iter_mut().chain(
+            stripped
+                .diff_groups
+                .iter_mut()
+                .flat_map(|group| &mut group.diffs),
+        ) {
+            if let Some(shared) = shared_diff_path(&diff.path, &self.target_path) {
+                diff.diff_text = diff
+                    .diff_text
+                    .as_deref()
+                    .map(|text| text.replace(&diff.path, &shared));
+                diff.path = shared;
+            }
+        }
         stripped.target_path = String::new();
         // Metric names and labels can be strings a transform read (a 1.x
         // `codemod:metrics` call), so they get the diffs' redaction at
@@ -710,6 +725,67 @@ fn normalize_report_diff_path(diff_path: &Path, target_path: &Path) -> String {
     diff_path.display().to_string()
 }
 
+/// The path a shared report gives a changed file that is still absolute (a
+/// file outside the target, say one `root.write()` changed): relative to the
+/// target (`../lib/a.ts`) when they share a folder below the home folder,
+/// else only its file name. `None` for a path that is already relative.
+fn shared_diff_path(diff_path: &str, target_path: &str) -> Option<String> {
+    let path = Path::new(diff_path);
+    if !path.has_root() {
+        return None;
+    }
+    // Through its nearest folder that exists: a file a dry run would
+    // create isn't there yet.
+    let canonical = |path: &Path| {
+        let mut rest = Vec::new();
+        let mut at = path;
+        loop {
+            if let Ok(found) = at.canonicalize() {
+                return rest.iter().rev().fold(found, |path, name| path.join(name));
+            }
+            match (at.parent(), at.file_name()) {
+                (Some(parent), Some(name)) => {
+                    rest.push(name.to_os_string());
+                    at = parent;
+                }
+                _ => return path.to_path_buf(),
+            }
+        }
+    };
+    let file_name = || {
+        path.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    if target_path.is_empty() {
+        return Some(file_name());
+    }
+    let (path, target) = (canonical(path), canonical(Path::new(target_path)));
+    let common: PathBuf = path
+        .components()
+        .zip(target.components())
+        .take_while(|(a, b)| a == b)
+        .map(|(a, _)| a.as_os_str())
+        .collect();
+    let home = dirs::home_dir().map(|home| canonical(&home));
+    // A folder shared only at the root, or at the home folder or above,
+    // would name folders of the machine: send the file name only.
+    let shallow =
+        common.components().count() < 2 || home.is_some_and(|home| home.starts_with(&common));
+    if !target.has_root() || shallow {
+        return Some(file_name());
+    }
+    let (Ok(up), Ok(down)) = (target.strip_prefix(&common), path.strip_prefix(&common)) else {
+        return Some(file_name());
+    };
+    let mut relative = PathBuf::new();
+    for _ in up.components() {
+        relative.push("..");
+    }
+    relative.push(down);
+    Some(relative.to_string_lossy().replace('\\', "/"))
+}
+
 fn relativize_managed_worktree_path(diff_path: &Path) -> Option<PathBuf> {
     let components: Vec<Component<'_>> = diff_path.components().collect();
     let worktree_root_index = components.iter().position(|component| {
@@ -914,6 +990,25 @@ mod tests {
             normalize_report_diff_path(&link.join("src/app.ts"), &real),
             "src/app.ts"
         );
+    }
+
+    #[test]
+    fn shared_paths_outside_the_target_drop_the_local_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("repo/app");
+        std::fs::create_dir_all(&target).unwrap();
+        let lib = dir.path().join("repo/lib/a.ts");
+        assert_eq!(
+            super::shared_diff_path(&lib.display().to_string(), &target.display().to_string())
+                .as_deref(),
+            Some("../lib/a.ts")
+        );
+        // Sharing only the root: the file name.
+        assert_eq!(
+            super::shared_diff_path("/outside/project/generated.txt", "/tmp/repo").as_deref(),
+            Some("generated.txt")
+        );
+        assert_eq!(super::shared_diff_path("src/a.ts", "/tmp/repo"), None);
     }
 
     #[test]

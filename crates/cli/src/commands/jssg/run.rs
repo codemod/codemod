@@ -203,11 +203,9 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
     let compat_mode = super::compat_mode(args.compat.as_deref(), js_file_path);
     // Create semantic provider once, shared across all files. 2.1
     // compatibility mode resolves modules as 2.1 did, unless the transform
-    // uses codemod/semantic (2.2's).
-    let resolution_2_1 = codemod_workflow::api_compat::resolves_modules_as_2_1(
-        compat_mode,
-        &std::fs::read_to_string(js_file_path).unwrap_or_default(),
-    );
+    // uses codemod/semantic (2.2's), itself or through what it imports.
+    let resolution_2_1 =
+        compat_mode && !codemod_workflow::api_compat::reaches_semantic(js_file_path);
     let semantic_provider: Option<Arc<dyn SemanticProvider>> =
         if let Some(workspace_root) = &args.semantic_workspace {
             Some(Arc::new(LazySemanticProvider::new(
@@ -515,6 +513,39 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
     );
     changes.sort();
 
+    // A dry run's `root.write()` calls, each file from its text on disk to
+    // the last text written. A file its own transform changed too is one
+    // change, as in a real run: both edits on its text on disk.
+    let mut direct: BTreeMap<PathBuf, (Option<String>, String)> = BTreeMap::new();
+    for (path, before, after) in std::mem::take(&mut *direct_dry.lock().unwrap()) {
+        direct
+            .entry(path)
+            .or_insert_with(|| (before, String::new()))
+            .1 = after;
+    }
+    if !direct.is_empty() {
+        let canonical = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let mut by_canonical: HashMap<PathBuf, PathBuf> = direct
+            .keys()
+            .map(|path| (canonical(path), path.clone()))
+            .collect();
+        for (path, original, content, _) in &mut changes {
+            let Some(original) = original.as_deref() else {
+                continue;
+            };
+            let Some(key) = by_canonical.remove(&canonical(path)) else {
+                continue;
+            };
+            let (before, after) = direct.remove(&key).unwrap_or_default();
+            if before.as_deref() == Some(original) {
+                *content = merge_edits(original, content, &after);
+            } else {
+                // The transform started from other text: the write is last.
+                *content = after;
+            }
+        }
+    }
+
     let report_diff = |path: &Path, original: &str, content: &str| {
         let Some(ref collector) = diff_collector else {
             return;
@@ -614,16 +645,7 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
             debug!("Would modify file (dry run): {}", change_path.display());
         }
     }
-    // A real run's changes, each file once: from before its first write.
-    // A dry run's `root.write()` calls, each file from its text on disk to
-    // the last text written.
-    let mut direct: BTreeMap<PathBuf, (Option<String>, String)> = BTreeMap::new();
-    for (path, before, after) in std::mem::take(&mut *direct_dry.lock().unwrap()) {
-        direct
-            .entry(path)
-            .or_insert_with(|| (before, String::new()))
-            .1 = after;
-    }
+    // A dry run's `root.write()` calls to files no transform changed.
     for (path, (before, after)) in direct {
         let before = before.unwrap_or_default();
         if before != after {
@@ -638,6 +660,7 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
             report_diff(&path, &before, &after);
         }
     }
+    // A real run's changes, each file once: from before its first write.
     // A rename with the same text and a new empty file are changes too.
     let written = std::mem::take(&mut *written.lock().unwrap());
     for (path, (before, after)) in written {
@@ -750,6 +773,74 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
     Ok(())
 }
 
+/// `base` with both `ours` and `theirs`' edits, by line: each edit `theirs`
+/// made is applied to `ours` where `ours` left those lines as they were.
+/// Where both changed the same lines, `theirs` wins, as the later write.
+fn merge_edits(base: &str, ours: &str, theirs: &str) -> String {
+    use similar::{capture_diff_slices, Algorithm, DiffOp};
+    let base_lines: Vec<&str> = base.split_inclusive('\n').collect();
+    let ours_lines: Vec<&str> = ours.split_inclusive('\n').collect();
+    let theirs_lines: Vec<&str> = theirs.split_inclusive('\n').collect();
+    // Where each base line is in `ours`, for the lines `ours` kept.
+    let mut in_ours: Vec<Option<usize>> = vec![None; base_lines.len() + 1];
+    for op in capture_diff_slices(Algorithm::Myers, &base_lines, &ours_lines) {
+        if let DiffOp::Equal {
+            old_index,
+            new_index,
+            len,
+        } = op
+        {
+            for i in 0..len {
+                in_ours[old_index + i] = Some(new_index + i);
+            }
+        }
+    }
+    in_ours[base_lines.len()] = Some(ours_lines.len());
+    // `theirs`' edits as (base range, new lines), mapped onto `ours`.
+    let mut edits: Vec<(usize, usize, &[&str])> = Vec::new();
+    for op in capture_diff_slices(Algorithm::Myers, &base_lines, &theirs_lines) {
+        let (old_index, old_len, new_index, new_len) = match op {
+            DiffOp::Equal { .. } => continue,
+            DiffOp::Delete {
+                old_index,
+                old_len,
+                new_index,
+            } => (old_index, old_len, new_index, 0),
+            DiffOp::Insert {
+                old_index,
+                new_index,
+                new_len,
+            } => (old_index, 0, new_index, new_len),
+            DiffOp::Replace {
+                old_index,
+                old_len,
+                new_index,
+                new_len,
+            } => (old_index, old_len, new_index, new_len),
+        };
+        // The lines it replaces (or the line it inserts before) must be
+        // unchanged in `ours`, in one piece.
+        let Some(start) = in_ours[old_index] else {
+            return theirs.to_string();
+        };
+        let kept =
+            (old_index..old_index + old_len).all(|i| in_ours[i] == Some(start + (i - old_index)));
+        if !kept {
+            return theirs.to_string();
+        }
+        edits.push((
+            start,
+            old_len,
+            &theirs_lines[new_index..new_index + new_len],
+        ));
+    }
+    let mut merged: Vec<&str> = ours_lines.clone();
+    for (start, len, lines) in edits.into_iter().rev() {
+        merged.splice(start..start + len, lines.iter().copied());
+    }
+    merged.concat()
+}
+
 /// Records a write of `path` for the report: its text before the first
 /// write and after the last.
 fn note_write(
@@ -828,7 +919,7 @@ fn target_file_create(path: &Path, content: &str) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::missing_capability_flag;
+    use super::{merge_edits, missing_capability_flag};
 
     #[test]
     fn prints_what_codemod_metrics_counted_as_1x_did() {
@@ -867,5 +958,23 @@ mod tests {
         );
         assert_eq!(missing_capability_flag(&error("lodash")), None);
         assert_eq!(missing_capability_flag("Error: boom"), None);
+    }
+
+    #[test]
+    fn merge_edits_keeps_both_writes() {
+        let base = "a = 1\nb = 1\nc = 1\n";
+        assert_eq!(
+            merge_edits(
+                base,
+                "a = 2\nb = 1\nc = 1\n",
+                "a = 1\nb = 1\nc = 3\n// end\n"
+            ),
+            "a = 2\nb = 1\nc = 3\n// end\n"
+        );
+        // The same line changed by both: the later write wins.
+        assert_eq!(
+            merge_edits(base, "a = 2\nb = 1\nc = 1\n", "a = 9\nb = 1\nc = 1\n"),
+            "a = 9\nb = 1\nc = 1\n"
+        );
     }
 }

@@ -59,11 +59,84 @@ fn manifest(package_dir: &Path) -> Option<Manifest> {
 /// runs in compatibility mode, and its cross-file lookups must not lose
 /// the `.js` imports TypeScript ESM writes.
 pub fn resolves_modules_as_2_1(compat: bool, code: &str) -> bool {
+    compat && !imports_semantic(code)
+}
+
+/// Whether `code` itself imports `codemod/semantic` (or `codemod:semantic`).
+pub fn imports_semantic(code: &str) -> bool {
     static SEMANTIC: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r#"(?:\bfrom|\bimport)\s*\(?\s*["']codemod[/:]semantic["']"#)
             .expect("a valid pattern")
     });
-    compat && !SEMANTIC.is_match(code)
+    SEMANTIC.is_match(code)
+}
+
+/// Whether the module at `file` uses `codemod/semantic`: itself, or
+/// through a file it imports, directly or not, a package's included (a
+/// helper package, or a local helper that reads the module as a
+/// namespace). A transform that does keeps 2.2's resolution in 2.1
+/// compatibility mode, as [`resolves_modules_as_2_1`] says for its code.
+pub fn reaches_semantic(file: &Path) -> bool {
+    std::fs::read_to_string(file).is_ok_and(|text| reaches_semantic_from(file, &text))
+}
+
+/// [`reaches_semantic`] for `code`, read from `importer` (which need not
+/// exist: its folder is where `code`'s imports resolve from).
+pub(crate) fn reaches_semantic_from(importer: &Path, code: &str) -> bool {
+    imports_semantic(code) || !semantic_helpers(importer, code).is_empty()
+}
+
+/// The text of each file `code` imports, directly or not (a package's
+/// included), that imports `codemod/semantic` itself.
+pub(crate) fn semantic_helpers(importer: &Path, code: &str) -> Vec<String> {
+    use codemod_sandbox::sandbox::resolvers::{ModuleResolver, OxcResolver};
+
+    // A package with a large dependency graph is not read to its end.
+    const MOST_FILES: usize = 2000;
+    let mut found = Vec::new();
+    let Ok(importer) = std::path::absolute(importer) else {
+        return found;
+    };
+    let base_dir = importer
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    let Ok(resolver) = OxcResolver::new(base_dir, None) else {
+        return found;
+    };
+    let mut visited = HashSet::new();
+    let mut pending = vec![(importer.clone(), code.to_string())];
+    while let Some((path, text)) = pending.pop() {
+        if path != importer && imports_semantic(&text) {
+            found.push(text.clone());
+        }
+        for specifier in crate::build::module_specifiers(&path, &text) {
+            let builtin = ["codemod/", "codemod:", "node:"]
+                .iter()
+                .any(|prefix| specifier.starts_with(prefix))
+                || specifier == "codemod";
+            if builtin {
+                continue;
+            }
+            let Ok(resolved) = resolver.resolve(&path.to_string_lossy(), &specifier) else {
+                continue;
+            };
+            let resolved = std::path::PathBuf::from(resolved);
+            let script = resolved.extension().is_some_and(|e| {
+                matches!(
+                    e.to_str(),
+                    Some("ts" | "mts" | "cts" | "tsx" | "js" | "mjs" | "cjs" | "jsx")
+                )
+            });
+            if !script || visited.len() >= MOST_FILES || !visited.insert(resolved.clone()) {
+                continue;
+            }
+            if let Ok(text) = std::fs::read_to_string(&resolved) {
+                pending.push((resolved, text));
+            }
+        }
+    }
+    found
 }
 
 /// `engine` names 2.2 or later (`"2.2"`, `"2.2.0"`, `"3"`).
