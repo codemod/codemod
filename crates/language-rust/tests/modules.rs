@@ -5,6 +5,29 @@ mod support;
 use support::Project;
 
 #[test]
+fn default_feature_modules_resolve_when_registry_dependencies_are_missing() {
+    let project = Project::new(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
+             [features]\ndefault = [\"umbrella\"]\numbrella = [\"gated\"]\ngated = []\nunused = []\n\
+             [dependencies]\ncodemod-offline-fixture-unavailable = \"1\"\n",
+        ),
+        (
+            "src/lib.rs",
+            "#[cfg(feature = \"gated\")]\nmod gated;\n#[cfg(feature = \"unused\")]\nmod unused;\n",
+        ),
+        ("src/gated.rs", "fn helper() {}\nfn run() { helper(); }\n"),
+        ("src/unused.rs", "fn helper() {}\nfn run() { helper(); }\n"),
+    ]);
+    assert_eq!(
+        project.definition("src/gated.rs", "helper#2").as_deref(),
+        Some("src/gated.rs:helper")
+    );
+    assert_eq!(project.definition("src/unused.rs", "helper#2"), None);
+}
+
+#[test]
 fn a_local_dev_dependency_resolves_from_an_example_in_the_manifest_fallback() {
     let project = Project::new(&[
         (

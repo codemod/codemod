@@ -72,6 +72,14 @@ pub(crate) fn project(
     let mut targets = Vec::new();
     for (dir, manifest) in &packages {
         let pkg = manifest.package();
+        let cfg: Vec<_> = if include_dev_dependencies {
+            default_features(manifest)
+                .into_iter()
+                .map(|name| format!("feature={name:?}"))
+                .collect()
+        } else {
+            Vec::new()
+        };
         for (target, kind) in products(manifest) {
             let Some(name) = target.name.as_ref() else {
                 continue;
@@ -91,6 +99,7 @@ pub(crate) fn project(
                 "root_module": source,
                 "edition": target.edition.unwrap_or_else(|| pkg.edition()).to_string(),
                 "is_workspace_member": true,
+                "cfg": cfg,
                 "is_proc_macro": target.proc_macro || target.crate_type.iter().any(|t| t == "proc-macro"),
                 "build": {"label": name, "build_file": dir.join("Cargo.toml"), "target_kind": kind},
                 "env": {"CARGO_MANIFEST_DIR": dir, "CARGO_PKG_NAME": pkg.name()},
@@ -164,6 +173,23 @@ pub(crate) fn project(
     }))
     .ok()?;
     Some(ProjectJson::new(None, &base, data))
+}
+
+/// Cargo enables the `default` feature and the local features it names,
+/// transitively. `dep:` entries and `dep/feature` enable pieces of another
+/// crate, not same-named cfgs here. Never turn on an unrelated cfg merely
+/// because its source file is available.
+fn default_features(manifest: &Manifest) -> BTreeSet<&str> {
+    let mut todo = vec!["default"];
+    let mut enabled = BTreeSet::new();
+    while let Some(name) = todo.pop() {
+        if let Some(members) = manifest.features.get(name) {
+            if enabled.insert(name) {
+                todo.extend(members.iter().map(String::as_str));
+            }
+        }
+    }
+    enabled
 }
 
 fn products(manifest: &Manifest) -> impl Iterator<Item = (&Product, &'static str)> {

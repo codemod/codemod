@@ -362,7 +362,9 @@ the project.
   fallback can use Rust standard library sources (`rust-src`) from an installed toolchain
   to resolve calls like `client.connect().await?` and `Builder::new()?.build()`. If the toolchain
   binaries aren't on `PATH`, set `RUSTC` to the installed compiler to locate those sources.
-  This fallback does not resolve registry or Git dependencies or select Cargo features. Without a
+  The fallback keeps the manifest's default local features active, but does not resolve registry or
+  Git dependencies. Use `--verbose` to see when offline Cargo resolution falls back to local source.
+  Run `cargo fetch` in that workspace if you need answers that depend on missing crates. Without a
   `Cargo.toml`, each `.rs` file stands alone.
   Build scripts are not run and procedural macros (derives, attribute macros) are not expanded,
   so code they generate is not seen.

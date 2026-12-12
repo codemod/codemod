@@ -194,9 +194,15 @@ impl RaWorkspace {
                         // resolve fails. That metadata has no crate-to-crate edges.
                         ProjectWorkspaceKind::Cargo {
                             cargo,
-                            error: Some(_),
+                            error: Some(error),
                             ..
                         } => {
+                            if include_dev_dependencies {
+                                log::warn!(
+                                    "Rust analysis for {} is using local source because offline Cargo metadata could not resolve dependencies. Some answers may be incomplete; run `cargo fetch` in that workspace to restore full resolution. {error}",
+                                    root.display()
+                                );
+                            }
                             if let Some(project) = crate::manifest_graph::project(
                                 Path::new(cargo.manifest_path().as_str()),
                                 None,
