@@ -220,8 +220,17 @@ impl TargetFiles {
             .map_err(|e| format!("files.list('{pattern}'): {e}"))?
             .compile_matcher();
         let mut paths = BTreeSet::new();
+        // The files `forEachFile` and `astGrep` would select: ignored
+        // directories (`node_modules`, build output) can hold millions of
+        // files, and walking them took minutes and gigabytes.
         let mut walk = ignore::WalkBuilder::new(&self.root);
         walk.standard_filters(false)
+            .git_ignore(true)
+            .git_global(true)
+            .git_exclude(true)
+            .require_git(false)
+            .parents(true)
+            .ignore(true)
             .filter_entry(|entry| entry.file_name() != ".git");
         for entry in walk.build() {
             let entry = entry.map_err(|e| e.to_string())?;
@@ -570,6 +579,29 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(target.path().join("a.txt")).unwrap(),
             "old"
+        );
+    }
+
+    #[test]
+    fn list_leaves_out_ignored_files_as_for_each_file_does() {
+        let target = tempfile::tempdir().unwrap();
+        for path in [
+            ".gitignore",
+            ".github/CODEOWNERS",
+            "src/a.ts",
+            "node_modules/pkg/index.ts",
+            "dist/a.ts",
+            ".git/HEAD",
+        ] {
+            let file = target.path().join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, "x").unwrap();
+        }
+        std::fs::write(target.path().join(".gitignore"), "node_modules/\ndist/\n").unwrap();
+        let files = TargetFiles::new(target.path().to_path_buf(), PendingFiles::default());
+        assert_eq!(
+            files.list("**/*").unwrap(),
+            [".github/CODEOWNERS", ".gitignore", "src/a.ts"]
         );
     }
 
