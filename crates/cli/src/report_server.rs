@@ -709,13 +709,25 @@ async fn upload_report(report: &ExecutionReport, options: &ShareOptions) -> Resu
             ))
         })?;
 
+    post_report(registry_url, &auth.tokens.access_token, &stripped).await
+}
+
+/// POST `report` to `registry_url`. A transport error's URL loses its user
+/// info, query and fragment: the error is printed.
+async fn post_report(
+    registry_url: &str,
+    access_token: &str,
+    report: &ExecutionReport,
+) -> Result<String> {
+    use butterflow_core::registry::sanitize_reqwest_error;
     let client = butterflow_core::registry::registry_http_client().build()?;
     let resp = client
         .post(format!("{registry_url}/api/v1/reports"))
-        .bearer_auth(&auth.tokens.access_token)
-        .json(&stripped)
+        .bearer_auth(access_token)
+        .json(report)
         .send()
-        .await?;
+        .await
+        .map_err(sanitize_reqwest_error)?;
 
     if !resp.status().is_success() {
         let status = resp.status();
@@ -734,7 +746,7 @@ async fn upload_report(report: &ExecutionReport, options: &ShareOptions) -> Resu
         ));
     }
 
-    let body = resp.text().await?;
+    let body = resp.text().await.map_err(sanitize_reqwest_error)?;
     Ok(body)
 }
 
@@ -1472,6 +1484,23 @@ mod tests {
         ] {
             let message = parse_agent_feedback_message(answer, None).expect("parsed message");
             assert_eq!(message, expected, "{answer}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_upload_names_the_registry_without_credentials() {
+        // Nothing listens on port 1: the request fails to send.
+        let error = post_report(
+            "http://bob:hunter2@127.0.0.1:1/base?token=t0ken#frag",
+            "access",
+            &sample_report(),
+        )
+        .await
+        .unwrap_err();
+        let printed = format!("{error:#}");
+        assert!(printed.contains("127.0.0.1"), "{printed}");
+        for secret in ["hunter2", "t0ken", "frag", "bob"] {
+            assert!(!printed.contains(secret), "{secret}: {printed}");
         }
     }
 

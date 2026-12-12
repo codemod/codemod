@@ -270,6 +270,9 @@ pub(crate) fn commit(
             }
             Change::Move { to, text } => {
                 renamed.push(json!({ "from": plan.path, "to": to }));
+                // Even a move without an edit: a later step's diff of `to`
+                // shows what `plan.path` held.
+                run.services.summary.note_move(&plan.path, to);
                 if *text != plan.original {
                     written.push(to.clone());
                     diffs.push((to, &plan.original, text, Some(&plan.path)));
@@ -293,8 +296,10 @@ pub(crate) fn commit(
     for diff in parallel_map(&diffs, |(path, before, after, moved_from)| {
         let mut diff = task.diff(path, before, after);
         // Moving `.env` to `config.txt` shows `.env`'s lines too: the
-        // shared report withholds the diff if either path may hold secrets.
-        diff.sensitive |= moved_from.is_some_and(butterflow_core::report::is_sensitive_share_path);
+        // shared report withholds the diff if either path may hold secrets,
+        // here or in any later step.
+        diff.sensitive |= moved_from.is_some_and(butterflow_core::report::is_sensitive_share_path)
+            || run.services.summary.holds_moved_secrets(path);
         diff
     }) {
         if report {

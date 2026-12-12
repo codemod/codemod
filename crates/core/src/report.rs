@@ -263,29 +263,53 @@ struct ShareBudget<'r> {
     redact: &'r dyn Fn(&str) -> String,
     /// What a diff became, by its text: a step group's copy of a file's
     /// diff is charged once.
-    shared: HashMap<String, Option<String>>,
+    shared: HashMap<String, String>,
 }
 
 impl ShareBudget<'_> {
+    /// What `diff` uploads, charged to the budget: every string either
+    /// list uploads counts, notes and step-group copies included. When the
+    /// budget can't take it, a note saying so; when it can't take that
+    /// either, nothing.
     fn diff_text(&mut self, diff: &mut ReportFileDiff) -> Option<String> {
         let text = diff.diff_text.take()?;
-        if is_sensitive_share_path(&diff.path) {
-            return Some(WITHHELD_NOTE.to_string());
+        let out = if is_sensitive_share_path(&diff.path) {
+            WITHHELD_NOTE.to_string()
+        } else if diff.sensitive {
+            WITHHELD_KEY_NOTE.to_string()
+        } else {
+            match self.shared.get(&text) {
+                Some(prepared) => prepared.clone(),
+                None => {
+                    let prepared = self.prepare(&text);
+                    self.shared.insert(text, prepared.clone());
+                    prepared
+                }
+            }
+        };
+        if let Some(out) = self.charge(out) {
+            return Some(out);
         }
-        if diff.sensitive {
-            return Some(WITHHELD_KEY_NOTE.to_string());
-        }
-        if let Some(shared) = self.shared.get(&text) {
-            return shared.clone();
-        }
-        let shared = self.share(&text);
-        self.shared.insert(text, shared.clone());
-        shared
+        self.charge(format!(
+            "\\ Diff not shared: the report reached its {} MiB code limit",
+            SHARE_TOTAL_DIFF_LIMIT / (1024 * 1024)
+        ))
     }
 
-    fn share(&mut self, text: &str) -> Option<String> {
+    fn charge(&mut self, text: String) -> Option<String> {
+        if text.len() > self.remaining {
+            return None;
+        }
+        self.remaining -= text.len();
+        Some(text)
+    }
+
+    /// `text` redacted and cut, with its notes: at most
+    /// [`SHARE_FILE_DIFF_LIMIT`] in all.
+    fn prepare(&self, text: &str) -> String {
         let (text, scrubbed) = scrub_secrets(&(self.redact)(text));
-        let (kept, cut) = cut_at_line(&text, SHARE_FILE_DIFF_LIMIT);
+        // Room for the notes under the text.
+        let (kept, cut) = cut_at_line(&text, SHARE_FILE_DIFF_LIMIT - 256);
         let mut notes = Vec::new();
         if cut {
             notes.push(format!(
@@ -300,20 +324,11 @@ impl ShareBudget<'_> {
                 if scrubbed == 1 { "" } else { "s" }
             ));
         }
-        let shared = if notes.is_empty() {
+        if notes.is_empty() {
             kept
         } else {
             format!("{}\n{}", kept.trim_end_matches('\n'), notes.join("\n"))
-        };
-        // The text as uploaded, notes included, counts.
-        if shared.len() > self.remaining {
-            return Some(format!(
-                "\\ Diff not shared: the report reached its {} MiB code limit",
-                SHARE_TOTAL_DIFF_LIMIT / (1024 * 1024)
-            ));
         }
-        self.remaining -= shared.len();
-        Some(shared)
     }
 }
 
@@ -1175,24 +1190,37 @@ mod tests {
         );
     }
 
+    /// Every diff string uploaded counts toward the total, both lists'.
+    fn uploaded_diff_text(report: &ExecutionReport) -> usize {
+        report
+            .diffs
+            .iter()
+            .chain(report.diff_groups.iter().flat_map(|group| &group.diffs))
+            .map(|diff| diff.diff_text.as_deref().map_or(0, str::len))
+            .sum()
+    }
+
     #[test]
-    fn a_step_group_copy_counts_once_toward_the_total() {
+    fn step_group_copies_count_toward_the_total() {
         let line = format!("+{}\n", "x".repeat(1022));
         let big = line.repeat(SHARE_FILE_DIFF_LIMIT / 1024 - 1);
-        // Over half the total in unique diffs: counted twice, the step
-        // groups would run out.
+        // Over half the total in unique diffs: with their step-group copies
+        // over the total.
         let files: Vec<_> = (0..SHARE_TOTAL_DIFF_LIMIT / SHARE_FILE_DIFF_LIMIT * 3 / 4)
             .map(|i| file(&format!("src/{i}.ts"), &format!("@@ {i} @@\n{big}")))
             .collect();
         let shared = share(&report_with(files), ShareLevel::WithFiles, true);
-        for diff in shared
-            .diffs
-            .iter()
-            .chain(shared.diff_groups.iter().flat_map(|group| &group.diffs))
-        {
+        assert!(uploaded_diff_text(&shared) <= SHARE_TOTAL_DIFF_LIMIT);
+        // The file list comes first and is shared whole.
+        for diff in &shared.diffs {
             let text = diff.diff_text.as_deref().unwrap();
             assert!(!text.starts_with("\\ Diff not shared"), "{}", diff.path);
         }
+        let groups = &shared.diff_groups[0].diffs;
+        assert!(groups.iter().any(|diff| diff
+            .diff_text
+            .as_deref()
+            .is_some_and(|t| t.starts_with("\\ Diff not shared"))));
     }
 
     #[test]
@@ -1239,8 +1267,9 @@ mod tests {
         let shared = share(&report_with(files), ShareLevel::WithFiles, true);
 
         let first = shared.diffs[0].diff_text.as_deref().unwrap();
+        // The note included.
+        assert!(first.len() <= SHARE_FILE_DIFF_LIMIT);
         let (kept, note) = first.rsplit_once('\n').unwrap();
-        assert!(kept.len() <= SHARE_FILE_DIFF_LIMIT);
         assert!(kept.lines().skip(1).all(|l| l.len() == 1023));
         assert_eq!(note, "\\ Diff truncated for sharing: 255 of 267 KiB shown");
 
@@ -1249,13 +1278,8 @@ mod tests {
             last,
             "\\ Diff not shared: the report reached its 4 MiB code limit"
         );
-        // Step groups repeat these diffs and are charged once.
-        let total: usize = shared
-            .diffs
-            .iter()
-            .map(|diff| diff.diff_text.as_deref().map_or(0, str::len))
-            .sum();
-        assert!(total <= SHARE_TOTAL_DIFF_LIMIT + 64 * 1024);
+        // Step groups repeat these diffs; the copies count too.
+        assert!(uploaded_diff_text(&shared) <= SHARE_TOTAL_DIFF_LIMIT);
     }
 
     fn pem(label: &str, lines: usize) -> String {
@@ -1402,10 +1426,10 @@ mod tests {
 
     #[test]
     fn notes_count_toward_the_total_limit() {
-        // Files that fill the limit exactly; each one's redaction note
-        // would take it past.
+        // Diffs (and their step-group copies) that fill the limit exactly;
+        // each one's redaction note would take it past.
         let token = format!("ghp_{}", "a1B2c3D4e5".repeat(4));
-        let size = SHARE_TOTAL_DIFF_LIMIT / 16;
+        let size = SHARE_TOTAL_DIFF_LIMIT / 32;
         let files: Vec<_> = (0..16)
             .map(|i| {
                 let head = format!("@@ {i:02} @@\n+const k = \"{token}\";\n+");
@@ -1415,17 +1439,13 @@ mod tests {
             })
             .collect();
         let shared = share(&report_with(files), ShareLevel::WithFiles, true);
-        let total: usize = shared
-            .diffs
-            .iter()
-            .map(|diff| diff.diff_text.as_deref().map_or(0, str::len))
-            .sum();
+        let total = uploaded_diff_text(&shared);
         assert!(total <= SHARE_TOTAL_DIFF_LIMIT, "{total}");
-        assert!(shared.diffs[15]
-            .diff_text
-            .as_deref()
-            .unwrap()
-            .starts_with("\\ Diff not shared: the report reached"));
+        let last = shared.diff_groups[0].diffs[15].diff_text.as_deref();
+        assert!(
+            last.is_none_or(|text| text.starts_with("\\ Diff not shared: the report reached")),
+            "{last:?}"
+        );
     }
 
     #[test]

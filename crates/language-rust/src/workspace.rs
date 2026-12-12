@@ -231,6 +231,10 @@ const MANIFESTS: &[&str] = &[
     "Cargo.lock",
     "rust-toolchain",
     "rust-toolchain.toml",
+    // A non-Cargo project's crate graph and cfgs: `discover_single` takes
+    // it before a Cargo.toml.
+    "rust-project.json",
+    ".rust-project.json",
 ];
 
 /// The `.rs` files and the Cargo manifests and lockfiles under `root`,

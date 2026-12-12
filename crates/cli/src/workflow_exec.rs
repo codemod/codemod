@@ -831,9 +831,8 @@ where
     });
     let interrupt = tokio::spawn(async move {
         stop_requested().await;
-        INTERRUPTED.store(true, Ordering::SeqCst);
+        mark_interrupted();
         stop.stop();
-        language_core::stop_analyses();
         let terminal = std::io::stderr().is_terminal();
         if terminal {
             eprintln!(
@@ -853,9 +852,7 @@ where
                     .bold()
             );
         }
-        butterflow_runners::direct_runner::kill_descendants();
-        let _ = std::io::stderr().flush();
-        std::process::exit(EXIT_INTERRUPTED);
+        quit_now();
     });
     let result = receiver
         .await
@@ -869,15 +866,32 @@ pub(crate) const EXIT_INTERRUPTED: i32 = 130;
 
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
-/// Whether a signal stopped this process's run.
+/// Whether a signal (or, in the launcher, the user) stopped this
+/// process's run.
 pub(crate) fn interrupted() -> bool {
     INTERRUPTED.load(Ordering::SeqCst)
+}
+
+/// The run is being stopped by Ctrl-C (or a signal): it exits with
+/// [`EXIT_INTERRUPTED`] once stopped, and analyses in progress stop too.
+pub(crate) fn mark_interrupted() {
+    INTERRUPTED.store(true, Ordering::SeqCst);
+    language_core::stop_analyses();
+}
+
+/// Quit without waiting for the run to stop: its child processes are
+/// killed, and it shows as interrupted, to resume. The caller restored the
+/// terminal.
+pub(crate) fn quit_now() -> ! {
+    butterflow_runners::direct_runner::kill_descendants();
+    let _ = std::io::stderr().flush();
+    std::process::exit(EXIT_INTERRUPTED);
 }
 
 /// How long after the first stop request further ones are taken as the
 /// same: one Ctrl-C under `npx` arrives from the terminal and again from
 /// each wrapper that forwards it.
-const SAME_STOP_REQUEST: std::time::Duration = std::time::Duration::from_millis(750);
+pub(crate) const SAME_STOP_REQUEST: std::time::Duration = std::time::Duration::from_millis(750);
 
 /// Resolves on a stop request after the first: one that comes at least
 /// [`SAME_STOP_REQUEST`] after it.

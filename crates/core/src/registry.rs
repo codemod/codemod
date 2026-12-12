@@ -341,16 +341,27 @@ fn retry_delay(retry: usize, retry_after: Option<Duration>) -> Duration {
     retry_after.map_or(delay, |after| delay.max(after.min(MAX_RETRY_AFTER)))
 }
 
-/// A `Retry-After` in seconds. The HTTP-date form is ignored.
+/// A `Retry-After`: delay seconds, or an HTTP date (a date already past is
+/// no wait). [`retry_delay`] caps it at [`MAX_RETRY_AFTER`].
 fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
-    let seconds: u64 = headers
+    let value = headers
         .get(reqwest::header::RETRY_AFTER)?
         .to_str()
         .ok()?
-        .trim()
-        .parse()
-        .ok()?;
-    Some(Duration::from_secs(seconds))
+        .trim();
+    retry_after_value(value, chrono::Utc::now())
+}
+
+fn retry_after_value(value: &str, now: chrono::DateTime<chrono::Utc>) -> Option<Duration> {
+    if let Ok(seconds) = value.parse::<u64>() {
+        return Some(Duration::from_secs(seconds));
+    }
+    let date = chrono::DateTime::parse_from_rfc2822(value).ok()?;
+    Some(
+        (date.with_timezone(&chrono::Utc) - now)
+            .to_std()
+            .unwrap_or(Duration::ZERO),
+    )
 }
 
 /// Whether an answer is worth another try: rate limited, or a server error.
@@ -1549,6 +1560,28 @@ mod tests {
             "https://cdn.example.com/pkg/@scope/name.tgz"
         );
         assert_eq!(redact_url("http://127.0.0.1:9/a"), "http://127.0.0.1:9/a");
+    }
+
+    #[test]
+    fn retry_after_takes_seconds_or_an_http_date() {
+        let now = chrono::DateTime::parse_from_rfc2822("Wed, 21 Oct 2015 07:28:00 GMT")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        assert_eq!(retry_after_value("7", now), Some(Duration::from_secs(7)));
+        assert_eq!(
+            retry_after_value("Wed, 21 Oct 2015 07:28:20 GMT", now),
+            Some(Duration::from_secs(20))
+        );
+        // A date already past: no wait.
+        assert_eq!(
+            retry_after_value("Wed, 21 Oct 2015 07:00:00 GMT", now),
+            Some(Duration::ZERO)
+        );
+        // Far ahead: the retry caps it.
+        let far = retry_after_value("Thu, 22 Oct 2015 07:28:00 GMT", now);
+        assert_eq!(far, Some(Duration::from_secs(86_400)));
+        assert!(retry_delay(0, far) <= MAX_RETRY_AFTER);
+        assert_eq!(retry_after_value("soon", now), None);
     }
 
     #[test]
