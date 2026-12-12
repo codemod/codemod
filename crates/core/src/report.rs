@@ -202,8 +202,10 @@ pub struct ExecutionReport {
     pub arch: String,
     /// Execution statistics
     pub stats: ReportStats,
-    /// Always empty: transforms return data to their workflow instead. Kept
-    /// because shared reports are read in this shape.
+    /// Transforms return data to their workflow instead, so this is empty
+    /// except for what codemod 1.x's `codemod:metrics` counted in a
+    /// `jssg run` in 2.1 compatibility mode. Kept because shared reports are
+    /// read in this shape.
     pub metrics: HashMap<String, Vec<ReportMetricEntry>>,
     /// File diffs from the execution, consolidated by file path
     pub diffs: Vec<ReportFileDiff>,

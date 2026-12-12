@@ -31,6 +31,8 @@ struct BufferedRuntimeEvents {
 struct RuntimeEventOutput {
     stream: RuntimeEventOutputStream,
     seen: Arc<Mutex<HashSet<&'static str>>>,
+    /// The package deprecation notices name, when the transform has one.
+    package: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -44,7 +46,14 @@ impl RuntimeEventOutput {
         Self {
             stream,
             seen: Default::default(),
+            package: None,
         }
+    }
+
+    /// Name `package` in deprecation notices.
+    fn for_package(mut self, package: String) -> Self {
+        self.package = Some(package);
+        self
     }
 
     fn stdout() -> Self {
@@ -68,7 +77,7 @@ impl RuntimeEventOutput {
             for api in events.deprecated.drain(..) {
                 let hint = codemod_sandbox::sandbox::runtime_module::deprecation_hint(api);
                 if let (true, Some(instead)) = (seen.insert(api), hint) {
-                    eprintln!("{}", crate::deprecated_notice(api, instead));
+                    eprintln!("{}", self.deprecated_notice(api, instead));
                 }
             }
         }
@@ -80,6 +89,14 @@ impl RuntimeEventOutput {
                     self.write(&format!("  {line}"));
                 }
             }
+        }
+    }
+
+    fn deprecated_notice(&self, api: &str, instead: &str) -> String {
+        let notice = crate::deprecated_notice(api, instead);
+        match &self.package {
+            Some(package) => format!("{package}: {notice}"),
+            None => notice,
         }
     }
 

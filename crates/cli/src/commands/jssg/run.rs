@@ -232,9 +232,13 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
         }
     }
 
+    // 2.1 compatibility mode: what codemod 1.x's `codemod:metrics` counts
+    // in any file of the run, for the report's `metrics`.
+    let v1_metrics = codemod_sandbox::v1_metrics::MetricsContext::new();
     let compat = compat_mode.then(|| codemod_sandbox::ApiCompat {
         workspace: args.semantic_workspace.is_some(),
         root: None,
+        metrics: Some(v1_metrics.clone()),
     });
     let capabilities_for_closure = config.capabilities.clone();
     let language: codemod_sandbox::CodemodLang = args
@@ -242,7 +246,9 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
         .clone()
         .parse()
         .unwrap_or_else(|_| panic!("Invalid language: {}", args.language));
-    let runtime_event_output = super::RuntimeEventOutput::stdout();
+    let runtime_event_output = super::RuntimeEventOutput::stdout().for_package(
+        codemod_workflow::api_compat::script_package_name(js_file_path),
+    );
 
     // Create diff config for dry-run mode
     let diff_config = DiffConfig::with_color_control(args.no_color);
@@ -591,13 +597,18 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
         .map(|c| c.lock().unwrap().clone())
         .unwrap_or_default();
     let files_modified = collected_diffs.len();
+    // As 1.x: a run that only counted with codemod:metrics also offers the
+    // report, and shows the counts in the terminal when it isn't opened.
+    let counted = !v1_metrics.is_empty();
 
-    let show_report =
-        args.share
-            .should_show_report(args.report, args.no_interactive, files_modified);
+    let show_report = args.share.should_show_report(
+        args.report,
+        args.no_interactive,
+        files_modified.max(usize::from(counted)),
+    );
     if show_report || args.share.share {
         let registry_client = create_registry_client(None)?;
-        let report = ExecutionReport::build(
+        let mut report = ExecutionReport::build(
             args.js_file.clone(),
             None,
             duration_ms,
@@ -617,8 +628,12 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
                 &registry_client.config.default_registry,
             ),
         ));
+        report.metrics = report_metrics(&v1_metrics);
 
         crate::utils::report_prompt::share_and_show(report, &args.share, show_report).await?;
+    }
+    if !show_report && counted {
+        print!("{}", v1_metrics_table(&v1_metrics));
     }
 
     // Generate a 20-byte execution ID (160 bits of entropy for collision resistance)
@@ -646,6 +661,55 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
     Ok(())
 }
 
+/// What codemod 1.x's `codemod:metrics` counted (2.1 compatibility mode), as
+/// the report's `metrics`.
+fn report_metrics(
+    metrics: &codemod_sandbox::v1_metrics::MetricsContext,
+) -> HashMap<String, Vec<butterflow_core::report::ReportMetricEntry>> {
+    metrics
+        .get_all()
+        .into_iter()
+        .map(|(name, entries)| {
+            let entries = entries
+                .into_iter()
+                .map(|entry| butterflow_core::report::ReportMetricEntry {
+                    cardinality: entry.cardinality.into_iter().collect(),
+                    count: entry.count,
+                })
+                .collect();
+            (name, entries)
+        })
+        .collect()
+}
+
+/// 1.x's "Metrics:" table of what `codemod:metrics` counted: each metric's
+/// entries by count, largest first, as `key=value, ...: count` (just the
+/// count for an entry without labels).
+fn v1_metrics_table(metrics: &codemod_sandbox::v1_metrics::MetricsContext) -> String {
+    use std::fmt::Write;
+    let mut table = String::from("\nMetrics:\n");
+    for (name, mut entries) in metrics.get_all() {
+        if entries.is_empty() {
+            continue;
+        }
+        let _ = writeln!(table, "  {name}:");
+        entries.sort_by_key(|entry| std::cmp::Reverse(entry.count));
+        for entry in entries {
+            let labels: Vec<String> = entry
+                .cardinality
+                .iter()
+                .map(|(key, value)| format!("{key}={value}"))
+                .collect();
+            if labels.is_empty() {
+                let _ = writeln!(table, "    {}", entry.count);
+            } else {
+                let _ = writeln!(table, "    {}: {}", labels.join(", "), entry.count);
+            }
+        }
+    }
+    table
+}
+
 fn target_file_create(path: &Path, content: &str) -> std::io::Result<()> {
     use std::io::Write;
     if let Some(parent) = path.parent() {
@@ -661,6 +725,24 @@ fn target_file_create(path: &Path, content: &str) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::missing_capability_flag;
+
+    #[test]
+    fn prints_what_codemod_metrics_counted_as_1x_did() {
+        let metrics = codemod_sandbox::v1_metrics::MetricsContext::new();
+        let label = |k: &str, v: &str| vec![(k.to_string(), v.to_string())];
+        metrics.increment("calls", label("arg", "1"), 2);
+        metrics.increment("calls", label("arg", "2"), 5);
+        metrics.increment(
+            "calls",
+            vec![("b".into(), "y".into()), ("a".into(), "x".into())],
+            1,
+        );
+        metrics.increment("total", vec![], 3);
+        assert_eq!(
+            super::v1_metrics_table(&metrics),
+            "\nMetrics:\n  calls:\n    arg=2: 5\n    arg=1: 2\n    a=x, b=y: 1\n  total:\n    3\n"
+        );
+    }
 
     #[test]
     fn names_the_flag_for_a_missing_capability() {

@@ -9,6 +9,9 @@ pub mod llm;
 mod plugins;
 pub mod sandbox;
 pub mod utils;
+/// Codemod 1.x's `codemod:metrics`, in 2.1 compatibility mode only.
+#[cfg(feature = "native")]
+pub mod v1_metrics;
 
 #[cfg(feature = "native")]
 pub use ast_edit::AstEditModule;
