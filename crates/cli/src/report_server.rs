@@ -1393,6 +1393,7 @@ mod tests {
                 deletions: 2,
                 step_id: Some("step-a".to_string()),
                 step_name: Some("Private step".to_string()),
+                sensitive: false,
             }],
             diff_groups: vec![ReportDiffGroup {
                 step_id: Some("step-a".to_string()),

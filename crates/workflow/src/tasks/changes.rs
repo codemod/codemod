@@ -259,28 +259,29 @@ pub(crate) fn commit(
     let mut written = Vec::new();
     let mut renamed = Vec::new();
     let mut deleted = Vec::new();
-    // (path, before, after) of each file whose text changed, for the diffs.
-    let mut diffs: Vec<(&str, &str, &str)> = Vec::new();
+    // (path, before, after, the path it was moved from) of each file whose
+    // text changed, for the diffs.
+    let mut diffs: Vec<(&str, &str, &str, Option<&str>)> = Vec::new();
     for plan in &planned {
         match &plan.change {
             Change::Delete => {
                 deleted.push(plan.path.clone());
-                diffs.push((&plan.path, &plan.original, ""));
+                diffs.push((&plan.path, &plan.original, "", None));
             }
             Change::Move { to, text } => {
                 renamed.push(json!({ "from": plan.path, "to": to }));
                 if *text != plan.original {
                     written.push(to.clone());
-                    diffs.push((to, &plan.original, text));
+                    diffs.push((to, &plan.original, text, Some(&plan.path)));
                 }
             }
             Change::Edit(text) if *text != plan.original => {
                 written.push(plan.path.clone());
-                diffs.push((&plan.path, &plan.original, text));
+                diffs.push((&plan.path, &plan.original, text, None));
             }
             Change::Create(text) => {
                 written.push(plan.path.clone());
-                diffs.push((&plan.path, "", text));
+                diffs.push((&plan.path, "", text, None));
             }
             Change::Edit(_) => {}
         }
@@ -289,8 +290,12 @@ pub(crate) fn commit(
     // A real run reports each file as it changes; a dry run reports what it
     // would have changed when it ends.
     let report = overlay.is_none() && !dry_run;
-    for diff in parallel_map(&diffs, |(path, before, after)| {
-        task.diff(path, before, after)
+    for diff in parallel_map(&diffs, |(path, before, after, moved_from)| {
+        let mut diff = task.diff(path, before, after);
+        // Moving `.env` to `config.txt` shows `.env`'s lines too: the
+        // shared report withholds the diff if either path may hold secrets.
+        diff.sensitive |= moved_from.is_some_and(butterflow_core::report::is_sensitive_share_path);
+        diff
     }) {
         if report {
             let (text, diff_omitted) = if diff.diff_text.len() <= crate::events::STEP_DIFF_LIMIT {

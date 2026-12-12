@@ -237,6 +237,45 @@ export default async function main({ params }: { params: Params }) {
         assert!(keys.ends_with("\\ 3 secrets redacted for sharing"), "{keys}");
         fs::remove_file(root.join("target/keys.ts")).unwrap();
 
+        // A file edited and renamed to an env file is withheld under its old
+        // name too; a rename alone is a change.
+        write(
+            root,
+            "rename.ts",
+            r#"export default function transform(root: any) {
+  const name = root.filename();
+  if (name.endsWith("creds.ts")) {
+    root.rename("prod.env");
+    return root.root().text().replace("hunter2", "hunter3");
+  }
+  if (name.endsWith("plain.ts")) {
+    root.rename("moved.ts");
+  }
+  return null;
+}"#,
+        );
+        write(root, "rtarget/creds.ts", "const password = 'hunter2';\n");
+        write(root, "rtarget/plain.ts", "export {};\n");
+        cli(
+            &[
+                "jssg", "run", "rename.ts", "--language", "typescript", "--target", "rtarget",
+                "--allow-dirty", "--share", "--share-code",
+            ],
+            0,
+        );
+        assert!(root.join("rtarget/prod.env").exists() && root.join("rtarget/moved.ts").exists());
+        let renamed = take_upload();
+        let uploaded = renamed.to_string();
+        assert!(!uploaded.contains("hunter"), "{uploaded}");
+        assert_eq!(renamed["stats"]["filesModified"], 2, "{renamed:#}");
+        let paths: Vec<_> = renamed["diffs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| d["path"].as_str().unwrap())
+            .collect();
+        assert_eq!(paths, ["creds.ts", "plain.ts"], "{renamed:#}");
+
         // No local folder anywhere in what jssg uploads.
         let root_text = root.display().to_string();
         let canonical_root = root.canonicalize().unwrap().display().to_string();

@@ -905,6 +905,7 @@ mod tests {
             step_name: None,
             parent_step_id: None,
             parent_step_name: None,
+            sensitive: false,
         };
         let recorded = vec![diff("a.ts", "0"), diff("b.ts", "1")];
         view.add_recorded_diffs(&recorded[..1]);

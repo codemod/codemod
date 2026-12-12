@@ -110,4 +110,12 @@ mod tests {
             "https://app.codemod.com/registry"
         );
     }
+
+    #[test]
+    fn local_run_link_drops_registry_credentials() {
+        assert_eq!(
+            registry_link_url_for_local_run("https://bob:s3cret@reg.example.com/?token=abc"),
+            "https://reg.example.com/registry"
+        );
+    }
 }

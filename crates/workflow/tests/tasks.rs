@@ -4098,3 +4098,33 @@ export default async function main() {
         "{events:?}"
     );
 }
+
+/// Moving a file that may hold secrets (`server.pem`) to an ordinary name
+/// shows its old lines in the diff: the diff is marked so a shared report
+/// withholds it, in a real run and a dry run.
+#[test]
+fn a_move_from_a_sensitive_path_marks_the_diff() {
+    let source = r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  await step(forEachFile("server.pem", (file) => {
+    file.write(file.text.replace("hunter2", "hunter3"));
+    file.rename("server.txt");
+  }));
+}
+"#;
+    for dry in [false, true] {
+        let h = Harness::new();
+        h.write("server.pem", "password=hunter2\n");
+        let report = if dry {
+            h.dry_run(source)
+        } else {
+            h.start(source, Value::Null)
+        };
+        output(&report).unwrap();
+        let diffs = h.summary.diffs();
+        assert_eq!(diffs.len(), 1, "dry: {dry}");
+        assert_eq!(diffs[0].path, "server.txt");
+        assert!(diffs[0].sensitive, "dry: {dry}");
+    }
+}
