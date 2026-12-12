@@ -539,6 +539,57 @@ mod tests {
         assert_eq!(provider.cached_file_count(), 0);
     }
 
+    /// Following a definition past its import parses each file once per
+    /// step, not once per lookup: on a 700 KB module that parse was most of
+    /// every lookup's time.
+    #[test]
+    fn definitions_parse_each_file_once() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        fs::create_dir_all(root.join("pkg")).unwrap();
+        fs::write(root.join("pkg/__init__.py"), "").unwrap();
+        fs::write(
+            root.join("pkg/models.py"),
+            "from pkg.base import Base\n\nclass User(Base):\n    pass\n",
+        )
+        .unwrap();
+        fs::write(root.join("pkg/base.py"), "class Base:\n    pass\n").unwrap();
+        let uses = 20;
+        let mut app = String::from("from pkg.models import User\nfrom pkg import models\n");
+        for _ in 0..uses {
+            app.push_str("User()\nmodels.Base\n");
+        }
+        let app_path = root.join("app.py");
+        fs::write(&app_path, &app).unwrap();
+        let provider = RuffSemanticProvider::workspace_scope(root.clone());
+
+        let options = DefinitionOptions::default();
+        let mut answers = Vec::new();
+        for (at, _) in app.match_indices("User").chain(app.match_indices("Base")) {
+            let range = ByteRange::new(at as u32, at as u32 + 4);
+            let found = provider
+                .get_definition(&app_path, range, options)
+                .unwrap()
+                .map(|found| (found.location.file_path, found.location.range));
+            answers.push(found);
+        }
+        assert_eq!(answers.len(), 2 * uses + 1);
+        let user = answers[1].clone().expect("User resolves");
+        assert!(user.0.ends_with("pkg/models.py"), "{user:?}");
+        assert!(answers[1..=uses]
+            .iter()
+            .all(|found| found.as_ref() == Some(&user)));
+        let base = answers[uses + 1].clone().expect("models.Base resolves");
+        assert!(base.0.ends_with("pkg/base.py"), "{base:?}");
+        assert!(answers[uses + 1..]
+            .iter()
+            .all(|found| found.as_ref() == Some(&base)));
+
+        let parses = provider.flow.modules.binding_parses();
+        assert!(parses > 0, "lookups follow imports");
+        assert!(parses <= 4, "{parses} parses for 4 files");
+    }
+
     // VFS (Virtual FileSystem) tests
 
     #[test]
