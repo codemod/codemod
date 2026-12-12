@@ -25,13 +25,14 @@ impl FileSnapshot {
         path: &Path,
         read: impl FnOnce() -> Result<String, E>,
     ) -> Result<Arc<str>, E> {
+        // Files are kept under their resolved paths, so a path that finds
+        // one as it is spelled needs no resolving.
+        let files = || self.files.read().unwrap_or_else(|e| e.into_inner());
+        if let Some(text) = files().get(path) {
+            return Ok(Arc::clone(text));
+        }
         let key = key(path);
-        if let Some(text) = self
-            .files
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&key)
-        {
+        if let Some(text) = files().get(&key) {
             return Ok(Arc::clone(text));
         }
         let text: Arc<str> = read()?.into();
