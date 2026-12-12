@@ -7,6 +7,56 @@ fn range_of(source: &str, needle: &str) -> ByteRange {
 }
 
 #[test]
+fn callers_include_calls_in_annotations() {
+    let src = r#"from typing import Annotated as Metadata
+
+def meta(n):
+    return n
+
+class Model:
+    a: list[Metadata[int, meta(1)]] = []
+    b: int = meta(2)
+
+def f(x: Metadata[int, meta(3)]) -> Metadata[int, meta(4)]:
+    return x
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.py");
+    std::fs::write(&path, src).unwrap();
+    for legacy in [false, true] {
+        let mut flow = PyFlow::new(Some(dir.path().to_path_buf()));
+        flow.resolution_2_1 = legacy;
+        let result = flow
+            .call_graph(
+                &path,
+                src,
+                range_of(src, "meta"),
+                CallGraphOptions {
+                    direction: CallGraphDirection::Callers,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let mut sites: Vec<_> = result
+            .files
+            .iter()
+            .flat_map(|f| &f.entries)
+            .map(|edge| edge.call_site.as_ref().unwrap().1)
+            .collect();
+        sites.sort_by_key(|site| site.start);
+        let expected = if legacy {
+            vec![range_of(src, "meta(2)")]
+        } else {
+            ["meta(1)", "meta(2)", "meta(3)", "meta(4)"]
+                .into_iter()
+                .map(|call| range_of(src, call))
+                .collect()
+        };
+        assert_eq!(sites, expected, "legacy = {legacy}");
+    }
+}
+
+#[test]
 fn builtin_descriptor_decorators_are_not_runtime_callbacks() {
     let src = r#"class Service:
     @classmethod

@@ -667,12 +667,25 @@ impl<'s> Builder<'s> {
         self.flow.declared_types.entry(node).or_insert(text);
     }
 
+    fn annotation(&mut self, annotation: &Expr) -> Option<u32> {
+        if !self.resolution_2_1 {
+            // The type and its runtime expressions are separate facts:
+            // `Annotated[Repo, meta()]` names Repo but also calls meta.
+            self.expr(annotation);
+        }
+        self.annotation_type(annotation)
+    }
+
     /// The node a type annotation names, for call resolution: `Repo`,
     /// `models.Repo`, the `X` of `Optional[X]` and `X | None`, or a string
     /// forward reference to a name in scope.
-    fn annotation(&mut self, annotation: &Expr) -> Option<u32> {
+    fn annotation_type(&mut self, annotation: &Expr) -> Option<u32> {
         match annotation {
-            Expr::Name(_) | Expr::Attribute(_) => Some(self.expr(annotation)),
+            Expr::Name(_) | Expr::Attribute(_) => Some(if self.resolution_2_1 {
+                self.expr(annotation)
+            } else {
+                self.node(annotation.range())
+            }),
             Expr::StringLiteral(literal) => {
                 let text = literal.value.to_str();
                 let first = text.split('.').next().unwrap_or(text).trim();
@@ -683,25 +696,27 @@ impl<'s> Builder<'s> {
                 let generic = outer.rsplit('.').next().unwrap_or(outer);
                 match generic {
                     "Optional" | "Annotated" | "Type" | "type" => match &*subscript.slice {
-                        Expr::Tuple(tuple) => tuple.elts.first().and_then(|e| self.annotation(e)),
-                        other => self.annotation(other),
+                        Expr::Tuple(tuple) => {
+                            tuple.elts.first().and_then(|e| self.annotation_type(e))
+                        }
+                        other => self.annotation_type(other),
                     },
                     "Union" => match &*subscript.slice {
                         Expr::Tuple(tuple) => tuple
                             .elts
                             .iter()
                             .find(|e| !matches!(e, Expr::NoneLiteral(_)))
-                            .and_then(|e| self.annotation(e)),
-                        other => self.annotation(other),
+                            .and_then(|e| self.annotation_type(e)),
+                        other => self.annotation_type(other),
                     },
                     _ => None,
                 }
             }
             Expr::BinOp(binop) => {
                 if matches!(&*binop.left, Expr::NoneLiteral(_)) {
-                    self.annotation(&binop.right)
+                    self.annotation_type(&binop.right)
                 } else {
-                    self.annotation(&binop.left)
+                    self.annotation_type(&binop.left)
                 }
             }
             _ => None,
