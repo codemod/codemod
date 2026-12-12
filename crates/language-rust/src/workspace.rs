@@ -77,12 +77,16 @@ impl Drop for RaWorkspace {
 struct ViewCount {
     now: AtomicUsize,
     most: AtomicUsize,
+    #[cfg(test)]
+    loads: AtomicUsize,
 }
 
 impl ViewCount {
     fn add(&self) {
         let now = self.now.fetch_add(1, Ordering::Relaxed) + 1;
         self.most.fetch_max(now, Ordering::Relaxed);
+        #[cfg(test)]
+        self.loads.fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -101,6 +105,10 @@ struct Views {
 /// Below it a few lookups stay cheap; above it the views would hold a
 /// database each filled with the analysis of most of the workspace.
 const LAZY_VIEW_FILES: usize = 32;
+
+/// Reuse unchanged analysis across adjacent variants, but periodically drop
+/// the database so memoized work from old variants cannot accumulate.
+const VARIANTS_PER_DB: usize = 3;
 
 /// Give memory freed on other threads back to the system. glibc keeps freed
 /// memory in the arena of the thread that allocated it.
@@ -505,7 +513,8 @@ impl RaWorkspace {
     /// Ask the conditional views about every file of the workspace now, one
     /// view at a time, and keep only the answers: before a walk of the whole
     /// workspace (the callers table), which would otherwise fill a full
-    /// database per view and hold them all at once.
+    /// database per view and hold them all at once. Reuse one database for
+    /// adjacent variants so unchanged files can keep their analysis.
     pub(crate) fn prepare_views(&self, root: &Path, resolution_2_1: bool) {
         let mut cached = self.conditional.lock();
         if cached.calls.is_some() {
@@ -517,14 +526,20 @@ impl RaWorkspace {
         let files = self.local_files();
         let (conditional, count) = self.conditional_inputs();
         let mut calls: FxHashMap<PathBuf, Vec<ViewCalls>> = FxHashMap::default();
-        for index in 0..count {
-            let Some(view) = self.load_conditional_view(root, &conditional, index) else {
-                continue;
-            };
-            for (path, answer) in each_file(&files, |path| {
-                crate::facts::view_calls(&view, path, resolution_2_1)
-            }) {
-                calls.entry(path).or_default().push(answer);
+        for start in (0..count).step_by(VARIANTS_PER_DB) {
+            let mut view: Option<Self> = None;
+            for index in start..count.min(start + VARIANTS_PER_DB) {
+                if let Some(view) = &mut view {
+                    view.apply_variant(&conditional, index, Some(index - 1), Default::default());
+                } else {
+                    view = self.load_conditional_view(root, &conditional, index);
+                }
+                let Some(view) = &view else { continue };
+                for (path, answer) in each_file(&files, |path| {
+                    crate::facts::view_calls(view, path, resolution_2_1)
+                }) {
+                    calls.entry(path).or_default().push(answer);
+                }
             }
             drop(view);
             // The view was filled on threads of its own, whose freed memory
@@ -585,13 +600,29 @@ impl RaWorkspace {
                 change.change_file(id, Some(text.to_string()));
             }
         }
+        view.apply_variant(files, index, None, change);
+        Some(view)
+    }
+
+    fn apply_variant(
+        &mut self,
+        files: &[(PathBuf, ConditionalFile)],
+        index: usize,
+        previous: Option<usize>,
+        mut change: ra_ap_hir::ChangeWithProcMacros,
+    ) {
         for (path, file) in files {
-            if let Some(id) = view.file_id(path) {
+            if previous.is_some_and(|old| !file.differs(old, index)) {
+                continue;
+            }
+            if let Some(id) = self.file_id(path) {
                 change.change_file(id, Some(file.view(index)));
             }
         }
-        view.host.lock().apply_change(change);
-        Some(view)
+        // The view is exclusively owned here. This index contains analyzer
+        // IDs for its previous revision; the next query must rebuild it.
+        *self.block_impls.get_mut() = None;
+        self.host.get_mut().apply_change(change);
     }
 
     /// A database to query, for this thread.
@@ -847,9 +878,12 @@ mod tests {
             }
         }
 
-        // Every file at once: one view at a time, none kept, same answers.
+        // A first callers lookup for a declaration goes straight to the
+        // batch: only one database is built, none kept, same answers.
         let bulk = RaWorkspace::load(&root, &root, &rust_files(&root), true).unwrap();
-        bulk.prepare_views(&root, false);
+        let call_name = language_core::ByteRange::new(7, 11); // `pub fn call()`
+        facts::build(&bulk, &files[0], &root, false, Some(call_name)).unwrap();
+        assert_eq!(bulk.views_loaded.loads.load(Ordering::Relaxed), 1);
         assert_eq!(bulk.views_loaded.most.load(Ordering::Relaxed), 1);
         assert_eq!(bulk.views_loaded.now.load(Ordering::Relaxed), 0);
         let all = answers(&bulk, &root, &files);

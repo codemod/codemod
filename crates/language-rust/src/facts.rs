@@ -146,10 +146,24 @@ pub(crate) fn build(
     path: &Path,
     root: &Path,
     resolution_2_1: bool,
+    callers_start: Option<ByteRange>,
 ) -> Option<Built> {
     let mut built = build_view(workspace, path, resolution_2_1)?;
     if built.flow.calls.is_empty() {
         return Some(built);
+    }
+    // A declaration (or its name) is already a valid starting point for a
+    // callers walk. Go straight to the batch rather than querying each view
+    // for this file and immediately rebuilding them for the callers table.
+    if callers_start.is_some_and(|range| {
+        workspace.is_local(path)
+            && built
+                .flow
+                .functions
+                .iter()
+                .any(|f| f.range == range || f.name_range == Some(range))
+    }) {
+        workspace.prepare_views(root, resolution_2_1);
     }
     let views = workspace.view_calls(path, root, resolution_2_1);
     if !views.is_empty() {
