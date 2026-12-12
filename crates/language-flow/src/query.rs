@@ -3504,7 +3504,8 @@ impl Entries {
             return false;
         }
         self.count += 1;
-        match self.files.iter_mut().find(|(file, _)| file == path) {
+        // Entries come grouped by file, so the newest group is the likely one.
+        match self.files.iter_mut().rev().find(|(file, _)| file == path) {
             Some((_, entries)) => entries.push(entry),
             None => self.files.push((path.to_path_buf(), vec![entry])),
         }
