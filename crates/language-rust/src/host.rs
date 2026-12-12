@@ -185,6 +185,10 @@ impl RsFlow {
     }
 
     fn built(&self, path: &Path) -> Option<Arc<Built>> {
+        self.built_at(path, None)
+    }
+
+    fn built_at(&self, path: &Path, callers_start: Option<ByteRange>) -> Option<Arc<Built>> {
         if let Some(found) = self.files.read().get(path) {
             return Some(Arc::clone(found));
         }
@@ -194,7 +198,13 @@ impl RsFlow {
             .root
             .as_deref()
             .unwrap_or_else(|| path.parent().unwrap_or(path));
-        let built = Arc::new(facts::build(ws, path, root, self.resolution_2_1)?);
+        let built = Arc::new(facts::build(
+            ws,
+            path,
+            root,
+            self.resolution_2_1,
+            callers_start,
+        )?);
         self.files
             .write()
             .entry(path.to_path_buf())
@@ -223,6 +233,9 @@ impl RsFlow {
     ) -> SemanticResult<CallGraphResult> {
         self.update(path, content);
         if options.direction == CallGraphDirection::Callers {
+            if self.root.is_some() {
+                self.built_at(&canonical(path), Some(range));
+            }
             query::applicable(self, path, range, QueryKind::Callers)?;
         }
         Ok(query::call_graph(self, path, range, options))
