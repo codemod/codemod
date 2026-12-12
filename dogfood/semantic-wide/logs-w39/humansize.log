@@ -1,0 +1,60 @@
+# 2026-12-12T11:29:36Z codemod 2.2.2 target=/home/user/wide/targets/humansize commit=be4ac44adcb8610dbcf7fc9e609c0f17b1bd32dd
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/humansize --param spec=@specs/humansize.json --no-interactive --allow-dirty --disable-analytics
+Run 8134db1c-d6ef-4f5f-ab0f-f95d7f90ddd0
+▸ point queries
+✓ point queries (9.4s)
+Q {"id":"q1","api":"callers","at":"src/utils.rs:3 f64_eq","node":"src/utils.rs:3:15 <identifier>","fn":"src/utils.rs:3:1 f64_eq","count":2,"ans":["direct fmt @src/formatters.rs:17:5 site=src/formatters.rs:53:12 f64_eq(ipart, 1.0)","direct fmt @src/formatters.rs:17:5 site=src/formatters.rs:59:25 f64_eq(fpart, 0.0)"],"ms":8772}
+Q {"id":"q10","api":"callers","at":"src/formatters.rs:137 from","node":"src/formatters.rs:137:8 <identifier>","fn":"src/formatters.rs:137:5 from","count":1,"ans":["direct fmt @src/formatters.rs:159:5 site=src/formatters.rs:160:41 from"],"ms":2}
+Q {"id":"q2","api":"callers","at":"src/allocating.rs:7 format_size_i","node":"src/allocating.rs:7:8 <identifier>","fn":"src/allocating.rs:7:1 format_size_i","count":12,"ans":["direct main @examples/sizes.rs:5:1 site=examples/sizes.rs:12:20 format_size_i","direct format_size @src/allocating.rs:11:1 site=src/allocating.rs:12:5 format_size_i(input, &options)","direct move |val| -> String { format_size_i(val, &options) } @src/allocating.rs:16:5 site=src/allocating.rs:16:28 format_size_i(val, &options)","direct test_sizes @tests/test.rs:6:1 site=tests/test.rs:16:16 format_size_i","direct test_sizes @tests/test.rs:6:1 site=tests/test.rs:17:16 format_size_i","direct test_sizes @tests/test.rs:6:1 site=tests/test.rs:54:20 format_size_i","direct test_sizes @tests/test.rs:6:1 site=tests/test.rs:63:21 format_size_i","direct use_custom_option_struct_twice @tests/test.rs:77:1 site=tests/test.rs:82:16 format_size_i","direct pluralization_works @tests/test.rs:86:1 site=tests/test.rs:99:16 format_size_i","direct pluralization_works @tests/test.rs:86:1 site=tests/test.rs:102:9 format_size_i","direct pluralization_works @tests/test.rs:86:1 site=tests/test.rs:107:9 format_size_i","direct separate_thousands_i @tests/test.rs:160:1 site=tests/test.rs:165:16 format_size_i"],"ms":8772}
+Q {"id":"q3","api":"callers","at":"src/formatters.rs:11 new","node":"src/formatters.rs:11:12 <identifier>","fn":"src/formatters.rs:11:5 new","count":2,"ans":["direct main @examples/sizes.rs:5:1 site=examples/sizes.rs:15:36 new","direct format_size_i @src/allocating.rs:7:1 site=src/allocating.rs:8:35 new"],"ms":8771}
+Q {"id":"q4","api":"callers","at":"src/formatters.rs:151 new","node":"src/formatters.rs:151:12 <identifier>","fn":"src/formatters.rs:151:5 new","count":1,"ans":["direct main @examples/sizes.rs:5:1 site=examples/sizes.rs:14:35 new"],"ms":2}
+Q {"id":"q5","api":"callers","at":"src/allocating.rs:15 make_format_i","node":"src/allocating.rs:15:8 <identifier>","fn":"src/allocating.rs:15:1 make_format_i","count":1,"ans":["direct make_format @src/allocating.rs:19:1 site=src/allocating.rs:22:5 make_format_i(options)"],"ms":1}
+Q {"id":"q6","api":"callers","at":"src/allocating.rs:11 format_size","node":"src/allocating.rs:11:8 <identifier>","fn":"src/allocating.rs:11:1 format_size","count":40,"ans":["direct main @examples/custom_options.rs:4:1 site=examples/custom_options.rs:9:20 format_size","direct main @examples/sizes.rs:5:1 site=examples/sizes.rs:6:20 format_size","direct main @examples/sizes.rs:5:1 site=examples/sizes.rs:7:20 format_size","direct main @examples/sizes.rs:5:1 site=examples/sizes.rs:8:20 format_size","direct main @examples/sizes.rs:5:1 site=examples/sizes.rs:10:20 format_size","direct main @examples/sizes.rs:5:1 site=examples/sizes.rs:11:20 format_size","direct test_sizes @tests/test.rs:6:1 site=tests/test.rs:7:16 format_size","direct test_sizes @tests/test.rs:6:1 site=tests/test.rs:8:16 format_size","direct test_sizes @tests/test.rs:6:1 site=tests/test.rs:9:16 format_size","direct test_sizes @tests/test.rs:6:1 site=tests/test.rs:10:16 format_size","direct test_sizes @tests/test.rs:6:1 site=tests/test.rs:11:16 format_size","direct test_sizes @tests/test.rs:6:1 site=tests/test.rs:12:16 format_size","direct test_sizes @tests/test.rs:6:1 site=tests/test.rs:13:16 format_size","direct test_sizes @tests/test.rs:6:1 site=tests/test.rs:14:16 format_size","direct test_sizes @tests/test.rs:6:1 site=tests/test.rs:22:20 format_size","direct test_sizes @tests/test.rs:6:1 site=tests/test.rs:27:20 format_size","direct test_sizes @tests/test.rs:6:1 site=tests/test.rs:34:20 format_size","direct test_sizes @tests/test.rs:6:1 site=tests/test.rs:40:20 format_size","direct test_sizes @tests/test.rs:6:1 site=tests/test.rs:47:20 format_size","direct test_sizes @tests/test.rs:6:1 site=tests/test.rs:53:20 format_size","direct test_sizes @tests/test.rs:6:1 site=tests/test.rs:61:20 format_size","direct test_sizes @tests/test.rs:6:1 site=tests/test.rs:64:21 format_size","direct test_sizes @tests/test.rs:6:1 site=tests/test.rs:70:21 format_size","direct test_sizes @tests/test.rs:6:1 site=tests/test.rs:71:21 format_size","direct test_sizes @tests/test.rs:6:1 site=tests/test.rs:72:21 format_size","direct use_custom_option_struct_twice @tests/test.rs:77:1 site=tests/test.rs:80:16 format_size","direct use_custom_option_struct_twice @tests/test.rs:77:1 site=tests/test.rs:81:16 format_size","direct pluralization_works @tests/test.rs:86:1 site=tests/test.rs:91:16 format_size","direct pluralization_works @tests/test.rs:86:1 site=tests/test.rs:93:16 format_size","direct pluralization_works @tests/test.rs:86:1 site=tests/test.rs:95:16 format_size","direct pluralization_works @tests/test.rs:86:1 site=tests/test.rs:97:16 format_size","direct max_value_decimal @tests/test.rs:113:1 site=tests/test.rs:117:16 format_size","direct max_value_binary @tests/test.rs:121:1 site=tests/test.rs:126:16 format_size","direct max_value_binary_128 @tests/test.rs:130:1 site=tests/test.rs:136:9 format_size","direct separate_thousands @tests/test.rs:142:1 site=tests/test.rs:147:16 format_size","direct separate_thousands_large @tests/test.rs:151:1 site=tests/test.rs:156:16 format_size","direct thousands_separator_decimal @tests/test.rs:169:1 site=tests/test.rs:173:16 format_size","direct thousands_separator_decimal_2 @tests/test.rs:177:1 site=tests/test.rs:182:16 format_size","direct thousands_separator_decimal_3 @tests/test.rs:186:1 site=tests/test.rs:192:16 format_size","direct padding @tests/test.rs:196:1 site=tests/test.rs:197:15 format_size(1000u32, DECIMAL)"],"ms":2}
+Q {"id":"q7","api":"callees","at":"src/impl_style.rs:13 format_size","node":"src/impl_style.rs:13:8 <identifier>","fn":"src/impl_style.rs:13:5 format_size","count":0,"ans":[],"ms":2140}
+Q {"id":"q8","api":"def","at":"src/allocating.rs:23 make_format_i","error":"no node \"make_format_i\" on line 23 (0 candidates)","ms":0}
+Q {"id":"q9","api":"callees","at":"src/formatters.rs:159 fmt","node":"src/formatters.rs:159:8 <identifier>","fn":"src/formatters.rs:159:5 fmt","count":1,"ans":["direct from @src/formatters.rs:137:5 site=src/formatters.rs:160:41 from"],"ms":1}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":39,"byKind":{"main":2,"export":18,"trait-impl":6,"test":13},"ms":13}
+E examples/custom_options.rs:4 main main:custom_options main
+E examples/sizes.rs:5 main main:sizes main
+E src/allocating.rs:7 format_size_i export:humansize::format_size_i
+E src/allocating.rs:11 format_size export:humansize::format_size
+E src/allocating.rs:15 make_format_i export:humansize::make_format_i
+E src/allocating.rs:19 make_format export:humansize::make_format
+E src/formatters.rs:11 new export:humansize::ISizeFormatter::new
+E src/formatters.rs:17 fmt trait-impl:Display::fmt for ISizeFormatter
+E src/formatters.rs:137 from trait-impl:From::from for ISizeFormatter
+E src/formatters.rs:151 new export:humansize::SizeFormatter::new
+E src/formatters.rs:159 fmt trait-impl:Display::fmt for SizeFormatter
+E src/numeric_traits.rs:2 to_f64 export:humansize::ToF64::to_f64
+E src/options/mod.rs:17 default trait-impl:Default::default for Kilo
+E src/options/mod.rs:52 default trait-impl:Default::default for BaseUnit
+E src/options/mod.rs:93 from export:humansize::FormatSizeOptions::from
+E src/options/mod.rs:97 base_unit export:humansize::FormatSizeOptions::base_unit
+E src/options/mod.rs:102 kilo export:humansize::FormatSizeOptions::kilo
+E src/options/mod.rs:107 units export:humansize::FormatSizeOptions::units
+E src/options/mod.rs:112 decimal_places export:humansize::FormatSizeOptions::decimal_places
+E src/options/mod.rs:117 decimal_zeroes export:humansize::FormatSizeOptions::decimal_zeroes
+E src/options/mod.rs:122 fixed_at export:humansize::FormatSizeOptions::fixed_at
+E src/options/mod.rs:127 long_units export:humansize::FormatSizeOptions::long_units
+E src/options/mod.rs:132 space_after_value export:humansize::FormatSizeOptions::space_after_value
+E src/options/mod.rs:137 suffix export:humansize::FormatSizeOptions::suffix
+E src/options/mod.rs:142 thousands_separator export:humansize::FormatSizeOptions::thousands_separator
+E src/options/mod.rs:149 as_ref trait-impl:AsRef::as_ref for FormatSizeOptions
+E tests/test.rs:6 test_sizes test:test::test_sizes
+E tests/test.rs:77 use_custom_option_struct_twice test:test::use_custom_option_struct_twice
+E tests/test.rs:86 pluralization_works test:test::pluralization_works
+E tests/test.rs:113 max_value_decimal test:test::max_value_decimal
+E tests/test.rs:121 max_value_binary test:test::max_value_binary
+E tests/test.rs:130 max_value_binary_128 test:test::max_value_binary_128
+E tests/test.rs:142 separate_thousands test:test::separate_thousands
+E tests/test.rs:151 separate_thousands_large test:test::separate_thousands_large
+E tests/test.rs:160 separate_thousands_i test:test::separate_thousands_i
+E tests/test.rs:169 thousands_separator_decimal test:test::thousands_separator_decimal
+E tests/test.rs:177 thousands_separator_decimal_2 test:test::thousands_separator_decimal_2
+E tests/test.rs:186 thousands_separator_decimal_3 test:test::thousands_separator_decimal_3
+E tests/test.rs:196 padding test:test::padding
+TIMING {"queriesMs":9420,"entryMs":27,"totalMs":9447}
+Done
+# WALL 9.492092780 s  EXIT 0

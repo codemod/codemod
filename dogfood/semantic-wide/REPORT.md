@@ -1,14 +1,16 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
 > **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more), wave 6 (8 more),
-> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more), wave 35 (6 more), wave 36 (6 more), wave 37 (6 more), wave 38 (6 more)
+> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more), wave 35 (6 more), wave 36 (6 more), wave 37 (6 more), wave 38 (6 more), wave 39 (6 more)
 > and reruns on newer builds are appended at the end.
 > Wave 19 (6 more, on 666ca9d44) is **40 right of 60**, with 4 new Python findings (P38: a nested `def` is not a source of its name; P39: `def` of a function redefined under `if` answers only the first; P40 low; P41: a `-stubs` package sends `def` to an optional C-extension import) and PF6 (memchr runs out of memory on 24b7326 and takes 325s on 666ca9d44). The other misses are P2, T7, T9 and R8.
 > Wave 20 (6 more, on 666ca9d44 and 06c07e503) is **50 right of 60**, with 3 new findings (P42: Python `def` of `self.<member>` is empty unless the member is called, so properties, class attributes and passed methods give `[]`; P43: Python `sources` of `self.<attr>` stops at `self`; T30: JavaScript ignores JSDoc types even with `checkJs`). The other misses are P11, T7 and R2.
 > Wave 21 (6 more, on 06c07e503) is **58 right of 60** with no new findings; the misses are P31 and T7. It also records cases that work and had no fixture (package.json `imports` maps, `fn.call(this)`, TS overloads, Rust UFCS and `#[cfg]` re-exports).
 > Wave 22 (6 harder repos, on 06c07e503) is **45 right of 60**, with 4 new findings (T31: JavaScript `def` stops at a CommonJS `require`; T32: JavaScript methods assigned as `X.prototype.m = function` or `obj.m = function` have no call edges through `this` or an instance, so express scores 1 of 10; T33: calls through a TypeScript constructor parameter property don't use its type; R23 low: Rust `callees` through a generic bound skips the trait method) and P21 wider (a plain module's `from mod import *`). The other misses are P11 and T7.
 > Wave 23 (6 more, on 06c07e503) is **51 right of 60**, with 1 new finding (P44: Python `callers`/`callees` ignore a receiver typed by a TypeVar bound, though `def` uses it). T32 is wider (`this` has no type in any object-literal method, TypeScript too, so koa scores 4 of 10), and T33 is narrower (only calls through a parameter property are lost). The other misses are T31, T7, P2 and P19.
-> Wave 38 (6 more, on 06c07e503) is **54 right of 60**, with one new finding, **P50**: Python calls through `type(self)` / `self.__class__` (often `cls = type(self); cls.m()`) have no call edges; python-semver loses four answers to it. Also PF7 (low): `callers` of a `@staticmethod`/`@classmethod` lists its own decorator as a caller. See `wave38.md`.
+> Wave 39 (6 more, on 06c07e503) is **55 right of 60**, with one new finding, **T41**: JavaScript and TypeScript getter reads (`this.size`, `this.#cols`) are not call edges, so `callers` of a `get x()` is empty, while Python `@property` reads are found. PF7 from wave 38 is withdrawn. See `wave39.md`.
+
+> Wave 38 (6 more, on 06c07e503) is **54 right of 60**, with one new finding, **P50**: Python calls through `type(self)` / `self.__class__` (often `cls = type(self); cls.m()`) have no call edges; python-semver loses four answers to it. (PF7, a decorator line listed as a caller, was withdrawn in wave 39: it is the usual decorator edge.) See `wave38.md`.
 
 > Wave 37 (6 more, on 06c07e503) is **53 right of 60**, with no new finding: six misses are T32 in multer (prototype-style methods called on `new` instances and through `this`), one is T31 in pino. See `wave37.md`.
 
@@ -3652,7 +3654,7 @@ and loses four answers. The other two misses are known: T34 and T31 in dotenv.
 | ID | Repro |
 |---|---|
 | P50 | `fixtures/py-type-self-cls`: `callers pkg/ver.py:3 bump` finds only `self.bump(...)` at :21, expected also :12 (`cls = type(self); cls.bump(...)`) and :15 (`type(self).bump(1)`); `callers pkg/ver.py:7 check` misses :12 and :18 (`self.__class__.check(2)`); `callees` of `via_local`, `via_direct` and `via_dunder` are all 0. |
-| PF7 | Same fixture: `callers` of a `@staticmethod` or `@classmethod` function lists its own decorator line (`decorator @staticmethod @pkg/ver.py:2:5`) as a caller. Low: an extra, wrong edge on every such method. |
+| PF7 | **Withdrawn in wave 39**: a decorator applies itself to the function, so this is the same argument-passing edge this report already accepts for decorators. Original note: same fixture: `callers` of a `@staticmethod` or `@classmethod` function lists its own decorator line (`decorator @staticmethod @pkg/ver.py:2:5`) as a caller. Low: an extra, wrong edge on every such method. |
 
 - **P50 medium. In Python, calls through the instance's own class are missed.** `type(self)` and
   `self.__class__` are the usual way to call a classmethod or staticmethod (or build a new instance) so
@@ -3690,3 +3692,68 @@ is the left-hand name, so the answer (itself) was right but useless. The rerun a
   Windows (`#[cfg_attr(windows, path = "windows.rs")]`), so that is right for a Linux build.
 - dotenv: `callers` of `populate` and `parse` find the calls through `DotenvModule.x` and
   `dotenv = require('./lib/main')`, including all tests.
+
+# Thirty-ninth wave: 6 more repos on 06c07e503
+
+Binary: **06c07e503** (`dev/2.2.2-integration`, still the tip). Logs in `logs-w39/`; fixture runs, the
+humansize rerun (q7 and q8 specs fixed) and one extra pyparsing check in `logs-w39fx/`. Specs in
+`specs/{cookie,ora,uuid,httpcore,pyparsing,humansize}.json`.
+
+**Result: 55 right of 60**, with one new finding, **T41**: in JavaScript and TypeScript, reading a getter
+(`this.size`, `this.#cols`) is not a call edge, so `callers` of any `get x()` is empty. Python already counts
+`@property` reads, so the two languages disagree. The other misses are known: P21 twice and P9 in
+pyparsing, R21 in humansize.
+
+| Repo | Lang | Commit | Right | Wrong | Wall |
+|---|---|---|---|---|---|
+| cookie | ts | a437ef0 | 10/10 | | 0.1s |
+| ora | js (ESM) | 413994c | 9/10 | **T41** | 0.2s |
+| uuid | ts | 4337511 | 10/10 | | 0.1s |
+| httpcore | py | 10a6582 | 10/10 | | 0.2s |
+| pyparsing | py | 2b41a32 | 7/10 | P21 x2, P9 | 1.1s |
+| humansize | rust | be4ac44 | 9/10 | R21 | 9s |
+
+## New findings
+
+| ID | Repro |
+|---|---|
+| T41 | `fixtures/js-getter-read` (a.js): `callers a.js:3 #cols` and `callers a.js:6 size` are 0, expected `area` (:10, `this.#cols * this.size`) and `use` (:16, `box.size`); `callees a.js:9 area` is 0. `fixtures/py-getter-read`, the same shape with `@property`, gets both readers. |
+
+- **T41 medium. JavaScript and TypeScript getters have no callers.** ora q9: `callers` of the private
+  getter `get #columns()` (index.js:337) is 0, expected index.js:228, :355 and :655 (`this.#columns`).
+  Getters are common in classes (ora has 16), and a refactor that changes one needs to find every read.
+
+PF7 from wave 38 is withdrawn: a decorator line listed as a caller (`@staticmethod`, `@property`,
+`@lru_cache(...)`) is the same argument-passing edge this report already accepts for decorators.
+
+## Known findings seen again
+
+- **P21 (pyparsing q3, q7).** pyparsing/core.py has `from .exceptions import *`, and exceptions.py imports
+  `col`, `lineno` and `line` from `.util`; helpers.py has `from .core import *`.
+  - q3: `callers` of `util.lineno` finds exceptions.py:152 but not core.py:375, and not tools/ (`pp.lineno`).
+  - q7: `callees` of `_makeTags` (helpers.py:672) lists only the 4 `.set_parse_action(...)` calls and none of
+    the `Suppress(...)`, `Word(...)`, `Group(...)` and similar constructor calls, which all come through the
+    star import.
+  - Extra check (logs-w39fx/pyparsing-col.log): `callers` of `util.col` finds actions.py and exceptions.py, which
+    import it by name, and none of the calls in core.py or helpers.py. So the f-string at core.py:375 is not
+    the cause.
+- **P9 (pyparsing q9).** `callers` of `ParserElement.try_parse` misses core.py:4751 and :5124,
+  `for e in self.exprs: e.try_parse(...)` with `self.exprs: list[ParserElement]`.
+- **R21 (humansize q7, rerun).** `callees` of `ISizeFormatter::fmt` misses `self.value.to_f64()` (`T: ToF64`); the
+  only `ToF64` impls come from a `macro_rules!` (`impl_to_f64!`).
+
+Spec notes: humansize q7 first asked `callees` of `FormatSize::format_size` in impl_style.rs, a module behind
+the `impl_style` feature, which is off by default, so 0 is right there. That also explains why `callers` of
+`ISizeFormatter::new` and `SizeFormatter::new` (q3, q4) leave out impl_style.rs, which is correct. q8 was on the
+wrong line (23, a `}`); the rerun on 22 is right.
+
+## Cases that worked (no fixture)
+
+- cookie: `const dec = options?.decode ?? defaultDecode; dec(...)` resolves to `defaultDecode` as a callee.
+- ora: private methods (`#internalWrite`, `#buildOutputLine`, `#clearDisplay`) through `this.`, and
+  `spinner.stopAndPersist` in `oraPromise`, where `spinner = ora(options)`.
+- uuid: functions with TypeScript overload signatures (`v1`, `v7`) resolve to the implementation; `callers` of
+  `unsafeStringify` finds all 8 versions.
+- httpcore: `self._pool._close_connections(...)` in `PoolByteStream`, where `self._pool` comes from an
+  `AsyncConnectionPool`-annotated parameter; calls in both `_async` and `_sync` copies.
+- pyparsing: `self_skip_ignorables = self._skipIgnorables` then `self_skip_ignorables(...)` is a caller.

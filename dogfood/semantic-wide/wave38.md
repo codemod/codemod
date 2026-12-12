@@ -23,7 +23,7 @@ and loses four answers. The other two misses are known: T34 and T31 in dotenv.
 | ID | Repro |
 |---|---|
 | P50 | `fixtures/py-type-self-cls`: `callers pkg/ver.py:3 bump` finds only `self.bump(...)` at :21, expected also :12 (`cls = type(self); cls.bump(...)`) and :15 (`type(self).bump(1)`); `callers pkg/ver.py:7 check` misses :12 and :18 (`self.__class__.check(2)`); `callees` of `via_local`, `via_direct` and `via_dunder` are all 0. |
-| PF7 | Same fixture: `callers` of a `@staticmethod` or `@classmethod` function lists its own decorator line (`decorator @staticmethod @pkg/ver.py:2:5`) as a caller. Low: an extra, wrong edge on every such method. |
+| PF7 | **Withdrawn in wave 39**: a decorator applies itself to the function, so this is the same argument-passing edge this report already accepts for decorators. Original note: same fixture: `callers` of a `@staticmethod` or `@classmethod` function lists its own decorator line (`decorator @staticmethod @pkg/ver.py:2:5`) as a caller. Low: an extra, wrong edge on every such method. |
 
 - **P50 medium. In Python, calls through the instance's own class are missed.** `type(self)` and
   `self.__class__` are the usual way to call a classmethod or staticmethod (or build a new instance) so

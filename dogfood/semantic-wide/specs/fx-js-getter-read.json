@@ -1,0 +1,1 @@
+{"lang": "javascript", "entry": true, "queries": [{"id": "q1", "api": "callers", "file": "a.js", "line": 3, "name": "#cols"}, {"id": "q2", "api": "callers", "file": "a.js", "line": 6, "name": "size"}, {"id": "q3", "api": "callees", "file": "a.js", "line": 9, "name": "area"}, {"id": "q4", "api": "callers", "file": "a.js", "line": 9, "name": "area"}]}

@@ -1,0 +1,68 @@
+# 2026-12-12T11:29:35Z codemod 2.2.2 target=/home/user/wide/targets/pyparsing commit=2b41a32f2e9a3ee322d44d65b415547a2e64b569
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/pyparsing --param spec=@specs/pyparsing.json --no-interactive --allow-dirty --disable-analytics
+Run eae0fa60-1647-4c44-a1de-e502a0528e5a
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.8s)
+Q {"id":"q1","api":"callers","at":"pyparsing/helpers.py:672 _makeTags","node":"pyparsing/helpers.py:672:5 <identifier>","fn":"pyparsing/helpers.py:672:1 _makeTags","count":2,"ans":["direct make_html_tags @pyparsing/helpers.py:731:1 site=pyparsing/helpers.py:759:12 _makeTags(tag_str, False)","direct make_xml_tags @pyparsing/helpers.py:762:1 site=pyparsing/helpers.py:770:12 _makeTags(tag_str, True)"],"ms":674}
+Q {"id":"q10","api":"callers","at":"pyparsing/util.py:225 _is_iterable","node":"pyparsing/util.py:225:5 <identifier>","fn":"pyparsing/util.py:225:1 _is_iterable","count":1,"ans":["direct from_dict @pyparsing/results.py:947:5 site=pyparsing/results.py:958:48 _is_iterable(v)"],"ms":1}
+Q {"id":"q2","api":"callers","at":"pyparsing/helpers.py:19 _suppression","node":"pyparsing/helpers.py:19:5 <identifier>","fn":"pyparsing/helpers.py:19:1 _suppression","count":4,"ans":["direct nested_expr @pyparsing/helpers.py:510:1 site=pyparsing/helpers.py:656:13 _suppression(opener)","direct nested_expr @pyparsing/helpers.py:510:1 site=pyparsing/helpers.py:658:15 _suppression(closer)","direct nested_expr @pyparsing/helpers.py:510:1 site=pyparsing/helpers.py:662:13 _suppression(opener)","direct nested_expr @pyparsing/helpers.py:510:1 site=pyparsing/helpers.py:662:64 _suppression(closer)"],"ms":1}
+Q {"id":"q3","api":"callers","at":"pyparsing/util.py:61 lineno","node":"pyparsing/util.py:61:5 <identifier>","fn":"pyparsing/util.py:61:1 lineno","count":2,"ans":["direct lineno @pyparsing/exceptions.py:148:5 site=pyparsing/exceptions.py:152:16 lineno(self.loc, self.pstr)","callback @lru_cache(maxsize=128) @pyparsing/util.py:60:1 site=pyparsing/util.py:60:1 @lru_cache(maxsize=128)"],"ms":678}
+Q {"id":"q4","api":"callers","at":"pyparsing/util.py:330 _flatten","node":"pyparsing/util.py:330:5 <identifier>","fn":"pyparsing/util.py:330:1 _flatten","count":7,"ans":["direct transform_string @pyparsing/core.py:1482:5 site=pyparsing/core.py:1533:45 _flatten(out)","direct copy_token_to_repeater @pyparsing/helpers.py:120:5 site=pyparsing/helpers.py:130:17 _flatten(t.as_list())","direct copy_token_to_repeater @pyparsing/helpers.py:175:5 site=pyparsing/helpers.py:182:32 _flatten(t.as_list())","direct must_match_these_tokens @pyparsing/helpers.py:185:5 site=pyparsing/helpers.py:188:24 _flatten(t.as_list())","direct as_list @pyparsing/results.py:613:5 site=pyparsing/results.py:645:21 *_flatten(self)","direct _flatten @pyparsing/util.py:330:1 site=pyparsing/util.py:339:24 _flatten(i)","direct test_flatten @tests/test_util.py:45:1 site=tests/test_util.py:50:12 _flatten(input_list)"],"ms":31}
+Q {"id":"q5","api":"callers","at":"pyparsing/util.py:242 _collapse_string_to_ranges","node":"pyparsing/util.py:242:5 <identifier>","fn":"pyparsing/util.py:242:1 _collapse_string_to_ranges","count":7,"ans":["direct __init__ @pyparsing/core.py:3206:5 site=pyparsing/core.py:3285:43 _collapse_string_to_ranges(self.initChars)","direct __init__ @pyparsing/core.py:3206:5 site=pyparsing/core.py:3303:44 _collapse_string_to_ranges(self.bodyChars)","direct charsAsStr @pyparsing/core.py:3352:9 site=pyparsing/core.py:3354:17 _collapse_string_to_ranges(s, re_escape=False)","direct _generateDefaultName @pyparsing/core.py:3957:5 site=pyparsing/core.py:3958:25 _collapse_string_to_ranges(self.notChars)","direct _collapse_string_to_ranges(_ExceptionWordUnicodeSet.alphanums) @pyparsing/exceptions.py:29:22 site=pyparsing/exceptions.py:29:22 _collapse_string_to_ranges(_ExceptionWordUnicodeSet.alphanums)","direct test_collapse_string_to_ranges @tests/test_util.py:75:1 site=tests/test_util.py:88:17 _collapse_string_to_ranges(input_string, re_escape)","direct test_collapse_string_to_ranges @tests/test_util.py:75:1 site=tests/test_util.py:95:21 _collapse_string_to_ranges(shuffled, re_escape)"],"ms":2}
+Q {"id":"q6","api":"callers","at":"pyparsing/core.py:888 _skipIgnorables","node":"pyparsing/core.py:888:9 <identifier>","fn":"pyparsing/core.py:888:5 _skipIgnorables","count":3,"ans":["method preParse @pyparsing/core.py:909:5 site=pyparsing/core.py:911:19 self._skipIgnorables(instring, loc)","method preParse @pyparsing/core.py:4076:5 site=pyparsing/core.py:4082:19 self._skipIgnorables(instring, loc)","direct parseImpl @pyparsing/core.py:5734:5 site=pyparsing/core.py:5754:30 self_skip_ignorables(instring, loc)"],"ms":656}
+Q {"id":"q7","api":"callees","at":"pyparsing/helpers.py:672 _makeTags","node":"pyparsing/helpers.py:672:5 <identifier>","fn":"pyparsing/helpers.py:672:1 _makeTags","count":4,"ans":["callback lambda s, l, t: t[0] == \"/\" @pyparsing/helpers.py:689:17 site=pyparsing/helpers.py:688:15 Opt(\"/\", default=[False])(\"empty\").set_parse_action( lambda s, l, t: t","callback lambda t: t[0].lower() @pyparsing/helpers.py:703:54 site=pyparsing/helpers.py:703:25 tagAttrName.set_parse_action(lambda t: t[0].lower())","callback lambda s, l, t: t[0] == \"/\" @pyparsing/helpers.py:709:17 site=pyparsing/helpers.py:708:15 Opt(\"/\", default=[False])(\"empty\").set_parse_action( lambda s, l, t: t","callback lambda t: t.__setitem__( \"start\" + \"\".join(resname.replace(\":\", \" \").t @pyparsing/helpers.py:718:9 site=pyparsing/helpers.py:717:5 openTag.add_parse_action( lambda t: t.__setitem__( \"start\" + \"\".join(r"],"ms":2}
+Q {"id":"q8","api":"def","at":"pyparsing/core.py:1533 _flatten","node":"pyparsing/core.py:1533:45 <identifier>","ans":["pyparsing/util.py:330:5 kind=external name=pyparsing/util.py:330:5 _flatten export=null | _flatten"],"ms":79}
+Q {"id":"q9","api":"callers","at":"pyparsing/core.py:1045 try_parse","node":"pyparsing/core.py:1045:9 <identifier>","fn":"pyparsing/core.py:1045:5 try_parse","count":2,"ans":["method can_parse_next @pyparsing/core.py:1060:5 site=pyparsing/core.py:1062:13 self.try_parse(instring, loc, do_actions=do_actions)","direct parseImpl @pyparsing/core.py:6151:5 site=pyparsing/core.py:6172:34 ignorer_try_parse(instring, tmploc)"],"ms":7}
+▸ entry points
+✓ entry points (0.2s)
+ENTRY {"size":46,"byKind":{"main":46},"ms":183}
+E dest/inv_regex.py:284 main main:python dest/inv_regex.py
+E examples/LAparser.py:307 parse main:python -m examples.LAparser
+E examples/LAparser.py:409 test main:python -m examples.LAparser
+E examples/TAP.py:175 main main:python -m examples.TAP
+E examples/adventureEngine.py:566 take main:python -m examples.adventureEngine
+E examples/adventureEngine.py:579 createRooms main:python -m examples.adventureEngine
+E examples/adventureEngine.py:638 putItemInRoom main:python -m examples.adventureEngine
+E examples/adventureEngine.py:644 playGame main:python -m examples.adventureEngine
+E examples/antlr_grammar.py:260 grammar main:python -m examples.antlr_grammar
+E examples/antlr_grammar.py:326 antlrConverter main:python -m examples.antlr_grammar
+E examples/bigquery_view_parser.py:646 test main:python -m examples.bigquery_view_parser
+E examples/booleansearchparser.py:444 main main:python -m examples.booleansearchparser
+E examples/btpyparse.py:116 parse_str main:python -m examples.btpyparse
+E examples/configParse.py:62 test main:python -m examples.configParse
+E examples/delta_time.py:583 main main:python -m examples.delta_time
+E examples/dfmparse.py:196 main main:python -m examples.dfmparse
+E examples/directx_x_file_parser.py:64 make_template_parser main:python -m examples.directx_x_file_parser
+E examples/email_address_parser.py:22 main main:python -m examples.email_address_parser
+E examples/excel_expr.py:77 main main:python -m examples.excel_expr
+E examples/fourFn.py:166 test main:python -m examples.fourFn
+E examples/http_server_log_parser.py:98 get_log_line_bnf main:python -m examples.http_server_log_parser
+E examples/idlParse.py:191 test main:python -m examples.idlParse
+E examples/inv_regex.py:284 main main:python -m examples.inv_regex
+E examples/jsonParser.py:129 testPrint main:python -m examples.jsonParser
+E examples/lox_parser.py:112 main main:python -m examples.lox_parser
+E examples/lucene_grammar.py:72 main main:python -m examples.lucene_grammar
+E examples/mongodb_query_expression.py:564 main main:python -m examples.mongodb_query_expression
+E examples/mongodb_query_expression_step_0.py:153 main main:python -m examples.mongodb_query_expression_step_0
+E examples/oc.py:155 main main:python -m examples.oc
+E examples/parse_python_value.py:75 main main:python -m examples.parse_python_value
+E examples/pgn.py:76 parsePGN main:python -m examples.pgn
+E examples/regex_inverter/inv_regex.py:284 main main:python examples/regex_inverter/inv_regex.py
+E examples/roman_numerals.py:85 main main:python -m examples.roman_numerals
+E examples/rosettacode.py:278 main main:python -m examples.rosettacode
+E examples/select_parser.py:198 main main:python -m examples.select_parser
+E examples/sexpParser.py:100 main main:python -m examples.sexpParser
+E examples/statemachine/documentSignoffDemo.py:22 run_demo main:python examples/statemachine/documentSignoffDemo.py
+E examples/statemachine/libraryBookDemo.py:36 run_demo main:python examples/statemachine/libraryBookDemo.py
+E examples/tiny/tiny_parser.py:275 _mini_tests main:python examples/tiny/tiny_parser.py
+E examples/tiny/tiny_repl.py:325 main main:python examples/tiny/tiny_repl.py
+E examples/tiny/tiny_run.py:49 main main:python examples/tiny/tiny_run.py
+E examples/unicode_denormalizer.py:128 demo main:python -m examples.unicode_denormalizer
+E examples/verilog_parse.py:889 main main:python -m examples.verilog_parse
+E pyparsing/__init__.py:206 show_best_practices main:python -m pyparsing.ai.show_best_practices
+E pyparsing/tools/cvt_pyparsing_pep8_names.py:100 show_diffs main:python -m pyparsing.tools.cvt_pyparsing_pep8_names
+E tests/perf_pyparsing.py:280 main main:python -m tests.perf_pyparsing
+TIMING {"queriesMs":844,"entryMs":205,"totalMs":1049}
+Done
+# WALL 1.066346853 s  EXIT 0

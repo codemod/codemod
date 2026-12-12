@@ -1,0 +1,58 @@
+# 2026-12-12T11:31:54Z codemod 2.2.2 target=/home/user/wide/targets/pyparsing commit=2b41a32f2e9a3ee322d44d65b415547a2e64b569
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/pyparsing --param spec=@specs/pyparsing-col.json --no-interactive --allow-dirty --disable-analytics
+Run 8bba8ad9-09c6-42d8-b429-9ee09bdf3331
+▸ point queries
+✓ point queries (0.6s)
+Q {"id":"q1","api":"callers","at":"pyparsing/util.py:44 col","node":"pyparsing/util.py:44:5 <identifier>","fn":"pyparsing/util.py:44:1 col","count":5,"ans":["direct verify_col @pyparsing/actions.py:52:5 site=pyparsing/actions.py:53:12 col(locn, strg)","direct col @pyparsing/exceptions.py:155:5 site=pyparsing/exceptions.py:159:16 col(self.loc, self.pstr)","direct column @pyparsing/exceptions.py:162:5 site=pyparsing/exceptions.py:166:16 col(self.loc, self.pstr)","callback @lru_cache(maxsize=128) @pyparsing/util.py:43:1 site=pyparsing/util.py:43:1 @lru_cache(maxsize=128)","direct test_col @tests/test_util.py:124:1 site=tests/test_util.py:128:12 col(loc, input_string)"],"ms":618}
+▸ entry points
+✓ entry points (0.2s)
+ENTRY {"size":46,"byKind":{"main":46},"ms":173}
+E dest/inv_regex.py:284 main main:python dest/inv_regex.py
+E examples/LAparser.py:307 parse main:python -m examples.LAparser
+E examples/LAparser.py:409 test main:python -m examples.LAparser
+E examples/TAP.py:175 main main:python -m examples.TAP
+E examples/adventureEngine.py:566 take main:python -m examples.adventureEngine
+E examples/adventureEngine.py:579 createRooms main:python -m examples.adventureEngine
+E examples/adventureEngine.py:638 putItemInRoom main:python -m examples.adventureEngine
+E examples/adventureEngine.py:644 playGame main:python -m examples.adventureEngine
+E examples/antlr_grammar.py:260 grammar main:python -m examples.antlr_grammar
+E examples/antlr_grammar.py:326 antlrConverter main:python -m examples.antlr_grammar
+E examples/bigquery_view_parser.py:646 test main:python -m examples.bigquery_view_parser
+E examples/booleansearchparser.py:444 main main:python -m examples.booleansearchparser
+E examples/btpyparse.py:116 parse_str main:python -m examples.btpyparse
+E examples/configParse.py:62 test main:python -m examples.configParse
+E examples/delta_time.py:583 main main:python -m examples.delta_time
+E examples/dfmparse.py:196 main main:python -m examples.dfmparse
+E examples/directx_x_file_parser.py:64 make_template_parser main:python -m examples.directx_x_file_parser
+E examples/email_address_parser.py:22 main main:python -m examples.email_address_parser
+E examples/excel_expr.py:77 main main:python -m examples.excel_expr
+E examples/fourFn.py:166 test main:python -m examples.fourFn
+E examples/http_server_log_parser.py:98 get_log_line_bnf main:python -m examples.http_server_log_parser
+E examples/idlParse.py:191 test main:python -m examples.idlParse
+E examples/inv_regex.py:284 main main:python -m examples.inv_regex
+E examples/jsonParser.py:129 testPrint main:python -m examples.jsonParser
+E examples/lox_parser.py:112 main main:python -m examples.lox_parser
+E examples/lucene_grammar.py:72 main main:python -m examples.lucene_grammar
+E examples/mongodb_query_expression.py:564 main main:python -m examples.mongodb_query_expression
+E examples/mongodb_query_expression_step_0.py:153 main main:python -m examples.mongodb_query_expression_step_0
+E examples/oc.py:155 main main:python -m examples.oc
+E examples/parse_python_value.py:75 main main:python -m examples.parse_python_value
+E examples/pgn.py:76 parsePGN main:python -m examples.pgn
+E examples/regex_inverter/inv_regex.py:284 main main:python examples/regex_inverter/inv_regex.py
+E examples/roman_numerals.py:85 main main:python -m examples.roman_numerals
+E examples/rosettacode.py:278 main main:python -m examples.rosettacode
+E examples/select_parser.py:198 main main:python -m examples.select_parser
+E examples/sexpParser.py:100 main main:python -m examples.sexpParser
+E examples/statemachine/documentSignoffDemo.py:22 run_demo main:python examples/statemachine/documentSignoffDemo.py
+E examples/statemachine/libraryBookDemo.py:36 run_demo main:python examples/statemachine/libraryBookDemo.py
+E examples/tiny/tiny_parser.py:275 _mini_tests main:python examples/tiny/tiny_parser.py
+E examples/tiny/tiny_repl.py:325 main main:python examples/tiny/tiny_repl.py
+E examples/tiny/tiny_run.py:49 main main:python examples/tiny/tiny_run.py
+E examples/unicode_denormalizer.py:128 demo main:python -m examples.unicode_denormalizer
+E examples/verilog_parse.py:889 main main:python -m examples.verilog_parse
+E pyparsing/__init__.py:206 show_best_practices main:python -m pyparsing.ai.show_best_practices
+E pyparsing/tools/cvt_pyparsing_pep8_names.py:100 show_diffs main:python -m pyparsing.tools.cvt_pyparsing_pep8_names
+E tests/perf_pyparsing.py:280 main main:python -m tests.perf_pyparsing
+TIMING {"queriesMs":655,"entryMs":193,"totalMs":848}
+Done
+# WALL .867088772 s  EXIT 0

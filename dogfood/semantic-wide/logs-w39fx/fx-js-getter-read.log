@@ -1,0 +1,15 @@
+# 2026-12-12T11:31:44Z codemod 2.2.2 target=/home/user/wide/targets/fx/js-getter-read commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/js-getter-read --param spec=@specs/fx-js-getter-read.json --no-interactive --allow-dirty --disable-analytics
+Run bd954f88-6ff3-47bf-8806-2fefdc14644a
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"a.js:3 #cols","node":"a.js:3:6 <private_property_identifier>","fn":"a.js:3:2 #cols","count":0,"ans":[],"ms":3}
+Q {"id":"q2","api":"callers","at":"a.js:6 size","node":"a.js:6:6 <property_identifier>","fn":"a.js:6:2 size","count":0,"ans":[],"ms":0}
+Q {"id":"q3","api":"callees","at":"a.js:9 area","node":"a.js:9:2 <property_identifier>","fn":"a.js:9:2 area","count":0,"ans":[],"ms":1}
+Q {"id":"q4","api":"callers","at":"a.js:9 area","node":"a.js:9:2 <property_identifier>","fn":"a.js:9:2 area","count":1,"ans":["method use @a.js:14:8 site=a.js:16:20 box.area()"],"ms":0}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":2}
+TIMING {"queriesMs":39,"entryMs":6,"totalMs":45}
+Done
+# WALL .059483838 s  EXIT 0
