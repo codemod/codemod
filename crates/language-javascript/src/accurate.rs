@@ -205,6 +205,12 @@ pub struct AccurateAnalyzer {
 /// Importing file's directory, module specifier, export name.
 type ImportKey = (PathBuf, String, String);
 
+/// `CODEMOD_SEMANTIC_WALK=step`: no whole-workspace walk (prototype, opt-in).
+fn step_only_walk() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("CODEMOD_SEMANTIC_WALK").is_ok_and(|value| value == "step"))
+}
+
 impl AccurateAnalyzer {
     /// Create a new accurate analyzer for a workspace.
     ///
@@ -1058,6 +1064,13 @@ impl AccurateAnalyzer {
     /// to the real-disk `ignore` walker or a VFS-backed recursion based
     /// on [`Self::walker`].
     fn index_workspace_files(&self) -> SemanticResult<()> {
+        // Prototype (opt-in): `CODEMOD_SEMANTIC_WALK=step` keeps the
+        // workspace to the files the step handed over up front, plus what
+        // lookups resolve to on the way. A reference or caller in a file
+        // outside that set is not seen. See PREFILTER.md.
+        if step_only_walk() {
+            return Ok(());
+        }
         match self.walker {
             WorkspaceWalker::Ignore => self.index_workspace_files_ignore(),
             WorkspaceWalker::Vfs => self.index_workspace_files_vfs(),

@@ -711,8 +711,14 @@ impl FlowHost for PyFlow {
     }
 
     fn workspace_files(&self) -> Vec<PathBuf> {
-        let Some(root) = &self.root else {
-            return self.files.read().keys().cloned().collect();
+        // Prototype (opt-in): `CODEMOD_SEMANTIC_WALK=step` keeps the
+        // workspace to the files read so far (the step's files, handed over
+        // up front, and what lookups resolved to). See PREFILTER.md.
+        let step_only = std::env::var("CODEMOD_SEMANTIC_WALK").is_ok_and(|v| v == "step");
+        let Some(root) = self.root.as_ref().filter(|_| !step_only) else {
+            let mut files: Vec<PathBuf> = self.files.read().keys().cloned().collect();
+            files.sort();
+            return files;
         };
         let mut found = Vec::new();
         let mut stack = vec![root.clone()];
