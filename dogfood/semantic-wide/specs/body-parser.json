@@ -1,0 +1,12 @@
+{"lang":"javascript","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"lib/read.js","line":45,"name":"read"},
+{"id":"q2","api":"callers","file":"lib/utils.js","line":39,"name":"normalizeOptions"},
+{"id":"q3","api":"callers","file":"lib/read.js","line":266,"name":"getCharset"},
+{"id":"q4","api":"callers","file":"lib/types/json.js","line":171,"name":"normalizeJsonSyntaxError"},
+{"id":"q5","api":"callers","file":"lib/utils.js","line":25,"name":"typeChecker"},
+{"id":"q6","api":"callees","file":"lib/read.js","line":45,"name":"read"},
+{"id":"q7","api":"def","file":"lib/types/text.js","line":34,"name":"passthrough"},
+{"id":"q8","api":"callers","file":"lib/types/urlencoded.js","line":129,"name":"parameterCount"},
+{"id":"q9","api":"callers","file":"lib/types/json.js","line":48,"name":"json"},
+{"id":"q10","api":"callers","file":"lib/read.js","line":250,"name":"dump"}
+]}

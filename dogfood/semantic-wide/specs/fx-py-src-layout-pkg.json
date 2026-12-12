@@ -1,0 +1,1 @@
+{"lang":"python","entry":true,"queries":[{"id":"f1","api":"callers","file":"src/mypkg/__init__.py","line":1,"name":"load"},{"id":"f2","api":"def","file":"tests/test_a.py","line":6,"name":"load"},{"id":"f3","api":"def","file":"tests/test_a.py","line":10,"name":"load"}]}

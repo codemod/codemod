@@ -1,0 +1,203 @@
+# 2026-12-12T10:54:09Z codemod 2.2.2 target=/home/user/wide/targets/fixedbitset commit=c2aa9b71f6255699ef79788ecc29c31a777aca98
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fixedbitset --param spec=@specs/fixedbitset.json --no-interactive --allow-dirty --disable-analytics
+Run fb8f3129-9269-414f-91a0-83cf140dc12a
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (10.9s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:56 div_rem","node":"src/lib.rs:56:4 <identifier>","fn":"src/lib.rs:56:1 div_rem","count":13,"ans":["direct with_capacity @src/lib.rs:104:5 site=src/lib.rs:105:33 div_rem(bits, SimdBlock::BITS)","direct grow_inner @src/lib.rs:161:5 site=src/lib.rs:167:33 div_rem(bits, SimdBlock::BITS)","direct usize_len @src/lib.rs:187:5 site=src/lib.rs:188:33 div_rem(self.length, BITS)","direct simd_block_len @src/lib.rs:194:5 site=src/lib.rs:195:33 div_rem(self.length, SimdBlock::BITS)","direct grow_and_insert @src/lib.rs:243:5 site=src/lib.rs:246:29 div_rem(bits, BITS)","direct contains_unchecked @src/lib.rs:420:5 site=src/lib.rs:421:26 div_rem(bit, BITS)","direct insert_unchecked @src/lib.rs:455:5 site=src/lib.rs:456:26 div_rem(bit, BITS)","direct remove_unchecked @src/lib.rs:485:5 site=src/lib.rs:486:26 div_rem(bit, BITS)","direct put_unchecked @src/lib.rs:513:5 site=src/lib.rs:514:26 div_rem(bit, BITS)","direct toggle_unchecked @src/lib.rs:546:5 site=src/lib.rs:547:26 div_rem(bit, BITS)","direct set_unchecked @src/lib.rs:576:5 site=src/lib.rs:577:26 div_rem(bit, BITS)","direct new @src/lib.rs:1234:5 site=src/lib.rs:1245:40 div_rem(start, BITS)","direct new @src/lib.rs:1234:5 site=src/lib.rs:1246:38 div_rem(end, BITS)"],"ms":10202}
+Q {"id":"q10","api":"callees","at":"src/lib.rs:945 union_count","node":"src/lib.rs:945:12 <identifier>","fn":"src/lib.rs:945:5 union_count","count":6,"ans":["method as_slice @src/lib.rs:736:5 site=src/lib.rs:946:18 self.as_slice()","method as_slice @src/lib.rs:736:5 site=src/lib.rs:947:21 other.as_slice()","callback |(x, y)| *x | *y @src/lib.rs:948:76 site=src/lib.rs:948:44 me.iter().zip(other.iter()).map(|(x, y)| *x | *y)","direct batch_count_ones @src/lib.rs:201:5 site=src/lib.rs:948:21 Self::batch_count_ones(me.iter().zip(other.iter()).map(|(x, y)| *x | *","direct batch_count_ones @src/lib.rs:201:5 site=src/lib.rs:950:42 Self::batch_count_ones(other[me.len()..].iter().copied())","direct batch_count_ones @src/lib.rs:201:5 site=src/lib.rs:951:39 Self::batch_count_ones(me[other.len()..].iter().copied())"],"ms":25}
+Q {"id":"q2","api":"callers","at":"src/lib.rs:111 from_blocks_and_len","node":"src/lib.rs:111:8 <identifier>","fn":"src/lib.rs:111:5 from_blocks_and_len","count":5,"ans":["direct with_capacity @src/lib.rs:104:5 site=src/lib.rs:107:9 Self::from_blocks_and_len(vec![SimdBlock::NONE; blocks], bits)","direct clone @src/lib.rs:1456:5 site=src/lib.rs:1457:9 Self::from_blocks_and_len(Vec::from(self.as_simd_slice()), self.length","direct bitand @src/lib.rs:1641:5 site=src/lib.rs:1654:9 FixedBitSet::from_blocks_and_len(data, len)","direct bitor @src/lib.rs:1672:5 site=src/lib.rs:1685:9 FixedBitSet::from_blocks_and_len(data, len)","direct bitxor @src/lib.rs:1703:5 site=src/lib.rs:1716:9 FixedBitSet::from_blocks_and_len(data, len)"],"ms":2}
+Q {"id":"q3","api":"callers","at":"src/lib.rs:194 simd_block_len","node":"src/lib.rs:194:8 <identifier>","fn":"src/lib.rs:194:5 simd_block_len","count":9,"ans":["method grow_inner @src/lib.rs:161:5 site=src/lib.rs:165:53 self.simd_block_len()","method as_simd_slice @src/lib.rs:206:5 site=src/lib.rs:209:73 self.simd_block_len()","method as_mut_simd_slice @src/lib.rs:213:5 site=src/lib.rs:216:77 self.simd_block_len()","method as_simd_slice_uninit @src/lib.rs:220:5 site=src/lib.rs:223:66 self.simd_block_len()","method as_mut_simd_slice_uninit @src/lib.rs:227:5 site=src/lib.rs:230:70 self.simd_block_len()","method maximum @src/lib.rs:357:5 site=src/lib.rs:374:19 self.simd_block_len()","method into_ones @src/lib.rs:791:5 site=src/lib.rs:793:19 self.simd_block_len()","method into_ones @src/lib.rs:791:5 site=src/lib.rs:806:17 self.simd_block_len()","method drop @src/lib.rs:1064:5 site=src/lib.rs:1068:53 self.simd_block_len()"],"ms":2}
+Q {"id":"q4","api":"callers","at":"src/lib.rs:201 batch_count_ones","node":"src/lib.rs:201:8 <identifier>","fn":"src/lib.rs:201:5 batch_count_ones","count":11,"ans":["direct count_ones @src/lib.rs:627:5 site=src/lib.rs:628:9 Self::batch_count_ones(Masks::new(range, self.length).map(|(block, mas","direct count_zeroes @src/lib.rs:641:5 site=src/lib.rs:642:9 Self::batch_count_ones(Masks::new(range, self.length).map(|(block, mas","direct union_count @src/lib.rs:945:5 site=src/lib.rs:948:21 Self::batch_count_ones(me.iter().zip(other.iter()).map(|(x, y)| *x | *","direct union_count @src/lib.rs:945:5 site=src/lib.rs:950:42 Self::batch_count_ones(other[me.len()..].iter().copied())","direct union_count @src/lib.rs:945:5 site=src/lib.rs:951:39 Self::batch_count_ones(me[other.len()..].iter().copied())","direct intersection_count @src/lib.rs:962:5 site=src/lib.rs:963:9 Self::batch_count_ones( self.as_slice() .iter() .zip(other.as_slice())","direct difference_count @src/lib.rs:977:5 site=src/lib.rs:978:9 Self::batch_count_ones( self.as_slice() .iter() .zip(other.as_slice().","direct difference_count @src/lib.rs:977:5 site=src/lib.rs:983:13 Self::batch_count_ones(self.as_slice().iter().skip(other.as_slice().le","direct symmetric_difference_count @src/lib.rs:992:5 site=src/lib.rs:995:21 Self::batch_count_ones(me.iter().zip(other.iter()).map(|(x, y)| *x ^ *","direct symmetric_difference_count @src/lib.rs:992:5 site=src/lib.rs:997:42 Self::batch_count_ones(other[me.len()..].iter().copied())","direct symmetric_difference_count @src/lib.rs:992:5 site=src/lib.rs:998:39 Self::batch_count_ones(me[other.len()..].iter().copied())"],"ms":3}
+Q {"id":"q5","api":"callers","at":"src/lib.rs:1014 is_subset","node":"src/lib.rs:1014:12 <identifier>","fn":"src/lib.rs:1014:5 is_subset","count":5,"ans":["method is_superset @src/lib.rs:1025:5 site=src/lib.rs:1026:9 other.is_subset(self)","method subset_superset_shorter @tests/tests.rs:1103:1 site=tests/tests.rs:1108:15 is_subset","method subset_superset_shorter @tests/tests.rs:1103:1 site=tests/tests.rs:1110:16 is_subset","method subset_superset_longer @tests/tests.rs:1115:1 site=tests/tests.rs:1124:15 is_subset","method subset_superset_longer @tests/tests.rs:1115:1 site=tests/tests.rs:1126:16 is_subset"],"ms":11}
+Q {"id":"q6","api":"callees","at":"src/lib.rs:437 insert","node":"src/lib.rs:437:12 <identifier>","fn":"src/lib.rs:437:5 insert","count":1,"ans":["method insert_unchecked @src/lib.rs:455:5 site=src/lib.rs:446:13 self.insert_unchecked(bit)"],"ms":2}
+Q {"id":"q7","api":"def","at":"src/lib.rs:1026 is_subset","node":"src/lib.rs:1026:15 <field_identifier>","ans":["src/lib.rs:1014:12 kind=local name=src/lib.rs:1014:12 is_subset export=null | is_subset"],"ms":5}
+Q {"id":"q8","api":"callers","at":"src/lib.rs:243 grow_and_insert","node":"src/lib.rs:243:12 <identifier>","fn":"src/lib.rs:243:5 grow_and_insert","count":2,"ans":["method grow_and_insert @tests/tests.rs:104:1 site=tests/tests.rs:108:13 fb.grow_and_insert(i)","method grow_and_insert_usize_max_panics @tests/tests.rs:117:1 site=tests/tests.rs:120:5 fb.grow_and_insert(usize::MAX)"],"ms":1}
+Q {"id":"q9","api":"callers","at":"src/lib.rs:60 vec_into_parts","node":"src/lib.rs:60:4 <identifier>","fn":"src/lib.rs:60:1 vec_into_parts","count":2,"ans":["direct from_blocks_and_len @src/lib.rs:111:5 site=src/lib.rs:112:35 vec_into_parts(data)","direct grow_inner @src/lib.rs:161:5 site=src/lib.rs:170:35 vec_into_parts(data)"],"ms":2}
+▸ entry points
+✓ entry points (0.1s)
+ENTRY {"size":181,"byKind":{"trait-impl":58,"export":58,"test":65},"ms":76}
+E src/block/mod.rs:95 partial_cmp trait-impl:PartialOrd::partial_cmp for Block
+E src/block/mod.rs:102 cmp trait-impl:Ord::cmp for Block
+E src/block/mod.rs:109 default trait-impl:Default::default for Block
+E src/block/mod.rs:116 hash trait-impl:Hash::hash for Block
+E src/block/sse2.rs:35 not trait-impl:Not::not for Block
+E src/block/sse2.rs:43 bitand trait-impl:BitAnd::bitand for Block
+E src/block/sse2.rs:50 bitand_assign trait-impl:BitAndAssign::bitand_assign for Block
+E src/block/sse2.rs:60 bitor trait-impl:BitOr::bitor for Block
+E src/block/sse2.rs:67 bitor_assign trait-impl:BitOrAssign::bitor_assign for Block
+E src/block/sse2.rs:77 bitxor trait-impl:BitXor::bitxor for Block
+E src/block/sse2.rs:84 bitxor_assign trait-impl:BitXorAssign::bitxor_assign for Block
+E src/block/sse2.rs:91 eq trait-impl:PartialEq::eq for Block
+E src/lib.rs:94 new export:fixedbitset::FixedBitSet::new
+E src/lib.rs:104 with_capacity export:fixedbitset::FixedBitSet::with_capacity
+E src/lib.rs:133 with_capacity_and_blocks export:fixedbitset::FixedBitSet::with_capacity_and_blocks
+E src/lib.rs:143 grow export:fixedbitset::FixedBitSet::grow
+E src/lib.rs:243 grow_and_insert export:fixedbitset::FixedBitSet::grow_and_insert
+E src/lib.rs:265 len export:fixedbitset::FixedBitSet::len
+E src/lib.rs:284 is_empty export:fixedbitset::FixedBitSet::is_empty
+E src/lib.rs:304 is_clear export:fixedbitset::FixedBitSet::is_clear
+E src/lib.rs:323 minimum export:fixedbitset::FixedBitSet::minimum
+E src/lib.rs:357 maximum export:fixedbitset::FixedBitSet::maximum
+E src/lib.rs:391 is_full export:fixedbitset::FixedBitSet::is_full
+E src/lib.rs:402 contains export:fixedbitset::FixedBitSet::contains
+E src/lib.rs:420 contains_unchecked export:fixedbitset::FixedBitSet::contains_unchecked
+E src/lib.rs:427 clear export:fixedbitset::FixedBitSet::clear
+E src/lib.rs:437 insert export:fixedbitset::FixedBitSet::insert
+E src/lib.rs:455 insert_unchecked export:fixedbitset::FixedBitSet::insert_unchecked
+E src/lib.rs:467 remove export:fixedbitset::FixedBitSet::remove
+E src/lib.rs:485 remove_unchecked export:fixedbitset::FixedBitSet::remove_unchecked
+E src/lib.rs:497 put export:fixedbitset::FixedBitSet::put
+E src/lib.rs:513 put_unchecked export:fixedbitset::FixedBitSet::put_unchecked
+E src/lib.rs:528 toggle export:fixedbitset::FixedBitSet::toggle
+E src/lib.rs:546 toggle_unchecked export:fixedbitset::FixedBitSet::toggle_unchecked
+E src/lib.rs:558 set export:fixedbitset::FixedBitSet::set
+E src/lib.rs:576 set_unchecked export:fixedbitset::FixedBitSet::set_unchecked
+E src/lib.rs:593 copy_bit export:fixedbitset::FixedBitSet::copy_bit
+E src/lib.rs:613 copy_bit_unchecked export:fixedbitset::FixedBitSet::copy_bit_unchecked
+E src/lib.rs:627 count_ones export:fixedbitset::FixedBitSet::count_ones
+E src/lib.rs:641 count_zeroes export:fixedbitset::FixedBitSet::count_zeroes
+E src/lib.rs:654 set_range export:fixedbitset::FixedBitSet::set_range
+E src/lib.rs:668 insert_range export:fixedbitset::FixedBitSet::insert_range
+E src/lib.rs:682 remove_range export:fixedbitset::FixedBitSet::remove_range
+E src/lib.rs:696 toggle_range export:fixedbitset::FixedBitSet::toggle_range
+E src/lib.rs:708 contains_all_in_range export:fixedbitset::FixedBitSet::contains_all_in_range
+E src/lib.rs:723 contains_any_in_range export:fixedbitset::FixedBitSet::contains_any_in_range
+E src/lib.rs:736 as_slice export:fixedbitset::FixedBitSet::as_slice
+E src/lib.rs:750 as_mut_slice export:fixedbitset::FixedBitSet::as_mut_slice
+E src/lib.rs:765 ones export:fixedbitset::FixedBitSet::ones
+E src/lib.rs:791 into_ones export:fixedbitset::FixedBitSet::into_ones
+E src/lib.rs:828 zeroes export:fixedbitset::FixedBitSet::zeroes
+E src/lib.rs:846 intersection export:fixedbitset::FixedBitSet::intersection
+E src/lib.rs:854 union export:fixedbitset::FixedBitSet::union
+E src/lib.rs:862 difference export:fixedbitset::FixedBitSet::difference
+E src/lib.rs:871 symmetric_difference export:fixedbitset::FixedBitSet::symmetric_difference
+E src/lib.rs:880 union_with export:fixedbitset::FixedBitSet::union_with
+E src/lib.rs:893 intersect_with export:fixedbitset::FixedBitSet::intersect_with
+E src/lib.rs:908 difference_with export:fixedbitset::FixedBitSet::difference_with
+E src/lib.rs:927 symmetric_difference_with export:fixedbitset::FixedBitSet::symmetric_difference_with
+E src/lib.rs:945 union_count export:fixedbitset::FixedBitSet::union_count
+E src/lib.rs:962 intersection_count export:fixedbitset::FixedBitSet::intersection_count
+E src/lib.rs:977 difference_count export:fixedbitset::FixedBitSet::difference_count
+E src/lib.rs:992 symmetric_difference_count export:fixedbitset::FixedBitSet::symmetric_difference_count
+E src/lib.rs:1005 is_disjoint export:fixedbitset::FixedBitSet::is_disjoint
+E src/lib.rs:1014 is_subset export:fixedbitset::FixedBitSet::is_subset
+E src/lib.rs:1025 is_superset export:fixedbitset::FixedBitSet::is_superset
+E src/lib.rs:1031 hash trait-impl:Hash::hash for FixedBitSet
+E src/lib.rs:1038 eq trait-impl:PartialEq::eq for FixedBitSet
+E src/lib.rs:1044 partial_cmp trait-impl:PartialOrd::partial_cmp for FixedBitSet
+E src/lib.rs:1050 cmp trait-impl:Ord::cmp for FixedBitSet
+E src/lib.rs:1058 default trait-impl:Default::default for FixedBitSet
+E src/lib.rs:1064 drop trait-impl:Drop::drop for FixedBitSet
+E src/lib.rs:1074 fmt trait-impl:Binary::fmt for FixedBitSet
+E src/lib.rs:1092 fmt trait-impl:Display::fmt for FixedBitSet
+E src/lib.rs:1109 next trait-impl:Iterator::next for Difference
+E src/lib.rs:1114 size_hint trait-impl:Iterator::size_hint for Difference
+E src/lib.rs:1120 next_back trait-impl:DoubleEndedIterator::next_back for Difference
+E src/lib.rs:1142 next trait-impl:Iterator::next for SymmetricDifference
+E src/lib.rs:1147 size_hint trait-impl:Iterator::size_hint for SymmetricDifference
+E src/lib.rs:1153 next_back trait-impl:DoubleEndedIterator::next_back for SymmetricDifference
+E src/lib.rs:1173 next trait-impl:Iterator::next for Intersection
+E src/lib.rs:1178 size_hint trait-impl:Iterator::size_hint for Intersection
+E src/lib.rs:1184 next_back trait-impl:DoubleEndedIterator::next_back for Intersection
+E src/lib.rs:1206 next trait-impl:Iterator::next for Union
+E src/lib.rs:1211 size_hint trait-impl:Iterator::size_hint for Union
+E src/lib.rs:1217 next_back trait-impl:DoubleEndedIterator::next_back for Union
+E src/lib.rs:1262 next trait-impl:Iterator::next for Masks
+E src/lib.rs:1285 size_hint trait-impl:Iterator::size_hint for Masks
+E src/lib.rs:1314 last_positive_bit_and_unset export:fixedbitset::Ones::last_positive_bit_and_unset
+E src/lib.rs:1341 next_back trait-impl:DoubleEndedIterator::next_back for Ones
+E src/lib.rs:1375 next trait-impl:Iterator::next for Ones
+E src/lib.rs:1403 size_hint trait-impl:Iterator::size_hint for Ones
+E src/lib.rs:1428 next trait-impl:Iterator::next for Zeroes
+E src/lib.rs:1446 size_hint trait-impl:Iterator::size_hint for Zeroes
+E src/lib.rs:1456 clone trait-impl:Clone::clone for FixedBitSet
+E src/lib.rs:1461 clone_from trait-impl:Clone::clone_from for FixedBitSet
+E src/lib.rs:1492 index trait-impl:Index::index for FixedBitSet
+E src/lib.rs:1503 extend trait-impl:Extend::extend for FixedBitSet
+E src/lib.rs:1517 from_iter trait-impl:FromIterator::from_iter for FixedBitSet
+E src/lib.rs:1539 last_positive_bit_and_unset export:fixedbitset::IntoOnes::last_positive_bit_and_unset
+E src/lib.rs:1566 next_back trait-impl:DoubleEndedIterator::next_back for IntoOnes
+E src/lib.rs:1600 next trait-impl:Iterator::next for IntoOnes
+E src/lib.rs:1628 size_hint trait-impl:Iterator::size_hint for IntoOnes
+E src/lib.rs:1641 bitand trait-impl:BitAnd::bitand
+E src/lib.rs:1659 bitand_assign trait-impl:BitAndAssign::bitand_assign for FixedBitSet
+E src/lib.rs:1665 bitand_assign trait-impl:BitAndAssign::bitand_assign for FixedBitSet
+E src/lib.rs:1672 bitor trait-impl:BitOr::bitor
+E src/lib.rs:1690 bitor_assign trait-impl:BitOrAssign::bitor_assign for FixedBitSet
+E src/lib.rs:1696 bitor_assign trait-impl:BitOrAssign::bitor_assign for FixedBitSet
+E src/lib.rs:1703 bitxor trait-impl:BitXor::bitxor
+E src/lib.rs:1721 bitxor_assign trait-impl:BitXorAssign::bitxor_assign for FixedBitSet
+E src/lib.rs:1727 bitxor_assign trait-impl:BitXorAssign::bitxor_assign for FixedBitSet
+E src/range.rs:10 start export:fixedbitset::IndexRange::start
+E src/range.rs:15 end export:fixedbitset::IndexRange::end
+E tests/tests.rs:14 it_works test:tests::it_works
+E tests/tests.rs:42 with_blocks test:tests::with_blocks
+E tests/tests.rs:58 with_blocks_too_small test:tests::with_blocks_too_small
+E tests/tests.rs:66 with_blocks_too_big test:tests::with_blocks_too_big
+E tests/tests.rs:75 with_blocks_too_big_range_check test:tests::with_blocks_too_big_range_check
+E tests/tests.rs:87 grow test:tests::grow
+E tests/tests.rs:104 grow_and_insert test:tests::grow_and_insert
+E tests/tests.rs:117 grow_and_insert_usize_max_panics test:tests::grow_and_insert_usize_max_panics
+E tests/tests.rs:125 test_toggle test:tests::test_toggle
+E tests/tests.rs:138 copy_bit test:tests::copy_bit
+E tests/tests.rs:156 count_ones test:tests::count_ones
+E tests/tests.rs:190 count_zeroes test:tests::count_zeroes
+E tests/tests.rs:224 minimum test:tests::minimum
+E tests/tests.rs:251 maximum test:tests::maximum
+E tests/tests.rs:287 size_hint trait-impl:Iterator::size_hint for Alternating
+E tests/tests.rs:290 next trait-impl:Iterator::next for Alternating
+E tests/tests.rs:315 ones test:tests::ones
+E tests/tests.rs:342 into_ones test:tests::into_ones
+E tests/tests.rs:372 size_hint test:tests::size_hint
+E tests/tests.rs:396 size_hint_alternate test:tests::size_hint_alternate
+E tests/tests.rs:420 iter_ones_range test:tests::iter_ones_range
+E tests/tests.rs:447 count_ones_oob test:tests::count_ones_oob
+E tests/tests.rs:455 count_ones_negative_range test:tests::count_ones_negative_range
+E tests/tests.rs:462 count_ones_panic test:tests::count_ones_panic
+E tests/tests.rs:476 default test:tests::default
+E tests/tests.rs:483 insert_range test:tests::insert_range
+E tests/tests.rs:502 contains_all_in_range test:tests::contains_all_in_range
+E tests/tests.rs:518 contains_any_in_range test:tests::contains_any_in_range
+E tests/tests.rs:536 remove_range test:tests::remove_range
+E tests/tests.rs:550 set_range test:tests::set_range
+E tests/tests.rs:568 toggle_range test:tests::toggle_range
+E tests/tests.rs:588 bitand_equal_lengths test:tests::bitand_equal_lengths
+E tests/tests.rs:611 bitand_first_smaller test:tests::bitand_first_smaller
+E tests/tests.rs:636 bitand_first_larger test:tests::bitand_first_larger
+E tests/tests.rs:661 intersection test:tests::intersection
+E tests/tests.rs:703 union test:tests::union
+E tests/tests.rs:740 difference test:tests::difference
+E tests/tests.rs:819 symmetric_difference test:tests::symmetric_difference
+E tests/tests.rs:863 bitor_equal_lengths test:tests::bitor_equal_lengths
+E tests/tests.rs:888 bitor_first_smaller test:tests::bitor_first_smaller
+E tests/tests.rs:912 bitor_first_larger test:tests::bitor_first_larger
+E tests/tests.rs:936 bitxor_equal_lengths test:tests::bitxor_equal_lengths
+E tests/tests.rs:959 bitxor_first_smaller test:tests::bitxor_first_smaller
+E tests/tests.rs:984 bitxor_first_larger test:tests::bitxor_first_larger
+E tests/tests.rs:1012 bitand_assign_shorter test:tests::bitand_assign_shorter
+E tests/tests.rs:1026 bitand_assign_longer test:tests::bitand_assign_longer
+E tests/tests.rs:1039 bitor_assign_shorter test:tests::bitor_assign_shorter
+E tests/tests.rs:1052 bitor_assign_longer test:tests::bitor_assign_longer
+E tests/tests.rs:1065 bitxor_assign_shorter test:tests::bitxor_assign_shorter
+E tests/tests.rs:1078 bitxor_assign_longer test:tests::bitxor_assign_longer
+E tests/tests.rs:1091 op_assign_ref test:tests::op_assign_ref
+E tests/tests.rs:1103 subset_superset_shorter test:tests::subset_superset_shorter
+E tests/tests.rs:1115 subset_superset_longer test:tests::subset_superset_longer
+E tests/tests.rs:1131 is_disjoint_first_shorter test:tests::is_disjoint_first_shorter
+E tests/tests.rs:1147 is_disjoint_first_longer test:tests::is_disjoint_first_longer
+E tests/tests.rs:1159 extend_on_empty test:tests::extend_on_empty
+E tests/tests.rs:1169 extend test:tests::extend
+E tests/tests.rs:1193 from_iterator test:tests::from_iterator
+E tests/tests.rs:1207 from_iterator_ones test:tests::from_iterator_ones
+E tests/tests.rs:1225 zeroes test:tests::zeroes
+E tests/tests.rs:1254 binary_trait test:tests::binary_trait
+E tests/tests.rs:1265 display_trait test:tests::display_trait
+E tests/tests.rs:1292 test_is_clear test:tests::test_is_clear
+E tests/tests.rs:1313 test_is_full test:tests::test_is_full
+E tests/tests.rs:1336 clone test:tests::clone
+E tests/tests.rs:1384 ones_last_positive_bit_and_unset test:tests::ones_last_positive_bit_and_unset
+E tests/tests.rs:1390 into_ones_last_positive_bit_and_unset test:tests::into_ones_last_positive_bit_and_unset
+TIMING {"queriesMs":10894,"entryMs":86,"totalMs":10980}
+Done
+# WALL 11.013666504 s  EXIT 0

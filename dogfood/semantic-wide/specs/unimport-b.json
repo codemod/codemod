@@ -1,0 +1,1 @@
+{"lang":"typescript","entry":true,"queries":[{"id":"q6","api":"callers","file":"src/context.ts","line":103,"name":"=>"},{"id":"q6x","api":"refs","file":"src/types.ts","line":129,"name":"generateTypeDeclarations"}]}

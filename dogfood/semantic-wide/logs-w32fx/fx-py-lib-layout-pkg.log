@@ -1,0 +1,15 @@
+# 2026-12-12T10:54:50Z codemod 2.2.2 target=/home/user/wide/targets/fx/py-lib-layout-pkg commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-lib-layout-pkg --param spec=@specs/fx-py-lib-layout-pkg.json --no-interactive --allow-dirty --disable-analytics
+Run 251aed13-1e01-4067-b51c-60f56eab60ca
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"f1","api":"callers","at":"lib/mypkg/__init__.py:1 load","node":"lib/mypkg/__init__.py:1:5 <identifier>","fn":"lib/mypkg/__init__.py:1:1 load","count":1,"ans":["direct full_load @lib/mypkg/__init__.py:5:1 site=lib/mypkg/__init__.py:6:12 load(s)"],"ms":2}
+Q {"id":"f2","api":"def","at":"tests/test_a.py:6 load","node":"tests/test_a.py:6:18 <identifier>","ans":[],"ms":3}
+Q {"id":"f3","api":"def","at":"tests/test_a.py:10 load","node":"tests/test_a.py:10:12 <identifier>","ans":["tests/test_a.py:2:19 kind=import name=tests/test_a.py:2:19 load export=load | load"],"ms":1}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":0}
+TIMING {"queriesMs":55,"entryMs":6,"totalMs":61}
+Done
+# WALL .080916317 s  EXIT 0

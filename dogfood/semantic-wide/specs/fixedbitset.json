@@ -1,0 +1,12 @@
+{"lang":"rust","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/lib.rs","line":56,"name":"div_rem"},
+{"id":"q2","api":"callers","file":"src/lib.rs","line":111,"name":"from_blocks_and_len"},
+{"id":"q3","api":"callers","file":"src/lib.rs","line":194,"name":"simd_block_len"},
+{"id":"q4","api":"callers","file":"src/lib.rs","line":201,"name":"batch_count_ones"},
+{"id":"q5","api":"callers","file":"src/lib.rs","line":1014,"name":"is_subset"},
+{"id":"q6","api":"callees","file":"src/lib.rs","line":437,"name":"insert"},
+{"id":"q7","api":"def","file":"src/lib.rs","line":1026,"name":"is_subset"},
+{"id":"q8","api":"callers","file":"src/lib.rs","line":243,"name":"grow_and_insert"},
+{"id":"q9","api":"callers","file":"src/lib.rs","line":60,"name":"vec_into_parts"},
+{"id":"q10","api":"callees","file":"src/lib.rs","line":945,"name":"union_count"}
+]}

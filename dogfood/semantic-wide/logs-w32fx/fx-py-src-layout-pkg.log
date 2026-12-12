@@ -1,0 +1,15 @@
+# 2026-12-12T10:54:51Z codemod 2.2.2 target=/home/user/wide/targets/fx/py-src-layout-pkg commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-src-layout-pkg --param spec=@specs/fx-py-src-layout-pkg.json --no-interactive --allow-dirty --disable-analytics
+Run cc1e7f71-1f28-4c94-bcdc-be7a2b9d4225
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"f1","api":"callers","at":"src/mypkg/__init__.py:1 load","node":"src/mypkg/__init__.py:1:5 <identifier>","fn":"src/mypkg/__init__.py:1:1 load","count":3,"ans":["direct full_load @src/mypkg/__init__.py:5:1 site=src/mypkg/__init__.py:6:12 load(s)","method test_a @tests/test_a.py:5:1 site=tests/test_a.py:6:12 mypkg.load(\"x\")","direct test_b @tests/test_a.py:9:1 site=tests/test_a.py:10:12 load(\"y\")"],"ms":1}
+Q {"id":"f2","api":"def","at":"tests/test_a.py:6 load","node":"tests/test_a.py:6:18 <identifier>","ans":["src/mypkg/__init__.py:1:5 kind=external name=src/mypkg/__init__.py:1:5 load export=null | load"],"ms":3}
+Q {"id":"f3","api":"def","at":"tests/test_a.py:10 load","node":"tests/test_a.py:10:12 <identifier>","ans":["src/mypkg/__init__.py:1:5 kind=external name=src/mypkg/__init__.py:1:5 load export=null | load"],"ms":4}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":1}
+TIMING {"queriesMs":43,"entryMs":7,"totalMs":50}
+Done
+# WALL .068609565 s  EXIT 0

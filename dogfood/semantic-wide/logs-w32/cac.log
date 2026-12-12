@@ -1,0 +1,23 @@
+# 2026-12-12T10:54:09Z codemod 2.2.2 target=/home/user/wide/targets/cac commit=16499bfe8f05dfd5329c746df16f259aba3bdbbb
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/cac --param spec=@specs/cac.json --no-interactive --allow-dirty --disable-analytics
+Run f8a50a46-0ef7-44fa-b2e4-de981ba670dd
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"src/mri.ts:48 mri","node":"src/mri.ts:48:17 <identifier>","fn":"src/mri.ts:48:8 mri","count":1,"ans":["direct mri @src/cac.ts:264:3 site=src/cac.ts:283:39 mri(argv, mriOptions)"],"ms":17}
+Q {"id":"q10","api":"callees","at":"src/utils.ts:11 findAllBrackets","node":"src/utils.ts:11:17 <identifier>","fn":"src/utils.ts:11:8 findAllBrackets","count":2,"ans":["direct (match: string[]) => { let variadic = false let value = match[1] if (v @src/utils.ts:21:17 site=src/utils.ts:37:14 parse(angledMatch)","direct (match: string[]) => { let variadic = false let value = match[1] if (v @src/utils.ts:21:17 site=src/utils.ts:42:14 parse(squareMatch)"],"ms":0}
+Q {"id":"q2","api":"callers","at":"src/cac.ts:264 mri","node":"src/cac.ts:264:11 <property_identifier>","fn":"src/cac.ts:264:3 mri","count":3,"ans":["method parse @src/cac.ts:174:3 site=src/cac.ts:202:22 this.mri(argv.slice(2), command)","method parse @src/cac.ts:174:3 site=src/cac.ts:223:26 this.mri(argv.slice(2), command)","method parse @src/cac.ts:174:3 site=src/cac.ts:231:22 this.mri(argv.slice(2))"],"ms":15}
+Q {"id":"q3","api":"callers","at":"src/utils.ts:7 removeBrackets","node":"src/utils.ts:7:17 <identifier>","fn":"src/utils.ts:7:8 removeBrackets","count":2,"ans":["direct constructor @src/command.ts:50:3 site=src/command.ts:63:17 removeBrackets(rawName)","direct constructor @src/option.ts:25:3 site=src/option.ts:34:18 removeBrackets(rawName)"],"ms":17}
+Q {"id":"q4","api":"callers","at":"src/utils.ts:155 camelcaseOptionName","node":"src/utils.ts:155:17 <identifier>","fn":"src/utils.ts:155:8 camelcaseOptionName","count":2,"ans":["direct (res, name) => { return { ...res, [camelcaseOptionName(name)]: parsed[ @src/cac.ts:285:7 site=src/cac.ts:288:12 camelcaseOptionName(name)","direct (v: string) => { let name = v.trim().replace(LEADING_DASHES_RE, '') if @src/option.ts:36:12 site=src/option.ts:43:16 camelcaseOptionName(name)"],"ms":1}
+Q {"id":"q5","api":"callers","at":"src/command.ts:136 hasOption","node":"src/command.ts:136:3 <property_identifier>","fn":"src/command.ts:136:3 hasOption","count":2,"ans":["method checkUnknownOptions @src/command.ts:273:3 site=src/command.ts:280:12 this.hasOption(name)","method checkUnknownOptions @src/command.ts:273:3 site=src/command.ts:281:12 globalCommand.hasOption(name)"],"ms":16}
+Q {"id":"q6","api":"callers","at":"src/command.ts:143 outputHelp","node":"src/command.ts:143:3 <property_identifier>","fn":"src/command.ts:143:3 outputHelp","count":2,"ans":["method outputHelp @src/cac.ts:134:3 site=src/cac.ts:136:7 this.matchedCommand.outputHelp()","method outputHelp @src/cac.ts:134:3 site=src/cac.ts:138:7 this.globalCommand.outputHelp()"],"ms":2}
+Q {"id":"q7","api":"callees","at":"src/cac.ts:342 runMatchedCommand","node":"src/cac.ts:342:3 <property_identifier>","fn":"src/cac.ts:342:3 runMatchedCommand","count":5,"ans":["method checkUnknownOptions @src/command.ts:273:3 site=src/cac.ts:347:5 command.checkUnknownOptions()","method checkOptionValue @src/command.ts:294:3 site=src/cac.ts:349:5 command.checkOptionValue()","method checkRequiredArgs @src/command.ts:258:3 site=src/cac.ts:351:5 command.checkRequiredArgs()","method checkUnusedArgs @src/command.ts:314:3 site=src/cac.ts:353:5 command.checkUnusedArgs()","callback (arg, index) => { if (arg.variadic) { actionArgs.push(args.slice(index @src/cac.ts:356:26 site=src/cac.ts:356:5 command.args.forEach((arg, index) => { if (arg.variadic) { actionArgs."],"ms":2}
+Q {"id":"q8","api":"def","at":"src/cac.ts:211 setParsedInfo","node":"src/cac.ts:211:14 <property_identifier>","ans":["src/cac.ts:150:11 kind=local name=src/cac.ts:150:11 setParsedInfo export=null | setParsedInfo"],"ms":1}
+Q {"id":"q9","api":"callers","at":"src/mri.ts:15 isNumeric","node":"src/mri.ts:15:10 <identifier>","fn":"src/mri.ts:15:1 isNumeric","count":2,"ans":["direct toVal @src/mri.ts:19:1 site=src/mri.ts:35:19 isNumeric(val)","direct toVal @src/mri.ts:19:1 site=src/mri.ts:39:12 isNumeric(val)"],"ms":0}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":1,"byKind":{"export":2},"ms":4}
+E src/index.ts:7 arrow_function export:cac#cac,export:cac#default
+TIMING {"queriesMs":86,"entryMs":10,"totalMs":96}
+Done
+# WALL .125618246 s  EXIT 0

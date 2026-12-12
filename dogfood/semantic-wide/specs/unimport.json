@@ -1,0 +1,12 @@
+{"lang":"typescript","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/utils.ts","line":32,"name":"stringifyImports"},
+{"id":"q2","api":"callers","file":"src/utils.ts","line":235,"name":"stripFileExtension"},
+{"id":"q3","api":"callers","file":"src/utils.ts","line":20,"name":"stringifyWith"},
+{"id":"q4","api":"callers","file":"src/utils.ts","line":342,"name":"stringifyImportAlias"},
+{"id":"q5","api":"callers","file":"src/context.ts","line":26,"name":"generateTypeDeclarations"},
+{"id":"q6","api":"callers","file":"src/context.ts","line":104,"name":"=>"},
+{"id":"q7","api":"def","file":"test/dts-disable-import.test.ts","line":23,"name":"generateTypeDeclarations"},
+{"id":"q8","api":"callers","file":"src/node/scan-dirs.ts","line":99,"name":"normalizeScanDirs"},
+{"id":"q9","api":"callees","file":"src/utils.ts","line":193,"name":"toExports"},
+{"id":"q10","api":"def","file":"src/context.ts","line":28,"name":"stripFileExtension"}
+]}

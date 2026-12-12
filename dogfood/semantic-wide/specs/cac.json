@@ -1,0 +1,12 @@
+{"lang":"typescript","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/mri.ts","line":48,"name":"mri"},
+{"id":"q2","api":"callers","file":"src/cac.ts","line":264,"name":"mri"},
+{"id":"q3","api":"callers","file":"src/utils.ts","line":7,"name":"removeBrackets"},
+{"id":"q4","api":"callers","file":"src/utils.ts","line":155,"name":"camelcaseOptionName"},
+{"id":"q5","api":"callers","file":"src/command.ts","line":136,"name":"hasOption"},
+{"id":"q6","api":"callers","file":"src/command.ts","line":143,"name":"outputHelp"},
+{"id":"q7","api":"callees","file":"src/cac.ts","line":342,"name":"runMatchedCommand"},
+{"id":"q8","api":"def","file":"src/cac.ts","line":211,"name":"setParsedInfo"},
+{"id":"q9","api":"callers","file":"src/mri.ts","line":15,"name":"isNumeric"},
+{"id":"q10","api":"callees","file":"src/utils.ts","line":11,"name":"findAllBrackets"}
+]}
