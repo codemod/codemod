@@ -10,6 +10,7 @@ All notable changes to this project will be documented in this file.
 - *(workflow)* `commitChanges()` with `concurrency` applies edits in file order, not the order callbacks finished in.
 - *(publish)* `registry.scope` publishes `@scope/name` (it sent `scope/name`); a scoped name next to `registry.scope` is refused before uploading.
 - *(cli)* No config folder: the CLI falls back to `%APPDATA%`, `%LOCALAPPDATA%`, `%USERPROFILE%\AppData\Roaming`, then `~/.config`; `workflow run` and `jssg run` work without anywhere to keep settings.
+- *(init)* `codemod init <path> --no-interactive` scaffolds a TypeScript JSSG project by default. Add `--skip-install` to scaffold without running the package manager.
 - *(ai)* `codemod ai` adds Codemod's hosted MCP server (`https://app.codemod.com/api/v1/mcp`) in each agent's own format instead of a pinned local `npx codemod@<version> mcp`; an entry an earlier `codemod ai` wrote is replaced, any other is left with a note.
 - *(ai)* The update check runs `npx -y codemod@latest`; unchanged files `codemod ai` wrote are replaced without `--force`.
 - *(ai)* `sdk-migration` is opt-in (`--sdk-migration`), `AGENTS.md`/`CLAUDE.md` sections are asked for (`--agents-md`), Cursor's hook uses a project-relative path, and a skill `codemod ai` didn't install only warns instead of failing with `E_SKILL_INVALID`.

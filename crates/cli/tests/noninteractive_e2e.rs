@@ -236,10 +236,29 @@ export default async function main() {
         assert_eq!(logged_out["logged_in"], false);
         assert!(logged_out["user"].is_null());
 
-        cli(&["init", "new-package", "--no-interactive", "--project-type", "shell",
+        // Legacy shell scaffolds a Hybrid package. Exercise it without calling out to npm.
+        let init = cli(&["init", "new-package", "--no-interactive", "--skip-install", "--project-type", "shell",
               "--package-manager", "npm", "--language", "typescript", "--description", "Fixture",
               "--author", "Test", "--license", "MIT"], 0);
+        assert!(String::from_utf8_lossy(&init.stdout).contains("Run npm install in"));
         assert!(root.join("new-package/codemod.yaml").is_file());
+        let setup = fs::metadata(root.join("new-package/src/scripts/setup.sh")).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_ne!(setup.permissions().mode() & 0o111, 0);
+        }
+        assert!(setup.is_file());
+        let package: Value = serde_json::from_str(&fs::read_to_string(root.join("new-package/package.json")).unwrap()).unwrap();
+        assert!(package["dependencies"]["codemod"].is_string());
+        assert!(package.get("packageManager").is_none());
+        assert!(!root.join("new-package/node_modules").exists());
+
+        let init = cli(&["init", "default-package", "--no-interactive", "--skip-install"], 0);
+        assert!(String::from_utf8_lossy(&init.stdout).contains("Using default project type: ast-grep-js"));
+        assert!(root.join("default-package/tests/fixtures/basic/input.ts").is_file());
+        assert!(root.join("default-package/src/workflow.ts").is_file());
+        assert!(!root.join("default-package/src/scripts").exists());
 
         let telemetry = |action| {
             String::from_utf8(cli(&["telemetry", action], 0).stdout).unwrap()
